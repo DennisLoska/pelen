@@ -154,4 +154,37 @@ describe("chat reducer", () => {
       error: { code: "rate_limited", message: "Slow down", retryable: true },
     });
   });
+
+  it("uses deterministic timestamps when now is provided", () => {
+    const withUser = reduceChat(
+      initialChatState(),
+      { type: "user_message", id: "u1", content: "hi" },
+      12_345,
+    );
+    expect(withUser.messages[0]?.createdAt).toBe(12_345);
+
+    const withExplicit = reduceChat(
+      initialChatState(),
+      { type: "user_message", id: "u2", content: "hi", createdAt: 999 },
+      12_345,
+    );
+    expect(withExplicit.messages[0]?.createdAt).toBe(999);
+
+    const withSession = reduceChat(
+      initialChatState(),
+      { type: "session", sessionId: "s1", messageId: "m1" },
+      23_456,
+    );
+    expect(withSession.messages[0]?.createdAt).toBe(23_456);
+
+    const withDelta = reduceChat(initialChatState(), delta("early"), 34_567);
+    expect(withDelta.messages[0]?.createdAt).toBe(34_567);
+
+    const withError = reduceChat(
+      initialChatState(),
+      { type: "error", code: "internal", message: "fail", retryable: false },
+      45_678,
+    );
+    expect(withError.messages[0]?.createdAt).toBe(45_678);
+  });
 });

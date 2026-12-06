@@ -28,6 +28,9 @@ export async function* streamChat(
       }
     }
   } catch {
+    if (terminated) {
+      return;
+    }
     if (opts.signal.aborted) {
       yield { type: "aborted" };
       return;

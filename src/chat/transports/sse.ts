@@ -123,6 +123,7 @@ export function sseTransport(options: SSETransportOptions): ChatTransport {
 
     const reader = response.body.getReader();
     const parser = createSSEParser();
+    let finished = false;
     let resolveAbort: (() => void) | undefined;
     const abortPromise = new Promise<"aborted">((resolve) => {
       resolveAbort = () => resolve("aborted");
@@ -148,6 +149,7 @@ export function sseTransport(options: SSETransportOptions): ChatTransport {
           return;
         }
         if (result.done) {
+          finished = true;
           break;
         }
         for (const frame of parser.push(result.value)) {
@@ -185,6 +187,9 @@ export function sseTransport(options: SSETransportOptions): ChatTransport {
       };
     } finally {
       signal.removeEventListener("abort", onAbort);
+      if (!finished) {
+        await reader.cancel().catch(() => {});
+      }
       try {
         reader.releaseLock();
       } catch {

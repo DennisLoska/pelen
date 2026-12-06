@@ -24,6 +24,7 @@ export function encodeSSE(event: unknown, id?: number | string): string {
 export function createSSEParser(): SSEParser {
   const decoder = new TextDecoder("utf-8");
   let buffer = "";
+  let skipLeadingLf = false;
   let dataLines: string[] = [];
   let eventName: string | undefined;
   let eventId: string | undefined;
@@ -69,6 +70,12 @@ export function createSSEParser(): SSEParser {
 
   function drain(final: boolean, out: SSEMessage[]): void {
     let start = 0;
+    if (skipLeadingLf && buffer.length > 0) {
+      skipLeadingLf = false;
+      if (buffer[0] === "\n") {
+        start = 1;
+      }
+    }
     while (start < buffer.length) {
       let newlineIndex = -1;
       for (let i = start; i < buffer.length; i += 1) {
@@ -82,25 +89,21 @@ export function createSSEParser(): SSEParser {
         break;
       }
       const ch = buffer[newlineIndex];
+      processLine(buffer.slice(start, newlineIndex), out);
       if (ch === "\n") {
-        processLine(buffer.slice(start, newlineIndex), out);
         start = newlineIndex + 1;
+      } else if (newlineIndex + 1 < buffer.length) {
+        start = buffer[newlineIndex + 1] === "\n" ? newlineIndex + 2 : newlineIndex + 1;
       } else {
-        if (newlineIndex + 1 < buffer.length) {
-          processLine(buffer.slice(start, newlineIndex), out);
-          start = buffer[newlineIndex + 1] === "\n" ? newlineIndex + 2 : newlineIndex + 1;
-        } else if (final) {
-          processLine(buffer.slice(start, newlineIndex), out);
-          start = newlineIndex + 1;
-        } else {
-          break;
-        }
+        start = newlineIndex + 1;
+        skipLeadingLf = true;
       }
     }
     if (start > 0) {
       buffer = buffer.slice(start);
     }
     if (final) {
+      skipLeadingLf = false;
       if (buffer.length > 0) {
         processLine(buffer, out);
         buffer = "";

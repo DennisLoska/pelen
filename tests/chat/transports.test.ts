@@ -205,6 +205,45 @@ describe("SSE chat transport", () => {
       ),
     ).toEqual([{ type: "done", finishReason: "stop" }]);
   });
+
+  it("cancels the underlying reader when the consumer breaks early", async () => {
+    const streamCancel = vi.fn();
+    let readerCancelSpy: ReturnType<typeof vi.spyOn> | undefined;
+    const fetchMock = async () => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(encodeSSE({ type: "delta", text: "first" })));
+          controller.enqueue(encoder.encode(encodeSSE({ type: "delta", text: "second" })));
+        },
+        cancel: streamCancel,
+      });
+      const res = new Response(stream, {
+        status: 200,
+        headers: { [CHAT_PROTOCOL_HEADER]: String(CHAT_PROTOCOL_VERSION) },
+      });
+      const body = res.body!;
+      const originalGetReader = body.getReader.bind(body);
+      body.getReader = (() => {
+        const reader = originalGetReader();
+        readerCancelSpy = vi.spyOn(reader, "cancel");
+        return reader;
+      }) as typeof body.getReader;
+      return res;
+    };
+
+    const received: ChatEvent[] = [];
+    for await (const event of sseTransport({ url: "/chat", fetch: fetchMock })(
+      request,
+      new AbortController().signal,
+    )) {
+      received.push(event);
+      break;
+    }
+
+    expect(received).toEqual([{ type: "delta", text: "first" }]);
+    expect(readerCancelSpy).toHaveBeenCalledOnce();
+    expect(streamCancel).toHaveBeenCalledOnce();
+  });
 });
 
 describe("scripted chat transport", () => {

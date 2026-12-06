@@ -65,7 +65,10 @@ function failRunningTools(parts: readonly UiMessagePart[]): UiMessagePart[] {
   );
 }
 
-function ensureStreamingAssistant(messages: readonly UiMessage[]): {
+function ensureStreamingAssistant(
+  messages: readonly UiMessage[],
+  now?: number,
+): {
   messages: UiMessage[];
   target: UiMessage;
   index: number;
@@ -84,7 +87,7 @@ function ensureStreamingAssistant(messages: readonly UiMessage[]): {
     role: "assistant",
     parts: [],
     status: "streaming",
-    createdAt: Date.now(),
+    createdAt: now ?? Date.now(),
   };
   return {
     messages: [...messages, synthesized],
@@ -97,8 +100,9 @@ function appendStreamPart(
   state: ChatState,
   kind: "text" | "reasoning",
   text: string,
+  now?: number,
 ): ChatState {
-  const { messages, target, index } = ensureStreamingAssistant(state.messages);
+  const { messages, target, index } = ensureStreamingAssistant(state.messages, now);
   const lastPart = target.parts[target.parts.length - 1];
   const nextParts: UiMessagePart[] =
     lastPart && lastPart.type === kind
@@ -137,7 +141,11 @@ function abortCurrent(state: ChatState): ChatState {
   };
 }
 
-export function reduceChat(state: ChatState, input: ChatEvent | ChatAction): ChatState {
+export function reduceChat(
+  state: ChatState,
+  input: ChatEvent | ChatAction,
+  now?: number,
+): ChatState {
   switch (input.type) {
     case "user_message": {
       const userMessage: UiMessage = {
@@ -148,7 +156,7 @@ export function reduceChat(state: ChatState, input: ChatEvent | ChatAction): Cha
           ? { attachments: input.attachments.map((attachment) => ({ ...attachment })) }
           : {}),
         status: "done",
-        createdAt: input.createdAt ?? Date.now(),
+        createdAt: input.createdAt ?? now ?? Date.now(),
       };
       const next: ChatState = {
         ...state,
@@ -176,7 +184,7 @@ export function reduceChat(state: ChatState, input: ChatEvent | ChatAction): Cha
                 role: "assistant" as const,
                 parts: [],
                 status: "streaming" as const,
-                createdAt: Date.now(),
+                createdAt: now ?? Date.now(),
               },
             ];
       const next: ChatState = {
@@ -190,13 +198,13 @@ export function reduceChat(state: ChatState, input: ChatEvent | ChatAction): Cha
     }
 
     case "delta":
-      return appendStreamPart(state, "text", input.text);
+      return appendStreamPart(state, "text", input.text, now);
 
     case "reasoning":
-      return appendStreamPart(state, "reasoning", input.text);
+      return appendStreamPart(state, "reasoning", input.text, now);
 
     case "tool_call": {
-      const { messages, target, index } = ensureStreamingAssistant(state.messages);
+      const { messages, target, index } = ensureStreamingAssistant(state.messages, now);
       messages[index] = {
         ...target,
         parts: [
@@ -321,7 +329,7 @@ export function reduceChat(state: ChatState, input: ChatEvent | ChatAction): Cha
                 parts: [],
                 status: "error" as const,
                 error,
-                createdAt: Date.now(),
+                createdAt: now ?? Date.now(),
               },
             ];
       return {

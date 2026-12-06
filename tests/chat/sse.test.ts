@@ -116,4 +116,15 @@ describe("chat SSE codec", () => {
     expect(trailingCr.push('data: {"type":"aborted"}\r')).toEqual([]);
     expect(trailingCr.flush()).toEqual([{ data: '{"type":"aborted"}' }]);
   });
+
+  it("dispatches a CR-delimited frame at a chunk boundary immediately without flush", () => {
+    const parser = createSSEParser();
+    expect(parser.push('data: {"type":"aborted"}\r\r')).toEqual([
+      { data: '{"type":"aborted"}' },
+    ]);
+    expect(parser.push('\ndata: {"type":"delta","text":"next"}\r\n\r\n')).toEqual([
+      { data: '{"type":"delta","text":"next"}' },
+    ]);
+    expect(parser.flush()).toEqual([]);
+  });
 });

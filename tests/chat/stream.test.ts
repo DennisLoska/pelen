@@ -103,4 +103,27 @@ describe("streamChat", () => {
       await collect(streamChat(request, { transport: endingOnAbort, signal: controller2.signal })),
     ).toEqual([{ type: "delta", text: "ok" }, { type: "aborted" }]);
   });
+
+  it("suppresses cleanup errors thrown after yielding a terminal event", async () => {
+    const doneEvent: ChatEvent = { type: "done", finishReason: "stop" };
+    const failCleanup = () => {
+      throw new Error("cleanup boom");
+    };
+    const throwingCleanup: ChatTransport = async function* () {
+      try {
+        yield doneEvent;
+      } finally {
+        failCleanup();
+      }
+    };
+
+    expect(
+      await collect(
+        streamChat(request, {
+          transport: throwingCleanup,
+          signal: new AbortController().signal,
+        }),
+      ),
+    ).toEqual([doneEvent]);
+  });
 });
