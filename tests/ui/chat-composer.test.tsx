@@ -76,4 +76,22 @@ describe("ChatComposer", () => {
     fireEvent.input(textarea, { target: { value: "long" } });
     expect(textarea.style.height).toBe("160px");
   });
+  it("falls back to built-in voice controls when micSlot is null, false, or undefined", async () => {
+    const user = userEvent.setup();
+    for (const emptySlot of [null, false, undefined] as const) {
+      const onToggle = vi.fn();
+      const { unmount } = render(() => (
+        <ChatComposer
+          onSend={vi.fn()}
+          voice={{ state: "idle", onToggle }}
+          micSlot={emptySlot}
+        />
+      ));
+      const voiceBtn = screen.getByRole("button", { name: "Start voice input" });
+      expect(voiceBtn).toBeInTheDocument();
+      await user.click(voiceBtn);
+      expect(onToggle).toHaveBeenCalledTimes(1);
+      unmount();
+    }
+  });
 });

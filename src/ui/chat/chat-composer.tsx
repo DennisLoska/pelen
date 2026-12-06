@@ -68,6 +68,10 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
   const text = (): string => (props.value !== undefined ? props.value : internal());
   const canSend = (): boolean => !props.streaming && !props.disabled && text().trim().length > 0;
   const micSlot = children(() => props.micSlot);
+  const hasMicSlot = (): boolean => {
+    const slot = micSlot();
+    return slot != null && slot !== false;
+  };
   let textareaEl: HTMLTextAreaElement | undefined;
   let fileInputEl: HTMLInputElement | undefined;
 
@@ -167,7 +171,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
           onKeyDown={onKeyDown}
           class="flex-1 resize-none bg-transparent px-2 py-2 text-sm outline-none min-h-[40px] max-h-[160px] placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
         />
-        <Show when={micSlot() === undefined} fallback={micSlot()}>
+        <Show when={!hasMicSlot()} fallback={micSlot()}>
           <Show when={props.voice}>
             {(voice) => (
               <>
