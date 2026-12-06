@@ -3,6 +3,7 @@ import { userEvent } from "@testing-library/user-event";
 import { createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ChatComposer } from "../../src/ui/chat/chat-composer.js";
 import { ChatLauncher } from "../../src/ui/chat/chat-launcher.js";
 import { ChatSidebar, clampChatWidth } from "../../src/ui/chat/chat-sidebar.js";
 
@@ -91,6 +92,28 @@ describe("ChatSidebar", () => {
     fireEvent.keyDown(document, { key: "Escape" }); expect(onClose).toHaveBeenCalledOnce(); onClose.mockClear();
     const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }); event.preventDefault();
     fireEvent(document, event); expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("stops a streaming composer on Escape without closing the sidebar, then closes once idle", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const onStop = vi.fn();
+    const [streaming, setStreaming] = createSignal(true);
+    render(() => (
+      <ChatSidebar open={true} onClose={onClose}>
+        <ChatComposer streaming={streaming()} onSend={vi.fn()} onStop={onStop} />
+      </ChatSidebar>
+    ));
+
+    const textarea = screen.getByRole("textbox", { name: "Message" });
+    textarea.focus();
+    await user.keyboard("{Escape}");
+    expect(onStop).toHaveBeenCalledOnce();
+    expect(onClose).not.toHaveBeenCalled();
+
+    setStreaming(false);
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledOnce();
   });
 
   it("renders header actions and calls close", async () => {

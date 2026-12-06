@@ -36,26 +36,35 @@ const DEFAULT_MIN_WIDTH = 340;
 const DEFAULT_MAX_WIDTH = 760;
 const DEFAULT_WIDTH = 420;
 const DEFAULT_STORAGE_KEY = "pelen-chat-width";
-const FALLBACK_VIEWPORT_WIDTH = 1280;
+const DEFAULT_VIEWPORT_WIDTH = 1280;
 const KEY_STEP = 16;
 const KEY_STEP_LARGE = 64;
 
 /** Upper width bound: `max`, capped at 75% of the viewport, but never below `min`. */
 function upperBound(min: number, max: number, viewportWidth: number): number {
-  const viewportCap = Number.isFinite(viewportWidth) ? Math.floor(0.75 * viewportWidth) : max;
-  return Math.max(min, Math.min(max, viewportCap));
+  const safeMin = Number.isFinite(min) ? min : DEFAULT_MIN_WIDTH;
+  const safeMax = Number.isFinite(max) ? max : DEFAULT_MAX_WIDTH;
+  const safeViewport = Number.isFinite(viewportWidth) ? viewportWidth : DEFAULT_VIEWPORT_WIDTH;
+  return Math.max(safeMin, Math.min(safeMax, Math.floor(0.75 * safeViewport)));
 }
 
 /**
  * Clamps a sidebar width (rounded to whole pixels) between `min` and
- * `max(min, min(max, floor(0.75 * viewportWidth)))`. Non-finite widths clamp to `min`.
+ * `max(min, min(max, floor(0.75 * viewportWidth)))`. `NaN` clamps to `min`,
+ * while `±Infinity` clamp to the upper/lower bounds.
  */
-export function clampChatWidth(width: number, min: number, max: number, viewportWidth: number): number {
+export function clampChatWidth(
+  width: number,
+  min: number,
+  max: number,
+  viewportWidth: number,
+): number {
+  const safeMin = Number.isFinite(min) ? min : DEFAULT_MIN_WIDTH;
   const upper = upperBound(min, max, viewportWidth);
-  if (!Number.isFinite(width)) {
-    return min;
+  if (Number.isNaN(width)) {
+    return safeMin;
   }
-  return Math.min(Math.max(Math.round(width), min), upper);
+  return Math.min(Math.max(Math.round(width), safeMin), upper);
 }
 
 function storage(): Storage | undefined {
@@ -88,7 +97,7 @@ function safeWriteNumber(key: string, value: number): void {
 }
 
 function viewportWidthNow(): number {
-  return typeof window === "undefined" ? FALLBACK_VIEWPORT_WIDTH : window.innerWidth;
+  return typeof window === "undefined" ? DEFAULT_VIEWPORT_WIDTH : window.innerWidth;
 }
 
 const DefaultLink: ShellLink = (props) => <a {...props} />;
@@ -145,8 +154,8 @@ export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
       return;
     }
     queueMicrotask(() => {
-      if (props.open && !disposed) {
-        asideEl?.focus();
+      if (props.open && !disposed && asideEl && !asideEl.contains(asideEl.ownerDocument.activeElement)) {
+        asideEl.focus();
       }
     });
     if (typeof document === "undefined") {

@@ -177,8 +177,10 @@ describe("clampChatWidth", () => {
     expect(clampChatWidth(500.6, 340, 760, 1600)).toBe(501);
     expect(clampChatWidth(100, 340, 760, 1600)).toBe(340);
     expect(clampChatWidth(Number.NaN, 340, 760, 1600)).toBe(340);
-    expect(clampChatWidth(Number.POSITIVE_INFINITY, 340, 760, 1600)).toBe(340);
+    expect(clampChatWidth(Number.POSITIVE_INFINITY, 340, 760, 1600)).toBe(760);
+    expect(clampChatWidth(Number.NEGATIVE_INFINITY, 340, 760, 1600)).toBe(340);
     expect(clampChatWidth(9999, 340, 760, Number.NaN)).toBe(760);
+    expect(clampChatWidth(9999, Number.NaN, Number.NaN, 1600)).toBe(760);
     expect(clampChatWidth(9999, 340, 760, 200)).toBe(340);
   });
 });
