@@ -140,6 +140,7 @@ describe("createChatHandler concurrent session turns", () => {
       ["bob:shared-id", []],
     ]);
     const store: ChatSessionStore<Principal> = {
+      principal: (ctx) => ctx.userId,
       async create(ctx) {
         buckets.set(`${ctx.userId}:shared-id`, []);
         return { id: "shared-id" };
@@ -209,6 +210,106 @@ describe("createChatHandler concurrent session turns", () => {
     releaseAlice();
     const aliceEvents = await readSSE(aliceRes);
     expect(aliceEvents.at(-1)).toMatchObject({ type: "done" });
+  });
+
+  it("rejects concurrent turns for the same principal even when per-request ctx metadata varies", async () => {
+    type RequestCtx = { userId: string; requestId: string };
+    const store = memorySessionStore<RequestCtx>({ principal: (c) => c.userId });
+    const { id: sessionId } = await store.create({ userId: "alice", requestId: "req-0" });
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let started!: () => void;
+    const inTurn = new Promise<void>((resolve) => { started = resolve; });
+    const adapter: RouterStreamAdapter = async (input) => {
+      started();
+      await gate;
+      input.onText("done");
+      return turn({ text: "done" });
+    };
+
+    const h = createChatHandler<RequestCtx>({
+      router: fakeRouter,
+      store,
+      streamAdapter: adapter,
+      authorize: (r) => ({
+        userId: r.headers.get("x-user") ?? "alice",
+        requestId: r.headers.get("x-req") ?? "req-1",
+      }),
+      heartbeatMs: 0,
+    });
+
+    const first = await h(
+      post({ sessionId, message: { content: "one" } }, { headers: { "x-user": "alice", "x-req": "req-1" } }),
+    );
+    expect(first.status).toBe(200);
+    await inTurn;
+
+    const second = await h(
+      post({ sessionId, message: { content: "two" } }, { headers: { "x-user": "alice", "x-req": "req-2" } }),
+    );
+    expect(second.status).toBe(409);
+
+    release();
+    const firstEvents = await readSSE(first);
+    expect(firstEvents.at(-1)).toMatchObject({ type: "done" });
+  });
+
+  it("falls back to a shared lock scope when a custom store omits principal()", async () => {
+    type RequestCtx = { userId: string; requestId: string };
+    const backing = memorySessionStore<RequestCtx>({ principal: (c) => c.userId });
+    const { id: sessionId } = await backing.create({ userId: "alice", requestId: "req-0" });
+    const storeWithoutPrincipal: ChatSessionStore<RequestCtx> = {
+      create: (ctx, init) => backing.create(ctx, init),
+      load: (ctx, id) => backing.load(ctx, id),
+      append: (ctx, id, messages) => backing.append(ctx, id, messages),
+      truncate: (ctx, id, keepCount) => backing.truncate(ctx, id, keepCount),
+      list: (ctx) => backing.list(ctx),
+    };
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let started!: () => void;
+    const inTurn = new Promise<void>((resolve) => { started = resolve; });
+    const adapter: RouterStreamAdapter = async (input) => {
+      started();
+      await gate;
+      input.onText("done");
+      return turn({ text: "done" });
+    };
+
+    const h = createChatHandler<RequestCtx>({
+      router: fakeRouter,
+      store: storeWithoutPrincipal,
+      streamAdapter: adapter,
+      authorize: (r) => ({
+        userId: r.headers.get("x-user") ?? "alice",
+        requestId: r.headers.get("x-req") ?? "req-1",
+      }),
+      heartbeatMs: 0,
+    });
+
+    const first = await h(
+      post({ sessionId, message: { content: "one" } }, { headers: { "x-user": "alice", "x-req": "req-1" } }),
+    );
+    expect(first.status).toBe(200);
+    await inTurn;
+
+    // Varying per-request metadata still hits 409 because the fallback lock scope is keyed by sessionId.
+    const second = await h(
+      post({ sessionId, message: { content: "two" } }, { headers: { "x-user": "alice", "x-req": "req-2" } }),
+    );
+    expect(second.status).toBe(409);
+
+    // Foreign principal who cannot see the session still receives 404, not 409.
+    const foreign = await h(
+      post({ sessionId, message: { content: "steal" } }, { headers: { "x-user": "bob", "x-req": "req-3" } }),
+    );
+    expect(foreign.status).toBe(404);
+
+    release();
+    const firstEvents = await readSSE(first);
+    expect(firstEvents.at(-1)).toMatchObject({ type: "done" });
   });
 
   it("releases the session lock when idFactory throws", async () => {

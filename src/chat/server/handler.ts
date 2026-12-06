@@ -194,40 +194,7 @@ function internalError(): SafeChatError {
   return { code: "internal", message: SAFE_CHAT_ERROR_MESSAGES.internal, retryable: false };
 }
 
-function stableSerialize(value: unknown, seen: WeakSet<object>): string {
-  if (value === null || typeof value !== "object") {
-    return typeof value === "bigint" ? `${value}n` : (JSON.stringify(value) ?? String(value));
-  }
-  if (seen.has(value)) return '"[Circular]"';
-  seen.add(value);
-  try {
-    if (Array.isArray(value)) {
-      return `[${value.map((item) => (item === undefined ? "null" : stableSerialize(item, seen))).join(",")}]`;
-    }
-    const record = value as Record<string, unknown>;
-    const entries = Object.keys(record)
-      .sort()
-      .flatMap((key) => (record[key] === undefined ? [] : [`${JSON.stringify(key)}:${stableSerialize(record[key], seen)}`]));
-    return `{${entries.join(",")}}`;
-  } finally {
-    seen.delete(value);
-  }
-}
-
-function sessionLockKey(ctx: unknown, sessionId: string): string {
-  if (ctx === undefined || ctx === null) {
-    return `anon:${sessionId}`;
-  }
-  const t = typeof ctx;
-  if (t === "string" || t === "number" || t === "boolean") {
-    return `prim:${t}:${JSON.stringify(ctx)}:${sessionId}`;
-  }
-  try {
-    return `obj:${stableSerialize(ctx, new WeakSet())}:${sessionId}`;
-  } catch {
-    return `raw:${String(ctx)}:${sessionId}`;
-  }
-}
+const DEFAULT_LOCK_SCOPE = Symbol("pelen.default-lock");
 
 /**
  * Creates a Fetch-standard Chat Handler: `(req: Request) => Promise<Response>` streaming Chat
@@ -243,8 +210,11 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
   if (!Number.isInteger(maxToolSteps) || maxToolSteps < 0) {
     throw new RangeError("maxToolSteps must be a non-negative integer");
   }
-  /** Principal + session ID keys with a turn in flight; a session is mutated by at most one request at a time. */
-  const activeSessions = new Set<string>();
+  /** Active session IDs scoped by principal key; a session is mutated by at most one request at a time. */
+  const activeSessions = new Map<string | symbol, Set<string>>();
+
+  const lockScopeOf = (ctx: Ctx): string | symbol =>
+    typeof store.principal === "function" ? store.principal(ctx) : DEFAULT_LOCK_SCOPE;
 
   const reportError = (err: unknown, ctx: Ctx): void => {
     try {
@@ -336,11 +306,30 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
       });
     }
 
-    let lockedKey: string | undefined;
+    let locked: { scope: string | symbol; sessionId: string } | undefined;
+    const acquireSession = (scope: string | symbol, id: string): boolean => {
+      let bucket = activeSessions.get(scope);
+      if (bucket?.has(id)) {
+        return false;
+      }
+      if (bucket === undefined) {
+        bucket = new Set();
+        activeSessions.set(scope, bucket);
+      }
+      bucket.add(id);
+      locked = { scope, sessionId: id };
+      return true;
+    };
     const releaseSession = (): void => {
-      if (lockedKey !== undefined) {
-        activeSessions.delete(lockedKey);
-        lockedKey = undefined;
+      if (locked !== undefined) {
+        const bucket = activeSessions.get(locked.scope);
+        if (bucket !== undefined) {
+          bucket.delete(locked.sessionId);
+          if (bucket.size === 0) {
+            activeSessions.delete(locked.scope);
+          }
+        }
+        locked = undefined;
       }
     };
     let streaming = false;
@@ -353,8 +342,8 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
       try {
         if (chatRequest.sessionId !== undefined) {
           const requestedId = chatRequest.sessionId;
-          const lockKey = sessionLockKey(ctx, requestedId);
-          if (activeSessions.has(lockKey)) {
+          const scope = lockScopeOf(ctx);
+          if (!acquireSession(scope, requestedId)) {
             // Only reveal the in-flight turn to a principal that can see the session.
             const visible = await store.load(ctx, requestedId);
             if (visible === null) {
@@ -362,8 +351,6 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
             }
             return jsonError(409, { code: "bad_request", message: HTTP_MESSAGES.busy, retryable: true });
           }
-          activeSessions.add(lockKey);
-          lockedKey = lockKey;
           const loaded = await store.load(ctx, requestedId);
           if (loaded === null) {
             return badRequest(404, HTTP_MESSAGES.notFound);
@@ -372,9 +359,9 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
           history = loaded;
         } else {
           sessionId = (await store.create(ctx)).id;
-          const lockKey = sessionLockKey(ctx, sessionId);
-          activeSessions.add(lockKey);
-          lockedKey = lockKey;
+          if (!acquireSession(lockScopeOf(ctx), sessionId)) {
+            return jsonError(409, { code: "bad_request", message: HTTP_MESSAGES.busy, retryable: true });
+          }
           history = [];
         }
         system = typeof opts.system === "function" ? await opts.system(ctx) : opts.system;

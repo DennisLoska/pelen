@@ -96,6 +96,7 @@ export function memorySessionStore<Ctx = undefined>(
   }
 
   return {
+    principal: principalOf,
     async create(ctx, init) {
       const sessions = sessionsOf(ctx, true)!;
       let id = newId();

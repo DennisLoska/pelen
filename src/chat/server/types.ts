@@ -33,6 +33,11 @@ export interface StoredChatMessage {
  * request context (`ctx`), so implementations can isolate sessions per principal.
  */
 export interface ChatSessionStore<Ctx = undefined> {
+  /**
+   * Optional principal resolver used to scope per-session concurrency locks when distinct
+   * principals may share a session ID while per-request metadata on `ctx` varies.
+   */
+  principal?(ctx: Ctx): string | symbol;
   /** Creates an empty session. `init.title` sets an explicit title; otherwise implementations may derive one. */
   create(ctx: Ctx, init?: { title?: string }): Promise<{ id: string }>;
   /** Returns the session's messages, or `null` when it does not exist for this principal. */
