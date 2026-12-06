@@ -21,9 +21,9 @@ export async function* streamChat(
   let terminated = false;
   try {
     for await (const event of opts.transport(req, opts.signal)) {
+      terminated = isTerminalEvent(event);
       yield event;
-      if (isTerminalEvent(event)) {
-        terminated = true;
+      if (terminated) {
         return;
       }
     }

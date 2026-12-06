@@ -126,4 +126,41 @@ describe("streamChat", () => {
       ),
     ).toEqual([doneEvent]);
   });
+
+  it("suppresses cleanup errors when consumer exits immediately on a terminal event", async () => {
+    const doneEvent: ChatEvent = { type: "done", finishReason: "stop" };
+    let cleanupCalls = 0;
+    const failCleanup = () => {
+      cleanupCalls += 1;
+      throw new Error("cleanup boom");
+    };
+    const throwingCleanup: ChatTransport = async function* () {
+      try {
+        yield doneEvent;
+      } finally {
+        failCleanup();
+      }
+    };
+
+    const iter = streamChat(request, {
+      transport: throwingCleanup,
+      signal: new AbortController().signal,
+    });
+    expect(await iter.next()).toEqual({ value: doneEvent, done: false });
+    expect(await iter.return(undefined)).toEqual({ value: undefined, done: true });
+    expect(cleanupCalls).toBe(1);
+
+    const events: ChatEvent[] = [];
+    for await (const event of streamChat(request, {
+      transport: throwingCleanup,
+      signal: new AbortController().signal,
+    })) {
+      events.push(event);
+      if (event.type === "done") {
+        break;
+      }
+    }
+    expect(events).toEqual([doneEvent]);
+    expect(cleanupCalls).toBe(2);
+  });
 });
