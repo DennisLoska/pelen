@@ -51,40 +51,98 @@ type Block =
 
 const ESCAPABLE = "\\`*_[]()#>-+.!~";
 
-/** Index of the bracket closing the one at `open`, honoring nesting, or -1. */
-function findClosing(src: string, open: number, openCh: string, closeCh: string): number {
-  let depth = 0;
-  for (let i = open; i < src.length; i += 1) {
+/**
+ * Whether the character at `index` is backslash-escaped. Escape status is a
+ * local property: an odd run of backslashes right before it (`\\` always pairs).
+ */
+function isEscaped(src: string, index: number): boolean {
+  let count = 0;
+  for (let k = index - 1; k >= 0 && src.charCodeAt(k) === 92; k -= 1) {
+    count += 1;
+  }
+  return count % 2 === 1;
+}
+
+function isWhitespace(ch: string): boolean {
+  return ch === "" || /\s/.test(ch);
+}
+
+/**
+ * Pairs every unescaped `openCh` with its nesting-aware `closeCh` in one pass,
+ * so link detection stays linear even for thousands of unmatched brackets.
+ */
+function matchPairs(src: string, openCh: string, closeCh: string): Map<number, number> {
+  const pairs = new Map<number, number>();
+  const stack: number[] = [];
+  for (let i = 0; i < src.length; i += 1) {
     const ch = src[i];
     if (ch === "\\") {
       i += 1;
     } else if (ch === openCh) {
-      depth += 1;
+      stack.push(i);
     } else if (ch === closeCh) {
-      depth -= 1;
-      if (depth === 0) {
-        return i;
+      const open = stack.pop();
+      if (open !== undefined) {
+        pairs.set(open, i);
       }
     }
   }
-  return -1;
+  return pairs;
 }
 
-/** Index of the single `*` closing an emphasis opened at `start`, or -1. */
-function findEmphasisEnd(src: string, start: number): number {
-  for (let j = start; j < src.length; j += 1) {
-    if (src[j] !== "*") {
-      continue;
-    }
-    if (src[j + 1] === "*") {
-      j += 1;
-      continue;
-    }
-    if (src[j - 1] !== " ") {
-      return j;
-    }
+/** Length of the run of unescaped `*` starting at `start` (0 if none). */
+function starRun(src: string, start: number): number {
+  let end = start;
+  while (src[end] === "*" && (end === start ? !isEscaped(src, end) : true)) {
+    end += 1;
   }
-  return -1;
+  return end - start;
+}
+
+type Need = 1 | 2 | 3;
+
+/**
+ * Finds the closing delimiter for an emphasis of `need` stars searched from
+ * `from`. Returns the index where the closing stars begin (the last `need`
+ * stars of a closing run), or -1. Failed searches record a watermark: closer
+ * validity never depends on the opener, so a search that fails from `p` also
+ * fails from any later position, keeping parsing linear.
+ */
+function createCloserFinder(src: string): (from: number, need: Need) => number {
+  const failedFrom: Record<Need, number> = { 1: Infinity, 2: Infinity, 3: Infinity };
+  return (from, need) => {
+    if (from >= failedFrom[need]) {
+      return -1;
+    }
+    let j = from;
+    while (j < src.length) {
+      const ch = src[j];
+      if (ch === "\\") {
+        j += ESCAPABLE.includes(src.charAt(j + 1)) ? 2 : 1;
+        continue;
+      }
+      if (ch !== "*") {
+        j += 1;
+        continue;
+      }
+      const run = starRun(src, j);
+      const canClose = !isWhitespace(src.charAt(j - 1));
+      if (canClose) {
+        if (need === 1 && run !== 2) {
+          return j + run - 1;
+        }
+        if (need === 2 && run >= 2) {
+          return j + run - 2;
+        }
+        if (need === 3 && run >= 3) {
+          return j + run - 3;
+        }
+      }
+      j += run;
+    }
+    failedFrom[need] = Math.min(failedFrom[need], from);
+    return -1;
+  };
 }
 
 function parseInline(src: string, depth = 0): Inline[] {
@@ -97,6 +155,9 @@ function parseInline(src: string, depth = 0): Inline[] {
     }
   };
   const nested = depth < MAX_DEPTH;
+  const brackets = matchPairs(src, "[", "]");
+  const parens = matchPairs(src, "(", ")");
+  const findCloser = createCloserFinder(src);
   let i = 0;
   while (i < src.length) {
     const ch = src.charAt(i);
@@ -115,27 +176,42 @@ function parseInline(src: string, depth = 0): Inline[] {
         continue;
       }
     }
-    if (nested && ch === "*" && nextCh === "*") {
-      const end = src.indexOf("**", i + 2);
-      if (end > i + 2) {
-        flush();
-        out.push({ type: "strong", children: parseInline(src.slice(i + 2, end), depth + 1) });
-        i = end + 2;
-        continue;
+    if (ch === "*") {
+      // Never zero: an escaped `*` was already consumed by the escape branch above.
+      const run = Math.max(1, starRun(src, i));
+      const contentStart = i + run;
+      if (nested && !isWhitespace(src.charAt(contentStart))) {
+        let matched = false;
+        // Try the widest emphasis first (`***` = strong + em), then narrower ones;
+        // any surplus opening stars stay literal.
+        for (let need = Math.min(run, 3); need >= 1; need -= 1) {
+          const closer = findCloser(contentStart, need as Need);
+          if (closer === -1) {
+            continue;
+          }
+          buf += "*".repeat(run - need);
+          flush();
+          const children = parseInline(src.slice(contentStart, closer), depth + 1);
+          if (need === 3) {
+            out.push({ type: "strong", children: [{ type: "em", children }] });
+          } else {
+            out.push({ type: need === 2 ? "strong" : "em", children });
+          }
+          i = closer + need;
+          matched = true;
+          break;
+        }
+        if (matched) {
+          continue;
+        }
       }
-    }
-    if (nested && ch === "*" && nextCh !== "" && nextCh !== " " && nextCh !== "*") {
-      const end = findEmphasisEnd(src, i + 2);
-      if (end !== -1) {
-        flush();
-        out.push({ type: "em", children: parseInline(src.slice(i + 1, end), depth + 1) });
-        i = end + 1;
-        continue;
-      }
+      buf += "*".repeat(run);
+      i = contentStart;
+      continue;
     }
     if (ch === "[") {
-      const labelEnd = findClosing(src, i, "[", "]");
-      const hrefEnd = labelEnd !== -1 && src[labelEnd + 1] === "(" ? findClosing(src, labelEnd + 1, "(", ")") : -1;
+      const labelEnd = brackets.get(i) ?? -1;
+      const hrefEnd = labelEnd !== -1 && src[labelEnd + 1] === "(" ? (parens.get(labelEnd + 1) ?? -1) : -1;
       if (hrefEnd !== -1) {
         const href = safeHref(src.slice(labelEnd + 2, hrefEnd));
         if (href !== null && nested) {
@@ -156,7 +232,8 @@ function parseInline(src: string, depth = 0): Inline[] {
   return out;
 }
 
-const FENCE_RE = /^\s*(`{3,}|~{3,})\s*([^\s`~]*)/;
+// A complete opening fence line: backtick info strings may not contain backticks.
+const FENCE_RE = /^\s*(?:(`{3,})([^`]*)|(~{3,})(.*))$/;
 const HEADING_RE = /^\s{0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/;
 const HR_RE = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const QUOTE_RE = /^\s{0,3}>\s?(.*)$/;
@@ -193,7 +270,8 @@ function parseBlocks(text: string, depth = 0): Block[] {
 
     const fence = FENCE_RE.exec(line);
     if (fence) {
-      const marker = fence[1] ?? "```";
+      const marker = fence[1] ?? fence[3] ?? "```";
+      const lang = (fence[2] ?? fence[4] ?? "").trim().split(/\s+/)[0] ?? "";
       const body: string[] = [];
       i += 1;
       while (i < lines.length && !isClosingFence(at(i), marker)) {
@@ -201,7 +279,7 @@ function parseBlocks(text: string, depth = 0): Block[] {
         i += 1;
       }
       i += 1;
-      blocks.push({ type: "code", lang: fence[2] ?? "", code: body.join("\n") });
+      blocks.push({ type: "code", lang, code: body.join("\n") });
       continue;
     }
 
@@ -315,6 +393,12 @@ function renderInline(nodes: Inline[]): JSX.Element {
   });
 }
 
+/** Integer heading offset; fractional values truncate and non-finite ones fall back to 2. */
+function normalizeHeadingOffset(raw: number | undefined): number {
+  const offset = raw ?? 2;
+  return Number.isFinite(offset) ? Math.trunc(offset) : 2;
+}
+
 function renderBlocks(blocks: Block[], headingOffset: number): JSX.Element {
   return blocks.map((block) => {
     switch (block.type) {
@@ -367,7 +451,7 @@ function renderBlocks(blocks: Block[], headingOffset: number): JSX.Element {
 export function Markdown(props: MarkdownProps): JSX.Element {
   return (
     <div class={cn("space-y-2 break-words text-sm", props.class)}>
-      {renderBlocks(parseBlocks(props.text), props.headingOffset ?? 2)}
+      {renderBlocks(parseBlocks(props.text), normalizeHeadingOffset(props.headingOffset))}
     </div>
   );
 }

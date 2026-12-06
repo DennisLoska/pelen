@@ -54,16 +54,28 @@ function UserMessage(props: ChatMessageProps): JSX.Element {
 function AssistantMessage(props: ChatMessageProps): JSX.Element {
   const [copied, setCopied] = createSignal(false);
   let resetTimer: ReturnType<typeof setTimeout> | undefined;
-  onCleanup(() => clearTimeout(resetTimer));
+  let disposed = false;
+  onCleanup(() => {
+    disposed = true;
+    clearTimeout(resetTimer);
+  });
   const text = (): string => messageText(props.message);
 
-  const copy = (): void => {
+  // Reports the copy and shows feedback only once the clipboard write succeeded.
+  const copy = async (): Promise<void> => {
     const value = text();
-    const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
+    const clipboard = (globalThis as { navigator?: { clipboard?: Partial<Clipboard> } }).navigator?.clipboard;
+    if (typeof clipboard?.writeText !== "function") {
+      return;
+    }
     try {
-      void clipboard?.writeText(value)?.catch(() => undefined);
+      await clipboard.writeText(value);
     } catch {
-      // Clipboard access can throw synchronously in insecure contexts; ignore.
+      // Denied, insecure context or unavailable: no success feedback.
+      return;
+    }
+    if (disposed) {
+      return;
     }
     props.onCopy?.(value);
     setCopied(true);
@@ -128,13 +140,17 @@ function AssistantMessage(props: ChatMessageProps): JSX.Element {
           <button
             type="button"
             aria-label="Copy message"
-            onClick={copy}
+            data-copied={copied() ? "true" : undefined}
+            onClick={() => void copy()}
             class="inline-flex size-7 items-center justify-center rounded-md hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Show when={copied()} fallback={<IconCopy size={14} />}>
               <IconCheck size={14} />
             </Show>
           </button>
+          <span class="sr-only" aria-live="polite">
+            {copied() ? "Copied" : ""}
+          </span>
         </div>
       </Show>
     </div>

@@ -1,4 +1,4 @@
-import { children, createSignal, Show, type JSX } from "solid-js";
+import { children, createEffect, createSignal, Show, type JSX } from "solid-js";
 import { cn } from "../cn.js";
 import { IconArrowUp, IconMic, IconPaperclip, IconSquare } from "../icons.js";
 import { IconButton } from "../primitives/icon-button.js";
@@ -84,6 +84,16 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     el.style.height = `${Math.min(el.scrollHeight, MAX_TEXTAREA_HEIGHT)}px`;
   };
 
+  // Keep the DOM value and height in sync with the effective text, so initial
+  // content and external controlled updates also autogrow.
+  createEffect(() => {
+    const value = text();
+    if (textareaEl && textareaEl.value !== value) {
+      textareaEl.value = value;
+    }
+    autosize();
+  });
+
   const submit = (): void => {
     if (!canSend()) {
       return;
@@ -113,11 +123,20 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
   };
 
   const onInput: JSX.EventHandler<HTMLTextAreaElement, InputEvent> = (e) => {
-    const value = e.currentTarget.value;
+    const el = e.currentTarget;
+    const value = el.value;
     if (props.value === undefined) {
       setInternal(value);
+      props.onInput?.(value);
+    } else {
+      props.onInput?.(value);
+      // The browser already changed the DOM; when the parent rejects or clamps
+      // the change, `props.value` may be unchanged and Solid would not re-apply
+      // it, so restore it here to keep what is shown equal to what is sent.
+      if (el.value !== props.value) {
+        el.value = props.value;
+      }
     }
-    props.onInput?.(value);
     autosize();
   };
 
@@ -138,7 +157,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
           {...(props.onRemoveAttachment ? { onRemove: props.onRemoveAttachment } : {})}
         />
       </Show>
-      <div class="flex items-end gap-1.5 rounded-2xl border border-input bg-card px-2 py-1.5">
+      <div class="flex items-end gap-1.5 rounded-2xl border border-input bg-card px-2 py-1.5 focus-within:ring-2 focus-within:ring-ring">
         <Show when={props.allowAttachments || props.onAttach}>
           <IconButton
             label="Attach files"

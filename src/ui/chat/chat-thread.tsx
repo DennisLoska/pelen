@@ -1,4 +1,4 @@
-import { children, createEffect, createSignal, For, Show, untrack, type JSX } from "solid-js";
+import { children, createEffect, createSignal, For, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import type { UiMessage } from "../../chat/index.js";
 import { cn } from "../cn.js";
 import { ChatMessage, type ChatMessageProps } from "./chat-message.js";
@@ -21,19 +21,19 @@ export interface ChatThreadProps {
 /** Distance from the bottom (px) within which the thread keeps following new content. */
 const STICK_THRESHOLD = 32;
 
-/** Tracks everything that can grow the last message while streaming. */
-function trackLastMessage(messages: UiMessage[]): void {
-  const last = messages[messages.length - 1];
-  if (!last) {
-    return;
-  }
-  void last.status;
-  const lastPart = last.parts[last.parts.length - 1];
-  if (lastPart?.type === "tool") {
-    void lastPart.status;
-    void lastPart.summary;
-  } else if (lastPart) {
-    void lastPart.text.length;
+/** Tracks everything in any message that can change the thread's height. */
+function trackMessages(messages: UiMessage[]): void {
+  for (const message of messages) {
+    void message.status;
+    void message.error;
+    for (const part of message.parts) {
+      if (part.type === "tool") {
+        void part.status;
+        void part.summary;
+      } else {
+        void part.text.length;
+      }
+    }
   }
 }
 
@@ -45,6 +45,7 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
   const [stick, setStick] = createSignal(true);
   const emptyState = children(() => props.emptyState);
   let logEl: HTMLDivElement | undefined;
+  let contentEl: HTMLDivElement | undefined;
 
   const scrollToBottom = (): void => {
     if (logEl) {
@@ -63,10 +64,25 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
 
   createEffect(() => {
     void props.messages.length;
-    trackLastMessage(props.messages);
+    trackMessages(props.messages);
     if (untrack(stick)) {
       scrollToBottom();
     }
+  });
+
+  // Layout growth that no message field reflects (expanded tool details,
+  // images, fonts) still keeps the thread pinned while the user is at the bottom.
+  onMount(() => {
+    if (typeof ResizeObserver !== "function" || !contentEl) {
+      return;
+    }
+    const observer = new ResizeObserver(() => {
+      if (untrack(stick)) {
+        scrollToBottom();
+      }
+    });
+    observer.observe(contentEl);
+    onCleanup(() => observer.disconnect());
   });
 
   return (
@@ -80,22 +96,24 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
         onScroll={onScroll}
         class="flex-1 overflow-y-auto"
       >
-        <Show
-          when={props.messages.length > 0 || emptyState() == null}
-          fallback={emptyState()}
-        >
-          <div class="flex flex-col gap-4 p-4">
-            <For each={props.messages}>
-              {(message) => (
-                <ChatMessage
-                  message={message}
-                  {...(props.onRetry ? { onRetry: props.onRetry } : {})}
-                  {...(props.renderContent ? { renderContent: props.renderContent } : {})}
-                />
-              )}
-            </For>
-          </div>
-        </Show>
+        <div ref={(el) => (contentEl = el)}>
+          <Show
+            when={props.messages.length > 0 || emptyState() == null}
+            fallback={emptyState()}
+          >
+            <div class="flex flex-col gap-4 p-4">
+              <For each={props.messages}>
+                {(message) => (
+                  <ChatMessage
+                    message={message}
+                    {...(props.onRetry ? { onRetry: props.onRetry } : {})}
+                    {...(props.renderContent ? { renderContent: props.renderContent } : {})}
+                  />
+                )}
+              </For>
+            </div>
+          </Show>
+        </div>
       </div>
       <Show when={!stick() && props.messages.length > 0}>
         <button

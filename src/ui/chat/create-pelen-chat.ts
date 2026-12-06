@@ -47,7 +47,9 @@ export interface PelenChat {
   stop(): void;
   /**
    * Regenerates the latest assistant turn by re-sending the most recent user
-   * message with `regenerate: true`, without duplicating it. When `messageId`
+   * message without duplicating it: with `regenerate: true` once the server
+   * acknowledged that turn (via a `session` event or loaded history), or as a
+   * plain resubmission when the turn failed before acknowledgement. When `messageId`
    * is omitted, targets the latest assistant reply after the last user message;
    * when provided, must match the latest user message or a reply after it
    * (unknown or historical ids are a no-op so client and server history stay
@@ -105,6 +107,23 @@ export function createPelenChat(opts: CreatePelenChatOptions): PelenChat {
   let generation = 0;
   let active: AbortController | undefined;
 
+  // User turns the server has acknowledged (a `session` event arrived for
+  // them, or they came from a persisted session). Only those may be
+  // regenerated; an unacknowledged turn is resubmitted instead.
+  const acknowledgedTurns = new Set<string>();
+  const acknowledgeHistory = (sessionId: string | undefined, messages: readonly UiMessage[]): void => {
+    acknowledgedTurns.clear();
+    if (sessionId === undefined) {
+      return;
+    }
+    for (const m of messages) {
+      if (m.role === "user") {
+        acknowledgedTurns.add(m.id);
+      }
+    }
+  };
+  acknowledgeHistory(opts.sessionId, opts.initialMessages ?? []);
+
   const dispatch = (input: ChatEvent | ChatAction): void => {
     setState(reconcile(reduceChat(unwrap(state), input)));
   };
@@ -118,26 +137,52 @@ export function createPelenChat(opts: CreatePelenChatOptions): PelenChat {
 
   const isBusy = (): boolean => active !== undefined || state.status === "streaming";
 
-  const run = async (req: ChatRequest): Promise<void> => {
+  const run = async (req: ChatRequest, turnId: string): Promise<void> => {
     const runId = ++generation;
     const controller = new AbortController();
     active = controller;
     const { signal } = controller;
-    const aborted = new Promise<null>((resolve) => {
-      signal.addEventListener("abort", () => resolve(null), { once: true });
-    });
     const iterator = streamChat(req, { transport: opts.transport, signal })[Symbol.asyncIterator]();
+
+    // Resolves with the next event, or `null` once aborted, so stop()/reset()/
+    // disposal settle `send()` promptly even when a transport ignores the
+    // signal. The abort listener lives only for one step: O(1) memory however
+    // long the stream runs.
+    const nextOrAbort = (): Promise<IteratorResult<ChatEvent> | null> =>
+      new Promise((resolve, reject) => {
+        if (signal.aborted) {
+          resolve(null);
+          return;
+        }
+        const onAbort = (): void => resolve(null);
+        signal.addEventListener("abort", onAbort, { once: true });
+        iterator.next().then(
+          (result) => {
+            signal.removeEventListener("abort", onAbort);
+            resolve(result);
+          },
+          (error: unknown) => {
+            signal.removeEventListener("abort", onAbort);
+            reject(error);
+          },
+        );
+      });
+
+    let finished = false;
     try {
       for (;;) {
-        // Race against abort so stop()/reset()/disposal settle `send()` promptly
-        // even when a transport ignores the abort signal.
-        const next = iterator.next();
-        next.catch(() => undefined);
-        const result = await Promise.race([next, aborted]);
-        if (result === null || result.done || runId !== generation) {
+        const result = await nextOrAbort();
+        if (result === null || runId !== generation) {
+          break;
+        }
+        if (result.done) {
+          finished = true;
           break;
         }
         const event = result.value;
+        if (event.type === "session") {
+          acknowledgedTurns.add(turnId);
+        }
         dispatch(event);
         if (event.type === "session") {
           opts.onSession?.(event.sessionId);
@@ -153,8 +198,12 @@ export function createPelenChat(opts: CreatePelenChatOptions): PelenChat {
         if (state.status === "streaming") {
           dispatch({ type: "abort" });
         }
-      } else {
-        // Detach from a superseded stream without awaiting a possibly hung transport.
+      }
+      if (!finished) {
+        // Premature exit (abort, supersession or a throwing callback): signal
+        // the transport and close the stream without awaiting a possibly hung
+        // transport.
+        controller.abort();
         void iterator.return?.(undefined).catch(() => undefined);
       }
     }
@@ -178,7 +227,7 @@ export function createPelenChat(opts: CreatePelenChatOptions): PelenChat {
       ...(state.sessionId !== undefined ? { sessionId: state.sessionId } : {}),
       message: { content: text, ...(attachments !== undefined ? { attachments } : {}) },
       clientMessageId: id,
-    });
+    }, id);
   };
 
   const stop = (): void => {
@@ -229,22 +278,30 @@ export function createPelenChat(opts: CreatePelenChatOptions): PelenChat {
     if (firstRemoved) {
       dispatch({ type: "truncate_from", messageId: firstRemoved.id });
     }
+    // Only a turn the server acknowledged can be regenerated; otherwise the
+    // failed turn is resubmitted as-is (the local user message is reused).
+    const regenerate = state.sessionId !== undefined && acknowledgedTurns.has(clientMessageId);
     setState("status", "streaming");
-    await run({
-      ...(state.sessionId !== undefined ? { sessionId: state.sessionId } : {}),
-      message: { content, ...(attachments !== undefined ? { attachments } : {}) },
-      regenerate: true,
+    await run(
+      {
+        ...(state.sessionId !== undefined ? { sessionId: state.sessionId } : {}),
+        message: { content, ...(attachments !== undefined ? { attachments } : {}) },
+        ...(regenerate ? { regenerate: true } : {}),
+        clientMessageId,
+      },
       clientMessageId,
-    });
+    );
   };
 
   const reset = (): void => {
     invalidate();
+    acknowledgedTurns.clear();
     dispatch({ type: "reset" });
   };
 
   const loadSession = (id: string, messages: UiMessage[]): void => {
     invalidate();
+    acknowledgeHistory(id, messages);
     dispatch({ type: "load", sessionId: id, messages });
   };
 

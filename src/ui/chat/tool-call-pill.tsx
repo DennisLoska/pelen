@@ -12,13 +12,22 @@ export interface ToolCallPillProps {
   class?: string;
 }
 
+/** Stringifies a value, never throwing (null-prototype or hostile `toString`/`Symbol.toPrimitive`). */
+function safeString(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    return "[unserializable]";
+  }
+}
+
 /** Pretty-prints tool arguments, tolerating circular or unserializable values. */
 function formatArgs(args: unknown): string {
   try {
     const json = JSON.stringify(args, null, 2);
-    return json === undefined ? String(args) : json;
+    return json === undefined ? safeString(args) : json;
   } catch {
-    return String(args);
+    return safeString(args);
   }
 }
 

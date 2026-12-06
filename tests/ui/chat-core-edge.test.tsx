@@ -44,11 +44,14 @@ describe("createPelenChat edge cases", () => {
     let n = 0;
     const seen: string[] = [];
     let labelDuringStream: () => string | undefined = () => undefined;
+    let observedLabel: string | undefined;
     const transport = async function* (req: ChatRequest): AsyncIterable<ChatEvent> {
       seen.push(req.sessionId ?? "none", req.clientMessageId ?? "");
       yield { type: "session", sessionId: "s9", messageId: "a1" };
       yield { type: "status", phase: "thinking", label: "Thinking hard" };
-      expect(labelDuringStream()).toBe("Thinking hard");
+      // Captured here and asserted outside: a throw inside the transport would be
+      // swallowed by streamChat's error handling.
+      observedLabel = labelDuringStream();
       yield { type: "delta", text: "ok" };
       yield { type: "done", finishReason: "stop" };
     };
@@ -57,6 +60,7 @@ describe("createPelenChat edge cases", () => {
     labelDuringStream = chat.statusLabel;
     expect(chat.sessionId()).toBe("s9");
     await chat.send("hello");
+    expect(observedLabel).toBe("Thinking hard");
     expect(seen).toEqual(["s9", "id-1"]);
     expect(chat.messages().map((m) => m.id)).toEqual(["old", "id-1", "a1"]);
     expect(chat.statusLabel()).toBeUndefined();
@@ -280,7 +284,7 @@ describe("ToolCallPill, AttachmentStrip and ChatMessage edge cases", () => {
     expect(screen.queryByRole("button", { name: /Remove/ })).toBeNull();
   });
 
-  it("renders user attachments, streaming, aborted states and tolerates missing or failing clipboards", () => {
+  it("renders user attachments, streaming, aborted states and suppresses copy feedback for missing or failing clipboards", async () => {
     const base = { createdAt: 0 };
     const { container } = render(() => (
       <>
@@ -297,18 +301,34 @@ describe("ToolCallPill, AttachmentStrip and ChatMessage edge cases", () => {
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     expect(container.querySelectorAll("button[aria-label='Copy message']")).toHaveLength(1);
 
-    vi.useFakeTimers();
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     try {
-      Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
-      const copyButton = screen.getByRole("button", { name: "Copy message" });
-      fireEvent.click(copyButton);
-      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => { throw new Error("denied"); } } });
-      fireEvent.click(copyButton);
-      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => Promise.reject(new Error("denied")) } });
-      fireEvent.click(copyButton);
-      vi.advanceTimersByTime(2000);
+      const onCopy = vi.fn();
+      const { unmount } = render(() => (
+        <ChatMessage message={{ ...base, id: "c", role: "assistant", parts: [{ type: "text", text: "copy" }], status: "done" }} onCopy={onCopy} />
+      ));
+      const copyButtons = screen.getAllByRole("button", { name: "Copy message" });
+      const copyButton = copyButtons[copyButtons.length - 1]!;
+      const clipboards = [
+        undefined,
+        { writeText: () => { throw new Error("denied"); } },
+        { writeText: () => Promise.reject(new Error("denied")) },
+      ];
+      for (const clipboard of clipboards) {
+        Object.defineProperty(navigator, "clipboard", { configurable: true, value: clipboard });
+        fireEvent.click(copyButton);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(onCopy).not.toHaveBeenCalled();
+        expect(copyButton).not.toHaveAttribute("data-copied");
+        expect(screen.queryByText("Copied")).toBeNull();
+      }
+      unmount();
     } finally {
-      vi.useRealTimers();
+      if (original) {
+        Object.defineProperty(navigator, "clipboard", original);
+      } else {
+        delete (navigator as { clipboard?: unknown }).clipboard;
+      }
     }
   });
 });
