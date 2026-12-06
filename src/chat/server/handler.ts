@@ -194,6 +194,41 @@ function internalError(): SafeChatError {
   return { code: "internal", message: SAFE_CHAT_ERROR_MESSAGES.internal, retryable: false };
 }
 
+function stableSerialize(value: unknown, seen: WeakSet<object>): string {
+  if (value === null || typeof value !== "object") {
+    return typeof value === "bigint" ? `${value}n` : (JSON.stringify(value) ?? String(value));
+  }
+  if (seen.has(value)) return '"[Circular]"';
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return `[${value.map((item) => (item === undefined ? "null" : stableSerialize(item, seen))).join(",")}]`;
+    }
+    const record = value as Record<string, unknown>;
+    const entries = Object.keys(record)
+      .sort()
+      .flatMap((key) => (record[key] === undefined ? [] : [`${JSON.stringify(key)}:${stableSerialize(record[key], seen)}`]));
+    return `{${entries.join(",")}}`;
+  } finally {
+    seen.delete(value);
+  }
+}
+
+function sessionLockKey(ctx: unknown, sessionId: string): string {
+  if (ctx === undefined || ctx === null) {
+    return `anon:${sessionId}`;
+  }
+  const t = typeof ctx;
+  if (t === "string" || t === "number" || t === "boolean") {
+    return `prim:${t}:${JSON.stringify(ctx)}:${sessionId}`;
+  }
+  try {
+    return `obj:${stableSerialize(ctx, new WeakSet())}:${sessionId}`;
+  } catch {
+    return `raw:${String(ctx)}:${sessionId}`;
+  }
+}
+
 /**
  * Creates a Fetch-standard Chat Handler: `(req: Request) => Promise<Response>` streaming Chat
  * Events over SSE from a `pelen/ai` Router with a bounded Tool Loop.
@@ -208,7 +243,7 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
   if (!Number.isInteger(maxToolSteps) || maxToolSteps < 0) {
     throw new RangeError("maxToolSteps must be a non-negative integer");
   }
-  /** Session IDs with a turn in flight; a session is mutated by at most one request at a time. */
+  /** Principal + session ID keys with a turn in flight; a session is mutated by at most one request at a time. */
   const activeSessions = new Set<string>();
 
   const reportError = (err: unknown, ctx: Ctx): void => {
@@ -301,11 +336,11 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
       });
     }
 
-    let lockedSessionId: string | undefined;
+    let lockedKey: string | undefined;
     const releaseSession = (): void => {
-      if (lockedSessionId !== undefined) {
-        activeSessions.delete(lockedSessionId);
-        lockedSessionId = undefined;
+      if (lockedKey !== undefined) {
+        activeSessions.delete(lockedKey);
+        lockedKey = undefined;
       }
     };
     let streaming = false;
@@ -318,7 +353,8 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
       try {
         if (chatRequest.sessionId !== undefined) {
           const requestedId = chatRequest.sessionId;
-          if (activeSessions.has(requestedId)) {
+          const lockKey = sessionLockKey(ctx, requestedId);
+          if (activeSessions.has(lockKey)) {
             // Only reveal the in-flight turn to a principal that can see the session.
             const visible = await store.load(ctx, requestedId);
             if (visible === null) {
@@ -326,8 +362,8 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
             }
             return jsonError(409, { code: "bad_request", message: HTTP_MESSAGES.busy, retryable: true });
           }
-          activeSessions.add(requestedId);
-          lockedSessionId = requestedId;
+          activeSessions.add(lockKey);
+          lockedKey = lockKey;
           const loaded = await store.load(ctx, requestedId);
           if (loaded === null) {
             return badRequest(404, HTTP_MESSAGES.notFound);
@@ -336,8 +372,9 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
           history = loaded;
         } else {
           sessionId = (await store.create(ctx)).id;
-          activeSessions.add(sessionId);
-          lockedSessionId = sessionId;
+          const lockKey = sessionLockKey(ctx, sessionId);
+          activeSessions.add(lockKey);
+          lockedKey = lockKey;
           history = [];
         }
         system = typeof opts.system === "function" ? await opts.system(ctx) : opts.system;
@@ -369,13 +406,13 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
         ...(opts.heartbeatMs !== undefined ? { heartbeatMs: opts.heartbeatMs } : {}),
         async onStream(writer) {
           const produced: StoredChatMessage[] = [];
-          const messageId = newId();
           try {
             if (writer.signal.aborted) {
               // The client left before anything was persisted: leave the session untouched.
               writer.send({ type: "aborted" });
               return;
             }
+            const messageId = newId();
             let messages: StoredChatMessage[];
             if (regenerate) {
               if (keepCount < history.length) {

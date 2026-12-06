@@ -132,6 +132,110 @@ describe("createChatHandler concurrent session turns", () => {
     expect(res.status).toBe(200);
     await readSSE(res);
   });
+
+  it("scopes in-flight session locks by principal and sessionId", async () => {
+    type Principal = { userId: string; role: string };
+    const buckets = new Map<string, StoredChatMessage[]>([
+      ["alice:shared-id", []],
+      ["bob:shared-id", []],
+    ]);
+    const store: ChatSessionStore<Principal> = {
+      async create(ctx) {
+        buckets.set(`${ctx.userId}:shared-id`, []);
+        return { id: "shared-id" };
+      },
+      async load(ctx, id) {
+        const list = buckets.get(`${ctx.userId}:${id}`);
+        return list ? [...list] : null;
+      },
+      async append(ctx, id, messages) {
+        const list = buckets.get(`${ctx.userId}:${id}`);
+        if (list) list.push(...messages);
+      },
+      async truncate(ctx, id, keepCount) {
+        const list = buckets.get(`${ctx.userId}:${id}`);
+        if (list) list.length = keepCount;
+      },
+      async list(ctx) {
+        const list = buckets.get(`${ctx.userId}:shared-id`);
+        return list ? [{ id: "shared-id", title: "Shared", updatedAt: 1, messageCount: list.length }] : [];
+      },
+    };
+
+    let releaseAlice!: () => void;
+    const aliceGate = new Promise<void>((resolve) => { releaseAlice = resolve; });
+    let aliceStarted!: () => void;
+    const aliceInTurn = new Promise<void>((resolve) => { aliceStarted = resolve; });
+    const adapter: RouterStreamAdapter = async (input) => {
+      const last = input.messages.at(-1)?.content ?? "";
+      if (last === "from-alice") {
+        aliceStarted();
+        await aliceGate;
+      }
+      input.onText(`echo:${last}`);
+      return turn({ text: `echo:${last}` });
+    };
+
+    const h = createChatHandler<Principal>({
+      router: fakeRouter,
+      store,
+      streamAdapter: adapter,
+      authorize: (r) => {
+        const user = r.headers.get("x-user");
+        if (user === "alice-reordered") {
+          return { role: "member", userId: "alice" };
+        }
+        return user ? { userId: user, role: "member" } : null;
+      },
+      heartbeatMs: 0,
+    });
+
+    const aliceRes = await h(post({ sessionId: "shared-id", message: { content: "from-alice" } }, { headers: { "x-user": "alice" } }));
+    expect(aliceRes.status).toBe(200);
+    await aliceInTurn;
+
+    // Same principal with reordered keys still collides with 409.
+    const samePrincipal = await h(
+      post({ sessionId: "shared-id", message: { content: "dupe" } }, { headers: { "x-user": "alice-reordered" } }),
+    );
+    expect(samePrincipal.status).toBe(409);
+
+    // Distinct principal with the same sessionId runs concurrently without colliding.
+    const bobRes = await h(post({ sessionId: "shared-id", message: { content: "from-bob" } }, { headers: { "x-user": "bob" } }));
+    expect(bobRes.status).toBe(200);
+    const bobEvents = await readSSE(bobRes);
+    expect(bobEvents.at(-1)).toMatchObject({ type: "done" });
+
+    releaseAlice();
+    const aliceEvents = await readSSE(aliceRes);
+    expect(aliceEvents.at(-1)).toMatchObject({ type: "done" });
+  });
+
+  it("releases the session lock when idFactory throws", async () => {
+    const store = memorySessionStore();
+    const { id: sessionId } = await store.create(undefined);
+    let calls = 0;
+    const h = createChatHandler({
+      router: fakeRouter,
+      store,
+      streamAdapter: fakeAdapter([turn()]).adapter,
+      idFactory: () => {
+        calls += 1;
+        if (calls === 1) throw new Error("id factory exploded");
+        return `id-${calls}`;
+      },
+      heartbeatMs: 0,
+    });
+
+    const first = await h(post({ sessionId, message: { content: "first" } }));
+    const firstEvents = await readSSE(first);
+    expect(firstEvents.at(-1)).toMatchObject({ type: "error" });
+
+    const second = await h(post({ sessionId, message: { content: "second" } }));
+    expect(second.status).toBe(200);
+    const secondEvents = await readSSE(second);
+    expect(secondEvents.at(-1)).toMatchObject({ type: "done" });
+  });
 });
 
 describe("createChatHandler already-aborted requests", () => {
