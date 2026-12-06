@@ -29,7 +29,9 @@
     "sse"
   ],
   "type": "module",
-  "sideEffects": ["*.css"],
+  "sideEffects": [
+    "*.css"
+  ],
   "engines": {
     "node": ">=22.13.0"
   },
@@ -63,6 +65,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "eslint .",
     "test": "npm run build && vitest run",
+    "test:bun": "npm run build && vitest run --project node",
     "test:watch": "npm run build && vitest",
     "test:coverage": "npm run build && vitest run --coverage",
     "build": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\" && tsc -p tsconfig.build.json && node scripts/build-themes.mjs",
@@ -78,6 +81,7 @@
     "@types/node": "^22.20.7",
     "@vitest/coverage-v8": "^5.1.2",
     "eslint": "^10.16.0",
+    "jsdom": "^31.0.1",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.74.0",
     "vitest": "^5.1.2"

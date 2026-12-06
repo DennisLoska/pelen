@@ -83,7 +83,7 @@ jobs:
         run: npm pack --dry-run
 
       - name: Test under Bun runtime
-        run: bun --bun run test
+        run: bun --bun run test:bun
 
       - name: Verify publishable package (Node + Bun)
         run: npm run verify:package -- --bun
