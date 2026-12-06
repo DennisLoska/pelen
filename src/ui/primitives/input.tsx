@@ -1,0 +1,25 @@
+import { splitProps, type JSX } from "solid-js";
+import { cn } from "../cn.js";
+
+/** Props for {@link Input}. */
+export interface InputProps extends JSX.InputHTMLAttributes<HTMLInputElement> {
+  /** Marks the control invalid (`aria-invalid="true"`) and applies error styling. @default false */
+  invalid?: boolean;
+  /** Additional classes merged onto the `<input>` element. */
+  class?: string;
+}
+
+/** Themed single-line native text input. */
+export function Input(props: InputProps): JSX.Element {
+  const [local, rest] = splitProps(props, ["invalid", "class", "aria-invalid"]);
+  return (
+    <input
+      class={cn(
+        "flex h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-destructive aria-[invalid=true]:focus-visible:ring-destructive",
+        local.class,
+      )}
+      {...rest}
+      aria-invalid={local.invalid ? "true" : local["aria-invalid"]}
+    />
+  );
+}

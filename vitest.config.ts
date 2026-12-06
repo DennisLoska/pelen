@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+import solid from "vite-plugin-solid";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
@@ -27,6 +29,30 @@ export default defineConfig({
           name: "dom",
           environment: "jsdom",
           include: ["tests/**/*.dom.test.ts"],
+        },
+      },
+      {
+        extends: true,
+        plugins: [solid()],
+        resolve: {
+          conditions: ["development", "browser"],
+          alias: [
+            {
+              find: /^pelen\/(themes|chat)$/,
+              replacement: fileURLToPath(new URL("./dist/$1/index.js", import.meta.url)),
+            },
+          ],
+        },
+        test: {
+          name: "ui",
+          environment: "jsdom",
+          include: ["tests/ui/**/*.test.tsx"],
+          setupFiles: ["tests/ui/setup.ts"],
+          server: {
+            deps: {
+              inline: [/solid-js/, /@kobalte\/core/],
+            },
+          },
         },
       },
     ],

@@ -25,6 +25,10 @@ const REQUIRED_FILES = [
   "dist/chat/index.d.ts",
   "dist/chat/server/index.js",
   "dist/chat/server/index.d.ts",
+  "dist/ui/index.jsx",
+  "dist/ui/index.js",
+  "dist/ui/index.d.ts",
+  "dist/ui/tailwind.css",
   "README.md",
   "LICENSE",
   "package.json",
@@ -45,7 +49,20 @@ const ALLOWED_DIST_EXTENSIONS = [".d.ts.map", ".js.map", ".d.ts", ".js"];
 const ALLOWED_STATIC_DIST_FILES = new Set([
   "dist/themes/themes.css",
   "dist/themes/tailwind.css",
+  "dist/ui/index.jsx",
+  "dist/ui/index.jsx.map",
+  "dist/ui/index.js",
+  "dist/ui/index.js.map",
+  "dist/ui/tailwind.css",
 ]);
+
+// `pelen/ui` ships as one bundle (above); per-module files are declarations only.
+const UI_DIST_PREFIX = "ui/";
+const UI_ALLOWED_DIST_EXTENSIONS = [".d.ts.map", ".d.ts"];
+
+// Entry Points that must stay free of Optional UI Peers.
+const NON_UI_DIST_DIRS = ["ai", "themes", "chat"];
+const UI_PEER_IMPORT = /["'](?:solid-js|@kobalte\/core)(?:\/[^"']*)?["']/;
 
 async function collectSrcModules(dir, prefix = "", modules = new Set()) {
   const entries = await readdir(dir, { withFileTypes: true });
@@ -53,8 +70,8 @@ async function collectSrcModules(dir, prefix = "", modules = new Set()) {
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
     if (entry.isDirectory()) {
       await collectSrcModules(join(dir, entry.name), rel, modules);
-    } else if (entry.isFile() && entry.name.endsWith(".ts") && !entry.name.endsWith(".d.ts")) {
-      modules.add(rel.slice(0, -".ts".length));
+    } else if (entry.isFile() && /\.tsx?$/.test(entry.name) && !entry.name.endsWith(".d.ts")) {
+      modules.add(rel.replace(/\.tsx?$/, ""));
     }
   }
   return modules;
@@ -69,12 +86,58 @@ function isValidDistPath(filePath, srcModules) {
     return true;
   }
   const relPath = normalized.slice("dist/".length);
-  const ext = ALLOWED_DIST_EXTENSIONS.find((suffix) => relPath.endsWith(suffix));
+  const allowedExtensions = relPath.startsWith(UI_DIST_PREFIX)
+    ? UI_ALLOWED_DIST_EXTENSIONS
+    : ALLOWED_DIST_EXTENSIONS;
+  const ext = allowedExtensions.find((suffix) => relPath.endsWith(suffix));
   if (!ext) {
     return false;
   }
   const moduleStem = relPath.slice(0, -ext.length);
   return srcModules.has(moduleStem);
+}
+
+async function collectJsFiles(dir, files = []) {
+  const entries = await readdir(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      await collectJsFiles(full, files);
+    } else if (entry.isFile() && entry.name.endsWith(".js")) {
+      files.push(full);
+    }
+  }
+  return files;
+}
+
+async function verifyDistBoundaries() {
+  const distDir = join(repoRoot, "dist");
+  const offenders = [];
+  for (const sub of NON_UI_DIST_DIRS) {
+    for (const file of await collectJsFiles(join(distDir, sub))) {
+      if (UI_PEER_IMPORT.test(await readFile(file, "utf8"))) {
+        offenders.push(file.slice(repoRoot.length + 1));
+      }
+    }
+  }
+  const rootEntry = join(distDir, "index.js");
+  if (UI_PEER_IMPORT.test(await readFile(rootEntry, "utf8"))) {
+    offenders.push("dist/index.js");
+  }
+  if (offenders.length > 0) {
+    throw new Error(`Non-UI Entry Points import Optional UI Peers: ${offenders.join(", ")}`);
+  }
+
+  for (const bundle of ["dist/ui/index.jsx", "dist/ui/index.js"]) {
+    const source = await readFile(join(repoRoot, bundle), "utf8");
+    if (/from\s*["']\.\.?\//.test(source) || /import\(\s*["']\.\.?\//.test(source)) {
+      throw new Error(`${bundle} must not contain relative imports`);
+    }
+    if (!/from\s*["']pelen\/themes["']/.test(source)) {
+      throw new Error(`${bundle} must import the shared "pelen/themes" runtime`);
+    }
+  }
+  console.log("Verified dist/ boundaries (no UI peers outside dist/ui, shared pelen/themes runtime).");
 }
 
 function isForbiddenPath(filePath) {
@@ -432,6 +495,7 @@ async function main() {
   const consumerDir = join(workDir, "consumer");
 
   try {
+    await verifyDistBoundaries();
     await mkdir(packDir, { recursive: true });
     await mkdir(consumerDir, { recursive: true });
 
