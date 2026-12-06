@@ -162,9 +162,8 @@ export function initTheme(opts: InitThemeOptions = {}): () => void {
 
   const mql = getMediaQueryList();
   const resolved = resolveTheme(preference, getPrefersDark(mql));
-  runtime.state = { preference, resolved };
   runtime.initialized = true;
-  applyTheme(runtime.root, resolved);
+  updateState(preference, resolved);
 
   if (mql && typeof mql.addEventListener === "function") {
     const handleMediaChange = (event: MediaQueryListEvent) => {
@@ -183,6 +182,17 @@ export function initTheme(opts: InitThemeOptions = {}): () => void {
   }
 
   const handleStorage = (event: StorageEvent) => {
+    if (event.storageArea !== null) {
+      let storage: Storage;
+      try {
+        storage = window.localStorage;
+      } catch {
+        return;
+      }
+      if (event.storageArea !== storage) {
+        return;
+      }
+    }
     if (event.key !== runtime.storageKey) {
       return;
     }
@@ -219,6 +229,7 @@ export function getTheme(): ThemeState {
   if (!hasDom()) {
     return { ...SSR_DEFAULT_STATE };
   }
+  ensureInitialized();
   return {
     preference: runtime.state.preference,
     resolved: runtime.state.resolved,

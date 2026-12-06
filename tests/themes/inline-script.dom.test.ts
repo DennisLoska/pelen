@@ -124,7 +124,19 @@ describe("theme pre-paint script", () => {
   it("is safe to embed in a script tag and starts with its guarded wrapper", () => {
     expect(THEME_INLINE_SCRIPT).not.toMatch(/<\/script/i);
     expect(THEME_INLINE_SCRIPT.startsWith("(function(){try{")).toBe(true);
-    const escaped = themeInlineScript({ storageKey: "</script><script>alert(1)</script>" });
+    const maliciousKey = "<!--</script><script>";
+    const escaped = themeInlineScript({ storageKey: maliciousKey });
     expect(escaped).not.toMatch(/<\/script/i);
+    expect(escaped).not.toContain("<!--");
+    expect(escaped).not.toMatch(/<script/i);
+    expect(escaped).toContain("\\u003c!--\\u003c/script\\u003e\\u003cscript\\u003e");
+    const withoutJsComparisons = escaped.replace("i<k.length", "").replace(">=0", "");
+    expect(withoutJsComparisons).not.toContain("<");
+    expect(withoutJsComparisons).not.toContain(">");
+
+    localStorage.setItem(maliciousKey, "rose-pine");
+    window.matchMedia = (() => ({ matches: false })) as unknown as typeof window.matchMedia;
+    new Function(escaped)();
+    expect(document.documentElement.dataset.theme).toBe("rose-pine");
   });
 });

@@ -33,10 +33,11 @@ let restoreStorage: (() => void) | undefined;
 
 beforeEach(() => {
   localStorage.clear();
+  fakeMatchMedia(false);
+  initTheme()();
   document.documentElement.removeAttribute("data-theme");
   document.documentElement.removeAttribute("class");
   document.documentElement.removeAttribute("style");
-  window.matchMedia = (() => fakeMatchMedia(false)) as unknown as typeof window.matchMedia;
 });
 
 afterEach(() => {
@@ -207,5 +208,80 @@ describe("theme runtime", () => {
     window.matchMedia = undefined as unknown as typeof window.matchMedia;
     dispose = initTheme();
     expect(getTheme()).toEqual({ preference: "system", resolved: "light" });
+  });
+
+  it("notifies existing subscribers when initTheme reinitializes with a different theme", () => {
+    dispose = initTheme({ defaultPreference: "light" });
+    const listener = vi.fn();
+    const unsubscribe = subscribeTheme(listener);
+    const customRoot = document.createElement("div");
+
+    dispose = initTheme({
+      storageKey: "reinit-theme",
+      defaultPreference: "rose-pine",
+      root: customRoot,
+    });
+
+    expect(customRoot.dataset.theme).toBe("rose-pine");
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveBeenCalledWith({ preference: "rose-pine", resolved: "rose-pine" });
+    unsubscribe();
+  });
+
+  it("reads persisted storage in getTheme() before explicit initTheme()", () => {
+    localStorage.setItem("pelen-theme", "rose-pine");
+    expect(getTheme()).toEqual({ preference: "rose-pine", resolved: "rose-pine" });
+    expect(document.documentElement.dataset.theme).toBe("rose-pine");
+  });
+
+  it("ignores StorageEvent from unrelated storage areas and handles throwing localStorage", () => {
+    dispose = initTheme({ defaultPreference: "light" });
+    const listener = vi.fn();
+    const unsubscribe = subscribeTheme(listener);
+
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: "pelen-theme",
+        newValue: "rose-pine",
+        storageArea: window.sessionStorage,
+      }),
+    );
+    expect(getTheme()).toEqual({ preference: "light", resolved: "light" });
+    expect(listener).not.toHaveBeenCalled();
+
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: "pelen-theme",
+        newValue: "rose-pine",
+        storageArea: window.localStorage,
+      }),
+    );
+    expect(getTheme()).toEqual({ preference: "rose-pine", resolved: "rose-pine" });
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    const original = Object.getOwnPropertyDescriptor(window, "localStorage");
+    Object.defineProperty(window, "localStorage", {
+      configurable: true,
+      get() {
+        throw new Error("denied");
+      },
+    });
+    restoreStorage = () => {
+      if (original) Object.defineProperty(window, "localStorage", original);
+      else Reflect.deleteProperty(window, "localStorage");
+    };
+
+    expect(() =>
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: "pelen-theme",
+          newValue: "light",
+          storageArea: window.sessionStorage,
+        }),
+      ),
+    ).not.toThrow();
+    expect(getTheme()).toEqual({ preference: "rose-pine", resolved: "rose-pine" });
+    expect(listener).toHaveBeenCalledTimes(1);
+    unsubscribe();
   });
 });
