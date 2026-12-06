@@ -78,6 +78,9 @@ function AssistantMessage(props: ChatMessageProps): JSX.Element {
       return;
     }
     props.onCopy?.(value);
+    if (disposed) {
+      return;
+    }
     setCopied(true);
     clearTimeout(resetTimer);
     resetTimer = setTimeout(() => setCopied(false), COPIED_RESET_MS);

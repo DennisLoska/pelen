@@ -24,6 +24,8 @@ export interface StoredChatMessage {
   toolName?: string;
   /** For `role: "tool"`: whether the tool executed successfully. */
   ok?: boolean;
+  /** For `role: "user"`: optional client-supplied id used to make unacknowledged retries idempotent. */
+  clientMessageId?: string;
   /** For `role: "user"`: attachment references sent with the message. */
   attachments?: ChatAttachmentRef[];
 }

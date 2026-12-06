@@ -194,6 +194,15 @@ function internalError(): SafeChatError {
   return { code: "internal", message: SAFE_CHAT_ERROR_MESSAGES.internal, retryable: false };
 }
 
+function findLastUserIndex(history: readonly StoredChatMessage[]): number {
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    if (history[i]?.role === "user") {
+      return i;
+    }
+  }
+  return -1;
+}
+
 const DEFAULT_LOCK_SCOPE = Symbol("pelen.default-lock");
 
 /**
@@ -373,18 +382,19 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
       }
 
       let keepCount = history.length;
+      let reuseLatestUser = false;
       if (regenerate) {
-        let lastUser = -1;
-        for (let i = history.length - 1; i >= 0; i -= 1) {
-          if (history[i]?.role === "user") {
-            lastUser = i;
-            break;
-          }
-        }
+        const lastUser = findLastUserIndex(history);
         if (lastUser === -1) {
           return badRequest(400, HTTP_MESSAGES.nothingToRegenerate);
         }
         keepCount = lastUser + 1;
+      } else if (chatRequest.clientMessageId !== undefined) {
+        const lastUser = findLastUserIndex(history);
+        if (lastUser !== -1 && history[lastUser]?.clientMessageId === chatRequest.clientMessageId) {
+          reuseLatestUser = true;
+          keepCount = lastUser + 1;
+        }
       }
 
       const response = createSSEResponse({
@@ -401,7 +411,7 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
             }
             const messageId = newId();
             let messages: StoredChatMessage[];
-            if (regenerate) {
+            if (regenerate || reuseLatestUser) {
               if (keepCount < history.length) {
                 await store.truncate(ctx, sessionId, keepCount);
               }
@@ -412,6 +422,9 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
                 role: "user",
                 content: chatRequest.message.content,
                 createdAt: now(),
+                ...(chatRequest.clientMessageId !== undefined
+                  ? { clientMessageId: chatRequest.clientMessageId }
+                  : {}),
                 ...(chatRequest.message.attachments !== undefined
                   ? { attachments: chatRequest.message.attachments }
                   : {}),

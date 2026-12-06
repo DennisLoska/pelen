@@ -87,13 +87,15 @@ describe("createPelenChat retry acknowledgement", () => {
       failBeforeSession,
       () => scriptedReply("second reply", { sessionId: "s1", messageId: "m2" }),
     );
-    const { chat, dispose } = withChat({ transport });
+    let seq = 0;
+    const { chat, dispose } = withChat({ transport, idFactory: () => `u${++seq}` });
     await chat.send("first");
     await chat.send("second");
     expect(chat.status()).toBe("error");
     await chat.retry();
+    expect(requests[1]?.clientMessageId).toBe("u2");
     expect(requests[2]?.regenerate).toBeUndefined();
-    expect(requests[2]).toMatchObject({ sessionId: "s1", message: { content: "second" }, clientMessageId: requests[1]?.clientMessageId });
+    expect(requests[2]).toMatchObject({ sessionId: "s1", message: { content: "second" }, clientMessageId: "u2" });
     expect(chat.messages().filter((m) => m.role === "user")).toHaveLength(2);
     dispose();
   });
@@ -412,6 +414,24 @@ describe("ChatMessage copy feedback", () => {
     resolveWrite();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(onCopy).not.toHaveBeenCalled();
+  });
+
+  it("does not schedule a reset timer when onCopy synchronously unmounts the message", async () => {
+    vi.useFakeTimers();
+    try {
+      setClipboard({ writeText: vi.fn(() => Promise.resolve()) });
+      const onCopy = vi.fn(() => {
+        rendered.unmount();
+      });
+      const rendered = render(() => <ChatMessage message={assistantMsg("a", "copy me")} onCopy={onCopy} />);
+      fireEvent.click(screen.getByRole("button", { name: "Copy message" }));
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(onCopy).toHaveBeenCalledWith("copy me");
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

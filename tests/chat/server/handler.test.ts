@@ -45,4 +45,65 @@ describe("createChatHandler", () => {
     expect(aliceFollowup.status).toBe(200);
     await readSSE(aliceFollowup);
   });
+
+  it("deduplicates an unacknowledged resubmission with the same clientMessageId", async () => {
+    const store = memorySessionStore();
+    const { adapter, calls } = fakeAdapter((i) => {
+      if (i === 0) return turn("reply 1");
+      if (i === 1) throw new Error("transient upstream failure");
+      return turn("reply 2");
+    });
+    const handler = createChatHandler({ router: fakeRouter, store, streamAdapter: adapter, heartbeatMs: 0 });
+
+    const firstEvents = await readSSE(await handler(req(body(undefined, "first", { clientMessageId: "u1" }))));
+    const sessionId = (firstEvents[0] as { sessionId: string }).sessionId;
+
+    // Turn 2 persists user "u2" then fails before the client considers it acknowledged.
+    const failedEvents = await readSSE(await handler(req(body(sessionId, "second", { clientMessageId: "u2" }))));
+    expect(failedEvents.some((e) => e.type === "error")).toBe(true);
+
+    // Client retries without regenerate using the exact same clientMessageId.
+    const retryEvents = await readSSE(await handler(req(body(sessionId, "second", { clientMessageId: "u2" }))));
+    expect(retryEvents.at(-1)).toMatchObject({ type: "done", finishReason: "stop" });
+
+    const stored = await store.load(undefined, sessionId);
+    expect(stored?.map((m) => [m.role, m.content])).toEqual([
+      ["user", "first"],
+      ["assistant", "reply 1"],
+      ["user", "second"],
+      ["assistant", "reply 2"],
+    ]);
+    expect(stored?.filter((m) => m.role === "user" && m.clientMessageId === "u2")).toHaveLength(1);
+    expect(calls[2]?.messages.map((m) => [m.role, m.content])).toEqual([
+      ["user", "first"],
+      ["assistant", "reply 1"],
+      ["user", "second"],
+    ]);
+  });
+
+  it("truncates replies after a matching latest user clientMessageId on resubmission and appends distinct ids", async () => {
+    const store = memorySessionStore();
+    const { adapter } = fakeAdapter([turn("reply 1"), turn("stale reply 2"), turn("fresh reply 2"), turn("reply 3")]);
+    const handler = createChatHandler({ router: fakeRouter, store, streamAdapter: adapter, heartbeatMs: 0 });
+
+    const firstEvents = await readSSE(await handler(req(body(undefined, "first", { clientMessageId: "u1" }))));
+    const sessionId = (firstEvents[0] as { sessionId: string }).sessionId;
+
+    // Turn 2 finishes on the server, simulating a client that dropped before reading the session event.
+    await readSSE(await handler(req(body(sessionId, "second", { clientMessageId: "u2" }))));
+    // Client resubmits "u2" without regenerate.
+    await readSSE(await handler(req(body(sessionId, "second", { clientMessageId: "u2" }))));
+    // Subsequent turn with a new clientMessageId appends normally.
+    await readSSE(await handler(req(body(sessionId, "third", { clientMessageId: "u3" }))));
+
+    const stored = await store.load(undefined, sessionId);
+    expect(stored?.map((m) => [m.role, m.content])).toEqual([
+      ["user", "first"],
+      ["assistant", "reply 1"],
+      ["user", "second"],
+      ["assistant", "fresh reply 2"],
+      ["user", "third"],
+      ["assistant", "reply 3"],
+    ]);
+  });
 });
