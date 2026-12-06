@@ -1,0 +1,121 @@
+import { createMemo, For, Show, type JSX } from "solid-js";
+import { cn } from "../cn.js";
+import { ChatComposer, type ChatComposerProps } from "./chat-composer.js";
+import type { ChatMessageProps } from "./chat-message.js";
+import { ChatThread } from "./chat-thread.js";
+import type { PelenChat } from "./create-pelen-chat.js";
+
+/** Props for {@link ChatPanel}. */
+export interface ChatPanelProps {
+  /** Chat state and actions, typically from `createPelenChat`. */
+  chat: PelenChat;
+  /**
+   * Layout: `"panel"` is a bordered card, `"page"` a centered full-height column,
+   * `"drawer"` fills its container (for example a `ChatSidebar`). @default "panel"
+   */
+  variant?: "panel" | "page" | "drawer";
+  /** Title rendered in a simple header bar (ignored when `header` is given). */
+  title?: JSX.Element;
+  /** Custom header replacing the title bar. */
+  header?: JSX.Element;
+  /** Slot rendered directly above the thread (for example a quota or offline notice). */
+  notice?: JSX.Element;
+  /** Content shown while the conversation has no messages. */
+  emptyState?: JSX.Element;
+  /** Prompt chips shown while the conversation is empty; clicking one sends it. */
+  suggestions?: string[];
+  /** Props forwarded to the {@link ChatComposer}. */
+  composer?: Omit<ChatComposerProps, "onSend" | "onStop" | "streaming">;
+  /** Custom message content renderer forwarded to each message. */
+  renderContent?: ChatMessageProps["renderContent"];
+  /** Additional classes merged onto the root element. */
+  class?: string;
+}
+
+const VARIANT_CLASSES: Record<NonNullable<ChatPanelProps["variant"]>, string> = {
+  panel: "flex min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-card",
+  page: "mx-auto flex h-full min-h-0 w-full max-w-3xl flex-col",
+  drawer: "flex h-full min-h-0 flex-col",
+};
+
+/**
+ * Complete chat surface wiring a {@link PelenChat} to a {@link ChatThread} and a
+ * {@link ChatComposer}, with optional header, notice slot, empty state and suggestions.
+ */
+export function ChatPanel(props: ChatPanelProps): JSX.Element {
+  // Read `chat` once per change: an inline `chat={createPelenChat(...)}` compiles to a
+  // getter that would otherwise build a fresh chat on every access.
+  const chat = createMemo(() => props.chat);
+  const streaming = (): boolean => chat().status() === "streaming";
+  const hasSuggestions = (): boolean => (props.suggestions?.length ?? 0) > 0;
+  const statusLabel = (): string | undefined =>
+    streaming() ? chat().statusLabel() || undefined : undefined;
+
+  const emptyContent = (): JSX.Element | undefined => {
+    if (props.emptyState === undefined && !hasSuggestions()) {
+      return undefined;
+    }
+    return (
+      <div class="flex flex-col items-center justify-center gap-4 p-6 text-center">
+        {props.emptyState}
+        <Show when={hasSuggestions()}>
+          <ul aria-label="Suggestions" class="flex flex-wrap justify-center gap-2">
+            <For each={props.suggestions}>
+              {(suggestion) => (
+              <li>
+                <button
+                  type="button"
+                  onClick={() => void chat().send(suggestion)}
+                  class="rounded-full border border-border bg-background px-3 py-1.5 text-sm text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {suggestion}
+                </button>
+              </li>
+              )}
+            </For>
+          </ul>
+        </Show>
+      </div>
+    );
+  };
+
+  return (
+    <div class={cn(VARIANT_CLASSES[props.variant ?? "panel"], props.class)}>
+      <Show
+        when={props.header !== undefined}
+        fallback={
+          <Show when={props.title !== undefined}>
+            <div class="flex h-12 shrink-0 items-center border-b border-border px-4 text-sm font-semibold text-foreground">
+              {props.title}
+            </div>
+          </Show>
+        }
+      >
+        {props.header}
+      </Show>
+      {props.notice}
+      <ChatThread
+        messages={chat().messages()}
+        streaming={streaming()}
+        onRetry={(id) => void chat().retry(id)}
+        renderContent={props.renderContent}
+        emptyState={emptyContent()}
+      />
+      <Show when={statusLabel()}>
+        {(label) => (
+          <p role="status" class="shrink-0 px-4 pb-1 text-xs text-muted-foreground">
+            {label()}
+          </p>
+        )}
+      </Show>
+      <div class="shrink-0 p-3">
+        <ChatComposer
+          {...(props.composer ?? {})}
+          streaming={streaming()}
+          onSend={(text) => void chat().send(text)}
+          onStop={() => chat().stop()}
+        />
+      </div>
+    </div>
+  );
+}
