@@ -220,6 +220,24 @@ The bounded server cycle inside a Chat Handler that streams model output, execut
 
 _Considered_: Agent loop.
 
+### AI Settings Snapshot
+
+A serializable server-to-client snapshot (`AiSettingsSnapshot`) describing the effective provider/model route, active Model Override, fallback Ladder, provider availability/cooldown states, available model catalog, and Quick Picks.
+
+_Considered_: AI config payload, router status snapshot.
+
+### Model Override
+
+An explicit provider and model pair (`AiModelOverride`) persisted outside the default Ladder to pin chat routing until cleared back to defaults.
+
+_Considered_: Active model pin, custom model selection.
+
+### Quick Pick
+
+A curated one-click preset (`AiQuickPick`) pairing a human-readable label and optional capability tags with a concrete provider and model pair in AI settings UIs.
+
+_Considered_: Model preset, favorite route.
+
 ### App Shell
 
 The responsive application layout primitive (`<AppShell>`) providing a sticky desktop sidebar, mobile topbar and drawer, and theme switcher slot.

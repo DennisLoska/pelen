@@ -59,6 +59,10 @@
     },
     "./themes/themes.css": "./dist/themes/themes.css",
     "./themes/tailwind.css": "./dist/themes/tailwind.css",
+    "./chat": {
+      "types": "./dist/chat/index.d.ts",
+      "import": "./dist/chat/index.js"
+    },
     "./package.json": "./package.json"
   },
   "scripts": {

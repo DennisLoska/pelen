@@ -21,6 +21,8 @@ const REQUIRED_FILES = [
   "dist/themes/index.d.ts",
   "dist/themes/themes.css",
   "dist/themes/tailwind.css",
+  "dist/chat/index.js",
+  "dist/chat/index.d.ts",
   "README.md",
   "LICENSE",
   "package.json",
@@ -138,6 +140,14 @@ import {
   pelen as pelenAi,
   PelenError as PelenAiError,
 } from "pelen/ai";
+import {
+  CHAT_PROTOCOL_VERSION,
+  initialChatState,
+  reduceChat,
+  scriptedReply,
+  scriptedTransport,
+  streamChat,
+} from "pelen/chat";
 
 if (pelen !== pelenAi || PelenError !== PelenAiError) {
   throw new Error("Root pelen entry must re-export pelen/ai symbols");
@@ -193,6 +203,21 @@ if (authError.toJSON().code !== "auth" || !(authError instanceof KerfError)) {
 if (PELEN_USER_AGENT !== \`Pelen/\${PELEN_VERSION}\`) {
   throw new Error("Installed package version constants mismatch");
 }
+
+if (CHAT_PROTOCOL_VERSION !== 1) {
+  throw new Error("Installed package pelen/chat protocol version mismatch");
+}
+let chatState = initialChatState();
+const chatTransport = scriptedTransport({ script: scriptedReply("hello", { chunkSize: 5 }), speed: 0 });
+for await (const chatEvent of streamChat(
+  { message: { content: "hi" } },
+  { transport: chatTransport, signal: new AbortController().signal },
+)) {
+  chatState = reduceChat(chatState, chatEvent);
+}
+if (chatState.messages.length !== 1 || chatState.status !== "idle") {
+  throw new Error("Installed package pelen/chat stream smoke failed");
+}
 `;
 
 const TYPECHECK_SOURCE = `import {
@@ -225,6 +250,30 @@ import type {
 } from "pelen";
 import { pelen as pelenFromAi, PelenError as PelenErrorFromAi } from "pelen/ai";
 import type { Router as AiRouter } from "pelen/ai";
+import {
+  CHAT_PROTOCOL_HEADER,
+  CHAT_PROTOCOL_VERSION,
+  createSSEParser,
+  encodeSSE,
+  initialChatState,
+  isChatEvent,
+  messageText,
+  parseChatEvent,
+  reduceChat,
+  scriptedReply,
+  scriptedTransport,
+  sseTransport,
+  streamChat,
+} from "pelen/chat";
+import type {
+  AiSettingsSnapshot,
+  ChatEvent,
+  ChatRequest,
+  ChatState,
+  ChatTransport,
+  SSEMessage,
+  UiMessage,
+} from "pelen/chat";
 
 const storeOptions: FileCooldownStoreOptions = { lockTimeoutMs: 1_000 };
 const errorOptions: PelenErrorOptions = { status: 429, retryAfterMs: 1_000 };
@@ -295,6 +344,27 @@ async function checkTypes(): Promise<void> {
   void structured;
   void catalog;
   void status;
+  const chatReq: ChatRequest = { message: { content: "hi" } };
+  const chatTransport: ChatTransport = sseTransport({ url: "/api/chat" });
+  const scripted: ChatTransport = scriptedTransport({ script: scriptedReply("ok") });
+  const parser = createSSEParser();
+  const sseMsg: SSEMessage[] = parser.push(encodeSSE({ type: "aborted" }));
+  const parsed: ChatEvent | null = sseMsg[0] ? parseChatEvent(sseMsg[0].data) : null;
+  let chatState: ChatState = initialChatState();
+  if (parsed && isChatEvent(parsed)) {
+    chatState = reduceChat(chatState, parsed);
+  }
+  const msg: UiMessage | undefined = chatState.messages[0];
+  const txt: string = msg ? messageText(msg) : "";
+  const snap: AiSettingsSnapshot | null = null;
+  void CHAT_PROTOCOL_HEADER;
+  void CHAT_PROTOCOL_VERSION;
+  void chatReq;
+  void chatTransport;
+  void scripted;
+  void streamChat;
+  void txt;
+  void snap;
 }
 
 void checkTypes;
