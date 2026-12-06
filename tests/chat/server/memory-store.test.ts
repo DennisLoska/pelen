@@ -32,4 +32,32 @@ describe("memorySessionStore", () => {
     await expect(store.load({ userId: "bob" }, anon.id)).rejects.toBeInstanceOf(TypeError);
     await expect(store.create(42)).rejects.toBeInstanceOf(TypeError);
   });
+  it("isolates anonymous undefined/null sessions from string principal 'anonymous'", async () => {
+    let seq = 0;
+    const store = memorySessionStore<string | null | undefined>({ idFactory: () => `s${++seq}` });
+
+    const anonSession = await store.create(undefined);
+    await store.append(undefined, anonSession.id, [msg("m1", "user", "Unauthenticated")]);
+
+    expect(await store.load("anonymous", anonSession.id)).toBeNull();
+    expect(await store.list("anonymous")).toEqual([]);
+    await expect(store.append("anonymous", anonSession.id, [])).rejects.toBeInstanceOf(
+      ChatSessionNotFoundError,
+    );
+
+    const userSession = await store.create("anonymous");
+    await store.append("anonymous", userSession.id, [msg("m2", "user", "Authenticated user")]);
+
+    expect(await store.load(undefined, userSession.id)).toBeNull();
+    expect(await store.load(null, userSession.id)).toBeNull();
+    expect(await store.list(undefined)).toEqual([
+      { id: anonSession.id, title: "Unauthenticated", messageCount: 1, updatedAt: expect.any(Number) },
+    ]);
+    expect(await store.list("anonymous")).toEqual([
+      { id: userSession.id, title: "Authenticated user", messageCount: 1, updatedAt: expect.any(Number) },
+    ]);
+    await expect(store.append(undefined, userSession.id, [])).rejects.toBeInstanceOf(
+      ChatSessionNotFoundError,
+    );
+  });
 });

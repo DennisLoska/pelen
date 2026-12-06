@@ -3,8 +3,9 @@ import { ChatSessionNotFoundError, type ChatSessionStore, type StoredChatMessage
 
 export interface MemorySessionStoreOptions<Ctx> {
   /**
-   * Maps a request context to the principal that owns sessions. Defaults to `"anonymous"` for
-   * `undefined`/`null` and the context itself for non-empty strings; throws `TypeError` for
+   * Maps a request context to the principal that owns sessions. Defaults to an internal
+   * anonymous sentinel for `undefined`/`null` (isolated from any string principal such as
+   * `"anonymous"`) and the context itself for non-empty strings; throws `TypeError` for
    * empty strings or non-string contexts. Pass this whenever `Ctx` is an object (e.g.
    * `(ctx) => ctx.userId`) so sessions stay isolated per user.
    */
@@ -19,12 +20,14 @@ interface MemorySession {
   updatedAt: number;
 }
 
-const ANONYMOUS_PRINCIPAL = "anonymous";
+type PrincipalKey = string | symbol;
+
+const ANONYMOUS_PRINCIPAL = Symbol("pelen.anonymous");
 const DEFAULT_MAX_SESSIONS = 100;
 const TITLE_MAX_CHARS = 60;
 const EMPTY_TITLE = "New chat";
 
-function defaultPrincipal(ctx: unknown): string {
+function defaultPrincipal(ctx: unknown): PrincipalKey {
   if (ctx === undefined || ctx === null) {
     return ANONYMOUS_PRINCIPAL;
   }
@@ -60,10 +63,10 @@ function title(messages: readonly StoredChatMessage[]): string {
 export function memorySessionStore<Ctx = undefined>(
   opts: MemorySessionStoreOptions<Ctx> = {},
 ): ChatSessionStore<Ctx> {
-  const principalOf = opts.principal ?? defaultPrincipal;
+  const principalOf: (ctx: Ctx) => PrincipalKey = opts.principal ?? defaultPrincipal;
   const newId = opts.idFactory ?? defaultId;
   const maxSessions = Math.max(1, Math.floor(opts.maxSessions ?? DEFAULT_MAX_SESSIONS));
-  const principals = new Map<string, Map<string, MemorySession>>();
+  const principals = new Map<PrincipalKey, Map<string, MemorySession>>();
 
   function sessionsOf(ctx: Ctx, create: boolean): Map<string, MemorySession> | undefined {
     const key = principalOf(ctx);
