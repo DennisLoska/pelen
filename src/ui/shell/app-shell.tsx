@@ -17,13 +17,13 @@ import { ThemeSwitcher } from "../theme/theme-switcher.js";
 import { MobileTopbar } from "./mobile-topbar.js";
 import { SidebarNav, type NavItem, type NavSection, type ShellLink } from "./sidebar-nav.js";
 
-const DESKTOP_MEDIA_QUERY = "(min-width: 768px)";
+const DESKTOP_MEDIA_QUERY = "(min-width: 48rem)";
 
 /** Props for {@link AppShell}. */
 export interface AppShellProps {
   /**
-   * Brand mark or application title rendered live in the desktop sidebar (`>= 768px`)
-   * or in the mobile topbar (`< 768px`) with single slot ownership.
+   * Brand mark or application title rendered live in the desktop sidebar (`>= 48rem`)
+   * or in the mobile topbar (`< 48rem`) with single slot ownership.
    */
   brand: JSX.Element;
   /** Flat list of navigation items or grouped navigation sections. */

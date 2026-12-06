@@ -217,15 +217,19 @@ describe("App Shell edge cases", () => {
   });
 });
 
+const DESKTOP_MEDIA_QUERY = "(min-width: 48rem)";
+
 function mockDesktopMediaQuery(initialMatches: boolean) {
   const original = window.matchMedia;
   let matches = initialMatches;
+  const queries: string[] = [];
   const listeners = new Set<(event: MediaQueryListEvent) => void>();
 
-  window.matchMedia = ((query: string) =>
-    ({
+  window.matchMedia = ((query: string) => {
+    queries.push(query);
+    return {
       get matches() {
-        return query === "(min-width: 768px)" ? matches : false;
+        return query === DESKTOP_MEDIA_QUERY ? matches : false;
       },
       media: query,
       addEventListener(_type: string, listener: EventListenerOrEventListenerObject) {
@@ -242,12 +246,14 @@ function mockDesktopMediaQuery(initialMatches: boolean) {
       removeListener() {},
       onchange: null,
       dispatchEvent: () => false,
-    }) as unknown as MediaQueryList) as typeof window.matchMedia;
+    } as unknown as MediaQueryList;
+  }) as typeof window.matchMedia;
 
   return {
+    queries,
     setMatches(next: boolean) {
       matches = next;
-      const event = { matches: next, media: "(min-width: 768px)" } as MediaQueryListEvent;
+      const event = { matches: next, media: DESKTOP_MEDIA_QUERY } as MediaQueryListEvent;
       for (const listener of [...listeners]) {
         listener(event);
       }
@@ -299,6 +305,7 @@ describe("App Shell slot ownership and focus", () => {
       const aside = container.querySelector("aside");
       const topbar = container.querySelector("header");
 
+      expect(media.queries).toEqual([DESKTOP_MEDIA_QUERY]);
       expect(aside?.querySelector('[data-testid="brand-el"]')).toBeInTheDocument();
       expect(topbar?.querySelector('[data-testid="brand-el"]')).not.toBeInTheDocument();
       expect(screen.getAllByTestId("brand-el")).toHaveLength(1);
@@ -367,6 +374,7 @@ describe("App Shell slot ownership and focus", () => {
       const aside = container.querySelector("aside");
       const topbar = container.querySelector("header");
 
+      expect(media.queries).toEqual([DESKTOP_MEDIA_QUERY]);
       const mobileButton = screen.getByRole("button", { name: "Acme" });
       expect(topbar).toContainElement(mobileButton);
       expect(aside).not.toContainElement(mobileButton);
