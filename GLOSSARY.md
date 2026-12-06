@@ -268,6 +268,12 @@ The responsive application layout primitive (`<AppShell>`) providing a sticky de
 
 _Considered_: Page frame, layout shell.
 
+### Shell Link
+
+The router-agnostic link component seam (`ShellLink`, receiving `ShellLinkProps`) that App Shell and `<SidebarNav>` use to render navigation links, defaulting to a native `<a>` element.
+
+_Considered_: Router adapter, link renderer, nav link component.
+
 ### Chat Sidebar
 
 A non-modal, horizontally resizable right-hand chat drawer (`<ChatSidebar>`) paired with a floating `<ChatLauncher>` trigger button.

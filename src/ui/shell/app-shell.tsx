@@ -1,13 +1,28 @@
-import { createEffect, createMemo, createSignal, on, Show, splitProps, type JSX } from "solid-js";
+import {
+  children,
+  createEffect,
+  createMemo,
+  createSignal,
+  on,
+  Show,
+  splitProps,
+  type JSX,
+  type ResolvedChildren,
+} from "solid-js";
 import { cn } from "../cn.js";
-import { Sheet, SheetContent, SheetTitle } from "../primitives/sheet.js";
+import { IconMenu } from "../icons.js";
+import { buttonVariants } from "../primitives/button.js";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "../primitives/sheet.js";
 import { ThemeSwitcher } from "../theme/theme-switcher.js";
 import { MobileTopbar } from "./mobile-topbar.js";
 import { SidebarNav, type NavItem, type NavSection, type ShellLink } from "./sidebar-nav.js";
 
 /** Props for {@link AppShell}. */
 export interface AppShellProps {
-  /** Brand mark or application title shown in the sidebar and mobile topbar. */
+  /**
+   * Brand mark or application title shown in the desktop sidebar and mirrored in the mobile topbar.
+   * The sidebar owns the live nodes; the topbar renders a static clone of DOM nodes.
+   */
   brand: JSX.Element;
   /** Flat list of navigation items or grouped navigation sections. */
   nav: NavItem[] | NavSection[];
@@ -36,6 +51,16 @@ function ShellFooter(props: { footer: JSX.Element }): JSX.Element {
   );
 }
 
+/**
+ * Mirrors a resolved brand for the mobile topbar without moving the desktop sidebar's live DOM nodes.
+ * DOM nodes are cloned visually; strings, numbers, and other primitives render directly.
+ */
+function mirrorBrand(value: ResolvedChildren): JSX.Element {
+  if (Array.isArray(value)) return value.map((entry) => mirrorBrand(entry));
+  if (typeof Node !== "undefined" && value instanceof Node) return value.cloneNode(true) as Node as JSX.Element;
+  return value;
+}
+
 /** Responsive, router-agnostic application layout with a desktop sidebar and mobile navigation drawer. */
 export function AppShell(props: AppShellProps): JSX.Element {
   const [local] = splitProps(props, [
@@ -49,6 +74,8 @@ export function AppShell(props: AppShellProps): JSX.Element {
     "children",
   ]);
   const [drawerOpen, setDrawerOpen] = createSignal(false);
+  const brand = children(() => local.brand);
+  const topbarBrand = createMemo(() => mirrorBrand(brand()));
 
   createEffect(
     on(
@@ -65,46 +92,56 @@ export function AppShell(props: AppShellProps): JSX.Element {
         class="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col border-r border-border bg-card md:flex"
       >
         <div class="flex h-14 items-center border-b border-border px-4 font-semibold text-foreground">
-          {local.brand}
+          {brand()}
         </div>
         <div class="flex-1 overflow-y-auto px-2 py-3">
-          <SidebarNav
-            nav={local.nav}
-            currentPath={local.currentPath}
-            link={local.link}
-            size="desktop"
-            label="Main"
-          />
-        </div>
-        <ShellFooter footer={local.footer} />
-      </aside>
-
-      <div class="flex min-w-0 flex-1 flex-col">
-        <MobileTopbar
-          brand={local.brand}
-          onMenu={() => setDrawerOpen(true)}
-          actions={local.topbarActions}
-        />
-        <main class="flex-1">{local.children}</main>
-      </div>
-
-      <Sheet open={drawerOpen()} onOpenChange={setDrawerOpen}>
-        <SheetContent side="left" class="p-0">
-          <SheetTitle class="sr-only">Navigation</SheetTitle>
-          <div class="flex h-14 items-center border-b border-border px-4 pr-12 font-semibold text-foreground">
-            {local.brand}
-          </div>
-          <div class="flex-1 overflow-y-auto px-2 py-3">
+          <Show when={!drawerOpen()}>
             <SidebarNav
               nav={local.nav}
               currentPath={local.currentPath}
               link={local.link}
-              size="mobile"
-              label="Mobile navigation"
-              onNavigate={() => setDrawerOpen(false)}
+              size="desktop"
+              label="Main"
             />
-          </div>
+          </Show>
+        </div>
+        <Show when={!drawerOpen()}>
           <ShellFooter footer={local.footer} />
+        </Show>
+      </aside>
+
+      <Sheet open={drawerOpen()} onOpenChange={setDrawerOpen}>
+        <div class="flex min-w-0 flex-1 flex-col">
+          <MobileTopbar
+            brand={topbarBrand()}
+            menuTrigger={
+              <SheetTrigger
+                aria-label="Open navigation"
+                class={buttonVariants({ variant: "ghost", size: "icon" })}
+              >
+                <IconMenu />
+              </SheetTrigger>
+            }
+            actions={local.topbarActions}
+          />
+          <main class="flex-1">{local.children}</main>
+        </div>
+
+        <SheetContent side="left" class="p-0">
+          <SheetTitle class="sr-only">Navigation</SheetTitle>
+          <Show when={drawerOpen()}>
+            <div class="flex-1 overflow-y-auto px-2 pb-3 pt-14">
+              <SidebarNav
+                nav={local.nav}
+                currentPath={local.currentPath}
+                link={local.link}
+                size="mobile"
+                label="Mobile navigation"
+                onNavigate={() => setDrawerOpen(false)}
+              />
+            </div>
+            <ShellFooter footer={local.footer} />
+          </Show>
         </SheetContent>
       </Sheet>
     </div>

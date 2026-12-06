@@ -1,10 +1,11 @@
-import { render, screen } from "@solidjs/testing-library";
+import { render, screen, waitFor } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
 import { createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { describe, expect, it, vi } from "vitest";
 import {
   AppShell,
+  Badge,
   Button,
   IconSearch,
   MobileTopbar,
@@ -213,5 +214,130 @@ describe("App Shell edge cases", () => {
     await user.click(screen.getByRole("link", { name: "Alpha" }));
     expect(onNavigate).toHaveBeenCalledOnce();
     expect(screen.getByRole("heading", { level: 1, name: "Only title" })).toBeInTheDocument();
+  });
+});
+
+describe("App Shell slot ownership and focus", () => {
+  it("normalizes query strings, hash fragments, and trailing slashes in isNavItemActive", () => {
+    const settings = { href: "/settings", label: "Settings" };
+    expect(isNavItemActive(settings, "/settings?tab=ai#models")).toBe(true);
+    expect(isNavItemActive(settings, "/settings/")).toBe(true);
+    expect(isNavItemActive(settings, "/settings#models")).toBe(true);
+    expect(isNavItemActive(settings, "/settings/ai?tab=models")).toBe(true);
+    expect(isNavItemActive(settings, "/settings-extra?x=1")).toBe(false);
+    expect(isNavItemActive({ ...settings, match: "exact" }, "/settings?tab=ai")).toBe(true);
+    expect(isNavItemActive({ ...settings, match: "exact" }, "/settings/?tab=ai#x")).toBe(true);
+    expect(isNavItemActive({ ...settings, match: "exact" }, "/settings/ai?tab=ai")).toBe(false);
+    expect(isNavItemActive({ href: "/settings/?tab=ai#models", label: "Settings" }, "/settings")).toBe(true);
+    expect(isNavItemActive({ href: "/?ref=nav", label: "Home" }, "/#top")).toBe(true);
+    expect(isNavItemActive({ href: "/", label: "Home" }, "/?q=1")).toBe(true);
+    expect(isNavItemActive({ href: "/", label: "Home" }, "/settings?q=1")).toBe(false);
+  });
+
+  it("keeps a preconstructed brand node in the desktop sidebar while mirroring it in the topbar", async () => {
+    const user = userEvent.setup();
+    const { container } = render(() => {
+      const brandEl = <span data-testid="brand-el">Acme</span>;
+      return (
+        <AppShell brand={brandEl} currentPath="/" nav={[{ href: "/", label: "Home" }]}>
+          content
+        </AppShell>
+      );
+    });
+    const aside = container.querySelector("aside");
+    const topbar = container.querySelector("header");
+    expect(aside).toHaveTextContent("Acme");
+    expect(topbar).toHaveTextContent("Acme");
+    expect(aside?.querySelector('[data-testid="brand-el"]')).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Open navigation" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).not.toHaveTextContent("Acme");
+    expect(screen.getByRole("heading", { name: "Navigation" })).toHaveClass("sr-only");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    expect(aside).toHaveTextContent("Acme");
+    expect(topbar).toHaveTextContent("Acme");
+    expect(aside?.querySelector('[data-testid="brand-el"]')).toBeInTheDocument();
+  });
+
+  it("moves a preconstructed footer into the open drawer and back into the sidebar on close", async () => {
+    const user = userEvent.setup();
+    const { container } = render(() => {
+      const footerEl = <div data-testid="custom-footer">Custom Footer</div>;
+      return (
+        <AppShell brand="Acme" currentPath="/" nav={[{ href: "/", label: "Home" }]} footer={footerEl}>
+          content
+        </AppShell>
+      );
+    });
+    const aside = container.querySelector("aside");
+    expect(aside?.querySelector('[data-testid="custom-footer"]')).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Open navigation" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.querySelector('[data-testid="custom-footer"]')).toBeInTheDocument();
+    expect(aside?.querySelector('[data-testid="custom-footer"]')).not.toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(aside?.querySelector('[data-testid="custom-footer"]')).toBeInTheDocument();
+    expect(screen.getAllByTestId("custom-footer")).toHaveLength(1);
+    expect(screen.getByTestId("custom-footer")).toHaveTextContent("Custom Footer");
+  });
+
+  it("restores preconstructed nav badges to the desktop sidebar after the drawer closes", async () => {
+    const user = userEvent.setup();
+    const { container } = render(() => {
+      const badgeEl = <Badge data-testid="nav-badge">3</Badge>;
+      return (
+        <AppShell brand="Acme" currentPath="/" nav={[{ href: "/inbox", label: "Inbox", badge: badgeEl }]}>
+          content
+        </AppShell>
+      );
+    });
+    const aside = container.querySelector("aside");
+    expect(aside?.querySelector("nav")?.querySelector('[data-testid="nav-badge"]')).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Open navigation" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.querySelector('[data-testid="nav-badge"]')).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    const restored = aside?.querySelector("nav")?.querySelector('[data-testid="nav-badge"]');
+    expect(restored).toBeInTheDocument();
+    expect(restored).toHaveTextContent("3");
+  });
+
+  it("restores focus to the menu button when the drawer closes", async () => {
+    const user = userEvent.setup();
+    render(() => (
+      <AppShell brand="Acme" currentPath="/" nav={[{ href: "/", label: "Home" }]}>
+        content
+      </AppShell>
+    ));
+    const menu = screen.getByRole("button", { name: "Open navigation" });
+    await user.click(menu);
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(menu).not.toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(menu).toHaveFocus();
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open navigation" })).toBe(menu));
+    await user.click(menu);
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(menu).not.toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(menu).toHaveFocus();
+  });
+
+  it("renders a custom menu trigger in MobileTopbar without onMenu", () => {
+    render(() => <MobileTopbar brand="Brand" menuTrigger={<button type="button">Custom menu</button>} />);
+    expect(screen.getByRole("button", { name: "Custom menu" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open navigation" })).not.toBeInTheDocument();
   });
 });

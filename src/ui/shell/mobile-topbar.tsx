@@ -6,21 +6,34 @@ import { IconButton } from "../primitives/icon-button.js";
 export interface MobileTopbarProps {
   /** Brand mark or application title shown next to the menu button. */
   brand: JSX.Element;
-  /** Callback invoked when the mobile menu button is clicked. */
-  onMenu: () => void;
+  /** Callback invoked when the default mobile menu button is clicked. */
+  onMenu?: () => void;
+  /**
+   * Custom menu trigger rendered in place of the default "Open navigation" button,
+   * e.g. a dialog trigger so focus returns to it when the drawer closes.
+   */
+  menuTrigger?: JSX.Element;
   /** Optional action controls aligned to the right of the topbar. */
   actions?: JSX.Element;
 }
 
 /** Sticky mobile header with a navigation drawer trigger, brand slot, and optional actions. */
 export function MobileTopbar(props: MobileTopbarProps): JSX.Element {
-  const [local] = splitProps(props, ["brand", "onMenu", "actions"]);
+  const [local] = splitProps(props, ["brand", "onMenu", "menuTrigger", "actions"]);
   const actions = children(() => local.actions);
+  const menuTrigger = children(() => local.menuTrigger);
   return (
     <header class="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-border bg-background/80 px-3 backdrop-blur md:hidden">
-      <IconButton label="Open navigation" variant="ghost" onClick={() => local.onMenu()}>
-        <IconMenu />
-      </IconButton>
+      <Show
+        when={menuTrigger()}
+        fallback={
+          <IconButton label="Open navigation" variant="ghost" onClick={() => local.onMenu?.()}>
+            <IconMenu />
+          </IconButton>
+        }
+      >
+        {menuTrigger()}
+      </Show>
       <div class="flex min-w-0 flex-1 items-center font-semibold text-foreground">
         {local.brand}
       </div>

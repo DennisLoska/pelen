@@ -59,13 +59,14 @@ export interface SidebarNavProps {
 }
 
 function normalizePath(path: string): string {
-  if (path.length > 1 && path.endsWith("/")) {
-    return path.replace(/\/+$/, "") || "/";
-  }
-  return path;
+  const pathname = path.replace(/[?#].*$/, "");
+  return pathname.replace(/\/+$/, "") || "/";
 }
 
-/** Returns `true` when `item` matches `currentPath` using exact or segment-prefix rules. */
+/**
+ * Returns `true` when `item` matches `currentPath` using exact or segment-prefix rules.
+ * Query strings, hash fragments, and trailing slashes are ignored on both sides.
+ */
 export function isNavItemActive(item: NavItem, currentPath: string): boolean {
   const href = normalizePath(item.href);
   const current = normalizePath(currentPath);
