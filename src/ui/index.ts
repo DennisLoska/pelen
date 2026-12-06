@@ -152,3 +152,15 @@ export type {
   TooltipProps,
   TooltipTriggerProps,
 } from "./primitives/tooltip.js";
+export { AppShell, type AppShellProps } from "./shell/app-shell.js";
+export { MobileTopbar, type MobileTopbarProps } from "./shell/mobile-topbar.js";
+export { PageHeader, type PageHeaderProps } from "./shell/page-header.js";
+export {
+  isNavItemActive,
+  SidebarNav,
+  type NavItem,
+  type NavSection,
+  type ShellLink,
+  type ShellLinkProps,
+  type SidebarNavProps,
+} from "./shell/sidebar-nav.js";
