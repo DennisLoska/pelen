@@ -280,6 +280,12 @@ A non-modal, horizontally resizable right-hand chat drawer (`<ChatSidebar>`) pai
 
 _Considered_: Chat drawer, assistant pane.
 
+### Chat Composer
+
+The single-row message input (`<ChatComposer>`) combining attachment upload, auto-growing text, microphone input and send/stop controls.
+
+_Considered_: Input bar, prompt box.
+
 ### Agent Skill
 
 A structured Markdown skill document shipped under `skills/` and exported via `pelen/skills` that teaches AI coding agents how to install and compose `pelen`.

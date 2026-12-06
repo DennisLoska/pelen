@@ -1,0 +1,36 @@
+import { fireEvent, render, screen } from "@solidjs/testing-library";
+import { userEvent } from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { ChatComposer, formatElapsed } from "../../src/ui/chat/chat-composer.js";
+
+describe("ChatComposer", () => {
+  it("renders the single row and submits on Enter, preserving Shift+Enter", async () => {
+    const user = userEvent.setup(); const onSend = vi.fn(); const { container } = render(() => <ChatComposer onSend={onSend} />);
+    const textarea = screen.getByRole("textbox"); const row = textarea.parentElement!;
+    expect(row).toHaveClass("flex", "items-end", "rounded-2xl", "border-input", "bg-card"); expect(textarea).toHaveAttribute("rows", "1"); expect(textarea).toHaveClass("min-h-[40px]", "max-h-[160px]");
+    await user.type(textarea, "hello{enter}"); expect(onSend).toHaveBeenCalledWith("hello"); expect(textarea).toHaveValue("");
+    await user.type(textarea, "a"); await user.keyboard("{Shift>}{Enter}{/Shift}"); expect(onSend).toHaveBeenCalledTimes(1); expect(textarea).toHaveValue("a\n");
+    expect(container.querySelector("textarea")).toBe(textarea);
+  });
+  it("handles disabled, whitespace, IME, and streaming stop", async () => {
+    const user = userEvent.setup(); const onSend = vi.fn(); const onStop = vi.fn();
+    const { unmount } = render(() => <ChatComposer onSend={onSend} onStop={onStop} />); const box = screen.getByRole("textbox");
+    await user.type(box, "   "); expect(screen.getByRole("button", { name: /send/i })).toBeDisabled(); fireEvent.keyDown(box, { key: "Enter", isComposing: true }); expect(onSend).not.toHaveBeenCalled(); unmount();
+    render(() => <ChatComposer onSend={onSend} onStop={onStop} streaming />); const streamingBox = screen.getByRole("textbox");
+    expect(screen.getByRole("button", { name: "Stop generating" })).toBeInTheDocument(); await user.click(screen.getByRole("button", { name: "Stop generating" })); fireEvent.keyDown(streamingBox, { key: "Escape" }); fireEvent.keyDown(streamingBox, { key: "Enter" }); expect(onStop).toHaveBeenCalledTimes(2); expect(onSend).not.toHaveBeenCalled();
+  });
+  it("uploads and removes attachments, supports voice modes, and autogrows", async () => {
+    const user = userEvent.setup(); const onAttach = vi.fn(); const onRemoveAttachment = vi.fn(); const onToggle = vi.fn();
+    const { container, unmount } = render(() => <ChatComposer onSend={vi.fn()} allowAttachments onAttach={onAttach} accept="image/*" attachments={[{ id: "a1", name: "report.pdf", size: 1024, mimeType: "application/pdf", status: "ready" }]} onRemoveAttachment={onRemoveAttachment} voice={{ state: "idle", onToggle }} />);
+    const attach = screen.getByRole("button", { name: "Attach files" }); await user.click(attach); const input = container.querySelector<HTMLInputElement>('input[type="file"]')!; expect(input).toHaveAttribute("accept", "image/*"); expect(input).toHaveAttribute("multiple"); const file = new File(["x"], "x.png", { type: "image/png" }); await user.upload(input, file); expect(onAttach).toHaveBeenCalledWith([file]); expect(input.value).toBe("");
+    await user.click(screen.getByRole("button", { name: "Remove report.pdf" })); expect(onRemoveAttachment).toHaveBeenCalledWith("a1"); expect(await screen.findByRole("button", { name: "Start voice input" })).toBeInTheDocument(); await user.click(screen.getByRole("button", { name: "Start voice input" })); expect(onToggle).toHaveBeenCalled(); unmount();
+    render(() => <ChatComposer onSend={vi.fn()} voice={{ state: "recording", elapsedMs: 7300, onToggle }} />); expect(screen.getByRole("button", { name: "Stop recording" })).toHaveAttribute("aria-pressed", "true"); expect(screen.getByText("0:07")).toBeInTheDocument(); expect(container.querySelector(".animate-pulse")).toBeNull();
+    expect(formatElapsed(7300)).toBe("0:07");
+  });
+  it("supports transcribing and mic slot and controlled values", async () => {
+    const user = userEvent.setup(); const onInput = vi.fn(); const [unused] = [undefined]; void unused;
+    const { container } = render(() => <ChatComposer value="external" onInput={onInput} onSend={vi.fn()} voice={{ state: "transcribing", onToggle: vi.fn() }} micSlot={<button>Custom mic</button>} />);
+    expect(screen.getByRole("textbox")).toHaveValue("external"); await user.type(screen.getByRole("textbox"), "x"); expect(onInput).toHaveBeenCalled(); expect(screen.getByRole("button", { name: "Transcribing…" })).toBeDisabled(); expect(screen.getByRole("button", { name: "Custom mic" })).toBeInTheDocument(); expect(container.querySelector("button[aria-label='Start voice input']")).toBeNull();
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement; Object.defineProperty(textarea, "scrollHeight", { configurable: true, value: 300 }); fireEvent.input(textarea, { target: { value: "long" } }); expect(textarea.style.height).toBe("160px");
+  });
+});

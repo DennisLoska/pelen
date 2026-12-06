@@ -164,3 +164,24 @@ export {
   type ShellLinkProps,
   type SidebarNavProps,
 } from "./shell/sidebar-nav.js";
+export {
+  createPelenChat,
+  type CreatePelenChatOptions,
+  type PelenChat,
+} from "./chat/create-pelen-chat.js";
+export { Markdown, safeHref, type MarkdownProps } from "./chat/markdown.js";
+export { ToolCallPill, type ToolCallPillProps } from "./chat/tool-call-pill.js";
+export {
+  AttachmentStrip,
+  formatBytes,
+  type AttachmentStripProps,
+  type ComposerAttachment,
+} from "./chat/attachment-strip.js";
+export {
+  ChatComposer,
+  formatElapsed,
+  type ChatComposerProps,
+  type ComposerVoice,
+} from "./chat/chat-composer.js";
+export { ChatMessage, type ChatMessageProps } from "./chat/chat-message.js";
+export { ChatThread, type ChatThreadProps } from "./chat/chat-thread.js";
