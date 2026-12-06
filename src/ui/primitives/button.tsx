@@ -17,15 +17,15 @@ export const buttonVariants = cva(
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {
-        default: "h-9 px-4 py-2",
         sm: "h-8 px-3 text-xs",
+        md: "h-9 px-4",
         lg: "h-10 px-8",
         icon: "size-9",
       },
     },
     defaultVariants: {
       variant: "default",
-      size: "default",
+      size: "md",
     },
   },
 );
@@ -34,8 +34,8 @@ export const buttonVariants = cva(
 export interface ButtonProps extends JSX.ButtonHTMLAttributes<HTMLButtonElement> {
   /** Visual style of the button. @default "default" */
   variant?: "default" | "secondary" | "outline" | "ghost" | "destructive" | "link";
-  /** Height and padding preset. @default "default" */
-  size?: "default" | "sm" | "lg" | "icon";
+  /** Height and padding preset. @default "md" */
+  size?: "sm" | "md" | "lg" | "icon";
   /** Shows a spinner, sets `aria-busy="true"`, and disables the button. @default false */
   loading?: boolean;
   /** Native button type; defaults to a non-submitting button. @default "button" */
@@ -60,7 +60,7 @@ export function Button(props: ButtonProps): JSX.Element {
       {...rest}
       class={cn(buttonVariants({ variant: local.variant, size: local.size }), local.class)}
       disabled={local.disabled || local.loading}
-      aria-busy={local.loading ? "true" : undefined}
+      aria-busy={local.loading ? "true" : rest["aria-busy"]}
     >
       <Show when={local.loading}>
         <Spinner aria-hidden="true" />

@@ -1,17 +1,20 @@
-import { mergeProps, splitProps, type JSX } from "solid-js";
+import { splitProps, type JSX } from "solid-js";
 import { Button, type ButtonProps } from "./button.js";
 
 /** Props for {@link IconButton}. */
-export interface IconButtonProps extends Omit<ButtonProps, "aria-label"> {
+export interface IconButtonProps extends Omit<ButtonProps, "size" | "children"> {
   /** Accessible name for the icon-only button, rendered as `aria-label`. */
   label: string;
-  /** Height and padding preset. @default "icon" */
-  size?: ButtonProps["size"];
+  /** Icon element rendered inside the square button. */
+  children: JSX.Element;
 }
 
 /** Square icon-only {@link Button} that always carries an accessible label. */
 export function IconButton(props: IconButtonProps): JSX.Element {
-  const merged = mergeProps({ size: "icon" as const }, props);
-  const [local, rest] = splitProps(merged, ["label"]);
-  return <Button {...rest} aria-label={local.label} />;
+  const [local, rest] = splitProps(props, ["label", "children"]);
+  return (
+    <Button {...rest} size="icon" aria-label={local.label}>
+      {local.children}
+    </Button>
+  );
 }

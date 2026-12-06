@@ -1,12 +1,14 @@
-import { render, screen } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
+import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { axe } from "vitest-axe";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   Alert,
   AlertDescription,
   AlertTitle,
   Badge,
   Button,
+  buttonVariants,
   Card,
   CardContent,
   CardDescription,
@@ -38,20 +40,136 @@ describe("Button", () => {
     const button = screen.getByRole("button", { name: "Save" });
     expect(button).toHaveAttribute("type", "button");
     expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("aria-busy", "true");
+  });
+
+  it("applies default, variant, and size classes including buttonVariants", () => {
+    render(() => (
+      <>
+        <Button>Default</Button>
+        <Button variant="destructive">Delete</Button>
+        <Button variant="outline">Cancel</Button>
+        <Button size="sm">Small</Button>
+        <Button size="md">Medium</Button>
+      </>
+    ));
+
+    expect(screen.getByRole("button", { name: "Default" })).toHaveClass(
+      "bg-primary",
+      "text-primary-foreground",
+      "h-9",
+      "px-4",
+    );
+    expect(screen.getByRole("button", { name: "Delete" })).toHaveClass("bg-destructive");
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveClass("border-input");
+    expect(screen.getByRole("button", { name: "Small" })).toHaveClass("h-8");
+    expect(screen.getByRole("button", { name: "Medium" })).toHaveClass("h-9", "px-4");
+    expect(buttonVariants({ variant: "ghost" })).toContain("hover:bg-accent");
+  });
+
+  it("fires click handlers when enabled and suppresses clicks when disabled", () => {
+    const onEnabledClick = vi.fn();
+    const onDisabledClick = vi.fn();
+
+    render(() => (
+      <>
+        <Button onClick={onEnabledClick}>Enabled</Button>
+        <Button disabled onClick={onDisabledClick}>
+          Disabled
+        </Button>
+      </>
+    ));
+
+    fireEvent.click(screen.getByRole("button", { name: "Enabled" }));
+    fireEvent.click(screen.getByRole("button", { name: "Disabled" }));
+
+    expect(onEnabledClick).toHaveBeenCalledTimes(1);
+    expect(onDisabledClick).not.toHaveBeenCalled();
+  });
+
+  it("preserves caller-provided aria-busy when idle and overrides when loading", () => {
+    render(() => (
+      <>
+        <Button aria-busy="true">External busy</Button>
+        <Button aria-busy="false">Explicit idle</Button>
+        <Button loading aria-busy="false">
+          Loading wins
+        </Button>
+      </>
+    ));
+
+    expect(screen.getByRole("button", { name: "External busy" })).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "Explicit idle" })).toHaveAttribute(
+      "aria-busy",
+      "false",
+    );
+    expect(screen.getByRole("button", { name: "Loading wins" })).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
+  });
+
+  it("updates classes and loading state reactively when props change", () => {
+    const [variant, setVariant] = createSignal<"default" | "destructive">("default");
+    const [loading, setLoading] = createSignal(false);
+
+    render(() => (
+      <Button variant={variant()} loading={loading()}>
+        Action
+      </Button>
+    ));
+
+    const button = screen.getByRole("button", { name: "Action" });
+    expect(button).toHaveClass("bg-primary");
+    expect(button).toBeEnabled();
+    expect(button).not.toHaveAttribute("aria-busy");
+
+    setVariant("destructive");
+    setLoading(true);
+    expect(button).toHaveClass("bg-destructive");
+    expect(button).not.toHaveClass("bg-primary");
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("aria-busy", "true");
+
+    setLoading(false);
+    expect(button).toBeEnabled();
+    expect(button).not.toHaveAttribute("aria-busy");
   });
 });
 
 describe("IconButton", () => {
-  it("uses its label and defaults to icon sizing", () => {
-    render(() => <IconButton label="Close">x</IconButton>);
-    expect(screen.getByRole("button", { name: "Close" })).toHaveClass("size-9");
+  it("uses its label and always renders icon sizing", () => {
+    render(() => (
+      <IconButton label="Close">
+        <span aria-hidden="true">x</span>
+      </IconButton>
+    ));
+    const button = screen.getByRole("button", { name: "Close" });
+    expect(button).toHaveClass("size-9");
+    expect(button).toHaveTextContent("x");
   });
 });
 
 describe("Badge", () => {
   it("supports the semantic variants", () => {
-    render(() => <Badge variant="warning">Heads up</Badge>);
-    expect(screen.getByText("Heads up")).toBeInTheDocument();
+    render(() => (
+      <>
+        <Badge variant="success">OK</Badge>
+        <Badge variant="warning">Heads up</Badge>
+        <Badge variant="destructive">Failed</Badge>
+        <Badge variant="info">FYI</Badge>
+        <Badge variant="outline">Neutral</Badge>
+      </>
+    ));
+
+    expect(screen.getByText("OK")).toHaveClass("bg-success");
+    expect(screen.getByText("Heads up")).toHaveClass("bg-warning");
+    expect(screen.getByText("Failed")).toHaveClass("bg-destructive");
+    expect(screen.getByText("FYI")).toHaveClass("bg-info");
+    expect(screen.getByText("Neutral")).toHaveClass("border-border");
   });
 });
 
@@ -87,6 +205,7 @@ describe("Input and Textarea", () => {
     expect(textarea).toHaveAttribute("aria-invalid", "true");
     expect(textarea).toHaveAttribute("rows", "4");
     expect(textarea).toHaveValue("Hello");
+    expect(textarea).toHaveClass("min-h-[80px]");
   });
 });
 

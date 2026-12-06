@@ -15,13 +15,15 @@ export interface ThemeController {
   resolved: Accessor<ThemeId>;
   /** Persists a new Theme Preference and applies it to the document. */
   setPreference: (preference: ThemePreference) => void;
+  /** Unsubscribes from the theme runtime (idempotent; also auto-run via `onCleanup` when created inside a reactive owner). */
+  dispose: () => void;
 }
 
 /**
  * Wraps the framework-agnostic theme runtime (`getTheme`, `setTheme`,
  * `subscribeTheme`) in Solid signals. Cross-tab and system changes flow in
  * through the runtime subscription, which is released when the owning reactive
- * scope is disposed.
+ * scope is disposed or when {@link ThemeController.dispose} is called.
  */
 export function createTheme(): ThemeController {
   const initial = getTheme();
@@ -35,13 +37,21 @@ export function createTheme(): ThemeController {
     });
   });
 
+  let disposed = false;
+  const dispose = (): void => {
+    if (disposed) return;
+    disposed = true;
+    unsubscribe();
+  };
+
   if (getOwner()) {
-    onCleanup(unsubscribe);
+    onCleanup(dispose);
   }
 
   return {
     preference,
     resolved,
     setPreference: (next) => setTheme(next),
+    dispose,
   };
 }

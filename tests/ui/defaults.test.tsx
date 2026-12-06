@@ -12,11 +12,12 @@ describe("UI defaults", () => {
     expect(svg).toHaveClass("shrink-0", "text-primary");
   });
 
-  it("lets createTheme run without a reactive owner", () => {
+  it("lets createTheme run without a reactive owner and dispose explicitly", () => {
     const theme = createTheme();
     expect(theme.resolved()).toBe(getTheme().resolved);
     setTheme("light");
     expect(theme.preference()).toBe("light");
+    theme.dispose();
   });
 
   it("generates unique field ids and omits describedBy without helper text", () => {

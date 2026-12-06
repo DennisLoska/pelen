@@ -108,4 +108,21 @@ describe("createTheme", () => {
     expect(resolved?.()).toBe(beforeDispose);
     expect(preference?.()).toBe("tokyo-night");
   });
+
+  it("disposes cleanly and idempotently when created outside a reactive owner", () => {
+    setTheme("tokyo-night");
+    const theme = createTheme();
+    expect(theme.preference()).toBe("tokyo-night");
+
+    setTheme("rose-pine");
+    expect(theme.preference()).toBe("rose-pine");
+    expect(theme.resolved()).toBe("rose-pine");
+
+    theme.dispose();
+    expect(() => theme.dispose()).not.toThrow();
+
+    setTheme("light");
+    expect(theme.preference()).toBe("rose-pine");
+    expect(theme.resolved()).toBe("rose-pine");
+  });
 });

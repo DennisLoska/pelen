@@ -244,6 +244,18 @@ A curated one-click preset (`AiQuickPick`) pairing a human-readable label and op
 
 _Considered_: Model preset, favorite route.
 
+### Theme Controller
+
+A SolidJS reactive handle (`ThemeController`, created by `createTheme`) exposing Theme Preference and Resolved Theme signals, a setter, and a `dispose` method backed by the `pelen/themes` runtime.
+
+_Considered_: Theme hook, theme store.
+
+### UI Primitive
+
+A low-level, accessible SolidJS building block exported from `pelen/ui` (such as `<Button>`, `<Input>`, `<Card>`, or `<Field>`) styled exclusively with Semantic Tokens.
+
+_Considered_: Base component, atom.
+
 ### App Shell
 
 The responsive application layout primitive (`<AppShell>`) providing a sticky desktop sidebar, mobile topbar and drawer, and theme switcher slot.
