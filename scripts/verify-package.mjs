@@ -17,6 +17,10 @@ const REQUIRED_FILES = [
   "dist/ai/index.d.ts",
   "dist/ai/index.js.map",
   "dist/ai/index.d.ts.map",
+  "dist/themes/index.js",
+  "dist/themes/index.d.ts",
+  "dist/themes/themes.css",
+  "dist/themes/tailwind.css",
   "README.md",
   "LICENSE",
   "package.json",
@@ -33,6 +37,11 @@ const FORBIDDEN_PREFIXES = [
 ];
 
 const ALLOWED_DIST_EXTENSIONS = [".d.ts.map", ".js.map", ".d.ts", ".js"];
+
+const ALLOWED_STATIC_DIST_FILES = new Set([
+  "dist/themes/themes.css",
+  "dist/themes/tailwind.css",
+]);
 
 async function collectSrcModules(dir, prefix = "", modules = new Set()) {
   const entries = await readdir(dir, { withFileTypes: true });
@@ -51,6 +60,9 @@ function isValidDistPath(filePath, srcModules) {
   const normalized = filePath.replace(/\\/g, "/");
   if (!normalized.startsWith("dist/")) {
     return false;
+  }
+  if (ALLOWED_STATIC_DIST_FILES.has(normalized)) {
+    return true;
   }
   const relPath = normalized.slice("dist/".length);
   const ext = ALLOWED_DIST_EXTENSIONS.find((suffix) => relPath.endsWith(suffix));
