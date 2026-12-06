@@ -1,0 +1,495 @@
+import { render, screen, waitFor, within } from "@solidjs/testing-library";
+import { userEvent } from "@testing-library/user-event";
+import { createRoot, createSignal } from "solid-js";
+import { axe } from "vitest-axe";
+import { describe, expect, it, vi } from "vitest";
+import type { AiSettingsSnapshot } from "../../src/chat/index.js";
+import { AiSettingsPanel } from "../../src/ui/ai/ai-settings-panel.js";
+import { createAiSettings } from "../../src/ui/ai/create-ai-settings.js";
+import { ModelPicker } from "../../src/ui/ai/model-picker.js";
+import { formatCooldownTime, ProviderStatusList } from "../../src/ui/ai/provider-status-list.js";
+import { defaultsSnapshot, overrideSnapshot } from "./fixtures/ai-settings.js";
+
+describe("AiSettingsPanel active model", () => {
+  it.each([[defaultsSnapshot, "Deployment Defaults"], [overrideSnapshot, "Model Override"]] as const)("shows source, effective model, and ladder", (snapshot, badge) => {
+    const { container } = render(() => <AiSettingsPanel snapshot={snapshot} />);
+    expect(screen.getByText(badge)).toBeInTheDocument();
+    expect(container.querySelector(".font-mono")?.textContent).toContain(`${snapshot.effective?.provider} / ${snapshot.effective?.model}`);
+    expect(screen.getByText("anthropic → openai → opencode-go")).toBeInTheDocument();
+  });
+
+  it("warns when the effective provider is cooling down, including its timestamp", () => {
+    render(() => <AiSettingsPanel snapshot={overrideSnapshot} />);
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("currently unavailable");
+    expect(within(alert).getByRole("time")).toHaveAttribute("datetime", "2026-12-06T21:00:00.000Z");
+  });
+
+  it("warns when there is no effective model", () => {
+    const snapshot = { ...defaultsSnapshot, effective: null };
+    render(() => <AiSettingsPanel snapshot={snapshot} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("currently unavailable");
+  });
+});
+
+describe("ModelPicker", () => {
+  it("renders accessible quick picks, capabilities, and selection state", async () => {
+    const user = userEvent.setup();
+    render(() => <ModelPicker catalog={defaultsSnapshot.catalog} quickPicks={defaultsSnapshot.quickPicks} current={null} source="defaults" onSave={vi.fn()} onReset={vi.fn()} />);
+    const group = screen.getByRole("radiogroup", { name: "Quick picks" });
+    expect(group.querySelector(".grid")).toHaveClass("grid", "sm:grid-cols-2", "lg:grid-cols-3");
+    expect(within(group).getByText("Balanced").closest('[role="radio"]')).toHaveTextContent("Vision");
+    expect(within(group).getByText("Balanced").closest('[role="radio"]')).toHaveTextContent("Tools");
+    expect(within(group).getByText("Balanced").closest('[role="radio"]')).toHaveTextContent("JSON");
+    expect(within(group).getByText("Coding").closest('[role="radio"]')).not.toHaveTextContent("Vision");
+    const cards = within(group).getAllByRole("radio");
+    await user.click(cards[1]!);
+    expect(cards[1]).toHaveAttribute("aria-checked", "true");
+    expect(cards[0]).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("filters catalog rows by provider, model, or label and reports no matches", async () => {
+    const user = userEvent.setup();
+    render(() => <ModelPicker catalog={defaultsSnapshot.catalog} quickPicks={[]} current={null} source="defaults" onSave={vi.fn()} onReset={vi.fn()} />);
+    const search = screen.getByRole("textbox", { name: "Search models" });
+    await user.type(search, "gpt");
+    expect(screen.getByText("gpt-x")).toBeInTheDocument();
+    expect(screen.getByText("gpt-mini")).toBeInTheDocument();
+    expect(screen.queryByText("claude-x")).not.toBeInTheDocument();
+    await user.clear(search); await user.type(search, "no-such-model");
+    expect(screen.getByText("No models match")).toBeInTheDocument();
+  });
+
+  it("enables save only for a changed selection and saves its provider/model", async () => {
+    const user = userEvent.setup(); const onSave = vi.fn();
+    render(() => <ModelPicker catalog={defaultsSnapshot.catalog} quickPicks={[]} current={overrideSnapshot.override} source="override" onSave={onSave} onReset={vi.fn()} />);
+    const save = screen.getByRole("button", { name: "Save Override" });
+    expect(save).toBeDisabled();
+    await user.click(screen.getByText("gpt-mini"));
+    expect(save).toBeEnabled(); await user.click(save);
+    expect(onSave).toHaveBeenCalledWith({ provider: "openai", model: "gpt-mini" });
+  });
+
+  it("disables reset for defaults and invokes reset for an override", async () => {
+    const user = userEvent.setup(); const onReset = vi.fn();
+    const props = { catalog: defaultsSnapshot.catalog, quickPicks: [], current: null, onSave: vi.fn(), onReset };
+    const { unmount } = render(() => <ModelPicker {...props} source="defaults" />);
+    expect(screen.getByRole("button", { name: "Reset to Defaults" })).toBeDisabled(); unmount();
+    render(() => <ModelPicker {...props} current={overrideSnapshot.override} source="override" />);
+    await user.click(screen.getByRole("button", { name: "Reset to Defaults" }));
+    expect(onReset).toHaveBeenCalledOnce();
+  });
+});
+
+describe("ProviderStatusList", () => {
+  it("orders providers by ladder and marks readiness states", () => {
+    const providers = [...defaultsSnapshot.providers].reverse();
+    render(() => <ProviderStatusList providers={providers} ladder={defaultsSnapshot.ladder} />);
+    const rows = screen.getAllByRole("listitem");
+    expect(rows.map((row) => row.textContent?.trim().split(/\s+/)[0])).toEqual(["Anthropic", "OpenAI", "OpenCode"]);
+    expect(screen.getByText("ready")).toHaveClass("bg-success");
+    expect(screen.getByText("cooldown")).toHaveClass("bg-warning");
+    expect(screen.getByText("cooldown").parentElement).toHaveTextContent("until");
+    expect(screen.getByRole("time")).toHaveAttribute("datetime", "2026-12-06T21:00:00.000Z");
+    expect(screen.getByText("unconfigured")).toHaveClass("border-border");
+  });
+
+  it("refreshes and shows a disabled spinner while refreshing", async () => {
+    const user = userEvent.setup(); const onRefresh = vi.fn();
+    const [refreshing, setRefreshing] = createSignal(false);
+    render(() => <ProviderStatusList providers={defaultsSnapshot.providers} ladder={defaultsSnapshot.ladder} onRefresh={onRefresh} refreshing={refreshing()} />);
+    await user.click(screen.getByRole("button", { name: "Refresh" })); expect(onRefresh).toHaveBeenCalledOnce();
+    setRefreshing(true);
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeDisabled();
+    expect(screen.getByRole("status")).toBeInTheDocument();
+  });
+});
+
+describe("AiSettingsPanel endpoint mode", () => {
+  it("loads, saves, resets, and refreshes settings over the endpoint", async () => {
+    const user = userEvent.setup();
+    let current: AiSettingsSnapshot = defaultsSnapshot;
+    const f = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (method === "PUT") current = { ...overrideSnapshot, override: JSON.parse(String(init?.body)), effective: JSON.parse(String(init?.body)) };
+      if (method === "DELETE") current = defaultsSnapshot;
+      return new Response(JSON.stringify(current), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    render(() => <AiSettingsPanel endpoint="/api/ai/settings" fetch={f} />);
+    expect(document.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
+    await screen.findByText("Deployment Defaults");
+    expect(f).toHaveBeenCalledWith("/api/ai/settings", expect.objectContaining({ headers: expect.objectContaining({ accept: "application/json" }) }));
+    const picker = screen.getByRole("button", { name: "Save Override" });
+    await user.click(screen.getByText("gpt-x")); await user.click(picker);
+    await waitFor(() => expect(f).toHaveBeenCalledWith("/api/ai/settings", expect.objectContaining({ method: "PUT", headers: expect.objectContaining({ "content-type": "application/json" }), body: JSON.stringify({ provider: "openai", model: "gpt-x" }) })));
+    await screen.findByText("Model Override");
+    await user.click(screen.getByRole("button", { name: "Reset to Defaults" }));
+    await waitFor(() => expect(f).toHaveBeenCalledWith("/api/ai/settings", expect.objectContaining({ method: "DELETE" })));
+    await screen.findByText("Deployment Defaults");
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(f.mock.calls.filter((call) => !call[1]?.method || call[1]?.method === "GET").length).toBe(2));
+  });
+
+  it("hides raw GET errors and retries after a failed load", async () => {
+    const user = userEvent.setup(); const f = vi.fn()
+      .mockResolvedValueOnce(new Response("SECRET_DB_STACK", { status: 500 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(defaultsSnapshot), { status: 200 }));
+    render(() => <AiSettingsPanel endpoint="/api/ai/settings" fetch={f} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load AI settings.");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.queryByText("SECRET_DB_STACK")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText("Deployment Defaults"); expect(f).toHaveBeenCalledTimes(2);
+  });
+
+  it("creates a controller that exposes snapshot and request state", async () => {
+    const f = vi.fn().mockResolvedValue(new Response(JSON.stringify(defaultsSnapshot), { status: 200 }));
+    const controller = createAiSettings({ endpoint: "/api/ai/settings", fetch: f });
+    expect(controller.snapshot()).toBeUndefined();
+    await controller.refresh();
+    expect(controller.snapshot()).toEqual(defaultsSnapshot);
+    expect(controller.loading()).toBe(false); expect(controller.error()).toBe(false); expect(controller.saving()).toBe(false);
+  });
+});
+
+describe("AiSettingsPanel accessibility", () => {
+  it("passes axe with an override snapshot", async () => {
+    const { container } = render(() => <AiSettingsPanel snapshot={overrideSnapshot} onSaveOverride={vi.fn()} onResetOverride={vi.fn()} />);
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("passes axe with defaults snapshot and in error state", async () => {
+    const { container, unmount } = render(() => (
+      <AiSettingsPanel snapshot={defaultsSnapshot} onRefresh={vi.fn()} />
+    ));
+    expect(await axe(container)).toHaveNoViolations();
+    unmount();
+
+    const failingFetch = vi.fn().mockResolvedValue(new Response("boom", { status: 500 }));
+    const errRender = render(() => <AiSettingsPanel endpoint="/api/ai/settings" fetch={failingFetch} />);
+    await screen.findByRole("alert");
+    expect(await axe(errRender.container)).toHaveNoViolations();
+  });
+});
+
+describe("createAiSettings edge cases", () => {
+  it("aborts in-flight requests and ignores late responses after disposal", async () => {
+    let capturedSignal: AbortSignal | undefined;
+    let resolveFetch!: (res: Response) => void;
+    const f = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedSignal = init?.signal ?? undefined;
+      return new Promise<Response>((resolve) => {
+        resolveFetch = resolve;
+      });
+    });
+
+    let controller!: ReturnType<typeof createAiSettings>;
+    let dispose!: () => void;
+    createRoot((d) => {
+      dispose = d;
+      controller = createAiSettings({ endpoint: "/api/ai/settings", fetch: f });
+    });
+
+    const pending = controller.refresh();
+    expect(controller.loading()).toBe(true);
+    expect(capturedSignal?.aborted).toBe(false);
+
+    dispose();
+    expect(capturedSignal?.aborted).toBe(true);
+
+    resolveFetch(new Response(JSON.stringify(defaultsSnapshot), { status: 200 }));
+    await pending;
+    expect(controller.snapshot()).toBeUndefined();
+    expect(controller.error()).toBe(false);
+
+    // Calling refresh/save/reset after disposal is a no-op
+    await controller.refresh();
+    await controller.save({ provider: "openai", model: "gpt-x" });
+    await controller.reset();
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it("aborts superseded GET requests and keeps the newest snapshot", async () => {
+    const signals: Array<AbortSignal | undefined> = [];
+    const resolvers: Array<(res: Response) => void> = [];
+    const f = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      signals.push(init?.signal ?? undefined);
+      return new Promise<Response>((resolve) => {
+        resolvers.push(resolve);
+      });
+    });
+
+    const controller = createAiSettings({ endpoint: "/api/ai/settings", fetch: f });
+    const first = controller.refresh();
+    const second = controller.refresh();
+
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[1]?.aborted).toBe(false);
+
+    resolvers[1]!(new Response(JSON.stringify(overrideSnapshot), { status: 200 }));
+    await second;
+    resolvers[0]!(new Response(JSON.stringify(defaultsSnapshot), { status: 200 }));
+    await first;
+
+    expect(controller.snapshot()).toEqual(overrideSnapshot);
+    expect(controller.loading()).toBe(false);
+    expect(controller.error()).toBe(false);
+  });
+
+  it("guards concurrent mutations and aborts an in-flight GET when saving", async () => {
+    const signals: Array<AbortSignal | undefined> = [];
+    const resolvers: Array<(res: Response) => void> = [];
+    const f = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      signals.push(init?.signal ?? undefined);
+      return new Promise<Response>((resolve) => {
+        resolvers.push(resolve);
+      });
+    });
+
+    const controller = createAiSettings({ endpoint: "/api/ai/settings", fetch: f });
+    const getPromise = controller.refresh();
+    const savePromise = controller.save({ provider: "openai", model: "gpt-x" });
+    const ignoredReset = controller.reset();
+
+    expect(signals[0]?.aborted).toBe(true);
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(controller.saving()).toBe(true);
+
+    resolvers[1]!(new Response(JSON.stringify(overrideSnapshot), { status: 200 }));
+    await Promise.all([savePromise, ignoredReset]);
+    resolvers[0]!(new Response(JSON.stringify(defaultsSnapshot), { status: 200 }));
+    await getPromise;
+
+    expect(controller.snapshot()).toEqual(overrideSnapshot);
+    expect(controller.saving()).toBe(false);
+  });
+
+  it("sets error on non-2xx, invalid JSON, malformed snapshot, and network failures without corrupting snapshot", async () => {
+    const f = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(defaultsSnapshot), { status: 200 }))
+      .mockResolvedValueOnce(new Response("RAW_INTERNAL_TRACE", { status: 502 }))
+      .mockResolvedValueOnce(new Response("not-json", { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ invalid: true }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(null), { status: 200 }))
+      .mockRejectedValueOnce(new Error("network down"))
+      .mockResolvedValueOnce(new Response("PUT_ERR_SECRET", { status: 400 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ nope: 1 }), { status: 200 }))
+      .mockRejectedValueOnce(new Error("delete down"));
+
+    const controller = createAiSettings({ endpoint: "/api/ai/settings", fetch: f });
+    await controller.refresh();
+    expect(controller.snapshot()).toEqual(defaultsSnapshot);
+
+    // Non-2xx GET
+    await controller.refresh();
+    expect(controller.error()).toBe(true);
+    expect(controller.snapshot()).toEqual(defaultsSnapshot);
+
+    // Invalid JSON GET
+    await controller.refresh();
+    expect(controller.error()).toBe(true);
+
+    // Malformed object GET
+    await controller.refresh();
+    expect(controller.error()).toBe(true);
+
+    // Null JSON GET
+    await controller.refresh();
+    expect(controller.error()).toBe(true);
+
+    // Network failure GET
+    await controller.refresh();
+    expect(controller.error()).toBe(true);
+    expect(controller.loading()).toBe(false);
+
+    // Non-2xx PUT
+    await controller.save({ provider: "openai", model: "gpt-x" });
+    expect(controller.error()).toBe(true);
+    expect(controller.saving()).toBe(false);
+
+    // Malformed JSON PUT
+    await controller.save({ provider: "openai", model: "gpt-x" });
+    expect(controller.error()).toBe(true);
+
+    // Network failure DELETE
+    await controller.reset();
+    expect(controller.error()).toBe(true);
+    expect(controller.saving()).toBe(false);
+    expect(controller.snapshot()).toEqual(defaultsSnapshot);
+  });
+
+  it("ignores late rejection when a GET is superseded", async () => {
+    let rejectFirst!: (err: Error) => void;
+    const f = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((_resolve, reject) => {
+            rejectFirst = reject;
+          }),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify(defaultsSnapshot), { status: 200 }));
+
+    const controller = createAiSettings({ endpoint: "/api/ai/settings", fetch: f });
+    const first = controller.refresh();
+    const second = controller.refresh();
+    await second;
+    rejectFirst(new Error("aborted"));
+    await first;
+
+    expect(controller.error()).toBe(false);
+    expect(controller.snapshot()).toEqual(defaultsSnapshot);
+  });
+});
+
+describe("ModelPicker & ProviderStatusList edge cases", () => {
+  it("syncs selection when current prop updates and respects saving state", async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn();
+    const onReset = vi.fn();
+    const [current, setCurrent] = createSignal(defaultsSnapshot.override);
+    const [saving, setSaving] = createSignal(false);
+
+    render(() => (
+      <ModelPicker
+        catalog={defaultsSnapshot.catalog}
+        quickPicks={[
+          { id: "bare", label: "Bare", provider: "opencode-go", model: "deepseek-v4" },
+          ...defaultsSnapshot.quickPicks,
+        ]}
+        current={current()}
+        source="override"
+        saving={saving()}
+        onSave={onSave}
+        onReset={onReset}
+      />
+    ));
+
+    // Quick pick without description or capabilities renders cleanly
+    const bareCard = screen.getByText("Bare").closest('[role="radio"]');
+    expect(bareCard).toBeInTheDocument();
+    expect(bareCard).not.toHaveTextContent("Vision");
+
+    // Reactive prop change updates checked state
+    setCurrent({ provider: "openai", model: "gpt-x" });
+    expect(screen.getByText("Coding").closest('[role="radio"]')).toHaveAttribute("aria-checked", "true");
+
+    // Filter by provider and by label
+    const search = screen.getByRole("textbox", { name: "Search models" });
+    await user.type(search, "OPENCODE");
+    expect(screen.getByText("deepseek-v4")).toBeInTheDocument();
+    expect(screen.queryByText("gpt-x")).not.toBeInTheDocument();
+
+    await user.clear(search);
+    await user.type(search, "Claude Sonnet");
+    expect(screen.getByText("claude-sonnet")).toBeInTheDocument();
+
+    await user.click(screen.getByText("claude-sonnet"));
+    expect(screen.getByRole("button", { name: "Save Override" })).toBeEnabled();
+
+    setSaving(true);
+    expect(screen.getByRole("button", { name: "Save Override" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Reset to Defaults" })).toBeDisabled();
+  });
+
+  it("handles unlisted providers, missing labels, cooldown without timestamp, and invalid time strings", () => {
+    expect(formatCooldownTime("not-a-date")).toBe("not-a-date");
+    expect(formatCooldownTime("2026-12-06T21:00:00.000Z")).toMatch(/\d{2}:\d{2}/);
+
+    render(() => (
+      <ProviderStatusList
+        ladder={["openai", "openai"]}
+        providers={[
+          { id: "custom-a", state: "cooldown" },
+          { id: "custom-c", state: "unconfigured" },
+          { id: "custom-b", label: "Custom B", state: "ready", ladderIndex: 5 },
+          { id: "openai", state: "ready" },
+        ]}
+      />
+    ));
+
+    const rows = screen.getAllByRole("listitem");
+    expect(rows.map((row) => row.textContent?.trim().split(/\s+/)[0])).toEqual([
+      "openai",
+      "Custom",
+      "custom-a",
+      "custom-c",
+    ]);
+    expect(screen.queryByRole("button", { name: "Refresh" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("time")).not.toBeInTheDocument();
+  });
+});
+
+describe("AiSettingsPanel edge cases", () => {
+  it("shows unconfigured effective provider warning without a timestamp and handles empty props", () => {
+    const unconfiguredSnapshot: AiSettingsSnapshot = {
+      ...defaultsSnapshot,
+      source: "override",
+      effective: { provider: "opencode-go", model: "deepseek-v4" },
+      override: { provider: "opencode-go", model: "deepseek-v4" },
+    };
+    const { unmount } = render(() => <AiSettingsPanel snapshot={unconfiguredSnapshot} />);
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("currently unavailable");
+    expect(within(alert).queryByRole("time")).not.toBeInTheDocument();
+    unmount();
+
+    const empty = render(() => <AiSettingsPanel />);
+    expect(empty.container.firstElementChild).toHaveClass("grid", "gap-6");
+  });
+
+  it("shows inline error on failed mutation without hiding the loaded snapshot or leaking raw body", async () => {
+    const user = userEvent.setup();
+    const f = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(defaultsSnapshot), { status: 200 }))
+      .mockResolvedValueOnce(new Response("SENSITIVE_PUT_BODY", { status: 500 }));
+
+    render(() => <AiSettingsPanel endpoint="/api/ai/settings" fetch={f} />);
+    await screen.findByText("Deployment Defaults");
+
+    await user.click(screen.getByText("gpt-x"));
+    await user.click(screen.getByRole("button", { name: "Save Override" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not update AI settings.");
+    expect(screen.queryByText("SENSITIVE_PUT_BODY")).not.toBeInTheDocument();
+    expect(screen.getByText("Deployment Defaults")).toBeInTheDocument();
+  });
+
+  it("re-fetches cleanly when endpoint changes and invokes external callbacks in controlled mode", async () => {
+    const user = userEvent.setup();
+    const [endpoint, setEndpoint] = createSignal("/api/ai/v1");
+    const f = vi.fn(async (input: RequestInfo | URL) => {
+      const snap = input === "/api/ai/v2" ? overrideSnapshot : defaultsSnapshot;
+      return new Response(JSON.stringify(snap), { status: 200 });
+    });
+
+    const { unmount } = render(() => <AiSettingsPanel endpoint={endpoint()} fetch={f} />);
+    await screen.findByText("Deployment Defaults");
+    setEndpoint("/api/ai/v2");
+    await screen.findByText("Model Override");
+    expect(f).toHaveBeenCalledWith("/api/ai/v2", expect.anything());
+    unmount();
+
+    const onSave = vi.fn();
+    const onReset = vi.fn();
+    const onRefresh = vi.fn();
+    render(() => (
+      <AiSettingsPanel
+        snapshot={overrideSnapshot}
+        onSaveOverride={onSave}
+        onResetOverride={onReset}
+        onRefresh={onRefresh}
+      />
+    ));
+    await user.click(screen.getByText("gpt-mini"));
+    await user.click(screen.getByRole("button", { name: "Save Override" }));
+    expect(onSave).toHaveBeenCalledWith({ provider: "openai", model: "gpt-mini" });
+    await user.click(screen.getByRole("button", { name: "Reset to Defaults" }));
+    expect(onReset).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(onRefresh).toHaveBeenCalledOnce();
+  });
+});

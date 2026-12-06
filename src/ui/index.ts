@@ -189,3 +189,15 @@ export { ChatSessionList, type ChatSessionListProps } from "./chat/chat-session-
 export { ChatPanel, type ChatPanelProps } from "./chat/chat-panel.js";
 export { ChatLauncher, type ChatLauncherProps } from "./chat/chat-launcher.js";
 export { ChatSidebar, clampChatWidth, type ChatSidebarProps } from "./chat/chat-sidebar.js";
+export {
+  createAiSettings,
+  type AiSettingsController,
+  type CreateAiSettingsOptions,
+} from "./ai/create-ai-settings.js";
+export { ModelPicker, type ModelPickerProps } from "./ai/model-picker.js";
+export {
+  ProviderStatusList,
+  formatCooldownTime,
+  type ProviderStatusListProps,
+} from "./ai/provider-status-list.js";
+export { AiSettingsPanel, type AiSettingsPanelProps } from "./ai/ai-settings-panel.js";
