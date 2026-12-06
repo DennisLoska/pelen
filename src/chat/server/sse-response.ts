@@ -7,6 +7,11 @@ export interface SSEStreamWriter {
   readonly closed: boolean;
   /** Encodes `event` as one SSE `data:` frame (with an optional `id:`). */
   send(event: unknown, id?: number | string): void;
+  /**
+   * Writes an SSE comment frame. Each line of `text` becomes its own `: ` comment line, so
+   * embedded newlines can never inject SSE fields. No-op once closed.
+   */
+  comment(text: string): void;
   /** Closes the stream. Idempotent. */
   close(): void;
 }
@@ -90,6 +95,12 @@ export function createSSEResponse(opts: CreateSSEResponseOptions): Response {
         return;
       }
       write(encodeSSE(event, id));
+    },
+    comment(text) {
+      if (closed) {
+        return;
+      }
+      write(`${text.split(/\r\n|\r|\n/).map((line) => `: ${line}\n`).join("")}\n`);
     },
     close,
   };

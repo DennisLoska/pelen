@@ -21,5 +21,12 @@ describe("runToolLoop", () => {
     const long = "x".repeat(500); const trunc = setup([turn({ toolCalls: [{ id: "l", name: "long", args: {} }], finish: "tool_calls" }), turn()], [{ name: "long", description: "", parameters: {}, execute: async () => long }]); await trunc.run(); expect((trunc.events.find((e) => e.type === "tool_result") as unknown as { summary: string }).summary).toHaveLength(200); expect((trunc.events.find((e) => e.type === "tool_result") as unknown as { summary: string }).summary.endsWith("…")).toBe(true);
   });
   it("enforces the tool-step limit", async () => { const s = setup(() => turn({ toolCalls: [{ id: "t", name: "x", args: {} }], finish: "tool_calls" }), [{ name: "x", description: "", parameters: {}, execute: async () => null }], 2); expect((await s.run()).finishReason).toBe("tool_limit"); expect(s.calls).toHaveLength(2); });
+  it("rejects non-integer or negative maxToolSteps before calling the model", async () => {
+    for (const bad of [Infinity, Number.NaN, -1]) {
+      const s = setup(() => turn({ toolCalls: [{ id: "t", name: "x", args: {} }], finish: "tool_calls" }), [{ name: "x", description: "", parameters: {}, execute: async () => null }], bad);
+      await expect(s.run()).rejects.toThrow(new RangeError("maxToolSteps must be a non-negative integer"));
+      expect(s.calls).toHaveLength(0);
+    }
+  });
   it("passes abort signal into tools and rejects on abort", async () => { const c = new AbortController(); let seen!: AbortSignal; const s = setup([turn({ toolCalls: [{ id: "t", name: "x", args: {} }], finish: "tool_calls" })], [{ name: "x", description: "", parameters: {}, execute: async (_a, o) => { seen = o.signal; c.abort(); return null; } }]); await expect(s.run(c.signal)).rejects.toMatchObject({ name: "AbortError" }); expect(seen.aborted).toBe(true); });
 });

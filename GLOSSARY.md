@@ -192,9 +192,15 @@ _Considered_: Conversation, thread.
 
 ### Chat Session Store
 
-The database-agnostic persistence seam (`ChatSessionStore`) for creating, loading, appending, and listing Chat Sessions.
+The database-agnostic persistence seam (`ChatSessionStore`) for creating, loading, appending, truncating, and listing Chat Sessions.
 
 _Considered_: Chat repository, history store.
+
+### Router Stream Adapter
+
+The server-side seam (`RouterStreamAdapter`) through which the Tool Loop streams one model turn from a `pelen/ai` Router and receives the assembled text, reasoning, and tool calls.
+
+_Considered_: Model driver, stream bridge.
 
 ### Chat Handler
 

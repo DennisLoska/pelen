@@ -33,7 +33,8 @@ export interface StoredChatMessage {
  * request context (`ctx`), so implementations can isolate sessions per principal.
  */
 export interface ChatSessionStore<Ctx = undefined> {
-  create(ctx: Ctx): Promise<{ id: string }>;
+  /** Creates an empty session. `init.title` sets an explicit title; otherwise implementations may derive one. */
+  create(ctx: Ctx, init?: { title?: string }): Promise<{ id: string }>;
   /** Returns the session's messages, or `null` when it does not exist for this principal. */
   load(ctx: Ctx, id: string): Promise<StoredChatMessage[] | null>;
   /** Appends messages in order. Throws `ChatSessionNotFoundError` for unknown/foreign sessions. */

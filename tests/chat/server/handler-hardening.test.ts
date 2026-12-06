@@ -1,0 +1,194 @@
+import { describe, expect, it } from "vitest";
+import { createChatHandler } from "../../../src/chat/server/handler.js";
+import type { ChatModelTurn, RouterStreamAdapter } from "../../../src/chat/server/router-adapter.js";
+import { memorySessionStore } from "../../../src/chat/server/stores/memory.js";
+import type { ChatSessionStore, ChatTool, StoredChatMessage } from "../../../src/chat/server/types.js";
+import { fakeAdapter, fakeRouter, readSSE } from "./fakes.js";
+
+const turn = (patch: Partial<ChatModelTurn> = {}): ChatModelTurn => ({ text: "answer", reasoning: "", toolCalls: [], finish: "stop", ...patch });
+const post = (body: unknown, init: RequestInit & { headers?: Record<string, string> } = {}) =>
+  new Request("http://local/chat", {
+    ...init,
+    method: "POST",
+    headers: { "content-type": "application/json", ...init.headers },
+    body: JSON.stringify(body),
+  });
+const msg = (id: string, role: StoredChatMessage["role"], content: string): StoredChatMessage => ({ id, role, content, createdAt: 1 });
+
+const alwaysTool = (): ChatModelTurn => turn({ text: "", toolCalls: [{ id: "t", name: "x", args: {} }], finish: "tool_calls" });
+const noopTool: ChatTool<undefined> = { name: "x", description: "", parameters: {}, execute: () => null };
+
+describe("createChatHandler maxToolSteps", () => {
+  it("defaults to 8 tool rounds", async () => {
+    const { adapter, calls } = fakeAdapter(alwaysTool);
+    const h = createChatHandler({ router: fakeRouter, streamAdapter: adapter, tools: [noopTool] });
+    const events = await readSSE(await h(post({ message: { content: "go" } })));
+    expect(calls).toHaveLength(8);
+    expect(events.at(-1)).toMatchObject({ type: "done", finishReason: "tool_limit" });
+  });
+
+  it("honors a top-level maxToolSteps option", async () => {
+    const { adapter, calls } = fakeAdapter(alwaysTool);
+    const h = createChatHandler({ router: fakeRouter, streamAdapter: adapter, tools: [noopTool], maxToolSteps: 3 });
+    const events = await readSSE(await h(post({ message: { content: "go" } })));
+    expect(calls).toHaveLength(3);
+    expect(events.at(-1)).toMatchObject({ type: "done", finishReason: "tool_limit" });
+  });
+
+  it("rejects non-integer or negative maxToolSteps at construction", () => {
+    for (const bad of [Infinity, Number.NaN, -1, 1.5]) {
+      expect(() => createChatHandler({ router: fakeRouter, maxToolSteps: bad })).toThrow(
+        new RangeError("maxToolSteps must be a non-negative integer"),
+      );
+    }
+    expect(() => createChatHandler({ router: fakeRouter, maxToolSteps: 0 })).not.toThrow();
+  });
+});
+
+describe("createChatHandler concurrent session turns", () => {
+  it("rejects a concurrent turn on an active session with 409 and keeps history intact", async () => {
+    const store = memorySessionStore<string>();
+    const { id: sessionId } = await store.create("alice");
+    await store.append("alice", sessionId, [msg("q", "user", "question"), msg("a", "assistant", "reply")]);
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let started!: () => void;
+    const inTurn = new Promise<void>((resolve) => { started = resolve; });
+    let call = 0;
+    const adapter: RouterStreamAdapter = async (input) => {
+      call += 1;
+      if (call === 1) {
+        started();
+        await gate;
+      }
+      input.onText(call === 1 ? "slow" : "later");
+      return turn({ text: call === 1 ? "slow" : "later" });
+    };
+    const h = createChatHandler<string>({
+      router: fakeRouter,
+      store,
+      streamAdapter: adapter,
+      authorize: (r) => r.headers.get("x-user") ?? "alice",
+      heartbeatMs: 0,
+    });
+
+    const first = await h(post({ sessionId, message: { content: "one" } }));
+    await inTurn;
+
+    for (const body of [
+      { sessionId, message: { content: "two" } },
+      { sessionId, regenerate: true, message: { content: "" } },
+    ]) {
+      const res = await h(post(body));
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({
+        error: { code: "bad_request", message: "A chat turn is already in progress for this session.", retryable: true },
+      });
+    }
+
+    // A foreign principal must not learn that the session exists.
+    expect((await h(post({ sessionId, message: { content: "steal" } }, { headers: { "x-user": "bob" } }))).status).toBe(404);
+
+    release();
+    const events = await readSSE(first);
+    expect(events.at(-1)).toMatchObject({ type: "done" });
+    expect((await store.load("alice", sessionId))!.map((m) => [m.role, m.content])).toEqual([
+      ["user", "question"],
+      ["assistant", "reply"],
+      ["user", "one"],
+      ["assistant", "slow"],
+    ]);
+
+    // The lock is released once the turn completes.
+    const next = await h(post({ sessionId, message: { content: "three" } }));
+    expect(next.status).toBe(200);
+    await readSSE(next);
+    expect(await store.load("alice", sessionId)).toHaveLength(6);
+  });
+
+  it("releases the session lock after early rejections and failed turns", async () => {
+    const store = memorySessionStore();
+    const { id: sessionId } = await store.create(undefined);
+    const { adapter } = fakeAdapter(() => { throw new Error("boom"); });
+    const h = createChatHandler({ router: fakeRouter, store, streamAdapter: adapter });
+    // regenerate with no user message: 400 after acquiring the lock
+    expect((await h(post({ sessionId, regenerate: true, message: { content: "" } }))).status).toBe(400);
+    // failing model turn: error event, lock released in finally
+    const failed = await readSSE(await h(post({ sessionId, message: { content: "hi" } })));
+    expect(failed.at(-1)).toMatchObject({ type: "error" });
+    expect((await h(post({ sessionId, message: { content: "again" } }))).status).toBe(200);
+  });
+
+  it("releases the session lock when loading the session throws", async () => {
+    const base = memorySessionStore();
+    const { id: sessionId } = await base.create(undefined);
+    let failLoad = true;
+    const store: ChatSessionStore = { ...base, load: async (ctx, id) => { if (failLoad) throw new Error("db down"); return base.load(ctx, id); } };
+    const h = createChatHandler({ router: fakeRouter, store, streamAdapter: fakeAdapter([turn()]).adapter });
+    expect((await h(post({ sessionId, message: { content: "hi" } }))).status).toBe(500);
+    failLoad = false;
+    const res = await h(post({ sessionId, message: { content: "hi" } }));
+    expect(res.status).toBe(200);
+    await readSSE(res);
+  });
+});
+
+describe("createChatHandler already-aborted requests", () => {
+  const spyStore = async () => {
+    const base = memorySessionStore();
+    const { id } = await base.create(undefined);
+    await base.append(undefined, id, [msg("q", "user", "question"), msg("a", "assistant", "reply")]);
+    const mutations: string[] = [];
+    const store: ChatSessionStore = {
+      ...base,
+      create: async (ctx, init) => { mutations.push("create"); return base.create(ctx, init); },
+      append: async (ctx, sid, m) => { mutations.push("append"); return base.append(ctx, sid, m); },
+      truncate: async (ctx, sid, k) => { mutations.push("truncate"); return base.truncate(ctx, sid, k); },
+    };
+    return { base, id, mutations, store };
+  };
+
+  it("never creates, appends or truncates for an already-aborted request", async () => {
+    const { base, id, mutations, store } = await spyStore();
+    const { adapter, calls } = fakeAdapter([turn()]);
+    const h = createChatHandler({ router: fakeRouter, store, streamAdapter: adapter });
+    const aborted = new AbortController();
+    aborted.abort();
+    for (const body of [
+      { message: { content: "new session" } },
+      { sessionId: id, message: { content: "follow-up" } },
+      { sessionId: id, regenerate: true, message: { content: "" } },
+    ]) {
+      const res = await h(post(body, { signal: aborted.signal }));
+      const events = await readSSE(res);
+      expect(events.some((e) => e.type === "session")).toBe(false);
+    }
+    expect(mutations).toEqual([]);
+    expect(calls).toHaveLength(0);
+    expect((await base.load(undefined, id))!.map((m) => m.content)).toEqual(["question", "reply"]);
+    expect(await base.list(undefined)).toHaveLength(1);
+  });
+});
+
+describe("createChatHandler body reader", () => {
+  it("releases the body reader lock when rejecting an oversized streamed body", async () => {
+    const h = createChatHandler({ router: fakeRouter, limits: { maxBodyBytes: 10 } });
+    const body = new ReadableStream<Uint8Array>({
+      start(c) { c.enqueue(new TextEncoder().encode('{"message":')); c.enqueue(new TextEncoder().encode('{"content":"hello"}}')); c.close(); },
+    });
+    const req = new Request("http://local/chat", { method: "POST", body, duplex: "half" } as RequestInit);
+    expect((await h(req)).status).toBe(413);
+    expect(req.body!.locked).toBe(false);
+  });
+
+  it("releases the body reader lock when the body stream errors", async () => {
+    const h = createChatHandler({ router: fakeRouter });
+    const body = new ReadableStream<Uint8Array>({
+      pull(c) { c.error(new Error("socket reset")); },
+    });
+    const req = new Request("http://local/chat", { method: "POST", body, duplex: "half" } as RequestInit);
+    expect((await h(req)).status).toBe(400);
+    expect(req.body!.locked).toBe(false);
+  });
+});

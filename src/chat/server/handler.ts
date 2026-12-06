@@ -17,8 +17,6 @@ export interface ChatHandlerLimits {
   maxBodyBytes?: number;
   /** Maximum user message length in characters. Default 32_000. */
   maxMessageChars?: number;
-  /** Maximum Tool Loop rounds per request. Default 5. */
-  maxToolSteps?: number;
 }
 
 type MaybePromise<T> = T | Promise<T>;
@@ -35,6 +33,8 @@ export interface CreateChatHandlerOptions<Ctx = undefined> {
   store?: ChatSessionStore<Ctx>;
   system?: string | ((ctx: Ctx) => MaybePromise<string | undefined>);
   tools?: readonly ChatTool<Ctx>[] | ((ctx: Ctx) => MaybePromise<readonly ChatTool<Ctx>[]>);
+  /** Maximum Tool Loop rounds per request. Must be a non-negative integer. Default 8. */
+  maxToolSteps?: number;
   /** Returns a Pinned Route for this request, or nothing to use the Router's ladder. */
   route?: (ctx: Ctx) => MaybePromise<Route | null | undefined>;
   limits?: ChatHandlerLimits;
@@ -53,6 +53,7 @@ export type ChatHandler = (req: Request) => Promise<Response>;
 
 const DEFAULT_MAX_BODY_BYTES = 1_000_000;
 const DEFAULT_MAX_MESSAGE_CHARS = 32_000;
+const DEFAULT_MAX_TOOL_STEPS = 8;
 const MAX_ID_CHARS = 200;
 const MAX_ATTACHMENTS = 32;
 
@@ -64,6 +65,7 @@ const HTTP_MESSAGES = {
   tooLong: "Message is too long.",
   notFound: "Chat session not found.",
   nothingToRegenerate: "There is no message to regenerate.",
+  busy: "A chat turn is already in progress for this session.",
 } as const;
 
 function jsonError(status: number, error: SafeChatError, headers: HeadersInit = {}): Response {
@@ -100,17 +102,30 @@ async function readBody(req: Request, maxBytes: number): Promise<string | typeof
   const decoder = new TextDecoder();
   let total = 0;
   let text = "";
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) {
-      break;
+  let complete = false;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        complete = true;
+        break;
+      }
+      total += value.byteLength;
+      if (total > maxBytes) {
+        return TOO_LARGE;
+      }
+      text += decoder.decode(value, { stream: true });
     }
-    total += value.byteLength;
-    if (total > maxBytes) {
+  } finally {
+    // Always release the body: cancel unfinished reads (oversize or read error), then drop the lock.
+    if (!complete) {
       await reader.cancel().catch(() => {});
-      return TOO_LARGE;
     }
-    text += decoder.decode(value, { stream: true });
+    try {
+      reader.releaseLock();
+    } catch {
+      // Lock already released.
+    }
   }
   return text + decoder.decode();
 }
@@ -189,7 +204,12 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
   const now = opts.now ?? Date.now;
   const maxBodyBytes = opts.limits?.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
   const maxMessageChars = opts.limits?.maxMessageChars ?? DEFAULT_MAX_MESSAGE_CHARS;
-  const maxToolSteps = opts.limits?.maxToolSteps;
+  const maxToolSteps = opts.maxToolSteps ?? DEFAULT_MAX_TOOL_STEPS;
+  if (!Number.isInteger(maxToolSteps) || maxToolSteps < 0) {
+    throw new RangeError("maxToolSteps must be a non-negative integer");
+  }
+  /** Session IDs with a turn in flight; a session is mutated by at most one request at a time. */
+  const activeSessions = new Set<string>();
 
   const reportError = (err: unknown, ctx: Ctx): void => {
     try {
@@ -268,124 +288,173 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
       return badRequest(400, HTTP_MESSAGES.nothingToRegenerate);
     }
 
-    let sessionId: string;
-    let history: StoredChatMessage[];
-    let system: string | undefined;
-    let tools: readonly ChatTool<Ctx>[];
-    let route: Route | undefined;
+    const protocolHeaders = { [CHAT_PROTOCOL_HEADER]: String(CHAT_PROTOCOL_VERSION) };
+
+    // An already-aborted request must never touch persistence (no create, truncate or append).
+    if (req.signal.aborted) {
+      return createSSEResponse({
+        signal: req.signal,
+        headers: protocolHeaders,
+        onStream(writer) {
+          writer.send({ type: "aborted" });
+        },
+      });
+    }
+
+    let lockedSessionId: string | undefined;
+    const releaseSession = (): void => {
+      if (lockedSessionId !== undefined) {
+        activeSessions.delete(lockedSessionId);
+        lockedSessionId = undefined;
+      }
+    };
+    let streaming = false;
     try {
-      if (chatRequest.sessionId !== undefined) {
-        const loaded = await store.load(ctx, chatRequest.sessionId);
-        if (loaded === null) {
-          return badRequest(404, HTTP_MESSAGES.notFound);
-        }
-        sessionId = chatRequest.sessionId;
-        history = loaded;
-      } else {
-        sessionId = (await store.create(ctx)).id;
-        history = [];
-      }
-      system = typeof opts.system === "function" ? await opts.system(ctx) : opts.system;
-      tools = (typeof opts.tools === "function" ? await opts.tools(ctx) : opts.tools) ?? [];
-      route = (await opts.route?.(ctx)) ?? undefined;
-    } catch (err) {
-      reportError(err, ctx);
-      return jsonError(500, internalError());
-    }
-
-    let keepCount = history.length;
-    if (regenerate) {
-      let lastUser = -1;
-      for (let i = history.length - 1; i >= 0; i -= 1) {
-        if (history[i]?.role === "user") {
-          lastUser = i;
-          break;
-        }
-      }
-      if (lastUser === -1) {
-        return badRequest(400, HTTP_MESSAGES.nothingToRegenerate);
-      }
-      keepCount = lastUser + 1;
-    }
-
-    return createSSEResponse({
-      signal: req.signal,
-      headers: { [CHAT_PROTOCOL_HEADER]: String(CHAT_PROTOCOL_VERSION) },
-      ...(opts.heartbeatMs !== undefined ? { heartbeatMs: opts.heartbeatMs } : {}),
-      async onStream(writer) {
-        const produced: StoredChatMessage[] = [];
-        const messageId = newId();
-        try {
-          let messages: StoredChatMessage[];
-          if (regenerate) {
-            if (keepCount < history.length) {
-              await store.truncate(ctx, sessionId, keepCount);
+      let sessionId: string;
+      let history: StoredChatMessage[];
+      let system: string | undefined;
+      let tools: readonly ChatTool<Ctx>[];
+      let route: Route | undefined;
+      try {
+        if (chatRequest.sessionId !== undefined) {
+          const requestedId = chatRequest.sessionId;
+          if (activeSessions.has(requestedId)) {
+            // Only reveal the in-flight turn to a principal that can see the session.
+            const visible = await store.load(ctx, requestedId);
+            if (visible === null) {
+              return badRequest(404, HTTP_MESSAGES.notFound);
             }
-            messages = history.slice(0, keepCount);
-          } else {
-            const userMessage: StoredChatMessage = {
-              id: newId(),
-              role: "user",
-              content: chatRequest.message.content,
-              createdAt: now(),
-              ...(chatRequest.message.attachments !== undefined
-                ? { attachments: chatRequest.message.attachments }
-                : {}),
-            };
-            await store.append(ctx, sessionId, [userMessage]);
-            messages = [...history, userMessage];
+            return jsonError(409, { code: "bad_request", message: HTTP_MESSAGES.busy, retryable: true });
           }
-
-          writer.send({ type: "session", sessionId, messageId });
-          writer.send({ type: "status", phase: "thinking", label: "Thinking…" });
-
-          const result = await runToolLoop<Ctx>({
-            router: opts.router,
-            ...(opts.streamAdapter !== undefined ? { adapter: opts.streamAdapter } : {}),
-            ctx,
-            messages,
-            ...(system !== undefined ? { system } : {}),
-            tools,
-            ...(route !== undefined ? { route } : {}),
-            ...(maxToolSteps !== undefined ? { maxToolSteps } : {}),
-            signal: writer.signal,
-            emit: (event) => writer.send(event),
-            newId,
-            now,
-            assistantMessageId: messageId,
-            produced,
-          });
-
-          if (result.produced.length > 0) {
-            await store.append(ctx, sessionId, result.produced);
+          activeSessions.add(requestedId);
+          lockedSessionId = requestedId;
+          const loaded = await store.load(ctx, requestedId);
+          if (loaded === null) {
+            return badRequest(404, HTTP_MESSAGES.notFound);
           }
-          writer.send({
-            type: "done",
-            finishReason: result.finishReason,
-            ...(result.route !== undefined ? { route: result.route } : {}),
-            ...(result.usage !== undefined ? { usage: result.usage } : {}),
-          });
-        } catch (err) {
-          if (isAbortError(err) || writer.signal.aborted) {
-            if (produced.length > 0) {
-              try {
-                await store.append(ctx, sessionId, produced);
-              } catch (storeErr) {
-                reportError(storeErr, ctx);
-              }
-            }
-            if (!writer.closed) {
+          sessionId = requestedId;
+          history = loaded;
+        } else {
+          sessionId = (await store.create(ctx)).id;
+          activeSessions.add(sessionId);
+          lockedSessionId = sessionId;
+          history = [];
+        }
+        system = typeof opts.system === "function" ? await opts.system(ctx) : opts.system;
+        tools = (typeof opts.tools === "function" ? await opts.tools(ctx) : opts.tools) ?? [];
+        route = (await opts.route?.(ctx)) ?? undefined;
+      } catch (err) {
+        reportError(err, ctx);
+        return jsonError(500, internalError());
+      }
+
+      let keepCount = history.length;
+      if (regenerate) {
+        let lastUser = -1;
+        for (let i = history.length - 1; i >= 0; i -= 1) {
+          if (history[i]?.role === "user") {
+            lastUser = i;
+            break;
+          }
+        }
+        if (lastUser === -1) {
+          return badRequest(400, HTTP_MESSAGES.nothingToRegenerate);
+        }
+        keepCount = lastUser + 1;
+      }
+
+      const response = createSSEResponse({
+        signal: req.signal,
+        headers: protocolHeaders,
+        ...(opts.heartbeatMs !== undefined ? { heartbeatMs: opts.heartbeatMs } : {}),
+        async onStream(writer) {
+          const produced: StoredChatMessage[] = [];
+          const messageId = newId();
+          try {
+            if (writer.signal.aborted) {
+              // The client left before anything was persisted: leave the session untouched.
               writer.send({ type: "aborted" });
+              return;
             }
-          } else {
-            reportError(err, ctx);
-            writer.send({ type: "error", ...safeError(err) });
+            let messages: StoredChatMessage[];
+            if (regenerate) {
+              if (keepCount < history.length) {
+                await store.truncate(ctx, sessionId, keepCount);
+              }
+              messages = history.slice(0, keepCount);
+            } else {
+              const userMessage: StoredChatMessage = {
+                id: newId(),
+                role: "user",
+                content: chatRequest.message.content,
+                createdAt: now(),
+                ...(chatRequest.message.attachments !== undefined
+                  ? { attachments: chatRequest.message.attachments }
+                  : {}),
+              };
+              await store.append(ctx, sessionId, [userMessage]);
+              messages = [...history, userMessage];
+            }
+
+            writer.send({ type: "session", sessionId, messageId });
+            writer.send({ type: "status", phase: "thinking", label: "Thinking…" });
+
+            const result = await runToolLoop<Ctx>({
+              router: opts.router,
+              ...(opts.streamAdapter !== undefined ? { adapter: opts.streamAdapter } : {}),
+              ctx,
+              messages,
+              ...(system !== undefined ? { system } : {}),
+              tools,
+              ...(route !== undefined ? { route } : {}),
+              maxToolSteps,
+              signal: writer.signal,
+              emit: (event) => writer.send(event),
+              newId,
+              now,
+              assistantMessageId: messageId,
+              produced,
+            });
+
+            if (result.produced.length > 0) {
+              await store.append(ctx, sessionId, result.produced);
+            }
+            writer.send({
+              type: "done",
+              finishReason: result.finishReason,
+              ...(result.route !== undefined ? { route: result.route } : {}),
+              ...(result.usage !== undefined ? { usage: result.usage } : {}),
+            });
+          } catch (err) {
+            if (isAbortError(err) || writer.signal.aborted) {
+              if (produced.length > 0) {
+                try {
+                  await store.append(ctx, sessionId, produced);
+                } catch (storeErr) {
+                  reportError(storeErr, ctx);
+                }
+              }
+              if (!writer.closed) {
+                writer.send({ type: "aborted" });
+              }
+            } else {
+              reportError(err, ctx);
+              writer.send({ type: "error", ...safeError(err) });
+            }
+          } finally {
+            // Release before closing so a client reacting to end-of-stream is never rejected with 409.
+            releaseSession();
+            writer.close();
           }
-        } finally {
-          writer.close();
-        }
-      },
-    });
+        },
+      });
+      streaming = true;
+      return response;
+    } finally {
+      if (!streaming) {
+        releaseSession();
+      }
+    }
   };
 }
 

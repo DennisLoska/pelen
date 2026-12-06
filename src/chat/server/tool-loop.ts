@@ -18,7 +18,7 @@ export interface RunToolLoopOptions<Ctx> {
   tools?: readonly ChatTool<Ctx>[];
   /** Pinned Route for every model turn. */
   route?: Route;
-  /** Maximum tool-execution rounds before stopping with `finishReason: "tool_limit"`. Default 5. */
+  /** Maximum tool-execution rounds before stopping with `finishReason: "tool_limit"`. Must be a non-negative integer. Default 5. */
   maxToolSteps?: number;
   signal: AbortSignal;
   emit(event: ChatEvent): void;
@@ -43,6 +43,13 @@ export interface ToolLoopResult {
 const DEFAULT_MAX_TOOL_STEPS = 5;
 const SUMMARY_MAX_CHARS = 200;
 const TOOL_FAILED = "Tool execution failed";
+
+/** Throws `RangeError` unless `value` is a non-negative integer (rejects `Infinity`, `NaN`, negatives). */
+function assertMaxToolSteps(value: number): void {
+  if (!Number.isInteger(value) || value < 0) {
+    throw new RangeError("maxToolSteps must be a non-negative integer");
+  }
+}
 
 function abortError(): Error {
   return new DOMException("The operation was aborted.", "AbortError");
@@ -93,10 +100,11 @@ function finishReasonOf(turn: ChatModelTurn): ChatFinishReason {
  * Text/reasoning chunks delivered in the same synchronous burst are coalesced into one event.
  */
 export async function runToolLoop<Ctx>(o: RunToolLoopOptions<Ctx>): Promise<ToolLoopResult> {
+  const maxToolSteps = o.maxToolSteps ?? DEFAULT_MAX_TOOL_STEPS;
+  assertMaxToolSteps(maxToolSteps);
   const adapter = o.adapter ?? defaultRouterStreamAdapter;
   const tools = o.tools ?? [];
   const byName = new Map(tools.map((t) => [t.name, t]));
-  const maxToolSteps = Math.max(0, Math.floor(o.maxToolSteps ?? DEFAULT_MAX_TOOL_STEPS));
   const now = o.now ?? Date.now;
   const produced = o.produced ?? [];
   const history: StoredChatMessage[] = [...o.messages];

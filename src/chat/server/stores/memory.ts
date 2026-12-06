@@ -18,6 +18,8 @@ export interface MemorySessionStoreOptions<Ctx> {
 interface MemorySession {
   messages: StoredChatMessage[];
   updatedAt: number;
+  /** Explicit title supplied at creation; when absent the title is derived from messages. */
+  title?: string;
 }
 
 type PrincipalKey = string | symbol;
@@ -94,7 +96,7 @@ export function memorySessionStore<Ctx = undefined>(
   }
 
   return {
-    async create(ctx) {
+    async create(ctx, init) {
       const sessions = sessionsOf(ctx, true)!;
       let id = newId();
       while (sessions.has(id)) {
@@ -104,7 +106,11 @@ export function memorySessionStore<Ctx = undefined>(
         const oldest = sessions.keys().next().value as string;
         sessions.delete(oldest);
       }
-      sessions.set(id, { messages: [], updatedAt: Date.now() });
+      sessions.set(id, {
+        messages: [],
+        updatedAt: Date.now(),
+        ...(init?.title !== undefined ? { title: init.title } : {}),
+      });
       return { id };
     },
     async load(ctx, id) {
@@ -130,7 +136,7 @@ export function memorySessionStore<Ctx = undefined>(
       for (const [id, session] of sessions) {
         summaries.push({
           id,
-          title: title(session.messages),
+          title: session.title ?? title(session.messages),
           messageCount: session.messages.length,
           updatedAt: session.updatedAt,
         });

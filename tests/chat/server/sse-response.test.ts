@@ -84,6 +84,28 @@ describe("createSSEResponse", () => {
     expect(cancelSignal.aborted).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
   });
+  it("frames single-line comments", async () => {
+    const res = createSSEResponse({ heartbeatMs: 0, onStream(w) { w.comment("hello"); } });
+    expect(await res.text()).toBe(": hello\n\n");
+  });
+  it("frames multi-line comments so embedded newlines cannot inject SSE fields", async () => {
+    const res = createSSEResponse({
+      heartbeatMs: 0,
+      onStream(w) {
+        w.comment("a\ndata: {\"type\":\"aborted\"}\r\nevent: x\rlast");
+        w.comment("");
+      },
+    });
+    const text = await res.text();
+    expect(text).toBe(': a\n: data: {"type":"aborted"}\n: event: x\n: last\n\n: \n\n');
+    expect(text.split("\n").filter((line) => line.length > 0).every((line) => line.startsWith(":"))).toBe(true);
+  });
+  it("ignores comments after close", async () => {
+    let writer!: { comment(text: string): void; close(): void };
+    const res = createSSEResponse({ heartbeatMs: 0, onStream(w) { writer = w; w.close(); } });
+    writer.comment("late");
+    expect(await res.text()).toBe("");
+  });
   it("absorbs onStream errors and closes the stream", async () => {
     vi.useFakeTimers();
     const res = createSSEResponse({
