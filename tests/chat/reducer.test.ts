@@ -255,4 +255,53 @@ describe("chat reducer active message tracking", () => {
       ]);
     }
   });
+
+  it("resolves terminal events by activeMessageId even when another message follows it", () => {
+    let state = reduceChat(initialChatState(), { type: "session", sessionId: "s1", messageId: "m1" }, 1);
+    state = reduceChat(state, { type: "tool_call", id: "t1", name: "hang", args: {} });
+    state = reduceChat(state, { type: "user_message", id: "u2", content: "follow-up", createdAt: 2 });
+    expect(state.activeMessageId).toBe("m1");
+
+    const cases = [
+      [{ type: "done", finishReason: "stop" } as const, "done"],
+      [{ type: "aborted" } as const, "aborted"],
+      [{ type: "abort" } as const, "aborted"],
+      [{ type: "error", code: "unavailable", message: "boom", retryable: true } as const, "error"],
+    ] as const;
+
+    for (const [terminal, expectedStatus] of cases) {
+      const next = reduceChat(state, terminal);
+      expect(next, terminal.type).not.toHaveProperty("activeMessageId");
+      expect(next.messages, terminal.type).toHaveLength(2);
+      expect(next.messages[0], terminal.type).toMatchObject({
+        id: "m1",
+        status: expectedStatus,
+        parts: [expect.objectContaining({ id: "t1", status: "failed" })],
+      });
+      expect(next.messages[1], terminal.type).toMatchObject({
+        id: "u2",
+        role: "user",
+        status: "done",
+      });
+    }
+
+    const withoutActive = initialChatState({
+      status: "streaming",
+      messages: [
+        {
+          id: "m1",
+          role: "assistant",
+          status: "streaming",
+          parts: [{ type: "tool", id: "t1", name: "hang", args: {}, status: "running" }],
+          createdAt: 1,
+        },
+      ],
+    });
+    const finishedFallback = reduceChat(withoutActive, { type: "done", finishReason: "stop" });
+    expect(finishedFallback.messages[0]).toMatchObject({
+      id: "m1",
+      status: "done",
+      parts: [expect.objectContaining({ id: "t1", status: "failed" })],
+    });
+  });
 });

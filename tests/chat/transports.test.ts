@@ -529,6 +529,46 @@ describe("SSE chat transport abort and header hardening", () => {
     expect(await iterator.next()).toMatchObject({ done: true });
     expect(streamCancel).toHaveBeenCalled();
   });
+
+  it("completes promptly with aborted when aborted before first read even if reader.cancel never settles", async () => {
+    const controller = new AbortController();
+    let cancelSpy: ReturnType<typeof vi.fn> | undefined;
+    const transport = sseTransport({
+      url: "/chat",
+      fetch: async () => {
+        const res = new Response(
+          new ReadableStream<Uint8Array>({
+            start(c) {
+              c.enqueue(encoder.encode(encodeSSE({ type: "delta", text: "never" })));
+            },
+          }),
+          { status: 200, headers: okHeaders },
+        );
+        const body = res.body!;
+        const originalGetReader = body.getReader.bind(body);
+        body.getReader = (() => {
+          const reader = originalGetReader();
+          cancelSpy = vi.fn(() => new Promise<void>(() => {}));
+          reader.cancel = cancelSpy as typeof reader.cancel;
+          return reader;
+        }) as typeof body.getReader;
+        controller.abort();
+        return res;
+      },
+    });
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const outcome = await Promise.race([
+      collect(transport(request, controller.signal)),
+      new Promise<"timeout">((resolve) => {
+        timer = setTimeout(() => resolve("timeout"), 100);
+      }),
+    ]);
+    clearTimeout(timer);
+
+    expect(outcome).toEqual([{ type: "aborted" }]);
+    expect(cancelSpy).toHaveBeenCalledOnce();
+  });
 });
 
 describe("scriptedReply tool calls and message ids", () => {

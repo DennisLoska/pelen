@@ -128,20 +128,32 @@ function withoutActive(state: ChatState): ChatState {
   return next;
 }
 
-function abortCurrent(state: ChatState): ChatState {
-  const lastIndex = state.messages.length - 1;
-  const last = lastIndex >= 0 ? state.messages[lastIndex] : undefined;
-  let messages = state.messages;
-  if (last && last.role === "assistant" && last.status === "streaming") {
-    messages = [
-      ...state.messages.slice(0, lastIndex),
-      {
-        ...last,
-        status: "aborted",
-        parts: failRunningTools(last.parts),
-      },
-    ];
+function resolveTerminalTargetIndex(state: ChatState): number {
+  if (state.activeMessageId !== undefined) {
+    return state.messages.findIndex((msg) => msg.id === state.activeMessageId);
   }
+  return state.messages.length - 1;
+}
+
+function replaceMessageAt(
+  messages: readonly UiMessage[],
+  index: number,
+  updated: UiMessage,
+): UiMessage[] {
+  return [...messages.slice(0, index), updated, ...messages.slice(index + 1)];
+}
+
+function abortCurrent(state: ChatState): ChatState {
+  const targetIndex = resolveTerminalTargetIndex(state);
+  const target = targetIndex >= 0 ? state.messages[targetIndex] : undefined;
+  const messages =
+    target && target.role === "assistant" && target.status === "streaming"
+      ? replaceMessageAt(state.messages, targetIndex, {
+          ...target,
+          status: "aborted",
+          parts: failRunningTools(target.parts),
+        })
+      : state.messages;
   return {
     ...withoutActive(state),
     messages,
@@ -283,14 +295,15 @@ export function reduceChat(
       };
 
     case "done": {
-      const lastIndex = state.messages.length - 1;
-      const last = lastIndex >= 0 ? state.messages[lastIndex] : undefined;
+      const targetIndex = resolveTerminalTargetIndex(state);
+      const target = targetIndex >= 0 ? state.messages[targetIndex] : undefined;
       const messages =
-        last && last.role === "assistant" && last.status === "streaming"
-          ? [
-              ...state.messages.slice(0, lastIndex),
-              { ...last, status: "done" as const, parts: failRunningTools(last.parts) },
-            ]
+        target && target.role === "assistant" && target.status === "streaming"
+          ? replaceMessageAt(state.messages, targetIndex, {
+              ...target,
+              status: "done",
+              parts: failRunningTools(target.parts),
+            })
           : state.messages;
       const next: ChatState = {
         ...withoutActive(state),
@@ -322,19 +335,16 @@ export function reduceChat(
         message: input.message,
         retryable: input.retryable,
       };
-      const lastIndex = state.messages.length - 1;
-      const last = lastIndex >= 0 ? state.messages[lastIndex] : undefined;
+      const targetIndex = resolveTerminalTargetIndex(state);
+      const target = targetIndex >= 0 ? state.messages[targetIndex] : undefined;
       const messages =
-        last && last.role === "assistant" && last.status !== "done"
-          ? [
-              ...state.messages.slice(0, lastIndex),
-              {
-                ...last,
-                status: "error" as const,
-                parts: failRunningTools(last.parts),
-                error,
-              },
-            ]
+        target && target.role === "assistant" && target.status !== "done"
+          ? replaceMessageAt(state.messages, targetIndex, {
+              ...target,
+              status: "error",
+              parts: failRunningTools(target.parts),
+              error,
+            })
           : [
               ...state.messages,
               {
