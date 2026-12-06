@@ -25,6 +25,9 @@ function fakeMatchMedia(dark: boolean) {
       mql.matches = d;
       listeners.forEach((l) => l({ matches: d }));
     },
+    listenerCount() {
+      return listeners.size;
+    },
   };
 }
 
@@ -283,5 +286,81 @@ describe("theme runtime", () => {
     expect(getTheme()).toEqual({ preference: "rose-pine", resolved: "rose-pine" });
     expect(listener).toHaveBeenCalledTimes(1);
     unsubscribe();
+  });
+
+  it("cleans up outer listeners when a subscriber calls initTheme reentrantly", () => {
+    const activeStorageListeners = new Set<EventListenerOrEventListenerObject>();
+    const origAdd = window.addEventListener.bind(window);
+    const origRemove = window.removeEventListener.bind(window);
+    vi.spyOn(window, "addEventListener").mockImplementation(
+      (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+        if (type === "storage") {
+          activeStorageListeners.add(listener);
+        }
+        origAdd(type, listener, options);
+      },
+    );
+    vi.spyOn(window, "removeEventListener").mockImplementation(
+      (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) => {
+        if (type === "storage") {
+          activeStorageListeners.delete(listener);
+        }
+        origRemove(type, listener, options);
+      },
+    );
+
+    const media = fakeMatchMedia(false);
+    const initialDispose = initTheme({ defaultPreference: "light" });
+    expect(media.listenerCount()).toBe(1);
+    expect(activeStorageListeners.size).toBe(1);
+
+    let innerDispose: (() => void) | undefined;
+    let reentered = false;
+    const unsubscribe = subscribeTheme(() => {
+      if (reentered) return;
+      reentered = true;
+      innerDispose = initTheme({ defaultPreference: "system" });
+    });
+
+    const outerDispose = initTheme({ defaultPreference: "rose-pine" });
+    expect(media.listenerCount()).toBe(1);
+    expect(activeStorageListeners.size).toBe(1);
+
+    outerDispose();
+    expect(media.listenerCount()).toBe(1);
+    expect(activeStorageListeners.size).toBe(1);
+
+    innerDispose?.();
+    expect(media.listenerCount()).toBe(0);
+    expect(activeStorageListeners.size).toBe(0);
+
+    const themeAfterDispose = document.documentElement.dataset.theme;
+    media.set(true);
+    window.dispatchEvent(new StorageEvent("storage", { key: "pelen-theme", newValue: "rose-pine" }));
+    expect(document.documentElement.dataset.theme).toBe(themeAfterDispose);
+
+    // Also verify disposing the inner initTheme() inside the subscriber itself leaves zero listeners.
+    unsubscribe();
+    initialDispose();
+    const reinitDispose = initTheme({ defaultPreference: "light" });
+    let disposedInside = false;
+    const unsubscribe2 = subscribeTheme(() => {
+      if (disposedInside) return;
+      disposedInside = true;
+      const inner = initTheme({ defaultPreference: "system" });
+      inner();
+    });
+
+    const outerDispose2 = initTheme({ defaultPreference: "rose-pine" });
+    expect(media.listenerCount()).toBe(0);
+    expect(activeStorageListeners.size).toBe(0);
+
+    outerDispose2();
+    reinitDispose();
+    const themeAfterInnerDispose = document.documentElement.dataset.theme;
+    media.set(false);
+    window.dispatchEvent(new StorageEvent("storage", { key: "pelen-theme", newValue: "tokyo-night" }));
+    expect(document.documentElement.dataset.theme).toBe(themeAfterInnerDispose);
+    unsubscribe2();
   });
 });

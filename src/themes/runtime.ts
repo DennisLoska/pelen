@@ -162,8 +162,6 @@ export function initTheme(opts: InitThemeOptions = {}): () => void {
 
   const mql = getMediaQueryList();
   const resolved = resolveTheme(preference, getPrefersDark(mql));
-  runtime.initialized = true;
-  updateState(preference, resolved);
 
   if (mql && typeof mql.addEventListener === "function") {
     const handleMediaChange = (event: MediaQueryListEvent) => {
@@ -207,6 +205,9 @@ export function initTheme(opts: InitThemeOptions = {}): () => void {
   runtime.disposers.push(() => {
     window.removeEventListener("storage", handleStorage);
   });
+
+  runtime.initialized = true;
+  updateState(preference, resolved);
 
   return () => {
     if (runtime.generation === generation) {
