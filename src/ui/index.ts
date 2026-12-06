@@ -25,6 +25,7 @@ export {
   type IconProps,
 } from "./icons.js";
 export { createTheme, type ThemeController } from "./theme/create-theme.js";
+export { ThemeSwitcher, type ThemeSwitcherProps } from "./theme/theme-switcher.js";
 export { Alert, AlertDescription, AlertTitle } from "./primitives/alert.js";
 export type { AlertDescriptionProps, AlertProps, AlertTitleProps } from "./primitives/alert.js";
 export { Badge, badgeVariants, type BadgeProps } from "./primitives/badge.js";
@@ -45,15 +46,72 @@ export type {
   CardProps,
   CardTitleProps,
 } from "./primitives/card.js";
+export { Checkbox, type CheckboxProps } from "./primitives/checkbox.js";
+export {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "./primitives/dialog.js";
+export type {
+  DialogContentProps,
+  DialogDescriptionProps,
+  DialogFooterProps,
+  DialogHeaderProps,
+  DialogProps,
+  DialogTitleProps,
+  DialogTriggerProps,
+} from "./primitives/dialog.js";
+export {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "./primitives/dropdown-menu.js";
+export type {
+  DropdownMenuContentProps,
+  DropdownMenuItemProps,
+  DropdownMenuLabelProps,
+  DropdownMenuProps,
+  DropdownMenuSeparatorProps,
+  DropdownMenuTriggerProps,
+} from "./primitives/dropdown-menu.js";
 export { EmptyState, type EmptyStateProps } from "./primitives/empty-state.js";
 export { Field, type FieldProps, type FieldRenderProps } from "./primitives/field.js";
 export { IconButton, type IconButtonProps } from "./primitives/icon-button.js";
 export { Input, type InputProps } from "./primitives/input.js";
 export { Kbd, type KbdProps } from "./primitives/kbd.js";
 export { Label, type LabelProps } from "./primitives/label.js";
+export { Popover, PopoverContent, PopoverTrigger } from "./primitives/popover.js";
+export type {
+  PopoverContentProps,
+  PopoverProps,
+  PopoverTriggerProps,
+} from "./primitives/popover.js";
+export { Select, type SelectOption, type SelectProps } from "./primitives/select.js";
 export { Separator, type SeparatorProps } from "./primitives/separator.js";
+export {
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetTitle,
+  SheetTrigger,
+} from "./primitives/sheet.js";
+export type {
+  SheetCloseProps,
+  SheetContentProps,
+  SheetProps,
+  SheetTitleProps,
+  SheetTriggerProps,
+} from "./primitives/sheet.js";
 export { Skeleton, type SkeletonProps } from "./primitives/skeleton.js";
 export { Spinner, type SpinnerProps } from "./primitives/spinner.js";
+export { Switch, type SwitchProps } from "./primitives/switch.js";
 export {
   Table,
   TableBody,
@@ -72,4 +130,25 @@ export type {
   TableProps,
   TableRowProps,
 } from "./primitives/table.js";
+export { Tabs, TabsContent, TabsList, TabsTrigger } from "./primitives/tabs.js";
+export type {
+  TabsContentProps,
+  TabsListProps,
+  TabsProps,
+  TabsTriggerProps,
+} from "./primitives/tabs.js";
 export { Textarea, type TextareaProps } from "./primitives/textarea.js";
+export {
+  toast,
+  Toaster,
+  type ToasterProps,
+  type ToastFn,
+  type ToastOptions,
+  type ToastVariant,
+} from "./primitives/toast.js";
+export { Tooltip, TooltipContent, TooltipTrigger } from "./primitives/tooltip.js";
+export type {
+  TooltipContentProps,
+  TooltipProps,
+  TooltipTriggerProps,
+} from "./primitives/tooltip.js";
