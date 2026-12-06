@@ -7,10 +7,9 @@ export interface ThemeInlineScriptOptions {
 }
 
 export function themeInlineScript(opts: ThemeInlineScriptOptions = {}): string {
-  const k = JSON.stringify(opts.storageKey ?? "pelen-theme");
-  const l = JSON.stringify(opts.legacyKeys ?? []);
+  const k = JSON.stringify([opts.storageKey ?? "pelen-theme", ...(opts.legacyKeys ?? [])]);
   const d = JSON.stringify(opts.defaultPreference ?? "system");
-  return `(function(){try{var e=document.documentElement,s=localStorage,v=s.getItem(${k}),l=${l},i=0;for(;!v&&i<l.length;i++)v=s.getItem(l[i]);if(v==="dark")v="tokyo-night";if(["tokyo-night","rose-pine","light","system"].indexOf(v)<0)v=${d};if(v==="system")v=matchMedia("(prefers-color-scheme: dark)").matches?"tokyo-night":"light";var x=v!=="light";e.setAttribute("data-theme",v);e.classList.toggle("dark",x);e.style.colorScheme=x?"dark":"light"}catch(_){}})()`.replace(
+  return `(function(){try{var e=document.documentElement,s=localStorage,k=${k},t=["tokyo-night","rose-pine","light","system"],v,i=0,r;for(;!v&&i<k.length;i++){r=s.getItem(k[i]);if(r==="dark")r="tokyo-night";if(t.indexOf(r)>=0)v=r}if(!v)v=${d};if(v==="system")v=matchMedia("(prefers-color-scheme: dark)").matches?"tokyo-night":"light";var x=v!=="light";e.setAttribute("data-theme",v);e.classList.toggle("dark",x);e.style.colorScheme=x?"dark":"light"}catch(_){}})()`.replace(
     /<\//g,
     "<\\/",
   );

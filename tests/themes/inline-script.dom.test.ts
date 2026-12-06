@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
-import { THEME_INLINE_SCRIPT, resolveTheme, themeInlineScript } from "../../src/themes/index.js";
+import { THEME_INLINE_SCRIPT, initTheme, resolveTheme, themeInlineScript } from "../../src/themes/index.js";
 
 beforeEach(() => {
   localStorage.clear();
@@ -43,6 +43,65 @@ describe("theme pre-paint script", () => {
     window.matchMedia = (() => ({ matches: false })) as unknown as typeof window.matchMedia;
     new Function(themeInlineScript({ storageKey: "x", legacyKeys: ["old"] }))();
     expect(document.documentElement.dataset.theme).toBe("tokyo-night");
+  });
+
+  it("skips invalid primary and legacy values until a valid legacy key is found, matching initTheme()", () => {
+    const scenarios = [
+      {
+        name: "invalid earlier legacy key falls through to next valid legacy key",
+        storage: { legacy1: "neon", legacy2: "rose-pine" },
+        opts: { storageKey: "primary", legacyKeys: ["legacy1", "legacy2"], defaultPreference: "light" as const },
+        expected: "rose-pine",
+      },
+      {
+        name: "invalid primary key falls through to valid legacy key",
+        storage: { primary: "neon", legacy1: "invalid", legacy2: "dark" },
+        opts: { storageKey: "primary", legacyKeys: ["legacy1", "legacy2"], defaultPreference: "light" as const },
+        expected: "tokyo-night",
+      },
+      {
+        name: "all invalid primary and legacy keys fall back to defaultPreference",
+        storage: { primary: "neon", legacy1: "invalid" },
+        opts: { storageKey: "primary", legacyKeys: ["legacy1"], defaultPreference: "rose-pine" as const },
+        expected: "rose-pine",
+      },
+    ];
+
+    window.matchMedia = (() => ({ matches: false })) as unknown as typeof window.matchMedia;
+
+    for (const scenario of scenarios) {
+      localStorage.clear();
+      for (const [k, v] of Object.entries(scenario.storage)) {
+        localStorage.setItem(k, v);
+      }
+      document.documentElement.removeAttribute("data-theme");
+      document.documentElement.classList.remove("dark");
+      document.documentElement.style.colorScheme = "";
+
+      new Function(themeInlineScript(scenario.opts))();
+      const inlineSnapshot = {
+        theme: document.documentElement.dataset.theme,
+        dark: document.documentElement.classList.contains("dark"),
+        colorScheme: document.documentElement.style.colorScheme,
+      };
+
+      document.documentElement.removeAttribute("data-theme");
+      document.documentElement.classList.remove("dark");
+      document.documentElement.style.colorScheme = "";
+
+      const dispose = initTheme(scenario.opts);
+      try {
+        const runtimeSnapshot = {
+          theme: document.documentElement.dataset.theme,
+          dark: document.documentElement.classList.contains("dark"),
+          colorScheme: document.documentElement.style.colorScheme,
+        };
+        expect(inlineSnapshot, scenario.name).toEqual(runtimeSnapshot);
+        expect(inlineSnapshot.theme, scenario.name).toBe(scenario.expected);
+      } finally {
+        dispose();
+      }
+    }
   });
 
   it("does not throw when localStorage is unavailable and leaves the theme unset", () => {
