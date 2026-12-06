@@ -63,6 +63,10 @@
       "types": "./dist/chat/index.d.ts",
       "import": "./dist/chat/index.js"
     },
+    "./chat/server": {
+      "types": "./dist/chat/server/index.d.ts",
+      "import": "./dist/chat/server/index.js"
+    },
     "./package.json": "./package.json"
   },
   "scripts": {

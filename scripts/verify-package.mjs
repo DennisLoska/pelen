@@ -23,6 +23,8 @@ const REQUIRED_FILES = [
   "dist/themes/tailwind.css",
   "dist/chat/index.js",
   "dist/chat/index.d.ts",
+  "dist/chat/server/index.js",
+  "dist/chat/server/index.d.ts",
   "README.md",
   "LICENSE",
   "package.json",
@@ -148,6 +150,12 @@ import {
   scriptedTransport,
   streamChat,
 } from "pelen/chat";
+import {
+  createChatHandler,
+  createSSEResponse,
+  memorySessionStore,
+  toChatError,
+} from "pelen/chat/server";
 
 if (pelen !== pelenAi || PelenError !== PelenAiError) {
   throw new Error("Root pelen entry must re-export pelen/ai symbols");
@@ -218,6 +226,31 @@ for await (const chatEvent of streamChat(
 if (chatState.messages.length !== 1 || chatState.status !== "idle") {
   throw new Error("Installed package pelen/chat stream smoke failed");
 }
+
+const chatHandler = createChatHandler({ router, store: memorySessionStore(), heartbeatMs: 0 });
+const chatResponse = await chatHandler(
+  new Request("http://localhost/api/chat", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ message: { content: "hi" } }),
+  }),
+);
+const chatBody = await chatResponse.text();
+if (
+  chatResponse.status !== 200 ||
+  chatResponse.headers.get("x-pelen-chat") !== "1" ||
+  !chatBody.includes('"type":"delta","text":"pelen-ok"') ||
+  !chatBody.includes('"type":"done"')
+) {
+  throw new Error("Installed package pelen/chat/server handler smoke failed");
+}
+if (toChatError(new Error("secret")).code !== "internal") {
+  throw new Error("Installed package pelen/chat/server error map smoke failed");
+}
+const sseResponse = createSSEResponse({ heartbeatMs: 0, onStream(w) { w.send({ type: "aborted" }); w.close(); } });
+if (!(await sseResponse.text()).includes('"type":"aborted"')) {
+  throw new Error("Installed package pelen/chat/server SSE smoke failed");
+}
 `;
 
 const TYPECHECK_SOURCE = `import {
@@ -274,6 +307,8 @@ import type {
   SSEMessage,
   UiMessage,
 } from "pelen/chat";
+import { createChatHandler, createHonoChatRoute, memorySessionStore } from "pelen/chat/server";
+import type { ChatSessionStore, ChatTool, SafeChatError } from "pelen/chat/server";
 
 const storeOptions: FileCooldownStoreOptions = { lockTimeoutMs: 1_000 };
 const errorOptions: PelenErrorOptions = { status: 429, retryAfterMs: 1_000 };
@@ -368,6 +403,25 @@ async function checkTypes(): Promise<void> {
 }
 
 void checkTypes;
+
+const chatStore: ChatSessionStore<string> = memorySessionStore<string>({ principal: (user) => user });
+const chatTool: ChatTool<string> = {
+  name: "echo",
+  description: "Echo input",
+  parameters: { type: "object" },
+  execute: (args) => args,
+};
+const chatHandler: (req: Request) => Promise<Response> = createChatHandler({
+  router,
+  store: chatStore,
+  authorize: () => "user",
+  tools: [chatTool],
+});
+const honoRoute = createHonoChatRoute({ router });
+const safeErr: SafeChatError = { code: "internal", message: "x", retryable: false };
+void chatHandler;
+void honoRoute;
+void safeErr;
 `;
 
 async function main() {
