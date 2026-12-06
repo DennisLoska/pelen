@@ -13,8 +13,9 @@ export interface SSEStreamWriter {
 
 export interface CreateSSEResponseOptions {
   /**
-   * Produces events. The stream stays open until `writer.close()` is called, the client
-   * disconnects, `signal` aborts, or `onStream` throws/rejects (which closes the stream).
+   * Produces events. The stream closes automatically (and clears any heartbeat timer) when
+   * `onStream` resolves or throws, when `writer.close()` is called, when `signal` aborts,
+   * or when the client disconnects.
    */
   onStream(writer: SSEStreamWriter): void | Promise<void>;
   /** Usually `request.signal`; aborting it aborts `writer.signal` and closes the stream. */
@@ -98,6 +99,7 @@ export function createSSEResponse(opts: CreateSSEResponseOptions): Response {
       await opts.onStream(writer);
     } catch {
       // Errors are absorbed: the producer is responsible for emitting a safe error event first.
+    } finally {
       close();
     }
   }

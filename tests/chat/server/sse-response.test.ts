@@ -10,27 +10,89 @@ describe("createSSEResponse", () => {
     expect(res.headers.get("x-accel-buffering")).toBe("no");
     expect(res.headers.get("x-test")).toBe("yes"); void res.body?.cancel();
   });
-  it("frames ids and emits/clears heartbeats", async () => {
-    vi.useFakeTimers(); let send!: (v: unknown, id?: number | string) => void; let close!: () => void;
-    const res = createSSEResponse({ heartbeatMs: 1000, onStream(w) { send = w.send.bind(w); close = () => {}; } });
-    send({ type: "aborted" }, 1); await vi.advanceTimersByTimeAsync(2500);
-    const reader = res.body!.getReader(); const first = reader.read();
-    await expect(first).resolves.toBeTruthy(); expect(new TextDecoder().decode((await first).value)).toContain("id: 1\n");
-    expect(vi.getTimerCount()).toBeGreaterThan(0); void close; await reader.cancel();
+  it("frames ids, emits heartbeats while open, and closes cleanly on return", async () => {
+    vi.useFakeTimers();
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const res = createSSEResponse({
+      heartbeatMs: 1000,
+      async onStream(w) {
+        w.send({ type: "aborted" }, 1);
+        await pending;
+      },
+    });
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(vi.getTimerCount()).toBe(1);
+    finish();
+    const text = await res.text();
+    expect(text).toContain("id: 1\n");
+    expect((text.match(/: ping\n\n/g) ?? []).length).toBe(2);
     expect(vi.getTimerCount()).toBe(0);
   });
   it("zero disables heartbeats", async () => {
-    vi.useFakeTimers(); const res = createSSEResponse({ heartbeatMs: 0, onStream() {} });
-    await vi.advanceTimersByTimeAsync(3000); expect(vi.getTimerCount()).toBe(0); await res.body!.cancel();
+    vi.useFakeTimers();
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const res = createSSEResponse({
+      heartbeatMs: 0,
+      async onStream() {
+        await pending;
+      },
+    });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(vi.getTimerCount()).toBe(0);
+    finish();
+    expect(await res.text()).toBe("");
   });
-  it("propagates aborts from signal and body cancellation", async () => {
-    let signal!: AbortSignal; const controller = new AbortController();
-    const first = createSSEResponse({ signal: controller.signal, onStream(w) { signal = w.signal; } });
-    controller.abort(); expect(signal.aborted).toBe(true); await first.body!.cancel();
-    const second = createSSEResponse({ onStream(w) { signal = w.signal; } }); await second.body!.cancel(); expect(signal.aborted).toBe(true);
+  it("propagates aborts from signal and reader cancellation while clearing timers", async () => {
+    vi.useFakeTimers();
+    let signal!: AbortSignal;
+    const controller = new AbortController();
+    const first = createSSEResponse({
+      heartbeatMs: 1000,
+      signal: controller.signal,
+      onStream(w) {
+        signal = w.signal;
+        return new Promise<void>((resolve) => {
+          w.signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+      },
+    });
+    controller.abort();
+    expect(signal.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(await first.text()).toBe("");
+
+    let cancelSignal!: AbortSignal;
+    const second = createSSEResponse({
+      heartbeatMs: 1000,
+      onStream(w) {
+        cancelSignal = w.signal;
+        return new Promise<void>((resolve) => {
+          w.signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+      },
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(vi.getTimerCount()).toBe(1);
+    const reader = second.body!.getReader();
+    await reader.cancel();
+    expect(cancelSignal.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
   });
   it("absorbs onStream errors and closes the stream", async () => {
-    const res = createSSEResponse({ onStream() { throw new Error("failure"); } });
+    vi.useFakeTimers();
+    const res = createSSEResponse({
+      heartbeatMs: 1000,
+      onStream() {
+        throw new Error("failure");
+      },
+    });
     expect((await res.body!.getReader().read()).done).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

@@ -3,9 +3,10 @@ import { ChatSessionNotFoundError, type ChatSessionStore, type StoredChatMessage
 
 export interface MemorySessionStoreOptions<Ctx> {
   /**
-   * Maps a request context to the principal that owns sessions. Defaults to the context itself
-   * when it is a string, otherwise a single shared principal. Pass this whenever `Ctx` is an
-   * object (e.g. `(ctx) => ctx.userId`) so sessions stay isolated per user.
+   * Maps a request context to the principal that owns sessions. Defaults to `"anonymous"` for
+   * `undefined`/`null` and the context itself for non-empty strings; throws `TypeError` for
+   * empty strings or non-string contexts. Pass this whenever `Ctx` is an object (e.g.
+   * `(ctx) => ctx.userId`) so sessions stay isolated per user.
    */
   principal?: (ctx: Ctx) => string;
   idFactory?: () => string;
@@ -18,10 +19,25 @@ interface MemorySession {
   updatedAt: number;
 }
 
-const DEFAULT_PRINCIPAL = "\u0000default";
+const ANONYMOUS_PRINCIPAL = "anonymous";
 const DEFAULT_MAX_SESSIONS = 100;
 const TITLE_MAX_CHARS = 60;
 const EMPTY_TITLE = "New chat";
+
+function defaultPrincipal(ctx: unknown): string {
+  if (ctx === undefined || ctx === null) {
+    return ANONYMOUS_PRINCIPAL;
+  }
+  if (typeof ctx === "string") {
+    if (ctx.length === 0) {
+      throw new TypeError("memorySessionStore requires a non-empty string principal");
+    }
+    return ctx;
+  }
+  throw new TypeError(
+    "memorySessionStore requires an explicit principal function for non-string contexts",
+  );
+}
 
 function defaultId(): string {
   const cryptoApi = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
@@ -44,8 +60,7 @@ function title(messages: readonly StoredChatMessage[]): string {
 export function memorySessionStore<Ctx = undefined>(
   opts: MemorySessionStoreOptions<Ctx> = {},
 ): ChatSessionStore<Ctx> {
-  const principalOf =
-    opts.principal ?? ((ctx: Ctx) => (typeof ctx === "string" ? ctx : DEFAULT_PRINCIPAL));
+  const principalOf = opts.principal ?? defaultPrincipal;
   const newId = opts.idFactory ?? defaultId;
   const maxSessions = Math.max(1, Math.floor(opts.maxSessions ?? DEFAULT_MAX_SESSIONS));
   const principals = new Map<string, Map<string, MemorySession>>();

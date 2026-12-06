@@ -21,4 +21,15 @@ describe("memorySessionStore", () => {
     let id = 0; const store = memorySessionStore({ maxSessions: 2, principal: (x: string) => x, idFactory: () => `s${++id}` }); const a = await store.create("a"); const b = await store.create("a"); await store.append("a", b.id, [msg("m", "user", "new")]); const c = await store.create("a");
     expect(await store.load("a", a.id)).toBeNull(); expect(await store.load("a", b.id)).not.toBeNull(); expect(await store.load("a", c.id)).not.toBeNull();
   });
+  it("rejects non-string and empty-string contexts unless principal is provided", async () => {
+    const store = memorySessionStore<unknown>();
+    const anon = await store.create(null);
+    expect(await store.load(undefined, anon.id)).toEqual([]);
+    await expect(store.create("")).rejects.toBeInstanceOf(TypeError);
+    await expect(store.create({ userId: "alice" })).rejects.toThrow(
+      new TypeError("memorySessionStore requires an explicit principal function for non-string contexts"),
+    );
+    await expect(store.load({ userId: "bob" }, anon.id)).rejects.toBeInstanceOf(TypeError);
+    await expect(store.create(42)).rejects.toBeInstanceOf(TypeError);
+  });
 });

@@ -27,7 +27,11 @@ export interface CreateChatHandlerOptions<Ctx = undefined> {
   router: Router;
   /** Resolves the request context; return `null` to reject with 401. Defaults to `undefined` ctx. */
   authorize?: (req: Request) => MaybePromise<Ctx | null>;
-  /** Defaults to a per-handler `memorySessionStore()`. */
+  /**
+   * Defaults to a per-handler `memorySessionStore()`. When `authorize` returns a non-string
+   * context (e.g. an object), pass an explicit `store` (such as
+   * `memorySessionStore({ principal: (ctx) => ctx.userId })`) so sessions stay isolated per user.
+   */
   store?: ChatSessionStore<Ctx>;
   system?: string | ((ctx: Ctx) => MaybePromise<string | undefined>);
   tools?: readonly ChatTool<Ctx>[] | ((ctx: Ctx) => MaybePromise<readonly ChatTool<Ctx>[]>);
