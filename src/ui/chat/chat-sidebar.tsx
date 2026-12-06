@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, onCleanup, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, Show, type JSX } from "solid-js";
 import { cn } from "../cn.js";
 import { IconMaximize, IconPlus, IconX } from "../icons.js";
 import { IconButton } from "../primitives/icon-button.js";
@@ -40,12 +40,19 @@ const DEFAULT_VIEWPORT_WIDTH = 1280;
 const KEY_STEP = 16;
 const KEY_STEP_LARGE = 64;
 
-/** Upper width bound: `max`, capped at 75% of the viewport, but never below `min`. */
-function upperBound(min: number, max: number, viewportWidth: number): number {
+/** Normalizes `min`, `max`, and `viewportWidth` to the effective `[min, max]` width bounds. */
+function resolveChatBounds(
+  min: number,
+  max: number,
+  viewportWidth: number,
+): { min: number; max: number } {
   const safeMin = Number.isFinite(min) ? min : DEFAULT_MIN_WIDTH;
   const safeMax = Number.isFinite(max) ? max : DEFAULT_MAX_WIDTH;
   const safeViewport = Number.isFinite(viewportWidth) ? viewportWidth : DEFAULT_VIEWPORT_WIDTH;
-  return Math.max(safeMin, Math.min(safeMax, Math.floor(0.75 * safeViewport)));
+  return {
+    min: safeMin,
+    max: Math.max(safeMin, Math.min(safeMax, Math.floor(0.75 * safeViewport))),
+  };
 }
 
 /**
@@ -59,12 +66,11 @@ export function clampChatWidth(
   max: number,
   viewportWidth: number,
 ): number {
-  const safeMin = Number.isFinite(min) ? min : DEFAULT_MIN_WIDTH;
-  const upper = upperBound(min, max, viewportWidth);
+  const bounds = resolveChatBounds(min, max, viewportWidth);
   if (Number.isNaN(width)) {
-    return safeMin;
+    return bounds.min;
   }
-  return Math.min(Math.max(Math.round(width), safeMin), upper);
+  return Math.min(Math.max(Math.round(width), bounds.min), bounds.max);
 }
 
 function storage(): Storage | undefined {
@@ -109,21 +115,23 @@ const DefaultLink: ShellLink = (props) => <a {...props} />;
  * the chosen width persists in `localStorage`.
  */
 export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
-  const minWidth = (): number => props.minWidth ?? DEFAULT_MIN_WIDTH;
-  const maxWidth = (): number => props.maxWidth ?? DEFAULT_MAX_WIDTH;
+  const rawMinWidth = (): number => props.minWidth ?? DEFAULT_MIN_WIDTH;
+  const rawMaxWidth = (): number => props.maxWidth ?? DEFAULT_MAX_WIDTH;
   const defaultWidth = (): number => props.defaultWidth ?? DEFAULT_WIDTH;
   const storageKey = (): string => props.storageKey ?? DEFAULT_STORAGE_KEY;
 
   const [viewportWidth, setViewportWidth] = createSignal(viewportWidthNow());
   const [width, setWidth] = createSignal(safeReadNumber(storageKey()) ?? defaultWidth());
-  const maxAllowed = createMemo(() => upperBound(minWidth(), maxWidth(), viewportWidth()));
+  const bounds = createMemo(() => resolveChatBounds(rawMinWidth(), rawMaxWidth(), viewportWidth()));
+  const normalizedMin = (): number => bounds().min;
+  const maxAllowed = (): number => bounds().max;
   // Re-clamps whenever the viewport or the bounds change, keeping the stored preference intact.
   const clampedWidth = createMemo(() =>
-    clampChatWidth(width(), minWidth(), maxWidth(), viewportWidth()),
+    clampChatWidth(width(), rawMinWidth(), rawMaxWidth(), viewportWidth()),
   );
 
   const clamp = (value: number): number =>
-    clampChatWidth(value, minWidth(), maxWidth(), viewportWidth());
+    clampChatWidth(value, rawMinWidth(), rawMaxWidth(), viewportWidth());
 
   const commit = (value: number): void => {
     const next = clamp(value);
@@ -134,6 +142,17 @@ export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
   let disposed = false;
   let asideEl: HTMLElement | undefined;
   let stopDrag: (() => void) | undefined;
+
+  createEffect(
+    on(
+      storageKey,
+      (key) => {
+        stopDrag?.();
+        setWidth(safeReadNumber(key) ?? defaultWidth());
+      },
+      { defer: true },
+    ),
+  );
 
   if (typeof window !== "undefined") {
     const onResize = (): void => {
@@ -171,51 +190,67 @@ export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
   });
 
   const onPointerDown = (e: PointerEvent): void => {
-    if (e.button !== 0 || typeof window === "undefined") {
+    if (e.button !== 0 || stopDrag !== undefined || typeof window === "undefined") {
       return;
     }
     e.preventDefault();
-    stopDrag?.();
     const handle = e.currentTarget as HTMLElement;
-    const pointerId = e.pointerId;
+    const activePointerId = e.pointerId;
     const startX = e.clientX;
     const startWidth = clampedWidth();
     try {
-      handle.setPointerCapture?.(pointerId);
+      handle.setPointerCapture?.(activePointerId);
     } catch {
       // Capture is best-effort; window listeners still track the drag.
     }
 
     const onMove = (ev: PointerEvent): void => {
+      if (ev.pointerId !== activePointerId) {
+        return;
+      }
       if (Number.isFinite(ev.clientX)) {
         setWidth(clamp(startWidth + (startX - ev.clientX)));
       }
     };
-    const end = (): void => {
+    const endDrag = (): void => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
+      handle.removeEventListener("lostpointercapture", onLostCapture);
       try {
-        if (handle.hasPointerCapture?.(pointerId)) {
-          handle.releasePointerCapture(pointerId);
+        if (handle.hasPointerCapture?.(activePointerId)) {
+          handle.releasePointerCapture(activePointerId);
         }
       } catch {
         // Ignore: the pointer may already be released.
       }
       stopDrag = undefined;
     };
-    const onUp = (): void => {
-      end();
+    const onUp = (ev: PointerEvent): void => {
+      if (ev.pointerId !== activePointerId) {
+        return;
+      }
+      endDrag();
       safeWriteNumber(storageKey(), clampedWidth());
     };
-    const onCancel = (): void => {
-      end();
+    const onCancel = (ev: PointerEvent): void => {
+      if (ev.pointerId !== activePointerId) {
+        return;
+      }
+      endDrag();
+    };
+    const onLostCapture = (ev: PointerEvent): void => {
+      if (ev.pointerId !== activePointerId) {
+        return;
+      }
+      endDrag();
     };
 
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onCancel);
-    stopDrag = end;
+    handle.addEventListener("lostpointercapture", onLostCapture);
+    stopDrag = endDrag;
   };
 
   const onSeparatorKeyDown = (e: KeyboardEvent): void => {
@@ -228,7 +263,7 @@ export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
         commit(clampedWidth() - step);
         break;
       case "Home":
-        commit(minWidth());
+        commit(normalizedMin());
         break;
       case "End":
         commit(maxAllowed());
@@ -275,7 +310,7 @@ export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
           role="separator"
           aria-label="Resize assistant"
           aria-orientation="vertical"
-          aria-valuemin={minWidth()}
+          aria-valuemin={normalizedMin()}
           aria-valuemax={maxAllowed()}
           aria-valuenow={clampedWidth()}
           tabindex={0}

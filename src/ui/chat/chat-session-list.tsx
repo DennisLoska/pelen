@@ -30,6 +30,9 @@ function formatUpdatedAt(updatedAt: number): { label: string; iso: string } | un
     return undefined;
   }
   const date = new Date(updatedAt);
+  if (Number.isNaN(date.getTime())) {
+    return undefined;
+  }
   return {
     label: date.toLocaleDateString(undefined, { month: "short", day: "numeric" }),
     iso: date.toISOString(),

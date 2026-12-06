@@ -1,4 +1,4 @@
-import { createMemo, For, Show, type JSX } from "solid-js";
+import { children, createMemo, For, Show, type JSX } from "solid-js";
 import { cn } from "../cn.js";
 import { ChatComposer, type ChatComposerProps } from "./chat-composer.js";
 import type { ChatMessageProps } from "./chat-message.js";
@@ -51,13 +51,19 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
   const statusLabel = (): string | undefined =>
     streaming() ? chat().statusLabel() || undefined : undefined;
 
+  const header = children(() => props.header);
+  const title = children(() => (header() != null ? undefined : props.title));
+  const notice = children(() => props.notice);
+  const emptyState = children(() => props.emptyState);
+
   const emptyContent = (): JSX.Element | undefined => {
-    if (props.emptyState === undefined && !hasSuggestions()) {
+    const content = emptyState();
+    if (content == null && !hasSuggestions()) {
       return undefined;
     }
     return (
       <div class="flex flex-col items-center justify-center gap-4 p-6 text-center">
-        {props.emptyState}
+        {content}
         <Show when={hasSuggestions()}>
           <ul aria-label="Suggestions" class="flex flex-wrap justify-center gap-2">
             <For each={props.suggestions}>
@@ -82,18 +88,18 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
   return (
     <div class={cn(VARIANT_CLASSES[props.variant ?? "panel"], props.class)}>
       <Show
-        when={props.header !== undefined}
+        when={header() != null}
         fallback={
-          <Show when={props.title !== undefined}>
+          <Show when={title() != null}>
             <div class="flex h-12 shrink-0 items-center border-b border-border px-4 text-sm font-semibold text-foreground">
-              {props.title}
+              {title()}
             </div>
           </Show>
         }
       >
-        {props.header}
+        {header()}
       </Show>
-      {props.notice}
+      {notice()}
       <ChatThread
         messages={chat().messages()}
         streaming={streaming()}

@@ -74,6 +74,24 @@ describe("ChatSessionList edge cases", () => {
     expect(screen.getByRole("navigation", { name: "Conversations" })).toBeInTheDocument();
     expect(document.querySelector(".custom-list")).not.toBeNull();
   });
+
+  it("handles finite timestamps outside JavaScript's Date range without throwing", () => {
+    render(() => (
+      <ChatSessionList
+        sessions={[
+          { id: "overflow-pos", title: "Too far future", updatedAt: 1e20, messageCount: 2 },
+          { id: "overflow-neg", title: "Too far past", updatedAt: -1e20, messageCount: 1 },
+          { id: "nan", title: "NaN time", updatedAt: Number.NaN, messageCount: 4 },
+        ]}
+        onSelect={vi.fn()}
+        onNew={vi.fn()}
+      />
+    ));
+    for (const title of ["Too far future", "Too far past", "NaN time"]) {
+      const button = screen.getByRole("button", { name: title });
+      expect(button.querySelector("time")).toBeNull();
+    }
+  });
 });
 
 describe("ChatPanel edge cases", () => {
@@ -144,6 +162,62 @@ describe("ChatPanel edge cases", () => {
     expect(screen.queryByText("Hi")).toBeNull();
     setChat(second.chat);
     expect(screen.getByText("Hi")).toBeInTheDocument();
+  });
+
+  it("evaluates header, title, notice, and emptyState slots exactly once", () => {
+    let headerMounts = 0;
+    let titleMounts = 0;
+    let noticeMounts = 0;
+    let emptyMounts = 0;
+
+    const HeaderSpy = () => {
+      headerMounts += 1;
+      return <header>Spy header</header>;
+    };
+    const TitleSpy = () => {
+      titleMounts += 1;
+      return <span>Spy title</span>;
+    };
+    const NoticeSpy = () => {
+      noticeMounts += 1;
+      return <div>Spy notice</div>;
+    };
+    const EmptySpy = () => {
+      emptyMounts += 1;
+      return <p>Spy empty</p>;
+    };
+
+    const { unmount } = render(() => (
+      <ChatPanel
+        chat={fakeChat().chat}
+        title={<TitleSpy />}
+        notice={<NoticeSpy />}
+        emptyState={<EmptySpy />}
+      />
+    ));
+    expect(screen.getByText("Spy title")).toBeInTheDocument();
+    expect(screen.getByText("Spy notice")).toBeInTheDocument();
+    expect(screen.getByText("Spy empty")).toBeInTheDocument();
+    expect(titleMounts).toBe(1);
+    expect(noticeMounts).toBe(1);
+    expect(emptyMounts).toBe(1);
+    unmount();
+
+    render(() => (
+      <ChatPanel
+        chat={fakeChat().chat}
+        header={<HeaderSpy />}
+        title={<TitleSpy />}
+        notice={<NoticeSpy />}
+        emptyState={<EmptySpy />}
+      />
+    ));
+    expect(screen.getByText("Spy header")).toBeInTheDocument();
+    expect(screen.queryByText("Spy title")).toBeNull();
+    expect(headerMounts).toBe(1);
+    expect(titleMounts).toBe(1);
+    expect(noticeMounts).toBe(2);
+    expect(emptyMounts).toBe(2);
   });
 });
 
@@ -257,13 +331,124 @@ describe("ChatSidebar edge cases", () => {
     Object.assign(separator, { setPointerCapture, hasPointerCapture, releasePointerCapture });
     fireEvent.pointerDown(separator, { clientX: 1000, pointerId: 7 });
     expect(setPointerCapture).toHaveBeenCalledWith(7);
-    fireEvent.pointerMove(document, { clientX: 950 });
+    fireEvent.pointerMove(document, { clientX: 950, pointerId: 7 });
     expect(separator).toHaveAttribute("aria-valuenow", "470");
-    fireEvent.pointerCancel(document);
+    fireEvent.pointerCancel(document, { pointerId: 7 });
     expect(releasePointerCapture).toHaveBeenCalledWith(7);
     expect(localStorage.getItem("pelen-chat-width")).toBeNull();
-    fireEvent.pointerMove(document, { clientX: 500 });
+    fireEvent.pointerMove(document, { clientX: 500, pointerId: 7 });
     expect(separator).toHaveAttribute("aria-valuenow", "470");
+  });
+
+  it("ignores secondary pointer events during an active drag", () => {
+    render(() => (
+      <ChatSidebar open onClose={vi.fn()}>
+        content
+      </ChatSidebar>
+    ));
+    const separator = screen.getByRole("separator");
+    fireEvent.pointerDown(separator, { clientX: 1000, pointerId: 1 });
+    fireEvent.pointerMove(document, { clientX: 950, pointerId: 1 });
+    expect(separator).toHaveAttribute("aria-valuenow", "470");
+
+    // Secondary pointer attempts to interfere, move, cancel, lose capture, or release.
+    fireEvent.pointerDown(separator, { clientX: 800, pointerId: 2 });
+    fireEvent.pointerMove(document, { clientX: 600, pointerId: 2 });
+    expect(separator).toHaveAttribute("aria-valuenow", "470");
+    fireEvent.pointerCancel(document, { pointerId: 2 });
+    fireEvent.pointerUp(document, { pointerId: 2 });
+    const otherLost = new Event("lostpointercapture");
+    Object.defineProperty(otherLost, "pointerId", { value: 2 });
+    separator.dispatchEvent(otherLost);
+    expect(localStorage.getItem("pelen-chat-width")).toBeNull();
+
+    // Original pointer drag is still active and finishes cleanly.
+    fireEvent.pointerMove(document, { clientX: 900, pointerId: 1 });
+    expect(separator).toHaveAttribute("aria-valuenow", "520");
+    fireEvent.pointerUp(document, { pointerId: 1 });
+    expect(localStorage.getItem("pelen-chat-width")).toBe("520");
+  });
+
+  it("tears down an active drag cleanly on lostpointercapture", () => {
+    const windowRemoveSpy = vi.spyOn(window, "removeEventListener");
+    render(() => (
+      <ChatSidebar open onClose={vi.fn()}>
+        content
+      </ChatSidebar>
+    ));
+    const separator = screen.getByRole("separator");
+    const handleRemoveSpy = vi.spyOn(separator, "removeEventListener");
+
+    fireEvent.pointerDown(separator, { clientX: 1000, pointerId: 4 });
+    fireEvent.pointerMove(document, { clientX: 960, pointerId: 4 });
+    expect(separator).toHaveAttribute("aria-valuenow", "460");
+
+    const lost = new Event("lostpointercapture");
+    Object.defineProperty(lost, "pointerId", { value: 4 });
+    separator.dispatchEvent(lost);
+
+    const windowRemoved = windowRemoveSpy.mock.calls.map(([type]) => type);
+    expect(windowRemoved).toEqual(expect.arrayContaining(["pointermove", "pointerup", "pointercancel"]));
+    expect(handleRemoveSpy.mock.calls.map(([type]) => type)).toContain("lostpointercapture");
+    expect(localStorage.getItem("pelen-chat-width")).toBeNull();
+
+    // Subsequent events from the lost pointer have no effect.
+    fireEvent.pointerMove(document, { clientX: 700, pointerId: 4 });
+    fireEvent.pointerUp(document, { pointerId: 4 });
+    expect(separator).toHaveAttribute("aria-valuenow", "460");
+    expect(localStorage.getItem("pelen-chat-width")).toBeNull();
+  });
+
+  it("reloads saved width and cancels active drag when storageKey changes reactively", () => {
+    localStorage.setItem("key-a", "560");
+    const [key, setKey] = createSignal("key-a");
+    render(() => (
+      <ChatSidebar open onClose={vi.fn()} storageKey={key()} defaultWidth={440}>
+        content
+      </ChatSidebar>
+    ));
+    const separator = screen.getByRole("separator");
+    expect(separator).toHaveAttribute("aria-valuenow", "560");
+
+    // Start a drag on key-a, then switch to unsaved key-b before releasing.
+    fireEvent.pointerDown(separator, { clientX: 1000, pointerId: 1 });
+    fireEvent.pointerMove(document, { clientX: 900, pointerId: 1 });
+    expect(separator).toHaveAttribute("aria-valuenow", "660");
+
+    setKey("key-b");
+    expect(separator).toHaveAttribute("aria-valuenow", "440");
+
+    // Releasing the cancelled drag must not overwrite key-b or key-a.
+    fireEvent.pointerUp(document, { pointerId: 1 });
+    expect(localStorage.getItem("key-a")).toBe("560");
+    expect(localStorage.getItem("key-b")).toBeNull();
+
+    // Committing on key-b persists only to key-b; switching back restores key-a.
+    fireEvent.keyDown(separator, { key: "ArrowLeft" });
+    expect(separator).toHaveAttribute("aria-valuenow", "456");
+    expect(localStorage.getItem("key-b")).toBe("456");
+    expect(localStorage.getItem("key-a")).toBe("560");
+
+    setKey("key-a");
+    expect(separator).toHaveAttribute("aria-valuenow", "560");
+    expect(localStorage.getItem("key-b")).toBe("456");
+  });
+
+  it("exposes normalized ARIA bounds when minWidth or maxWidth are non-finite", () => {
+    render(() => (
+      <ChatSidebar open onClose={vi.fn()} minWidth={Number.NaN} maxWidth={Number.NaN}>
+        content
+      </ChatSidebar>
+    ));
+    const separator = screen.getByRole("separator");
+    expect(separator).toHaveAttribute("aria-valuemin", "340");
+    expect(separator).toHaveAttribute("aria-valuemax", "760");
+    expect(separator).toHaveAttribute("aria-valuenow", "420");
+
+    fireEvent.keyDown(separator, { key: "End" });
+    expect(separator).toHaveAttribute("aria-valuenow", "760");
+    fireEvent.keyDown(separator, { key: "Home" });
+    expect(separator).toHaveAttribute("aria-valuenow", "340");
   });
 
   it("tolerates pointer capture errors and ignores non-primary buttons", () => {
