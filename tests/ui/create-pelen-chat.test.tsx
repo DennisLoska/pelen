@@ -44,17 +44,51 @@ describe("createPelenChat", () => {
     let count = 0;
     const transport = async function* (req: unknown) {
       requests.push(req); count++;
-      if (count === 1) yield { type: "error" as const, code: "unavailable" as const, message: "down", retryable: true };
-      else yield* scriptedReply("again", { sessionId: "s1", messageId: "m1" });
+      if (count === 1) {
+        yield { type: "session" as const, sessionId: "s1", messageId: "m1" };
+        yield { type: "error" as const, code: "unavailable" as const, message: "down", retryable: true };
+      } else {
+        yield* scriptedReply("again", { sessionId: "s1", messageId: "m2" });
+      }
     };
     const chat = createRoot((d) => { dispose = d; return createPelenChat({ transport, onError }); });
     await chat.send("question");
     expect(onError).toHaveBeenCalledWith({ code: "unavailable", message: "down", retryable: true });
     expect(chat.status()).toBe("error");
+    expect(chat.messages().at(-1)?.id).toBe("m1");
     await chat.retry("m1");
     expect((requests[1] as { regenerate?: boolean }).regenerate).toBe(true);
     expect(chat.messages().filter((m) => m.role === "user")).toHaveLength(1);
+    expect(chat.messages().at(-1)?.id).toBe("m2");
     expect(messageText(chat.messages().at(-1)!)).toBe("again");
+    dispose();
+  });
+
+  it("treats retry with an unknown or historical messageId as a no-op", async () => {
+    let dispose!: () => void;
+    let call = 0;
+    const transport = vi.fn(async function* () {
+      call += 1;
+      yield* scriptedReply(`reply ${call}`, { sessionId: "s1", messageId: `m${call}` });
+    });
+    const chat = createRoot((d) => { dispose = d; return createPelenChat({ transport }); });
+    await chat.send("first");
+    await chat.send("second");
+    expect(transport).toHaveBeenCalledTimes(2);
+    const snapshot = chat.messages().map((m) => ({ id: m.id, role: m.role, text: messageText(m) }));
+
+    await chat.retry("unknown-id");
+    expect(transport).toHaveBeenCalledTimes(2);
+    expect(chat.status()).toBe("idle");
+    expect(chat.messages().map((m) => ({ id: m.id, role: m.role, text: messageText(m) }))).toEqual(snapshot);
+
+    // Earlier turn's assistant and user messages must not truncate local history out of sync with the server.
+    const firstUserId = chat.messages()[0]!.id;
+    await chat.retry("m1");
+    await chat.retry(firstUserId);
+    expect(transport).toHaveBeenCalledTimes(2);
+    expect(chat.status()).toBe("idle");
+    expect(chat.messages().map((m) => ({ id: m.id, role: m.role, text: messageText(m) }))).toEqual(snapshot);
     dispose();
   });
 

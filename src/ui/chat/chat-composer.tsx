@@ -42,7 +42,7 @@ export interface ChatComposerProps {
   onRemoveAttachment?: (id: string) => void;
   /** Built-in microphone control; replaced by `micSlot` when both are given. */
   voice?: ComposerVoice;
-  /** Custom microphone control replacing the built-in toggle button. */
+  /** Custom microphone control replacing all built-in voice controls. */
   micSlot?: JSX.Element;
   /** Additional classes merged onto the wrapper element. */
   class?: string;
@@ -167,42 +167,48 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
           onKeyDown={onKeyDown}
           class="flex-1 resize-none bg-transparent px-2 py-2 text-sm outline-none min-h-[40px] max-h-[160px] placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
         />
-        <Show when={props.voice?.state === "recording"}>
-          <span class="mb-2 inline-flex shrink-0 items-center gap-1.5 rounded-full bg-destructive/10 px-2 py-0.5 font-mono text-xs text-destructive">
-            <span class="size-2 animate-pulse rounded-full bg-destructive" aria-hidden="true" />
-            <span>{formatElapsed(props.voice?.elapsedMs ?? 0)}</span>
-          </span>
-        </Show>
-        <Show when={props.voice?.state === "transcribing"}>
-          <button
-            type="button"
-            disabled
-            aria-label="Transcribing…"
-            class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground disabled:opacity-70"
-          >
-            <Spinner size={14} label="Transcribing…" aria-hidden="true" />
-          </button>
-        </Show>
-        <Show when={micSlot() === undefined || micSlot() === null} fallback={micSlot()}>
-          <Show when={props.voice && props.voice.state !== "transcribing" ? props.voice : undefined}>
+        <Show when={micSlot() === undefined} fallback={micSlot()}>
+          <Show when={props.voice}>
             {(voice) => (
-              <button
-                type="button"
-                aria-label={voice().state === "recording" ? "Stop recording" : "Start voice input"}
-                aria-pressed={voice().state === "recording" ? "true" : "false"}
-                disabled={props.disabled}
-                onClick={() => voice().onToggle()}
-                class={cn(
-                  "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
-                  voice().state === "recording"
-                    ? "bg-destructive text-destructive-foreground"
-                    : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
-                )}
-              >
-                <Show when={voice().state === "recording"} fallback={<IconMic />}>
-                  <IconSquare size={14} />
+              <>
+                <Show when={voice().state === "recording"}>
+                  <span class="mb-2 inline-flex shrink-0 items-center gap-1.5 rounded-full bg-destructive/10 px-2 py-0.5 font-mono text-xs text-destructive">
+                    <span class="size-2 animate-pulse rounded-full bg-destructive" aria-hidden="true" />
+                    <span>{formatElapsed(voice().elapsedMs ?? 0)}</span>
+                  </span>
                 </Show>
-              </button>
+                <Show
+                  when={voice().state === "transcribing"}
+                  fallback={
+                    <button
+                      type="button"
+                      aria-label={voice().state === "recording" ? "Stop recording" : "Start voice input"}
+                      aria-pressed={voice().state === "recording" ? "true" : "false"}
+                      disabled={props.disabled}
+                      onClick={() => voice().onToggle()}
+                      class={cn(
+                        "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+                        voice().state === "recording"
+                          ? "bg-destructive text-destructive-foreground"
+                          : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+                      )}
+                    >
+                      <Show when={voice().state === "recording"} fallback={<IconMic />}>
+                        <IconSquare size={14} />
+                      </Show>
+                    </button>
+                  }
+                >
+                  <button
+                    type="button"
+                    disabled
+                    aria-label="Transcribing…"
+                    class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground disabled:opacity-70"
+                  >
+                    <Spinner size={14} label="Transcribing…" aria-hidden="true" />
+                  </button>
+                </Show>
+              </>
             )}
           </Show>
         </Show>

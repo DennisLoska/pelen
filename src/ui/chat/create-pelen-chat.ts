@@ -46,8 +46,12 @@ export interface PelenChat {
   /** Aborts the in-flight reply and marks it `"aborted"`. */
   stop(): void;
   /**
-   * Regenerates an assistant reply (the last one by default) by re-sending the
-   * preceding user message with `regenerate: true`, without duplicating it.
+   * Regenerates the latest assistant turn by re-sending the most recent user
+   * message with `regenerate: true`, without duplicating it. When `messageId`
+   * is omitted, targets the latest assistant reply after the last user message;
+   * when provided, must match the latest user message or a reply after it
+   * (unknown or historical ids are a no-op so client and server history stay
+   * aligned).
    */
   retry(messageId?: string): Promise<void>;
   /** Aborts any in-flight reply and clears messages and the session. */
@@ -202,27 +206,26 @@ export function createPelenChat(opts: CreatePelenChatOptions): PelenChat {
       return;
     }
     const messages = state.messages;
-    let targetIndex = messageId !== undefined ? messages.findIndex((m) => m.id === messageId) : -1;
-    if (targetIndex === -1) {
-      // Unknown (or omitted) id: regenerate the most recent assistant reply.
-      targetIndex = lastIndexWhere(messages, messages.length, (m) => m.role === "assistant");
-    }
-    const target = messages[targetIndex];
-    if (!target) {
-      return;
-    }
-    const userIndex =
-      target.role === "user"
-        ? targetIndex
-        : lastIndexWhere(messages, targetIndex, (m) => m.role === "user");
-    const userMsg = messages[userIndex];
+    const lastUserIndex = lastIndexWhere(messages, messages.length, (m) => m.role === "user");
+    const userMsg = messages[lastUserIndex];
     if (!userMsg) {
       return;
+    }
+    if (messageId === undefined) {
+      const assistantIndex = lastIndexWhere(messages, messages.length, (m) => m.role === "assistant");
+      if (assistantIndex <= lastUserIndex) {
+        return;
+      }
+    } else {
+      const targetIndex = messages.findIndex((m) => m.id === messageId);
+      if (targetIndex === -1 || targetIndex < lastUserIndex) {
+        return;
+      }
     }
     const content = messageText(userMsg);
     const attachments = userMsg.attachments ? unwrap(userMsg.attachments).map((a) => ({ ...a })) : undefined;
     const clientMessageId = userMsg.id;
-    const firstRemoved = messages[userIndex + 1];
+    const firstRemoved = messages[lastUserIndex + 1];
     if (firstRemoved) {
       dispatch({ type: "truncate_from", messageId: firstRemoved.id });
     }

@@ -15,9 +15,22 @@ describe("ChatComposer", () => {
   it("handles disabled, whitespace, IME, and streaming stop", async () => {
     const user = userEvent.setup(); const onSend = vi.fn(); const onStop = vi.fn();
     const { unmount } = render(() => <ChatComposer onSend={onSend} onStop={onStop} />); const box = screen.getByRole("textbox");
-    await user.type(box, "   "); expect(screen.getByRole("button", { name: /send/i })).toBeDisabled(); fireEvent.keyDown(box, { key: "Enter", isComposing: true }); expect(onSend).not.toHaveBeenCalled(); unmount();
+    await user.type(box, "   "); expect(screen.getByRole("button", { name: /send/i })).toBeDisabled();
+    await user.clear(box);
+    await user.type(box, "hello");
+    expect(screen.getByRole("button", { name: /send/i })).not.toBeDisabled();
+    fireEvent.keyDown(box, { key: "Enter", isComposing: true });
+    expect(onSend).not.toHaveBeenCalled();
+    unmount();
     render(() => <ChatComposer onSend={onSend} onStop={onStop} streaming />); const streamingBox = screen.getByRole("textbox");
-    expect(screen.getByRole("button", { name: "Stop generating" })).toBeInTheDocument(); await user.click(screen.getByRole("button", { name: "Stop generating" })); fireEvent.keyDown(streamingBox, { key: "Escape" }); fireEvent.keyDown(streamingBox, { key: "Enter" }); expect(onStop).toHaveBeenCalledTimes(2); expect(onSend).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Stop generating" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Stop generating" }));
+    const escEvent = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    fireEvent(streamingBox, escEvent);
+    expect(escEvent.defaultPrevented).toBe(true);
+    fireEvent.keyDown(streamingBox, { key: "Enter" });
+    expect(onStop).toHaveBeenCalledTimes(2);
+    expect(onSend).not.toHaveBeenCalled();
   });
   it("uploads and removes attachments, supports voice modes, and autogrows", async () => {
     const user = userEvent.setup(); const onAttach = vi.fn(); const onRemoveAttachment = vi.fn(); const onToggle = vi.fn();
@@ -27,10 +40,40 @@ describe("ChatComposer", () => {
     render(() => <ChatComposer onSend={vi.fn()} voice={{ state: "recording", elapsedMs: 7300, onToggle }} />); expect(screen.getByRole("button", { name: "Stop recording" })).toHaveAttribute("aria-pressed", "true"); expect(screen.getByText("0:07")).toBeInTheDocument(); expect(container.querySelector(".animate-pulse")).toBeNull();
     expect(formatElapsed(7300)).toBe("0:07");
   });
-  it("supports transcribing and mic slot and controlled values", async () => {
-    const user = userEvent.setup(); const onInput = vi.fn(); const [unused] = [undefined]; void unused;
-    const { container } = render(() => <ChatComposer value="external" onInput={onInput} onSend={vi.fn()} voice={{ state: "transcribing", onToggle: vi.fn() }} micSlot={<button>Custom mic</button>} />);
-    expect(screen.getByRole("textbox")).toHaveValue("external"); await user.type(screen.getByRole("textbox"), "x"); expect(onInput).toHaveBeenCalled(); expect(screen.getByRole("button", { name: "Transcribing…" })).toBeDisabled(); expect(screen.getByRole("button", { name: "Custom mic" })).toBeInTheDocument(); expect(container.querySelector("button[aria-label='Start voice input']")).toBeNull();
-    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement; Object.defineProperty(textarea, "scrollHeight", { configurable: true, value: 300 }); fireEvent.input(textarea, { target: { value: "long" } }); expect(textarea.style.height).toBe("160px");
+  it("supports transcribing, full micSlot replacement, and controlled values", async () => {
+    const user = userEvent.setup(); const onInput = vi.fn();
+    const { unmount: unmountTranscribing } = render(() => (
+      <ChatComposer onSend={vi.fn()} voice={{ state: "transcribing", onToggle: vi.fn() }} />
+    ));
+    expect(screen.getByRole("button", { name: "Transcribing…" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Start voice input" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stop recording" })).toBeNull();
+    unmountTranscribing();
+
+    for (const voiceState of ["idle", "recording", "transcribing"] as const) {
+      const { container, unmount } = render(() => (
+        <ChatComposer
+          onSend={vi.fn()}
+          voice={{ state: voiceState, elapsedMs: 5000, onToggle: vi.fn() }}
+          micSlot={<button type="button">Custom mic</button>}
+        />
+      ));
+      expect(screen.getByRole("button", { name: "Custom mic" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Start voice input" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Stop recording" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Transcribing…" })).toBeNull();
+      expect(screen.queryByText("0:05")).toBeNull();
+      expect(container.querySelector(".animate-pulse")).toBeNull();
+      unmount();
+    }
+
+    render(() => <ChatComposer value="external" onInput={onInput} onSend={vi.fn()} />);
+    expect(screen.getByRole("textbox")).toHaveValue("external");
+    await user.type(screen.getByRole("textbox"), "x");
+    expect(onInput).toHaveBeenCalled();
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    Object.defineProperty(textarea, "scrollHeight", { configurable: true, value: 300 });
+    fireEvent.input(textarea, { target: { value: "long" } });
+    expect(textarea.style.height).toBe("160px");
   });
 });

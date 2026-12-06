@@ -108,13 +108,24 @@ describe("createPelenChat edge cases", () => {
     dispose();
   });
 
-  it("does not retry when no user message precedes the assistant", async () => {
+  it("does not retry when no user message precedes the assistant or when no assistant reply follows the latest user message", async () => {
     const transport = vi.fn(scriptedTransport({ speed: 0, script: [] }));
     const initial: UiMessage[] = [{ id: "a", role: "assistant", parts: [{ type: "text", text: "hi" }], status: "done", createdAt: 0 }];
     const { chat, dispose } = withChat({ transport, initialMessages: initial });
     await chat.retry("a");
     expect(transport).not.toHaveBeenCalled();
     dispose();
+
+    const trailingUser: UiMessage[] = [
+      { id: "u1", role: "user", parts: [{ type: "text", text: "first" }], status: "done", createdAt: 0 },
+      { id: "a1", role: "assistant", parts: [{ type: "text", text: "reply" }], status: "done", createdAt: 1 },
+      { id: "u2", role: "user", parts: [{ type: "text", text: "pending" }], status: "done", createdAt: 2 },
+    ];
+    const second = withChat({ transport, initialMessages: trailingUser });
+    await second.chat.retry();
+    expect(transport).not.toHaveBeenCalled();
+    expect(second.chat.messages().map((m) => m.id)).toEqual(["u1", "a1", "u2"]);
+    second.dispose();
   });
 
   it("recovers from a throwing callback and ignores late events from superseded streams", async () => {
