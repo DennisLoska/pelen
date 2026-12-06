@@ -97,8 +97,11 @@ async function readActiveCooldowns(
       }
       try {
         raw = await readFile(legacyPath, "utf8");
-      } catch {
-        return new Map();
+      } catch (legacyError) {
+        if (getErrorCode(legacyError) === "ENOENT") {
+          return new Map();
+        }
+        throw legacyError;
       }
     } else {
       throw error;

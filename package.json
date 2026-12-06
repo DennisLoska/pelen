@@ -59,7 +59,7 @@
     "test": "npm run build && vitest run",
     "test:watch": "npm run build && vitest",
     "test:coverage": "npm run build && vitest run --coverage",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\" && tsc -p tsconfig.build.json",
     "verify:package": "npm run build && node scripts/verify-package.mjs",
     "prepublishOnly": "npm run typecheck && npm run lint && npm run test && npm run build"
   },

@@ -1,3 +1,4 @@
+import { mkdirSync, writeFileSync } from "node:fs";
 import { access, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -76,8 +77,44 @@ describe("legacy kerf cooldown migration", () => {
   });
 
   it("expired legacy entries are ignored", async () => {
-    await seed(join(cacheHome, "kerf", "cooldowns.json"), [cooldown("expired", Date.now() - 60_000)]);
+    const legacyDir = join(cacheHome, "kerf");
+    const legacyPath = join(legacyDir, "cooldowns.json");
+    mkdirSync(legacyDir, { recursive: true });
+    writeFileSync(
+      legacyPath,
+      JSON.stringify({
+        version: 1,
+        cooldowns: [cooldown("expired", Date.now() - 60_000)],
+      }),
+      "utf8",
+    );
 
     await expect(fileCooldownStore().list()).resolves.toEqual([]);
+
+    const active = cooldown("active", Date.now() + 10 * 60_000);
+    writeFileSync(
+      legacyPath,
+      JSON.stringify({
+        version: 1,
+        cooldowns: [cooldown("expired", Date.now() - 60_000), active],
+      }),
+      "utf8",
+    );
+
+    await expect(fileCooldownStore().list()).resolves.toEqual([active]);
+  });
+
+  it("propagates non-ENOENT errors from legacy path while ignoring corrupt JSON", async () => {
+    const legacyDir = join(cacheHome, "kerf");
+    const legacyPath = join(legacyDir, "cooldowns.json");
+    mkdirSync(legacyDir, { recursive: true });
+    writeFileSync(legacyPath, "{not valid json", "utf8");
+
+    await expect(fileCooldownStore().list()).resolves.toEqual([]);
+
+    await rm(legacyPath, { force: true });
+    mkdirSync(legacyPath, { recursive: true });
+
+    await expect(fileCooldownStore().list()).rejects.toMatchObject({ code: "EISDIR" });
   });
 });
