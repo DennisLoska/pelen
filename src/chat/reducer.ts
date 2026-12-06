@@ -15,6 +15,8 @@ export interface ChatState {
   sessionId?: string;
   messages: UiMessage[];
   status: ChatStatus;
+  /** Id of the assistant message currently being streamed; cleared on terminal events. */
+  activeMessageId?: string;
   statusLabel?: string;
   route?: ChatRouteInfo;
   usage?: ChatUsage;
@@ -116,7 +118,14 @@ function appendStreamPart(
     ...state,
     messages,
     status: "streaming",
+    activeMessageId: target.id,
   };
+}
+
+function withoutActive(state: ChatState): ChatState {
+  const next = { ...state };
+  delete next.activeMessageId;
+  return next;
 }
 
 function abortCurrent(state: ChatState): ChatState {
@@ -134,7 +143,7 @@ function abortCurrent(state: ChatState): ChatState {
     ];
   }
   return {
-    ...state,
+    ...withoutActive(state),
     messages,
     status: "idle",
     statusLabel: undefined,
@@ -192,6 +201,7 @@ export function reduceChat(
         sessionId: input.sessionId,
         messages,
         status: "streaming",
+        activeMessageId: input.messageId,
       };
       delete next.error;
       return next;
@@ -222,6 +232,7 @@ export function reduceChat(
         ...state,
         messages,
         status: "streaming",
+        activeMessageId: target.id,
       };
     }
 
@@ -276,10 +287,13 @@ export function reduceChat(
       const last = lastIndex >= 0 ? state.messages[lastIndex] : undefined;
       const messages =
         last && last.role === "assistant" && last.status === "streaming"
-          ? [...state.messages.slice(0, lastIndex), { ...last, status: "done" as const }]
+          ? [
+              ...state.messages.slice(0, lastIndex),
+              { ...last, status: "done" as const, parts: failRunningTools(last.parts) },
+            ]
           : state.messages;
       const next: ChatState = {
-        ...state,
+        ...withoutActive(state),
         messages,
         status: "idle",
         statusLabel: undefined,
@@ -333,7 +347,7 @@ export function reduceChat(
               },
             ];
       return {
-        ...state,
+        ...withoutActive(state),
         messages,
         status: "error",
         statusLabel: undefined,
@@ -346,13 +360,20 @@ export function reduceChat(
       if (idx === -1) {
         return state;
       }
+      const messages = state.messages.slice(0, idx);
       const next: ChatState = {
         ...state,
-        messages: state.messages.slice(0, idx),
+        messages,
         status: "idle",
       };
       delete next.statusLabel;
       delete next.error;
+      if (
+        next.activeMessageId !== undefined &&
+        !messages.some((msg) => msg.id === next.activeMessageId)
+      ) {
+        delete next.activeMessageId;
+      }
       return next;
     }
 

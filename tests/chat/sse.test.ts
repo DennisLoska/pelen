@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   createSSEParser,
   encodeSSE,
+  isChatEvent,
   parseChatEvent,
   SSE_HEARTBEAT,
 } from "../../src/chat/index.js";
@@ -126,5 +127,21 @@ describe("chat SSE codec", () => {
       { data: '{"type":"delta","text":"next"}' },
     ]);
     expect(parser.flush()).toEqual([]);
+  });
+});
+
+describe("chat SSE codec hardening", () => {
+  it("rejects string ids containing CR, LF, or NUL so framing cannot be corrupted", () => {
+    for (const id of ["a\nb", "a\rb", "a\0b", "\r\n"]) {
+      expect(() => encodeSSE({ type: "aborted" }, id)).toThrow(RangeError);
+    }
+    expect(encodeSSE({ type: "aborted" }, "evt-1")).toBe('id: evt-1\ndata: {"type":"aborted"}\n\n');
+  });
+
+  it("rejects tool_call events that omit args and accepts any present args value", () => {
+    expect(isChatEvent({ type: "tool_call", id: "1", name: "foo" })).toBe(false);
+    expect(parseChatEvent('{"type":"tool_call","id":"1","name":"foo"}')).toBeNull();
+    expect(isChatEvent({ type: "tool_call", id: "1", name: "foo", args: null })).toBe(true);
+    expect(isChatEvent({ type: "tool_call", id: "1", name: "foo", args: undefined })).toBe(true);
   });
 });

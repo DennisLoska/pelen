@@ -188,3 +188,71 @@ describe("chat reducer", () => {
     expect(withError.messages[0]?.createdAt).toBe(45_678);
   });
 });
+
+describe("chat reducer active message tracking", () => {
+  it("sets activeMessageId while streaming and clears it on terminal events", () => {
+    let state = reduceChat(initialChatState(), { type: "user_message", id: "u1", content: "hi", createdAt: 1 });
+    expect(state.activeMessageId).toBeUndefined();
+    state = reduceChat(state, { type: "session", sessionId: "s1", messageId: "m1" }, 2);
+    expect(state.activeMessageId).toBe("m1");
+    state = reduceChat(state, delta("a"));
+    expect(state.activeMessageId).toBe("m1");
+
+    expect(reduceChat(state, { type: "done", finishReason: "stop" })).not.toHaveProperty("activeMessageId");
+    expect(reduceChat(state, { type: "aborted" })).not.toHaveProperty("activeMessageId");
+    expect(reduceChat(state, { type: "abort" })).not.toHaveProperty("activeMessageId");
+    expect(
+      reduceChat(state, { type: "error", code: "unavailable", message: "x", retryable: true }),
+    ).not.toHaveProperty("activeMessageId");
+    expect(reduceChat(state, { type: "reset" })).not.toHaveProperty("activeMessageId");
+    expect(reduceChat(state, { type: "load", messages: [] })).not.toHaveProperty("activeMessageId");
+    expect(reduceChat(state, { type: "truncate_from", messageId: "m1" })).not.toHaveProperty("activeMessageId");
+  });
+
+  it("sets activeMessageId for synthesized assistants from delta, reasoning, and tool_call", () => {
+    expect(reduceChat(initialChatState(), delta("x"), 1).activeMessageId).toBe("assistant-0");
+    expect(reduceChat(initialChatState(), { type: "reasoning", text: "r" }, 1).activeMessageId).toBe("assistant-0");
+    expect(
+      reduceChat(initialChatState(), { type: "tool_call", id: "t", name: "n", args: {} }, 1).activeMessageId,
+    ).toBe("assistant-0");
+    const renamed = reduceChat(reduceChat(initialChatState(), delta("x"), 1), {
+      type: "session",
+      sessionId: "s",
+      messageId: "late",
+    });
+    expect(renamed.activeMessageId).toBe("late");
+  });
+
+  it("keeps activeMessageId when truncate_from leaves the active message in place", () => {
+    const state = initialChatState({
+      activeMessageId: "a1",
+      status: "streaming",
+      messages: [
+        { id: "a1", role: "assistant", parts: [], status: "streaming", createdAt: 1 },
+        { id: "u2", role: "user", parts: [{ type: "text", text: "q" }], status: "done", createdAt: 2 },
+      ],
+    });
+    expect(reduceChat(state, { type: "truncate_from", messageId: "u2" }).activeMessageId).toBe("a1");
+    expect(reduceChat(state, { type: "truncate_from", messageId: "a1" })).not.toHaveProperty("activeMessageId");
+  });
+
+  it("finalizes still-running tool parts as failed on done, error, aborted, and abort", () => {
+    let state = reduceChat(initialChatState(), { type: "session", sessionId: "s1", messageId: "m1" }, 1);
+    state = reduceChat(state, { type: "tool_call", id: "t1", name: "ok", args: {} });
+    state = reduceChat(state, { type: "tool_result", id: "t1", ok: true });
+    state = reduceChat(state, { type: "tool_call", id: "t2", name: "hang", args: {} });
+
+    for (const terminal of [
+      { type: "done", finishReason: "stop" },
+      { type: "error", code: "unavailable", message: "x", retryable: true },
+      { type: "aborted" },
+      { type: "abort" },
+    ] as const) {
+      const parts = reduceChat(state, terminal).messages[0]?.parts;
+      expect(parts, terminal.type).toEqual([
+        expect.objectContaining({ id: "t1", status: "done" }),
+        expect.objectContaining({ id: "t2", status: "failed" }),
+      ]);
+    }
+  });
+});

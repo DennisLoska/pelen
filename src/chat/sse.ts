@@ -14,6 +14,9 @@ export interface SSEParser {
 }
 
 export function encodeSSE(event: unknown, id?: number | string): string {
+  if (typeof id === "string" && /[\r\n\0]/.test(id)) {
+    throw new RangeError("SSE event id must not contain CR, LF, or NUL characters.");
+  }
   const payload = JSON.stringify(event);
   if (id !== undefined) {
     return `id: ${String(id)}\ndata: ${payload}\n\n`;

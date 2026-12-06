@@ -26,7 +26,19 @@ export interface ScriptedReplyOptions {
   route?: ChatRouteInfo;
   usage?: ChatUsage;
   finishReason?: ChatFinishReason;
+  toolCall?: ScriptedToolCall;
 }
+
+export interface ScriptedToolCall {
+  id: string;
+  name: string;
+  args: unknown;
+  summary: string;
+  ok?: boolean;
+  result?: unknown;
+}
+
+let scriptedMessageCounter = 0;
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -107,7 +119,7 @@ export function scriptedTransport(options: ScriptedTransportOptions): ChatTransp
 
 export function scriptedReply(text: string, options: ScriptedReplyOptions = {}): ChatEvent[] {
   const sessionId = options.sessionId ?? "scripted-session";
-  const messageId = options.messageId ?? "scripted-message";
+  const messageId = options.messageId ?? `scripted-msg-${++scriptedMessageCounter}`;
   const chunkSize = Math.max(1, Math.floor(options.chunkSize ?? 12));
 
   const events: ChatEvent[] = [
@@ -121,6 +133,20 @@ export function scriptedReply(text: string, options: ScriptedReplyOptions = {}):
 
   if (options.reasoning !== undefined && options.reasoning.length > 0) {
     events.push({ type: "reasoning", text: options.reasoning });
+  }
+
+  const toolCall = options.toolCall;
+  if (toolCall !== undefined) {
+    events.push(
+      { type: "tool_call", id: toolCall.id, name: toolCall.name, args: toolCall.args },
+      {
+        type: "tool_result",
+        id: toolCall.id,
+        ok: toolCall.ok ?? true,
+        summary: toolCall.summary,
+        ...(toolCall.result !== undefined ? { result: toolCall.result } : {}),
+      },
+    );
   }
 
   for (let i = 0; i < text.length; i += chunkSize) {

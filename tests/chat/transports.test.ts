@@ -337,7 +337,11 @@ describe("scripted chat transport", () => {
         usage: { totalTokens: 5 },
       }),
     ).toEqual([
-      { type: "session", sessionId: "scripted-session", messageId: "scripted-message" },
+      {
+        type: "session",
+        sessionId: "scripted-session",
+        messageId: expect.stringMatching(/^scripted-msg-\d+$/),
+      },
       { type: "status", phase: "thinking", label: "Working" },
       { type: "reasoning", text: "step 1" },
       { type: "delta", text: "ok" },
@@ -359,5 +363,220 @@ describe("scripted chat transport", () => {
         ),
       ),
     ).toEqual([{ type: "aborted" }]);
+  });
+});
+
+const okHeaders = { [CHAT_PROTOCOL_HEADER]: String(CHAT_PROTOCOL_VERSION) };
+
+describe("SSE chat transport abort and header hardening", () => {
+  it("treats AbortError rejections as aborted even when the signal is not aborted", async () => {
+    const domAbort = sseTransport({
+      url: "/chat",
+      fetch: async () => {
+        throw new DOMException("The operation was aborted.", "AbortError");
+      },
+    });
+    expect(await collect(domAbort(request, new AbortController().signal))).toEqual([
+      { type: "aborted" },
+    ]);
+
+    const namedAbort = sseTransport({
+      url: "/chat",
+      fetch: async () => {
+        const err = new Error("aborted");
+        err.name = "AbortError";
+        throw err;
+      },
+    });
+    expect(await collect(namedAbort(request, new AbortController().signal))).toEqual([
+      { type: "aborted" },
+    ]);
+
+    const streamAbort = sseTransport({
+      url: "/chat",
+      fetch: async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(c) {
+              c.enqueue(encoder.encode(encodeSSE({ type: "delta", text: "one" })));
+              c.error(new DOMException("aborted", "AbortError"));
+            },
+          }),
+          { status: 200, headers: okHeaders },
+        ),
+    });
+    const events = await collect(streamAbort(request, new AbortController().signal));
+    expect(events.at(-1)).toEqual({ type: "aborted" });
+  });
+
+  it("maps rejected async headers to a retryable error or aborted without calling fetch", async () => {
+    const neverFetch = vi.fn();
+    const rejected = sseTransport({
+      url: "/chat",
+      fetch: neverFetch,
+      headers: async () => {
+        throw new Error("token refresh failed: sk-secret");
+      },
+    });
+    const events = await collect(rejected(request, new AbortController().signal));
+    expect(events).toMatchObject([{ type: "error", code: "unavailable", retryable: true }]);
+    if (events[0]?.type === "error") {
+      expect(events[0].message).not.toContain("sk-secret");
+    }
+
+    const abortedHeaders = sseTransport({
+      url: "/chat",
+      fetch: neverFetch,
+      headers: () => Promise.reject(new DOMException("aborted", "AbortError")),
+    });
+    expect(await collect(abortedHeaders(request, new AbortController().signal))).toEqual([
+      { type: "aborted" },
+    ]);
+
+    const controller = new AbortController();
+    const abortWhileResolving = sseTransport({
+      url: "/chat",
+      fetch: neverFetch,
+      headers: async () => {
+        controller.abort();
+        return { authorization: "Bearer x" };
+      },
+    });
+    expect(await collect(abortWhileResolving(request, controller.signal))).toEqual([
+      { type: "aborted" },
+    ]);
+    expect(neverFetch).not.toHaveBeenCalled();
+  });
+
+  it("yields aborted and cancels the reader when aborted after fetch resolves but before reading", async () => {
+    const controller = new AbortController();
+    const streamCancel = vi.fn();
+    const transport = sseTransport({
+      url: "/chat",
+      fetch: async () => {
+        const res = new Response(
+          new ReadableStream<Uint8Array>({
+            start(c) {
+              c.enqueue(encoder.encode(encodeSSE({ type: "delta", text: "never" })));
+            },
+            cancel: streamCancel,
+          }),
+          { status: 200, headers: okHeaders },
+        );
+        controller.abort();
+        return res;
+      },
+    });
+    expect(await collect(transport(request, controller.signal))).toEqual([{ type: "aborted" }]);
+    expect(streamCancel).toHaveBeenCalledOnce();
+  });
+
+  it("uses one abort listener and no per-chunk Promise.race across long streams", async () => {
+    const chunkCount = 500;
+    const controller = new AbortController();
+    const addSpy = vi.spyOn(controller.signal, "addEventListener");
+    const removeSpy = vi.spyOn(controller.signal, "removeEventListener");
+    const raceSpy = vi.spyOn(Promise, "race");
+    try {
+      const transport = sseTransport({
+        url: "/chat",
+        fetch: async () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(c) {
+                for (let i = 0; i < chunkCount; i += 1) {
+                  c.enqueue(encoder.encode(encodeSSE({ type: "delta", text: String(i) })));
+                }
+                c.close();
+              },
+            }),
+            { status: 200, headers: okHeaders },
+          ),
+      });
+      const events = await collect(transport(request, controller.signal));
+      expect(events).toHaveLength(chunkCount);
+      expect(raceSpy).not.toHaveBeenCalled();
+      const abortAdds = addSpy.mock.calls.filter(([type]) => type === "abort");
+      expect(abortAdds).toHaveLength(1);
+      const listener = abortAdds[0]?.[1];
+      expect(removeSpy).toHaveBeenCalledWith("abort", listener);
+    } finally {
+      raceSpy.mockRestore();
+    }
+  });
+
+  it("unblocks a pending read on abort by cancelling the reader", async () => {
+    const controller = new AbortController();
+    const streamCancel = vi.fn();
+    const transport = sseTransport({
+      url: "/chat",
+      fetch: async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(c) {
+              c.enqueue(encoder.encode(encodeSSE({ type: "delta", text: "first" })));
+            },
+            cancel: streamCancel,
+          }),
+          { status: 200, headers: okHeaders },
+        ),
+    });
+    const iterator = transport(request, controller.signal)[Symbol.asyncIterator]();
+    expect(await iterator.next()).toMatchObject({ value: { type: "delta", text: "first" } });
+    const pending = iterator.next();
+    controller.abort();
+    expect(await pending).toEqual({ done: false, value: { type: "aborted" } });
+    expect(await iterator.next()).toMatchObject({ done: true });
+    expect(streamCancel).toHaveBeenCalled();
+  });
+});
+
+describe("scriptedReply tool calls and message ids", () => {
+  it("emits tool_call and tool_result steps before text deltas", () => {
+    const events = scriptedReply("Found it", {
+      messageId: "m1",
+      chunkSize: 100,
+      toolCall: { id: "t1", name: "search", args: { q: "x" }, summary: "1 hit", result: [1] },
+    });
+    expect(events.map((event) => event.type)).toEqual([
+      "session",
+      "status",
+      "tool_call",
+      "tool_result",
+      "delta",
+      "done",
+    ]);
+    expect(events[2]).toEqual({ type: "tool_call", id: "t1", name: "search", args: { q: "x" } });
+    expect(events[3]).toEqual({
+      type: "tool_result",
+      id: "t1",
+      ok: true,
+      summary: "1 hit",
+      result: [1],
+    });
+
+    const failed = scriptedReply("", {
+      reasoning: "plan",
+      toolCall: { id: "t2", name: "fetch", args: null, summary: "timed out", ok: false },
+    });
+    expect(failed.map((event) => event.type)).toEqual([
+      "session",
+      "status",
+      "reasoning",
+      "tool_call",
+      "tool_result",
+      "done",
+    ]);
+    expect(failed[4]).toEqual({ type: "tool_result", id: "t2", ok: false, summary: "timed out" });
+  });
+
+  it("generates distinct default message ids and preserves explicit overrides", () => {
+    const idOf = (events: ChatEvent[]) => (events[0]?.type === "session" ? events[0].messageId : "");
+    const first = idOf(scriptedReply("a"));
+    const second = idOf(scriptedReply("b"));
+    const third = idOf(scriptedReply("c"));
+    expect(first).toMatch(/^scripted-msg-\d+$/);
+    expect(new Set([first, second, third]).size).toBe(3);
+    expect(idOf(scriptedReply("d", { messageId: "custom" }))).toBe("custom");
   });
 });

@@ -54,6 +54,14 @@ function mapHttpError(status: number): {
   };
 }
 
+function isAbortError(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    (err as { name?: unknown }).name === "AbortError"
+  );
+}
+
 export function sseTransport(options: SSETransportOptions): ChatTransport {
   const protocolVersion = String(CHAT_PROTOCOL_VERSION);
 
@@ -64,23 +72,28 @@ export function sseTransport(options: SSETransportOptions): ChatTransport {
     }
 
     const fetchFn = options.fetch ?? globalThis.fetch;
-    const callerHeaders =
-      typeof options.headers === "function" ? await options.headers() : options.headers;
-    const headers = new Headers(callerHeaders);
-    headers.set("content-type", "application/json");
-    headers.set("accept", "text/event-stream");
-    headers.set(CHAT_PROTOCOL_HEADER, protocolVersion);
 
     let response: Response;
     try {
+      const callerHeaders =
+        typeof options.headers === "function" ? await options.headers() : options.headers;
+      if (signal.aborted) {
+        yield { type: "aborted" };
+        return;
+      }
+      const headers = new Headers(callerHeaders);
+      headers.set("content-type", "application/json");
+      headers.set("accept", "text/event-stream");
+      headers.set(CHAT_PROTOCOL_HEADER, protocolVersion);
+
       response = await fetchFn(options.url, {
         method: "POST",
         headers,
         body: JSON.stringify(req),
         signal,
       });
-    } catch {
-      if (signal.aborted) {
+    } catch (err) {
+      if (signal.aborted || isAbortError(err)) {
         yield { type: "aborted" };
         return;
       }
@@ -124,27 +137,21 @@ export function sseTransport(options: SSETransportOptions): ChatTransport {
     const reader = response.body.getReader();
     const parser = createSSEParser();
     let finished = false;
-    let resolveAbort: (() => void) | undefined;
-    const abortPromise = new Promise<"aborted">((resolve) => {
-      resolveAbort = () => resolve("aborted");
-    });
+    // A single abort listener cancels the reader, which settles any pending
+    // reader.read(); this keeps memory O(1) regardless of stream length.
     const onAbort = () => {
-      resolveAbort?.();
       void reader.cancel().catch(() => {});
     };
-
-    if (signal.aborted) {
-      void reader.cancel().catch(() => {});
-      reader.releaseLock();
-      yield { type: "aborted" };
-      return;
-    }
     signal.addEventListener("abort", onAbort, { once: true });
 
     try {
       while (true) {
-        const result = await Promise.race([reader.read(), abortPromise]);
-        if (result === "aborted" || signal.aborted) {
+        if (signal.aborted) {
+          yield { type: "aborted" };
+          return;
+        }
+        const result = await reader.read();
+        if (signal.aborted) {
           yield { type: "aborted" };
           return;
         }
@@ -174,8 +181,8 @@ export function sseTransport(options: SSETransportOptions): ChatTransport {
           yield event;
         }
       }
-    } catch {
-      if (signal.aborted) {
+    } catch (err) {
+      if (signal.aborted || isAbortError(err)) {
         yield { type: "aborted" };
         return;
       }

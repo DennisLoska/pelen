@@ -187,7 +187,7 @@ export function isChatEvent(v: unknown): v is ChatEvent {
     case "reasoning":
       return typeof v.text === "string";
     case "tool_call":
-      return typeof v.id === "string" && typeof v.name === "string";
+      return typeof v.id === "string" && typeof v.name === "string" && Object.hasOwn(v, "args");
     case "tool_result":
       return (
         typeof v.id === "string" &&
