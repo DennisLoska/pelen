@@ -75,4 +75,60 @@ describe("ThemeSwitcher", () => {
     expect(localStorage.getItem("pelen-theme")).toBe("system");
     expect(screen.getByRole("radio", { name: "System" })).toHaveAttribute("aria-checked", "true");
   });
+
+  it("supports WAI-ARIA radiogroup roving tabIndex and keyboard navigation", async () => {
+    const user = userEvent.setup();
+    render(() => <ThemeSwitcher />);
+    await user.click(screen.getByRole("button", { name: "Change theme" }));
+
+    const system = await screen.findByRole("radio", { name: "System" });
+    const tokyoNight = screen.getByRole("radio", { name: "Tokyo Night" });
+    const rosePine = screen.getByRole("radio", { name: "Rosé Pine" });
+    const light = screen.getByRole("radio", { name: "Light" });
+
+    expect(system).toHaveAttribute("tabindex", "0");
+    expect(tokyoNight).toHaveAttribute("tabindex", "-1");
+    expect(rosePine).toHaveAttribute("tabindex", "-1");
+    expect(light).toHaveAttribute("tabindex", "-1");
+
+    system.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(tokyoNight).toHaveFocus();
+    expect(tokyoNight).toHaveAttribute("aria-checked", "true");
+    expect(tokyoNight).toHaveAttribute("tabindex", "0");
+    expect(system).toHaveAttribute("tabindex", "-1");
+    expect(localStorage.getItem("pelen-theme")).toBe("tokyo-night");
+
+    await user.keyboard("{ArrowRight}");
+    expect(rosePine).toHaveFocus();
+    expect(rosePine).toHaveAttribute("aria-checked", "true");
+    expect(localStorage.getItem("pelen-theme")).toBe("rose-pine");
+
+    await user.keyboard("{End}");
+    expect(light).toHaveFocus();
+    expect(light).toHaveAttribute("aria-checked", "true");
+    expect(localStorage.getItem("pelen-theme")).toBe("light");
+
+    // Wrap forward from last to first
+    await user.keyboard("{ArrowDown}");
+    expect(system).toHaveFocus();
+    expect(system).toHaveAttribute("aria-checked", "true");
+    expect(localStorage.getItem("pelen-theme")).toBe("system");
+
+    // Wrap backward from first to last
+    await user.keyboard("{ArrowUp}");
+    expect(light).toHaveFocus();
+    expect(light).toHaveAttribute("aria-checked", "true");
+    expect(localStorage.getItem("pelen-theme")).toBe("light");
+
+    await user.keyboard("{ArrowLeft}");
+    expect(rosePine).toHaveFocus();
+    expect(rosePine).toHaveAttribute("aria-checked", "true");
+    expect(localStorage.getItem("pelen-theme")).toBe("rose-pine");
+
+    await user.keyboard("{Home}");
+    expect(system).toHaveFocus();
+    expect(system).toHaveAttribute("aria-checked", "true");
+    expect(localStorage.getItem("pelen-theme")).toBe("system");
+  });
 });

@@ -1,8 +1,10 @@
 import { Dialog as KobalteDialog } from "@kobalte/core/dialog";
-import { splitProps, type JSX } from "solid-js";
+import { createContext, Show, splitProps, useContext, type Accessor, type JSX } from "solid-js";
 import { cn } from "../cn.js";
 import { IconX } from "../icons.js";
 import { IconButton } from "./icon-button.js";
+
+const DialogModalContext = createContext<Accessor<boolean>>(() => true);
 
 /** Props for {@link Dialog}. */
 export interface DialogProps {
@@ -22,7 +24,12 @@ export interface DialogProps {
 
 /** Accessible modal dialog backed by `@kobalte/core/dialog`. */
 export function Dialog(props: DialogProps): JSX.Element {
-  return <KobalteDialog {...props} />;
+  const isModal = () => props.modal ?? true;
+  return (
+    <DialogModalContext.Provider value={isModal}>
+      <KobalteDialog {...props} />
+    </DialogModalContext.Provider>
+  );
 }
 
 /** Props for {@link DialogTrigger}. */
@@ -49,13 +56,16 @@ export interface DialogContentProps {
 
 /** Portaled overlay and centered modal surface with an accessible close button. */
 export function DialogContent(props: DialogContentProps): JSX.Element {
+  const isModal = useContext(DialogModalContext);
   const [local, rest] = splitProps(props, ["class", "children"]);
   return (
     <KobalteDialog.Portal>
-      <KobalteDialog.Overlay class="fixed inset-0 z-50 bg-black/50" />
+      <Show when={isModal()}>
+        <KobalteDialog.Overlay class="fixed inset-0 z-50 bg-black/50" />
+      </Show>
       <KobalteDialog.Content
         class={cn(
-          "fixed left-1/2 top-1/2 z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-popover p-6 text-popover-foreground shadow-lg focus:outline-none",
+          "fixed left-1/2 top-1/2 z-50 max-h-[85dvh] w-full max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-border bg-popover p-6 text-popover-foreground shadow-lg focus:outline-none",
           local.class,
         )}
         {...rest}

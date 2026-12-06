@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
+import { createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -39,24 +40,39 @@ import {
 } from "../../src/ui/index.js";
 
 describe("Select", () => {
-  it("opens options, selects a value, and reflects a controlled selection", async () => {
+  it("opens options, transitions controlled selection on click, and reacts to external signal updates", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
+    const [value, setValue] = createSignal("a");
     const { unmount } = render(() => (
       <Select
-        options={[{ value: "a", label: "Alpha" }, { value: "b", label: "Beta" }]}
+        options={[
+          { value: "a", label: "Alpha" },
+          { value: "b", label: "Beta" },
+        ]}
         label="Pick"
         placeholder="Choose"
-        value="b"
-        onChange={onChange}
+        value={value()}
+        onChange={(next) => {
+          onChange(next);
+          setValue(next);
+        }}
       />
     ));
     const trigger = screen.getByRole("combobox", { name: "Pick" });
-    expect(trigger).toHaveTextContent("Beta");
+    expect(trigger).toHaveTextContent("Alpha");
+
     await user.click(trigger);
     expect(await screen.findByRole("listbox")).toBeInTheDocument();
     await user.click(screen.getByRole("option", { name: "Beta" }));
     expect(onChange).toHaveBeenCalledWith("b");
+    expect(trigger).toHaveTextContent("Beta");
+
+    setValue("a");
+    expect(trigger).toHaveTextContent("Alpha");
+
+    setValue("b");
+    expect(trigger).toHaveTextContent("Beta");
     unmount();
   });
 
@@ -97,6 +113,31 @@ describe("Switch and Checkbox", () => {
     expect(control).toHaveAttribute("aria-checked", "true");
   });
 
+  it("updates Switch reactively in controlled mode", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const [checked, setChecked] = createSignal(false);
+    render(() => (
+      <Switch
+        label="Controlled notifications"
+        checked={checked()}
+        onChange={(next) => {
+          onChange(next);
+          setChecked(next);
+        }}
+      />
+    ));
+    const control = screen.getByRole("switch", { name: "Controlled notifications" });
+    expect(control).toHaveAttribute("aria-checked", "false");
+    await user.click(control);
+    expect(onChange).toHaveBeenCalledWith(true);
+    expect(control).toHaveAttribute("aria-checked", "true");
+    setChecked(false);
+    expect(control).toHaveAttribute("aria-checked", "false");
+    setChecked(true);
+    expect(control).toHaveAttribute("aria-checked", "true");
+  });
+
   it("toggles the checkbox and reports its checked state", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
@@ -104,6 +145,31 @@ describe("Switch and Checkbox", () => {
     const control = screen.getByRole("checkbox", { name: "Accept" });
     await user.click(control);
     expect(onChange).toHaveBeenCalledWith(true);
+    expect(control).toBeChecked();
+  });
+
+  it("updates Checkbox reactively in controlled mode", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const [checked, setChecked] = createSignal(false);
+    render(() => (
+      <Checkbox
+        label="Controlled accept"
+        checked={checked()}
+        onChange={(next) => {
+          onChange(next);
+          setChecked(next);
+        }}
+      />
+    ));
+    const control = screen.getByRole("checkbox", { name: "Controlled accept" });
+    expect(control).not.toBeChecked();
+    await user.click(control);
+    expect(onChange).toHaveBeenCalledWith(true);
+    expect(control).toBeChecked();
+    setChecked(false);
+    expect(control).not.toBeChecked();
+    setChecked(true);
     expect(control).toBeChecked();
   });
 });
@@ -130,6 +196,41 @@ describe("Tabs", () => {
     await user.keyboard("{ArrowRight}");
     expect(second).toHaveFocus();
   });
+
+  it("keeps inactive forceMount panels in the DOM while hidden", async () => {
+    const user = userEvent.setup();
+    render(() => (
+      <main>
+        <Tabs defaultValue="one">
+          <TabsList>
+            <TabsTrigger value="one">First</TabsTrigger>
+            <TabsTrigger value="two">Second</TabsTrigger>
+          </TabsList>
+          <TabsContent value="one" forceMount>
+            First panel
+          </TabsContent>
+          <TabsContent value="two" forceMount>
+            Second panel
+          </TabsContent>
+        </Tabs>
+      </main>
+    ));
+    const firstPanel = screen.getByText("First panel");
+    const secondPanel = screen.getByText("Second panel");
+    expect(firstPanel).toBeInTheDocument();
+    expect(firstPanel).toBeVisible();
+    expect(secondPanel).toBeInTheDocument();
+    expect(secondPanel).toHaveAttribute("hidden");
+    expect(secondPanel).not.toBeVisible();
+    expect(await axe(document.body)).toHaveNoViolations();
+
+    await user.click(screen.getByRole("tab", { name: "Second" }));
+    expect(firstPanel).toBeInTheDocument();
+    expect(firstPanel).toHaveAttribute("hidden");
+    expect(firstPanel).not.toBeVisible();
+    expect(secondPanel).toBeVisible();
+    expect(secondPanel).not.toHaveAttribute("hidden");
+  });
 });
 
 describe("Dialog", () => {
@@ -146,10 +247,27 @@ describe("Dialog", () => {
     ));
     await user.click(screen.getByRole("button", { name: "Open confirmation" }));
     const dialog = await screen.findByRole("dialog", { name: "Confirm" });
+    expect(dialog).toHaveClass("max-h-[85dvh]", "overflow-y-auto");
+    expect(document.querySelector(".bg-black\\/50")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
     expect(await axe(document.body)).toHaveNoViolations();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  });
+
+  it("omits the blocking overlay when modal is false", async () => {
+    const user = userEvent.setup();
+    render(() => (
+      <Dialog modal={false}>
+        <DialogTrigger>Open non-modal</DialogTrigger>
+        <DialogContent>
+          <DialogTitle>Non-modal</DialogTitle>
+        </DialogContent>
+      </Dialog>
+    ));
+    await user.click(screen.getByRole("button", { name: "Open non-modal" }));
+    expect(await screen.findByRole("dialog", { name: "Non-modal" })).toBeInTheDocument();
+    expect(document.querySelector(".bg-black\\/50")).toBeNull();
   });
 
   it("renders DialogHeader and DialogFooter and closes via Close button", async () => {
@@ -188,8 +306,24 @@ describe("Sheet", () => {
     ));
     await user.click(screen.getByRole("button", { name: "Open sheet" }));
     const content = await screen.findByText("Sheet body");
+    expect(document.querySelector(".bg-black\\/50")).toBeInTheDocument();
     expect(content.parentElement).toHaveClass(positionClass);
     if (sizeClass) expect(content.parentElement).toHaveClass(sizeClass);
+  });
+
+  it("omits the blocking overlay when modal is false", async () => {
+    const user = userEvent.setup();
+    render(() => (
+      <Sheet modal={false}>
+        <SheetTrigger>Open non-modal sheet</SheetTrigger>
+        <SheetContent>
+          <SheetTitle>Non-modal drawer</SheetTitle>
+        </SheetContent>
+      </Sheet>
+    ));
+    await user.click(screen.getByRole("button", { name: "Open non-modal sheet" }));
+    expect(await screen.findByRole("dialog", { name: "Non-modal drawer" })).toBeInTheDocument();
+    expect(document.querySelector(".bg-black\\/50")).toBeNull();
   });
 
   it("renders SheetTitle and closes via SheetClose", async () => {
@@ -230,19 +364,25 @@ describe("Popover", () => {
 });
 
 describe("DropdownMenu", () => {
-  it("invokes an item's selection callback", async () => {
+  it("invokes an item's selection callback and defaults to modal={false}", async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();
     render(() => (
-      <DropdownMenu>
-        <DropdownMenuTrigger>Actions</DropdownMenuTrigger>
-        <DropdownMenuContent>
-          <DropdownMenuItem onSelect={onSelect}>Run action</DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <>
+        <DropdownMenu>
+          <DropdownMenuTrigger>Actions</DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuItem onSelect={onSelect}>Run action</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <button type="button">Outside action</button>
+      </>
     ));
     await user.click(screen.getByRole("button", { name: "Actions" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Run action" }));
+    const item = await screen.findByRole("menuitem", { name: "Run action" });
+    expect(document.body.style.pointerEvents).not.toBe("none");
+    expect(screen.getByRole("button", { name: "Outside action" })).toBeInTheDocument();
+    await user.click(item);
     expect(onSelect).toHaveBeenCalledOnce();
   });
 
@@ -280,10 +420,13 @@ describe("Tooltip", () => {
 });
 
 describe("Toaster and toast", () => {
-  it("renders a toast in a region and dismisses it by id", async () => {
+  it("renders a viewport-safe toast region and dismisses a toast by id", async () => {
     const { unmount } = render(() => <Toaster />);
     const id = toast({ title: "Saved", description: "All good", variant: "success" });
-    expect(await screen.findByRole("region")).toHaveTextContent("Saved");
+    const region = await screen.findByRole("region");
+    expect(region).toHaveClass("w-[calc(100vw-2rem)]", "max-w-sm");
+    expect(region).not.toHaveClass("w-full");
+    expect(region).toHaveTextContent("Saved");
     expect(screen.getByText("All good")).toBeInTheDocument();
     toast.dismiss(id);
     await waitFor(() => expect(screen.queryByText("Saved")).not.toBeInTheDocument());

@@ -38,17 +38,55 @@ function ThemeRadioGroup(props: {
   preference: () => ThemePreference;
   onSelect: (next: ThemePreference) => void;
 }): JSX.Element {
+  const buttonRefs: Array<HTMLButtonElement | undefined> = [];
+
+  const moveFocusAndSelect = (targetIndex: number): void => {
+    const wrapped = (targetIndex + THEME_OPTIONS.length) % THEME_OPTIONS.length;
+    const targetOption = THEME_OPTIONS[wrapped];
+    if (!targetOption) return;
+    props.onSelect(targetOption.id);
+    buttonRefs[wrapped]?.focus();
+  };
+
+  const handleKeyDown = (index: number, event: KeyboardEvent): void => {
+    switch (event.key) {
+      case "ArrowDown":
+      case "ArrowRight":
+        event.preventDefault();
+        moveFocusAndSelect(index + 1);
+        break;
+      case "ArrowUp":
+      case "ArrowLeft":
+        event.preventDefault();
+        moveFocusAndSelect(index - 1);
+        break;
+      case "Home":
+        event.preventDefault();
+        moveFocusAndSelect(0);
+        break;
+      case "End":
+        event.preventDefault();
+        moveFocusAndSelect(THEME_OPTIONS.length - 1);
+        break;
+    }
+  };
+
   return (
     <div role="radiogroup" aria-label="Theme" class="flex flex-col gap-1">
       <For each={THEME_OPTIONS}>
-        {(option) => {
+        {(option, index) => {
           const isSelected = () => props.preference() === option.id;
           return (
             <button
+              ref={(el) => {
+                buttonRefs[index()] = el;
+              }}
               type="button"
               role="radio"
               aria-checked={isSelected()}
+              tabIndex={isSelected() ? 0 : -1}
               onClick={() => props.onSelect(option.id)}
+              onKeyDown={(event) => handleKeyDown(index(), event)}
               class={cn(
                 "flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-2 text-sm text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 isSelected() && "bg-accent/60 font-medium",

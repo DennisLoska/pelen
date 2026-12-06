@@ -65,7 +65,10 @@ export function Toaster(props: ToasterProps): JSX.Element {
       <KobalteToast.Region
         duration={rest.duration}
         limit={rest.limit}
-        class={cn("fixed bottom-4 right-4 z-[60] flex w-full max-w-sm flex-col gap-2", local.class)}
+        class={cn(
+          "fixed bottom-4 right-4 z-[60] flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2",
+          local.class,
+        )}
       >
         <KobalteToast.List class="flex flex-col gap-2 outline-none" />
       </KobalteToast.Region>

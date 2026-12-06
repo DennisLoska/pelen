@@ -2,7 +2,7 @@ import {
   DropdownMenu as KobalteDropdownMenu,
   type DropdownMenuRootProps,
 } from "@kobalte/core/dropdown-menu";
-import { mergeProps, splitProps, type JSX } from "solid-js";
+import { splitProps, type JSX } from "solid-js";
 import { cn } from "../cn.js";
 
 /** Props for {@link DropdownMenu}. */
@@ -25,8 +25,14 @@ export interface DropdownMenuProps {
 
 /** Accessible action menu backed by `@kobalte/core/dropdown-menu`. */
 export function DropdownMenu(props: DropdownMenuProps): JSX.Element {
-  const merged = mergeProps({ gutter: 4 }, props);
-  return <KobalteDropdownMenu {...merged} />;
+  const [local, rest] = splitProps(props, ["gutter", "modal"]);
+  return (
+    <KobalteDropdownMenu
+      gutter={local.gutter ?? 4}
+      modal={local.modal ?? false}
+      {...rest}
+    />
+  );
 }
 
 /** Props for {@link DropdownMenuTrigger}. */

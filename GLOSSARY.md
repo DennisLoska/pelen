@@ -250,6 +250,12 @@ A SolidJS reactive handle (`ThemeController`, created by `createTheme`) exposing
 
 _Considered_: Theme hook, theme store.
 
+### Theme Switcher
+
+A responsive UI component (`<ThemeSwitcher>`) backed by a Theme Controller that lets users inspect and change their Theme Preference across available Themes and `system`.
+
+_Considered_: Theme picker, theme menu, appearance switcher.
+
 ### UI Primitive
 
 A low-level, accessible SolidJS building block exported from `pelen/ui` (such as `<Button>`, `<Input>`, `<Card>`, or `<Field>`) styled exclusively with Semantic Tokens.

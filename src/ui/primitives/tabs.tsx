@@ -1,4 +1,4 @@
-import { Tabs as KobalteTabs } from "@kobalte/core/tabs";
+import { Tabs as KobalteTabs, useTabsContext } from "@kobalte/core/tabs";
 import { splitProps, type JSX } from "solid-js";
 import { cn } from "../cn.js";
 
@@ -90,11 +90,14 @@ export interface TabsContentProps {
 
 /** Panel content associated with a {@link TabsTrigger}. */
 export function TabsContent(props: TabsContentProps): JSX.Element {
+  const context = useTabsContext();
   const [local, rest] = splitProps(props, ["class"]);
+  const isSelected = () => context.listState().selectedKey() === props.value;
   return (
     <KobalteTabs.Content
+      hidden={!isSelected()}
       class={cn(
-        "mt-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+        "mt-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background [&[hidden]]:hidden",
         local.class,
       )}
       {...rest}

@@ -1,9 +1,11 @@
 import { Dialog as KobalteDialog } from "@kobalte/core/dialog";
 import { cva } from "class-variance-authority";
-import { splitProps, type JSX } from "solid-js";
+import { createContext, Show, splitProps, useContext, type Accessor, type JSX } from "solid-js";
 import { cn } from "../cn.js";
 import { IconX } from "../icons.js";
 import { IconButton } from "./icon-button.js";
+
+const SheetModalContext = createContext<Accessor<boolean>>(() => true);
 
 const sheetContentVariants = cva(
   "fixed z-50 flex flex-col bg-popover p-6 text-popover-foreground shadow-lg focus:outline-none",
@@ -37,7 +39,12 @@ export interface SheetProps {
 
 /** Edge-docked drawer dialog backed by `@kobalte/core/dialog`. */
 export function Sheet(props: SheetProps): JSX.Element {
-  return <KobalteDialog {...props} />;
+  const isModal = () => props.modal ?? true;
+  return (
+    <SheetModalContext.Provider value={isModal}>
+      <KobalteDialog {...props} />
+    </SheetModalContext.Provider>
+  );
 }
 
 /** Props for {@link SheetTrigger}. */
@@ -66,10 +73,13 @@ export interface SheetContentProps {
 
 /** Portaled overlay and edge-anchored sheet panel with an accessible close button. */
 export function SheetContent(props: SheetContentProps): JSX.Element {
+  const isModal = useContext(SheetModalContext);
   const [local, rest] = splitProps(props, ["side", "class", "children"]);
   return (
     <KobalteDialog.Portal>
-      <KobalteDialog.Overlay class="fixed inset-0 z-50 bg-black/50" />
+      <Show when={isModal()}>
+        <KobalteDialog.Overlay class="fixed inset-0 z-50 bg-black/50" />
+      </Show>
       <KobalteDialog.Content
         class={cn(sheetContentVariants({ side: local.side }), local.class)}
         {...rest}

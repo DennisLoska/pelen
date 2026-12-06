@@ -39,14 +39,12 @@ function SelectValueDisplay(props: { placeholder?: string }): JSX.Element {
   const ctx = useSelectContext();
   const current = () => ctx.selectedOptions()[0] as SelectOption | undefined;
   return (
-    <span class="truncate">
-      <Show
-        when={current()}
-        fallback={<span class="text-muted-foreground">{props.placeholder}</span>}
-      >
-        {(opt) => opt().label}
-      </Show>
-    </span>
+    <Show
+      when={current()}
+      fallback={<span class="truncate text-muted-foreground">{props.placeholder}</span>}
+    >
+      {(opt) => <span class="truncate">{opt().label}</span>}
+    </Show>
   );
 }
 
