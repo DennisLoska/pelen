@@ -1,8 +1,13 @@
 import type { RuntimeProvider } from "./providers/index.js";
 import { cancellable, checkDeadline, createAttemptDeadline, requestDeadline } from "./router/deadline.js";
-import type { CooldownStore, ProviderStatus, RouterStatus, StatusOptions } from "./types.js";
+import type { CooldownStore, ProviderId, ProviderStatus, RouterStatus, StatusOptions } from "./types.js";
 
-export async function buildStatus(providers: readonly RuntimeProvider[], cooldowns: CooldownStore, options: StatusOptions = {}): Promise<RouterStatus> {
+export async function buildStatus(
+  providers: readonly RuntimeProvider[],
+  cooldowns: CooldownStore,
+  options: StatusOptions = {},
+  ladder?: readonly ProviderId[],
+): Promise<RouterStatus> {
   const deadline = requestDeadline(options.timeoutMs ?? 30_000, options.signal);
   try {
     checkDeadline(deadline, options.signal);
@@ -44,7 +49,9 @@ export async function buildStatus(providers: readonly RuntimeProvider[], cooldow
       };
     }));
     checkDeadline(deadline, options.signal);
-    return { providers: statuses };
+    return ladder !== undefined
+      ? { providers: statuses, ladder: [...ladder] }
+      : { providers: statuses };
   } catch (error) {
     checkDeadline(deadline, options.signal);
     throw error;

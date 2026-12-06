@@ -374,4 +374,31 @@ describe("router.status", () => {
     ]);
     expect(otherStatus?.cooldowns).toEqual([]);
   });
+
+  it("includes the configured fallback ladder in registration order or custom fallback order", async () => {
+    const defaultRouter = createRouter({
+      providers: [
+        providerFor("alpha", fakeTransport()),
+        providerFor("beta", fakeTransport()),
+      ],
+    });
+    const defaultStatus = await defaultRouter.status();
+    expect(defaultStatus.ladder).toEqual(["alpha", "beta"]);
+
+    const customRouter = createRouter({
+      providers: [
+        providerFor("alpha", fakeTransport()),
+        providerFor("beta", fakeTransport()),
+        providerFor("gamma", fakeTransport()),
+      ],
+      fallback: ["gamma", "alpha"],
+    });
+    const customStatus = await customRouter.status();
+    expect(customStatus.ladder).toEqual(["gamma", "alpha"]);
+    expect(customStatus.providers.map((entry) => entry.provider)).toEqual([
+      "alpha",
+      "beta",
+      "gamma",
+    ]);
+  });
 });

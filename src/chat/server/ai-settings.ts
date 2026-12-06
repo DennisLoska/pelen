@@ -1,9 +1,11 @@
 import type {
+  Catalog,
   CatalogModel,
   Cooldown,
   ModelCapabilities,
   ProviderStatus,
   Router,
+  RouterStatus,
 } from "../../ai/types.js";
 import type {
   AiCapabilityTag,
@@ -68,7 +70,13 @@ function jsonError(
 async function readBody(req: Request, maxBytes: number): Promise<string | typeof TOO_LARGE> {
   const declared = req.headers.get("content-length");
   if (declared !== null && /^\d+$/.test(declared.trim()) && Number(declared) > maxBytes) {
-    await req.body?.cancel().catch(() => {});
+    if (req.body !== null) {
+      try {
+        void req.body.cancel().catch(() => {});
+      } catch {
+        // Stream may already be locked or disturbed.
+      }
+    }
     return TOO_LARGE;
   }
   if (req.body === null) {
@@ -94,7 +102,11 @@ async function readBody(req: Request, maxBytes: number): Promise<string | typeof
     }
   } finally {
     if (!complete) {
-      await reader.cancel().catch(() => {});
+      try {
+        void reader.cancel().catch(() => {});
+      } catch {
+        // Ignore cancel errors during cleanup.
+      }
     }
     try {
       reader.releaseLock();
@@ -117,16 +129,20 @@ function latestCooldownUntil(cooldowns: readonly Cooldown[]): string | undefined
   return maxUntil !== undefined ? new Date(maxUntil).toISOString() : undefined;
 }
 
-function toProviderStatus(entry: ProviderStatus, ladderIndex: number): AiProviderStatus {
+function toProviderStatus(
+  entry: ProviderStatus,
+  ladderIndex: number | undefined,
+): AiProviderStatus {
   const id = String(entry.provider);
+  const ladderPart = ladderIndex !== undefined ? { ladderIndex } : {};
   if (!entry.configured) {
-    return { id, state: "unconfigured", ladderIndex };
+    return { id, state: "unconfigured", ...ladderPart };
   }
   const cooldownUntil = latestCooldownUntil(entry.cooldowns);
   if (cooldownUntil !== undefined) {
-    return { id, state: "cooldown", cooldownUntil, ladderIndex };
+    return { id, state: "cooldown", cooldownUntil, ...ladderPart };
   }
-  return { id, state: "ready", ladderIndex };
+  return { id, state: "ready", ...ladderPart };
 }
 
 function toCapabilityTags(capabilities?: ModelCapabilities): AiCapabilityTag[] {
@@ -180,14 +196,17 @@ function cloneQuickPick(pick: AiQuickPick): AiQuickPick {
 
 function resolveDefaultRoute(
   providers: readonly AiProviderStatus[],
+  ladder: readonly string[],
   catalog: readonly AiCatalogModel[],
   defaults?: AiModelOverride,
 ): AiModelOverride | null {
   if (defaults !== undefined) {
     return cloneOverride(defaults);
   }
-  for (const provider of providers) {
-    if (provider.state !== "ready") {
+  const providersById = new Map(providers.map((provider) => [provider.id, provider]));
+  for (const providerId of ladder) {
+    const provider = providersById.get(providerId);
+    if (provider === undefined || provider.state !== "ready") {
       continue;
     }
     const firstModel = catalog.find((entry) => entry.provider === provider.id);
@@ -214,18 +233,25 @@ function parseOverrideBody(value: unknown): AiModelOverride | null {
   return { provider: record.provider, model: record.model };
 }
 
-/**
- * Builds a sanitized, serializable AI Settings Snapshot from a `pelen/ai` Router and optional
- * active Model Override. Router objects are never spread so credentials cannot leak.
- */
-export async function buildAiSettingsSnapshot(
-  router: Router,
+function assembleAiSettingsSnapshot(
+  status: RouterStatus,
+  rawCatalog: Catalog,
   override: AiModelOverride | null,
   opts: BuildAiSettingsSnapshotOptions = {},
-): Promise<AiSettingsSnapshot> {
-  const [status, rawCatalog] = await Promise.all([router.status(), router.listModels()]);
-  const providers = status.providers.map((entry, index) => toProviderStatus(entry, index));
-  const ladder = providers.map((entry) => entry.id);
+): AiSettingsSnapshot {
+  const ladder =
+    status.ladder !== undefined
+      ? status.ladder.map((id) => String(id))
+      : status.providers.map((entry) => String(entry.provider));
+  const ladderIndexById = new Map<string, number>();
+  ladder.forEach((id, index) => {
+    if (!ladderIndexById.has(id)) {
+      ladderIndexById.set(id, index);
+    }
+  });
+  const providers = status.providers.map((entry) =>
+    toProviderStatus(entry, ladderIndexById.get(String(entry.provider))),
+  );
   const catalog = rawCatalog.models
     .filter((entry) => entry.allowed === true)
     .map(toCatalogModel);
@@ -233,7 +259,7 @@ export async function buildAiSettingsSnapshot(
   const effective =
     cleanOverride !== null
       ? cloneOverride(cleanOverride)
-      : resolveDefaultRoute(providers, catalog, opts.defaults);
+      : resolveDefaultRoute(providers, ladder, catalog, opts.defaults);
   const now = opts.now ?? (() => new Date());
 
   return {
@@ -246,6 +272,19 @@ export async function buildAiSettingsSnapshot(
     quickPicks: (opts.quickPicks ?? []).map(cloneQuickPick),
     updatedAt: now().toISOString(),
   };
+}
+
+/**
+ * Builds a sanitized, serializable AI Settings Snapshot from a `pelen/ai` Router and optional
+ * active Model Override. Router objects are never spread so credentials cannot leak.
+ */
+export async function buildAiSettingsSnapshot(
+  router: Router,
+  override: AiModelOverride | null,
+  opts: BuildAiSettingsSnapshotOptions = {},
+): Promise<AiSettingsSnapshot> {
+  const [status, rawCatalog] = await Promise.all([router.status(), router.listModels()]);
+  return assembleAiSettingsSnapshot(status, rawCatalog, override, opts);
 }
 
 /**
@@ -297,8 +336,8 @@ export function createAiSettingsHandler<Ctx = undefined>(
 
     if (method === "DELETE") {
       try {
-        await opts.setOverride(ctx, null);
         const snapshot = await buildAiSettingsSnapshot(opts.router, null, snapshotOpts);
+        await opts.setOverride(ctx, null);
         return jsonResponse(200, snapshot);
       } catch {
         return jsonError(500, "internal", ERROR_MESSAGES.internal);
@@ -327,8 +366,8 @@ export function createAiSettingsHandler<Ctx = undefined>(
     }
 
     try {
-      const catalog = await opts.router.listModels();
-      const allowed = catalog.models.some(
+      const rawCatalog = await opts.router.listModels();
+      const allowed = rawCatalog.models.some(
         (entry) =>
           entry.allowed === true &&
           entry.provider === candidate.provider &&
@@ -338,8 +377,9 @@ export function createAiSettingsHandler<Ctx = undefined>(
         return jsonError(400, "bad_request", ERROR_MESSAGES.unknownModel);
       }
 
+      const status = await opts.router.status();
+      const snapshot = assembleAiSettingsSnapshot(status, rawCatalog, candidate, snapshotOpts);
       await opts.setOverride(ctx, candidate);
-      const snapshot = await buildAiSettingsSnapshot(opts.router, candidate, snapshotOpts);
       return jsonResponse(200, snapshot);
     } catch {
       return jsonError(500, "internal", ERROR_MESSAGES.internal);

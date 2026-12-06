@@ -389,6 +389,13 @@ export function createRouter(input: RouterConfig): Router {
       }, true), memo);
     },
     listModels(options) { return buildCatalog(providers, { ...options, timeoutMs: options?.timeoutMs ?? config.timeoutMs }); },
-    status(options) { return buildStatus(providers, cooldowns, { ...options, timeoutMs: options?.timeoutMs ?? config.timeoutMs }); },
+    status(options) {
+      return buildStatus(
+        providers,
+        cooldowns,
+        { ...options, timeoutMs: options?.timeoutMs ?? config.timeoutMs },
+        config.ladder,
+      );
+    },
   };
 }

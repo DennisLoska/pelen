@@ -96,6 +96,7 @@ export interface ProviderStatus {
 
 export interface RouterStatus {
   providers: readonly ProviderStatus[];
+  ladder?: readonly ProviderId[];
 }
 
 export type AttemptFailure =
