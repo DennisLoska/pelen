@@ -17,7 +17,12 @@ import {
   CardTitle,
 } from "../primitives/card.js";
 import { Skeleton } from "../primitives/skeleton.js";
-import { createAiSettings, type AiSettingsController } from "./create-ai-settings.js";
+import {
+  createAiSettings,
+  getAiSettingsErrorKind,
+  type AiSettingsController,
+  type AiSettingsErrorKind,
+} from "./create-ai-settings.js";
 import { ModelPicker } from "./model-picker.js";
 import { formatCooldownTime, ProviderStatusList } from "./provider-status-list.js";
 
@@ -65,6 +70,10 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
   const isLoading = (): boolean => controller()?.loading() ?? false;
   const isSaving = (): boolean => controller()?.saving() ?? false;
   const hasError = (): boolean => controller()?.error() ?? false;
+  const errorKind = (): AiSettingsErrorKind | undefined => {
+    const ctrl = controller();
+    return ctrl ? getAiSettingsErrorKind(ctrl) : undefined;
+  };
 
   const handleSave = async (override: AiModelOverride): Promise<void> => {
     const ctrl = controller();
@@ -126,11 +135,31 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
             return (
               <>
                 <Show when={hasError()}>
-                  <Alert variant="destructive">
-                    <IconAlert size={16} />
-                    <AlertTitle>Could not update AI settings.</AlertTitle>
-                    <AlertDescription>Please try again.</AlertDescription>
-                  </Alert>
+                  <Show
+                    when={errorKind() === "load"}
+                    fallback={
+                      <Alert variant="destructive">
+                        <IconAlert size={16} />
+                        <AlertTitle>Could not update AI settings.</AlertTitle>
+                        <AlertDescription>Please try again.</AlertDescription>
+                      </Alert>
+                    }
+                  >
+                    <Alert variant="destructive">
+                      <IconAlert size={16} />
+                      <AlertTitle>Could not load AI settings.</AlertTitle>
+                      <AlertDescription class="flex flex-wrap items-center justify-between gap-3">
+                        <span>Check your connection and try again.</span>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void controller()?.refresh()}
+                        >
+                          Try again
+                        </Button>
+                      </AlertDescription>
+                    </Alert>
+                  </Show>
                 </Show>
 
                 <Card>

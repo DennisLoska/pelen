@@ -27,6 +27,21 @@ export interface AiSettingsController {
   reset(): Promise<void>;
 }
 
+/** Internal classification of the latest failed AI Settings request. */
+export type AiSettingsErrorKind = "load" | "mutate";
+
+const errorKindAccessors = new WeakMap<
+  AiSettingsController,
+  Accessor<AiSettingsErrorKind | undefined>
+>();
+
+/** @internal Reads whether the controller's active error came from a load/refresh or mutation. */
+export function getAiSettingsErrorKind(
+  controller: AiSettingsController,
+): AiSettingsErrorKind | undefined {
+  return errorKindAccessors.get(controller)?.();
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -59,15 +74,29 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
   const [snapshot, setSnapshot] = createSignal<AiSettingsSnapshot | undefined>(undefined);
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal(false);
+  const [errorKind, setErrorKind] = createSignal<AiSettingsErrorKind | undefined>(undefined);
   const [saving, setSaving] = createSignal(false);
 
   const fetchImpl = opts.fetch ?? globalThis.fetch;
 
   let disposed = false;
-  let requestSeq = 0;
+  let refreshSeq = 0;
+  let mutationSeq = 0;
+  let stateSeq = 0;
+  let latestWriteSeq = 0;
   let mutating = false;
   let activeGetController: AbortController | undefined;
   let activeMutationController: AbortController | undefined;
+
+  const clearError = (): void => {
+    setError(false);
+    setErrorKind(undefined);
+  };
+
+  const setFailure = (kind: AiSettingsErrorKind): void => {
+    setErrorKind(kind);
+    setError(true);
+  };
 
   const abortGet = (): void => {
     activeGetController?.abort();
@@ -76,7 +105,9 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
 
   const dispose = (): void => {
     disposed = true;
-    requestSeq += 1;
+    refreshSeq += 1;
+    mutationSeq += 1;
+    latestWriteSeq = ++stateSeq;
     abortGet();
     activeMutationController?.abort();
     activeMutationController = undefined;
@@ -93,9 +124,13 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
     abortGet();
     const controller = new AbortController();
     activeGetController = controller;
-    const seq = ++requestSeq;
+    const myRefreshSeq = ++refreshSeq;
+    const myStateSeq = ++stateSeq;
     setLoading(true);
-    setError(false);
+    clearError();
+
+    const isCurrentRefresh = (): boolean =>
+      !disposed && myRefreshSeq === refreshSeq && myStateSeq > latestWriteSeq;
 
     try {
       const response = await fetchImpl(opts.endpoint, {
@@ -103,32 +138,34 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
         headers: { accept: "application/json" },
         signal: controller.signal,
       });
-      if (disposed || seq !== requestSeq) {
+      if (!isCurrentRefresh()) {
         return;
       }
       if (!response.ok) {
-        setError(true);
+        setFailure("load");
         return;
       }
       const data: unknown = await response.json();
-      if (disposed || seq !== requestSeq) {
+      if (!isCurrentRefresh()) {
         return;
       }
       if (!isAiSettingsSnapshot(data)) {
-        setError(true);
+        setFailure("load");
         return;
       }
+      latestWriteSeq = myStateSeq;
+      clearError();
       setSnapshot(data);
     } catch {
-      if (disposed || seq !== requestSeq) {
+      if (!isCurrentRefresh()) {
         return;
       }
-      setError(true);
+      setFailure("load");
     } finally {
       if (activeGetController === controller) {
         activeGetController = undefined;
       }
-      if (!disposed && seq === requestSeq) {
+      if (!disposed && myRefreshSeq === refreshSeq) {
         setLoading(false);
       }
     }
@@ -140,17 +177,20 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
     }
     mutating = true;
     abortGet();
+    refreshSeq += 1;
     const controller = new AbortController();
     activeMutationController = controller;
-    const seq = ++requestSeq;
+    const myMutationSeq = ++mutationSeq;
     setLoading(false);
     setSaving(true);
-    setError(false);
+    clearError();
 
     const headers: Record<string, string> = { accept: "application/json" };
     if (body !== undefined) {
       headers["content-type"] = "application/json";
     }
+
+    const isCurrentMutation = (): boolean => !disposed && myMutationSeq === mutationSeq;
 
     try {
       const response = await fetchImpl(opts.endpoint, {
@@ -159,33 +199,38 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
         ...(body !== undefined ? { body } : {}),
         signal: controller.signal,
       });
-      if (disposed || seq !== requestSeq) {
+      if (!isCurrentMutation()) {
         return;
       }
       if (!response.ok) {
-        setError(true);
+        latestWriteSeq = ++stateSeq;
+        setFailure("mutate");
         return;
       }
       const data: unknown = await response.json();
-      if (disposed || seq !== requestSeq) {
+      if (!isCurrentMutation()) {
         return;
       }
       if (!isAiSettingsSnapshot(data)) {
-        setError(true);
+        latestWriteSeq = ++stateSeq;
+        setFailure("mutate");
         return;
       }
+      latestWriteSeq = ++stateSeq;
+      clearError();
       setSnapshot(data);
     } catch {
-      if (disposed || seq !== requestSeq) {
+      if (!isCurrentMutation()) {
         return;
       }
-      setError(true);
+      latestWriteSeq = ++stateSeq;
+      setFailure("mutate");
     } finally {
       if (activeMutationController === controller) {
         activeMutationController = undefined;
       }
       mutating = false;
-      if (!disposed && seq === requestSeq) {
+      if (!disposed && myMutationSeq === mutationSeq) {
         setSaving(false);
       }
     }
@@ -196,7 +241,7 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
 
   const reset = (): Promise<void> => mutate("DELETE");
 
-  return {
+  const controller: AiSettingsController = {
     snapshot,
     loading,
     error,
@@ -205,4 +250,6 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
     save,
     reset,
   };
+  errorKindAccessors.set(controller, errorKind);
+  return controller;
 }

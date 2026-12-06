@@ -341,6 +341,60 @@ describe("createAiSettings edge cases", () => {
     expect(controller.error()).toBe(false);
     expect(controller.snapshot()).toEqual(defaultsSnapshot);
   });
+
+  it("clears saving and loading cleanly when refresh runs during a pending save", async () => {
+    const signals: Array<AbortSignal | undefined> = [];
+    const resolvers: Array<(res: Response) => void> = [];
+    const f = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      signals.push(init?.signal ?? undefined);
+      return new Promise<Response>((resolve) => {
+        resolvers.push(resolve);
+      });
+    });
+
+    const controller = createAiSettings({ endpoint: "/api/ai/settings", fetch: f });
+
+    // Order 1: save resolves first, in-flight refresh resolves second with stale snapshot
+    const savePromise = controller.save({ provider: "openai", model: "gpt-x" });
+    expect(controller.saving()).toBe(true);
+
+    const refreshPromise = controller.refresh();
+    expect(controller.saving()).toBe(true);
+    expect(controller.loading()).toBe(true);
+    expect(signals[0]?.aborted).toBe(false);
+    expect(signals[1]?.aborted).toBe(false);
+
+    resolvers[0]!(new Response(JSON.stringify(overrideSnapshot), { status: 200 }));
+    await savePromise;
+    expect(controller.saving()).toBe(false);
+    expect(controller.loading()).toBe(true);
+    expect(controller.snapshot()).toEqual(overrideSnapshot);
+
+    resolvers[1]!(new Response(JSON.stringify(defaultsSnapshot), { status: 200 }));
+    await refreshPromise;
+    expect(controller.saving()).toBe(false);
+    expect(controller.loading()).toBe(false);
+    expect(controller.error()).toBe(false);
+    expect(controller.snapshot()).toEqual(overrideSnapshot);
+
+    // Order 2: refresh resolves first, pending reset resolves second
+    const resetPromise = controller.reset();
+    const secondRefresh = controller.refresh();
+    expect(controller.saving()).toBe(true);
+    expect(controller.loading()).toBe(true);
+
+    resolvers[3]!(new Response(JSON.stringify(overrideSnapshot), { status: 200 }));
+    await secondRefresh;
+    expect(controller.loading()).toBe(false);
+    expect(controller.saving()).toBe(true);
+
+    resolvers[2]!(new Response(JSON.stringify(defaultsSnapshot), { status: 200 }));
+    await resetPromise;
+    expect(controller.saving()).toBe(false);
+    expect(controller.loading()).toBe(false);
+    expect(controller.error()).toBe(false);
+    expect(controller.snapshot()).toEqual(defaultsSnapshot);
+  });
 });
 
 describe("ModelPicker & ProviderStatusList edge cases", () => {
@@ -454,8 +508,72 @@ describe("AiSettingsPanel edge cases", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Could not update AI settings.");
+    expect(within(alert).queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
     expect(screen.queryByText("SENSITIVE_PUT_BODY")).not.toBeInTheDocument();
     expect(screen.getByText("Deployment Defaults")).toBeInTheDocument();
+  });
+
+  it("shows load error with Try again on a failed subsequent refresh and recovers on retry", async () => {
+    const user = userEvent.setup();
+    const f = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(defaultsSnapshot), { status: 200 }))
+      .mockResolvedValueOnce(new Response("SECRET_REFRESH_BODY", { status: 500 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(overrideSnapshot), { status: 200 }));
+
+    render(() => <AiSettingsPanel endpoint="/api/ai/settings" fetch={f} />);
+    await screen.findByText("Deployment Defaults");
+
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not load AI settings.");
+    expect(alert).not.toHaveTextContent("Could not update AI settings.");
+    expect(screen.queryByText("SECRET_REFRESH_BODY")).not.toBeInTheDocument();
+    const retryButton = within(alert).getByRole("button", { name: "Try again" });
+    expect(retryButton).toBeInTheDocument();
+
+    await user.click(retryButton);
+    await screen.findByText("Model Override");
+    expect(screen.queryByText("Could not load AI settings.")).not.toBeInTheDocument();
+    expect(f).toHaveBeenCalledTimes(3);
+  });
+
+  it("re-enables Save and Reset buttons when Refresh runs during a pending Save", async () => {
+    const user = userEvent.setup();
+    const resolvers: Array<(res: Response) => void> = [];
+    let callIndex = 0;
+    const f = vi.fn(() => {
+      callIndex += 1;
+      if (callIndex === 1) {
+        return Promise.resolve(new Response(JSON.stringify(defaultsSnapshot), { status: 200 }));
+      }
+      return new Promise<Response>((resolve) => {
+        resolvers.push(resolve);
+      });
+    });
+
+    render(() => <AiSettingsPanel endpoint="/api/ai/settings" fetch={f} />);
+    await screen.findByText("Deployment Defaults");
+
+    await user.click(screen.getByText("gpt-x"));
+    const saveButton = screen.getByRole("button", { name: "Save Override" });
+    const resetButton = screen.getByRole("button", { name: "Reset to Defaults" });
+    await user.click(saveButton);
+
+    await waitFor(() => expect(saveButton).toBeDisabled());
+    expect(resetButton).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(resolvers.length).toBe(2));
+
+    resolvers[0]!(new Response(JSON.stringify(overrideSnapshot), { status: 200 }));
+    resolvers[1]!(new Response(JSON.stringify(defaultsSnapshot), { status: 200 }));
+
+    await screen.findByText("Model Override");
+    await waitFor(() => expect(resetButton).toBeEnabled());
+    await user.click(screen.getByText("gpt-mini"));
+    expect(saveButton).toBeEnabled();
   });
 
   it("re-fetches cleanly when endpoint changes and invokes external callbacks in controlled mode", async () => {
