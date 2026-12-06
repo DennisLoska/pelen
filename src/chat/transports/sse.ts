@@ -194,25 +194,17 @@ export function sseTransport(options: SSETransportOptions): ChatTransport {
       };
     } finally {
       signal.removeEventListener("abort", onAbort);
-      const release = () => {
-        try {
-          reader.releaseLock();
-        } catch {
-          // Ignore if reader lock was already released.
-        }
-      };
       if (!finished) {
         if (signal.aborted) {
-          void reader
-            .cancel()
-            .catch(() => {})
-            .finally(release);
+          void reader.cancel().catch(() => {});
         } else {
           await reader.cancel().catch(() => {});
-          release();
         }
-      } else {
-        release();
+      }
+      try {
+        reader.releaseLock();
+      } catch {
+        // Ignore if reader lock was already released.
       }
     }
   };

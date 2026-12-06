@@ -530,9 +530,11 @@ describe("SSE chat transport abort and header hardening", () => {
     expect(streamCancel).toHaveBeenCalled();
   });
 
-  it("completes promptly with aborted when aborted before first read even if reader.cancel never settles", async () => {
+  it("completes promptly with aborted and releases the reader lock immediately even if reader.cancel never settles", async () => {
     const controller = new AbortController();
     let cancelSpy: ReturnType<typeof vi.fn> | undefined;
+    let releaseLockSpy: ReturnType<typeof vi.spyOn> | undefined;
+    let streamBody: ReadableStream<Uint8Array> | undefined;
     const transport = sseTransport({
       url: "/chat",
       fetch: async () => {
@@ -545,11 +547,13 @@ describe("SSE chat transport abort and header hardening", () => {
           { status: 200, headers: okHeaders },
         );
         const body = res.body!;
+        streamBody = body;
         const originalGetReader = body.getReader.bind(body);
         body.getReader = (() => {
           const reader = originalGetReader();
           cancelSpy = vi.fn(() => new Promise<void>(() => {}));
           reader.cancel = cancelSpy as typeof reader.cancel;
+          releaseLockSpy = vi.spyOn(reader, "releaseLock");
           return reader;
         }) as typeof body.getReader;
         controller.abort();
@@ -568,6 +572,8 @@ describe("SSE chat transport abort and header hardening", () => {
 
     expect(outcome).toEqual([{ type: "aborted" }]);
     expect(cancelSpy).toHaveBeenCalledOnce();
+    expect(releaseLockSpy).toHaveBeenCalledOnce();
+    expect(streamBody?.locked).toBe(false);
   });
 });
 
