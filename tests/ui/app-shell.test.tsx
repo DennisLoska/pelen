@@ -217,6 +217,50 @@ describe("App Shell edge cases", () => {
   });
 });
 
+function mockDesktopMediaQuery(initialMatches: boolean) {
+  const original = window.matchMedia;
+  let matches = initialMatches;
+  const listeners = new Set<(event: MediaQueryListEvent) => void>();
+
+  window.matchMedia = ((query: string) =>
+    ({
+      get matches() {
+        return query === "(min-width: 768px)" ? matches : false;
+      },
+      media: query,
+      addEventListener(_type: string, listener: EventListenerOrEventListenerObject) {
+        if (typeof listener === "function") {
+          listeners.add(listener as (event: MediaQueryListEvent) => void);
+        }
+      },
+      removeEventListener(_type: string, listener: EventListenerOrEventListenerObject) {
+        if (typeof listener === "function") {
+          listeners.delete(listener as (event: MediaQueryListEvent) => void);
+        }
+      },
+      addListener() {},
+      removeListener() {},
+      onchange: null,
+      dispatchEvent: () => false,
+    }) as unknown as MediaQueryList) as typeof window.matchMedia;
+
+  return {
+    setMatches(next: boolean) {
+      matches = next;
+      const event = { matches: next, media: "(min-width: 768px)" } as MediaQueryListEvent;
+      for (const listener of [...listeners]) {
+        listener(event);
+      }
+    },
+    listenerCount() {
+      return listeners.size;
+    },
+    restore() {
+      window.matchMedia = original;
+    },
+  };
+}
+
 describe("App Shell slot ownership and focus", () => {
   it("normalizes query strings, hash fragments, and trailing slashes in isNavItemActive", () => {
     const settings = { href: "/settings", label: "Settings" };
@@ -234,32 +278,144 @@ describe("App Shell slot ownership and focus", () => {
     expect(isNavItemActive({ href: "/", label: "Home" }, "/settings?q=1")).toBe(false);
   });
 
-  it("keeps a preconstructed brand node in the desktop sidebar while mirroring it in the topbar", async () => {
+  it("keeps a preconstructed brand node single-owned across viewport switches and drawer open/close", async () => {
     const user = userEvent.setup();
-    const { container } = render(() => {
-      const brandEl = <span data-testid="brand-el">Acme</span>;
-      return (
-        <AppShell brand={brandEl} currentPath="/" nav={[{ href: "/", label: "Home" }]}>
+    const media = mockDesktopMediaQuery(true);
+    try {
+      const [title, setTitle] = createSignal("Acme");
+      const onBrandClick = vi.fn();
+      const { container, unmount } = render(() => {
+        const brandEl = (
+          <button type="button" data-testid="brand-el" onClick={onBrandClick}>
+            {title()}
+          </button>
+        );
+        return (
+          <AppShell brand={brandEl} currentPath="/" nav={[{ href: "/", label: "Home" }]}>
+            content
+          </AppShell>
+        );
+      });
+      const aside = container.querySelector("aside");
+      const topbar = container.querySelector("header");
+
+      expect(aside?.querySelector('[data-testid="brand-el"]')).toBeInTheDocument();
+      expect(topbar?.querySelector('[data-testid="brand-el"]')).not.toBeInTheDocument();
+      expect(screen.getAllByTestId("brand-el")).toHaveLength(1);
+
+      media.setMatches(false);
+      expect(topbar?.querySelector('[data-testid="brand-el"]')).toBeInTheDocument();
+      expect(aside?.querySelector('[data-testid="brand-el"]')).not.toBeInTheDocument();
+      expect(screen.getAllByTestId("brand-el")).toHaveLength(1);
+
+      await user.click(screen.getByTestId("brand-el"));
+      expect(onBrandClick).toHaveBeenCalledTimes(1);
+      setTitle("Acme Mobile");
+      expect(topbar?.querySelector('[data-testid="brand-el"]')).toHaveTextContent("Acme Mobile");
+
+      await user.click(screen.getByRole("button", { name: "Open navigation" }));
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog).not.toHaveTextContent("Acme Mobile");
+      expect(screen.getByRole("heading", { name: "Navigation" })).toHaveClass("sr-only");
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+      expect(topbar?.querySelector('[data-testid="brand-el"]')).toBeInTheDocument();
+      expect(aside?.querySelector('[data-testid="brand-el"]')).not.toBeInTheDocument();
+      expect(screen.getAllByTestId("brand-el")).toHaveLength(1);
+
+      await user.click(await screen.findByRole("button", { name: "Open navigation" }));
+      expect(await screen.findByRole("dialog")).toBeInTheDocument();
+
+      media.setMatches(true);
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(aside?.querySelector('[data-testid="brand-el"]')).toBeInTheDocument();
+      expect(topbar?.querySelector('[data-testid="brand-el"]')).not.toBeInTheDocument();
+      expect(screen.getAllByTestId("brand-el")).toHaveLength(1);
+
+      await user.click(screen.getByTestId("brand-el"));
+      expect(onBrandClick).toHaveBeenCalledTimes(2);
+      setTitle("Acme Desktop");
+      expect(aside?.querySelector('[data-testid="brand-el"]')).toHaveTextContent("Acme Desktop");
+
+      unmount();
+      expect(media.listenerCount()).toBe(0);
+    } finally {
+      media.restore();
+    }
+  });
+
+  it("renders live interactive and reactive brand in mobile topbar and desktop sidebar across viewport switches", async () => {
+    const user = userEvent.setup();
+    const media = mockDesktopMediaQuery(false);
+    try {
+      const [title, setTitle] = createSignal("Acme");
+      const onBrandClick = vi.fn();
+      const { container } = render(() => (
+        <AppShell
+          brand={
+            <button type="button" onClick={onBrandClick}>
+              {title()}
+            </button>
+          }
+          currentPath="/"
+          nav={[{ href: "/", label: "Home" }]}
+        >
           content
         </AppShell>
-      );
-    });
-    const aside = container.querySelector("aside");
-    const topbar = container.querySelector("header");
-    expect(aside).toHaveTextContent("Acme");
-    expect(topbar).toHaveTextContent("Acme");
-    expect(aside?.querySelector('[data-testid="brand-el"]')).toBeInTheDocument();
+      ));
+      const aside = container.querySelector("aside");
+      const topbar = container.querySelector("header");
 
-    await user.click(screen.getByRole("button", { name: "Open navigation" }));
-    const dialog = await screen.findByRole("dialog");
-    expect(dialog).not.toHaveTextContent("Acme");
-    expect(screen.getByRole("heading", { name: "Navigation" })).toHaveClass("sr-only");
-    await user.keyboard("{Escape}");
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      const mobileButton = screen.getByRole("button", { name: "Acme" });
+      expect(topbar).toContainElement(mobileButton);
+      expect(aside).not.toContainElement(mobileButton);
 
-    expect(aside).toHaveTextContent("Acme");
-    expect(topbar).toHaveTextContent("Acme");
-    expect(aside?.querySelector('[data-testid="brand-el"]')).toBeInTheDocument();
+      await user.click(mobileButton);
+      expect(onBrandClick).toHaveBeenCalledTimes(1);
+      setTitle("Acme Live");
+      expect(mobileButton).toHaveTextContent("Acme Live");
+
+      media.setMatches(true);
+      const desktopButton = screen.getByRole("button", { name: "Acme Live" });
+      expect(aside).toContainElement(desktopButton);
+      expect(topbar).not.toContainElement(desktopButton);
+      expect(screen.getAllByRole("button", { name: "Acme Live" })).toHaveLength(1);
+
+      await user.click(desktopButton);
+      expect(onBrandClick).toHaveBeenCalledTimes(2);
+      setTitle("Acme Wide");
+      expect(desktopButton).toHaveTextContent("Acme Wide");
+
+      media.setMatches(false);
+      const returnedMobileButton = screen.getByRole("button", { name: "Acme Wide" });
+      expect(topbar).toContainElement(returnedMobileButton);
+      expect(aside).not.toContainElement(returnedMobileButton);
+      await user.click(returnedMobileButton);
+      expect(onBrandClick).toHaveBeenCalledTimes(3);
+      setTitle("Acme Compact");
+      expect(returnedMobileButton).toHaveTextContent("Acme Compact");
+    } finally {
+      media.restore();
+    }
+  });
+
+  it("defaults brand ownership to the desktop sidebar when matchMedia is unavailable", () => {
+    const original = window.matchMedia;
+    window.matchMedia = undefined as unknown as typeof window.matchMedia;
+    try {
+      const { container } = render(() => (
+        <AppShell brand={<span data-testid="ssr-brand">Acme</span>} currentPath="/" nav={[{ href: "/", label: "Home" }]}>
+          content
+        </AppShell>
+      ));
+      const aside = container.querySelector("aside");
+      const topbar = container.querySelector("header");
+      expect(aside?.querySelector('[data-testid="ssr-brand"]')).toBeInTheDocument();
+      expect(topbar?.querySelector('[data-testid="ssr-brand"]')).not.toBeInTheDocument();
+    } finally {
+      window.matchMedia = original;
+    }
   });
 
   it("moves a preconstructed footer into the open drawer and back into the sidebar on close", async () => {

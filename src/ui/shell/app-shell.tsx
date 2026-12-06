@@ -1,13 +1,13 @@
 import {
-  children,
   createEffect,
   createMemo,
   createSignal,
   on,
+  onCleanup,
   Show,
   splitProps,
+  type Accessor,
   type JSX,
-  type ResolvedChildren,
 } from "solid-js";
 import { cn } from "../cn.js";
 import { IconMenu } from "../icons.js";
@@ -17,11 +17,13 @@ import { ThemeSwitcher } from "../theme/theme-switcher.js";
 import { MobileTopbar } from "./mobile-topbar.js";
 import { SidebarNav, type NavItem, type NavSection, type ShellLink } from "./sidebar-nav.js";
 
+const DESKTOP_MEDIA_QUERY = "(min-width: 768px)";
+
 /** Props for {@link AppShell}. */
 export interface AppShellProps {
   /**
-   * Brand mark or application title shown in the desktop sidebar and mirrored in the mobile topbar.
-   * The sidebar owns the live nodes; the topbar renders a static clone of DOM nodes.
+   * Brand mark or application title rendered live in the desktop sidebar (`>= 768px`)
+   * or in the mobile topbar (`< 768px`) with single slot ownership.
    */
   brand: JSX.Element;
   /** Flat list of navigation items or grouped navigation sections. */
@@ -51,14 +53,16 @@ function ShellFooter(props: { footer: JSX.Element }): JSX.Element {
   );
 }
 
-/**
- * Mirrors a resolved brand for the mobile topbar without moving the desktop sidebar's live DOM nodes.
- * DOM nodes are cloned visually; strings, numbers, and other primitives render directly.
- */
-function mirrorBrand(value: ResolvedChildren): JSX.Element {
-  if (Array.isArray(value)) return value.map((entry) => mirrorBrand(entry));
-  if (typeof Node !== "undefined" && value instanceof Node) return value.cloneNode(true) as Node as JSX.Element;
-  return value;
+function useIsDesktop(): Accessor<boolean> {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return () => true;
+  }
+  const media = window.matchMedia(DESKTOP_MEDIA_QUERY);
+  const [isDesktop, setIsDesktop] = createSignal(media.matches);
+  const handleChange = (event: MediaQueryListEvent) => setIsDesktop(event.matches);
+  media.addEventListener("change", handleChange);
+  onCleanup(() => media.removeEventListener("change", handleChange));
+  return isDesktop;
 }
 
 /** Responsive, router-agnostic application layout with a desktop sidebar and mobile navigation drawer. */
@@ -74,8 +78,7 @@ export function AppShell(props: AppShellProps): JSX.Element {
     "children",
   ]);
   const [drawerOpen, setDrawerOpen] = createSignal(false);
-  const brand = children(() => local.brand);
-  const topbarBrand = createMemo(() => mirrorBrand(brand()));
+  const isDesktop = useIsDesktop();
 
   createEffect(
     on(
@@ -85,6 +88,10 @@ export function AppShell(props: AppShellProps): JSX.Element {
     ),
   );
 
+  createEffect(() => {
+    if (isDesktop()) setDrawerOpen(false);
+  });
+
   return (
     <div class={cn("flex min-h-dvh bg-background text-foreground", local.class)}>
       <aside
@@ -92,7 +99,7 @@ export function AppShell(props: AppShellProps): JSX.Element {
         class="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col border-r border-border bg-card md:flex"
       >
         <div class="flex h-14 items-center border-b border-border px-4 font-semibold text-foreground">
-          {brand()}
+          <Show when={isDesktop()}>{local.brand}</Show>
         </div>
         <div class="flex-1 overflow-y-auto px-2 py-3">
           <Show when={!drawerOpen()}>
@@ -113,7 +120,7 @@ export function AppShell(props: AppShellProps): JSX.Element {
       <Sheet open={drawerOpen()} onOpenChange={setDrawerOpen}>
         <div class="flex min-w-0 flex-1 flex-col">
           <MobileTopbar
-            brand={topbarBrand()}
+            brand={<Show when={!isDesktop()}>{local.brand}</Show>}
             menuTrigger={
               <SheetTrigger
                 aria-label="Open navigation"
