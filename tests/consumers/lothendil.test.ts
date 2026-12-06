@@ -9,9 +9,10 @@ import {
   KerfError,
   openai,
   opencodeGo,
-} from "../../src/index.js";
-import type { StreamEvent, StructuredSchema } from "../../src/index.js";
-import { createRecordingFetch, sseData } from "../helpers/fetch.js";
+  PelenError,
+} from "../../src/ai/index.js";
+import type { StreamEvent, StructuredSchema } from "../../src/ai/index.js";
+import { createRecordingFetch, sseData } from "../ai/helpers/fetch.js";
 
 interface StorySummary {
   readonly title: string;
@@ -251,8 +252,9 @@ describe("consumer contract: lothendil", () => {
         schema,
       }),
     ).rejects.toSatisfy((error: unknown) => {
+      expect(error).toBeInstanceOf(PelenError);
       expect(error).toBeInstanceOf(KerfError);
-      expect((error as KerfError).code).toBe("invalid_output");
+      expect((error as PelenError).code).toBe("invalid_output");
       return true;
     });
     expect(recording.requests).toHaveLength(1);
@@ -263,8 +265,8 @@ describe("consumer contract: lothendil", () => {
         schema,
       }),
     ).rejects.toSatisfy((error: unknown) => {
-      expect(error).toBeInstanceOf(KerfError);
-      expect((error as KerfError).code).toBe("invalid_output");
+      expect(error).toBeInstanceOf(PelenError);
+      expect((error as PelenError).code).toBe("invalid_output");
       return true;
     });
     expect(recording.requests).toHaveLength(2);

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,6 +13,10 @@ const REQUIRED_FILES = [
   "dist/index.d.ts",
   "dist/index.js.map",
   "dist/index.d.ts.map",
+  "dist/ai/index.js",
+  "dist/ai/index.d.ts",
+  "dist/ai/index.js.map",
+  "dist/ai/index.d.ts.map",
   "README.md",
   "LICENSE",
   "package.json",
@@ -110,13 +114,24 @@ function parsePackOutput(stdout) {
 }
 
 const SMOKE_SOURCE = `import {
-  kerf,
+  pelen,
   custom,
   memoryCooldownStore,
+  PelenError,
   KerfError,
-} from "kerf";
+  PELEN_VERSION,
+  PELEN_USER_AGENT,
+} from "pelen";
+import {
+  pelen as pelenAi,
+  PelenError as PelenAiError,
+} from "pelen/ai";
 
-const router = kerf()
+if (pelen !== pelenAi || PelenError !== PelenAiError) {
+  throw new Error("Root pelen entry must re-export pelen/ai symbols");
+}
+
+const router = pelen()
   .use(custom({
     id: "smoke",
     defaultModel: "fake",
@@ -124,14 +139,14 @@ const router = kerf()
       async complete({ route }) {
         return {
           route,
-          text: "kerf-ok",
+          text: "pelen-ok",
           toolCalls: [],
           finishReason: "stop",
         };
       },
       async *stream({ route }) {
         yield { type: "start", route };
-        yield { type: "text-delta", text: "kerf-ok" };
+        yield { type: "text-delta", text: "pelen-ok" };
         yield { type: "finish", route, reason: "stop" };
       },
     },
@@ -143,7 +158,7 @@ const result = await router.complete({
   messages: [{ role: "user", content: "test" }],
 });
 
-if (result.text !== "kerf-ok") {
+if (result.text !== "pelen-ok") {
   throw new Error("Installed package completion failed");
 }
 
@@ -158,8 +173,13 @@ if (events.join(",") !== "start,text-delta,finish") {
   throw new Error("Installed package stream failed");
 }
 
-if (new KerfError("auth").toJSON().code !== "auth") {
+const authError = new PelenError("auth");
+if (authError.toJSON().code !== "auth" || !(authError instanceof KerfError)) {
   throw new Error("Installed package error export failed");
+}
+
+if (PELEN_USER_AGENT !== \`Pelen/\${PELEN_VERSION}\`) {
+  throw new Error("Installed package version constants mismatch");
 }
 `;
 
@@ -176,29 +196,39 @@ const TYPECHECK_SOURCE = `import {
   openai,
   openaiCompatible,
   opencodeGo,
+  pelen,
+  PelenError,
   RoutesExhaustedError,
-} from "kerf";
+} from "pelen";
 import type {
   Catalog,
   Completion,
   FileCooldownStoreOptions,
   KerfErrorOptions,
+  PelenErrorOptions,
   Router,
   RouterStatus,
   StreamEvent,
   StructuredCompletion,
-} from "kerf";
+} from "pelen";
+import { pelen as pelenFromAi, PelenError as PelenErrorFromAi } from "pelen/ai";
+import type { Router as AiRouter } from "pelen/ai";
 
 const storeOptions: FileCooldownStoreOptions = { lockTimeoutMs: 1_000 };
-const errorOptions: KerfErrorOptions = { status: 429, retryAfterMs: 1_000 };
-const err: KerfError = new KerfError("rate_limited", errorOptions);
+const errorOptions: PelenErrorOptions = { status: 429, retryAfterMs: 1_000 };
+const legacyErrorOptions: KerfErrorOptions = errorOptions;
+const err: PelenError = new PelenError("rate_limited", errorOptions);
+const legacyErr: KerfError = new KerfError("rate_limited", legacyErrorOptions);
 const denied: ModelNotAllowedError = new ModelNotAllowedError({ provider: "openai", model: "x" });
 const exhausted: RoutesExhaustedError = new RoutesExhaustedError([]);
 void err;
+void legacyErr;
 void denied;
 void exhausted;
+void kerf;
+void PelenErrorFromAi;
 
-const router: Router = kerf()
+const router: Router = pelen()
   .use(opencodeGo({ defaultModel: "gpt-6-luna" }))
   .use(openai({ defaultModel: "gpt-6.2-sol" }))
   .use(anthropic({ defaultModel: "claude-sonnet-5-5" }))
@@ -223,6 +253,12 @@ const router: Router = kerf()
   .cooldowns(fileCooldownStore(storeOptions))
   .timeout(5_000)
   .build();
+
+const aiRouter: AiRouter = pelenFromAi({
+  providers: [openai({ defaultModel: "gpt-6.2-sol" })],
+  cooldowns: memoryCooldownStore(),
+});
+void aiRouter;
 
 const declarative: Router = createRouter({
   providers: [openai({ defaultModel: "gpt-6.2-sol" })],
@@ -253,7 +289,9 @@ void checkTypes;
 `;
 
 async function main() {
-  const workDir = await mkdtemp(join(tmpdir(), "kerf-verify-"));
+  const pkg = JSON.parse(await readFile(join(repoRoot, "package.json"), "utf8"));
+  const expectedTarball = `pelen-${pkg.version}.tgz`;
+  const workDir = await mkdtemp(join(tmpdir(), "pelen-verify-"));
   const packDir = join(workDir, "pack");
   const consumerDir = join(workDir, "consumer");
 
@@ -267,6 +305,9 @@ async function main() {
       { cwd: repoRoot, capture: true },
     );
     const packInfo = parsePackOutput(packResult.stdout);
+    if (packInfo.filename !== expectedTarball) {
+      throw new Error(`Expected tarball ${expectedTarball}, received ${packInfo.filename}`);
+    }
     const tarballPath = join(packDir, packInfo.filename);
     const packedPaths = (packInfo.files ?? []).map((entry) => entry.path);
 
@@ -301,7 +342,7 @@ async function main() {
       join(consumerDir, "package.json"),
       `${JSON.stringify(
         {
-          name: "kerf-smoke-consumer",
+          name: "pelen-smoke-consumer",
           private: true,
           type: "module",
         },

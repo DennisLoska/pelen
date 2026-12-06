@@ -1,16 +1,16 @@
 {
-  "name": "kerf",
-  "version": "0.1.1",
-  "description": "A composable, quota-aware TypeScript LLM router.",
+  "name": "pelen",
+  "version": "0.2.0",
+  "description": "Opinionated full-stack TypeScript + SolidJS kit for AI-enabled web apps: quota-aware LLM router, themes, streaming chat, and UI.",
   "license": "MIT",
   "author": "Dennis Loska",
   "repository": {
     "type": "git",
-    "url": "https://github.com/DennisLoska/kerf.git"
+    "url": "https://github.com/DennisLoska/pelen.git"
   },
-  "homepage": "https://github.com/DennisLoska/kerf#readme",
+  "homepage": "https://dennisloska.github.io/pelen/",
   "bugs": {
-    "url": "https://github.com/DennisLoska/kerf/issues"
+    "url": "https://github.com/DennisLoska/pelen/issues"
   },
   "keywords": [
     "llm",
@@ -21,7 +21,12 @@
     "opencode",
     "fallback",
     "sdk",
-    "typescript"
+    "typescript",
+    "solidjs",
+    "tailwind",
+    "themes",
+    "chat",
+    "sse"
   ],
   "type": "module",
   "sideEffects": false,
@@ -41,7 +46,12 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    }
+    },
+    "./ai": {
+      "types": "./dist/ai/index.d.ts",
+      "import": "./dist/ai/index.js"
+    },
+    "./package.json": "./package.json"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",

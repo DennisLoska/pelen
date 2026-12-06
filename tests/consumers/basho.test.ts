@@ -3,17 +3,18 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   anthropic,
   createRouter,
-  kerf,
   KerfError,
   lmstudio,
   ModelNotAllowedError,
   openai,
   openaiCompatible,
   opencodeGo,
+  pelen,
+  PelenError,
   RoutesExhaustedError,
-} from "../../src/index.js";
-import type { StreamEvent } from "../../src/index.js";
-import { createRecordingFetch, sseData } from "../helpers/fetch.js";
+} from "../../src/ai/index.js";
+import type { StreamEvent } from "../../src/ai/index.js";
+import { createRecordingFetch, sseData } from "../ai/helpers/fetch.js";
 
 const BASHO_USER_AGENT = "basho-security-analyst/1.0";
 const BASHO_SESSION = "basho-session-01";
@@ -33,7 +34,7 @@ function createSsrfGuardingFetch(inner: typeof globalThis.fetch): {
     inspectedUrls.push(rawUrl);
     const parsed = new URL(rawUrl);
     if (BLOCKED_HOSTS.has(parsed.hostname)) {
-      throw new KerfError("policy");
+      throw new PelenError("policy");
     }
     return inner(input, init);
   };
@@ -70,7 +71,7 @@ function anthropicCompletionJson(text: string, model: string): unknown {
 }
 
 function buildBashoRouter(guardedFetch: typeof globalThis.fetch) {
-  return kerf()
+  return pelen()
     .use(
       opencodeGo({
         apiKey: OPENCODE_KEY,
@@ -209,7 +210,7 @@ describe("consumer contract: basho", () => {
     const oaiGuard = createSsrfGuardingFetch(oaiRecording.fetch);
     const antGuard = createSsrfGuardingFetch(antRecording.fetch);
 
-    const router = kerf()
+    const router = pelen()
       .use(
         opencodeGo({
           apiKey: OPENCODE_KEY,
@@ -314,9 +315,10 @@ describe("consumer contract: basho", () => {
         messages: [{ role: "user", content: "Attempt blocked destination." }],
       }),
     ).rejects.toSatisfy((error: unknown) => {
+      expect(error).toBeInstanceOf(PelenError);
       expect(error).toBeInstanceOf(KerfError);
-      const kerfError = error as KerfError;
-      expect(kerfError.code).toBe("policy");
+      const pelenError = error as PelenError;
+      expect(pelenError.code).toBe("policy");
       return true;
     });
 
@@ -326,7 +328,7 @@ describe("consumer contract: basho", () => {
     expect(recording.requests).toHaveLength(0);
     expect(globalFetchSpy).not.toHaveBeenCalled();
 
-    // Also verify plain non-KerfError SSRF rejection from custom fetch does not trigger fallback.
+    // Also verify plain non-PelenError SSRF rejection from custom fetch does not trigger fallback.
     const plainRejectUrls: string[] = [];
     const plainGuardFetch: typeof globalThis.fetch = async (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -354,8 +356,8 @@ describe("consumer contract: basho", () => {
         messages: [{ role: "user", content: "Blocked by plain Error." }],
       }),
     ).rejects.toSatisfy((error: unknown) => {
-      expect(error).toBeInstanceOf(KerfError);
-      expect((error as KerfError).code).toBe("internal");
+      expect(error).toBeInstanceOf(PelenError);
+      expect((error as PelenError).code).toBe("internal");
       return true;
     });
     expect(plainRejectUrls).toEqual(["http://10.0.0.1/v1/chat/completions"]);
