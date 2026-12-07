@@ -60,7 +60,7 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
   const [selected, setSelected] = createSignal<AiModelOverride | null>(
     props.current ? { provider: props.current.provider, model: props.current.model } : null,
   );
-  const [activePickId, setActivePickId] = createSignal<string | null>(null);
+  const [activePickIndex, setActivePickIndex] = createSignal<number | null>(null);
   const [query, setQuery] = createSignal("");
   const searchId = createUniqueId();
   let quickPicksGroupRef: HTMLDivElement | undefined;
@@ -74,7 +74,7 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
       currentKey,
       () => {
         const current = props.current;
-        setActivePickId(null);
+        setActivePickIndex(null);
         setSelected(current ? { provider: current.provider, model: current.model } : null);
       },
       { defer: true },
@@ -86,13 +86,11 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
     if (!currentSelection) {
       return -1;
     }
-    const pickId = activePickId();
-    if (pickId !== null) {
-      const activeIndex = props.quickPicks.findIndex(
-        (pick) => pick.id === pickId && isSameModel(currentSelection, pick),
-      );
-      if (activeIndex >= 0) {
-        return activeIndex;
+    const idx = activePickIndex();
+    if (idx !== null && idx >= 0 && idx < props.quickPicks.length) {
+      const activePick = props.quickPicks[idx];
+      if (activePick && isSameModel(currentSelection, activePick)) {
+        return idx;
       }
     }
     return props.quickPicks.findIndex((pick) => isSameModel(currentSelection, pick));
@@ -113,7 +111,7 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
     if (!nextPick) {
       return;
     }
-    setActivePickId(nextPick.id);
+    setActivePickIndex(wrapped);
     setSelected({ provider: nextPick.provider, model: nextPick.model });
     quickPicksGroupRef?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[wrapped]?.focus();
   };
@@ -199,7 +197,7 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
                     aria-checked={isSelected() ? "true" : "false"}
                     tabIndex={index() === focusableQuickPickIndex() ? 0 : -1}
                     onClick={() => {
-                      setActivePickId(pick.id);
+                      setActivePickIndex(index());
                       setSelected({ provider: pick.provider, model: pick.model });
                     }}
                     onKeyDown={(event) => handleQuickPickKeyDown(index(), event)}
@@ -271,7 +269,7 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
                       type="button"
                       aria-pressed={isSelected() ? "true" : "false"}
                       onClick={() => {
-                        setActivePickId(null);
+                        setActivePickIndex(null);
                         setSelected({ provider: item.provider, model: item.model });
                       }}
                       class={cn(

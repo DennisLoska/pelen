@@ -493,6 +493,33 @@ describe("createAiSettings edge cases", () => {
     expect(controller.error()).toBe(false);
     expect(controller.snapshot()).toEqual(validOffsetSnapshot);
   });
+
+  it("accepts valid ISO timestamps in years 0000-0099 without shifting them to 1900-1999", async () => {
+    const earlyYearSnapshot: AiSettingsSnapshot = {
+      ...defaultsSnapshot,
+      updatedAt: "0099-01-01T00:00:00.000Z",
+      providers: [
+        { id: "openai", state: "cooldown", cooldownUntil: "0000-02-29T00:00:00.000Z" },
+      ],
+    };
+    const invalidEarlyLeapSnapshot: AiSettingsSnapshot = {
+      ...defaultsSnapshot,
+      updatedAt: "0099-02-29T00:00:00.000Z",
+    };
+    const f = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(earlyYearSnapshot), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(invalidEarlyLeapSnapshot), { status: 200 }));
+
+    const controller = createAiSettings({ endpoint: "/api/ai/settings", fetch: f });
+    await controller.refresh();
+    expect(controller.error()).toBe(false);
+    expect(controller.snapshot()).toEqual(earlyYearSnapshot);
+
+    await controller.refresh();
+    expect(controller.error()).toBe(true);
+    expect(controller.snapshot()).toEqual(earlyYearSnapshot);
+  });
 });
 
 describe("ModelPicker & ProviderStatusList edge cases", () => {
@@ -1119,12 +1146,66 @@ describe("ModelPicker draft preservation and keyboard navigation", () => {
     expect(radios[0]).toHaveAttribute("aria-checked", "false");
     expect(radios[0]).toHaveAttribute("tabindex", "-1");
 
-    // Selecting the same model from the catalog clears activePickId and falls back to the first matching pick
+    // Selecting the same model from the catalog clears activePickIndex and falls back to the first matching pick
     await user.click(screen.getByText("gpt-x"));
     expect(radios.filter((r) => r.getAttribute("aria-checked") === "true")).toHaveLength(1);
     expect(radios[0]).toHaveAttribute("aria-checked", "true");
     expect(radios[0]).toHaveAttribute("tabindex", "0");
     expect(radios[1]).toHaveAttribute("aria-checked", "false");
     expect(radios[1]).toHaveAttribute("tabindex", "-1");
+  });
+
+  it("keeps aria-checked, roving tabindex, and keyboard focus aligned when quick picks share both id and provider/model", async () => {
+    const user = userEvent.setup();
+    const duplicateQuickPicks = [
+      { id: "dup", label: "Primary Duplicate", provider: "openai", model: "gpt-x" },
+      { id: "dup", label: "Secondary Duplicate", provider: "openai", model: "gpt-x" },
+      { id: "vision", label: "Vision", provider: "anthropic", model: "claude-x" },
+    ];
+
+    render(() => (
+      <ModelPicker
+        catalog={defaultsSnapshot.catalog}
+        quickPicks={duplicateQuickPicks}
+        current={{ provider: "openai", model: "gpt-x" }}
+        source="override"
+        onSave={vi.fn()}
+        onReset={vi.fn()}
+      />
+    ));
+
+    const group = screen.getByRole("radiogroup", { name: "Quick picks" });
+    const radios = within(group).getAllByRole("radio");
+    expect(radios).toHaveLength(3);
+
+    // Initially radio 0 is checked and focusable
+    expect(radios[0]).toHaveAttribute("aria-checked", "true");
+    expect(radios[0]).toHaveAttribute("tabindex", "0");
+    expect(radios[1]).toHaveAttribute("aria-checked", "false");
+    expect(radios[1]).toHaveAttribute("tabindex", "-1");
+
+    // ArrowRight from radio 0 moves checked, tabIndex=0, and focus to radio 1 (same id AND provider/model)
+    radios[0]!.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(radios.filter((r) => r.getAttribute("aria-checked") === "true")).toHaveLength(1);
+    expect(radios[0]).toHaveAttribute("aria-checked", "false");
+    expect(radios[0]).toHaveAttribute("tabindex", "-1");
+    expect(radios[1]).toHaveAttribute("aria-checked", "true");
+    expect(radios[1]).toHaveAttribute("tabindex", "0");
+    expect(document.activeElement).toBe(radios[1]);
+
+    // Clicking radio 0 then clicking radio 1 selects the exact clicked radio
+    await user.click(radios[0]!);
+    expect(radios[0]).toHaveAttribute("aria-checked", "true");
+    expect(radios[0]).toHaveAttribute("tabindex", "0");
+    expect(radios[1]).toHaveAttribute("aria-checked", "false");
+    expect(radios[1]).toHaveAttribute("tabindex", "-1");
+
+    await user.click(radios[1]!);
+    expect(radios.filter((r) => r.getAttribute("aria-checked") === "true")).toHaveLength(1);
+    expect(radios[1]).toHaveAttribute("aria-checked", "true");
+    expect(radios[1]).toHaveAttribute("tabindex", "0");
+    expect(radios[0]).toHaveAttribute("aria-checked", "false");
+    expect(radios[0]).toHaveAttribute("tabindex", "-1");
   });
 });
