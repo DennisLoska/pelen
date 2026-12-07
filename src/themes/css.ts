@@ -29,7 +29,7 @@ const MOTION_TOKENS = {
   "duration-slow": "320ms",
 } as const;
 
-function resolveSyntaxTokens(palette: ThemePalette): Record<SyntaxTokenName, string> {
+export function resolveSyntaxTokens(palette: ThemePalette): Record<SyntaxTokenName, string> {
   const defaults: Record<SyntaxTokenName, string> = {
     bg: palette.colors.surface,
     fg: palette.colors.foreground,
@@ -39,10 +39,10 @@ function resolveSyntaxTokens(palette: ThemePalette): Record<SyntaxTokenName, str
     number: palette.colors.warning,
     function: palette.colors.primary,
     type: palette.colors.info,
-    operator: palette.charts[5],
+    operator: palette.colors["muted-foreground"],
     punctuation: palette.colors["muted-foreground"],
     tag: palette.colors.destructive,
-    attr: palette.charts[2],
+    attr: palette.colors.warning,
     "diff-add": palette.colors.success,
     "diff-del": palette.colors.destructive,
   };
@@ -66,6 +66,9 @@ function renderPaletteDeclarations(palette: ThemePalette, indent: string): strin
   }
 
   const shadows = ELEVATION_SHADOWS[palette.scheme];
+  lines.push(`${indent}--elevation-sm: ${shadows.sm};`);
+  lines.push(`${indent}--elevation-md: ${shadows.md};`);
+  lines.push(`${indent}--elevation-lg: ${shadows.lg};`);
   lines.push(`${indent}--shadow-sm: ${shadows.sm};`);
   lines.push(`${indent}--shadow-md: ${shadows.md};`);
   lines.push(`${indent}--shadow-lg: ${shadows.lg};`);
@@ -137,10 +140,10 @@ export function renderTailwindCss(): string {
     themeLines.push(`  --color-syn-${token}: var(--syn-${token});`);
   }
 
-  themeLines.push("  --shadow-sm: var(--shadow-sm);");
-  themeLines.push("  --shadow-md: var(--shadow-md);");
-  themeLines.push("  --shadow-lg: var(--shadow-lg);");
-  themeLines.push("  --ease-out-expo: var(--ease-out-expo);");
+  themeLines.push("  --shadow-sm: var(--elevation-sm);");
+  themeLines.push("  --shadow-md: var(--elevation-md);");
+  themeLines.push("  --shadow-lg: var(--elevation-lg);");
+  themeLines.push(`  --ease-out-expo: ${MOTION_TOKENS["ease-out-expo"]};`);
   themeLines.push("  --radius-sm: calc(var(--radius) - 4px);");
   themeLines.push("  --radius-md: calc(var(--radius) - 2px);");
   themeLines.push("  --radius-lg: var(--radius);");

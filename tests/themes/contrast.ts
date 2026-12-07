@@ -15,13 +15,17 @@ function parseHueDegrees(raw: string): number {
 
 function parseOklchToLinearRgb(value: string): readonly [number, number, number] {
   const match = value.match(
-    /^oklch\(\s*([^\s/]+)\s+([^\s/]+)\s+([^\s/)]+)(?:\s*\/\s*[^\s)]+)?\s*\)$/i,
+    /^oklch\(\s*([^\s/]+)\s+([^\s/]+)\s+([^\s/)]+)(?:\s*\/\s*([^\s)]+))?\s*\)$/i,
   );
   if (!match) {
     throw new Error(`Unsupported color format: ${value}`);
   }
 
-  const [, rawL, rawC, rawH] = match;
+  const [, rawL, rawC, rawH, rawAlpha] = match;
+  if (rawAlpha !== undefined) {
+    throw new Error(`Alpha channel is not supported for contrast calculation: ${value}`);
+  }
+
   const lStr = rawL!.trim().toLowerCase();
   const cStr = rawC!.trim().toLowerCase();
 
@@ -31,7 +35,12 @@ function parseOklchToLinearRgb(value: string): readonly [number, number, number]
       : lStr.endsWith("%")
         ? Number.parseFloat(lStr.slice(0, -1)) / 100
         : Number.parseFloat(lStr);
-  const C = cStr === "none" ? 0 : Number.parseFloat(cStr);
+  const C =
+    cStr === "none"
+      ? 0
+      : cStr.endsWith("%")
+        ? (Number.parseFloat(cStr.slice(0, -1)) / 100) * 0.4
+        : Number.parseFloat(cStr);
   const H = parseHueDegrees(rawH!);
 
   if (!Number.isFinite(L) || !Number.isFinite(C) || !Number.isFinite(H)) {
@@ -61,6 +70,9 @@ export function parseColorToLinearRgb(value: string): readonly [number, number, 
   const trimmed = value.trim();
   if (trimmed.startsWith("#")) {
     const hex = trimmed.slice(1);
+    if (/^[0-9a-f]{4}$|^[0-9a-f]{8}$/i.test(hex)) {
+      throw new Error(`Alpha channel is not supported for contrast calculation: ${value}`);
+    }
     const expanded =
       hex.length === 3
         ? `${hex[0]}${hex[0]}${hex[1]}${hex[1]}${hex[2]}${hex[2]}`

@@ -1,14 +1,17 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { renderThemesCss } from "../../src/themes/css.js";
+import {
+  renderTailwindCss,
+  renderThemesCss,
+  resolveSyntaxTokens,
+} from "../../src/themes/css.js";
 import {
   PALETTES,
   SEMANTIC_TOKENS,
+  SYNTAX_TOKENS as SYNTAX_TOKEN_NAMES,
   THEME_IDS,
   THEMES,
   themeInlineScript,
-  type ThemeMeta,
-  type ThemePalette,
 } from "../../src/themes/index.js";
 import { contrastRatio } from "./contrast.js";
 
@@ -80,19 +83,6 @@ const CONTRAST_PAIRS = [
   ["info-foreground", "info"],
 ] as const;
 
-type ExtendedPalette = ThemePalette & {
-  readonly radius?: string;
-  readonly group?: string;
-};
-
-type ExtendedThemeMeta = Omit<ThemeMeta, "id"> & {
-  readonly id: string;
-  readonly group?: string;
-};
-
-const palettesById = PALETTES as unknown as Readonly<Record<string, ExtendedPalette>>;
-const themesList = THEMES as unknown as readonly ExtendedThemeMeta[];
-
 function runInlineScriptWithStoredTheme(script: string, storedTheme: string, prefersDark = false) {
   const attrs = new Map<string, string>();
   const classes = new Set<string>();
@@ -149,41 +139,57 @@ describe("OKLCH and hex contrast utility", () => {
       contrastRatio("oklch(0.17 0.006 75)", "oklch(0.95 0.01 85)"),
     );
   });
+
+  it("converts percentage chroma via (pct / 100) * 0.4 and rejects alpha channels", () => {
+    expect(contrastRatio("oklch(0.6 50% 25)", "#000000")).toBeCloseTo(
+      contrastRatio("oklch(0.6 0.2 25)", "#000000"),
+      6,
+    );
+    expect(contrastRatio("oklch(0.6 25% 150)", "#ffffff")).toBeCloseTo(
+      contrastRatio("oklch(0.6 0.1 150)", "#ffffff"),
+      6,
+    );
+    expect(() => contrastRatio("oklch(0.6 0.2 25 / 0.5)", "#000000")).toThrow(/alpha/i);
+    expect(() => contrastRatio("oklch(0.6 0.2 25 / 80%)", "#000000")).toThrow(/alpha/i);
+    expect(() => contrastRatio("#ff000080", "#000000")).toThrow(/alpha/i);
+    expect(() => contrastRatio("#f008", "#000000")).toThrow(/alpha/i);
+  });
 });
 
 describe("editorial themes, syntax tokens, motion, and inline script", () => {
   it("registers all 5 editorial themes and 3 core themes with group metadata, schemes, and exact radii", () => {
     for (const id of CORE_IDS) {
-      const palette = palettesById[id];
-      const meta = themesList.find((t) => t.id === id);
+      const palette = PALETTES[id];
+      const meta = THEMES.find((t) => t.id === id);
       expect(palette, `core palette ${id}`).toBeDefined();
       expect(meta?.group, `core meta group ${id}`).toBe("core");
     }
 
     for (const id of EDITORIAL_IDS) {
-      expect(THEME_IDS as readonly string[]).toContain(id);
-      const palette = palettesById[id];
-      const meta = themesList.find((t) => t.id === id);
+      expect(THEME_IDS).toContain(id);
+      const palette = PALETTES[id];
+      const meta = THEMES.find((t) => t.id === id);
       expect(palette, `editorial palette ${id}`).toBeDefined();
-      expect(palette?.scheme, `${id} scheme`).toBe(EXPECTED_SCHEMES[id]);
-      expect(palette?.radius, `${id} radius`).toBe(EXPECTED_RADII[id]);
-      expect(palette?.group, `${id} palette group`).toBe("editorial");
+      expect(palette.scheme, `${id} scheme`).toBe(EXPECTED_SCHEMES[id]);
+      expect(palette.radius, `${id} radius`).toBe(EXPECTED_RADII[id]);
+      expect(palette.group, `${id} palette group`).toBe("editorial");
       expect(meta?.group, `${id} meta group`).toBe("editorial");
       expect(meta?.scheme, `${id} meta scheme`).toBe(EXPECTED_SCHEMES[id]);
 
       for (const token of SEMANTIC_TOKENS) {
-        expect(palette?.colors[token], `${id}.${token}`).toMatch(/^(#[0-9a-f]{6}|oklch\(.+\))$/i);
+        expect(palette.colors[token], `${id}.${token}`).toMatch(/^(#[0-9a-f]{6}|oklch\(.+\))$/i);
       }
-      expect(palette?.charts).toHaveLength(8);
+      expect(palette.charts).toHaveLength(8);
     }
   });
 
   it("satisfies WCAG AA contrast (>= 4.5 text, >= 3.0 primary UI) for every theme including all 5 editorial OKLCH themes", () => {
     for (const id of EDITORIAL_IDS) {
-      expect(palettesById[id], `missing editorial theme ${id}`).toBeDefined();
+      expect(PALETTES[id], `missing editorial theme ${id}`).toBeDefined();
     }
 
-    for (const [id, palette] of Object.entries(palettesById)) {
+    for (const id of THEME_IDS) {
+      const palette = PALETTES[id];
       for (const [fg, bg] of CONTRAST_PAIRS) {
         expect(
           contrastRatio(palette.colors[fg], palette.colors[bg]),
@@ -195,6 +201,38 @@ describe("editorial themes, syntax tokens, motion, and inline script", () => {
         `${id}: primary on background`,
       ).toBeGreaterThanOrEqual(3.0);
     }
+  });
+
+  it("achieves WCAG AA contrast (>= 4.5) for every non-bg --syn-* token across all 8 themes", () => {
+    expect(THEME_IDS).toHaveLength(8);
+    for (const id of THEME_IDS) {
+      const syntax = resolveSyntaxTokens(PALETTES[id]);
+      for (const token of SYNTAX_TOKEN_NAMES) {
+        if (token === "bg") continue;
+        expect(
+          contrastRatio(syntax[token], syntax.bg),
+          `${id}: --syn-${token} (${syntax[token]}) on --syn-bg (${syntax.bg})`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it("honors explicit palette.syntax overrides in resolveSyntaxTokens()", () => {
+    const base = PALETTES["tokyo-night"];
+    const defaults = resolveSyntaxTokens(base);
+    const overridden = resolveSyntaxTokens({
+      ...base,
+      syntax: {
+        keyword: "#ff00ff",
+        comment: "#00ff00",
+      },
+    });
+
+    expect(overridden.keyword).toBe("#ff00ff");
+    expect(overridden.comment).toBe("#00ff00");
+    expect(overridden.bg).toBe(defaults.bg);
+    expect(overridden.fg).toBe(defaults.fg);
+    expect(overridden.string).toBe(defaults.string);
   });
 
   it("renders per-theme --radius, 14 --syn-* tokens, elevation shadows, and motion tokens in renderThemesCss()", () => {
@@ -214,6 +252,9 @@ describe("editorial themes, syntax tokens, motion, and inline script", () => {
     for (const token of SYNTAX_TOKENS) {
       expect(css, `CSS ${token}`).toContain(`${token}:`);
     }
+    expect(css).toContain("--elevation-sm:");
+    expect(css).toContain("--elevation-md:");
+    expect(css).toContain("--elevation-lg:");
     expect(css).toContain("--shadow-sm:");
     expect(css).toContain("--shadow-md:");
     expect(css).toContain("--shadow-lg:");
@@ -221,6 +262,23 @@ describe("editorial themes, syntax tokens, motion, and inline script", () => {
     expect(css).toContain("--duration-fast:");
     expect(css).toContain("--duration-normal:");
     expect(css).toContain("--duration-slow:");
+  });
+
+  it("maps --color-syn-* in renderTailwindCss() without self-referential shadow or ease cycles", () => {
+    const css = renderTailwindCss();
+
+    for (const token of SYNTAX_TOKEN_NAMES) {
+      expect(css).toContain(`--color-syn-${token}: var(--syn-${token});`);
+    }
+    expect(css).toContain("--shadow-sm: var(--elevation-sm);");
+    expect(css).toContain("--shadow-md: var(--elevation-md);");
+    expect(css).toContain("--shadow-lg: var(--elevation-lg);");
+    expect(css).toContain("--ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);");
+
+    expect(css).not.toContain("--shadow-sm: var(--shadow-sm)");
+    expect(css).not.toContain("--shadow-md: var(--shadow-md)");
+    expect(css).not.toContain("--shadow-lg: var(--shadow-lg)");
+    expect(css).not.toContain("--ease-out-expo: var(--ease-out-expo)");
   });
 
   it("dynamically partitions light and dark themes in themeInlineScript() while staying under 800 bytes", () => {
