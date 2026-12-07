@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, type JSX } from "solid-js";
 import { cn } from "../cn.js";
-import { IconMaximize, IconPlus, IconX } from "../icons.js";
+import { IconGrip, IconMaximize, IconPlus, IconX } from "../icons.js";
 import { IconButton } from "../primitives/icon-button.js";
 import type { ShellLink } from "../shell/sidebar-nav.js";
 
@@ -301,7 +301,7 @@ export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
         aria-label={title()}
         tabindex={-1}
         class={cn(
-          "fixed top-0 right-0 z-40 flex h-dvh w-full flex-col border-l border-border bg-background shadow-xl outline-none md:w-[var(--pelen-chat-width)]",
+          "fixed top-0 right-0 z-40 flex h-dvh w-full flex-col border-l border-border bg-background shadow-xl outline-none animate-[pelen-slide-in-right_200ms_var(--ease-out-expo)] md:w-[var(--pelen-chat-width)]",
           props.class,
         )}
         style={{ "--pelen-chat-width": `${clampedWidth()}px` }}
@@ -317,8 +317,13 @@ export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
           onPointerDown={onPointerDown}
           onKeyDown={onSeparatorKeyDown}
           onDblClick={() => commit(defaultWidth())}
-          class="absolute inset-y-0 left-0 hidden w-1.5 -translate-x-1/2 cursor-col-resize touch-none select-none hover:bg-primary/40 focus-visible:bg-primary/60 focus-visible:outline-none md:block"
-        />
+          class="group absolute inset-y-0 left-0 hidden w-2 -translate-x-1/2 cursor-col-resize touch-none select-none items-center justify-center hover:bg-primary/20 focus-visible:bg-primary/30 focus-visible:outline-none md:flex"
+        >
+          <IconGrip
+            size={14}
+            class="text-muted-foreground/60 transition-colors group-hover:text-foreground group-focus-visible:text-foreground"
+          />
+        </div>
         <div class="flex h-12 shrink-0 items-center gap-1 border-b border-border px-3">
           <h2 class="truncate text-sm font-semibold text-foreground">{title()}</h2>
           <div class="ml-auto flex items-center gap-1">

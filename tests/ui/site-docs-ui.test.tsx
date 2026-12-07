@@ -172,19 +172,34 @@ describe("copy feedback timer lifecycle and disposal guards", () => {
       const { container, unmount } = render(() => <DocProse markdown={"```ts\nconst a = 1;\n```"} />);
       const button = container.querySelector<HTMLButtonElement>("button.doc-code-copy")!;
       expect(button).not.toBeNull();
+      expect(button).toHaveAttribute("aria-label", "Copy code");
+      expect(button.querySelector("svg")).not.toBeNull();
+      expect(button.querySelector("svg rect")).not.toBeNull();
 
       fireEvent.click(button);
       await vi.advanceTimersByTimeAsync(0);
-      expect(button.textContent).toBe("Copied");
+      expect(button).toHaveAttribute("aria-label", "Copied");
+      expect(button.querySelector("svg polyline")).not.toBeNull();
 
       await vi.advanceTimersByTimeAsync(1000);
       fireEvent.click(button);
       await vi.advanceTimersByTimeAsync(0);
 
       await vi.advanceTimersByTimeAsync(600);
-      expect(button.textContent).toBe("Copied");
+      expect(button).toHaveAttribute("aria-label", "Copied");
+      expect(button.querySelector("svg polyline")).not.toBeNull();
 
-      // Trigger an async copy that settles after unmount.
+      // After the extended 1500ms window finishes, aria-label and icon revert to Copy code.
+      await vi.advanceTimersByTimeAsync(900);
+      expect(button).toHaveAttribute("aria-label", "Copy code");
+      expect(button.querySelector("svg rect")).not.toBeNull();
+
+      // Re-arm an active timer, then trigger an async copy that settles after unmount.
+      fireEvent.click(button);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(button).toHaveAttribute("aria-label", "Copied");
+      expect(vi.getTimerCount()).toBe(1);
+
       useDeferred = true;
       fireEvent.click(button);
       unmount();

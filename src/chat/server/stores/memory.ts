@@ -20,15 +20,25 @@ interface MemorySession {
   updatedAt: number;
   /** Explicit title supplied at creation; when absent the title is derived from messages. */
   title?: string;
+  /** Active turn pins bound to this exact session instance. */
+  pins: number;
 }
 
 type PrincipalKey = string | symbol;
 
+/** Opaque pin handle scoped to a specific `MemorySession` object instance. */
+export interface MemorySessionPin {
+  release(): void;
+}
+
+export type MemorySessionDeleteListener = (scope: PrincipalKey, id: string) => void;
+
 /** Internal coordination seam; custom stores keep the public ChatSessionStore contract. */
 interface MemorySessionControls {
   create(scope: PrincipalKey): string;
-  pin(scope: PrincipalKey, id: string): void;
-  unpin(scope: PrincipalKey, id: string): void;
+  pin(scope: PrincipalKey, id: string): MemorySessionPin | undefined;
+  unpin(scope: PrincipalKey, id: string, pin?: MemorySessionPin): void;
+  onDelete(listener: MemorySessionDeleteListener): () => void;
 }
 const controls = new WeakMap<object, MemorySessionControls>();
 
@@ -81,14 +91,19 @@ export function memorySessionStore<Ctx = undefined>(
   const newId = opts.idFactory ?? defaultId;
   const maxSessions = Math.max(1, Math.floor(opts.maxSessions ?? DEFAULT_MAX_SESSIONS));
   const principals = new Map<PrincipalKey, Map<string, MemorySession>>();
-  const pins = new Map<PrincipalKey, Map<string, number>>();
+  const deleteListeners = new Set<MemorySessionDeleteListener>();
 
-  function evictIfNeeded(scope: PrincipalKey, sessions: Map<string, MemorySession>, limit: number): void {
-    const pinned = pins.get(scope);
+  function evictIfNeeded(sessions: Map<string, MemorySession>, limit: number): void {
     while (sessions.size > limit) {
-      const oldest = [...sessions.keys()].find(id => !pinned?.has(id));
-      if (oldest === undefined) break; // Temporarily exceed the limit rather than lose an active turn.
-      sessions.delete(oldest);
+      let oldestId: string | undefined;
+      for (const [id, session] of sessions) {
+        if (session.pins === 0) {
+          oldestId = id;
+          break;
+        }
+      }
+      if (oldestId === undefined) break; // Temporarily exceed the limit rather than lose an active turn.
+      sessions.delete(oldestId);
     }
   }
 
@@ -100,10 +115,11 @@ export function memorySessionStore<Ctx = undefined>(
     }
     let id = newId();
     while (sessions.has(id)) id = newId() + defaultId();
-    evictIfNeeded(scope, sessions, maxSessions - 1);
+    evictIfNeeded(sessions, maxSessions - 1);
     sessions.set(id, {
       messages: [],
       updatedAt: Date.now(),
+      pins: 0,
       ...(init?.title !== undefined ? { title: init.title } : {}),
     });
     return id;
@@ -163,26 +179,68 @@ export function memorySessionStore<Ctx = undefined>(
       }
       return summaries.reverse();
     },
+    async delete(ctx, id) {
+      const scope = principalOf(ctx);
+      const sessions = principals.get(scope);
+      if (sessions === undefined || !sessions.has(id)) {
+        return false;
+      }
+      sessions.delete(id);
+      if (sessions.size === 0) {
+        principals.delete(scope);
+      }
+      for (const listener of [...deleteListeners]) {
+        try {
+          listener(scope, id);
+        } catch {
+          // A failing listener must never break session deletion.
+        }
+      }
+      return true;
+    },
   };
   controls.set(store, {
     create: createSession,
     pin(scope, id) {
-      let bucket = pins.get(scope);
-      if (bucket === undefined) {
-        bucket = new Map();
-        pins.set(scope, bucket);
+      const session = principals.get(scope)?.get(id);
+      if (session === undefined) {
+        return undefined;
       }
-      bucket.set(id, (bucket.get(id) ?? 0) + 1);
+      session.pins += 1;
+      let released = false;
+      return {
+        release() {
+          if (released) return;
+          released = true;
+          if (session.pins > 0) {
+            session.pins -= 1;
+          }
+          const sessions = principals.get(scope);
+          if (sessions !== undefined) {
+            evictIfNeeded(sessions, maxSessions);
+          }
+        },
+      };
     },
-    unpin(scope, id) {
-      const bucket = pins.get(scope);
-      if (bucket === undefined) return;
-      const count = bucket.get(id) ?? 0;
-      if (count > 1) bucket.set(id, count - 1);
-      else bucket.delete(id);
-      if (bucket.size === 0) pins.delete(scope);
+    unpin(scope, id, pin) {
+      if (pin !== undefined) {
+        pin.release();
+        return;
+      }
       const sessions = principals.get(scope);
-      if (sessions !== undefined) evictIfNeeded(scope, sessions, maxSessions);
+      const session = sessions?.get(id);
+      if (session !== undefined && session.pins > 0) {
+        session.pins -= 1;
+      }
+      if (sessions !== undefined) {
+        evictIfNeeded(sessions, maxSessions);
+      }
+    },
+    onDelete(listener) {
+      deleteListeners.add(listener);
+      return () => {
+        deleteListeners.delete(listener);
+      };
     },
   });
   return store;

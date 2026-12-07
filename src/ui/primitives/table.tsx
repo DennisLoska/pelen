@@ -5,13 +5,15 @@ import { cn } from "../cn.js";
 export interface TableProps extends JSX.HTMLAttributes<HTMLTableElement> {
   /** Additional classes merged onto the `<table>` element. */
   class?: string;
+  /** Additional classes merged onto the scrollable outer wrapper `<div>`. */
+  containerClass?: string;
 }
 
-/** Native `<table>` inside a horizontally scrollable wrapper. */
+/** Native `<table>` inside a scrollable wrapper. */
 export function Table(props: TableProps): JSX.Element {
-  const [local, rest] = splitProps(props, ["class"]);
+  const [local, rest] = splitProps(props, ["class", "containerClass"]);
   return (
-    <div class="relative w-full overflow-auto">
+    <div class={cn("relative w-full overflow-auto", local.containerClass)}>
       <table class={cn("w-full caption-bottom text-sm", local.class)} {...rest} />
     </div>
   );

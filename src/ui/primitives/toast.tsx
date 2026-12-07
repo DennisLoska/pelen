@@ -1,12 +1,12 @@
 import { Toast as KobalteToast, toaster as kobalteToaster } from "@kobalte/core/toast";
 import { cva } from "class-variance-authority";
-import { mergeProps, Show, splitProps, type JSX } from "solid-js";
+import { Match, mergeProps, Show, splitProps, Switch, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { cn } from "../cn.js";
-import { IconX } from "../icons.js";
+import { IconAlert, IconCheck, IconInfo, IconX } from "../icons.js";
 
 const toastVariants = cva(
-  "pointer-events-auto flex w-full items-start justify-between gap-3 rounded-lg border p-4 text-sm shadow-lg transition-all",
+  "pointer-events-auto flex w-full items-start justify-between gap-3 rounded-lg border p-4 text-sm shadow-lg transition-all data-[opened]:animate-[pelen-slide-in-bottom_180ms_var(--ease-out-expo)] data-[closed]:animate-[pelen-fade-out_120ms_ease-in_forwards]",
   {
     variants: {
       variant: {
@@ -23,8 +23,18 @@ const toastVariants = cva(
   },
 );
 
+const TOASTER_PLACEMENTS = {
+  "bottom-right": "bottom-[calc(1rem+var(--pelen-launcher-inset,0px))] right-4",
+  "bottom-left": "bottom-4 left-4",
+  "top-right": "top-4 right-4",
+  "top-left": "top-4 left-4",
+} as const;
+
 /** Semantic tone supported by {@link toast}. */
 export type ToastVariant = "default" | "success" | "warning" | "destructive" | "info";
+
+/** Viewport corner where {@link Toaster} anchors its notification stack. */
+export type ToasterPlacement = keyof typeof TOASTER_PLACEMENTS;
 
 /** Configuration passed to {@link toast}. */
 export interface ToastOptions {
@@ -44,6 +54,8 @@ export interface ToasterProps {
   duration?: number;
   /** Maximum number of simultaneously visible toasts. @default 5 */
   limit?: number;
+  /** Viewport corner anchoring the toast region. @default "bottom-right" */
+  placement?: ToasterPlacement;
   /** Additional classes merged onto the fixed toast region. */
   class?: string;
 }
@@ -58,21 +70,41 @@ export interface ToastFn {
 
 /** Portaled notification region backed by `@kobalte/core/toast`. */
 export function Toaster(props: ToasterProps): JSX.Element {
-  const merged = mergeProps({ duration: 5000, limit: 5 }, props);
-  const [local, rest] = splitProps(merged, ["class"]);
+  const merged = mergeProps(
+    { duration: 5000, limit: 5, placement: "bottom-right" as ToasterPlacement },
+    props,
+  );
+  const [local, rest] = splitProps(merged, ["class", "placement"]);
   return (
     <Portal>
       <KobalteToast.Region
         duration={rest.duration}
         limit={rest.limit}
         class={cn(
-          "fixed bottom-4 right-4 z-[60] flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2",
+          "fixed z-[60] flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2",
+          TOASTER_PLACEMENTS[local.placement],
           local.class,
         )}
       >
         <KobalteToast.List class="flex flex-col gap-2 outline-none" />
       </KobalteToast.Region>
     </Portal>
+  );
+}
+
+function ToastLeadingIcon(props: { variant?: ToastVariant }): JSX.Element {
+  return (
+    <Switch>
+      <Match when={props.variant === "success"}>
+        <IconCheck size={16} class="mt-0.5 shrink-0" />
+      </Match>
+      <Match when={props.variant === "warning" || props.variant === "destructive"}>
+        <IconAlert size={16} class="mt-0.5 shrink-0" />
+      </Match>
+      <Match when={props.variant === "info"}>
+        <IconInfo size={16} class="mt-0.5 shrink-0" />
+      </Match>
+    </Switch>
   );
 }
 
@@ -86,17 +118,20 @@ export const toast: ToastFn = Object.assign(
         duration={opts.duration}
         class={toastVariants({ variant: opts.variant })}
       >
-        <div class="flex flex-1 flex-col gap-1">
-          <KobalteToast.Title class="font-semibold leading-none">{opts.title}</KobalteToast.Title>
-          <Show when={opts.description}>
-            <KobalteToast.Description class="text-xs opacity-90">
-              {opts.description}
-            </KobalteToast.Description>
-          </Show>
+        <div class="flex min-w-0 flex-1 items-start gap-2.5">
+          <ToastLeadingIcon variant={opts.variant} />
+          <div class="flex min-w-0 flex-1 flex-col gap-1">
+            <KobalteToast.Title class="font-semibold leading-none">{opts.title}</KobalteToast.Title>
+            <Show when={opts.description}>
+              <KobalteToast.Description class="text-xs opacity-90">
+                {opts.description}
+              </KobalteToast.Description>
+            </Show>
+          </div>
         </div>
         <KobalteToast.CloseButton
           aria-label="Close"
-          class="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-current opacity-70 transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          class="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-current opacity-70 transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <IconX size={14} />
         </KobalteToast.CloseButton>

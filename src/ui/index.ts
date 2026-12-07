@@ -1,31 +1,11 @@
 export { cn, type ClassValue } from "./cn.js";
-export {
-  createIcon,
-  IconAlert,
-  IconArrowUp,
-  IconCheck,
-  IconChevronDown,
-  IconChevronRight,
-  IconCopy,
-  IconGrip,
-  IconMaximize,
-  IconMenu,
-  IconMessage,
-  IconMic,
-  IconMonitor,
-  IconMoon,
-  IconPaperclip,
-  IconPlus,
-  IconRefresh,
-  IconSearch,
-  IconSquare,
-  IconSun,
-  IconWrench,
-  IconX,
-  type IconProps,
-} from "./icons.js";
+export * from "./icons.js";
 export { createTheme, type ThemeController } from "./theme/create-theme.js";
-export { ThemeSwitcher, type ThemeSwitcherProps } from "./theme/theme-switcher.js";
+export {
+  ThemeSwitcher,
+  type ThemeSwitcherMode,
+  type ThemeSwitcherProps,
+} from "./theme/theme-switcher.js";
 export { Alert, AlertDescription, AlertTitle } from "./primitives/alert.js";
 export type { AlertDescriptionProps, AlertProps, AlertTitleProps } from "./primitives/alert.js";
 export { Badge, badgeVariants, type BadgeProps } from "./primitives/badge.js";
@@ -67,23 +47,37 @@ export type {
 } from "./primitives/dialog.js";
 export {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuGroupLabel,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "./primitives/dropdown-menu.js";
 export type {
+  DropdownMenuCheckboxItemProps,
   DropdownMenuContentProps,
+  DropdownMenuGroupLabelProps,
+  DropdownMenuGroupProps,
   DropdownMenuItemProps,
   DropdownMenuLabelProps,
   DropdownMenuProps,
+  DropdownMenuRadioGroupProps,
+  DropdownMenuRadioItemProps,
   DropdownMenuSeparatorProps,
   DropdownMenuTriggerProps,
 } from "./primitives/dropdown-menu.js";
 export { EmptyState, type EmptyStateProps } from "./primitives/empty-state.js";
 export { Field, type FieldProps, type FieldRenderProps } from "./primitives/field.js";
-export { IconButton, type IconButtonProps } from "./primitives/icon-button.js";
+export {
+  IconButton,
+  type IconButtonProps,
+  type IconButtonSize,
+} from "./primitives/icon-button.js";
 export { Input, type InputProps } from "./primitives/input.js";
 export { Kbd, type KbdProps } from "./primitives/kbd.js";
 export { Label, type LabelProps } from "./primitives/label.js";
@@ -141,6 +135,7 @@ export { Textarea, type TextareaProps } from "./primitives/textarea.js";
 export {
   toast,
   Toaster,
+  type ToasterPlacement,
   type ToasterProps,
   type ToastFn,
   type ToastOptions,
@@ -172,6 +167,10 @@ export {
 export { Markdown, safeHref, type MarkdownProps } from "./chat/markdown.js";
 export { ToolCallPill, type ToolCallPillProps } from "./chat/tool-call-pill.js";
 export {
+  ChatActivityIndicator,
+  type ChatActivityIndicatorProps,
+} from "./chat/chat-activity-indicator.js";
+export {
   AttachmentStrip,
   formatBytes,
   type AttachmentStripProps,
@@ -183,6 +182,12 @@ export {
   type ChatComposerProps,
   type ComposerVoice,
 } from "./chat/chat-composer.js";
+export {
+  createVoiceRecorder,
+  type VoiceRecorder,
+  type VoiceRecorderOptions,
+  type VoiceRecorderState,
+} from "./chat/create-voice-recorder.js";
 export { ChatMessage, type ChatMessageProps } from "./chat/chat-message.js";
 export { ChatThread, type ChatThreadProps } from "./chat/chat-thread.js";
 export { ChatSessionList, type ChatSessionListProps } from "./chat/chat-session-list.js";
@@ -201,3 +206,54 @@ export {
   type ProviderStatusListProps,
 } from "./ai/provider-status-list.js";
 export { AiSettingsPanel, type AiSettingsPanelProps } from "./ai/ai-settings-panel.js";
+export { CodeBlock, type CodeBlockProps } from "./code/code-block.js";
+export { AudioPlayer, type AudioPlayerProps } from "./media/audio-player.js";
+export {
+  ImageViewer,
+  type ImageViewerItem,
+  type ImageViewerProps,
+} from "./media/image-viewer.js";
+export { MediaCard, type MediaCardItem, type MediaCardProps } from "./media/media-card.js";
+export { AssetGrid, type AssetGridProps } from "./media/asset-grid.js";
+export {
+  DataTable,
+  type DataTableColumn,
+  type DataTableDensity,
+  type DataTableProps,
+  type DataTableResponsiveMode,
+  type DataTableSort,
+  type DataTableSortDirection,
+} from "./data/data-table.js";
+export {
+  SequenceCard,
+  type SequenceCardProps,
+} from "./sequence/sequence-card.js";
+export type {
+  SequenceGroup,
+  SequenceMetricChip,
+  SequenceOrientation,
+  SequenceSnapshot,
+  SequenceStep,
+  SequenceTone,
+} from "./sequence/types.js";
+export {
+  createSystemTelemetry,
+  type CreateSystemTelemetryOptions,
+  type SystemTelemetryController,
+} from "./system/create-system-telemetry.js";
+export {
+  SystemStatusStrip,
+  type SystemStatusStripProps,
+  type SystemStatusStripVariant,
+} from "./system/system-status-strip.js";
+export {
+  HardwareCard,
+  Sparkline,
+  type HardwareCardProps,
+  type HardwareTone,
+  type SparklineProps,
+} from "./system/hardware-card.js";
+export { CpuCard, type CpuCardProps } from "./system/cpu-card.js";
+export { GpuCard, type GpuCardProps } from "./system/gpu-card.js";
+export { RamCard, type RamCardProps } from "./system/ram-card.js";
+export { DiskCard, type DiskCardProps } from "./system/disk-card.js";

@@ -135,5 +135,9 @@ export const BASE_PALETTES: Readonly<Record<BaseThemeId, ThemePalette<BaseThemeI
       "#65a30d",
       "#db2777",
     ],
+    syntax: {
+      tag: "#b91c1c",
+      "diff-del": "#b91c1c",
+    },
   },
 };

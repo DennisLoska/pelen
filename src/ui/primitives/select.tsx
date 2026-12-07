@@ -9,6 +9,10 @@ export interface SelectOption {
   value: string;
   /** Human-readable option label shown in the trigger and listbox. */
   label: string;
+  /** Optional secondary description rendered below the option label. */
+  description?: string;
+  /** Optional leading icon rendered beside the option label. */
+  icon?: JSX.Element;
   /** Prevents selecting this option when `true`. @default false */
   disabled?: boolean;
 }
@@ -78,14 +82,35 @@ export function Select(props: SelectProps): JSX.Element {
       name={props.name}
       disallowEmptySelection
       allowDuplicateSelectionEvents
+      sameWidth={true}
+      gutter={4}
+      flip={true}
       class={cn("flex flex-col gap-1.5", props.class)}
       itemComponent={(itemProps) => (
         <KobalteSelect.Item
           item={itemProps.item}
-          class="relative flex w-full cursor-default select-none items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-sm text-popover-foreground outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
+          class="relative flex w-full cursor-pointer select-none items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-sm text-popover-foreground outline-none transition-colors data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
         >
-          <KobalteSelect.ItemLabel>{itemProps.item.rawValue.label}</KobalteSelect.ItemLabel>
-          <KobalteSelect.ItemIndicator class="text-primary">
+          <div class="flex min-w-0 flex-1 items-center gap-2">
+            <Show when={itemProps.item.rawValue.icon}>
+              {(icon) => (
+                <span class="inline-flex shrink-0 items-center text-muted-foreground">
+                  {icon()}
+                </span>
+              )}
+            </Show>
+            <div class="flex min-w-0 flex-1 flex-col">
+              <KobalteSelect.ItemLabel class="truncate">
+                {itemProps.item.rawValue.label}
+              </KobalteSelect.ItemLabel>
+              <Show when={itemProps.item.rawValue.description}>
+                <KobalteSelect.ItemDescription class="truncate text-xs text-muted-foreground">
+                  {itemProps.item.rawValue.description}
+                </KobalteSelect.ItemDescription>
+              </Show>
+            </div>
+          </div>
+          <KobalteSelect.ItemIndicator class="shrink-0 text-primary">
             <IconCheck size={14} />
           </KobalteSelect.ItemIndicator>
         </KobalteSelect.Item>
@@ -99,17 +124,19 @@ export function Select(props: SelectProps): JSX.Element {
       <KobalteSelect.HiddenSelect />
       <KobalteSelect.Trigger
         role="combobox"
-        class="flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50"
+        class="flex h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-sm transition-colors hover:border-ring/50 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50"
       >
         <SelectValueDisplay placeholder={props.placeholder} />
-        <KobalteSelect.Icon class="text-muted-foreground">
+        <KobalteSelect.Icon class="text-muted-foreground transition-transform duration-150 data-[expanded]:rotate-180">
           <IconChevronDown size={14} />
         </KobalteSelect.Icon>
       </KobalteSelect.Trigger>
       <KobalteSelect.Portal>
-        <KobalteSelect.Content class="z-50 min-w-[8rem] overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md">
-          <KobalteSelect.Listbox class="max-h-60 overflow-y-auto focus:outline-none" />
-        </KobalteSelect.Content>
+        <div role="region" aria-label={props.label ? `${props.label} options` : "Select options"}>
+          <KobalteSelect.Content class="z-50 min-w-[8rem] overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md [transform-origin:var(--kb-popper-content-transform-origin)] data-[expanded]:animate-[pelen-pop-in_150ms_var(--ease-out-expo)] data-[closed]:animate-[pelen-pop-out_120ms_ease-in_forwards]">
+            <KobalteSelect.Listbox class="max-h-60 overflow-y-auto focus:outline-none" />
+          </KobalteSelect.Content>
+        </div>
       </KobalteSelect.Portal>
     </KobalteSelect>
   );

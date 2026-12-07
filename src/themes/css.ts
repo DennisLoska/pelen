@@ -2,10 +2,53 @@ import {
   CHART_TOKENS,
   PALETTES,
   SEMANTIC_TOKENS,
+  SYNTAX_TOKENS,
   THEME_IDS,
   TYPOGRAPHY,
+  type SyntaxPalette,
+  type SyntaxTokenName,
   type ThemePalette,
 } from "./palettes.js";
+
+const ELEVATION_SHADOWS = {
+  dark: {
+    sm: "0 1px 2px 0 rgb(0 0 0 / 0.35)",
+    md: "0 4px 12px -2px rgb(0 0 0 / 0.45), 0 2px 4px -2px rgb(0 0 0 / 0.35)",
+    lg: "0 12px 28px -4px rgb(0 0 0 / 0.55), 0 4px 10px -4px rgb(0 0 0 / 0.4)",
+  },
+  light: {
+    sm: "0 1px 2px 0 rgb(15 23 42 / 0.06)",
+    md: "0 4px 12px -2px rgb(15 23 42 / 0.08), 0 2px 4px -2px rgb(15 23 42 / 0.05)",
+    lg: "0 12px 28px -4px rgb(15 23 42 / 0.12), 0 4px 10px -4px rgb(15 23 42 / 0.06)",
+  },
+} as const;
+
+const MOTION_TOKENS = {
+  "ease-out-expo": "cubic-bezier(0.16, 1, 0.3, 1)",
+  "duration-fast": "120ms",
+  "duration-normal": "200ms",
+  "duration-slow": "320ms",
+} as const;
+
+export function resolveSyntaxTokens(palette: ThemePalette<string>): SyntaxPalette {
+  const defaults: Record<SyntaxTokenName, string> = {
+    bg: palette.colors.surface,
+    fg: palette.colors.foreground,
+    comment: palette.colors["muted-foreground"],
+    keyword: palette.charts[3],
+    string: palette.colors.success,
+    number: palette.colors.warning,
+    function: palette.colors.primary,
+    type: palette.colors.info,
+    operator: palette.colors["muted-foreground"],
+    punctuation: palette.colors["muted-foreground"],
+    tag: palette.colors.destructive,
+    attr: palette.colors.warning,
+    "diff-add": palette.colors.success,
+    "diff-del": palette.colors.destructive,
+  };
+  return { ...defaults, ...palette.syntax };
+}
 
 function renderPaletteDeclarations(palette: ThemePalette<string>, indent: string): string[] {
   const lines: string[] = [`${indent}color-scheme: ${palette.scheme};`];
@@ -17,6 +60,24 @@ function renderPaletteDeclarations(palette: ThemePalette<string>, indent: string
   for (let i = 0; i < CHART_TOKENS.length; i += 1) {
     lines.push(`${indent}--${CHART_TOKENS[i]}: ${palette.charts[i]};`);
   }
+
+  const syntax = resolveSyntaxTokens(palette);
+  for (const token of SYNTAX_TOKENS) {
+    lines.push(`${indent}--syn-${token}: ${syntax[token]};`);
+  }
+
+  const shadows = ELEVATION_SHADOWS[palette.scheme];
+  lines.push(`${indent}--elevation-sm: ${shadows.sm};`);
+  lines.push(`${indent}--elevation-md: ${shadows.md};`);
+  lines.push(`${indent}--elevation-lg: ${shadows.lg};`);
+  lines.push(`${indent}--shadow-sm: ${shadows.sm};`);
+  lines.push(`${indent}--shadow-md: ${shadows.md};`);
+  lines.push(`${indent}--shadow-lg: ${shadows.lg};`);
+
+  lines.push(`${indent}--ease-out-expo: ${MOTION_TOKENS["ease-out-expo"]};`);
+  lines.push(`${indent}--duration-fast: ${MOTION_TOKENS["duration-fast"]};`);
+  lines.push(`${indent}--duration-normal: ${MOTION_TOKENS["duration-normal"]};`);
+  lines.push(`${indent}--duration-slow: ${MOTION_TOKENS["duration-slow"]};`);
 
   lines.push(`${indent}--radius: ${palette.radius ?? TYPOGRAPHY.radius};`);
   lines.push(`${indent}--font-sans: ${TYPOGRAPHY.fontSans};`);
@@ -72,6 +133,14 @@ export function renderTailwindCss(): string {
     themeLines.push(`  --color-${token}: var(--${token});`);
   }
 
+  for (const token of SYNTAX_TOKENS) {
+    themeLines.push(`  --color-syn-${token}: var(--syn-${token});`);
+  }
+
+  themeLines.push("  --shadow-sm: var(--elevation-sm);");
+  themeLines.push("  --shadow-md: var(--elevation-md);");
+  themeLines.push("  --shadow-lg: var(--elevation-lg);");
+  themeLines.push(`  --ease-out-expo: ${MOTION_TOKENS["ease-out-expo"]};`);
   themeLines.push("  --radius-sm: calc(var(--radius) - 4px);");
   themeLines.push("  --radius-md: calc(var(--radius) - 2px);");
   themeLines.push("  --radius-lg: var(--radius);");

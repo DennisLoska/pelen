@@ -28,21 +28,33 @@ If you use the SolidJS + Tailwind v4 UI components (`pelen/ui`), install the opt
 npm install solid-js @kobalte/core clsx tailwind-merge class-variance-authority
 ```
 
-Server-only (Node/Bun), React, and plain CSS consumers do **not** need `solid-js` or `@kobalte/core`.
+If you use the tRPC v11 + Zod v4 RPC layer (`pelen/rpc`, `pelen/rpc/server`), install the optional RPC peer dependencies:
+
+```bash
+npm install zod@^4 @trpc/server@^11 @trpc/client@^11
+```
+
+Server-only (Node/Bun), React, and plain CSS consumers do **not** need `solid-js` or `@kobalte/core`, and non-RPC consumers do **not** need `zod` or `@trpc/*`.
 
 ---
 
 ## Entry Points
 
+`pelen` publishes 11 TypeScript/ESM Entry Points (plus 3 CSS subpaths):
+
 | Specifier | Purpose | Peer Requirements |
 | --- | --- | --- |
-| `pelen` / `pelen/ai` | Quota-aware LLM router (`pelen()`, `createRouter`, providers, cooldown stores, errors) | None (`openai` is the sole hard dependency) |
-| `pelen/themes` | Palette definitions (`THEMES`, `PALETTES`), theme runtime (`initTheme`, `setTheme`, `getTheme`), and `THEME_INLINE_SCRIPT` | None |
-| `pelen/themes/themes.css` | Standalone CSS custom properties for 13 built-in core + Omarchy themes (`tokyo-night`, `rose-pine`, `light`, `catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `catppuccin-latte`, `flexoki-light`) | None |
-| `pelen/themes/tailwind.css` | Tailwind v4 `@theme inline` bridge mapping Semantic Tokens and Chart Tokens | Tailwind CSS v4 |
+| `pelen` / `pelen/ai` | Quota-aware LLM router (`pelen()`, `createRouter`, providers, cooldown stores, usage ledgers, tools/prompts/agents, errors) | None (`openai` is the sole hard dependency) |
+| `pelen/themes` | Palette definitions (`THEMES`, `PALETTES`, `--syn-*` syntax tokens), theme runtime (`initTheme`, `setTheme`, `getTheme`), and `THEME_INLINE_SCRIPT` | None |
+| `pelen/themes/themes.css` | Standalone CSS custom properties (semantic, chart, and `--syn-*` syntax tokens) for 18 built-in themes: 3 core (`tokyo-night`, `rose-pine`, `light`), 10 Omarchy (`catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `catppuccin-latte`, `flexoki-light`), and 5 editorial (`gallery`, `white-cube`, `atelier`, `parchment`, `obsidian`) | None |
+| `pelen/themes/tailwind.css` | Tailwind v4 `@theme inline` bridge mapping Semantic Tokens, Chart Tokens, and `--syn-*` syntax tokens | Tailwind CSS v4 |
 | `pelen/chat` | Isomorphic Chat Protocol (`x-pelen-chat: 1`), SSE codec, pure `reduceChat` reducer, `sseTransport`, `scriptedTransport` | None |
-| `pelen/chat/server` | Fetch-standard `createChatHandler`, `createAiSettingsHandler`, `createSSEResponse`, `memorySessionStore`, `createHonoChatRoute` | None (Node / Bun / Fetch server) |
-| `pelen/ui` | SolidJS + `@kobalte/core` UI primitives, `<AppShell>`, `<ChatLauncher>`, `<ChatSidebar>`, `<ChatPanel>`, `<AiSettingsPanel>` | `solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority` |
+| `pelen/chat/server` | Fetch-standard `createChatHandler`, `createChatSessionsHandler`, `createAiSettingsHandler`, `createSSEResponse`, transport-agnostic `createChatEngine` / `createAiSettingsService`, `memorySessionStore`, `createHonoChatRoute` | None (Node / Bun / Fetch server) |
+| `pelen/system` | Isomorphic system telemetry types, formatters, rolling history (`createTelemetryHistory`), `fetchSystemSnapshot`, `sseSystemTelemetryClient` | None |
+| `pelen/system/server` | Host telemetry probe (`createNativeSystemProbe`), sampler (`createSystemSampler`), and Fetch-standard HTTP/SSE handlers (`createSystemHandler`, `createSystemSSEHandler`) | None (Node / Bun server) |
+| `pelen/rpc` | Isomorphic Zod v4 protocol schemas, typed tRPC client factory (`createPelenClient`), and tRPC adapters (`trpcChatTransport`, `trpcAiSettingsClient`, `trpcSystemTelemetryClient`, `zodStructuredSchema`) | `zod@^4`, `@trpc/client@^11` |
+| `pelen/rpc/server` | tRPC v11 router factories (`createPelenTrpc`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, `createSystemTrpcRouter`, `createPelenRouter`), `zodChatTool`, Fetch/Hono adapters (`createPelenFetchHandler`, `createHonoTrpcRoute`) | `zod@^4`, `@trpc/server@^11` |
+| `pelen/ui` | SolidJS + `@kobalte/core` UI primitives, icons, media/data/system cards, `<AppShell>`, `<ChatLauncher>`, `<ChatSidebar>`, `<ChatPanel>`, `<AiSettingsPanel>` | `solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority` |
 | `pelen/ui/tailwind.css` | `@source` directive scanning compiled `pelen/ui` utility classes | Tailwind CSS v4 |
 | `pelen/skills` | Packaged Agent Skills (`PELEN_SKILLS`, `listSkills()`, `getSkill()`) | None |
 
@@ -193,7 +205,7 @@ Every GitHub Release publishes standalone `pelen-themes.css` and versioned `pele
 
 ## Pre-paint Script
 
-Prevent a flash of wrong theme on page load by inlining `THEME_INLINE_SCRIPT` (under 600 bytes, zero dependencies) into `<head>` before your stylesheet renders:
+Prevent a flash of wrong theme on page load by inlining `THEME_INLINE_SCRIPT` (under 800 bytes, zero dependencies) into `<head>` before your stylesheet renders:
 
 ```ts
 import { THEME_INLINE_SCRIPT, themeInlineScript } from "pelen/themes";
@@ -261,7 +273,7 @@ Requirements: Node.js `>= 22.13.0` (and optionally Bun for Bun runtime checks).
 npm run typecheck      # TypeScript check across library and site
 npm run lint           # ESLint across library, tests, site, and demo
 npm run test           # Build + full Vitest suite (node + jsdom/Solid projects)
-npm run build          # Build dist/ (ai, themes, chat, ui, skills)
+npm run build          # Build dist/ (ai, themes, chat, system, rpc, ui, skills)
 npm run verify:package # Pack tarball and verify server-only (Node/Bun), React/plain, Solid/TW4, and site
 npm run site:build     # Build the GitHub Pages docs site (including llms.txt, llms-full.txt, skills)
 npm run demo           # Run the local evaluation baseline (demo/ with its own demo/package.json)

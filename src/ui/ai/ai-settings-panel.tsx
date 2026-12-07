@@ -10,6 +10,7 @@ import {
 } from "solid-js";
 import type {
   AiModelOverride,
+  AiSettingsClient,
   AiSettingsSnapshot,
 } from "../../chat/index.js";
 import { cn } from "../cn.js";
@@ -37,17 +38,19 @@ import { formatCooldownTime, ProviderStatusList } from "./provider-status-list.j
 
 /** Props for {@link AiSettingsPanel}. */
 export interface AiSettingsPanelProps {
-  /** Controlled AI Settings Snapshot; when omitted, `endpoint` drives fetching. */
+  /** Controlled AI Settings Snapshot; when omitted, `client` or `endpoint` drives fetching. */
   snapshot?: AiSettingsSnapshot;
-  /** AI Settings endpoint URL used when `snapshot` is omitted. */
+  /** Custom AI Settings client transport (e.g. tRPC/RPC adapter) used when `snapshot` is omitted. */
+  client?: AiSettingsClient;
+  /** AI Settings endpoint URL used when `snapshot` and `client` are omitted. */
   endpoint?: string;
   /** Custom `fetch` implementation passed to {@link createAiSettings} in endpoint mode. */
   fetch?: typeof fetch;
-  /** Called when the user saves a Model Override (after the endpoint `PUT` in endpoint mode). */
+  /** Called when the user saves a Model Override (after the request in client/endpoint mode). */
   onSaveOverride?: (o: AiModelOverride) => void | Promise<void>;
-  /** Called when the user resets to Deployment Defaults (after the endpoint `DELETE` in endpoint mode). */
+  /** Called when the user resets to Deployment Defaults (after the request in client/endpoint mode). */
   onResetOverride?: () => void | Promise<void>;
-  /** Called when the user clicks Refresh (after the endpoint `GET` in endpoint mode). */
+  /** Called when the user clicks Refresh (after the request in client/endpoint mode). */
   onRefresh?: () => void | Promise<void>;
   /** Additional classes merged onto the root container. */
   class?: string;
@@ -68,7 +71,18 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
   let endpointCallbackSeq = 0;
 
   const controller = createMemo<AiSettingsController | undefined>(() => {
-    const endpoint = props.snapshot === undefined ? props.endpoint : undefined;
+    if (props.snapshot !== undefined) {
+      return undefined;
+    }
+    const client = props.client;
+    if (client !== undefined) {
+      return untrack(() => {
+        const ctrl = createAiSettings({ client });
+        void ctrl.refresh();
+        return ctrl;
+      });
+    }
+    const endpoint = props.endpoint;
     if (endpoint === undefined) {
       return undefined;
     }

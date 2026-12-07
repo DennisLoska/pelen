@@ -1,0 +1,305 @@
+import {
+  createTRPCClient,
+  httpBatchLink,
+  httpBatchStreamLink,
+  isTRPCClientError,
+  splitLink,
+  type HTTPHeaders,
+  type TRPCClient,
+  type TRPCLink,
+} from "@trpc/client";
+import type { AnyTRPCRouter } from "@trpc/server";
+import {
+  isChatEvent,
+  type AiModelOverride,
+  type AiSettingsClient,
+  type ChatErrorCode,
+  type ChatEvent,
+  type ChatRequest,
+  type ChatTransport,
+} from "../chat/index.js";
+import type { SystemSnapshot, SystemTelemetryClient } from "../system/index.js";
+import type {
+  AiSettingsTrpcClientLike,
+  ChatTrpcClientLike,
+  PelenRouter,
+  SystemTelemetryTrpcClientLike,
+} from "./types.js";
+
+export { zodStructuredSchema } from "./structured.js";
+
+type HeaderSource = HeadersInit | HTTPHeaders;
+
+export interface CreatePelenClientOptions {
+  url: string;
+  headers?: HeaderSource | (() => HeaderSource | Promise<HeaderSource>);
+  fetch?: typeof globalThis.fetch;
+  /**
+   * Optional predicate deciding whether an operation should route through `httpBatchStreamLink`
+   * instead of `httpBatchLink`. Defaults to `chat.send`, `system.stream`, `*.stream`, or
+   * operations with `context.stream === true`.
+   */
+  isStreamProcedure?: (op: {
+    path: string;
+    type: string;
+    context: Record<string, unknown>;
+  }) => boolean;
+}
+
+function normalizeHeaders(source: HeaderSource | undefined): HTTPHeaders {
+  if (source === undefined) {
+    return {};
+  }
+  if (source instanceof Headers) {
+    const record: Record<string, string> = {};
+    source.forEach((value, key) => {
+      record[key] = value;
+    });
+    return record;
+  }
+  if (Array.isArray(source)) {
+    const record: Record<string, string> = {};
+    for (const [key, value] of source) {
+      record[key] = value;
+    }
+    return record;
+  }
+  return source;
+}
+
+function isAbortLike(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) {
+    return false;
+  }
+  const record = err as { name?: unknown; cause?: unknown };
+  if (record.name === "AbortError") {
+    return true;
+  }
+  if (record.cause !== undefined && record.cause !== err) {
+    return isAbortLike(record.cause);
+  }
+  return false;
+}
+
+const TRPC_CHAT_ERROR_MAP: Readonly<
+  Record<string, { code: ChatErrorCode; message: string; retryable: boolean }>
+> = {
+  TOO_MANY_REQUESTS: { code: "rate_limited", message: "Too many chat requests. Please wait a moment and try again.", retryable: true },
+  TIMEOUT: { code: "timeout", message: "The chat request timed out. Please try again.", retryable: true },
+  UNAUTHORIZED: { code: "unauthorized", message: "You are not authorized to access this chat endpoint.", retryable: false },
+  FORBIDDEN: { code: "unauthorized", message: "You are not authorized to access this chat endpoint.", retryable: false },
+  BAD_REQUEST: { code: "bad_request", message: "The chat request could not be processed.", retryable: false },
+  PAYLOAD_TOO_LARGE: { code: "bad_request", message: "The chat request could not be processed.", retryable: false },
+  NOT_FOUND: { code: "bad_request", message: "Chat session not found.", retryable: false },
+  PRECONDITION_FAILED: {
+    code: "bad_request",
+    message: "That message can no longer be regenerated.",
+    retryable: false,
+  },
+  CONFLICT: { code: "bad_request", message: "Another message is currently being processed. Please try again.", retryable: true },
+  SERVICE_UNAVAILABLE: { code: "unavailable", message: "The chat service is temporarily unavailable.", retryable: true },
+};
+
+function mapTrpcErrorToChatEvent(err: unknown): Extract<ChatEvent, { type: "error" }> {
+  if (isTRPCClientError(err)) {
+    const data = err.data as { code?: unknown } | undefined;
+    const mapped = typeof data?.code === "string" ? TRPC_CHAT_ERROR_MAP[data.code] : undefined;
+    if (mapped !== undefined) {
+      return { type: "error", ...mapped };
+    }
+  }
+  return {
+    type: "error",
+    code: "unavailable",
+    message: "Unable to reach the chat service.",
+    retryable: true,
+  };
+}
+
+function defaultIsStreamProcedure(op: {
+  path: string;
+  type: string;
+  context: Record<string, unknown>;
+}): boolean {
+  return (
+    op.path === "chat.send" ||
+    op.path === "system.stream" ||
+    op.path.endsWith(".stream") ||
+    op.context.stream === true
+  );
+}
+
+/**
+ * Creates a typed tRPC v11 client routing streaming procedures (`chat.send`, `system.stream`,
+ * `*.stream`, or `context.stream === true`) through `httpBatchStreamLink` and unary procedures
+ * through `httpBatchLink` (preserving HTTP status codes), with a safely bound `globalThis.fetch`
+ * fallback for browser, SSR, and Node/Bun runtimes.
+ */
+export function createPelenClient<TRouter extends AnyTRPCRouter = PelenRouter>(
+  options: CreatePelenClientOptions,
+): TRPCClient<TRouter> {
+  const fetchFn: typeof globalThis.fetch =
+    options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+
+  const sharedLinkOptions = {
+    url: options.url,
+    fetch: fetchFn,
+    ...(options.headers !== undefined
+      ? {
+          headers: async () => {
+            const resolved =
+              typeof options.headers === "function" ? await options.headers() : options.headers;
+            return normalizeHeaders(resolved);
+          },
+        }
+      : {}),
+  };
+
+  const isStream = options.isStreamProcedure ?? defaultIsStreamProcedure;
+
+  const link = splitLink({
+    condition: (op) => isStream(op),
+    true: httpBatchStreamLink({ ...sharedLinkOptions, maxItems: 1 }),
+    false: httpBatchLink(sharedLinkOptions),
+  }) as unknown as TRPCLink<TRouter>;
+
+  return createTRPCClient<TRouter>({
+    links: [link],
+  });
+}
+
+/**
+ * Adapts a `pelen/rpc` tRPC client's `chat.send` streaming mutation into a `ChatTransport`
+ * compatible with `createPelenChat` and `reduceChat`.
+ */
+export function trpcChatTransport(client: ChatTrpcClientLike): ChatTransport {
+  return async function* (req: ChatRequest, signal: AbortSignal): AsyncIterable<ChatEvent> {
+    if (signal.aborted) {
+      yield { type: "aborted" };
+      return;
+    }
+
+    let stream: AsyncIterable<unknown>;
+    try {
+      stream = await client.chat.send.mutate(req, { signal });
+    } catch (err) {
+      if (signal.aborted || isAbortLike(err)) {
+        yield { type: "aborted" };
+        return;
+      }
+      yield mapTrpcErrorToChatEvent(err);
+      return;
+    }
+
+    let yieldedTerminal = false;
+    try {
+      for await (const rawEvent of stream) {
+        if (signal.aborted) {
+          if (!yieldedTerminal) {
+            yield { type: "aborted" };
+          }
+          return;
+        }
+        const candidate =
+          typeof rawEvent === "object" &&
+          rawEvent !== null &&
+          (rawEvent as { type?: unknown }).type === "tool_call" &&
+          !Object.hasOwn(rawEvent, "args")
+            ? { ...(rawEvent as Record<string, unknown>), args: undefined }
+            : rawEvent;
+        if (isChatEvent(candidate)) {
+          if (
+            candidate.type === "done" ||
+            candidate.type === "error" ||
+            candidate.type === "aborted"
+          ) {
+            yieldedTerminal = true;
+          }
+          yield candidate;
+        }
+      }
+      if (signal.aborted && !yieldedTerminal) {
+        yield { type: "aborted" };
+      }
+    } catch (err) {
+      if (signal.aborted || isAbortLike(err)) {
+        if (!yieldedTerminal) {
+          yield { type: "aborted" };
+        }
+        return;
+      }
+      if (!yieldedTerminal) {
+        yield mapTrpcErrorToChatEvent(err);
+      }
+    }
+  };
+}
+
+/**
+ * Adapts a `pelen/rpc` tRPC client's `aiSettings` procedures into an `AiSettingsClient`
+ * compatible with `createAiSettings` and `<AiSettingsPanel>`.
+ */
+export function trpcAiSettingsClient(client: AiSettingsTrpcClientLike): AiSettingsClient {
+  return {
+    get(signal?: AbortSignal) {
+      return client.aiSettings.get.query(undefined, signal ? { signal } : undefined);
+    },
+    save(override: AiModelOverride | null, signal?: AbortSignal) {
+      const opts = signal ? { signal } : undefined;
+      if (override === null) {
+        return client.aiSettings.resetOverride.mutate(undefined, opts);
+      }
+      return client.aiSettings.setOverride.mutate(override, opts);
+    },
+    reset(signal?: AbortSignal) {
+      return client.aiSettings.resetOverride.mutate(undefined, signal ? { signal } : undefined);
+    },
+  };
+}
+
+/**
+ * Adapts a `pelen/rpc` tRPC client's `system` procedures into a `SystemTelemetryClient`
+ * with clean `AbortSignal` cancellation for streamed telemetry.
+ */
+export function trpcSystemTelemetryClient(
+  client: SystemTelemetryTrpcClientLike,
+): SystemTelemetryClient {
+  const result: SystemTelemetryClient = {
+    snapshot(signal?: AbortSignal) {
+      return client.system.snapshot.query(undefined, signal ? { signal } : undefined);
+    },
+  };
+
+  if (client.system.stream !== undefined) {
+    const streamProc = client.system.stream;
+    result.stream = async function* (signal?: AbortSignal): AsyncIterable<SystemSnapshot> {
+      if (signal?.aborted) {
+        return;
+      }
+      let iterable: AsyncIterable<SystemSnapshot>;
+      try {
+        iterable = await streamProc.query(undefined, signal ? { signal } : undefined);
+      } catch (err) {
+        if (signal?.aborted || isAbortLike(err)) {
+          return;
+        }
+        throw err;
+      }
+      try {
+        for await (const snapshot of iterable) {
+          if (signal?.aborted) {
+            return;
+          }
+          yield snapshot;
+        }
+      } catch (err) {
+        if (signal?.aborted || isAbortLike(err)) {
+          return;
+        }
+        throw err;
+      }
+    };
+  }
+
+  return result;
+}

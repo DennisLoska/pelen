@@ -1,6 +1,6 @@
-import { children, createEffect, createSignal, Show, type JSX } from "solid-js";
+import { children, createEffect, createSignal, Index, Show, type JSX } from "solid-js";
 import { cn } from "../cn.js";
-import { IconArrowUp, IconMic, IconPaperclip, IconSquare } from "../icons.js";
+import { IconArrowUp, IconMic, IconPaperclip, IconSquare, IconX } from "../icons.js";
 import { IconButton } from "../primitives/icon-button.js";
 import { Spinner } from "../primitives/spinner.js";
 import { AttachmentStrip, type ComposerAttachment } from "./attachment-strip.js";
@@ -8,10 +8,14 @@ import { AttachmentStrip, type ComposerAttachment } from "./attachment-strip.js"
 /** Built-in microphone control state for {@link ChatComposer}. */
 export interface ComposerVoice {
   state: "idle" | "recording" | "transcribing";
-  /** Recording duration shown in the elapsed pill while recording. */
+  /** Recording duration shown in the elapsed clock while recording. */
   elapsedMs?: number;
+  /** Optional normalized live amplitude bars (`0..1`) rendered as a waveform while recording. */
+  levels?: readonly number[];
   /** Starts or stops recording. */
   onToggle: () => void;
+  /** Cancels and discards the current recording without submitting. */
+  onCancel?: () => void;
 }
 
 /** Props for {@link ChatComposer}. */
@@ -49,6 +53,7 @@ export interface ChatComposerProps {
 }
 
 const MAX_TEXTAREA_HEIGHT = 160;
+const DEFAULT_VOICE_BARS = 16;
 
 /** Formats a duration in milliseconds as `m:ss`. */
 export function formatElapsed(ms: number): string {
@@ -58,9 +63,24 @@ export function formatElapsed(ms: number): string {
   return `${minutes}:${seconds.toString().padStart(2, "0")}`;
 }
 
+function resolveVoiceLevels(
+  levels: readonly number[] | undefined,
+  elapsedMs: number,
+): readonly number[] {
+  if (levels && levels.length > 0) {
+    return levels.map((v) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0));
+  }
+  const phase = Math.floor(Math.max(0, elapsedMs) / 150) * 0.55;
+  return Array.from({ length: DEFAULT_VOICE_BARS }, (_, i) => {
+    const envelope = 0.45 + 0.55 * Math.sin(((i + 0.5) / DEFAULT_VOICE_BARS) * Math.PI);
+    const wave = 0.5 + 0.5 * Math.sin(i * 0.85 + phase);
+    return Number((0.18 + 0.82 * envelope * wave).toFixed(3));
+  });
+}
+
 /**
  * The Chat Composer: a single-row message input combining attachment upload,
- * an auto-growing textarea, microphone input and send/stop controls.
+ * an auto-growing textarea, live voice waveform recording and send/stop controls.
  * Enter sends, Shift+Enter inserts a newline, Escape stops while streaming.
  */
 export function ChatComposer(props: ChatComposerProps): JSX.Element {
@@ -75,6 +95,9 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     const slot = micSlot();
     return slot != null && slot !== false;
   };
+  const activeRecordingVoice = (): ComposerVoice | undefined =>
+    !hasMicSlot() && props.voice?.state === "recording" ? props.voice : undefined;
+
   let textareaEl: HTMLTextAreaElement | undefined;
   let fileInputEl: HTMLInputElement | undefined;
 
@@ -88,9 +111,13 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
   };
 
   // Keep the DOM value and height in sync with the effective text, so initial
-  // content and external controlled updates also autogrow.
+  // content, external controlled updates, and exiting voice recording also autogrow.
   createEffect(() => {
     const value = text();
+    if (activeRecordingVoice()) {
+      textareaEl = undefined;
+      return;
+    }
     if (textareaEl && textareaEl.value !== value) {
       textareaEl.value = value;
     }
@@ -133,9 +160,6 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
       props.onInput?.(value);
     } else {
       props.onInput?.(value);
-      // The browser already changed the DOM; when the parent rejects or clamps
-      // the change, `props.value` may be unchanged and Solid would not re-apply
-      // it, so restore it here to keep what is shown equal to what is sent.
       if (el.value !== props.value) {
         el.value = props.value;
       }
@@ -160,17 +184,13 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
           {...(props.onRemoveAttachment ? { onRemove: props.onRemoveAttachment } : {})}
         />
       </Show>
-      <div class="flex items-end gap-1.5 rounded-2xl border border-input bg-card px-2 py-1.5 focus-within:ring-2 focus-within:ring-ring">
+      <div
+        class={cn(
+          "flex items-end gap-1.5 rounded-2xl border bg-card px-2 py-1.5 transition-colors focus-within:ring-2 focus-within:ring-ring",
+          activeRecordingVoice() ? "border-destructive/50" : "border-input",
+        )}
+      >
         <Show when={props.allowAttachments || props.onAttach}>
-          <IconButton
-            label="Attach files"
-            variant="ghost"
-            class="h-9 w-9 shrink-0 rounded-full"
-            disabled={props.disabled}
-            onClick={() => fileInputEl?.click()}
-          >
-            <IconPaperclip />
-          </IconButton>
           <input
             ref={(el) => (fileInputEl = el)}
             type="file"
@@ -182,84 +202,147 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
             onChange={onFileChange}
           />
         </Show>
-        <textarea
-          ref={(el) => (textareaEl = el)}
-          rows={1}
-          aria-label="Message"
-          placeholder={props.placeholder ?? "Message…"}
-          value={text()}
-          disabled={props.disabled}
-          onInput={onInput}
-          onKeyDown={onKeyDown}
-          class="flex-1 resize-none bg-transparent px-2 py-2 text-sm outline-none min-h-[40px] max-h-[160px] placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
-        />
-        <Show when={!hasMicSlot()} fallback={micSlot()}>
-          <Show when={props.voice}>
-            {(voice) => (
-              <>
-                <Show when={voice().state === "recording"}>
-                  <span class="mb-2 inline-flex shrink-0 items-center gap-1.5 rounded-full bg-destructive/10 px-2 py-0.5 font-mono text-xs text-destructive">
-                    <span class="size-2 animate-pulse rounded-full bg-destructive" aria-hidden="true" />
-                    <span>{formatElapsed(voice().elapsedMs ?? 0)}</span>
-                  </span>
-                </Show>
-                <Show
-                  when={voice().state === "transcribing"}
-                  fallback={
-                    <button
-                      type="button"
-                      aria-label={voice().state === "recording" ? "Stop recording" : "Start voice input"}
-                      aria-pressed={voice().state === "recording" ? "true" : "false"}
-                      disabled={props.disabled}
-                      onClick={() => voice().onToggle()}
-                      class={cn(
-                        "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
-                        voice().state === "recording"
-                          ? "bg-destructive text-destructive-foreground"
-                          : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
-                      )}
-                    >
-                      <Show when={voice().state === "recording"} fallback={<IconMic />}>
-                        <IconSquare size={14} />
-                      </Show>
-                    </button>
-                  }
+
+        <Show
+          when={activeRecordingVoice()}
+          fallback={
+            <>
+              <Show when={props.allowAttachments || props.onAttach}>
+                <IconButton
+                  label="Attach files"
+                  variant="ghost"
+                  class="h-9 w-9 shrink-0 rounded-full"
+                  disabled={props.disabled}
+                  onClick={() => fileInputEl?.click()}
                 >
+                  <IconPaperclip />
+                </IconButton>
+              </Show>
+              <textarea
+                ref={(el) => {
+                  textareaEl = el;
+                  const value = text();
+                  if (el.value !== value) {
+                    el.value = value;
+                  }
+                  autosize();
+                }}
+                rows={1}
+                aria-label="Message"
+                placeholder={props.placeholder ?? "Message…"}
+                value={text()}
+                disabled={props.disabled}
+                onInput={onInput}
+                onKeyDown={onKeyDown}
+                class="min-h-[40px] max-h-[160px] flex-1 resize-none bg-transparent px-2 py-2 text-sm outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              />
+              <Show when={!hasMicSlot()} fallback={micSlot()}>
+                <Show when={props.voice}>
+                  {(voice) => (
+                    <Show
+                      when={voice().state === "transcribing"}
+                      fallback={
+                        <button
+                          type="button"
+                          aria-label="Start voice input"
+                          aria-pressed="false"
+                          disabled={props.disabled}
+                          onClick={() => voice().onToggle()}
+                          class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                        >
+                          <IconMic />
+                        </button>
+                      }
+                    >
+                      <button
+                        type="button"
+                        disabled
+                        aria-label="Transcribing…"
+                        class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground disabled:opacity-70"
+                      >
+                        <Spinner size={14} label="Transcribing…" aria-hidden="true" />
+                      </button>
+                    </Show>
+                  )}
+                </Show>
+              </Show>
+              <Show
+                when={props.streaming}
+                fallback={
                   <button
                     type="button"
-                    disabled
-                    aria-label="Transcribing…"
-                    class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground disabled:opacity-70"
+                    aria-label="Send message"
+                    disabled={!canSend()}
+                    onClick={submit}
+                    class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
                   >
-                    <Spinner size={14} label="Transcribing…" aria-hidden="true" />
+                    <IconArrowUp />
                   </button>
-                </Show>
-              </>
-            )}
-          </Show>
-        </Show>
-        <Show
-          when={props.streaming}
-          fallback={
-            <button
-              type="button"
-              aria-label="Send message"
-              disabled={!canSend()}
-              onClick={submit}
-              class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-            >
-              <IconArrowUp />
-            </button>
+                }
+              >
+                <button
+                  type="button"
+                  aria-label="Stop generating"
+                  onClick={() => props.onStop?.()}
+                  class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <IconSquare size={14} />
+                </button>
+              </Show>
+            </>
           }
         >
-          <button
-            type="button"
-            aria-label="Stop generating"
-            onClick={() => props.onStop?.()}
-            class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <IconSquare size={14} />
-          </button>
+          {(voice) => (
+            <div
+              role="group"
+              aria-label="Voice recording"
+              class="flex min-h-[40px] flex-1 items-center gap-2.5 px-2 py-1"
+            >
+              <span class="relative flex size-2.5 shrink-0" aria-hidden="true">
+                <span class="absolute inline-flex h-full w-full rounded-full bg-destructive/60 animate-[pelen-pulse-ring_1.4s_cubic-bezier(0,0,0.2,1)_infinite]" />
+                <span class="relative inline-flex size-2.5 animate-pulse rounded-full bg-destructive" />
+              </span>
+              <div class="flex h-6 min-w-0 flex-1 items-center gap-0.5" aria-hidden="true">
+                <Index each={resolveVoiceLevels(voice().levels, voice().elapsedMs ?? 0)}>
+                  {(level) => (
+                    <span
+                      data-voice-bar=""
+                      class="flex-1 rounded-full bg-destructive/80 transition-[height] duration-75"
+                      style={{ height: `${Math.round(16 + level() * 84)}%` }}
+                    />
+                  )}
+                </Index>
+              </div>
+              <span class="shrink-0 font-mono text-xs font-medium text-destructive tabular-nums">
+                {formatElapsed(voice().elapsedMs ?? 0)}
+              </span>
+              <Show when={voice().onCancel}>
+                {(onCancel) => (
+                  <IconButton
+                    variant="ghost"
+                    size="sm"
+                    label="Cancel recording"
+                    disabled={props.disabled}
+                    onClick={() => onCancel()()}
+                    class="shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+                  >
+                    <IconX size={14} />
+                  </IconButton>
+                )}
+              </Show>
+              <IconButton
+                variant="destructive"
+                size="sm"
+                label="Stop recording"
+                aria-pressed="true"
+                disabled={props.disabled}
+                onClick={() => voice().onToggle()}
+                class="shrink-0 rounded-full"
+              >
+                <IconSquare size={14} />
+              </IconButton>
+            </div>
+          )}
         </Show>
       </div>
     </div>

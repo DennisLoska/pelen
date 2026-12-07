@@ -2,6 +2,7 @@ import { mergeHeaders, providerId } from "../config.js";
 import { PelenError } from "../errors.js";
 import { AnthropicMessagesTransport } from "../transports/anthropic-messages.js";
 import { OpenAIChatTransport } from "../transports/openai-chat.js";
+import type { ProviderRateLimits } from "../transports/rate-limits.js";
 import type { ProviderConfig, ProviderId, Route, Transport } from "../types.js";
 import { DEFAULT_ANTHROPIC_BASE_URL, anthropic } from "./anthropic.js";
 import { DEFAULT_LMSTUDIO_BASE_URL, lmstudio, openaiCompatible } from "./compatible.js";
@@ -53,6 +54,7 @@ export interface RuntimeProviderOptions {
    * when neither the request nor the provider config supplies a session.
    */
   readonly defaultSession?: string;
+  readonly onRateLimits?: (rateLimits: ProviderRateLimits) => void;
 }
 
 export function createRuntimeProvider(
@@ -90,6 +92,9 @@ export function createRuntimeProvider(
             ...(config.fetch !== undefined ? { fetch: config.fetch } : {}),
             ...(Object.keys(headers).length > 0 ? { headers } : {}),
             ...(config.models !== undefined ? { models: config.models } : {}),
+            ...(runtimeOptions?.onRateLimits !== undefined
+              ? { onRateLimits: runtimeOptions.onRateLimits }
+              : {}),
           });
         }
 
@@ -109,6 +114,9 @@ export function createRuntimeProvider(
             ...(config.fetch !== undefined ? { fetch: config.fetch } : {}),
             ...(Object.keys(headers).length > 0 ? { headers } : {}),
             ...(config.models !== undefined ? { models: config.models } : {}),
+            ...(runtimeOptions?.onRateLimits !== undefined
+              ? { onRateLimits: runtimeOptions.onRateLimits }
+              : {}),
           });
         }
 
@@ -126,6 +134,9 @@ export function createRuntimeProvider(
             ...(config.fetch !== undefined ? { fetch: config.fetch } : {}),
             ...(Object.keys(headers).length > 0 ? { headers } : {}),
             ...(config.models !== undefined ? { models: config.models } : {}),
+            ...(runtimeOptions?.onRateLimits !== undefined
+              ? { onRateLimits: runtimeOptions.onRateLimits }
+              : {}),
           });
         }
 
@@ -156,6 +167,9 @@ export function createRuntimeProvider(
               ...(Object.keys(headers).length > 0 ? { headers } : {}),
               ...(config.models !== undefined ? { models: config.models } : {}),
               providerKind: config.kind,
+              ...(runtimeOptions?.onRateLimits !== undefined
+                ? { onRateLimits: runtimeOptions.onRateLimits }
+                : {}),
             });
           }
 
@@ -166,6 +180,9 @@ export function createRuntimeProvider(
             ...(Object.keys(headers).length > 0 ? { headers } : {}),
             ...(config.models !== undefined ? { models: config.models } : {}),
             providerKind: config.kind,
+            ...(runtimeOptions?.onRateLimits !== undefined
+              ? { onRateLimits: runtimeOptions.onRateLimits }
+              : {}),
           });
         }
       }

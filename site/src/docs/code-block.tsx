@@ -1,5 +1,6 @@
+import { tokenizeCode, type SyntaxTokenType } from "pelen/chat";
 import { cn, IconButton, IconCheck, IconCopy } from "pelen/ui";
-import { Show, type JSX } from "solid-js";
+import { createMemo, For, Show, type JSX } from "solid-js";
 import { createCopyFeedback } from "../lib/site.js";
 
 export interface CodeBlockProps {
@@ -12,11 +13,20 @@ export interface CodeBlockProps {
   class?: string;
 }
 
-/** Styled code snippet with a header and a copy button. */
+function tokenVar(type: SyntaxTokenType): string {
+  return type === "plain" ? "var(--syn-fg)" : `var(--syn-${type})`;
+}
+
+/** Styled syntax-highlighted code snippet with a header and an icon copy button. */
 export function CodeBlock(props: CodeBlockProps): JSX.Element {
   const { copied, copy } = createCopyFeedback();
+  const tokens = createMemo(() => tokenizeCode(props.code, props.lang));
+
   return (
-    <div class={cn("overflow-hidden rounded-xl border border-border bg-surface", props.class)}>
+    <div
+      class={cn("overflow-hidden rounded-xl border border-border", props.class)}
+      style={{ "background-color": "var(--syn-bg)", color: "var(--syn-fg)" }}
+    >
       <div class="flex h-10 items-center justify-between border-b border-border bg-muted/40 pl-4 pr-1.5">
         <span class="font-mono text-xs text-muted-foreground">{props.title ?? props.lang ?? "code"}</span>
         <IconButton
@@ -30,8 +40,20 @@ export function CodeBlock(props: CodeBlockProps): JSX.Element {
           </Show>
         </IconButton>
       </div>
-      <pre class="overflow-x-auto p-4 font-mono text-[13px] leading-relaxed text-foreground">
-        <code>{props.code}</code>
+      <pre class="overflow-x-auto p-4 font-mono text-[13px] leading-relaxed">
+        <code class="block whitespace-pre" data-lang={props.lang || undefined}>
+          <For each={tokens()}>
+            {(tok) => (
+              <span
+                class={`syn-${tok.type}`}
+                data-token={tok.type}
+                style={{ color: tokenVar(tok.type) }}
+              >
+                {tok.value}
+              </span>
+            )}
+          </For>
+        </code>
       </pre>
     </div>
   );

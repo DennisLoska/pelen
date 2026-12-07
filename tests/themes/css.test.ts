@@ -69,8 +69,10 @@ describe("generated theme CSS", () => {
       expect(css).toContain(`--color-${token}: var(--${token});`);
     }
     expect(css).toContain("--radius-lg: var(--radius);");
+    expect(css).toContain("--shadow-sm: var(--elevation-sm);");
+    expect(css).toContain("--ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);");
     expect(css).toContain('--font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;');
-    expect(THEME_IDS.length).toBeGreaterThanOrEqual(13);
+    expect(THEME_IDS).toHaveLength(18);
   });
 
   it("matches the checked-in generated CSS", () => {

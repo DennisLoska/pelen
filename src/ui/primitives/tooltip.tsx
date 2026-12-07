@@ -60,7 +60,7 @@ export function TooltipContent(props: TooltipContentProps): JSX.Element {
     <KobalteTooltip.Portal>
       <KobalteTooltip.Content
         class={cn(
-          "z-50 overflow-hidden rounded-md border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-md",
+          "z-50 overflow-hidden rounded-md border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-md [transform-origin:var(--kb-popper-content-transform-origin)] data-[expanded]:animate-[pelen-pop-in_120ms_var(--ease-out-expo)] data-[closed]:animate-[pelen-pop-out_100ms_ease-in_forwards]",
           local.class,
         )}
         {...rest}

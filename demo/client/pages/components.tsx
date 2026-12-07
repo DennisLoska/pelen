@@ -9,6 +9,7 @@ import {
 } from "pelen/ui";
 import { createSignal, type ParentProps } from "solid-js";
 import { useDemoChat } from "../chat-context.js";
+import { aiSettingsClient } from "../trpc.js";
 
 function Sample(props: ParentProps<{ title: string; description?: string }>) {
   return <Card><CardHeader><CardTitle>{props.title}</CardTitle><CardDescription>{props.description}</CardDescription></CardHeader><CardContent class="space-y-4">{props.children}</CardContent></Card>;
@@ -74,7 +75,7 @@ export function Components() {
         <TabsContent value="primitives"><Primitives /></TabsContent>
         <TabsContent value="overlays"><Overlays /></TabsContent>
         <TabsContent value="chat"><ChatPanel class="h-[32rem]" variant="panel" title="Shared assistant" chat={context.chat} composer={context.composer} onSend={context.onSend} suggestions={["Explore chat components"]} /></TabsContent>
-        <TabsContent value="ai"><AiSettingsPanel endpoint="/api/ai/settings" /></TabsContent>
+        <TabsContent value="ai"><AiSettingsPanel client={aiSettingsClient} /></TabsContent>
       </Tabs>
     </div>
   );

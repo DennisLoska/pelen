@@ -1,0 +1,148 @@
+import { createMemo, Show, splitProps, type JSX } from "solid-js";
+import { formatGib, formatPercent, type SystemSnapshot } from "../../system/index.js";
+import { cn } from "../cn.js";
+import { IconMemory } from "../icons.js";
+import { Skeleton } from "../primitives/skeleton.js";
+import type { SystemTelemetryController } from "./create-system-telemetry.js";
+import {
+  HardwareCard,
+  ratioPercent,
+  resolveThresholdTone,
+  Sparkline,
+  toneBarClass,
+  toneTextClass,
+} from "./hardware-card.js";
+
+/** Props for {@link RamCard}. */
+export interface RamCardProps {
+  /** Reactive telemetry controller returned by {@link createSystemTelemetry}. */
+  telemetry?: SystemTelemetryController;
+  /** Direct {@link SystemSnapshot} (takes precedence over `telemetry`). */
+  snapshot?: SystemSnapshot;
+  /** Optional historical snapshots for the RAM usage sparkline. */
+  history?: readonly SystemSnapshot[];
+  /** Card title. @default "Memory" */
+  title?: string;
+  /** Additional classes merged onto the card container. */
+  class?: string;
+}
+
+function pctOf(part: number, total: number): number {
+  return ratioPercent(part, total);
+}
+
+/** Memory telemetry card displaying used/cached/swap breakdown, stacked bar, GiB readouts, and sparkline. */
+export function RamCard(props: RamCardProps): JSX.Element {
+  const [local] = splitProps(props, ["telemetry", "snapshot", "history", "title", "class"]);
+  const snap = createMemo(() => local.snapshot ?? local.telemetry?.snapshot());
+
+  const usedPercent = createMemo(() => {
+    const s = snap();
+    return s ? pctOf(s.memory.usedBytes, s.memory.totalBytes) : 0;
+  });
+
+  const cachedPercent = createMemo(() => {
+    const s = snap();
+    if (!s) return 0;
+    const raw = pctOf(s.memory.cachedBytes, s.memory.totalBytes);
+    return Math.min(Math.max(0, 100 - usedPercent()), raw);
+  });
+
+  const swapPercent = createMemo(() => {
+    const s = snap();
+    return s ? pctOf(s.memory.swapUsedBytes, s.memory.swapTotalBytes) : 0;
+  });
+
+  const series = createMemo(() => {
+    const hist = local.history ?? local.telemetry?.history() ?? [];
+    if (hist.length > 0) return hist.map((s) => pctOf(s.memory.usedBytes, s.memory.totalBytes));
+    const current = snap();
+    return current ? [pctOf(current.memory.usedBytes, current.memory.totalBytes)] : [];
+  });
+
+  const tone = createMemo(() => (snap() ? resolveThresholdTone(usedPercent()) : "normal"));
+
+  return (
+    <HardwareCard
+      title={local.title ?? "Memory"}
+      icon={<IconMemory size={15} />}
+      badge={snap() ? formatPercent(usedPercent()) : undefined}
+      tone={tone()}
+      class={local.class}
+    >
+      <Show
+        when={snap()}
+        fallback={
+          <div class="flex flex-col gap-2">
+            <Skeleton class="h-7 w-36" />
+            <Skeleton class="h-9 w-full" />
+            <Skeleton class="h-3 w-full" />
+          </div>
+        }
+      >
+        {(s) => (
+          <>
+            <div class="flex items-baseline justify-between gap-2">
+              <span class={cn("font-mono text-2xl font-semibold tabular-nums", toneTextClass(tone()))}>
+                {formatPercent(usedPercent())}
+              </span>
+              <span class="text-xs text-muted-foreground">RAM</span>
+            </div>
+
+            <Sparkline values={series()} color="var(--chart-2)" />
+
+            <div class="flex flex-col gap-1.5">
+              <div
+                role="progressbar"
+                aria-label="Memory usage"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(usedPercent())}
+                class="flex h-2.5 w-full overflow-hidden rounded-full bg-muted"
+              >
+                <div
+                  class={cn("h-full transition-all", toneBarClass(tone(), "bg-[var(--chart-2)]"))}
+                  style={{ width: `${usedPercent().toFixed(1)}%` }}
+                />
+                <Show when={cachedPercent() > 0}>
+                  <div
+                    class="h-full bg-[var(--chart-3)] opacity-65 transition-all"
+                    style={{ width: `${cachedPercent().toFixed(1)}%` }}
+                  />
+                </Show>
+              </div>
+
+              <p class="font-mono text-xs tabular-nums text-muted-foreground">
+                {`${formatGib(s().memory.usedBytes)} / ${formatGib(s().memory.totalBytes)} · Cached ${formatGib(s().memory.cachedBytes)} · Free ${formatGib(s().memory.freeBytes)}`}
+              </p>
+            </div>
+
+            <Show when={s().memory.swapTotalBytes > 0}>
+              <div class="flex flex-col gap-1 border-t border-border/60 pt-2">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="text-muted-foreground">Swap</span>
+                  <span class="font-mono tabular-nums text-foreground">
+                    {formatGib(s().memory.swapUsedBytes)} / {formatGib(s().memory.swapTotalBytes)}
+                  </span>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-label="Swap memory usage"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(swapPercent())}
+                  class="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+                >
+                  <div
+                    class="h-full rounded-full bg-[var(--chart-4)] transition-all"
+                    style={{ width: `${swapPercent().toFixed(1)}%` }}
+                  />
+                </div>
+              </div>
+            </Show>
+          </>
+        )}
+      </Show>
+    </HardwareCard>
+  );
+}

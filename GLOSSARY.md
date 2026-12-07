@@ -126,7 +126,7 @@ _Considered_: Output strategy, schema mode, capability ladder.
 
 ### Entry Point
 
-A public subpath export of the `pelen` package (`pelen`, `pelen/ai`, `pelen/themes`, `pelen/chat`, `pelen/chat/server`, `pelen/ui`, `pelen/skills`).
+A public subpath export of the `pelen` package (`pelen`, `pelen/ai`, `pelen/themes`, `pelen/chat`, `pelen/chat/server`, `pelen/system`, `pelen/system/server`, `pelen/rpc`, `pelen/rpc/server`, `pelen/ui`, `pelen/skills`).
 
 _Considered_: Module, subpackage.
 
@@ -138,9 +138,15 @@ _Considered_: Extra, optional dependency.
 
 ### Theme
 
-One of Pelen's built-in palettes (`tokyo-night`, `rose-pine`, `catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `light`, `catppuccin-latte`, or `flexoki-light`): a complete assignment of color and styling values to every Semantic Token and Chart Token.
+One of Pelen's 18 built-in palettes across 3 core themes (`tokyo-night`, `rose-pine`, `light`), 10 Omarchy themes (`catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `catppuccin-latte`, `flexoki-light`), and 5 editorial themes (`gallery`, `white-cube`, `atelier`, `parchment`, `obsidian`): a complete assignment of color and styling values to every Semantic Token, Chart Token, Syntax Token, and elevation/motion token.
 
 _Considered_: Skin, palette.
+
+### Theme Group
+
+The curated category (`ThemeGroup`: `"core"`, `"omarchy"`, or `"editorial"`) assigned to each built-in Theme palette and exposed on `THEMES` / `PALETTES` for grouped presentation in `<ThemeSwitcher>`.
+
+_Considered_: Palette family, theme collection, theme tier.
 
 ### Theme Preference
 
@@ -180,7 +186,7 @@ _Considered_: Wire format, stream schema.
 
 ### Chat Event
 
-One typed JSON payload transmitted over a Chat Protocol SSE stream (`session`, `status`, `delta`, `reasoning`, `tool_call`, `tool_result`, `done`, `aborted`, `error`).
+One typed JSON payload transmitted over a Chat Protocol SSE stream (`session`, `status`, `delta`, `reasoning`, `tool_call`, `tool_result`, `media`, `done`, `aborted`, `error`).
 
 _Considered_: Frame, chunk.
 
@@ -192,7 +198,7 @@ _Considered_: Conversation, thread.
 
 ### Chat Session Store
 
-The database-agnostic persistence seam (`ChatSessionStore`) for creating, loading, appending, truncating, and listing Chat Sessions.
+The database-agnostic persistence seam (`ChatSessionStore`) for creating, loading, appending, truncating, listing, and deleting Chat Sessions.
 
 _Considered_: Chat repository, history store.
 
@@ -202,11 +208,23 @@ The server-side seam (`RouterStreamAdapter`) through which the Tool Loop streams
 
 _Considered_: Model driver, stream bridge.
 
+### Chat Engine
+
+The transport-neutral server runtime (`ChatEngine`, created by `createChatEngine`) that manages principal-scoped Chat Sessions, per-session concurrency locks, persistence, and bounded Tool Loop streaming over a `pelen/ai` Router.
+
+_Considered_: Chat runtime, turn runner, chat service.
+
 ### Chat Handler
 
 A Fetch-standard `(req: Request) => Promise<Response>` server function that streams Chat Events from a `pelen/ai` Router with a bounded Tool Loop.
 
 _Considered_: Chat endpoint, chat controller.
+
+### Chat Sessions Handler
+
+A Fetch-standard `(req: Request) => Promise<Response>` server function (`createChatSessionsHandler`) exposing principal-scoped session listing, loading, and deletion over a Chat Session Store.
+
+_Considered_: Sessions endpoint, history handler, session REST controller.
 
 ### Chat Transport
 
@@ -231,6 +249,18 @@ _Considered_: Agent loop.
 A serializable server-to-client snapshot (`AiSettingsSnapshot`) describing the effective provider/model route, active Model Override, fallback Ladder, provider availability/cooldown states, available model catalog, and Quick Picks. Optional `effectiveStatus` describes the effective route’s own quota scope (or the pinned route when it is unavailable and `effective` is null), rather than the provider’s default model.
 
 _Considered_: AI config payload, router status snapshot.
+
+### AI Settings Service
+
+The transport-neutral server interface (`AiSettingsService`, created by `createAiSettingsService`) for reading sanitized AI Settings Snapshots and validating, persisting, or resetting Model Overrides.
+
+_Considered_: AI config service, override manager.
+
+### AI Settings Client
+
+The client-side interface (`AiSettingsClient`) for reading, saving, and resetting AI settings via `AiSettingsSnapshot` (`get`, `save`, `reset`).
+
+_Considered_: AI config client, settings adapter.
 
 ### Model Override
 
@@ -286,8 +316,122 @@ The single-row message input (`<ChatComposer>`) combining attachment upload, aut
 
 _Considered_: Input bar, prompt box.
 
+### Voice Recorder
+
+The reactive browser microphone controller (`VoiceRecorder`, created by `createVoiceRecorder`) capturing audio via `MediaRecorder` and live waveform levels via `AnalyserNode` (with a simulated-waveform fallback) for `<ChatComposer>`.
+
+_Considered_: Audio recorder, mic controller, dictation hook.
+
 ### Agent Skill
 
 A structured Markdown skill document shipped under `skills/` and exported via `pelen/skills` that teaches AI coding agents how to install and compose `pelen`.
 
 _Considered_: Prompt pack, agent guide.
+
+### Syntax Token
+
+One of the semantic code-highlighting CSS custom properties (`--syn-keyword`, `--syn-string`, and peers) derived for every Theme so fenced code blocks adapt automatically across light and dark palettes.
+
+_Considered_: Highlight token, code color token.
+
+### Media Part
+
+A structured `UiMessagePart` (`type: "media"`) and matching `ChatEvent` representing a validated `image`, `video`, or `audio` item rendered inline in chat or inside `<ImageViewer>`.
+
+_Considered_: Asset part, attachment block, rich media chunk.
+
+### Activity Indicator
+
+The calm live status surface (`<ChatActivityIndicator>`) showing the assistant's current human-readable step during a turn while keeping detailed tool records behind an optional disclosure.
+
+_Considered_: Tool status bar, thinking banner, live step pill.
+
+### System Snapshot
+
+A point-in-time `SystemSnapshot` payload describing host CPU, GPU, memory, and disk capacity and I/O telemetry collected through a System Probe.
+
+_Considered_: Hardware stats, host metrics, telemetry frame.
+
+### System Probe
+
+The server-side interface (`SystemProbe`) responsible for sampling host hardware metrics behind a replaceable seam.
+
+_Considered_: Hardware collector, OS sampler, metrics provider.
+
+### System Sampler
+
+The server-side coordinator (`SystemSampler`, created by `createSystemSampler`) that coalesces concurrent callers onto a single in-flight System Probe execution and caches snapshots within `minIntervalMs`.
+
+_Considered_: Metrics cache, probe coalescer, telemetry scheduler.
+
+### System Telemetry Client
+
+The isomorphic client interface (`SystemTelemetryClient`, e.g., `sseSystemTelemetryClient`) for fetching single System Snapshots and consuming live SSE telemetry streams.
+
+_Considered_: Telemetry adapter, metrics client, system stream client.
+
+### Usage Ledger
+
+The database-agnostic interface (`UsageLedger`, with in-memory default `memoryUsageLedger`) recording per-provider token counts and estimated spend (`UsageRecord`). Provider Rate Limits are tracked separately by the `Router`.
+
+_Considered_: Cost tracker, spend store, billing ledger.
+
+### Budget Policy
+
+A spend-cap configuration (`BudgetPolicy`: `providerCapsUsd`, `totalCapUsd`, and `mode` of `"warn"` or `"enforce"`) evaluated against a Usage Ledger via `evaluateProviderBudget` before routing requests.
+
+_Considered_: Spend cap, quota budget, cost guard.
+
+### Provider Rate Limits
+
+Normalized rate-limit and remaining-capacity metadata (`ProviderRateLimits`, parsed from HTTP response headers via `parseRateLimitHeaders`) capturing request/token limits, remaining allowances, and reset timestamps per provider.
+
+_Considered_: Quota headers, rate-limit telemetry, upstream limits.
+
+### Defined Tool
+
+A schema-validated, typed server tool (`DefinedTool`, created via `defineTool` in `pelen/ai` or `zodChatTool` in `pelen/rpc/server`) pairing a JSON Schema, runtime input validator, optional `activityLabel`, and `execute` handler that may return plain data or `toolMediaResult` Media Parts.
+
+_Considered_: Typed tool, schema tool, agent tool.
+
+### Prompt Template
+
+A Markdown document with YAML frontmatter parsed and rendered safely without dynamic code evaluation to produce structured system prompts.
+
+_Considered_: System playbook, prompt file, instruction template.
+
+### Guardrail
+
+A composable `input`, `output`, or `tool` policy check returning `allow`, `transform`, or `block` around model turns.
+
+_Considered_: Safety filter, content middleware, policy hook.
+
+### Agent Definition
+
+A declarative server-side bundle (`AgentDefinition`, created via `defineAgent`) combining a Prompt Template, typed tools (`defineTool`), Guardrails, and routing preferences.
+
+_Considered_: Assistant config, agent blueprint, workflow spec.
+
+### Sequence Card
+
+An event-driven vertical or horizontal step-progress component (`<SequenceCard>`) displaying status tones, connectors, metric chips, and tabular elapsed clocks from a `SequenceSnapshot`.
+
+_Considered_: Timeline card, pipeline stepper, progress card.
+
+### Icon Catalog
+
+The curated registry (`ICON_CATALOG`) of built-in geometric SolidJS icons exported from `pelen/ui`, pairing each icon component with its name, category, and search tags. Distinct from the AI model `Catalog`.
+
+_Considered_: Icon registry, icon manifest, glyph list.
+
+### RPC Router
+
+A typed tRPC v11 procedure router (`PelenRouter`, composed via `createPelenRouter`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, and `createSystemTrpcRouter` in `pelen/rpc/server`) that dispatches typed client calls to Pelen services. Distinct from `pelen/ai`'s LLM `Router`.
+
+_Considered_: tRPC router, API router, procedure tree.
+
+### RPC Fetch Handler
+
+A Fetch-standard `(req: Request) => Promise<Response>` server adapter (`createPelenFetchHandler`, and its Hono wrapper `createHonoTrpcRoute`) that serves an RPC Router with pre-parse `maxBodyBytes` enforcement, sanitized errors, and `cache-control: no-store`.
+
+_Considered_: tRPC handler, RPC adapter, Fetch endpoint.

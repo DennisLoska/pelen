@@ -385,5 +385,131 @@
     "description": "Provider readiness list in ladder order with ready, cooldown, and unconfigured badges, cooldown expiry times, and a Refresh button.",
     "usage": "import { ProviderStatusList } from \"pelen/ui\";\n\nexport function Providers() {\n  return (\n    <ProviderStatusList\n      ladder={[\"anthropic\", \"openai\"]}\n      providers={[\n        { id: \"anthropic\", label: \"Anthropic\", state: \"ready\", ladderIndex: 0 },\n        { id: \"openai\", label: \"OpenAI\", state: \"cooldown\", cooldownUntil: new Date(Date.now() + 600_000).toISOString(), ladderIndex: 1 },\n      ]}\n      onRefresh={() => console.log(\"refresh\")}\n    />\n  );\n}",
     "propsInterface": "ProviderStatusListProps"
+  },
+  {
+    "slug": "code-block",
+    "name": "CodeBlock",
+    "export": "CodeBlock",
+    "category": "primitives",
+    "description": "Syntax-highlighted code block powered by pelen/chat tokenizeCode and --syn-* theme tokens, with optional line numbers, filename header, and copy button.",
+    "usage": "import { CodeBlock } from \"pelen/ui\";\n\nexport function Snippet() {\n  return (\n    <CodeBlock\n      language=\"ts\"\n      filename=\"router.ts\"\n      showLineNumbers\n      code={`import { anthropic, pelen } from \"pelen/ai\";\\nexport const router = pelen().use(anthropic({ defaultModel: \"claude-sonnet-4-5\" })).build();`}\n    />\n  );\n}",
+    "propsInterface": "CodeBlockProps"
+  },
+  {
+    "slug": "data-table",
+    "name": "DataTable",
+    "export": "DataTable",
+    "category": "primitives",
+    "description": "Responsive, sortable, searchable data table built on Table primitives with density toggle, sticky header, skeleton loading, and mobile card stacking.",
+    "usage": "import { DataTable, type DataTableColumn } from \"pelen/ui\";\n\ninterface ModelRow { id: string; provider: string; latencyMs: number }\n\nconst columns: DataTableColumn<ModelRow>[] = [\n  { key: \"id\", header: \"Model\", sortable: true },\n  { key: \"provider\", header: \"Provider\", sortable: true },\n  { key: \"latencyMs\", header: \"Latency\", align: \"right\", sortable: true, cell: (r) => `${r.latencyMs} ms` },\n];\n\nexport function ModelsTable() {\n  return (\n    <DataTable\n      rows={[{ id: \"claude-sonnet-4-5\", provider: \"anthropic\", latencyMs: 420 }]}\n      columns={columns}\n      getRowId={(row) => row.id}\n      searchable\n      densityToggle\n    />\n  );\n}",
+    "propsInterface": "DataTableProps"
+  },
+  {
+    "slug": "sequence-card",
+    "name": "SequenceCard",
+    "export": "SequenceCard",
+    "category": "primitives",
+    "description": "Vertical or horizontal pipeline and workflow sequence card with 8 semantic tones, collapsible stage groups, metric chips, and a live elapsed timer.",
+    "usage": "import { SequenceCard, type SequenceSnapshot } from \"pelen/ui\";\n\nconst snapshot: SequenceSnapshot = {\n  title: \"Release pipeline\",\n  status: \"ok\",\n  durationMs: 42_000,\n  steps: [\n    { id: \"build\", label: \"Build package\", tone: \"ok\", durationMs: 14_000 },\n    { id: \"test\", label: \"Run Vitest\", tone: \"ok\", durationMs: 28_000 },\n  ],\n};\n\nexport function Pipeline() {\n  return <SequenceCard snapshot={snapshot} />;\n}",
+    "propsInterface": "SequenceCardProps"
+  },
+  {
+    "slug": "audio-player",
+    "name": "AudioPlayer",
+    "export": "AudioPlayer",
+    "category": "media",
+    "description": "Accessible waveform audio player with play/pause, scrubbing, playback rate cycling, mute toggle, and safeMediaUrl validation.",
+    "usage": "import { AudioPlayer } from \"pelen/ui\";\n\nexport function VoiceClip() {\n  return (\n    <AudioPlayer\n      src=\"/audio/narration.wav\"\n      title=\"Scene 01 narration\"\n      subtitle=\"48 kHz · stereo\"\n      durationSec={18}\n    />\n  );\n}",
+    "propsInterface": "AudioPlayerProps"
+  },
+  {
+    "slug": "image-viewer",
+    "name": "ImageViewer",
+    "export": "ImageViewer",
+    "category": "media",
+    "description": "Accessible modal image lightbox with keyboard navigation, 1x/2x zoom, metadata pills, download link, and automatic safeMediaUrl filtering.",
+    "usage": "import { createSignal } from \"solid-js\";\nimport { Button, ImageViewer } from \"pelen/ui\";\n\nexport function LightboxDemo() {\n  const [open, setOpen] = createSignal(false);\n  return (\n    <>\n      <Button variant=\"outline\" onClick={() => setOpen(true)}>Open viewer</Button>\n      <ImageViewer\n        open={open()}\n        onOpenChange={setOpen}\n        images={[{ url: \"/images/render-01.png\", title: \"Key frame 01\", meta: [\"16:9\", \"PNG\"] }]}\n      />\n    </>\n  );\n}",
+    "propsInterface": "ImageViewerProps"
+  },
+  {
+    "slug": "media-card",
+    "name": "MediaCard",
+    "export": "MediaCard",
+    "category": "media",
+    "description": "4:3 media preview card for image, video, and audio assets with selection checkboxes, metadata badges, and safe URL validation.",
+    "usage": "import { MediaCard } from \"pelen/ui\";\n\nexport function RenderTile() {\n  return (\n    <MediaCard\n      item={{\n        id: \"asset-1\",\n        kind: \"image\",\n        url: \"/images/render-01.png\",\n        title: \"Studio still 01\",\n        meta: { ratio: \"4:3\", format: \"PNG\" },\n      }}\n    />\n  );\n}",
+    "propsInterface": "MediaCardProps"
+  },
+  {
+    "slug": "asset-grid",
+    "name": "AssetGrid",
+    "export": "AssetGrid",
+    "category": "media",
+    "description": "Responsive gallery grid of MediaCards with multi-select support, custom card actions, empty state, and built-in ImageViewer lightbox.",
+    "usage": "import { AssetGrid, type MediaCardItem } from \"pelen/ui\";\n\nconst items: MediaCardItem[] = [\n  { id: \"a1\", kind: \"image\", url: \"/images/frame-01.png\", title: \"Frame 01\" },\n  { id: \"a2\", kind: \"audio\", url: \"/audio/take-01.wav\", title: \"Voice take\", durationSec: 12 },\n];\n\nexport function Gallery() {\n  return <AssetGrid items={items} />;\n}",
+    "propsInterface": "AssetGridProps"
+  },
+  {
+    "slug": "chat-activity-indicator",
+    "name": "ChatActivityIndicator",
+    "export": "ChatActivityIndicator",
+    "category": "chat",
+    "description": "Calm live streaming activity indicator showing active tool progress with a pulsing dot and a collapsible disclosure for completed tool steps.",
+    "usage": "import { ChatActivityIndicator } from \"pelen/ui\";\n\nexport function Activity() {\n  return (\n    <ChatActivityIndicator\n      streaming\n      label=\"Synthesizing answer…\"\n      steps={[\n        { type: \"tool\", id: \"t1\", name: \"search_docs\", args: { query: \"themes\" }, status: \"done\", summary: \"4 hits\" },\n        { type: \"tool\", id: \"t2\", name: \"fetch_metrics\", args: { scope: \"host\" }, status: \"running\", activityLabel: \"Reading telemetry…\" },\n      ]}\n    />\n  );\n}",
+    "propsInterface": "ChatActivityIndicatorProps"
+  },
+  {
+    "slug": "system-status-strip",
+    "name": "SystemStatusStrip",
+    "export": "SystemStatusStrip",
+    "category": "system",
+    "description": "Compact or full-bar live hardware telemetry strip displaying CPU, RAM, optional GPU, and Disk I/O with threshold-aware semantic tones.",
+    "usage": "import { SystemStatusStrip, createSystemTelemetry } from \"pelen/ui\";\nimport { sseSystemTelemetryClient } from \"pelen/system\";\n\nexport function TelemetryBar() {\n  const telemetry = createSystemTelemetry({\n    client: sseSystemTelemetryClient(\"/api/system/stream\"),\n  });\n  return <SystemStatusStrip telemetry={telemetry} variant=\"bar\" />;\n}",
+    "propsInterface": "SystemStatusStripProps"
+  },
+  {
+    "slug": "hardware-card",
+    "name": "HardwareCard",
+    "export": "HardwareCard",
+    "category": "system",
+    "description": "Shared card frame with icon, title, subtitle, threshold badge, and Sparkline companion used by CpuCard, GpuCard, RamCard, and DiskCard.",
+    "usage": "import { HardwareCard, IconServer, Sparkline } from \"pelen/ui\";\n\nexport function ClusterCard() {\n  return (\n    <HardwareCard title=\"Inference node\" subtitle=\"us-east-1\" icon={<IconServer size={15} />} badge=\"42°C\">\n      <Sparkline values={[22, 34, 41, 38, 46, 52]} />\n    </HardwareCard>\n  );\n}",
+    "propsInterface": "HardwareCardProps"
+  },
+  {
+    "slug": "cpu-card",
+    "name": "CpuCard",
+    "export": "CpuCard",
+    "category": "system",
+    "description": "CPU telemetry card displaying aggregate utilization, sparkline history, per-core bars, load averages, model name, and package temperature.",
+    "usage": "import { CpuCard } from \"pelen/ui\";\nimport type { SystemSnapshot } from \"pelen/system\";\n\nexport function CpuOverview(props: { snapshot: SystemSnapshot }) {\n  return <CpuCard snapshot={props.snapshot} />;\n}",
+    "propsInterface": "CpuCardProps"
+  },
+  {
+    "slug": "gpu-card",
+    "name": "GpuCard",
+    "export": "GpuCard",
+    "category": "system",
+    "description": "GPU telemetry card showing per-GPU utilization, sparkline, VRAM progress bar, temperature, power draw, and fan speed.",
+    "usage": "import { GpuCard } from \"pelen/ui\";\nimport type { SystemSnapshot } from \"pelen/system\";\n\nexport function GpuOverview(props: { snapshot: SystemSnapshot }) {\n  return <GpuCard snapshot={props.snapshot} />;\n}",
+    "propsInterface": "GpuCardProps"
+  },
+  {
+    "slug": "ram-card",
+    "name": "RamCard",
+    "export": "RamCard",
+    "category": "system",
+    "description": "Memory telemetry card rendering used, cached, free, and swap breakdown with a stacked progress bar, GiB readouts, and sparkline.",
+    "usage": "import { RamCard } from \"pelen/ui\";\nimport type { SystemSnapshot } from \"pelen/system\";\n\nexport function RamOverview(props: { snapshot: SystemSnapshot }) {\n  return <RamCard snapshot={props.snapshot} />;\n}",
+    "propsInterface": "RamCardProps"
+  },
+  {
+    "slug": "disk-card",
+    "name": "DiskCard",
+    "export": "DiskCard",
+    "category": "system",
+    "description": "Storage telemetry card rendering per-mount capacity bars, available GiB, read/write throughput, and IOPS badges.",
+    "usage": "import { DiskCard } from \"pelen/ui\";\nimport type { SystemSnapshot } from \"pelen/system\";\n\nexport function StorageOverview(props: { snapshot: SystemSnapshot }) {\n  return <DiskCard snapshot={props.snapshot} />;\n}",
+    "propsInterface": "DiskCardProps"
   }
 ]

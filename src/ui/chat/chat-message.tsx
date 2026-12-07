@@ -1,23 +1,34 @@
-import { createSignal, For, Match, onCleanup, Show, Switch, type JSX } from "solid-js";
-import { messageText, type TextPart, type UiMessage } from "../../chat/index.js";
+import { createMemo, createSignal, For, Match, onCleanup, Show, Switch, type JSX } from "solid-js";
+import { messageText, type TextPart, type ToolPart, type UiMessage } from "../../chat/index.js";
 import { cn } from "../cn.js";
-import { IconAlert, IconCheck, IconCopy, IconPaperclip, IconRefresh } from "../icons.js";
+import { IconAlert, IconCheck, IconCopy, IconRefresh } from "../icons.js";
+import { AudioPlayer } from "../media/audio-player.js";
+import { ImageViewer, type ImageViewerItem } from "../media/image-viewer.js";
 import { Alert, AlertDescription } from "../primitives/alert.js";
 import { Button } from "../primitives/button.js";
-import { Spinner } from "../primitives/spinner.js";
+import {
+  groupAssistantParts,
+  type GroupedAssistantSegment,
+} from "./assistant-segments.js";
+import { ChatActivityIndicator } from "./chat-activity-indicator.js";
+import { AssistantImageGallery, UserAttachmentList } from "./chat-media.js";
 import { Markdown } from "./markdown.js";
 import { ToolCallPill } from "./tool-call-pill.js";
 
 /** Props for {@link ChatMessage}. */
 export interface ChatMessageProps {
-  /** Chat message to render (user bubble or assistant turn with text, reasoning, and tool parts). */
+  /** Chat message to render (user bubble or assistant turn with text, reasoning, media, and tool parts). */
   message: UiMessage;
-  /** Shows a "Retry" button on retryable errors; called with the message id. */
+  /** Shows a "Retry" button on retryable errors and a regenerate action on completed turns; called with the message id. */
   onRetry?: (id: string) => void;
   /** Called with the message text after "Copy message" writes it to the clipboard. */
   onCopy?: (text: string) => void;
   /** Overrides rendering of assistant text parts (defaults to {@link Markdown}). */
   renderContent?: (part: TextPart, message: UiMessage) => JSX.Element;
+  /** When `true`, renders raw {@link ToolCallPill} cards inline instead of folding them behind {@link ChatActivityIndicator}. @default false */
+  showToolDetails?: boolean;
+  /** Live human-readable activity label displayed in {@link ChatActivityIndicator} while streaming. */
+  activityLabel?: string;
   /** Additional classes merged onto the root element. */
   class?: string;
 }
@@ -25,6 +36,7 @@ export interface ChatMessageProps {
 const COPIED_RESET_MS = 1500;
 
 function UserMessage(props: ChatMessageProps): JSX.Element {
+  const text = (): string => messageText(props.message);
   return (
     <div
       data-role="user"
@@ -33,20 +45,11 @@ function UserMessage(props: ChatMessageProps): JSX.Element {
         props.class,
       )}
     >
-      <p class="whitespace-pre-wrap break-words">{messageText(props.message)}</p>
-      <Show when={(props.message.attachments?.length ?? 0) > 0}>
-        <ul class="mt-1.5 flex flex-wrap gap-1" aria-label="Attachments">
-          <For each={props.message.attachments}>
-            {(att) => (
-              <li class="inline-flex max-w-[200px] items-center gap-1 rounded-md bg-primary-foreground/15 px-1.5 py-0.5 text-xs">
-                <IconPaperclip size={12} />
-                <span class="truncate" title={att.name}>
-                  {att.name}
-                </span>
-              </li>
-            )}
-          </For>
-        </ul>
+      <Show when={text().length > 0}>
+        <p class="whitespace-pre-wrap break-words">{text()}</p>
+      </Show>
+      <Show when={props.message.attachments && props.message.attachments.length > 0 ? props.message.attachments : undefined}>
+        {(attachments) => <UserAttachmentList attachments={attachments()} />}
       </Show>
     </div>
   );
@@ -54,13 +57,39 @@ function UserMessage(props: ChatMessageProps): JSX.Element {
 
 function AssistantMessage(props: ChatMessageProps): JSX.Element {
   const [copied, setCopied] = createSignal(false);
+  const [viewerOpen, setViewerOpen] = createSignal(false);
+  const [viewerImages, setViewerImages] = createSignal<readonly ImageViewerItem[]>([]);
+  const [viewerIndex, setViewerIndex] = createSignal(0);
+
   let resetTimer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
   onCleanup(() => {
     disposed = true;
     clearTimeout(resetTimer);
   });
+
   const text = (): string => messageText(props.message);
+  const isStreaming = (): boolean => props.message.status === "streaming";
+  const toolParts = createMemo<readonly ToolPart[]>(() =>
+    props.message.parts.filter((part): part is ToolPart => part.type === "tool"),
+  );
+  let prevMessageId: string | undefined;
+  const segments = createMemo<GroupedAssistantSegment[]>((prev) => {
+    const currentId = props.message.id;
+    const reusable = prevMessageId === currentId ? prev : undefined;
+    prevMessageId = currentId;
+    return groupAssistantParts(props.message.parts, Boolean(props.showToolDetails), reusable);
+  });
+
+  const openViewer = (images: readonly ImageViewerItem[], index: number): void => {
+    setViewerImages(images);
+    setViewerIndex(index);
+    setViewerOpen(true);
+  };
+
+  const handleMarkdownImageClick = (url: string, alt: string): void => {
+    openViewer([{ url, alt }], 0);
+  };
 
   // Reports the copy and shows feedback only once the clipboard write succeeded.
   const copy = async (): Promise<void> => {
@@ -87,40 +116,91 @@ function AssistantMessage(props: ChatMessageProps): JSX.Element {
     resetTimer = setTimeout(() => setCopied(false), COPIED_RESET_MS);
   };
 
+  const showCalmIndicator = (): boolean =>
+    !props.showToolDetails && (isStreaming() || toolParts().length > 0);
+
   return (
-    <div data-role="assistant" class={cn("flex w-full flex-col gap-1.5 text-sm text-foreground", props.class)}>
-      <For each={props.message.parts}>
-        {(part) => (
+    <div
+      data-role="assistant"
+      class={cn("group flex w-full flex-col gap-1.5 text-sm text-foreground", props.class)}
+    >
+      <Show when={showCalmIndicator()}>
+        <ChatActivityIndicator
+          streaming={isStreaming()}
+          {...(props.activityLabel !== undefined ? { label: props.activityLabel } : {})}
+          steps={toolParts()}
+        />
+      </Show>
+
+      <Show when={props.showToolDetails && isStreaming() && props.message.parts.length === 0}>
+        <ChatActivityIndicator
+          streaming
+          {...(props.activityLabel !== undefined ? { label: props.activityLabel } : {})}
+          steps={[]}
+        />
+      </Show>
+
+      <Show when={isStreaming() && props.message.parts.length === 0 && !props.activityLabel}>
+        <span class="sr-only">Assistant is thinking</span>
+      </Show>
+
+      <For each={segments()}>
+        {(segment) => (
           <Switch>
-            <Match when={part.type === "text" ? part : undefined}>
-              {(textPart) =>
+            <Match when={segment.type === "text" ? segment : undefined}>
+              {(seg) =>
                 props.renderContent ? (
-                  props.renderContent(textPart(), props.message)
+                  props.renderContent(seg().part, props.message)
                 ) : (
-                  <Markdown text={textPart().text} />
+                  <Markdown text={seg().part.text} onImageClick={handleMarkdownImageClick} />
                 )
               }
             </Match>
-            <Match when={part.type === "reasoning" ? part : undefined}>
-              {(reasoning) => (
+            <Match when={segment.type === "reasoning" ? segment : undefined}>
+              {(seg) => (
                 <details class="rounded-md border border-border bg-muted/50 px-2 py-1 text-xs text-muted-foreground">
                   <summary class="cursor-pointer select-none">Reasoning</summary>
-                  <p class="mt-1 whitespace-pre-wrap">{reasoning().text}</p>
+                  <p class="mt-1 whitespace-pre-wrap">{seg().part.text}</p>
                 </details>
               )}
             </Match>
-            <Match when={part.type === "tool" ? part : undefined}>
-              {(tool) => <ToolCallPill part={tool()} />}
+            <Match when={segment.type === "tool" ? segment : undefined}>
+              {(seg) => <ToolCallPill part={seg().part} />}
+            </Match>
+            <Match when={segment.type === "image-group" ? segment : undefined}>
+              {(seg) => <AssistantImageGallery items={seg().items} onOpen={openViewer} />}
+            </Match>
+            <Match when={segment.type === "video" ? segment : undefined}>
+              {(seg) => (
+                <video
+                  src={seg().src}
+                  controls
+                  playsinline
+                  preload="metadata"
+                  poster={seg().poster}
+                  aria-label={seg().part.title ?? seg().part.alt ?? "Video"}
+                  class="max-h-80 w-full rounded-lg border border-border bg-black/10"
+                />
+              )}
+            </Match>
+            <Match when={segment.type === "audio" ? segment : undefined}>
+              {(seg) => (
+                <AudioPlayer
+                  src={seg().src}
+                  variant="inline"
+                  {...(seg().part.title !== undefined ? { title: seg().part.title } : {})}
+                  {...(seg().part.durationSec !== undefined ? { durationSec: seg().part.durationSec } : {})}
+                />
+              )}
             </Match>
           </Switch>
         )}
       </For>
-      <Show when={props.message.status === "streaming" && props.message.parts.length === 0}>
-        <Spinner size={14} label="Assistant is thinking" class="self-start text-muted-foreground" />
-      </Show>
+
       <Show when={props.message.status === "aborted"}>
         <p class="text-xs italic text-muted-foreground">Stopped</p>
       </Show>
+
       <Show when={props.message.error}>
         {(error) => (
           <Alert variant="destructive">
@@ -139,29 +219,52 @@ function AssistantMessage(props: ChatMessageProps): JSX.Element {
           </Alert>
         )}
       </Show>
-      <Show when={props.message.status !== "streaming" && text().length > 0}>
-        <div class="flex items-center gap-1 text-muted-foreground">
+
+      <Show when={!isStreaming() && text().length > 0}>
+        <div class="flex items-center gap-1 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
           <button
             type="button"
             aria-label="Copy message"
             data-copied={copied() ? "true" : undefined}
             onClick={() => void copy()}
-            class="inline-flex size-7 items-center justify-center rounded-md hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            class="inline-flex size-7 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Show when={copied()} fallback={<IconCopy size={14} />}>
               <IconCheck size={14} />
             </Show>
           </button>
+          <Show when={props.onRetry}>
+            {(onRetry) => (
+              <button
+                type="button"
+                aria-label="Regenerate response"
+                onClick={() => onRetry()(props.message.id)}
+                class="inline-flex size-7 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <IconRefresh size={14} />
+              </button>
+            )}
+          </Show>
           <span class="sr-only" aria-live="polite">
             {copied() ? "Copied" : ""}
           </span>
         </div>
       </Show>
+
+      <Show when={viewerImages().length > 0}>
+        <ImageViewer
+          open={viewerOpen()}
+          onOpenChange={setViewerOpen}
+          images={viewerImages()}
+          index={viewerIndex()}
+          onIndexChange={setViewerIndex}
+        />
+      </Show>
     </div>
   );
 }
 
-/** One chat turn: a right-aligned user bubble or an assistant message with markdown, reasoning, tools and errors. */
+/** One chat turn: a right-aligned user bubble or an assistant message with markdown, media, reasoning, calm activity indicator, and errors. */
 export function ChatMessage(props: ChatMessageProps): JSX.Element {
   return (
     <Show when={props.message.role === "user"} fallback={<AssistantMessage {...props} />}>

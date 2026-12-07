@@ -60,12 +60,16 @@ const contrastPairs = [
 ] as const;
 
 describe("theme palettes", () => {
-  it("exports at least 13 supported theme ids and metadata", () => {
-    expect(THEME_IDS.length).toBeGreaterThanOrEqual(13);
-    expect(THEMES).toHaveLength(THEME_IDS.length);
-    for (const id of expectedCoreAndOmarchy) {
-      expect(THEME_IDS).toContain(id);
-    }
+  it("exports all 18 supported theme ids and metadata (3 core + 10 Omarchy + 5 editorial)", () => {
+    expect(THEME_IDS).toEqual([
+      ...expectedCoreAndOmarchy,
+      "gallery",
+      "white-cube",
+      "atelier",
+      "parchment",
+      "obsidian",
+    ]);
+    expect(THEMES).toHaveLength(18);
     for (const theme of THEMES) {
       expect(theme.swatches).toEqual([
         PALETTES[theme.id].colors.background,
@@ -76,16 +80,17 @@ describe("theme palettes", () => {
     }
   });
 
-  it("defines all semantic and chart tokens as hex colors", () => {
+  it("defines all semantic and chart tokens as hex or OKLCH colors", () => {
+    const colorPattern = /^(#[0-9a-f]{6}|oklch\(.+\))$/i;
     expect(SEMANTIC_TOKENS).toHaveLength(26);
     expect(CHART_TOKENS).toEqual(Array.from({ length: 8 }, (_, i) => `chart-${i}`));
     for (const id of THEME_IDS) {
       const palette = PALETTES[id];
       for (const token of SEMANTIC_TOKENS) {
-        expect(palette.colors[token], `${id}.${token}`).toMatch(/^#[0-9a-f]{6}$/i);
+        expect(palette.colors[token], `${id}.${token}`).toMatch(colorPattern);
       }
       expect(palette.charts).toHaveLength(8);
-      for (const color of palette.charts) expect(color).toMatch(/^#[0-9a-f]{6}$/i);
+      for (const color of palette.charts) expect(color).toMatch(colorPattern);
     }
   });
 

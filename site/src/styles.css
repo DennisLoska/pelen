@@ -25,12 +25,25 @@
 .doc-prose blockquote { border-left: 3px solid var(--border); padding-left: 1rem; color: var(--muted-foreground); }
 .doc-prose code { font-family: var(--font-mono); font-size: 0.85em; }
 .doc-prose :not(pre) > code { border-radius: 0.25rem; background: var(--muted); padding: 0.15em 0.35em; }
-.doc-prose pre { overflow-x: auto; padding: 1rem; line-height: 1.65; white-space: pre; background: var(--surface); }
-.doc-prose .doc-code { position: relative; margin: 1rem 0; overflow: hidden; border-radius: 0.75rem; border: 1px solid var(--border); padding-top: 2.3rem; background: var(--muted); }
-.doc-prose .doc-code-lang { position: absolute; left: 1rem; top: 0.5rem; font: 0.75rem var(--font-mono); color: var(--muted-foreground); }
-.doc-prose .doc-code-copy { position: absolute; right: 0.5rem; top: 0.35rem; border: 1px solid var(--border); border-radius: 0.375rem; padding: 0.15rem 0.6rem; font-size: 0.75rem; background: var(--background); }
-.doc-prose .doc-code-copy:hover { background: var(--accent); color: var(--accent-foreground); }
-.doc-prose .doc-code-copy:focus-visible { outline: 2px solid var(--ring); }
+.doc-prose pre { overflow-x: auto; padding: 1rem; line-height: 1.65; white-space: pre; background: var(--syn-bg, var(--surface)); color: var(--syn-fg, var(--foreground)); }
+.syn-plain { color: var(--syn-fg); }
+.syn-comment { color: var(--syn-comment); font-style: italic; }
+.syn-keyword { color: var(--syn-keyword); }
+.syn-string { color: var(--syn-string); }
+.syn-number { color: var(--syn-number); }
+.syn-function { color: var(--syn-function); }
+.syn-type { color: var(--syn-type); }
+.syn-operator { color: var(--syn-operator); }
+.syn-punctuation { color: var(--syn-punctuation); }
+.syn-tag { color: var(--syn-tag); }
+.syn-attr { color: var(--syn-attr); }
+.syn-diff-add { color: var(--syn-diff-add); }
+.syn-diff-del { color: var(--syn-diff-del); }
+.doc-prose .doc-code { position: relative; margin: 1rem 0; overflow: hidden; border-radius: 0.75rem; border: 1px solid var(--border); padding-top: 2.5rem; background: var(--muted); }
+.doc-prose .doc-code-lang { position: absolute; left: 1rem; top: 0.7rem; font: 0.75rem/1.1rem var(--font-mono); color: var(--muted-foreground); }
+.doc-prose .doc-code-copy { position: absolute; right: 0.375rem; top: 0.375rem; display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; border: 1px solid transparent; border-radius: 0.375rem; color: var(--muted-foreground); background: transparent; cursor: pointer; transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease; }
+.doc-prose .doc-code-copy:hover { background: var(--accent); color: var(--accent-foreground); border-color: var(--border); }
+.doc-prose .doc-code-copy:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .doc-prose .doc-table { overflow-x: auto; border: 1px solid var(--border); border-radius: 0.75rem; }
 .doc-prose table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
 .doc-prose th, .doc-prose td { padding: 0.65rem 0.85rem; border-bottom: 1px solid var(--border); vertical-align: top; text-align: left; }

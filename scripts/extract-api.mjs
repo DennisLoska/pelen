@@ -20,7 +20,19 @@ const generatedDir = resolve(repoRoot, "site/generated");
 const DEFAULT_SITE_URL = "https://dennisloska.github.io/pelen/";
 
 /** Fixed docs page order for llms.txt; any other `*.md` file follows alphabetically. */
-const DOC_ORDER = ["index", "getting-started", "themes", "ai", "chat", "components", "skills"];
+const DOC_ORDER = [
+  "index",
+  "getting-started",
+  "themes",
+  "icons",
+  "ai",
+  "agents",
+  "chat",
+  "system",
+  "rpc",
+  "components",
+  "skills",
+];
 
 /**
  * @param {string} markdown

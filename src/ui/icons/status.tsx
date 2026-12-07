@@ -1,0 +1,54 @@
+import { createIcon } from "./factory.js";
+
+export const IconCheck = createIcon("IconCheck", () => (
+  <polyline points="4.5 12.5 9.5 17.5 19.5 6.5" />
+));
+
+export const IconAlert = createIcon("IconAlert", () => (
+  <>
+    <path d="M10.45 4.4 3.55 17.4A1.75 1.75 0 0 0 5.1 20h13.8a1.75 1.75 0 0 0 1.55-2.6l-6.9-13a1.75 1.75 0 0 0-3.1 0Z" />
+    <line x1="12" y1="9.5" x2="12" y2="13.75" />
+    <circle cx="12" cy="16.75" r="0.65" />
+  </>
+));
+
+export const IconShield = createIcon("IconShield", () => (
+  <path d="M12 3.5 19.25 6.25v5.5c0 4.5-3.1 7.65-7.25 8.75-4.15-1.1-7.25-4.25-7.25-8.75v-5.5L12 3.5Z" />
+));
+
+export const IconInfo = createIcon("IconInfo", () => (
+  <>
+    <circle cx="12" cy="12" r="8.5" />
+    <line x1="12" y1="11.25" x2="12" y2="16.25" />
+    <circle cx="12" cy="8.25" r="0.65" />
+  </>
+));
+
+export const IconClock = createIcon("IconClock", () => (
+  <>
+    <circle cx="12" cy="12" r="8.5" />
+    <polyline points="12 7.25 12 12 15.5 14" />
+  </>
+));
+
+export const IconLock = createIcon("IconLock", () => (
+  <>
+    <rect x="5" y="10.5" width="14" height="9.5" rx="2" />
+    <path d="M8.25 10.5V7.75a3.75 3.75 0 0 1 7.5 0v2.75" />
+    <circle cx="12" cy="15.25" r="1" />
+  </>
+));
+
+export const IconEye = createIcon("IconEye", () => (
+  <>
+    <path d="M2.75 12s3.5-6 9.25-6 9.25 6 9.25 6-3.5 6-9.25 6-9.25-6-9.25-6Z" />
+    <circle cx="12" cy="12" r="2.75" />
+  </>
+));
+
+export const IconBell = createIcon("IconBell", () => (
+  <>
+    <path d="M6.5 10.25a5.5 5.5 0 0 1 11 0c0 4 1.75 5.5 2.25 6.25H4.25c0.5-0.75 2.25-2.25 2.25-6.25Z" />
+    <path d="M9.75 19.25a2.4 2.4 0 0 0 4.5 0" />
+  </>
+));

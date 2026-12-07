@@ -57,7 +57,7 @@ export function PopoverContent(props: PopoverContentProps): JSX.Element {
     <KobaltePopover.Portal>
       <KobaltePopover.Content
         class={cn(
-          "z-50 min-w-48 rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-md outline-none",
+          "z-50 min-w-48 rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-md outline-none [transform-origin:var(--kb-popper-content-transform-origin)] data-[expanded]:animate-[pelen-pop-in_150ms_var(--ease-out-expo)] data-[closed]:animate-[pelen-pop-out_120ms_ease-in_forwards]",
           local.class,
         )}
         {...rest}

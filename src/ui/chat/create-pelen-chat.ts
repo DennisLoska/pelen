@@ -39,6 +39,8 @@ export interface PelenChat {
   status: Accessor<ChatState["status"]>;
   /** Latest human-readable status label from `status` events while streaming. */
   statusLabel: Accessor<string | undefined>;
+  /** Latest human-readable activity label from `status` or `tool_call` events while streaming. */
+  activityLabel?: Accessor<string | undefined>;
   /** Active Chat Session id, if any. */
   sessionId: Accessor<string | undefined>;
   /** Sends a user message and streams the reply. Ignored while a reply is streaming. */
@@ -313,6 +315,7 @@ export function createPelenChat(opts: CreatePelenChatOptions): PelenChat {
     messages: () => state.messages,
     status: () => state.status,
     statusLabel: () => state.statusLabel,
+    activityLabel: () => state.activityLabel,
     sessionId: () => state.sessionId,
     send,
     stop,

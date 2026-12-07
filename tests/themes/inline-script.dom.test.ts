@@ -36,9 +36,10 @@ describe("theme pre-paint script", () => {
         new Function(THEME_INLINE_SCRIPT)();
         const preference = normalizeThemeValue(stored) ?? "system";
         const expected = resolveTheme(preference, dark);
+        const expectedScheme = PALETTES[expected].scheme;
         expect(document.documentElement.dataset.theme).toBe(expected);
-        expect(document.documentElement.classList.contains("dark")).toBe(PALETTES[expected].scheme === "dark");
-        expect(document.documentElement.style.colorScheme).toBe(PALETTES[expected].scheme);
+        expect(document.documentElement.classList.contains("dark")).toBe(expectedScheme === "dark");
+        expect(document.documentElement.style.colorScheme).toBe(expectedScheme);
       }
     },
   );

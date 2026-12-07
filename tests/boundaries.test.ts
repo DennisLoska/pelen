@@ -15,64 +15,140 @@ const collect = (dir: string, extensions: readonly string[] = [".ts", ".tsx"]): 
         : [];
   });
 const files = collect(resolve(root, "src"));
-type Area = "ai" | "themes" | "chat" | "chat/server" | "ui" | "skills" | "root";
+type Area =
+  | "ai"
+  | "themes"
+  | "chat"
+  | "chat/server"
+  | "system"
+  | "system/server"
+  | "rpc"
+  | "rpc/server"
+  | "ui"
+  | "skills"
+  | "root";
 const areaOf = (path: string): Area => {
   const rel = relative(resolve(root, "src"), path).replaceAll("\\", "/");
   if (rel === "index.ts") return "root";
   if (rel.startsWith("chat/server/")) return "chat/server";
+  if (rel.startsWith("system/server/")) return "system/server";
+  if (rel.startsWith("rpc/server/")) return "rpc/server";
   return rel.split("/")[0] as Area;
 };
-const importsOfSource = (fileName: string, content: string): string[] => {
+interface ImportDetail {
+  specifier: string;
+  typeOnly: boolean;
+}
+const importDetailsOfSource = (fileName: string, content: string): ImportDetail[] => {
   const source = ts.createSourceFile(fileName, content, ts.ScriptTarget.Latest, true);
-  const imports: string[] = [];
+  const imports: ImportDetail[] = [];
   const visit = (node: ts.Node) => {
-    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) imports.push(node.moduleSpecifier.text);
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+      const clause = node.importClause;
+      const allNamedTypeOnly =
+        clause !== undefined &&
+        clause.name === undefined &&
+        clause.namedBindings !== undefined &&
+        ts.isNamedImports(clause.namedBindings) &&
+        clause.namedBindings.elements.length > 0 &&
+        clause.namedBindings.elements.every((el) => el.isTypeOnly);
+      imports.push({
+        specifier: node.moduleSpecifier.text,
+        typeOnly: Boolean(clause?.isTypeOnly) || allNamedTypeOnly,
+      });
+    }
+    if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+      const allNamedTypeOnly =
+        node.exportClause !== undefined &&
+        ts.isNamedExports(node.exportClause) &&
+        node.exportClause.elements.length > 0 &&
+        node.exportClause.elements.every((el) => el.isTypeOnly);
+      imports.push({
+        specifier: node.moduleSpecifier.text,
+        typeOnly: Boolean(node.isTypeOnly) || allNamedTypeOnly,
+      });
+    }
     if (
       ts.isCallExpression(node) &&
       node.expression.kind === ts.SyntaxKind.ImportKeyword &&
       node.arguments[0] &&
       (ts.isStringLiteral(node.arguments[0]) || ts.isNoSubstitutionTemplateLiteral(node.arguments[0]))
     ) {
-      imports.push(node.arguments[0].text);
+      imports.push({ specifier: node.arguments[0].text, typeOnly: false });
     }
-    if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) imports.push(node.argument.literal.text);
-    if (ts.isExternalModuleReference(node) && ts.isStringLiteral(node.expression)) imports.push(node.expression.text);
+    if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) {
+      imports.push({ specifier: node.argument.literal.text, typeOnly: true });
+    }
+    if (ts.isExternalModuleReference(node) && ts.isStringLiteral(node.expression)) {
+      imports.push({ specifier: node.expression.text, typeOnly: false });
+    }
     ts.forEachChild(node, visit);
   };
   visit(source);
   return imports;
 };
+const importsOfSource = (fileName: string, content: string): string[] =>
+  importDetailsOfSource(fileName, content).map((entry) => entry.specifier);
 const importsOf = (path: string): string[] => importsOfSource(path, readFileSync(path, "utf8"));
+const importDetailsOf = (path: string): ImportDetail[] =>
+  importDetailsOfSource(path, readFileSync(path, "utf8"));
 const resolveInternal = (from: string, specifier: string): Area | undefined => {
   if (!specifier.startsWith(".")) return undefined;
   const target = resolve(dirname(from), specifier.replace(/\.js$/, ".ts").replace(/\.jsx$/, ".tsx"));
   return areaOf(target);
 };
-const bareAllowed: Record<Area, (name: string) => boolean> = {
+const bareAllowed: Record<Area, (name: string, typeOnly: boolean) => boolean> = {
   ai: (name) => name === "openai" || name.startsWith("openai/") || name.startsWith("node:"),
   themes: () => false,
   chat: () => false,
   "chat/server": (name) => name.startsWith("node:"),
+  system: () => false,
+  "system/server": (name) => name.startsWith("node:"),
+  rpc: (name, typeOnly) =>
+    name === "zod" ||
+    name.startsWith("zod/") ||
+    name === "@trpc/client" ||
+    name.startsWith("@trpc/client/") ||
+    (typeOnly && name === "@trpc/server"),
+  "rpc/server": (name) =>
+    name === "zod" ||
+    name.startsWith("zod/") ||
+    name === "@trpc/server" ||
+    name.startsWith("@trpc/server/") ||
+    name.startsWith("node:"),
   ui: (name) => ["solid-js", "solid-js/web", "solid-js/store", "@kobalte/core", "clsx", "tailwind-merge", "class-variance-authority"].some((allowed) => name === allowed || (allowed === "@kobalte/core" && name.startsWith(`${allowed}/`))),
   skills: (name) => name.startsWith("node:"),
   root: () => false,
 };
 const internalAllowed: Record<Area, Area[]> = {
-  ai: ["ai"], themes: ["themes"], chat: ["chat"], "chat/server": ["chat", "chat/server", "ai"], ui: ["ui", "themes", "chat"], skills: ["skills"], root: ["ai"],
+  ai: ["ai"],
+  themes: ["themes"],
+  chat: ["chat"],
+  "chat/server": ["chat", "chat/server", "ai"],
+  system: ["system"],
+  "system/server": ["system", "system/server"],
+  rpc: ["rpc", "chat", "system", "themes"],
+  "rpc/server": ["rpc", "rpc/server", "chat", "chat/server", "ai", "system", "system/server"],
+  ui: ["ui", "themes", "chat", "system"],
+  skills: ["skills"],
+  root: ["ai"],
 };
+
+const FORBIDDEN_RPC_CLIENT_SPECIFIER =
+  /^(?:node:|(?:@trpc\/server|openai|pelen\/ai|pelen\/(?:chat|system|rpc)\/server)(?:\/|$))/;
 
 describe("module boundaries", () => {
   it("keeps source imports within the allowed dependency matrix", () => {
     for (const file of files) {
       const area = areaOf(file);
-      for (const specifier of importsOf(file)) {
+      for (const { specifier, typeOnly } of importDetailsOf(file)) {
         const target = resolveInternal(file, specifier);
         if (target) {
           expect(internalAllowed[area], `${relative(root, file)} -> ${specifier}`).toContain(target);
-          if (area === "ui" && (target === "themes" || target === "chat")) expect(specifier).toMatch(/\/(?:themes|chat)\/index\.js$/);
+          if (area === "ui" && (target === "themes" || target === "chat" || target === "system")) expect(specifier).toMatch(/\/(?:themes|chat|system)\/index\.js$/);
           if (area === "root") expect(specifier).toBe("./ai/index.js");
         } else {
-          expect(bareAllowed[area](specifier), `${relative(root, file)} -> ${specifier}`).toBe(true);
+          expect(bareAllowed[area](specifier, typeOnly), `${relative(root, file)} -> ${specifier}`).toBe(true);
         }
       }
     }
@@ -156,6 +232,75 @@ describe("module boundaries", () => {
     const ui = readFileSync(resolve(root, "dist/ui/index.js"), "utf8");
     expect(ui).toMatch(/from\s*["']pelen\/themes["']/);
     expect(ui).toMatch(/from\s*["']pelen\/chat["']/);
+    expect(ui).toMatch(/from\s*["']pelen\/system["']/);
     expect(ui).not.toContain('localStorage.getItem("pelen-theme")');
+  });
+
+  it("keeps dist/rpc client free of server/ai/node/openai imports and keeps @trpc/zod confined to dist/rpc", () => {
+    const distRoot = resolve(root, "dist");
+    const allDistFiles = collect(distRoot, [".js", ".d.ts"]);
+    let checkedRpcClientJs = 0;
+    let checkedNonRpcFiles = 0;
+
+    for (const file of allDistFiles) {
+      const rel = relative(distRoot, file).replaceAll("\\", "/");
+      const isRpcClient = rel.startsWith("rpc/") && !rel.startsWith("rpc/server/");
+      const isRpc = rel.startsWith("rpc/");
+
+      if (isRpcClient && file.endsWith(".js")) {
+        checkedRpcClientJs += 1;
+        for (const specifier of importsOf(file)) {
+          expect(specifier, `${rel} -> ${specifier}`).not.toMatch(FORBIDDEN_RPC_CLIENT_SPECIFIER);
+          if (specifier.startsWith(".")) {
+            const targetRel = relative(distRoot, resolve(dirname(file), specifier)).replaceAll(
+              "\\",
+              "/",
+            );
+            expect(targetRel, `${rel} -> ${specifier}`).not.toMatch(
+              /^(?:ai|rpc\/server|chat\/server|system\/server)(?:\/|$)/,
+            );
+          }
+        }
+      }
+
+      if (!isRpc) {
+        checkedNonRpcFiles += 1;
+        for (const specifier of importsOf(file)) {
+          expect(specifier, `${rel} -> ${specifier}`).not.toMatch(/^(?:@trpc|zod)(?:\/|$)/);
+        }
+      }
+    }
+
+    expect(checkedRpcClientJs).toBeGreaterThan(0);
+    expect(checkedNonRpcFiles).toBeGreaterThan(0);
+  });
+
+  it("matches node built-ins and server/ai specifiers in the forbidden RPC client pattern", () => {
+    for (const forbidden of [
+      "node:fs",
+      "node:crypto",
+      "@trpc/server",
+      "@trpc/server/adapters/fetch",
+      "openai",
+      "openai/resources",
+      "pelen/ai",
+      "pelen/chat/server",
+      "pelen/system/server",
+      "pelen/rpc/server",
+    ]) {
+      expect(forbidden, `${forbidden} should be forbidden`).toMatch(FORBIDDEN_RPC_CLIENT_SPECIFIER);
+    }
+
+    for (const allowed of [
+      "zod",
+      "zod/v4",
+      "@trpc/client",
+      "@trpc/client/links/httpBatchLink",
+      "pelen/chat",
+      "pelen/system",
+      "pelen/themes",
+    ]) {
+      expect(allowed, `${allowed} should be allowed`).not.toMatch(FORBIDDEN_RPC_CLIENT_SPECIFIER);
+    }
   });
 });

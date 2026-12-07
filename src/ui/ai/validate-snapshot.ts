@@ -1,0 +1,198 @@
+import type {
+  AiCapabilityTag,
+  AiCatalogModel,
+  AiModelOverride,
+  AiProviderRateLimits,
+  AiProviderStatus,
+  AiProviderUsage,
+  AiQuickPick,
+  AiSettingsSnapshot,
+} from "../../chat/index.js";
+
+const AI_CAPABILITY_TAGS: ReadonlySet<string> = new Set<AiCapabilityTag>([
+  "vision",
+  "tools",
+  "json",
+]);
+
+const AI_PROVIDER_STATES: ReadonlySet<string> = new Set<AiProviderStatus["state"]>([
+  "ready",
+  "cooldown",
+  "unconfigured",
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function isOptionalString(value: unknown): value is string | undefined {
+  return value === undefined || typeof value === "string";
+}
+
+const ISO_TIMESTAMP_RE =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/;
+
+function isIsoTimestamp(value: unknown): value is string {
+  if (typeof value !== "string") {
+    return false;
+  }
+  const match = ISO_TIMESTAMP_RE.exec(value);
+  if (!match) {
+    return false;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) {
+    return false;
+  }
+  if (match[7] !== undefined && match[8] !== undefined) {
+    const tzHour = Number(match[7]);
+    const tzMinute = Number(match[8]);
+    if (tzHour > 23 || tzMinute > 59) {
+      return false;
+    }
+  }
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return false;
+  }
+  return !Number.isNaN(Date.parse(value));
+}
+
+function isCapabilityList(value: unknown): value is AiCapabilityTag[] {
+  return (
+    Array.isArray(value) &&
+    value.every((tag) => typeof tag === "string" && AI_CAPABILITY_TAGS.has(tag))
+  );
+}
+
+function isModelOverride(value: unknown): value is AiModelOverride {
+  return isRecord(value) && isNonEmptyString(value.provider) && isNonEmptyString(value.model);
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function isOptionalFiniteNumber(value: unknown): value is number | undefined {
+  return value === undefined || isFiniteNumber(value);
+}
+
+function isProviderUsage(value: unknown): value is AiProviderUsage {
+  return (
+    isRecord(value) &&
+    isFiniteNumber(value.requests) &&
+    isFiniteNumber(value.inputTokens) &&
+    isFiniteNumber(value.outputTokens) &&
+    isFiniteNumber(value.estimatedCostUsd) &&
+    isOptionalFiniteNumber(value.capUsd) &&
+    isOptionalFiniteNumber(value.utilization) &&
+    (value.exceeded === undefined || typeof value.exceeded === "boolean")
+  );
+}
+
+function isProviderRateLimits(value: unknown): value is AiProviderRateLimits {
+  return (
+    isRecord(value) &&
+    isOptionalFiniteNumber(value.limitRequests) &&
+    isOptionalFiniteNumber(value.remainingRequests) &&
+    isOptionalString(value.resetRequests) &&
+    isOptionalFiniteNumber(value.limitTokens) &&
+    isOptionalFiniteNumber(value.remainingTokens) &&
+    isOptionalString(value.resetTokens) &&
+    isOptionalString(value.resetAt) &&
+    isOptionalFiniteNumber(value.remainingCredits) &&
+    isOptionalFiniteNumber(value.balanceUsd) &&
+    isOptionalString(value.updatedAt)
+  );
+}
+
+function isProviderStatus(value: unknown): value is AiProviderStatus {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    isOptionalString(value.label) &&
+    typeof value.state === "string" &&
+    AI_PROVIDER_STATES.has(value.state) &&
+    (value.cooldownUntil === undefined || isIsoTimestamp(value.cooldownUntil)) &&
+    (value.ladderIndex === undefined || isFiniteNumber(value.ladderIndex)) &&
+    (value.usage === undefined || isProviderUsage(value.usage)) &&
+    (value.rateLimits === undefined || isProviderRateLimits(value.rateLimits))
+  );
+}
+
+function isEffectiveStatus(
+  value: unknown,
+): value is NonNullable<AiSettingsSnapshot["effectiveStatus"]> {
+  if (!isRecord(value)) return false;
+  const proto = Object.getPrototypeOf(value) as { constructor?: unknown } | null;
+  const plain =
+    proto === null ||
+    (Object.getPrototypeOf(proto) === null &&
+      typeof proto.constructor === "function" &&
+      Function.prototype.toString.call(proto.constructor) ===
+        Function.prototype.toString.call(Object));
+  return (
+    plain &&
+    typeof value.state === "string" &&
+    AI_PROVIDER_STATES.has(value.state) &&
+    (value.cooldownUntil === undefined || isIsoTimestamp(value.cooldownUntil))
+  );
+}
+
+function isCatalogModel(value: unknown): value is AiCatalogModel {
+  return (
+    isRecord(value) &&
+    typeof value.provider === "string" &&
+    typeof value.model === "string" &&
+    isOptionalString(value.label) &&
+    isCapabilityList(value.capabilities)
+  );
+}
+
+function isQuickPick(value: unknown): value is AiQuickPick {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.label === "string" &&
+    isOptionalString(value.description) &&
+    typeof value.provider === "string" &&
+    typeof value.model === "string" &&
+    (value.capabilities === undefined || isCapabilityList(value.capabilities))
+  );
+}
+
+/** Validates an untrusted payload against the {@link AiSettingsSnapshot} contract. */
+export function isAiSettingsSnapshot(value: unknown): value is AiSettingsSnapshot {
+  if (!isRecord(value)) {
+    return false;
+  }
+  return (
+    (value.source === "override" || value.source === "defaults") &&
+    (value.effective === null || isModelOverride(value.effective)) &&
+    (value.effectiveStatus === undefined || isEffectiveStatus(value.effectiveStatus)) &&
+    (value.override === null || isModelOverride(value.override)) &&
+    Array.isArray(value.ladder) &&
+    value.ladder.every((item) => typeof item === "string") &&
+    Array.isArray(value.providers) &&
+    value.providers.every(isProviderStatus) &&
+    Array.isArray(value.catalog) &&
+    value.catalog.every(isCatalogModel) &&
+    Array.isArray(value.quickPicks) &&
+    value.quickPicks.every(isQuickPick) &&
+    isIsoTimestamp(value.updatedAt)
+  );
+}

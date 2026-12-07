@@ -5,6 +5,7 @@ import type {
   ChatFinishReason,
   ChatRouteInfo,
   ChatUsage,
+  MediaPart,
   UiMessage,
   UiMessagePart,
 } from "./protocol.js";
@@ -18,6 +19,7 @@ export interface ChatState {
   /** Id of the assistant message currently being streamed; cleared on terminal events. */
   activeMessageId?: string;
   statusLabel?: string;
+  activityLabel?: string;
   route?: ChatRouteInfo;
   usage?: ChatUsage;
   finishReason?: ChatFinishReason;
@@ -37,10 +39,24 @@ export type ChatAction =
   | { type: "truncate_from"; messageId: string }
   | { type: "load"; sessionId?: string; messages: UiMessage[] };
 
+function cloneMediaPart(part: MediaPart): MediaPart {
+  return {
+    ...part,
+    ...(part.meta !== undefined ? { meta: { ...part.meta } } : {}),
+  };
+}
+
+function clonePart(part: UiMessagePart): UiMessagePart {
+  if (part.type === "media") {
+    return cloneMediaPart(part);
+  }
+  return { ...part };
+}
+
 function cloneMessage(message: UiMessage): UiMessage {
   return {
     ...message,
-    parts: message.parts.map((part) => ({ ...part })),
+    parts: message.parts.map(clonePart),
     ...(message.attachments !== undefined
       ? { attachments: message.attachments.map((attachment) => ({ ...attachment })) }
       : {}),
@@ -114,12 +130,16 @@ function appendStreamPart(
     ...target,
     parts: nextParts,
   };
-  return {
+  const next: ChatState = {
     ...state,
     messages,
     status: "streaming",
     activeMessageId: target.id,
   };
+  if (kind === "text") {
+    delete next.activityLabel;
+  }
+  return next;
 }
 
 function withoutActive(state: ChatState): ChatState {
@@ -154,12 +174,14 @@ function abortCurrent(state: ChatState): ChatState {
           parts: failRunningTools(target.parts),
         })
       : state.messages;
-  return {
+  const next: ChatState = {
     ...withoutActive(state),
     messages,
     status: "idle",
     statusLabel: undefined,
   };
+  delete next.activityLabel;
+  return next;
 }
 
 export function reduceChat(
@@ -185,6 +207,7 @@ export function reduceChat(
         status: "streaming",
       };
       delete next.statusLabel;
+      delete next.activityLabel;
       delete next.error;
       delete next.route;
       delete next.usage;
@@ -236,9 +259,30 @@ export function reduceChat(
             id: input.id,
             name: input.name,
             args: input.args,
+            ...(input.activityLabel !== undefined ? { activityLabel: input.activityLabel } : {}),
             status: "running",
           },
         ],
+      };
+      const next: ChatState = {
+        ...state,
+        messages,
+        status: "streaming",
+        activeMessageId: target.id,
+      };
+      if (input.activityLabel !== undefined) {
+        next.activityLabel = input.activityLabel;
+      } else {
+        delete next.activityLabel;
+      }
+      return next;
+    }
+
+    case "media": {
+      const { messages, target, index } = ensureStreamingAssistant(state.messages, now);
+      messages[index] = {
+        ...target,
+        parts: [...target.parts, cloneMediaPart(input.media)],
       };
       return {
         ...state,
@@ -280,19 +324,36 @@ export function reduceChat(
           { ...msg, parts: nextParts },
           ...state.messages.slice(i + 1),
         ];
-        return {
+        let nextActivityLabel: string | undefined;
+        for (let p = nextParts.length - 1; p >= 0; p -= 1) {
+          const part = nextParts[p];
+          if (part && part.type === "tool" && part.status === "running") {
+            nextActivityLabel = part.activityLabel;
+            break;
+          }
+        }
+        const next: ChatState = {
           ...state,
           messages: nextMessages,
         };
+        if (nextActivityLabel !== undefined) {
+          next.activityLabel = nextActivityLabel;
+        } else {
+          delete next.activityLabel;
+        }
+        return next;
       }
       return state;
     }
 
-    case "status":
+    case "status": {
+      const label = input.label ?? input.phase;
       return {
         ...state,
-        statusLabel: input.label ?? input.phase,
+        statusLabel: label,
+        activityLabel: label,
       };
+    }
 
     case "done": {
       const targetIndex = resolveTerminalTargetIndex(state);
@@ -312,6 +373,7 @@ export function reduceChat(
         statusLabel: undefined,
         finishReason: input.finishReason,
       };
+      delete next.activityLabel;
       if (input.route !== undefined) {
         next.route = { ...input.route };
       } else {
@@ -356,13 +418,15 @@ export function reduceChat(
                 createdAt: now ?? Date.now(),
               },
             ];
-      return {
+      const next: ChatState = {
         ...withoutActive(state),
         messages,
         status: "error",
         statusLabel: undefined,
         error,
       };
+      delete next.activityLabel;
+      return next;
     }
 
     case "truncate_from": {
@@ -377,6 +441,7 @@ export function reduceChat(
         status: "idle",
       };
       delete next.statusLabel;
+      delete next.activityLabel;
       delete next.error;
       if (
         next.activeMessageId !== undefined &&

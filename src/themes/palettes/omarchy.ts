@@ -411,6 +411,14 @@ export const OMARCHY_PALETTES: Readonly<Record<OmarchyThemeId, ThemePalette<Omar
       "#179299",
       "#fe640b",
     ],
+    syntax: {
+      keyword: "#7e2ce6",
+      number: "#925408",
+      function: "#1458e0",
+      tag: "#c80d35",
+      attr: "#925408",
+      "diff-del": "#c80d35",
+    },
   },
   "flexoki-light": {
     id: "flexoki-light",

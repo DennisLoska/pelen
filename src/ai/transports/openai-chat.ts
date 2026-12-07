@@ -55,6 +55,8 @@ import {
   hasOpenCodeGoMissingSessionEnvelope,
   withOpenCodeGoEnvelopeInspection,
 } from "./opencode-go-envelope.js";
+import { parseRateLimitHeaders } from "./rate-limits.js";
+import type { ProviderRateLimits, RateLimitHeadersInput } from "./rate-limits.js";
 
 export interface OpenAIChatTransportOptions {
   apiKey: string;
@@ -64,6 +66,7 @@ export interface OpenAIChatTransportOptions {
   models?: readonly ModelDefinition[];
   /** Actual provider kind, enabling exact provider-specific error codes. */
   providerKind?: TransportProviderKind;
+  onRateLimits?: (rateLimits: ProviderRateLimits) => void;
 }
 
 const TRANSPORT_BLOCKED_HEADERS = new Set(["authorization", "x-api-key", "api-key", "__proto__"]);
@@ -634,9 +637,11 @@ export class OpenAIChatTransport implements Transport {
   private readonly client: OpenAI;
   private readonly modelsById: ReadonlyMap<string, ModelDefinition>;
   private readonly providerKind: TransportProviderKind | undefined;
+  private readonly onRateLimits: ((rateLimits: ProviderRateLimits) => void) | undefined;
 
   constructor(options: OpenAIChatTransportOptions) {
     this.providerKind = options.providerKind;
+    this.onRateLimits = options.onRateLimits;
     const defaultHeaders = sanitizeHeaders(options.headers, TRANSPORT_BLOCKED_HEADERS);
     this.modelsById = new Map(
       (options.models ?? []).map((model) => [model.id, snapshotModel(model)]),
@@ -790,6 +795,26 @@ export class OpenAIChatTransport implements Transport {
     };
   }
 
+  private reportRateLimits(headers: RateLimitHeadersInput): void {
+    if (this.onRateLimits === undefined) {
+      return;
+    }
+    try {
+      const parsed = parseRateLimitHeaders(headers);
+      if (parsed !== undefined) {
+        this.onRateLimits(parsed);
+      }
+    } catch {
+      // Rate-limit parsing and callbacks must never disrupt transport execution.
+    }
+  }
+
+  private reportErrorRateLimits(error: unknown): void {
+    if (error instanceof APIError) {
+      this.reportRateLimits(error.headers);
+    }
+  }
+
   async complete(transportRequest: TransportRequest): Promise<Completion> {
     const { route, request, signal } = transportRequest;
     if (signal.aborted) {
@@ -801,16 +826,23 @@ export class OpenAIChatTransport implements Transport {
     const nonStreamingParams: ChatCompletionCreateParamsNonStreaming = params;
 
     try {
-      const response = await this.client.chat.completions.create(nonStreamingParams, options);
+      const { data: response, response: httpResponse } = await this.client.chat.completions
+        .create(nonStreamingParams, options)
+        .withResponse();
+      this.reportRateLimits(httpResponse.headers);
       return this.normalizeCompletion(response, route, request.reasoning ?? "preserve");
     } catch (error) {
+      this.reportErrorRateLimits(error);
       if (sentPromptCacheKey && isPromptCacheKeyRejection(error, signal, this.providerKind)) {
         const retryBuild = this.buildBaseParams(route, request, false);
         const retryParams: ChatCompletionCreateParamsNonStreaming = retryBuild.params;
         try {
-          const retryResponse = await this.client.chat.completions.create(retryParams, options);
+          const { data: retryResponse, response: retryHttpResponse } =
+            await this.client.chat.completions.create(retryParams, options).withResponse();
+          this.reportRateLimits(retryHttpResponse.headers);
           return this.normalizeCompletion(retryResponse, route, request.reasoning ?? "preserve");
         } catch (retryError) {
+          this.reportErrorRateLimits(retryError);
           throw mapTransportError(retryError, route, signal, this.providerKind);
         }
       }
@@ -835,8 +867,13 @@ export class OpenAIChatTransport implements Transport {
 
     let sdkStream: Stream<ChatCompletionChunk>;
     try {
-      sdkStream = await this.client.chat.completions.create(streamingParams, options);
+      const { data, response: httpResponse } = await this.client.chat.completions
+        .create(streamingParams, options)
+        .withResponse();
+      this.reportRateLimits(httpResponse.headers);
+      sdkStream = data;
     } catch (error) {
+      this.reportErrorRateLimits(error);
       if (sentPromptCacheKey && isPromptCacheKeyRejection(error, signal, this.providerKind)) {
         const retryBuild = this.buildBaseParams(route, request, false);
         const retryParams: ChatCompletionCreateParamsStreaming = {
@@ -845,8 +882,12 @@ export class OpenAIChatTransport implements Transport {
           stream_options: { include_usage: true },
         };
         try {
-          sdkStream = await this.client.chat.completions.create(retryParams, options);
+          const { data: retryData, response: retryHttpResponse } =
+            await this.client.chat.completions.create(retryParams, options).withResponse();
+          this.reportRateLimits(retryHttpResponse.headers);
+          sdkStream = retryData;
         } catch (retryError) {
+          this.reportErrorRateLimits(retryError);
           throw mapTransportError(retryError, route, signal, this.providerKind);
         }
       } else {

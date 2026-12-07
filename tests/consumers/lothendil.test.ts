@@ -1,6 +1,7 @@
-import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { readdir, readFile } from "node:fs/promises";
+import { relative, resolve } from "node:path";
 
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -93,19 +94,92 @@ function buildLothendilRouter(fetchImpl: typeof globalThis.fetch) {
   });
 }
 
+async function collectFiles(dir: string, extensions: readonly string[]): Promise<string[]> {
+  const entries = await readdir(dir, { withFileTypes: true });
+  const collected: string[] = [];
+  for (const entry of entries) {
+    const fullPath = resolve(dir, entry.name);
+    if (entry.isDirectory()) {
+      collected.push(...(await collectFiles(fullPath, extensions)));
+    } else if (extensions.some((ext) => entry.name.endsWith(ext))) {
+      collected.push(fullPath);
+    }
+  }
+  return collected;
+}
+
+function extractImportSpecifiers(fileName: string, content: string): string[] {
+  const source = ts.createSourceFile(fileName, content, ts.ScriptTarget.Latest, true);
+  const specifiers: string[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+      specifiers.push(node.moduleSpecifier.text);
+    }
+    if (
+      ts.isExportDeclaration(node) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteral(node.moduleSpecifier)
+    ) {
+      specifiers.push(node.moduleSpecifier.text);
+    }
+    if (
+      ts.isCallExpression(node) &&
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(node.expression) && node.expression.text === "require")) &&
+      node.arguments[0] &&
+      (ts.isStringLiteral(node.arguments[0]) || ts.isNoSubstitutionTemplateLiteral(node.arguments[0]))
+    ) {
+      specifiers.push(node.arguments[0].text);
+    }
+    if (
+      ts.isImportTypeNode(node) &&
+      ts.isLiteralTypeNode(node.argument) &&
+      ts.isStringLiteral(node.argument.literal)
+    ) {
+      specifiers.push(node.argument.literal.text);
+    }
+    if (ts.isExternalModuleReference(node) && ts.isStringLiteral(node.expression)) {
+      specifiers.push(node.expression.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return specifiers;
+}
+
 describe("consumer contract: lothendil", () => {
   it("supports caller-owned sync and async validators without any schema-library dependency", async () => {
     const pkgRaw = await readFile(resolve(process.cwd(), "package.json"), "utf8");
     const pkg = JSON.parse(pkgRaw) as {
       dependencies?: Record<string, string>;
       peerDependencies?: Record<string, string>;
+      peerDependenciesMeta?: Record<string, { optional?: boolean }>;
     };
+    const requiredPeerDeps = Object.keys(pkg.peerDependencies ?? {}).filter(
+      (dep) => pkg.peerDependenciesMeta?.[dep]?.optional !== true,
+    );
     const runtimeDeps = [
       ...Object.keys(pkg.dependencies ?? {}),
-      ...Object.keys(pkg.peerDependencies ?? {}),
+      ...requiredPeerDeps,
     ];
-    for (const lib of ["zod", "valibot", "arktype", "ajv", "yup", "joi", "superstruct"]) {
+    const schemaLibs = ["zod", "valibot", "arktype", "ajv", "yup", "joi", "superstruct"] as const;
+    for (const lib of schemaLibs) {
       expect(runtimeDeps).not.toContain(lib);
+    }
+
+    const aiDistDir = resolve(process.cwd(), "dist/ai");
+    const aiDistFiles = await collectFiles(aiDistDir, [".js", ".d.ts"]);
+    expect(aiDistFiles.length).toBeGreaterThan(0);
+    for (const file of aiDistFiles) {
+      const content = await readFile(file, "utf8");
+      const rel = relative(aiDistDir, file).replaceAll("\\", "/");
+      for (const specifier of extractImportSpecifiers(file, content)) {
+        for (const lib of schemaLibs) {
+          expect(specifier === lib || specifier.startsWith(`${lib}/`), `${rel} -> ${specifier}`).toBe(
+            false,
+          );
+        }
+      }
     }
 
     const recording = createRecordingFetch([

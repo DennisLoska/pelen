@@ -1378,4 +1378,30 @@ describe("ModelPicker draft preservation and keyboard navigation", () => {
     expect(within(group).getByText("Dup First").closest('[role="radio"]')).toHaveAttribute("tabindex", "0");
     expect(within(group).getByText("Fast Default").closest('[role="radio"]')).toHaveAttribute("aria-checked", "false");
   });
+
+  it("calls globalThis.fetch with globalThis as its receiver when opts.fetch is omitted", async () => {
+    let boundToGlobalThis = false;
+    const strictFetch = function (this: unknown): Promise<Response> {
+      boundToGlobalThis = this === globalThis;
+      if (!boundToGlobalThis) {
+        return Promise.reject(new TypeError("Illegal invocation"));
+      }
+      return Promise.resolve(Response.json(defaultsSnapshot));
+    };
+    vi.stubGlobal("fetch", strictFetch);
+    try {
+      let dispose!: () => void;
+      const ctrl = createRoot((d) => {
+        dispose = d;
+        return createAiSettings({ endpoint: "/api/ai/settings" });
+      });
+      await ctrl.refresh();
+      expect(ctrl.snapshot()).toEqual(defaultsSnapshot);
+      expect(boundToGlobalThis).toBe(true);
+      expect(ctrl.error()).toBe(false);
+      dispose();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

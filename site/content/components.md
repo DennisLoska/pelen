@@ -1,6 +1,6 @@
 # Components
 
-`pelen/ui` is an accessible SolidJS 1.9 component kit built on `@kobalte/core` and Tailwind v4. Every component uses `pelen/themes` Semantic Tokens, so it looks right across all 13 built-in `pelen/themes` palettes without extra CSS.
+`pelen/ui` is an accessible SolidJS 1.9 component kit built on `@kobalte/core` and Tailwind v4. Every component uses `pelen/themes` Semantic Tokens, so it looks right across all 18 built-in `pelen/themes` palettes without extra CSS.
 
 ## Install
 
@@ -22,12 +22,14 @@ import { Button, Card, ChatPanel, AppShell } from "pelen/ui";
 
 ## Categories
 
-- **Primitives:** `Button`, `IconButton`, `Badge`, `Card`, `Input`, `Textarea`, `Label`, `Field`, `Select`, `Switch`, `Checkbox`, `Tabs`, `Dialog`, `Sheet`, `Popover`, `DropdownMenu`, `Tooltip`, `Toast` (`Toaster` + `toast()`), `Alert`, `EmptyState`, `Skeleton`, `Spinner`, `Separator`, `Table`, `Kbd`.
+- **Primitives:** `Button`, `IconButton`, `Badge`, `Card`, `Input`, `Textarea`, `Label`, `Field`, `Select`, `Switch`, `Checkbox`, `Tabs`, `Dialog`, `Sheet`, `Popover`, `DropdownMenu`, `Tooltip`, `Toast` (`Toaster` + `toast()`), `Alert`, `EmptyState`, `Skeleton`, `Spinner`, `Separator`, `Table`, `Kbd`, `CodeBlock`, `DataTable`, `SequenceCard`.
+- **Media:** `AudioPlayer`, `ImageViewer`, `MediaCard`, `AssetGrid`.
 - **Layout:** `ThemeSwitcher`, `AppShell`, `SidebarNav`, `MobileTopbar`, `PageHeader`.
-- **Chat:** `Markdown`, `ToolCallPill`, `AttachmentStrip`, `ChatComposer`, `ChatMessage`, `ChatThread`, `ChatSessionList`, `ChatPanel`, `ChatLauncher`, `ChatSidebar`, plus the `createPelenChat` controller.
+- **Chat:** `Markdown`, `ToolCallPill`, `ChatActivityIndicator`, `AttachmentStrip`, `ChatComposer`, `ChatMessage`, `ChatThread`, `ChatSessionList`, `ChatPanel`, `ChatLauncher`, `ChatSidebar`, plus the `createPelenChat` controller.
 - **AI Settings:** `AiSettingsPanel`, `ModelPicker`, `ProviderStatusList`, plus the `createAiSettings` controller.
+- **System Telemetry:** `SystemStatusStrip`, `HardwareCard`, `CpuCard`, `GpuCard`, `RamCard`, `DiskCard`, plus `Sparkline` and the `createSystemTelemetry` controller.
 
-Utilities: `cn()` (clsx + tailwind-merge), `createTheme()`, `buttonVariants`, `badgeVariants`, and a set of inline SVG icons (`IconCopy`, `IconMessage`, `IconSearch`, …).
+Utilities: `cn()` (clsx + tailwind-merge), `createTheme()`, `buttonVariants`, `badgeVariants`, and 68 original geometric SVG icons (`ICON_CATALOG`, `IconCopy`, `IconMessage`, `IconCpu`, …).
 
 ## Composition
 

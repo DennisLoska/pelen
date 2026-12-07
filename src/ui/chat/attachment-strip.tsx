@@ -1,6 +1,7 @@
-import { For, Show, type JSX } from "solid-js";
+import { For, Match, Show, Switch, type JSX } from "solid-js";
+import { safeMediaUrl } from "../../chat/index.js";
 import { cn } from "../cn.js";
-import { IconAlert, IconPaperclip, IconX } from "../icons.js";
+import { IconAlert, IconAudio, IconPaperclip, IconVideo, IconX } from "../icons.js";
 import { Spinner } from "../primitives/spinner.js";
 
 /** A file queued in the Chat Composer, shown in the {@link AttachmentStrip}. */
@@ -11,8 +12,10 @@ export interface ComposerAttachment {
   size: number;
   mimeType: string;
   status: "queued" | "uploading" | "ready" | "error";
-  /** Optional thumbnail URL (`blob:`, `data:image/…`, `http(s):`) for image attachments. */
+  /** Optional thumbnail URL (`blob:`, `data:image/…`, `http(s):`, `/…`) for image attachments. */
   previewUrl?: string;
+  /** Optional persisted or remote URL preserved into sent attachment references. */
+  url?: string;
 }
 
 /** Props for {@link AttachmentStrip}. */
@@ -43,16 +46,12 @@ export function formatBytes(bytes: number): string {
   return `${value.toFixed(1)} ${units[unit]}`;
 }
 
-/** Only image previews from local object URLs, inline images or http(s) are rendered. */
+/** Only image previews with validated safe URLs are rendered as thumbnails. */
 function safePreviewUrl(url: string | undefined, mimeType: string): string | undefined {
   if (url === undefined || !mimeType.startsWith("image/")) {
     return undefined;
   }
-  const trimmed = url.trim();
-  if (/^(?:blob:|https?:\/\/|data:image\/(?:png|jpe?g|gif|webp|avif);)/i.test(trimmed)) {
-    return trimmed;
-  }
-  return undefined;
+  return safeMediaUrl(url, { allowBlob: true, allowDataImage: true }) ?? undefined;
 }
 
 const STATUS_TEXT: Record<ComposerAttachment["status"], string> = {
@@ -62,13 +61,13 @@ const STATUS_TEXT: Record<ComposerAttachment["status"], string> = {
   error: "Upload failed",
 };
 
-/** Horizontal list of attachment chips with size, status and optional remove buttons. */
+/** Horizontal list of attachment chips with media-type distinction, size, status and optional remove buttons. */
 export function AttachmentStrip(props: AttachmentStripProps): JSX.Element {
   return (
     <ul class={cn("flex flex-wrap gap-1.5 px-1 pb-1.5", props.class)} aria-label="Attachments">
       <For each={props.attachments}>
         {(att) => {
-          const preview = () => safePreviewUrl(att.previewUrl, att.mimeType);
+          const preview = () => safePreviewUrl(att.previewUrl ?? att.url, att.mimeType);
           return (
             <li
               class={cn(
@@ -80,9 +79,17 @@ export function AttachmentStrip(props: AttachmentStripProps): JSX.Element {
               <Show
                 when={preview()}
                 fallback={
-                  <Show when={att.status === "error"} fallback={<IconPaperclip size={12} />}>
-                    <IconAlert size={12} />
-                  </Show>
+                  <Switch fallback={<IconPaperclip size={12} class="shrink-0" />}>
+                    <Match when={att.status === "error"}>
+                      <IconAlert size={12} class="shrink-0" />
+                    </Match>
+                    <Match when={att.mimeType.startsWith("video/")}>
+                      <IconVideo size={13} class="shrink-0 text-muted-foreground" />
+                    </Match>
+                    <Match when={att.mimeType.startsWith("audio/")}>
+                      <IconAudio size={13} class="shrink-0 text-muted-foreground" />
+                    </Match>
+                  </Switch>
                 }
               >
                 {(src) => <img src={src()} alt="" class="size-6 shrink-0 rounded object-cover" />}

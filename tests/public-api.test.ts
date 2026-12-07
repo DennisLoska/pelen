@@ -2,20 +2,169 @@ import { describe, expect, it } from "vitest";
 
 describe("public package API", () => {
   it("exports stable entrypoint surfaces", async () => {
-    const [root, ai, themes, chat, server, skills] = await Promise.all([
-      import("../dist/index.js"),
-      import("../dist/ai/index.js"),
-      import("../dist/themes/index.js"),
-      import("../dist/chat/index.js"),
-      import("../dist/chat/server/index.js"),
-      import("../dist/skills/index.js"),
-    ]);
-    for (const mod of [root, ai, themes, chat, server, skills]) expect(Object.keys(mod).sort()).toMatchSnapshot();
+    const [root, ai, themes, chat, chatServer, system, systemServer, rpc, rpcServer, skills] =
+      await Promise.all([
+        import("../dist/index.js"),
+        import("../dist/ai/index.js"),
+        import("../dist/themes/index.js"),
+        import("../dist/chat/index.js"),
+        import("../dist/chat/server/index.js"),
+        import("../dist/system/index.js"),
+        import("../dist/system/server/index.js"),
+        import("../dist/rpc/index.js"),
+        import("../dist/rpc/server/index.js"),
+        import("../dist/skills/index.js"),
+      ]);
+    for (const mod of [root, ai, themes, chat, chatServer, system, systemServer, rpc, rpcServer, skills]) {
+      expect(Object.keys(mod).sort()).toMatchSnapshot();
+    }
     expect(Object.keys(root).sort()).toEqual(Object.keys(ai).sort());
-    expect(Object.keys(ai)).toEqual(expect.arrayContaining(["pelen", "createRouter", "PelenError", "ModelNotAllowedError", "RoutesExhaustedError", "PELEN_VERSION", "PELEN_USER_AGENT", "anthropic", "openai", "opencodeGo", "custom", "openaiCompatible", "lmstudio", "fileCooldownStore", "memoryCooldownStore"]));
-    expect(Object.keys(themes)).toEqual(expect.arrayContaining(["THEMES", "THEME_IDS", "PALETTES", "SEMANTIC_TOKENS", "CHART_TOKENS", "TYPOGRAPHY", "initTheme", "setTheme", "getTheme", "subscribeTheme", "resolveTheme", "themeInlineScript", "THEME_INLINE_SCRIPT"]));
-    expect(Object.keys(chat)).toEqual(expect.arrayContaining(["encodeSSE", "createSSEParser", "parseChatEvent", "reduceChat", "initialChatState", "sseTransport", "scriptedTransport", "scriptedReply", "streamChat", "CHAT_PROTOCOL_HEADER", "CHAT_PROTOCOL_VERSION"]));
-    expect(Object.keys(server)).toEqual(expect.arrayContaining(["createSSEResponse", "createChatHandler", "createHonoChatRoute", "createAiSettingsHandler", "memorySessionStore", "toChatError", "SAFE_CHAT_ERROR_MESSAGES", "runToolLoop", "defaultRouterStreamAdapter"]));
+    expect(Object.keys(ai)).toEqual(
+      expect.arrayContaining([
+        "pelen",
+        "createRouter",
+        "PelenError",
+        "ModelNotAllowedError",
+        "RoutesExhaustedError",
+        "PELEN_VERSION",
+        "PELEN_USER_AGENT",
+        "anthropic",
+        "openai",
+        "opencodeGo",
+        "custom",
+        "openaiCompatible",
+        "lmstudio",
+        "fileCooldownStore",
+        "memoryCooldownStore",
+        "memoryUsageLedger",
+        "DEFAULT_MODEL_PRICING",
+        "estimateUsageCostUsd",
+        "evaluateProviderBudget",
+        "parseRateLimitHeaders",
+        "defineTool",
+        "isDefinedTool",
+        "toolMediaResult",
+        "isToolMediaResult",
+        "defineAgent",
+        "parsePromptMarkdown",
+        "renderPromptTemplate",
+        "loadPromptFile",
+        "loadPromptDir",
+        "maxLengthGuardrail",
+        "piiRedactGuardrail",
+        "stripThinkTagsGuardrail",
+        "toolAllowlistGuardrail",
+        "toolOutputCapGuardrail",
+        "blockedPatternsGuardrail",
+        "runInputGuardrails",
+        "runOutputGuardrails",
+        "runToolGuardrails",
+      ]),
+    );
+    expect(Object.keys(themes)).toEqual(
+      expect.arrayContaining([
+        "THEMES",
+        "THEME_IDS",
+        "PALETTES",
+        "SEMANTIC_TOKENS",
+        "CHART_TOKENS",
+        "SYNTAX_TOKENS",
+        "TYPOGRAPHY",
+        "initTheme",
+        "setTheme",
+        "getTheme",
+        "subscribeTheme",
+        "resolveTheme",
+        "themeInlineScript",
+        "THEME_INLINE_SCRIPT",
+      ]),
+    );
+    expect(themes.THEME_IDS).toHaveLength(18);
+    expect(themes.THEME_IDS).toEqual(
+      expect.arrayContaining(["gallery", "white-cube", "atelier", "parchment", "obsidian"]),
+    );
+    expect(Object.keys(chat)).toEqual(
+      expect.arrayContaining([
+        "encodeSSE",
+        "createSSEParser",
+        "parseChatEvent",
+        "reduceChat",
+        "initialChatState",
+        "sseTransport",
+        "scriptedTransport",
+        "scriptedReply",
+        "streamChat",
+        "CHAT_PROTOCOL_HEADER",
+        "CHAT_PROTOCOL_VERSION",
+        "tokenizeCode",
+        "MAX_HIGHLIGHT_CHARS",
+        "safeMediaUrl",
+      ]),
+    );
+    expect(Object.keys(chatServer)).toEqual(
+      expect.arrayContaining([
+        "createSSEResponse",
+        "createChatEngine",
+        "ChatEngineError",
+        "createChatHandler",
+        "createChatSessionsHandler",
+        "createHonoChatRoute",
+        "createAiSettingsService",
+        "AiSettingsError",
+        "createAiSettingsHandler",
+        "memorySessionStore",
+        "toChatError",
+        "SAFE_CHAT_ERROR_MESSAGES",
+        "runToolLoop",
+        "defaultRouterStreamAdapter",
+      ]),
+    );
+    expect(Object.keys(system)).toEqual(
+      expect.arrayContaining([
+        "formatGib",
+        "formatBytesPerSec",
+        "formatPercent",
+        "formatTempC",
+        "createTelemetryHistory",
+        "fetchSystemSnapshot",
+        "sseSystemTelemetryClient",
+      ]),
+    );
+    expect(Object.keys(systemServer)).toEqual(
+      expect.arrayContaining([
+        "createNativeSystemProbe",
+        "createSystemSampler",
+        "createSystemHandler",
+        "createSystemSSEHandler",
+      ]),
+    );
+    expect(Object.keys(rpc)).toEqual(
+      expect.arrayContaining([
+        "createPelenClient",
+        "trpcChatTransport",
+        "trpcAiSettingsClient",
+        "trpcSystemTelemetryClient",
+        "zodStructuredSchema",
+        "ChatRequestSchema",
+        "ChatEventSchema",
+        "MediaPartSchema",
+        "AiSettingsSnapshotSchema",
+        "SystemSnapshotSchema",
+        "ThemeIdSchema",
+      ]),
+    );
+    expect(Object.keys(rpcServer)).toEqual(
+      expect.arrayContaining([
+        "createPelenTrpc",
+        "createPelenRouter",
+        "createChatTrpcRouter",
+        "createAiSettingsTrpcRouter",
+        "createSystemTrpcRouter",
+        "createPelenFetchHandler",
+        "createHonoTrpcRoute",
+        "zodChatTool",
+      ]),
+    );
     expect(Object.keys(skills)).toEqual(expect.arrayContaining(["PELEN_SKILLS", "listSkills", "getSkill"]));
   });
 });

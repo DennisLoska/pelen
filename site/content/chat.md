@@ -12,8 +12,9 @@ Requests are `POST`ed as JSON (`{ sessionId?, message: { content, attachments? }
 | `status` | `{ type, phase, label? }` | Human-readable progress, for example "Searching docs…". |
 | `delta` | `{ type, text }` | Next chunk of assistant text. |
 | `reasoning` | `{ type, text }` | Next chunk of model reasoning, shown in a disclosure. |
-| `tool_call` | `{ type, id, name, args }` | The model called a tool. |
+| `tool_call` | `{ type, id, name, args, activityLabel? }` | The model called a tool (with an optional human-readable activity label). |
 | `tool_result` | `{ type, id, ok, summary?, result? }` | The tool finished. |
+| `media` | `{ type: "media", media: MediaPart }` | Media attachment (`image`, `video`, or `audio`) produced or attached during the turn. |
 | `done` | `{ type, finishReason, route?, usage? }` | The turn completed (`stop`, `length`, or `tool_limit`). |
 | `aborted` | `{ type }` | The client stopped the turn. |
 | `error` | `{ type, code, message, retryable }` | A sanitized, user-safe failure. |
@@ -65,6 +66,8 @@ What you get for free:
 - Sanitized errors: upstream provider bodies never reach the client (`toChatError`, `SAFE_CHAT_ERROR_MESSAGES`, or your own `mapError`).
 - `route: (ctx) => …` to apply a saved AI Settings override to each turn.
 
+Need the same turn lifecycle outside HTTP/SSE (for example inside `pelen/rpc/server` or a custom WebSocket/worker layer)? Call `createChatEngine(options)` directly. It exposes `streamTurn(ctx, request, signal?)`, `listSessions(ctx)`, `getSession(ctx, id)`, and `deleteSession(ctx, id)` with optional `agent?: AgentDefinition<Ctx>` support and typed `ChatEngineError` codes.
+
 ## Session storage
 
 Sessions sit behind the `ChatSessionStore<Ctx>` interface, so any database works:
@@ -77,14 +80,17 @@ interface ChatSessionStore<Ctx> {
   append(ctx: Ctx, id: string, messages: readonly StoredChatMessage[]): Promise<void>;
   truncate(ctx: Ctx, id: string, keepCount: number): Promise<void>;
   list(ctx: Ctx): Promise<ChatSessionSummary[]>;
+  delete(ctx: Ctx, id: string): Promise<boolean>;
 }
 ```
 
 `memorySessionStore()` is the in-memory default for development and tests. Scope every read and write to the authorized principal.
 
+To expose session history over HTTP without wiring routes by hand, use `createChatSessionsHandler({ store, authorize, basePath?, onError? })`. It returns a Fetch-standard `(req: Request) => Promise<Response>` serving `GET /` (`{ sessions }`), `GET /:id` (`{ id, messages }`), and `DELETE /:id` (`{ deleted: true }`), with `cache-control: no-store` on every response.
+
 ## AI Settings endpoint
 
-`createAiSettingsHandler` serves the AI Settings Snapshot (`GET`), saves a Model Override (`PUT`), and resets to Deployment Defaults (`DELETE`). `<AiSettingsPanel endpoint="/api/ai/settings" />` talks to it directly.
+`createAiSettingsHandler` serves the AI Settings Snapshot (`GET`), saves a Model Override (`PUT`), and resets to Deployment Defaults (`DELETE`). `<AiSettingsPanel endpoint="/api/ai/settings" />` talks to it directly. For non-HTTP callers (such as `pelen/rpc/server`), `createAiSettingsService({ router, getOverride?, setOverride?, quickPicks?, defaults? })` provides the transport-agnostic `get(ctx)`, `setOverride(ctx, override)`, and `resetOverride(ctx)` methods.
 
 ```ts
 import { createAiSettingsHandler } from "pelen/chat/server";

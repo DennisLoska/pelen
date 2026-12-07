@@ -1,6 +1,7 @@
 import { children, createEffect, createSignal, For, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import type { UiMessage } from "../../chat/index.js";
 import { cn } from "../cn.js";
+import { IconArrowDown } from "../icons.js";
 import { ChatMessage, type ChatMessageProps } from "./chat-message.js";
 
 /** Props for {@link ChatThread}. */
@@ -13,6 +14,10 @@ export interface ChatThreadProps {
   onRetry?: (id: string) => void;
   /** Forwarded to each {@link ChatMessage}. */
   renderContent?: ChatMessageProps["renderContent"];
+  /** Forwarded to each {@link ChatMessage} to show raw tool call pills inline. @default false */
+  showToolDetails?: boolean;
+  /** Live activity label forwarded to the currently streaming assistant {@link ChatMessage}. */
+  activityLabel?: string;
   /** Rendered when there are no messages. */
   emptyState?: JSX.Element;
   /** Additional classes merged onto the root element. */
@@ -31,6 +36,9 @@ function trackMessages(messages: UiMessage[]): void {
       if (part.type === "tool") {
         void part.status;
         void part.summary;
+        void part.activityLabel;
+      } else if (part.type === "media") {
+        void part.url;
       } else {
         void part.text.length;
       }
@@ -109,6 +117,10 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
                     message={message}
                     {...(props.onRetry ? { onRetry: props.onRetry } : {})}
                     {...(props.renderContent ? { renderContent: props.renderContent } : {})}
+                    {...(props.showToolDetails !== undefined ? { showToolDetails: props.showToolDetails } : {})}
+                    {...(message.role === "assistant" && message.status === "streaming" && props.activityLabel !== undefined
+                      ? { activityLabel: props.activityLabel }
+                      : {})}
                   />
                 )}
               </For>
@@ -123,9 +135,10 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
             scrollToBottom();
             setStick(true);
           }}
-          class="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-secondary px-3 py-1 text-xs text-secondary-foreground shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          class="absolute bottom-3 left-1/2 inline-flex -translate-x-1/2 cursor-pointer items-center gap-1.5 rounded-full bg-secondary px-3 py-1 text-xs text-secondary-foreground shadow transition-colors hover:bg-secondary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          Jump to latest
+          <IconArrowDown size={14} />
+          <span>Jump to latest</span>
         </button>
       </Show>
     </div>

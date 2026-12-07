@@ -1,85 +1,292 @@
-import { messageText, scriptedReply, scriptedTransport, sseTransport, type ChatAttachmentRef, type ChatSessionSummary, type ChatTransport, type UiMessage } from "pelen/chat";
-import { createPelenChat, type ChatPanelProps, type PelenChat } from "pelen/ui";
+import type { ChatAttachmentRef, ChatSessionSummary, UiMessage } from "pelen/chat";
+import {
+  createPelenChat,
+  createVoiceRecorder,
+  toast,
+  type ChatPanelProps,
+  type ComposerVoice,
+  type PelenChat,
+} from "pelen/ui";
 import { createContext, createEffect, createSignal, on, onCleanup, onMount, useContext, type ParentProps } from "solid-js";
-import { unwrap } from "solid-js/store";
 import { createAttachments } from "./attachments.js";
-import { createVoiceInput } from "./voice.js";
+import { chatTransport, pelenClient } from "./trpc.js";
 
-function mockAnswer(prompt: string): string {
-  return `**Mock assistant**\n\nYou asked: ${prompt}\n\nThe scripted transport demonstrates streaming, tool calls and Markdown without a provider key. Pelen includes themes, chat, server handlers and Solid components. Try AI Settings or the component showcase to explore more.`;
+function isAbortError(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) {
+    return false;
+  }
+  const record = err as { name?: unknown; cause?: unknown };
+  if (record.name === "AbortError") {
+    return true;
+  }
+  if (record.cause !== undefined && record.cause !== err) {
+    return isAbortError(record.cause);
+  }
+  return false;
 }
 
-function createDemoChat() {
+function isMediaCaptureSupported(): boolean {
+  return (
+    typeof globalThis.MediaRecorder === "function"
+    && typeof navigator !== "undefined"
+    && typeof navigator.mediaDevices?.getUserMedia === "function"
+  );
+}
+
+export function createDemoChat() {
   const [mode, setMode] = createSignal<"live" | "mock">("mock");
   const [ready, setReady] = createSignal(false);
   const [sessions, setSessions] = createSignal<ChatSessionSummary[]>([]);
-  const history = new Map<string, UiMessage[]>();
+  const [sessionsLoading, setSessionsLoading] = createSignal(true);
   const files = createAttachments();
   const [draft, setDraft] = createSignal("");
-  const voice = createVoiceInput(text => setDraft(previous => previous ? `${previous} ${text}` : text));
-  const health = new AbortController();
-  onMount(async () => {
-    try {
-      const response = await fetch("/api/health", { signal: health.signal });
-      if (response.ok) {
-        const body: unknown = await response.json();
-        if (!health.signal.aborted && body && typeof body === "object" && "mode" in body && body.mode === "live") setMode("live");
-      }
-    } catch { /* Mock mode works without a backend. */ }
-    finally { if (!health.signal.aborted) setReady(true); }
-  });
-  onCleanup(() => health.abort());
 
-  const live = sseTransport({ url: "/api/chat" });
-  const mock = scriptedTransport({
-    script: req => {
-      const prompt = req.message.content || req.message.attachments?.map(attachment => attachment.name).join(", ") || "";
-      return scriptedReply(mockAnswer(prompt), {
-        sessionId: req.sessionId ?? crypto.randomUUID(),
-        toolCall: { id: "t1", name: "search_pelen_docs", args: { query: prompt }, summary: "3 results" },
+  let disposed = false;
+  let sessionOpSeq = 0;
+  let selectAbort: AbortController | undefined;
+  let refreshSeq = 0;
+  const deletingIds = new Set<string>();
+
+  let voiceSessionSeq = 0;
+  let voiceSimulated = false;
+  let voiceErrored = false;
+  let voiceCancelled = false;
+
+  const cancelPendingSelect = (): number => {
+    sessionOpSeq += 1;
+    selectAbort?.abort();
+    selectAbort = undefined;
+    return sessionOpSeq;
+  };
+
+  const recorder = createVoiceRecorder({
+    onAudio(blob) {
+      if (disposed) {
+        return;
+      }
+      const ext = blob.type.includes("ogg") ? "ogg" : blob.type.includes("mp4") ? "m4a" : "webm";
+      const file = new File([blob], `voice-note-${Date.now()}.${ext}`, {
+        type: blob.type || "audio/webm",
       });
+      files.add([file]);
+      toast({ title: "Voice clip attached", variant: "success" });
+    },
+    onError() {
+      voiceErrored = true;
+      voiceSimulated = false;
+      if (!disposed) {
+        toast({ title: "Microphone unavailable", description: "Check browser permissions and try again.", variant: "warning" });
+      }
     },
   });
-  const transport: ChatTransport = (req, signal) => (mode() === "live" ? live : mock)(req, signal);
-  const controller = createPelenChat({ transport });
 
-  function saveSession(): void {
-    const id = controller.sessionId();
-    if (!id) return;
-    const messages = controller.messages();
-    history.set(id, structuredClone(unwrap(messages)));
-    const firstUser = messages.find(message => message.role === "user");
-    const title = firstUser ? messageText(firstUser).slice(0, 64) || "Attachment" : "New chat";
-    const summary = { id, title, updatedAt: messages.at(-1)?.createdAt ?? Date.now(), messageCount: messages.length };
-    setSessions(previous => [summary, ...previous.filter(session => session.id !== id)].sort((a, b) => b.updatedAt - a.updatedAt));
-  }
-  // Track session identity, message count and terminal status; take a full snapshot on navigation.
-  createEffect(on(() => [controller.sessionId(), controller.messages().length, controller.status()], saveSession));
-
-  const clearDraft = (): void => { voice.cancel(); setDraft(""); files.clear(); };
-  const selectSession = (id: string): void => {
-    if (id === controller.sessionId() || !history.has(id)) return;
-    controller.stop();
-    saveSession();
-    clearDraft();
-    controller.loadSession(id, structuredClone(history.get(id)!));
+  const cancelVoice = (): void => {
+    voiceSessionSeq += 1;
+    voiceCancelled = true;
+    voiceSimulated = false;
+    recorder.cancel();
   };
-  const newChat = (): void => {
+
+  const handleVoiceToggle = async (): Promise<void> => {
+    if (disposed) {
+      return;
+    }
+    if (recorder.state() === "recording") {
+      const seq = voiceSessionSeq;
+      const wasSimulated = voiceSimulated;
+      const clip = await recorder.stop();
+      if (
+        !disposed
+        && seq === voiceSessionSeq
+        && wasSimulated
+        && !voiceCancelled
+        && !voiceErrored
+        && clip === null
+      ) {
+        setDraft(previous => (previous ? `${previous} ` : "") + "Show me host telemetry and a demo asset.");
+      }
+      return;
+    }
+    const seq = ++voiceSessionSeq;
+    voiceCancelled = false;
+    voiceErrored = false;
+    voiceSimulated = !isMediaCaptureSupported();
+    await recorder.start();
+    if (disposed || seq !== voiceSessionSeq || voiceErrored || voiceCancelled || recorder.state() !== "recording") {
+      voiceSimulated = false;
+    }
+  };
+
+  const voice: ComposerVoice = {
+    get state() { return recorder.state(); },
+    get elapsedMs() { return recorder.elapsedMs(); },
+    get levels() { return recorder.levels(); },
+    onToggle: () => { void handleVoiceToggle(); },
+    onCancel: cancelVoice,
+  };
+
+  const controller = createPelenChat({
+    transport: chatTransport,
+    onSession: (id) => {
+      files.bindSession(id);
+    },
+  });
+
+  const refreshSessions = async (): Promise<void> => {
+    const seq = ++refreshSeq;
+    try {
+      const list = await pelenClient.chat.listSessions.query();
+      if (!disposed && seq === refreshSeq) {
+        setSessions(list.filter(session => !deletingIds.has(session.id)));
+      }
+    } catch {
+      // Keep current session list if backend is temporarily unreachable.
+    } finally {
+      if (!disposed && seq === refreshSeq) {
+        setSessionsLoading(false);
+      }
+    }
+  };
+
+  const healthController = new AbortController();
+  onMount(async () => {
+    try {
+      const response = await fetch("/api/health", { signal: healthController.signal });
+      if (response.ok) {
+        const body: unknown = await response.json();
+        if (!disposed && !healthController.signal.aborted && body && typeof body === "object" && "mode" in body && body.mode === "live") {
+          setMode("live");
+        }
+      }
+    } catch {
+      // Health probe failures fall back to mock indicator.
+    } finally {
+      if (!disposed && !healthController.signal.aborted) {
+        setReady(true);
+      }
+    }
+    if (!disposed) {
+      await refreshSessions();
+    }
+  });
+
+  onCleanup(() => {
+    disposed = true;
+    cancelPendingSelect();
+    cancelVoice();
+    healthController.abort();
+  });
+
+  createEffect(on(
+    () => [controller.sessionId(), controller.status()] as const,
+    ([, status]) => {
+      if (status !== "streaming" && ready()) {
+        void refreshSessions();
+      }
+    },
+    { defer: true },
+  ));
+
+  const clearDraft = (): void => {
+    cancelVoice();
+    setDraft("");
+    files.clear();
+  };
+
+  const selectSession = async (id: string): Promise<void> => {
+    if (id === controller.sessionId()) {
+      if (selectAbort) {
+        cancelPendingSelect();
+      }
+      return;
+    }
+    const seq = cancelPendingSelect();
+    const abortController = new AbortController();
+    selectAbort = abortController;
     controller.stop();
-    saveSession();
     clearDraft();
+    files.revokePending();
+    try {
+      const loaded = await pelenClient.chat.getSession.query({ id }, { signal: abortController.signal });
+      if (selectAbort === abortController) {
+        selectAbort = undefined;
+      }
+      if (!disposed && seq === sessionOpSeq && loaded) {
+        const normalized: UiMessage[] = loaded.messages.map(msg => ({
+          ...msg,
+          parts: msg.parts.map(part =>
+            part.type === "tool" ? { ...part, args: part.args } : part,
+          ),
+        })) as UiMessage[];
+        controller.loadSession(loaded.id, normalized);
+      }
+    } catch (err) {
+      if (selectAbort === abortController) {
+        selectAbort = undefined;
+      }
+      if (!disposed && seq === sessionOpSeq && !abortController.signal.aborted && !isAbortError(err)) {
+        toast({ title: "Unable to load conversation", variant: "destructive" });
+      }
+    }
+  };
+
+  const deleteSession = async (id: string): Promise<void> => {
+    if (deletingIds.has(id)) {
+      return;
+    }
+    cancelPendingSelect();
+    deletingIds.add(id);
+    refreshSeq += 1;
+    if (controller.sessionId() === id) {
+      controller.stop();
+      controller.reset();
+      clearDraft();
+      files.revokePending();
+    }
+    files.revokeSession(id);
+    setSessions(previous => previous.filter(session => session.id !== id));
+    try {
+      await pelenClient.chat.deleteSession.mutate({ id });
+    } catch {
+      if (!disposed) {
+        toast({ title: "Failed to delete conversation", variant: "destructive" });
+      }
+    } finally {
+      deletingIds.delete(id);
+      if (!disposed) {
+        await refreshSessions();
+      }
+    }
+  };
+
+  const newChat = (): void => {
+    cancelPendingSelect();
+    controller.stop();
+    clearDraft();
+    files.revokePending();
     controller.reset();
   };
 
   const onSend = async (text: string, attachments?: ChatAttachmentRef[]): Promise<void> => {
-    if (!ready() || controller.status() === "streaming") return;
-    clearDraft();
-    await controller.send(text, attachments);
+    if (!ready() || controller.status() === "streaming") {
+      return;
+    }
+    cancelPendingSelect();
+    const outgoingAttachments = attachments ?? (files.attachments().length > 0 ? files.toRefs() : undefined);
+    cancelVoice();
+    setDraft("");
+    files.commit(controller.sessionId());
+    await controller.send(text, outgoingAttachments);
+    if (!disposed) {
+      await refreshSessions();
+    }
   };
+
   const chat: PelenChat = {
     ...controller,
     send: onSend,
   };
+
   const composer: NonNullable<ChatPanelProps["composer"]> = {
     get disabled() { return !ready(); },
     get value() { return draft(); },
@@ -90,7 +297,20 @@ function createDemoChat() {
     onRemoveAttachment: files.remove,
     voice,
   };
-  return { mode, ready, chat, composer, onSend, sessions, activeSessionId: controller.sessionId, selectSession, newChat };
+
+  return {
+    mode,
+    ready,
+    chat,
+    composer,
+    onSend,
+    sessions,
+    sessionsLoading,
+    activeSessionId: controller.sessionId,
+    selectSession: (id: string) => { void selectSession(id); },
+    deleteSession: (id: string) => { void deleteSession(id); },
+    newChat,
+  };
 }
 
 const ChatContext = createContext<ReturnType<typeof createDemoChat>>();
@@ -101,6 +321,8 @@ export function ChatProvider(props: ParentProps) {
 
 export function useDemoChat() {
   const context = useContext(ChatContext);
-  if (!context) throw new Error("ChatProvider is missing.");
+  if (!context) {
+    throw new Error("ChatProvider is missing.");
+  }
   return context;
 }

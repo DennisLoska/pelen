@@ -2,17 +2,129 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { PELEN_SKILLS, getSkill, listSkills } from "../../src/skills/index.js";
+import { THEME_IDS } from "../../src/themes/index.js";
 
 const repoRoot = process.cwd();
 const requiredFacts: Record<string, string[]> = {
-  pelen: ["pelen/ai", "pelen/themes", "pelen/chat", "pelen/chat/server", "pelen/ui", "pelen/skills", '@import "pelen/themes/tailwind.css"', '@import "pelen/ui/tailwind.css"', "peerDependencies"],
-  "pelen-themes": ["tokyo-night", "rose-pine", "light", "catppuccin", "nord", "flexoki-light", "--chart-0", "THEME_INLINE_SCRIPT", "themes.css", "initTheme"],
-  "pelen-ai": ["pelen(", "PelenError", "fileCooldownStore", "cooldowns.json"],
-  "pelen-chat": ["session", "status", "delta", "reasoning", "tool_call", "tool_result", "done", "aborted", "error", "x-pelen-chat", "createChatHandler", "createHonoChatRoute", "ChatSessionStore", "createAiSettingsHandler", "scriptedTransport", "maxToolSteps"],
-  "pelen-ui": ["AppShell", "ChatLauncher", "ChatSidebar", "ChatPanel", "ChatComposer", "AiSettingsPanel", "createPelenChat", "Button", "IconButton", "Badge", "Card", "Input", "Textarea", "Label", "Field", "Select", "Switch", "Checkbox", "Tabs", "Dialog", "Sheet", "Popover", "DropdownMenu", "Tooltip", "Toast", "Alert", "EmptyState", "Skeleton", "Spinner", "Separator", "Table", "Kbd"],
+  pelen: [
+    "pelen/ai",
+    "pelen/themes",
+    "pelen/chat",
+    "pelen/chat/server",
+    "pelen/system",
+    "pelen/system/server",
+    "pelen/rpc",
+    "pelen/rpc/server",
+    "pelen/ui",
+    "pelen/skills",
+    '@import "pelen/themes/tailwind.css"',
+    '@import "pelen/ui/tailwind.css"',
+    "peerDependencies",
+  ],
+  "pelen-themes": [
+    ...THEME_IDS,
+    "--chart-0",
+    "--syn-",
+    "THEME_INLINE_SCRIPT",
+    "themes.css",
+    "initTheme",
+  ],
+  "pelen-ai": [
+    "pelen(",
+    "PelenError",
+    "fileCooldownStore",
+    "cooldowns.json",
+    "defineTool",
+    "defineAgent",
+    "UsageLedger",
+    "BudgetPolicy",
+  ],
+  "pelen-chat": [
+    "session",
+    "status",
+    "delta",
+    "reasoning",
+    "tool_call",
+    "tool_result",
+    "`media`",
+    "MediaPart",
+    "done",
+    "aborted",
+    "error",
+    "x-pelen-chat",
+    "createChatEngine",
+    "createChatHandler",
+    "createChatSessionsHandler",
+    "createHonoChatRoute",
+    "ChatSessionStore",
+    "createAiSettingsService",
+    "createAiSettingsHandler",
+    "scriptedTransport",
+    "maxToolSteps",
+    "tokenizeCode",
+  ],
+  "pelen-ui": [
+    "AppShell",
+    "ChatLauncher",
+    "ChatSidebar",
+    "ChatPanel",
+    "ChatComposer",
+    "ChatActivityIndicator",
+    "createVoiceRecorder",
+    "AiSettingsPanel",
+    "createPelenChat",
+    "ICON_CATALOG",
+    "CodeBlock",
+    "DataTable",
+    "SequenceCard",
+    "CpuCard",
+    "Button",
+    "IconButton",
+    "Badge",
+    "Card",
+    "Input",
+    "Textarea",
+    "Label",
+    "Field",
+    "Select",
+    "Switch",
+    "Checkbox",
+    "Tabs",
+    "Dialog",
+    "Sheet",
+    "Popover",
+    "DropdownMenu",
+    "Tooltip",
+    "Toast",
+    "Alert",
+    "EmptyState",
+    "Skeleton",
+    "Spinner",
+    "Separator",
+    "Table",
+    "Kbd",
+  ],
 };
+
+const REQUIRED_GLOSSARY_TERMS = [
+  "Theme Group",
+  "Syntax Token",
+  "Media Part",
+  "AI Settings Client",
+  "Usage Ledger",
+  "Budget Policy",
+  "Provider Rate Limits",
+  "Defined Tool",
+  "Agent Definition",
+  "Guardrail",
+  "System Probe",
+  "System Snapshot",
+  "Sequence Card",
+  "RPC Router",
+] as const;
 
 describe("packaged skills", () => {
   it("lists skills in public order", () => {
@@ -27,13 +139,190 @@ describe("packaged skills", () => {
       expect(skill.description.length).toBeLessThanOrEqual(1024);
       expect(skill.content).toMatch(/^# /m);
       expect(Buffer.byteLength(skill.content, "utf8")).toBeLessThan(12_000);
+      expect(Buffer.byteLength(skill.content, "utf8")).toBeLessThan(12 * 1024);
       expect(skill.path).toBe(`skills/${skill.name}/SKILL.md`);
       expect(skill.content).toBe(readFileSync(resolve(repoRoot, skill.path), "utf8"));
       expect(skill.content).not.toMatch(/from ["'](\.\.\/)+src\//);
+      expect(skill.content).not.toContain("../src/");
       expect(skill.content).not.toMatch(new RegExp(String.fromCharCode(107, 101, 114, 102), "i"));
-      for (const fact of requiredFacts[skill.name] ?? []) expect(skill.content).toContain(fact);
+      for (const fact of requiredFacts[skill.name] ?? []) {
+        expect(skill.content, `${skill.name} missing ${fact}`).toContain(fact);
+      }
+      if (skill.name === "pelen" || skill.name === "pelen-themes") {
+        expect(skill.content, `${skill.name} should document 18 themes`).toMatch(/\b18\b/);
+        expect(skill.content, `${skill.name} has stale 13 theme count`).not.toMatch(/\b13\s+(?:built-in|core)\b/i);
+      }
+      if (skill.name === "pelen-ai") {
+        expect(skill.content, `${skill.name} should document guardrails`).toMatch(/guardrail/i);
+      }
     }
   });
+
+  it("keeps dist/skills/index.js synchronized with skills/*/SKILL.md on disk", async () => {
+    const distSkills = await import("../../dist/skills/index.js");
+    expect(distSkills.PELEN_SKILLS.map((skill) => skill.name)).toEqual([
+      "pelen",
+      "pelen-themes",
+      "pelen-ai",
+      "pelen-chat",
+      "pelen-ui",
+    ]);
+    for (const skill of distSkills.PELEN_SKILLS) {
+      const diskContent = readFileSync(resolve(repoRoot, skill.path), "utf8");
+      expect(Buffer.byteLength(diskContent, "utf8"), skill.path).toBeLessThan(12 * 1024);
+      expect(diskContent, skill.path).not.toMatch(
+        new RegExp(`\\b${String.fromCharCode(107, 101, 114, 102)}\\b`, "i"),
+      );
+      expect(diskContent, skill.path).not.toContain("../src/");
+      expect(skill.content, `${skill.path} out of sync with dist/skills`).toBe(diskContent);
+    }
+  });
+
+  it("keeps GLOSSARY.md synchronized with all 18 themes and canonical domain terms", () => {
+    const glossary = readFileSync(resolve(repoRoot, "GLOSSARY.md"), "utf8");
+    for (const term of REQUIRED_GLOSSARY_TERMS) {
+      expect(glossary, `GLOSSARY.md missing heading "### ${term}"`).toMatch(
+        new RegExp(`^### ${term}$`, "m"),
+      );
+    }
+    for (const themeId of THEME_IDS) {
+      expect(glossary, `GLOSSARY.md missing theme "${themeId}"`).toContain(`\`${themeId}\``);
+    }
+    expect(glossary, "GLOSSARY.md has stale 13 built-in count").not.toMatch(/\b13\s+built-in\b/i);
+
+    const usageLedgerSection = glossary.slice(
+      glossary.indexOf("### Usage Ledger"),
+      glossary.indexOf("### Budget Policy"),
+    );
+    expect(usageLedgerSection).toContain("`UsageRecord`");
+    expect(usageLedgerSection).not.toMatch(/recording[^.]*Provider Rate Limits/);
+
+    const agentDefSection = glossary.slice(
+      glossary.indexOf("### Agent Definition"),
+      glossary.indexOf("### Sequence Card"),
+    );
+    expect(agentDefSection).toContain("`AgentDefinition`");
+
+    const rpcRouterSection = glossary.slice(
+      glossary.indexOf("### RPC Router"),
+      glossary.indexOf("### RPC Fetch Handler"),
+    );
+    expect(rpcRouterSection).toContain("`PelenRouter`");
+  });
+
+  it("documents exact protocol event shapes and UI prop requirements in prose", () => {
+    const chatSkill = readFileSync(resolve(repoRoot, "skills/pelen-chat/SKILL.md"), "utf8");
+    expect(chatSkill).toContain('{ type: "tool_call", id, name, args, activityLabel? }');
+    expect(chatSkill).toContain('{ type: "media", media: MediaPart }');
+    expect(chatSkill).not.toContain('{ type: "media", media: MediaPart[] }');
+
+    const uiSkill = readFileSync(resolve(repoRoot, "skills/pelen-ui/SKILL.md"), "utf8");
+    expect(uiSkill).toContain("`IconButton` (requires `label`");
+    expect(uiSkill).toContain("ComposerVoice");
+  });
+
+  it("typechecks every fenced ts/tsx snippet across all skills against built public types", () => {
+    const pkgJson = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8")) as {
+      exports: Record<string, string | { types?: string }>;
+    };
+    const paths: Record<string, string[]> = {};
+    for (const [key, value] of Object.entries(pkgJson.exports)) {
+      if (typeof value === "object" && value.types) {
+        const specifier = key === "." ? "pelen" : `pelen/${key.slice(2)}`;
+        paths[specifier] = [resolve(repoRoot, value.types)];
+      }
+    }
+
+    const virtualFiles = new Map<string, string>();
+    const roots: string[] = [];
+
+    for (const skill of PELEN_SKILLS) {
+      const md = readFileSync(resolve(repoRoot, skill.path), "utf8");
+      const byLang = new Map<"ts" | "tsx", { imports: string[]; bodies: string[] }>();
+      const fenceRe = /```(ts|tsx)\n([\s\S]*?)```/g;
+      for (const match of md.matchAll(fenceRe)) {
+        const lang = match[1] as "ts" | "tsx";
+        const raw = match[2] ?? "";
+        const entry = byLang.get(lang) ?? { imports: [], bodies: [] };
+        const snippetSf = ts.createSourceFile(
+          `snippet.${lang}`,
+          raw,
+          ts.ScriptTarget.ES2023,
+          true,
+          lang === "tsx" ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+        );
+        for (const stmt of snippetSf.statements) {
+          const text = raw.slice(stmt.getStart(snippetSf), stmt.getEnd());
+          if (ts.isImportDeclaration(stmt)) {
+            entry.imports.push(text);
+          } else {
+            entry.bodies.push(text);
+          }
+        }
+        byLang.set(lang, entry);
+      }
+
+      for (const [lang, { imports, bodies }] of byLang) {
+        const fileName = resolve(repoRoot, `__skill_check_${skill.name}.${lang}`);
+        const source = [...imports, "", ...bodies, "", "export {};"].join("\n");
+        virtualFiles.set(fileName, source);
+        roots.push(fileName);
+      }
+    }
+
+    expect(roots.length).toBeGreaterThan(0);
+
+    const compilerOptions: ts.CompilerOptions = {
+      target: ts.ScriptTarget.ES2023,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      lib: ["lib.es2023.d.ts", "lib.dom.d.ts"],
+      types: ["node"],
+      jsx: ts.JsxEmit.Preserve,
+      jsxImportSource: "solid-js",
+      strict: true,
+      noEmit: true,
+      skipLibCheck: true,
+      paths,
+    };
+
+    const host = ts.createCompilerHost(compilerOptions);
+    const origGetSourceFile = host.getSourceFile.bind(host);
+    const origFileExists = host.fileExists.bind(host);
+    const origReadFile = host.readFile.bind(host);
+    host.getSourceFile = (fileName, languageVersion, onError) => {
+      const content = virtualFiles.get(resolve(fileName));
+      if (content !== undefined) {
+        return ts.createSourceFile(fileName, content, languageVersion, true);
+      }
+      return origGetSourceFile(fileName, languageVersion, onError);
+    };
+    host.fileExists = (fileName) => virtualFiles.has(resolve(fileName)) || origFileExists(fileName);
+    host.readFile = (fileName) => virtualFiles.get(resolve(fileName)) ?? origReadFile(fileName);
+
+    const program = ts.createProgram(roots, compilerOptions, host);
+    const diagnostics: ts.Diagnostic[] = [
+      ...program.getOptionsDiagnostics(),
+      ...program.getGlobalDiagnostics(),
+    ];
+    for (const root of roots) {
+      const sf = program.getSourceFile(root);
+      expect(sf, root).toBeDefined();
+      diagnostics.push(...ts.getPreEmitDiagnostics(program, sf!));
+    }
+
+    const errors = diagnostics.map((diag) => {
+      const msg = ts.flattenDiagnosticMessageText(diag.messageText, " ");
+      const fileLabel = diag.file ? diag.file.fileName : "<global>";
+      const loc =
+        diag.file && diag.start !== undefined
+          ? `:${diag.file.getLineAndCharacterOfPosition(diag.start).line + 1}`
+          : "";
+      return `${fileLabel}${loc} TS${diag.code}: ${msg}`;
+    });
+
+    expect(errors).toEqual([]);
+  }, 30_000);
 
   it("looks up a skill by name", () => {
     expect(getSkill("pelen-ui")?.name).toBe("pelen-ui");

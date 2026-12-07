@@ -1,0 +1,138 @@
+# RPC (tRPC v11 + Zod v4)
+
+`pelen/rpc` and `pelen/rpc/server` provide an optional, end-to-end typed tRPC v11 + Zod v4 bridge over Pelen's chat engine, AI settings service, and hardware telemetry sampler — keeping core `pelen/ai`, `pelen/chat`, and `pelen/ui` completely free of tRPC or Zod dependencies.
+
+## Optional peer dependencies
+
+Install the RPC peers only when your app opts into `pelen/rpc`:
+
+```bash
+npm install zod@^4 @trpc/server@^11 @trpc/client@^11
+```
+
+## Server: composing `createPelenRouter`
+
+Build sub-routers around Pelen's transport-agnostic services (`createChatEngine`, `createAiSettingsService`, `createSystemSampler`), compose them with `createPelenRouter`, and expose them through Fetch or Hono:
+
+```ts
+import { anthropic, openai, pelen } from "pelen/ai";
+import {
+  createAiSettingsService,
+  createChatEngine,
+  memorySessionStore,
+} from "pelen/chat/server";
+import {
+  createAiSettingsTrpcRouter,
+  createChatTrpcRouter,
+  createHonoTrpcRoute,
+  createPelenFetchHandler,
+  createPelenRouter,
+  createSystemTrpcRouter,
+} from "pelen/rpc/server";
+import { createSystemSampler } from "pelen/system/server";
+
+const router = pelen()
+  .use(anthropic({ defaultModel: "claude-sonnet-4-5" }))
+  .use(openai({ defaultModel: "gpt-5-mini" }))
+  .fallback("anthropic", "openai")
+  .build();
+
+const chatEngine = createChatEngine({ router, store: memorySessionStore() });
+const aiSettingsService = createAiSettingsService({ router });
+const systemSampler = createSystemSampler();
+
+export const appRouter = createPelenRouter({
+  chat: createChatTrpcRouter({ engine: chatEngine }),
+  aiSettings: createAiSettingsTrpcRouter({ service: aiSettingsService }),
+  system: createSystemTrpcRouter({ sampler: systemSampler, intervalMs: 2000 }),
+});
+
+export type AppRouter = typeof appRouter;
+
+// Standard Fetch handler (Bun, Node, Deno, Workers):
+export const handleTrpc = createPelenFetchHandler({
+  router: appRouter,
+  endpoint: "/api/trpc",
+  maxBodyBytes: 1024 * 1024,
+});
+
+// Or mount directly inside Hono with zero Hono runtime dependency:
+// app.all("/api/trpc/*", createHonoTrpcRoute({ router: appRouter, endpoint: "/api/trpc" }));
+```
+
+`createPelenFetchHandler` enforces a request body cap (`maxBodyBytes`, default 1 MiB), attaches `cache-control: no-store`, and sanitizes Zod validation errors without leaking stack traces or provider secrets.
+
+## Client: `createPelenClient` & UI adapters
+
+`createPelenClient` automatically splits traffic between `httpBatchStreamLink` (for streaming procedures such as `chat.send` and `system.stream`) and `httpBatchLink` (for standard queries and mutations):
+
+```ts
+import {
+  createPelenClient,
+  trpcAiSettingsClient,
+  trpcChatTransport,
+  trpcSystemTelemetryClient,
+} from "pelen/rpc";
+import type { AppRouter } from "../server/router";
+
+export const trpc = createPelenClient<AppRouter>({
+  url: "/api/trpc",
+});
+
+// Plug directly into pelen/ui controllers:
+export const chatTransport = trpcChatTransport(trpc);
+export const aiSettingsClient = trpcAiSettingsClient(trpc);
+export const systemClient = trpcSystemTelemetryClient(trpc);
+```
+
+Because `trpcChatTransport`, `trpcAiSettingsClient`, and `trpcSystemTelemetryClient` implement the exact same interfaces as Pelen's SSE/HTTP transports, `<ChatPanel>`, `<AiSettingsPanel>`, and `<SystemStatusStrip>` work unchanged.
+
+## Zod v4 helpers for AI tools & structured output
+
+### `zodChatTool` (`pelen/rpc/server`)
+
+Creates a `DefinedTool` backed by a Zod v4 schema — generating Draft-07 JSON Schema via `z.toJSONSchema` and validating model-supplied arguments via `safeParse`:
+
+```ts
+import { z } from "zod";
+import { zodChatTool } from "pelen/rpc/server";
+
+export const lookupTicket = zodChatTool({
+  name: "lookup_ticket",
+  description: "Fetch a support ticket by id.",
+  input: z.object({
+    ticketId: z.string().min(1),
+  }),
+  activityLabel: ({ ticketId }) => `Looking up ${ticketId}…`,
+  execute: async ({ ticketId }) => ({ ticketId, status: "open" }),
+  summarize: (res) => `${res.ticketId} (${res.status})`,
+});
+```
+
+### `zodStructuredSchema` (`pelen/rpc`)
+
+Converts any Zod v4 schema into a `pelen/ai`-compatible `StructuredSchema<T>` for `router.completeObject(...)`:
+
+```ts
+import { z } from "zod";
+import { zodStructuredSchema } from "pelen/rpc";
+
+const ReleaseNotes = zodStructuredSchema(
+  z.object({
+    version: z.string(),
+    highlights: z.array(z.string()),
+  }),
+  "ReleaseNotes",
+);
+
+// const result = await router.completeObject({ schema: ReleaseNotes, messages });
+```
+
+## Shared Zod v4 schemas
+
+`pelen/rpc` also exports reusable Zod v4 schemas for every core contract:
+
+- `ChatRequestSchema`, `ChatEventSchema`, `ChatAttachmentRefSchema`, `ChatSessionSummarySchema`, `StoredChatMessageSchema`, `MediaPartSchema`
+- `AiModelOverrideSchema`, `AiSettingsSnapshotSchema`
+- `SystemSnapshotSchema`
+- `ThemeIdSchema`

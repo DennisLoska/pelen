@@ -12,9 +12,9 @@ const sheetContentVariants = cva(
   {
     variants: {
       side: {
-        left: "inset-y-0 left-0 h-full w-72 max-w-[85vw] border-r border-border",
-        right: "inset-y-0 right-0 h-full w-80 max-w-[85vw] border-l border-border",
-        bottom: "inset-x-0 bottom-0 max-h-[85dvh] rounded-t-xl border-t border-border",
+        left: "inset-y-0 left-0 h-full w-72 max-w-[85vw] border-r border-border data-[expanded]:animate-[pelen-slide-in-left_200ms_var(--ease-out-expo)] data-[closed]:animate-[pelen-slide-out-left_150ms_ease-in_forwards]",
+        right: "inset-y-0 right-0 h-full w-80 max-w-[85vw] border-l border-border data-[expanded]:animate-[pelen-slide-in-right_200ms_var(--ease-out-expo)] data-[closed]:animate-[pelen-slide-out-right_150ms_ease-in_forwards]",
+        bottom: "inset-x-0 bottom-0 max-h-[85dvh] rounded-t-xl border-t border-border data-[expanded]:animate-[pelen-slide-in-bottom_200ms_var(--ease-out-expo)] data-[closed]:animate-[pelen-slide-out-bottom_150ms_ease-in_forwards]",
       },
     },
     defaultVariants: {
@@ -78,7 +78,7 @@ export function SheetContent(props: SheetContentProps): JSX.Element {
   return (
     <KobalteDialog.Portal>
       <Show when={isModal()}>
-        <KobalteDialog.Overlay class="fixed inset-0 z-50 bg-black/50" />
+        <KobalteDialog.Overlay class="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs data-[expanded]:animate-[pelen-fade-in_150ms_ease-out] data-[closed]:animate-[pelen-fade-out_120ms_ease-in_forwards]" />
       </Show>
       <KobalteDialog.Content
         class={cn(sheetContentVariants({ side: local.side }), local.class)}

@@ -1,20 +1,29 @@
 import { createSignal, getOwner, onCleanup, type Accessor } from "solid-js";
 import type {
-  AiCapabilityTag,
-  AiCatalogModel,
   AiModelOverride,
-  AiProviderStatus,
-  AiQuickPick,
+  AiSettingsClient,
   AiSettingsSnapshot,
 } from "../../chat/index.js";
+import { isAiSettingsSnapshot } from "./validate-snapshot.js";
 
 /** Options for {@link createAiSettings}. */
-export interface CreateAiSettingsOptions {
-  /** Endpoint supporting `GET`, `PUT`, and `DELETE` AI Settings Snapshot requests. */
-  endpoint: string;
-  /** Custom `fetch` implementation (defaults to `globalThis.fetch`). */
-  fetch?: typeof fetch;
-}
+export type CreateAiSettingsOptions =
+  | {
+      /** Endpoint supporting `GET`, `PUT`, and `DELETE` AI Settings Snapshot requests. */
+      endpoint: string;
+      /** Custom `fetch` implementation (defaults to `globalThis.fetch`). */
+      fetch?: typeof fetch;
+      /** Optional client transport; takes precedence over `endpoint` when provided. */
+      client?: AiSettingsClient;
+    }
+  | {
+      /** Client transport implementing `get`, `save`, and `reset` for AI Settings Snapshots. */
+      client: AiSettingsClient;
+      /** Optional fallback endpoint URL (unused when `client` is provided). */
+      endpoint?: string;
+      /** Optional custom `fetch` implementation (unused when `client` is provided). */
+      fetch?: typeof fetch;
+    };
 
 /** Reactive AI Settings controller returned by {@link createAiSettings}. */
 export interface AiSettingsController {
@@ -65,150 +74,6 @@ export function getAiSettingsInternalActions(
   return internalActions.get(controller);
 }
 
-const AI_CAPABILITY_TAGS: ReadonlySet<string> = new Set<AiCapabilityTag>([
-  "vision",
-  "tools",
-  "json",
-]);
-
-const AI_PROVIDER_STATES: ReadonlySet<string> = new Set<AiProviderStatus["state"]>([
-  "ready",
-  "cooldown",
-  "unconfigured",
-]);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isNonEmptyString(value: unknown): value is string {
-  return typeof value === "string" && value.trim().length > 0;
-}
-
-function isOptionalString(value: unknown): value is string | undefined {
-  return value === undefined || typeof value === "string";
-}
-
-const ISO_TIMESTAMP_RE =
-  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/;
-
-function isIsoTimestamp(value: unknown): value is string {
-  if (typeof value !== "string") {
-    return false;
-  }
-  const match = ISO_TIMESTAMP_RE.exec(value);
-  if (!match) {
-    return false;
-  }
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  const hour = Number(match[4]);
-  const minute = Number(match[5]);
-  const second = Number(match[6]);
-  if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) {
-    return false;
-  }
-  if (match[7] !== undefined && match[8] !== undefined) {
-    const tzHour = Number(match[7]);
-    const tzMinute = Number(match[8]);
-    if (tzHour > 23 || tzMinute > 59) {
-      return false;
-    }
-  }
-  const date = new Date(0);
-  date.setUTCFullYear(year, month - 1, day);
-  if (
-    date.getUTCFullYear() !== year ||
-    date.getUTCMonth() !== month - 1 ||
-    date.getUTCDate() !== day
-  ) {
-    return false;
-  }
-  return !Number.isNaN(Date.parse(value));
-}
-
-function isCapabilityList(value: unknown): value is AiCapabilityTag[] {
-  return (
-    Array.isArray(value) &&
-    value.every((tag) => typeof tag === "string" && AI_CAPABILITY_TAGS.has(tag))
-  );
-}
-
-function isModelOverride(value: unknown): value is AiModelOverride {
-  return isRecord(value) && isNonEmptyString(value.provider) && isNonEmptyString(value.model);
-}
-
-function isProviderStatus(value: unknown): value is AiProviderStatus {
-  return (
-    isRecord(value) &&
-    typeof value.id === "string" &&
-    isOptionalString(value.label) &&
-    typeof value.state === "string" &&
-    AI_PROVIDER_STATES.has(value.state) &&
-    (value.cooldownUntil === undefined || isIsoTimestamp(value.cooldownUntil)) &&
-    (value.ladderIndex === undefined ||
-      (typeof value.ladderIndex === "number" && Number.isFinite(value.ladderIndex)))
-  );
-}
-
-function isEffectiveStatus(value: unknown): value is NonNullable<AiSettingsSnapshot["effectiveStatus"]> {
-  if (!isRecord(value)) return false;
-  const proto = Object.getPrototypeOf(value) as { constructor?: unknown } | null;
-  const plain = proto === null || (Object.getPrototypeOf(proto) === null &&
-    typeof proto.constructor === "function" &&
-    Function.prototype.toString.call(proto.constructor) === Function.prototype.toString.call(Object));
-  return (
-    plain &&
-    typeof value.state === "string" &&
-    AI_PROVIDER_STATES.has(value.state) &&
-    (value.cooldownUntil === undefined || isIsoTimestamp(value.cooldownUntil))
-  );
-}
-
-function isCatalogModel(value: unknown): value is AiCatalogModel {
-  return (
-    isRecord(value) &&
-    typeof value.provider === "string" &&
-    typeof value.model === "string" &&
-    isOptionalString(value.label) &&
-    isCapabilityList(value.capabilities)
-  );
-}
-
-function isQuickPick(value: unknown): value is AiQuickPick {
-  return (
-    isRecord(value) &&
-    typeof value.id === "string" &&
-    typeof value.label === "string" &&
-    isOptionalString(value.description) &&
-    typeof value.provider === "string" &&
-    typeof value.model === "string" &&
-    (value.capabilities === undefined || isCapabilityList(value.capabilities))
-  );
-}
-
-function isAiSettingsSnapshot(value: unknown): value is AiSettingsSnapshot {
-  if (!isRecord(value)) {
-    return false;
-  }
-  return (
-    (value.source === "override" || value.source === "defaults") &&
-    (value.effective === null || isModelOverride(value.effective)) &&
-    (value.effectiveStatus === undefined || isEffectiveStatus(value.effectiveStatus)) &&
-    (value.override === null || isModelOverride(value.override)) &&
-    Array.isArray(value.ladder) &&
-    value.ladder.every((item) => typeof item === "string") &&
-    Array.isArray(value.providers) &&
-    value.providers.every(isProviderStatus) &&
-    Array.isArray(value.catalog) &&
-    value.catalog.every(isCatalogModel) &&
-    Array.isArray(value.quickPicks) &&
-    value.quickPicks.every(isQuickPick) &&
-    isIsoTimestamp(value.updatedAt)
-  );
-}
-
 /**
  * Creates a reactive controller for a Fetch-standard AI Settings endpoint (`GET` / `PUT` / `DELETE`).
  * Cleans up in-flight requests on reactive disposal and never exposes raw response text on errors.
@@ -220,7 +85,7 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
   const [errorKind, setErrorKind] = createSignal<AiSettingsErrorKind | undefined>(undefined);
   const [saving, setSaving] = createSignal(false);
 
-  const fetchImpl = opts.fetch ?? globalThis.fetch;
+  const fetchImpl: typeof fetch = opts.fetch ?? ((input, init) => globalThis.fetch(input, init));
 
   let disposed = false;
   let refreshSeq = 0;
@@ -276,21 +141,33 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
       !disposed && myRefreshSeq === refreshSeq && myStateSeq > latestWriteSeq;
 
     try {
-      const response = await fetchImpl(opts.endpoint, {
-        method: "GET",
-        headers: { accept: "application/json" },
-        signal: controller.signal,
-      });
-      if (!isCurrentRefresh()) {
-        return false;
-      }
-      if (!response.ok) {
-        setFailure("load");
-        return false;
-      }
-      const data: unknown = await response.json();
-      if (!isCurrentRefresh()) {
-        return false;
+      let data: unknown;
+      if (opts.client) {
+        data = await opts.client.get(controller.signal);
+        if (!isCurrentRefresh()) {
+          return false;
+        }
+      } else {
+        if (opts.endpoint === undefined) {
+          setFailure("load");
+          return false;
+        }
+        const response = await fetchImpl(opts.endpoint, {
+          method: "GET",
+          headers: { accept: "application/json" },
+          signal: controller.signal,
+        });
+        if (!isCurrentRefresh()) {
+          return false;
+        }
+        if (!response.ok) {
+          setFailure("load");
+          return false;
+        }
+        data = await response.json();
+        if (!isCurrentRefresh()) {
+          return false;
+        }
       }
       if (!isAiSettingsSnapshot(data)) {
         setFailure("load");
@@ -316,7 +193,9 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
     }
   };
 
-  const runMutate = async (method: "PUT" | "DELETE", body?: string): Promise<boolean> => {
+  type MutateAction = { kind: "save"; override: AiModelOverride } | { kind: "reset" };
+
+  const runMutate = async (action: MutateAction): Promise<boolean> => {
     if (disposed || mutating) {
       return false;
     }
@@ -330,31 +209,54 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
     setSaving(true);
     clearError();
 
-    const headers: Record<string, string> = { accept: "application/json" };
-    if (body !== undefined) {
-      headers["content-type"] = "application/json";
-    }
-
     const isCurrentMutation = (): boolean => !disposed && myMutationSeq === mutationSeq;
 
     try {
-      const response = await fetchImpl(opts.endpoint, {
-        method,
-        headers,
-        ...(body !== undefined ? { body } : {}),
-        signal: controller.signal,
-      });
-      if (!isCurrentMutation()) {
-        return false;
-      }
-      if (!response.ok) {
-        latestWriteSeq = ++stateSeq;
-        setFailure("mutate");
-        return false;
-      }
-      const data: unknown = await response.json();
-      if (!isCurrentMutation()) {
-        return false;
+      let data: unknown;
+      if (opts.client) {
+        data =
+          action.kind === "save"
+            ? await opts.client.save(
+                { provider: action.override.provider, model: action.override.model },
+                controller.signal,
+              )
+            : await opts.client.reset(controller.signal);
+        if (!isCurrentMutation()) {
+          return false;
+        }
+      } else {
+        if (opts.endpoint === undefined) {
+          latestWriteSeq = ++stateSeq;
+          setFailure("mutate");
+          return false;
+        }
+        const method = action.kind === "save" ? "PUT" : "DELETE";
+        const body =
+          action.kind === "save"
+            ? JSON.stringify({ provider: action.override.provider, model: action.override.model })
+            : undefined;
+        const headers: Record<string, string> = { accept: "application/json" };
+        if (body !== undefined) {
+          headers["content-type"] = "application/json";
+        }
+        const response = await fetchImpl(opts.endpoint, {
+          method,
+          headers,
+          ...(body !== undefined ? { body } : {}),
+          signal: controller.signal,
+        });
+        if (!isCurrentMutation()) {
+          return false;
+        }
+        if (!response.ok) {
+          latestWriteSeq = ++stateSeq;
+          setFailure("mutate");
+          return false;
+        }
+        data = await response.json();
+        if (!isCurrentMutation()) {
+          return false;
+        }
       }
       if (!isAiSettingsSnapshot(data)) {
         latestWriteSeq = ++stateSeq;
@@ -383,10 +285,9 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
     }
   };
 
-  const runSave = (o: AiModelOverride): Promise<boolean> =>
-    runMutate("PUT", JSON.stringify({ provider: o.provider, model: o.model }));
+  const runSave = (o: AiModelOverride): Promise<boolean> => runMutate({ kind: "save", override: o });
 
-  const runReset = (): Promise<boolean> => runMutate("DELETE");
+  const runReset = (): Promise<boolean> => runMutate({ kind: "reset" });
 
   const refresh = async (): Promise<void> => {
     await runRefresh();

@@ -30,6 +30,9 @@ const slugs = [
   "tool-call-pill", "attachment-strip", "chat-composer", "chat-message", "chat-thread",
   "chat-session-list", "chat-panel", "chat-launcher", "chat-sidebar", "ai-settings-panel",
   "model-picker", "provider-status-list",
+  "code-block", "data-table", "sequence-card", "audio-player", "image-viewer", "media-card",
+  "asset-grid", "chat-activity-indicator", "system-status-strip", "hardware-card", "cpu-card",
+  "gpu-card", "ram-card", "disk-card",
 ];
 
 describe("site docs", () => {
@@ -39,7 +42,7 @@ describe("site docs", () => {
       expect(component.slug).toBeTruthy();
       expect(component.name).toBeTruthy();
       expect(component.export).toBeTruthy();
-      expect(["primitives", "layout", "chat", "ai"]).toContain(component.category);
+      expect(["primitives", "media", "layout", "chat", "ai", "system"]).toContain(component.category);
       expect(component.description.trim()).not.toBe("");
       expect(component.usage.trim()).not.toBe("");
       expect(component.usage).toMatch(/from\s+["']pelen\/ui["']/);
@@ -49,7 +52,8 @@ describe("site docs", () => {
 
   it("generates fixed docs routes followed by every component route", () => {
     expect(siteRoutes(components as never)).toEqual([
-      "/", "/getting-started", "/themes", "/ai", "/chat", "/components", "/skills",
+      "/", "/getting-started", "/themes", "/icons", "/ai", "/agents", "/chat", "/system", "/rpc",
+      "/components", "/skills",
       ...components.map((component) => `/components/${component.slug}`),
     ]);
   });
@@ -203,5 +207,42 @@ describe("site docs", () => {
   it("prefixes DocProse heading IDs per skill preview on the Skills page", () => {
     const skillsRoute = readFileSync(resolve(repoRoot, "site/src/routes/skills.tsx"), "utf8");
     expect(skillsRoute).toContain("idPrefix={skill.name}");
+  });
+
+  it("matches real pelen/ai, pelen/ui icon, and pelen/rpc signatures across docs and live previews", () => {
+    const rpcDoc = readFileSync(resolve(repoRoot, "site/content/rpc.md"), "utf8");
+    expect(rpcDoc).not.toContain("router.structured");
+    expect(rpcDoc).toContain("router.completeObject");
+
+    const iconsDoc = readFileSync(resolve(repoRoot, "site/content/icons.md"), "utf8");
+    expect(iconsDoc).not.toMatch(/<Icon(?!Button\b)\w+[^>]*\blabel=/);
+    expect(iconsDoc).not.toContain('role="img"');
+    expect(iconsDoc).toContain('<IconButton label="Copy snippet">');
+    expect(iconsDoc).toContain('<IconCopy size={18} />');
+    expect(iconsDoc).toContain('aria-hidden="true"');
+
+    const themesRoute = readFileSync(resolve(repoRoot, "site/src/routes/themes.tsx"), "utf8");
+    expect(themesRoute).toContain('anthropic({ defaultModel: "claude-sonnet-4-5" })');
+    expect(themesRoute).toContain("router.complete(");
+    expect(themesRoute).not.toContain("router.chat(");
+    expect(themesRoute).toContain("res.route.provider");
+    expect(themesRoute).not.toContain("res.provider");
+
+    const codeBlockDoc = components.find((component) => component.slug === "code-block")!;
+    expect(codeBlockDoc.usage).toContain('anthropic({ defaultModel: "claude-sonnet-4-5" })');
+    for (const component of components) {
+      expect(component.usage, `${component.slug} must not call anthropic() without defaultModel`).not.toContain("anthropic()");
+    }
+  });
+
+  it("renders geometric copy/check SVG icons with toggled aria-label in DocProse code copy buttons", () => {
+    const docProseSource = readFileSync(resolve(repoRoot, "site/src/docs/doc-prose.tsx"), "utf8");
+    const stylesSource = readFileSync(resolve(repoRoot, "site/src/styles.css"), "utf8");
+
+    expect(docProseSource).toContain("http://www.w3.org/2000/svg");
+    expect(docProseSource).toContain('copied ? "Copied" : "Copy code"');
+    expect(docProseSource).not.toContain('button.textContent = "Copy"');
+    expect(docProseSource).not.toContain('copied ? "Copied" : "Copy"');
+    expect(stylesSource).toMatch(/\.doc-prose\s+\.doc-code-copy\s*\{[^}]*display:\s*inline-flex/);
   });
 });
