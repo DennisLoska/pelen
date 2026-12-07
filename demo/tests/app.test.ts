@@ -1,6 +1,9 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { request as httpRequest, type IncomingHttpHeaders } from "node:http";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createServer, type ViteDevServer } from "vite";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../server/app.js";
 import { tools } from "../server/tools.js";
 import { resolveDemoServerConfig } from "../vite.config.js";
@@ -445,12 +448,182 @@ describe("demo Vite server config", () => {
     expect(
       resolveDemoServerConfig({
         DEMO_HOST: "100.64.0.1",
-        DEMO_ALLOWED_HOSTS: " .ts.net , demo.local ",
+        DEMO_ALLOWED_HOSTS: " demo.example.ts.net , demo.local ",
       }),
     ).toEqual({
       host: "100.64.0.1",
       cors: false,
-      allowedHosts: [".ts.net", "demo.local"],
+      allowedHosts: ["demo.example.ts.net", "demo.local"],
+    });
+  });
+
+  it("documents explicit trusted hostnames instead of broad .ts.net suffix examples", () => {
+    const demoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+    for (const file of ["README.md", "env.example"]) {
+      const content = readFileSync(join(demoRoot, file), "utf8");
+      expect(content, `${file} should not recommend a bare .ts.net suffix`).not.toMatch(/(?:^|[\s`"=,:])\.ts\.net\b/m);
+      expect(content, `${file} should use an explicit trusted hostname example`).toContain("demo.example.ts.net");
+    }
+  });
+});
+
+function sendHttpRequest(options: {
+  port: number;
+  method: string;
+  path: string;
+  headers?: Record<string, string>;
+}): Promise<{ status: number; headers: IncomingHttpHeaders; body: string }> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const req = httpRequest(
+      {
+        host: "127.0.0.1",
+        port: options.port,
+        method: options.method,
+        path: options.path,
+        agent: false,
+        headers: {
+          connection: "close",
+          ...options.headers,
+        },
+      },
+      res => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer | string) => {
+          chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+        });
+        res.on("end", () => {
+          resolvePromise({
+            status: res.statusCode ?? 0,
+            headers: res.headers,
+            body: Buffer.concat(chunks).toString("utf8"),
+          });
+        });
+        res.on("error", rejectPromise);
+      },
+    );
+    req.on("error", rejectPromise);
+    req.end();
+  });
+}
+
+describe("demo Vite + Hono dev server integration", () => {
+  const demoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  let server: ViteDevServer | undefined;
+  let port = 0;
+
+  beforeAll(async () => {
+    const previousDemoHost = process.env.DEMO_HOST;
+    const previousDemoAllowedHosts = process.env.DEMO_ALLOWED_HOSTS;
+    process.env.DEMO_HOST = "127.0.0.1";
+    process.env.DEMO_ALLOWED_HOSTS = "demo.example.ts.net";
+    try {
+      server = await createServer({
+        root: demoRoot,
+        configFile: join(demoRoot, "vite.config.ts"),
+        logLevel: "silent",
+        server: { port: 0, strictPort: false },
+      });
+      await server.listen();
+      const address = server.httpServer?.address();
+      if (!address || typeof address === "string") {
+        throw new Error("Expected Vite dev server to bind to an ephemeral TCP port");
+      }
+      port = address.port;
+    } catch (error) {
+      await server?.close();
+      server = undefined;
+      throw error;
+    } finally {
+      if (previousDemoHost === undefined) {
+        delete process.env.DEMO_HOST;
+      } else {
+        process.env.DEMO_HOST = previousDemoHost;
+      }
+      if (previousDemoAllowedHosts === undefined) {
+        delete process.env.DEMO_ALLOWED_HOSTS;
+      } else {
+        process.env.DEMO_ALLOWED_HOSTS = previousDemoAllowedHosts;
+      }
+    }
+  });
+
+  afterAll(async () => {
+    const current = server;
+    server = undefined;
+    await current?.close();
+  });
+
+  it("rejects disallowed Host headers on GET /api/health with 403", async () => {
+    const response = await sendHttpRequest({
+      port,
+      method: "GET",
+      path: "/api/health",
+      headers: { host: `evil.example:${port}` },
+    });
+    expect(response.status).toBe(403);
+    expect(response.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(response.body).toContain("evil.example");
+  });
+
+  it("serves GET /api/health for an allowed Host without CORS headers", async () => {
+    const response = await sendHttpRequest({
+      port,
+      method: "GET",
+      path: "/api/health",
+      headers: {
+        host: `demo.example.ts.net:${port}`,
+        origin: "http://localhost:9999",
+      },
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(JSON.parse(response.body)).toMatchObject({ version: "0.2.0" });
+  });
+
+  it("omits CORS headers on cross-origin OPTIONS /api/ai/settings preflight", async () => {
+    const response = await sendHttpRequest({
+      port,
+      method: "OPTIONS",
+      path: "/api/ai/settings",
+      headers: {
+        host: `127.0.0.1:${port}`,
+        origin: "http://localhost:9999",
+        "access-control-request-method": "DELETE",
+      },
+    });
+    expect(response.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(response.headers["access-control-allow-methods"]).toBeUndefined();
+  });
+
+  it("allows same-origin DELETE /api/ai/settings for an allowed Host without CORS headers", async () => {
+    const response = await sendHttpRequest({
+      port,
+      method: "DELETE",
+      path: "/api/ai/settings",
+      headers: {
+        host: `demo.example.ts.net:${port}`,
+        origin: `http://demo.example.ts.net:${port}`,
+      },
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(JSON.parse(response.body)).toMatchObject({ source: "defaults", override: null });
+  });
+
+  it("rejects cross-origin DELETE /api/ai/settings for an allowed Host with 403 and no CORS headers", async () => {
+    const response = await sendHttpRequest({
+      port,
+      method: "DELETE",
+      path: "/api/ai/settings",
+      headers: {
+        host: `demo.example.ts.net:${port}`,
+        origin: "http://localhost:9999",
+      },
+    });
+    expect(response.status).toBe(403);
+    expect(response.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(JSON.parse(response.body)).toEqual({
+      error: { code: "unauthorized", message: "Cross-origin requests are not allowed.", retryable: false },
     });
   });
 });

@@ -29,7 +29,7 @@ OPENCODE_API_KEY=
 The demo binds to `127.0.0.1` (localhost) by default; it is intentionally not an authenticated production service. To expose the dev server over a LAN or Tailscale network, configure these optional variables in your host environment or `demo/.env` (host environment variables take precedence over `demo/.env` under Node's `--env-file-if-exists=.env`):
 
 - `DEMO_HOST` — Vite dev server bind address (default `127.0.0.1`; set to `0.0.0.0` or your Tailscale/LAN IP for remote dev access).
-- `DEMO_ALLOWED_HOSTS` — optional comma-separated Vite `server.allowedHosts` entries (for example `.ts.net` or `.ts.net,demo.local`). Omit to use Vite's default host check.
+- `DEMO_ALLOWED_HOSTS` — optional comma-separated Vite `server.allowedHosts` entries. Prefer exact trusted hostnames (for example `demo.example.ts.net` or `demo.example.ts.net,demo.local`) rather than a broad domain suffix. Omit to use Vite's default host check.
 
 Chat history, cooldowns and model overrides are in memory. Attachment previews are local; only metadata is included in chat requests. Dictation uses browser speech recognition when supported, otherwise simulated text.
 
