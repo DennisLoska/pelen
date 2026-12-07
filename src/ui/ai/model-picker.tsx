@@ -1,4 +1,13 @@
-import { createEffect, createMemo, createSignal, createUniqueId, For, Show, type JSX } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  createUniqueId,
+  For,
+  on,
+  Show,
+  type JSX,
+} from "solid-js";
 import type {
   AiCapabilityTag,
   AiCatalogModel,
@@ -53,11 +62,64 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
   );
   const [query, setQuery] = createSignal("");
   const searchId = createUniqueId();
+  let quickPicksGroupRef: HTMLDivElement | undefined;
 
-  createEffect(() => {
-    const current = props.current;
-    setSelected(current ? { provider: current.provider, model: current.model } : null);
+  const currentKey = createMemo(() =>
+    props.current ? `${props.current.provider}\0${props.current.model}` : null,
+  );
+
+  createEffect(
+    on(
+      currentKey,
+      () => {
+        const current = props.current;
+        setSelected(current ? { provider: current.provider, model: current.model } : null);
+      },
+      { defer: true },
+    ),
+  );
+
+  const focusableQuickPickIndex = createMemo(() => {
+    const checkedIndex = props.quickPicks.findIndex((pick) => isSameModel(selected(), pick));
+    return checkedIndex >= 0 ? checkedIndex : 0;
   });
+
+  const moveQuickPickFocusAndSelect = (targetIndex: number): void => {
+    const total = props.quickPicks.length;
+    if (total === 0) {
+      return;
+    }
+    const wrapped = (targetIndex + total) % total;
+    const nextPick = props.quickPicks[wrapped];
+    if (!nextPick) {
+      return;
+    }
+    setSelected({ provider: nextPick.provider, model: nextPick.model });
+    quickPicksGroupRef?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[wrapped]?.focus();
+  };
+
+  const handleQuickPickKeyDown = (index: number, event: KeyboardEvent): void => {
+    switch (event.key) {
+      case "ArrowRight":
+      case "ArrowDown":
+        event.preventDefault();
+        moveQuickPickFocusAndSelect(index + 1);
+        break;
+      case "ArrowLeft":
+      case "ArrowUp":
+        event.preventDefault();
+        moveQuickPickFocusAndSelect(index - 1);
+        break;
+      case "Home":
+        event.preventDefault();
+        moveQuickPickFocusAndSelect(0);
+        break;
+      case "End":
+        event.preventDefault();
+        moveQuickPickFocusAndSelect(props.quickPicks.length - 1);
+        break;
+    }
+  };
 
   const filteredCatalog = createMemo(() => {
     const needle = query().trim().toLowerCase();
@@ -97,18 +159,27 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
   return (
     <div class={cn("flex flex-col gap-5", props.class)}>
       <Show when={props.quickPicks.length > 0}>
-        <div role="radiogroup" aria-label="Quick picks" class="flex flex-col gap-2">
+        <div
+          ref={(el) => {
+            quickPicksGroupRef = el;
+          }}
+          role="radiogroup"
+          aria-label="Quick picks"
+          class="flex flex-col gap-2"
+        >
           <span class="text-sm font-medium text-foreground">Quick picks</span>
           <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <For each={props.quickPicks}>
-              {(pick) => {
+              {(pick, index) => {
                 const isSelected = (): boolean => isSameModel(selected(), pick);
                 return (
                   <button
                     type="button"
                     role="radio"
                     aria-checked={isSelected() ? "true" : "false"}
+                    tabIndex={index() === focusableQuickPickIndex() ? 0 : -1}
                     onClick={() => setSelected({ provider: pick.provider, model: pick.model })}
+                    onKeyDown={(event) => handleQuickPickKeyDown(index(), event)}
                     class={cn(
                       "flex flex-col items-start gap-2 rounded-lg border border-border bg-background p-3 text-left transition-colors",
                       "hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",

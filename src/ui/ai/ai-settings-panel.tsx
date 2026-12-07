@@ -1,4 +1,13 @@
-import { createMemo, Match, Show, Switch, untrack, type JSX } from "solid-js";
+import {
+  createMemo,
+  createSignal,
+  Match,
+  onCleanup,
+  Show,
+  Switch,
+  untrack,
+  type JSX,
+} from "solid-js";
 import type {
   AiModelOverride,
   AiProviderStatus,
@@ -20,6 +29,7 @@ import { Skeleton } from "../primitives/skeleton.js";
 import {
   createAiSettings,
   getAiSettingsErrorKind,
+  getAiSettingsInternalActions,
   type AiSettingsController,
   type AiSettingsErrorKind,
 } from "./create-ai-settings.js";
@@ -65,50 +75,119 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
     });
   });
 
+  const [controlledSaving, setControlledSaving] = createSignal(false);
+  const [controlledRefreshing, setControlledRefreshing] = createSignal(false);
+  const [controlledError, setControlledError] = createSignal<AiSettingsErrorKind | null>(null);
+
+  let disposed = false;
+  onCleanup(() => {
+    disposed = true;
+  });
+
   const activeSnapshot = (): AiSettingsSnapshot | undefined =>
     props.snapshot ?? controller()?.snapshot();
-  const isLoading = (): boolean => controller()?.loading() ?? false;
-  const isSaving = (): boolean => controller()?.saving() ?? false;
-  const hasError = (): boolean => controller()?.error() ?? false;
+  const isLoading = (): boolean => controller()?.loading() ?? controlledRefreshing();
+  const isSaving = (): boolean => controller()?.saving() ?? controlledSaving();
+  const hasError = (): boolean => {
+    const ctrl = controller();
+    return ctrl ? ctrl.error() : controlledError() !== null;
+  };
   const errorKind = (): AiSettingsErrorKind | undefined => {
     const ctrl = controller();
-    return ctrl ? getAiSettingsErrorKind(ctrl) : undefined;
+    return ctrl ? getAiSettingsErrorKind(ctrl) : (controlledError() ?? undefined);
+  };
+
+  const runControlledAction = async (
+    isBusy: () => boolean,
+    setBusy: (value: boolean) => void,
+    failureKind: AiSettingsErrorKind,
+    fn: (() => void | Promise<void>) | undefined,
+  ): Promise<void> => {
+    if (disposed || isBusy() || !fn) {
+      return;
+    }
+    setBusy(true);
+    setControlledError(null);
+    try {
+      await fn();
+    } catch {
+      if (!disposed) {
+        setControlledError(failureKind);
+      }
+    } finally {
+      if (!disposed) {
+        setBusy(false);
+      }
+    }
+  };
+
+  const runEndpointAction = async (
+    ctrl: AiSettingsController,
+    request: (actions: NonNullable<ReturnType<typeof getAiSettingsInternalActions>>) => Promise<boolean>,
+    onSuccess: (() => void | Promise<void>) | undefined,
+  ): Promise<void> => {
+    const actions = getAiSettingsInternalActions(ctrl);
+    if (!actions) {
+      return;
+    }
+    const ok = await request(actions);
+    if (ok && !disposed && controller() === ctrl && onSuccess) {
+      await onSuccess();
+    }
   };
 
   const handleSave = async (override: AiModelOverride): Promise<void> => {
     const ctrl = controller();
     if (ctrl) {
-      await ctrl.save(override);
+      await runEndpointAction(
+        ctrl,
+        (actions) => actions.save(override),
+        props.onSaveOverride ? () => props.onSaveOverride?.(override) : undefined,
+      );
+      return;
     }
-    if (props.onSaveOverride) {
-      await props.onSaveOverride(override);
-    }
+    const onSave = props.onSaveOverride;
+    await runControlledAction(
+      controlledSaving,
+      setControlledSaving,
+      "mutate",
+      onSave ? () => onSave(override) : undefined,
+    );
   };
 
   const handleReset = async (): Promise<void> => {
     const ctrl = controller();
     if (ctrl) {
-      await ctrl.reset();
+      await runEndpointAction(ctrl, (actions) => actions.reset(), props.onResetOverride);
+      return;
     }
-    if (props.onResetOverride) {
-      await props.onResetOverride();
+    await runControlledAction(
+      controlledSaving,
+      setControlledSaving,
+      "mutate",
+      props.onResetOverride,
+    );
+  };
+
+  const handleRefresh = async (): Promise<void> => {
+    const ctrl = controller();
+    if (ctrl) {
+      await runEndpointAction(ctrl, (actions) => actions.refresh(), props.onRefresh);
+      return;
     }
+    await runControlledAction(
+      controlledRefreshing,
+      setControlledRefreshing,
+      "load",
+      props.onRefresh,
+    );
   };
 
   const refreshHandler = (): (() => Promise<void>) | undefined => {
-    const ctrl = controller();
-    const externalRefresh = props.onRefresh;
-    if (!ctrl && !externalRefresh) {
+    if (!controller() && !props.onRefresh) {
       return undefined;
     }
-    return async () => {
-      if (ctrl) {
-        await ctrl.refresh();
-      }
-      if (externalRefresh) {
-        await externalRefresh();
-      }
-    };
+    return handleRefresh;
   };
 
   return (
@@ -153,7 +232,7 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
                         <Button
                           variant="outline"
                           size="sm"
-                          onClick={() => void controller()?.refresh()}
+                          onClick={() => void handleRefresh()}
                         >
                           Try again
                         </Button>
@@ -293,7 +372,7 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
             <AlertTitle>Could not load AI settings.</AlertTitle>
             <AlertDescription class="flex flex-wrap items-center justify-between gap-3">
               <span>Check your connection and try again.</span>
-              <Button variant="outline" size="sm" onClick={() => void controller()?.refresh()}>
+              <Button variant="outline" size="sm" onClick={() => void handleRefresh()}>
                 Try again
               </Button>
             </AlertDescription>

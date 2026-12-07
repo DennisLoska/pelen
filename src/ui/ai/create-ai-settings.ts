@@ -1,5 +1,12 @@
 import { createSignal, getOwner, onCleanup, type Accessor } from "solid-js";
-import type { AiModelOverride, AiSettingsSnapshot } from "../../chat/index.js";
+import type {
+  AiCapabilityTag,
+  AiCatalogModel,
+  AiModelOverride,
+  AiProviderStatus,
+  AiQuickPick,
+  AiSettingsSnapshot,
+} from "../../chat/index.js";
 
 /** Options for {@link createAiSettings}. */
 export interface CreateAiSettingsOptions {
@@ -30,10 +37,19 @@ export interface AiSettingsController {
 /** Internal classification of the latest failed AI Settings request. */
 export type AiSettingsErrorKind = "load" | "mutate";
 
+/** Internal outcome-reporting actions for a controller created by {@link createAiSettings}. */
+export interface AiSettingsInternalActions {
+  refresh(): Promise<boolean>;
+  save(o: AiModelOverride): Promise<boolean>;
+  reset(): Promise<boolean>;
+}
+
 const errorKindAccessors = new WeakMap<
   AiSettingsController,
   Accessor<AiSettingsErrorKind | undefined>
 >();
+
+const internalActions = new WeakMap<AiSettingsController, AiSettingsInternalActions>();
 
 /** @internal Reads whether the controller's active error came from a load/refresh or mutation. */
 export function getAiSettingsErrorKind(
@@ -42,12 +58,85 @@ export function getAiSettingsErrorKind(
   return errorKindAccessors.get(controller)?.();
 }
 
+/** @internal Returns outcome-reporting request runners for an active controller. */
+export function getAiSettingsInternalActions(
+  controller: AiSettingsController,
+): AiSettingsInternalActions | undefined {
+  return internalActions.get(controller);
+}
+
+const AI_CAPABILITY_TAGS: ReadonlySet<string> = new Set<AiCapabilityTag>([
+  "vision",
+  "tools",
+  "json",
+]);
+
+const AI_PROVIDER_STATES: ReadonlySet<string> = new Set<AiProviderStatus["state"]>([
+  "ready",
+  "cooldown",
+  "unconfigured",
+]);
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function isOptionalString(value: unknown): value is string | undefined {
+  return value === undefined || typeof value === "string";
+}
+
+function isDateString(value: unknown): value is string {
+  return typeof value === "string" && !Number.isNaN(Date.parse(value));
+}
+
+function isCapabilityList(value: unknown): value is AiCapabilityTag[] {
+  return (
+    Array.isArray(value) &&
+    value.every((tag) => typeof tag === "string" && AI_CAPABILITY_TAGS.has(tag))
+  );
+}
+
 function isModelOverride(value: unknown): value is AiModelOverride {
-  return isRecord(value) && typeof value.provider === "string" && typeof value.model === "string";
+  return isRecord(value) && isNonEmptyString(value.provider) && isNonEmptyString(value.model);
+}
+
+function isProviderStatus(value: unknown): value is AiProviderStatus {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    isOptionalString(value.label) &&
+    typeof value.state === "string" &&
+    AI_PROVIDER_STATES.has(value.state) &&
+    (value.cooldownUntil === undefined || isDateString(value.cooldownUntil)) &&
+    (value.ladderIndex === undefined ||
+      (typeof value.ladderIndex === "number" && Number.isFinite(value.ladderIndex)))
+  );
+}
+
+function isCatalogModel(value: unknown): value is AiCatalogModel {
+  return (
+    isRecord(value) &&
+    typeof value.provider === "string" &&
+    typeof value.model === "string" &&
+    isOptionalString(value.label) &&
+    isCapabilityList(value.capabilities)
+  );
+}
+
+function isQuickPick(value: unknown): value is AiQuickPick {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.label === "string" &&
+    isOptionalString(value.description) &&
+    typeof value.provider === "string" &&
+    typeof value.model === "string" &&
+    (value.capabilities === undefined || isCapabilityList(value.capabilities))
+  );
 }
 
 function isAiSettingsSnapshot(value: unknown): value is AiSettingsSnapshot {
@@ -59,10 +148,14 @@ function isAiSettingsSnapshot(value: unknown): value is AiSettingsSnapshot {
     (value.effective === null || isModelOverride(value.effective)) &&
     (value.override === null || isModelOverride(value.override)) &&
     Array.isArray(value.ladder) &&
+    value.ladder.every((item) => typeof item === "string") &&
     Array.isArray(value.providers) &&
+    value.providers.every(isProviderStatus) &&
     Array.isArray(value.catalog) &&
+    value.catalog.every(isCatalogModel) &&
     Array.isArray(value.quickPicks) &&
-    typeof value.updatedAt === "string"
+    value.quickPicks.every(isQuickPick) &&
+    isDateString(value.updatedAt)
   );
 }
 
@@ -117,9 +210,9 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
     onCleanup(dispose);
   }
 
-  const refresh = async (): Promise<void> => {
+  const runRefresh = async (): Promise<boolean> => {
     if (disposed) {
-      return;
+      return false;
     }
     abortGet();
     const controller = new AbortController();
@@ -139,28 +232,30 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
         signal: controller.signal,
       });
       if (!isCurrentRefresh()) {
-        return;
+        return false;
       }
       if (!response.ok) {
         setFailure("load");
-        return;
+        return false;
       }
       const data: unknown = await response.json();
       if (!isCurrentRefresh()) {
-        return;
+        return false;
       }
       if (!isAiSettingsSnapshot(data)) {
         setFailure("load");
-        return;
+        return false;
       }
       latestWriteSeq = myStateSeq;
       clearError();
       setSnapshot(data);
+      return true;
     } catch {
       if (!isCurrentRefresh()) {
-        return;
+        return false;
       }
       setFailure("load");
+      return false;
     } finally {
       if (activeGetController === controller) {
         activeGetController = undefined;
@@ -171,9 +266,9 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
     }
   };
 
-  const mutate = async (method: "PUT" | "DELETE", body?: string): Promise<void> => {
+  const runMutate = async (method: "PUT" | "DELETE", body?: string): Promise<boolean> => {
     if (disposed || mutating) {
-      return;
+      return false;
     }
     mutating = true;
     abortGet();
@@ -200,31 +295,33 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
         signal: controller.signal,
       });
       if (!isCurrentMutation()) {
-        return;
+        return false;
       }
       if (!response.ok) {
         latestWriteSeq = ++stateSeq;
         setFailure("mutate");
-        return;
+        return false;
       }
       const data: unknown = await response.json();
       if (!isCurrentMutation()) {
-        return;
+        return false;
       }
       if (!isAiSettingsSnapshot(data)) {
         latestWriteSeq = ++stateSeq;
         setFailure("mutate");
-        return;
+        return false;
       }
       latestWriteSeq = ++stateSeq;
       clearError();
       setSnapshot(data);
+      return true;
     } catch {
       if (!isCurrentMutation()) {
-        return;
+        return false;
       }
       latestWriteSeq = ++stateSeq;
       setFailure("mutate");
+      return false;
     } finally {
       if (activeMutationController === controller) {
         activeMutationController = undefined;
@@ -236,10 +333,22 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
     }
   };
 
-  const save = (o: AiModelOverride): Promise<void> =>
-    mutate("PUT", JSON.stringify({ provider: o.provider, model: o.model }));
+  const runSave = (o: AiModelOverride): Promise<boolean> =>
+    runMutate("PUT", JSON.stringify({ provider: o.provider, model: o.model }));
 
-  const reset = (): Promise<void> => mutate("DELETE");
+  const runReset = (): Promise<boolean> => runMutate("DELETE");
+
+  const refresh = async (): Promise<void> => {
+    await runRefresh();
+  };
+
+  const save = async (o: AiModelOverride): Promise<void> => {
+    await runSave(o);
+  };
+
+  const reset = async (): Promise<void> => {
+    await runReset();
+  };
 
   const controller: AiSettingsController = {
     snapshot,
@@ -251,5 +360,10 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
     reset,
   };
   errorKindAccessors.set(controller, errorKind);
+  internalActions.set(controller, {
+    refresh: runRefresh,
+    save: runSave,
+    reset: runReset,
+  });
   return controller;
 }
