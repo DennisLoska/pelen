@@ -36,17 +36,25 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      - name: Test with coverage
-        run: npm run test:coverage
-
       - name: Build
         run: npm run build
+
+      - name: Check theme CSS synchronization
+        run: npm run build:check-themes
+
+      - name: Test with coverage
+        run: npm run test:coverage
 
       - name: Inspect package contents
         run: npm pack --dry-run
 
       - name: Verify publishable package
         run: npm run verify:package
+
+      - name: Build docs site
+        env:
+          PELEN_BASE: /pelen/
+        run: npm run site:build
 
   bun:
     name: Bun
@@ -55,10 +63,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 24
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Setup Bun
@@ -67,23 +75,62 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck
-        run: npm run typecheck
+      - name: Typecheck (Bun)
+        run: bun --bun run typecheck
 
-      - name: Lint
-        run: npm run lint
+      - name: Lint (Bun)
+        run: bun --bun run lint
 
-      - name: Test with coverage (Node V8)
-        run: npm run test:coverage
-
-      - name: Build
-        run: npm run build
-
-      - name: Inspect package contents
-        run: npm pack --dry-run
+      - name: Build (Bun)
+        run: bun --bun run build
 
       - name: Test under Bun runtime
         run: bun --bun run test:bun
 
+      - name: Inspect package contents
+        run: npm pack --dry-run
+
       - name: Verify publishable package (Node + Bun)
         run: npm run verify:package -- --bun
+
+  demo:
+    name: Demo
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Build pelen
+        run: npm run build
+
+      - name: Pack pelen tarball
+        run: npm pack
+
+      - name: Install demo dependencies
+        working-directory: demo
+        run: npm ci
+
+      - name: Install packed pelen tarball into demo
+        working-directory: demo
+        run: npm install --no-save ../pelen-*.tgz
+
+      - name: Typecheck demo
+        working-directory: demo
+        run: npm run typecheck
+
+      - name: Test demo
+        working-directory: demo
+        run: npm test
+
+      - name: Build demo
+        working-directory: demo
+        run: npm run build

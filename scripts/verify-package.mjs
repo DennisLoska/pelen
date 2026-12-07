@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -7,16 +8,10 @@ import ts from "typescript";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, "..");
-const runBun = process.argv.includes("--bun");
+const runBunRequired = process.argv.includes("--bun");
 
-const SKILL_FILES = [
-  "skills/pelen/SKILL.md",
-  "skills/pelen-themes/SKILL.md",
-  "skills/pelen-ai/SKILL.md",
-  "skills/pelen-chat/SKILL.md",
-  "skills/pelen-ui/SKILL.md",
-];
-
+const SKILL_NAMES = ["pelen", "pelen-themes", "pelen-ai", "pelen-chat", "pelen-ui"];
+const SKILL_FILES = SKILL_NAMES.map((name) => `skills/${name}/SKILL.md`);
 const ALLOWED_SKILL_FILES = new Set(SKILL_FILES);
 
 const REQUIRED_FILES = [
@@ -229,6 +224,7 @@ function isForbiddenPath(filePath) {
 function runCommand(command, args, options = {}) {
   const result = spawnSync(command, args, {
     cwd: options.cwd ?? repoRoot,
+    env: options.env ?? process.env,
     encoding: "utf8",
     stdio: options.capture ? ["ignore", "pipe", "pipe"] : "inherit",
     shell: process.platform === "win32" && (command === "npm" || command === "bun"),
@@ -261,8 +257,21 @@ function parsePackOutput(stdout) {
   return entries[0];
 }
 
-const SMOKE_SOURCE = `import {
+function hasBun() {
+  const probe = spawnSync("bun", ["--version"], {
+    stdio: "ignore",
+    shell: process.platform === "win32",
+  });
+  return !probe.error && probe.status === 0;
+}
+
+function localBin(consumerDir, binName) {
+  return join(consumerDir, "node_modules", ".bin", process.platform === "win32" ? `${binName}.cmd` : binName);
+}
+
+const SERVER_SMOKE_SOURCE = `import {
   pelen,
+  kerf,
   custom,
   memoryCooldownStore,
   PelenError,
@@ -276,6 +285,7 @@ import {
 } from "pelen/ai";
 import {
   CHAT_PROTOCOL_VERSION,
+  encodeSSE,
   initialChatState,
   reduceChat,
   scriptedReply,
@@ -288,10 +298,45 @@ import {
   memorySessionStore,
   toChatError,
 } from "pelen/chat/server";
+import { THEME_INLINE_SCRIPT, THEMES } from "pelen/themes";
 import { PELEN_SKILLS, getSkill, listSkills } from "pelen/skills";
 
+if (typeof pelen !== "function" || kerf !== pelen) {
+  throw new Error("pelen export must be a function and kerf alias must match pelen");
+}
 if (pelen !== pelenAi || PelenError !== PelenAiError) {
   throw new Error("Root pelen entry must re-export pelen/ai symbols");
+}
+if (!encodeSSE({ type: "aborted" }).endsWith("\\n\\n")) {
+  throw new Error("encodeSSE frame must end with double newline");
+}
+if (reduceChat(initialChatState(), { type: "reset" }).messages.length !== 0) {
+  throw new Error("reduceChat reset must return empty messages");
+}
+const sseSmoke = createSSEResponse({
+  heartbeatMs: 0,
+  onStream: (w) => {
+    w.send({ type: "aborted" });
+  },
+});
+if (!(sseSmoke instanceof Response)) {
+  throw new Error("createSSEResponse must return a Response instance");
+}
+if (!(await sseSmoke.text()).includes('"type":"aborted"')) {
+  throw new Error("createSSEResponse body must contain aborted event");
+}
+if (typeof THEME_INLINE_SCRIPT !== "string" || THEME_INLINE_SCRIPT.length >= 600) {
+  throw new Error(\`THEME_INLINE_SCRIPT must be under 600 chars (got \${THEME_INLINE_SCRIPT.length})\`);
+}
+if (THEMES.length !== 3) {
+  throw new Error("pelen/themes must export 3 themes");
+}
+if (
+  PELEN_SKILLS.length !== 5 ||
+  listSkills().length !== 5 ||
+  getSkill("pelen-ui")?.name !== "pelen-ui"
+) {
+  throw new Error("Installed package pelen/skills smoke failed");
 }
 
 const router = pelen()
@@ -380,20 +425,9 @@ if (
 if (toChatError(new Error("secret")).code !== "internal") {
   throw new Error("Installed package pelen/chat/server error map smoke failed");
 }
-const sseResponse = createSSEResponse({ heartbeatMs: 0, onStream(w) { w.send({ type: "aborted" }); w.close(); } });
-if (!(await sseResponse.text()).includes('"type":"aborted"')) {
-  throw new Error("Installed package pelen/chat/server SSE smoke failed");
-}
-if (
-  PELEN_SKILLS.length !== 5 ||
-  listSkills().length !== 5 ||
-  getSkill("pelen-ui")?.name !== "pelen-ui"
-) {
-  throw new Error("Installed package pelen/skills smoke failed");
-}
 `;
 
-const TYPECHECK_SOURCE = `import {
+const SERVER_TYPECHECK_SOURCE = `import {
   anthropic,
   createRouter,
   custom,
@@ -447,8 +481,21 @@ import type {
   SSEMessage,
   UiMessage,
 } from "pelen/chat";
-import { createChatHandler, createHonoChatRoute, memorySessionStore } from "pelen/chat/server";
+import {
+  createAiSettingsHandler,
+  createChatHandler,
+  createHonoChatRoute,
+  createSSEResponse,
+  memorySessionStore,
+} from "pelen/chat/server";
 import type { ChatSessionStore, ChatTool, SafeChatError } from "pelen/chat/server";
+import {
+  PALETTES,
+  THEME_INLINE_SCRIPT,
+  THEMES,
+  themeInlineScript,
+} from "pelen/themes";
+import type { ThemeId, ThemeMeta, ThemePreference, ThemeState } from "pelen/themes";
 import { PELEN_SKILLS, getSkill, listSkills } from "pelen/skills";
 import type { PelenSkill, SkillName } from "pelen/skills";
 
@@ -559,31 +606,406 @@ const chatHandler: (req: Request) => Promise<Response> = createChatHandler({
   authorize: () => "user",
   tools: [chatTool],
 });
+const aiSettingsHandler: (req: Request) => Promise<Response> = createAiSettingsHandler({
+  router,
+  getOverride: () => null,
+  setOverride: () => {},
+});
+const sseResp: Response = createSSEResponse({
+  onStream: (writer) => writer.send({ type: "aborted" }),
+});
 const honoRoute = createHonoChatRoute({ router });
 const safeErr: SafeChatError = { code: "internal", message: "x", retryable: false };
+const themeId: ThemeId = "tokyo-night";
+const themePref: ThemePreference = "system";
+const themeState: ThemeState = { preference: themePref, resolved: themeId };
+const themeMeta: readonly ThemeMeta[] = THEMES;
+const inlineScript: string = themeInlineScript({ defaultPreference: themePref });
 const skillName: SkillName = "pelen-ui";
 const skillEntry: PelenSkill | undefined = getSkill(skillName);
 const skillMeta = listSkills();
+void PALETTES;
+void THEME_INLINE_SCRIPT;
+void themeState;
+void themeMeta;
+void inlineScript;
 void PELEN_SKILLS;
 void skillEntry;
 void skillMeta;
 void chatHandler;
+void aiSettingsHandler;
+void sseResp;
 void honoRoute;
 void safeErr;
 `;
 
+const REACT_COMPONENT_SOURCE = `import type { ReactElement } from "react";
+import type { ChatEvent } from "pelen/chat";
+import { THEMES } from "pelen/themes";
+
+export function ThemeStatus(props: { event?: ChatEvent }): ReactElement {
+  return (
+    <section data-themes={THEMES.map((theme) => theme.id).join(",")}>
+      <span>{props.event?.type ?? "idle"}</span>
+    </section>
+  );
+}
+`;
+
+const SOLID_APP_SOURCE = `import type { JSX } from "solid-js";
+import { scriptedReply, scriptedTransport, type AiSettingsSnapshot } from "pelen/chat";
+import {
+  AiSettingsPanel,
+  AppShell,
+  ChatPanel,
+  ChatSidebar,
+  createPelenChat,
+} from "pelen/ui";
+
+const snapshot: AiSettingsSnapshot = {
+  source: "defaults",
+  effective: { provider: "openai", model: "gpt-6.2-sol" },
+  override: null,
+  ladder: ["openai"],
+  providers: [{ id: "openai", state: "ready", ladderIndex: 0 }],
+  catalog: [{ provider: "openai", model: "gpt-6.2-sol", capabilities: ["tools"] }],
+  quickPicks: [],
+  updatedAt: "2026-12-06T00:00:00.000Z",
+};
+
+export function App(): JSX.Element {
+  const chat = createPelenChat({
+    transport: scriptedTransport({ script: () => scriptedReply("ok") }),
+  });
+
+  return (
+    <AppShell
+      brand={<span>pelen</span>}
+      nav={[{ label: "Home", href: "/" }]}
+      currentPath="/"
+    >
+      <ChatPanel chat={chat} />
+      <AiSettingsPanel snapshot={snapshot} />
+      <ChatSidebar open onClose={() => {}}>
+        <ChatPanel chat={chat} variant="drawer" />
+      </ChatSidebar>
+    </AppShell>
+  );
+}
+`;
+
+const SOLID_MAIN_SOURCE = `import "./styles.css";
+import { render } from "solid-js/web";
+import { App } from "./app";
+
+const root = document.getElementById("root");
+if (root) {
+  render(() => <App />, root);
+}
+`;
+
+const SOLID_STYLES_SOURCE = `@import "tailwindcss";
+@import "pelen/themes/tailwind.css";
+@import "pelen/ui/tailwind.css";
+@source "./";
+`;
+
+const SOLID_VITE_CONFIG_SOURCE = `import tailwindcss from "@tailwindcss/vite";
+import { defineConfig } from "vite";
+import solid from "vite-plugin-solid";
+
+export default defineConfig({
+  plugins: [solid(), tailwindcss()],
+});
+`;
+
+const SOLID_INDEX_HTML_SOURCE = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>pelen solid consumer</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+`;
+
+async function verifyServerConsumer(consumerDir, tarballPath, pkg) {
+  await writeFile(
+    join(consumerDir, "package.json"),
+    `${JSON.stringify(
+      {
+        name: "pelen-server-consumer",
+        private: true,
+        type: "module",
+        dependencies: {
+          pelen: `file:${tarballPath}`,
+        },
+        devDependencies: {
+          typescript: pkg.devDependencies.typescript,
+          "@types/node": pkg.devDependencies["@types/node"],
+        },
+      },
+      null,
+      2,
+    )}\n`,
+    "utf8",
+  );
+
+  runCommand("npm", ["install", "--no-audit", "--no-fund", "--prefer-offline"], {
+    cwd: consumerDir,
+  });
+
+  for (const forbiddenPeer of ["solid-js", "@kobalte"]) {
+    if (existsSync(join(consumerDir, "node_modules", forbiddenPeer))) {
+      throw new Error(`Server-only consumer unexpectedly installed ${forbiddenPeer}`);
+    }
+  }
+
+  await writeFile(join(consumerDir, "smoke.mjs"), SERVER_SMOKE_SOURCE, "utf8");
+  await writeFile(join(consumerDir, "index.ts"), SERVER_TYPECHECK_SOURCE, "utf8");
+
+  runCommand(process.execPath, ["smoke.mjs"], { cwd: consumerDir });
+  console.log("Server-only consumer: Node ESM smoke test passed.");
+
+  if (hasBun()) {
+    runCommand("bun", ["smoke.mjs"], { cwd: consumerDir });
+    console.log("Server-only consumer: Bun ESM smoke test passed.");
+  } else if (runBunRequired) {
+    throw new Error("bun not found, required by --bun");
+  } else {
+    console.log("bun not found, skipping Bun smoke");
+  }
+
+  runCommand(
+    localBin(consumerDir, "tsc"),
+    [
+      "--ignoreConfig",
+      "--noEmit",
+      "--module",
+      "nodenext",
+      "--moduleResolution",
+      "nodenext",
+      "--strict",
+      "--skipLibCheck",
+      "false",
+      "index.ts",
+    ],
+    { cwd: consumerDir },
+  );
+  console.log("Server-only consumer: strict TypeScript check (--skipLibCheck false) passed.");
+}
+
+async function verifyReactConsumer(consumerDir, tarballPath, pkg) {
+  await writeFile(
+    join(consumerDir, "package.json"),
+    `${JSON.stringify(
+      {
+        name: "pelen-react-consumer",
+        private: true,
+        type: "module",
+        dependencies: {
+          pelen: `file:${tarballPath}`,
+        },
+        devDependencies: {
+          "@types/react": "^19.0.0",
+          typescript: pkg.devDependencies.typescript,
+        },
+      },
+      null,
+      2,
+    )}\n`,
+    "utf8",
+  );
+
+  runCommand("npm", ["install", "--no-audit", "--no-fund", "--prefer-offline"], {
+    cwd: consumerDir,
+  });
+
+  if (existsSync(join(consumerDir, "node_modules", "solid-js"))) {
+    throw new Error("React/plain consumer unexpectedly installed solid-js");
+  }
+
+  await writeFile(join(consumerDir, "component.tsx"), REACT_COMPONENT_SOURCE, "utf8");
+
+  runCommand(
+    localBin(consumerDir, "tsc"),
+    [
+      "--ignoreConfig",
+      "--noEmit",
+      "--jsx",
+      "react-jsx",
+      "--module",
+      "nodenext",
+      "--moduleResolution",
+      "nodenext",
+      "--strict",
+      "component.tsx",
+    ],
+    { cwd: consumerDir },
+  );
+
+  const cssCheckScript = `
+    import { existsSync } from "node:fs";
+    import { fileURLToPath } from "node:url";
+    for (const specifier of [
+      "pelen/themes/themes.css",
+      "pelen/themes/tailwind.css",
+      "pelen/ui/tailwind.css",
+    ]) {
+      const resolved = fileURLToPath(import.meta.resolve(specifier));
+      if (!existsSync(resolved)) {
+        throw new Error(\`Resolved CSS file does not exist for \${specifier}: \${resolved}\`);
+      }
+    }
+  `;
+  runCommand(process.execPath, ["--input-type=module", "-e", cssCheckScript], {
+    cwd: consumerDir,
+  });
+  console.log("React/plain consumer: JSX typecheck, CSS resolution, and zero-solid check passed.");
+}
+
+async function verifySolidConsumer(consumerDir, tarballPath, pkg) {
+  await writeFile(
+    join(consumerDir, "package.json"),
+    `${JSON.stringify(
+      {
+        name: "pelen-solid-consumer",
+        private: true,
+        type: "module",
+        dependencies: {
+          pelen: `file:${tarballPath}`,
+          "solid-js": pkg.devDependencies["solid-js"],
+          "@kobalte/core": pkg.devDependencies["@kobalte/core"],
+          clsx: pkg.devDependencies.clsx,
+          "tailwind-merge": pkg.devDependencies["tailwind-merge"],
+          "class-variance-authority": pkg.devDependencies["class-variance-authority"],
+        },
+        devDependencies: {
+          vite: pkg.devDependencies.vite,
+          "vite-plugin-solid": pkg.devDependencies["vite-plugin-solid"],
+          tailwindcss: pkg.devDependencies.tailwindcss,
+          "@tailwindcss/vite": pkg.devDependencies["@tailwindcss/vite"],
+          typescript: pkg.devDependencies.typescript,
+        },
+      },
+      null,
+      2,
+    )}\n`,
+    "utf8",
+  );
+
+  runCommand("npm", ["install", "--no-audit", "--no-fund", "--prefer-offline"], {
+    cwd: consumerDir,
+  });
+
+  await mkdir(join(consumerDir, "src"), { recursive: true });
+  await writeFile(join(consumerDir, "index.html"), SOLID_INDEX_HTML_SOURCE, "utf8");
+  await writeFile(join(consumerDir, "vite.config.ts"), SOLID_VITE_CONFIG_SOURCE, "utf8");
+  await writeFile(
+    join(consumerDir, "tsconfig.json"),
+    `${JSON.stringify(
+      {
+        compilerOptions: {
+          target: "ES2022",
+          module: "ESNext",
+          moduleResolution: "Bundler",
+          lib: ["ES2022", "DOM", "DOM.Iterable"],
+          types: ["vite/client"],
+          jsx: "preserve",
+          jsxImportSource: "solid-js",
+          strict: true,
+          skipLibCheck: true,
+          noEmit: true,
+        },
+        include: ["src"],
+      },
+      null,
+      2,
+    )}\n`,
+    "utf8",
+  );
+  await writeFile(join(consumerDir, "src", "styles.css"), SOLID_STYLES_SOURCE, "utf8");
+  await writeFile(join(consumerDir, "src", "app.tsx"), SOLID_APP_SOURCE, "utf8");
+  await writeFile(join(consumerDir, "src", "main.tsx"), SOLID_MAIN_SOURCE, "utf8");
+
+  runCommand(localBin(consumerDir, "vite"), ["build"], { cwd: consumerDir });
+
+  const assetsDir = join(consumerDir, "dist", "assets");
+  const assetFiles = await readdir(assetsDir);
+  const cssFiles = assetFiles.filter((file) => file.endsWith(".css"));
+  if (cssFiles.length === 0) {
+    throw new Error("Solid + Tailwind v4 consumer emitted no CSS files in dist/assets/");
+  }
+  const combinedCss = (
+    await Promise.all(cssFiles.map((file) => readFile(join(assetsDir, file), "utf8")))
+  ).join("\n");
+
+  for (const requiredToken of [".bg-card", ".w-60", "--chart-0"]) {
+    if (!combinedCss.includes(requiredToken)) {
+      throw new Error(
+        `Solid + Tailwind v4 consumer CSS is missing expected token/utility: ${requiredToken}`,
+      );
+    }
+  }
+
+  const solidResolve = runCommand(
+    process.execPath,
+    ["--conditions=solid", "--input-type=module", "-e", "console.log(import.meta.resolve('pelen/ui'))"],
+    { cwd: consumerDir, capture: true },
+  );
+  const resolvedUi = solidResolve.stdout.trim();
+  if (!resolvedUi.endsWith("/dist/ui/index.jsx")) {
+    throw new Error(`Expected solid condition to resolve pelen/ui to /dist/ui/index.jsx, got: ${resolvedUi}`);
+  }
+
+  runCommand(localBin(consumerDir, "tsc"), ["--noEmit", "-p", "tsconfig.json"], {
+    cwd: consumerDir,
+  });
+  console.log("Solid + Tailwind v4 consumer: Vite build, CSS utilities, solid export condition, and tsc passed.");
+}
+
+async function verifySiteBuild() {
+  runCommand("npm", ["run", "site:build"], {
+    cwd: repoRoot,
+    env: { ...process.env, PELEN_BASE: "/pelen/" },
+  });
+
+  const expectedSiteFiles = [
+    "site/dist/llms.txt",
+    "site/dist/llms-full.txt",
+    "site/dist/404.html",
+    "site/dist/getting-started/index.html",
+    "site/dist/components/chat-sidebar/index.html",
+    ...SKILL_NAMES.map((name) => `site/dist/skills/${name}.md`),
+    "site/dist/skills/pelen-skills.md",
+  ];
+
+  for (const relPath of expectedSiteFiles) {
+    const absPath = join(repoRoot, relPath);
+    if (!existsSync(absPath)) {
+      throw new Error(`Site build is missing expected output file: ${relPath}`);
+    }
+  }
+  console.log(`Site build check passed (${expectedSiteFiles.length} expected artifacts verified).`);
+}
+
 async function main() {
   const pkg = JSON.parse(await readFile(join(repoRoot, "package.json"), "utf8"));
   const expectedTarball = `pelen-${pkg.version}.tgz`;
-  const workDir = await mkdtemp(join(tmpdir(), "pelen-verify-"));
-  const packDir = join(workDir, "pack");
-  const consumerDir = join(workDir, "consumer");
+  const tempDirs = [];
+  const createTempDir = async (prefix) => {
+    const dir = await mkdtemp(join(tmpdir(), prefix));
+    tempDirs.push(dir);
+    return dir;
+  };
 
   try {
     await verifyDistBoundaries();
-    await mkdir(packDir, { recursive: true });
-    await mkdir(consumerDir, { recursive: true });
 
+    const packDir = await createTempDir("pelen-verify-pack-");
     const packResult = runCommand(
       "npm",
       ["pack", "--json", "--pack-destination", packDir],
@@ -633,66 +1055,18 @@ async function main() {
       `Verified tarball ${packInfo.filename} (${packedPaths.length} files, ${packInfo.size} bytes).`,
     );
 
-    await writeFile(
-      join(consumerDir, "package.json"),
-      `${JSON.stringify(
-        {
-          name: "pelen-smoke-consumer",
-          private: true,
-          type: "module",
-        },
-        null,
-        2,
-      )}\n`,
-      "utf8",
-    );
+    const serverDir = await createTempDir("pelen-verify-server-");
+    await verifyServerConsumer(serverDir, tarballPath, pkg);
 
-    runCommand(
-      "npm",
-      ["install", "--no-audit", "--no-fund", "--prefer-offline", tarballPath],
-      { cwd: consumerDir },
-    );
+    const reactDir = await createTempDir("pelen-verify-react-");
+    await verifyReactConsumer(reactDir, tarballPath, pkg);
 
-    await writeFile(join(consumerDir, "smoke.mjs"), SMOKE_SOURCE, "utf8");
-    await writeFile(join(consumerDir, "typecheck.ts"), TYPECHECK_SOURCE, "utf8");
-    await writeFile(
-      join(consumerDir, "tsconfig.json"),
-      `${JSON.stringify(
-        {
-          compilerOptions: {
-            target: "ES2022",
-            module: "NodeNext",
-            moduleResolution: "NodeNext",
-            lib: ["ES2022", "DOM", "DOM.Iterable"],
-            strict: true,
-            noUncheckedIndexedAccess: true,
-            verbatimModuleSyntax: true,
-            skipLibCheck: true,
-            noEmit: true,
-          },
-          include: ["typecheck.ts"],
-        },
-        null,
-        2,
-      )}\n`,
-      "utf8",
-    );
+    const solidDir = await createTempDir("pelen-verify-solid-");
+    await verifySolidConsumer(solidDir, tarballPath, pkg);
 
-    runCommand(process.execPath, ["smoke.mjs"], { cwd: consumerDir });
-    console.log("Node ESM installed-package smoke test passed.");
-
-    const tscBin = resolve(repoRoot, "node_modules", "typescript", "bin", "tsc");
-    runCommand(process.execPath, [tscBin, "--noEmit", "-p", join(consumerDir, "tsconfig.json")], {
-      cwd: consumerDir,
-    });
-    console.log("External TypeScript consumer declaration check passed.");
-
-    if (runBun) {
-      runCommand("bun", ["smoke.mjs"], { cwd: consumerDir });
-      console.log("Bun ESM installed-package smoke test passed.");
-    }
+    await verifySiteBuild();
   } finally {
-    await rm(workDir, { recursive: true, force: true });
+    await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
   }
 }
 

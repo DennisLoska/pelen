@@ -94,7 +94,7 @@
     "verify:package": "npm run build && node scripts/verify-package.mjs",
     "site:dev": "node scripts/extract-api.mjs && vite site",
     "site:build": "node scripts/extract-api.mjs && vite build site && node scripts/site-postbuild.mjs",
-    "prepublishOnly": "npm run typecheck && npm run lint && npm run test && npm run build",
+    "prepublishOnly": "npm run typecheck && npm run lint && npm run test && npm run build && npm run verify:package",
     "demo": "npm run build && npm --prefix demo install && npm --prefix demo run dev"
   },
   "dependencies": {
