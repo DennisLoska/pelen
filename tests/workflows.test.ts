@@ -32,10 +32,35 @@ describe("release and documentation workflows", () => {
     const demoJob = ci.match(/(?:^|\n) {2}demo:\s*([\s\S]*?)(?=\n {2}[\w-]+:|\s*$)/)?.[1] ?? "";
     expect(demoJob, "expected a demo job").not.toBe("");
     expect(demoJob).toMatch(/working-directory:\s*demo|(?:^|\n)\s*directory:\s*demo/);
-    includesAll(demoJob, ["npm ci", "npm run typecheck", "npm test", "npm run build"]);
+    includesAll(demoJob, [
+      "npm run build",
+      "npm pack",
+      "npm ci",
+      "npm install --no-save ../pelen-*.tgz",
+      "npm run typecheck",
+      "npm test",
+    ]);
+
+    const buildPelenIdx = demoJob.search(/run:\s*npm run build\b/);
+    const packIdx = demoJob.search(/run:\s*npm pack\b/);
+    const demoCiIdx = demoJob.search(/working-directory:\s*demo[\r\n]+\s*run:\s*npm ci\b/);
+    const demoTarballIdx = demoJob.search(
+      /working-directory:\s*demo[\r\n]+\s*run:\s*npm install --no-save \.\.\/pelen-\*\.tgz\b/,
+    );
+    const demoTypecheckIdx = demoJob.search(/working-directory:\s*demo[\r\n]+\s*run:\s*npm run typecheck\b/);
+    const demoTestIdx = demoJob.search(/working-directory:\s*demo[\r\n]+\s*run:\s*npm test\b/);
+    const demoBuildIdx = demoJob.search(/working-directory:\s*demo[\r\n]+\s*run:\s*npm run build\b/);
+
+    expect(buildPelenIdx, "expected root npm run build in demo job").toBeGreaterThanOrEqual(0);
+    expect(packIdx, "expected root npm pack in demo job").toBeGreaterThan(buildPelenIdx);
+    expect(demoCiIdx, "expected demo npm ci after npm pack").toBeGreaterThan(packIdx);
+    expect(demoTarballIdx, "expected tarball install after demo npm ci").toBeGreaterThan(demoCiIdx);
+    expect(demoTypecheckIdx, "expected demo typecheck after tarball install").toBeGreaterThan(demoTarballIdx);
+    expect(demoTestIdx, "expected demo test after tarball install").toBeGreaterThan(demoTarballIdx);
+    expect(demoBuildIdx, "expected demo build after tarball install").toBeGreaterThan(demoTarballIdx);
   });
 
-  it("builds and deploys GitHub Pages from main", () => {
+  it("builds and deploys GitHub Pages from main with least-privilege permissions", () => {
     const pages = readRepoFile(".github/workflows/pages.yml");
 
     includesAll(pages, [
@@ -45,10 +70,29 @@ describe("release and documentation workflows", () => {
       "actions/upload-pages-artifact",
       "path: site/dist",
       "actions/deploy-pages",
-      "pages: write",
-      "id-token: write",
     ]);
     expect(pages).toMatch(/branches:\s*(?:\[\s*main\s*\]|\n\s*-\s*main\b)/);
+
+    const topLevelHeader = pages.split(/\njobs:\s*\n/)[0] ?? "";
+    expect(topLevelHeader).toContain("contents: read");
+    expect(topLevelHeader).not.toContain("pages: write");
+    expect(topLevelHeader).not.toContain("id-token: write");
+
+    const buildJob = pages.match(/(?:^|\n) {2}build:\s*([\s\S]*?)(?=\n {2}[\w-]+:|\s*$)/)?.[1] ?? "";
+    expect(buildJob, "expected a build job").not.toBe("");
+    expect(buildJob).not.toContain("pages: write");
+    expect(buildJob).not.toContain("id-token: write");
+
+    const deployJob = pages.match(/(?:^|\n) {2}deploy:\s*([\s\S]*?)(?=\n {2}[\w-]+:|\s*$)/)?.[1] ?? "";
+    expect(deployJob, "expected a deploy job").not.toBe("");
+    includesAll(deployJob, ["pages: write", "id-token: write"]);
+  });
+
+  it("keeps verify-package.mjs completely shell-free", () => {
+    const script = readRepoFile("scripts/verify-package.mjs");
+
+    expect(script).not.toMatch(/\bshell\s*:/);
+    expect(script).not.toContain(".cmd");
   });
 
   it("packages and publishes release assets for version tags", () => {
@@ -86,6 +130,9 @@ describe("release and documentation workflows", () => {
       "npm run demo",
       "https://dennisloska.github.io/pelen/",
       "## Migrating from kerf",
+      "authorize",
+      "createHonoChatRoute(chatOptions)",
+      "nodejs_compat",
     ]);
     expect(readme).not.toContain("npm install kerf");
   });

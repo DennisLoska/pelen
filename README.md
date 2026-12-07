@@ -62,7 +62,11 @@ import {
   opencodeGo,
   pelen,
 } from "pelen/ai";
-import { createChatHandler, memorySessionStore } from "pelen/chat/server";
+import {
+  createChatHandler,
+  createHonoChatRoute,
+  memorySessionStore,
+} from "pelen/chat/server";
 
 const router = pelen()
   .use(opencodeGo({ defaultModel: "gpt-6-luna" }))
@@ -73,14 +77,29 @@ const router = pelen()
   .timeout(30_000)
   .build();
 
-export const handleChat = createChatHandler({
+// Local-dev / single-process example: supply `authorize` and a principal-scoped
+// store so callers are authenticated and chat sessions stay isolated per user.
+const chatOptions = {
   router,
-  store: memorySessionStore(),
+  authorize: async (req: Request) => {
+    const userId = await verifySessionUserId(req); // return null to reject with 401
+    return userId ? { userId } : null;
+  },
+  store: memorySessionStore<{ userId: string }>({
+    principal: (ctx) => ctx.userId,
+  }),
   system: "You are a concise, helpful engineering assistant.",
-});
+};
+
+export const handleChat = createChatHandler(chatOptions);
+
+// Hono mounting (`createHonoChatRoute` accepts `CreateChatHandlerOptions`, not a `ChatHandler`):
+// app.post("/api/chat", createHonoChatRoute(chatOptions));
 ```
 
-Mount `handleChat` directly in Bun (`Bun.serve`), Hono (`createHonoChatRoute`), Cloudflare Workers, or any Fetch-compatible server.
+> **Production auth note:** Leaving `authorize` unset is only appropriate for local development. Production deployments **must** supply `authorize` to authenticate callers and isolate chat sessions by principal (using `memorySessionStore({ principal: (ctx) => ctx.userId })` for a single process or a database-backed `ChatSessionStore` for multi-instance deployments).
+
+`createChatHandler` returns a Fetch-standard `(req: Request) => Promise<Response>` for Node.js 22+ and Bun (`Bun.serve`), or pass the same `chatOptions` directly to Hono via `app.post("/api/chat", createHonoChatRoute(chatOptions))`. Edge runtimes such as Cloudflare Workers require Node.js compatibility (`nodejs_compat`, because `pelen/ai` uses Node built-ins) and an in-memory (`memoryCooldownStore()`) or custom `CooldownStore` instead of `fileCooldownStore()`.
 
 ### SolidJS + Tailwind v4
 

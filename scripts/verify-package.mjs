@@ -227,7 +227,6 @@ function runCommand(command, args, options = {}) {
     env: options.env ?? process.env,
     encoding: "utf8",
     stdio: options.capture ? ["ignore", "pipe", "pipe"] : "inherit",
-    shell: process.platform === "win32" && (command === "npm" || command === "bun"),
   });
 
   if (result.error) {
@@ -241,6 +240,32 @@ function runCommand(command, args, options = {}) {
     );
   }
   return result;
+}
+
+function resolveNpmCommand() {
+  const npmExecPath = process.env.npm_execpath;
+  if (
+    npmExecPath &&
+    /(?:^|[\\/])npm(?:-cli)?\.[cm]?js$/i.test(npmExecPath) &&
+    existsSync(npmExecPath)
+  ) {
+    return { command: process.execPath, prefixArgs: [npmExecPath] };
+  }
+  const bundledNpmCli = join(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
+  if (existsSync(bundledNpmCli)) {
+    return { command: process.execPath, prefixArgs: [bundledNpmCli] };
+  }
+  if (process.platform === "win32") {
+    throw new Error(
+      "Could not locate npm-cli.js for shell-free execution on Windows; run via `npm run verify:package`.",
+    );
+  }
+  return { command: "npm", prefixArgs: [] };
+}
+
+function runNpm(args, options = {}) {
+  const { command, prefixArgs } = resolveNpmCommand();
+  return runCommand(command, [...prefixArgs, ...args], options);
 }
 
 function parsePackOutput(stdout) {
@@ -260,13 +285,16 @@ function parsePackOutput(stdout) {
 function hasBun() {
   const probe = spawnSync("bun", ["--version"], {
     stdio: "ignore",
-    shell: process.platform === "win32",
   });
   return !probe.error && probe.status === 0;
 }
 
-function localBin(consumerDir, binName) {
-  return join(consumerDir, "node_modules", ".bin", process.platform === "win32" ? `${binName}.cmd` : binName);
+function runConsumerScript(consumerDir, packageName, binRelPath, args) {
+  const scriptPath = join(consumerDir, "node_modules", packageName, binRelPath);
+  if (!existsSync(scriptPath)) {
+    throw new Error(`Expected consumer CLI script at ${scriptPath}`);
+  }
+  return runCommand(process.execPath, [scriptPath, ...args], { cwd: consumerDir });
 }
 
 const SERVER_SMOKE_SOURCE = `import {
@@ -754,7 +782,7 @@ async function verifyServerConsumer(consumerDir, tarballPath, pkg) {
     "utf8",
   );
 
-  runCommand("npm", ["install", "--no-audit", "--no-fund", "--prefer-offline"], {
+  runNpm(["install", "--no-audit", "--no-fund", "--prefer-offline"], {
     cwd: consumerDir,
   });
 
@@ -779,22 +807,18 @@ async function verifyServerConsumer(consumerDir, tarballPath, pkg) {
     console.log("bun not found, skipping Bun smoke");
   }
 
-  runCommand(
-    localBin(consumerDir, "tsc"),
-    [
-      "--ignoreConfig",
-      "--noEmit",
-      "--module",
-      "nodenext",
-      "--moduleResolution",
-      "nodenext",
-      "--strict",
-      "--skipLibCheck",
-      "false",
-      "index.ts",
-    ],
-    { cwd: consumerDir },
-  );
+  runConsumerScript(consumerDir, "typescript", "bin/tsc", [
+    "--ignoreConfig",
+    "--noEmit",
+    "--module",
+    "nodenext",
+    "--moduleResolution",
+    "nodenext",
+    "--strict",
+    "--skipLibCheck",
+    "false",
+    "index.ts",
+  ]);
   console.log("Server-only consumer: strict TypeScript check (--skipLibCheck false) passed.");
 }
 
@@ -820,7 +844,7 @@ async function verifyReactConsumer(consumerDir, tarballPath, pkg) {
     "utf8",
   );
 
-  runCommand("npm", ["install", "--no-audit", "--no-fund", "--prefer-offline"], {
+  runNpm(["install", "--no-audit", "--no-fund", "--prefer-offline"], {
     cwd: consumerDir,
   });
 
@@ -830,22 +854,18 @@ async function verifyReactConsumer(consumerDir, tarballPath, pkg) {
 
   await writeFile(join(consumerDir, "component.tsx"), REACT_COMPONENT_SOURCE, "utf8");
 
-  runCommand(
-    localBin(consumerDir, "tsc"),
-    [
-      "--ignoreConfig",
-      "--noEmit",
-      "--jsx",
-      "react-jsx",
-      "--module",
-      "nodenext",
-      "--moduleResolution",
-      "nodenext",
-      "--strict",
-      "component.tsx",
-    ],
-    { cwd: consumerDir },
-  );
+  runConsumerScript(consumerDir, "typescript", "bin/tsc", [
+    "--ignoreConfig",
+    "--noEmit",
+    "--jsx",
+    "react-jsx",
+    "--module",
+    "nodenext",
+    "--moduleResolution",
+    "nodenext",
+    "--strict",
+    "component.tsx",
+  ]);
 
   const cssCheckScript = `
     import { existsSync } from "node:fs";
@@ -897,7 +917,7 @@ async function verifySolidConsumer(consumerDir, tarballPath, pkg) {
     "utf8",
   );
 
-  runCommand("npm", ["install", "--no-audit", "--no-fund", "--prefer-offline"], {
+  runNpm(["install", "--no-audit", "--no-fund", "--prefer-offline"], {
     cwd: consumerDir,
   });
 
@@ -931,7 +951,7 @@ async function verifySolidConsumer(consumerDir, tarballPath, pkg) {
   await writeFile(join(consumerDir, "src", "app.tsx"), SOLID_APP_SOURCE, "utf8");
   await writeFile(join(consumerDir, "src", "main.tsx"), SOLID_MAIN_SOURCE, "utf8");
 
-  runCommand(localBin(consumerDir, "vite"), ["build"], { cwd: consumerDir });
+  runConsumerScript(consumerDir, "vite", "bin/vite.js", ["build"]);
 
   const assetsDir = join(consumerDir, "dist", "assets");
   const assetFiles = await readdir(assetsDir);
@@ -961,14 +981,12 @@ async function verifySolidConsumer(consumerDir, tarballPath, pkg) {
     throw new Error(`Expected solid condition to resolve pelen/ui to /dist/ui/index.jsx, got: ${resolvedUi}`);
   }
 
-  runCommand(localBin(consumerDir, "tsc"), ["--noEmit", "-p", "tsconfig.json"], {
-    cwd: consumerDir,
-  });
+  runConsumerScript(consumerDir, "typescript", "bin/tsc", ["--noEmit", "-p", "tsconfig.json"]);
   console.log("Solid + Tailwind v4 consumer: Vite build, CSS utilities, solid export condition, and tsc passed.");
 }
 
 async function verifySiteBuild() {
-  runCommand("npm", ["run", "site:build"], {
+  runNpm(["run", "site:build"], {
     cwd: repoRoot,
     env: { ...process.env, PELEN_BASE: "/pelen/" },
   });
@@ -1006,8 +1024,7 @@ async function main() {
     await verifyDistBoundaries();
 
     const packDir = await createTempDir("pelen-verify-pack-");
-    const packResult = runCommand(
-      "npm",
+    const packResult = runNpm(
       ["pack", "--json", "--pack-destination", packDir],
       { cwd: repoRoot, capture: true },
     );
