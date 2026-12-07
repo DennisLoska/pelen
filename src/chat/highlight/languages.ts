@@ -41,7 +41,8 @@ export function normalizeLang(lang?: string): CanonicalLang {
   if (!lang) {
     return "plain";
   }
-  return LANG_ALIASES[lang.trim().toLowerCase()] ?? "plain";
+  const key = lang.trim().toLowerCase();
+  return Object.hasOwn(LANG_ALIASES, key) ? LANG_ALIASES[key]! : "plain";
 }
 
 const JS_KEYWORDS = wordSet(

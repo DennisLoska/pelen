@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { normalizeLang } from "../../src/chat/highlight/languages.js";
 import {
   MAX_HIGHLIGHT_CHARS,
   safeMediaUrl,
@@ -346,5 +347,14 @@ describe("safeMediaUrl", () => {
     expect(safeMediaUrl("blob:http://localhost:3000/abc-123")).toBe(
       "blob:http://localhost:3000/abc-123",
     );
+  });
+
+  it("returns plain for Object.prototype property names in normalizeLang and tokenizeCode", () => {
+    for (const protoKey of ["constructor", "toString", "__proto__", "valueOf", "hasOwnProperty"]) {
+      expect(normalizeLang(protoKey), `normalizeLang(${protoKey})`).toBe("plain");
+      expect(tokenizeCode("const x = 1;", protoKey)).toEqual([
+        { type: "plain", value: "const x = 1;" },
+      ]);
+    }
   });
 });

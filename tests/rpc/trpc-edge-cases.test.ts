@@ -6,12 +6,14 @@ import type { ChatEvent } from "../../src/chat/protocol.js";
 import {
   createAiSettingsService,
   createChatEngine,
+  createChatHandler,
   memorySessionStore,
   type AiSettingsService,
   type ChatEngine,
   type StoredChatMessage,
 } from "../../src/chat/server/index.js";
 import {
+  ChatAttachmentRefSchema,
   ChatEventSchema,
   createPelenClient,
   StoredChatMessageSchema,
@@ -708,5 +710,129 @@ describe("pelen/rpc edge cases", () => {
       createAiSettingsTrpcRouter({ service: primService });
     };
     expect(typeof _typeChecks).toBe("function");
+  });
+
+  it("validates attachment URLs consistently for raster data:image/*, unsafe schemes, and length bounds", () => {
+    const validPng = {
+      id: "att-1",
+      name: "pixel.png",
+      mimeType: "image/png",
+      size: 68,
+      url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=",
+    };
+    expect(ChatAttachmentRefSchema.safeParse(validPng).success).toBe(true);
+
+    // Non-image MIME type must reject data:image/* URLs
+    expect(
+      ChatAttachmentRefSchema.safeParse({ ...validPng, mimeType: "text/plain" }).success,
+    ).toBe(false);
+
+    // Unsafe schemes and non-raster data URLs must be rejected
+    for (const badUrl of [
+      "javascript:alert(1)",
+      "data:text/html;base64,PHNjcmlwdD4=",
+      "data:image/svg+xml;base64,PHN2Zz4=",
+      `https://example.com/${"a".repeat(8_200)}`,
+      `data:image/png;base64,${"A".repeat(524_300)}`,
+    ]) {
+      expect(
+        ChatAttachmentRefSchema.safeParse({ ...validPng, url: badUrl }).success,
+        `expected rejection for ${badUrl.slice(0, 40)}`,
+      ).toBe(false);
+    }
+  });
+
+  it("shares the 409 session lock across REST createChatHandler({ engine }) and tRPC chat.send", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let started!: () => void;
+    const inTurn = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+
+    const slowTransport: Transport = {
+      async complete(req) {
+        return { route: req.route, text: "ok", toolCalls: [], finishReason: "stop" };
+      },
+      async *stream(req) {
+        started();
+        await gate;
+        yield { type: "start", route: req.route };
+        yield { type: "text-delta", text: "finished" };
+        yield { type: "finish", route: req.route, reason: "stop" };
+      },
+    };
+    const router = createRouter({
+      providers: [
+        custom({
+          id: "mock",
+          defaultModel: "mock-1",
+          models: [{ id: "mock-1" }],
+          transport: slowTransport,
+        }),
+      ],
+    });
+    const store = memorySessionStore<undefined>();
+    const { id: sessionId } = await store.create(undefined);
+    const engine = createChatEngine({ router, store });
+
+    const restHandler = createChatHandler({ engine, heartbeatMs: 0 });
+    const trpcRouter = createPelenRouter({ chat: createChatTrpcRouter({ engine }) });
+    const trpcHandler = createPelenFetchHandler({ router: trpcRouter, endpoint: "/api/trpc" });
+    const trpcClient = createPelenClient<typeof trpcRouter>({
+      url: "http://local/api/trpc",
+      fetch: (input, init) => trpcHandler(new Request(input, init)),
+    });
+
+    const restRes = await restHandler(
+      new Request("http://local/api/chat", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sessionId, message: { content: "rest turn" } }),
+      }),
+    );
+    expect(restRes.status).toBe(200);
+    await inTurn;
+
+    const trpcEvents: ChatEvent[] = [];
+    for await (const ev of trpcChatTransport(trpcClient)(
+      { sessionId, message: { content: "trpc turn" } },
+      new AbortController().signal,
+    )) {
+      trpcEvents.push(ev);
+    }
+    expect(trpcEvents).toEqual([
+      {
+        type: "error",
+        code: "bad_request",
+        message: "Another message is currently being processed. Please try again.",
+        retryable: true,
+      },
+    ]);
+
+    release();
+    await restRes.text();
+
+    // After REST finishes, tRPC can send a valid raster data:image/* attachment on the same session
+    const validPngUrl =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=";
+    const afterEvents: ChatEvent[] = [];
+    for await (const ev of trpcChatTransport(trpcClient)(
+      {
+        sessionId,
+        message: {
+          content: "with image",
+          attachments: [
+            { id: "img-1", name: "dot.png", mimeType: "image/png", size: 68, url: validPngUrl },
+          ],
+        },
+      },
+      new AbortController().signal,
+    )) {
+      afterEvents.push(ev);
+    }
+    expect(afterEvents.some((e) => e.type === "done")).toBe(true);
   });
 });

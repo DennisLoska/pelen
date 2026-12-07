@@ -1,5 +1,9 @@
 import { z } from "zod";
 import {
+  MAX_ATTACHMENT_DATA_IMAGE_URL_LEN,
+  safeAttachmentUrl,
+} from "../chat/attachment-url.js";
+import {
   safeMediaUrl,
   type AiCatalogModel,
   type AiModelOverride,
@@ -48,13 +52,26 @@ export const MediaPartSchema = z.object({
   meta: z.record(z.string().max(MAX_ID_LEN), z.union([z.string().max(1_000), z.number().finite()])).optional(),
 }) satisfies z.ZodType<MediaPart>;
 
-export const ChatAttachmentRefSchema = z.object({
-  id: boundedId,
-  name: z.string().min(1).max(MAX_SHORT_TEXT_LEN),
-  mimeType: z.string().min(1).max(MAX_ID_LEN),
-  size: z.number().finite().nonnegative(),
-  url: safeMediaUrlSchema.optional(),
-}) satisfies z.ZodType<ChatAttachmentRef>;
+export const ChatAttachmentRefSchema = z
+  .object({
+    id: boundedId,
+    name: z.string().min(1).max(MAX_SHORT_TEXT_LEN),
+    mimeType: z.string().min(1).max(MAX_ID_LEN),
+    size: z.number().finite().nonnegative(),
+    url: z.string().min(1).max(MAX_ATTACHMENT_DATA_IMAGE_URL_LEN).optional(),
+  })
+  .superRefine((attachment, ctx) => {
+    if (
+      attachment.url !== undefined &&
+      safeAttachmentUrl(attachment.url, attachment.mimeType) === null
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["url"],
+        message: "Invalid or unsafe attachment URL.",
+      });
+    }
+  }) satisfies z.ZodType<ChatAttachmentRef>;
 
 export const ChatRequestSchema = z.object({
   sessionId: boundedId.optional(),

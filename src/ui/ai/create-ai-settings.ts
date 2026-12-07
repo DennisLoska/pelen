@@ -85,7 +85,7 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
   const [errorKind, setErrorKind] = createSignal<AiSettingsErrorKind | undefined>(undefined);
   const [saving, setSaving] = createSignal(false);
 
-  const fetchImpl = opts.fetch ?? globalThis.fetch;
+  const fetchImpl: typeof fetch = opts.fetch ?? ((input, init) => globalThis.fetch(input, init));
 
   let disposed = false;
   let refreshSeq = 0;

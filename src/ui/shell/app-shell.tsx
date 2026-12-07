@@ -16,6 +16,7 @@ import { IconMenu } from "../icons.js";
 import { buttonVariants } from "../primitives/button.js";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "../primitives/sheet.js";
 import { ThemeSwitcher, type ThemeSwitcherMode } from "../theme/theme-switcher.js";
+import { ThemeSwitcherModeContext } from "../theme/theme-switcher-context.js";
 import { MobileTopbar } from "./mobile-topbar.js";
 import { SidebarNav, type NavItem, type NavSection, type ShellLink } from "./sidebar-nav.js";
 
@@ -48,7 +49,10 @@ export interface AppShellProps {
   children: JSX.Element;
 }
 
-function ShellFooter(props: { footer: JSX.Element; themeMode?: ThemeSwitcherMode }): JSX.Element {
+function ShellFooterInner(props: {
+  footer: JSX.Element;
+  themeMode?: ThemeSwitcherMode;
+}): JSX.Element {
   const customFooter = createMemo(() => props.footer);
   return (
     <Show when={customFooter() !== null && customFooter() !== false}>
@@ -60,6 +64,14 @@ function ShellFooter(props: { footer: JSX.Element; themeMode?: ThemeSwitcherMode
         )}
       </div>
     </Show>
+  );
+}
+
+function ShellFooter(props: { footer: JSX.Element; themeMode?: ThemeSwitcherMode }): JSX.Element {
+  return (
+    <ThemeSwitcherModeContext.Provider value={props.themeMode}>
+      <ShellFooterInner footer={props.footer} themeMode={props.themeMode} />
+    </ThemeSwitcherModeContext.Provider>
   );
 }
 

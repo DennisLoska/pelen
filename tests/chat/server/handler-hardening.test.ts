@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { createChatEngine } from "../../../src/chat/server/chat-engine.js";
 import { createChatHandler } from "../../../src/chat/server/handler.js";
+import { storedToUiMessages } from "../../../src/chat/server/message-mapper.js";
 import type { ChatModelTurn, RouterStreamAdapter } from "../../../src/chat/server/router-adapter.js";
 import { memorySessionStore } from "../../../src/chat/server/stores/memory.js";
 import type { ChatSessionStore, ChatTool, StoredChatMessage } from "../../../src/chat/server/types.js";
@@ -399,5 +401,115 @@ describe("createChatHandler body reader", () => {
     const req = new Request("http://local/chat", { method: "POST", body, duplex: "half" } as RequestInit);
     expect((await h(req)).status).toBe(400);
     expect(req.body!.locked).toBe(false);
+  });
+});
+
+describe("createChatHandler attachment URL validation and sanitization", () => {
+  it("accepts valid raster data:image/* attachments and rejects unsafe or oversized attachment URLs", async () => {
+    const store = memorySessionStore();
+    const { adapter } = fakeAdapter([turn({ text: "seen" })]);
+    const h = createChatHandler({ router: fakeRouter, store, streamAdapter: adapter });
+
+    const validDataUrl =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=";
+    const okRes = await h(
+      post({
+        message: {
+          content: "describe this",
+          attachments: [
+            { id: "a1", name: "dot.png", mimeType: "image/png", size: 68, url: validDataUrl },
+          ],
+        },
+      }),
+    );
+    expect(okRes.status).toBe(200);
+    await readSSE(okRes);
+
+    const invalidCases = [
+      { mimeType: "image/png", url: "javascript:alert(1)" },
+      { mimeType: "text/html", url: "data:text/html;base64,PHNjcmlwdD4=" },
+      { mimeType: "image/svg+xml", url: "data:image/svg+xml;base64,PHN2Zz4=" },
+      { mimeType: "text/plain", url: validDataUrl },
+      { mimeType: "image/png", url: `https://example.com/${"x".repeat(8_200)}` },
+      { mimeType: "image/png", url: `data:image/png;base64,${"A".repeat(524_300)}` },
+    ];
+    for (const bad of invalidCases) {
+      const res = await h(
+        post({
+          message: {
+            content: "bad attachment",
+            attachments: [{ id: "bad", name: "x", size: 10, ...bad }],
+          },
+        }),
+      );
+      expect(res.status, `expected 400 for ${bad.url.slice(0, 32)}`).toBe(400);
+    }
+  });
+
+  it("strips unsafe stored attachment URLs in storedToUiMessages while preserving safe ones", () => {
+    const validDataUrl = "data:image/png;base64,iVBORw0KGgo=";
+    const mapped = storedToUiMessages([
+      {
+        id: "u1",
+        role: "user",
+        content: "check files",
+        createdAt: 1,
+        attachments: [
+          { id: "safe-img", name: "a.png", mimeType: "image/png", size: 10, url: validDataUrl },
+          { id: "xss", name: "b.png", mimeType: "image/png", size: 10, url: "javascript:alert(1)" },
+          { id: "svg", name: "c.svg", mimeType: "image/svg+xml", size: 10, url: "data:image/svg+xml;base64,PHN2Zz4=" },
+          { id: "html", name: "d.html", mimeType: "text/html", size: 10, url: "data:text/html;base64,PHNjcmlwdD4=" },
+        ],
+      },
+    ]);
+
+    expect(mapped[0]?.attachments).toEqual([
+      { id: "safe-img", name: "a.png", mimeType: "image/png", size: 10, url: validDataUrl },
+      { id: "xss", name: "b.png", mimeType: "image/png", size: 10 },
+      { id: "svg", name: "c.svg", mimeType: "image/svg+xml", size: 10 },
+      { id: "html", name: "d.html", mimeType: "text/html", size: 10 },
+    ]);
+  });
+
+  it("shares the session concurrency lock when createChatHandler reuses a pre-built ChatEngine", async () => {
+    const store = memorySessionStore<undefined>();
+    const { id: sessionId } = await store.create(undefined);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let started!: () => void;
+    const inTurn = new Promise<void>((resolve) => { started = resolve; });
+
+    const adapter: RouterStreamAdapter = async (input) => {
+      started();
+      await gate;
+      input.onText("done");
+      return turn({ text: "done" });
+    };
+
+    const engine = createChatEngine({ router: fakeRouter, store, streamAdapter: adapter });
+    const handler = createChatHandler({ engine, heartbeatMs: 0 });
+
+    const restResponse = await handler(post({ sessionId, message: { content: "from rest" } }));
+    expect(restResponse.status).toBe(200);
+    await inTurn;
+
+    const iter = engine.streamTurn(undefined, { sessionId, message: { content: "from engine" } });
+    await expect(iter.next()).rejects.toMatchObject({ status: 409, code: "busy" });
+
+    release();
+    const events = await readSSE(restResponse);
+    expect(events.at(-1)).toMatchObject({ type: "done" });
+
+    // Rejects a fake engine not produced by createChatEngine()
+    expect(() =>
+      createChatHandler({
+        engine: {
+          streamTurn: async function* () {},
+          listSessions: async () => [],
+          getSession: async () => null,
+          deleteSession: async () => false,
+        },
+      }),
+    ).toThrow(TypeError);
   });
 });

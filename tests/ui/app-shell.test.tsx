@@ -11,6 +11,7 @@ import {
   MobileTopbar,
   PageHeader,
   SidebarNav,
+  ThemeSwitcher,
   isNavItemActive,
 } from "../../src/ui/index.js";
 
@@ -536,5 +537,47 @@ describe("App Shell slot ownership and focus", () => {
     render(() => <MobileTopbar brand="Brand" menuTrigger={<button type="button">Custom menu</button>} />);
     expect(screen.getByRole("button", { name: "Custom menu" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open navigation" })).not.toBeInTheDocument();
+  });
+
+  it("renders ThemeSwitcher inside a custom AppShell footer as popover on desktop and inline in mobile drawer without nested Sheet", async () => {
+    const user = userEvent.setup();
+    render(() => (
+      <AppShell
+        brand="Acme"
+        currentPath="/"
+        nav={[{ href: "/", label: "Home" }]}
+        footer={
+          <div class="grid gap-2">
+            <ThemeSwitcher />
+            <a href="https://example.com">Docs</a>
+          </div>
+        }
+      >
+        content
+      </AppShell>
+    ));
+
+    // Desktop sidebar: popover trigger only, no mobile sheet trigger or inline radiogroup
+    expect(screen.getByRole("button", { name: "Change theme" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Select theme" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("radiogroup", { name: "Theme" })).not.toBeInTheDocument();
+
+    // Mobile drawer: inline radiogroup directly inside the drawer, no nested sheet trigger
+    await user.click(screen.getByRole("button", { name: "Open navigation" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toBeInTheDocument();
+    expect(screen.getByRole("radiogroup", { name: "Theme" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Select theme" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Change theme" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("radio", { name: "Light" }));
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Change theme" })).toBeInTheDocument(),
+    );
   });
 });

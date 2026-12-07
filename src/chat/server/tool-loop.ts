@@ -251,6 +251,9 @@ export async function runToolLoop<Ctx>(o: RunToolLoopOptions<Ctx>): Promise<Tool
         pushPartial(streamPipeline.canStreamDirectly ? streamedText : "", reasoning);
         throw isAbortError(err) ? err : abortError();
       }
+      if (pendingMedia.length > 0) {
+        pushPartial("", "");
+      }
       throw err;
     }
     flush();

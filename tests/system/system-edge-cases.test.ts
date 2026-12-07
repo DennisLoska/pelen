@@ -285,6 +285,26 @@ describe("pelen/system/server platform parsers, error hygiene, and coalescing", 
     );
     expect(vm.usedBytes).toBe(350000 * 16384);
     expect(vm.cachedBytes).toBe(40000 * 16384);
+    expect(vm.freeBytes).toBe(17179869184 - 350000 * 16384 - 40000 * 16384);
+    expect(vm.usedBytes + vm.cachedBytes + vm.freeBytes).toBeLessThanOrEqual(vm.totalBytes);
+
+    const vmWithFreePages = parseMacOsVmStat(
+      [
+        "Mach Virtual Memory Statistics: (page size of 16384 bytes)",
+        "Pages free: 120000.",
+        "Pages active: 200000.",
+        "Pages wired down: 100000.",
+        "Pages occupied by compressor: 50000.",
+        "File-backed pages: 40000.",
+      ].join("\n"),
+      17179869184,
+      sysctl.swapTotalBytes,
+      sysctl.swapUsedBytes,
+    );
+    expect(vmWithFreePages.freeBytes).toBe(120000 * 16384);
+    expect(
+      vmWithFreePages.usedBytes + vmWithFreePages.cachedBytes + vmWithFreePages.freeBytes,
+    ).toBeLessThanOrEqual(vmWithFreePages.totalBytes);
 
     const df = parseMacOsDf(
       [

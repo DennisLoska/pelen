@@ -897,4 +897,68 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
     expect(errEvents.some((e) => e.type === "done")).toBe(false);
     expect(errEvents.some((e) => e.type === "tool_result")).toBe(false);
   });
+
+  it("persists tool-emitted MediaParts when a subsequent model turn fails with a non-abort error", async () => {
+    let step = 0;
+    const { transport } = makeScriptedTransport(async function* (req) {
+      step += 1;
+      if (step === 1) {
+        yield { type: "start", route: req.route };
+        yield {
+          type: "tool-call",
+          toolCall: { id: "tc-media-1", name: "emit_chart", arguments: "{}" },
+        };
+        yield { type: "finish", route: req.route, reason: "tool_calls" };
+        return;
+      }
+      throw new Error("upstream provider outage");
+    });
+
+    const router = createRouter({
+      providers: [
+        custom({
+          id: "mock",
+          defaultModel: "mock-1",
+          models: [{ id: "mock-1" }],
+          transport,
+        }),
+      ],
+    });
+
+    const mediaTool = defineTool({
+      name: "emit_chart",
+      description: "Emits a chart image",
+      jsonSchema: { type: "object", properties: {} },
+      execute: async () =>
+        toolMediaResult(
+          { ok: true },
+          [{ kind: "image", url: "/generated/chart.png", alt: "Generated chart" }],
+          "Generated chart",
+        ),
+    });
+
+    const store = memorySessionStore({ idFactory: () => "s-media-err" });
+    const onError = vi.fn();
+    const engine = createChatEngine({ router, store, tools: [mediaTool], onError });
+
+    const events: ChatEvent[] = [];
+    for await (const ev of engine.streamTurn(undefined, { message: { content: "draw chart" } })) {
+      events.push(ev);
+    }
+
+    expect(events.some((e) => e.type === "media")).toBe(true);
+    expect(events.some((e) => e.type === "error")).toBe(true);
+    expect(onError).toHaveBeenCalledTimes(1);
+
+    const uiSession = await engine.getSession(undefined, "s-media-err");
+    const assistantUi = uiSession?.messages.find((m) => m.role === "assistant");
+    expect(assistantUi?.parts).toContainEqual(
+      expect.objectContaining({
+        type: "media",
+        kind: "image",
+        url: "/generated/chart.png",
+        alt: "Generated chart",
+      }),
+    );
+  });
 });

@@ -70,9 +70,24 @@ describe("pelen/system/server parsers", () => {
     expect(mem.totalBytes).toBe(16384000 * 1024);
     expect(mem.usedBytes).toBe((16384000 - 8192000) * 1024);
     expect(mem.cachedBytes).toBe(4000000 * 1024);
+    expect(mem.freeBytes).toBe(2000000 * 1024);
+    expect(mem.usedBytes + mem.cachedBytes + mem.freeBytes).toBeLessThanOrEqual(mem.totalBytes);
     expect(mem.swapTotalBytes).toBe(2097152 * 1024);
     expect(mem.swapUsedBytes).toBe(1048576 * 1024);
     expect(mem.freeBytes).toBeGreaterThan(0);
+
+    // When MemFree is missing, freeBytes falls back to total - used - cached without double-counting cache
+    const noMemFree = parseLinuxMeminfo(
+      [
+        "MemTotal:       16384000 kB",
+        "MemAvailable:    8192000 kB",
+        "Cached:          4000000 kB",
+      ].join("\n") + "\n",
+    );
+    expect(noMemFree.freeBytes).toBe((16384000 - 8192000 - 4000000) * 1024);
+    expect(noMemFree.usedBytes + noMemFree.cachedBytes + noMemFree.freeBytes).toBeLessThanOrEqual(
+      noMemFree.totalBytes,
+    );
   });
 
   it("parses Linux /proc/diskstats for read/write throughput and IOPS deltas", () => {

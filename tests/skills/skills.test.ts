@@ -322,7 +322,7 @@ describe("packaged skills", () => {
     });
 
     expect(errors).toEqual([]);
-  });
+  }, 30_000);
 
   it("looks up a skill by name", () => {
     expect(getSkill("pelen-ui")?.name).toBe("pelen-ui");

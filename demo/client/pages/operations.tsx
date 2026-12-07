@@ -45,22 +45,22 @@ const PIPELINE_SNAPSHOT: SequenceSnapshot = {
       steps: [
         {
           id: "step-compile",
-          label: "Compile 7 pelen subpaths",
+          label: "Compile 11 pelen subpaths",
           detail: "ai, themes, chat, system, rpc, ui, skills",
           tone: "ok",
           durationMs: 2_840,
           metrics: [
-            { label: "entries", value: "7" },
+            { label: "entries", value: "11" },
             { label: "errors", value: "0", tone: "ok" },
           ],
         },
         {
           id: "step-tokens",
-          label: "Generate 13 theme stylesheets",
-          detail: "Core + Omarchy CSS custom properties",
+          label: "Generate 18 theme stylesheets",
+          detail: "Core + Omarchy + Editorial CSS custom properties",
           tone: "ok",
           durationMs: 410,
-          metrics: [{ label: "palettes", value: "13" }],
+          metrics: [{ label: "palettes", value: "18" }],
         },
       ],
     },

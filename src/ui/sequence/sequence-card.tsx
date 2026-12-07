@@ -38,7 +38,7 @@ export function SequenceCard(props: SequenceCardProps): JSX.Element {
   const [local, rest] = splitProps(props, ["snapshot", "orientation", "class"]);
   const orientation = createMemo<SequenceOrientation>(() => local.orientation ?? "vertical");
   const [now, setNow] = createSignal(Date.now());
-  const [collapsedMap, setCollapsedMap] = createSignal<Record<string, boolean>>({});
+  const [collapsedMap, setCollapsedMap] = createSignal<Map<string, boolean>>(new Map());
 
   const allSteps = createMemo<readonly SequenceStep[]>(() => {
     if (local.snapshot.groups && local.snapshot.groups.length > 0) {
@@ -74,12 +74,16 @@ export function SequenceCard(props: SequenceCardProps): JSX.Element {
 
   const isGroupCollapsed = (group: SequenceGroup): boolean => {
     const map = collapsedMap();
-    return group.id in map ? Boolean(map[group.id]) : Boolean(group.defaultCollapsed);
+    return map.has(group.id) ? Boolean(map.get(group.id)) : Boolean(group.defaultCollapsed);
   };
 
   const toggleGroup = (group: SequenceGroup): void => {
     const next = !isGroupCollapsed(group);
-    setCollapsedMap((prev) => ({ ...prev, [group.id]: next }));
+    setCollapsedMap((prev) => {
+      const updated = new Map(prev);
+      updated.set(group.id, next);
+      return updated;
+    });
   };
 
   return (

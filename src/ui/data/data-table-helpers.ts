@@ -43,7 +43,7 @@ export interface DataTableColumn<T> {
 
 export function extractValue<T>(row: T, col: DataTableColumn<T>): unknown {
   if (col.accessor) return col.accessor(row);
-  if (typeof row === "object" && row !== null && col.key in row) {
+  if (typeof row === "object" && row !== null && Object.hasOwn(row, col.key)) {
     return (row as Record<string, unknown>)[col.key];
   }
   return undefined;

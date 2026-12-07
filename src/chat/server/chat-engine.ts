@@ -1,6 +1,7 @@
 import type { AgentDefinition } from "../../ai/agents/define-agent.js";
 import { runInputGuardrails, type GuardrailVerdict } from "../../ai/agents/guardrails.js";
 import type { Route, Router } from "../../ai/types.js";
+import { safeAttachmentUrl } from "../attachment-url.js";
 import type {
   ChatEvent,
   ChatRequest,
@@ -202,6 +203,18 @@ function validateChatRequest(chatRequest: ChatRequest, maxMessageChars: number):
       message: ENGINE_MESSAGES.nothingToRegenerate,
       retryable: false,
     });
+  }
+  for (const attachment of chatRequest.message.attachments ?? []) {
+    if (
+      attachment.url !== undefined &&
+      safeAttachmentUrl(attachment.url, attachment.mimeType) === null
+    ) {
+      throw new ChatEngineError("invalid_request", 400, {
+        code: "bad_request",
+        message: ENGINE_MESSAGES.invalidRequest,
+        retryable: false,
+      });
+    }
   }
 }
 

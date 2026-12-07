@@ -232,10 +232,7 @@ export function createApp(env: Record<string, string | undefined>): Hono {
   app.get("/api/health", c => c.json({ mode: detected.mode, providers: detected.providers, version: PELEN_VERSION }));
 
   app.post("/api/chat", createHonoChatRoute({
-    router: detected.router,
-    agent,
-    store,
-    route: () => getOverride() ?? undefined,
+    engine: chatEngine,
     onError: logError("chat"),
   }));
 

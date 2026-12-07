@@ -102,7 +102,8 @@ export function parseLinuxMeminfo(content: string): MemoryTelemetry {
   }
 
   const totalBytes = (valuesKb.get("MemTotal") ?? 0) * 1024;
-  const memFreeBytes = (valuesKb.get("MemFree") ?? 0) * 1024;
+  const memFreeKb = valuesKb.get("MemFree");
+  const memFreeBytes = (memFreeKb ?? 0) * 1024;
   const buffersBytes = (valuesKb.get("Buffers") ?? 0) * 1024;
   const cachedBytes = (valuesKb.get("Cached") ?? 0) * 1024;
   const memAvailableKb = valuesKb.get("MemAvailable");
@@ -112,7 +113,9 @@ export function parseLinuxMeminfo(content: string): MemoryTelemetry {
       : Math.min(totalBytes, memFreeBytes + buffersBytes + cachedBytes);
 
   const usedBytes = Math.max(0, totalBytes - availableBytes);
-  const freeBytes = memAvailableKb !== undefined ? availableBytes : memFreeBytes;
+  const unallocatedBound = Math.max(0, totalBytes - usedBytes - cachedBytes);
+  const freeBytes =
+    memFreeKb !== undefined ? Math.min(memFreeBytes, unallocatedBound) : unallocatedBound;
   const swapTotalBytes = (valuesKb.get("SwapTotal") ?? 0) * 1024;
   const swapFreeBytes = (valuesKb.get("SwapFree") ?? 0) * 1024;
   const swapUsedBytes = Math.max(0, swapTotalBytes - swapFreeBytes);

@@ -1,3 +1,4 @@
+import { safeAttachmentUrl } from "../attachment-url.js";
 import { safeMediaUrl } from "../media-url.js";
 import type {
   ChatAttachmentRef,
@@ -14,13 +15,19 @@ function cloneAttachments(
   if (attachments === undefined || attachments.length === 0) {
     return undefined;
   }
-  return attachments.map((attachment) => ({
-    id: attachment.id,
-    name: attachment.name,
-    mimeType: attachment.mimeType,
-    size: attachment.size,
-    ...(attachment.url !== undefined ? { url: attachment.url } : {}),
-  }));
+  return attachments.map((attachment) => {
+    const safeUrl =
+      attachment.url !== undefined
+        ? safeAttachmentUrl(attachment.url, attachment.mimeType)
+        : null;
+    return {
+      id: attachment.id,
+      name: attachment.name,
+      mimeType: attachment.mimeType,
+      size: attachment.size,
+      ...(safeUrl !== null ? { url: safeUrl } : {}),
+    };
+  });
 }
 
 function cloneMediaPart(part: MediaPart): MediaPart | null {

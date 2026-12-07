@@ -872,4 +872,80 @@ describe("SequenceCard", () => {
     expect(screen.getByTestId("icon-b")).toBeInTheDocument();
     expect(screen.queryByTestId("icon-a")).not.toBeInTheDocument();
   });
+
+  it("handles Object.prototype property names as SequenceCard group IDs without collapsing them", async () => {
+    const snapshot: SequenceSnapshot = {
+      title: "Prototype IDs",
+      status: "ok",
+      groups: [
+        {
+          id: "constructor",
+          label: "Constructor Stage",
+          collapsible: true,
+          defaultCollapsed: false,
+          steps: [{ id: "s1", label: "Build step", tone: "ok" }],
+        },
+        {
+          id: "toString",
+          label: "ToString Stage",
+          collapsible: true,
+          defaultCollapsed: false,
+          steps: [{ id: "s2", label: "Verify step", tone: "ok" }],
+        },
+      ],
+    };
+
+    render(() => <SequenceCard snapshot={snapshot} />);
+
+    const ctorBtn = screen.getByRole("button", { name: /constructor stage/i });
+    const toStrBtn = screen.getByRole("button", { name: /tostring stage/i });
+    expect(ctorBtn).toHaveAttribute("aria-expanded", "true");
+    expect(toStrBtn).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Build step")).toBeInTheDocument();
+    expect(screen.getByText("Verify step")).toBeInTheDocument();
+
+    await fireEvent.click(ctorBtn);
+    expect(ctorBtn).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Build step")).not.toBeInTheDocument();
+    await fireEvent.click(ctorBtn);
+    expect(ctorBtn).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Build step")).toBeInTheDocument();
+  });
+
+  it("does not leak Object.prototype properties into DataTable cells, search, or sort", async () => {
+    interface SimpleRow {
+      id: string;
+      name: string;
+    }
+    const rows: SimpleRow[] = [
+      { id: "1", name: "Alpha" },
+      { id: "2", name: "Beta" },
+    ];
+    const columns: DataTableColumn<SimpleRow>[] = [
+      { key: "name", header: "Name", sortable: true },
+      { key: "toString", header: "ToString", sortable: true },
+      { key: "constructor", header: "Constructor", sortable: true },
+    ];
+
+    render(() => (
+      <DataTable
+        rows={rows}
+        getRowId={(r) => r.id}
+        columns={columns}
+        searchable
+      />
+    ));
+
+    const table = screen.getByRole("table");
+    const cellRows = getBodyRowTexts(table);
+    expect(cellRows).toEqual([
+      ["Alpha", "", ""],
+      ["Beta", "", ""],
+    ]);
+
+    const search = screen.getByRole("searchbox");
+    await fireEvent.input(search, { target: { value: "function" } });
+    expect(screen.queryByText("Alpha")).not.toBeInTheDocument();
+    expect(screen.queryByText("Beta")).not.toBeInTheDocument();
+  });
 });

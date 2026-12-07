@@ -1,5 +1,6 @@
 import type { AgentDefinition } from "../../ai/agents/define-agent.js";
 import type { Route, Router } from "../../ai/types.js";
+import { safeAttachmentUrl } from "../attachment-url.js";
 import {
   CHAT_PROTOCOL_HEADER,
   CHAT_PROTOCOL_VERSION,
@@ -11,6 +12,7 @@ import {
   chatEngineControls,
   ChatEngineError,
   createChatEngine,
+  type ChatEngine,
   type PreparedChatTurn,
 } from "./chat-engine.js";
 import { SAFE_CHAT_ERROR_MESSAGES, type SafeChatError } from "./error-map.js";
@@ -27,7 +29,20 @@ export interface ChatHandlerLimits {
 
 type MaybePromise<T> = T | Promise<T>;
 
-export interface CreateChatHandlerOptions<Ctx = undefined> {
+interface CreateChatHandlerEngineOptions<Ctx = undefined> {
+  /** Pre-built Chat Engine created via `createChatEngine()` to share session locks across REST and tRPC. */
+  engine: ChatEngine<Ctx>;
+  router?: undefined;
+  /** Resolves the request context; return `null` to reject with 401. Defaults to `undefined` ctx. */
+  authorize?: (req: Request) => MaybePromise<Ctx | null>;
+  limits?: ChatHandlerLimits;
+  heartbeatMs?: number;
+  /** Receives the original (unsanitized) error for server-side logging. */
+  onError?: (err: unknown, ctx: Ctx) => void;
+}
+
+interface CreateChatHandlerRouterOptions<Ctx = undefined> {
+  engine?: undefined;
   router: Router;
   /** Optional declarative Agent Definition supplying default system prompt, tools, guardrails, route, and maxToolSteps. */
   agent?: AgentDefinition<Ctx>;
@@ -56,6 +71,10 @@ export interface CreateChatHandlerOptions<Ctx = undefined> {
   onError?: (err: unknown, ctx: Ctx) => void;
   now?: () => number;
 }
+
+export type CreateChatHandlerOptions<Ctx = undefined> =
+  | CreateChatHandlerEngineOptions<Ctx>
+  | CreateChatHandlerRouterOptions<Ctx>;
 
 export type ChatHandler = (req: Request) => Promise<Response>;
 
@@ -141,7 +160,8 @@ function isAttachment(v: unknown): v is ChatAttachmentRef {
     typeof v.size === "number" &&
     Number.isFinite(v.size) &&
     v.size >= 0 &&
-    (v.url === undefined || typeof v.url === "string")
+    (v.url === undefined ||
+      (typeof v.url === "string" && safeAttachmentUrl(v.url, v.mimeType) !== null))
   );
 }
 
@@ -167,13 +187,17 @@ function parseChatRequest(v: unknown): ChatRequest | null {
       content: v.message.content,
       ...(attachments !== undefined
         ? {
-            attachments: (attachments as ChatAttachmentRef[]).map((a) => ({
-              id: a.id,
-              name: a.name,
-              mimeType: a.mimeType,
-              size: a.size,
-              ...(a.url !== undefined ? { url: a.url } : {}),
-            })),
+            attachments: (attachments as ChatAttachmentRef[]).map((a) => {
+              const safeUrl =
+                a.url !== undefined ? safeAttachmentUrl(a.url, a.mimeType) : null;
+              return {
+                id: a.id,
+                name: a.name,
+                mimeType: a.mimeType,
+                size: a.size,
+                ...(safeUrl !== null ? { url: safeUrl } : {}),
+              };
+            }),
           }
         : {}),
     },
@@ -194,24 +218,32 @@ function internalError(): SafeChatError {
  */
 export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOptions<Ctx>): ChatHandler {
   const maxBodyBytes = opts.limits?.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
-  const engine = createChatEngine<Ctx>({
-    router: opts.router,
-    ...(opts.agent !== undefined ? { agent: opts.agent } : {}),
-    ...(opts.store !== undefined ? { store: opts.store } : {}),
-    ...(opts.system !== undefined ? { system: opts.system } : {}),
-    ...(opts.tools !== undefined ? { tools: opts.tools } : {}),
-    ...(opts.maxToolSteps !== undefined ? { maxToolSteps: opts.maxToolSteps } : {}),
-    ...(opts.route !== undefined ? { route: opts.route } : {}),
-    ...(opts.limits?.maxMessageChars !== undefined
-      ? { maxMessageChars: opts.limits.maxMessageChars }
-      : {}),
-    ...(opts.streamAdapter !== undefined ? { streamAdapter: opts.streamAdapter } : {}),
-    ...(opts.idFactory !== undefined ? { idFactory: opts.idFactory } : {}),
-    ...(opts.mapError !== undefined ? { mapError: opts.mapError } : {}),
-    ...(opts.onError !== undefined ? { onError: opts.onError } : {}),
-    ...(opts.now !== undefined ? { now: opts.now } : {}),
-  });
-  const controls = chatEngineControls(engine)!;
+  const engine =
+    opts.engine !== undefined
+      ? opts.engine
+      : createChatEngine<Ctx>({
+          router: opts.router,
+          ...(opts.agent !== undefined ? { agent: opts.agent } : {}),
+          ...(opts.store !== undefined ? { store: opts.store } : {}),
+          ...(opts.system !== undefined ? { system: opts.system } : {}),
+          ...(opts.tools !== undefined ? { tools: opts.tools } : {}),
+          ...(opts.maxToolSteps !== undefined ? { maxToolSteps: opts.maxToolSteps } : {}),
+          ...(opts.route !== undefined ? { route: opts.route } : {}),
+          ...(opts.limits?.maxMessageChars !== undefined
+            ? { maxMessageChars: opts.limits.maxMessageChars }
+            : {}),
+          ...(opts.streamAdapter !== undefined ? { streamAdapter: opts.streamAdapter } : {}),
+          ...(opts.idFactory !== undefined ? { idFactory: opts.idFactory } : {}),
+          ...(opts.mapError !== undefined ? { mapError: opts.mapError } : {}),
+          ...(opts.onError !== undefined ? { onError: opts.onError } : {}),
+          ...(opts.now !== undefined ? { now: opts.now } : {}),
+        });
+  const controls = chatEngineControls(engine);
+  if (controls === undefined) {
+    throw new TypeError(
+      "createChatHandler({ engine }) requires an engine created by createChatEngine().",
+    );
+  }
 
   const reportError = (err: unknown, ctx: Ctx): void => {
     try {

@@ -99,13 +99,19 @@ export function parseMacOsVmStat(
   const cached =
     ((counts.get("file-backed pages") ?? 0) + (counts.get("pages purgeable") ?? 0)) * pageSize;
   const usedBytes = Math.min(totalBytes, Math.max(0, active + wired + compressed));
-  const freeBytes = Math.max(0, totalBytes - usedBytes);
+  const cachedBytes = Math.min(Math.max(0, totalBytes - usedBytes), Math.max(0, cached));
+  const remainingFreeBytes = Math.max(0, totalBytes - usedBytes - cachedBytes);
+  const pagesFree = counts.get("pages free");
+  const freeBytes =
+    pagesFree !== undefined
+      ? Math.min(Math.max(0, pagesFree * pageSize), remainingFreeBytes)
+      : remainingFreeBytes;
 
   return {
     totalBytes,
     usedBytes,
     freeBytes,
-    cachedBytes: Math.min(totalBytes, cached),
+    cachedBytes,
     swapTotalBytes,
     swapUsedBytes,
   };

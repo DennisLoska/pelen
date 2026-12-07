@@ -1,4 +1,4 @@
-import { For, Match, Show, Switch, type JSX } from "solid-js";
+import { For, Match, Show, Switch, useContext, type JSX } from "solid-js";
 import { PALETTES, THEMES, type ThemePreference } from "../../themes/index.js";
 import { cn } from "../cn.js";
 import { IconCheck, IconMonitor, IconMoon, IconSun } from "../icons.js";
@@ -6,6 +6,7 @@ import { buttonVariants } from "../primitives/button.js";
 import { Popover, PopoverContent, PopoverTrigger } from "../primitives/popover.js";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "../primitives/sheet.js";
 import { createTheme } from "./create-theme.js";
+import { ThemeSwitcherModeContext } from "./theme-switcher-context.js";
 
 interface ThemeOption {
   readonly id: ThemePreference;
@@ -131,7 +132,8 @@ function ThemeRadioGroup(props: {
 /** Responsive theme selector using a desktop {@link Popover}, mobile bottom {@link Sheet}, or inline radiogroup. */
 export function ThemeSwitcher(props: ThemeSwitcherProps): JSX.Element {
   const theme = createTheme();
-  const mode = (): ThemeSwitcherMode => props.mode ?? "auto";
+  const inheritedMode = useContext(ThemeSwitcherModeContext);
+  const mode = (): ThemeSwitcherMode => props.mode ?? inheritedMode ?? "auto";
 
   const renderIcon = (): JSX.Element => (
     <Switch fallback={<IconMoon size={16} />}>
