@@ -81,7 +81,7 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p site/tsconfig.json",
+    "typecheck": "npm run build && tsc --noEmit -p tsconfig.json && tsc --noEmit -p site/tsconfig.json",
     "lint": "eslint .",
     "test": "npm run build && vitest run",
     "test:bun": "npm run build && vitest run --project node",
