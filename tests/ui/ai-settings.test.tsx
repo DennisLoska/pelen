@@ -443,6 +443,56 @@ describe("createAiSettings edge cases", () => {
       expect(controller.snapshot(), `payload index ${i} must not corrupt snapshot`).toEqual(defaultsSnapshot);
     }
   });
+
+  it("strictly validates ISO timestamps and rejects non-ISO or rolled-over calendar dates in updatedAt and cooldownUntil", async () => {
+    const invalidTimestampPayloads: unknown[] = [
+      { ...defaultsSnapshot, updatedAt: "1" },
+      { ...defaultsSnapshot, updatedAt: "2026-02-31T00:00:00.000Z" },
+      { ...defaultsSnapshot, updatedAt: "2026-02-29T00:00:00.000Z" },
+      { ...defaultsSnapshot, updatedAt: "2026-12-06T25:00:00.000Z" },
+      { ...defaultsSnapshot, updatedAt: "2026-12-06T21:00:00+25:00" },
+      {
+        ...defaultsSnapshot,
+        providers: [{ id: "openai", state: "cooldown", cooldownUntil: "1" }],
+      },
+      {
+        ...defaultsSnapshot,
+        providers: [{ id: "openai", state: "cooldown", cooldownUntil: "2026-02-31T00:00:00.000Z" }],
+      },
+    ];
+    const validOffsetSnapshot: AiSettingsSnapshot = {
+      ...defaultsSnapshot,
+      updatedAt: "2024-02-29T23:59:59.123456+02:30",
+      providers: [
+        { id: "openai", state: "cooldown", cooldownUntil: "2026-12-06T21:00:00-05:00" },
+      ],
+    };
+
+    const responses: unknown[] = [defaultsSnapshot, ...invalidTimestampPayloads, validOffsetSnapshot];
+    let index = 0;
+    const f = vi.fn(async () => {
+      const payload = responses[index++];
+      return {
+        ok: true,
+        json: async () => payload,
+      } as Response;
+    });
+
+    const controller = createAiSettings({ endpoint: "/api/ai/settings", fetch: f });
+    await controller.refresh();
+    expect(controller.snapshot()).toEqual(defaultsSnapshot);
+    expect(controller.error()).toBe(false);
+
+    for (let i = 0; i < invalidTimestampPayloads.length; i += 1) {
+      await controller.refresh();
+      expect(controller.error(), `invalid timestamp payload ${i} should set error`).toBe(true);
+      expect(controller.snapshot()).toEqual(defaultsSnapshot);
+    }
+
+    await controller.refresh();
+    expect(controller.error()).toBe(false);
+    expect(controller.snapshot()).toEqual(validOffsetSnapshot);
+  });
 });
 
 describe("ModelPicker & ProviderStatusList edge cases", () => {
@@ -1008,5 +1058,73 @@ describe("ModelPicker draft preservation and keyboard navigation", () => {
     expect(radios[2]).toHaveAttribute("aria-checked", "true");
     expect(radios[2]).toHaveAttribute("tabindex", "0");
     expect(radios[2]).toHaveFocus();
+  });
+
+  it("keeps a single checked radio and aligned roving tabindex when quick picks share a provider/model", async () => {
+    const user = userEvent.setup();
+    const sharedQuickPicks = [
+      { id: "fast-default", label: "Fast Default", provider: "openai", model: "gpt-x" },
+      { id: "coding-alias", label: "Coding Alias", provider: "openai", model: "gpt-x" },
+      { id: "vision", label: "Vision", provider: "anthropic", model: "claude-x" },
+    ];
+
+    render(() => (
+      <ModelPicker
+        catalog={defaultsSnapshot.catalog}
+        quickPicks={sharedQuickPicks}
+        current={{ provider: "openai", model: "gpt-x" }}
+        source="override"
+        onSave={vi.fn()}
+        onReset={vi.fn()}
+      />
+    ));
+
+    const group = screen.getByRole("radiogroup", { name: "Quick picks" });
+    const radios = within(group).getAllByRole("radio");
+    expect(radios).toHaveLength(3);
+
+    // Initially only the first matching quick pick is checked and focusable
+    expect(radios.filter((r) => r.getAttribute("aria-checked") === "true")).toHaveLength(1);
+    expect(radios[0]).toHaveAttribute("aria-checked", "true");
+    expect(radios[0]).toHaveAttribute("tabindex", "0");
+    expect(radios[1]).toHaveAttribute("aria-checked", "false");
+    expect(radios[1]).toHaveAttribute("tabindex", "-1");
+    expect(radios[2]).toHaveAttribute("aria-checked", "false");
+    expect(radios[2]).toHaveAttribute("tabindex", "-1");
+
+    // ArrowRight from radio 0 moves checked, tabIndex=0, and focus to radio 1 (same provider/model)
+    radios[0]!.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(radios.filter((r) => r.getAttribute("aria-checked") === "true")).toHaveLength(1);
+    expect(radios[0]).toHaveAttribute("aria-checked", "false");
+    expect(radios[0]).toHaveAttribute("tabindex", "-1");
+    expect(radios[1]).toHaveAttribute("aria-checked", "true");
+    expect(radios[1]).toHaveAttribute("tabindex", "0");
+    expect(document.activeElement).toBe(radios[1]);
+
+    // ArrowLeft moves cleanly back to radio 0
+    await user.keyboard("{ArrowLeft}");
+    expect(radios.filter((r) => r.getAttribute("aria-checked") === "true")).toHaveLength(1);
+    expect(radios[0]).toHaveAttribute("aria-checked", "true");
+    expect(radios[0]).toHaveAttribute("tabindex", "0");
+    expect(radios[1]).toHaveAttribute("aria-checked", "false");
+    expect(radios[1]).toHaveAttribute("tabindex", "-1");
+    expect(document.activeElement).toBe(radios[0]);
+
+    // Clicking the second shared quick pick selects only that radio
+    await user.click(radios[1]!);
+    expect(radios.filter((r) => r.getAttribute("aria-checked") === "true")).toHaveLength(1);
+    expect(radios[1]).toHaveAttribute("aria-checked", "true");
+    expect(radios[1]).toHaveAttribute("tabindex", "0");
+    expect(radios[0]).toHaveAttribute("aria-checked", "false");
+    expect(radios[0]).toHaveAttribute("tabindex", "-1");
+
+    // Selecting the same model from the catalog clears activePickId and falls back to the first matching pick
+    await user.click(screen.getByText("gpt-x"));
+    expect(radios.filter((r) => r.getAttribute("aria-checked") === "true")).toHaveLength(1);
+    expect(radios[0]).toHaveAttribute("aria-checked", "true");
+    expect(radios[0]).toHaveAttribute("tabindex", "0");
+    expect(radios[1]).toHaveAttribute("aria-checked", "false");
+    expect(radios[1]).toHaveAttribute("tabindex", "-1");
   });
 });

@@ -89,8 +89,38 @@ function isOptionalString(value: unknown): value is string | undefined {
   return value === undefined || typeof value === "string";
 }
 
-function isDateString(value: unknown): value is string {
-  return typeof value === "string" && !Number.isNaN(Date.parse(value));
+const ISO_TIMESTAMP_RE =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/;
+
+function isIsoTimestamp(value: unknown): value is string {
+  if (typeof value !== "string") {
+    return false;
+  }
+  const match = ISO_TIMESTAMP_RE.exec(value);
+  if (!match) {
+    return false;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) {
+    return false;
+  }
+  if (match[7] !== undefined && match[8] !== undefined) {
+    const tzHour = Number(match[7]);
+    const tzMinute = Number(match[8]);
+    if (tzHour > 23 || tzMinute > 59) {
+      return false;
+    }
+  }
+  const d = new Date(Date.UTC(year, month - 1, day));
+  if (d.getUTCFullYear() !== year || d.getUTCMonth() !== month - 1 || d.getUTCDate() !== day) {
+    return false;
+  }
+  return !Number.isNaN(Date.parse(value));
 }
 
 function isCapabilityList(value: unknown): value is AiCapabilityTag[] {
@@ -111,7 +141,7 @@ function isProviderStatus(value: unknown): value is AiProviderStatus {
     isOptionalString(value.label) &&
     typeof value.state === "string" &&
     AI_PROVIDER_STATES.has(value.state) &&
-    (value.cooldownUntil === undefined || isDateString(value.cooldownUntil)) &&
+    (value.cooldownUntil === undefined || isIsoTimestamp(value.cooldownUntil)) &&
     (value.ladderIndex === undefined ||
       (typeof value.ladderIndex === "number" && Number.isFinite(value.ladderIndex)))
   );
@@ -155,7 +185,7 @@ function isAiSettingsSnapshot(value: unknown): value is AiSettingsSnapshot {
     value.catalog.every(isCatalogModel) &&
     Array.isArray(value.quickPicks) &&
     value.quickPicks.every(isQuickPick) &&
-    isDateString(value.updatedAt)
+    isIsoTimestamp(value.updatedAt)
   );
 }
 

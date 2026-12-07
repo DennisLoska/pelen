@@ -60,6 +60,7 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
   const [selected, setSelected] = createSignal<AiModelOverride | null>(
     props.current ? { provider: props.current.provider, model: props.current.model } : null,
   );
+  const [activePickId, setActivePickId] = createSignal<string | null>(null);
   const [query, setQuery] = createSignal("");
   const searchId = createUniqueId();
   let quickPicksGroupRef: HTMLDivElement | undefined;
@@ -73,14 +74,32 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
       currentKey,
       () => {
         const current = props.current;
+        setActivePickId(null);
         setSelected(current ? { provider: current.provider, model: current.model } : null);
       },
       { defer: true },
     ),
   );
 
+  const checkedPickIndex = createMemo(() => {
+    const currentSelection = selected();
+    if (!currentSelection) {
+      return -1;
+    }
+    const pickId = activePickId();
+    if (pickId !== null) {
+      const activeIndex = props.quickPicks.findIndex(
+        (pick) => pick.id === pickId && isSameModel(currentSelection, pick),
+      );
+      if (activeIndex >= 0) {
+        return activeIndex;
+      }
+    }
+    return props.quickPicks.findIndex((pick) => isSameModel(currentSelection, pick));
+  });
+
   const focusableQuickPickIndex = createMemo(() => {
-    const checkedIndex = props.quickPicks.findIndex((pick) => isSameModel(selected(), pick));
+    const checkedIndex = checkedPickIndex();
     return checkedIndex >= 0 ? checkedIndex : 0;
   });
 
@@ -94,6 +113,7 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
     if (!nextPick) {
       return;
     }
+    setActivePickId(nextPick.id);
     setSelected({ provider: nextPick.provider, model: nextPick.model });
     quickPicksGroupRef?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[wrapped]?.focus();
   };
@@ -171,14 +191,17 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
           <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <For each={props.quickPicks}>
               {(pick, index) => {
-                const isSelected = (): boolean => isSameModel(selected(), pick);
+                const isSelected = (): boolean => index() === checkedPickIndex();
                 return (
                   <button
                     type="button"
                     role="radio"
                     aria-checked={isSelected() ? "true" : "false"}
                     tabIndex={index() === focusableQuickPickIndex() ? 0 : -1}
-                    onClick={() => setSelected({ provider: pick.provider, model: pick.model })}
+                    onClick={() => {
+                      setActivePickId(pick.id);
+                      setSelected({ provider: pick.provider, model: pick.model });
+                    }}
                     onKeyDown={(event) => handleQuickPickKeyDown(index(), event)}
                     class={cn(
                       "flex flex-col items-start gap-2 rounded-lg border border-border bg-background p-3 text-left transition-colors",
@@ -247,7 +270,10 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
                     <button
                       type="button"
                       aria-pressed={isSelected() ? "true" : "false"}
-                      onClick={() => setSelected({ provider: item.provider, model: item.model })}
+                      onClick={() => {
+                        setActivePickId(null);
+                        setSelected({ provider: item.provider, model: item.model });
+                      }}
                       class={cn(
                         "flex w-full flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-left text-sm transition-colors",
                         "hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
