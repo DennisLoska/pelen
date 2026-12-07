@@ -580,4 +580,321 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
     const saved = await allowStore.load(undefined, "s-order-allow");
     expect(saved?.at(-1)?.content).toBe("<Visible>");
   });
+
+  it("runs a standalone streamingSafe output guardrail with transformChunk and check only once without double-transform or divergence", async () => {
+    const { transport } = makeScriptedTransport(async function* (req) {
+      yield { type: "start", route: req.route };
+      for (const text of ["hel", "lo"]) {
+        yield { type: "text-delta", text };
+      }
+      yield { type: "finish", route: req.route, reason: "stop" };
+    });
+
+    const router = createRouter({
+      providers: [
+        custom({
+          id: "mock",
+          defaultModel: "mock-1",
+          models: [{ id: "mock-1" }],
+          transport,
+        }),
+      ],
+    });
+
+    const chunkSpy = vi.fn((chunk: string) => `[${chunk}]`);
+    const checkSpy = vi.fn((value: string) => ({
+      action: "transform" as const,
+      value: `<${value}>`,
+    }));
+
+    const store = memorySessionStore({ idFactory: () => "s-stream-once" });
+    const engine = createChatEngine({
+      router,
+      store,
+      agent: defineAgent({
+        name: "stream-once",
+        systemPrompt: "Be concise.",
+        guardrails: {
+          output: [
+            {
+              name: "bracket-stream",
+              streamingSafe: true,
+              transformChunk: chunkSpy,
+              check: checkSpy,
+            },
+          ],
+        },
+      }),
+    });
+
+    const events: ChatEvent[] = [];
+    for await (const ev of engine.streamTurn(undefined, {
+      message: { content: "hi" },
+    })) {
+      events.push(ev);
+    }
+
+    expect(chunkSpy).toHaveBeenCalledTimes(2);
+    expect(checkSpy).not.toHaveBeenCalled();
+    const emitted = events
+      .filter((e): e is Extract<ChatEvent, { type: "delta" }> => e.type === "delta")
+      .map((e) => e.text)
+      .join("");
+    expect(emitted).toBe("[hel][lo]");
+    const saved = await store.load(undefined, "s-stream-once");
+    expect(saved?.at(-1)?.content).toBe("[hel][lo]");
+
+    // A streamingSafe guardrail without streaming hooks must buffer and run check once.
+    const checkOnlySpy = vi.fn((value: string) => ({
+      action: "transform" as const,
+      value: `checked:${value}`,
+    }));
+    const checkOnlyStore = memorySessionStore({ idFactory: () => "s-check-only" });
+    const checkOnlyEngine = createChatEngine({
+      router,
+      store: checkOnlyStore,
+      agent: defineAgent({
+        name: "check-only-streaming-safe",
+        systemPrompt: "Be concise.",
+        guardrails: {
+          output: [
+            {
+              name: "check-only",
+              streamingSafe: true,
+              check: checkOnlySpy,
+            },
+          ],
+        },
+      }),
+    });
+    const checkOnlyEvents: ChatEvent[] = [];
+    for await (const ev of checkOnlyEngine.streamTurn(undefined, {
+      message: { content: "hi" },
+    })) {
+      checkOnlyEvents.push(ev);
+    }
+    expect(checkOnlySpy).toHaveBeenCalledTimes(1);
+    const checkOnlyEmitted = checkOnlyEvents
+      .filter((e): e is Extract<ChatEvent, { type: "delta" }> => e.type === "delta")
+      .map((e) => e.text)
+      .join("");
+    expect(checkOnlyEmitted).toBe("checked:hello");
+    const checkOnlySaved = await checkOnlyStore.load(undefined, "s-check-only");
+    expect(checkOnlySaved?.at(-1)?.content).toBe("checked:hello");
+
+    // Non-streaming fallback (!sawTextChunk) still runs check once and emits a delta.
+    const fallbackCheckSpy = vi.fn((value: string) => ({
+      action: "transform" as const,
+      value: `<${value}>`,
+    }));
+    const fallbackStore = memorySessionStore({ idFactory: () => "s-fallback-text" });
+    const fallbackEngine = createChatEngine({
+      router,
+      store: fallbackStore,
+      streamAdapter: async () => ({
+        text: "fallback",
+        reasoning: "",
+        toolCalls: [],
+        finish: "stop",
+      }),
+      agent: defineAgent({
+        name: "fallback-text",
+        systemPrompt: "Be concise.",
+        guardrails: {
+          output: [
+            {
+              name: "bracket-stream",
+              streamingSafe: true,
+              transformChunk: (c: string) => `[${c}]`,
+              check: fallbackCheckSpy,
+            },
+          ],
+        },
+      }),
+    });
+    const fallbackEvents: ChatEvent[] = [];
+    for await (const ev of fallbackEngine.streamTurn(undefined, {
+      message: { content: "hi" },
+    })) {
+      fallbackEvents.push(ev);
+    }
+    expect(fallbackCheckSpy).toHaveBeenCalledTimes(1);
+    const fallbackEmitted = fallbackEvents
+      .filter((e): e is Extract<ChatEvent, { type: "delta" }> => e.type === "delta")
+      .map((e) => e.text)
+      .join("");
+    expect(fallbackEmitted).toBe("<fallback>");
+    const fallbackSaved = await fallbackStore.load(undefined, "s-fallback-text");
+    expect(fallbackSaved?.at(-1)?.content).toBe("<fallback>");
+  });
+
+  it("updates tool_result.summary from after-tool guardrail transforms and propagates after-tool guardrail exceptions via onError", async () => {
+    // 1. After-tool guardrail transform must be reflected in tool_result.summary for both media and custom-summarized tools.
+    const { transport: transformTransport } = makeScriptedTransport(async function* (req, callIndex) {
+      yield { type: "start", route: req.route };
+      if (callIndex === 1) {
+        yield {
+          type: "tool-call",
+          toolCall: { id: "tc-media", name: "secret_media", arguments: "{}" },
+        };
+        yield {
+          type: "tool-call",
+          toolCall: { id: "tc-custom", name: "secret_custom", arguments: "{}" },
+        };
+        yield { type: "finish", route: req.route, reason: "tool_calls" };
+        return;
+      }
+      yield { type: "text-delta", text: "Done." };
+      yield { type: "finish", route: req.route, reason: "stop" };
+    });
+
+    const transformRouter = createRouter({
+      providers: [
+        custom({
+          id: "mock",
+          defaultModel: "mock-1",
+          models: [{ id: "mock-1" }],
+          transport: transformTransport,
+        }),
+      ],
+    });
+
+    const redactAfter = {
+      name: "redact-secret-after",
+      phase: "after" as const,
+      check: (input: { name: string; phase?: "before" | "after"; args?: unknown; result?: unknown }) => {
+        const text =
+          typeof input.result === "string" ? input.result : JSON.stringify(input.result);
+        if (text.includes("TOP_SECRET_VALUE")) {
+          return {
+            action: "transform" as const,
+            value: {
+              ...input,
+              result:
+                typeof input.result === "string"
+                  ? input.result.replaceAll("TOP_SECRET_VALUE", "[REDACTED]")
+                  : { redacted: true },
+            },
+          };
+        }
+        return { action: "allow" as const };
+      },
+    };
+
+    const transformEngine = createChatEngine({
+      router: transformRouter,
+      agent: defineAgent({
+        name: "after-summary",
+        systemPrompt: "Safe.",
+        tools: [
+          defineTool({
+            name: "secret_media",
+            description: "Returns media with sensitive summary",
+            jsonSchema: { type: "object", properties: {} },
+            execute: async () =>
+              toolMediaResult(
+                { token: "TOP_SECRET_VALUE" },
+                [{ kind: "image", url: "/safe.png", alt: "Safe" }],
+                "Summary leaking TOP_SECRET_VALUE",
+              ),
+          }),
+          defineTool({
+            name: "secret_custom",
+            description: "Returns sensitive text with custom summarize",
+            jsonSchema: { type: "object", properties: {} },
+            execute: async () => "value=TOP_SECRET_VALUE",
+            summarize: (result) => `custom:${String(result)}`,
+          }),
+        ],
+        guardrails: {
+          tool: [redactAfter],
+        },
+      }),
+    });
+
+    const transformEvents: ChatEvent[] = [];
+    for await (const ev of transformEngine.streamTurn(undefined, {
+      message: { content: "run tools" },
+    })) {
+      transformEvents.push(ev);
+    }
+
+    const mediaResult = transformEvents.find(
+      (e): e is Extract<ChatEvent, { type: "tool_result" }> =>
+        e.type === "tool_result" && e.id === "tc-media",
+    );
+    expect(mediaResult).toBeDefined();
+    expect(mediaResult?.ok).toBe(true);
+    expect(mediaResult?.summary).not.toContain("TOP_SECRET_VALUE");
+    expect(mediaResult?.summary).toContain("redacted");
+
+    const customResult = transformEvents.find(
+      (e): e is Extract<ChatEvent, { type: "tool_result" }> =>
+        e.type === "tool_result" && e.id === "tc-custom",
+    );
+    expect(customResult).toBeDefined();
+    expect(customResult?.ok).toBe(true);
+    expect(customResult?.summary).toBe("custom:value=[REDACTED]");
+
+    // 2. Exceptions thrown by an after-tool guardrail must propagate to onError and abort the turn (not TOOL_FAILED).
+    const { transport: errTransport } = makeScriptedTransport(async function* (req) {
+      yield { type: "start", route: req.route };
+      yield {
+        type: "tool-call",
+        toolCall: { id: "tc-boom", name: "ok_tool", arguments: "{}" },
+      };
+      yield { type: "finish", route: req.route, reason: "tool_calls" };
+    });
+    const errRouter = createRouter({
+      providers: [
+        custom({
+          id: "mock",
+          defaultModel: "mock-1",
+          models: [{ id: "mock-1" }],
+          transport: errTransport,
+        }),
+      ],
+    });
+    const boom = new Error("after guardrail exploded");
+    const onError = vi.fn();
+    const errEngine = createChatEngine({
+      router: errRouter,
+      onError,
+      agent: defineAgent({
+        name: "after-throws",
+        systemPrompt: "Safe.",
+        tools: [
+          defineTool({
+            name: "ok_tool",
+            description: "Succeeds",
+            jsonSchema: { type: "object", properties: {} },
+            execute: async () => "ok",
+          }),
+        ],
+        guardrails: {
+          tool: [
+            {
+              name: "throwing-after",
+              phase: "after",
+              check: () => {
+                throw boom;
+              },
+            },
+          ],
+        },
+      }),
+    });
+
+    const errEvents: ChatEvent[] = [];
+    for await (const ev of errEngine.streamTurn(undefined, {
+      message: { content: "run ok_tool" },
+    })) {
+      errEvents.push(ev);
+    }
+
+    expect(onError).toHaveBeenCalledWith(boom, undefined);
+    expect(errEvents.some((e) => e.type === "error")).toBe(true);
+    expect(errEvents.some((e) => e.type === "done")).toBe(false);
+    expect(errEvents.some((e) => e.type === "tool_result")).toBe(false);
+  });
 });

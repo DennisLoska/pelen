@@ -7,15 +7,14 @@ import type {
 
 const BEARER_TOKEN_RE = /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi;
 const API_KEY_RE =
-  /\b(?:sk|pk|rk|ak|ghp|gho|ghu|ghs|ghr|glpat|xox[baprs]|AIza)[-_A-Za-z0-9]{10,}\b/g;
-const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+  /\b(?:(?:sk|pk|rk|ak|ghp|gho|ghu|ghs|ghr|glpat|xox[baprs])[-_]|AIza)[-_A-Za-z0-9]{10,}\b/g;
+const EMAIL_RE =
+  /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b/g;
 const CREDIT_CARD_RE =
   /\b(?:\d{4}[ -]\d{4}[ -]\d{4}[ -]\d{4}|\d{4}[ -]\d{6}[ -]\d{5}|\d{13,19})\b/g;
 const SSN_RE = /\b\d{3}-\d{2}-\d{4}\b/g;
 const PHONE_RE = /(?<![A-Za-z0-9])(?:\+?1[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]\d{3}[-.\s]\d{4}\b/g;
 
-const THINK_BLOCK_RE = /<think>[\s\S]*?<\/think>/gi;
-const THINK_UNCLOSED_RE = /<think>[\s\S]*$/i;
 const THINK_OPEN = "<think>";
 const THINK_CLOSE = "</think>";
 const THINK_OPEN_RE = /<think>/i;
@@ -233,7 +232,8 @@ export function stripThinkTagsGuardrail(): OutputGuardrail {
     name: "strip-think-tags",
     streamingSafe: true,
     check(output) {
-      const stripped = output.replace(THINK_BLOCK_RE, "").replace(THINK_UNCLOSED_RE, "");
+      const transform = createThinkTagStreamTransform();
+      const stripped = transform.push(output) + transform.flush();
       if (stripped !== output) {
         return { action: "transform", value: stripped, reason: "strip-think-tags" };
       }

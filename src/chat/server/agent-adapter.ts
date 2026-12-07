@@ -104,15 +104,23 @@ export interface OutputStreamPipeline {
 }
 
 /**
- * Composes streaming transforms from `OutputGuardrail`s. When all configured guardrails declare
- * `streamingSafe: true` (or none are configured), deltas stream immediately; otherwise deltas are
- * buffered until the final output guardrail check passes so blocked text is never leaked.
+ * Composes streaming transforms from `OutputGuardrail`s. When no guardrails are configured, or
+ * every configured guardrail declares `streamingSafe: true` and provides `createStreamTransform`
+ * or `transformChunk`, deltas stream immediately; otherwise deltas are buffered until the final
+ * output guardrail check passes so blocked or untransformed text is never leaked.
  */
 export function createOutputStreamPipeline<Ctx>(
   guardrails: readonly OutputGuardrail<Ctx>[],
   ctx: Ctx,
 ): OutputStreamPipeline {
-  const canStreamDirectly = guardrails.every((g) => g.streamingSafe === true);
+  const canStreamDirectly =
+    guardrails.length === 0 ||
+    guardrails.every(
+      (g) =>
+        g.streamingSafe === true &&
+        (typeof g.createStreamTransform === "function" ||
+          typeof g.transformChunk === "function"),
+    );
   const transforms: StreamingTextTransform[] = [];
 
   for (const guardrail of guardrails) {

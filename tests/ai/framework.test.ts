@@ -133,6 +133,17 @@ describe("Prompt Markdown, safe template engine, and path-safe loaders", () => {
       /traversal|outside|symlink/i,
     );
   });
+
+  it("rejects escaping symlinks directly in loadPromptDir", async () => {
+    const dir = makeTempDir("pelen-prompts-dir-");
+    const outsideDir = makeTempDir("pelen-outside-dir-");
+
+    writeFileSync(join(dir, "ok.md"), "---\nname: ok\n---\nHello");
+    writeFileSync(join(outsideDir, "secret.md"), "---\nname: secret\n---\nTop secret");
+    symlinkSync(join(outsideDir, "secret.md"), join(dir, "escape.md"));
+
+    await expect(loadPromptDir(dir)).rejects.toThrow(/traversal|outside|symlink/i);
+  });
 });
 
 describe("defineTool, built-in guardrails, runners, and defineAgent", () => {
@@ -396,6 +407,44 @@ describe("defineTool, built-in guardrails, runners, and defineAgent", () => {
     expect(verdict).toEqual({
       action: "transform",
       value: { name: "search", phase: "before", args: { rewritten: true } },
+    });
+  });
+
+  it("handles 32 KB ReDoS-shaped inputs in linear time (< 50ms) in piiRedactGuardrail and stripThinkTagsGuardrail", async () => {
+    const emailInput = ".a".repeat(16_000);
+    const emailStart = performance.now();
+    const emailVerdict = await piiRedactGuardrail().check(emailInput, {});
+    const emailMs = performance.now() - emailStart;
+    expect(emailVerdict).toEqual({ action: "allow" });
+    expect(emailMs).toBeLessThan(50);
+
+    const thinkInput = "<think>".repeat(16_000);
+    const thinkStart = performance.now();
+    const thinkVerdict = await stripThinkTagsGuardrail().check(thinkInput, {});
+    const thinkMs = performance.now() - thinkStart;
+    expect(thinkVerdict).toEqual({
+      action: "transform",
+      value: "",
+      reason: "strip-think-tags",
+    });
+    expect(thinkMs).toBeLessThan(50);
+  });
+
+  it("leaves normal words like skateboarder and skinnydipping untouched while redacting delimiter-prefixed API keys", async () => {
+    const benign = await piiRedactGuardrail().check(
+      "A skateboarder went skinnydipping near a skyscraper.",
+      {},
+    );
+    expect(benign).toEqual({ action: "allow" });
+
+    const mixed = await piiRedactGuardrail().check(
+      "skateboarder skinnydipping sk-1234567890abcd",
+      {},
+    );
+    expect(mixed).toEqual({
+      action: "transform",
+      value: "skateboarder skinnydipping [REDACTED_KEY]",
+      reason: "pii-redacted",
     });
   });
 });

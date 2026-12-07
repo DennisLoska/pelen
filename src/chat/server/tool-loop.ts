@@ -221,7 +221,9 @@ export async function runToolLoop<Ctx>(o: RunToolLoopOptions<Ctx>): Promise<Tool
         ...(o.route !== undefined ? { route: o.route } : {}),
         signal: o.signal,
         onText: (chunk) => {
-          sawTextChunk = true;
+          if (chunk.length > 0) {
+            sawTextChunk = true;
+          }
           if (!streamPipeline.canStreamDirectly) {
             return;
           }
@@ -258,11 +260,10 @@ export async function runToolLoop<Ctx>(o: RunToolLoopOptions<Ctx>): Promise<Tool
       route = { provider: turn.route.provider, model: turn.route.model };
     }
 
+    const streamedDirectly = streamPipeline.canStreamDirectly && sawTextChunk;
     let finalText =
-      streamPipeline.canStreamDirectly && sawTextChunk && outputGuardrails.length > 0
-        ? streamedText
-        : turn.text;
-    if (outputGuardrails.length > 0 && finalText.length > 0) {
+      streamedDirectly && outputGuardrails.length > 0 ? streamedText : turn.text;
+    if (outputGuardrails.length > 0 && !streamedDirectly && finalText.length > 0) {
       const verdict = await runOutputGuardrails(outputGuardrails, finalText, o.ctx);
       if (verdict.action === "block") {
         const safeErr = sanitizeChatError({
@@ -277,7 +278,7 @@ export async function runToolLoop<Ctx>(o: RunToolLoopOptions<Ctx>): Promise<Tool
         finalText = verdict.value;
       }
     }
-    if (!streamPipeline.canStreamDirectly && finalText.length > 0) {
+    if (!streamedDirectly && finalText.length > 0) {
       o.emit({ type: "delta", text: finalText });
     }
 
@@ -336,17 +337,28 @@ export async function runToolLoop<Ctx>(o: RunToolLoopOptions<Ctx>): Promise<Tool
         summary = truncate(`Unknown tool: ${call.name}`);
         content = summary;
       } else {
+        let executed = false;
+        let rawValue: unknown;
         try {
-          const rawValue: unknown = await tool.execute(effectiveArgs, {
+          rawValue = await tool.execute(effectiveArgs, {
             ctx: o.ctx,
             signal: o.signal,
             toolCallId: call.id,
           });
-          const mediaTagged = isToolMediaResult(rawValue);
-          let llmPayload: unknown = mediaTagged ? rawValue.data : rawValue;
-          const validMedia = mediaTagged ? sanitizeToolMediaParts(rawValue.media) : [];
+          executed = true;
+        } catch {
+          // Never surface tool error messages: they may contain secrets.
+          summary = TOOL_FAILED;
+          content = TOOL_FAILED;
+        }
+
+        if (executed) {
+          const mediaResult = isToolMediaResult(rawValue) ? rawValue : undefined;
+          let llmPayload: unknown = mediaResult !== undefined ? mediaResult.data : rawValue;
+          const validMedia = mediaResult !== undefined ? sanitizeToolMediaParts(mediaResult.media) : [];
 
           let blockedAfter = false;
+          let transformedAfter = false;
           if (toolGuardrails.length > 0) {
             const afterVerdict = await runToolGuardrails(
               toolGuardrails,
@@ -358,6 +370,7 @@ export async function runToolLoop<Ctx>(o: RunToolLoopOptions<Ctx>): Promise<Tool
               summary = truncate(afterVerdict.reason || TOOL_BLOCKED);
               content = summary;
             } else if (afterVerdict.action === "transform") {
+              transformedAfter = true;
               llmPayload = afterVerdict.value.result;
             }
           }
@@ -369,13 +382,19 @@ export async function runToolLoop<Ctx>(o: RunToolLoopOptions<Ctx>): Promise<Tool
               o.emit({ type: "media", media });
               pendingMedia.push(media);
             }
+            const summaryInput = transformedAfter
+              ? mediaResult !== undefined
+                ? { ...mediaResult, data: llmPayload }
+                : llmPayload
+              : rawValue;
             let custom: string | undefined;
             try {
-              custom = tool.summarize?.(rawValue);
+              custom = tool.summarize?.(summaryInput);
             } catch {
               custom = undefined;
             }
-            const mediaSummary = mediaTagged ? rawValue.summary : undefined;
+            const mediaSummary =
+              !transformedAfter && mediaResult !== undefined ? mediaResult.summary : undefined;
             summary = truncate(
               typeof custom === "string"
                 ? custom
@@ -384,10 +403,6 @@ export async function runToolLoop<Ctx>(o: RunToolLoopOptions<Ctx>): Promise<Tool
                   : content,
             );
           }
-        } catch {
-          // Never surface tool error messages: they may contain secrets.
-          summary = TOOL_FAILED;
-          content = TOOL_FAILED;
         }
       }
 
