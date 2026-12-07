@@ -17,7 +17,7 @@ export function Skills() {
         <CardContent class="grid gap-4">
           <CodeBlock lang="bash" code={`curl -O ${window.location.origin}${assetUrl("skills/" + skill.name + ".md")}`} />
           <a class={buttonVariants({ variant: "outline", size: "sm", class: "w-fit" })} href={assetUrl("skills/" + skill.name + ".md")} download="">Download {skill.name}.md</a>
-          <details class="rounded-lg border border-border p-4"><summary class="cursor-pointer font-medium">Preview SKILL.md</summary><DocProse class="mt-4" markdown={skill.content} /></details>
+          <details class="rounded-lg border border-border p-4"><summary class="cursor-pointer font-medium">Preview SKILL.md</summary><DocProse class="mt-4" idPrefix={skill.name} markdown={skill.content} /></details>
         </CardContent>
       </Card>}</For>
     </section>

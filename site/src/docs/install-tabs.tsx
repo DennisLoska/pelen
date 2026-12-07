@@ -1,6 +1,6 @@
 import { cn, IconButton, IconCheck, IconCopy, Tabs, TabsContent, TabsList, TabsTrigger } from "pelen/ui";
 import { createSignal, For, Show, type JSX } from "solid-js";
-import { copyText } from "../lib/site";
+import { createCopyFeedback } from "../lib/site.js";
 
 export const PACKAGE_MANAGERS = ["npm", "bun", "pnpm", "yarn"] as const;
 export type PackageManager = (typeof PACKAGE_MANAGERS)[number];
@@ -54,14 +54,8 @@ export interface InstallTabsProps {
  * manager is shared by every instance and remembered across visits.
  */
 export function InstallTabs(props: InstallTabsProps): JSX.Element {
-  const [copied, setCopied] = createSignal(false);
+  const { copied, copy } = createCopyFeedback();
   const command = (pm: PackageManager) => installCommand(pm, props.packages ?? "pelen", props.dev);
-  const copy = async () => {
-    if (await copyText(command(packageManager()), "Install command copied")) {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    }
-  };
   return (
     <Tabs
       value={packageManager()}
@@ -78,7 +72,12 @@ export function InstallTabs(props: InstallTabsProps): JSX.Element {
             )}
           </For>
         </TabsList>
-        <IconButton label={copied() ? "Copied" : "Copy install command"} variant="ghost" class="size-7" onClick={() => void copy()}>
+        <IconButton
+          label={copied() ? "Copied" : "Copy install command"}
+          variant="ghost"
+          class="size-7"
+          onClick={() => void copy(command(packageManager()), "Install command copied")}
+        >
           <Show when={copied()} fallback={<IconCopy size={14} />}>
             <IconCheck size={14} />
           </Show>

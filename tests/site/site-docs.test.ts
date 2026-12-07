@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Marked, type Tokens } from "marked";
 import { describe, expect, it } from "vitest";
 import {
   buildLlmsFull,
@@ -130,5 +131,69 @@ describe("site docs", () => {
     expect(previewsSource).toContain("scopeNextToastTheme");
     expect(previewsSource).not.toContain("<Toaster");
     expect(appSource.match(/<Toaster\b/g)).toHaveLength(1);
+  });
+
+  it("escapes prop types containing backslashes before pipes without splitting GFM table columns", () => {
+    const entry = components.find((component) => component.slug === "button")!;
+    const testProps = [
+      { name: "singleSlashPipe", type: "a\\|b", required: false, default: '"a\\|b"', description: "Literal a\\|b value" },
+      { name: "quotedSlashPipe", type: '"a\\|b"', required: false, description: "Quoted slash pipe" },
+      { name: "doubleSlashPipe", type: '"a\\\\|b"', required: false, description: "Even backslashes before pipe" },
+      { name: "tripleSlashPipe", type: '"a\\\\\\|b"', required: false, description: "Odd backslashes before pipe" },
+      { name: "backtickType", type: "`foo`", required: false, description: "Contains backticks" },
+      { name: "unionType", type: "string | number", required: true, description: "A | B union" },
+      { name: "urlSlashPipe", type: "https://example.com/a\\|b", required: false, description: "URL with slash pipe" },
+    ];
+
+    const markdown = renderComponentMarkdown(entry as never, {
+      ButtonProps: { props: testProps },
+    });
+
+    const marked = new Marked({ gfm: true, async: false });
+    const tokens = marked.lexer(markdown);
+    const table = tokens.find((token): token is Tokens.Table => token.type === "table");
+    expect(table).toBeDefined();
+    expect(table!.header).toHaveLength(4);
+    expect(table!.rows).toHaveLength(testProps.length);
+
+    const html = marked.parse(markdown) as string;
+    const decodeEntities = (value: string) =>
+      value
+        .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)))
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/&amp;/g, "&");
+
+    const rowMatches = Array.from(html.matchAll(/<tbody>([\s\S]*?)<\/tbody>/g))[0]?.[1] ?? "";
+    const trList = Array.from(rowMatches.matchAll(/<tr>([\s\S]*?)<\/tr>/g), (m) => m[1] ?? "");
+    expect(trList).toHaveLength(testProps.length);
+
+    for (const [index, prop] of testProps.entries()) {
+      expect(table!.rows[index]).toHaveLength(4);
+      const cells = Array.from(trList[index]!.matchAll(/<td>([\s\S]*?)<\/td>/g), (m) => m[1] ?? "");
+      expect(cells).toHaveLength(4);
+      const typeCodeMatch = cells[1]!.match(/^<code>([\s\S]*)<\/code>$/);
+      expect(typeCodeMatch, `row ${prop.name}: ${cells[1]}`).not.toBeNull();
+      expect(decodeEntities(typeCodeMatch![1]!)).toBe(prop.type);
+      expect(decodeEntities(cells[3]!)).toBe(prop.description);
+    }
+  });
+
+  it("accurately describes Fetch-standard handlers and Node runtime requirements in chat docs", () => {
+    const chatDoc = readFileSync(resolve(repoRoot, "site/content/chat.md"), "utf8");
+    expect(chatDoc).toContain("Request");
+    expect(chatDoc).toContain("Response");
+    expect(chatDoc).toContain("ReadableStream");
+    expect(chatDoc).toContain("Node 22+");
+    expect(chatDoc).toContain("streamAdapter");
+    expect(chatDoc).toContain("fileCooldownStore");
+    expect(chatDoc).not.toMatch(/works in Bun, Deno, Cloudflare Workers, Node/);
+  });
+
+  it("prefixes DocProse heading IDs per skill preview on the Skills page", () => {
+    const skillsRoute = readFileSync(resolve(repoRoot, "site/src/routes/skills.tsx"), "utf8");
+    expect(skillsRoute).toContain("idPrefix={skill.name}");
   });
 });

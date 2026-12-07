@@ -217,17 +217,44 @@ export function escapeTableCell(text) {
     .trim();
 }
 
+/** @type {Record<string, string>} */
+const HTML_CODE_ENTITIES = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  "|": "&#124;",
+  "\\": "&#92;",
+  "`": "&#96;",
+  "*": "&#42;",
+  "_": "&#95;",
+  "~": "&#126;",
+  "[": "&#91;",
+  "]": "&#93;",
+  "!": "&#33;",
+  ":": "&#58;",
+  ".": "&#46;",
+  "@": "&#64;",
+};
+
 /**
- * Wraps `text` in a code span that is safe even when it contains backticks or pipes.
+ * Wraps `text` in a code span that is safe inside a GFM table cell even when it contains
+ * backticks, pipes, or backslashes immediately before pipes.
  * @param {string} text
  */
 export function codeCell(text) {
-  const clean = text.replace(/\r?\n+/g, " ").replace(/\|/g, "\\|").trim();
+  const clean = text.replace(/\r?\n+/g, " ").trim();
   if (clean === "") return "";
-  const longestRun = Math.max(0, ...Array.from(clean.matchAll(/`+/g), (m) => m[0].length));
+  // GFM table cell splitting unescapes `\|` before code-span parsing, so a backtick span
+  // cannot represent an odd number of literal backslashes immediately before `|` without
+  // splitting the cell or altering the backslash count. Use an entity-escaped `<code>` span.
+  if (/(?:^|[^\\])(?:\\\\)*\\\|/.test(clean)) {
+    return `<code>${clean.replace(/[&<>|\\`*_~[\]!:.@]/g, (ch) => HTML_CODE_ENTITIES[ch] ?? ch)}</code>`;
+  }
+  const escaped = clean.replace(/\|/g, "\\|");
+  const longestRun = Math.max(0, ...Array.from(escaped.matchAll(/`+/g), (m) => m[0].length));
   const fence = "`".repeat(longestRun + 1);
-  const pad = clean.startsWith("`") || clean.endsWith("`") ? " " : "";
-  return `${fence}${pad}${clean}${pad}${fence}`;
+  const pad = escaped.startsWith("`") || escaped.endsWith("`") ? " " : "";
+  return `${fence}${pad}${escaped}${pad}${fence}`;
 }
 
 /**

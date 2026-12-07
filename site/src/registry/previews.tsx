@@ -92,9 +92,9 @@ import {
   onCleanup,
   type Component,
 } from "solid-js";
-import { PreviewPortalTheme, scopeNextToastTheme, usePreviewTheme } from "../docs/theme-strip";
-import { demoSnapshot, withOverride, createDemoChat, demoMessages, demoSessions, demoSuggestions } from "./demo-data";
-import { copyText } from "../lib/site";
+import { PreviewPortalTheme, scopeNextToastTheme, usePreviewTheme } from "../docs/theme-strip.js";
+import { demoSnapshot, withOverride, createDemoChat, demoMessages, demoSessions, demoSuggestions } from "./demo-data.js";
+import { copyText } from "../lib/site.js";
 
 function usePreviewToast(): (opts: ToastOptions) => number {
   const theme = usePreviewTheme();
@@ -383,7 +383,12 @@ function Attachments() {
 }
 
 function CopyAction() {
-  return <IconButton label="Copy to clipboard" onClick={() => void copyText("pelen")}><IconCopy /></IconButton>;
+  const showToast = usePreviewToast();
+  return (
+    <IconButton label="Copy to clipboard" onClick={() => void copyText("pelen", "Copied to clipboard", showToast)}>
+      <IconCopy />
+    </IconButton>
+  );
 }
 
 function EmailField() {

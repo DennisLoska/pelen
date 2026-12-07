@@ -1,7 +1,7 @@
 import { Marked, type Tokens } from "marked";
 import { cn } from "pelen/ui";
 import { createEffect, createMemo, type JSX } from "solid-js";
-import { assetUrl, copyText, ROUTER_BASE } from "../lib/site";
+import { assetUrl, createCopyFeedback, ROUTER_BASE } from "../lib/site.js";
 
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
@@ -33,12 +33,18 @@ interface ResolvedHref {
  * Docs Markdown links to sibling `.md` files (so the raw files work for LLMs); in the SPA
  * those become client-side routes. Anything outside a small allowlist is dropped.
  */
-export function resolveDocHref(raw: string): ResolvedHref | null {
+export function resolveDocHref(raw: string, idPrefix?: string): ResolvedHref | null {
   const href = raw.trim();
   if (/^(https?:)?\/\//i.test(href) || /^mailto:/i.test(href)) {
     return /^mailto:/i.test(href) ? { href, external: true, newTab: false } : { href, external: true, newTab: true };
   }
-  if (/^#[\w-]*$/.test(href)) return { href, external: false, newTab: false };
+  if (/^#[\w-]*$/.test(href)) {
+    const normalizedPrefix = idPrefix ? slugify(idPrefix) : "";
+    if (normalizedPrefix && href.length > 1) {
+      return { href: `#${normalizedPrefix}-${href.slice(1)}`, external: false, newTab: false };
+    }
+    return { href, external: false, newTab: false };
+  }
   const doc = /^(?:\.\/)?([\w-]+)\.md(#[\w-]*)?$/.exec(href);
   if (doc) {
     const slug = doc[1] === "index" ? "" : doc[1];
@@ -50,54 +56,71 @@ export function resolveDocHref(raw: string): ResolvedHref | null {
   return null;
 }
 
-const marked = new Marked({
-  gfm: true,
-  async: false,
-  renderer: {
-    // Docs are trusted repo content, but raw HTML is still never interpreted.
-    html(token: Tokens.HTML | Tokens.Tag): string {
-      return escapeHtml(token.text);
-    },
-    heading(token: Tokens.Heading): string {
-      const inner = this.parser.parseInline(token.tokens);
-      const id = slugify(token.text);
-      if (token.depth === 1) return `<h1 id="${id}">${inner}</h1>\n`;
-      return `<h${token.depth} id="${id}"><a class="doc-anchor" href="#${id}" aria-hidden="true" tabindex="-1">#</a>${inner}</h${token.depth}>\n`;
-    },
-    link(token: Tokens.Link): string {
-      const text = this.parser.parseInline(token.tokens);
-      const resolved = resolveDocHref(token.href);
-      if (!resolved) return `<span>${text}</span>`;
-      const title = token.title ? ` title="${escapeHtml(token.title)}"` : "";
-      const rel = resolved.external ? ` rel="external noopener noreferrer"` : "";
-      const target = resolved.newTab ? ` target="_blank"` : "";
-      return `<a href="${escapeHtml(resolved.href)}"${title}${rel}${target}>${text}</a>`;
-    },
-    image(token: Tokens.Image): string {
-      const resolved = /^https:\/\//i.test(token.href) ? token.href : null;
-      if (!resolved) return escapeHtml(token.text);
-      return `<img src="${escapeHtml(resolved)}" alt="${escapeHtml(token.text)}" loading="lazy" />`;
-    },
-    code(token: Tokens.Code): string {
-      const lang = (token.lang ?? "").match(/^[\w-]+/)?.[0] ?? "";
-      const body = token.escaped ? token.text : escapeHtml(token.text);
-      const label = lang ? ` data-lang="${lang}"` : "";
-      return `<pre${label}><code${lang ? ` class="language-${lang}"` : ""}>${body}</code></pre>\n`;
-    },
-    table(token: Tokens.Table): string {
-      const cell = (c: Tokens.TableCell, tag: "th" | "td") => {
-        const align = c.align ? ` style="text-align:${c.align}"` : "";
-        return `<${tag}${align}>${this.parser.parseInline(c.tokens)}</${tag}>`;
-      };
-      const head = `<tr>${token.header.map((c) => cell(c, "th")).join("")}</tr>`;
-      const rows = token.rows.map((row) => `<tr>${row.map((c) => cell(c, "td")).join("")}</tr>`).join("");
-      return `<div class="doc-table"><table><thead>${head}</thead><tbody>${rows}</tbody></table></div>\n`;
-    },
-  },
-});
+export interface RenderMarkdownOptions {
+  /** Optional prefix prepended to heading IDs and internal fragment links so multiple documents on one page do not collide. */
+  idPrefix?: string;
+}
 
-/** Renders trusted repository Markdown to HTML with raw HTML escaped and links allowlisted. */
-export function renderMarkdown(markdown: string): string {
+/** Renders trusted repository Markdown to HTML with raw HTML escaped, links allowlisted, and unique heading IDs. */
+export function renderMarkdown(markdown: string, options?: RenderMarkdownOptions): string {
+  const normalizedPrefix = options?.idPrefix ? slugify(options.idPrefix) : "";
+  const prefix = normalizedPrefix ? `${normalizedPrefix}-` : "";
+  const usedIds = new Set<string>();
+
+  const marked = new Marked({
+    gfm: true,
+    async: false,
+    renderer: {
+      // Docs are trusted repo content, but raw HTML is still never interpreted.
+      html(token: Tokens.HTML | Tokens.Tag): string {
+        return escapeHtml(token.text);
+      },
+      heading(token: Tokens.Heading): string {
+        const inner = this.parser.parseInline(token.tokens);
+        const base = slugify(token.text) || "section";
+        let slug = base;
+        let suffix = 2;
+        while (usedIds.has(slug)) {
+          slug = `${base}-${suffix}`;
+          suffix += 1;
+        }
+        usedIds.add(slug);
+        const id = `${prefix}${slug}`;
+        if (token.depth === 1) return `<h1 id="${id}">${inner}</h1>\n`;
+        return `<h${token.depth} id="${id}"><a class="doc-anchor" href="#${id}" aria-hidden="true" tabindex="-1">#</a>${inner}</h${token.depth}>\n`;
+      },
+      link(token: Tokens.Link): string {
+        const text = this.parser.parseInline(token.tokens);
+        const resolved = resolveDocHref(token.href, options?.idPrefix);
+        if (!resolved) return `<span>${text}</span>`;
+        const title = token.title ? ` title="${escapeHtml(token.title)}"` : "";
+        const rel = resolved.external ? ` rel="external noopener noreferrer"` : "";
+        const target = resolved.newTab ? ` target="_blank"` : "";
+        return `<a href="${escapeHtml(resolved.href)}"${title}${rel}${target}>${text}</a>`;
+      },
+      image(token: Tokens.Image): string {
+        const resolved = /^https:\/\//i.test(token.href) ? token.href : null;
+        if (!resolved) return escapeHtml(token.text);
+        return `<img src="${escapeHtml(resolved)}" alt="${escapeHtml(token.text)}" loading="lazy" />`;
+      },
+      code(token: Tokens.Code): string {
+        const lang = (token.lang ?? "").match(/^[\w-]+/)?.[0] ?? "";
+        const body = token.escaped ? token.text : escapeHtml(token.text);
+        const label = lang ? ` data-lang="${lang}"` : "";
+        return `<pre${label}><code${lang ? ` class="language-${lang}"` : ""}>${body}</code></pre>\n`;
+      },
+      table(token: Tokens.Table): string {
+        const cell = (c: Tokens.TableCell, tag: "th" | "td") => {
+          const align = c.align ? ` style="text-align:${c.align}"` : "";
+          return `<${tag}${align}>${this.parser.parseInline(c.tokens)}</${tag}>`;
+        };
+        const head = `<tr>${token.header.map((c) => cell(c, "th")).join("")}</tr>`;
+        const rows = token.rows.map((row) => `<tr>${row.map((c) => cell(c, "td")).join("")}</tr>`).join("");
+        return `<div class="doc-table"><table><thead>${head}</thead><tbody>${rows}</tbody></table></div>\n`;
+      },
+    },
+  });
+
   return marked.parse(markdown) as string;
 }
 
@@ -127,12 +150,14 @@ export function plainInline(markdown: string): string {
 export interface DocProseProps {
   /** Markdown source (trusted repo content). */
   markdown: string;
+  /** Optional prefix prepended to heading IDs and fragment links to keep IDs unique across multiple instances. */
+  idPrefix?: string;
   class?: string;
 }
 
 /** Docs typography for Markdown pages, with copy buttons on every code block. */
 export function DocProse(props: DocProseProps): JSX.Element {
-  const html = createMemo(() => renderMarkdown(props.markdown));
+  const html = createMemo(() => renderMarkdown(props.markdown, { idPrefix: props.idPrefix }));
   let root!: HTMLDivElement;
 
   createEffect(() => {
@@ -155,12 +180,11 @@ export function DocProse(props: DocProseProps): JSX.Element {
       button.className = "doc-code-copy";
       button.textContent = "Copy";
       button.setAttribute("aria-label", "Copy code");
+      const feedback = createCopyFeedback(1500, (copied) => {
+        button.textContent = copied ? "Copied" : "Copy";
+      });
       button.addEventListener("click", () => {
-        void copyText(pre.textContent ?? "", "Code copied").then((ok) => {
-          if (!ok) return;
-          button.textContent = "Copied";
-          setTimeout(() => (button.textContent = "Copy"), 1500);
-        });
+        void feedback.copy(pre.textContent ?? "", "Code copied");
       });
       wrapper.append(button);
     }

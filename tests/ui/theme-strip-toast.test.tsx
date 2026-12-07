@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { onCleanup } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +8,7 @@ import {
   scopeNextToastTheme,
   usePreviewTheme,
 } from "../../site/src/docs/theme-strip.js";
+import { previews } from "../../site/src/registry/previews.js";
 
 const toastIds: number[] = [];
 
@@ -369,6 +371,49 @@ describe("ThemeStrip toast theme scoping", () => {
       expect(rendered).not.toHaveAttribute("data-theme");
     } finally {
       restore();
+    }
+  });
+
+  it("scopes the IconButton preview clipboard toast to the originating ThemeStrip tile theme", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const originalClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    try {
+      const IconButtonPreview = previews["icon-button"]!;
+      render(() => (
+        <>
+          <ThemeStrip preview={IconButtonPreview} />
+          <Toaster />
+        </>
+      ));
+
+      const buttons = screen.getAllByRole("button", { name: "Copy to clipboard" });
+      expect(buttons).toHaveLength(3);
+
+      // Click the Light tile's IconButton (3rd tile: tokyo-night, rose-pine, light)
+      fireEvent.click(buttons[2]!);
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith("pelen"));
+
+      const toastItem = (await screen.findByText("Copied to clipboard")).closest(
+        'li[role="status"]',
+      ) as HTMLElement;
+      const toastIdAttr = toastItem.getAttribute("data-toast-id");
+      if (toastIdAttr) toastIds.push(Number(toastIdAttr));
+
+      await waitFor(() => {
+        expect(toastItem).toHaveAttribute("data-theme", "light");
+      });
+      expect(toastItem).not.toHaveClass("dark");
+      expect(toastItem.style.colorScheme).toBe("light");
+    } finally {
+      Object.defineProperty(navigator, "clipboard", {
+        value: originalClipboard,
+        configurable: true,
+      });
     }
   });
 });

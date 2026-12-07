@@ -1,4 +1,5 @@
-import { toast } from "pelen/ui";
+import { toast, type ToastOptions } from "pelen/ui";
+import { createSignal, onCleanup, type Accessor } from "solid-js";
 
 declare global {
   /** Package version injected by `site/vite.config.ts`. */
@@ -13,7 +14,7 @@ export const BASE_URL: string = import.meta.env.BASE_URL.endsWith("/")
 /** Router base without the trailing slash, e.g. `/pelen` (empty string for `/`). */
 export const ROUTER_BASE = BASE_URL.replace(/\/$/, "");
 
-export const PELEN_VERSION = __PELEN_VERSION__;
+export const PELEN_VERSION = typeof __PELEN_VERSION__ === "string" ? __PELEN_VERSION__ : "0.0.0";
 export const GITHUB_URL = "https://github.com/DennisLoska/pelen";
 
 /** Absolute URL path for a static file published under the site base (`docs/x.md` -> `/pelen/docs/x.md`). */
@@ -30,19 +31,86 @@ export function stripBase(pathname: string): string {
   return pathname.replace(/\/+$/, "") || "/";
 }
 
+export type ToastNotifier = (opts: ToastOptions) => unknown;
+
 /** Copies text to the clipboard and reports the outcome with a toast. */
-export async function copyText(text: string, success = "Copied to clipboard"): Promise<boolean> {
+export async function copyText(
+  text: string,
+  success = "Copied to clipboard",
+  notify: ToastNotifier = toast,
+): Promise<boolean> {
   try {
     if (!navigator.clipboard?.writeText) throw new Error("Clipboard API unavailable");
     await navigator.clipboard.writeText(text);
-    toast({ title: success, variant: "success", duration: 2500 });
+    notify({ title: success, variant: "success", duration: 2500 });
     return true;
   } catch {
-    toast({
+    notify({
       title: "Couldn't copy",
       description: "Your browser blocked clipboard access. Select the text and copy it manually.",
       variant: "destructive",
     });
     return false;
   }
+}
+
+export interface CopyFeedback {
+  copied: Accessor<boolean>;
+  copy: (text: string, success?: string, notify?: ToastNotifier) => Promise<boolean>;
+  trigger: () => void;
+}
+
+/**
+ * Tracks temporary "Copied" button feedback with automatic timer reset on consecutive copies,
+ * timer cleanup on owner disposal, and post-disposal guards for async clipboard writes.
+ */
+export function createCopyFeedback(
+  delayMs = 1500,
+  onChange?: (copied: boolean) => void,
+): CopyFeedback {
+  const [copied, setCopied] = createSignal(false);
+  let disposed = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const clearTimer = () => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  };
+
+  const set = (next: boolean) => {
+    setCopied(next);
+    onChange?.(next);
+  };
+
+  onCleanup(() => {
+    disposed = true;
+    clearTimer();
+  });
+
+  const trigger = () => {
+    if (disposed) return;
+    clearTimer();
+    set(true);
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (!disposed) set(false);
+    }, delayMs);
+  };
+
+  const copy = async (
+    text: string,
+    success = "Copied to clipboard",
+    notify: ToastNotifier = toast,
+  ): Promise<boolean> => {
+    const ok = await copyText(text, success, (opts) => {
+      if (!disposed) notify(opts);
+    });
+    if (disposed || !ok) return false;
+    trigger();
+    return true;
+  };
+
+  return { copied, copy, trigger };
 }
