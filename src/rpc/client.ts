@@ -91,6 +91,11 @@ const TRPC_CHAT_ERROR_MAP: Readonly<
   BAD_REQUEST: { code: "bad_request", message: "The chat request could not be processed.", retryable: false },
   PAYLOAD_TOO_LARGE: { code: "bad_request", message: "The chat request could not be processed.", retryable: false },
   NOT_FOUND: { code: "bad_request", message: "Chat session not found.", retryable: false },
+  PRECONDITION_FAILED: {
+    code: "bad_request",
+    message: "That message can no longer be regenerated.",
+    retryable: false,
+  },
   CONFLICT: { code: "bad_request", message: "Another message is currently being processed. Please try again.", retryable: true },
   SERVICE_UNAVAILABLE: { code: "unavailable", message: "The chat service is temporarily unavailable.", retryable: true },
 };
@@ -154,7 +159,7 @@ export function createPelenClient<TRouter extends AnyTRPCRouter = PelenRouter>(
 
   const link = splitLink({
     condition: (op) => isStream(op),
-    true: httpBatchStreamLink(sharedLinkOptions),
+    true: httpBatchStreamLink({ ...sharedLinkOptions, maxItems: 1 }),
     false: httpBatchLink(sharedLinkOptions),
   }) as unknown as TRPCLink<TRouter>;
 
@@ -186,10 +191,13 @@ export function trpcChatTransport(client: ChatTrpcClientLike): ChatTransport {
       return;
     }
 
+    let yieldedTerminal = false;
     try {
       for await (const rawEvent of stream) {
         if (signal.aborted) {
-          yield { type: "aborted" };
+          if (!yieldedTerminal) {
+            yield { type: "aborted" };
+          }
           return;
         }
         const candidate =
@@ -200,15 +208,29 @@ export function trpcChatTransport(client: ChatTrpcClientLike): ChatTransport {
             ? { ...(rawEvent as Record<string, unknown>), args: undefined }
             : rawEvent;
         if (isChatEvent(candidate)) {
+          if (
+            candidate.type === "done" ||
+            candidate.type === "error" ||
+            candidate.type === "aborted"
+          ) {
+            yieldedTerminal = true;
+          }
           yield candidate;
         }
       }
+      if (signal.aborted && !yieldedTerminal) {
+        yield { type: "aborted" };
+      }
     } catch (err) {
       if (signal.aborted || isAbortLike(err)) {
-        yield { type: "aborted" };
+        if (!yieldedTerminal) {
+          yield { type: "aborted" };
+        }
         return;
       }
-      yield mapTrpcErrorToChatEvent(err);
+      if (!yieldedTerminal) {
+        yield mapTrpcErrorToChatEvent(err);
+      }
     }
   };
 }

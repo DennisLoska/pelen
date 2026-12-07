@@ -126,7 +126,7 @@ _Considered_: Output strategy, schema mode, capability ladder.
 
 ### Entry Point
 
-A public subpath export of the `pelen` package (`pelen`, `pelen/ai`, `pelen/themes`, `pelen/chat`, `pelen/chat/server`, `pelen/system`, `pelen/system/server`, `pelen/ui`, `pelen/skills`).
+A public subpath export of the `pelen` package (`pelen`, `pelen/ai`, `pelen/themes`, `pelen/chat`, `pelen/chat/server`, `pelen/system`, `pelen/system/server`, `pelen/rpc`, `pelen/rpc/server`, `pelen/ui`, `pelen/skills`).
 
 _Considered_: Module, subpackage.
 
@@ -399,3 +399,15 @@ _Considered_: Timeline card, pipeline stepper, progress card.
 The curated registry (`ICON_CATALOG`) of built-in geometric SolidJS icons exported from `pelen/ui`, pairing each icon component with its name, category, and search tags. Distinct from the AI model `Catalog`.
 
 _Considered_: Icon registry, icon manifest, glyph list.
+
+### RPC Router
+
+A typed tRPC v11 procedure router exported or composed via `pelen/rpc/server` (`createPelenRouter`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, `createSystemTrpcRouter`) that dispatches typed client calls to Pelen services. Distinct from `pelen/ai`'s LLM `Router`.
+
+_Considered_: tRPC router, API router, procedure tree.
+
+### RPC Fetch Handler
+
+A Fetch-standard `(req: Request) => Promise<Response>` server adapter (`createPelenFetchHandler`, and its Hono wrapper `createHonoTrpcRoute`) that serves an RPC Router with pre-parse `maxBodyBytes` enforcement, sanitized errors, and `cache-control: no-store`.
+
+_Considered_: tRPC handler, RPC adapter, Fetch endpoint.

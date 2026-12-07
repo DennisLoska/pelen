@@ -1,9 +1,14 @@
 import { TRPCError } from "@trpc/server";
 import { AiSettingsError, type AiSettingsService } from "../../../chat/server/index.js";
 import { AiModelOverrideSchema } from "../../schemas.js";
-import { createPelenTrpc, type PelenTrpcContext, type PelenTrpcInstance } from "../trpc.js";
+import {
+  createPelenTrpc,
+  resolveServiceContext,
+  type PelenTrpcContext,
+  type PelenTrpcInstance,
+} from "../trpc.js";
 
-export interface CreateAiSettingsTrpcRouterOptions<Ctx = undefined> {
+export interface CreateAiSettingsTrpcRouterOptions<Ctx extends object | undefined = undefined> {
   service: AiSettingsService<Ctx>;
   trpc?: PelenTrpcInstance<PelenTrpcContext<Ctx>>;
 }
@@ -46,7 +51,7 @@ function mapAiSettingsError(err: unknown): TRPCError {
  * Creates a tRPC v11 router exposing `get`, `setOverride`, and `resetOverride` backed by
  * `AiSettingsService`, mapping service errors to safe `TRPCError` codes.
  */
-export function createAiSettingsTrpcRouter<Ctx = undefined>(
+export function createAiSettingsTrpcRouter<Ctx extends object | undefined = undefined>(
   opts: CreateAiSettingsTrpcRouterOptions<Ctx>,
 ) {
   const t = opts.trpc ?? createPelenTrpc<PelenTrpcContext<Ctx>>();
@@ -54,7 +59,7 @@ export function createAiSettingsTrpcRouter<Ctx = undefined>(
   return t.router({
     get: t.procedure.query(async ({ ctx }) => {
       try {
-        return await opts.service.get(ctx as unknown as Ctx);
+        return await opts.service.get(resolveServiceContext<Ctx>(ctx));
       } catch (err) {
         throw mapAiSettingsError(err);
       }
@@ -64,7 +69,7 @@ export function createAiSettingsTrpcRouter<Ctx = undefined>(
       .input(AiModelOverrideSchema)
       .mutation(async ({ ctx, input }) => {
         try {
-          return await opts.service.setOverride(ctx as unknown as Ctx, input);
+          return await opts.service.setOverride(resolveServiceContext<Ctx>(ctx), input);
         } catch (err) {
           throw mapAiSettingsError(err);
         }
@@ -72,7 +77,7 @@ export function createAiSettingsTrpcRouter<Ctx = undefined>(
 
     resetOverride: t.procedure.mutation(async ({ ctx }) => {
       try {
-        return await opts.service.resetOverride(ctx as unknown as Ctx);
+        return await opts.service.resetOverride(resolveServiceContext<Ctx>(ctx));
       } catch (err) {
         throw mapAiSettingsError(err);
       }
@@ -80,6 +85,6 @@ export function createAiSettingsTrpcRouter<Ctx = undefined>(
   });
 }
 
-export type AiSettingsTrpcRouter<Ctx = undefined> = ReturnType<
+export type AiSettingsTrpcRouter<Ctx extends object | undefined = undefined> = ReturnType<
   typeof createAiSettingsTrpcRouter<Ctx>
 >;

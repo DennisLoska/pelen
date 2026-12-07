@@ -3,6 +3,7 @@ import {
   fetchRequestHandler,
   type FetchCreateContextFnOptions,
 } from "@trpc/server/adapters/fetch";
+import { createDefaultTrpcContext } from "./trpc.js";
 
 const DEFAULT_ENDPOINT = "/api/trpc";
 const DEFAULT_MAX_BODY_BYTES = 1024 * 1024;
@@ -16,17 +17,24 @@ export interface PelenFetchErrorInfo {
   ctx: unknown;
 }
 
-export interface CreatePelenFetchHandlerOptions<
+type PelenFetchContextOption<TCtx> = [Record<string, unknown>] extends [TCtx]
+  ? {
+      createContext?: (opts: FetchCreateContextFnOptions) => TCtx | Promise<TCtx>;
+    }
+  : {
+      createContext: (opts: FetchCreateContextFnOptions) => TCtx | Promise<TCtx>;
+    };
+
+export type CreatePelenFetchHandlerOptions<
   TRouter extends AnyTRPCRouter,
   TCtx = inferRouterContext<TRouter>,
-> {
+> = {
   router: TRouter;
   endpoint?: string;
-  createContext?: (opts: FetchCreateContextFnOptions) => TCtx | Promise<TCtx>;
   /** Maximum request body size in bytes. Default `1_048_576` (1 MiB). */
   maxBodyBytes?: number;
   onError?: (opts: PelenFetchErrorInfo) => void;
-}
+} & PelenFetchContextOption<TCtx>;
 
 export type PelenFetchHandler = (req: Request) => Promise<Response>;
 
@@ -35,26 +43,45 @@ export interface HonoTrpcLikeContext {
   req: { raw: Request };
 }
 
-function payloadTooLargeResponse(): Response {
+function jsonTrpcErrorResponse(
+  status: number,
+  rpcCode: number,
+  trpcCode: "BAD_REQUEST" | "PAYLOAD_TOO_LARGE" | "CLIENT_CLOSED_REQUEST",
+  message: string,
+): Response {
   return new Response(
     JSON.stringify({
       error: {
-        message: "Request payload too large.",
-        code: -32013,
+        message,
+        code: rpcCode,
         data: {
-          code: "PAYLOAD_TOO_LARGE",
-          httpStatus: 413,
+          code: trpcCode,
+          httpStatus: status,
         },
       },
     }),
     {
-      status: 413,
+      status,
       headers: {
         "content-type": "application/json; charset=utf-8",
         "cache-control": "no-store",
       },
     },
   );
+}
+
+function isAbortLike(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) {
+    return false;
+  }
+  const record = err as { name?: unknown; cause?: unknown };
+  if (record.name === "AbortError") {
+    return true;
+  }
+  if (record.cause !== undefined && record.cause !== err) {
+    return isAbortLike(record.cause);
+  }
+  return false;
 }
 
 async function cancelBodySafely(body: ReadableStream<Uint8Array> | null): Promise<void> {
@@ -80,6 +107,10 @@ async function enforceBodyLimit(
 
   if (req.body === null || req.method === "GET" || req.method === "HEAD") {
     return req;
+  }
+
+  if (req.bodyUsed) {
+    throw new TypeError("Request body has already been consumed.");
   }
 
   const reader = req.body.getReader();
@@ -153,7 +184,7 @@ function ensureNoStore(response: Response): Response {
  */
 export function createPelenFetchHandler<
   TRouter extends AnyTRPCRouter,
-  TCtx = inferRouterContext<TRouter>,
+  TCtx extends inferRouterContext<TRouter> = inferRouterContext<TRouter>,
 >(options: CreatePelenFetchHandlerOptions<TRouter, TCtx>): PelenFetchHandler {
   const endpoint = options.endpoint ?? DEFAULT_ENDPOINT;
   const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
@@ -161,10 +192,22 @@ export function createPelenFetchHandler<
     throw new RangeError("maxBodyBytes must be a non-negative finite number.");
   }
 
+  const createContextFn = (
+    options as { createContext?: (opts: FetchCreateContextFnOptions) => TCtx | Promise<TCtx> }
+  ).createContext;
+
   return async (req: Request): Promise<Response> => {
-    const bounded = await enforceBodyLimit(req, maxBodyBytes);
+    let bounded: Request | typeof TOO_LARGE;
+    try {
+      bounded = await enforceBodyLimit(req, maxBodyBytes);
+    } catch (err) {
+      if (req.signal?.aborted || isAbortLike(err)) {
+        return jsonTrpcErrorResponse(499, -32099, "CLIENT_CLOSED_REQUEST", "Client closed request.");
+      }
+      return jsonTrpcErrorResponse(400, -32600, "BAD_REQUEST", "Invalid request body.");
+    }
     if (bounded === TOO_LARGE) {
-      return payloadTooLargeResponse();
+      return jsonTrpcErrorResponse(413, -32013, "PAYLOAD_TOO_LARGE", "Request payload too large.");
     }
 
     const response = await fetchRequestHandler({
@@ -173,10 +216,10 @@ export function createPelenFetchHandler<
       router: options.router,
       createContext: async (ctxOpts) => {
         ctxOpts.resHeaders.set("cache-control", "no-store");
-        if (options.createContext !== undefined) {
-          return (await options.createContext(ctxOpts)) as inferRouterContext<TRouter>;
+        if (createContextFn !== undefined) {
+          return (await createContextFn(ctxOpts)) as inferRouterContext<TRouter>;
         }
-        return undefined as inferRouterContext<TRouter>;
+        return createDefaultTrpcContext() as inferRouterContext<TRouter>;
       },
       responseMeta: () => ({
         headers: { "cache-control": "no-store" },
@@ -210,7 +253,7 @@ export function createPelenFetchHandler<
  */
 export function createHonoTrpcRoute<
   TRouter extends AnyTRPCRouter,
-  TCtx = inferRouterContext<TRouter>,
+  TCtx extends inferRouterContext<TRouter> = inferRouterContext<TRouter>,
 >(
   options: CreatePelenFetchHandlerOptions<TRouter, TCtx>,
 ): (c: HonoTrpcLikeContext) => Promise<Response> {

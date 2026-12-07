@@ -9,7 +9,11 @@ export interface PelenRouterSubRouters {
 
 type IsGenericRecord<T> = Record<string, unknown> extends T ? true : false;
 
-type SubRouterContext<T> = T extends AnyTRPCRouter ? inferRouterContext<T> : Record<string, unknown>;
+type SubRouterContext<T> = T extends AnyTRPCRouter
+  ? inferRouterContext<T> extends object
+    ? inferRouterContext<T>
+    : Record<string, unknown>
+  : Record<string, unknown>;
 
 type NarrowContext<A, B> = IsGenericRecord<A> extends true
   ? B

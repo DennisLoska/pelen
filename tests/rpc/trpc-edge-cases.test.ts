@@ -8,6 +8,7 @@ import {
   createChatEngine,
   memorySessionStore,
   type AiSettingsService,
+  type ChatEngine,
   type StoredChatMessage,
 } from "../../src/chat/server/index.js";
 import {
@@ -23,6 +24,7 @@ import {
   createChatTrpcRouter,
   createPelenFetchHandler,
   createPelenRouter,
+  createPelenTrpc,
   createSystemTrpcRouter,
   zodChatTool,
 } from "../../src/rpc/server/index.js";
@@ -273,5 +275,438 @@ describe("pelen/rpc edge cases", () => {
     await expect(tool.run({ count: -1 }, undefined)).rejects.toThrow();
     expect(execSpy).not.toHaveBeenCalled();
     expect(await tool.run({ count: 3 }, undefined)).toBe(6);
+  });
+
+  it("handles mid-stream abort of chat.send by emitting aborted and releasing the session lock", async () => {
+    let turnCount = 0;
+    let firstTurnAborted = false;
+    let firstTurnFinished!: () => void;
+    const firstTurnDone = new Promise<void>((resolve) => {
+      firstTurnFinished = resolve;
+    });
+
+    const transport: Transport = {
+      async complete(req) {
+        return { route: req.route, text: "ok", toolCalls: [], finishReason: "stop" };
+      },
+      async *stream(req) {
+        turnCount += 1;
+        yield { type: "start", route: req.route };
+        if (turnCount === 1) {
+          yield { type: "text-delta", text: "partial " };
+          await new Promise<void>((resolve) => {
+            if (req.signal?.aborted) {
+              firstTurnAborted = true;
+              resolve();
+              return;
+            }
+            req.signal?.addEventListener(
+              "abort",
+              () => {
+                firstTurnAborted = true;
+                resolve();
+              },
+              { once: true },
+            );
+          });
+          firstTurnFinished();
+          throw new DOMException("Aborted", "AbortError");
+        }
+        yield { type: "text-delta", text: "recovered reply" };
+        yield { type: "finish", route: req.route, reason: "stop" };
+      },
+    };
+
+    const router = createRouter({
+      providers: [custom({ id: "mock", defaultModel: "mock-1", transport })],
+    });
+    const engine = createChatEngine({ router, store: memorySessionStore() });
+    const appRouter = createPelenRouter({
+      chat: createChatTrpcRouter({ engine }),
+    });
+    const handler = createPelenFetchHandler({ router: appRouter, endpoint: "/api/trpc" });
+    const client = createPelenClient<typeof appRouter>({
+      url: "http://local/api/trpc",
+      fetch: (input, init) => handler(new Request(input, init)),
+    });
+    const chatTransport = trpcChatTransport(client);
+
+    // Turn 1: abort mid-stream after receiving the first delta
+    const abort1 = new AbortController();
+    const events1: ChatEvent[] = [];
+    let sessionId: string | undefined;
+    for await (const ev of chatTransport({ message: { content: "turn 1" } }, abort1.signal)) {
+      events1.push(ev);
+      if (ev.type === "session") {
+        sessionId = ev.sessionId;
+      }
+      if (ev.type === "delta") {
+        abort1.abort();
+      }
+    }
+
+    expect(sessionId).toBeDefined();
+    expect(events1.some((e) => e.type === "delta" && e.text === "partial ")).toBe(true);
+    expect(events1.at(-1)).toEqual({ type: "aborted" });
+    expect(events1.filter((e) => e.type === "aborted")).toHaveLength(1);
+
+    await firstTurnDone;
+    expect(firstTurnAborted).toBe(true);
+
+    // Clean-close abort: a synthetic stream that closes without yielding a terminal event
+    // when signal aborts must still emit { type: "aborted" }.
+    const cleanCloseAbort = new AbortController();
+    const cleanCloseTransport = trpcChatTransport({
+      chat: {
+        send: {
+          async mutate() {
+            return (async function* () {
+              yield { type: "delta", text: "hello" };
+              cleanCloseAbort.abort();
+            })();
+          },
+        },
+      },
+    });
+    const cleanCloseEvents: ChatEvent[] = [];
+    for await (const ev of cleanCloseTransport(
+      { message: { content: "clean close" } },
+      cleanCloseAbort.signal,
+    )) {
+      cleanCloseEvents.push(ev);
+    }
+    expect(cleanCloseEvents).toEqual([{ type: "delta", text: "hello" }, { type: "aborted" }]);
+
+    // Turn 2 on the same session must succeed (lock released, no 409 CONFLICT)
+    const events2: ChatEvent[] = [];
+    for await (const ev of chatTransport(
+      { sessionId, message: { content: "turn 2" } },
+      new AbortController().signal,
+    )) {
+      events2.push(ev);
+    }
+    expect(events2.some((e) => e.type === "error")).toBe(false);
+    expect(
+      events2
+        .filter((e): e is Extract<ChatEvent, { type: "delta" }> => e.type === "delta")
+        .map((e) => e.text)
+        .join(""),
+    ).toBe("recovered reply");
+    expect(events2.some((e) => e.type === "done" && e.finishReason === "stop")).toBe(true);
+  });
+
+  it("isolates concurrent system.stream and chat.send abort signals with maxItems=1 and stops polling timers", async () => {
+    let releaseChat!: () => void;
+    const chatGate = new Promise<void>((resolve) => {
+      releaseChat = resolve;
+    });
+
+    const transport: Transport = {
+      async complete(req) {
+        return { route: req.route, text: "ok", toolCalls: [], finishReason: "stop" };
+      },
+      async *stream(req) {
+        yield { type: "start", route: req.route };
+        yield { type: "text-delta", text: "chunk-1 " };
+        await chatGate;
+        if (req.signal?.aborted) {
+          throw new DOMException("Chat aborted unexpectedly", "AbortError");
+        }
+        yield { type: "text-delta", text: "chunk-2" };
+        yield { type: "finish", route: req.route, reason: "stop" };
+      },
+    };
+
+    let sampleCount = 0;
+    const sampler = createSystemSampler({
+      minIntervalMs: 0,
+      probe: {
+        sample: async () => {
+          sampleCount += 1;
+          return makeSnapshot(sampleCount * 1000);
+        },
+      },
+    });
+
+    const router = createRouter({
+      providers: [custom({ id: "mock", defaultModel: "mock-1", transport })],
+    });
+    const engine = createChatEngine({ router, store: memorySessionStore() });
+    const appRouter = createPelenRouter({
+      chat: createChatTrpcRouter({ engine }),
+      system: createSystemTrpcRouter({ sampler, intervalMs: 15 }),
+    });
+    const handler = createPelenFetchHandler({ router: appRouter, endpoint: "/api/trpc" });
+
+    let fetchCount = 0;
+    const client = createPelenClient<typeof appRouter>({
+      url: "http://local/api/trpc",
+      fetch: (input, init) => {
+        fetchCount += 1;
+        return handler(new Request(input, init));
+      },
+    });
+
+    const chatAbort = new AbortController();
+    const sysAbort1 = new AbortController();
+    const sysAbort2 = new AbortController();
+    const chatTransport = trpcChatTransport(client);
+    const sysClient = trpcSystemTelemetryClient(client);
+
+    // Kick off two system.stream queries and a chat.send mutation in the exact same tick.
+    // Without maxItems: 1, httpBatchStreamLink coalesces same-method streams into one HTTP request
+    // with a coupled AbortSignal.
+    const chatPromise = (async () => {
+      const evs: ChatEvent[] = [];
+      for await (const ev of chatTransport(
+        { message: { content: "stay alive" } },
+        chatAbort.signal,
+      )) {
+        evs.push(ev);
+      }
+      return evs;
+    })();
+
+    const sysPromise1 = (async () => {
+      const snaps: SystemSnapshot[] = [];
+      for await (const snap of sysClient.stream!(sysAbort1.signal)) {
+        snaps.push(snap);
+        if (snaps.length >= 1) {
+          sysAbort1.abort();
+        }
+      }
+      return snaps;
+    })();
+
+    const sysPromise2 = (async () => {
+      const snaps: SystemSnapshot[] = [];
+      for await (const snap of sysClient.stream!(sysAbort2.signal)) {
+        snaps.push(snap);
+        if (snaps.length >= 2) {
+          sysAbort2.abort();
+        }
+      }
+      return snaps;
+    })();
+
+    const [sysSnaps1, sysSnaps2] = await Promise.all([sysPromise1, sysPromise2]);
+    expect(sysSnaps1).toHaveLength(1);
+    expect(sysSnaps2).toHaveLength(2);
+    expect(fetchCount).toBe(3);
+
+    // Wait several intervalMs ticks and verify server polling stopped cleanly after both aborts
+    const countAfterAbort = sampleCount;
+    await new Promise((resolve) => setTimeout(resolve, 75));
+    expect(sampleCount).toBe(countAfterAbort);
+
+    // Release chat.send and confirm it completes unaffected by system.stream aborts
+    releaseChat();
+    const chatEvents = await chatPromise;
+    expect(chatEvents.some((e) => e.type === "aborted")).toBe(false);
+    expect(chatEvents.some((e) => e.type === "error")).toBe(false);
+    expect(
+      chatEvents
+        .filter((e): e is Extract<ChatEvent, { type: "delta" }> => e.type === "delta")
+        .map((e) => e.text)
+        .join(""),
+    ).toBe("chunk-1 chunk-2");
+    expect(chatEvents.some((e) => e.type === "done" && e.finishReason === "stop")).toBe(true);
+  });
+
+  it("maps ChatEngineError(superseded) to non-retryable PRECONDITION_FAILED matching sseTransport parity", async () => {
+    const router = createRouter({
+      providers: [custom({ id: "mock", defaultModel: "mock-1", transport: makeIdleTransport() })],
+    });
+    const engine = createChatEngine({ router, store: memorySessionStore() });
+    const appRouter = createPelenRouter({
+      chat: createChatTrpcRouter({ engine }),
+    });
+    const handler = createPelenFetchHandler({ router: appRouter, endpoint: "/api/trpc" });
+    const client = createPelenClient<typeof appRouter>({
+      url: "http://local/api/trpc",
+      fetch: (input, init) => handler(new Request(input, init)),
+    });
+    const chatTransport = trpcChatTransport(client);
+
+    // Turn 1 with clientMessageId "msg-1"
+    const turn1: ChatEvent[] = [];
+    for await (const ev of chatTransport(
+      { message: { content: "first" }, clientMessageId: "msg-1" },
+      new AbortController().signal,
+    )) {
+      turn1.push(ev);
+    }
+    const sessionId = turn1.find(
+      (e): e is Extract<ChatEvent, { type: "session" }> => e.type === "session",
+    )!.sessionId;
+
+    // Turn 2 supersedes "msg-1" with "msg-2"
+    const turn2: ChatEvent[] = [];
+    for await (const ev of chatTransport(
+      { sessionId, message: { content: "second" }, clientMessageId: "msg-2" },
+      new AbortController().signal,
+    )) {
+      turn2.push(ev);
+    }
+    expect(turn2.some((e) => e.type === "done")).toBe(true);
+
+    // Raw tRPC call throws PRECONDITION_FAILED (HTTP 412), not CONFLICT (409)
+    await expect(async () => {
+      const iterable = await client.chat.send.mutate({
+        sessionId,
+        message: { content: "first" },
+        regenerate: true,
+        clientMessageId: "msg-1",
+      });
+      const drained: unknown[] = [];
+      for await (const ev of iterable) {
+        drained.push(ev);
+      }
+      return drained;
+    }).rejects.toMatchObject({
+      data: { code: "PRECONDITION_FAILED", httpStatus: 412 },
+    });
+
+    // trpcChatTransport maps PRECONDITION_FAILED to non-retryable bad_request matching sseTransport
+    const supersededEvents: ChatEvent[] = [];
+    for await (const ev of chatTransport(
+      {
+        sessionId,
+        message: { content: "first" },
+        regenerate: true,
+        clientMessageId: "msg-1",
+      },
+      new AbortController().signal,
+    )) {
+      supersededEvents.push(ev);
+    }
+    expect(supersededEvents).toEqual([
+      {
+        type: "error",
+        code: "bad_request",
+        message: "That message can no longer be regenerated.",
+        retryable: false,
+      },
+    ]);
+  });
+
+  it("returns sanitized 400/499 JSON with cache-control: no-store on disturbed, locked, or aborted request bodies", async () => {
+    const sampler = createSystemSampler({
+      minIntervalMs: 0,
+      probe: { sample: async () => makeSnapshot(3000) },
+    });
+    const appRouter = createPelenRouter({
+      system: createSystemTrpcRouter({ sampler }),
+    });
+    const handler = createPelenFetchHandler({
+      router: appRouter,
+      endpoint: "/api/trpc",
+      maxBodyBytes: 1024,
+    });
+
+    // Disturbed (already consumed) request body -> sanitized 400 JSON, never throws
+    const disturbedReq = new Request("http://local/api/trpc/system.snapshot", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    await disturbedReq.text();
+    const disturbedRes = await handler(disturbedReq);
+    expect(disturbedRes.status).toBe(400);
+    expect(disturbedRes.headers.get("cache-control")).toBe("no-store");
+    expect(disturbedRes.headers.get("content-type")).toContain("application/json");
+    expect(await disturbedRes.json()).toMatchObject({
+      error: {
+        data: { code: "BAD_REQUEST", httpStatus: 400 },
+      },
+    });
+
+    // Locked request body -> sanitized 400 JSON, never throws
+    const lockedReq = new Request("http://local/api/trpc/system.snapshot", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    const lockReader = lockedReq.body!.getReader();
+    try {
+      const lockedRes = await handler(lockedReq);
+      expect(lockedRes.status).toBe(400);
+      expect(lockedRes.headers.get("cache-control")).toBe("no-store");
+      expect(lockedRes.headers.get("content-type")).toContain("application/json");
+      expect(await lockedRes.json()).toMatchObject({
+        error: {
+          data: { code: "BAD_REQUEST", httpStatus: 400 },
+        },
+      });
+    } finally {
+      lockReader.releaseLock();
+      await lockedReq.body?.cancel().catch(() => {});
+    }
+
+    // Aborted stream during body read -> sanitized 499 JSON, strips raw error text
+    const abortCtrl = new AbortController();
+    const abortingStream = new ReadableStream<Uint8Array>({
+      pull() {
+        abortCtrl.abort();
+        throw new DOMException("raw-secret-abort-detail", "AbortError");
+      },
+    });
+    const abortedReq = new Request("http://local/api/trpc/system.snapshot", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: abortingStream,
+      signal: abortCtrl.signal,
+      duplex: "half",
+    } as RequestInit);
+    const abortedRes = await handler(abortedReq);
+    expect(abortedRes.status).toBe(499);
+    expect(abortedRes.headers.get("cache-control")).toBe("no-store");
+    const abortedText = await abortedRes.text();
+    expect(abortedText).not.toContain("raw-secret-abort-detail");
+    expect(JSON.parse(abortedText)).toMatchObject({
+      error: {
+        data: { code: "CLIENT_CLOSED_REQUEST", httpStatus: 499 },
+      },
+    });
+  });
+
+  it("defaults optional createContext to {} and enforces context type constraints", async () => {
+    const t = createPelenTrpc();
+    let observedCtx: unknown = Symbol("unset");
+    const defaultRouter = t.router({
+      ping: t.procedure.query(({ ctx }) => {
+        observedCtx = ctx;
+        return "pong";
+      }),
+    });
+    const handler = createPelenFetchHandler({
+      router: defaultRouter,
+      endpoint: "/api/trpc",
+    });
+    const client = createPelenClient<typeof defaultRouter>({
+      url: "http://local/api/trpc",
+      fetch: (input, init) => handler(new Request(input, init)),
+    });
+    expect(await client.ping.query()).toBe("pong");
+    expect(observedCtx).toEqual({});
+
+    // Type-level guards verified by tsc --noEmit (never executed at runtime)
+    const _typeChecks = () => {
+      const strictT = createPelenTrpc<{ userId: string }>();
+      const strictRouter = strictT.router({
+        who: strictT.procedure.query(({ ctx }) => ctx.userId),
+      });
+      // @ts-expect-error createContext is required when Record<string, unknown> is not assignable to router context
+      createPelenFetchHandler({ router: strictRouter });
+
+      const primEngine = {} as ChatEngine<string>;
+      // @ts-expect-error primitive Ctx (string) must be rejected by createChatTrpcRouter
+      createChatTrpcRouter({ engine: primEngine });
+
+      const primService = {} as AiSettingsService<number>;
+      // @ts-expect-error primitive Ctx (number) must be rejected by createAiSettingsTrpcRouter
+      createAiSettingsTrpcRouter({ service: primService });
+    };
+    expect(typeof _typeChecks).toBe("function");
   });
 });

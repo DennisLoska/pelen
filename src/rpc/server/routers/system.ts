@@ -7,7 +7,9 @@ const DEFAULT_INTERVAL_MS = 2_000;
 const MIN_INTERVAL_MS = 10;
 const MAX_INTERVAL_MS = 60_000;
 
-export interface CreateSystemTrpcRouterOptions<Ctx = Record<string, unknown>> {
+export interface CreateSystemTrpcRouterOptions<
+  Ctx extends object | undefined = Record<string, unknown>,
+> {
   sampler: SystemSampler;
   /** Snapshot emission interval in milliseconds. Default `2000`. Clamped to `[10, 60000]`. */
   intervalMs?: number;
@@ -48,7 +50,9 @@ function sleepAbortable(ms: number, signal?: AbortSignal): Promise<boolean> {
  * Creates a tRPC v11 router backed by a `SystemSampler`, exposing single-shot `snapshot`
  * queries and abort-safe streamed `stream` queries.
  */
-export function createSystemTrpcRouter<Ctx = Record<string, unknown>>(
+export function createSystemTrpcRouter<
+  Ctx extends object | undefined = Record<string, unknown>,
+>(
   opts: CreateSystemTrpcRouterOptions<Ctx>,
 ) {
   const t = opts.trpc ?? createPelenTrpc<PelenTrpcContext<Ctx>>();
@@ -84,4 +88,5 @@ export function createSystemTrpcRouter<Ctx = Record<string, unknown>>(
   });
 }
 
-export type SystemTrpcRouter<Ctx = unknown> = ReturnType<typeof createSystemTrpcRouter<Ctx>>;
+export type SystemTrpcRouter<Ctx extends object | undefined = Record<string, unknown>> =
+  ReturnType<typeof createSystemTrpcRouter<Ctx>>;

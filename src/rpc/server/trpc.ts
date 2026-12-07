@@ -93,7 +93,32 @@ function resolveSafeMessage(
   return trimmed.slice(0, MAX_SAFE_MESSAGE_LEN);
 }
 
-export type PelenTrpcContext<Ctx> = Ctx extends object ? Ctx : Record<string, unknown>;
+export type PelenTrpcContext<Ctx extends object | undefined> = Ctx extends object
+  ? Ctx
+  : Record<string, unknown>;
+
+const defaultEmptyContexts = new WeakSet<object>();
+
+/**
+ * Internal helper creating a clean empty `{}` default tRPC context object that can be
+ * distinguished from caller-provided object contexts by Pelen's `Ctx = undefined` service bridges.
+ */
+export function createDefaultTrpcContext(): Record<string, unknown> {
+  const ctx: Record<string, unknown> = {};
+  defaultEmptyContexts.add(ctx);
+  return ctx;
+}
+
+/**
+ * Internal helper forwarding caller-supplied contexts verbatim while passing `undefined` to
+ * `Ctx = undefined` services when the fetch handler synthesized an empty default `{}` context.
+ */
+export function resolveServiceContext<Ctx>(ctx: unknown): Ctx {
+  if (typeof ctx === "object" && ctx !== null && defaultEmptyContexts.has(ctx)) {
+    return undefined as Ctx;
+  }
+  return ctx as Ctx;
+}
 
 /**
  * Creates a tRPC v11 root instance configured with Pelen's sanitized error formatter:
