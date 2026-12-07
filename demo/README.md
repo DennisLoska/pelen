@@ -22,9 +22,16 @@ OPENCODE_API_KEY=
 # OPENCODE_GO_API_KEY=
 ```
 
-`OPENCODE_API_KEY` is the primary OpenCode Go credential variable (matching `pelen/ai`), and `OPENCODE_GO_API_KEY` is also supported as an alias. Fill in only keys you have; blank keys are ignored. Never commit real keys. Node loads the local file at startup. Restart the demo after changing credentials. Live routing follows the Anthropic → OpenAI → OpenCode Go ladder, restricted to configured providers. The assistant can search local documentation, get server time, and check the installed themes and skills.
+`OPENCODE_API_KEY` is the primary OpenCode Go credential variable (matching `pelen/ai`), and `OPENCODE_GO_API_KEY` is also supported as an alias. Fill in only keys you have; blank keys are ignored. Never commit real keys. Node loads `demo/.env` at startup via `--env-file-if-exists=.env`; host environment variables take precedence over values in `demo/.env`. Restart the demo after changing credentials. Live routing follows the Anthropic → OpenAI → OpenCode Go ladder, restricted to configured providers. The assistant can search local documentation, get server time, and check the installed themes and skills.
 
-The demo binds to localhost by default; it is intentionally not an authenticated production service. Chat history, cooldowns and model overrides are in memory. Attachment previews are local; only metadata is included in chat requests. Dictation uses browser speech recognition when supported, otherwise simulated text.
+## Host and remote dev access
+
+The demo binds to `127.0.0.1` (localhost) by default; it is intentionally not an authenticated production service. To expose the dev server over a LAN or Tailscale network, configure these optional variables in your host environment or `demo/.env` (host environment variables take precedence over `demo/.env` under Node's `--env-file-if-exists=.env`):
+
+- `DEMO_HOST` — Vite dev server bind address (default `127.0.0.1`; set to `0.0.0.0` or your Tailscale/LAN IP for remote dev access).
+- `DEMO_ALLOWED_HOSTS` — optional comma-separated Vite `server.allowedHosts` entries (for example `.ts.net` or `.ts.net,demo.local`). Omit to use Vite's default host check.
+
+Chat history, cooldowns and model overrides are in memory. Attachment previews are local; only metadata is included in chat requests. Dictation uses browser speech recognition when supported, otherwise simulated text.
 
 ## Checks
 

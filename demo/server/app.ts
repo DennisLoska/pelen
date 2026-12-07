@@ -7,12 +7,20 @@ import { detectProviders } from "./providers.js";
 import { createOverrideStore, QUICK_PICKS } from "./settings.js";
 import { tools } from "./tools.js";
 
-function isLocalOrigin(origin: string): boolean {
+function isAllowedOrigin(origin: string, hostHeader: string | undefined): boolean {
   try {
     const url = new URL(origin);
-    return url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
-      && url.pathname === "/" && url.search === "" && url.hash === ""
-      && url.username === "" && url.password === "";
+    if ((url.protocol !== "http:" && url.protocol !== "https:")
+      || url.pathname !== "/" || url.search !== "" || url.hash !== ""
+      || url.username !== "" || url.password !== "") {
+      return false;
+    }
+    if (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) {
+      return true;
+    }
+    const host = hostHeader?.trim();
+    return typeof host === "string" && host.length > 0 && !/[\s/?#@\\]/.test(host)
+      && url.host.toLowerCase() === host.toLowerCase();
   } catch {
     return false;
   }
@@ -30,7 +38,7 @@ export function createApp(env: Record<string, string | undefined>): Hono {
     const settings = c.req.path === "/api/ai/settings" && ["PUT", "DELETE"].includes(c.req.method);
     if (chat || settings) {
       const origin = c.req.header("origin");
-      if (origin !== undefined && !isLocalOrigin(origin)) {
+      if (origin !== undefined && !isAllowedOrigin(origin, c.req.header("host"))) {
         return c.json({ error: { code: "unauthorized", message: "Cross-origin requests are not allowed.", retryable: false } }, 403);
       }
       if (chat || c.req.method === "PUT") {

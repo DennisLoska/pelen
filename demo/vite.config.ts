@@ -9,9 +9,22 @@ const prepaint: Plugin = {
   transformIndexHtml: html => html.replace("<!--pelen-prepaint-->", `<script>${THEME_INLINE_SCRIPT}</script>`),
 };
 
+export function resolveDemoServerConfig(env: Record<string, string | undefined>): {
+  host: string;
+  allowedHosts?: string[];
+} {
+  const host = env.DEMO_HOST?.trim() || "127.0.0.1";
+  const allowedHosts = env.DEMO_ALLOWED_HOSTS
+    ?.split(",")
+    .map(entry => entry.trim())
+    .filter(Boolean);
+
+  return allowedHosts && allowedHosts.length > 0 ? { host, allowedHosts } : { host };
+}
+
 export default defineConfig({
   plugins: [solid(), tailwindcss(), devServer({ entry: "server/index.ts", exclude: [/^(?!\/api\/).*/] }), prepaint],
   resolve: { dedupe: ["solid-js", "@kobalte/core"] },
-  server: { host: "127.0.0.1" },
+  server: resolveDemoServerConfig(process.env),
   build: { outDir: "dist" },
 });

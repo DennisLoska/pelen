@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../server/app.js";
 import { tools } from "../server/tools.js";
+import { resolveDemoServerConfig } from "../vite.config.js";
 
 describe("demo app", () => {
   it("reports mock mode when no provider keys are configured", async () => {
@@ -283,6 +284,68 @@ describe("demo mutation request validation", () => {
     expect(response.status).toBe(503);
   });
 
+  it("accepts exact same-origin Tailscale requests to PUT /api/ai/settings", async () => {
+    const app = createApp({});
+    const initial = await (await app.request("/api/ai/settings")).json();
+    const selected = initial.catalog[0];
+    const response = await app.request("/api/ai/settings", {
+      method: "PUT",
+      headers: {
+        host: "100.64.0.1:5174",
+        origin: "http://100.64.0.1:5174",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ provider: selected.provider, model: selected.model }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      source: "override",
+      override: { provider: selected.provider, model: selected.model },
+    });
+  });
+
+  it("accepts exact same-origin HTTPS MagicDNS requests", async () => {
+    const response = await createApp({}).request("/api/ai/settings", {
+      method: "DELETE",
+      headers: {
+        host: "demo.example.ts.net",
+        origin: "https://demo.example.ts.net",
+      },
+    });
+    expect(response.status).toBe(200);
+  });
+
+  it("rejects cross-origin requests to a Tailscale host with 403", async () => {
+    const app = createApp({});
+    const initial = await (await app.request("/api/ai/settings")).json();
+    const selected = initial.catalog[0];
+    const response = await app.request("/api/ai/settings", {
+      method: "PUT",
+      headers: {
+        host: "100.64.0.1:5174",
+        origin: "https://evil.example",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ provider: selected.provider, model: selected.model }),
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({
+      error: { code: "unauthorized", message: "Cross-origin requests are not allowed.", retryable: false },
+    });
+  });
+
+  it("rejects malformed origin paths or mismatched ports even for the same hostname", async () => {
+    const app = createApp({});
+    for (const headers of [
+      { host: "100.64.0.1:5174", origin: "http://100.64.0.1:5174/extra" },
+      { host: "100.64.0.1:5174", origin: "http://100.64.0.1:9999" },
+      { host: "100.64.0.1:5174/path", origin: "http://100.64.0.1:5174" },
+    ]) {
+      const response = await app.request("/api/ai/settings", { method: "DELETE", headers });
+      expect(response.status).toBe(403);
+    }
+  });
+
   it.each(["POST", "PUT"])("requires JSON content type for %s", async method => {
     const app = createApp({});
     const path = method === "POST" ? "/api/chat" : "/api/ai/settings";
@@ -297,5 +360,24 @@ describe("demo mutation request validation", () => {
       body: "{}",
     });
     expect(response.status).toBe(400);
+  });
+});
+
+describe("demo Vite server config", () => {
+  it("defaults to 127.0.0.1 with no extra allowedHosts", () => {
+    expect(resolveDemoServerConfig({})).toEqual({ host: "127.0.0.1" });
+    expect(resolveDemoServerConfig({ DEMO_HOST: "   ", DEMO_ALLOWED_HOSTS: " , , " })).toEqual({ host: "127.0.0.1" });
+  });
+
+  it("reads DEMO_HOST and comma-separated DEMO_ALLOWED_HOSTS", () => {
+    expect(
+      resolveDemoServerConfig({
+        DEMO_HOST: "100.64.0.1",
+        DEMO_ALLOWED_HOSTS: " .ts.net , demo.local ",
+      }),
+    ).toEqual({
+      host: "100.64.0.1",
+      allowedHosts: [".ts.net", "demo.local"],
+    });
   });
 });
