@@ -8,7 +8,7 @@ import {
 import { SAFE_CHAT_ERROR_MESSAGES, sanitizeChatError, toChatError, type SafeChatError } from "./error-map.js";
 import type { RouterStreamAdapter } from "./router-adapter.js";
 import { createSSEResponse } from "./sse-response.js";
-import { memorySessionStore } from "./stores/memory.js";
+import { memorySessionControls, memorySessionStore } from "./stores/memory.js";
 import { isAbortError, runToolLoop } from "./tool-loop.js";
 import type { ChatSessionStore, ChatTool, StoredChatMessage } from "./types.js";
 
@@ -211,6 +211,7 @@ const DEFAULT_LOCK_SCOPE = Symbol("pelen.default-lock");
  */
 export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOptions<Ctx>): ChatHandler {
   const store = opts.store ?? memorySessionStore<Ctx>();
+  const memory = memorySessionControls(store);
   const newId = opts.idFactory ?? defaultId;
   const now = opts.now ?? Date.now;
   const maxBodyBytes = opts.limits?.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
@@ -326,6 +327,7 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
         activeSessions.set(scope, bucket);
       }
       bucket.add(id);
+      memory?.pin(scope, id);
       locked = { scope, sessionId: id };
       return true;
     };
@@ -338,6 +340,7 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
             activeSessions.delete(locked.scope);
           }
         }
+        memory?.unpin(locked.scope, locked.sessionId);
         locked = undefined;
       }
     };
@@ -367,8 +370,10 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
           sessionId = requestedId;
           history = loaded;
         } else {
-          sessionId = (await store.create(ctx)).id;
-          if (!acquireSession(lockScopeOf(ctx), sessionId)) {
+          const scope = lockScopeOf(ctx);
+          // For the memory store, create and pin without an await between them.
+          sessionId = memory?.create(scope) ?? (await store.create(ctx)).id;
+          if (!acquireSession(scope, sessionId)) {
             return jsonError(409, { code: "bad_request", message: HTTP_MESSAGES.busy, retryable: true });
           }
           history = [];
@@ -388,6 +393,12 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
         if (lastUser === -1) {
           return badRequest(400, HTTP_MESSAGES.nothingToRegenerate);
         }
+        const latestUser = history[lastUser]!;
+        if (chatRequest.clientMessageId !== undefined &&
+          latestUser.clientMessageId !== chatRequest.clientMessageId &&
+          latestUser.id !== chatRequest.clientMessageId) {
+          return badRequest(409, "Cannot regenerate a superseded message.");
+        }
         keepCount = lastUser + 1;
       } else if (chatRequest.clientMessageId !== undefined) {
         const lastUser = findLastUserIndex(history);
@@ -403,6 +414,7 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
         ...(opts.heartbeatMs !== undefined ? { heartbeatMs: opts.heartbeatMs } : {}),
         async onStream(writer) {
           const produced: StoredChatMessage[] = [];
+          let persistenceAttempted = false;
           try {
             if (writer.signal.aborted) {
               // The client left before anything was persisted: leave the session untouched.
@@ -454,6 +466,7 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
             });
 
             if (result.produced.length > 0) {
+              persistenceAttempted = true;
               await store.append(ctx, sessionId, result.produced);
             }
             writer.send({
@@ -463,14 +476,14 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
               ...(result.usage !== undefined ? { usage: result.usage } : {}),
             });
           } catch (err) {
-            if (isAbortError(err) || writer.signal.aborted) {
-              if (produced.length > 0) {
-                try {
-                  await store.append(ctx, sessionId, produced);
-                } catch (storeErr) {
-                  reportError(storeErr, ctx);
-                }
+            if (!persistenceAttempted && produced.length > 0) {
+              try {
+                await store.append(ctx, sessionId, produced);
+              } catch (storeErr) {
+                reportError(storeErr, ctx);
               }
+            }
+            if (isAbortError(err) || writer.signal.aborted) {
               if (!writer.closed) {
                 writer.send({ type: "aborted" });
               }

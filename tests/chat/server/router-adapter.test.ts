@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Router, StreamEvent } from "../../../src/ai/types.js";
+import { AnthropicMessagesTransport } from "../../../src/ai/transports/anthropic-messages.js";
+import type { CompletionRequest, Router, StreamEvent } from "../../../src/ai/types.js";
 import { defaultRouterStreamAdapter } from "../../../src/chat/server/router-adapter.js";
 
 describe("defaultRouterStreamAdapter", () => {
@@ -17,4 +18,43 @@ describe("defaultRouterStreamAdapter", () => {
     expect(result).toMatchObject({ text: "hello", reasoning: "think", toolCalls: [{ id: "t", name: "search", args: { q: "x" } }], finish: "length", route, usage });
     expect(stream).toHaveBeenCalledWith(expect.objectContaining({ signal: controller.signal, tools: [{ name: "search", description: "s", inputSchema: {} }], provider: "p", model: "pinned" }));
   });
+});
+
+it.each([
+  ['"hello"', { _raw: "hello" }],
+  ['[1,2]', { _raw: [1, 2] }],
+  ['42', { _raw: 42 }],
+  ['true', { _raw: true }],
+  ['null', { _raw: null }],
+  ['{malformed', { _raw: "{malformed" }],
+  ['{"x":1}', { x: 1 }],
+])("replays tool args %s as an Anthropic-compatible object", async (raw, expected) => {
+  const route = { provider: "anthropic", model: "claude-test" };
+  const events: StreamEvent[] = [{ type: "tool-call", toolCall: { id: "t", name: "lookup", arguments: raw } }];
+  const upstream = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({
+    id: "msg", type: "message", role: "assistant", model: route.model,
+    content: [{ type: "text", text: "done" }], stop_reason: "end_turn",
+    usage: { input_tokens: 1, output_tokens: 1 },
+  }), { headers: { "content-type": "application/json" } }));
+  const transport = new AnthropicMessagesTransport({ apiKey: "test", baseURL: "https://provider.invalid", fetch: upstream });
+  const signal = new AbortController().signal;
+  const router = {
+    async *stream(request: CompletionRequest) {
+      if (request.messages.some(m => m.role === "tool")) {
+        const completion = await transport.complete({ request, route, signal, headers: {} });
+        yield { type: "text-delta", text: completion.text };
+      } else yield* events;
+    },
+  } as unknown as Router;
+  const input = { router, tools: [], signal, onText: () => {}, onReasoning: () => {} };
+  const user = { id: "u", role: "user" as const, content: "hello", createdAt: 0 };
+  const first = await defaultRouterStreamAdapter({ ...input, messages: [user] });
+  const second = await defaultRouterStreamAdapter({ ...input, messages: [
+    user, { id: "a", role: "assistant", content: "", createdAt: 0, toolCalls: first.toolCalls },
+    { id: "r", role: "tool", toolCallId: "t", content: "result", createdAt: 0 },
+  ] });
+  expect(second.text).toBe("done");
+  expect(upstream).toHaveBeenCalledOnce();
+  const requestInit = upstream.mock.calls[0]?.[1] as RequestInit | undefined;
+  expect(JSON.parse(String(requestInit?.body)).messages[1].content).toContainEqual(expect.objectContaining({ type: "tool_use", input: expected }));
 });

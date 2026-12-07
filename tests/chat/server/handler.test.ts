@@ -107,3 +107,100 @@ describe("createChatHandler", () => {
     ]);
   });
 });
+
+describe("chat turn durability", () => {
+  it("rejects stale regeneration without changing history and accepts the latest client or stored id", async () => {
+    const store = memorySessionStore();
+    const { adapter, calls } = fakeAdapter([turn("first"), turn("second"), turn("fresh"), turn("fresh again")]);
+    const handler = createChatHandler({ router: fakeRouter, store, streamAdapter: adapter });
+    const events = await readSSE(await handler(req(body(undefined, "one", { clientMessageId: "u1" }))));
+    const id = (events[0] as { sessionId: string }).sessionId;
+    await readSSE(await handler(req(body(id, "two", { clientMessageId: "u2" }))));
+    const before = await store.load(undefined, id);
+    const stale = await handler(req(body(id, "", { regenerate: true, clientMessageId: "u1" })));
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toEqual({ error: { code: "bad_request", message: "Cannot regenerate a superseded message.", retryable: false } });
+    expect(await store.load(undefined, id)).toEqual(before);
+    expect(calls).toHaveLength(2);
+    for (const clientMessageId of ["u2", before![2]!.id]) {
+      const regenerated = await readSSE(await handler(req(body(id, "", { regenerate: true, clientMessageId }))));
+      expect(regenerated.at(-1)).toMatchObject({ type: "done" });
+      expect(await store.load(undefined, id)).toHaveLength(4);
+    }
+  });
+
+  it("keeps active tool-loop sessions during LRU eviction", async () => {
+    const store = memorySessionStore({ maxSessions: 2 });
+    let finishTool!: () => void;
+    let toolStarted!: () => void;
+    const started = new Promise<void>(resolve => { toolStarted = resolve; });
+    const pending = new Promise<void>(resolve => { finishTool = resolve; });
+    const { adapter } = fakeAdapter(i => i === 0 ? {
+      ...turn(""), finish: "tool_calls", toolCalls: [{ id: "t", name: "slow", args: {} }],
+    } : turn("done"));
+    const handler = createChatHandler({
+      router: fakeRouter, store, streamAdapter: adapter, heartbeatMs: 0,
+      tools: [{ name: "slow", parameters: {}, async execute() { toolStarted(); await pending; return "result"; } }],
+    });
+    const first = await handler(req(body(undefined, "first")));
+    const firstEvents = readSSE(first);
+    await started;
+    try {
+      await readSSE(await handler(req(body(undefined, "second"))));
+      await readSSE(await handler(req(body(undefined, "third"))));
+    } finally { finishTool(); }
+    const events = await firstEvents;
+    const id = (events[0] as { sessionId: string }).sessionId;
+    expect(events.at(-1)).toMatchObject({ type: "done" });
+    expect((await store.load(undefined, id))?.map(m => m.role)).toEqual(["user", "assistant", "tool", "assistant"]);
+    expect(await store.list(undefined)).toHaveLength(2);
+  });
+
+  it("persists completed tools on subsequent provider failure and sends a safe SSE error", async () => {
+    const store = memorySessionStore();
+    const { adapter } = fakeAdapter(i => {
+      if (i > 0) throw new Error("upstream private details");
+      return { ...turn(""), finish: "tool_calls", toolCalls: [{ id: "t", name: "lookup", args: {} }] };
+    });
+    const handler = createChatHandler({
+      router: fakeRouter, store, streamAdapter: adapter,
+      tools: [{ name: "lookup", parameters: {}, execute: () => "result" }],
+    });
+    const events = await readSSE(await handler(req(body())));
+    expect(events.at(-1)).toMatchObject({ type: "error", code: "internal" });
+    expect(JSON.stringify(events)).not.toContain("upstream private details");
+    const id = (events[0] as { sessionId: string }).sessionId;
+    expect(await store.load(undefined, id)).toEqual([
+      expect.objectContaining({ role: "user" }),
+      expect.objectContaining({ role: "assistant", toolCalls: [{ id: "t", name: "lookup", args: {} }] }),
+      expect.objectContaining({ role: "tool", toolCallId: "t", content: "result", ok: true }),
+    ]);
+  });
+});
+
+it("reports both upstream and persistence errors without losing the sanitized SSE error", async () => {
+  const backing = memorySessionStore();
+  const persistenceError = new Error("private database detail");
+  const upstreamError = new Error("private provider detail");
+  const onError = vi.fn();
+  const store = {
+    ...backing,
+    async append(...args: Parameters<typeof backing.append>) {
+      if (args[2].some(message => message.role === "assistant")) throw persistenceError;
+      await backing.append(...args);
+    },
+  };
+  const { adapter } = fakeAdapter(i => {
+    if (i > 0) throw upstreamError;
+    return { ...turn(""), finish: "tool_calls", toolCalls: [{ id: "t", name: "lookup", args: {} }] };
+  });
+  const handler = createChatHandler({
+    router: fakeRouter, store, streamAdapter: adapter, onError,
+    tools: [{ name: "lookup", parameters: {}, execute: () => "result" }],
+  });
+  const events = await readSSE(await handler(req(body())));
+  expect(events.at(-1)).toMatchObject({ type: "error", code: "internal" });
+  expect(JSON.stringify(events)).not.toContain("private");
+  expect(onError).toHaveBeenCalledWith(persistenceError, undefined);
+  expect(onError).toHaveBeenCalledWith(upstreamError, undefined);
+});

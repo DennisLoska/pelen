@@ -144,7 +144,7 @@ describe("defaultRouterStreamAdapter conversion", () => {
     expect(request.messages).toEqual([
       { role: "system", content: "be nice" },
       { role: "user", content: "hi" },
-      { role: "assistant", toolCalls: [{ id: "c", name: "x", arguments: '{"q":1}' }, { id: "d", name: "x", arguments: "{raw" }, { id: "e", name: "x", arguments: "{}" }] },
+      { role: "assistant", toolCalls: [{ id: "c", name: "x", arguments: '{"q":1}' }, { id: "d", name: "x", arguments: '{"_raw":"{raw"}' }, { id: "e", name: "x", arguments: "{}" }] },
       { role: "tool", toolCallId: "c", content: "Tool execution failed", isError: true },
       { role: "tool", toolCallId: "d", content: "ok" },
       { role: "assistant", content: "done" },

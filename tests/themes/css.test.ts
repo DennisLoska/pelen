@@ -41,8 +41,8 @@ describe("generated theme CSS", () => {
 
   it("renders Tailwind theme mappings", () => {
     const css = renderTailwindCss();
-    expect(css.indexOf('@import "./themes.css";')).toBeGreaterThanOrEqual(0);
-    expect(css.indexOf('@import "./themes.css";')).toBeLessThan(css.indexOf("@theme inline {"));
+    expect(css.indexOf('@import "./themes.css" layer(base);')).toBeGreaterThanOrEqual(0);
+    expect(css.indexOf('@import "./themes.css" layer(base);')).toBeLessThan(css.indexOf("@theme inline {"));
     expect(css).toContain("@custom-variant dark (&:where(.dark, .dark *));");
     expect(css).toContain("@theme inline {");
     for (const token of [...SEMANTIC_TOKENS, ...CHART_TOKENS]) {

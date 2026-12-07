@@ -5,4 +5,4 @@ export * from "./router-adapter.js";
 export * from "./tool-loop.js";
 export * from "./handler.js";
 export * from "./ai-settings.js";
-export * from "./stores/memory.js";
+export { memorySessionStore, type MemorySessionStoreOptions } from "./stores/memory.js";

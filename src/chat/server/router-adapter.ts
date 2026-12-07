@@ -36,10 +36,16 @@ export interface RouterStreamInput {
 export type RouterStreamAdapter = (input: RouterStreamInput) => Promise<ChatModelTurn>;
 
 function serializeArgs(args: unknown): string {
-  if (typeof args === "string") {
-    return args;
+  if (args === undefined) return "{}";
+  try {
+    const value = typeof args === "object" && args !== null && !Array.isArray(args)
+      ? args
+      : { _raw: args };
+    const serialized = JSON.stringify(value);
+    return serialized?.startsWith("{") ? serialized : "{}";
+  } catch {
+    return "{}";
   }
-  return JSON.stringify(args ?? {}) ?? "{}";
 }
 
 function parseArgs(raw: string): unknown {

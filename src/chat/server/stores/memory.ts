@@ -24,6 +24,18 @@ interface MemorySession {
 
 type PrincipalKey = string | symbol;
 
+/** Internal coordination seam; custom stores keep the public ChatSessionStore contract. */
+interface MemorySessionControls {
+  create(scope: PrincipalKey): string;
+  pin(scope: PrincipalKey, id: string): void;
+  unpin(scope: PrincipalKey, id: string): void;
+}
+const controls = new WeakMap<object, MemorySessionControls>();
+
+export function memorySessionControls(store: object): MemorySessionControls | undefined {
+  return controls.get(store);
+}
+
 const ANONYMOUS_PRINCIPAL = Symbol("pelen.anonymous");
 const DEFAULT_MAX_SESSIONS = 100;
 const TITLE_MAX_CHARS = 60;
@@ -69,15 +81,36 @@ export function memorySessionStore<Ctx = undefined>(
   const newId = opts.idFactory ?? defaultId;
   const maxSessions = Math.max(1, Math.floor(opts.maxSessions ?? DEFAULT_MAX_SESSIONS));
   const principals = new Map<PrincipalKey, Map<string, MemorySession>>();
+  const pins = new Map<PrincipalKey, Map<string, number>>();
 
-  function sessionsOf(ctx: Ctx, create: boolean): Map<string, MemorySession> | undefined {
-    const key = principalOf(ctx);
-    let sessions = principals.get(key);
-    if (sessions === undefined && create) {
-      sessions = new Map();
-      principals.set(key, sessions);
+  function evictIfNeeded(scope: PrincipalKey, sessions: Map<string, MemorySession>, limit: number): void {
+    const pinned = pins.get(scope);
+    while (sessions.size > limit) {
+      const oldest = [...sessions.keys()].find(id => !pinned?.has(id));
+      if (oldest === undefined) break; // Temporarily exceed the limit rather than lose an active turn.
+      sessions.delete(oldest);
     }
-    return sessions;
+  }
+
+  function createSession(scope: PrincipalKey, init?: { title?: string }): string {
+    let sessions = principals.get(scope);
+    if (sessions === undefined) {
+      sessions = new Map();
+      principals.set(scope, sessions);
+    }
+    let id = newId();
+    while (sessions.has(id)) id = newId() + defaultId();
+    evictIfNeeded(scope, sessions, maxSessions - 1);
+    sessions.set(id, {
+      messages: [],
+      updatedAt: Date.now(),
+      ...(init?.title !== undefined ? { title: init.title } : {}),
+    });
+    return id;
+  }
+
+  function sessionsOf(ctx: Ctx): Map<string, MemorySession> | undefined {
+    return principals.get(principalOf(ctx));
   }
 
   function touch(sessions: Map<string, MemorySession>, id: string, session: MemorySession): void {
@@ -87,7 +120,7 @@ export function memorySessionStore<Ctx = undefined>(
   }
 
   function requireSession(ctx: Ctx, id: string): { sessions: Map<string, MemorySession>; session: MemorySession } {
-    const sessions = sessionsOf(ctx, false);
+    const sessions = sessionsOf(ctx);
     const session = sessions?.get(id);
     if (sessions === undefined || session === undefined) {
       throw new ChatSessionNotFoundError();
@@ -95,27 +128,13 @@ export function memorySessionStore<Ctx = undefined>(
     return { sessions, session };
   }
 
-  return {
+  const store: ChatSessionStore<Ctx> = {
     principal: principalOf,
     async create(ctx, init) {
-      const sessions = sessionsOf(ctx, true)!;
-      let id = newId();
-      while (sessions.has(id)) {
-        id = newId() + defaultId();
-      }
-      while (sessions.size >= maxSessions) {
-        const oldest = sessions.keys().next().value as string;
-        sessions.delete(oldest);
-      }
-      sessions.set(id, {
-        messages: [],
-        updatedAt: Date.now(),
-        ...(init?.title !== undefined ? { title: init.title } : {}),
-      });
-      return { id };
+      return { id: createSession(principalOf(ctx), init) };
     },
     async load(ctx, id) {
-      const session = sessionsOf(ctx, false)?.get(id);
+      const session = sessionsOf(ctx)?.get(id);
       return session === undefined ? null : structuredClone(session.messages);
     },
     async append(ctx, id, messages) {
@@ -129,7 +148,7 @@ export function memorySessionStore<Ctx = undefined>(
       touch(sessions, id, session);
     },
     async list(ctx) {
-      const sessions = sessionsOf(ctx, false);
+      const sessions = sessionsOf(ctx);
       if (sessions === undefined) {
         return [];
       }
@@ -145,4 +164,26 @@ export function memorySessionStore<Ctx = undefined>(
       return summaries.reverse();
     },
   };
+  controls.set(store, {
+    create: createSession,
+    pin(scope, id) {
+      let bucket = pins.get(scope);
+      if (bucket === undefined) {
+        bucket = new Map();
+        pins.set(scope, bucket);
+      }
+      bucket.set(id, (bucket.get(id) ?? 0) + 1);
+    },
+    unpin(scope, id) {
+      const bucket = pins.get(scope);
+      if (bucket === undefined) return;
+      const count = bucket.get(id) ?? 0;
+      if (count > 1) bucket.set(id, count - 1);
+      else bucket.delete(id);
+      if (bucket.size === 0) pins.delete(scope);
+      const sessions = principals.get(scope);
+      if (sessions !== undefined) evictIfNeeded(scope, sessions, maxSessions);
+    },
+  });
+  return store;
 }

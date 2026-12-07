@@ -33,6 +33,13 @@ function mapHttpError(status: number): {
       retryable: false,
     };
   }
+  if (status === 409) {
+    return {
+      code: "bad_request",
+      message: "Another message is currently being processed. Please try again.",
+      retryable: true,
+    };
+  }
   if (status === 400 || status === 413 || status === 422) {
     return {
       code: "bad_request",

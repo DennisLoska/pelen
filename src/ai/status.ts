@@ -1,6 +1,17 @@
 import type { RuntimeProvider } from "./providers/index.js";
 import { cancellable, checkDeadline, createAttemptDeadline, requestDeadline } from "./router/deadline.js";
-import type { CooldownStore, ProviderId, ProviderStatus, RouterStatus, StatusOptions } from "./types.js";
+import type { Cooldown, CooldownStore, ProviderId, ProviderStatus, RouterStatus, StatusOptions } from "./types.js";
+
+// Internal route-scope metadata, kept off the serializable public RouterStatus.
+const routeCooldownResolver = new WeakMap<RouterStatus, (provider: ProviderStatus, model: string) => readonly Cooldown[]>();
+
+export function routeCooldowns(status: RouterStatus, provider: ProviderStatus, model: string): readonly Cooldown[] {
+  const resolve = routeCooldownResolver.get(status);
+  if (resolve !== undefined) return resolve(provider, model);
+  // Third-party Router implementations can report provider-wide and conventional model scopes.
+  return provider.cooldowns.filter(entry =>
+    entry.key === provider.provider || entry.key === `${provider.provider}/${model}`);
+}
 
 export async function buildStatus(
   providers: readonly RuntimeProvider[],
@@ -49,9 +60,17 @@ export async function buildStatus(
       };
     }));
     checkDeadline(deadline, options.signal);
-    return ladder !== undefined
+    const status: RouterStatus = ladder !== undefined
       ? { providers: statuses, ladder: [...ladder] }
       : { providers: statuses };
+    const now = Date.now();
+    routeCooldownResolver.set(status, (entry, model) => {
+      const provider = providers.find(candidate => candidate.id === entry.provider);
+      const scope = provider?.config.quotaScope?.({ provider: entry.provider, model }) ?? entry.provider;
+      return active.filter(cooldown => cooldown.until > now &&
+        (cooldown.key === entry.provider || cooldown.key === scope));
+    });
+    return status;
   } catch (error) {
     checkDeadline(deadline, options.signal);
     throw error;

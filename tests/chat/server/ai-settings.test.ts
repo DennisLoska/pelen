@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { custom, pelen } from "../../../src/ai/index.js";
+import { custom, memoryCooldownStore, pelen } from "../../../src/ai/index.js";
 import type { Catalog, Router, RouterStatus, Transport } from "../../../src/ai/types.js";
 import type { AiModelOverride, AiQuickPick, AiSettingsSnapshot } from "../../../src/chat/protocol.js";
 import { buildAiSettingsSnapshot, createAiSettingsHandler } from "../../../src/chat/server/ai-settings.js";
@@ -69,11 +69,11 @@ describe("createAiSettingsHandler", () => {
     expect(body.effective).toEqual(defaultModel);
   });
 
-  it("returns an override as both source override and effective model", async () => {
+  it("retains a pinned override but reports no effective route while it is cooled down", async () => {
     const override = { provider: "anthropic", model: "claude-x" };
     const handler = createAiSettingsHandler({ router: makeRouter(), getOverride: () => override, setOverride: () => {}, now: fixedNow });
     const body = await (await handler(request("GET"))).json() as AiSettingsSnapshot;
-    expect(body).toMatchObject({ source: "override", override, effective: override });
+    expect(body).toMatchObject({ source: "override", override, effective: null });
   });
 
   it("sets an allowed model override on PUT and returns the updated snapshot", async () => {
@@ -432,8 +432,8 @@ describe("buildAiSettingsSnapshot", () => {
             configured: true,
             defaultModel: "claude-x",
             cooldowns: [
-              { key: "a", provider: "anthropic", until: earlier, reason: "rate_limited" },
-              { key: "b", provider: "anthropic", until: later, reason: "timeout" },
+              { key: "anthropic", provider: "anthropic", until: earlier, reason: "rate_limited" },
+              { key: "anthropic/claude-x", provider: "anthropic", until: later, reason: "timeout" },
             ],
             health: "unknown",
           },
@@ -469,4 +469,32 @@ describe("buildAiSettingsSnapshot", () => {
     ]);
     expect(Number.isNaN(Date.parse(snapshot.updatedAt))).toBe(false);
   });
+});
+
+it("uses the default model and evaluates cooldowns in the route quota scope", async () => {
+  const cooldowns = memoryCooldownStore();
+  const noopTransport: Transport = {
+    complete: async () => { throw new Error("unused"); },
+    stream: () => { throw new Error("unused"); },
+  };
+  const router = pelen().use(custom({
+    id: "openai",
+    defaultModel: "model-a",
+    models: [{ id: "model-b" }, { id: "model-a" }],
+    quotaScope: route => `${route.provider}/${route.model}`,
+    transport: noopTransport,
+  })).cooldowns(cooldowns).build();
+  const a = { provider: "openai", model: "model-a" };
+  const b = { provider: "openai", model: "model-b" };
+  expect((await buildAiSettingsSnapshot(router, null)).effective).toEqual(a);
+  const until = Date.now() + 60_000;
+  await cooldowns.set({ key: "openai/model-b", provider: "openai", until, reason: "rate_limited" });
+  const defaultSnapshot = await buildAiSettingsSnapshot(router, null);
+  expect(defaultSnapshot.providers[0]?.state).toBe("ready");
+  expect(defaultSnapshot.effective).toEqual(a);
+  expect((await buildAiSettingsSnapshot(router, b)).effective).toBeNull();
+  await cooldowns.set({ key: "openai/model-a", provider: "openai", until, reason: "rate_limited" });
+  const unavailable = await buildAiSettingsSnapshot(router, null);
+  expect(unavailable.providers[0]?.state).toBe("cooldown");
+  expect(unavailable.effective).toBeNull();
 });

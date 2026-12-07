@@ -66,6 +66,7 @@ describe("SSE chat transport", () => {
     [403, "unauthorized", false],
     [400, "bad_request", false],
     [413, "bad_request", false],
+    [409, "bad_request", true],
     [422, "bad_request", false],
     [503, "unavailable", true],
   ] as const)("maps HTTP %i to a fixed client error", async (status, code, retryable) => {
@@ -78,6 +79,18 @@ describe("SSE chat transport", () => {
     if (event?.type === "error") {
       expect(event.message).not.toContain("sk-secret-provider-error");
     }
+  });
+
+  it("allows a retry after an HTTP 409 conflict", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response(409))
+      .mockResolvedValueOnce(response(200, encodeSSE({ type: "done", finishReason: "stop" }), { [CHAT_PROTOCOL_HEADER]: String(CHAT_PROTOCOL_VERSION) }));
+    const transport = sseTransport({ url: "/chat", fetch: fetchMock });
+    const signal = new AbortController().signal;
+    expect(await collect(transport(request, signal))).toEqual([{
+      type: "error", code: "bad_request", message: "Another message is currently being processed. Please try again.", retryable: true,
+    }]);
+    expect(await collect(transport(request, signal))).toEqual([{ type: "done", finishReason: "stop" }]);
   });
 
   it("maps fetch rejection and protocol version mismatch to safe errors", async () => {

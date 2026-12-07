@@ -70,7 +70,7 @@ describe("demo app", () => {
   it("returns an unavailable error for chat in mock mode", async () => {
     const response = await createApp({}).request("/api/chat", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", "x-pelen-chat": "1" },
       body: JSON.stringify({ message: { content: "hi" } }),
     });
 
@@ -261,8 +261,41 @@ describe("demo instance isolation", () => {
       const response = await app.request("/api/ai/settings", {
         method: "PUT", headers: { "content-type": contentType! }, body,
       });
-      expect(response.status).toBe(400);
+      expect(response.status).toBe(contentType === "application/json" ? 400 : 415);
       expect(await response.text()).not.toContain("SECRET");
     }
+  });
+});
+
+describe("demo mutation request validation", () => {
+  it.each(["https://example.invalid", "null", "invalid"])("rejects non-local origins (%s) in mock mode", async origin => {
+    const app = createApp({});
+    const response = await app.request("/api/ai/settings", { method: "DELETE", headers: { origin } });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: { code: "unauthorized", message: "Cross-origin requests are not allowed.", retryable: false } });
+  });
+
+  it.each(["http://localhost:5173", "http://127.0.0.1", "http://[::1]:5173"])("accepts local origins (%s)", async origin => {
+    const response = await createApp({}).request("/api/chat", {
+      method: "POST", headers: { origin, "content-type": "Application/JSON; charset=utf-8", "x-pelen-chat": "1" },
+      body: JSON.stringify({ message: { content: "hello" } }),
+    });
+    expect(response.status).toBe(503);
+  });
+
+  it.each(["POST", "PUT"])("requires JSON content type for %s", async method => {
+    const app = createApp({});
+    const path = method === "POST" ? "/api/chat" : "/api/ai/settings";
+    for (const headers of [new Headers({ "x-pelen-chat": "1" }), new Headers({ "x-pelen-chat": "1", "content-type": "text/plain" })]) {
+      expect((await app.request(path, { method, headers })).status).toBe(415);
+    }
+  });
+
+  it("requires the chat protocol version", async () => {
+    const response = await createApp({}).request("/api/chat", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(response.status).toBe(400);
   });
 });

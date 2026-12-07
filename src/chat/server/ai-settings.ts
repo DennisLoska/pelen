@@ -1,3 +1,4 @@
+import { routeCooldowns } from "../../ai/status.js";
 import type {
   Catalog,
   CatalogModel,
@@ -132,13 +133,14 @@ function latestCooldownUntil(cooldowns: readonly Cooldown[]): string | undefined
 function toProviderStatus(
   entry: ProviderStatus,
   ladderIndex: number | undefined,
+  cooldowns: readonly Cooldown[],
 ): AiProviderStatus {
   const id = String(entry.provider);
   const ladderPart = ladderIndex !== undefined ? { ladderIndex } : {};
   if (!entry.configured) {
     return { id, state: "unconfigured", ...ladderPart };
   }
-  const cooldownUntil = latestCooldownUntil(entry.cooldowns);
+  const cooldownUntil = latestCooldownUntil(cooldowns);
   if (cooldownUntil !== undefined) {
     return { id, state: "cooldown", cooldownUntil, ...ladderPart };
   }
@@ -194,25 +196,24 @@ function cloneQuickPick(pick: AiQuickPick): AiQuickPick {
   return copy;
 }
 
-function resolveDefaultRoute(
-  providers: readonly AiProviderStatus[],
+function resolveEffectiveRoute(
+  status: RouterStatus,
   ladder: readonly string[],
   catalog: readonly AiCatalogModel[],
-  defaults?: AiModelOverride,
+  pinned?: AiModelOverride,
 ): AiModelOverride | null {
-  if (defaults !== undefined) {
-    return cloneOverride(defaults);
+  function available(route: AiModelOverride): boolean {
+    const entry = status.providers.find(provider => provider.provider === route.provider);
+    return entry?.configured === true &&
+      latestCooldownUntil(routeCooldowns(status, entry, route.model)) === undefined &&
+      catalog.some(model => model.provider === route.provider && model.model === route.model);
   }
-  const providersById = new Map(providers.map((provider) => [provider.id, provider]));
+  if (pinned !== undefined) return available(pinned) ? cloneOverride(pinned) : null;
   for (const providerId of ladder) {
-    const provider = providersById.get(providerId);
-    if (provider === undefined || provider.state !== "ready") {
-      continue;
-    }
-    const firstModel = catalog.find((entry) => entry.provider === provider.id);
-    if (firstModel !== undefined) {
-      return { provider: firstModel.provider, model: firstModel.model };
-    }
+    const provider = status.providers.find(entry => entry.provider === providerId);
+    if (provider === undefined) continue;
+    const route = { provider: providerId, model: provider.defaultModel };
+    if (available(route)) return route;
   }
   return null;
 }
@@ -250,16 +251,13 @@ function assembleAiSettingsSnapshot(
     }
   });
   const providers = status.providers.map((entry) =>
-    toProviderStatus(entry, ladderIndexById.get(String(entry.provider))),
+    toProviderStatus(entry, ladderIndexById.get(String(entry.provider)), routeCooldowns(status, entry, entry.defaultModel)),
   );
   const catalog = rawCatalog.models
     .filter((entry) => entry.allowed === true)
     .map(toCatalogModel);
   const cleanOverride = override !== null ? cloneOverride(override) : null;
-  const effective =
-    cleanOverride !== null
-      ? cloneOverride(cleanOverride)
-      : resolveDefaultRoute(providers, ladder, catalog, opts.defaults);
+  const effective = resolveEffectiveRoute(status, ladder, catalog, cleanOverride ?? opts.defaults);
   const now = opts.now ?? (() => new Date());
 
   return {
