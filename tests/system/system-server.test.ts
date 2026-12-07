@@ -5,14 +5,18 @@ import {
   createSystemHandler,
   createSystemSSEHandler,
   createSystemSampler,
-  parseLinuxDiskstats,
-  parseLinuxMeminfo,
-  parseLinuxProcStat,
+  type SystemProbe,
+} from "../../src/system/server/index.js";
+import {
   parseNvidiaSmiCsv,
   parseRocmSmiJson,
   probeGpus,
-  type SystemProbe,
-} from "../../src/system/server/index.js";
+} from "../../src/system/server/gpu.js";
+import {
+  parseLinuxDiskstats,
+  parseLinuxMeminfo,
+  parseLinuxProcStat,
+} from "../../src/system/server/linux.js";
 
 function makeSnapshot(timestamp: number, usagePercent = 25): SystemSnapshot {
   return {

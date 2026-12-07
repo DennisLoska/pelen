@@ -12,15 +12,17 @@ import {
   createSystemHandler,
   createSystemSSEHandler,
   createSystemSampler,
-  parseLinuxMounts,
+  type ExecFileLike,
+  type SystemProbe,
+} from "../../src/system/server/index.js";
+import { probeGpus } from "../../src/system/server/gpu.js";
+import { parseLinuxMounts } from "../../src/system/server/linux.js";
+import {
   parseMacOsDf,
   parseMacOsIostat,
   parseMacOsSysctl,
   parseMacOsVmStat,
-  probeGpus,
-  type ExecFileLike,
-  type SystemProbe,
-} from "../../src/system/server/index.js";
+} from "../../src/system/server/macos.js";
 
 const encoder = new TextEncoder();
 

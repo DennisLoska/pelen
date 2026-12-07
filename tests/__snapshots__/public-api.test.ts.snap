@@ -137,8 +137,6 @@ exports[`public package API > exports stable entrypoint surfaces 5`] = `
   "ChatEngineError",
   "ChatSessionNotFoundError",
   "SAFE_CHAT_ERROR_MESSAGES",
-  "adaptChatTool",
-  "adaptChatTools",
   "buildAiSettingsSnapshot",
   "createAiSettingsHandler",
   "createAiSettingsService",
@@ -146,16 +144,12 @@ exports[`public package API > exports stable entrypoint surfaces 5`] = `
   "createChatHandler",
   "createChatSessionsHandler",
   "createHonoChatRoute",
-  "createOutputStreamPipeline",
   "createSSEResponse",
   "defaultRouterStreamAdapter",
   "isAbortError",
   "memorySessionStore",
-  "resolveAgentRoute",
-  "resolveAgentSystemPrompt",
   "runToolLoop",
   "sanitizeChatError",
-  "sanitizeToolMediaParts",
   "storedToUiMessages",
   "toChatError",
 ]
@@ -175,24 +169,10 @@ exports[`public package API > exports stable entrypoint surfaces 6`] = `
 
 exports[`public package API > exports stable entrypoint surfaces 7`] = `
 [
-  "ENOENT_CACHE_TTL_MS",
-  "SAFE_EXEC_MAX_BUFFER",
-  "SAFE_EXEC_TIMEOUT_MS",
   "createNativeSystemProbe",
   "createSystemHandler",
   "createSystemSSEHandler",
   "createSystemSampler",
-  "parseLinuxDiskstats",
-  "parseLinuxMeminfo",
-  "parseLinuxMounts",
-  "parseLinuxProcStat",
-  "parseMacOsDf",
-  "parseMacOsIostat",
-  "parseMacOsSysctl",
-  "parseMacOsVmStat",
-  "parseNvidiaSmiCsv",
-  "parseRocmSmiJson",
-  "probeGpus",
 ]
 `;
 

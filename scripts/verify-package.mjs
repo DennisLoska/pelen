@@ -85,25 +85,42 @@ const ALLOWED_STATIC_DIST_FILES = new Set([
 const UI_DIST_PREFIX = "ui/";
 const UI_ALLOWED_DIST_EXTENSIONS = [".d.ts.map", ".d.ts"];
 
-// Entry Points that must stay free of Optional UI Peers.
-const NON_UI_DIST_DIRS = ["ai", "themes", "chat", "system", "rpc"];
-const UI_PEER_IMPORT = /["'](?:solid-js|@kobalte\/core)(?:\/[^"']*)?["']/;
 const UI_PEER_SPECIFIER = /^(?:solid-js|@kobalte)(?:\/|$)/;
 const RPC_OPTIONAL_PEER_SPECIFIER = /^(?:@trpc|zod)(?:\/|$)/;
-const RPC_CLIENT_FORBIDDEN_SPECIFIER =
-  /^(?:@trpc\/server|node:|openai|pelen\/ai|pelen\/(?:chat|system|rpc)\/server)(?:\/|$)/;
+const TRPC_SERVER_SPECIFIER = /^@trpc\/server(?:\/|$)/;
+const RPC_CLIENT_JS_FORBIDDEN_SPECIFIER =
+  /^(?:node:|(?:@trpc\/server|openai|pelen\/ai|pelen\/(?:chat|system|rpc)\/server)(?:\/|$))/;
+const RPC_CLIENT_DTS_FORBIDDEN_SPECIFIER =
+  /^(?:node:|(?:openai|pelen\/ai|pelen\/(?:chat|system|rpc)\/server)(?:\/|$))/;
 const RPC_CLIENT_FORBIDDEN_REL = /^(?:ai|chat\/server|system\/server|rpc\/server)(?:\/|$)/;
 
-function extractModuleSpecifiers(fileName, content) {
+function extractModuleSpecifierEntries(fileName, content) {
   const source = ts.createSourceFile(fileName, content, ts.ScriptTarget.Latest, true);
-  const specifiers = [];
+  const entries = [];
   const visit = (node) => {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+      const clause = node.importClause;
+      const typeOnly =
+        Boolean(clause?.isTypeOnly) ||
+        (clause?.name === undefined &&
+          clause?.namedBindings !== undefined &&
+          ts.isNamedImports(clause.namedBindings) &&
+          clause.namedBindings.elements.length > 0 &&
+          clause.namedBindings.elements.every((element) => element.isTypeOnly));
+      entries.push({ specifier: node.moduleSpecifier.text, typeOnly });
+    }
     if (
-      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+      ts.isExportDeclaration(node) &&
       node.moduleSpecifier &&
       ts.isStringLiteral(node.moduleSpecifier)
     ) {
-      specifiers.push(node.moduleSpecifier.text);
+      const typeOnly =
+        Boolean(node.isTypeOnly) ||
+        (node.exportClause !== undefined &&
+          ts.isNamedExports(node.exportClause) &&
+          node.exportClause.elements.length > 0 &&
+          node.exportClause.elements.every((element) => element.isTypeOnly));
+      entries.push({ specifier: node.moduleSpecifier.text, typeOnly });
     }
     if (
       ts.isCallExpression(node) &&
@@ -111,22 +128,26 @@ function extractModuleSpecifiers(fileName, content) {
       node.arguments[0] &&
       (ts.isStringLiteral(node.arguments[0]) || ts.isNoSubstitutionTemplateLiteral(node.arguments[0]))
     ) {
-      specifiers.push(node.arguments[0].text);
+      entries.push({ specifier: node.arguments[0].text, typeOnly: false });
     }
     if (
       ts.isImportTypeNode(node) &&
       ts.isLiteralTypeNode(node.argument) &&
       ts.isStringLiteral(node.argument.literal)
     ) {
-      specifiers.push(node.argument.literal.text);
+      entries.push({ specifier: node.argument.literal.text, typeOnly: true });
     }
     if (ts.isExternalModuleReference(node) && ts.isStringLiteral(node.expression)) {
-      specifiers.push(node.expression.text);
+      entries.push({ specifier: node.expression.text, typeOnly: false });
     }
     ts.forEachChild(node, visit);
   };
   visit(source);
-  return specifiers;
+  return entries;
+}
+
+function extractModuleSpecifiers(fileName, content) {
+  return extractModuleSpecifierEntries(fileName, content).map((entry) => entry.specifier);
 }
 
 async function collectSrcModules(dir, prefix = "", modules = new Set()) {
@@ -162,26 +183,16 @@ function isValidDistPath(filePath, srcModules) {
   return srcModules.has(moduleStem);
 }
 
-async function collectJsFiles(dir, files = []) {
+async function collectDistCodeFiles(dir, files = []) {
   const entries = await readdir(dir, { withFileTypes: true });
   for (const entry of entries) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
-      await collectJsFiles(full, files);
-    } else if (entry.isFile() && entry.name.endsWith(".js")) {
-      files.push(full);
-    }
-  }
-  return files;
-}
-
-async function collectJsAndDtsFiles(dir, files = []) {
-  const entries = await readdir(dir, { withFileTypes: true });
-  for (const entry of entries) {
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      await collectJsAndDtsFiles(full, files);
-    } else if (entry.isFile() && (entry.name.endsWith(".js") || entry.name.endsWith(".d.ts"))) {
+      await collectDistCodeFiles(full, files);
+    } else if (
+      entry.isFile() &&
+      (entry.name.endsWith(".js") || entry.name.endsWith(".jsx") || entry.name.endsWith(".d.ts"))
+    ) {
       files.push(full);
     }
   }
@@ -190,57 +201,39 @@ async function collectJsAndDtsFiles(dir, files = []) {
 
 async function verifyDistBoundaries() {
   const distDir = join(repoRoot, "dist");
-  const offenders = [];
-  for (const sub of NON_UI_DIST_DIRS) {
-    for (const file of await collectJsFiles(join(distDir, sub))) {
-      if (UI_PEER_IMPORT.test(await readFile(file, "utf8"))) {
-        offenders.push(file.slice(repoRoot.length + 1));
-      }
-    }
-  }
-  for (const file of await collectJsAndDtsFiles(join(distDir, "skills"))) {
-    const content = await readFile(file, "utf8");
-    if (extractModuleSpecifiers(file, content).some((specifier) => UI_PEER_SPECIFIER.test(specifier))) {
-      offenders.push(file.slice(repoRoot.length + 1));
-    }
-  }
-  const rootEntry = join(distDir, "index.js");
-  if (UI_PEER_IMPORT.test(await readFile(rootEntry, "utf8"))) {
-    offenders.push("dist/index.js");
-  }
-  if (offenders.length > 0) {
-    throw new Error(`Non-UI Entry Points import Optional UI Peers: ${offenders.join(", ")}`);
-  }
-
-  for (const bundle of ["dist/ui/index.jsx", "dist/ui/index.js"]) {
-    const source = await readFile(join(repoRoot, bundle), "utf8");
-    if (/from\s*["']\.\.?\//.test(source) || /import\(\s*["']\.\.?\//.test(source)) {
-      throw new Error(`${bundle} must not contain relative imports`);
-    }
-    for (const externalEntry of ["pelen/themes", "pelen/chat", "pelen/system"]) {
-      const escaped = externalEntry.replace("/", "\\/");
-      if (!new RegExp(`from\\s*["']${escaped}["']`).test(source)) {
-        throw new Error(`${bundle} must externalize "${externalEntry}"`);
-      }
-    }
-  }
-
+  const uiPeerOffenders = [];
   const rpcPeerOffenders = [];
   const rpcClientOffenders = [];
-  for (const file of await collectJsAndDtsFiles(distDir)) {
+
+  for (const file of await collectDistCodeFiles(distDir)) {
     const rel = relative(distDir, file).replace(/\\/g, "/");
     const content = await readFile(file, "utf8");
-    const specifiers = extractModuleSpecifiers(file, content);
+    const entries = extractModuleSpecifierEntries(file, content);
+
+    if (!rel.startsWith("ui/")) {
+      for (const { specifier } of entries) {
+        if (UI_PEER_SPECIFIER.test(specifier)) {
+          uiPeerOffenders.push(`dist/${rel} -> ${specifier}`);
+        }
+      }
+    }
 
     if (!rel.startsWith("rpc/")) {
-      for (const specifier of specifiers) {
+      for (const { specifier } of entries) {
         if (RPC_OPTIONAL_PEER_SPECIFIER.test(specifier)) {
           rpcPeerOffenders.push(`dist/${rel} -> ${specifier}`);
         }
       }
-    } else if (!rel.startsWith("rpc/server/") && file.endsWith(".js")) {
-      for (const specifier of specifiers) {
-        if (RPC_CLIENT_FORBIDDEN_SPECIFIER.test(specifier)) {
+    } else if (!rel.startsWith("rpc/server/")) {
+      const isDts = rel.endsWith(".d.ts");
+      const forbiddenSpecifier = isDts
+        ? RPC_CLIENT_DTS_FORBIDDEN_SPECIFIER
+        : RPC_CLIENT_JS_FORBIDDEN_SPECIFIER;
+      for (const { specifier, typeOnly } of entries) {
+        if (
+          forbiddenSpecifier.test(specifier) ||
+          (isDts && TRPC_SERVER_SPECIFIER.test(specifier) && !typeOnly)
+        ) {
           rpcClientOffenders.push(`dist/${rel} -> ${specifier}`);
         } else if (specifier.startsWith(".")) {
           const targetRel = relative(distDir, resolve(dirname(file), specifier)).replace(
@@ -254,6 +247,10 @@ async function verifyDistBoundaries() {
       }
     }
   }
+
+  if (uiPeerOffenders.length > 0) {
+    throw new Error(`Non-UI Entry Points import Optional UI Peers: ${uiPeerOffenders.join(", ")}`);
+  }
   if (rpcPeerOffenders.length > 0) {
     throw new Error(
       `Non-RPC dist files must not reference @trpc or zod: ${rpcPeerOffenders.join(", ")}`,
@@ -261,12 +258,30 @@ async function verifyDistBoundaries() {
   }
   if (rpcClientOffenders.length > 0) {
     throw new Error(
-      `dist/rpc client JS contains forbidden server/node/openai imports: ${rpcClientOffenders.join(", ")}`,
+      `dist/rpc client files contain forbidden server/node/openai imports: ${rpcClientOffenders.join(", ")}`,
     );
   }
 
+  for (const bundle of ["dist/ui/index.jsx", "dist/ui/index.js"]) {
+    const source = await readFile(join(repoRoot, bundle), "utf8");
+    const specifiers = extractModuleSpecifiers(bundle, source);
+    const relativeSpecifiers = specifiers.filter((spec) => spec.startsWith("."));
+    if (relativeSpecifiers.length > 0) {
+      throw new Error(`${bundle} must not contain relative imports: ${relativeSpecifiers.join(", ")}`);
+    }
+    for (const externalEntry of ["pelen/themes", "pelen/chat", "pelen/system"]) {
+      if (!specifiers.includes(externalEntry)) {
+        throw new Error(`${bundle} must externalize "${externalEntry}"`);
+      }
+    }
+    const forbiddenRpcPeers = specifiers.filter((spec) => RPC_OPTIONAL_PEER_SPECIFIER.test(spec));
+    if (forbiddenRpcPeers.length > 0) {
+      throw new Error(`${bundle} must not reference @trpc or zod: ${forbiddenRpcPeers.join(", ")}`);
+    }
+  }
+
   console.log(
-    "Verified dist/ boundaries (no UI peers outside dist/ui, externalized pelen/themes+chat+system, @trpc/zod confined to dist/rpc).",
+    "Verified dist/ boundaries (AST-checked .js/.jsx/.d.ts: no UI peers outside dist/ui, externalized pelen/themes+chat+system, @trpc/zod confined to dist/rpc, clean dist/rpc client JS+d.ts).",
   );
 }
 
@@ -1159,6 +1174,162 @@ const SOLID_INDEX_HTML_SOURCE = `<!doctype html>
 </html>
 `;
 
+const BARE_SERVER_SMOKE_SOURCE = `import { pelen, custom, memoryCooldownStore } from "pelen";
+import { pelen as pelenAi } from "pelen/ai";
+import { THEMES, THEME_INLINE_SCRIPT } from "pelen/themes";
+import { encodeSSE, initialChatState, reduceChat } from "pelen/chat";
+import {
+  createAiSettingsService,
+  createChatEngine,
+  createChatHandler,
+  memorySessionStore,
+} from "pelen/chat/server";
+import { formatBytesPerSec, formatGib } from "pelen/system";
+import { createSystemHandler, createSystemSampler } from "pelen/system/server";
+import { PELEN_SKILLS, getSkill, listSkills } from "pelen/skills";
+
+if (pelen !== pelenAi) {
+  throw new Error("Bare consumer: root pelen must match pelen/ai");
+}
+if (THEMES.length !== 18 || typeof THEME_INLINE_SCRIPT !== "string") {
+  throw new Error("Bare consumer: pelen/themes check failed");
+}
+if (!encodeSSE({ type: "aborted" }).endsWith("\\n\\n")) {
+  throw new Error("Bare consumer: pelen/chat encodeSSE failed");
+}
+if (reduceChat(initialChatState(), { type: "reset" }).messages.length !== 0) {
+  throw new Error("Bare consumer: pelen/chat reduceChat failed");
+}
+if (!formatGib(1024 ** 3).includes("1.0") || !formatBytesPerSec(1024 ** 2).includes("MB/s")) {
+  throw new Error("Bare consumer: pelen/system formatters failed");
+}
+if (PELEN_SKILLS.length !== 5 || listSkills().length !== 5 || getSkill("pelen")?.name !== "pelen") {
+  throw new Error("Bare consumer: pelen/skills check failed");
+}
+
+const router = pelen()
+  .use(
+    custom({
+      id: "bare",
+      defaultModel: "fake",
+      transport: {
+        async complete({ route }) {
+          return { route, text: "bare-ok", toolCalls: [], finishReason: "stop" };
+        },
+        async *stream({ route }) {
+          yield { type: "start", route };
+          yield { type: "text-delta", text: "bare-ok" };
+          yield { type: "finish", route, reason: "stop" };
+        },
+      },
+    }),
+  )
+  .cooldowns(memoryCooldownStore())
+  .build();
+
+const completion = await router.complete({ messages: [{ role: "user", content: "hi" }] });
+if (completion.text !== "bare-ok") {
+  throw new Error("Bare consumer: router.complete failed");
+}
+
+const store = memorySessionStore();
+const engine = createChatEngine({ router, store });
+if (typeof engine.streamTurn !== "function") {
+  throw new Error("Bare consumer: createChatEngine failed");
+}
+const aiSettings = await createAiSettingsService({
+  router,
+  getOverride: () => null,
+  setOverride: () => {},
+}).get(undefined);
+if (aiSettings.effective?.provider !== "bare") {
+  throw new Error("Bare consumer: createAiSettingsService failed");
+}
+const chatHandler = createChatHandler({ router, store, heartbeatMs: 0 });
+const chatRes = await chatHandler(
+  new Request("http://localhost/api/chat", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ message: { content: "hi" } }),
+  }),
+);
+const chatBody = await chatRes.text();
+if (chatRes.status !== 200 || !chatBody.includes('"text":"bare-ok"')) {
+  throw new Error("Bare consumer: createChatHandler failed");
+}
+
+const sampler = createSystemSampler({
+  probe: {
+    async sample() {
+      return {
+        timestamp: 1700000000000,
+        platform: "linux",
+        uptimeSec: 60,
+        cpu: { usagePercent: 10, cores: [10], loadAvg: [0.1, 0.1, 0.1] },
+        memory: {
+          totalBytes: 8 * 1024 ** 3,
+          usedBytes: 4 * 1024 ** 3,
+          freeBytes: 4 * 1024 ** 3,
+          cachedBytes: 0,
+          swapTotalBytes: 0,
+          swapUsedBytes: 0,
+        },
+        gpus: [],
+        disks: [],
+      };
+    },
+  },
+  minIntervalMs: 0,
+});
+const sysHandler = createSystemHandler({ sampler });
+const sysRes = await sysHandler(new Request("http://localhost/api/system"));
+const sysJson = await sysRes.json();
+if (sysRes.status !== 200 || sysJson.cpu?.usagePercent !== 10) {
+  throw new Error("Bare consumer: createSystemHandler failed");
+}
+`;
+
+async function verifyBareServerConsumer(consumerDir, tarballPath, pkg) {
+  await writeFile(
+    join(consumerDir, "package.json"),
+    `${JSON.stringify(
+      {
+        name: "pelen-bare-consumer",
+        private: true,
+        type: "module",
+        dependencies: {
+          pelen: `file:${tarballPath}`,
+        },
+      },
+      null,
+      2,
+    )}\n`,
+    "utf8",
+  );
+
+  runNpm(["install", "--no-audit", "--no-fund", "--prefer-offline"], {
+    cwd: consumerDir,
+  });
+
+  const forbiddenPeers = new Set([...Object.keys(pkg.peerDependencies ?? {}), "@kobalte", "@trpc"]);
+  for (const forbiddenPeer of forbiddenPeers) {
+    if (existsSync(join(consumerDir, "node_modules", forbiddenPeer))) {
+      throw new Error(`Bare pelen-only consumer unexpectedly installed optional peer ${forbiddenPeer}`);
+    }
+  }
+
+  await writeFile(join(consumerDir, "bare-smoke.mjs"), BARE_SERVER_SMOKE_SOURCE, "utf8");
+  runCommand(process.execPath, ["bare-smoke.mjs"], { cwd: consumerDir });
+  console.log("Bare pelen-only consumer: zero optional peers installed and Node ESM smoke passed.");
+
+  if (hasBun()) {
+    runCommand("bun", ["bare-smoke.mjs"], { cwd: consumerDir });
+    console.log("Bare pelen-only consumer: Bun ESM smoke passed.");
+  } else if (runBunRequired) {
+    throw new Error("bun not found, required by --bun");
+  }
+}
+
 async function verifyServerConsumer(consumerDir, tarballPath, pkg) {
   await writeFile(
     join(consumerDir, "package.json"),
@@ -1187,7 +1358,7 @@ async function verifyServerConsumer(consumerDir, tarballPath, pkg) {
     cwd: consumerDir,
   });
 
-  for (const forbiddenPeer of ["solid-js", "@kobalte"]) {
+  for (const forbiddenPeer of ["solid-js", "@kobalte", "@trpc/client"]) {
     if (existsSync(join(consumerDir, "node_modules", forbiddenPeer))) {
       throw new Error(`Server-only consumer unexpectedly installed ${forbiddenPeer}`);
     }
@@ -1335,6 +1506,12 @@ async function verifySolidConsumer(consumerDir, tarballPath, pkg) {
     cwd: consumerDir,
   });
 
+  for (const forbiddenPeer of ["zod", "@trpc"]) {
+    if (existsSync(join(consumerDir, "node_modules", forbiddenPeer))) {
+      throw new Error(`Solid consumer unexpectedly installed ${forbiddenPeer}`);
+    }
+  }
+
   await mkdir(join(consumerDir, "src"), { recursive: true });
   await writeFile(join(consumerDir, "index.html"), SOLID_INDEX_HTML_SOURCE, "utf8");
   await writeFile(join(consumerDir, "vite.config.ts"), SOLID_VITE_CONFIG_SOURCE, "utf8");
@@ -1432,6 +1609,13 @@ async function main() {
       `Expected package.json dependencies to be strictly ["openai"], received ${JSON.stringify(depNames)}`,
     );
   }
+  for (const peer of Object.keys(pkg.peerDependencies ?? {})) {
+    if (pkg.peerDependenciesMeta?.[peer]?.optional !== true) {
+      throw new Error(
+        `Expected peerDependency "${peer}" to have peerDependenciesMeta["${peer}"].optional === true`,
+      );
+    }
+  }
   const expectedTarball = `pelen-${pkg.version}.tgz`;
   const tempDirs = [];
   const createTempDir = async (prefix) => {
@@ -1491,6 +1675,9 @@ async function main() {
     console.log(
       `Verified tarball ${packInfo.filename} (${packedPaths.length} files, ${packInfo.size} bytes).`,
     );
+
+    const bareDir = await createTempDir("pelen-verify-bare-");
+    await verifyBareServerConsumer(bareDir, tarballPath, pkg);
 
     const serverDir = await createTempDir("pelen-verify-server-");
     await verifyServerConsumer(serverDir, tarballPath, pkg);

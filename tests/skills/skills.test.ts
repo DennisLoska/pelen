@@ -244,21 +244,20 @@ describe("packaged skills", () => {
         const lang = match[1] as "ts" | "tsx";
         const raw = match[2] ?? "";
         const entry = byLang.get(lang) ?? { imports: [], bodies: [] };
-        const lines = raw.split("\n");
-        let idx = 0;
-        while (idx < lines.length) {
-          const line = lines[idx] ?? "";
-          if (/^import\b/.test(line)) {
-            const stmt = [line];
-            while (!stmt[stmt.length - 1]!.includes(";") && idx + 1 < lines.length) {
-              idx += 1;
-              stmt.push(lines[idx]!);
-            }
-            entry.imports.push(stmt.join("\n"));
+        const snippetSf = ts.createSourceFile(
+          `snippet.${lang}`,
+          raw,
+          ts.ScriptTarget.ES2023,
+          true,
+          lang === "tsx" ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+        );
+        for (const stmt of snippetSf.statements) {
+          const text = raw.slice(stmt.getStart(snippetSf), stmt.getEnd());
+          if (ts.isImportDeclaration(stmt)) {
+            entry.imports.push(text);
           } else {
-            entry.bodies.push(line);
+            entry.bodies.push(text);
           }
-          idx += 1;
         }
         byLang.set(lang, entry);
       }
@@ -270,6 +269,8 @@ describe("packaged skills", () => {
         roots.push(fileName);
       }
     }
+
+    expect(roots.length).toBeGreaterThan(0);
 
     const compilerOptions: ts.CompilerOptions = {
       target: ts.ScriptTarget.ES2023,
@@ -300,19 +301,25 @@ describe("packaged skills", () => {
     host.readFile = (fileName) => virtualFiles.get(resolve(fileName)) ?? origReadFile(fileName);
 
     const program = ts.createProgram(roots, compilerOptions, host);
-    const errors: string[] = [];
+    const diagnostics: ts.Diagnostic[] = [
+      ...program.getOptionsDiagnostics(),
+      ...program.getGlobalDiagnostics(),
+    ];
     for (const root of roots) {
       const sf = program.getSourceFile(root);
-      if (!sf) continue;
-      for (const diag of ts.getPreEmitDiagnostics(program, sf)) {
-        const msg = ts.flattenDiagnosticMessageText(diag.messageText, " ");
-        const loc =
-          diag.file && diag.start !== undefined
-            ? `:${diag.file.getLineAndCharacterOfPosition(diag.start).line + 1}`
-            : "";
-        errors.push(`${root}${loc} TS${diag.code}: ${msg}`);
-      }
+      expect(sf, root).toBeDefined();
+      diagnostics.push(...ts.getPreEmitDiagnostics(program, sf!));
     }
+
+    const errors = diagnostics.map((diag) => {
+      const msg = ts.flattenDiagnosticMessageText(diag.messageText, " ");
+      const fileLabel = diag.file ? diag.file.fileName : "<global>";
+      const loc =
+        diag.file && diag.start !== undefined
+          ? `:${diag.file.getLineAndCharacterOfPosition(diag.start).line + 1}`
+          : "";
+      return `${fileLabel}${loc} TS${diag.code}: ${msg}`;
+    });
 
     expect(errors).toEqual([]);
   });
