@@ -1,0 +1,325 @@
+import type {
+  EvalCaseResult,
+  EvalCaseStatus,
+  EvalEvent,
+  EvalRunMetrics,
+  EvalScorerKind,
+  EvalScorerMetricSummary,
+  EvalScorerResult,
+} from "./types.js";
+
+export type { EvalEvent } from "./types.js";
+
+export const EVAL_PROTOCOL_VERSION = 1 as const;
+export const EVAL_PROTOCOL_HEADER = "x-pelen-eval";
+
+export interface EvalSSEParserOptions {
+  onEvent: (event: EvalEvent) => void;
+  onError?: (error: Error) => void;
+}
+
+export interface EvalSSEParser {
+  feed(chunk: string | Uint8Array): void;
+  flush(): void;
+}
+
+const SCORER_KINDS: ReadonlySet<EvalScorerKind> = new Set([
+  "exact_match",
+  "contains",
+  "regex",
+  "json_schema",
+  "latency_budget",
+  "cost_budget",
+  "guardrail_compliance",
+  "media_constraints",
+  "audio_loudness",
+  "transition_continuity",
+  "llm_judge",
+  "vlm_judge",
+  "judge_panel",
+  "custom",
+]);
+
+const CASE_STATUSES: ReadonlySet<EvalCaseStatus> = new Set([
+  "pending",
+  "running",
+  "passed",
+  "failed",
+  "error",
+  "skipped",
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function isNonNegativeNumber(value: unknown): value is number {
+  return isFiniteNumber(value) && value >= 0;
+}
+
+function isScorerKind(value: unknown): value is EvalScorerKind {
+  return typeof value === "string" && SCORER_KINDS.has(value as EvalScorerKind);
+}
+
+function isCaseStatus(value: unknown): value is EvalCaseStatus {
+  return typeof value === "string" && CASE_STATUSES.has(value as EvalCaseStatus);
+}
+
+function isEvalScorerResult(value: unknown): value is EvalScorerResult {
+  return (
+    isRecord(value) &&
+    isNonEmptyString(value.scorerId) &&
+    typeof value.scorerName === "string" &&
+    isScorerKind(value.kind) &&
+    isFiniteNumber(value.score) &&
+    typeof value.passed === "boolean" &&
+    typeof value.hardFail === "boolean" &&
+    typeof value.reason === "string" &&
+    isNonNegativeNumber(value.latencyMs)
+  );
+}
+
+function isEvalCaseResult(value: unknown): value is EvalCaseResult {
+  if (!isRecord(value)) {
+    return false;
+  }
+  if (
+    !isNonEmptyString(value.runId) ||
+    !isNonEmptyString(value.caseId) ||
+    !isCaseStatus(value.status) ||
+    !isFiniteNumber(value.score) ||
+    typeof value.hardFailed !== "boolean" ||
+    !Array.isArray(value.scorerResults) ||
+    !isNonNegativeNumber(value.latencyMs) ||
+    typeof value.completedAt !== "string"
+  ) {
+    return false;
+  }
+  if (value.error !== undefined && typeof value.error !== "string") {
+    return false;
+  }
+  return value.scorerResults.every((entry) => isEvalScorerResult(entry));
+}
+
+function isEvalScorerMetricSummary(value: unknown): value is EvalScorerMetricSummary {
+  return (
+    isRecord(value) &&
+    isNonEmptyString(value.scorerId) &&
+    typeof value.scorerName === "string" &&
+    isScorerKind(value.kind) &&
+    isNonNegativeNumber(value.passCount) &&
+    isNonNegativeNumber(value.failCount) &&
+    isFiniteNumber(value.passRate) &&
+    isFiniteNumber(value.averageScore)
+  );
+}
+
+function isEvalRunMetrics(value: unknown): value is EvalRunMetrics {
+  if (!isRecord(value)) {
+    return false;
+  }
+  if (
+    !isNonNegativeNumber(value.totalCases) ||
+    !isNonNegativeNumber(value.passCount) ||
+    !isNonNegativeNumber(value.failCount) ||
+    !isNonNegativeNumber(value.errorCount) ||
+    !isFiniteNumber(value.passRate) ||
+    !isRecord(value.wilson95) ||
+    !isFiniteNumber(value.wilson95.lower) ||
+    !isFiniteNumber(value.wilson95.upper) ||
+    !isFiniteNumber(value.averageScore) ||
+    !isRecord(value.latencyMs) ||
+    !isNonNegativeNumber(value.latencyMs.p50) ||
+    !isNonNegativeNumber(value.latencyMs.p95) ||
+    !isNonNegativeNumber(value.latencyMs.mean) ||
+    !isRecord(value.tokens) ||
+    !isNonNegativeNumber(value.tokens.input) ||
+    !isNonNegativeNumber(value.tokens.output) ||
+    !isNonNegativeNumber(value.tokens.total) ||
+    !isNonNegativeNumber(value.costUsd) ||
+    !isRecord(value.byScorer)
+  ) {
+    return false;
+  }
+  for (const summary of Object.values(value.byScorer)) {
+    if (!isEvalScorerMetricSummary(summary)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function isEvalEvent(value: unknown): value is EvalEvent {
+  if (!isRecord(value) || typeof value.type !== "string" || !isNonEmptyString(value.runId)) {
+    return false;
+  }
+
+  switch (value.type) {
+    case "eval_run_start":
+      return (
+        isNonEmptyString(value.datasetId) &&
+        isNonNegativeNumber(value.datasetRevision) &&
+        isNonNegativeNumber(value.totalCases) &&
+        typeof value.startedAt === "string"
+      );
+    case "case_start":
+      return isNonEmptyString(value.caseId) && isNonNegativeNumber(value.caseIndex);
+    case "scorer_result":
+      return isNonEmptyString(value.caseId) && isEvalScorerResult(value.result);
+    case "case_result":
+      return isEvalCaseResult(value.result);
+    case "run_summary":
+      return isEvalRunMetrics(value.metrics);
+    case "run_done":
+      return (
+        (value.status === "completed" ||
+          value.status === "failed" ||
+          value.status === "cancelled") &&
+        typeof value.completedAt === "string" &&
+        (value.metrics === undefined || isEvalRunMetrics(value.metrics))
+      );
+    case "run_aborted":
+      return (
+        typeof value.completedAt === "string" &&
+        (value.reason === undefined || typeof value.reason === "string")
+      );
+    case "run_error":
+      return (
+        isNonEmptyString(value.code) &&
+        typeof value.message === "string" &&
+        typeof value.retryable === "boolean"
+      );
+    default:
+      return false;
+  }
+}
+
+export function encodeEvalSSE(event: EvalEvent, id?: number | string): string {
+  if (typeof id === "string" && /[\r\n\0]/.test(id)) {
+    throw new RangeError("SSE event id must not contain CR, LF, or NUL characters.");
+  }
+  const payload = JSON.stringify(event);
+  const idPrefix = id !== undefined ? `id: ${String(id)}\n` : "";
+  return `${idPrefix}event: ${event.type}\ndata: ${payload}\n\n`;
+}
+
+export function createEvalSSEParser(options: EvalSSEParserOptions): EvalSSEParser {
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+  let skipLeadingLf = false;
+  let dataLines: string[] = [];
+
+  function dispatch(): void {
+    if (dataLines.length === 0) {
+      return;
+    }
+    const raw = dataLines.join("\n");
+    dataLines = [];
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (err) {
+      const error =
+        err instanceof Error
+          ? new Error(`Malformed eval SSE JSON payload: ${err.message}`)
+          : new Error("Malformed eval SSE JSON payload");
+      options.onError?.(error);
+      return;
+    }
+
+    if (!isEvalEvent(parsed)) {
+      options.onError?.(new Error("Invalid EvalEvent payload in SSE stream"));
+      return;
+    }
+
+    options.onEvent(parsed);
+  }
+
+  function processLine(line: string): void {
+    if (line.length === 0) {
+      dispatch();
+      return;
+    }
+    if (line.startsWith(":")) {
+      return;
+    }
+    const colon = line.indexOf(":");
+    const field = colon === -1 ? line : line.slice(0, colon);
+    let value = colon === -1 ? "" : line.slice(colon + 1);
+    if (value.startsWith(" ")) {
+      value = value.slice(1);
+    }
+    if (field === "data") {
+      dataLines.push(value);
+    }
+  }
+
+  function drain(final: boolean): void {
+    let start = 0;
+    if (skipLeadingLf && buffer.length > 0) {
+      skipLeadingLf = false;
+      if (buffer[0] === "\n") {
+        start = 1;
+      }
+    }
+
+    while (start < buffer.length) {
+      let newlineIndex = -1;
+      for (let i = start; i < buffer.length; i += 1) {
+        const ch = buffer[i];
+        if (ch === "\n" || ch === "\r") {
+          newlineIndex = i;
+          break;
+        }
+      }
+      if (newlineIndex === -1) {
+        break;
+      }
+      const ch = buffer[newlineIndex];
+      processLine(buffer.slice(start, newlineIndex));
+      if (ch === "\n") {
+        start = newlineIndex + 1;
+      } else if (newlineIndex + 1 < buffer.length) {
+        start = buffer[newlineIndex + 1] === "\n" ? newlineIndex + 2 : newlineIndex + 1;
+      } else {
+        start = newlineIndex + 1;
+        skipLeadingLf = true;
+      }
+    }
+
+    if (start > 0) {
+      buffer = buffer.slice(start);
+    }
+
+    if (final) {
+      skipLeadingLf = false;
+      if (buffer.length > 0) {
+        processLine(buffer);
+        buffer = "";
+      }
+      dispatch();
+    }
+  }
+
+  return {
+    feed(chunk: string | Uint8Array): void {
+      const text =
+        typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true });
+      buffer += text;
+      drain(false);
+    },
+    flush(): void {
+      buffer += decoder.decode();
+      drain(true);
+    },
+  };
+}

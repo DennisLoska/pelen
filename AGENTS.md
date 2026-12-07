@@ -6,31 +6,35 @@
 
 ## Core Architectural Rules
 
-1. **Single package, strict subpath boundaries.** Root `package.json` publishes `pelen` with 11 Entry Points (`openai` is the sole hard runtime dependency; RPC and UI peers are optional `peerDependencies`):
+1. **Single package, strict subpath boundaries.** Root `package.json` publishes `pelen` with 13 Entry Points (`openai` is the sole hard runtime dependency; RPC and UI peers are optional `peerDependencies`):
    - `pelen` and `pelen/ai` — quota-aware LLM router, usage ledgers, tools, prompt templates, and agent definitions (only hard runtime dependency is `openai`).
    - `pelen/themes` — zero-dependency CSS custom properties for 18 built-in palettes (3 core + 10 Omarchy + 5 editorial) plus `--syn-*` syntax tokens, Tailwind v4 bridge (`pelen/themes/themes.css`, `pelen/themes/tailwind.css`), and FOUC-free theme runtime.
    - `pelen/chat` — isomorphic chat SSE protocol, parser/encoder, pure `reduceChat` reducer, `sseTransport`, `scriptedTransport`.
    - `pelen/chat/server` — Fetch-standard `createChatHandler`, `createChatSessionsHandler`, `createAiSettingsHandler`, `createSSEResponse`, transport-agnostic `createChatEngine` / `createAiSettingsService`, and `memorySessionStore` wired to `pelen/ai`.
    - `pelen/system` — isomorphic system telemetry types, formatters, rolling history (`createTelemetryHistory`), `fetchSystemSnapshot`, and `sseSystemTelemetryClient`.
    - `pelen/system/server` — host telemetry probe (`createNativeSystemProbe`), sampler (`createSystemSampler`), and Fetch-standard HTTP/SSE handlers (`createSystemHandler`, `createSystemSSEHandler`).
+   - `pelen/eval` — isomorphic evaluation domain types, artifact URL sanitizer, SSE protocol/parser/encoder, pure `reduceEvalRun` reducer, Wilson CI & concordance statistics, baseline comparison, JSONL codec, and Fetch/SSE `createEvalClient`.
+   - `pelen/eval/server` — server-side evaluation stores, deterministic/LLM/VLM/panel scorers, concurrent run engine, ingestion adapters, Eval Copilot tools, and Fetch-standard HTTP/SSE handler wired to `pelen/ai`.
    - `pelen/rpc` — isomorphic Zod v4 protocol schemas, typed tRPC client factory (`createPelenClient`), and tRPC adapters (`zod` and `@trpc/client` are optional `peerDependencies`, plus type-only `@trpc/server`).
-   - `pelen/rpc/server` — tRPC v11 router factories (`createPelenTrpc`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, `createSystemTrpcRouter`, `createPelenRouter`), `zodChatTool`, and Fetch/Hono adapters (`zod` and `@trpc/server` are optional `peerDependencies`).
+   - `pelen/rpc/server` — tRPC v11 router factories (`createPelenTrpc`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, `createSystemTrpcRouter`, `createEvalTrpcRouter`, `createPelenRouter`), `zodChatTool`, and Fetch/Hono adapters (`zod` and `@trpc/server` are optional `peerDependencies`).
    - `pelen/ui` — SolidJS 1.9 + `@kobalte/core` + Tailwind v4 UI kit (`solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority` are optional `peerDependencies`).
    - `pelen/skills` — packaged agent skills (`skills/`) teaching coding agents how to install and compose `pelen` correctly.
 2. **Import-direction invariants** (enforced by `tests/boundaries.test.ts`):
    - `src/index.ts` re-exports only `./ai/index.js`.
-   - `src/ai` imports only `openai` and `node:*`; never imports `themes`, `chat`, `system`, `rpc`, `ui`, or `skills`.
+   - `src/ai` imports only `openai` and `node:*`; never imports `themes`, `chat`, `system`, `eval`, `rpc`, `ui`, or `skills`.
    - `src/themes` has zero internal or external imports.
    - `src/chat` (client) is isomorphic: zero external, `ai`, or Node-only imports.
-   - `src/chat/server` imports only `chat`, `ai`, and `node:*` (never `system`, `rpc`, or `ui`).
+   - `src/chat/server` imports only `chat`, `ai`, and `node:*` (never `system`, `eval`, `rpc`, or `ui`).
    - `src/system` (client) is isomorphic: zero external or Node-only imports.
-   - `src/system/server` imports only `system` and `node:*` (never `ai`, `chat`, `rpc`, or `ui`).
-   - `src/rpc` (client) imports only `chat` (client), `system` (client), `themes`, and optional RPC client peers (`zod`, `@trpc/client`, type-only `@trpc/server`); zero `ai`, server, or Node-only runtime imports.
-   - `src/rpc/server` imports only `rpc`, `chat`, `chat/server`, `ai`, `system`, `system/server`, optional RPC server peers (`zod`, `@trpc/server`), and `node:*` (never `ui`).
-   - `src/ui` imports only `themes`, `chat` (client), `system` (client), and UI optional peers (`solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority`); never `ai`, `rpc`, or `*/server`.
+   - `src/system/server` imports only `system` and `node:*` (never `ai`, `chat`, `eval`, `rpc`, or `ui`).
+   - `src/eval` (client) is isomorphic: zero external, `ai`, or Node-only imports.
+   - `src/eval/server` imports only `eval`, `ai`, and `node:*` (never `chat`, `system`, `rpc`, or `ui`).
+   - `src/rpc` (client) imports only `chat` (client), `system` (client), `eval` (client), `themes`, and optional RPC client peers (`zod`, `@trpc/client`, type-only `@trpc/server`); zero `ai`, server, or Node-only runtime imports.
+   - `src/rpc/server` imports only `rpc`, `chat`, `chat/server`, `ai`, `system`, `system/server`, `eval`, `eval/server`, optional RPC server peers (`zod`, `@trpc/server`), and `node:*` (never `ui`).
+   - `src/ui` imports only `themes`, `chat` (client), `system` (client), `eval` (client), and UI optional peers (`solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority`); never `ai`, `rpc`, or `*/server`.
    - `src/skills` imports only `node:*`.
    - Server-only and React consumers MUST never pull `solid-js` or `@kobalte/core`; non-RPC bundles never pull `@trpc/*` or `zod`.
-3. **Database-agnostic seams.** Never couple `pelen` to SQLite, Postgres, Drizzle, or any ORM. Persistence and host integration sit behind clean interfaces (`CooldownStore`, `ChatSessionStore`, `UsageLedger`, `SystemProbe`, and AI override callbacks) with in-memory/file/native defaults.
+3. **Database-agnostic seams.** Never couple `pelen` to SQLite, Postgres, Drizzle, or any ORM. Persistence and host integration sit behind clean interfaces (`CooldownStore`, `ChatSessionStore`, `UsageLedger`, `SystemProbe`, `EvalStore`, and AI override callbacks) with in-memory/file/native defaults.
 4. **Zero secret leaks.** API keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, OpenCode Go credentials) are read strictly from environment variables on the server at runtime. Never commit keys, never embed keys in `site/` or `demo/` client bundles, and never forward raw provider error bodies to chat clients.
 5. **Public-specifier dogfooding.** `site/` (GitHub Pages docs) and `demo/` (local evaluation baseline with its own `demo/package.json`) import only public `pelen/*` specifiers, never `../src/*`.
 6. **Keep `skills/` and `GLOSSARY.md` synchronized.** Whenever public Entry Points, theme tokens, chat events, or UI components change, update `skills/` (so `pelen/skills` and docs downloads stay accurate) and `GLOSSARY.md`.
@@ -40,7 +44,7 @@
 - `npm run typecheck` — TypeScript check across library and site
 - `npm run lint` — ESLint across library, tests, site, and demo
 - `npm run test` — Build + full Vitest suite (`node` + `jsdom`/Solid projects)
-- `npm run build` — Build `dist/` (`ai`, `themes`, `chat`, `system`, `rpc`, `ui`, `skills`)
+- `npm run build` — Build `dist/` (`ai`, `themes`, `chat`, `system`, `eval`, `rpc`, `ui`, `skills`)
 - `npm run verify:package` — Pack tarball and verify server-only (Node/Bun), React/plain, and Solid/TW4 consumers
 - `npm run site:build` — Build the GitHub Pages docs site (including `llms.txt`, `llms-full.txt`, and skill downloads)
 - `npm run demo` — Run the local evaluation baseline (`demo/` with its own `demo/package.json`)
