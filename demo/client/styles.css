@@ -1,0 +1,7 @@
+@import "tailwindcss";
+@import "pelen/themes/tailwind.css";
+@import "pelen/ui/tailwind.css";
+@source "./";
+
+body { margin: 0; font-family: "Plus Jakarta Sans", sans-serif; }
+code, pre { font-family: "JetBrains Mono", monospace; }

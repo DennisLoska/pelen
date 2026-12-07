@@ -1,0 +1,161 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+import { describe, expect, it } from "vitest";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const collect = (dir: string, extensions: readonly string[] = [".ts", ".tsx"]): string[] =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = resolve(dir, entry.name);
+    return entry.isDirectory()
+      ? collect(path, extensions)
+      : extensions.some((ext) => entry.name.endsWith(ext))
+        ? [path]
+        : [];
+  });
+const files = collect(resolve(root, "src"));
+type Area = "ai" | "themes" | "chat" | "chat/server" | "ui" | "skills" | "root";
+const areaOf = (path: string): Area => {
+  const rel = relative(resolve(root, "src"), path).replaceAll("\\", "/");
+  if (rel === "index.ts") return "root";
+  if (rel.startsWith("chat/server/")) return "chat/server";
+  return rel.split("/")[0] as Area;
+};
+const importsOfSource = (fileName: string, content: string): string[] => {
+  const source = ts.createSourceFile(fileName, content, ts.ScriptTarget.Latest, true);
+  const imports: string[] = [];
+  const visit = (node: ts.Node) => {
+    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) imports.push(node.moduleSpecifier.text);
+    if (
+      ts.isCallExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+      node.arguments[0] &&
+      (ts.isStringLiteral(node.arguments[0]) || ts.isNoSubstitutionTemplateLiteral(node.arguments[0]))
+    ) {
+      imports.push(node.arguments[0].text);
+    }
+    if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) imports.push(node.argument.literal.text);
+    if (ts.isExternalModuleReference(node) && ts.isStringLiteral(node.expression)) imports.push(node.expression.text);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return imports;
+};
+const importsOf = (path: string): string[] => importsOfSource(path, readFileSync(path, "utf8"));
+const resolveInternal = (from: string, specifier: string): Area | undefined => {
+  if (!specifier.startsWith(".")) return undefined;
+  const target = resolve(dirname(from), specifier.replace(/\.js$/, ".ts").replace(/\.jsx$/, ".tsx"));
+  return areaOf(target);
+};
+const bareAllowed: Record<Area, (name: string) => boolean> = {
+  ai: (name) => name === "openai" || name.startsWith("openai/") || name.startsWith("node:"),
+  themes: () => false,
+  chat: () => false,
+  "chat/server": (name) => name.startsWith("node:"),
+  ui: (name) => ["solid-js", "solid-js/web", "solid-js/store", "@kobalte/core", "clsx", "tailwind-merge", "class-variance-authority"].some((allowed) => name === allowed || (allowed === "@kobalte/core" && name.startsWith(`${allowed}/`))),
+  skills: (name) => name.startsWith("node:"),
+  root: () => false,
+};
+const internalAllowed: Record<Area, Area[]> = {
+  ai: ["ai"], themes: ["themes"], chat: ["chat"], "chat/server": ["chat", "chat/server", "ai"], ui: ["ui", "themes", "chat"], skills: ["skills"], root: ["ai"],
+};
+
+describe("module boundaries", () => {
+  it("keeps source imports within the allowed dependency matrix", () => {
+    for (const file of files) {
+      const area = areaOf(file);
+      for (const specifier of importsOf(file)) {
+        const target = resolveInternal(file, specifier);
+        if (target) {
+          expect(internalAllowed[area], `${relative(root, file)} -> ${specifier}`).toContain(target);
+          if (area === "ui" && (target === "themes" || target === "chat")) expect(specifier).toMatch(/\/(?:themes|chat)\/index\.js$/);
+          if (area === "root") expect(specifier).toBe("./ai/index.js");
+        } else {
+          expect(bareAllowed[area](specifier), `${relative(root, file)} -> ${specifier}`).toBe(true);
+        }
+      }
+    }
+  });
+
+  it("keeps server and skills bundles free of UI peer imports", () => {
+    const distRoot = resolve(root, "dist");
+    const distFiles = collect(distRoot, [".js", ".d.ts"]).filter(
+      (file) => !relative(distRoot, file).replaceAll("\\", "/").startsWith("ui/"),
+    );
+    let checkedJsFiles = 0;
+    let checkedDtsFiles = 0;
+    let checkedSkillsJsFiles = 0;
+    let checkedSkillsDtsFiles = 0;
+
+    for (const file of distFiles) {
+      const rel = relative(distRoot, file).replaceAll("\\", "/");
+      const isJs = file.endsWith(".js");
+      const isDts = file.endsWith(".d.ts");
+      if (isJs) checkedJsFiles += 1;
+      if (isDts) checkedDtsFiles += 1;
+
+      if (rel.startsWith("skills/")) {
+        if (isJs) checkedSkillsJsFiles += 1;
+        if (isDts) checkedSkillsDtsFiles += 1;
+        for (const specifier of importsOf(file)) {
+          expect(specifier, `${rel} -> ${specifier}`).not.toMatch(/^(?:solid-js|@kobalte)(?:\/|$)/);
+        }
+      } else {
+        const contents = readFileSync(file, "utf8");
+        expect(contents, rel).not.toMatch(/solid-js|@kobalte/);
+      }
+    }
+
+    expect(checkedJsFiles).toBeGreaterThan(0);
+    expect(checkedDtsFiles).toBeGreaterThan(0);
+    expect(checkedSkillsJsFiles).toBeGreaterThan(0);
+    expect(checkedSkillsDtsFiles).toBeGreaterThan(0);
+  });
+
+  it("extracts import type nodes and external module references", () => {
+    const sample = [
+      'import { a } from "solid-js";',
+      'export { b } from "@kobalte/core/dialog";',
+      'type Foo = import("./themes/index.js").ThemeId;',
+      'import legacy = require("solid-js/web");',
+      'const lazy = () => import("./chat/index.js");',
+      "export type { Foo };",
+      "export { a, legacy, lazy };",
+    ].join("\n");
+    expect(importsOfSource("sample.ts", sample)).toEqual([
+      "solid-js",
+      "@kobalte/core/dialog",
+      "./themes/index.js",
+      "solid-js/web",
+      "./chat/index.js",
+    ]);
+  });
+
+  it("extracts dynamic string/template, type-only, import-type, and side-effect imports while ignoring string literals", () => {
+    const sample = [
+      'import "solid-js/web";',
+      'import type { JSX } from "solid-js";',
+      'type Foo = import("@kobalte/core/dialog").DialogRootProps;',
+      'const lazyStr = () => import("./chat/index.js");',
+      "const lazyTpl = () => import(`solid-js`);",
+      'const docs = "import { x } from \\"solid-js\\"; import(\\"@kobalte/core\\")";',
+      "export type { Foo, JSX };",
+      "export { lazyStr, lazyTpl, docs };",
+    ].join("\n");
+    expect(importsOfSource("sample.ts", sample)).toEqual([
+      "solid-js/web",
+      "solid-js",
+      "@kobalte/core/dialog",
+      "./chat/index.js",
+      "solid-js",
+    ]);
+  });
+
+  it("keeps UI entrypoint imports externalized", () => {
+    const ui = readFileSync(resolve(root, "dist/ui/index.js"), "utf8");
+    expect(ui).toMatch(/from\s*["']pelen\/themes["']/);
+    expect(ui).toMatch(/from\s*["']pelen\/chat["']/);
+    expect(ui).not.toContain('localStorage.getItem("pelen-theme")');
+  });
+});

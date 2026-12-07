@@ -1,0 +1,406 @@
+import {
+  createMemo,
+  createSignal,
+  Match,
+  onCleanup,
+  Show,
+  Switch,
+  untrack,
+  type JSX,
+} from "solid-js";
+import type {
+  AiModelOverride,
+  AiSettingsSnapshot,
+} from "../../chat/index.js";
+import { cn } from "../cn.js";
+import { IconAlert } from "../icons.js";
+import { Alert, AlertDescription, AlertTitle } from "../primitives/alert.js";
+import { Badge } from "../primitives/badge.js";
+import { Button } from "../primitives/button.js";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "../primitives/card.js";
+import { Skeleton } from "../primitives/skeleton.js";
+import {
+  createAiSettings,
+  getAiSettingsErrorKind,
+  getAiSettingsInternalActions,
+  type AiSettingsController,
+  type AiSettingsErrorKind,
+} from "./create-ai-settings.js";
+import { ModelPicker } from "./model-picker.js";
+import { formatCooldownTime, ProviderStatusList } from "./provider-status-list.js";
+
+/** Props for {@link AiSettingsPanel}. */
+export interface AiSettingsPanelProps {
+  /** Controlled AI Settings Snapshot; when omitted, `endpoint` drives fetching. */
+  snapshot?: AiSettingsSnapshot;
+  /** AI Settings endpoint URL used when `snapshot` is omitted. */
+  endpoint?: string;
+  /** Custom `fetch` implementation passed to {@link createAiSettings} in endpoint mode. */
+  fetch?: typeof fetch;
+  /** Called when the user saves a Model Override (after the endpoint `PUT` in endpoint mode). */
+  onSaveOverride?: (o: AiModelOverride) => void | Promise<void>;
+  /** Called when the user resets to Deployment Defaults (after the endpoint `DELETE` in endpoint mode). */
+  onResetOverride?: () => void | Promise<void>;
+  /** Called when the user clicks Refresh (after the endpoint `GET` in endpoint mode). */
+  onRefresh?: () => void | Promise<void>;
+  /** Additional classes merged onto the root container. */
+  class?: string;
+}
+
+/**
+ * Lothendil-inspired AI Settings panel displaying the Active AI Model, a {@link ModelPicker},
+ * and a {@link ProviderStatusList}. Supports controlled `snapshot` mode and self-managed `endpoint` mode.
+ */
+export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
+  const [controlledSaving, setControlledSaving] = createSignal(false);
+  const [controlledRefreshing, setControlledRefreshing] = createSignal(false);
+  const [controlledError, setControlledError] = createSignal<AiSettingsErrorKind | null>(null);
+  const [endpointCallbackError, setEndpointCallbackError] = createSignal<{
+    ctrl: AiSettingsController;
+    kind: AiSettingsErrorKind;
+  } | null>(null);
+  let endpointCallbackSeq = 0;
+
+  const controller = createMemo<AiSettingsController | undefined>(() => {
+    const endpoint = props.snapshot === undefined ? props.endpoint : undefined;
+    if (endpoint === undefined) {
+      return undefined;
+    }
+    const fetchFn = props.fetch;
+    return untrack(() => {
+      const ctrl = createAiSettings({
+        endpoint,
+        ...(fetchFn !== undefined ? { fetch: fetchFn } : {}),
+      });
+      void ctrl.refresh();
+      return ctrl;
+    });
+  });
+
+  let disposed = false;
+  onCleanup(() => {
+    disposed = true;
+  });
+
+  const activeSnapshot = (): AiSettingsSnapshot | undefined =>
+    props.snapshot ?? controller()?.snapshot();
+  const isLoading = (): boolean => controller()?.loading() ?? controlledRefreshing();
+  const isSaving = (): boolean => controller()?.saving() ?? controlledSaving();
+  const activeEndpointCallbackError = (): AiSettingsErrorKind | undefined => {
+    const ctrl = controller();
+    const err = endpointCallbackError();
+    return ctrl && err?.ctrl === ctrl ? err.kind : undefined;
+  };
+  const hasError = (): boolean => {
+    const ctrl = controller();
+    return ctrl
+      ? ctrl.error() || activeEndpointCallbackError() !== undefined
+      : controlledError() !== null;
+  };
+  const errorKind = (): AiSettingsErrorKind | undefined => {
+    const ctrl = controller();
+    if (ctrl) {
+      return ctrl.error() ? getAiSettingsErrorKind(ctrl) : activeEndpointCallbackError();
+    }
+    return controlledError() ?? undefined;
+  };
+
+  const runControlledAction = async (
+    isBusy: () => boolean,
+    setBusy: (value: boolean) => void,
+    failureKind: AiSettingsErrorKind,
+    fn: (() => void | Promise<void>) | undefined,
+  ): Promise<void> => {
+    if (disposed || isBusy() || !fn) {
+      return;
+    }
+    setBusy(true);
+    setControlledError(null);
+    try {
+      await fn();
+    } catch {
+      if (!disposed) {
+        setControlledError(failureKind);
+      }
+    } finally {
+      if (!disposed) {
+        setBusy(false);
+      }
+    }
+  };
+
+  const runEndpointAction = async (
+    ctrl: AiSettingsController,
+    request: (actions: NonNullable<ReturnType<typeof getAiSettingsInternalActions>>) => Promise<boolean>,
+    failureKind: AiSettingsErrorKind,
+    onSuccess: (() => void | Promise<void>) | undefined,
+  ): Promise<void> => {
+    const actions = getAiSettingsInternalActions(ctrl);
+    if (!actions) {
+      return;
+    }
+    endpointCallbackSeq += 1;
+    setEndpointCallbackError(null);
+    const ok = await request(actions);
+    if (ok && !disposed && controller() === ctrl && onSuccess) {
+      const callbackSeq = ++endpointCallbackSeq;
+      try {
+        await onSuccess();
+      } catch {
+        if (!disposed && controller() === ctrl && callbackSeq === endpointCallbackSeq) {
+          setEndpointCallbackError({ ctrl, kind: failureKind });
+        }
+      }
+    }
+  };
+
+  const handleSave = async (override: AiModelOverride): Promise<void> => {
+    const ctrl = controller();
+    if (ctrl) {
+      await runEndpointAction(
+        ctrl,
+        (actions) => actions.save(override),
+        "mutate",
+        props.onSaveOverride ? () => props.onSaveOverride?.(override) : undefined,
+      );
+      return;
+    }
+    const onSave = props.onSaveOverride;
+    await runControlledAction(
+      controlledSaving,
+      setControlledSaving,
+      "mutate",
+      onSave ? () => onSave(override) : undefined,
+    );
+  };
+
+  const handleReset = async (): Promise<void> => {
+    const ctrl = controller();
+    if (ctrl) {
+      await runEndpointAction(ctrl, (actions) => actions.reset(), "mutate", props.onResetOverride);
+      return;
+    }
+    await runControlledAction(
+      controlledSaving,
+      setControlledSaving,
+      "mutate",
+      props.onResetOverride,
+    );
+  };
+
+  const handleRefresh = async (): Promise<void> => {
+    const ctrl = controller();
+    if (ctrl) {
+      await runEndpointAction(ctrl, (actions) => actions.refresh(), "load", props.onRefresh);
+      return;
+    }
+    await runControlledAction(
+      controlledRefreshing,
+      setControlledRefreshing,
+      "load",
+      props.onRefresh,
+    );
+  };
+
+  const refreshHandler = (): (() => Promise<void>) | undefined => {
+    if (!controller() && !props.onRefresh) {
+      return undefined;
+    }
+    return handleRefresh;
+  };
+
+  return (
+    <div class={cn("grid gap-6", props.class)}>
+      <Switch>
+        <Match when={activeSnapshot()}>
+          {(snap) => {
+            const effectiveStatus = (): AiSettingsSnapshot["effectiveStatus"] =>
+              snap().effectiveStatus ?? (snap().effective
+                ? snap().providers.find((provider) => provider.id === snap().effective?.provider)
+                : undefined);
+
+            const isEffectiveUnavailable = (): boolean => {
+              if (snap().effective === null) {
+                return true;
+              }
+              const provider = effectiveStatus();
+              return provider !== undefined && provider.state !== "ready";
+            };
+
+            return (
+              <>
+                <Show when={hasError()}>
+                  <Show
+                    when={errorKind() === "load"}
+                    fallback={
+                      <Alert variant="destructive">
+                        <IconAlert size={16} />
+                        <AlertTitle>Could not update AI settings.</AlertTitle>
+                        <AlertDescription>Please try again.</AlertDescription>
+                      </Alert>
+                    }
+                  >
+                    <Alert variant="destructive">
+                      <IconAlert size={16} />
+                      <AlertTitle>Could not load AI settings.</AlertTitle>
+                      <AlertDescription class="flex flex-wrap items-center justify-between gap-3">
+                        <span>Check your connection and try again.</span>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void handleRefresh()}
+                        >
+                          Try again
+                        </Button>
+                      </AlertDescription>
+                    </Alert>
+                  </Show>
+                </Show>
+
+                <Card>
+                  <CardHeader>
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <CardTitle>Active AI Model</CardTitle>
+                      <Badge variant={snap().source === "override" ? "default" : "secondary"}>
+                        {snap().source === "override" ? "Model Override" : "Deployment Defaults"}
+                      </Badge>
+                    </div>
+                    <CardDescription>
+                      Effective provider and model currently serving AI requests.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent class="flex flex-col gap-3">
+                    <div class="font-mono text-sm text-foreground">
+                      {snap().effective !== null
+                        ? `${snap().effective!.provider} / ${snap().effective!.model}`
+                        : "No active model"}
+                    </div>
+
+                    <Show when={snap().ladder.length > 0}>
+                      <div class="text-xs text-muted-foreground">
+                        <span class="font-medium text-foreground">Fallback ladder: </span>
+                        <span>{snap().ladder.join(" → ")}</span>
+                      </div>
+                    </Show>
+
+                    <Show when={isEffectiveUnavailable()}>
+                      <Alert variant="destructive" class="border-warning/50 text-warning">
+                        <IconAlert size={16} />
+                        <AlertTitle>Active model unavailable</AlertTitle>
+                        <AlertDescription>
+                          <Show
+                            when={snap().effective !== null || effectiveStatus() !== undefined}
+                            fallback="No active model is configured and the effective route is currently unavailable."
+                          >
+                            The active model is currently unavailable
+                            <Show when={effectiveStatus()?.cooldownUntil}>
+                              {(until) => (
+                                <>
+                                  {" until "}
+                                  <time datetime={until()}>{formatCooldownTime(until())}</time>
+                                </>
+                              )}
+                            </Show>
+                            .
+                          </Show>
+                        </AlertDescription>
+                      </Alert>
+                    </Show>
+                  </CardContent>
+                </Card>
+
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Choose a model</CardTitle>
+                    <CardDescription>
+                      Select a curated quick pick or search the allowed model catalog.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <ModelPicker
+                      catalog={snap().catalog}
+                      quickPicks={snap().quickPicks}
+                      current={snap().override}
+                      source={snap().source}
+                      saving={isSaving()}
+                      onSave={handleSave}
+                      onReset={handleReset}
+                    />
+                  </CardContent>
+                </Card>
+
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Providers</CardTitle>
+                    <CardDescription>
+                      Provider availability in fallback ladder order.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <ProviderStatusList
+                      providers={snap().providers}
+                      ladder={snap().ladder}
+                      refreshing={isLoading()}
+                      onRefresh={refreshHandler()}
+                    />
+                  </CardContent>
+                </Card>
+              </>
+            );
+          }}
+        </Match>
+
+        <Match when={isLoading()}>
+          <Card>
+            <CardHeader>
+              <Skeleton data-slot="skeleton" class="h-5 w-40" />
+              <Skeleton data-slot="skeleton" class="h-4 w-64" />
+            </CardHeader>
+            <CardContent class="flex flex-col gap-3">
+              <Skeleton data-slot="skeleton" class="h-5 w-48" />
+              <Skeleton data-slot="skeleton" class="h-4 w-72" />
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader>
+              <Skeleton data-slot="skeleton" class="h-5 w-36" />
+            </CardHeader>
+            <CardContent class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <Skeleton data-slot="skeleton" class="h-24 w-full" />
+              <Skeleton data-slot="skeleton" class="h-24 w-full" />
+              <Skeleton data-slot="skeleton" class="h-24 w-full" />
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader>
+              <Skeleton data-slot="skeleton" class="h-5 w-28" />
+            </CardHeader>
+            <CardContent class="flex flex-col gap-2">
+              <Skeleton data-slot="skeleton" class="h-10 w-full" />
+              <Skeleton data-slot="skeleton" class="h-10 w-full" />
+            </CardContent>
+          </Card>
+        </Match>
+
+        <Match when={hasError()}>
+          <Alert variant="destructive">
+            <IconAlert size={16} />
+            <AlertTitle>Could not load AI settings.</AlertTitle>
+            <AlertDescription class="flex flex-wrap items-center justify-between gap-3">
+              <span>Check your connection and try again.</span>
+              <Button variant="outline" size="sm" onClick={() => void handleRefresh()}>
+                Try again
+              </Button>
+            </AlertDescription>
+          </Alert>
+        </Match>
+      </Switch>
+    </div>
+  );
+}

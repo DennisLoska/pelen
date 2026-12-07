@@ -1,0 +1,116 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`public package API > exports stable entrypoint surfaces 1`] = `
+[
+  "KERF_USER_AGENT",
+  "KERF_VERSION",
+  "KerfError",
+  "ModelNotAllowedError",
+  "PELEN_USER_AGENT",
+  "PELEN_VERSION",
+  "PelenError",
+  "RoutesExhaustedError",
+  "anthropic",
+  "createRouter",
+  "custom",
+  "fileCooldownStore",
+  "kerf",
+  "lmstudio",
+  "memoryCooldownStore",
+  "openai",
+  "openaiCompatible",
+  "opencodeGo",
+  "pelen",
+]
+`;
+
+exports[`public package API > exports stable entrypoint surfaces 2`] = `
+[
+  "KERF_USER_AGENT",
+  "KERF_VERSION",
+  "KerfError",
+  "ModelNotAllowedError",
+  "PELEN_USER_AGENT",
+  "PELEN_VERSION",
+  "PelenError",
+  "RoutesExhaustedError",
+  "anthropic",
+  "createRouter",
+  "custom",
+  "fileCooldownStore",
+  "kerf",
+  "lmstudio",
+  "memoryCooldownStore",
+  "openai",
+  "openaiCompatible",
+  "opencodeGo",
+  "pelen",
+]
+`;
+
+exports[`public package API > exports stable entrypoint surfaces 3`] = `
+[
+  "CHART_TOKENS",
+  "DEFAULT_THEME_STORAGE_KEY",
+  "PALETTES",
+  "SEMANTIC_TOKENS",
+  "THEMES",
+  "THEME_IDS",
+  "THEME_INLINE_SCRIPT",
+  "TYPOGRAPHY",
+  "getTheme",
+  "initTheme",
+  "isThemePreference",
+  "normalizeThemeValue",
+  "resolveTheme",
+  "setTheme",
+  "subscribeTheme",
+  "themeInlineScript",
+]
+`;
+
+exports[`public package API > exports stable entrypoint surfaces 4`] = `
+[
+  "CHAT_ERROR_CODES",
+  "CHAT_PROTOCOL_HEADER",
+  "CHAT_PROTOCOL_VERSION",
+  "SSE_HEARTBEAT",
+  "createSSEParser",
+  "encodeSSE",
+  "initialChatState",
+  "isChatEvent",
+  "messageText",
+  "parseChatEvent",
+  "reduceChat",
+  "scriptedReply",
+  "scriptedTransport",
+  "sseTransport",
+  "streamChat",
+]
+`;
+
+exports[`public package API > exports stable entrypoint surfaces 5`] = `
+[
+  "ChatSessionNotFoundError",
+  "SAFE_CHAT_ERROR_MESSAGES",
+  "buildAiSettingsSnapshot",
+  "createAiSettingsHandler",
+  "createChatHandler",
+  "createHonoChatRoute",
+  "createSSEResponse",
+  "defaultRouterStreamAdapter",
+  "isAbortError",
+  "memorySessionStore",
+  "runToolLoop",
+  "sanitizeChatError",
+  "toChatError",
+]
+`;
+
+exports[`public package API > exports stable entrypoint surfaces 6`] = `
+[
+  "PELEN_SKILLS",
+  "getSkill",
+  "listSkills",
+]
+`;

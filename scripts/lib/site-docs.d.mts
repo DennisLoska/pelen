@@ -1,0 +1,46 @@
+export interface ApiProp {
+  name: string;
+  type: string;
+  required: boolean;
+  description: string;
+  default?: string;
+}
+export type ApiJson = Record<string, { props: ApiProp[] }>;
+export interface ComponentEntry {
+  slug: string;
+  name: string;
+  export: string;
+  category: "primitives" | "layout" | "chat" | "ai";
+  description: string;
+  usage: string;
+  propsInterface: string;
+}
+export interface DocPage {
+  slug: string;
+  title: string;
+  summary: string;
+  markdown: string;
+}
+export interface SkillDoc {
+  name: string;
+  description: string;
+  content: string;
+}
+export declare const LLMS_SEPARATOR: string;
+export function extractApi(entryFile: string): ApiJson;
+export function siteRoutes(components: ComponentEntry[]): string[];
+export function buildLlmsTxt(o: {
+  baseUrl: string;
+  docs: DocPage[];
+  components: ComponentEntry[];
+  skills: SkillDoc[];
+}): string;
+export function buildLlmsFull(o: {
+  docs: DocPage[];
+  components: ComponentEntry[];
+  api: ApiJson;
+  skills: SkillDoc[];
+}): string;
+export function renderComponentMarkdown(entry: ComponentEntry, api: ApiJson): string;
+export function escapeTableCell(text: string): string;
+export function codeCell(text: string): string;

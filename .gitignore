@@ -6,3 +6,9 @@ coverage/
 *.tsbuildinfo
 .DS_Store
 *.tgz
+site/dist/
+site/generated/
+
+demo/.env
+demo/node_modules/
+demo/dist/

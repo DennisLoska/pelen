@@ -1,0 +1,118 @@
+import { For, Show, type JSX } from "solid-js";
+import { cn } from "../cn.js";
+import { IconAlert, IconPaperclip, IconX } from "../icons.js";
+import { Spinner } from "../primitives/spinner.js";
+
+/** A file queued in the Chat Composer, shown in the {@link AttachmentStrip}. */
+export interface ComposerAttachment {
+  id: string;
+  name: string;
+  /** Size in bytes. */
+  size: number;
+  mimeType: string;
+  status: "queued" | "uploading" | "ready" | "error";
+  /** Optional thumbnail URL (`blob:`, `data:image/…`, `http(s):`) for image attachments. */
+  previewUrl?: string;
+}
+
+/** Props for {@link AttachmentStrip}. */
+export interface AttachmentStripProps {
+  /** Attachments to render as removable pills, in display order. */
+  attachments: ComposerAttachment[];
+  /** Called with the attachment id when its remove button is pressed; omit to hide remove buttons. */
+  onRemove?: (id: string) => void;
+  /** Additional classes merged onto the root element. */
+  class?: string;
+}
+
+/** Formats a byte count as a short human-readable size (e.g. `1.0 KB`). */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) {
+    return "";
+  }
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(1)} ${units[unit]}`;
+}
+
+/** Only image previews from local object URLs, inline images or http(s) are rendered. */
+function safePreviewUrl(url: string | undefined, mimeType: string): string | undefined {
+  if (url === undefined || !mimeType.startsWith("image/")) {
+    return undefined;
+  }
+  const trimmed = url.trim();
+  if (/^(?:blob:|https?:\/\/|data:image\/(?:png|jpe?g|gif|webp|avif);)/i.test(trimmed)) {
+    return trimmed;
+  }
+  return undefined;
+}
+
+const STATUS_TEXT: Record<ComposerAttachment["status"], string> = {
+  queued: "Queued",
+  uploading: "Uploading",
+  ready: "Ready",
+  error: "Upload failed",
+};
+
+/** Horizontal list of attachment chips with size, status and optional remove buttons. */
+export function AttachmentStrip(props: AttachmentStripProps): JSX.Element {
+  return (
+    <ul class={cn("flex flex-wrap gap-1.5 px-1 pb-1.5", props.class)} aria-label="Attachments">
+      <For each={props.attachments}>
+        {(att) => {
+          const preview = () => safePreviewUrl(att.previewUrl, att.mimeType);
+          return (
+            <li
+              class={cn(
+                "flex max-w-[220px] items-center gap-1.5 rounded-lg border border-border bg-muted px-2 py-1 text-xs",
+                att.status === "error" && "border-destructive/50 text-destructive",
+              )}
+              data-status={att.status}
+            >
+              <Show
+                when={preview()}
+                fallback={
+                  <Show when={att.status === "error"} fallback={<IconPaperclip size={12} />}>
+                    <IconAlert size={12} />
+                  </Show>
+                }
+              >
+                {(src) => <img src={src()} alt="" class="size-6 shrink-0 rounded object-cover" />}
+              </Show>
+              <span class="min-w-0 truncate" title={att.name}>
+                {att.name}
+              </span>
+              <span class="shrink-0 text-muted-foreground">{formatBytes(att.size)}</span>
+              <Show
+                when={att.status === "queued" || att.status === "uploading"}
+                fallback={<span class="sr-only">{STATUS_TEXT[att.status]}</span>}
+              >
+                <Spinner size={10} label={STATUS_TEXT[att.status]} />
+              </Show>
+              <Show when={props.onRemove}>
+                {(onRemove) => (
+                  <button
+                    type="button"
+                    aria-label={`Remove ${att.name}`}
+                    onClick={() => onRemove()(att.id)}
+                    class="ml-0.5 rounded-sm p-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <IconX size={10} />
+                  </button>
+                )}
+              </Show>
+            </li>
+          );
+        }}
+      </For>
+    </ul>
+  );
+}

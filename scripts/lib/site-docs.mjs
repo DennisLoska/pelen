@@ -1,0 +1,300 @@
+// @ts-check
+// Pure helpers behind the GitHub Pages docs site build:
+//   - extractApi: reads public `pelen/ui` props interfaces via the TypeScript compiler API.
+//   - siteRoutes: lists every SPA route that needs a static `index.html` copy.
+//   - buildLlmsTxt / buildLlmsFull / renderComponentMarkdown: LLM-friendly Markdown output.
+import { relative, resolve, sep } from "node:path";
+import ts from "typescript";
+
+/** @typedef {import("./site-docs.d.mts").ApiProp} ApiProp */
+/** @typedef {import("./site-docs.d.mts").ApiJson} ApiJson */
+/** @typedef {import("./site-docs.d.mts").ComponentEntry} ComponentEntry */
+/** @typedef {import("./site-docs.d.mts").DocPage} DocPage */
+/** @typedef {import("./site-docs.d.mts").SkillDoc} SkillDoc */
+
+export const LLMS_SEPARATOR = "\n\n---\n\n";
+
+/**
+ * Returns `true` when `fileName` lives inside `directory` (or is the directory itself).
+ * @param {string} directory
+ * @param {string} fileName
+ */
+function isInside(directory, fileName) {
+  const rel = relative(directory, resolve(fileName));
+  return rel === "" || (!rel.startsWith("..") && !rel.startsWith(sep) && !/^[A-Za-z]:/.test(rel));
+}
+
+/**
+ * Text of the first `@default` JSDoc tag on a property symbol, if any.
+ * @param {ts.Symbol} symbol
+ * @param {ts.TypeChecker} checker
+ * @returns {string | undefined}
+ */
+function defaultTagOf(symbol, checker) {
+  for (const tag of symbol.getJsDocTags(checker)) {
+    if (tag.name !== "default") continue;
+    const text = ts.displayPartsToString(tag.text).trim();
+    if (text !== "") return text;
+  }
+  return undefined;
+}
+
+/**
+ * Extracts every exported `*Props` interface (or type alias) of a `pelen/ui` entry file,
+ * keeping only properties declared under `src/ui/` (inherited DOM/JSX attributes are dropped).
+ * @param {string} entryFile
+ * @returns {ApiJson}
+ */
+export function extractApi(entryFile) {
+  const entry = resolve(entryFile);
+  const program = ts.createProgram([entry], {
+    jsx: ts.JsxEmit.Preserve,
+    jsxImportSource: "solid-js",
+    module: ts.ModuleKind.NodeNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext,
+    target: ts.ScriptTarget.ES2022,
+    strict: true,
+    skipLibCheck: true,
+    noEmit: true,
+  });
+  const checker = program.getTypeChecker();
+  const source = program.getSourceFile(entry);
+  if (!source) throw new Error(`extractApi: cannot read ${entryFile}`);
+  const moduleSymbol = checker.getSymbolAtLocation(source);
+  if (!moduleSymbol) throw new Error(`extractApi: ${entryFile} is not a module`);
+
+  // `<repo>/src/ui/` relative to `<repo>/src/ui/index.ts`.
+  const uiDirectory = resolve(entry, "..");
+
+  /** @type {ApiJson} */
+  const api = {};
+  const exported = checker
+    .getExportsOfModule(moduleSymbol)
+    .filter((symbol) => symbol.getName().endsWith("Props"))
+    .sort((a, b) => a.getName().localeCompare(b.getName()));
+
+  for (const exportSymbol of exported) {
+    const symbol =
+      exportSymbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exportSymbol) : exportSymbol;
+    if (!(symbol.flags & (ts.SymbolFlags.Interface | ts.SymbolFlags.TypeAlias))) continue;
+
+    const type = checker.getDeclaredTypeOfSymbol(symbol);
+    /** @type {ApiProp[]} */
+    const props = [];
+    for (const property of checker.getPropertiesOfType(type)) {
+      const declarations = property.getDeclarations() ?? [];
+      if (declarations.length === 0) continue;
+      if (!declarations.every((decl) => isInside(uiDirectory, decl.getSourceFile().fileName))) continue;
+      const declaration = /** @type {ts.Declaration} */ (declarations[0]);
+      /** @type {ApiProp} */
+      const prop = {
+        name: property.getName(),
+        type: checker.typeToString(
+          checker.getTypeOfSymbolAtLocation(property, declaration),
+          undefined,
+          ts.TypeFormatFlags.NoTruncation | ts.TypeFormatFlags.UseAliasDefinedOutsideCurrentScope,
+        ),
+        required: !(property.flags & ts.SymbolFlags.Optional),
+        description: ts.displayPartsToString(property.getDocumentationComment(checker)).trim(),
+      };
+      const defaultValue = defaultTagOf(property, checker);
+      if (defaultValue !== undefined) prop.default = defaultValue;
+      props.push(prop);
+    }
+    api[exportSymbol.getName()] = { props };
+  }
+  return api;
+}
+
+/**
+ * Every SPA route, fixed docs pages first, then one route per component.
+ * @param {ComponentEntry[]} components
+ * @returns {string[]}
+ */
+export function siteRoutes(components) {
+  return [
+    "/",
+    "/getting-started",
+    "/themes",
+    "/ai",
+    "/chat",
+    "/components",
+    "/skills",
+    ...components.map((component) => `/components/${component.slug}`),
+  ];
+}
+
+/**
+ * Normalizes a base URL so joining with a relative path never yields double slashes.
+ * @param {string} baseUrl
+ */
+function withTrailingSlash(baseUrl) {
+  return baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
+}
+
+/**
+ * @param {string} baseUrl
+ * @param {string} path
+ */
+function joinUrl(baseUrl, path) {
+  return `${withTrailingSlash(baseUrl)}${path.replace(/^\/+/, "")}`;
+}
+
+/**
+ * Collapses whitespace so one-line link descriptions stay on one line.
+ * @param {string} text
+ */
+function oneLine(text) {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Builds the concise `/llms.txt` index (https://llmstxt.org).
+ * @param {{ baseUrl: string; docs: DocPage[]; components: ComponentEntry[]; skills: SkillDoc[] }} options
+ * @returns {string}
+ */
+export function buildLlmsTxt({ baseUrl, docs, components, skills }) {
+  const lines = [
+    "# pelen",
+    "",
+    "> Opinionated full-stack TypeScript + SolidJS kit for AI-enabled web apps: quota-aware LLM router (`pelen/ai`), themes (`pelen/themes`), streaming chat protocol and server handler (`pelen/chat`, `pelen/chat/server`), SolidJS UI kit (`pelen/ui`), and agent skills (`pelen/skills`).",
+    "",
+    `Every page below is plain Markdown. The complete documentation in one file lives at ${joinUrl(baseUrl, "llms-full.txt")}.`,
+    "",
+    "## Docs",
+    "",
+    ...docs.map((doc) => {
+      const summary = oneLine(doc.summary);
+      return `- [${oneLine(doc.title)}](${joinUrl(baseUrl, `docs/${doc.slug}.md`)})${summary ? `: ${summary}` : ""}`;
+    }),
+    "",
+    "## Components",
+    "",
+    ...components.map(
+      (component) =>
+        `- [${component.name}](${joinUrl(baseUrl, `docs/components/${component.slug}.md`)}): ${oneLine(component.description)}`,
+    ),
+    "",
+    "## Skills",
+    "",
+    ...skills.map(
+      (skill) => `- [${skill.name}](${joinUrl(baseUrl, `skills/${skill.name}.md`)}): ${oneLine(skill.description)}`,
+    ),
+    "",
+    "## Optional",
+    "",
+    `- [All skills bundle](${joinUrl(baseUrl, "skills/pelen-skills.md")}): every pelen agent skill in one Markdown file`,
+    `- [Full documentation](${joinUrl(baseUrl, "llms-full.txt")}): every docs page, component page, and skill`,
+    "",
+  ];
+  return lines.join("\n");
+}
+
+/**
+ * Builds the single-file `/llms-full.txt` dump.
+ * @param {{ docs: DocPage[]; components: ComponentEntry[]; api: ApiJson; skills: SkillDoc[] }} options
+ * @returns {string}
+ */
+export function buildLlmsFull({ docs, components, api, skills }) {
+  const sections = [
+    ...docs.map((doc) => doc.markdown.trim()),
+    ...components.map((component) => renderComponentMarkdown(component, api).trim()),
+    ...skills.map((skill) => skill.content.trim()),
+  ];
+  return `${sections.join(LLMS_SEPARATOR)}\n`;
+}
+
+/**
+ * Escapes text for a single Markdown table cell: pipes, newlines, and backticks
+ * (the cell content is wrapped in a code span by the caller when needed).
+ * @param {string} text
+ */
+export function escapeTableCell(text) {
+  return text
+    .replace(/\\/g, "\\\\")
+    .replace(/\|/g, "\\|")
+    .replace(/\r?\n+/g, " ")
+    .trim();
+}
+
+/** @type {Record<string, string>} */
+const HTML_CODE_ENTITIES = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  "|": "&#124;",
+  "\\": "&#92;",
+  "`": "&#96;",
+  "*": "&#42;",
+  "_": "&#95;",
+  "~": "&#126;",
+  "[": "&#91;",
+  "]": "&#93;",
+  "!": "&#33;",
+  ":": "&#58;",
+  ".": "&#46;",
+  "@": "&#64;",
+};
+
+/**
+ * Wraps `text` in a code span that is safe inside a GFM table cell even when it contains
+ * backticks, pipes, or backslashes immediately before pipes.
+ * @param {string} text
+ */
+export function codeCell(text) {
+  const clean = text.replace(/\r?\n+/g, " ").trim();
+  if (clean === "") return "";
+  // GFM table cell splitting unescapes `\|` before code-span parsing, so a backtick span
+  // cannot represent an odd number of literal backslashes immediately before `|` without
+  // splitting the cell or altering the backslash count. Use an entity-escaped `<code>` span.
+  if (/(?:^|[^\\])(?:\\\\)*\\\|/.test(clean)) {
+    return `<code>${clean.replace(/[&<>|\\`*_~[\]!:.@]/g, (ch) => HTML_CODE_ENTITIES[ch] ?? ch)}</code>`;
+  }
+  const escaped = clean.replace(/\|/g, "\\|");
+  const longestRun = Math.max(0, ...Array.from(escaped.matchAll(/`+/g), (m) => m[0].length));
+  const fence = "`".repeat(longestRun + 1);
+  const pad = escaped.startsWith("`") || escaped.endsWith("`") ? " " : "";
+  return `${fence}${pad}${escaped}${pad}${fence}`;
+}
+
+/**
+ * Renders one component docs page as Markdown (used for `/docs/components/<slug>.md`).
+ * @param {ComponentEntry} entry
+ * @param {ApiJson} api
+ * @returns {string}
+ */
+export function renderComponentMarkdown(entry, api) {
+  const props = api[entry.propsInterface]?.props ?? [];
+  const lines = [
+    `# ${entry.name}`,
+    "",
+    entry.description.trim(),
+    "",
+    `- Import: \`import { ${entry.export} } from "pelen/ui";\``,
+    `- Category: ${entry.category}`,
+    `- Props interface: \`${entry.propsInterface}\``,
+    "",
+    "## Usage",
+    "",
+    "```tsx",
+    entry.usage.trim(),
+    "```",
+    "",
+    "## Props",
+    "",
+  ];
+  if (props.length === 0) {
+    lines.push(`\`${entry.propsInterface}\` declares no component-specific props.`);
+  } else {
+    lines.push("| Prop | Type | Default | Description |", "| --- | --- | --- | --- |");
+    for (const prop of props) {
+      const name = `${codeCell(prop.name)}${prop.required ? " (required)" : ""}`;
+      const defaultValue = prop.default === undefined ? "—" : codeCell(prop.default);
+      lines.push(
+        `| ${name} | ${codeCell(prop.type)} | ${defaultValue} | ${escapeTableCell(prop.description) || "—"} |`,
+      );
+    }
+  }
+  lines.push("");
+  return lines.join("\n");
+}

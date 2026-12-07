@@ -8,11 +8,13 @@ import {
   anthropic,
   createRouter,
   fileCooldownStore,
+  KerfError,
   openai,
   opencodeGo,
-} from "../../src/index.js";
-import type { StreamEvent } from "../../src/index.js";
-import { createRecordingFetch, sseData } from "../helpers/fetch.js";
+  PelenError,
+} from "../../src/ai/index.js";
+import type { StreamEvent } from "../../src/ai/index.js";
+import { createRecordingFetch, sseData } from "../ai/helpers/fetch.js";
 
 const OPENCODE_KEY = "ocg-telos-key";
 const OPENAI_KEY = "oai-telos-key";
@@ -83,7 +85,7 @@ describe("consumer contract: telos", () => {
   const tempDirs: string[] = [];
 
   async function createCooldownPath(): Promise<string> {
-    const dir = await mkdtemp(join(tmpdir(), "kerf-telos-"));
+    const dir = await mkdtemp(join(tmpdir(), "pelen-telos-"));
     tempDirs.push(dir);
     return join(dir, "cooldowns.json");
   }
@@ -389,6 +391,7 @@ describe("consumer contract: telos", () => {
     expect(recording.requests[1]?.headers["x-api-key"]).toBe(ANTHROPIC_KEY);
     expect(recording.requests[2]?.url).toBe("https://api.anthropic.com/v1/messages");
     expect(recording.requests[2]?.headers["x-api-key"]).toBe(ANTHROPIC_KEY);
+    expect(new PelenError("rate_limited")).toBeInstanceOf(KerfError);
     recording.assertExhausted();
   });
 });

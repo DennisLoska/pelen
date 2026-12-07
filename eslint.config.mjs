@@ -4,7 +4,15 @@ import tseslint from "typescript-eslint";
 
 export default defineConfig(
   {
-    ignores: ["dist/", "coverage/", "node_modules/"],
+    ignores: [
+      "dist/",
+      "coverage/",
+      "node_modules/",
+      "site/dist/**",
+      "site/generated/**",
+      "demo/dist/**",
+      "demo/node_modules/**",
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
@@ -15,6 +23,22 @@ export default defineConfig(
         console: "readonly",
         process: "readonly",
       },
+    },
+  },
+  {
+    files: ["site/**/*.{ts,tsx}", "demo/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              regex: "^(\\.\\./)+src(/|$)",
+              message: "site/ and demo/ must import public pelen/* specifiers only.",
+            },
+          ],
+        },
+      ],
     },
   },
 );

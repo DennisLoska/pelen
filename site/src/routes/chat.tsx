@@ -1,0 +1,4 @@
+import markdown from "../../content/chat.md?raw";
+import { DocPage } from "../docs/doc-page";
+import { DemoChatPanel } from "../registry/previews";
+export function Chat() { return <DocPage markdown={markdown} docPath="docs/chat.md" eyebrow="Entry Point · pelen/chat"><DemoChatPanel /></DocPage>; }

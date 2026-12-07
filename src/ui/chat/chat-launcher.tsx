@@ -1,0 +1,64 @@
+import { createEffect, on, onCleanup, Show, type JSX } from "solid-js";
+import { cn } from "../cn.js";
+import { IconMessage } from "../icons.js";
+
+/** Props for {@link ChatLauncher}. */
+export interface ChatLauncherProps {
+  /** Whether the chat surface it opens is currently open; the launcher hides while open. */
+  open: boolean;
+  /** Called when the launcher is pressed. */
+  onOpen: () => void;
+  /** Hides the launcher regardless of `open` (for example on the full-page chat route). */
+  hidden?: boolean;
+  /** Accessible name of the button. @default "Open assistant" */
+  label?: string;
+  /** Additional classes merged onto the button. */
+  class?: string;
+}
+
+/**
+ * Floating round button in the bottom-right corner that opens the chat.
+ * It hides while the chat is open and takes focus back when the chat closes.
+ */
+export function ChatLauncher(props: ChatLauncherProps): JSX.Element {
+  let disposed = false;
+  let buttonEl: HTMLButtonElement | undefined;
+  onCleanup(() => {
+    disposed = true;
+  });
+
+  // Created once and re-inserted, so focus returns to the same element the user pressed.
+  const button = (
+    <button
+      ref={(el) => (buttonEl = el)}
+      type="button"
+      aria-label={props.label ?? "Open assistant"}
+      onClick={() => props.onOpen()}
+      class={cn(
+        "fixed right-4 bottom-4 z-40 inline-flex size-12 items-center justify-center rounded-full shadow-lg",
+        "bg-primary text-primary-foreground transition-transform hover:scale-105 hover:bg-primary/90",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+        props.class,
+      )}
+    >
+      <IconMessage size={22} />
+    </button>
+  );
+
+  createEffect(
+    on(
+      () => props.open,
+      (open, prev) => {
+        if (prev === true && !open && !props.hidden) {
+          queueMicrotask(() => {
+            if (!disposed && !props.open) {
+              buttonEl?.focus();
+            }
+          });
+        }
+      },
+    ),
+  );
+
+  return <Show when={!props.open && !props.hidden}>{button}</Show>;
+}

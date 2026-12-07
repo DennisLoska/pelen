@@ -1,0 +1,523 @@
+import { describe, expect, it, vi } from "vitest";
+import { custom, memoryCooldownStore, pelen } from "../../../src/ai/index.js";
+import type { Catalog, Router, RouterStatus, Transport } from "../../../src/ai/types.js";
+import type { AiModelOverride, AiQuickPick, AiSettingsSnapshot } from "../../../src/chat/protocol.js";
+import { buildAiSettingsSnapshot, createAiSettingsHandler } from "../../../src/chat/server/ai-settings.js";
+
+const ready = { provider: "openai", configured: true, defaultModel: "gpt-x", cooldowns: [], health: "ready" } as const;
+const cooling = {
+  provider: "anthropic", configured: true, defaultModel: "claude-x",
+  cooldowns: [{ key: "anthropic", provider: "anthropic", until: Date.parse("2025-01-02T03:04:05.000Z"), reason: "rate_limited" as const }],
+  health: "unknown" as const,
+};
+const unconfigured = { provider: "local", configured: false, defaultModel: "local-x", cooldowns: [], health: "unknown" } as const;
+const status: RouterStatus = { providers: [ready, cooling, unconfigured] };
+const catalog: Catalog = {
+  models: [
+    { provider: "openai", id: "gpt-x", name: "GPT X", allowed: true, capabilities: { images: true, tools: true, jsonSchema: true } },
+    { provider: "openai", id: "gpt-denied", allowed: false, capabilities: { tools: true } },
+    { provider: "anthropic", id: "claude-x", allowed: true, capabilities: { images: true, tools: false, jsonObject: true } },
+  ],
+};
+
+function makeRouter(): Router {
+  const providerEntry = Object.assign({}, ready, { apiKey: "sk-SECRET" });
+  return {
+    status: async (): Promise<RouterStatus> => ({ providers: [providerEntry, ...status.providers.slice(1)] }),
+    listModels: async () => catalog,
+    complete: async () => { throw new Error("unused"); },
+    stream: () => { throw new Error("unused"); },
+    completeObject: async () => { throw new Error("unused"); },
+  };
+}
+
+const fixedNow = () => new Date("2025-02-03T04:05:06.000Z");
+const defaultModel: AiModelOverride = { provider: "openai", model: "gpt-x" };
+const quickPicks: AiQuickPick[] = [{ id: "fast", label: "Fast", provider: "openai", model: "gpt-x", capabilities: ["tools"] }];
+const request = (method: string, body?: string) => new Request("http://local/ai-settings", {
+  method,
+  headers: body === undefined ? undefined : { "content-type": "application/json" },
+  body,
+});
+
+describe("createAiSettingsHandler", () => {
+  it("returns the default snapshot with router order, statuses, catalog capabilities, picks, and timestamp", async () => {
+    const handler = createAiSettingsHandler({ router: makeRouter(), getOverride: () => null, setOverride: () => {}, defaults: defaultModel, quickPicks, now: fixedNow });
+    const response = await handler(request("GET"));
+    const body = await response.json() as AiSettingsSnapshot;
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(body).toEqual({
+      source: "defaults", effective: defaultModel, effectiveStatus: { state: "ready" }, override: null,
+      ladder: ["openai", "anthropic", "local"],
+      providers: [
+        { id: "openai", state: "ready", ladderIndex: 0 },
+        { id: "anthropic", state: "cooldown", cooldownUntil: "2025-01-02T03:04:05.000Z", ladderIndex: 1 },
+        { id: "local", state: "unconfigured", ladderIndex: 2 },
+      ],
+      catalog: [
+        { provider: "openai", model: "gpt-x", label: "GPT X", capabilities: ["vision", "tools", "json"] },
+        { provider: "anthropic", model: "claude-x", capabilities: ["vision", "json"] },
+      ],
+      quickPicks, updatedAt: fixedNow().toISOString(),
+    });
+  });
+
+  it("chooses the first allowed model from the first ready provider when defaults are omitted", async () => {
+    const handler = createAiSettingsHandler({ router: makeRouter(), getOverride: () => null, setOverride: () => {}, now: fixedNow });
+    const body = await (await handler(request("GET"))).json() as AiSettingsSnapshot;
+    expect(body.effective).toEqual(defaultModel);
+  });
+
+  it("retains a pinned override but reports no effective route while it is cooled down", async () => {
+    const override = { provider: "anthropic", model: "claude-x" };
+    const handler = createAiSettingsHandler({ router: makeRouter(), getOverride: () => override, setOverride: () => {}, now: fixedNow });
+    const body = await (await handler(request("GET"))).json() as AiSettingsSnapshot;
+    expect(body).toMatchObject({ source: "override", override, effective: null });
+  });
+
+  it("sets an allowed model override on PUT and returns the updated snapshot", async () => {
+    const setOverride = vi.fn<(ctx: string, override: AiModelOverride | null) => void>();
+    const handler = createAiSettingsHandler({ router: makeRouter(), authorize: () => "alice", getOverride: () => ({ provider: "openai", model: "gpt-x" }), setOverride, now: fixedNow });
+    const response = await handler(request("PUT", JSON.stringify({ provider: "openai", model: "gpt-x" })));
+    expect(response.status).toBe(200);
+    expect(setOverride).toHaveBeenCalledWith("alice", { provider: "openai", model: "gpt-x" });
+    expect(await response.json()).toMatchObject({ source: "override", override: defaultModel, effective: defaultModel });
+  });
+
+  it("rejects unknown or disallowed models without saving", async () => {
+    const setOverride = vi.fn();
+    const handler = createAiSettingsHandler({ router: makeRouter(), getOverride: () => null, setOverride });
+    for (const model of ["missing", "gpt-denied"]) {
+      const response = await handler(request("PUT", JSON.stringify({ provider: "openai", model })));
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: { code: "bad_request", message: "Unknown or disallowed model." } });
+    }
+    expect(setOverride).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed or incomplete PUT bodies without saving", async () => {
+    const setOverride = vi.fn();
+    const handler = createAiSettingsHandler({ router: makeRouter(), getOverride: () => null, setOverride });
+    for (const body of ["{", JSON.stringify({ provider: "openai" }), JSON.stringify({ provider: 3, model: "gpt-x" }), JSON.stringify({ provider: "openai", model: null })]) {
+      const response = await handler(request("PUT", body));
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: { code: "bad_request", message: "Invalid AI settings request." } });
+    }
+    expect(setOverride).not.toHaveBeenCalled();
+  });
+
+  it("rejects request bodies larger than 16 KB without saving", async () => {
+    const setOverride = vi.fn();
+    const handler = createAiSettingsHandler({ router: makeRouter(), getOverride: () => null, setOverride });
+    const response = await handler(request("PUT", "x".repeat(16_385)));
+    expect(response.status).toBe(413);
+    expect(setOverride).not.toHaveBeenCalled();
+  });
+
+  it("clears the override on DELETE and returns defaults", async () => {
+    const setOverride = vi.fn<(ctx: string, override: AiModelOverride | null) => void>();
+    const handler = createAiSettingsHandler({ router: makeRouter(), authorize: () => "alice", getOverride: () => null, setOverride, defaults: defaultModel, now: fixedNow });
+    const response = await handler(request("DELETE"));
+    expect(response.status).toBe(200);
+    expect(setOverride).toHaveBeenCalledWith("alice", null);
+    expect(await response.json()).toMatchObject({ source: "defaults", override: null, effective: defaultModel });
+  });
+
+  it("rejects unsupported methods with the Allow header", async () => {
+    const handler = createAiSettingsHandler({ router: makeRouter(), getOverride: () => null, setOverride: () => {} });
+    const response = await handler(request("POST"));
+    expect(response.status).toBe(405);
+    expect(response.headers.get("allow")).toBe("GET, PUT, DELETE");
+  });
+
+  it("returns unauthorized when authorize returns null", async () => {
+    const handler = createAiSettingsHandler({ router: makeRouter(), authorize: () => null, getOverride: () => null, setOverride: () => {} });
+    const response = await handler(request("GET"));
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({ error: { code: "unauthorized" } });
+  });
+
+  it("never serializes provider secrets or secret property names", async () => {
+    const handler = createAiSettingsHandler({ router: makeRouter(), getOverride: () => null, setOverride: () => {}, now: fixedNow });
+    const body = await (await handler(request("GET"))).json();
+    expect(JSON.stringify(body)).not.toContain("sk-SECRET");
+    expect(JSON.stringify(body)).not.toContain("apiKey");
+  });
+
+  it("rejects PUT with declared content-length > 16 KB, empty body, whitespace fields, or stream errors", async () => {
+    const setOverride = vi.fn();
+    const handler = createAiSettingsHandler({ router: makeRouter(), getOverride: () => null, setOverride });
+
+    const oversizedHeader = new Request("http://local/ai-settings", {
+      method: "PUT",
+      headers: { "content-type": "application/json", "content-length": "16385" },
+      body: "{}",
+    });
+    expect((await handler(oversizedHeader)).status).toBe(413);
+
+    const emptyBody = new Request("http://local/ai-settings", { method: "PUT" });
+    expect((await handler(emptyBody)).status).toBe(400);
+
+    for (const payload of [
+      JSON.stringify(["openai", "gpt-x"]),
+      JSON.stringify({ provider: "   ", model: "gpt-x" }),
+      JSON.stringify({ provider: "openai", model: "   " }),
+    ]) {
+      const res = await handler(request("PUT", payload));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: { code: "bad_request", message: "Invalid AI settings request." } });
+    }
+
+    let cancelled = false;
+    const streamingOversize = new Request("http://local/ai-settings", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.enqueue(new Uint8Array(9_000));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      }),
+      // @ts-expect-error duplex is required by undici for ReadableStream request bodies
+      duplex: "half",
+    });
+    expect((await handler(streamingOversize)).status).toBe(413);
+    expect(cancelled).toBe(true);
+
+    const brokenStream = new Request("http://local/ai-settings", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.error(new Error("stream boom"));
+        },
+      }),
+      // @ts-expect-error duplex is required by undici for ReadableStream request bodies
+      duplex: "half",
+    });
+    expect((await handler(brokenStream)).status).toBe(400);
+    expect(setOverride).not.toHaveBeenCalled();
+  });
+
+  it("returns sanitized 500 responses when callbacks or router throw", async () => {
+    const throwingRouter = (): Router => ({
+      status: async () => { throw new Error("sk-ROUTER-SECRET"); },
+      listModels: async () => { throw new Error("sk-CATALOG-SECRET"); },
+      complete: async () => { throw new Error("unused"); },
+      stream: () => { throw new Error("unused"); },
+      completeObject: async () => { throw new Error("unused"); },
+    });
+
+    const authThrows = createAiSettingsHandler({
+      router: makeRouter(),
+      authorize: () => { throw new Error("sk-AUTH-SECRET"); },
+      getOverride: () => null,
+      setOverride: () => {},
+    });
+    const authRes = await authThrows(request("GET"));
+    expect(authRes.status).toBe(500);
+    expect(await authRes.text()).not.toContain("sk-AUTH-SECRET");
+
+    const getThrows = createAiSettingsHandler({
+      router: throwingRouter(),
+      getOverride: () => null,
+      setOverride: () => {},
+    });
+    const getRes = await getThrows(request("GET"));
+    expect(getRes.status).toBe(500);
+    expect(await getRes.text()).not.toContain("sk-ROUTER-SECRET");
+
+    const putThrows = createAiSettingsHandler({
+      router: throwingRouter(),
+      getOverride: () => null,
+      setOverride: () => {},
+    });
+    const putRes = await putThrows(request("PUT", JSON.stringify(defaultModel)));
+    expect(putRes.status).toBe(500);
+    expect(await putRes.text()).not.toContain("sk-CATALOG-SECRET");
+
+    const deleteThrows = createAiSettingsHandler({
+      router: makeRouter(),
+      getOverride: () => null,
+      setOverride: () => { throw new Error("sk-DB-SECRET"); },
+    });
+    const deleteRes = await deleteThrows(request("DELETE"));
+    expect(deleteRes.status).toBe(500);
+    expect(await deleteRes.text()).not.toContain("sk-DB-SECRET");
+  });
+
+  it("does not call setOverride and returns 500 when router.status() rejects during PUT or DELETE, and calls listModels once on PUT", async () => {
+    const setOverride = vi.fn();
+    const listModels = vi.fn(async () => catalog);
+    const statusFailsRouter: Router = {
+      status: async () => { throw new Error("sk-STATUS-FAILURE"); },
+      listModels,
+      complete: async () => { throw new Error("unused"); },
+      stream: () => { throw new Error("unused"); },
+      completeObject: async () => { throw new Error("unused"); },
+    };
+    const handler = createAiSettingsHandler({
+      router: statusFailsRouter,
+      getOverride: () => null,
+      setOverride,
+    });
+
+    const putRes = await handler(request("PUT", JSON.stringify(defaultModel)));
+    expect(putRes.status).toBe(500);
+    expect(await putRes.text()).not.toContain("sk-STATUS-FAILURE");
+    expect(setOverride).not.toHaveBeenCalled();
+    expect(listModels).toHaveBeenCalledTimes(1);
+
+    const deleteRes = await handler(request("DELETE"));
+    expect(deleteRes.status).toBe(500);
+    expect(await deleteRes.text()).not.toContain("sk-STATUS-FAILURE");
+    expect(setOverride).not.toHaveBeenCalled();
+
+    const listModelsOk = vi.fn(async () => catalog);
+    const setOverrideOk = vi.fn();
+    const okHandler = createAiSettingsHandler({
+      router: {
+        ...makeRouter(),
+        listModels: listModelsOk,
+      },
+      getOverride: () => null,
+      setOverride: setOverrideOk,
+      now: fixedNow,
+    });
+    const okPut = await okHandler(request("PUT", JSON.stringify(defaultModel)));
+    expect(okPut.status).toBe(200);
+    expect(listModelsOk).toHaveBeenCalledTimes(1);
+    expect(setOverrideOk).toHaveBeenCalledWith(undefined, defaultModel);
+  });
+
+  it("returns 413 without hanging when an oversize stream cancel() never settles", async () => {
+    const setOverride = vi.fn();
+    const handler = createAiSettingsHandler({
+      router: makeRouter(),
+      getOverride: () => null,
+      setOverride,
+    });
+
+    let streamCancelCalled = false;
+    const hangingStreamReq = new Request("http://local/ai-settings", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.enqueue(new Uint8Array(9_000));
+        },
+        cancel() {
+          streamCancelCalled = true;
+          return new Promise<void>(() => {});
+        },
+      }),
+      // @ts-expect-error duplex is required by undici for ReadableStream request bodies
+      duplex: "half",
+    });
+
+    const streamRes = await Promise.race([
+      handler(hangingStreamReq),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("413 response hung on cancel()")), 500)),
+    ]);
+    expect(streamRes.status).toBe(413);
+    expect(streamCancelCalled).toBe(true);
+
+    let headerCancelCalled = false;
+    const hangingHeaderReq = new Request("http://local/ai-settings", {
+      method: "PUT",
+      headers: { "content-type": "application/json", "content-length": "16385" },
+      body: new ReadableStream<Uint8Array>({
+        cancel() {
+          headerCancelCalled = true;
+          return new Promise<void>(() => {});
+        },
+      }),
+      // @ts-expect-error duplex is required by undici for ReadableStream request bodies
+      duplex: "half",
+    });
+
+    const headerRes = await Promise.race([
+      handler(hangingHeaderReq),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("413 header response hung on cancel()")), 500)),
+    ]);
+    expect(headerRes.status).toBe(413);
+    expect(headerCancelCalled).toBe(true);
+    expect(setOverride).not.toHaveBeenCalled();
+  });
+});
+
+describe("buildAiSettingsSnapshot", () => {
+  it("uses router.status().ladder for ladder order, ladderIndex, excluded providers, and default effective route", async () => {
+    const noopTransport: Transport = {
+      complete: async () => { throw new Error("unused"); },
+      stream: () => { throw new Error("unused"); },
+    };
+    const router = pelen()
+      .use(custom({
+        id: "alpha",
+        defaultModel: "alpha-1",
+        models: [{ id: "alpha-1", name: "Alpha 1" }],
+        transport: noopTransport,
+      }))
+      .use(custom({
+        id: "beta",
+        defaultModel: "beta-1",
+        models: [{ id: "beta-1", name: "Beta 1" }],
+        transport: noopTransport,
+      }))
+      .use(custom({
+        id: "gamma",
+        defaultModel: "gamma-1",
+        models: [{ id: "gamma-1", name: "Gamma 1" }],
+        transport: noopTransport,
+      }))
+      .fallback("gamma", "alpha")
+      .build();
+
+    const snapshot = await buildAiSettingsSnapshot(router, null, { now: fixedNow });
+
+    expect(snapshot.ladder).toEqual(["gamma", "alpha"]);
+    expect(snapshot.effective).toEqual({ provider: "gamma", model: "gamma-1" });
+    expect(snapshot.providers).toEqual([
+      { id: "alpha", state: "ready", ladderIndex: 1 },
+      { id: "beta", state: "ready" },
+      { id: "gamma", state: "ready", ladderIndex: 0 },
+    ]);
+    expect(snapshot.providers.find((p) => p.id === "beta")?.ladderIndex).toBeUndefined();
+  });
+
+  it("picks the next ready provider in ladder order when the first ladder provider is unavailable and ignores excluded ready providers", async () => {
+    const router: Router = {
+      status: async () => ({
+        ladder: ["anthropic", "openai"],
+        providers: [
+          { provider: "excluded", configured: true, defaultModel: "ex-1", cooldowns: [], health: "ready" },
+          { provider: "openai", configured: true, defaultModel: "gpt-x", cooldowns: [], health: "ready" },
+          cooling,
+        ],
+      }),
+      listModels: async () => ({
+        models: [
+          { provider: "excluded", id: "ex-1", allowed: true },
+          { provider: "openai", id: "gpt-x", allowed: true },
+          { provider: "anthropic", id: "claude-x", allowed: true },
+        ],
+      }),
+      complete: async () => { throw new Error("unused"); },
+      stream: () => { throw new Error("unused"); },
+      completeObject: async () => { throw new Error("unused"); },
+    };
+
+    const snapshot = await buildAiSettingsSnapshot(router, null, { now: fixedNow });
+    expect(snapshot.ladder).toEqual(["anthropic", "openai"]);
+    expect(snapshot.effective).toEqual({ provider: "openai", model: "gpt-x" });
+    expect(snapshot.providers).toEqual([
+      { id: "excluded", state: "ready" },
+      { id: "openai", state: "ready", ladderIndex: 1 },
+      { id: "anthropic", state: "cooldown", cooldownUntil: "2025-01-02T03:04:05.000Z", ladderIndex: 0 },
+    ]);
+  });
+
+  it("handles multiple cooldowns, missing capabilities, quick pick descriptions, and no ready models", async () => {
+    const later = Date.parse("2025-01-03T00:00:00.000Z");
+    const earlier = Date.parse("2025-01-01T00:00:00.000Z");
+    const router: Router = {
+      status: async () => ({
+        providers: [
+          {
+            provider: "anthropic",
+            configured: true,
+            defaultModel: "claude-x",
+            cooldowns: [
+              { key: "anthropic", provider: "anthropic", until: earlier, reason: "rate_limited" },
+              { key: "anthropic/claude-x", provider: "anthropic", until: later, reason: "timeout" },
+            ],
+            health: "unknown",
+          },
+          { provider: "empty-ready", configured: true, defaultModel: "none", cooldowns: [], health: "ready" },
+          { provider: "local", configured: false, defaultModel: "local-x", cooldowns: [], health: "unknown" },
+        ],
+      }),
+      listModels: async () => ({
+        models: [
+          { provider: "anthropic", id: "claude-bare", allowed: true },
+        ],
+      }),
+      complete: async () => { throw new Error("unused"); },
+      stream: () => { throw new Error("unused"); },
+      completeObject: async () => { throw new Error("unused"); },
+    };
+
+    const snapshot = await buildAiSettingsSnapshot(router, null, {
+      quickPicks: [{ id: "q1", label: "Q1", description: "Desc", provider: "anthropic", model: "claude-bare" }],
+    });
+    expect(snapshot.effective).toBeNull();
+    expect(snapshot.providers[0]).toEqual({
+      id: "anthropic",
+      state: "cooldown",
+      cooldownUntil: new Date(later).toISOString(),
+      ladderIndex: 0,
+    });
+    expect(snapshot.catalog).toEqual([
+      { provider: "anthropic", model: "claude-bare", capabilities: [] },
+    ]);
+    expect(snapshot.quickPicks).toEqual([
+      { id: "q1", label: "Q1", description: "Desc", provider: "anthropic", model: "claude-bare" },
+    ]);
+    expect(Number.isNaN(Date.parse(snapshot.updatedAt))).toBe(false);
+  });
+});
+
+it("uses the default model and evaluates cooldowns in the route quota scope", async () => {
+  const cooldowns = memoryCooldownStore();
+  const noopTransport: Transport = {
+    complete: async () => { throw new Error("unused"); },
+    stream: () => { throw new Error("unused"); },
+  };
+  const router = pelen().use(custom({
+    id: "openai",
+    defaultModel: "model-a",
+    models: [{ id: "model-b" }, { id: "model-a" }],
+    quotaScope: route => `${route.provider}/${route.model}`,
+    transport: noopTransport,
+  })).cooldowns(cooldowns).build();
+  const a = { provider: "openai", model: "model-a" };
+  const b = { provider: "openai", model: "model-b" };
+  expect((await buildAiSettingsSnapshot(router, null)).effective).toEqual(a);
+  const until = Date.now() + 60_000;
+  await cooldowns.set({ key: "openai/model-b", provider: "openai", until, reason: "rate_limited" });
+  const defaultSnapshot = await buildAiSettingsSnapshot(router, null);
+  expect(defaultSnapshot.providers[0]?.state).toBe("ready");
+  expect(defaultSnapshot.effective).toEqual(a);
+  expect(await buildAiSettingsSnapshot(router, b)).toMatchObject({ effective: null, effectiveStatus: { state: "cooldown", cooldownUntil: new Date(until).toISOString() } });
+  await cooldowns.set({ key: "openai/model-a", provider: "openai", until, reason: "rate_limited" });
+  const unavailable = await buildAiSettingsSnapshot(router, null);
+  expect(unavailable.providers[0]?.state).toBe("cooldown");
+  expect(unavailable.effective).toBeNull();
+});
+
+it("does not inherit the default route's provider-named cooldown in a different quota scope", async () => {
+  const cooldowns = memoryCooldownStore();
+  const router = pelen().use(custom({
+    id: "openai",
+    defaultModel: "model-a",
+    models: [{ id: "model-a" }, { id: "model-b" }],
+    quotaScope: route => route.model === "model-a" ? route.provider : `${route.provider}/${route.model}`,
+    transport: { complete: async () => { throw new Error("unused"); }, stream: () => { throw new Error("unused"); } },
+  })).cooldowns(cooldowns).build();
+  const b = { provider: "openai", model: "model-b" };
+  const until = Date.now() + 60_000;
+  await cooldowns.set({ key: "openai", provider: "openai", until, reason: "rate_limited" });
+  const snapshot = await buildAiSettingsSnapshot(router, b);
+  expect(snapshot.providers[0]?.state).toBe("cooldown");
+  expect(snapshot.effective).toEqual(b);
+  expect(snapshot).toMatchObject({ source: "override", effectiveStatus: { state: "ready" } });
+});
+
+it("reports an unconfigured status when a pinned route is missing from the catalog", async () => {
+  const snapshot = await buildAiSettingsSnapshot(makeRouter(), { provider: "openai", model: "missing" });
+  expect(snapshot).toMatchObject({ source: "override", effective: null, effectiveStatus: { state: "unconfigured" } });
+});
