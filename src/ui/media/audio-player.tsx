@@ -1,4 +1,13 @@
-import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  on,
+  onCleanup,
+  Show,
+  type JSX,
+} from "solid-js";
 import { safeMediaUrl } from "../../chat/index.js";
 import { cn } from "../cn.js";
 import { IconAlert, IconDownload, IconPause, IconPlay, IconVolume, IconVolumeMute } from "../icons.js";
@@ -43,13 +52,56 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
   const variant = createMemo(() => props.variant ?? "standalone");
   const playbackRate = createMemo(() => PLAYBACK_RATES[rateIndex()] ?? 1);
 
+  const syncAudioProps = (el: HTMLAudioElement): void => {
+    const rate = playbackRate();
+    el.defaultPlaybackRate = rate;
+    el.playbackRate = rate;
+    el.muted = muted();
+  };
+
   createEffect(
-    on(safeSrc, () => {
-      setPlaying(false);
-      setCurrentTime(0);
-      setLoadedDuration(0);
-    }, { defer: true }),
+    on(
+      safeSrc,
+      (src) => {
+        dragging = false;
+        if (audioEl) {
+          try {
+            audioEl.pause();
+          } catch {
+            // Ignore pause errors in non-media environments.
+          }
+          if (!src) {
+            audioEl = undefined;
+          }
+        }
+        setPlaying(false);
+        setCurrentTime(0);
+        setLoadedDuration(0);
+      },
+      { defer: true },
+    ),
   );
+
+  createEffect(() => {
+    const src = safeSrc();
+    const rate = playbackRate();
+    const isMuted = muted();
+    if (!src || !audioEl) return;
+    audioEl.defaultPlaybackRate = rate;
+    audioEl.playbackRate = rate;
+    audioEl.muted = isMuted;
+  });
+
+  onCleanup(() => {
+    if (audioEl) {
+      try {
+        audioEl.pause();
+      } catch {
+        // Ignore pause errors in non-media environments.
+      }
+      audioEl = undefined;
+    }
+  });
 
   const effectiveDuration = createMemo(() => {
     const loaded = loadedDuration();
@@ -107,7 +159,11 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
   const cycleRate = (): void => {
     const nextIndex = (rateIndex() + 1) % PLAYBACK_RATES.length;
     setRateIndex(nextIndex);
-    if (audioEl) audioEl.playbackRate = PLAYBACK_RATES[nextIndex] ?? 1;
+    const nextRate = PLAYBACK_RATES[nextIndex] ?? 1;
+    if (audioEl) {
+      audioEl.defaultPlaybackRate = nextRate;
+      audioEl.playbackRate = nextRate;
+    }
   };
 
   const seekFromPointer = (el: HTMLDivElement, clientX: number): void => {
@@ -117,6 +173,7 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
   };
 
   const handleSliderKeyDown: JSX.EventHandler<HTMLDivElement, KeyboardEvent> = (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
     const dur = effectiveDuration();
     const step = Math.max(1, Math.min(5, dur > 0 ? Math.round(dur / 12) : 5));
     const targets: Record<string, number> = {
@@ -165,8 +222,7 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
           <audio
             ref={(el) => {
               audioEl = el;
-              el.muted = muted();
-              el.playbackRate = playbackRate();
+              syncAudioProps(el);
             }}
             src={validSrc()}
             preload="metadata"
@@ -174,7 +230,10 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
             onPause={() => setPlaying(false)}
             onEnded={() => setPlaying(false)}
             onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-            onLoadedMetadata={(e) => syncDuration(e.currentTarget)}
+            onLoadedMetadata={(e) => {
+              syncDuration(e.currentTarget);
+              syncAudioProps(e.currentTarget);
+            }}
             onDurationChange={(e) => syncDuration(e.currentTarget)}
           />
 
@@ -219,13 +278,19 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
               aria-valuetext={`${formatMediaTime(currentTime())} of ${formatMediaTime(effectiveDuration())}`}
               onKeyDown={handleSliderKeyDown}
               onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                try {
+                  e.currentTarget.setPointerCapture?.(e.pointerId);
+                } catch {
+                  // Ignore capture errors on synthetic or unsupported pointer events.
+                }
                 dragging = true;
-                e.currentTarget.setPointerCapture?.(e.pointerId);
                 seekFromPointer(e.currentTarget, e.clientX);
               }}
               onPointerMove={(e) => { if (dragging) seekFromPointer(e.currentTarget, e.clientX); }}
               onPointerUp={() => { dragging = false; }}
               onPointerCancel={() => { dragging = false; }}
+              onLostPointerCapture={() => { dragging = false; }}
               class={cn(
                 "flex min-w-0 flex-1 cursor-pointer items-center gap-0.5 rounded px-1 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 variant() === "inline" ? "h-7" : "h-9",

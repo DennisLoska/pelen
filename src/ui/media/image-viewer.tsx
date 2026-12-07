@@ -4,6 +4,7 @@ import {
   createMemo,
   createSignal,
   For,
+  on,
   onCleanup,
   Show,
   type JSX,
@@ -97,11 +98,30 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
     setInternalIndex((prev) => clampIndex(prev, len));
   });
 
-  createEffect(() => {
-    if (!props.open) {
-      setZoomed(false);
-    }
-  });
+  createEffect(
+    on(
+      () => props.open,
+      (isOpen, prevOpen) => {
+        if (!isOpen) {
+          setZoomed(false);
+          return;
+        }
+        if (prevOpen === false && props.index === undefined) {
+          setInternalIndex(clampIndex(props.initialIndex ?? 0, safeImages().length));
+        }
+      },
+    ),
+  );
+
+  createEffect(
+    on(
+      activeIndex,
+      () => {
+        setZoomed(false);
+      },
+      { defer: true },
+    ),
+  );
 
   const updateIndex = (next: number): void => {
     const clamped = clampIndex(next, safeImages().length);
@@ -109,7 +129,6 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
       setInternalIndex(clamped);
     }
     props.onIndexChange?.(clamped);
-    setZoomed(false);
   };
 
   const goPrev = (): void => {
@@ -133,6 +152,16 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
       return;
     }
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (
+        event.defaultPrevented ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        safeImages().length <= 1
+      ) {
+        return;
+      }
       if (event.key === "ArrowRight") {
         event.preventDefault();
         goNext();
@@ -147,9 +176,15 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
     });
   });
 
-  const headingTitle = createMemo(
-    () => current()?.item.title ?? current()?.item.alt ?? "Image viewer",
-  );
+  const resolveImageLabel = (item: ImageViewerItem | undefined, fallback: string): string => {
+    const title = item?.title?.trim();
+    if (title) return title;
+    const alt = item?.alt?.trim();
+    if (alt) return alt;
+    return fallback;
+  };
+
+  const headingTitle = createMemo(() => resolveImageLabel(current()?.item, "Image viewer"));
 
   return (
     <KobalteDialog open={props.open} onOpenChange={props.onOpenChange} modal>
@@ -191,7 +226,7 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
                     <a
                       href={entry().safeUrl}
                       download={entry().item.downloadName ?? ""}
-                      aria-label={`Download ${entry().item.title ?? entry().item.alt ?? "image"}`}
+                      aria-label={`Download ${resolveImageLabel(entry().item, "image")}`}
                       class="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <IconDownload size={16} />
@@ -210,30 +245,34 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
             </div>
           </div>
 
-          <div class="relative flex min-h-0 flex-1 items-center justify-center overflow-auto bg-background/60 p-4">
-            <Show
-              when={current()}
-              fallback={
-                <p class="text-sm text-muted-foreground">No displayable images available.</p>
-              }
-            >
-              {(entry) => (
-                <img
-                  src={entry().safeUrl}
-                  alt={entry().item.alt ?? entry().item.title ?? ""}
-                  data-zoom={zoomed() ? "2" : "1"}
-                  data-zoomed={zoomed() ? "true" : "false"}
-                  onClick={() => setZoomed((z) => !z)}
-                  style={{
-                    transform: zoomed() ? "scale(2)" : "scale(1)",
-                  }}
-                  class={cn(
-                    "max-h-full max-w-full rounded-md object-contain transition-transform duration-200",
-                    zoomed() ? "cursor-zoom-out" : "cursor-zoom-in",
-                  )}
-                />
-              )}
-            </Show>
+          <div class="relative flex min-h-0 flex-1 bg-background/60">
+            <div class="flex min-h-0 flex-1 overflow-auto p-4">
+              <Show
+                when={current()}
+                fallback={
+                  <p class="m-auto text-sm text-muted-foreground">
+                    No displayable images available.
+                  </p>
+                }
+              >
+                {(entry) => (
+                  <img
+                    src={entry().safeUrl}
+                    alt={entry().item.alt ?? entry().item.title ?? ""}
+                    data-zoom={zoomed() ? "2" : "1"}
+                    data-zoomed={zoomed() ? "true" : "false"}
+                    onClick={() => setZoomed((z) => !z)}
+                    style={zoomed() ? { width: "200%", height: "auto" } : undefined}
+                    class={cn(
+                      "m-auto rounded-md object-contain",
+                      zoomed()
+                        ? "max-h-none max-w-none shrink-0 cursor-zoom-out"
+                        : "max-h-full max-w-full cursor-zoom-in",
+                    )}
+                  />
+                )}
+              </Show>
+            </div>
 
             <Show when={safeImages().length > 1}>
               <IconButton
@@ -242,7 +281,7 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
                 size="sm"
                 label="Previous image"
                 onClick={goPrev}
-                class="absolute left-3 top-1/2 -translate-y-1/2 rounded-full shadow-md"
+                class="absolute left-3 top-1/2 z-10 -translate-y-1/2 rounded-full shadow-md"
               >
                 <IconChevronLeft size={18} />
               </IconButton>
@@ -252,7 +291,7 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
                 size="sm"
                 label="Next image"
                 onClick={goNext}
-                class="absolute right-3 top-1/2 -translate-y-1/2 rounded-full shadow-md"
+                class="absolute right-3 top-1/2 z-10 -translate-y-1/2 rounded-full shadow-md"
               >
                 <IconChevronRight size={18} />
               </IconButton>

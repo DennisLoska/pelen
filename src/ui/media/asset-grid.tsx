@@ -1,4 +1,12 @@
-import { children, createMemo, createSignal, For, Show, type JSX } from "solid-js";
+import {
+  children,
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  Show,
+  type JSX,
+} from "solid-js";
 import { safeMediaUrl } from "../../chat/index.js";
 import { cn } from "../cn.js";
 import { EmptyState } from "../primitives/empty-state.js";
@@ -30,9 +38,31 @@ interface LightboxEntry {
   image: ImageViewerItem;
 }
 
+function AssetGridEmptyState(props: { emptyState?: JSX.Element }): JSX.Element {
+  const resolved = children(() => props.emptyState);
+  const hasCustom = createMemo(() =>
+    resolved
+      .toArray()
+      .some((node) => node !== null && node !== undefined && node !== false && node !== ""),
+  );
+
+  return (
+    <Show
+      when={hasCustom()}
+      fallback={
+        <EmptyState
+          title="No assets"
+          description="Upload or generate media assets to see them here."
+        />
+      }
+    >
+      {resolved()}
+    </Show>
+  );
+}
+
 /** Responsive media asset grid with multi-select support and an optional built-in image lightbox. */
 export function AssetGrid(props: AssetGridProps): JSX.Element {
-  const resolvedEmptyState = children(() => props.emptyState);
   const [lightboxOpen, setLightboxOpen] = createSignal(false);
   const [lightboxIndex, setLightboxIndex] = createSignal(0);
 
@@ -69,6 +99,12 @@ export function AssetGrid(props: AssetGridProps): JSX.Element {
 
   const lightboxImages = createMemo(() => lightboxEntries().map((entry) => entry.image));
 
+  createEffect(() => {
+    if (!lightboxEnabled() || lightboxImages().length === 0) {
+      setLightboxOpen(false);
+    }
+  });
+
   const handleOpen = (item: MediaCardItem, index: number): void => {
     props.onItemOpen?.(item, index);
     if (lightboxEnabled() && item.kind === "image") {
@@ -83,19 +119,7 @@ export function AssetGrid(props: AssetGridProps): JSX.Element {
   return (
     <Show
       when={props.items.length > 0}
-      fallback={
-        <Show
-          when={resolvedEmptyState()}
-          fallback={
-            <EmptyState
-              title="No assets"
-              description="Upload or generate media assets to see them here."
-            />
-          }
-        >
-          {resolvedEmptyState()}
-        </Show>
-      }
+      fallback={<AssetGridEmptyState emptyState={props.emptyState} />}
     >
       <div class={cn("grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3", props.class)}>
         <For each={props.items}>

@@ -224,6 +224,109 @@ describe("AudioPlayer", () => {
     expect(screen.getByText(/invalid|unsafe|unavailable|blocked/i)).toBeInTheDocument();
   });
 
+  it("plays and pauses via button, scrubs on left-button pointer drag, and ignores right-click and modified slider keys", async () => {
+    const { container } = render(() => (
+      <AudioPlayer src="/sample.mp3" title="Voice Memo" durationSec={100} />
+    ));
+
+    const audio = container.querySelector("audio") as HTMLAudioElement;
+    const playSpy = vi.spyOn(audio, "play").mockResolvedValue(undefined);
+    const pauseSpy = vi.spyOn(audio, "pause").mockImplementation(() => {});
+
+    const playBtn = screen.getByRole("button", { name: "Play audio" });
+    await fireEvent.click(playBtn);
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    const pauseBtn = screen.getByRole("button", { name: "Pause audio" });
+    await fireEvent.click(pauseBtn);
+    expect(pauseSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Play audio" })).toBeInTheDocument();
+
+    const slider = screen.getByRole("slider");
+    vi.spyOn(slider, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 100,
+      bottom: 20,
+      width: 100,
+      height: 20,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    const setPointerCapture = vi.fn(() => {
+      throw new Error("capture unsupported");
+    });
+    Object.defineProperty(slider, "setPointerCapture", {
+      value: setPointerCapture,
+      configurable: true,
+    });
+
+    // Right-click must not start dragging or seek
+    await fireEvent.pointerDown(slider, { button: 2, clientX: 50, pointerId: 1 });
+    await fireEvent.pointerMove(slider, { clientX: 80 });
+    expect(setPointerCapture).not.toHaveBeenCalled();
+    expect(Number(slider.getAttribute("aria-valuenow"))).toBe(0);
+
+    // Left-click drags even if setPointerCapture throws, and stops on lostpointercapture
+    await fireEvent.pointerDown(slider, { button: 0, clientX: 25, pointerId: 1 });
+    expect(setPointerCapture).toHaveBeenCalledWith(1);
+    expect(Number(slider.getAttribute("aria-valuenow"))).toBe(25);
+
+    await fireEvent.pointerMove(slider, { clientX: 75 });
+    expect(Number(slider.getAttribute("aria-valuenow"))).toBe(75);
+
+    fireEvent(slider, new Event("lostpointercapture"));
+    await fireEvent.pointerMove(slider, { clientX: 10 });
+    expect(Number(slider.getAttribute("aria-valuenow"))).toBe(75);
+
+    // Modifier keys on slider should be ignored
+    await fireEvent.keyDown(slider, { key: "ArrowRight", altKey: true });
+    await fireEvent.keyDown(slider, { key: "ArrowLeft", ctrlKey: true });
+    await fireEvent.keyDown(slider, { key: "Home", metaKey: true });
+    expect(Number(slider.getAttribute("aria-valuenow"))).toBe(75);
+  });
+
+  it("pauses on reactive src change, preserves playbackRate and muted state, and cleans up on unmount", async () => {
+    const [src, setSrc] = createSignal("/first.mp3");
+    const { container, unmount } = render(() => (
+      <AudioPlayer src={src()} title="Track" durationSec={60} />
+    ));
+
+    const audio = container.querySelector("audio") as HTMLAudioElement;
+    const pauseSpy = vi.spyOn(audio, "pause").mockImplementation(() => {});
+
+    const rateBtn = screen.getByRole("button", { name: /playback rate/i });
+    await fireEvent.click(rateBtn);
+    expect(rateBtn.textContent).toContain("1.25x");
+    expect(audio.playbackRate).toBe(1.25);
+    expect(audio.defaultPlaybackRate).toBe(1.25);
+
+    const muteBtn = screen.getByRole("button", { name: "Mute audio" });
+    await fireEvent.click(muteBtn);
+    expect(audio.muted).toBe(true);
+
+    // Simulate browser resetting playbackRate when src changes
+    audio.playbackRate = 1;
+    setSrc("/second.mp3");
+
+    expect(pauseSpy).toHaveBeenCalledTimes(1);
+    expect(audio.getAttribute("src")).toBe("/second.mp3");
+    expect(audio.defaultPlaybackRate).toBe(1.25);
+    expect(audio.playbackRate).toBe(1.25);
+    expect(audio.muted).toBe(true);
+
+    // Re-sync after loadedmetadata if browser reset rate during media load
+    audio.playbackRate = 1;
+    await fireEvent(audio, new Event("loadedmetadata"));
+    expect(audio.defaultPlaybackRate).toBe(1.25);
+    expect(audio.playbackRate).toBe(1.25);
+    expect(audio.muted).toBe(true);
+
+    unmount();
+    expect(pauseSpy).toHaveBeenCalledTimes(2);
+  });
+
   it("has no axe accessibility violations for inline and standalone variants", async () => {
     const { container } = render(() => (
       <main>
@@ -351,6 +454,106 @@ describe("ImageViewer", () => {
     await waitFor(() => {
       expect(onOpenChange).toHaveBeenCalledWith(false);
     });
+  });
+
+  it("resets uncontrolled active index to initialIndex when reopened", async () => {
+    const [open, setOpen] = createSignal(true);
+    const [initialIndex, setInitialIndex] = createSignal(0);
+
+    render(() => (
+      <ImageViewer
+        open={open()}
+        onOpenChange={setOpen}
+        images={sampleImages}
+        initialIndex={initialIndex()}
+      />
+    ));
+
+    expect(screen.getByText("1 / 2")).toBeInTheDocument();
+    await fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(screen.getByText("2 / 2")).toBeInTheDocument();
+
+    setOpen(false);
+    setInitialIndex(0);
+    setOpen(true);
+
+    expect(await screen.findByText("1 / 2")).toBeInTheDocument();
+    expect(screen.getByAltText("First")).toHaveAttribute("src", "/one.png");
+
+    setOpen(false);
+    setInitialIndex(1);
+    setOpen(true);
+
+    expect(await screen.findByText("2 / 2")).toBeInTheDocument();
+    expect(screen.getByAltText("Second")).toHaveAttribute("src", "/two.png");
+  });
+
+  it("resets zoom when controlled index prop changes externally", async () => {
+    const [index, setIndex] = createSignal(0);
+    render(() => (
+      <ImageViewer
+        open
+        onOpenChange={() => {}}
+        images={sampleImages}
+        index={index()}
+        onIndexChange={setIndex}
+      />
+    ));
+
+    const dialog = screen.getByRole("dialog");
+    const zoomBtn = within(dialog).getByRole("button", { name: /zoom in/i });
+    await fireEvent.click(zoomBtn);
+    expect(within(dialog).getByAltText("First")).toHaveAttribute("data-zoomed", "true");
+
+    setIndex(1);
+
+    const secondImg = within(dialog).getByAltText("Second");
+    expect(secondImg).toHaveAttribute("data-zoomed", "false");
+    expect(secondImg).toHaveAttribute("data-zoom", "1");
+  });
+
+  it("ignores modified ArrowRight/ArrowLeft shortcuts and keeps Prev/Next outside the scroll container", async () => {
+    render(() => (
+      <ImageViewer
+        open
+        onOpenChange={() => {}}
+        images={sampleImages}
+        initialIndex={0}
+      />
+    ));
+
+    expect(screen.getByText("1 / 2")).toBeInTheDocument();
+
+    await fireEvent.keyDown(window, { key: "ArrowRight", altKey: true });
+    await fireEvent.keyDown(window, { key: "ArrowRight", ctrlKey: true });
+    await fireEvent.keyDown(window, { key: "ArrowRight", metaKey: true });
+    await fireEvent.keyDown(window, { key: "ArrowRight", shiftKey: true });
+    expect(screen.getByText("1 / 2")).toBeInTheDocument();
+
+    const dialog = screen.getByRole("dialog");
+    const img = within(dialog).getByAltText("First");
+    const scrollContainer = img.parentElement;
+    const prevBtn = within(dialog).getByRole("button", { name: /previous image/i });
+    const nextBtn = within(dialog).getByRole("button", { name: /next image/i });
+
+    expect(scrollContainer).not.toBeNull();
+    expect(scrollContainer?.className).toContain("overflow-auto");
+    expect(scrollContainer?.contains(prevBtn)).toBe(false);
+    expect(scrollContainer?.contains(nextBtn)).toBe(false);
+  });
+
+  it("uses trimmed non-empty fallback for dialog title and download aria-label when title is empty", () => {
+    render(() => (
+      <ImageViewer
+        open
+        onOpenChange={() => {}}
+        images={[{ url: "/untitled.png", title: "", alt: "   " }]}
+      />
+    ));
+
+    const dialog = screen.getByRole("dialog", { name: "Image viewer" });
+    expect(dialog).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: "Download image" })).toBeInTheDocument();
   });
 
   it("has no axe accessibility violations when open", async () => {
@@ -508,6 +711,40 @@ describe("MediaCard and AssetGrid", () => {
     await fireEvent.click(screen.getByRole("button", { name: /open sunset/i }));
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: "1" }), 0);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("defers emptyState mounting until items are empty and keeps lightbox closed after emptying and repopulating items", async () => {
+    const onEmptyMount = vi.fn();
+    function LazyEmptyState() {
+      onEmptyMount();
+      return <p>Deferred empty state</p>;
+    }
+
+    const [list, setList] = createSignal<readonly MediaCardItem[]>(items);
+
+    render(() => (
+      <main>
+        <AssetGrid items={list()} emptyState={<LazyEmptyState />} />
+      </main>
+    ));
+
+    // emptyState must not mount while items are non-empty
+    expect(onEmptyMount).not.toHaveBeenCalled();
+
+    // Open built-in lightbox on first image
+    await fireEvent.click(screen.getByRole("button", { name: /open sunset/i }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+
+    // Emptying items mounts emptyState once and closes lightbox
+    setList([]);
+    expect(onEmptyMount).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Deferred empty state")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // Repopulating items must NOT spontaneously reopen the lightbox
+    setList(items);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("Sunset")).toBeInTheDocument();
   });
 
   it("has no axe accessibility violations for AssetGrid", async () => {
