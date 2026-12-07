@@ -196,3 +196,12 @@ export {
   type ProviderStatusListProps,
 } from "./ai/provider-status-list.js";
 export { AiSettingsPanel, type AiSettingsPanelProps } from "./ai/ai-settings-panel.js";
+export { CodeBlock, type CodeBlockProps } from "./code/code-block.js";
+export { AudioPlayer, type AudioPlayerProps } from "./media/audio-player.js";
+export {
+  ImageViewer,
+  type ImageViewerItem,
+  type ImageViewerProps,
+} from "./media/image-viewer.js";
+export { MediaCard, type MediaCardItem, type MediaCardProps } from "./media/media-card.js";
+export { AssetGrid, type AssetGridProps } from "./media/asset-grid.js";
