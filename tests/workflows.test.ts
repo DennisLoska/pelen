@@ -41,9 +41,17 @@ describe("release and documentation workflows", () => {
       "npm test",
     ]);
 
+    const ciHeader = ci.split(/\r?\njobs:\s*\r?\n/)[0] ?? "";
+    const ciTopLevelDefaults =
+      ci.match(/(?:^|\r?\n)defaults:[\s\S]*?(?=\r?\n[\w-]+:|\s*$)/g)?.join("\n") ?? "";
+    expect(
+      `${ciHeader}\n${ciTopLevelDefaults}`,
+      "expected CI workflow not to set workflow-level default working-directory",
+    ).not.toMatch(/\bworking-directory\s*:/);
+
     const [demoHeader = "", demoStepsBody = ""] = demoJob.split(/\r?\n\s*steps:\s*\r?\n/);
     expect(demoHeader, "expected demo job not to set job-level working-directory").not.toMatch(
-      /^\s*working-directory:/m,
+      /\bworking-directory\s*:/,
     );
     const stepIndent = demoStepsBody.match(/^([ \t]*)- /)?.[1] ?? "      ";
     const demoSteps = demoStepsBody.split(new RegExp(`\\r?\\n(?=${stepIndent}- )`));
