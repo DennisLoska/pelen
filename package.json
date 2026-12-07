@@ -69,6 +69,14 @@
       "types": "./dist/chat/server/index.d.ts",
       "import": "./dist/chat/server/index.js"
     },
+    "./system": {
+      "types": "./dist/system/index.d.ts",
+      "import": "./dist/system/index.js"
+    },
+    "./system/server": {
+      "types": "./dist/system/server/index.d.ts",
+      "import": "./dist/system/server/index.js"
+    },
     "./ui": {
       "types": "./dist/ui/index.d.ts",
       "solid": "./dist/ui/index.jsx",

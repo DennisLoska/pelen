@@ -15,11 +15,12 @@ const collect = (dir: string, extensions: readonly string[] = [".ts", ".tsx"]): 
         : [];
   });
 const files = collect(resolve(root, "src"));
-type Area = "ai" | "themes" | "chat" | "chat/server" | "ui" | "skills" | "root";
+type Area = "ai" | "themes" | "chat" | "chat/server" | "system" | "system/server" | "ui" | "skills" | "root";
 const areaOf = (path: string): Area => {
   const rel = relative(resolve(root, "src"), path).replaceAll("\\", "/");
   if (rel === "index.ts") return "root";
   if (rel.startsWith("chat/server/")) return "chat/server";
+  if (rel.startsWith("system/server/")) return "system/server";
   return rel.split("/")[0] as Area;
 };
 const importsOfSource = (fileName: string, content: string): string[] => {
@@ -53,12 +54,22 @@ const bareAllowed: Record<Area, (name: string) => boolean> = {
   themes: () => false,
   chat: () => false,
   "chat/server": (name) => name.startsWith("node:"),
-  ui: (name) => ["solid-js", "solid-js/web", "solid-js/store", "@kobalte/core", "clsx", "tailwind-merge", "class-variance-authority"].some((allowed) => name === allowed || (allowed === "@kobalte/core" && name.startsWith(`${allowed}/`))),
+  system: () => false,
+  "system/server": (name) => name.startsWith("node:"),
+  ui: (name) => ["solid-js", "solid-js/web", "solid-js/store", "@kobalte/core", "clsx", "tailwind-merge", "class-variance-authority", "pelen/system"].some((allowed) => name === allowed || (allowed === "@kobalte/core" && name.startsWith(`${allowed}/`))),
   skills: (name) => name.startsWith("node:"),
   root: () => false,
 };
 const internalAllowed: Record<Area, Area[]> = {
-  ai: ["ai"], themes: ["themes"], chat: ["chat"], "chat/server": ["chat", "chat/server", "ai"], ui: ["ui", "themes", "chat"], skills: ["skills"], root: ["ai"],
+  ai: ["ai"],
+  themes: ["themes"],
+  chat: ["chat"],
+  "chat/server": ["chat", "chat/server", "ai"],
+  system: ["system"],
+  "system/server": ["system", "system/server"],
+  ui: ["ui", "themes", "chat", "system"],
+  skills: ["skills"],
+  root: ["ai"],
 };
 
 describe("module boundaries", () => {
@@ -69,7 +80,7 @@ describe("module boundaries", () => {
         const target = resolveInternal(file, specifier);
         if (target) {
           expect(internalAllowed[area], `${relative(root, file)} -> ${specifier}`).toContain(target);
-          if (area === "ui" && (target === "themes" || target === "chat")) expect(specifier).toMatch(/\/(?:themes|chat)\/index\.js$/);
+          if (area === "ui" && (target === "themes" || target === "chat" || target === "system")) expect(specifier).toMatch(/\/(?:themes|chat|system)\/index\.js$/);
           if (area === "root") expect(specifier).toBe("./ai/index.js");
         } else {
           expect(bareAllowed[area](specifier), `${relative(root, file)} -> ${specifier}`).toBe(true);

@@ -16,10 +16,11 @@ const uiSrcDir = resolve(srcDir, "ui");
 const outDir = resolve(repoRoot, "dist/ui");
 
 // Sibling Entry Points `pelen/ui` may depend on. They must stay external so the
-// UI shares one theme runtime / chat protocol instance with the consumer app.
+// UI shares one theme runtime / chat protocol / system telemetry instance with the consumer app.
 const SELF_ENTRY_POINTS = new Map([
   [resolve(srcDir, "themes/index"), "pelen/themes"],
   [resolve(srcDir, "chat/index"), "pelen/chat"],
+  [resolve(srcDir, "system/index"), "pelen/system"],
 ]);
 
 const EXTERNAL = [
@@ -32,6 +33,7 @@ const EXTERNAL = [
   "class-variance-authority",
   "pelen/themes",
   "pelen/chat",
+  "pelen/system",
 ];
 
 /** @type {import("esbuild").Plugin} */
@@ -51,7 +53,7 @@ const selfRef = {
       return {
         errors: [
           {
-            text: `src/ui may only import ../themes/index.js or ../chat/index.js outside src/ui (got ${relative(repoRoot, target)} from ${relative(repoRoot, args.importer)})`,
+            text: `src/ui may only import ../themes/index.js, ../chat/index.js, or ../system/index.js outside src/ui (got ${relative(repoRoot, target)} from ${relative(repoRoot, args.importer)})`,
           },
         ],
       };
