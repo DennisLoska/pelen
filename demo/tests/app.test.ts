@@ -31,6 +31,42 @@ describe("demo app", () => {
     expect(await response.json()).toMatchObject({ mode: "live", providers: ["anthropic", "openai"] });
   });
 
+  it("reports OpenCode Go live mode with canonical OPENCODE_API_KEY without exposing its key", async () => {
+    const app = createApp({ OPENCODE_API_KEY: "sk-oc-SECRET" });
+    const healthResponse = await app.request("/api/health");
+    const healthBody = await healthResponse.text();
+
+    expect(healthResponse.status).toBe(200);
+    expect(JSON.parse(healthBody)).toMatchObject({ mode: "live", providers: ["opencode-go"] });
+    expect(healthBody).not.toContain("SECRET");
+
+    const settingsResponse = await app.request("/api/ai/settings");
+    const settingsBody = await settingsResponse.text();
+
+    expect(settingsResponse.status).toBe(200);
+    expect(settingsBody).not.toContain("SECRET");
+  });
+
+  it("reports OpenCode Go live mode with OPENCODE_GO_API_KEY alias", async () => {
+    const response = await createApp({ OPENCODE_GO_API_KEY: "sk-ocg-SECRET" }).request("/api/health");
+    const body = await response.text();
+
+    expect(response.status).toBe(200);
+    expect(JSON.parse(body)).toMatchObject({ mode: "live", providers: ["opencode-go"] });
+    expect(body).not.toContain("SECRET");
+  });
+
+  it("lists all three providers in ladder order", async () => {
+    const response = await createApp({
+      ANTHROPIC_API_KEY: "sk-ant-1",
+      OPENAI_API_KEY: "sk-oai-1",
+      OPENCODE_API_KEY: "sk-oc-1",
+    }).request("/api/health");
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ mode: "live", providers: ["anthropic", "openai", "opencode-go"] });
+  });
+
   it("returns an unavailable error for chat in mock mode", async () => {
     const response = await createApp({}).request("/api/chat", {
       method: "POST",
