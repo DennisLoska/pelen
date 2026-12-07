@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createTelemetryHistory,
   sseSystemTelemetryClient,
+  type DiskTelemetry,
   type SystemSnapshot,
 } from "../../src/system/index.js";
 import {
@@ -98,6 +99,62 @@ describe("pelen/system edge cases", () => {
     });
     expect(await splitClient.snapshot()).toEqual(snap);
   });
+
+  it("returns cleanly from stream() on pre-header abort and rejects snapshot() with the abort reason", async () => {
+    const abortingFetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal;
+        const onAbort = () => {
+          reject(signal?.reason ?? new DOMException("The operation was aborted.", "AbortError"));
+        };
+        if (signal?.aborted) {
+          onAbort();
+          return;
+        }
+        signal?.addEventListener("abort", onAbort, { once: true });
+      });
+    });
+
+    const client = sseSystemTelemetryClient("/api/system/stream", {
+      fetch: abortingFetch as unknown as typeof fetch,
+    });
+
+    const streamAc = new AbortController();
+    const received: SystemSnapshot[] = [];
+    const streamDone = (async () => {
+      for await (const snap of client.stream!(streamAc.signal)) {
+        received.push(snap);
+      }
+    })();
+    streamAc.abort();
+    await expect(streamDone).resolves.toBeUndefined();
+    expect(received).toEqual([]);
+
+    const snapAc = new AbortController();
+    const customReason = new Error("caller-cancelled");
+    const snapPromise = client.snapshot(snapAc.signal);
+    snapAc.abort(customReason);
+    await expect(snapPromise).rejects.toBe(customReason);
+
+    const defaultAc = new AbortController();
+    const defaultSnapPromise = client.snapshot(defaultAc.signal);
+    defaultAc.abort();
+    await expect(defaultSnapPromise).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("allows DiskTelemetry entries without a device identifier", () => {
+    const disk: DiskTelemetry = {
+      mount: "/data",
+      totalBytes: 1000,
+      usedBytes: 400,
+      availableBytes: 600,
+    };
+    const snap: SystemSnapshot = { ...makeSnapshot(5000), disks: [disk] };
+    const history = createTelemetryHistory(2);
+    history.push(snap);
+    expect(history.latest()?.disks).toEqual([disk]);
+    expect(history.latest()?.disks[0]?.device).toBeUndefined();
+  });
 });
 
 describe("pelen/system/server platform parsers, error hygiene, and coalescing", () => {
@@ -168,6 +225,32 @@ describe("pelen/system/server platform parsers, error hygiene, and coalescing", 
       writeBytesPerSec: 512 * 1024,
       iops: 150,
     });
+  });
+
+  it("retains real mounts whose names share prefixes with virtual mount roots", () => {
+    const mountsText = [
+      "/dev/sda1 /system ext4 rw,relatime 0 0",
+      "/dev/sdb1 /snapshots btrfs rw,relatime 0 0",
+      "/dev/sdc1 /development ext4 rw,relatime 0 0",
+      "/dev/sdd1 /runner xfs rw,relatime 0 0",
+      "/dev/sde1 /proc ext4 rw 0 0",
+      "/dev/sdf1 /proc/sys ext4 rw 0 0",
+      "/dev/sdg1 /sys ext4 rw 0 0",
+      "/dev/sdh1 /sys/fs/cgroup ext4 rw 0 0",
+      "/dev/sdi1 /dev ext4 rw 0 0",
+      "/dev/sdj1 /dev/pts ext4 rw 0 0",
+      "/dev/sdk1 /run ext4 rw 0 0",
+      "/dev/sdl1 /run/user/1000 ext4 rw 0 0",
+      "/dev/sdm1 /snap ext4 rw 0 0",
+      "/dev/sdn1 /snap/core/123 ext4 rw 0 0",
+    ].join("\n");
+
+    expect(parseLinuxMounts(mountsText)).toEqual([
+      { device: "/dev/sda1", mount: "/system", fsType: "ext4" },
+      { device: "/dev/sdb1", mount: "/snapshots", fsType: "btrfs" },
+      { device: "/dev/sdc1", mount: "/development", fsType: "ext4" },
+      { device: "/dev/sdd1", mount: "/runner", fsType: "xfs" },
+    ]);
   });
 
   it("parses macOS sysctl, vm_stat, df -kP, and iostat outputs with safe execFile options", async () => {

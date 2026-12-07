@@ -38,7 +38,7 @@ export interface MemoryTelemetry {
 
 export interface DiskTelemetry {
   mount: string;
-  device: string;
+  device?: string;
   fsType?: string;
   totalBytes: number;
   usedBytes: number;

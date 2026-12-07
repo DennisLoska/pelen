@@ -56,7 +56,7 @@ const bareAllowed: Record<Area, (name: string) => boolean> = {
   "chat/server": (name) => name.startsWith("node:"),
   system: () => false,
   "system/server": (name) => name.startsWith("node:"),
-  ui: (name) => ["solid-js", "solid-js/web", "solid-js/store", "@kobalte/core", "clsx", "tailwind-merge", "class-variance-authority", "pelen/system"].some((allowed) => name === allowed || (allowed === "@kobalte/core" && name.startsWith(`${allowed}/`))),
+  ui: (name) => ["solid-js", "solid-js/web", "solid-js/store", "@kobalte/core", "clsx", "tailwind-merge", "class-variance-authority"].some((allowed) => name === allowed || (allowed === "@kobalte/core" && name.startsWith(`${allowed}/`))),
   skills: (name) => name.startsWith("node:"),
   root: () => false,
 };

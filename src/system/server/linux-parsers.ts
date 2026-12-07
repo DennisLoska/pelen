@@ -53,6 +53,8 @@ const VIRTUAL_FS_TYPES = new Set([
   "tracefs",
 ]);
 
+const VIRTUAL_MOUNT_PREFIXES = ["/proc", "/sys", "/dev", "/run", "/snap"] as const;
+
 function parseCpuFields(parts: string[]): LinuxCpuTicks | undefined {
   const nums: number[] = [];
   for (let i = 1; i < Math.min(parts.length, 9); i += 1) {
@@ -166,11 +168,7 @@ export function parseLinuxMounts(content: string): LinuxMountEntry[] {
     const mount = unescapeMountPath(rawMount);
     if (
       mount !== "/" &&
-      (mount.startsWith("/proc") ||
-        mount.startsWith("/sys") ||
-        mount.startsWith("/dev") ||
-        mount.startsWith("/run") ||
-        mount.startsWith("/snap"))
+      VIRTUAL_MOUNT_PREFIXES.some((prefix) => mount === prefix || mount.startsWith(`${prefix}/`))
     ) {
       continue;
     }

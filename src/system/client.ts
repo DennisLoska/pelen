@@ -169,12 +169,23 @@ export function sseSystemTelemetryClient(
     const headers = new Headers(opts?.headers);
     if (!headers.has("accept")) headers.set("accept", "text/event-stream");
 
-    const response = await getFetch()(endpoint, {
-      method: "GET",
-      headers,
-      ...(opts?.credentials !== undefined ? { credentials: opts.credentials } : {}),
-      ...(signal !== undefined ? { signal } : {}),
-    });
+    let response: Response;
+    try {
+      response = await getFetch()(endpoint, {
+        method: "GET",
+        headers,
+        ...(opts?.credentials !== undefined ? { credentials: opts.credentials } : {}),
+        ...(signal !== undefined ? { signal } : {}),
+      });
+    } catch (err) {
+      if (signal?.aborted) return;
+      throw err;
+    }
+
+    if (signal?.aborted) {
+      await response.body?.cancel().catch(() => {});
+      return;
+    }
 
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
@@ -260,13 +271,16 @@ export function sseSystemTelemetryClient(
     const ac = new AbortController();
     const forwardAbort = (): void => ac.abort(signal?.reason);
     if (signal !== undefined) {
-      if (signal.aborted) throw signal.reason ?? new Error("Aborted");
+      if (signal.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
       signal.addEventListener("abort", forwardAbort, { once: true });
     }
     try {
       for await (const snap of stream(ac.signal)) {
         ac.abort();
         return snap;
+      }
+      if (signal?.aborted) {
+        throw signal.reason ?? new DOMException("Aborted", "AbortError");
       }
       throw new Error("System telemetry stream closed before emitting a snapshot");
     } finally {
