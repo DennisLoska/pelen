@@ -10,7 +10,7 @@ Multiple local processes (e.g., `telos`, `basho`, `art-attack`, CLI runs) share 
 
 ## Decision
 
-Expose an asynchronous `CooldownStore` seam with two built-in implementations: `memoryCooldownStore()` (default, zero I/O) and `fileCooldownStore()` (opt-in JSON store under `${XDG_CACHE_HOME:-~/.cache}/kerf/cooldowns.json`). The file store uses an exclusive sibling lock file with bounded timeout, monotonic expiry merging (`Math.max`), `0o600` temp-file writes, and atomic rename, degrading gracefully to process-local protection on disk errors.
+Expose an asynchronous `CooldownStore` seam with two built-in implementations: `memoryCooldownStore()` (default, zero I/O) and `fileCooldownStore()` (opt-in JSON store under `${XDG_CACHE_HOME:-~/.cache}/pelen/cooldowns.json`). The file store uses an exclusive sibling lock file with bounded timeout, monotonic expiry merging (`Math.max`), `0o600` temp-file writes, and atomic rename, degrading gracefully to process-local protection on disk errors.
 
 ## Consequences
 

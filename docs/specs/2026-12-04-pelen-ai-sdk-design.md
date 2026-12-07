@@ -1,14 +1,14 @@
-# Kerf — Open-Source Multi-Provider TypeScript LLM Router SDK
+# Pelen AI — Open-Source Multi-Provider TypeScript LLM Router SDK
 
 **Status:** Approved (`auto-approve: true` — `"Oneshot Harness. I approved the designs and implementation plan and make sure that everything works."`)  
 **Date:** 2026-12-04  
 **License:** MIT  
-**Package:** `kerf` (unscoped npm package, confirmed available)  
-**Repository:** `DennisLoska/kerf`
+**Package:** `pelen` (unscoped npm package, confirmed available)  
+**Repository:** `DennisLoska/pelen`
 
-> One sharp interface for the models you use. Compose providers, declare your preferences, and let Kerf handle the routing.
+> One sharp interface for the models you use. Compose providers, declare your preferences, and let Pelen handle the routing.
 
-Kerf feels like a thoughtfully composed Neovim configuration: explicit defaults, small composable primitives, escape hatches where necessary, and zero external infrastructure required to get started.
+Pelen feels like a thoughtfully composed Neovim configuration: explicit defaults, small composable primitives, escape hatches where necessary, and zero external infrastructure required to get started.
 
 ---
 
@@ -54,7 +54,7 @@ Expose vendor SDK clients behind a thin routing wrapper. Rejected because vendor
 
 ### Approach C — Wrap an Existing Generic AI Framework *(Rejected)*
 
-Layer cooldown/fallback policy on top of a large external AI SDK. Rejected due to heavy dependency surface, external API conventions fighting Kerf's composable builder ergonomics, and limited control over OpenCode Go auth, custom `fetch` SSRF guards, and header isolation.
+Layer cooldown/fallback policy on top of a large external AI SDK. Rejected due to heavy dependency surface, external API conventions fighting Pelen's composable builder ergonomics, and limited control over OpenCode Go auth, custom `fetch` SSRF guards, and header isolation.
 
 ---
 
@@ -66,15 +66,15 @@ Both styles construct the exact same `RouterConfig`:
 
 ```ts
 import {
-  kerf,
+  pelen,
   opencodeGo,
   openai,
   anthropic,
   fileCooldownStore,
-} from "kerf";
+} from "pelen/ai";
 
 // Fluent builder
-const ai = kerf()
+const ai = pelen()
   .use(opencodeGo({
     defaultModel: "deepseek-v4.1-flash",
     allow: ["deepseek-*", "glm-*"],
@@ -93,7 +93,7 @@ const ai = kerf()
   .build();
 
 // Equivalent declarative config (or createRouter(config))
-const ai2 = kerf({
+const ai2 = pelen({
   providers: [
     { kind: "opencode-go", defaultModel: "deepseek-v4.1-flash", allow: ["deepseek-*", "glm-*"] },
     { kind: "openai", defaultModel: "gpt-6-luna", allow: ["gpt-6-luna", "gpt-6.2-sol"] },
@@ -108,8 +108,8 @@ const ai2 = kerf({
 ### 2.2 Configuration Types & Factories
 
 ```ts
-export function kerf(): RouterBuilder;
-export function kerf(config: RouterConfig): Router;
+export function pelen(): RouterBuilder;
+export function pelen(config: RouterConfig): Router;
 export function createRouter(config: RouterConfig): Router;
 
 export interface RouterBuilder {
@@ -202,7 +202,7 @@ export function custom(config: Omit<CustomProviderConfig, "kind">): CustomProvid
 
 **Construction invariants:**
 - Default provider IDs: `"opencode-go"`, `"openai"`, `"anthropic"`, `"lmstudio"` (via `lmstudio()`), `"openai-compatible"` (unless `id` is overridden).
-- Duplicate provider IDs, empty provider list, unknown fallback IDs, non-positive timeouts, or a `defaultModel` disallowed by its own `allow` list throw `KerfError("configuration")` immediately during `build()`/`createRouter()`.
+- Duplicate provider IDs, empty provider list, unknown fallback IDs, non-positive timeouts, or a `defaultModel` disallowed by its own `allow` list throw `PelenError("configuration")` immediately during `build()`/`createRouter()`.
 - Without `.fallback()`, provider registration order is the ladder.
 - Missing `allow` permits all models; empty `allow: []` permits none. String matchers support exact IDs and anchored `*` wildcards (e.g. `"gpt-6*"`, `"claude-*"`).
 - `build()` snapshots configuration so later builder mutations do not affect previously built routers.
@@ -253,10 +253,10 @@ export interface RequestOptions {
 1. **No override:** Walk the configured ladder using each provider's `defaultModel`. Unconfigured providers (e.g. missing API key) and providers with an active cooldown are skipped (emitting `route-skipped` and `onFallback` when moving past a cooling-down/skipped primary).
 2. **Explicit `provider` only:** Uses that provider's `defaultModel`. Pinned (`fallback` defaults to `false`).
 3. **Explicit `provider` + `model`:** Uses that exact route. Pinned (`fallback` defaults to `false`). Supports `"provider/model"` prefix normalization only when explicitly matching `provider/` or via explicit `provider` + `model`.
-4. **Explicit `model` only:** Finds providers in ladder order whose configured `models` catalog or `defaultModel` or explicit `allow` (when unambiguous) matches the model. If zero match or multiple match ambiguously, throws `KerfError("route_unresolved")`.
+4. **Explicit `model` only:** Finds providers in ladder order whose configured `models` catalog or `defaultModel` or explicit `allow` (when unambiguous) matches the model. If zero match or multiple match ambiguously, throws `PelenError("route_unresolved")`.
 5. **Explicit override + `fallback: true`:** Tries the requested route first, then continues down the remaining ladder using each fallback provider's `defaultModel`.
 6. **Allowlist enforcement:** Always validated BEFORE any network call. A disallowed model throws `ModelNotAllowedError` immediately and NEVER falls back to another paid route.
-7. **Unconfigured providers:** During ladder traversal, providers without credentials are skipped with `route-skipped` (`reason: "unconfigured"`). If a pinned provider has no credentials, throws `KerfError("auth")`. If every candidate is unconfigured/cooling down, throws `RoutesExhaustedError`.
+7. **Unconfigured providers:** During ladder traversal, providers without credentials are skipped with `route-skipped` (`reason: "unconfigured"`). If a pinned provider has no credentials, throws `PelenError("auth")`. If every candidate is unconfigured/cooling down, throws `RoutesExhaustedError`.
 
 ### 2.4 Messages, Tools, Streaming, Structured Output, Catalog & Status
 
@@ -377,7 +377,7 @@ export interface Router {
 - Default capability ladder: `json_schema` → `json_object` → `prompt`.
 - Only explicit `unsupported_capability` errors descend the ladder (memoized per `provider:model`). Arbitrary HTTP 400 errors fail fast without descending or falling back to paid providers.
 - JSON extraction handles raw JSON and markdown ` ```json ` fenced blocks without `eval`.
-- Parse/validation failures throw `KerfError("invalid_output")` (never silently trigger paid retries).
+- Parse/validation failures throw `PelenError("invalid_output")` (never silently trigger paid retries).
 
 ---
 
@@ -427,7 +427,7 @@ export function fileCooldownStore(options?: { path?: string; lockTimeoutMs?: num
 ```
 
 - `set()` enforces monotonic expiry (`Math.max(existing.until, incoming.until)`).
-- `fileCooldownStore()` defaults to `${XDG_CACHE_HOME:-~/.cache}/kerf/cooldowns.json`, uses an adjacent exclusive lock file (`open(..., "wx")`) with PID/ownership metadata and bounded timeout, writes to a unique sibling temp file with mode `0o600`, atomically renames over target, and prunes expired entries.
+- `fileCooldownStore()` defaults to `${XDG_CACHE_HOME:-~/.cache}/pelen/cooldowns.json`, uses an adjacent exclusive lock file (`open(..., "wx")`) with PID/ownership metadata and bounded timeout, writes to a unique sibling temp file with mode `0o600`, atomically renames over target, and prunes expired entries.
 - If the file store fails on disk I/O, the Router emits `{ type: "cooldown-store-error" }` and keeps process-local fallback protection so exhausted routes are not retried in a tight loop.
 
 ---
@@ -446,13 +446,13 @@ export function fileCooldownStore(options?: { path?: string; lockTimeoutMs?: num
 **OpenCode Go protocol resolution:**
 1. Explicit `config.protocols[bareModelId]` (or full `modelId`)
 2. Matching `config.models` entry's `protocol`
-3. Built-in rule: `claude-*` or `*/claude-*` → `"anthropic-messages"`; all others → `"openai-chat"` (unless `strictProtocols: true`, in which case unmapped models throw `KerfError("configuration")`).
+3. Built-in rule: `claude-*` or `*/claude-*` → `"anthropic-messages"`; all others → `"openai-chat"` (unless `strictProtocols: true`, in which case unmapped models throw `PelenError("configuration")`).
 - NEVER routes to `/zen/v1/`.
 - `session` (`x-opencode-session`) is scoped strictly to `opencode-go` and NEVER forwarded to fallback providers.
 
 **Security invariants:**
 1. Auth headers (`Authorization`, `x-api-key`, `x-opencode-session`) are strictly isolated per provider and never carried across fallback attempts or overrideable by untrusted request headers.
-2. Errors and hooks never contain raw API keys, auth headers, credential-bearing URLs, or unsanitized raw SDK error dumps. `KerfError.toJSON()` outputs only allowlisted sanitized fields.
+2. Errors and hooks never contain raw API keys, auth headers, credential-bearing URLs, or unsanitized raw SDK error dumps. `PelenError.toJSON()` outputs only allowlisted sanitized fields.
 3. Custom `fetch` is honored for ALL provider HTTP operations (completions, streaming, model listing, probing) so consumer SSRF guards (e.g. `basho`) are never bypassed.
 4. No import-time filesystem reads, env reads, or network calls.
 5. Portable standard Node built-ins (`node:fs/promises`, `node:os`, `node:path`, `node:crypto`) — zero `Bun.*` runtime coupling, works identically in Node >= 22.13 and Bun.
@@ -462,7 +462,7 @@ export function fileCooldownStore(options?: { path?: string; lockTimeoutMs?: num
 ## 5. Errors & Observability (auto-approved)
 
 - `ErrorCode`: `"rate_limited" | "provider_unavailable" | "timeout" | "aborted" | "auth" | "policy" | "invalid_request" | "unsupported_capability" | "model_not_allowed" | "route_unresolved" | "invalid_output" | "routes_exhausted" | "configuration" | "internal"`
-- `KerfError`, `ModelNotAllowedError`, `RoutesExhaustedError` (with `attempts: readonly AttemptFailure[]`).
+- `PelenError`, `ModelNotAllowedError`, `RoutesExhaustedError` (with `attempts: readonly AttemptFailure[]`).
 - `Retry-After` supports both integer delta-seconds and HTTP-date formats, clamped to `maxCooldownMs`.
 - `RouterHooks`: `onFallback(event)` and `onEvent(event)` — exceptions in hooks are swallowed and never affect routing or generation.
 
@@ -480,8 +480,8 @@ export function fileCooldownStore(options?: { path?: string; lockTimeoutMs?: num
 
 ## 7. Assumptions (auto-approved)
 
-1. `kerf` is scoped as a pure ESM TypeScript library (no CJS build, no HTTP daemon in v1).
+1. `pelen/ai` is scoped as a pure ESM TypeScript library (no CJS build, no HTTP daemon in v1).
 2. `basho`, `lothendil`, and `telos` are the primary v1 consumer targets; `brrrr` (Claude CLI) and `musy` (Rust/Tauri BYOK mobile/desktop) are intentionally out of scope.
 3. Because GitHub Actions CI is currently rate-limited on the user's account, local verification (`typecheck`, `lint`, `test:coverage`, `build`, `npm pack --dry-run`, and tarball import smoke test on both Node and Bun) serves as the authoritative green check while the CI workflow is still authored and committed cleanly.
-4. Model IDs (e.g. `deepseek-v4.1-flash`, `gpt-6-luna`, `gpt-6.2-sol`, `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`) are caller configuration, not hardcoded restrictions inside Kerf.
+4. Model IDs (e.g. `deepseek-v4.1-flash`, `gpt-6-luna`, `gpt-6.2-sol`, `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`) are caller configuration, not hardcoded restrictions inside Pelen.
 5. Embeddings, audio/TTS, and autonomous tool execution loops are v1 non-goals.

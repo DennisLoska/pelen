@@ -2,14 +2,14 @@
 
 **Date:** 2026-12-06
 **Status:** Approved (Gate 1)
-**Repository:** `DennisLoska/pelen` (renamed from `DennisLoska/kerf`)
+**Repository:** `DennisLoska/pelen` (renamed from the legacy v0.1 repository)
 **Target Version:** `0.2.0`
 
 ## 1. Purpose & North Star
 
 `pelen` is an open-source, opinionated full-stack TypeScript + SolidJS kit for rapidly building AI-enabled web apps. Installing `pelen` provides:
 
-1. **`pelen/ai`** (also re-exported at root `pelen`): the existing `kerf` quota-aware LLM router, failover ladder, cooldown store, structured output engine, and model catalog.
+1. **`pelen/ai`** (also re-exported at root `pelen`): the existing legacy v0.1 quota-aware LLM router, failover ladder, cooldown store, structured output engine, and model catalog.
 2. **`pelen/themes`**: zero-dependency **Tokyo Night**, **Rosé Pine**, and **Light** CSS custom-property palettes, Tailwind v4 `@theme inline` bridge, standalone prebuilt `pelen-themes.css`, and SSR-safe FOUC-free theme runtime.
 3. **`pelen/chat`** & **`pelen/chat/server`**: shared streaming chat SSE protocol v1, isomorphic parser/reducer/transports (including deterministic mock `scriptedTransport`), and Fetch-standard server helpers (`createChatHandler`, `createAiSettingsHandler`, `createSSEResponse`, `memorySessionStore`) wired directly into `pelen/ai` with zero Hono or database coupling.
 4. **`pelen/ui`**: SolidJS 1.9 + `@kobalte/core` + Tailwind v4 UI kit featuring `<AppShell>`, `<ThemeSwitcher>`, floating `<ChatLauncher>` + horizontally resizable `<ChatSidebar>`, `<ChatPanel>` with a Telos-inspired single-row composer (file upload + microphone input hooks), Lothendil-inspired `<AiSettingsPanel>` wired to `pelen/ai`, and 21 core UI primitives.
@@ -39,12 +39,12 @@ package.json                        # Published `pelen` v0.2.0
 skills/                             # Installable agent skills (packaged in `files`)
   pelen/SKILL.md                    # Master skill: architecture, install, composition
   pelen-ui/SKILL.md                 # AppShell, primitives, ChatPanel, ChatSidebar, AiSettingsPanel
-  pelen-ai/SKILL.md                 # Router, ladders, cooldowns, structured output, kerf migration
+  pelen-ai/SKILL.md                 # Router, ladders, cooldowns, structured output
   pelen-chat/SKILL.md               # Chat Protocol v1, server handler, transports, reducer
   pelen-themes/SKILL.md             # Palettes, Tailwind v4 bridge, plain CSS, Pre-paint Script
 src/
   index.ts                          # Root entry -> export * from "./ai/index.js"
-  ai/                               # Existing kerf router moved via git mv
+  ai/                               # Existing v0.1 router moved via git mv
   themes/
     palettes.ts                     # Single source of truth for all 3 palettes & tokens
     runtime.ts                      # initTheme, setTheme, getTheme, subscribeTheme
@@ -107,7 +107,7 @@ scripts/
 site/                               # GitHub Pages Docs SPA (dogfooded with pelen/ui)
 demo/                               # Evaluation baseline with dedicated demo/package.json (local Hono + Solid)
 tests/
-  ai/                               # Existing kerf test suite (migrated)
+  ai/                               # Existing v0.1 test suite (migrated)
   themes/                           # Palette completeness, WCAG AA contrast, CSS drift, pre-paint, cross-tab sync
   chat/                             # Byte-split SSE, reducer, handler, tool loop, error sanitization, AI settings handler
   ui/                               # jsdom + @solidjs/testing-library + vitest-axe tests
@@ -174,11 +174,11 @@ tests/
 
 ## 3. Detailed Subsystem Designs
 
-### 3.1 `pelen/ai` (Migrated `kerf`)
+### 3.1 `pelen/ai` (Migrated v0.1 Router)
 
 - **Canonical symbols:** `pelen()`, `createRouter()`, `PelenError`, `ModelNotAllowedError` (extends `PelenError`), `RoutesExhaustedError` (extends `PelenError`), `PELEN_VERSION`, `PELEN_USER_AGENT` (`Pelen/${PELEN_VERSION}`), all provider factories (`anthropic`, `openai`, `opencodeGo`, `custom`, `openaiCompatible`, `lmstudio`), cooldown stores (`fileCooldownStore`, `memoryCooldownStore`), stream/structured helpers, and all types from `src/ai/types.ts`.
-- **Backward-compatibility aliases (`@deprecated`, retained until `1.0.0`):** `export const kerf = pelen;`, `export { PelenError as KerfError, type PelenErrorOptions as KerfErrorOptions, PELEN_VERSION as KERF_VERSION, PELEN_USER_AGENT as KERF_USER_AGENT }`. `instanceof KerfError` continues to match `PelenError`.
-- **Cooldown storage:** Default path changes to `${XDG_CACHE_HOME:-~/.cache}/pelen/cooldowns.json`. On first read, if that file does not exist, `fileCooldownStore` checks `${XDG_CACHE_HOME:-~/.cache}/kerf/cooldowns.json` read-only to honor active cooldowns across upgrades, and writes strictly to the new `pelen` path.
+- **Legacy v0.1 compatibility (historical note):** v0.2.0 initially shipped `@deprecated` legacy v0.1 aliases and a one-time read-only legacy cooldown fallback; both were subsequently removed in pre-1.0 cleanup so `pelen/ai` exposes only canonical `pelen` symbols and `${XDG_CACHE_HOME:-~/.cache}/pelen/cooldowns.json`.
+- **Cooldown storage:** Default path is `${XDG_CACHE_HOME:-~/.cache}/pelen/cooldowns.json`.
 - **Root entry (`src/index.ts`):** `export * from "./ai/index.js";` so `import { pelen } from "pelen"` works seamlessly.
 
 ### 3.2 `pelen/themes`
@@ -263,7 +263,7 @@ tests/
 - Five focused, concise skill documents under `skills/` (following standard `SKILL.md` YAML frontmatter):
   1. `skills/pelen/SKILL.md` — Master guide: package map, installation, optional peers, Tailwind v4 setup, full-stack composition rules, anti-patterns.
   2. `skills/pelen-themes/SKILL.md` — Palettes, token usage, Tailwind v4 bridge, plain CSS release asset, Pre-paint Script setup.
-  3. `skills/pelen-ai/SKILL.md` — Router builder, provider ladders, cooldown stores, structured output, migrating from `kerf`.
+  3. `skills/pelen-ai/SKILL.md` — Router builder, provider ladders, cooldown stores, structured output.
   4. `skills/pelen-chat/SKILL.md` — Chat Protocol v1, Fetch/Hono `createChatHandler`, `ChatSessionStore`, `createAiSettingsHandler`, `scriptedTransport`.
   5. `skills/pelen-ui/SKILL.md` — `<AppShell>`, `<ChatLauncher>` + resizable `<ChatSidebar>`, `<ChatPanel>` composer (mic/upload), `<AiSettingsPanel>`, and all 21 primitives.
 - Shipped in `"files": ["dist", "skills", ...]` and exported via `pelen/skills` (`PELEN_SKILLS`, `listSkills()`, `getSkill(name)`), AND downloadable as individual `.md` files + a combined bundle from the GitHub Pages `/skills` page.
@@ -280,7 +280,7 @@ tests/
   - `/` — Clean overview hero, live Tokyo Night / Rosé Pine / Light switcher, install command, module cards (`ai`, `themes`, `chat`, `ui`, `skills`), and an interactive live mini-preview of `<ChatPanel>` (using `scriptedTransport`) + `<AiSettingsPanel>` + primitives.
   - `/getting-started` — Install steps for SolidJS + Tailwind v4, server-only Node/Bun, React plain CSS, and Python/HTML (`pelen-themes.css`), plus Pre-paint Script snippet.
   - `/themes` — Interactive palette swatches, live computed token table, Tailwind v4 bridge, plain CSS usage, JS API reference.
-  - `/ai` — Router quickstart, providers, fallback ladders, cooldown stores, structured output, `kerf` migration guide.
+  - `/ai` — Router quickstart, providers, fallback ladders, cooldown stores, structured output.
   - `/chat` — Protocol v1 event table, Hono/Fetch `createChatHandler` & `createAiSettingsHandler` snippets, `ChatSessionStore` contract, `scriptedTransport`.
   - `/components` & `/components/:slug` — Shadcn-like component browser listing every `pelen/ui` component (including `<AppShell>`, `<ChatLauncher>` + resizable `<ChatSidebar>`, `<ChatPanel>`, `<ChatComposer>`, `<AiSettingsPanel>`, and all 21 primitives) with live rendered interactive preview, side-by-side 3-theme preview strip (using scoped `data-theme`), copyable TSX code, and extracted TypeScript props table (`scripts/extract-api.mjs`).
   - `/skills` — Browse every `pelen` agent skill, copy install command (`cp -r node_modules/pelen/skills/* ...` / `curl` from Pages), preview full `SKILL.md`, and download individual `SKILL.md` files.
@@ -320,7 +320,7 @@ tests/
 
 ## 6. Testing & Verification Strategy
 
-1. **`tests/ai/`:** All existing `kerf` unit, transport, stream, structured, security, cooldown concurrency, and consumer tests migrated to `pelen/ai`, plus deprecated `kerf` / `KerfError` alias tests and legacy cooldown read-only fallback test.
+1. **`tests/ai/`:** All existing v0.1 unit, transport, stream, structured, security, cooldown concurrency, and consumer tests migrated to `pelen/ai`.
 2. **`tests/themes/`:** Token completeness across all 3 themes, WCAG AA contrast check on all text/background pairs, generated CSS drift test against `palettes.ts`, jsdom Pre-paint Script tests (invalid storage, throwing storage, `system` matchMedia, `legacyKeys` migration), and cross-tab `subscribeTheme` sync.
 3. **`tests/chat/`:** SSE byte-offset split round-trip tests (CRLF + heartbeats), pure `reduceChat` transition tests, `createChatHandler` tests with fake `Router` (tool loop + `maxToolSteps`, abort propagation, heartbeat, payload limits, error sanitization preventing secret/provider text leaks, principal-scoped `ChatSessionStore`), `createAiSettingsHandler` GET/PUT/DELETE tests, and `scriptedTransport` abort/determinism tests.
 4. **`tests/ui/` (Vitest `jsdom` + `vite-plugin-solid` + `@solidjs/testing-library`):** `<AppShell>` (`aria-current`, drawer auto-close on `currentPath` change), `<ThemeSwitcher>`, `<ChatLauncher>` + `<ChatSidebar>` (horizontal drag resize + min/max clamp + `localStorage` persistence + `Escape` close + focus restoration), `<ChatComposer>` (single-row controls, file attachment strip, mic state/timer, Enter vs Shift+Enter vs IME, Stop while streaming), `<ChatMessage>` markdown XSS prevention (blocks `javascript:` / raw `<script>` / `onerror`), `<ChatThread>` scroll lock, `<AiSettingsPanel>` (quick picks, catalog search, save/reset override, cooldown alerts), and core primitives.
