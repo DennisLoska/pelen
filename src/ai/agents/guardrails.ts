@@ -119,16 +119,17 @@ export async function runToolGuardrails<Ctx>(
   input: ToolGuardrailInput,
   ctx: Ctx,
 ): Promise<GuardrailVerdict<ToolGuardrailInput>> {
+  const phase = input.phase;
   let current = input;
   let transformed = false;
   let lastReason: string | undefined;
 
   for (const guardrail of guardrails) {
     if (
-      current.phase !== undefined &&
+      phase !== undefined &&
       guardrail.phase !== undefined &&
       guardrail.phase !== "both" &&
-      guardrail.phase !== current.phase
+      guardrail.phase !== phase
     ) {
       continue;
     }
@@ -137,7 +138,7 @@ export async function runToolGuardrails<Ctx>(
       return verdict;
     }
     if (verdict.action === "transform") {
-      current = verdict.value;
+      current = phase !== undefined ? { ...verdict.value, phase } : verdict.value;
       transformed = true;
       lastReason = verdict.reason;
     }

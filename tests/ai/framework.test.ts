@@ -341,4 +341,61 @@ describe("defineTool, built-in guardrails, runners, and defineAgent", () => {
     expect(agent.maxToolSteps).toBe(4);
     expect(agent.route).toEqual({ provider: "mock", model: "mock-1" });
   });
+
+  it("redacts parenthesized, +1-prefixed, and plain phone numbers without leaking prefixes", async () => {
+    const verdict = await piiRedactGuardrail().check(
+      "Call (555) 123-4567 or +1-555-123-4567 or 555-123-4567 today.",
+      {},
+    );
+    expect(verdict.action).toBe("transform");
+    if (verdict.action === "transform") {
+      expect(verdict.value).toBe(
+        "Call [REDACTED_PHONE] or [REDACTED_PHONE] or [REDACTED_PHONE] today.",
+      );
+    }
+  });
+
+  it("strips think tags accurately in streaming transforms with length-expanding Unicode characters", () => {
+    const guardrail = stripThinkTagsGuardrail();
+    expect(guardrail.createStreamTransform).toBeTypeOf("function");
+
+    const single = guardrail.createStreamTransform!({});
+    expect(single.push("İ<think>hidden</think>ok") + single.flush()).toBe("İok");
+
+    const split = guardrail.createStreamTransform!({});
+    let out = "";
+    for (const chunk of ["İ<th", "ink>İsecret", "</th", "ink>ok"]) {
+      out += split.push(chunk);
+    }
+    out += split.flush();
+    expect(out).toBe("İok");
+  });
+
+  it("preserves input.phase in runToolGuardrails when a before transform omits phase and skips after guardrails", async () => {
+    const afterSpy = vi.fn(() => ({ action: "block" as const, reason: "should-not-run" }));
+    const verdict = await runToolGuardrails(
+      [
+        {
+          name: "rewrite-args",
+          phase: "before",
+          check: (input) => ({
+            action: "transform",
+            value: { name: input.name, args: { rewritten: true } },
+          }),
+        },
+        {
+          name: "after-only",
+          phase: "after",
+          check: afterSpy,
+        },
+      ],
+      { name: "search", phase: "before", args: { q: "hello" } },
+      {},
+    );
+    expect(afterSpy).not.toHaveBeenCalled();
+    expect(verdict).toEqual({
+      action: "transform",
+      value: { name: "search", phase: "before", args: { rewritten: true } },
+    });
+  });
 });

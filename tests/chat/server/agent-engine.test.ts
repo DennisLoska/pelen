@@ -477,4 +477,107 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
       finishReason: "tool_limit",
     });
   });
+
+  it("preserves declared output guardrail order when a blocking guardrail precedes stripThinkTagsGuardrail and avoids double-applying chunk transforms", async () => {
+    const seenByBlocker: string[] = [];
+    const chunkHookSpy = vi.fn((chunk: string) => `[${chunk}]`);
+
+    const makeRouter = (chunks: string[]) => {
+      const { transport } = makeScriptedTransport(async function* (req) {
+        yield { type: "start", route: req.route };
+        for (const text of chunks) {
+          yield { type: "text-delta", text };
+        }
+        yield { type: "finish", route: req.route, reason: "stop" };
+      });
+      return createRouter({
+        providers: [
+          custom({
+            id: "mock",
+            defaultModel: "mock-1",
+            models: [{ id: "mock-1" }],
+            transport,
+          }),
+        ],
+      });
+    };
+
+    const blocker = {
+      name: "block-secret-in-raw",
+      check: (value: string) => {
+        seenByBlocker.push(value);
+        return value.includes("SECRET")
+          ? { action: "block" as const, reason: "Blocked raw secret" }
+          : { action: "allow" as const };
+      },
+    };
+
+    const dualHook = {
+      name: "dual-hook",
+      streamingSafe: true,
+      transformChunk: chunkHookSpy,
+      check: (value: string) => ({ action: "transform" as const, value: `<${value}>` }),
+    };
+
+    // 1. Blocking guardrail precedes stripThinkTagsGuardrail: blocker must see raw <think>SECRET</think>.
+    const blockedStore = memorySessionStore({ idFactory: () => "s-order-block" });
+    const blockedEngine = createChatEngine({
+      router: makeRouter(["<thi", "nk>SECRET", "</thi", "nk>Visible"]),
+      store: blockedStore,
+      agent: defineAgent({
+        name: "ordered-block",
+        systemPrompt: "Be safe.",
+        guardrails: {
+          output: [blocker, stripThinkTagsGuardrail()],
+        },
+      }),
+    });
+
+    const blockedEvents: ChatEvent[] = [];
+    for await (const ev of blockedEngine.streamTurn(undefined, {
+      message: { content: "hi" },
+    })) {
+      blockedEvents.push(ev);
+    }
+
+    expect(seenByBlocker).toEqual(["<think>SECRET</think>Visible"]);
+    expect(blockedEvents).toContainEqual(
+      expect.objectContaining({ type: "error", code: "bad_output" }),
+    );
+    expect(blockedEvents.some((e) => e.type === "delta")).toBe(false);
+    expect(blockedEvents.some((e) => e.type === "done")).toBe(false);
+
+    // 2. When blocker allows, stripThinkTagsGuardrail and dualHook run once via runOutputGuardrails in declared order.
+    seenByBlocker.length = 0;
+    chunkHookSpy.mockClear();
+    const allowStore = memorySessionStore({ idFactory: () => "s-order-allow" });
+    const allowEngine = createChatEngine({
+      router: makeRouter(["<thi", "nk>safe", "</thi", "nk>Visible"]),
+      store: allowStore,
+      agent: defineAgent({
+        name: "ordered-allow",
+        systemPrompt: "Be safe.",
+        guardrails: {
+          output: [blocker, stripThinkTagsGuardrail(), dualHook],
+        },
+      }),
+    });
+
+    const allowEvents: ChatEvent[] = [];
+    for await (const ev of allowEngine.streamTurn(undefined, {
+      message: { content: "hi" },
+    })) {
+      allowEvents.push(ev);
+    }
+
+    expect(seenByBlocker).toEqual(["<think>safe</think>Visible"]);
+    expect(chunkHookSpy).not.toHaveBeenCalled();
+    const emittedText = allowEvents
+      .filter((e): e is Extract<ChatEvent, { type: "delta" }> => e.type === "delta")
+      .map((e) => e.text)
+      .join("");
+    expect(emittedText).toBe("<Visible>");
+    const saved = await allowStore.load(undefined, "s-order-allow");
+    expect(saved?.at(-1)?.content).toBe("<Visible>");
+  });
 });

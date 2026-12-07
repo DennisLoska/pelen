@@ -222,12 +222,13 @@ export async function runToolLoop<Ctx>(o: RunToolLoopOptions<Ctx>): Promise<Tool
         signal: o.signal,
         onText: (chunk) => {
           sawTextChunk = true;
+          if (!streamPipeline.canStreamDirectly) {
+            return;
+          }
           const transformed = streamPipeline.push(chunk);
           if (transformed.length > 0) {
             streamedText += transformed;
-            if (streamPipeline.canStreamDirectly) {
-              push("delta", transformed);
-            }
+            push("delta", transformed);
           }
         },
         onReasoning: (chunk) => {
@@ -235,10 +236,10 @@ export async function runToolLoop<Ctx>(o: RunToolLoopOptions<Ctx>): Promise<Tool
           push("reasoning", chunk);
         },
       });
-      const tail = streamPipeline.flush();
-      if (tail.length > 0) {
-        streamedText += tail;
-        if (streamPipeline.canStreamDirectly) {
+      if (streamPipeline.canStreamDirectly) {
+        const tail = streamPipeline.flush();
+        if (tail.length > 0) {
+          streamedText += tail;
           push("delta", tail);
         }
       }
@@ -257,7 +258,10 @@ export async function runToolLoop<Ctx>(o: RunToolLoopOptions<Ctx>): Promise<Tool
       route = { provider: turn.route.provider, model: turn.route.model };
     }
 
-    let finalText = sawTextChunk && outputGuardrails.length > 0 ? streamedText : turn.text;
+    let finalText =
+      streamPipeline.canStreamDirectly && sawTextChunk && outputGuardrails.length > 0
+        ? streamedText
+        : turn.text;
     if (outputGuardrails.length > 0 && finalText.length > 0) {
       const verdict = await runOutputGuardrails(outputGuardrails, finalText, o.ctx);
       if (verdict.action === "block") {

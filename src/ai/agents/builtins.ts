@@ -12,12 +12,14 @@ const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
 const CREDIT_CARD_RE =
   /\b(?:\d{4}[ -]\d{4}[ -]\d{4}[ -]\d{4}|\d{4}[ -]\d{6}[ -]\d{5}|\d{13,19})\b/g;
 const SSN_RE = /\b\d{3}-\d{2}-\d{4}\b/g;
-const PHONE_RE = /\b(?:\+?1[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]\d{3}[-.\s]\d{4}\b/g;
+const PHONE_RE = /(?<![A-Za-z0-9])(?:\+?1[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]\d{3}[-.\s]\d{4}\b/g;
 
 const THINK_BLOCK_RE = /<think>[\s\S]*?<\/think>/gi;
 const THINK_UNCLOSED_RE = /<think>[\s\S]*$/i;
 const THINK_OPEN = "<think>";
 const THINK_CLOSE = "</think>";
+const THINK_OPEN_RE = /<think>/i;
+const THINK_CLOSE_RE = /<\/think>/i;
 
 /** Blocks text exceeding `maxChars` characters. */
 export function maxLengthGuardrail(maxChars: number): InputGuardrail {
@@ -144,11 +146,23 @@ export function toolOutputCapGuardrail(maxChars: number): ToolGuardrail {
   };
 }
 
-function trailingPartialPrefixLength(text: string, tag: string): number {
-  const lower = text.toLowerCase();
-  const maxCheck = Math.min(lower.length, tag.length - 1);
+function asciiEqualsIgnoreCase(text: string, start: number, lowerTag: string, len: number): boolean {
+  for (let i = 0; i < len; i += 1) {
+    let code = text.charCodeAt(start + i);
+    if (code >= 65 && code <= 90) {
+      code += 32;
+    }
+    if (code !== lowerTag.charCodeAt(i)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function trailingPartialPrefixLength(text: string, lowerTag: string): number {
+  const maxCheck = Math.min(text.length, lowerTag.length - 1);
   for (let len = maxCheck; len >= 1; len -= 1) {
-    if (lower.endsWith(tag.slice(0, len))) {
+    if (asciiEqualsIgnoreCase(text, text.length - len, lowerTag, len)) {
       return len;
     }
   }
@@ -169,12 +183,11 @@ function createThinkTagStreamTransform(): StreamingTextTransform {
       let emitted = "";
 
       while (buf.length > 0) {
-        const lower = buf.toLowerCase();
         if (!inThink) {
-          const openIdx = lower.indexOf(THINK_OPEN);
-          if (openIdx !== -1) {
-            emitted += buf.slice(0, openIdx);
-            buf = buf.slice(openIdx + THINK_OPEN.length);
+          const openMatch = THINK_OPEN_RE.exec(buf);
+          if (openMatch !== null) {
+            emitted += buf.slice(0, openMatch.index);
+            buf = buf.slice(openMatch.index + openMatch[0].length);
             inThink = true;
             continue;
           }
@@ -188,9 +201,9 @@ function createThinkTagStreamTransform(): StreamingTextTransform {
           break;
         }
 
-        const closeIdx = lower.indexOf(THINK_CLOSE);
-        if (closeIdx !== -1) {
-          buf = buf.slice(closeIdx + THINK_CLOSE.length);
+        const closeMatch = THINK_CLOSE_RE.exec(buf);
+        if (closeMatch !== null) {
+          buf = buf.slice(closeMatch.index + closeMatch[0].length);
           inThink = false;
           continue;
         }
