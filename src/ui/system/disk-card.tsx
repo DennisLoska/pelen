@@ -1,4 +1,4 @@
-import { createMemo, For, Show, splitProps, type JSX } from "solid-js";
+import { createMemo, Index, Show, splitProps, type JSX } from "solid-js";
 import {
   formatBytesPerSec,
   formatGib,
@@ -73,32 +73,32 @@ export function DiskCard(props: DiskCardProps): JSX.Element {
             }
           >
             <div class="flex flex-col gap-3.5">
-              <For each={s().disks}>
+              <Index each={s().disks}>
                 {(disk) => {
-                  const pct = () => Math.round(diskUsedPercent(disk));
+                  const pct = () => Math.round(diskUsedPercent(disk()));
                   const barTone = () => resolveThresholdTone(pct());
                   return (
                     <div class="flex flex-col gap-1.5 border-b border-border/60 pb-3 last:border-b-0 last:pb-0">
                       <div class="flex items-baseline justify-between gap-2">
                         <div class="flex min-w-0 items-center gap-1.5">
                           <span class="truncate font-mono text-xs font-semibold text-foreground">
-                            {disk.mount}
+                            {disk().mount}
                           </span>
-                          <Show when={disk.fsType}>
+                          <Show when={disk().fsType}>
                             {(fs) => (
                               <span class="text-[11px] text-muted-foreground">{fs()}</span>
                             )}
                           </Show>
                         </div>
                         <span class="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
-                          {formatGib(disk.usedBytes)} / {formatGib(disk.totalBytes)}{" "}
+                          {formatGib(disk().usedBytes)} / {formatGib(disk().totalBytes)}{" "}
                           <span class="text-foreground">({formatPercent(pct(), 0)})</span>
                         </span>
                       </div>
 
                       <div
                         role="progressbar"
-                        aria-label={`${disk.mount} disk usage`}
+                        aria-label={`${disk().mount} disk usage`}
                         aria-valuemin={0}
                         aria-valuemax={100}
                         aria-valuenow={pct()}
@@ -115,25 +115,25 @@ export function DiskCard(props: DiskCardProps): JSX.Element {
 
                       <Show
                         when={
-                          disk.readBytesPerSec !== undefined ||
-                          disk.writeBytesPerSec !== undefined ||
-                          disk.iops !== undefined
+                          disk().readBytesPerSec !== undefined ||
+                          disk().writeBytesPerSec !== undefined ||
+                          disk().iops !== undefined
                         }
                       >
                         <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
-                          <Show when={disk.readBytesPerSec !== undefined}>
+                          <Show when={disk().readBytesPerSec !== undefined}>
                             <Badge variant="outline" class="font-mono text-[11px] tabular-nums">
-                              R {formatBytesPerSec(disk.readBytesPerSec!)}
+                              R {formatBytesPerSec(disk().readBytesPerSec ?? 0)}
                             </Badge>
                           </Show>
-                          <Show when={disk.writeBytesPerSec !== undefined}>
+                          <Show when={disk().writeBytesPerSec !== undefined}>
                             <Badge variant="outline" class="font-mono text-[11px] tabular-nums">
-                              W {formatBytesPerSec(disk.writeBytesPerSec!)}
+                              W {formatBytesPerSec(disk().writeBytesPerSec ?? 0)}
                             </Badge>
                           </Show>
-                          <Show when={disk.iops !== undefined}>
+                          <Show when={disk().iops !== undefined}>
                             <Badge variant="secondary" class="font-mono text-[11px] tabular-nums">
-                              {Math.round(disk.iops!)} IOPS
+                              {Math.round(disk().iops ?? 0)} IOPS
                             </Badge>
                           </Show>
                         </div>
@@ -141,7 +141,7 @@ export function DiskCard(props: DiskCardProps): JSX.Element {
                     </div>
                   );
                 }}
-              </For>
+              </Index>
             </div>
           </Show>
         )}

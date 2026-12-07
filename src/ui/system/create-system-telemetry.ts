@@ -188,6 +188,9 @@ export function createSystemTelemetry(
       } finally {
         if (activeStreamController === controller) {
           activeStreamController = undefined;
+          if (!disposed) {
+            setLoading(false);
+          }
         }
       }
     })();
@@ -212,6 +215,9 @@ export function createSystemTelemetry(
       if (isPaused) {
         stopPolling();
         stopStream();
+        if (!snapshotInFlight) {
+          setLoading(false);
+        }
         return;
       }
       if (typeof resolvedClient.stream === "function") {

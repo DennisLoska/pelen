@@ -180,8 +180,8 @@ export function HardwareCard(props: HardwareCardProps): JSX.Element {
         </div>
         <div class="flex shrink-0 items-center gap-1.5">
           <Show when={local.badge}>
-            {(badge) =>
-              typeof badge() === "string" ? (
+            {(badge) => (
+              <Show when={typeof badge() === "string"} fallback={<>{badge()}</>}>
                 <Badge
                   variant={
                     tone() === "critical"
@@ -194,12 +194,10 @@ export function HardwareCard(props: HardwareCardProps): JSX.Element {
                 >
                   {badge()}
                 </Badge>
-              ) : (
-                badge()
-              )
-            }
+              </Show>
+            )}
           </Show>
-          <Show when={local.actions}>{(actions) => actions()}</Show>
+          <Show when={local.actions}>{(actions) => <>{actions()}</>}</Show>
         </div>
       </div>
       <div class="flex flex-col gap-3">{local.children}</div>

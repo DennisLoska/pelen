@@ -145,14 +145,45 @@ export function SequenceCard(props: SequenceCardProps): JSX.Element {
             <For each={local.snapshot.groups}>
               {(group) => {
                 const collapsed = () => isGroupCollapsed(group);
+                const groupToneStyle = () => (group.tone ? TONE_STYLES[group.tone] : undefined);
                 return (
-                  <div class="rounded-md border border-border/70 bg-surface/40 p-3">
+                  <div
+                    data-tone={group.tone}
+                    class={cn(
+                      "rounded-md border border-border/70 bg-surface/40 p-3",
+                      groupToneStyle()?.border,
+                    )}
+                  >
                     <Show
                       when={group.collapsible}
                       fallback={
-                        <div class="mb-2 flex items-center justify-between text-xs font-semibold text-muted-foreground">
-                          <span>{group.label}</span>
-                          <span class="font-mono tabular-nums">{group.steps.length}</span>
+                        <div class="mb-2 flex items-center justify-between gap-2 text-xs font-semibold text-muted-foreground">
+                          <span class="inline-flex items-center gap-1.5">
+                            <Show when={groupToneStyle()}>
+                              {(style) => (
+                                <span
+                                  class={cn("size-2 shrink-0 rounded-full", style().bar)}
+                                  aria-hidden="true"
+                                />
+                              )}
+                            </Show>
+                            <span>{group.label}</span>
+                          </span>
+                          <span class="inline-flex items-center gap-1.5">
+                            <Show when={groupToneStyle()}>
+                              {(style) => (
+                                <span
+                                  class={cn(
+                                    "rounded border px-1.5 py-0.5 text-[10px] font-medium",
+                                    style().badge,
+                                  )}
+                                >
+                                  {style().label}
+                                </span>
+                              )}
+                            </Show>
+                            <span class="font-mono tabular-nums">{group.steps.length}</span>
+                          </span>
                         </div>
                       }
                     >
@@ -166,10 +197,32 @@ export function SequenceCard(props: SequenceCardProps): JSX.Element {
                           <Show when={collapsed()} fallback={<IconChevronDown size={14} />}>
                             <IconChevronRight size={14} />
                           </Show>
+                          <Show when={groupToneStyle()}>
+                            {(style) => (
+                              <span
+                                class={cn("size-2 shrink-0 rounded-full", style().bar)}
+                                aria-hidden="true"
+                              />
+                            )}
+                          </Show>
                           <span>{group.label}</span>
                         </span>
-                        <span class="font-mono text-muted-foreground tabular-nums">
-                          {group.steps.length}
+                        <span class="inline-flex items-center gap-1.5">
+                          <Show when={groupToneStyle()}>
+                            {(style) => (
+                              <span
+                                class={cn(
+                                  "rounded border px-1.5 py-0.5 text-[10px] font-medium",
+                                  style().badge,
+                                )}
+                              >
+                                {style().label}
+                              </span>
+                            )}
+                          </Show>
+                          <span class="font-mono text-muted-foreground tabular-nums">
+                            {group.steps.length}
+                          </span>
                         </span>
                       </button>
                     </Show>

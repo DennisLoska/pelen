@@ -1,4 +1,4 @@
-import { createMemo, For, Show, splitProps, type JSX } from "solid-js";
+import { createMemo, Index, Show, splitProps, type JSX } from "solid-js";
 import {
   formatGib,
   formatPercent,
@@ -89,18 +89,18 @@ export function GpuCard(props: GpuCardProps): JSX.Element {
             }
           >
             <div class="flex flex-col gap-4">
-              <For each={s().gpus}>
+              <Index each={s().gpus}>
                 {(gpu) => {
-                  const utilTone = () => resolveThresholdTone(gpu.utilizationPercent);
-                  const memPct = () => Math.round(vramPercent(gpu));
+                  const utilTone = () => resolveThresholdTone(gpu().utilizationPercent);
+                  const memPct = () => Math.round(vramPercent(gpu()));
                   const memTone = () => resolveThresholdTone(memPct());
                   return (
                     <div class="flex flex-col gap-2.5 border-b border-border/60 pb-3 last:border-b-0 last:pb-0">
                       <div class="flex items-center justify-between gap-2">
                         <div class="flex min-w-0 items-center gap-1.5">
-                          <span class="truncate text-sm font-medium text-foreground">{gpu.name}</span>
+                          <span class="truncate text-sm font-medium text-foreground">{gpu().name}</span>
                           <Badge variant="outline" class="text-[10px] uppercase">
-                            {gpu.vendor}
+                            {gpu().vendor}
                           </Badge>
                         </div>
                         <span
@@ -109,22 +109,22 @@ export function GpuCard(props: GpuCardProps): JSX.Element {
                             toneTextClass(utilTone()),
                           )}
                         >
-                          {formatPercent(gpu.utilizationPercent)}
+                          {formatPercent(gpu().utilizationPercent)}
                         </span>
                       </div>
 
-                      <Sparkline values={seriesFor(gpu)} color="var(--chart-1)" />
+                      <Sparkline values={seriesFor(gpu())} color="var(--chart-1)" />
 
                       <div class="flex flex-col gap-1">
                         <div class="flex items-center justify-between text-xs">
                           <span class="text-muted-foreground">VRAM</span>
                           <span class="font-mono tabular-nums text-foreground">
-                            {formatGib(gpu.vramUsedBytes)} / {formatGib(gpu.vramTotalBytes)}
+                            {formatGib(gpu().vramUsedBytes)} / {formatGib(gpu().vramTotalBytes)}
                           </span>
                         </div>
                         <div
                           role="progressbar"
-                          aria-label={`${gpu.name} VRAM usage`}
+                          aria-label={`${gpu().name} VRAM usage`}
                           aria-valuemin={0}
                           aria-valuemax={100}
                           aria-valuenow={memPct()}
@@ -138,25 +138,25 @@ export function GpuCard(props: GpuCardProps): JSX.Element {
                       </div>
 
                       <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground font-mono tabular-nums">
-                        <Show when={gpu.temperatureC !== undefined}>
-                          <span>Temp {formatTempC(gpu.temperatureC!)}</span>
+                        <Show when={gpu().temperatureC !== undefined}>
+                          <span>Temp {formatTempC(gpu().temperatureC ?? 0)}</span>
                         </Show>
-                        <Show when={gpu.powerWatts !== undefined}>
+                        <Show when={gpu().powerWatts !== undefined}>
                           <span>
-                            {Math.round(gpu.powerWatts!)} W
-                            <Show when={gpu.powerLimitWatts !== undefined}>
-                              {` / ${Math.round(gpu.powerLimitWatts!)} W`}
+                            {Math.round(gpu().powerWatts ?? 0)} W
+                            <Show when={gpu().powerLimitWatts !== undefined}>
+                              {` / ${Math.round(gpu().powerLimitWatts ?? 0)} W`}
                             </Show>
                           </span>
                         </Show>
-                        <Show when={gpu.fanPercent !== undefined}>
-                          <span>Fan {formatPercent(gpu.fanPercent!, 0)}</span>
+                        <Show when={gpu().fanPercent !== undefined}>
+                          <span>Fan {formatPercent(gpu().fanPercent ?? 0, 0)}</span>
                         </Show>
                       </div>
                     </div>
                   );
                 }}
-              </For>
+              </Index>
             </div>
           </Show>
         )}

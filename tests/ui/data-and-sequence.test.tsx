@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -293,6 +294,106 @@ describe("DataTable", () => {
 
     expect(await axe(container)).toHaveNoViolations();
   });
+
+  it("keeps JSX col.header intact in desktop <th> and every stacked mobile card", () => {
+    const jsxColumns: DataTableColumn<ModelRow>[] = [
+      {
+        key: "name",
+        header: <span data-header-kind="model">Model Name</span>,
+        accessor: (r) => r.name,
+      },
+      {
+        key: "provider",
+        header: <strong data-header-kind="provider">Provider</strong>,
+        accessor: (r) => r.provider,
+      },
+    ];
+
+    const { container } = render(() => (
+      <DataTable
+        rows={SAMPLE_ROWS}
+        getRowId={(r) => r.id}
+        columns={jsxColumns}
+        responsive="stack"
+      />
+    ));
+
+    const desktopHeaders = Array.from(container.querySelectorAll("thead th"));
+    expect(desktopHeaders.map((th) => th.textContent?.trim())).toEqual(["Model Name", "Provider"]);
+    expect(desktopHeaders[0]?.querySelector('[data-header-kind="model"]')).not.toBeNull();
+    expect(desktopHeaders[1]?.querySelector('[data-header-kind="provider"]')).not.toBeNull();
+
+    const mobileCards = Array.from(
+      container.querySelectorAll('[data-responsive-view="stack"] [data-row-id]'),
+    );
+    expect(mobileCards).toHaveLength(SAMPLE_ROWS.length);
+    for (const card of mobileCards) {
+      const terms = Array.from(card.querySelectorAll("dt"));
+      expect(terms.map((dt) => dt.textContent?.trim())).toEqual(["Model Name", "Provider"]);
+    }
+  });
+
+  it("supports keyboard Enter and Space row activation on desktop rows and mobile cards, plus reactive onRowClick and emptyState updates", async () => {
+    const firstHandler = vi.fn();
+    const secondHandler = vi.fn();
+    const [handler, setHandler] = createSignal<((row: ModelRow) => void) | undefined>(undefined);
+    const [rows, setRows] = createSignal<ModelRow[]>(SAMPLE_ROWS.slice(0, 2));
+    const [useAltEmpty, setUseAltEmpty] = createSignal(false);
+
+    const { container } = render(() => (
+      <DataTable
+        rows={rows()}
+        getRowId={(r) => r.id}
+        columns={BASE_COLUMNS}
+        responsive="stack"
+        onRowClick={handler()}
+        emptyState={
+          useAltEmpty() ? (
+            <div data-testid="empty-b">Updated empty state</div>
+          ) : (
+            <div data-testid="empty-a">First empty state</div>
+          )
+        }
+      />
+    ));
+
+    const table = screen.getByRole("table");
+    const firstDesktopRow = table.querySelector("tbody tr") as HTMLTableRowElement;
+    const firstMobileCard = container.querySelector(
+      '[data-responsive-view="stack"] [data-row-id="1"]',
+    ) as HTMLDivElement;
+
+    // Initially no onRowClick -> not focusable or role=button
+    expect(firstDesktopRow.hasAttribute("tabindex")).toBe(false);
+    expect(firstMobileCard.getAttribute("role")).toBeNull();
+
+    // Reactively attach onRowClick
+    setHandler(() => firstHandler);
+    expect(firstDesktopRow.getAttribute("tabindex")).toBe("0");
+    expect(firstMobileCard.getAttribute("tabindex")).toBe("0");
+    expect(firstMobileCard.getAttribute("role")).toBe("button");
+
+    await fireEvent.keyDown(firstDesktopRow, { key: "Enter" });
+    expect(firstHandler).toHaveBeenCalledTimes(1);
+    expect(firstHandler).toHaveBeenLastCalledWith(SAMPLE_ROWS[0]);
+
+    await fireEvent.keyDown(firstMobileCard, { key: " " });
+    expect(firstHandler).toHaveBeenCalledTimes(2);
+    expect(firstHandler).toHaveBeenLastCalledWith(SAMPLE_ROWS[0]);
+
+    // Reactively swap onRowClick handler and verify unconditional click binding picks up the new handler
+    setHandler(() => secondHandler);
+    await fireEvent.click(firstDesktopRow);
+    expect(secondHandler).toHaveBeenCalledTimes(1);
+    expect(secondHandler).toHaveBeenLastCalledWith(SAMPLE_ROWS[0]);
+
+    // Verify reactive emptyState swaps DOM element when emptyState JSX changes while remaining truthy
+    setRows([]);
+    expect(screen.getByTestId("empty-a")).toHaveTextContent("First empty state");
+    setUseAltEmpty(true);
+    expect(screen.getByTestId("empty-b")).toHaveTextContent("Updated empty state");
+    expect(screen.queryByTestId("empty-a")).not.toBeInTheDocument();
+  });
 });
 
 describe("SequenceCard", () => {
@@ -487,5 +588,61 @@ describe("SequenceCard", () => {
       </main>
     ));
     expect(await axe(hContainer)).toHaveNoViolations();
+  });
+
+  it("applies data-tone and semantic styling to SequenceMetricChip and SequenceGroup tones", () => {
+    const snapshot: SequenceSnapshot = {
+      title: "Tone Propagation",
+      status: "warning",
+      groups: [
+        {
+          id: "g-warn",
+          label: "Audit Stage",
+          tone: "warning",
+          collapsible: true,
+          steps: [
+            {
+              id: "s-1",
+              label: "Bundle Size Check",
+              tone: "ok",
+              metrics: [
+                { label: "delta", value: "+12 KB", tone: "warning" },
+                { label: "errors", value: "1", tone: "failed" },
+                { label: "neutral", value: "3" },
+              ],
+            },
+          ],
+        },
+        {
+          id: "g-fail",
+          label: "Static Checks",
+          tone: "failed",
+          steps: [{ id: "s-2", label: "Typecheck", tone: "failed" }],
+        },
+      ],
+    };
+
+    const { container } = render(() => <SequenceCard snapshot={snapshot} />);
+
+    const warnGroup = screen.getByRole("button", { name: /audit stage/i }).closest("[data-tone]");
+    expect(warnGroup).toHaveAttribute("data-tone", "warning");
+    expect(warnGroup?.className).toMatch(/warning/);
+
+    const failGroup = screen.getByText("Static Checks").closest("[data-tone]");
+    expect(failGroup).toHaveAttribute("data-tone", "failed");
+    expect(failGroup?.className).toMatch(/destructive/);
+
+    const warnChip = screen.getByText("+12 KB").closest("[data-tone]");
+    expect(warnChip).toHaveAttribute("data-tone", "warning");
+    expect(warnChip?.className).toMatch(/warning/);
+
+    const failChip = screen.getByText("errors").closest("[data-tone]");
+    expect(failChip).toHaveAttribute("data-tone", "failed");
+    expect(failChip?.className).toMatch(/destructive/);
+
+    // Neutral chip without tone does not get a data-tone attribute of its own
+    const neutralChip = screen.getByText("neutral").parentElement;
+    expect(neutralChip?.hasAttribute("data-tone")).toBe(false);
+    expect(container.querySelectorAll('[data-tone="warning"]').length).toBeGreaterThanOrEqual(3);
   });
 });

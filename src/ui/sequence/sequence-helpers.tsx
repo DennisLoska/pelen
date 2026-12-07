@@ -21,6 +21,7 @@ export interface ToneStyle {
   node: string;
   rail: string;
   badge: string;
+  border: string;
   bar: string;
   label: string;
 }
@@ -30,6 +31,7 @@ export const TONE_STYLES: Record<SequenceTone, ToneStyle> = {
     node: "border-border bg-muted/60 text-muted-foreground",
     rail: "bg-border",
     badge: "border-border bg-muted/60 text-muted-foreground",
+    border: "border-border/70",
     bar: "bg-muted-foreground/40",
     label: "Pending",
   },
@@ -37,6 +39,7 @@ export const TONE_STYLES: Record<SequenceTone, ToneStyle> = {
     node: "border-info bg-info/15 text-info",
     rail: "bg-info/60",
     badge: "border-info/40 bg-info/15 text-info",
+    border: "border-info/40",
     bar: "bg-info",
     label: "Running",
   },
@@ -44,6 +47,7 @@ export const TONE_STYLES: Record<SequenceTone, ToneStyle> = {
     node: "border-success bg-success/15 text-success",
     rail: "bg-success/60",
     badge: "border-success/40 bg-success/15 text-success",
+    border: "border-success/40",
     bar: "bg-success",
     label: "OK",
   },
@@ -51,6 +55,7 @@ export const TONE_STYLES: Record<SequenceTone, ToneStyle> = {
     node: "border-info bg-info/10 text-info",
     rail: "bg-info/50",
     badge: "border-info/40 bg-info/10 text-info",
+    border: "border-info/40",
     bar: "bg-info",
     label: "Resumed",
   },
@@ -58,6 +63,7 @@ export const TONE_STYLES: Record<SequenceTone, ToneStyle> = {
     node: "border-border bg-muted/30 text-muted-foreground",
     rail: "bg-border/70",
     badge: "border-border bg-muted/40 text-muted-foreground",
+    border: "border-border/70",
     bar: "bg-muted-foreground/50",
     label: "Skipped",
   },
@@ -65,6 +71,7 @@ export const TONE_STYLES: Record<SequenceTone, ToneStyle> = {
     node: "border-warning bg-warning/15 text-warning",
     rail: "bg-warning/60",
     badge: "border-warning/40 bg-warning/15 text-warning",
+    border: "border-warning/40",
     bar: "bg-warning",
     label: "Warning",
   },
@@ -72,6 +79,7 @@ export const TONE_STYLES: Record<SequenceTone, ToneStyle> = {
     node: "border-destructive bg-destructive/15 text-destructive",
     rail: "bg-destructive/60",
     badge: "border-destructive/40 bg-destructive/15 text-destructive",
+    border: "border-destructive/40",
     bar: "bg-destructive",
     label: "Failed",
   },
@@ -79,6 +87,7 @@ export const TONE_STYLES: Record<SequenceTone, ToneStyle> = {
     node: "border-warning bg-warning/10 text-warning",
     rail: "bg-warning/50",
     badge: "border-warning/40 bg-warning/10 text-warning",
+    border: "border-warning/40",
     bar: "bg-warning",
     label: "Interrupted",
   },
@@ -155,12 +164,30 @@ function MetricChips(props: { metrics?: readonly SequenceMetricChip[]; compact?:
     <Show when={props.metrics && props.metrics.length > 0}>
       <div class={cn("mt-1.5 flex flex-wrap items-center", props.compact ? "gap-1" : "gap-1.5")}>
         <For each={props.metrics}>
-          {(chip) => (
-            <span class="inline-flex items-center gap-1 rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[11px]">
-              <span class="text-muted-foreground">{chip.label}</span>
-              <span class="font-mono font-medium tabular-nums text-foreground">{chip.value}</span>
-            </span>
-          )}
+          {(chip) => {
+            const toneStyle = () => (chip.tone ? TONE_STYLES[chip.tone] : undefined);
+            return (
+              <span
+                data-tone={chip.tone}
+                class={cn(
+                  "inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px]",
+                  toneStyle() ? toneStyle()!.badge : "border-border bg-muted/50",
+                )}
+              >
+                <span class={toneStyle() ? "opacity-80" : "text-muted-foreground"}>
+                  {chip.label}
+                </span>
+                <span
+                  class={cn(
+                    "font-mono font-medium tabular-nums",
+                    !toneStyle() && "text-foreground",
+                  )}
+                >
+                  {chip.value}
+                </span>
+              </span>
+            );
+          }}
         </For>
       </div>
     </Show>

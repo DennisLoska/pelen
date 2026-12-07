@@ -204,7 +204,7 @@ export function DataTable<T>(props: DataTableProps<T>): JSX.Element {
                 <span>{activeDensity() === "compact" ? "Compact" : "Density"}</span>
               </Button>
             </Show>
-            <Show when={toolbarSlot()}>{toolbarSlot()}</Show>
+            <Show when={toolbarSlot()}>{(slot) => <>{slot()}</>}</Show>
           </div>
         </div>
       </Show>
@@ -220,7 +220,7 @@ export function DataTable<T>(props: DataTableProps<T>): JSX.Element {
               </div>
             }
           >
-            {(slot) => slot()}
+            {(slot) => <>{slot()}</>}
           </Show>
         }
       >
@@ -284,8 +284,20 @@ export function DataTable<T>(props: DataTableProps<T>): JSX.Element {
                   {(row, index) => (
                     <TableRow
                       data-row-id={local.getRowId(row, index())}
-                      class={cn(local.onRowClick && "cursor-pointer")}
-                      onClick={local.onRowClick ? () => local.onRowClick?.(row) : undefined}
+                      tabIndex={local.onRowClick ? 0 : undefined}
+                      class={cn(
+                        local.onRowClick &&
+                          "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                      )}
+                      onClick={() => local.onRowClick?.(row)}
+                      onKeyDown={(e) => {
+                        if (!local.onRowClick) return;
+                        if (e.target !== e.currentTarget) return;
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          local.onRowClick(row);
+                        }
+                      }}
                     >
                       <For each={local.columns}>
                         {(col) => (

@@ -1,5 +1,5 @@
 import { render, screen, waitFor } from "@solidjs/testing-library";
-import { createRoot } from "solid-js";
+import { createRoot, createSignal, type JSX } from "solid-js";
 import { axe } from "vitest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SystemSnapshot, SystemTelemetryClient } from "../../src/system/index.js";
@@ -312,6 +312,73 @@ describe("createSystemTelemetry", () => {
     dispose();
     expect(capturedSignal?.aborted).toBe(true);
   });
+
+  it("clears loading() when a stream closes cleanly without emitting a snapshot or is paused before first snapshot", async () => {
+    // 1. Stream closes cleanly with zero snapshots
+    const emptyStreamClient: SystemTelemetryClient = {
+      snapshot: vi.fn(async () => makeSnapshot()),
+      stream() {
+        return {
+          [Symbol.asyncIterator]() {
+            return {
+              next: async () => ({ done: true as const, value: undefined }),
+            };
+          },
+        };
+      },
+    };
+
+    let disposeEmpty!: () => void;
+    let emptyTelemetry!: ReturnType<typeof createSystemTelemetry>;
+    createRoot((d) => {
+      disposeEmpty = d;
+      emptyTelemetry = createSystemTelemetry({ client: emptyStreamClient });
+    });
+
+    try {
+      await waitFor(() => expect(emptyTelemetry.loading()).toBe(false));
+      expect(emptyTelemetry.error()).toBeUndefined();
+      expect(emptyTelemetry.snapshot()).toBeUndefined();
+    } finally {
+      disposeEmpty();
+    }
+
+    // 2. Stream is paused before the first snapshot arrives
+    const hangingStreamClient: SystemTelemetryClient = {
+      snapshot: vi.fn(async () => makeSnapshot()),
+      stream(signal?: AbortSignal) {
+        return {
+          [Symbol.asyncIterator]() {
+            return {
+              next: () =>
+                new Promise<IteratorResult<SystemSnapshot>>((resolve) => {
+                  signal?.addEventListener(
+                    "abort",
+                    () => resolve({ done: true, value: undefined }),
+                    { once: true },
+                  );
+                }),
+            };
+          },
+        };
+      },
+    };
+
+    let disposePaused!: () => void;
+    let pausedTelemetry!: ReturnType<typeof createSystemTelemetry>;
+    createRoot((d) => {
+      disposePaused = d;
+      pausedTelemetry = createSystemTelemetry({ client: hangingStreamClient });
+    });
+
+    try {
+      expect(pausedTelemetry.loading()).toBe(true);
+      pausedTelemetry.setPaused(true);
+      await waitFor(() => expect(pausedTelemetry.loading()).toBe(false));
+    } finally {
+      disposePaused();
+    }
+  });
 });
 
 describe("Hardware Telemetry UI Components", () => {
@@ -453,5 +520,149 @@ describe("Hardware Telemetry UI Components", () => {
     ));
 
     expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("passes vitest-axe while SystemStatusStrip is loading with an onClick button", async () => {
+    const client: SystemTelemetryClient = {
+      snapshot: vi.fn(() => new Promise<SystemSnapshot>(() => {})),
+    };
+
+    function LoadingStripHarness() {
+      const telemetry = createSystemTelemetry({ client, intervalMs: 60_000 });
+      return (
+        <main>
+          <SystemStatusStrip telemetry={telemetry} onClick={() => {}} />
+        </main>
+      );
+    }
+
+    const { container } = render(() => <LoadingStripHarness />);
+    const btn = screen.getByRole("button", { name: /loading system telemetry/i });
+    expect(btn).toBeInTheDocument();
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("updates HardwareCard badge (string <-> element) and actions slots reactively", () => {
+    const [badge, setBadge] = createSignal<JSX.Element | string>("Live");
+    const [actions, setActions] = createSignal<JSX.Element>(
+      <button type="button" data-testid="action-a">
+        Pause
+      </button>,
+    );
+
+    render(() => (
+      <HardwareCard title="Reactive Card" badge={badge()} actions={actions()}>
+        <span>Body</span>
+      </HardwareCard>
+    ));
+
+    expect(screen.getByText("Live")).toBeInTheDocument();
+    expect(screen.getByTestId("action-a")).toBeInTheDocument();
+
+    // Transition badge from string to custom element (must NOT stay wrapped inside <Badge>)
+    setBadge(<span data-testid="custom-badge-1">Custom 1</span>);
+    const customBadge1 = screen.getByTestId("custom-badge-1");
+    expect(customBadge1).toBeInTheDocument();
+    expect(customBadge1.parentElement?.className).not.toContain("bg-secondary");
+    expect(screen.queryByText("Live")).not.toBeInTheDocument();
+
+    // Update non-string badge to another element
+    setBadge(<span data-testid="custom-badge-2">Custom 2</span>);
+    expect(screen.getByTestId("custom-badge-2")).toBeInTheDocument();
+    expect(screen.queryByTestId("custom-badge-1")).not.toBeInTheDocument();
+
+    // Transition back to string badge
+    setBadge("Recovered");
+    expect(screen.getByText("Recovered")).toBeInTheDocument();
+    expect(screen.queryByTestId("custom-badge-2")).not.toBeInTheDocument();
+
+    // Update actions slot to a new element
+    setActions(
+      <button type="button" data-testid="action-b">
+        Resume
+      </button>,
+    );
+    expect(screen.getByTestId("action-b")).toBeInTheDocument();
+    expect(screen.queryByTestId("action-a")).not.toBeInTheDocument();
+  });
+
+  it("preserves GPU and Disk item DOM nodes across live snapshot updates via <Index>", () => {
+    const [snap, setSnap] = createSignal<SystemSnapshot>(makeSnapshot());
+
+    const { container } = render(() => (
+      <div>
+        <GpuCard snapshot={snap()} />
+        <DiskCard snapshot={snap()} />
+      </div>
+    ));
+
+    const gpuBarBefore = container.querySelector('[aria-label="RTX 4090 VRAM usage"]');
+    const rootDiskBarBefore = container.querySelector('[aria-label="/ disk usage"]');
+    const dataDiskBarBefore = container.querySelector('[aria-label="/data disk usage"]');
+
+    expect(gpuBarBefore).not.toBeNull();
+    expect(rootDiskBarBefore).not.toBeNull();
+    expect(dataDiskBarBefore).not.toBeNull();
+    expect(gpuBarBefore).toHaveAttribute("aria-valuenow", "50");
+    expect(rootDiskBarBefore).toHaveAttribute("aria-valuenow", "50");
+
+    // Emit a fresh snapshot with brand-new GPU and Disk object references and updated metrics
+    setSnap(
+      makeSnapshot({
+        timestamp: 20_000,
+        gpus: [
+          {
+            index: 0,
+            name: "RTX 4090",
+            vendor: "nvidia",
+            utilizationPercent: 92,
+            vramUsedBytes: 18 * GIB,
+            vramTotalBytes: 24 * GIB,
+            temperatureC: 81,
+            powerWatts: 390,
+            powerLimitWatts: 450,
+            fanPercent: 85,
+          },
+        ],
+        disks: [
+          {
+            mount: "/",
+            device: "/dev/nvme0n1p2",
+            fsType: "ext4",
+            totalBytes: 500 * GIB,
+            usedBytes: 350 * GIB,
+            availableBytes: 150 * GIB,
+            readBytesPerSec: 200 * MIB,
+            writeBytesPerSec: 80 * MIB,
+            iops: 510,
+          },
+          {
+            mount: "/data",
+            device: "/dev/nvme1n1p1",
+            fsType: "xfs",
+            totalBytes: 1000 * GIB,
+            usedBytes: 850 * GIB,
+            availableBytes: 150 * GIB,
+            readBytesPerSec: 30 * MIB,
+            writeBytesPerSec: 15 * MIB,
+            iops: 140,
+          },
+        ],
+      }),
+    );
+
+    const gpuBarAfter = container.querySelector('[aria-label="RTX 4090 VRAM usage"]');
+    const rootDiskBarAfter = container.querySelector('[aria-label="/ disk usage"]');
+    const dataDiskBarAfter = container.querySelector('[aria-label="/data disk usage"]');
+
+    // Exact same DOM nodes remain mounted (not torn down and recreated)
+    expect(gpuBarAfter).toBe(gpuBarBefore);
+    expect(rootDiskBarAfter).toBe(rootDiskBarBefore);
+    expect(dataDiskBarAfter).toBe(dataDiskBarBefore);
+
+    // Reactive values updated in place
+    expect(gpuBarAfter).toHaveAttribute("aria-valuenow", "75");
+    expect(rootDiskBarAfter).toHaveAttribute("aria-valuenow", "70");
+    expect(dataDiskBarAfter).toHaveAttribute("aria-valuenow", "85");
   });
 });

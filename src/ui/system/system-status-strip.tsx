@@ -190,6 +190,7 @@ export function SystemStatusStrip(props: SystemStatusStripProps): JSX.Element {
     >
       <button
         type="button"
+        aria-label={!metrics() ? "Loading system telemetry" : undefined}
         data-variant={variant()}
         data-tone={metrics()?.overallTone ?? "normal"}
         class={stripClasses()}
