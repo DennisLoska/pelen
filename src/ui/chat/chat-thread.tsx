@@ -31,6 +31,8 @@ function trackMessages(messages: UiMessage[]): void {
       if (part.type === "tool") {
         void part.status;
         void part.summary;
+      } else if (part.type === "media") {
+        void part.url;
       } else {
         void part.text.length;
       }

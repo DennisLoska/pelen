@@ -1,3 +1,5 @@
+import { safeMediaUrl } from "./highlight.js";
+
 export const CHAT_PROTOCOL_VERSION = 1 as const;
 export const CHAT_PROTOCOL_HEADER = "x-pelen-chat";
 
@@ -38,8 +40,9 @@ export type ChatEvent =
   | { type: "status"; phase: string; label?: string }
   | { type: "delta"; text: string }
   | { type: "reasoning"; text: string }
-  | { type: "tool_call"; id: string; name: string; args: unknown }
+  | { type: "tool_call"; id: string; name: string; args: unknown; activityLabel?: string }
   | { type: "tool_result"; id: string; ok: boolean; summary?: string; result?: unknown }
+  | { type: "media"; media: MediaPart }
   | { type: "done"; finishReason: ChatFinishReason; route?: ChatRouteInfo; usage?: ChatUsage }
   | { type: "aborted" }
   | { type: "error"; code: ChatErrorCode; message: string; retryable: boolean };
@@ -83,12 +86,30 @@ export interface ToolPart {
   id: string;
   name: string;
   args: unknown;
+  activityLabel?: string;
   status: "running" | "done" | "failed";
   summary?: string;
   result?: unknown;
 }
 
-export type UiMessagePart = TextPart | ReasoningPart | ToolPart;
+export type MediaKind = "image" | "video" | "audio";
+
+export interface MediaPart {
+  type: "media";
+  id?: string;
+  kind: MediaKind;
+  url: string;
+  alt?: string;
+  title?: string;
+  mimeType?: string;
+  poster?: string;
+  width?: number;
+  height?: number;
+  durationSec?: number;
+  meta?: Record<string, string | number>;
+}
+
+export type UiMessagePart = TextPart | ReasoningPart | ToolPart | MediaPart;
 
 export interface UiMessage {
   id: string;
@@ -123,12 +144,35 @@ export interface AiCatalogModel {
   capabilities: AiCapabilityTag[];
 }
 
+export interface AiProviderUsage {
+  requests: number;
+  inputTokens: number;
+  outputTokens: number;
+  estimatedCostUsd: number;
+  capUsd?: number;
+  utilization?: number;
+  exceeded?: boolean;
+}
+
+export interface AiProviderRateLimits {
+  limitRequests?: number;
+  remainingRequests?: number;
+  resetRequests?: string;
+  limitTokens?: number;
+  remainingTokens?: number;
+  resetTokens?: string;
+  remainingCredits?: number;
+  updatedAt?: string;
+}
+
 export interface AiProviderStatus {
   id: string;
   label?: string;
   state: "ready" | "cooldown" | "unconfigured";
   cooldownUntil?: string;
   ladderIndex?: number;
+  usage?: AiProviderUsage;
+  rateLimits?: AiProviderRateLimits;
 }
 
 export interface AiSettingsSnapshot {
@@ -142,6 +186,12 @@ export interface AiSettingsSnapshot {
   catalog: AiCatalogModel[];
   quickPicks: AiQuickPick[];
   updatedAt: string;
+}
+
+export interface AiSettingsClient {
+  get(signal?: AbortSignal): Promise<AiSettingsSnapshot>;
+  save(override: AiModelOverride | null, signal?: AbortSignal): Promise<AiSettingsSnapshot>;
+  reset(signal?: AbortSignal): Promise<AiSettingsSnapshot>;
 }
 
 const CHAT_ERROR_CODE_SET: ReadonlySet<string> = new Set(CHAT_ERROR_CODES);
@@ -175,6 +225,54 @@ function isChatFinishReason(v: unknown): v is ChatFinishReason {
   return v === "stop" || v === "length" || v === "tool_limit";
 }
 
+function isMediaKind(v: unknown): v is MediaKind {
+  return v === "image" || v === "video" || v === "audio";
+}
+
+function isOptionalNonNegativeNumber(v: unknown): boolean {
+  return v === undefined || (typeof v === "number" && Number.isFinite(v) && v >= 0);
+}
+
+function isOptionalMediaMeta(v: unknown): boolean {
+  if (v === undefined) {
+    return true;
+  }
+  if (!isRecord(v)) {
+    return false;
+  }
+  for (const value of Object.values(v)) {
+    if (typeof value !== "string" && !(typeof value === "number" && Number.isFinite(value))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isMediaPart(v: unknown): v is MediaPart {
+  if (!isRecord(v)) {
+    return false;
+  }
+  if (v.type !== "media" || !isMediaKind(v.kind) || typeof v.url !== "string") {
+    return false;
+  }
+  if (safeMediaUrl(v.url) === null) {
+    return false;
+  }
+  if (v.poster !== undefined && (typeof v.poster !== "string" || safeMediaUrl(v.poster) === null)) {
+    return false;
+  }
+  return (
+    isOptionalString(v.id) &&
+    isOptionalString(v.alt) &&
+    isOptionalString(v.title) &&
+    isOptionalString(v.mimeType) &&
+    isOptionalNonNegativeNumber(v.width) &&
+    isOptionalNonNegativeNumber(v.height) &&
+    isOptionalNonNegativeNumber(v.durationSec) &&
+    isOptionalMediaMeta(v.meta)
+  );
+}
+
 export function isChatEvent(v: unknown): v is ChatEvent {
   if (!isRecord(v) || typeof v.type !== "string") {
     return false;
@@ -189,13 +287,20 @@ export function isChatEvent(v: unknown): v is ChatEvent {
     case "reasoning":
       return typeof v.text === "string";
     case "tool_call":
-      return typeof v.id === "string" && typeof v.name === "string" && Object.hasOwn(v, "args");
+      return (
+        typeof v.id === "string" &&
+        typeof v.name === "string" &&
+        Object.hasOwn(v, "args") &&
+        isOptionalString(v.activityLabel)
+      );
     case "tool_result":
       return (
         typeof v.id === "string" &&
         typeof v.ok === "boolean" &&
         isOptionalString(v.summary)
       );
+    case "media":
+      return isMediaPart(v.media);
     case "done":
       return (
         isChatFinishReason(v.finishReason) &&
