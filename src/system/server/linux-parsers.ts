@@ -105,14 +105,19 @@ export function parseLinuxMeminfo(content: string): MemoryTelemetry {
   const memFreeKb = valuesKb.get("MemFree");
   const memFreeBytes = (memFreeKb ?? 0) * 1024;
   const buffersBytes = (valuesKb.get("Buffers") ?? 0) * 1024;
-  const cachedBytes = (valuesKb.get("Cached") ?? 0) * 1024;
+  const rawCachedBytes = (valuesKb.get("Cached") ?? 0) * 1024;
+  const shmemBytes = (valuesKb.get("Shmem") ?? 0) * 1024;
+  const sReclaimableBytes = (valuesKb.get("SReclaimable") ?? 0) * 1024;
+  const reclaimableCacheBytes =
+    Math.max(0, rawCachedBytes - shmemBytes) + buffersBytes + sReclaimableBytes;
   const memAvailableKb = valuesKb.get("MemAvailable");
   const availableBytes =
     memAvailableKb !== undefined
       ? Math.min(totalBytes, memAvailableKb * 1024)
-      : Math.min(totalBytes, memFreeBytes + buffersBytes + cachedBytes);
+      : Math.min(totalBytes, memFreeBytes + reclaimableCacheBytes);
 
   const usedBytes = Math.max(0, totalBytes - availableBytes);
+  const cachedBytes = Math.min(reclaimableCacheBytes, Math.max(0, totalBytes - usedBytes));
   const unallocatedBound = Math.max(0, totalBytes - usedBytes - cachedBytes);
   const freeBytes =
     memFreeKb !== undefined ? Math.min(memFreeBytes, unallocatedBound) : unallocatedBound;

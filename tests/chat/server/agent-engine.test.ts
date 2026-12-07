@@ -961,4 +961,185 @@ describe("createChatEngine & createChatHandler with defineAgent, toolMediaResult
       }),
     );
   });
+
+  it("flushes step-1 tool MediaParts into session history when a subsequent output or tool guardrail throws", async () => {
+    // 1. Output guardrail throws on step 2 after step 1 emitted tool media.
+    let outputStep = 0;
+    const { transport: outTransport } = makeScriptedTransport(async function* (req) {
+      outputStep += 1;
+      yield { type: "start", route: req.route };
+      if (outputStep === 1) {
+        yield {
+          type: "tool-call",
+          toolCall: { id: "tc-out-media", name: "emit_chart", arguments: "{}" },
+        };
+        yield { type: "finish", route: req.route, reason: "tool_calls" };
+        return;
+      }
+      yield { type: "text-delta", text: "Here is your chart." };
+      yield { type: "finish", route: req.route, reason: "stop" };
+    });
+
+    const outRouter = createRouter({
+      providers: [
+        custom({
+          id: "mock",
+          defaultModel: "mock-1",
+          models: [{ id: "mock-1" }],
+          transport: outTransport,
+        }),
+      ],
+    });
+
+    const mediaTool = defineTool({
+      name: "emit_chart",
+      description: "Emits a chart image",
+      jsonSchema: { type: "object", properties: {} },
+      execute: async () =>
+        toolMediaResult(
+          { ok: true },
+          [{ kind: "image", url: "/generated/guardrail-chart.png", alt: "Guardrail chart" }],
+          "Generated guardrail chart",
+        ),
+    });
+
+    const outBoom = new Error("output guardrail exploded");
+    const outOnError = vi.fn();
+    const outStore = memorySessionStore({ idFactory: () => "s-out-guard-err" });
+    const outEngine = createChatEngine({
+      router: outRouter,
+      store: outStore,
+      onError: outOnError,
+      agent: defineAgent({
+        name: "out-guard-throws",
+        systemPrompt: "Assist.",
+        tools: [mediaTool],
+        guardrails: {
+          output: [
+            {
+              name: "throwing-output",
+              check: () => {
+                throw outBoom;
+              },
+            },
+          ],
+        },
+      }),
+    });
+
+    const outEvents: ChatEvent[] = [];
+    for await (const ev of outEngine.streamTurn(undefined, {
+      message: { content: "draw chart" },
+    })) {
+      outEvents.push(ev);
+    }
+
+    expect(outEvents.some((e) => e.type === "media")).toBe(true);
+    expect(outEvents.some((e) => e.type === "error")).toBe(true);
+    expect(outOnError).toHaveBeenCalledWith(outBoom, undefined);
+
+    const outUiSession = await outEngine.getSession(undefined, "s-out-guard-err");
+    const outMediaAssistant = outUiSession?.messages.find(
+      (m) => m.role === "assistant" && m.parts.some((p) => p.type === "media"),
+    );
+    expect(outMediaAssistant?.parts).toContainEqual(
+      expect.objectContaining({
+        type: "media",
+        kind: "image",
+        url: "/generated/guardrail-chart.png",
+        alt: "Guardrail chart",
+      }),
+    );
+
+    // 2. Tool guardrail throws on step 2 after step 1 emitted tool media.
+    let toolStep = 0;
+    const { transport: toolTransport } = makeScriptedTransport(async function* (req) {
+      toolStep += 1;
+      yield { type: "start", route: req.route };
+      if (toolStep === 1) {
+        yield {
+          type: "tool-call",
+          toolCall: { id: "tc-tool-media", name: "emit_chart", arguments: "{}" },
+        };
+        yield { type: "finish", route: req.route, reason: "tool_calls" };
+        return;
+      }
+      yield {
+        type: "tool-call",
+        toolCall: { id: "tc-tool-boom", name: "second_tool", arguments: "{}" },
+      };
+      yield { type: "finish", route: req.route, reason: "tool_calls" };
+    });
+
+    const toolRouter = createRouter({
+      providers: [
+        custom({
+          id: "mock",
+          defaultModel: "mock-1",
+          models: [{ id: "mock-1" }],
+          transport: toolTransport,
+        }),
+      ],
+    });
+
+    const toolBoom = new Error("tool guardrail exploded");
+    const toolOnError = vi.fn();
+    const toolStore = memorySessionStore({ idFactory: () => "s-tool-guard-err" });
+    const toolEngine = createChatEngine({
+      router: toolRouter,
+      store: toolStore,
+      onError: toolOnError,
+      agent: defineAgent({
+        name: "tool-guard-throws",
+        systemPrompt: "Assist.",
+        tools: [
+          mediaTool,
+          defineTool({
+            name: "second_tool",
+            description: "Second tool",
+            jsonSchema: { type: "object", properties: {} },
+            execute: async () => "ok",
+          }),
+        ],
+        guardrails: {
+          tool: [
+            {
+              name: "throwing-second-tool",
+              phase: "before",
+              check: (input) => {
+                if (input.name === "second_tool") {
+                  throw toolBoom;
+                }
+                return { action: "allow" as const };
+              },
+            },
+          ],
+        },
+      }),
+    });
+
+    const toolEvents: ChatEvent[] = [];
+    for await (const ev of toolEngine.streamTurn(undefined, {
+      message: { content: "draw chart then follow up" },
+    })) {
+      toolEvents.push(ev);
+    }
+
+    expect(toolEvents.some((e) => e.type === "media")).toBe(true);
+    expect(toolEvents.some((e) => e.type === "error")).toBe(true);
+    expect(toolOnError).toHaveBeenCalledWith(toolBoom, undefined);
+
+    const toolUiSession = await toolEngine.getSession(undefined, "s-tool-guard-err");
+    const toolMediaAssistant = toolUiSession?.messages.find(
+      (m) => m.role === "assistant" && m.parts.some((p) => p.type === "media"),
+    );
+    expect(toolMediaAssistant?.parts).toContainEqual(
+      expect.objectContaining({
+        type: "media",
+        kind: "image",
+        url: "/generated/guardrail-chart.png",
+        alt: "Guardrail chart",
+      }),
+    );
+  });
 });

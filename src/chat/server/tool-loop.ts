@@ -203,238 +203,242 @@ export async function runToolLoop<Ctx>(o: RunToolLoopOptions<Ctx>): Promise<Tool
     ...(blocked === true ? { blocked: true } : {}),
   });
 
-  while (true) {
-    const streamPipeline = createOutputStreamPipeline(outputGuardrails, o.ctx);
-    let sawTextChunk = false;
-    let streamedText = "";
-    let reasoning = "";
-    let turn: ChatModelTurn;
-    try {
-      if (o.signal.aborted) {
-        throw abortError();
+  try {
+    while (true) {
+      const streamPipeline = createOutputStreamPipeline(outputGuardrails, o.ctx);
+      let sawTextChunk = false;
+      let streamedText = "";
+      let reasoning = "";
+      let turn: ChatModelTurn;
+      try {
+        if (o.signal.aborted) {
+          throw abortError();
+        }
+        turn = await adapter({
+          router: o.router,
+          messages: [...history],
+          ...(o.system !== undefined ? { system: o.system } : {}),
+          tools,
+          ...(o.route !== undefined ? { route: o.route } : {}),
+          signal: o.signal,
+          onText: (chunk) => {
+            if (chunk.length > 0) {
+              sawTextChunk = true;
+            }
+            if (!streamPipeline.canStreamDirectly) {
+              return;
+            }
+            const transformed = streamPipeline.push(chunk);
+            if (transformed.length > 0) {
+              streamedText += transformed;
+              push("delta", transformed);
+            }
+          },
+          onReasoning: (chunk) => {
+            reasoning += chunk;
+            push("reasoning", chunk);
+          },
+        });
+        if (streamPipeline.canStreamDirectly) {
+          const tail = streamPipeline.flush();
+          if (tail.length > 0) {
+            streamedText += tail;
+            push("delta", tail);
+          }
+        }
+      } catch (err) {
+        flush();
+        if (isAbortError(err) || o.signal.aborted) {
+          pushPartial(streamPipeline.canStreamDirectly ? streamedText : "", reasoning);
+          throw isAbortError(err) ? err : abortError();
+        }
+        throw err;
       }
-      turn = await adapter({
-        router: o.router,
-        messages: [...history],
-        ...(o.system !== undefined ? { system: o.system } : {}),
-        tools,
-        ...(o.route !== undefined ? { route: o.route } : {}),
-        signal: o.signal,
-        onText: (chunk) => {
-          if (chunk.length > 0) {
-            sawTextChunk = true;
-          }
-          if (!streamPipeline.canStreamDirectly) {
-            return;
-          }
-          const transformed = streamPipeline.push(chunk);
-          if (transformed.length > 0) {
-            streamedText += transformed;
-            push("delta", transformed);
-          }
-        },
-        onReasoning: (chunk) => {
-          reasoning += chunk;
-          push("reasoning", chunk);
-        },
-      });
-      if (streamPipeline.canStreamDirectly) {
-        const tail = streamPipeline.flush();
-        if (tail.length > 0) {
-          streamedText += tail;
-          push("delta", tail);
+      flush();
+
+      usage = addUsage(usage, turn.usage);
+      if (turn.route !== undefined) {
+        route = { provider: turn.route.provider, model: turn.route.model };
+      }
+
+      const streamedDirectly = streamPipeline.canStreamDirectly && sawTextChunk;
+      let finalText =
+        streamedDirectly && outputGuardrails.length > 0 ? streamedText : turn.text;
+      if (outputGuardrails.length > 0 && !streamedDirectly && finalText.length > 0) {
+        const verdict = await runOutputGuardrails(outputGuardrails, finalText, o.ctx);
+        if (verdict.action === "block") {
+          const safeErr = sanitizeChatError({
+            code: "bad_output",
+            message: verdict.reason,
+            retryable: false,
+          });
+          o.emit({ type: "error", ...safeErr });
+          return result("stop", true);
+        }
+        if (verdict.action === "transform") {
+          finalText = verdict.value;
         }
       }
-    } catch (err) {
-      flush();
-      if (isAbortError(err) || o.signal.aborted) {
-        pushPartial(streamPipeline.canStreamDirectly ? streamedText : "", reasoning);
-        throw isAbortError(err) ? err : abortError();
+      if (!streamedDirectly && finalText.length > 0) {
+        o.emit({ type: "delta", text: finalText });
       }
-      if (pendingMedia.length > 0) {
-        pushPartial("", "");
+
+      if (turn.toolCalls.length === 0) {
+        pushPartial(finalText, turn.reasoning);
+        return result(finishReasonOf(turn));
       }
-      throw err;
-    }
-    flush();
+      if (rounds >= maxToolSteps) {
+        pushPartial(finalText, turn.reasoning);
+        return result("tool_limit");
+      }
 
-    usage = addUsage(usage, turn.usage);
-    if (turn.route !== undefined) {
-      route = { provider: turn.route.provider, model: turn.route.model };
-    }
-
-    const streamedDirectly = streamPipeline.canStreamDirectly && sawTextChunk;
-    let finalText =
-      streamedDirectly && outputGuardrails.length > 0 ? streamedText : turn.text;
-    if (outputGuardrails.length > 0 && !streamedDirectly && finalText.length > 0) {
-      const verdict = await runOutputGuardrails(outputGuardrails, finalText, o.ctx);
-      if (verdict.action === "block") {
-        const safeErr = sanitizeChatError({
-          code: "bad_output",
-          message: verdict.reason,
-          retryable: false,
+      const toolMessages: StoredChatMessage[] = [];
+      for (const call of turn.toolCalls) {
+        if (o.signal.aborted) {
+          pushPartial(finalText, turn.reasoning);
+          throw abortError();
+        }
+        const tool = byName.get(call.name);
+        const activityLabel = tool?.resolveActivityLabel?.(call.args);
+        o.emit({
+          type: "tool_call",
+          id: call.id,
+          name: call.name,
+          args: call.args,
+          ...(activityLabel !== undefined ? { activityLabel } : {}),
         });
-        o.emit({ type: "error", ...safeErr });
-        return result("stop", true);
-      }
-      if (verdict.action === "transform") {
-        finalText = verdict.value;
-      }
-    }
-    if (!streamedDirectly && finalText.length > 0) {
-      o.emit({ type: "delta", text: finalText });
-    }
+        if (activityLabel !== undefined) {
+          o.emit({ type: "status", phase: "tool", label: activityLabel });
+        }
 
-    if (turn.toolCalls.length === 0) {
-      pushPartial(finalText, turn.reasoning);
-      return result(finishReasonOf(turn));
-    }
-    if (rounds >= maxToolSteps) {
-      pushPartial(finalText, turn.reasoning);
-      return result("tool_limit");
-    }
+        let ok = false;
+        let summary: string;
+        let content: string;
+        let effectiveArgs = call.args;
+        let blockedBefore = false;
 
-    const toolMessages: StoredChatMessage[] = [];
-    for (const call of turn.toolCalls) {
+        if (toolGuardrails.length > 0) {
+          const beforeVerdict = await runToolGuardrails(
+            toolGuardrails,
+            { name: call.name, phase: "before", args: effectiveArgs },
+            o.ctx,
+          );
+          if (beforeVerdict.action === "block") {
+            blockedBefore = true;
+            summary = truncate(beforeVerdict.reason || TOOL_BLOCKED);
+            content = summary;
+          } else if (beforeVerdict.action === "transform") {
+            effectiveArgs = beforeVerdict.value.args;
+          }
+        }
+
+        if (blockedBefore) {
+          // Blocked by beforeTool guardrail; skip execution.
+        } else if (tool === undefined) {
+          summary = truncate(`Unknown tool: ${call.name}`);
+          content = summary;
+        } else {
+          let executed = false;
+          let rawValue: unknown;
+          try {
+            rawValue = await tool.execute(effectiveArgs, {
+              ctx: o.ctx,
+              signal: o.signal,
+              toolCallId: call.id,
+            });
+            executed = true;
+          } catch {
+            // Never surface tool error messages: they may contain secrets.
+            summary = TOOL_FAILED;
+            content = TOOL_FAILED;
+          }
+
+          if (executed) {
+            const mediaResult = isToolMediaResult(rawValue) ? rawValue : undefined;
+            let llmPayload: unknown = mediaResult !== undefined ? mediaResult.data : rawValue;
+            const validMedia = mediaResult !== undefined ? sanitizeToolMediaParts(mediaResult.media) : [];
+
+            let blockedAfter = false;
+            let transformedAfter = false;
+            if (toolGuardrails.length > 0) {
+              const afterVerdict = await runToolGuardrails(
+                toolGuardrails,
+                { name: call.name, phase: "after", args: effectiveArgs, result: llmPayload },
+                o.ctx,
+              );
+              if (afterVerdict.action === "block") {
+                blockedAfter = true;
+                summary = truncate(afterVerdict.reason || TOOL_BLOCKED);
+                content = summary;
+              } else if (afterVerdict.action === "transform") {
+                transformedAfter = true;
+                llmPayload = afterVerdict.value.result;
+              }
+            }
+
+            if (!blockedAfter) {
+              ok = true;
+              content = stringify(llmPayload);
+              for (const media of validMedia) {
+                o.emit({ type: "media", media });
+                pendingMedia.push(media);
+              }
+              const summaryInput = transformedAfter
+                ? mediaResult !== undefined
+                  ? { ...mediaResult, data: llmPayload }
+                  : llmPayload
+                : rawValue;
+              let custom: string | undefined;
+              try {
+                custom = tool.summarize?.(summaryInput);
+              } catch {
+                custom = undefined;
+              }
+              const mediaSummary =
+                !transformedAfter && mediaResult !== undefined ? mediaResult.summary : undefined;
+              summary = truncate(
+                typeof custom === "string"
+                  ? custom
+                  : typeof mediaSummary === "string"
+                    ? mediaSummary
+                    : content,
+              );
+            }
+          }
+        }
+
+        o.emit({ type: "tool_result", id: call.id, ok, summary: summary! });
+        toolMessages.push({
+          id: o.newId(),
+          role: "tool",
+          content: content!,
+          createdAt: now(),
+          toolCallId: call.id,
+          toolName: call.name,
+          ok,
+        });
+      }
+
       if (o.signal.aborted) {
         pushPartial(finalText, turn.reasoning);
         throw abortError();
       }
-      const tool = byName.get(call.name);
-      const activityLabel = tool?.resolveActivityLabel?.(call.args);
-      o.emit({
-        type: "tool_call",
-        id: call.id,
-        name: call.name,
-        args: call.args,
-        ...(activityLabel !== undefined ? { activityLabel } : {}),
-      });
-      if (activityLabel !== undefined) {
-        o.emit({ type: "status", phase: "tool", label: activityLabel });
-      }
 
-      let ok = false;
-      let summary: string;
-      let content: string;
-      let effectiveArgs = call.args;
-      let blockedBefore = false;
-
-      if (toolGuardrails.length > 0) {
-        const beforeVerdict = await runToolGuardrails(
-          toolGuardrails,
-          { name: call.name, phase: "before", args: effectiveArgs },
-          o.ctx,
-        );
-        if (beforeVerdict.action === "block") {
-          blockedBefore = true;
-          summary = truncate(beforeVerdict.reason || TOOL_BLOCKED);
-          content = summary;
-        } else if (beforeVerdict.action === "transform") {
-          effectiveArgs = beforeVerdict.value.args;
+      const step = [assistant(finalText, turn.reasoning, turn.toolCalls), ...toolMessages];
+      produced.push(...step);
+      history.push(...step);
+      rounds += 1;
+      if (rounds >= maxToolSteps) {
+        if (pendingMedia.length > 0) {
+          produced.push(assistant("", "", undefined, pendingMedia.splice(0)));
         }
+        return result("tool_limit");
       }
-
-      if (blockedBefore) {
-        // Blocked by beforeTool guardrail; skip execution.
-      } else if (tool === undefined) {
-        summary = truncate(`Unknown tool: ${call.name}`);
-        content = summary;
-      } else {
-        let executed = false;
-        let rawValue: unknown;
-        try {
-          rawValue = await tool.execute(effectiveArgs, {
-            ctx: o.ctx,
-            signal: o.signal,
-            toolCallId: call.id,
-          });
-          executed = true;
-        } catch {
-          // Never surface tool error messages: they may contain secrets.
-          summary = TOOL_FAILED;
-          content = TOOL_FAILED;
-        }
-
-        if (executed) {
-          const mediaResult = isToolMediaResult(rawValue) ? rawValue : undefined;
-          let llmPayload: unknown = mediaResult !== undefined ? mediaResult.data : rawValue;
-          const validMedia = mediaResult !== undefined ? sanitizeToolMediaParts(mediaResult.media) : [];
-
-          let blockedAfter = false;
-          let transformedAfter = false;
-          if (toolGuardrails.length > 0) {
-            const afterVerdict = await runToolGuardrails(
-              toolGuardrails,
-              { name: call.name, phase: "after", args: effectiveArgs, result: llmPayload },
-              o.ctx,
-            );
-            if (afterVerdict.action === "block") {
-              blockedAfter = true;
-              summary = truncate(afterVerdict.reason || TOOL_BLOCKED);
-              content = summary;
-            } else if (afterVerdict.action === "transform") {
-              transformedAfter = true;
-              llmPayload = afterVerdict.value.result;
-            }
-          }
-
-          if (!blockedAfter) {
-            ok = true;
-            content = stringify(llmPayload);
-            for (const media of validMedia) {
-              o.emit({ type: "media", media });
-              pendingMedia.push(media);
-            }
-            const summaryInput = transformedAfter
-              ? mediaResult !== undefined
-                ? { ...mediaResult, data: llmPayload }
-                : llmPayload
-              : rawValue;
-            let custom: string | undefined;
-            try {
-              custom = tool.summarize?.(summaryInput);
-            } catch {
-              custom = undefined;
-            }
-            const mediaSummary =
-              !transformedAfter && mediaResult !== undefined ? mediaResult.summary : undefined;
-            summary = truncate(
-              typeof custom === "string"
-                ? custom
-                : typeof mediaSummary === "string"
-                  ? mediaSummary
-                  : content,
-            );
-          }
-        }
-      }
-
-      o.emit({ type: "tool_result", id: call.id, ok, summary: summary! });
-      toolMessages.push({
-        id: o.newId(),
-        role: "tool",
-        content: content!,
-        createdAt: now(),
-        toolCallId: call.id,
-        toolName: call.name,
-        ok,
-      });
     }
-
-    if (o.signal.aborted) {
-      pushPartial(finalText, turn.reasoning);
-      throw abortError();
+  } catch (err) {
+    if (pendingMedia.length > 0 && !o.signal.aborted && !isAbortError(err)) {
+      pushPartial("", "");
     }
-
-    const step = [assistant(finalText, turn.reasoning, turn.toolCalls), ...toolMessages];
-    produced.push(...step);
-    history.push(...step);
-    rounds += 1;
-    if (rounds >= maxToolSteps) {
-      if (pendingMedia.length > 0) {
-        produced.push(assistant("", "", undefined, pendingMedia.splice(0)));
-      }
-      return result("tool_limit");
-    }
+    throw err;
   }
 }

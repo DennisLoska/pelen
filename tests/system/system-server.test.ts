@@ -90,6 +90,65 @@ describe("pelen/system/server parsers", () => {
     );
   });
 
+  it("subtracts Shmem from Cached, includes Buffers and SReclaimable, and clamps cachedBytes so MemFree stays positive", () => {
+    const withShmem = parseLinuxMeminfo(
+      [
+        "MemTotal:       16384000 kB",
+        "MemFree:         1500000 kB",
+        "MemAvailable:    4500000 kB",
+        "Buffers:          500000 kB",
+        "Cached:          6000000 kB",
+        "Shmem:           4000000 kB",
+        "SReclaimable:     500000 kB",
+      ].join("\n") + "\n",
+    );
+
+    expect(withShmem.totalBytes).toBe(16384000 * 1024);
+    expect(withShmem.usedBytes).toBe((16384000 - 4500000) * 1024);
+    expect(withShmem.cachedBytes).toBe((6000000 - 4000000 + 500000 + 500000) * 1024);
+    expect(withShmem.freeBytes).toBe(1500000 * 1024);
+    expect(withShmem.freeBytes).toBeGreaterThan(0);
+    expect(withShmem.usedBytes + withShmem.cachedBytes + withShmem.freeBytes).toBeLessThanOrEqual(
+      withShmem.totalBytes,
+    );
+
+    // Even when reclaimable cache exceeds MemAvailable, cachedBytes clamps to total - used
+    const overCached = parseLinuxMeminfo(
+      [
+        "MemTotal:       16384000 kB",
+        "MemFree:         1000000 kB",
+        "MemAvailable:    4000000 kB",
+        "Buffers:          500000 kB",
+        "Cached:          5000000 kB",
+        "Shmem:                 0 kB",
+        "SReclaimable:     500000 kB",
+      ].join("\n") + "\n",
+    );
+    expect(overCached.cachedBytes).toBe(4000000 * 1024);
+    expect(overCached.freeBytes).toBe(0);
+    expect(
+      overCached.usedBytes + overCached.cachedBytes + overCached.freeBytes,
+    ).toBeLessThanOrEqual(overCached.totalBytes);
+
+    // Shmem > Cached clamps (Cached - Shmem) to 0 instead of going negative
+    const shmemExceedsCached = parseLinuxMeminfo(
+      [
+        "MemTotal:        8000000 kB",
+        "MemFree:         2000000 kB",
+        "MemAvailable:    3000000 kB",
+        "Buffers:          200000 kB",
+        "Cached:          1000000 kB",
+        "Shmem:           1500000 kB",
+        "SReclaimable:     300000 kB",
+      ].join("\n") + "\n",
+    );
+    expect(shmemExceedsCached.cachedBytes).toBe(500000 * 1024);
+    expect(shmemExceedsCached.freeBytes).toBe(2000000 * 1024);
+    expect(
+      shmemExceedsCached.usedBytes + shmemExceedsCached.cachedBytes + shmemExceedsCached.freeBytes,
+    ).toBeLessThanOrEqual(shmemExceedsCached.totalBytes);
+  });
+
   it("parses Linux /proc/diskstats for read/write throughput and IOPS deltas", () => {
     const d1 = parseLinuxDiskstats(
       [

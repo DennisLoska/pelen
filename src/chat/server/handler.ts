@@ -35,7 +35,8 @@ interface CreateChatHandlerEngineOptions<Ctx = undefined> {
   router?: undefined;
   /** Resolves the request context; return `null` to reject with 401. Defaults to `undefined` ctx. */
   authorize?: (req: Request) => MaybePromise<Ctx | null>;
-  limits?: ChatHandlerLimits;
+  /** HTTP body size limit; configure `maxMessageChars` on `createChatEngine()` instead. */
+  limits?: Pick<ChatHandlerLimits, "maxBodyBytes"> & { maxMessageChars?: never };
   heartbeatMs?: number;
   /** Receives the original (unsanitized) error for server-side logging. */
   onError?: (err: unknown, ctx: Ctx) => void;
@@ -218,6 +219,15 @@ function internalError(): SafeChatError {
  */
 export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOptions<Ctx>): ChatHandler {
   const maxBodyBytes = opts.limits?.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+  if (
+    opts.engine !== undefined &&
+    opts.limits !== undefined &&
+    (opts.limits as ChatHandlerLimits).maxMessageChars !== undefined
+  ) {
+    throw new TypeError(
+      "createChatHandler({ engine }) does not accept limits.maxMessageChars; configure maxMessageChars on createChatEngine() instead.",
+    );
+  }
   const engine =
     opts.engine !== undefined
       ? opts.engine

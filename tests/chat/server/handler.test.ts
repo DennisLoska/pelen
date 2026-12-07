@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { createChatHandler, createHonoChatRoute } from "../../../src/chat/server/handler.js";
+import { createChatEngine } from "../../../src/chat/server/chat-engine.js";
+import { createChatHandler, createHonoChatRoute, type ChatHandlerLimits } from "../../../src/chat/server/handler.js";
 import { memorySessionStore } from "../../../src/chat/server/stores/memory.js";
 import { fakeAdapter, fakeRouter, readSSE } from "./fakes.js";
 import type { ChatModelTurn } from "../../../src/chat/server/router-adapter.js";
@@ -13,6 +14,34 @@ describe("createChatHandler", () => {
     expect(id).toBeTruthy();
   });
   it("validates JSON, schema, body size and message length", async () => { const h = createChatHandler({ router: fakeRouter, limits: { maxBodyBytes: 20, maxMessageChars: 2 } }); expect((await h(new Request("http://x", { method: "POST", headers: { "content-type": "application/json" }, body: "{" }))).status).toBe(400); expect((await h(req(body(), { "content-length": "100" }))).status).toBe(413); });
+  it("enforces maxBodyBytes on pre-built engine handlers and rejects limits.maxMessageChars", async () => {
+    const { adapter } = fakeAdapter([turn("ok")]);
+    const engine = createChatEngine({ router: fakeRouter, streamAdapter: adapter, maxMessageChars: 3 });
+    const h = createChatHandler({ engine, limits: { maxBodyBytes: 40 } });
+
+    expect((await h(req(body(undefined, "hi"), { "content-length": "100" }))).status).toBe(413);
+    expect((await h(req(body(undefined, "toolong")))).status).toBe(400);
+    const okRes = await h(req(body(undefined, "ok")));
+    expect(okRes.status).toBe(200);
+    await readSSE(okRes);
+
+    expect(() =>
+      // @ts-expect-error maxMessageChars is owned by createChatEngine()
+      createChatHandler({
+        engine,
+        limits: { maxBodyBytes: 40, maxMessageChars: 2 },
+      }),
+    ).toThrow(TypeError);
+
+    const sharedLimits: ChatHandlerLimits = { maxBodyBytes: 40, maxMessageChars: 2 };
+    expect(() =>
+      // @ts-expect-error ChatHandlerLimits includes maxMessageChars, which is owned by createChatEngine()
+      createChatHandler({
+        engine,
+        limits: sharedLimits,
+      }),
+    ).toThrow(TypeError);
+  });
   it("passes context through system and route callbacks and supports Hono", async () => { const { adapter, calls } = fakeAdapter([turn()]); const route = vi.fn(() => ({ provider: "p", model: "m" })); const handler = createChatHandler({ router: fakeRouter, authorize: () => "ctx", system: (ctx) => ctx, route, streamAdapter: adapter }); const res = await createHonoChatRoute({ router: fakeRouter, authorize: () => "ctx", streamAdapter: adapter })({ req: { raw: req(body()) } }); await readSSE(res); expect(res.status).toBe(200); expect(calls.length).toBe(1); expect(route).not.toHaveBeenCalled(); await handler(req(body())); expect(route).toHaveBeenCalledWith("ctx"); });
   it("supports mapError and forwards original errors to onError without leaking", async () => { const secret = new Error("password=hunter2"); const { adapter } = fakeAdapter(() => { throw secret; }); const onError = vi.fn(); const h = createChatHandler({ router: fakeRouter, streamAdapter: adapter, onError }); const events = await readSSE(await h(req(body()))); expect(JSON.stringify(events)).not.toContain("hunter2"); expect(onError).toHaveBeenCalledWith(secret, undefined); });
   it("replays a created session on subsequent requests", async () => { const { adapter } = fakeAdapter([turn("one"), turn("two")]); const h = createChatHandler({ router: fakeRouter, streamAdapter: adapter }); const first = await readSSE(await h(req(body()))); const id = (first[0] as { sessionId: string }).sessionId; await readSSE(await h(req(body(id, "next")))); expect(adapter).toBeDefined(); });
