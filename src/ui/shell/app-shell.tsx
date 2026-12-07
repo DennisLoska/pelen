@@ -146,19 +146,23 @@ export function AppShell(props: AppShellProps): JSX.Element {
             actions={local.topbarActions}
           />
           <Show when={local.headerStrip}>
-            <div
-              role="region"
-              aria-label="Header status"
-              class="shrink-0 border-b border-border bg-card/50 px-4 py-2"
-            >
-              {local.headerStrip}
-            </div>
+            {(strip) => (
+              <div
+                role="region"
+                aria-label="Header status"
+                class="shrink-0 border-b border-border bg-card/50 px-4 py-2"
+              >
+                {strip()}
+              </div>
+            )}
           </Show>
           <main class="flex-1">{local.children}</main>
           <Show when={local.footerStrip}>
-            <footer class="shrink-0 border-t border-border bg-card/50 px-4 py-2">
-              {local.footerStrip}
-            </footer>
+            {(strip) => (
+              <footer class="shrink-0 border-t border-border bg-card/50 px-4 py-2">
+                {strip()}
+              </footer>
+            )}
           </Show>
         </div>
 

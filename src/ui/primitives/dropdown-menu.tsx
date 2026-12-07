@@ -110,7 +110,7 @@ export function DropdownMenuItem(props: DropdownMenuItemProps): JSX.Element {
       {...rest}
     >
       <Show when={local.icon}>
-        <span class="inline-flex shrink-0 items-center text-current">{local.icon}</span>
+        {(icon) => <span class="inline-flex shrink-0 items-center text-current">{icon()}</span>}
       </Show>
       <span class="flex-1 truncate">{local.children}</span>
       <Show when={local.shortcut}>

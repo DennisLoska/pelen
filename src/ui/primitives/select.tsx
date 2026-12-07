@@ -93,9 +93,11 @@ export function Select(props: SelectProps): JSX.Element {
         >
           <div class="flex min-w-0 flex-1 items-center gap-2">
             <Show when={itemProps.item.rawValue.icon}>
-              <span class="inline-flex shrink-0 items-center text-muted-foreground">
-                {itemProps.item.rawValue.icon}
-              </span>
+              {(icon) => (
+                <span class="inline-flex shrink-0 items-center text-muted-foreground">
+                  {icon()}
+                </span>
+              )}
             </Show>
             <div class="flex min-w-0 flex-1 flex-col">
               <KobalteSelect.ItemLabel class="truncate">

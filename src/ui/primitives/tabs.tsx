@@ -42,7 +42,7 @@ export function TabsList(props: TabsListProps): JSX.Element {
   return (
     <KobalteTabs.List
       class={cn(
-        "inline-flex h-9 max-w-full items-center justify-center overflow-x-auto rounded-lg bg-muted p-1 text-muted-foreground [scrollbar-width:none]",
+        "inline-flex h-9 max-w-full items-center justify-start overflow-x-auto rounded-lg bg-muted p-1 text-muted-foreground [scrollbar-width:none]",
         local.class,
       )}
       {...rest}

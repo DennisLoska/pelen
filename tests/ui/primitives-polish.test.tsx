@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
-import { createSignal } from "solid-js";
+import { createSignal, onMount } from "solid-js";
 import { axe } from "vitest-axe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UiMessage } from "../../src/chat/index.js";
@@ -390,6 +390,23 @@ describe("Button, IconButton & Tabs polish", () => {
 
     expect(screen.getByRole("tablist")).toHaveClass("overflow-x-auto");
   });
+
+  it("aligns TabsList items with justify-start instead of justify-center to avoid clipping on overflow", () => {
+    render(() => (
+      <Tabs defaultValue="one">
+        <TabsList>
+          <TabsTrigger value="one">One</TabsTrigger>
+          <TabsTrigger value="two">Two</TabsTrigger>
+        </TabsList>
+        <TabsContent value="one">Panel one</TabsContent>
+        <TabsContent value="two">Panel two</TabsContent>
+      </Tabs>
+    ));
+
+    const tablist = screen.getByRole("tablist");
+    expect(tablist).toHaveClass("overflow-x-auto", "justify-start");
+    expect(tablist).not.toHaveClass("justify-center");
+  });
 });
 
 describe("ThemeSwitcher modes & AppShell strips/mobile drawer", () => {
@@ -458,6 +475,96 @@ describe("ThemeSwitcher modes & AppShell strips/mobile drawer", () => {
     expect(document.documentElement.dataset.theme).toBe("rose-pine");
     // Still only a single dialog (no nested sheet opened)
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  });
+
+  it("mounts AppShell headerStrip/footerStrip and DropdownMenuItem/Select icon components only once", async () => {
+    const user = userEvent.setup();
+    let headerCreates = 0;
+    let headerMounts = 0;
+    let footerCreates = 0;
+    let footerMounts = 0;
+    let menuIconCreates = 0;
+    let menuIconMounts = 0;
+    let selectIconCreates = 0;
+    let selectIconMounts = 0;
+
+    function HeaderTelemetry() {
+      headerCreates += 1;
+      onMount(() => {
+        headerMounts += 1;
+      });
+      return <div data-testid="single-hdr-strip">Header telemetry</div>;
+    }
+
+    function FooterTelemetry() {
+      footerCreates += 1;
+      onMount(() => {
+        footerMounts += 1;
+      });
+      return <div data-testid="single-ftr-strip">Footer telemetry</div>;
+    }
+
+    function MenuActionIcon() {
+      menuIconCreates += 1;
+      onMount(() => {
+        menuIconMounts += 1;
+      });
+      return <span data-testid="single-menu-icon">*</span>;
+    }
+
+    function SelectOptionIcon() {
+      selectIconCreates += 1;
+      onMount(() => {
+        selectIconMounts += 1;
+      });
+      return <span data-testid="single-select-icon">S</span>;
+    }
+
+    const selectOptions = [
+      {
+        value: "a",
+        label: "Alpha",
+        get icon() {
+          return <SelectOptionIcon />;
+        },
+      },
+    ];
+
+    render(() => (
+      <AppShell
+        brand={<span>Pelen</span>}
+        currentPath="/"
+        nav={[{ href: "/", label: "Home" }]}
+        headerStrip={<HeaderTelemetry />}
+        footerStrip={<FooterTelemetry />}
+      >
+        <DropdownMenu>
+          <DropdownMenuTrigger>Actions</DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuItem icon={<MenuActionIcon />}>Run once</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <Select label="Mode" options={selectOptions} />
+      </AppShell>
+    ));
+
+    expect(screen.getByTestId("single-hdr-strip")).toBeInTheDocument();
+    expect(screen.getByTestId("single-ftr-strip")).toBeInTheDocument();
+    expect(headerCreates).toBe(1);
+    expect(headerMounts).toBe(1);
+    expect(footerCreates).toBe(1);
+    expect(footerMounts).toBe(1);
+
+    await user.click(screen.getByRole("button", { name: "Actions" }));
+    expect(await screen.findByTestId("single-menu-icon")).toBeInTheDocument();
+    expect(menuIconCreates).toBe(1);
+    expect(menuIconMounts).toBe(1);
+
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("combobox", { name: "Mode" }));
+    expect(await screen.findByTestId("single-select-icon")).toBeInTheDocument();
+    expect(selectIconCreates).toBe(1);
+    expect(selectIconMounts).toBe(1);
   });
 });
 
