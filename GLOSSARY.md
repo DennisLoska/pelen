@@ -291,3 +291,63 @@ _Considered_: Input bar, prompt box.
 A structured Markdown skill document shipped under `skills/` and exported via `pelen/skills` that teaches AI coding agents how to install and compose `pelen`.
 
 _Considered_: Prompt pack, agent guide.
+
+### Syntax Token
+
+One of the semantic code-highlighting CSS custom properties (`--syn-keyword`, `--syn-string`, and peers) derived for every Theme so fenced code blocks adapt automatically across light and dark palettes.
+
+_Considered_: Highlight token, code color token.
+
+### Media Part
+
+A structured `UiMessagePart` (`type: "media"`) and matching `ChatEvent` representing a validated `image`, `video`, or `audio` item rendered inline in chat or inside `<ImageViewer>`.
+
+_Considered_: Asset part, attachment block, rich media chunk.
+
+### Activity Indicator
+
+The calm live status surface (`<ChatActivityIndicator>`) showing the assistant's current human-readable step during a turn while keeping detailed tool records behind an optional disclosure.
+
+_Considered_: Tool status bar, thinking banner, live step pill.
+
+### System Snapshot
+
+A point-in-time `SystemSnapshot` payload describing host CPU, GPU, memory, and disk capacity and I/O telemetry collected through a System Probe.
+
+_Considered_: Hardware stats, host metrics, telemetry frame.
+
+### System Probe
+
+The server-side interface (`SystemProbe`) responsible for sampling host hardware metrics behind a replaceable seam.
+
+_Considered_: Hardware collector, OS sampler, metrics provider.
+
+### Usage Ledger
+
+The database-agnostic interface (`UsageLedger`) recording per-provider token counts, estimated spend, budget caps, and observed rate-limit or credit metadata.
+
+_Considered_: Cost tracker, spend store, billing ledger.
+
+### Prompt Template
+
+A Markdown document with YAML frontmatter parsed and rendered safely without dynamic code evaluation to produce structured system prompts.
+
+_Considered_: System playbook, prompt file, instruction template.
+
+### Guardrail
+
+A composable `input`, `output`, or `tool` policy check returning `allow`, `transform`, or `block` around model turns.
+
+_Considered_: Safety filter, content middleware, policy hook.
+
+### Agent Definition
+
+A declarative server-side bundle (`defineAgent`) combining a Prompt Template, typed tools (`defineTool`), Guardrails, and routing preferences.
+
+_Considered_: Assistant config, agent blueprint, workflow spec.
+
+### Sequence Card
+
+An event-driven vertical or horizontal step-progress component (`<SequenceCard>`) displaying status tones, connectors, metric chips, and tabular elapsed clocks from a `SequenceSnapshot`.
+
+_Considered_: Timeline card, pipeline stepper, progress card.
