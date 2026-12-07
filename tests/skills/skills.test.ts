@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { PELEN_SKILLS, getSkill, listSkills } from "../../src/skills/index.js";
 
@@ -74,5 +75,62 @@ describe("packaged skills", () => {
     const bad = spawnSync(process.execPath, [script], { cwd: repoRoot, encoding: "utf8" });
     expect(bad.status).toBe(1);
     expect(bad.stderr).toContain("usage:");
+  });
+
+  it("rejects malformed YAML frontmatter and unquotes valid quoted scalars", async () => {
+    const scriptUrl = pathToFileURL(resolve(repoRoot, "scripts/build-skills.mjs")).href;
+    const { parseAndValidateSkill } = (await import(scriptUrl)) as {
+      parseAndValidateSkill: (expectedName: string, relPath: string, content: string) => {
+        name: string;
+        description: string;
+        path: string;
+        content: string;
+      };
+    };
+
+    const body = "\n# pelen\n\nBody content.\n";
+    const validDesc = "Use when testing valid YAML frontmatter parsing for pelen skills.";
+
+    const dq = parseAndValidateSkill(
+      "pelen",
+      "skills/pelen/SKILL.md",
+      `---\nname: "pelen"\ndescription: "Use when testing \\"quoted\\" values: ok # safe"\n---${body}`,
+    );
+    expect(dq.name).toBe("pelen");
+    expect(dq.description).toBe('Use when testing "quoted" values: ok # safe');
+
+    const sq = parseAndValidateSkill(
+      "pelen",
+      "skills/pelen/SKILL.md",
+      `---\nname: 'pelen'\ndescription: 'Use when testing single''s quotes: ok # safe'\n---${body}`,
+    );
+    expect(sq.name).toBe("pelen");
+    expect(sq.description).toBe("Use when testing single's quotes: ok # safe");
+
+    const invalidCases: Array<[string, string]> = [
+      ["CRLF line endings", `---\r\nname: pelen\r\ndescription: ${validDesc}\r\n---\r\n# pelen\r\n`],
+      ["missing opening delimiter", `name: pelen\ndescription: ${validDesc}\n---${body}`],
+      ["missing closing delimiter", `---\nname: pelen\ndescription: ${validDesc}${body}`],
+      ["unexpected key", `---\nname: pelen\ndescription: ${validDesc}\nextra: nope\n---${body}`],
+      ["duplicate key", `---\nname: pelen\nname: pelen\ndescription: ${validDesc}\n---${body}`],
+      ["empty line in frontmatter", `---\nname: pelen\n\ndescription: ${validDesc}\n---${body}`],
+      ["indented key", `---\n  name: pelen\ndescription: ${validDesc}\n---${body}`],
+      ["missing space after colon", `---\nname:pelen\ndescription: ${validDesc}\n---${body}`],
+      ["unclosed double quote", `---\nname: pelen\ndescription: "Use when testing unclosed double quotes\n---${body}`],
+      ["unclosed single quote", `---\nname: pelen\ndescription: 'Use when testing unclosed single quotes\n---${body}`],
+      ["trailing text after quote", `---\nname: pelen\ndescription: "${validDesc}" trailing\n---${body}`],
+      ["block scalar pipe", `---\nname: pelen\ndescription: |\n  ${validDesc}\n---${body}`],
+      ["block scalar folded", `---\nname: pelen\ndescription: >\n  ${validDesc}\n---${body}`],
+      ["flow sequence", `---\nname: pelen\ndescription: [Use when testing flow sequence]\n---${body}`],
+      ["flow mapping", `---\nname: pelen\ndescription: {Use when: testing flow mapping}\n---${body}`],
+      ["unquoted colon-space", `---\nname: pelen\ndescription: Use when testing: unquoted colon-space\n---${body}`],
+      ["unquoted hash comment", `---\nname: pelen\ndescription: Use when testing # unquoted comment\n---${body}`],
+      ["control character in value", `---\nname: pelen\ndescription: Use when testing\u0007bell control char\n---${body}`],
+      ["tab character in frontmatter", `---\nname:\tpelen\ndescription: ${validDesc}\n---${body}`],
+    ];
+
+    for (const [label, content] of invalidCases) {
+      expect(() => parseAndValidateSkill("pelen", "skills/pelen/SKILL.md", content), label).toThrow();
+    }
   });
 });

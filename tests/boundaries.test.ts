@@ -1,14 +1,19 @@
 import { readFileSync, readdirSync } from "node:fs";
-import { dirname, extname, relative, resolve } from "node:path";
+import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const collect = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-  const path = resolve(dir, entry.name);
-  return entry.isDirectory() ? collect(path) : /\.tsx?$/.test(entry.name) ? [path] : [];
-});
+const collect = (dir: string, extensions: readonly string[] = [".ts", ".tsx"]): string[] =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = resolve(dir, entry.name);
+    return entry.isDirectory()
+      ? collect(path, extensions)
+      : extensions.some((ext) => entry.name.endsWith(ext))
+        ? [path]
+        : [];
+  });
 const files = collect(resolve(root, "src"));
 type Area = "ai" | "themes" | "chat" | "chat/server" | "ui" | "skills" | "root";
 const areaOf = (path: string): Area => {
@@ -17,17 +22,20 @@ const areaOf = (path: string): Area => {
   if (rel.startsWith("chat/server/")) return "chat/server";
   return rel.split("/")[0] as Area;
 };
-const importsOf = (path: string): string[] => {
-  const source = ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest, true);
+const importsOfSource = (fileName: string, content: string): string[] => {
+  const source = ts.createSourceFile(fileName, content, ts.ScriptTarget.Latest, true);
   const imports: string[] = [];
   const visit = (node: ts.Node) => {
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) imports.push(node.moduleSpecifier.text);
     if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments[0] && ts.isStringLiteral(node.arguments[0])) imports.push(node.arguments[0].text);
+    if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) imports.push(node.argument.literal.text);
+    if (ts.isExternalModuleReference(node) && ts.isStringLiteral(node.expression)) imports.push(node.expression.text);
     ts.forEachChild(node, visit);
   };
   visit(source);
   return imports;
 };
+const importsOf = (path: string): string[] => importsOfSource(path, readFileSync(path, "utf8"));
 const resolveInternal = (from: string, specifier: string): Area | undefined => {
   if (!specifier.startsWith(".")) return undefined;
   const target = resolve(dirname(from), specifier.replace(/\.js$/, ".ts").replace(/\.jsx$/, ".tsx"));
@@ -64,13 +72,57 @@ describe("module boundaries", () => {
   });
 
   it("keeps server and skills bundles free of UI peer imports", () => {
-    const distFiles = collect(resolve(root, "dist")).filter((file) => [".js", ".ts"].includes(extname(file)) || file.endsWith(".d.ts"));
-    const uiPeers = /(?:from\s*["']|import\s*\(\s*["'])((?:solid-js(?:\/[^"']*)?|@kobalte\/[^"']+))/;
-    for (const file of distFiles.filter((path) => !relative(resolve(root, "dist"), path).startsWith(`ui${process.platform === "win32" ? "\\" : "/"}`))) {
-      const contents = readFileSync(file, "utf8");
-      if (!relative(resolve(root, "dist"), file).startsWith("skills/")) expect(contents).not.toMatch(/solid-js|@kobalte/);
-      else expect(contents).not.toMatch(uiPeers);
+    const distRoot = resolve(root, "dist");
+    const distFiles = collect(distRoot, [".js", ".d.ts"]).filter(
+      (file) => !relative(distRoot, file).replaceAll("\\", "/").startsWith("ui/"),
+    );
+    let checkedJsFiles = 0;
+    let checkedDtsFiles = 0;
+    let checkedSkillsJsFiles = 0;
+    let checkedSkillsDtsFiles = 0;
+
+    for (const file of distFiles) {
+      const rel = relative(distRoot, file).replaceAll("\\", "/");
+      const isJs = file.endsWith(".js");
+      const isDts = file.endsWith(".d.ts");
+      if (isJs) checkedJsFiles += 1;
+      if (isDts) checkedDtsFiles += 1;
+
+      if (rel.startsWith("skills/")) {
+        if (isJs) checkedSkillsJsFiles += 1;
+        if (isDts) checkedSkillsDtsFiles += 1;
+        for (const specifier of importsOf(file)) {
+          expect(specifier, `${rel} -> ${specifier}`).not.toMatch(/^(?:solid-js|@kobalte)(?:\/|$)/);
+        }
+      } else {
+        const contents = readFileSync(file, "utf8");
+        expect(contents, rel).not.toMatch(/solid-js|@kobalte/);
+      }
     }
+
+    expect(checkedJsFiles).toBeGreaterThan(0);
+    expect(checkedDtsFiles).toBeGreaterThan(0);
+    expect(checkedSkillsJsFiles).toBeGreaterThan(0);
+    expect(checkedSkillsDtsFiles).toBeGreaterThan(0);
+  });
+
+  it("extracts import type nodes and external module references", () => {
+    const sample = [
+      'import { a } from "solid-js";',
+      'export { b } from "@kobalte/core/dialog";',
+      'type Foo = import("./themes/index.js").ThemeId;',
+      'import legacy = require("solid-js/web");',
+      'const lazy = () => import("./chat/index.js");',
+      "export type { Foo };",
+      "export { a, legacy, lazy };",
+    ].join("\n");
+    expect(importsOfSource("sample.ts", sample)).toEqual([
+      "solid-js",
+      "@kobalte/core/dialog",
+      "./themes/index.js",
+      "solid-js/web",
+      "./chat/index.js",
+    ]);
   });
 
   it("keeps UI entrypoint imports externalized", () => {

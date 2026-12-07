@@ -37,12 +37,12 @@ Import the Tailwind v4 bridges in your app CSS:
 | `Badge` | Compact status or metadata pill (`default`, `secondary`, `outline`, `success`, `warning`, `destructive`, `info`) |
 | `Card` | Surface container with `CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, and `CardFooter` |
 | `Input` | Single-line text input styled with semantic border and focus ring tokens |
-| `Textarea` | Multi-line text input supporting auto-resize and error state |
+| `Textarea` | Styled multi-line text input with semantic border/focus tokens and `invalid` error state |
 | `Label` | Accessible form label element |
 | `Field` | Form field wrapper connecting label, helper description, and error message to a control |
 | `Select` | Accessible `@kobalte/core` dropdown select for typed `SelectOption` lists |
 | `Switch` | Accessible toggle switch for boolean settings |
-| `Checkbox` | Accessible checkbox control with indeterminate and label support |
+| `Checkbox` | Accessible `@kobalte/core` boolean checkbox primitive with check indicator and label support |
 | `Tabs` | Accessible tabbed panels (`Tabs`, `TabsList`, `TabsTrigger`, `TabsContent`) |
 | `Dialog` | Modal dialog (`Dialog`, `DialogTrigger`, `DialogContent`, `DialogHeader`, `DialogTitle`, `DialogDescription`, `DialogFooter`) |
 | `Sheet` | Edge-anchored modal drawer (`Sheet`, `SheetTrigger`, `SheetContent`, `SheetTitle`, `SheetClose`) |

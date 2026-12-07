@@ -67,7 +67,12 @@ const structured = await router.completeObject({
   schema: {
     name: "status_check",
     jsonSchema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] },
-    validate: (v) => v as { ok: boolean },
+    validate: (value): { ok: boolean } => {
+      if (typeof value !== "object" || value === null || !("ok" in value) || typeof value.ok !== "boolean") {
+        throw new Error("Expected { ok: boolean }");
+      }
+      return { ok: value.ok };
+    },
   },
 });
 
@@ -92,7 +97,7 @@ Deprecated compatibility aliases (`kerf`, `KerfError`, `KERF_VERSION`, `KERF_USE
 | Legacy `kerf` | Current `pelen/ai` | Notes |
 | --- | --- | --- |
 | `kerf()` | `pelen()` | Root `pelen` and `pelen/ai` export identical router symbols |
-| `KerfError` | `PelenError` | `PelenError instanceof KerfError` is `true` during transition |
+| `KerfError` | `PelenError` | `KerfError === PelenError` (same class constructor, so `err instanceof KerfError` still matches in existing catch blocks) |
 | `~/.cache/kerf/cooldowns.json` | `~/.cache/pelen/cooldowns.json` | `fileCooldownStore()` reads legacy `~/.cache/kerf` as read-only fallback |
 | `Kerf/<version>` (`KERF_USER_AGENT`) | `Pelen/<version>` (`PELEN_USER_AGENT`) | Updated default User-Agent prefix (`Kerf/` -> `Pelen/`) |
 
