@@ -41,18 +41,37 @@ describe("release and documentation workflows", () => {
       "npm test",
     ]);
 
-    const buildPelenIdx = demoJob.search(/run:\s*npm run build\b/);
-    const packIdx = demoJob.search(/run:\s*npm pack\b/);
-    const demoCiIdx = demoJob.search(/working-directory:\s*demo[\r\n]+\s*run:\s*npm ci\b/);
-    const demoTarballIdx = demoJob.search(
-      /working-directory:\s*demo[\r\n]+\s*run:\s*npm install --no-save \.\.\/pelen-\*\.tgz\b/,
+    const [demoHeader = "", demoStepsBody = ""] = demoJob.split(/\r?\n\s*steps:\s*\r?\n/);
+    expect(demoHeader, "expected demo job not to set job-level working-directory").not.toMatch(
+      /^\s*working-directory:/m,
     );
-    const demoTypecheckIdx = demoJob.search(/working-directory:\s*demo[\r\n]+\s*run:\s*npm run typecheck\b/);
-    const demoTestIdx = demoJob.search(/working-directory:\s*demo[\r\n]+\s*run:\s*npm test\b/);
-    const demoBuildIdx = demoJob.search(/working-directory:\s*demo[\r\n]+\s*run:\s*npm run build\b/);
+    const stepIndent = demoStepsBody.match(/^([ \t]*)- /)?.[1] ?? "      ";
+    const demoSteps = demoStepsBody.split(new RegExp(`\\r?\\n(?=${stepIndent}- )`));
+    const isDemoStep = (step: string, command: RegExp) =>
+      /^\s*working-directory:\s*demo\s*$/m.test(step) && command.test(step);
+
+    const buildPelenIdx = demoSteps.findIndex(
+      (step) => /^\s*run:\s*npm run build\s*$/m.test(step) && !/^\s*working-directory:/m.test(step),
+    );
+    const packIdx = demoSteps.findIndex((step) => /^\s*run:\s*npm pack\s*$/m.test(step));
+    const demoCiIdx = demoSteps.findIndex((step) => isDemoStep(step, /^\s*run:\s*npm ci\s*$/m));
+    const demoTarballIdx = demoSteps.findIndex((step) =>
+      isDemoStep(step, /^\s*run:\s*npm install --no-save \.\.\/pelen-\*\.tgz\s*$/m),
+    );
+    const demoTypecheckIdx = demoSteps.findIndex((step) =>
+      isDemoStep(step, /^\s*run:\s*npm run typecheck\s*$/m),
+    );
+    const demoTestIdx = demoSteps.findIndex((step) => isDemoStep(step, /^\s*run:\s*npm test\s*$/m));
+    const demoBuildIdx = demoSteps.findIndex((step) =>
+      isDemoStep(step, /^\s*run:\s*npm run build\s*$/m),
+    );
 
     expect(buildPelenIdx, "expected root npm run build in demo job").toBeGreaterThanOrEqual(0);
     expect(packIdx, "expected root npm pack in demo job").toBeGreaterThan(buildPelenIdx);
+    expect(
+      demoSteps[packIdx],
+      "expected npm pack step to have no working-directory (runs from repository root)",
+    ).not.toMatch(/^\s*working-directory:/m);
     expect(demoCiIdx, "expected demo npm ci after npm pack").toBeGreaterThan(packIdx);
     expect(demoTarballIdx, "expected tarball install after demo npm ci").toBeGreaterThan(demoCiIdx);
     expect(demoTypecheckIdx, "expected demo typecheck after tarball install").toBeGreaterThan(demoTarballIdx);
