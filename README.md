@@ -76,7 +76,7 @@ const router = pelen()
 export const handleChat = createChatHandler({
   router,
   store: memorySessionStore(),
-  systemPrompt: "You are a concise, helpful engineering assistant.",
+  system: "You are a concise, helpful engineering assistant.",
 });
 ```
 
@@ -120,7 +120,7 @@ export function App() {
     >
       <div class="p-6">Main content</div>
 
-      <ChatLauncher open={chatOpen()} onClick={() => setChatOpen((o) => !o)} />
+      <ChatLauncher open={chatOpen()} onOpen={() => setChatOpen(true)} />
       <ChatSidebar open={chatOpen()} onClose={() => setChatOpen(false)}>
         <ChatPanel chat={chat} variant="drawer" />
       </ChatSidebar>
