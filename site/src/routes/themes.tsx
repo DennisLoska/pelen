@@ -58,9 +58,9 @@ const assistant = defineAgent({
 });
 
 export async function summarize(count = 3): Promise<RouteSummary> {
-  const router = pelen().use(anthropic()).build();
-  const res = await router.chat({ messages: [{ role: "user", content: \`Top \${count}\` }] });
-  return { provider: res.provider, latencyMs: 142 };
+  const router = pelen().use(anthropic({ defaultModel: "claude-sonnet-4-5" })).build();
+  const res = await router.complete({ messages: [{ role: "user", content: \`Top \${count}\` }] });
+  return { provider: res.route.provider, latencyMs: 142 };
 }`;
 
 const tokens = [

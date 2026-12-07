@@ -392,7 +392,7 @@
     "export": "CodeBlock",
     "category": "primitives",
     "description": "Syntax-highlighted code block powered by pelen/chat tokenizeCode and --syn-* theme tokens, with optional line numbers, filename header, and copy button.",
-    "usage": "import { CodeBlock } from \"pelen/ui\";\n\nexport function Snippet() {\n  return (\n    <CodeBlock\n      language=\"ts\"\n      filename=\"router.ts\"\n      showLineNumbers\n      code={`import { anthropic, pelen } from \"pelen/ai\";\\nexport const router = pelen().use(anthropic()).build();`}\n    />\n  );\n}",
+    "usage": "import { CodeBlock } from \"pelen/ui\";\n\nexport function Snippet() {\n  return (\n    <CodeBlock\n      language=\"ts\"\n      filename=\"router.ts\"\n      showLineNumbers\n      code={`import { anthropic, pelen } from \"pelen/ai\";\\nexport const router = pelen().use(anthropic({ defaultModel: \"claude-sonnet-4-5\" })).build();`}\n    />\n  );\n}",
     "propsInterface": "CodeBlockProps"
   },
   {

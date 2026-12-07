@@ -163,6 +163,43 @@ export interface DocProseProps {
   class?: string;
 }
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function createCopyButtonIcon(kind: "copy" | "check"): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("xmlns", SVG_NS);
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.75");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+
+  if (kind === "check") {
+    const polyline = document.createElementNS(SVG_NS, "polyline");
+    polyline.setAttribute("points", "4.5 12.5 9.5 17.5 19.5 6.5");
+    svg.append(polyline);
+    return svg;
+  }
+
+  const rect = document.createElementNS(SVG_NS, "rect");
+  rect.setAttribute("x", "8.5");
+  rect.setAttribute("y", "8.5");
+  rect.setAttribute("width", "12");
+  rect.setAttribute("height", "12");
+  rect.setAttribute("rx", "2");
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute(
+    "d",
+    "M5.5 15.5H5a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 5 3.5h9a1.5 1.5 0 0 1 1.5 1.5v0.5",
+  );
+  svg.append(rect, path);
+  return svg;
+}
+
 /** Docs typography for Markdown pages, with copy buttons on every code block. */
 export function DocProse(props: DocProseProps): JSX.Element {
   const html = createMemo(() => renderMarkdown(props.markdown, { idPrefix: props.idPrefix }));
@@ -186,10 +223,11 @@ export function DocProse(props: DocProseProps): JSX.Element {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "doc-code-copy";
-      button.textContent = "Copy";
       button.setAttribute("aria-label", "Copy code");
+      button.append(createCopyButtonIcon("copy"));
       const feedback = createCopyFeedback(1500, (copied) => {
-        button.textContent = copied ? "Copied" : "Copy";
+        button.setAttribute("aria-label", copied ? "Copied" : "Copy code");
+        button.replaceChildren(createCopyButtonIcon(copied ? "check" : "copy"));
       });
       button.addEventListener("click", () => {
         void feedback.copy(pre.textContent ?? "", "Code copied");

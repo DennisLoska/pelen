@@ -4,10 +4,10 @@
 
 ## Usage
 
-Every icon is exported directly from `pelen/ui` and accepts `size`, `strokeWidth`, `label`, and standard `<svg>` props:
+Every icon is exported directly from `pelen/ui` and accepts `size`, `strokeWidth`, and standard `<svg>` props:
 
 ```tsx
-import { Button, IconCopy, IconSparkles } from "pelen/ui";
+import { Button, IconButton, IconCopy, IconSparkles } from "pelen/ui";
 
 export function Actions() {
   return (
@@ -16,7 +16,9 @@ export function Actions() {
         <IconSparkles size={16} />
         Generate
       </Button>
-      <IconCopy size={18} label="Copy snippet" />
+      <IconButton label="Copy snippet">
+        <IconCopy size={18} />
+      </IconButton>
     </div>
   );
 }
@@ -32,6 +34,5 @@ import { ICON_CATALOG, type IconCategory, type IconMeta } from "pelen/ui";
 const hardwareIcons = ICON_CATALOG.filter((item) => item.category === "hardware");
 ```
 
-- When `label` is omitted, icons render with `aria-hidden="true"` (decorative).
-- When `label` is provided, icons render with `role="img"` and `aria-label={label}`.
+- Icons always render with `aria-hidden="true"` (decorative); callers must label the surrounding interactive control (for example via `<IconButton label="…">` or visible button text).
 - All icons inherit `currentColor` and default to `size={16}` with a `1.75` geometric stroke.

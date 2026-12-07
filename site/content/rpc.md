@@ -111,7 +111,7 @@ export const lookupTicket = zodChatTool({
 
 ### `zodStructuredSchema` (`pelen/rpc`)
 
-Converts any Zod v4 schema into a `pelen/ai`-compatible `StructuredSchema<T>` for `router.structured(...)`:
+Converts any Zod v4 schema into a `pelen/ai`-compatible `StructuredSchema<T>` for `router.completeObject(...)`:
 
 ```ts
 import { z } from "zod";
@@ -125,7 +125,7 @@ const ReleaseNotes = zodStructuredSchema(
   "ReleaseNotes",
 );
 
-// const result = await router.structured({ schema: ReleaseNotes, messages });
+// const result = await router.completeObject({ schema: ReleaseNotes, messages });
 ```
 
 ## Shared Zod v4 schemas
