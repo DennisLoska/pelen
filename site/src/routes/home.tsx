@@ -9,10 +9,12 @@ import { DemoAiSettings, DemoChatPanel } from "../registry/previews";
 import { GITHUB_URL } from "../lib/site";
 
 const modules = [
-  { name: "pelen/ai", path: "/ai", description: "Quota-aware provider routing, fallback and streaming." },
-  { name: "pelen/themes", path: "/themes", description: "Three complete palettes and a Tailwind v4 bridge." },
-  { name: "pelen/chat", path: "/chat", description: "Streaming chat protocol and Fetch-standard handler." },
-  { name: "pelen/ui", path: "/components", description: "Accessible SolidJS primitives and full chat surfaces." },
+  { name: "pelen/ai", path: "/ai", description: "Quota-aware provider routing, fallback, agents, tools, and budgets." },
+  { name: "pelen/themes", path: "/themes", description: "18 built-in palettes (core, Omarchy, editorial) and syntax tokens." },
+  { name: "pelen/chat", path: "/chat", description: "Streaming chat protocol, syntax highlighter, and Fetch-standard handler." },
+  { name: "pelen/system", path: "/system", description: "Live host CPU, RAM, GPU, and disk telemetry over HTTP and SSE." },
+  { name: "pelen/rpc", path: "/rpc", description: "Optional tRPC v11 + Zod v4 router, Fetch/Hono adapters, and typed client." },
+  { name: "pelen/ui", path: "/components", description: "57+ accessible SolidJS components, 68 icons, media, and chat surfaces." },
   { name: "pelen/skills", path: "/skills", description: "Teach coding agents to build with the kit." },
 ];
 
@@ -30,7 +32,7 @@ export function Home() {
       <InstallTabs class="max-w-lg" />
     </section>
     <section class="grid gap-4">
-      <h2 class="text-2xl font-bold tracking-tight">One package, five modules</h2>
+      <h2 class="text-2xl font-bold tracking-tight">One package, clean subpath boundaries</h2>
       <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         <For each={modules}>{module => <A href={module.path} class="group block rounded-xl focus-visible:ring-2 focus-visible:ring-ring"><Card class="h-full group-hover:border-primary transition-colors"><CardHeader><CardTitle class="font-mono text-base text-primary">{module.name} →</CardTitle><CardDescription>{module.description}</CardDescription></CardHeader></Card></A>}</For>
       </div>

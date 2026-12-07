@@ -1,34 +1,70 @@
 import { A, Route, Router, useLocation } from "@solidjs/router";
-import { AppShell, Badge, ThemeSwitcher, Toaster, type ShellLink, type NavSection } from "pelen/ui";
+import {
+  AppShell,
+  Badge,
+  IconBot,
+  IconCode,
+  IconCpu,
+  IconImage,
+  IconLink,
+  IconMessage,
+  IconSliders,
+  IconSparkles,
+  IconSun,
+  IconTerminal,
+  IconWrench,
+  ThemeSwitcher,
+  Toaster,
+  type NavSection,
+  type ShellLink,
+} from "pelen/ui";
 import { createEffect, type ParentProps } from "solid-js";
 import { GITHUB_URL, PELEN_VERSION, ROUTER_BASE, assetUrl, stripBase } from "./lib/site";
-import { components, CATEGORIES } from "./registry/content";
-import { Home } from "./routes/home";
-import { GettingStarted } from "./routes/getting-started";
-import { Themes } from "./routes/themes";
+import { CATEGORIES, components } from "./registry/content";
+import { Agents } from "./routes/agents";
 import { Ai } from "./routes/ai";
 import { Chat } from "./routes/chat";
-import { ComponentsIndex } from "./routes/components-index";
 import { ComponentPage } from "./routes/component-page";
-import { Skills } from "./routes/skills";
+import { ComponentsIndex } from "./routes/components-index";
+import { GettingStarted } from "./routes/getting-started";
+import { Home } from "./routes/home";
+import { Icons } from "./routes/icons";
 import { NotFound } from "./routes/not-found";
+import { Rpc } from "./routes/rpc";
+import { Skills } from "./routes/skills";
+import { System } from "./routes/system";
+import { Themes } from "./routes/themes";
 
-const Link: ShellLink = props => <A {...props} />;
+const Link: ShellLink = (props) => <A {...props} />;
 const nav: NavSection[] = [
-  { title: "Docs", items: [
-    { href: "/", label: "Overview", match: "exact" },
-    { href: "/getting-started", label: "Getting started" },
-    { href: "/themes", label: "Themes" },
-    { href: "/ai", label: "AI router" },
-    { href: "/chat", label: "Chat" },
-    { href: "/skills", label: "Agent skills" },
-  ] },
-  { title: "Components", items: [{ href: "/components", label: "Browse all", match: "exact" }] },
-  ...CATEGORIES.map(category => ({
+  {
+    title: "Docs",
+    items: [
+      { href: "/", label: "Overview", icon: IconSparkles, match: "exact" },
+      { href: "/getting-started", label: "Getting started", icon: IconTerminal },
+      { href: "/themes", label: "Themes", icon: IconSun },
+      { href: "/icons", label: "Icons", icon: IconImage },
+      { href: "/ai", label: "AI router", icon: IconSliders },
+      { href: "/agents", label: "Agents & tools", icon: IconBot },
+      { href: "/chat", label: "Chat", icon: IconMessage },
+      { href: "/system", label: "System telemetry", icon: IconCpu },
+      { href: "/rpc", label: "RPC (tRPC + Zod)", icon: IconLink },
+      { href: "/skills", label: "Agent skills", icon: IconWrench },
+    ],
+  },
+  {
+    title: "Components",
+    items: [{ href: "/components", label: "Browse all", icon: IconCode, match: "exact" }],
+  },
+  ...CATEGORIES.map((category) => ({
     title: category.label,
-    items: components.filter(entry => entry.category === category.id).map(entry => ({
-      href: "/components/" + entry.slug, label: entry.name, match: "exact" as const,
-    })),
+    items: components
+      .filter((entry) => entry.category === category.id)
+      .map((entry) => ({
+        href: "/components/" + entry.slug,
+        label: entry.name,
+        match: "exact" as const,
+      })),
   })),
 ];
 
@@ -36,30 +72,64 @@ function Layout(props: ParentProps) {
   const location = useLocation();
   createEffect(() => {
     const path = stripBase(location.pathname);
-    document.title = path === "/" ? "pelen · full-stack AI kit" : path.split("/").filter(Boolean).pop() + " · pelen";
+    document.title =
+      path === "/"
+        ? "pelen · full-stack AI kit"
+        : path.split("/").filter(Boolean).pop() + " · pelen";
     if (!location.hash) window.scrollTo(0, 0);
   });
-  return <AppShell
-    brand={<A href="/" class="flex items-center gap-2 text-lg font-bold tracking-tight"><span class="grid size-7 place-items-center rounded-lg bg-primary text-primary-foreground">p</span> pelen <Badge variant="outline" class="text-[10px]">v{PELEN_VERSION}</Badge></A>}
-    currentPath={stripBase(location.pathname)} link={Link} nav={nav}
-    topbarActions={<ThemeSwitcher />}
-    footer={<div class="grid gap-2"><ThemeSwitcher /><div class="flex gap-4 px-2 text-xs text-muted-foreground"><a href={GITHUB_URL} target="_blank" rel="noopener noreferrer">GitHub ↗</a><a href={assetUrl("llms.txt")} rel="external">llms.txt ↗</a></div></div>}
-  >
-    <div class="mx-auto max-w-7xl px-4 py-10 sm:px-8 lg:px-12">{props.children}</div>
-    <Toaster />
-  </AppShell>;
+  return (
+    <AppShell
+      brand={
+        <A href="/" class="flex items-center gap-2 text-lg font-bold tracking-tight">
+          <span class="grid size-7 place-items-center rounded-lg bg-primary text-primary-foreground">
+            p
+          </span>{" "}
+          pelen{" "}
+          <Badge variant="outline" class="text-[10px]">
+            v{PELEN_VERSION}
+          </Badge>
+        </A>
+      }
+      currentPath={stripBase(location.pathname)}
+      link={Link}
+      nav={nav}
+      footer={
+        <div class="grid gap-2">
+          <ThemeSwitcher />
+          <div class="flex gap-4 px-2 text-xs text-muted-foreground">
+            <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer">
+              GitHub ↗
+            </a>
+            <a href={assetUrl("llms.txt")} rel="external">
+              llms.txt ↗
+            </a>
+          </div>
+        </div>
+      }
+    >
+      <div class="mx-auto max-w-7xl px-4 py-10 sm:px-8 lg:px-12">{props.children}</div>
+      <Toaster />
+    </AppShell>
+  );
 }
 
 export function App() {
-  return <Router base={ROUTER_BASE} root={Layout}>
-    <Route path="/" component={Home} />
-    <Route path="/getting-started" component={GettingStarted} />
-    <Route path="/themes" component={Themes} />
-    <Route path="/ai" component={Ai} />
-    <Route path="/chat" component={Chat} />
-    <Route path="/components" component={ComponentsIndex} />
-    <Route path="/components/:slug" component={ComponentPage} />
-    <Route path="/skills" component={Skills} />
-    <Route path="*404" component={NotFound} />
-  </Router>;
+  return (
+    <Router base={ROUTER_BASE} root={Layout}>
+      <Route path="/" component={Home} />
+      <Route path="/getting-started" component={GettingStarted} />
+      <Route path="/themes" component={Themes} />
+      <Route path="/icons" component={Icons} />
+      <Route path="/ai" component={Ai} />
+      <Route path="/agents" component={Agents} />
+      <Route path="/chat" component={Chat} />
+      <Route path="/system" component={System} />
+      <Route path="/rpc" component={Rpc} />
+      <Route path="/components" component={ComponentsIndex} />
+      <Route path="/components/:slug" component={ComponentPage} />
+      <Route path="/skills" component={Skills} />
+      <Route path="*404" component={NotFound} />
+    </Router>
+  );
 }

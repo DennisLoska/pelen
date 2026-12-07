@@ -4,7 +4,9 @@ import {
   AlertDescription,
   AlertTitle,
   AppShell,
+  AssetGrid,
   AttachmentStrip,
+  AudioPlayer,
   Badge,
   Button,
   Card,
@@ -13,6 +15,7 @@ import {
   CardFooter,
   CardHeader,
   CardTitle,
+  ChatActivityIndicator,
   ChatComposer,
   ChatLauncher,
   ChatMessage,
@@ -21,6 +24,9 @@ import {
   ChatSidebar,
   ChatThread,
   Checkbox,
+  CodeBlock,
+  CpuCard,
+  DataTable,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -28,6 +34,7 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
+  DiskCard,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -36,13 +43,18 @@ import {
   DropdownMenuTrigger,
   EmptyState,
   Field,
+  GpuCard,
+  HardwareCard,
   IconButton,
   IconCopy,
   IconMessage,
+  IconServer,
+  ImageViewer,
   Input,
   Kbd,
   Label,
   Markdown,
+  MediaCard,
   MobileTopbar,
   ModelPicker,
   PageHeader,
@@ -50,8 +62,10 @@ import {
   PopoverContent,
   PopoverTrigger,
   ProviderStatusList,
+  RamCard,
   Select,
   Separator,
+  SequenceCard,
   Sheet,
   SheetClose,
   SheetContent,
@@ -59,8 +73,10 @@ import {
   SheetTrigger,
   SidebarNav,
   Skeleton,
+  Sparkline,
   Spinner,
   Switch,
+  SystemStatusStrip,
   Table,
   TableBody,
   TableCaption,
@@ -82,6 +98,7 @@ import {
   cn,
   toast,
   type ComposerAttachment,
+  type DataTableColumn,
   type ShellLink,
   type ToastOptions,
 } from "pelen/ui";
@@ -93,7 +110,21 @@ import {
   type Component,
 } from "solid-js";
 import { PreviewPortalTheme, scopeNextToastTheme, usePreviewTheme } from "../docs/theme-strip.js";
-import { demoSnapshot, withOverride, createDemoChat, demoMessages, demoSessions, demoSuggestions } from "./demo-data.js";
+import {
+  createDemoAudioUrl,
+  createDemoChat,
+  demoImageItems,
+  demoMediaItems,
+  demoMessages,
+  demoSequenceSnapshot,
+  demoSessions,
+  demoSnapshot,
+  demoSuggestions,
+  demoSystemHistory,
+  demoSystemSnapshot,
+  makeDemoSystemSnapshot,
+  withOverride,
+} from "./demo-data.js";
 import { copyText } from "../lib/site.js";
 
 function usePreviewToast(): (opts: ToastOptions) => number {
@@ -505,6 +536,278 @@ function Providers() {
   return <ProviderStatusList ladder={demoSnapshot.ladder} providers={demoSnapshot.providers} onRefresh={() => { showToast({ title: "Status refreshed" }); }} />;
 }
 
+const SAMPLE_CODE = `import { anthropic, openai, pelen } from "pelen/ai";
+
+export const router = pelen()
+  .use(anthropic({ defaultModel: "claude-sonnet-4-5" }))
+  .use(openai({ defaultModel: "gpt-5-mini" }))
+  .fallback("anthropic", "openai")
+  .build();`;
+
+function CodeBlockPreview() {
+  return (
+    <CodeBlock
+      class="w-full max-w-xl"
+      language="ts"
+      filename="router.ts"
+      showLineNumbers
+      code={SAMPLE_CODE}
+    />
+  );
+}
+
+interface RouteRow {
+  id: string;
+  provider: string;
+  model: string;
+  latencyMs: number;
+  status: "ready" | "cooldown";
+}
+
+const DEMO_TABLE_ROWS: RouteRow[] = [
+  { id: "r1", provider: "Anthropic", model: "claude-sonnet-4-5", latencyMs: 410, status: "ready" },
+  { id: "r2", provider: "OpenAI", model: "gpt-5-mini", latencyMs: 280, status: "cooldown" },
+  { id: "r3", provider: "OpenCode Go", model: "glm-5", latencyMs: 350, status: "ready" },
+  { id: "r4", provider: "LM Studio", model: "qwen3-14b", latencyMs: 195, status: "ready" },
+];
+
+const DEMO_TABLE_COLUMNS: DataTableColumn<RouteRow>[] = [
+  { key: "provider", header: "Provider", sortable: true },
+  { key: "model", header: "Model", sortable: true, cell: (row) => <code class="text-xs">{row.model}</code> },
+  { key: "latencyMs", header: "Latency", align: "right", sortable: true, cell: (row) => `${row.latencyMs} ms` },
+  {
+    key: "status",
+    header: "Status",
+    sortable: true,
+    cell: (row) => <Badge variant={row.status === "ready" ? "success" : "warning"}>{row.status}</Badge>,
+  },
+];
+
+function DataTablePreview() {
+  const showToast = usePreviewToast();
+  return (
+    <DataTable
+      class="w-full"
+      rows={DEMO_TABLE_ROWS}
+      columns={DEMO_TABLE_COLUMNS}
+      getRowId={(row) => row.id}
+      searchable
+      searchPlaceholder="Filter providers or models…"
+      densityToggle
+      onRowClick={(row) => showToast({ title: `${row.provider} · ${row.model}`, description: `${row.latencyMs} ms` })}
+    />
+  );
+}
+
+function SequenceCardPreview() {
+  const [orientation, setOrientation] = createSignal<"vertical" | "horizontal">("vertical");
+  return (
+    <div class="grid w-full max-w-xl gap-3">
+      <div class="flex gap-2">
+        <Button size="sm" variant={orientation() === "vertical" ? "default" : "outline"} onClick={() => setOrientation("vertical")}>
+          Vertical
+        </Button>
+        <Button size="sm" variant={orientation() === "horizontal" ? "default" : "outline"} onClick={() => setOrientation("horizontal")}>
+          Horizontal
+        </Button>
+      </div>
+      <SequenceCard snapshot={demoSequenceSnapshot} orientation={orientation()} />
+    </div>
+  );
+}
+
+function AudioPlayerPreview() {
+  const blobUrl = createDemoAudioUrl();
+  if (blobUrl) {
+    onCleanup(() => URL.revokeObjectURL(blobUrl));
+  }
+  return (
+    <AudioPlayer
+      class="w-full max-w-md"
+      src={blobUrl ?? "/demo-chime.wav"}
+      title="Local synth chime"
+      subtitle="8 kHz · synthesized locally"
+      durationSec={1.5}
+      peaks={[0.18, 0.55, 0.92, 0.84, 0.72, 0.65, 0.58, 0.5, 0.44, 0.39, 0.34, 0.28, 0.23, 0.19, 0.14, 0.1]}
+    />
+  );
+}
+
+function ImageViewerPreview() {
+  const [open, setOpen] = createSignal(false);
+  const [index, setIndex] = createSignal(0);
+  return (
+    <div class="flex flex-wrap items-center gap-3">
+      <Button variant="outline" onClick={() => { setIndex(0); setOpen(true); }}>
+        Open lightbox ({demoImageItems.length} images)
+      </Button>
+      <ImageViewer
+        open={open()}
+        onOpenChange={setOpen}
+        images={demoImageItems}
+        index={index()}
+        onIndexChange={setIndex}
+      />
+    </div>
+  );
+}
+
+function MediaCardPreview() {
+  const showToast = usePreviewToast();
+  const [selected, setSelected] = createSignal(false);
+  return (
+    <div class="w-full max-w-xs">
+      <MediaCard
+        item={demoMediaItems[0]!}
+        selectable
+        selected={selected()}
+        onSelectChange={setSelected}
+        onOpen={(item) => showToast({ title: item.title, description: item.caption })}
+      />
+    </div>
+  );
+}
+
+function AssetGridPreview() {
+  const [selected, setSelected] = createSignal<ReadonlySet<string>>(new Set(["asset-1"]));
+  const toggle = (id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+  return (
+    <AssetGrid
+      class="w-full"
+      items={demoMediaItems}
+      selectedIds={selected()}
+      onToggleSelect={toggle}
+    />
+  );
+}
+
+function ChatActivityPreview() {
+  const [streaming, setStreaming] = createSignal(true);
+  return (
+    <div class="grid w-full max-w-md gap-3">
+      <ChatActivityIndicator
+        streaming={streaming()}
+        label="Drafting reply…"
+        steps={[
+          { type: "tool", id: "t1", name: "search_docs", args: { query: "guardrails" }, status: "done", summary: "4 matches" },
+          ...(streaming()
+            ? [{ type: "tool" as const, id: "t2", name: "fetch_telemetry", args: { scope: "host" }, status: "running" as const, activityLabel: "Sampling system metrics…" }]
+            : [{ type: "tool" as const, id: "t2", name: "fetch_telemetry", args: { scope: "host" }, status: "done" as const, summary: "CPU 38% · GPU 62%" }]),
+        ]}
+      />
+      <div>
+        <Button size="sm" variant="outline" onClick={() => setStreaming((v) => !v)}>
+          {streaming() ? "Mark complete" : "Resume streaming"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function SystemStatusStripPreview() {
+  const [variant, setVariant] = createSignal<"bar" | "compact">("bar");
+  return (
+    <div class="grid w-full gap-3">
+      <div class="flex gap-2">
+        <Button size="sm" variant={variant() === "bar" ? "default" : "outline"} onClick={() => setVariant("bar")}>Bar</Button>
+        <Button size="sm" variant={variant() === "compact" ? "default" : "outline"} onClick={() => setVariant("compact")}>Compact</Button>
+      </div>
+      <SystemStatusStrip snapshot={demoSystemSnapshot} variant={variant()} />
+    </div>
+  );
+}
+
+function HardwareCardPreview() {
+  return (
+    <HardwareCard
+      class="w-full max-w-sm"
+      title="Inference node"
+      subtitle="gpu-worker-01 · linux"
+      icon={<IconServer size={15} />}
+      badge="56°C"
+      tone="normal"
+    >
+      <div class="grid gap-2">
+        <div class="flex items-baseline justify-between text-xs text-muted-foreground">
+          <span>Queue utilization</span>
+          <span class="font-mono font-semibold text-foreground">48%</span>
+        </div>
+        <Sparkline values={[28, 34, 41, 39, 52, 46, 48, 54, 49, 48]} />
+      </div>
+    </HardwareCard>
+  );
+}
+
+function CpuCardPreview() {
+  return <CpuCard class="w-full max-w-sm" snapshot={demoSystemSnapshot} history={demoSystemHistory} />;
+}
+
+function GpuCardPreview() {
+  return <GpuCard class="w-full max-w-sm" snapshot={demoSystemSnapshot} history={demoSystemHistory} />;
+}
+
+function RamCardPreview() {
+  return <RamCard class="w-full max-w-sm" snapshot={demoSystemSnapshot} history={demoSystemHistory} />;
+}
+
+function DiskCardPreview() {
+  return <DiskCard class="w-full max-w-sm" snapshot={demoSystemSnapshot} />;
+}
+
+/** Interactive live-mock telemetry dashboard for `/system` (zero network calls). */
+export function DemoSystemTelemetry() {
+  const [tick, setTick] = createSignal(demoSystemHistory.length);
+  const [history, setHistory] = createSignal(demoSystemHistory);
+  const [paused, setPaused] = createSignal(false);
+
+  const step = () => {
+    const nextTick = tick() + 1;
+    setTick(nextTick);
+    const nextSnap = makeDemoSystemSnapshot(nextTick);
+    setHistory((prev) => [...prev.slice(-19), nextSnap]);
+  };
+
+  const timer = setInterval(() => {
+    if (!paused()) step();
+  }, 2000);
+  onCleanup(() => clearInterval(timer));
+
+  const latest = () => history()[history().length - 1] ?? demoSystemSnapshot;
+
+  return (
+    <section class="grid gap-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <Badge variant={paused() ? "secondary" : "success"}>{paused() ? "Paused" : "Live mock · 2s"}</Badge>
+          <span class="text-xs text-muted-foreground">Simulated locally with zero backend or network calls.</span>
+        </div>
+        <div class="flex gap-2">
+          <Button size="sm" variant="outline" onClick={() => setPaused((v) => !v)}>
+            {paused() ? "Resume" : "Pause"}
+          </Button>
+          <Button size="sm" variant="outline" onClick={step}>
+            Sample now
+          </Button>
+        </div>
+      </div>
+      <SystemStatusStrip snapshot={latest()} variant="bar" />
+      <div class="grid gap-4 md:grid-cols-2">
+        <CpuCard snapshot={latest()} history={history()} />
+        <RamCard snapshot={latest()} history={history()} />
+        <GpuCard snapshot={latest()} history={history()} />
+        <DiskCard snapshot={latest()} />
+      </div>
+    </section>
+  );
+}
+
 export const previews: Record<string, Component> = {
   "button": Actions,
   "badge": Statuses,
@@ -549,4 +852,18 @@ export const previews: Record<string, Component> = {
   "ai-settings-panel": DemoAiSettings,
   "model-picker": Picker,
   "provider-status-list": Providers,
+  "code-block": CodeBlockPreview,
+  "data-table": DataTablePreview,
+  "sequence-card": SequenceCardPreview,
+  "audio-player": AudioPlayerPreview,
+  "image-viewer": ImageViewerPreview,
+  "media-card": MediaCardPreview,
+  "asset-grid": AssetGridPreview,
+  "chat-activity-indicator": ChatActivityPreview,
+  "system-status-strip": SystemStatusStripPreview,
+  "hardware-card": HardwareCardPreview,
+  "cpu-card": CpuCardPreview,
+  "gpu-card": GpuCardPreview,
+  "ram-card": RamCardPreview,
+  "disk-card": DiskCardPreview,
 };

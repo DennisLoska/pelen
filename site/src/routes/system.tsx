@@ -1,0 +1,11 @@
+import markdown from "../../content/system.md?raw";
+import { DocPage } from "../docs/doc-page";
+import { DemoSystemTelemetry } from "../registry/previews";
+
+export function System() {
+  return (
+    <DocPage markdown={markdown} docPath="docs/system.md" eyebrow="Entry Point · pelen/system">
+      <DemoSystemTelemetry />
+    </DocPage>
+  );
+}

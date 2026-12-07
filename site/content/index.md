@@ -1,30 +1,36 @@
 # pelen
 
-`pelen` is an open-source, opinionated full-stack TypeScript + SolidJS kit for building AI-enabled web apps quickly. One package gives you a quota-aware LLM router, 13 built-in core and Omarchy themes, a streaming chat protocol with a Fetch-standard server handler, an accessible SolidJS UI kit, and agent skills that teach coding agents how to use all of it.
+`pelen` is an open-source, opinionated full-stack TypeScript + SolidJS kit for building AI-enabled web apps quickly. One package gives you a quota-aware LLM router with declarative agents and guardrails, 18 built-in core, Omarchy, and editorial themes, a streaming chat protocol with a Fetch-standard server handler, live system telemetry, an optional tRPC v11 + Zod v4 bridge, an accessible SolidJS UI kit with 68 icons, and agent skills that teach coding agents how to use all of it.
 
 ## Entry Points
 
 | Entry Point | Runs on | What you get |
 | --- | --- | --- |
-| `pelen` / `pelen/ai` | Node, Bun | Quota-aware LLM router: provider ladders, automatic fallback, cooldown stores, streaming, and structured output. Only runtime dependency: `openai`. |
-| `pelen/themes` | Anywhere | 13 built-in core + Omarchy themes as CSS custom properties, a Tailwind v4 bridge, and a FOUC-free theme runtime. Zero dependencies. |
-| `pelen/chat` | Browser and server | Chat Protocol v1 (SSE), parser and encoder, the pure `reduceChat` reducer, `sseTransport`, and `scriptedTransport`. |
-| `pelen/chat/server` | Node, Bun, any Fetch runtime | `createChatHandler`, `createAiSettingsHandler`, `createSSEResponse`, and `memorySessionStore`, wired to `pelen/ai`. |
-| `pelen/ui` | SolidJS browser apps | 40+ accessible components built on `@kobalte/core` and Tailwind v4, including `AppShell`, `ChatSidebar`, `ChatPanel`, and `AiSettingsPanel`. |
+| `pelen` / `pelen/ai` | Node, Bun | Quota-aware LLM router, fallback ladders, cooldown stores, `defineAgent`, `defineTool`, Markdown prompts, guardrails, and `UsageLedger`. Only runtime dependency: `openai`. |
+| `pelen/themes` | Anywhere | 18 built-in core + Omarchy + editorial themes with `--syn-*` syntax tokens, a Tailwind v4 bridge, and a FOUC-free theme runtime. Zero dependencies. |
+| `pelen/chat` | Browser and server | Chat Protocol v1 (SSE), syntax tokenizer (`tokenizeCode`), media URL validation, pure `reduceChat` reducer, `sseTransport`, and `scriptedTransport`. |
+| `pelen/chat/server` | Node, Bun, any Fetch runtime | `createChatEngine`, `createChatHandler`, `createAiSettingsService`, `createAiSettingsHandler`, `createSSEResponse`, and `memorySessionStore`. |
+| `pelen/system` / `pelen/system/server` | Browser and server | Live CPU, RAM, GPU, and disk telemetry snapshots, native probe, coalescing sampler, and Fetch HTTP/SSE handlers. |
+| `pelen/rpc` / `pelen/rpc/server` | Browser and server | Optional tRPC v11 + Zod v4 router, Fetch/Hono adapters, `zodChatTool`, `zodStructuredSchema`, and drop-in client adapters. |
+| `pelen/ui` | SolidJS browser apps | 57+ accessible components built on `@kobalte/core` and Tailwind v4, 68 icons, code blocks, media gallery, telemetry cards, `ChatSidebar`, and `AiSettingsPanel`. |
 | `pelen/skills` | Tooling | Packaged agent skills (`PELEN_SKILLS`, `listSkills`, `getSkill`). |
 
 ## Design principles
 
 - **Strict boundaries.** Server code never pulls `solid-js` or `@kobalte/core`; the UI never imports the router. Every Entry Point is a public subpath export.
-- **Bring your own database.** Persistence sits behind small interfaces (`CooldownStore`, `ChatSessionStore`, AI Settings override callbacks) with in-memory and file defaults.
+- **Bring your own database.** Persistence sits behind small interfaces (`CooldownStore`, `UsageLedger`, `ChatSessionStore`, AI Settings override callbacks) with in-memory and file defaults.
 - **No secret leaks.** API keys are read from server environment variables only, and raw provider errors are never forwarded to chat clients.
-- **Themeable by default.** Every component uses Semantic Tokens such as `bg-card` and `text-muted-foreground`, so all 13 built-in themes work without extra CSS.
+- **Themeable by default.** Every component uses Semantic Tokens such as `bg-card` and `text-muted-foreground`, so all 18 built-in themes work without extra CSS.
 
 ## Where to go next
 
 - [Getting started](getting-started.md): install and wire Tailwind v4 and the pre-paint script.
-- [Themes](themes.md): palettes, tokens, and the theme runtime.
+- [Themes](themes.md): 18 palettes, semantic/chart/syntax tokens, and the theme runtime.
+- [Icons](icons.md): searchable gallery of all 68 geometric icons.
 - [AI router](ai.md): providers, fallback ladders, and cooldowns.
+- [Agents & tools](agents.md): `defineAgent`, `defineTool`, prompt templates, guardrails, and budgets.
 - [Chat](chat.md): the protocol, the server handler, and transports.
+- [System telemetry](system.md): host CPU, GPU, RAM, and disk probes and cards.
+- [RPC](rpc.md): optional tRPC v11 + Zod v4 server and client bridge.
 - [Components](components.md): every `pelen/ui` component with live previews.
 - [Skills](skills.md): agent skills for Claude Code, Codex, OpenCode, and others.

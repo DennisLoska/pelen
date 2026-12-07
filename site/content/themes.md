@@ -1,6 +1,6 @@
 # Themes
 
-`pelen/themes` ships 13 hand-tuned built-in themes (3 core + 10 Omarchy palettes) as CSS custom properties, a Tailwind v4 bridge, and a tiny runtime that keeps the document, `localStorage`, and your components in sync. It has zero dependencies and works with SolidJS, React, or plain HTML.
+`pelen/themes` ships 18 hand-tuned built-in themes (3 core + 10 Omarchy + 5 editorial palettes) as CSS custom properties, a Tailwind v4 bridge, syntax highlighting tokens (`--syn-*`), and a tiny runtime that keeps the document, `localStorage`, and your components in sync. It has zero dependencies and works with SolidJS, React, or plain HTML.
 
 ## Built-in themes
 
@@ -19,6 +19,11 @@
 | `ristretto` | dark | omarchy | Espresso-toned warm dark palette with coral accents. |
 | `catppuccin-latte` | light | omarchy | Soft pastel light palette (Catppuccin Latte). |
 | `flexoki-light` | light | omarchy | Warm ink-on-paper light palette. |
+| `gallery` | dark | editorial | Charcoal walls, gilt accent (`oklch` editorial palette). |
+| `white-cube` | light | editorial | Bright and neutral museum-grade light palette. |
+| `atelier` | dark | editorial | Slate green surfaces with warm terracotta accents. |
+| `parchment` | light | editorial | Aged paper background with oxblood ink accents. |
+| `obsidian` | dark | editorial | Near-black backdrop with soft violet light accents. |
 
 The user's choice is a Theme Preference: one of the ids above or `"system"`.
 
@@ -56,6 +61,14 @@ Eight categorical series colors, `--chart-0` through `--chart-7`, available as `
 </svg>
 ```
 
+## Syntax Tokens
+
+Every built-in theme also emits 14 syntax-highlighting CSS custom properties (`SYNTAX_TOKENS`) consumed by `pelen/ui`'s `<CodeBlock>` and `<Markdown>` components:
+
+`--syn-bg`, `--syn-fg`, `--syn-comment`, `--syn-keyword`, `--syn-string`, `--syn-number`, `--syn-function`, `--syn-type`, `--syn-operator`, `--syn-punctuation`, `--syn-tag`, `--syn-attr`, `--syn-diff-add`, `--syn-diff-del`.
+
+Because these tokens live on `[data-theme="…"]`, switching themes immediately re-themes every code block and diff with zero JavaScript re-tokenization.
+
 ## Pre-paint script
 
 Render `THEME_INLINE_SCRIPT` synchronously in `<head>` to apply the saved theme before the first paint:
@@ -83,7 +96,7 @@ import { getTheme, initTheme, resolveTheme, setTheme, subscribeTheme } from "pel
 const dispose = initTheme({ storageKey: "pelen-theme", defaultPreference: "system" });
 
 getTheme(); // { preference: "system", resolved: "tokyo-night" }
-setTheme("rose-pine"); // persists, sets data-theme, .dark, and color-scheme
+setTheme("gallery"); // persists, sets data-theme, .dark, and color-scheme
 
 const unsubscribe = subscribeTheme(({ preference, resolved }) => {
   console.log(preference, resolved);
@@ -96,10 +109,10 @@ In SolidJS, `createTheme()` from `pelen/ui` wraps the same runtime with signals,
 
 ## Metadata
 
-- `THEME_IDS`: `["tokyo-night", "rose-pine", "light", "catppuccin", "gruvbox", "kanagawa", "everforest", "nord", "osaka-jade", "matte-black", "ristretto", "catppuccin-latte", "flexoki-light"]`
-- `THEMES`: id, label, scheme, optional `group` (`"core"` | `"omarchy"` | `"editorial"`), and three swatch colors per theme (handy for pickers)
-- `PALETTES`: every resolved color, chart palette, and optional `group`/`radius` per theme
-- `SEMANTIC_TOKENS`, `CHART_TOKENS`: token name lists
+- `THEME_IDS`: `["tokyo-night", "rose-pine", "light", "catppuccin", "gruvbox", "kanagawa", "everforest", "nord", "osaka-jade", "matte-black", "ristretto", "catppuccin-latte", "flexoki-light", "gallery", "white-cube", "atelier", "parchment", "obsidian"]`
+- `THEMES`: id, label, optional description, scheme, optional `group` (`"core"` | `"omarchy"` | `"editorial"`), and three swatch colors per theme (handy for pickers)
+- `PALETTES`: every resolved color, chart palette, optional `syntax` overrides, and optional `group`/`radius` per theme
+- `SEMANTIC_TOKENS`, `CHART_TOKENS`, `SYNTAX_TOKENS`: token name lists
 - `TYPOGRAPHY`: `--radius` (`0.625rem`) plus the Plus Jakarta Sans, JetBrains Mono, and Newsreader font stacks
 
 ## Rules of thumb

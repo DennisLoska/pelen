@@ -21,6 +21,10 @@
       "pelen/themes": ["../src/themes/index.ts"],
       "pelen/chat": ["../src/chat/index.ts"],
       "pelen/chat/server": ["../src/chat/server/index.ts"],
+      "pelen/system": ["../src/system/index.ts"],
+      "pelen/system/server": ["../src/system/server/index.ts"],
+      "pelen/rpc": ["../src/rpc/index.ts"],
+      "pelen/rpc/server": ["../src/rpc/server/index.ts"],
       "pelen/ui": ["../src/ui/index.ts"],
       "pelen/skills": ["../src/skills/index.ts"]
     }

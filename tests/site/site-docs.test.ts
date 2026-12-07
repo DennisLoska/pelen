@@ -30,6 +30,9 @@ const slugs = [
   "tool-call-pill", "attachment-strip", "chat-composer", "chat-message", "chat-thread",
   "chat-session-list", "chat-panel", "chat-launcher", "chat-sidebar", "ai-settings-panel",
   "model-picker", "provider-status-list",
+  "code-block", "data-table", "sequence-card", "audio-player", "image-viewer", "media-card",
+  "asset-grid", "chat-activity-indicator", "system-status-strip", "hardware-card", "cpu-card",
+  "gpu-card", "ram-card", "disk-card",
 ];
 
 describe("site docs", () => {
@@ -39,7 +42,7 @@ describe("site docs", () => {
       expect(component.slug).toBeTruthy();
       expect(component.name).toBeTruthy();
       expect(component.export).toBeTruthy();
-      expect(["primitives", "layout", "chat", "ai"]).toContain(component.category);
+      expect(["primitives", "media", "layout", "chat", "ai", "system"]).toContain(component.category);
       expect(component.description.trim()).not.toBe("");
       expect(component.usage.trim()).not.toBe("");
       expect(component.usage).toMatch(/from\s+["']pelen\/ui["']/);
@@ -49,7 +52,8 @@ describe("site docs", () => {
 
   it("generates fixed docs routes followed by every component route", () => {
     expect(siteRoutes(components as never)).toEqual([
-      "/", "/getting-started", "/themes", "/ai", "/chat", "/components", "/skills",
+      "/", "/getting-started", "/themes", "/icons", "/ai", "/agents", "/chat", "/system", "/rpc",
+      "/components", "/skills",
       ...components.map((component) => `/components/${component.slug}`),
     ]);
   });

@@ -14,10 +14,12 @@ const apiModules = import.meta.glob<{ default: ApiJson }>("../../generated/api.j
 export const api: ApiJson = Object.values(apiModules)[0]?.default ?? {};
 
 export const CATEGORIES = [
-  { id: "primitives", label: "Primitives", description: "Buttons, inputs, overlays, feedback, and data display." },
+  { id: "primitives", label: "Primitives", description: "Buttons, inputs, overlays, feedback, code blocks, tables, and sequences." },
+  { id: "media", label: "Media", description: "Waveform audio player, lightbox image viewer, media cards, and asset grids." },
   { id: "layout", label: "Layout", description: "Application shell, navigation, headers, and theme switching." },
-  { id: "chat", label: "Chat", description: "Streaming chat surfaces: composer, thread, panel, launcher, and sidebar." },
+  { id: "chat", label: "Chat", description: "Streaming chat surfaces: composer, thread, activity indicator, panel, launcher, and sidebar." },
   { id: "ai", label: "AI Settings", description: "Model picker, provider status, and the composed settings panel." },
+  { id: "system", label: "System Telemetry", description: "Live hardware status strip and CPU, GPU, RAM, and disk cards." },
 ] as const satisfies readonly { id: ComponentEntry["category"]; label: string; description: string }[];
 
 export function findComponent(slug: string): ComponentEntry | undefined {

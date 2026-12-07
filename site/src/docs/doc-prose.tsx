@@ -1,4 +1,5 @@
 import { Marked, type Tokens } from "marked";
+import { tokenizeCode } from "pelen/chat";
 import { cn } from "pelen/ui";
 import { createEffect, createMemo, type JSX } from "solid-js";
 import { assetUrl, createCopyFeedback, ROUTER_BASE } from "../lib/site.js";
@@ -105,7 +106,14 @@ export function renderMarkdown(markdown: string, options?: RenderMarkdownOptions
       },
       code(token: Tokens.Code): string {
         const lang = (token.lang ?? "").match(/^[\w-]+/)?.[0] ?? "";
-        const body = token.escaped ? token.text : escapeHtml(token.text);
+        const body = token.escaped
+          ? token.text
+          : tokenizeCode(token.text, lang || undefined)
+              .map(
+                (tok) =>
+                  `<span class="syn-${tok.type}" data-token="${tok.type}">${escapeHtml(tok.value)}</span>`,
+              )
+              .join("");
         const label = lang ? ` data-lang="${lang}"` : "";
         return `<pre${label}><code${lang ? ` class="language-${lang}"` : ""}>${body}</code></pre>\n`;
       },
