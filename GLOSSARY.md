@@ -126,7 +126,7 @@ _Considered_: Output strategy, schema mode, capability ladder.
 
 ### Entry Point
 
-A public subpath export of the `pelen` package (`pelen`, `pelen/ai`, `pelen/themes`, `pelen/chat`, `pelen/chat/server`, `pelen/system`, `pelen/system/server`, `pelen/rpc`, `pelen/rpc/server`, `pelen/ui`, `pelen/skills`).
+A public subpath export of the `pelen` package (`pelen`, `pelen/ai`, `pelen/themes`, `pelen/chat`, `pelen/chat/server`, `pelen/system`, `pelen/system/server`, `pelen/eval`, `pelen/eval/server`, `pelen/rpc`, `pelen/rpc/server`, `pelen/ui`, `pelen/skills`).
 
 _Considered_: Module, subpackage.
 
@@ -426,7 +426,7 @@ _Considered_: Icon registry, icon manifest, glyph list.
 
 ### RPC Router
 
-A typed tRPC v11 procedure router (`PelenRouter`, composed via `createPelenRouter`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, and `createSystemTrpcRouter` in `pelen/rpc/server`) that dispatches typed client calls to Pelen services. Distinct from `pelen/ai`'s LLM `Router`.
+A typed tRPC v11 procedure router (`PelenRouter`, composed via `createPelenRouter`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, `createSystemTrpcRouter`, and `createEvalTrpcRouter` in `pelen/rpc/server`) that dispatches typed client calls to Pelen services. Distinct from `pelen/ai`'s LLM `Router`.
 
 _Considered_: tRPC router, API router, procedure tree.
 
@@ -435,3 +435,88 @@ _Considered_: tRPC router, API router, procedure tree.
 A Fetch-standard `(req: Request) => Promise<Response>` server adapter (`createPelenFetchHandler`, and its Hono wrapper `createHonoTrpcRoute`) that serves an RPC Router with pre-parse `maxBodyBytes` enforcement, sanitized errors, and `cache-control: no-store`.
 
 _Considered_: tRPC handler, RPC adapter, Fetch endpoint.
+
+### Eval Dataset
+
+A named, versioned collection of Eval Cases whose monotonic `revision` increments on every case mutation so Eval Runs can pin an exact snapshot.
+
+_Considered_: Benchmark, suite, test set.
+
+### Eval Case
+
+A single evaluation item pairing structured or multimodal input (`EvalCaseInput`) with optional expected ground truth (`EvalCaseExpected`), tags, metadata, and an optional idempotent `externalId`.
+
+_Considered_: Sample, example, test case, row.
+
+### Eval Artifact
+
+A typed multimodal payload (`text`, `image`, `audio`, `video`, `transition`, `json`, or `trace`) carried as case input, expected reference, or target output, including optional technical metadata.
+
+_Considered_: Attachment, asset, media item.
+
+### Eval Target
+
+The execution boundary invoked once per Eval Case during an Eval Run to produce an `EvalTargetOutput`, decoupling evaluation from specific prompts, routers, HTTP services, or offline fixtures.
+
+_Considered_: Subject, system under test, candidate.
+_Avoid_: Route (reserved for `pelen/ai` provider/model pairs).
+
+### Eval Ingestion Adapter
+
+A host-supplied mapping boundary that converts external application records into canonical Eval Cases with stable `externalId` keys for repeatable synchronization.
+
+_Considered_: Importer, connector, loader.
+
+### Eval Scorer
+
+A deterministic check, LLM/VLM judge, or Judge Panel that grades one Eval Case output on a normalized `0..1` scale with a pass boolean, rationale, and optional `hardFail` flag.
+
+_Considered_: Grader, evaluator, metric, assertion.
+
+### Hard Fail
+
+A blocking failure emitted by a deterministic Eval Scorer that forces the Eval Case outcome to fail regardless of any LLM/VLM judge score or weighted average.
+
+_Considered_: Blocking failure, fatal assertion, gate failure.
+
+### Judge Panel
+
+An Eval Scorer that aggregates structured verdicts from multiple pinned LLM/VLM judge routes using mean or median scoring while reporting inter-judge spread and agreement.
+
+_Considered_: Jury, ensemble judge, council scorer.
+
+### Eval Run
+
+An immutable execution record pinning an Eval Dataset revision, Eval Target configuration, scorer specs, and pass threshold, along with per-case results and aggregate telemetry.
+
+_Considered_: Experiment, job, evaluation session.
+
+### Eval Baseline
+
+An Eval Run pinned for an Eval Dataset as the reference point for side-by-side regression comparison against candidate runs.
+
+_Considered_: Reference run, control, gold run.
+
+### Human Review
+
+A human-authored annotation on an Eval Case result recording a pass/fail verdict, optional `0..1` score, defect tags, and notes used to audit outcomes and compute Judge-Human Concordance.
+
+_Considered_: Label, feedback, manual grade.
+
+### Judge-Human Concordance
+
+Agreement statistics (raw agreement rate, Cohen's kappa, precision, and recall) comparing automated scorer pass/fail verdicts against Human Review verdicts across an Eval Run.
+
+_Considered_: Alignment, calibration, inter-rater reliability.
+
+### Eval Store
+
+A database-agnostic persistence boundary for reading and writing Eval Datasets, Eval Scorers, Eval Runs, Eval Baselines, and Human Reviews.
+
+_Considered_: Eval repository, eval database, storage backend.
+
+### Eval Copilot
+
+A reusable `pelen/ai` `AgentDefinition` and `DefinedTool` set enabling an embedded chat assistant to draft or persist Eval Cases, author declarative scorers, and diagnose failing Eval Runs.
+
+_Considered_: Curation assistant, eval agent.
