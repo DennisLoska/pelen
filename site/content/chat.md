@@ -40,7 +40,10 @@ const options = {
   router,
   store: memorySessionStore({ principal: (ctx: { userId: string }) => ctx.userId }),
   // Verify a signed session cookie or bearer token here; never trust raw client headers.
-  authorize: async (req: Request) => ((await verifySession(req)) ? { userId: "u_123" } : null),
+  authorize: async (req: Request) => {
+    const session = await verifySession(req);
+    return session ? { userId: session.userId } : null;
+  },
   system: "You are a concise assistant.",
   tools: [statusTool],
   maxToolSteps: 6,
@@ -52,7 +55,7 @@ export const handleChat = createChatHandler(options);
 // Hono: app.post("/api/chat", createHonoChatRoute(options));
 export const honoChat = createHonoChatRoute(options);
 
-declare function verifySession(req: Request): Promise<boolean>;
+declare function verifySession(req: Request): Promise<{ userId: string } | null>;
 ```
 
 What you get for free:
@@ -88,7 +91,10 @@ import { createAiSettingsHandler } from "pelen/chat/server";
 
 export const handleAiSettings = createAiSettingsHandler({
   router,
-  authorize: async (req) => ((await verifyAdmin(req)) ? { userId: "admin" } : null),
+  authorize: async (req) => {
+    const admin = await verifyAdmin(req);
+    return admin ? { userId: admin.userId } : null;
+  },
   getOverride: (ctx) => db.getOverride(ctx.userId),
   setOverride: (ctx, next) => db.setOverride(ctx.userId, next),
   quickPicks: [{ id: "fast", label: "Fast", provider: "openai", model: "gpt-4o-mini", capabilities: ["tools", "json"] }],

@@ -79,15 +79,18 @@ import {
   TooltipContent,
   TooltipTrigger,
   buttonVariants,
+  cn,
   toast,
   type ComposerAttachment,
   type ShellLink,
 } from "pelen/ui";
+import { PALETTES } from "pelen/themes";
 import {
   createSignal,
   createUniqueId,
   type Component,
 } from "solid-js";
+import { PreviewPortalTheme, usePreviewTheme } from "../docs/theme-strip";
 import { demoSnapshot, withOverride, createDemoChat, demoMessages, demoSessions, demoSuggestions } from "./demo-data";
 import { copyText } from "../lib/site";
 
@@ -189,11 +192,13 @@ function ConfirmReset() {
     <Dialog>
       <DialogTrigger class={buttonVariants({ variant: "outline" })}>Reset settings</DialogTrigger>
       <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Reset to defaults?</DialogTitle>
-          <DialogDescription>The model override will be removed.</DialogDescription>
-        </DialogHeader>
-        <DialogFooter>Changes apply immediately.</DialogFooter>
+        <PreviewPortalTheme>
+          <DialogHeader>
+            <DialogTitle>Reset to defaults?</DialogTitle>
+            <DialogDescription>The model override will be removed.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>Changes apply immediately.</DialogFooter>
+        </PreviewPortalTheme>
       </DialogContent>
     </Dialog>
   );
@@ -204,8 +209,10 @@ function FiltersDrawer() {
     <Sheet>
       <SheetTrigger class={buttonVariants({ variant: "outline" })}>Open filters</SheetTrigger>
       <SheetContent side="right">
-        <SheetTitle>Filters</SheetTitle>
-        <SheetClose class={buttonVariants()}>Done</SheetClose>
+        <PreviewPortalTheme>
+          <SheetTitle>Filters</SheetTitle>
+          <SheetClose class={buttonVariants()}>Done</SheetClose>
+        </PreviewPortalTheme>
       </SheetContent>
     </Sheet>
   );
@@ -215,7 +222,9 @@ function RouteInfo() {
   return (
     <Popover>
       <PopoverTrigger class={buttonVariants({ variant: "outline" })}>Route details</PopoverTrigger>
-      <PopoverContent aria-label="Route details">anthropic → openai → opencode-go</PopoverContent>
+      <PopoverContent aria-label="Route details">
+        <PreviewPortalTheme>anthropic → openai → opencode-go</PreviewPortalTheme>
+      </PopoverContent>
     </Popover>
   );
 }
@@ -225,10 +234,12 @@ function SessionMenu() {
     <DropdownMenu>
       <DropdownMenuTrigger class={buttonVariants({ variant: "outline" })}>Session</DropdownMenuTrigger>
       <DropdownMenuContent>
-        <DropdownMenuLabel>Chat session</DropdownMenuLabel>
-        <DropdownMenuItem onSelect={() => toast({ title: "Rename selected" })}>Rename</DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem destructive onSelect={() => toast({ title: "Delete selected" })}>Delete</DropdownMenuItem>
+        <PreviewPortalTheme>
+          <DropdownMenuLabel>Chat session</DropdownMenuLabel>
+          <DropdownMenuItem onSelect={() => toast({ title: "Rename selected" })}>Rename</DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem destructive onSelect={() => toast({ title: "Delete selected" })}>Delete</DropdownMenuItem>
+        </PreviewPortalTheme>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -238,7 +249,9 @@ function Hint() {
   return (
     <Tooltip>
       <TooltipTrigger class={buttonVariants({ variant: "outline" })}>Hover me</TooltipTrigger>
-      <TooltipContent>Routes through the first ready provider</TooltipContent>
+      <TooltipContent>
+        <PreviewPortalTheme>Routes through the first ready provider</PreviewPortalTheme>
+      </TooltipContent>
     </Tooltip>
   );
 }
@@ -423,10 +436,15 @@ export function DemoChatPanel() {
 }
 
 function SidebarExample(props: { launcher?: boolean }) {
+  const theme = usePreviewTheme();
   const [open, setOpen] = createSignal(false);
   const chat = createDemoChat();
   const storageKey = "pelen-docs-width-" + createUniqueId();
-  return <div class="relative h-80 w-full overflow-hidden rounded-lg border border-border">
+  return <div
+    data-theme={theme}
+    class={cn("relative h-80 w-full overflow-hidden rounded-lg border border-border", theme && PALETTES[theme].scheme === "dark" && "dark")}
+    style={theme ? { "color-scheme": PALETTES[theme].scheme } : undefined}
+  >
     <div class="p-4 text-sm text-muted-foreground">Your application</div>
     {props.launcher ? <ChatLauncher open={open()} onOpen={() => setOpen(true)} class="absolute" /> :
       <Button class="m-4" onClick={() => setOpen(true)}>Open sidebar</Button>}

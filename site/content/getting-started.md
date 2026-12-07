@@ -52,13 +52,20 @@ Add the inline theme script to `<head>` so the saved theme applies before the fi
 
 ```ts
 // vite.config.ts
+import tailwindcss from "@tailwindcss/vite";
 import { THEME_INLINE_SCRIPT } from "pelen/themes";
+import { defineConfig, type Plugin } from "vite";
+import solid from "vite-plugin-solid";
 
-const prepaint = {
+const pelenPrepaint = (): Plugin => ({
   name: "pelen-prepaint",
-  transformIndexHtml: (html: string) =>
+  transformIndexHtml: (html) =>
     html.replace("<!--pelen-prepaint-->", `<script>${THEME_INLINE_SCRIPT}</script>`),
-};
+});
+
+export default defineConfig({
+  plugins: [solid(), tailwindcss(), pelenPrepaint()],
+});
 ```
 
 ```html

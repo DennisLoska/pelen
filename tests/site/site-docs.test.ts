@@ -103,4 +103,26 @@ describe("site docs", () => {
     expect(output).toContain("```tsx");
     expect(output).toContain("| Prop | Type | Default | Description |");
   });
+
+  it("uses verified caller principals in chat docs authorize examples", () => {
+    const chatDoc = readFileSync(resolve(repoRoot, "site/content/chat.md"), "utf8");
+    expect(chatDoc).not.toContain('userId: "u_123"');
+    expect(chatDoc).not.toContain('userId: "admin"');
+    expect(chatDoc).toContain("session.userId");
+    expect(chatDoc).toContain("admin.userId");
+  });
+
+  it("registers the pre-paint Vite plugin in getting-started docs", () => {
+    const startDoc = readFileSync(resolve(repoRoot, "site/content/getting-started.md"), "utf8");
+    const prepaintSection = startDoc.slice(startDoc.indexOf("## Pre-paint script"));
+    expect(prepaintSection).toMatch(/plugins:\s*\[[^\]]*pelenPrepaint\(\)[^\]]*\]/);
+  });
+
+  it("provides preview theme context and portal scoping in ThemeStrip and previews", () => {
+    const stripSource = readFileSync(resolve(repoRoot, "site/src/docs/theme-strip.tsx"), "utf8");
+    const previewsSource = readFileSync(resolve(repoRoot, "site/src/registry/previews.tsx"), "utf8");
+    expect(stripSource).toContain("export function usePreviewTheme");
+    expect(stripSource).toContain("PreviewThemeContext.Provider");
+    expect(previewsSource).toContain("usePreviewTheme");
+  });
 });
