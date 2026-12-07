@@ -74,12 +74,12 @@ function renderInline(nodes: Inline[], ctx: RenderContext): JSX.Element {
           </a>
         );
       case "image": {
-        const img = (
+        const renderImg = (extraClass?: string): JSX.Element => (
           <img
             src={node.src}
             alt={node.alt}
             loading="lazy"
-            class="block max-h-80 max-w-full rounded-lg object-contain"
+            class={cn("block max-h-80 max-w-full rounded-lg object-contain", extraClass)}
           />
         );
         if (ctx.onImageClick && !ctx.inLink) {
@@ -91,18 +91,11 @@ function renderInline(nodes: Inline[], ctx: RenderContext): JSX.Element {
               onClick={() => onClick(node.src, node.alt)}
               class="my-1 inline-block max-w-full cursor-zoom-in overflow-hidden rounded-lg border border-border transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              {img}
+              {renderImg()}
             </button>
           );
         }
-        return (
-          <img
-            src={node.src}
-            alt={node.alt}
-            loading="lazy"
-            class="my-1 block max-h-80 max-w-full rounded-lg border border-border object-contain"
-          />
-        );
+        return renderImg("my-1 border border-border");
       }
     }
   });

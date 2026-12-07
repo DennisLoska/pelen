@@ -11,6 +11,7 @@ import {
   AssistantImageGallery,
   groupAssistantParts,
   UserAttachmentList,
+  type GroupedAssistantSegment,
 } from "./chat-media.js";
 import { Markdown } from "./markdown.js";
 import { ToolCallPill } from "./tool-call-pill.js";
@@ -73,9 +74,13 @@ function AssistantMessage(props: ChatMessageProps): JSX.Element {
   const toolParts = createMemo<readonly ToolPart[]>(() =>
     props.message.parts.filter((part): part is ToolPart => part.type === "tool"),
   );
-  const segments = createMemo(() =>
-    groupAssistantParts(props.message.parts, Boolean(props.showToolDetails)),
-  );
+  let prevMessageId: string | undefined;
+  const segments = createMemo<GroupedAssistantSegment[]>((prev) => {
+    const currentId = props.message.id;
+    const reusable = prevMessageId === currentId ? prev : undefined;
+    prevMessageId = currentId;
+    return groupAssistantParts(props.message.parts, Boolean(props.showToolDetails), reusable);
+  });
 
   const openViewer = (images: readonly ImageViewerItem[], index: number): void => {
     setViewerImages(images);

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@solidjs/testing-library";
-import { createRoot } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatComposer } from "../../src/ui/chat/chat-composer.js";
@@ -73,6 +73,40 @@ describe("ChatComposer live voice recording waveform", () => {
     expect(screen.getByText("0:07")).toBeInTheDocument();
     expect(container.querySelectorAll("[data-voice-bar]").length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: /stop recording/i })).toBeInTheDocument();
+  });
+
+  it("keeps [data-voice-bar] DOM node identity stable across reactive levels updates", () => {
+    const [levels, setLevels] = createSignal<readonly number[]>([0.2, 0.8, 0.4, 0.6]);
+    const [elapsedMs, setElapsedMs] = createSignal(1_000);
+
+    const { container } = render(() => (
+      <ChatComposer
+        onSend={() => {}}
+        voice={{
+          state: "recording",
+          elapsedMs: elapsedMs(),
+          levels: levels(),
+          onToggle: () => {},
+        }}
+      />
+    ));
+
+    const parseHeight = (el: HTMLElement): number => Number.parseFloat(el.style.height || "0");
+    const barsBefore = [...container.querySelectorAll<HTMLElement>("[data-voice-bar]")];
+    expect(barsBefore).toHaveLength(4);
+    const heightsBefore = barsBefore.map(parseHeight);
+
+    setLevels([0.9, 0.1, 0.75, 0.25]);
+    setElapsedMs(2_000);
+
+    const barsAfter = [...container.querySelectorAll<HTMLElement>("[data-voice-bar]")];
+    expect(barsAfter).toHaveLength(4);
+    for (let i = 0; i < barsBefore.length; i += 1) {
+      expect(barsAfter[i]).toBe(barsBefore[i]);
+    }
+    expect(parseHeight(barsAfter[0]!)).toBeGreaterThan(heightsBefore[0]!);
+    expect(parseHeight(barsAfter[1]!)).toBeLessThan(heightsBefore[1]!);
+    expect(screen.getByText("0:02")).toBeInTheDocument();
   });
 });
 
@@ -194,6 +228,100 @@ describe("createVoiceRecorder", () => {
               dispose();
               expect(trackStop).toHaveBeenCalled();
               expect(closeAudioContext).toHaveBeenCalled();
+              resolve();
+            } catch (err) {
+              dispose();
+              reject(err);
+            }
+          })();
+        });
+      });
+    } finally {
+      if (originalMediaDevices) {
+        Object.defineProperty(navigator, "mediaDevices", originalMediaDevices);
+      } else {
+        delete (navigator as { mediaDevices?: unknown }).mediaDevices;
+      }
+      (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = originalMediaRecorder;
+      (globalThis as unknown as { AudioContext: unknown }).AudioContext = originalAudioContext;
+    }
+  });
+
+  it("deduplicates re-entrant concurrent stop() calls and resolves cancel() cleanly during pending stop", async () => {
+    const trackStop = vi.fn();
+    const fakeStream = {
+      getTracks: () => [{ stop: trackStop }],
+    } as unknown as MediaStream;
+
+    const getUserMedia = vi.fn().mockResolvedValue(fakeStream);
+    const originalMediaDevices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+    const originalMediaRecorder = globalThis.MediaRecorder;
+    const originalAudioContext = globalThis.AudioContext;
+
+    let flushActiveStop: ((payload: string) => void) | undefined;
+    const recorderStop = vi.fn();
+
+    class DeferredMediaRecorder {
+      state: RecordingState = "inactive";
+      ondataavailable: ((ev: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      start(): void {
+        this.state = "recording";
+        flushActiveStop = (payload: string) => {
+          this.ondataavailable?.({ data: new Blob([payload], { type: "audio/webm" }) });
+          this.onstop?.();
+        };
+      }
+      stop(): void {
+        this.state = "inactive";
+        recorderStop();
+      }
+    }
+
+    try {
+      Object.defineProperty(navigator, "mediaDevices", {
+        configurable: true,
+        value: { getUserMedia },
+      });
+      (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = DeferredMediaRecorder;
+      (globalThis as unknown as { AudioContext: unknown }).AudioContext = undefined;
+
+      await new Promise<void>((resolve, reject) => {
+        createRoot((dispose) => {
+          void (async () => {
+            try {
+              const onAudio = vi.fn();
+              const recorder = createVoiceRecorder({ onAudio });
+
+              // Concurrent stop() calls share the same in-flight promise and preserve the recorded Blob
+              await recorder.start();
+              expect(recorder.state()).toBe("recording");
+
+              const p1 = recorder.stop();
+              const p2 = recorder.stop();
+              expect(p2).toBe(p1);
+              expect(recorderStop).toHaveBeenCalledTimes(1);
+
+              flushActiveStop?.("hello-audio");
+              const [b1, b2] = await Promise.all([p1, p2]);
+              expect(b1).toBeInstanceOf(Blob);
+              expect(b1?.size).toBeGreaterThan(0);
+              expect(b2).toBe(b1);
+              expect(onAudio).toHaveBeenCalledTimes(1);
+              expect(onAudio).toHaveBeenCalledWith(b1);
+              expect(recorder.state()).toBe("idle");
+
+              // cancel() cleanly supersedes an in-flight pendingStop without hanging
+              await recorder.start();
+              expect(recorder.state()).toBe("recording");
+              const pendingCancelled = recorder.stop();
+              recorder.cancel();
+              const cancelledResult = await pendingCancelled;
+              expect(cancelledResult).toBeNull();
+              expect(recorder.state()).toBe("idle");
+              expect(onAudio).toHaveBeenCalledTimes(1);
+
+              dispose();
               resolve();
             } catch (err) {
               dispose();

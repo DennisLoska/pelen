@@ -1,4 +1,4 @@
-import { children, createEffect, createSignal, For, Show, type JSX } from "solid-js";
+import { children, createEffect, createSignal, Index, Show, type JSX } from "solid-js";
 import { cn } from "../cn.js";
 import { IconArrowUp, IconMic, IconPaperclip, IconSquare, IconX } from "../icons.js";
 import { IconButton } from "../primitives/icon-button.js";
@@ -292,15 +292,15 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                 <span class="relative inline-flex size-2.5 animate-pulse rounded-full bg-destructive" />
               </span>
               <div class="flex h-6 min-w-0 flex-1 items-center gap-0.5" aria-hidden="true">
-                <For each={resolveVoiceLevels(voice().levels, voice().elapsedMs ?? 0)}>
+                <Index each={resolveVoiceLevels(voice().levels, voice().elapsedMs ?? 0)}>
                   {(level) => (
                     <span
                       data-voice-bar=""
                       class="flex-1 rounded-full bg-destructive/80 transition-[height] duration-75"
-                      style={{ height: `${Math.round(16 + level * 84)}%` }}
+                      style={{ height: `${Math.round(16 + level() * 84)}%` }}
                     />
                   )}
-                </For>
+                </Index>
               </div>
               <span class="shrink-0 font-mono text-xs font-medium text-destructive tabular-nums">
                 {formatElapsed(voice().elapsedMs ?? 0)}

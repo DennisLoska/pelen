@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
+import { createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -117,6 +118,34 @@ describe("Markdown rich blocks", () => {
     expect(screen.getByRole("button", { name: /copy/i })).toBeInTheDocument();
 
     expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("allocates only a single <img> node per markdown image when onImageClick is omitted", () => {
+    const origImportNode = document.importNode.bind(document);
+    const origCloneNode = Node.prototype.cloneNode;
+    let imgAllocations = 0;
+    const countImgs = (node: Node): void => {
+      if (node instanceof HTMLImageElement) {
+        imgAllocations += 1;
+      } else if (node instanceof DocumentFragment || node instanceof Element) {
+        imgAllocations += node.querySelectorAll("img").length;
+      }
+    };
+    vi.spyOn(document, "importNode").mockImplementation((node, deep) => {
+      const imported = origImportNode(node, deep);
+      countImgs(imported);
+      return imported;
+    });
+    vi.spyOn(Node.prototype, "cloneNode").mockImplementation(function (this: Node, deep?: boolean) {
+      const cloned = origCloneNode.call(this, deep);
+      countImgs(cloned);
+      return cloned;
+    });
+
+    const { container } = render(() => <Markdown text="![Solo](/solo.png)" />);
+    expect(container.querySelectorAll("img")).toHaveLength(1);
+    expect(container.querySelector('img[src="/solo.png"]')).not.toBeNull();
+    expect(imgAllocations).toBe(1);
   });
 });
 
@@ -344,6 +373,49 @@ describe("ChatMessage and ChatThread rich media & calm tool visibility", () => {
     await fireEvent.click(img2.closest("button") ?? img2);
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("2 / 3")).toBeInTheDocument();
+  });
+
+  it("preserves earlier segment DOM nodes (<details>, <video>, <AudioPlayer>, image gallery) when streaming appends new parts", () => {
+    const reasoningPart = { type: "reasoning", text: "Initial thought" } as const;
+    const videoPart = { type: "media", kind: "video", url: "/stream-clip.mp4", title: "Clip" } as const;
+    const audioPart = { type: "media", kind: "audio", url: "/stream-audio.mp3", title: "Track" } as const;
+    const imgPart1 = { type: "media", kind: "image", url: "/stream-1.png", alt: "Frame 1" } as const;
+    const imgPart2 = { type: "media", kind: "image", url: "/stream-2.png", alt: "Frame 2" } as const;
+
+    const [message, setMessage] = createSignal<UiMessage>(
+      makeMessage("assistant", [reasoningPart, videoPart, audioPart, imgPart1], {
+        id: "m-stream",
+        status: "streaming",
+      }),
+    );
+
+    const { container } = render(() => <ChatMessage message={message()} />);
+
+    const detailsBefore = container.querySelector("details");
+    const videoBefore = container.querySelector("video");
+    const audioBefore = container.querySelector('[data-variant="inline"]');
+    const img1Before = container.querySelector('img[src="/stream-1.png"]');
+    expect(detailsBefore).not.toBeNull();
+    expect(videoBefore).not.toBeNull();
+    expect(audioBefore).not.toBeNull();
+    expect(img1Before).not.toBeNull();
+
+    // User opens the reasoning disclosure while streaming
+    detailsBefore!.open = true;
+
+    // Stream appends a second contiguous image and a trailing text part
+    setMessage((prev) => ({
+      ...prev,
+      parts: [...prev.parts, imgPart2, { type: "text", text: "Finished rendering." }],
+    }));
+
+    expect(container.querySelector("details")).toBe(detailsBefore);
+    expect(detailsBefore!.open).toBe(true);
+    expect(container.querySelector("video")).toBe(videoBefore);
+    expect(container.querySelector('[data-variant="inline"]')).toBe(audioBefore);
+    expect(container.querySelector('img[src="/stream-1.png"]')).toBe(img1Before);
+    expect(container.querySelector('img[src="/stream-2.png"]')).not.toBeNull();
+    expect(screen.getByText("Finished rendering.")).toBeInTheDocument();
   });
 });
 

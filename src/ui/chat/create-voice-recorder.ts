@@ -104,6 +104,7 @@ export function createVoiceRecorder(opts: VoiceRecorderOptions = {}): VoiceRecor
   let elapsedTimer: ReturnType<typeof setInterval> | undefined;
   let rafId: number | undefined;
   let resolvePendingStop: (() => void) | undefined;
+  let pendingStop: Promise<Blob | null> | null = null;
 
   const stopTracks = (target: MediaStream | undefined): void => {
     if (!target) {
@@ -282,66 +283,93 @@ export function createVoiceRecorder(opts: VoiceRecorderOptions = {}): VoiceRecor
     }
   };
 
-  const stop = async (): Promise<Blob | null> => {
-    if (state() !== "recording") {
-      return null;
+  const stop = (): Promise<Blob | null> => {
+    if (pendingStop !== null) {
+      return pendingStop;
     }
+    if (state() !== "recording") {
+      return Promise.resolve(null);
+    }
+
     const token = sessionToken;
     const activeRecorder = mediaRecorder;
-    let blob: Blob | null = null;
 
-    if (activeRecorder && activeRecorder.state !== "inactive") {
-      await new Promise<void>((resolve) => {
-        const finish = (): void => {
-          resolvePendingStop = undefined;
-          resolve();
-        };
-        resolvePendingStop = finish;
-        activeRecorder.onstop = finish;
-        try {
-          activeRecorder.stop();
-        } catch {
-          finish();
-        }
-      });
-      if (chunks.length > 0) {
-        blob = new Blob(chunks, {
-          type: chunks[0]?.type || opts.mimeType || "audio/webm",
-        });
-      }
-    }
-
-    chunks = [];
-    cleanupMediaResources();
-
-    if (disposed || token !== sessionToken) {
-      return null;
-    }
-
-    if (blob !== null && opts.onAudio) {
-      setState("transcribing");
+    let run: Promise<Blob | null> | null = null;
+    let settled = false;
+    run = (async (): Promise<Blob | null> => {
       try {
-        await opts.onAudio(blob);
-      } catch (error) {
-        opts.onError?.(error);
+        let blob: Blob | null = null;
+
+        if (activeRecorder && activeRecorder.state !== "inactive") {
+          await new Promise<void>((resolve) => {
+            const finish = (): void => {
+              if (resolvePendingStop === finish) {
+                resolvePendingStop = undefined;
+              }
+              resolve();
+            };
+            resolvePendingStop = finish;
+            activeRecorder.onstop = finish;
+            try {
+              activeRecorder.stop();
+            } catch {
+              finish();
+            }
+          });
+          if (disposed || token !== sessionToken) {
+            return null;
+          }
+          if (chunks.length > 0) {
+            blob = new Blob(chunks, {
+              type: chunks[0]?.type || opts.mimeType || "audio/webm",
+            });
+          }
+        }
+
+        if (disposed || token !== sessionToken) {
+          return null;
+        }
+
+        chunks = [];
+        cleanupMediaResources();
+
+        if (blob !== null && opts.onAudio) {
+          setState("transcribing");
+          try {
+            await opts.onAudio(blob);
+          } catch (error) {
+            opts.onError?.(error);
+          } finally {
+            if (!disposed && token === sessionToken) {
+              setState("idle");
+              setElapsedMs(0);
+              setLevels([]);
+            }
+          }
+          return disposed || token !== sessionToken ? null : blob;
+        }
+
+        setState("idle");
+        setElapsedMs(0);
+        setLevels([]);
+        return blob;
       } finally {
-        if (!disposed && token === sessionToken) {
-          setState("idle");
-          setElapsedMs(0);
-          setLevels([]);
+        settled = true;
+        if (run !== null && pendingStop === run) {
+          pendingStop = null;
         }
       }
-      return blob;
-    }
+    })();
 
-    setState("idle");
-    setElapsedMs(0);
-    setLevels([]);
-    return blob;
+    if (!settled) {
+      pendingStop = run;
+    }
+    return run;
   };
 
   const cancel = (): void => {
     sessionToken += 1;
+    pendingStop = null;
     const activeRecorder = mediaRecorder;
     if (activeRecorder) {
       activeRecorder.ondataavailable = null;
