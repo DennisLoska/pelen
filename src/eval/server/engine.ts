@@ -155,6 +155,7 @@ interface ActiveRunState {
   run: EvalRun;
   abortController: AbortController;
   cancelled: boolean;
+  finalized: boolean;
   results: EvalCaseResult[];
   scorers: readonly EvalScorerSpec[];
   totalCases: number;
@@ -194,6 +195,50 @@ function isTerminalEvent(event: EvalEvent): boolean {
   return (
     event.type === "run_done" || event.type === "run_aborted" || event.type === "run_error"
   );
+}
+
+function isTerminalRunStatus(status: EvalRun["status"]): boolean {
+  return status === "completed" || status === "failed" || status === "cancelled";
+}
+
+async function raceWithSignal<T>(
+  work: () => Promise<T> | T,
+  signal: AbortSignal,
+): Promise<T> {
+  if (signal.aborted) {
+    throw signal.reason ?? new DOMException("Aborted", "AbortError");
+  }
+
+  let onAbort: (() => void) | undefined;
+  const abortPromise = new Promise<never>((_resolve, reject) => {
+    onAbort = () => {
+      reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+
+  let workPromise: Promise<T>;
+  try {
+    workPromise = Promise.resolve(work());
+  } catch (err) {
+    if (onAbort !== undefined) {
+      signal.removeEventListener("abort", onAbort);
+    }
+    throw err;
+  }
+  workPromise.catch(() => {});
+
+  try {
+    const result = await Promise.race([workPromise, abortPromise]);
+    if (signal.aborted) {
+      throw signal.reason ?? new DOMException("Aborted", "AbortError");
+    }
+    return result;
+  } finally {
+    if (onAbort !== undefined) {
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
 }
 
 function computeWeightedScore(
@@ -327,6 +372,7 @@ export function createEvalEngine(options: CreateEvalEngineOptions): EvalEngine {
 
   const activeRuns = new Map<string, ActiveRunState>();
   const runStreams = new Map<string, RunStreamState>();
+  let pendingStarts = 0;
 
   function pruneRetainedStreams(): void {
     if (runStreams.size <= MAX_RETAINED_RUN_STREAMS) {
@@ -388,11 +434,12 @@ export function createEvalEngine(options: CreateEvalEngineOptions): EvalEngine {
     return run;
   }
 
-  async function bumpDatasetRevision(dataset: EvalDataset): Promise<EvalDataset> {
-    const allCases = await store.listCases(dataset.id);
+  async function bumpDatasetRevision(datasetId: string): Promise<EvalDataset> {
+    const allCases = await store.listCases(datasetId);
+    const latest = await requireDataset(datasetId);
     const updated: EvalDataset = {
-      ...dataset,
-      revision: dataset.revision + 1,
+      ...latest,
+      revision: latest.revision + 1,
       caseCount: allCases.length,
       updatedAt: new Date().toISOString(),
     };
@@ -408,13 +455,20 @@ export function createEvalEngine(options: CreateEvalEngineOptions): EvalEngine {
     const start = performance.now();
     try {
       const fn = scorerRegistry.resolve(spec);
-      const raw = await fn({
-        evalCase,
-        output,
-        spec,
+      const raw = await raceWithSignal(
+        () =>
+          fn({
+            evalCase,
+            output,
+            spec,
+            signal,
+            ...(options.router !== undefined ? { router: options.router } : {}),
+          }),
         signal,
-        ...(options.router !== undefined ? { router: options.router } : {}),
-      });
+      );
+      if (signal.aborted) {
+        throw signal.reason ?? new DOMException("Aborted", "AbortError");
+      }
       return {
         ...raw,
         scorerId: raw.scorerId || spec.id,
@@ -479,14 +533,23 @@ export function createEvalEngine(options: CreateEvalEngineOptions): EvalEngine {
     try {
       let output: EvalTargetOutput;
       try {
-        output = await target.execute(evalCase, {
-          signal: caseSignal,
-          runId,
-          datasetId: active.run.datasetId,
-          caseId: evalCase.id,
-          caseIndex,
-          ...(config.targetParams !== undefined ? { targetParams: config.targetParams } : {}),
-        });
+        output = await raceWithSignal(
+          () =>
+            target.execute(evalCase, {
+              signal: caseSignal,
+              runId,
+              datasetId: active.run.datasetId,
+              caseId: evalCase.id,
+              caseIndex,
+              ...(config.targetParams !== undefined ? { targetParams: config.targetParams } : {}),
+            }),
+          caseSignal,
+        );
+        if (timeoutAc.signal.aborted) {
+          throw (
+            timeoutAc.signal.reason ?? new DOMException("Case execution timed out", "TimeoutError")
+          );
+        }
       } catch (err) {
         if (active.cancelled || runSignal.aborted) {
           return null;
@@ -521,6 +584,11 @@ export function createEvalEngine(options: CreateEvalEngineOptions): EvalEngine {
       if (active.cancelled || runSignal.aborted) {
         return null;
       }
+      if (timeoutAc.signal.aborted) {
+        throw (
+          timeoutAc.signal.reason ?? new DOMException("Case execution timed out", "TimeoutError")
+        );
+      }
 
       const scorerResults: EvalScorerResult[] = [];
       let deterministicHardFailed = false;
@@ -531,9 +599,19 @@ export function createEvalEngine(options: CreateEvalEngineOptions): EvalEngine {
         if (active.cancelled || runSignal.aborted) {
           return null;
         }
+        if (timeoutAc.signal.aborted) {
+          throw (
+            timeoutAc.signal.reason ?? new DOMException("Case execution timed out", "TimeoutError")
+          );
+        }
         const sr = await executeScorerSafely(spec, evalCase, output, caseSignal);
         if (active.cancelled || runSignal.aborted) {
           return null;
+        }
+        if (timeoutAc.signal.aborted) {
+          throw (
+            timeoutAc.signal.reason ?? new DOMException("Case execution timed out", "TimeoutError")
+          );
         }
         scorerResults.push(sr);
         emitEvent(active.stream, {
@@ -555,9 +633,19 @@ export function createEvalEngine(options: CreateEvalEngineOptions): EvalEngine {
           if (active.cancelled || runSignal.aborted) {
             return null;
           }
+          if (timeoutAc.signal.aborted) {
+            throw (
+              timeoutAc.signal.reason ?? new DOMException("Case execution timed out", "TimeoutError")
+            );
+          }
           const sr = await executeScorerSafely(spec, evalCase, output, caseSignal);
           if (active.cancelled || runSignal.aborted) {
             return null;
+          }
+          if (timeoutAc.signal.aborted) {
+            throw (
+              timeoutAc.signal.reason ?? new DOMException("Case execution timed out", "TimeoutError")
+            );
           }
           scorerResults.push(sr);
           emitEvent(active.stream, {
@@ -570,6 +658,15 @@ export function createEvalEngine(options: CreateEvalEngineOptions): EvalEngine {
             anyHardFailed = true;
           }
         }
+      }
+
+      if (active.cancelled || runSignal.aborted) {
+        return null;
+      }
+      if (timeoutAc.signal.aborted) {
+        throw (
+          timeoutAc.signal.reason ?? new DOMException("Case execution timed out", "TimeoutError")
+        );
       }
 
       // 3. Hard-Fail Invariant: deterministic hard-fail forces status="failed" & score=0
@@ -674,7 +771,7 @@ export function createEvalEngine(options: CreateEvalEngineOptions): EvalEngine {
 
       await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
 
-      if (active.cancelled || active.abortController.signal.aborted) {
+      if (active.cancelled || active.finalized || active.abortController.signal.aborted) {
         return;
       }
 
@@ -691,6 +788,7 @@ export function createEvalEngine(options: CreateEvalEngineOptions): EvalEngine {
         metrics,
         completedAt,
       };
+      active.finalized = true;
       active.run = completedRun;
       await store.saveRun(completedRun);
 
@@ -715,6 +813,7 @@ export function createEvalEngine(options: CreateEvalEngineOptions): EvalEngine {
         error: safe.message,
         completedAt,
       };
+      active.finalized = true;
       active.run = failedRun;
       await store.saveRun(failedRun).catch((saveErr) => reportSafe(options.onError, saveErr));
       emitEvent(active.stream, {
@@ -725,7 +824,9 @@ export function createEvalEngine(options: CreateEvalEngineOptions): EvalEngine {
         retryable: safe.retryable,
       });
     } finally {
-      activeRuns.delete(runId);
+      if (activeRuns.get(runId) === active && !active.cancelled) {
+        activeRuns.delete(runId);
+      }
     }
   }
 
@@ -767,6 +868,7 @@ export function createEvalEngine(options: CreateEvalEngineOptions): EvalEngine {
       for (const active of [...activeRuns.values()]) {
         if (active.run.datasetId === datasetId) {
           active.cancelled = true;
+          active.finalized = true;
           active.abortController.abort(new DOMException("Dataset deleted", "AbortError"));
           emitEvent(active.stream, {
             type: "run_aborted",
@@ -786,7 +888,7 @@ export function createEvalEngine(options: CreateEvalEngineOptions): EvalEngine {
     },
 
     async upsertCases(datasetId: string, drafts: readonly EvalCaseDraft[]): Promise<EvalCase[]> {
-      const dataset = await requireDataset(datasetId);
+      await requireDataset(datasetId);
       if (!Array.isArray(drafts)) {
         throw new EvalEngineError({
           code: "bad_request",
@@ -796,13 +898,13 @@ export function createEvalEngine(options: CreateEvalEngineOptions): EvalEngine {
       }
       const upserted = await store.upsertCases(datasetId, drafts);
       if (drafts.length > 0) {
-        await bumpDatasetRevision(dataset);
+        await bumpDatasetRevision(datasetId);
       }
       return upserted;
     },
 
     async deleteCase(datasetId: string, caseId: string): Promise<void> {
-      const dataset = await requireDataset(datasetId);
+      await requireDataset(datasetId);
       const existing = await store.getCase(datasetId, caseId);
       if (existing === null) {
         throw new EvalEngineError({
@@ -812,7 +914,7 @@ export function createEvalEngine(options: CreateEvalEngineOptions): EvalEngine {
         });
       }
       await store.deleteCase(datasetId, caseId);
-      await bumpDatasetRevision(dataset);
+      await bumpDatasetRevision(datasetId);
     },
 
     async importJsonl(
@@ -842,7 +944,7 @@ export function createEvalEngine(options: CreateEvalEngineOptions): EvalEngine {
         return { dataset, imported: 0 };
       }
       const upserted = await store.upsertCases(datasetId, drafts);
-      const updatedDataset = await bumpDatasetRevision(dataset);
+      const updatedDataset = await bumpDatasetRevision(datasetId);
       return { dataset: updatedDataset, imported: upserted.length };
     },
 
@@ -911,7 +1013,7 @@ export function createEvalEngine(options: CreateEvalEngineOptions): EvalEngine {
       let finalRevision = dataset.revision;
       if (drafts.length > 0) {
         await store.upsertCases(datasetId, drafts);
-        const updatedDataset = await bumpDatasetRevision(dataset);
+        const updatedDataset = await bumpDatasetRevision(datasetId);
         finalRevision = updatedDataset.revision;
       }
 
@@ -1052,7 +1154,7 @@ export function createEvalEngine(options: CreateEvalEngineOptions): EvalEngine {
     },
 
     async startRun(request: EvalStartRunRequest): Promise<EvalRun> {
-      if (activeRuns.size >= maxActiveRuns) {
+      if (activeRuns.size + pendingStarts >= maxActiveRuns) {
         throw new EvalEngineError({
           code: "rate_limited",
           status: 429,
@@ -1061,161 +1163,176 @@ export function createEvalEngine(options: CreateEvalEngineOptions): EvalEngine {
         });
       }
 
-      const dataset = await requireDataset(request.datasetId);
-      const target = targetsById.get(request.targetId);
-      if (target === undefined) {
-        throw new EvalEngineError({
-          code: "not_found",
-          status: 404,
-          message: `Evaluation target "${request.targetId}" not found.`,
-        });
-      }
-
-      let resolvedScorers: EvalScorerSpec[];
-      if (request.scorerIds !== undefined) {
-        resolvedScorers = [];
-        for (const scorerId of request.scorerIds) {
-          const spec = await store.getScorer(scorerId);
-          if (spec === null) {
-            throw new EvalEngineError({
-              code: "not_found",
-              status: 404,
-              message: `Scorer "${scorerId}" not found.`,
-            });
-          }
-          resolvedScorers.push(spec);
+      pendingStarts += 1;
+      let slotReserved = true;
+      try {
+        const dataset = await requireDataset(request.datasetId);
+        const target = targetsById.get(request.targetId);
+        if (target === undefined) {
+          throw new EvalEngineError({
+            code: "not_found",
+            status: 404,
+            message: `Evaluation target "${request.targetId}" not found.`,
+          });
         }
-      } else {
-        const allScorers = await store.listScorers();
-        resolvedScorers = allScorers.filter((s) => s.enabled);
+
+        let resolvedScorers: EvalScorerSpec[];
+        if (request.scorerIds !== undefined) {
+          resolvedScorers = [];
+          for (const scorerId of request.scorerIds) {
+            const spec = await store.getScorer(scorerId);
+            if (spec === null) {
+              throw new EvalEngineError({
+                code: "not_found",
+                status: 404,
+                message: `Scorer "${scorerId}" not found.`,
+              });
+            }
+            resolvedScorers.push(spec);
+          }
+        } else {
+          const allScorers = await store.listScorers();
+          resolvedScorers = allScorers.filter((s) => s.enabled);
+        }
+
+        const rawConfig = request.config ?? {};
+        const config: EvalRunConfig = {
+          concurrency: clampConcurrency(rawConfig.concurrency, defaultConcurrency),
+          passThreshold: clampUnit(rawConfig.passThreshold, defaultPassThreshold),
+          caseTimeoutMs: resolvePositiveTimeout(rawConfig.caseTimeoutMs, defaultCaseTimeoutMs),
+          ...(rawConfig.caseIds !== undefined ? { caseIds: [...rawConfig.caseIds] } : {}),
+          ...(rawConfig.tags !== undefined ? { tags: [...rawConfig.tags] } : {}),
+          ...(rawConfig.limit !== undefined && Number.isFinite(rawConfig.limit)
+            ? { limit: Math.max(0, Math.floor(rawConfig.limit)) }
+            : {}),
+          ...(rawConfig.targetParams !== undefined
+            ? { targetParams: structuredClone(rawConfig.targetParams) }
+            : {}),
+          ...(rawConfig.metadata !== undefined
+            ? { metadata: structuredClone(rawConfig.metadata) }
+            : {}),
+        };
+
+        // Snapshot cases at startRun time so subsequent dataset mutations cannot affect this run.
+        const cases = await store.listCases(dataset.id, {
+          ...(config.caseIds !== undefined ? { caseIds: config.caseIds } : {}),
+          ...(config.tags !== undefined ? { tags: config.tags } : {}),
+          ...(config.limit !== undefined ? { limit: config.limit } : {}),
+        });
+
+        const now = new Date().toISOString();
+        const run: EvalRun = {
+          id: randomUUID(),
+          datasetId: dataset.id,
+          datasetRevision: dataset.revision,
+          targetId: target.descriptor.id,
+          scorerIds: resolvedScorers.map((s) => s.id),
+          status: "running",
+          config,
+          ...(request.label !== undefined ? { label: request.label } : {}),
+          ...(request.metadata !== undefined
+            ? { metadata: structuredClone(request.metadata) }
+            : {}),
+          createdAt: now,
+          startedAt: now,
+        };
+
+        const persistedRun = await store.saveRun(run);
+        const stream: RunStreamState = {
+          events: [],
+          listeners: new Set(),
+          done: false,
+        };
+        const active: ActiveRunState = {
+          run: persistedRun,
+          abortController: new AbortController(),
+          cancelled: false,
+          finalized: false,
+          results: [],
+          scorers: structuredClone(resolvedScorers),
+          totalCases: cases.length,
+          stream,
+        };
+
+        runStreams.set(persistedRun.id, stream);
+        activeRuns.set(persistedRun.id, active);
+        pendingStarts -= 1;
+        slotReserved = false;
+
+        emitEvent(stream, {
+          type: "eval_run_start",
+          runId: persistedRun.id,
+          datasetId: dataset.id,
+          datasetRevision: dataset.revision,
+          totalCases: cases.length,
+          startedAt: now,
+        });
+
+        // Kick off bounded concurrent execution asynchronously.
+        void executeRun(active, target, cases);
+
+        return structuredClone(persistedRun);
+      } finally {
+        if (slotReserved) {
+          pendingStarts -= 1;
+        }
       }
-
-      const rawConfig = request.config ?? {};
-      const config: EvalRunConfig = {
-        concurrency: clampConcurrency(rawConfig.concurrency, defaultConcurrency),
-        passThreshold: clampUnit(rawConfig.passThreshold, defaultPassThreshold),
-        caseTimeoutMs: resolvePositiveTimeout(rawConfig.caseTimeoutMs, defaultCaseTimeoutMs),
-        ...(rawConfig.caseIds !== undefined ? { caseIds: [...rawConfig.caseIds] } : {}),
-        ...(rawConfig.tags !== undefined ? { tags: [...rawConfig.tags] } : {}),
-        ...(rawConfig.limit !== undefined && Number.isFinite(rawConfig.limit)
-          ? { limit: Math.max(0, Math.floor(rawConfig.limit)) }
-          : {}),
-        ...(rawConfig.targetParams !== undefined
-          ? { targetParams: structuredClone(rawConfig.targetParams) }
-          : {}),
-        ...(rawConfig.metadata !== undefined
-          ? { metadata: structuredClone(rawConfig.metadata) }
-          : {}),
-      };
-
-      // Snapshot cases at startRun time so subsequent dataset mutations cannot affect this run.
-      const cases = await store.listCases(dataset.id, {
-        ...(config.caseIds !== undefined ? { caseIds: config.caseIds } : {}),
-        ...(config.tags !== undefined ? { tags: config.tags } : {}),
-        ...(config.limit !== undefined ? { limit: config.limit } : {}),
-      });
-
-      const now = new Date().toISOString();
-      const run: EvalRun = {
-        id: randomUUID(),
-        datasetId: dataset.id,
-        datasetRevision: dataset.revision,
-        targetId: target.descriptor.id,
-        scorerIds: resolvedScorers.map((s) => s.id),
-        status: "running",
-        config,
-        ...(request.label !== undefined ? { label: request.label } : {}),
-        ...(request.metadata !== undefined ? { metadata: structuredClone(request.metadata) } : {}),
-        createdAt: now,
-        startedAt: now,
-      };
-
-      const persistedRun = await store.saveRun(run);
-      const stream: RunStreamState = {
-        events: [],
-        listeners: new Set(),
-        done: false,
-      };
-      const active: ActiveRunState = {
-        run: persistedRun,
-        abortController: new AbortController(),
-        cancelled: false,
-        results: [],
-        scorers: structuredClone(resolvedScorers),
-        totalCases: cases.length,
-        stream,
-      };
-
-      runStreams.set(persistedRun.id, stream);
-      activeRuns.set(persistedRun.id, active);
-
-      emitEvent(stream, {
-        type: "eval_run_start",
-        runId: persistedRun.id,
-        datasetId: dataset.id,
-        datasetRevision: dataset.revision,
-        totalCases: cases.length,
-        startedAt: now,
-      });
-
-      // Kick off bounded concurrent execution asynchronously.
-      void executeRun(active, target, cases);
-
-      return structuredClone(persistedRun);
     },
 
     async cancelRun(runId: string): Promise<EvalRun> {
-      const existing = await requireRun(runId);
       const active = activeRuns.get(runId);
-      if (active === undefined) {
-        if (
-          existing.status === "completed" ||
-          existing.status === "failed" ||
-          existing.status === "cancelled"
-        ) {
-          return existing;
+      if (active !== undefined) {
+        if (active.cancelled || active.finalized || isTerminalRunStatus(active.run.status)) {
+          return structuredClone(active.run);
         }
+
+        active.cancelled = true;
+        active.finalized = true;
+        active.abortController.abort(new DOMException("Evaluation run cancelled", "AbortError"));
+
         const completedAt = new Date().toISOString();
-        const cancelled: EvalRun = {
-          ...existing,
+        const metrics = computeRunMetrics(
+          active.results,
+          active.scorers,
+          active.run.config.passThreshold,
+          active.totalCases,
+        );
+        const cancelledRun: EvalRun = {
+          ...active.run,
           status: "cancelled",
+          metrics,
           completedAt,
         };
-        return store.saveRun(cancelled);
+        active.run = cancelledRun;
+
+        try {
+          const saved = await store.saveRun(cancelledRun);
+          emitEvent(active.stream, {
+            type: "run_aborted",
+            runId,
+            reason: "Cancelled by user.",
+            completedAt,
+          });
+
+          return saved;
+        } finally {
+          if (activeRuns.get(runId) === active) {
+            activeRuns.delete(runId);
+          }
+        }
       }
 
-      if (active.cancelled) {
-        return structuredClone(active.run);
+      const existing = await requireRun(runId);
+      if (isTerminalRunStatus(existing.status)) {
+        return existing;
       }
-
-      active.cancelled = true;
-      active.abortController.abort(new DOMException("Evaluation run cancelled", "AbortError"));
-
       const completedAt = new Date().toISOString();
-      const metrics = computeRunMetrics(
-        active.results,
-        active.scorers,
-        active.run.config.passThreshold,
-        active.totalCases,
-      );
-      const cancelledRun: EvalRun = {
-        ...active.run,
+      const cancelled: EvalRun = {
+        ...existing,
         status: "cancelled",
-        metrics,
         completedAt,
       };
-      active.run = cancelledRun;
-      activeRuns.delete(runId);
-
-      const saved = await store.saveRun(cancelledRun);
-      emitEvent(active.stream, {
-        type: "run_aborted",
-        runId,
-        reason: "Cancelled by user.",
-        completedAt,
-      });
-
-      return saved;
+      return store.saveRun(cancelled);
     },
 
     subscribeRun(
@@ -1265,7 +1382,7 @@ export function createEvalEngine(options: CreateEvalEngineOptions): EvalEngine {
     },
 
     async pinBaseline(datasetId: string, runId: string | null): Promise<EvalDataset> {
-      const dataset = await requireDataset(datasetId);
+      await requireDataset(datasetId);
       if (runId !== null) {
         const run = await requireRun(runId);
         if (run.datasetId !== datasetId) {
@@ -1276,8 +1393,9 @@ export function createEvalEngine(options: CreateEvalEngineOptions): EvalEngine {
           });
         }
       }
+      const latest = await requireDataset(datasetId);
       const updated: EvalDataset = {
-        ...dataset,
+        ...latest,
         baselineRunId: runId,
         updatedAt: new Date().toISOString(),
       };
