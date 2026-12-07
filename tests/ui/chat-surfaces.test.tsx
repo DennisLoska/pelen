@@ -53,6 +53,84 @@ describe("ChatPanel", () => {
     await user.type(screen.getByRole("textbox"), "hello{enter}");
     expect(await screen.findByText("Reply: hello")).toBeInTheDocument();
   });
+
+  it("forwards ready attachment refs from composer.attachments on text and attachment-only submits", async () => {
+    const user = userEvent.setup();
+    const capturedRequests: Array<{ content: string; attachments?: unknown[] }> = [];
+    const chat = createPelenChat({
+      transport: scriptedTransport({
+        speed: 0,
+        script: (req) => {
+          capturedRequests.push({
+            content: req.message.content,
+            ...(req.message.attachments ? { attachments: req.message.attachments } : {}),
+          });
+          return scriptedReply(`Got ${req.message.attachments?.length ?? 0} files: ${req.message.content}`, {
+            sessionId: "s1",
+            messageId: `m${capturedRequests.length}`,
+          });
+        },
+      }),
+    });
+
+    const attachments = [
+      { id: "a-ready", name: "spec.png", size: 512, mimeType: "image/png", status: "ready" as const, previewUrl: "blob:http://localhost/spec" },
+      { id: "a-uploading", name: "pending.pdf", size: 1024, mimeType: "application/pdf", status: "uploading" as const },
+      { id: "a-error", name: "failed.txt", size: 64, mimeType: "text/plain", status: "error" as const },
+    ];
+
+    render(() => <ChatPanel chat={chat} composer={{ attachments }} />);
+
+    // Attachment-only submit
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+    expect(await screen.findByText("Got 1 files:")).toBeInTheDocument();
+    expect(capturedRequests[0]).toEqual({
+      content: "",
+      attachments: [{ id: "a-ready", name: "spec.png", mimeType: "image/png", size: 512 }],
+    });
+    expect(capturedRequests[0]?.attachments?.[0]).not.toHaveProperty("url");
+    expect(capturedRequests[0]?.attachments?.[0]).not.toHaveProperty("previewUrl");
+
+    // Text + attachment submit
+    await user.type(screen.getByRole("textbox"), "inspect this{enter}");
+    expect(await screen.findByText("Got 1 files: inspect this")).toBeInTheDocument();
+    expect(capturedRequests[1]).toEqual({
+      content: "inspect this",
+      attachments: [{ id: "a-ready", name: "spec.png", mimeType: "image/png", size: 512 }],
+    });
+  });
+
+  it("invokes custom onSend with text and ready attachment refs instead of calling chat.send directly", async () => {
+    const user = userEvent.setup();
+    const chat = makeChat();
+    const sendSpy = vi.spyOn(chat, "send");
+    const onSend = vi.fn();
+
+    const { unmount } = render(() => (
+      <ChatPanel
+        chat={chat}
+        onSend={onSend}
+        composer={{
+          attachments: [
+            { id: "r1", name: "notes.md", size: 128, mimeType: "text/markdown", status: "ready" },
+          ],
+        }}
+      />
+    ));
+
+    await user.type(screen.getByRole("textbox"), "summary{enter}");
+    expect(onSend).toHaveBeenCalledWith("summary", [
+      { id: "r1", name: "notes.md", mimeType: "text/markdown", size: 128 },
+    ]);
+    expect(sendSpy).not.toHaveBeenCalled();
+    unmount();
+
+    const onPlainSend = vi.fn();
+    render(() => <ChatPanel chat={chat} onSend={onPlainSend} />);
+    await user.type(screen.getByRole("textbox"), "plain{enter}");
+    expect(onPlainSend).toHaveBeenCalledWith("plain", undefined);
+    expect(sendSpy).not.toHaveBeenCalled();
+  });
 });
 
 describe("Chat surface accessibility", () => {

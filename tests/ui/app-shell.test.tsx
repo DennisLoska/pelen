@@ -408,6 +408,39 @@ describe("App Shell slot ownership and focus", () => {
     }
   });
 
+  it("defers matchMedia sync to onMount so initial render deterministically matches SSR desktop default", () => {
+    const media = mockDesktopMediaQuery(false);
+    try {
+      const observations: Array<{ queriesAtRender: number }> = [];
+      function BrandProbe() {
+        observations.push({ queriesAtRender: media.queries.length });
+        return <span data-testid="hydration-brand">Acme</span>;
+      }
+
+      const { container, unmount } = render(() => (
+        <AppShell brand={<BrandProbe />} currentPath="/" nav={[{ href: "/", label: "Home" }]}>
+          content
+        </AppShell>
+      ));
+
+      // First render pass happens before onMount queries matchMedia (matching SSR default of desktop),
+      // then onMount queries matchMedia and syncs brand into the mobile topbar
+      expect(observations).toEqual([{ queriesAtRender: 0 }, { queriesAtRender: 1 }]);
+      // After onMount runs, matchMedia is queried and brand syncs into the mobile topbar
+      expect(media.queries).toEqual([DESKTOP_MEDIA_QUERY]);
+      const aside = container.querySelector("aside");
+      const topbar = container.querySelector("header");
+      expect(topbar?.querySelector('[data-testid="hydration-brand"]')).toBeInTheDocument();
+      expect(aside?.querySelector('[data-testid="hydration-brand"]')).not.toBeInTheDocument();
+      expect(media.listenerCount()).toBe(1);
+
+      unmount();
+      expect(media.listenerCount()).toBe(0);
+    } finally {
+      media.restore();
+    }
+  });
+
   it("defaults brand ownership to the desktop sidebar when matchMedia is unavailable", () => {
     const original = window.matchMedia;
     window.matchMedia = undefined as unknown as typeof window.matchMedia;

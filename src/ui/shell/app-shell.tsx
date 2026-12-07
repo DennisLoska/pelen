@@ -4,6 +4,7 @@ import {
   createSignal,
   on,
   onCleanup,
+  onMount,
   Show,
   splitProps,
   type Accessor,
@@ -54,14 +55,17 @@ function ShellFooter(props: { footer: JSX.Element }): JSX.Element {
 }
 
 function useIsDesktop(): Accessor<boolean> {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-    return () => true;
-  }
-  const media = window.matchMedia(DESKTOP_MEDIA_QUERY);
-  const [isDesktop, setIsDesktop] = createSignal(media.matches);
-  const handleChange = (event: MediaQueryListEvent) => setIsDesktop(event.matches);
-  media.addEventListener("change", handleChange);
-  onCleanup(() => media.removeEventListener("change", handleChange));
+  const [isDesktop, setIsDesktop] = createSignal(true);
+  onMount(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const media = window.matchMedia(DESKTOP_MEDIA_QUERY);
+    setIsDesktop(media.matches);
+    const handleChange = (event: MediaQueryListEvent) => setIsDesktop(event.matches);
+    media.addEventListener("change", handleChange);
+    onCleanup(() => media.removeEventListener("change", handleChange));
+  });
   return isDesktop;
 }
 

@@ -66,7 +66,10 @@ export function formatElapsed(ms: number): string {
 export function ChatComposer(props: ChatComposerProps): JSX.Element {
   const [internal, setInternal] = createSignal("");
   const text = (): string => (props.value !== undefined ? props.value : internal());
-  const canSend = (): boolean => !props.streaming && !props.disabled && text().trim().length > 0;
+  const hasReadyAttachments = (): boolean =>
+    (props.attachments ?? []).some((attachment) => attachment.status === "ready");
+  const canSend = (): boolean =>
+    !props.streaming && !props.disabled && (text().trim().length > 0 || hasReadyAttachments());
   const micSlot = children(() => props.micSlot);
   const hasMicSlot = (): boolean => {
     const slot = micSlot();
@@ -241,7 +244,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
             <button
               type="button"
               aria-label="Send message"
-              disabled={props.disabled || text().trim().length === 0}
+              disabled={!canSend()}
               onClick={submit}
               class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
             >

@@ -1,4 +1,5 @@
 import { children, createMemo, For, Show, type JSX } from "solid-js";
+import type { ChatAttachmentRef } from "../../chat/index.js";
 import { cn } from "../cn.js";
 import { ChatComposer, type ChatComposerProps } from "./chat-composer.js";
 import type { ChatMessageProps } from "./chat-message.js";
@@ -26,6 +27,11 @@ export interface ChatPanelProps {
   suggestions?: string[];
   /** Props forwarded to the {@link ChatComposer}. */
   composer?: Omit<ChatComposerProps, "onSend" | "onStop" | "streaming">;
+  /**
+   * Optional submit handler invoked instead of `chat.send` when the composer submits.
+   * Receives trimmed text and any ready attachment refs from `composer.attachments`.
+   */
+  onSend?: (text: string, attachments?: ChatAttachmentRef[]) => void | Promise<void>;
   /** Custom message content renderer forwarded to each message. */
   renderContent?: ChatMessageProps["renderContent"];
   /** Additional classes merged onto the root element. */
@@ -85,6 +91,21 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
     );
   };
 
+  const readyAttachmentRefs = (): ChatAttachmentRef[] =>
+    (props.composer?.attachments ?? [])
+      .filter((attachment) => attachment.status === "ready")
+      .map(({ id, name, mimeType, size }) => ({ id, name, mimeType, size }));
+
+  const handleSend = (text: string): void => {
+    const refs = readyAttachmentRefs();
+    const attachments = refs.length > 0 ? refs : undefined;
+    if (props.onSend) {
+      void props.onSend(text, attachments);
+      return;
+    }
+    void chat().send(text, attachments);
+  };
+
   return (
     <div class={cn(VARIANT_CLASSES[props.variant ?? "panel"], props.class)}>
       <Show
@@ -118,7 +139,7 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
         <ChatComposer
           {...(props.composer ?? {})}
           streaming={streaming()}
-          onSend={(text) => void chat().send(text)}
+          onSend={handleSend}
           onStop={() => chat().stop()}
         />
       </div>

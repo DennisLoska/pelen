@@ -41,7 +41,7 @@ function Layout(props: ParentProps) {
       </div>
       <ChatLauncher open={drawer() && !onAssistant()} hidden={onAssistant()} onOpen={() => setDrawer(true)} />
       <ChatSidebar open={drawer() && !onAssistant()} onClose={() => setDrawer(false)} expandHref="/assistant" link={RouterLink} onNewChat={context.newChat}>
-        <ChatPanel variant="drawer" chat={context.chat} composer={context.composer} suggestions={["What is pelen?", "How does the chat sidebar work?"]} />
+        <ChatPanel variant="drawer" chat={context.chat} composer={context.composer} onSend={context.onSend} suggestions={["What is pelen?", "How does the chat sidebar work?"]} />
       </ChatSidebar>
       <Toaster />
     </AppShell>

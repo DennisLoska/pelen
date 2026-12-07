@@ -94,4 +94,56 @@ describe("ChatComposer", () => {
       unmount();
     }
   });
+  it("allows attachment-only submission when ready attachments exist, but blocks non-ready attachments with empty text", async () => {
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    const { unmount } = render(() => (
+      <ChatComposer
+        onSend={onSend}
+        attachments={[
+          { id: "q1", name: "queued.txt", size: 12, mimeType: "text/plain", status: "queued" },
+          { id: "u1", name: "loading.png", size: 24, mimeType: "image/png", status: "uploading" },
+          { id: "e1", name: "broken.pdf", size: 36, mimeType: "application/pdf", status: "error" },
+        ]}
+      />
+    ));
+    const sendBtn = screen.getByRole("button", { name: "Send message" });
+    expect(sendBtn).toBeDisabled();
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    expect(onSend).not.toHaveBeenCalled();
+    unmount();
+
+    const { unmount: unmountReady } = render(() => (
+      <ChatComposer
+        onSend={onSend}
+        attachments={[
+          { id: "r1", name: "photo.png", size: 2048, mimeType: "image/png", status: "ready", previewUrl: "blob:http://localhost/1" },
+        ]}
+      />
+    ));
+    const readySendBtn = screen.getByRole("button", { name: "Send message" });
+    expect(readySendBtn).toBeEnabled();
+    await user.click(readySendBtn);
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onSend).toHaveBeenLastCalledWith("");
+
+    const readyBox = screen.getByRole("textbox");
+    await user.type(readyBox, "   ");
+    fireEvent.keyDown(readyBox, { key: "Enter" });
+    expect(onSend).toHaveBeenCalledTimes(2);
+    expect(onSend).toHaveBeenLastCalledWith("");
+    expect(readyBox).toHaveValue("");
+    unmountReady();
+
+    render(() => (
+      <ChatComposer
+        onSend={onSend}
+        disabled
+        attachments={[
+          { id: "r2", name: "photo.png", size: 2048, mimeType: "image/png", status: "ready" },
+        ]}
+      />
+    ));
+    expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
+  });
 });

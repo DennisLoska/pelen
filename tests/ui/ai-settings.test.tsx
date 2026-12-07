@@ -981,6 +981,80 @@ describe("AiSettingsPanel edge cases", () => {
     await user.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(onRefresh).toHaveBeenCalledOnce());
   });
+
+  it("catches rejected endpoint callbacks without unhandled rejections and displays sanitized error alerts", async () => {
+    const user = userEvent.setup();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+
+    try {
+      const onSave = vi.fn().mockRejectedValue(new Error("SECRET_ENDPOINT_SAVE"));
+      const onReset = vi.fn(() => {
+        throw new Error("SECRET_ENDPOINT_RESET");
+      });
+      const onRefresh = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("SECRET_ENDPOINT_REFRESH"))
+        .mockResolvedValueOnce(undefined);
+
+      let current: AiSettingsSnapshot = defaultsSnapshot;
+      const f = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        if (method === "PUT") {
+          const parsed = JSON.parse(String(init?.body)) as { provider: string; model: string };
+          current = { ...overrideSnapshot, override: parsed, effective: parsed };
+        }
+        if (method === "DELETE") {
+          current = defaultsSnapshot;
+        }
+        return new Response(JSON.stringify(current), { status: 200 });
+      });
+
+      render(() => (
+        <AiSettingsPanel
+          endpoint="/api/ai/settings"
+          fetch={f}
+          onSaveOverride={onSave}
+          onResetOverride={onReset}
+          onRefresh={onRefresh}
+        />
+      ));
+      await screen.findByText("Deployment Defaults");
+
+      // Save callback rejects asynchronously
+      await user.click(screen.getByText("gpt-x"));
+      await user.click(screen.getByRole("button", { name: "Save Override" }));
+      expect(await screen.findByText("Could not update AI settings.")).toBeInTheDocument();
+      expect(screen.queryByText("SECRET_ENDPOINT_SAVE")).not.toBeInTheDocument();
+      expect(onSave).toHaveBeenCalledTimes(1);
+
+      // Reset callback throws synchronously
+      await user.click(screen.getByRole("button", { name: "Reset to Defaults" }));
+      await waitFor(() => expect(onReset).toHaveBeenCalledTimes(1));
+      expect(screen.getByText("Could not update AI settings.")).toBeInTheDocument();
+      expect(screen.queryByText("SECRET_ENDPOINT_RESET")).not.toBeInTheDocument();
+
+      // Refresh callback rejects asynchronously -> shows load alert with Try again
+      await user.click(screen.getByRole("button", { name: "Refresh" }));
+      expect(await screen.findByText("Could not load AI settings.")).toBeInTheDocument();
+      expect(screen.queryByText("SECRET_ENDPOINT_REFRESH")).not.toBeInTheDocument();
+      expect(onRefresh).toHaveBeenCalledTimes(1);
+
+      // Retrying clears the error once callback resolves
+      await user.click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(screen.queryByText("Could not load AI settings.")).not.toBeInTheDocument());
+
+      // Flush macrotask queue so any unhandledRejection would fire before assertion
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
 });
 
 describe("ModelPicker draft preservation and keyboard navigation", () => {

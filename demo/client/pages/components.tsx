@@ -73,7 +73,7 @@ export function Components() {
         <TabsList><TabsTrigger value="primitives">Primitives</TabsTrigger><TabsTrigger value="overlays">Overlays</TabsTrigger><TabsTrigger value="chat">Chat</TabsTrigger><TabsTrigger value="ai">AI</TabsTrigger></TabsList>
         <TabsContent value="primitives"><Primitives /></TabsContent>
         <TabsContent value="overlays"><Overlays /></TabsContent>
-        <TabsContent value="chat"><ChatPanel class="h-[32rem]" variant="panel" title="Shared assistant" chat={context.chat} composer={context.composer} suggestions={["Explore chat components"]} /></TabsContent>
+        <TabsContent value="chat"><ChatPanel class="h-[32rem]" variant="panel" title="Shared assistant" chat={context.chat} composer={context.composer} onSend={context.onSend} suggestions={["Explore chat components"]} /></TabsContent>
         <TabsContent value="ai"><AiSettingsPanel endpoint="/api/ai/settings" /></TabsContent>
       </Tabs>
     </div>

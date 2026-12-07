@@ -1,4 +1,4 @@
-import { messageText, scriptedReply, scriptedTransport, sseTransport, type ChatSessionSummary, type ChatTransport, type UiMessage } from "pelen/chat";
+import { messageText, scriptedReply, scriptedTransport, sseTransport, type ChatAttachmentRef, type ChatSessionSummary, type ChatTransport, type UiMessage } from "pelen/chat";
 import { createPelenChat, type ChatPanelProps, type PelenChat } from "pelen/ui";
 import { createContext, createEffect, createSignal, on, onCleanup, onMount, useContext, type ParentProps } from "solid-js";
 import { unwrap } from "solid-js/store";
@@ -32,10 +32,13 @@ function createDemoChat() {
 
   const live = sseTransport({ url: "/api/chat" });
   const mock = scriptedTransport({
-    script: req => scriptedReply(mockAnswer(req.message.content), {
-      sessionId: req.sessionId ?? crypto.randomUUID(),
-      toolCall: { id: "t1", name: "search_pelen_docs", args: { query: req.message.content }, summary: "3 results" },
-    }),
+    script: req => {
+      const prompt = req.message.content || req.message.attachments?.map(attachment => attachment.name).join(", ") || "";
+      return scriptedReply(mockAnswer(prompt), {
+        sessionId: req.sessionId ?? crypto.randomUUID(),
+        toolCall: { id: "t1", name: "search_pelen_docs", args: { query: prompt }, summary: "3 results" },
+      });
+    },
   });
   const transport: ChatTransport = (req, signal) => (mode() === "live" ? live : mock)(req, signal);
   const controller = createPelenChat({ transport });
@@ -68,15 +71,14 @@ function createDemoChat() {
     controller.reset();
   };
 
-  // ChatPanel forwards text only; the adapter adds attachment metadata and clears shared draft state.
+  const onSend = async (text: string, attachments?: ChatAttachmentRef[]): Promise<void> => {
+    if (!ready() || controller.status() === "streaming") return;
+    clearDraft();
+    await controller.send(text, attachments);
+  };
   const chat: PelenChat = {
     ...controller,
-    async send(text, attachments) {
-      if (!ready() || controller.status() === "streaming") return;
-      const refs = attachments ?? files.toRefs();
-      clearDraft();
-      await controller.send(text, refs.length ? refs : undefined);
-    },
+    send: onSend,
   };
   const composer: NonNullable<ChatPanelProps["composer"]> = {
     get disabled() { return !ready(); },
@@ -88,7 +90,7 @@ function createDemoChat() {
     onRemoveAttachment: files.remove,
     voice,
   };
-  return { mode, ready, chat, composer, sessions, activeSessionId: controller.sessionId, selectSession, newChat };
+  return { mode, ready, chat, composer, onSend, sessions, activeSessionId: controller.sessionId, selectSession, newChat };
 }
 
 const ChatContext = createContext<ReturnType<typeof createDemoChat>>();

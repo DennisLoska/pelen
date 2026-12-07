@@ -59,6 +59,15 @@ export interface AiSettingsPanelProps {
  * and a {@link ProviderStatusList}. Supports controlled `snapshot` mode and self-managed `endpoint` mode.
  */
 export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
+  const [controlledSaving, setControlledSaving] = createSignal(false);
+  const [controlledRefreshing, setControlledRefreshing] = createSignal(false);
+  const [controlledError, setControlledError] = createSignal<AiSettingsErrorKind | null>(null);
+  const [endpointCallbackError, setEndpointCallbackError] = createSignal<{
+    ctrl: AiSettingsController;
+    kind: AiSettingsErrorKind;
+  } | null>(null);
+  let endpointCallbackSeq = 0;
+
   const controller = createMemo<AiSettingsController | undefined>(() => {
     const endpoint = props.snapshot === undefined ? props.endpoint : undefined;
     if (endpoint === undefined) {
@@ -75,10 +84,6 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
     });
   });
 
-  const [controlledSaving, setControlledSaving] = createSignal(false);
-  const [controlledRefreshing, setControlledRefreshing] = createSignal(false);
-  const [controlledError, setControlledError] = createSignal<AiSettingsErrorKind | null>(null);
-
   let disposed = false;
   onCleanup(() => {
     disposed = true;
@@ -88,13 +93,23 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
     props.snapshot ?? controller()?.snapshot();
   const isLoading = (): boolean => controller()?.loading() ?? controlledRefreshing();
   const isSaving = (): boolean => controller()?.saving() ?? controlledSaving();
+  const activeEndpointCallbackError = (): AiSettingsErrorKind | undefined => {
+    const ctrl = controller();
+    const err = endpointCallbackError();
+    return ctrl && err?.ctrl === ctrl ? err.kind : undefined;
+  };
   const hasError = (): boolean => {
     const ctrl = controller();
-    return ctrl ? ctrl.error() : controlledError() !== null;
+    return ctrl
+      ? ctrl.error() || activeEndpointCallbackError() !== undefined
+      : controlledError() !== null;
   };
   const errorKind = (): AiSettingsErrorKind | undefined => {
     const ctrl = controller();
-    return ctrl ? getAiSettingsErrorKind(ctrl) : (controlledError() ?? undefined);
+    if (ctrl) {
+      return ctrl.error() ? getAiSettingsErrorKind(ctrl) : activeEndpointCallbackError();
+    }
+    return controlledError() ?? undefined;
   };
 
   const runControlledAction = async (
@@ -124,15 +139,25 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
   const runEndpointAction = async (
     ctrl: AiSettingsController,
     request: (actions: NonNullable<ReturnType<typeof getAiSettingsInternalActions>>) => Promise<boolean>,
+    failureKind: AiSettingsErrorKind,
     onSuccess: (() => void | Promise<void>) | undefined,
   ): Promise<void> => {
     const actions = getAiSettingsInternalActions(ctrl);
     if (!actions) {
       return;
     }
+    endpointCallbackSeq += 1;
+    setEndpointCallbackError(null);
     const ok = await request(actions);
     if (ok && !disposed && controller() === ctrl && onSuccess) {
-      await onSuccess();
+      const callbackSeq = ++endpointCallbackSeq;
+      try {
+        await onSuccess();
+      } catch {
+        if (!disposed && controller() === ctrl && callbackSeq === endpointCallbackSeq) {
+          setEndpointCallbackError({ ctrl, kind: failureKind });
+        }
+      }
     }
   };
 
@@ -142,6 +167,7 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
       await runEndpointAction(
         ctrl,
         (actions) => actions.save(override),
+        "mutate",
         props.onSaveOverride ? () => props.onSaveOverride?.(override) : undefined,
       );
       return;
@@ -158,7 +184,7 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
   const handleReset = async (): Promise<void> => {
     const ctrl = controller();
     if (ctrl) {
-      await runEndpointAction(ctrl, (actions) => actions.reset(), props.onResetOverride);
+      await runEndpointAction(ctrl, (actions) => actions.reset(), "mutate", props.onResetOverride);
       return;
     }
     await runControlledAction(
@@ -172,7 +198,7 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
   const handleRefresh = async (): Promise<void> => {
     const ctrl = controller();
     if (ctrl) {
-      await runEndpointAction(ctrl, (actions) => actions.refresh(), props.onRefresh);
+      await runEndpointAction(ctrl, (actions) => actions.refresh(), "load", props.onRefresh);
       return;
     }
     await runControlledAction(
