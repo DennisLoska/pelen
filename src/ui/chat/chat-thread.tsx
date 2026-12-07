@@ -5,6 +5,7 @@ import { ChatMessage, type ChatMessageProps } from "./chat-message.js";
 
 /** Props for {@link ChatThread}. */
 export interface ChatThreadProps {
+  /** Conversation messages in chronological order. */
   messages: UiMessage[];
   /** Marks the log `aria-busy` while a reply streams so screen readers are not flooded per token. */
   streaming?: boolean;

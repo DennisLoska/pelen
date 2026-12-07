@@ -1,0 +1,29 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["vite/client", "node"],
+    "jsx": "preserve",
+    "jsxImportSource": "solid-js",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "verbatimModuleSyntax": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "paths": {
+      "pelen": ["../src/index.ts"],
+      "pelen/ai": ["../src/ai/index.ts"],
+      "pelen/themes": ["../src/themes/index.ts"],
+      "pelen/chat": ["../src/chat/index.ts"],
+      "pelen/chat/server": ["../src/chat/server/index.ts"],
+      "pelen/ui": ["../src/ui/index.ts"],
+      "pelen/skills": ["../src/skills/index.ts"]
+    }
+  },
+  "include": ["src", "vite.config.ts"]
+}

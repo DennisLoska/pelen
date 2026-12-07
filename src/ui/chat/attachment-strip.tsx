@@ -17,6 +17,7 @@ export interface ComposerAttachment {
 
 /** Props for {@link AttachmentStrip}. */
 export interface AttachmentStripProps {
+  /** Attachments to render as removable pills, in display order. */
   attachments: ComposerAttachment[];
   /** Called with the attachment id when its remove button is pressed; omit to hide remove buttons. */
   onRemove?: (id: string) => void;

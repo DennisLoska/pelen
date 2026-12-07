@@ -1,0 +1,389 @@
+[
+  {
+    "slug": "button",
+    "name": "Button",
+    "export": "Button",
+    "category": "primitives",
+    "description": "Themed native button with six variants, four sizes, and a built-in loading state that shows a spinner and sets aria-busy.",
+    "usage": "import { Button } from \"pelen/ui\";\n\nexport function Actions() {\n  return (\n    <div class=\"flex flex-wrap gap-2\">\n      <Button>Save changes</Button>\n      <Button variant=\"outline\">Cancel</Button>\n      <Button variant=\"destructive\" size=\"sm\">Delete</Button>\n      <Button loading>Saving…</Button>\n    </div>\n  );\n}",
+    "propsInterface": "ButtonProps"
+  },
+  {
+    "slug": "icon-button",
+    "name": "IconButton",
+    "export": "IconButton",
+    "category": "primitives",
+    "description": "Square icon-only button that requires an accessible label, rendered as aria-label.",
+    "usage": "import { IconButton, IconCopy } from \"pelen/ui\";\n\nexport function CopyAction() {\n  return (\n    <IconButton label=\"Copy to clipboard\" variant=\"ghost\" onClick={() => navigator.clipboard.writeText(\"pelen\")}>\n      <IconCopy />\n    </IconButton>\n  );\n}",
+    "propsInterface": "IconButtonProps"
+  },
+  {
+    "slug": "badge",
+    "name": "Badge",
+    "export": "Badge",
+    "category": "primitives",
+    "description": "Compact status label with semantic color variants such as success, warning, info, and destructive.",
+    "usage": "import { Badge } from \"pelen/ui\";\n\nexport function Statuses() {\n  return (\n    <div class=\"flex gap-2\">\n      <Badge>Default</Badge>\n      <Badge variant=\"success\">Ready</Badge>\n      <Badge variant=\"warning\">Cooldown</Badge>\n      <Badge variant=\"outline\">Draft</Badge>\n    </div>\n  );\n}",
+    "propsInterface": "BadgeProps"
+  },
+  {
+    "slug": "card",
+    "name": "Card",
+    "export": "Card",
+    "category": "primitives",
+    "description": "Bordered surface for grouping related content, composed from CardHeader, CardTitle, CardDescription, CardContent, and CardFooter.",
+    "usage": "import { Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from \"pelen/ui\";\n\nexport function UsageCard() {\n  return (\n    <Card class=\"max-w-sm\">\n      <CardHeader>\n        <CardTitle>Monthly usage</CardTitle>\n        <CardDescription>Tokens routed across all providers.</CardDescription>\n      </CardHeader>\n      <CardContent>1.2M tokens</CardContent>\n      <CardFooter>\n        <Button size=\"sm\" variant=\"outline\">View report</Button>\n      </CardFooter>\n    </Card>\n  );\n}",
+    "propsInterface": "CardProps"
+  },
+  {
+    "slug": "input",
+    "name": "Input",
+    "export": "Input",
+    "category": "primitives",
+    "description": "Themed text input that forwards every native input attribute and supports an invalid state.",
+    "usage": "import { Input } from \"pelen/ui\";\n\nexport function Search() {\n  return <Input type=\"search\" placeholder=\"Search models…\" aria-label=\"Search models\" />;\n}",
+    "propsInterface": "InputProps"
+  },
+  {
+    "slug": "textarea",
+    "name": "Textarea",
+    "export": "Textarea",
+    "category": "primitives",
+    "description": "Themed multi-line text area that forwards native textarea attributes and supports an invalid state.",
+    "usage": "import { Textarea } from \"pelen/ui\";\n\nexport function SystemPrompt() {\n  return <Textarea rows={4} placeholder=\"You are a helpful assistant…\" aria-label=\"System prompt\" />;\n}",
+    "propsInterface": "TextareaProps"
+  },
+  {
+    "slug": "label",
+    "name": "Label",
+    "export": "Label",
+    "category": "primitives",
+    "description": "Accessible form label styled to match the theme.",
+    "usage": "import { Input, Label } from \"pelen/ui\";\n\nexport function EmailField() {\n  return (\n    <div class=\"grid gap-1.5\">\n      <Label for=\"email\">Email</Label>\n      <Input id=\"email\" type=\"email\" placeholder=\"you@example.com\" />\n    </div>\n  );\n}",
+    "propsInterface": "LabelProps"
+  },
+  {
+    "slug": "field",
+    "name": "Field",
+    "export": "Field",
+    "category": "primitives",
+    "description": "Form field wrapper that wires a label, helper text, and error message to a control through a render function.",
+    "usage": "import { Field, Input } from \"pelen/ui\";\n\nexport function ApiBaseField() {\n  return (\n    <Field label=\"API base URL\" description=\"Must start with https://\">\n      {(field) => (\n        <Input id={field.id} aria-describedby={field.describedBy} invalid={field.invalid} placeholder=\"https://api.example.com\" />\n      )}\n    </Field>\n  );\n}",
+    "propsInterface": "FieldProps"
+  },
+  {
+    "slug": "select",
+    "name": "Select",
+    "export": "Select",
+    "category": "primitives",
+    "description": "Accessible single-value select built on Kobalte with a themed trigger and listbox.",
+    "usage": "import { createSignal } from \"solid-js\";\nimport { Select } from \"pelen/ui\";\n\nexport function ProviderSelect() {\n  const [provider, setProvider] = createSignal(\"anthropic\");\n  return (\n    <Select\n      label=\"Provider\"\n      value={provider()}\n      onChange={setProvider}\n      options={[\n        { value: \"anthropic\", label: \"Anthropic\" },\n        { value: \"openai\", label: \"OpenAI\" },\n        { value: \"opencode-go\", label: \"OpenCode Go\" },\n      ]}\n    />\n  );\n}",
+    "propsInterface": "SelectProps"
+  },
+  {
+    "slug": "switch",
+    "name": "Switch",
+    "export": "Switch",
+    "category": "primitives",
+    "description": "Accessible on/off toggle with an inline label, usable controlled or uncontrolled.",
+    "usage": "import { createSignal } from \"solid-js\";\nimport { Switch } from \"pelen/ui\";\n\nexport function StreamingToggle() {\n  const [enabled, setEnabled] = createSignal(true);\n  return <Switch label=\"Stream responses\" checked={enabled()} onChange={setEnabled} />;\n}",
+    "propsInterface": "SwitchProps"
+  },
+  {
+    "slug": "checkbox",
+    "name": "Checkbox",
+    "export": "Checkbox",
+    "category": "primitives",
+    "description": "Accessible checkbox with an inline label, usable controlled or uncontrolled.",
+    "usage": "import { Checkbox } from \"pelen/ui\";\n\nexport function Consent() {\n  return <Checkbox label=\"Allow tool calls\" defaultChecked />;\n}",
+    "propsInterface": "CheckboxProps"
+  },
+  {
+    "slug": "tabs",
+    "name": "Tabs",
+    "export": "Tabs",
+    "category": "primitives",
+    "description": "Keyboard-accessible tab set composed from TabsList, TabsTrigger, and TabsContent.",
+    "usage": "import { Tabs, TabsContent, TabsList, TabsTrigger } from \"pelen/ui\";\n\nexport function InstallTabs() {\n  return (\n    <Tabs defaultValue=\"npm\">\n      <TabsList>\n        <TabsTrigger value=\"npm\">npm</TabsTrigger>\n        <TabsTrigger value=\"bun\">bun</TabsTrigger>\n      </TabsList>\n      <TabsContent value=\"npm\">npm install pelen</TabsContent>\n      <TabsContent value=\"bun\">bun add pelen</TabsContent>\n    </Tabs>\n  );\n}",
+    "propsInterface": "TabsProps"
+  },
+  {
+    "slug": "dialog",
+    "name": "Dialog",
+    "export": "Dialog",
+    "category": "primitives",
+    "description": "Modal dialog with focus trapping, composed from DialogTrigger, DialogContent, DialogHeader, DialogTitle, DialogDescription, and DialogFooter.",
+    "usage": "import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from \"pelen/ui\";\n\nexport function ConfirmReset() {\n  return (\n    <Dialog>\n      <DialogTrigger>Reset settings</DialogTrigger>\n      <DialogContent>\n        <DialogHeader>\n          <DialogTitle>Reset to defaults?</DialogTitle>\n          <DialogDescription>The model override will be removed.</DialogDescription>\n        </DialogHeader>\n        <DialogFooter>Changes apply immediately.</DialogFooter>\n      </DialogContent>\n    </Dialog>\n  );\n}",
+    "propsInterface": "DialogProps"
+  },
+  {
+    "slug": "sheet",
+    "name": "Sheet",
+    "export": "Sheet",
+    "category": "primitives",
+    "description": "Drawer anchored to the left, right, or bottom edge of the viewport, composed from SheetTrigger, SheetContent, SheetTitle, and SheetClose.",
+    "usage": "import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from \"pelen/ui\";\n\nexport function FiltersDrawer() {\n  return (\n    <Sheet>\n      <SheetTrigger>Open filters</SheetTrigger>\n      <SheetContent side=\"right\">\n        <SheetTitle>Filters</SheetTitle>\n        <SheetClose>Done</SheetClose>\n      </SheetContent>\n    </Sheet>\n  );\n}",
+    "propsInterface": "SheetProps"
+  },
+  {
+    "slug": "popover",
+    "name": "Popover",
+    "export": "Popover",
+    "category": "primitives",
+    "description": "Anchored floating panel for rich, interactive content, composed from PopoverTrigger and PopoverContent.",
+    "usage": "import { Popover, PopoverContent, PopoverTrigger } from \"pelen/ui\";\n\nexport function RouteInfo() {\n  return (\n    <Popover>\n      <PopoverTrigger>Route details</PopoverTrigger>\n      <PopoverContent aria-label=\"Route details\">anthropic → openai → opencode-go</PopoverContent>\n    </Popover>\n  );\n}",
+    "propsInterface": "PopoverProps"
+  },
+  {
+    "slug": "dropdown-menu",
+    "name": "DropdownMenu",
+    "export": "DropdownMenu",
+    "category": "primitives",
+    "description": "Keyboard-navigable action menu composed from DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, and DropdownMenuSeparator.",
+    "usage": "import {\n  DropdownMenu,\n  DropdownMenuContent,\n  DropdownMenuItem,\n  DropdownMenuLabel,\n  DropdownMenuSeparator,\n  DropdownMenuTrigger,\n} from \"pelen/ui\";\n\nexport function SessionMenu() {\n  return (\n    <DropdownMenu>\n      <DropdownMenuTrigger>Session</DropdownMenuTrigger>\n      <DropdownMenuContent>\n        <DropdownMenuLabel>Chat session</DropdownMenuLabel>\n        <DropdownMenuItem onSelect={() => console.log(\"rename\")}>Rename</DropdownMenuItem>\n        <DropdownMenuSeparator />\n        <DropdownMenuItem destructive onSelect={() => console.log(\"delete\")}>Delete</DropdownMenuItem>\n      </DropdownMenuContent>\n    </DropdownMenu>\n  );\n}",
+    "propsInterface": "DropdownMenuProps"
+  },
+  {
+    "slug": "tooltip",
+    "name": "Tooltip",
+    "export": "Tooltip",
+    "category": "primitives",
+    "description": "Brief hover and focus hint, composed from TooltipTrigger and TooltipContent.",
+    "usage": "import { Tooltip, TooltipContent, TooltipTrigger } from \"pelen/ui\";\n\nexport function Hint() {\n  return (\n    <Tooltip>\n      <TooltipTrigger>Hover me</TooltipTrigger>\n      <TooltipContent>Routes through the first ready provider</TooltipContent>\n    </Tooltip>\n  );\n}",
+    "propsInterface": "TooltipProps"
+  },
+  {
+    "slug": "toast",
+    "name": "Toast",
+    "export": "Toaster",
+    "category": "primitives",
+    "description": "Notification region (mount <Toaster /> once) plus the imperative toast() helper with semantic variants.",
+    "usage": "import { Button, toast, Toaster } from \"pelen/ui\";\n\nexport function SaveButton() {\n  return (\n    <>\n      <Button onClick={() => toast({ title: \"Saved\", description: \"Model override updated.\", variant: \"success\" })}>\n        Save\n      </Button>\n      <Toaster />\n    </>\n  );\n}",
+    "propsInterface": "ToasterProps"
+  },
+  {
+    "slug": "alert",
+    "name": "Alert",
+    "export": "Alert",
+    "category": "primitives",
+    "description": "Inline callout for status messages, composed from AlertTitle and AlertDescription; the destructive variant uses role=alert.",
+    "usage": "import { Alert, AlertDescription, AlertTitle } from \"pelen/ui\";\n\nexport function CooldownNotice() {\n  return (\n    <Alert variant=\"warning\">\n      <AlertTitle>Provider cooling down</AlertTitle>\n      <AlertDescription>Requests fall back to the next provider in the ladder.</AlertDescription>\n    </Alert>\n  );\n}",
+    "propsInterface": "AlertProps"
+  },
+  {
+    "slug": "empty-state",
+    "name": "EmptyState",
+    "export": "EmptyState",
+    "category": "primitives",
+    "description": "Centered placeholder for empty lists and pages with an optional icon, description, and call to action.",
+    "usage": "import { Button, EmptyState, IconMessage } from \"pelen/ui\";\n\nexport function NoChats() {\n  return (\n    <EmptyState\n      icon={<IconMessage size={24} />}\n      title=\"No conversations yet\"\n      description=\"Start a chat to see it here.\"\n      action={<Button size=\"sm\">New chat</Button>}\n    />\n  );\n}",
+    "propsInterface": "EmptyStateProps"
+  },
+  {
+    "slug": "skeleton",
+    "name": "Skeleton",
+    "export": "Skeleton",
+    "category": "primitives",
+    "description": "Pulsing placeholder block for loading layouts; size it with utility classes.",
+    "usage": "import { Skeleton } from \"pelen/ui\";\n\nexport function LoadingRow() {\n  return (\n    <div class=\"flex items-center gap-3\">\n      <Skeleton class=\"size-10 rounded-full\" />\n      <div class=\"grid gap-2\">\n        <Skeleton class=\"h-4 w-40\" />\n        <Skeleton class=\"h-4 w-24\" />\n      </div>\n    </div>\n  );\n}",
+    "propsInterface": "SkeletonProps"
+  },
+  {
+    "slug": "spinner",
+    "name": "Spinner",
+    "export": "Spinner",
+    "category": "primitives",
+    "description": "Accessible loading indicator with screen-reader text and a configurable size.",
+    "usage": "import { Spinner } from \"pelen/ui\";\n\nexport function Loading() {\n  return <Spinner label=\"Loading models\" size={20} />;\n}",
+    "propsInterface": "SpinnerProps"
+  },
+  {
+    "slug": "separator",
+    "name": "Separator",
+    "export": "Separator",
+    "category": "primitives",
+    "description": "Horizontal or vertical divider, semantic by default or purely decorative.",
+    "usage": "import { Separator } from \"pelen/ui\";\n\nexport function Divided() {\n  return (\n    <div class=\"grid gap-3\">\n      <p>Account</p>\n      <Separator />\n      <p>Billing</p>\n    </div>\n  );\n}",
+    "propsInterface": "SeparatorProps"
+  },
+  {
+    "slug": "table",
+    "name": "Table",
+    "export": "Table",
+    "category": "primitives",
+    "description": "Responsive data table composed from TableHeader, TableBody, TableRow, TableHead, TableCell, and TableCaption.",
+    "usage": "import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from \"pelen/ui\";\n\nexport function ProvidersTable() {\n  return (\n    <Table>\n      <TableCaption>Fallback ladder</TableCaption>\n      <TableHeader>\n        <TableRow>\n          <TableHead>Provider</TableHead>\n          <TableHead>Status</TableHead>\n        </TableRow>\n      </TableHeader>\n      <TableBody>\n        <TableRow>\n          <TableCell>anthropic</TableCell>\n          <TableCell>ready</TableCell>\n        </TableRow>\n      </TableBody>\n    </Table>\n  );\n}",
+    "propsInterface": "TableProps"
+  },
+  {
+    "slug": "kbd",
+    "name": "Kbd",
+    "export": "Kbd",
+    "category": "primitives",
+    "description": "Inline keyboard key hint rendered as a styled <kbd> element.",
+    "usage": "import { Kbd } from \"pelen/ui\";\n\nexport function SendHint() {\n  return (\n    <p class=\"text-sm\">\n      Press <Kbd>Enter</Kbd> to send, <Kbd>Shift</Kbd> + <Kbd>Enter</Kbd> for a new line.\n    </p>\n  );\n}",
+    "propsInterface": "KbdProps"
+  },
+  {
+    "slug": "theme-switcher",
+    "name": "ThemeSwitcher",
+    "export": "ThemeSwitcher",
+    "category": "layout",
+    "description": "Responsive theme picker (desktop popover, mobile bottom sheet) for System, Tokyo Night, Rosé Pine, and Light, wired to the pelen/themes runtime.",
+    "usage": "import { ThemeSwitcher } from \"pelen/ui\";\n\nexport function Header() {\n  return (\n    <header class=\"flex items-center justify-between\">\n      <span class=\"font-semibold\">My app</span>\n      <ThemeSwitcher align=\"end\" />\n    </header>\n  );\n}",
+    "propsInterface": "ThemeSwitcherProps"
+  },
+  {
+    "slug": "app-shell",
+    "name": "AppShell",
+    "export": "AppShell",
+    "category": "layout",
+    "description": "Router-agnostic application layout with a sticky desktop sidebar, a blurred mobile topbar, and a left navigation drawer that closes on route change.",
+    "usage": "import { A, useLocation } from \"@solidjs/router\";\nimport type { JSX } from \"solid-js\";\nimport { AppShell, type ShellLink } from \"pelen/ui\";\n\nconst Link: ShellLink = (props) => <A {...props} />;\n\nexport function Layout(props: { children?: JSX.Element }) {\n  const location = useLocation();\n  return (\n    <AppShell\n      brand={<span>Acme AI</span>}\n      currentPath={location.pathname}\n      link={Link}\n      nav={[{ title: \"App\", items: [{ href: \"/\", label: \"Dashboard\", match: \"exact\" }, { href: \"/chat\", label: \"Assistant\" }] }]}\n    >\n      {props.children}\n    </AppShell>\n  );\n}",
+    "propsInterface": "AppShellProps"
+  },
+  {
+    "slug": "sidebar-nav",
+    "name": "SidebarNav",
+    "export": "SidebarNav",
+    "category": "layout",
+    "description": "Navigation list with grouped sections, icons, badges, and an active indicator; used inside AppShell or on its own.",
+    "usage": "import { IconMessage, SidebarNav } from \"pelen/ui\";\n\nexport function Nav() {\n  return (\n    <SidebarNav\n      currentPath=\"/chat\"\n      nav={[\n        {\n          title: \"Workspace\",\n          items: [\n            { href: \"/\", label: \"Dashboard\", match: \"exact\" },\n            { href: \"/chat\", label: \"Assistant\", icon: IconMessage },\n          ],\n        },\n      ]}\n    />\n  );\n}",
+    "propsInterface": "SidebarNavProps"
+  },
+  {
+    "slug": "mobile-topbar",
+    "name": "MobileTopbar",
+    "export": "MobileTopbar",
+    "category": "layout",
+    "description": "Sticky, blurred mobile header with a menu button, brand slot, and right-aligned actions.",
+    "usage": "import { MobileTopbar, ThemeSwitcher } from \"pelen/ui\";\n\nexport function Topbar(props: { onMenu: () => void }) {\n  return <MobileTopbar brand={<span>Acme AI</span>} onMenu={props.onMenu} actions={<ThemeSwitcher />} />;\n}",
+    "propsInterface": "MobileTopbarProps"
+  },
+  {
+    "slug": "page-header",
+    "name": "PageHeader",
+    "export": "PageHeader",
+    "category": "layout",
+    "description": "Page title block with an optional description and right-aligned actions.",
+    "usage": "import { Button, PageHeader } from \"pelen/ui\";\n\nexport function SettingsHeader() {\n  return (\n    <PageHeader\n      title=\"AI settings\"\n      description=\"Choose which model answers your users.\"\n      actions={<Button size=\"sm\">Save</Button>}\n    />\n  );\n}",
+    "propsInterface": "PageHeaderProps"
+  },
+  {
+    "slug": "markdown",
+    "name": "Markdown",
+    "export": "Markdown",
+    "category": "chat",
+    "description": "Safe Markdown renderer used for assistant replies: no innerHTML, raw HTML rendered as text, and only http, https, and mailto links.",
+    "usage": "import { Markdown } from \"pelen/ui\";\n\nexport function Reply() {\n  return <Markdown text={\"**pelen** renders _safe_ Markdown.\\n\\n- lists\\n- `code`\\n- [links](https://example.com)\"} />;\n}",
+    "propsInterface": "MarkdownProps"
+  },
+  {
+    "slug": "tool-call-pill",
+    "name": "ToolCallPill",
+    "export": "ToolCallPill",
+    "category": "chat",
+    "description": "Expandable pill showing a tool call's name, running/done/failed status, arguments, and summary.",
+    "usage": "import { ToolCallPill } from \"pelen/ui\";\n\nexport function SearchCall() {\n  return (\n    <ToolCallPill\n      part={{ type: \"tool\", id: \"call_1\", name: \"search_docs\", args: { query: \"chat sidebar\" }, status: \"done\", summary: \"3 results\" }}\n    />\n  );\n}",
+    "propsInterface": "ToolCallPillProps"
+  },
+  {
+    "slug": "attachment-strip",
+    "name": "AttachmentStrip",
+    "export": "AttachmentStrip",
+    "category": "chat",
+    "description": "Row of removable file pills with size, upload status, and optional image thumbnails.",
+    "usage": "import { createSignal } from \"solid-js\";\nimport { AttachmentStrip, type ComposerAttachment } from \"pelen/ui\";\n\nexport function Attachments() {\n  const [files, setFiles] = createSignal<ComposerAttachment[]>([\n    { id: \"1\", name: \"report.pdf\", size: 482_133, mimeType: \"application/pdf\", status: \"ready\" },\n  ]);\n  return <AttachmentStrip attachments={files()} onRemove={(id) => setFiles((all) => all.filter((f) => f.id !== id))} />;\n}",
+    "propsInterface": "AttachmentStripProps"
+  },
+  {
+    "slug": "chat-composer",
+    "name": "ChatComposer",
+    "export": "ChatComposer",
+    "category": "chat",
+    "description": "Single-row chat input with an auto-growing textarea, file attachments, a pluggable microphone control, and a send/stop button.",
+    "usage": "import { createSignal } from \"solid-js\";\nimport { ChatComposer } from \"pelen/ui\";\n\nexport function Composer() {\n  const [recording, setRecording] = createSignal(false);\n  return (\n    <ChatComposer\n      onSend={(text) => console.log(\"send\", text)}\n      allowAttachments\n      onAttach={(files) => console.log(\"attach\", files)}\n      voice={{ state: recording() ? \"recording\" : \"idle\", elapsedMs: 0, onToggle: () => setRecording((r) => !r) }}\n    />\n  );\n}",
+    "propsInterface": "ChatComposerProps"
+  },
+  {
+    "slug": "chat-message",
+    "name": "ChatMessage",
+    "export": "ChatMessage",
+    "category": "chat",
+    "description": "Renders one chat message: user bubbles, assistant Markdown, reasoning disclosure, tool calls, plus copy and retry actions.",
+    "usage": "import { ChatMessage } from \"pelen/ui\";\n\nexport function Message() {\n  return (\n    <ChatMessage\n      message={{\n        id: \"m1\",\n        role: \"assistant\",\n        status: \"done\",\n        createdAt: Date.now(),\n        parts: [{ type: \"text\", text: \"Hello! How can I **help** today?\" }],\n      }}\n    />\n  );\n}",
+    "propsInterface": "ChatMessageProps"
+  },
+  {
+    "slug": "chat-thread",
+    "name": "ChatThread",
+    "export": "ChatThread",
+    "category": "chat",
+    "description": "Scrollable message log with streaming auto-scroll, user scroll lock, and a jump-to-latest pill.",
+    "usage": "import { ChatThread } from \"pelen/ui\";\nimport type { UiMessage } from \"pelen/chat\";\n\nconst messages: UiMessage[] = [\n  { id: \"u1\", role: \"user\", status: \"done\", createdAt: Date.now(), parts: [{ type: \"text\", text: \"What is pelen?\" }] },\n  { id: \"a1\", role: \"assistant\", status: \"done\", createdAt: Date.now(), parts: [{ type: \"text\", text: \"A full-stack AI kit.\" }] },\n];\n\nexport function Thread() {\n  return <ChatThread messages={messages} class=\"h-80\" />;\n}",
+    "propsInterface": "ChatThreadProps"
+  },
+  {
+    "slug": "chat-session-list",
+    "name": "ChatSessionList",
+    "export": "ChatSessionList",
+    "category": "chat",
+    "description": "List of chat sessions with an active marker, a New chat button, and a loading skeleton.",
+    "usage": "import { createSignal } from \"solid-js\";\nimport { ChatSessionList } from \"pelen/ui\";\n\nexport function Sessions() {\n  const [active, setActive] = createSignal(\"s1\");\n  return (\n    <ChatSessionList\n      activeId={active()}\n      onSelect={setActive}\n      onNew={() => console.log(\"new chat\")}\n      sessions={[\n        { id: \"s1\", title: \"Pricing questions\", updatedAt: Date.now(), messageCount: 6 },\n        { id: \"s2\", title: \"Deploying to Bun\", updatedAt: Date.now() - 3_600_000, messageCount: 12 },\n      ]}\n    />\n  );\n}",
+    "propsInterface": "ChatSessionListProps"
+  },
+  {
+    "slug": "chat-panel",
+    "name": "ChatPanel",
+    "export": "ChatPanel",
+    "category": "chat",
+    "description": "Complete chat surface wiring a createPelenChat controller to a ChatThread and ChatComposer, with header, notice, empty state, and suggestions.",
+    "usage": "import { createPelenChat, ChatPanel } from \"pelen/ui\";\nimport { scriptedReply, scriptedTransport, sseTransport } from \"pelen/chat\";\n\n// Use sseTransport({ url: \"/api/chat\" }) in production; scriptedTransport needs no backend.\nconst transport = import.meta.env.DEV\n  ? scriptedTransport({ script: (req) => scriptedReply(`You said: ${req.message.content}`) })\n  : sseTransport({ url: \"/api/chat\" });\n\nexport function Assistant() {\n  const chat = createPelenChat({ transport });\n  return <ChatPanel chat={chat} title=\"Assistant\" suggestions={[\"What can you do?\"]} class=\"h-[480px]\" />;\n}",
+    "propsInterface": "ChatPanelProps"
+  },
+  {
+    "slug": "chat-launcher",
+    "name": "ChatLauncher",
+    "export": "ChatLauncher",
+    "category": "chat",
+    "description": "Floating circular button that opens the chat sidebar and hides itself while the sidebar is open.",
+    "usage": "import { createSignal } from \"solid-js\";\nimport { ChatLauncher } from \"pelen/ui\";\n\nexport function Launcher() {\n  const [open, setOpen] = createSignal(false);\n  return <ChatLauncher open={open()} onOpen={() => setOpen(true)} />;\n}",
+    "propsInterface": "ChatLauncherProps"
+  },
+  {
+    "slug": "chat-sidebar",
+    "name": "ChatSidebar",
+    "export": "ChatSidebar",
+    "category": "chat",
+    "description": "Right-docked, non-modal assistant sidebar with a keyboard- and pointer-resizable left edge, persisted width, and Escape to close.",
+    "usage": "import { createSignal } from \"solid-js\";\nimport { ChatLauncher, ChatPanel, ChatSidebar, createPelenChat } from \"pelen/ui\";\nimport { sseTransport } from \"pelen/chat\";\n\nexport function Assistant() {\n  const [open, setOpen] = createSignal(false);\n  const chat = createPelenChat({ transport: sseTransport({ url: \"/api/chat\" }) });\n  return (\n    <>\n      <ChatLauncher open={open()} onOpen={() => setOpen(true)} />\n      <ChatSidebar open={open()} onClose={() => setOpen(false)} onNewChat={() => chat.reset()} defaultWidth={420}>\n        <ChatPanel chat={chat} variant=\"drawer\" />\n      </ChatSidebar>\n    </>\n  );\n}",
+    "propsInterface": "ChatSidebarProps"
+  },
+  {
+    "slug": "ai-settings-panel",
+    "name": "AiSettingsPanel",
+    "export": "AiSettingsPanel",
+    "category": "ai",
+    "description": "Composed AI Settings surface showing the active model, a ModelPicker, and a ProviderStatusList; controlled via a snapshot or self-managed via an endpoint.",
+    "usage": "import { AiSettingsPanel } from \"pelen/ui\";\n\n// Talks to createAiSettingsHandler() from \"pelen/chat/server\" (GET / PUT / DELETE).\nexport function AiSettingsPage() {\n  return <AiSettingsPanel endpoint=\"/api/ai/settings\" />;\n}",
+    "propsInterface": "AiSettingsPanelProps"
+  },
+  {
+    "slug": "model-picker",
+    "name": "ModelPicker",
+    "export": "ModelPicker",
+    "category": "ai",
+    "description": "Quick Picks grid with capability badges plus a searchable model catalog, with Save Override and Reset to Defaults actions.",
+    "usage": "import { ModelPicker } from \"pelen/ui\";\n\nexport function Picker() {\n  return (\n    <ModelPicker\n      source=\"defaults\"\n      current={null}\n      quickPicks={[{ id: \"fast\", label: \"Fast\", provider: \"openai\", model: \"gpt-5-mini\", capabilities: [\"tools\"] }]}\n      catalog={[{ provider: \"openai\", model: \"gpt-5-mini\", capabilities: [\"tools\", \"json\"] }]}\n      onSave={(override) => console.log(\"save\", override)}\n      onReset={() => console.log(\"reset\")}\n    />\n  );\n}",
+    "propsInterface": "ModelPickerProps"
+  },
+  {
+    "slug": "provider-status-list",
+    "name": "ProviderStatusList",
+    "export": "ProviderStatusList",
+    "category": "ai",
+    "description": "Provider readiness list in ladder order with ready, cooldown, and unconfigured badges, cooldown expiry times, and a Refresh button.",
+    "usage": "import { ProviderStatusList } from \"pelen/ui\";\n\nexport function Providers() {\n  return (\n    <ProviderStatusList\n      ladder={[\"anthropic\", \"openai\"]}\n      providers={[\n        { id: \"anthropic\", label: \"Anthropic\", state: \"ready\", ladderIndex: 0 },\n        { id: \"openai\", label: \"OpenAI\", state: \"cooldown\", cooldownUntil: new Date(Date.now() + 600_000).toISOString(), ladderIndex: 1 },\n      ]}\n      onRefresh={() => console.log(\"refresh\")}\n    />\n  );\n}",
+    "propsInterface": "ProviderStatusListProps"
+  }
+]

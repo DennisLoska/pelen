@@ -1,0 +1,106 @@
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import {
+  buildLlmsFull,
+  buildLlmsTxt,
+  renderComponentMarkdown,
+  siteRoutes,
+} from "../../scripts/lib/site-docs.mjs";
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const components = JSON.parse(
+  readFileSync(resolve(repoRoot, "site/content/components.json"), "utf8"),
+) as Array<{
+  slug: string;
+  name: string;
+  export: string;
+  category: string;
+  description: string;
+  usage: string;
+  propsInterface: string;
+}>;
+const slugs = [
+  "button", "icon-button", "badge", "card", "input", "textarea", "label", "field", "select",
+  "switch", "checkbox", "tabs", "dialog", "sheet", "popover", "dropdown-menu", "tooltip",
+  "toast", "alert", "empty-state", "skeleton", "spinner", "separator", "table", "kbd",
+  "theme-switcher", "app-shell", "sidebar-nav", "mobile-topbar", "page-header", "markdown",
+  "tool-call-pill", "attachment-strip", "chat-composer", "chat-message", "chat-thread",
+  "chat-session-list", "chat-panel", "chat-launcher", "chat-sidebar", "ai-settings-panel",
+  "model-picker", "provider-status-list",
+];
+
+describe("site docs", () => {
+  it("describes all public UI components with importable usage examples", () => {
+    expect(components.map((component) => component.slug)).toEqual(slugs);
+    for (const component of components) {
+      expect(component.slug).toBeTruthy();
+      expect(component.name).toBeTruthy();
+      expect(component.export).toBeTruthy();
+      expect(["primitives", "layout", "chat", "ai"]).toContain(component.category);
+      expect(component.description.trim()).not.toBe("");
+      expect(component.usage.trim()).not.toBe("");
+      expect(component.usage).toMatch(/from\s+["']pelen\/ui["']/);
+      expect(component.propsInterface).toBeTruthy();
+    }
+  });
+
+  it("generates fixed docs routes followed by every component route", () => {
+    expect(siteRoutes(components as never)).toEqual([
+      "/", "/getting-started", "/themes", "/ai", "/chat", "/components", "/skills",
+      ...components.map((component) => `/components/${component.slug}`),
+    ]);
+  });
+
+  it("builds an llms.txt index with docs, component, and skill links", () => {
+    const docs = [{ slug: "getting-started", title: "Getting started", summary: "Install pelen", markdown: "# Start" }];
+    const skills = [{ name: "pelen-ui", description: "Build with pelen UI", content: "# UI skill" }];
+    const output = buildLlmsTxt({
+      baseUrl: "https://dennisloska.github.io/pelen/",
+      docs,
+      components: components as never,
+      skills,
+    });
+
+    expect(output).toMatch(/^# pelen\n\n> /);
+    expect(output).toContain("## Docs");
+    expect(output).toContain("https://dennisloska.github.io/pelen/docs/getting-started.md");
+    expect(output).toContain("## Components");
+    expect(output).toContain("https://dennisloska.github.io/pelen/docs/components/chat-sidebar.md");
+    expect(output).toContain("## Skills");
+    expect(output).toContain("https://dennisloska.github.io/pelen/skills/pelen-ui.md");
+    expect(output).toContain("Build with pelen UI");
+  });
+
+  it("assembles llms-full from each docs, component, and skill body", () => {
+    const docs = [{ slug: "getting-started", title: "Getting started", summary: "Start", markdown: "# DOC BODY" }];
+    const entry = components.find((component) => component.slug === "chat-sidebar")!;
+    const skills = [{ name: "pelen-ui", description: "UI skill", content: "# SKILL BODY" }];
+    const api = {
+      ChatSidebarProps: {
+        props: [{ name: "defaultWidth", type: "number", required: false, default: "420", description: "Initial width" }],
+      },
+    };
+    const renderedComponent = renderComponentMarkdown(entry as never, api);
+    const output = buildLlmsFull({ docs, components: [entry] as never, api, skills });
+
+    expect(output).toContain("# DOC BODY");
+    expect(output).toContain(renderedComponent);
+    expect(output).toContain("# SKILL BODY");
+    expect(output).toContain("\n\n---\n\n");
+  });
+
+  it("renders a component page with usage and extracted props", () => {
+    const entry = components.find((component) => component.slug === "chat-sidebar")!;
+    const output = renderComponentMarkdown(entry as never, {
+      ChatSidebarProps: {
+        props: [{ name: "defaultWidth", type: "number", required: false, default: "420", description: "Initial width" }],
+      },
+    });
+
+    expect(output).toContain("# ChatSidebar");
+    expect(output).toContain("```tsx");
+    expect(output).toContain("| Prop | Type | Default | Description |");
+  });
+});

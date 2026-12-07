@@ -28,7 +28,7 @@ export interface ChatComposerProps {
   streaming?: boolean;
   /** Disables sending and the textarea. */
   disabled?: boolean;
-  /** @default "Message…" */
+  /** Placeholder text shown while the textarea is empty. @default "Message…" */
   placeholder?: string;
   /** Shows the attach button (also shown whenever `onAttach` is set). */
   allowAttachments?: boolean;

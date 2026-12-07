@@ -1,0 +1,500 @@
+import {
+  AiSettingsPanel,
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  AppShell,
+  AttachmentStrip,
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+  ChatComposer,
+  ChatLauncher,
+  ChatMessage,
+  ChatPanel,
+  ChatSessionList,
+  ChatSidebar,
+  ChatThread,
+  Checkbox,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  EmptyState,
+  Field,
+  IconButton,
+  IconCopy,
+  IconMessage,
+  Input,
+  Kbd,
+  Label,
+  Markdown,
+  MobileTopbar,
+  ModelPicker,
+  PageHeader,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  ProviderStatusList,
+  Select,
+  Separator,
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetTitle,
+  SheetTrigger,
+  SidebarNav,
+  Skeleton,
+  Spinner,
+  Switch,
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  Textarea,
+  ThemeSwitcher,
+  ToolCallPill,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+  buttonVariants,
+  toast,
+  type ComposerAttachment,
+  type ShellLink,
+} from "pelen/ui";
+import {
+  createSignal,
+  createUniqueId,
+  type Component,
+} from "solid-js";
+import { demoSnapshot, withOverride, createDemoChat, demoMessages, demoSessions, demoSuggestions } from "./demo-data";
+import { copyText } from "../lib/site";
+
+function Actions() {
+  return (
+    <div class="flex flex-wrap gap-2">
+      <Button>Save changes</Button>
+      <Button variant="outline">Cancel</Button>
+      <Button variant="destructive" size="sm">Delete</Button>
+      <Button loading>Saving…</Button>
+    </div>
+  );
+}
+
+function Statuses() {
+  return (
+    <div class="flex flex-wrap gap-2">
+      <Badge>Default</Badge>
+      <Badge variant="success">Ready</Badge>
+      <Badge variant="warning">Cooldown</Badge>
+      <Badge variant="outline">Draft</Badge>
+    </div>
+  );
+}
+
+function UsageCard() {
+  return (
+    <Card class="max-w-sm">
+      <CardHeader>
+        <CardTitle>Monthly usage</CardTitle>
+        <CardDescription>Tokens routed across all providers.</CardDescription>
+      </CardHeader>
+      <CardContent>1.2M tokens</CardContent>
+      <CardFooter>
+        <Button size="sm" variant="outline">View report</Button>
+      </CardFooter>
+    </Card>
+  );
+}
+
+function Search() {
+  return <Input type="search" placeholder="Search models…" aria-label="Search models" />;
+}
+
+function SystemPrompt() {
+  return <Textarea rows={4} placeholder="You are a helpful assistant…" aria-label="System prompt" />;
+}
+
+function ApiBaseField() {
+  return (
+    <Field label="API base URL" description="Must start with https://">
+      {(field) => (
+        <Input id={field.id} aria-describedby={field.describedBy} invalid={field.invalid} placeholder="https://api.example.com" />
+      )}
+    </Field>
+  );
+}
+
+function ProviderSelect() {
+  const [provider, setProvider] = createSignal("anthropic");
+  return (
+    <Select
+      label="Provider"
+      value={provider()}
+      onChange={setProvider}
+      options={[
+        { value: "anthropic", label: "Anthropic" },
+        { value: "openai", label: "OpenAI" },
+        { value: "opencode-go", label: "OpenCode Go" },
+      ]}
+    />
+  );
+}
+
+function StreamingToggle() {
+  const [enabled, setEnabled] = createSignal(true);
+  return <Switch label="Stream responses" checked={enabled()} onChange={setEnabled} />;
+}
+
+function Consent() {
+  return <Checkbox label="Allow tool calls" defaultChecked />;
+}
+
+function InstallTabs() {
+  return (
+    <Tabs defaultValue="npm">
+      <TabsList>
+        <TabsTrigger value="npm">npm</TabsTrigger>
+        <TabsTrigger value="bun">bun</TabsTrigger>
+      </TabsList>
+      <TabsContent value="npm">npm install pelen</TabsContent>
+      <TabsContent value="bun">bun add pelen</TabsContent>
+    </Tabs>
+  );
+}
+
+function ConfirmReset() {
+  return (
+    <Dialog>
+      <DialogTrigger class={buttonVariants({ variant: "outline" })}>Reset settings</DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Reset to defaults?</DialogTitle>
+          <DialogDescription>The model override will be removed.</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>Changes apply immediately.</DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function FiltersDrawer() {
+  return (
+    <Sheet>
+      <SheetTrigger class={buttonVariants({ variant: "outline" })}>Open filters</SheetTrigger>
+      <SheetContent side="right">
+        <SheetTitle>Filters</SheetTitle>
+        <SheetClose class={buttonVariants()}>Done</SheetClose>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function RouteInfo() {
+  return (
+    <Popover>
+      <PopoverTrigger class={buttonVariants({ variant: "outline" })}>Route details</PopoverTrigger>
+      <PopoverContent aria-label="Route details">anthropic → openai → opencode-go</PopoverContent>
+    </Popover>
+  );
+}
+
+function SessionMenu() {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger class={buttonVariants({ variant: "outline" })}>Session</DropdownMenuTrigger>
+      <DropdownMenuContent>
+        <DropdownMenuLabel>Chat session</DropdownMenuLabel>
+        <DropdownMenuItem onSelect={() => toast({ title: "Rename selected" })}>Rename</DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem destructive onSelect={() => toast({ title: "Delete selected" })}>Delete</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function Hint() {
+  return (
+    <Tooltip>
+      <TooltipTrigger class={buttonVariants({ variant: "outline" })}>Hover me</TooltipTrigger>
+      <TooltipContent>Routes through the first ready provider</TooltipContent>
+    </Tooltip>
+  );
+}
+
+function CooldownNotice() {
+  return (
+    <Alert variant="warning">
+      <AlertTitle>Provider cooling down</AlertTitle>
+      <AlertDescription>Requests fall back to the next provider in the ladder.</AlertDescription>
+    </Alert>
+  );
+}
+
+function NoChats() {
+  return (
+    <EmptyState
+      icon={<IconMessage size={24} />}
+      title="No conversations yet"
+      description="Start a chat to see it here."
+      action={<Button size="sm">New chat</Button>}
+    />
+  );
+}
+
+function LoadingRow() {
+  return (
+    <div class="flex items-center gap-3">
+      <Skeleton class="size-10 rounded-full" />
+      <div class="grid gap-2">
+        <Skeleton class="h-4 w-40" />
+        <Skeleton class="h-4 w-24" />
+      </div>
+    </div>
+  );
+}
+
+function Loading() {
+  return <Spinner label="Loading models" size={20} />;
+}
+
+function Divided() {
+  return (
+    <div class="grid gap-3">
+      <p>Account</p>
+      <Separator />
+      <p>Billing</p>
+    </div>
+  );
+}
+
+function ProvidersTable() {
+  return (
+    <Table>
+      <TableCaption>Fallback ladder</TableCaption>
+      <TableHeader>
+        <TableRow>
+          <TableHead>Provider</TableHead>
+          <TableHead>Status</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        <TableRow>
+          <TableCell>anthropic</TableCell>
+          <TableCell>ready</TableCell>
+        </TableRow>
+      </TableBody>
+    </Table>
+  );
+}
+
+function SendHint() {
+  return (
+    <p class="text-sm">
+      Press <Kbd>Enter</Kbd> to send, <Kbd>Shift</Kbd> + <Kbd>Enter</Kbd> for a new line.
+    </p>
+  );
+}
+
+function Header() {
+  return (
+    <header class="flex items-center justify-between">
+      <span class="font-semibold">My app</span>
+      <ThemeSwitcher align="end" />
+    </header>
+  );
+}
+
+function Reply() {
+  return <Markdown text={"**pelen** renders _safe_ Markdown.\n\n- lists\n- `code`\n- [links](https://example.com)"} />;
+}
+
+function SearchCall() {
+  return (
+    <ToolCallPill
+      part={{ type: "tool", id: "call_1", name: "search_docs", args: { query: "chat sidebar" }, status: "done", summary: "3 results" }}
+    />
+  );
+}
+
+function Attachments() {
+  const [files, setFiles] = createSignal<ComposerAttachment[]>([
+    { id: "1", name: "report.pdf", size: 482_133, mimeType: "application/pdf", status: "ready" },
+  ]);
+  return <AttachmentStrip attachments={files()} onRemove={(id) => setFiles((all) => all.filter((f) => f.id !== id))} />;
+}
+
+function CopyAction() {
+  return <IconButton label="Copy to clipboard" onClick={() => void copyText("pelen")}><IconCopy /></IconButton>;
+}
+
+function EmailField() {
+  const id = createUniqueId();
+  return <div class="grid gap-2"><Label for={id}>Email</Label><Input id={id} type="email" placeholder="you@example.com" /></div>;
+}
+
+function SaveButton() {
+  // The site mounts one global Toaster; duplicate regions would repeat announcements.
+  return <Button onClick={() => toast({ title: "Saved", description: "Model override updated.", variant: "success" })}>Save</Button>;
+}
+
+const exampleNav = [{ title: "Workspace", items: [{ href: "/dashboard", label: "Dashboard" }, { href: "/assistant", label: "Assistant" }] }];
+
+function ShellExample() {
+  const [path, setPath] = createSignal("/dashboard");
+  const Link: ShellLink = (props) => <a {...props} onClick={(event) => { event.preventDefault(); setPath(props.href); }} />;
+  return (
+    <div class="w-full min-w-0 overflow-hidden rounded-lg border border-border">
+      <AppShell brand={<span>Acme AI</span>} currentPath={path()} nav={exampleNav} link={Link} footer={null}
+        class="min-h-56 [&>aside]:static [&>aside]:h-56 [&>aside]:w-32 [&>aside]:text-xs">
+        <div class="p-3 text-sm">{path() === "/dashboard" ? "Dashboard" : "Assistant"}</div>
+      </AppShell>
+    </div>
+  );
+}
+
+function Navigation() {
+  const [path, setPath] = createSignal("/assistant");
+  const Link: ShellLink = (props) => <a {...props} onClick={(event) => { event.preventDefault(); setPath(props.href); }} />;
+  return <SidebarNav currentPath={path()} nav={exampleNav} link={Link} />;
+}
+
+function Topbar() {
+  return <div class="w-full [&>header]:flex"><MobileTopbar brand={<span>Acme AI</span>} onMenu={() => toast({ title: "Menu opened" })} actions={<ThemeSwitcher />} /></div>;
+}
+
+function SettingsHeader() {
+  return <PageHeader title="Settings" description="Choose a model." actions={<Button size="sm" onClick={() => toast({title: "Saved"})}>Save</Button>} />;
+}
+
+function Composer() {
+  const [recording, setRecording] = createSignal(false);
+  const [files, setFiles] = createSignal<ComposerAttachment[]>([]);
+  return (
+    <ChatComposer class="w-full" onSend={(text) => toast({ title: "Message sent", description: text })}
+      attachments={files()} onRemoveAttachment={(id) => setFiles(all => all.filter(file => file.id !== id))}
+      onAttach={(attached) => setFiles(all => [...all, ...Array.from(attached, file => ({ id: crypto.randomUUID(), name: file.name, size: file.size, mimeType: file.type, status: "ready" as const }))])}
+      voice={{ state: recording() ? "recording" : "idle", elapsedMs: 0, onToggle: () => setRecording(r => !r) }} />
+  );
+}
+
+function Message() {
+  return <ChatMessage message={demoMessages[1]!} />;
+}
+
+function Thread() {
+  return <ChatThread messages={demoMessages} class="h-72 w-full" />;
+}
+
+function Sessions() {
+  const [sessions, setSessions] = createSignal(demoSessions);
+  const [active, setActive] = createSignal("s1");
+  return <ChatSessionList sessions={sessions()} activeId={active()} onSelect={setActive} onNew={() => {
+    const id = crypto.randomUUID();
+    setSessions(all => [{id, title: "New chat", updatedAt: Date.now(), messageCount: 0}, ...all]);
+    setActive(id);
+  }} />;
+}
+
+export function DemoChatPanel() {
+  const chat = createDemoChat();
+  return <ChatPanel chat={chat} variant="panel" title="Assistant · scripted" suggestions={demoSuggestions} class="h-96 w-full" />;
+}
+
+function SidebarExample(props: { launcher?: boolean }) {
+  const [open, setOpen] = createSignal(false);
+  const chat = createDemoChat();
+  const storageKey = "pelen-docs-width-" + createUniqueId();
+  return <div class="relative h-80 w-full overflow-hidden rounded-lg border border-border">
+    <div class="p-4 text-sm text-muted-foreground">Your application</div>
+    {props.launcher ? <ChatLauncher open={open()} onOpen={() => setOpen(true)} class="absolute" /> :
+      <Button class="m-4" onClick={() => setOpen(true)}>Open sidebar</Button>}
+    <ChatSidebar open={open()} onClose={() => setOpen(false)} onNewChat={() => chat.reset()}
+      class="absolute h-full max-w-full" minWidth={180} maxWidth={420} defaultWidth={300} storageKey={storageKey}>
+      <ChatPanel chat={chat} variant="drawer" suggestions={["Say hello"]} />
+    </ChatSidebar>
+  </div>;
+}
+
+export function DemoAiSettings() {
+  const [snapshot, setSnapshot] = createSignal(demoSnapshot);
+  return <AiSettingsPanel class="w-full" snapshot={snapshot()} onSaveOverride={override => { setSnapshot(s => withOverride(s, override)); }}
+    onResetOverride={() => { setSnapshot(s => withOverride(s, null)); }} onRefresh={() => { setSnapshot(s => ({...s, updatedAt: new Date().toISOString()})); }} />;
+}
+
+function Picker() {
+  const [snapshot, setSnapshot] = createSignal(demoSnapshot);
+  return <ModelPicker source={snapshot().source} current={snapshot().override} quickPicks={snapshot().quickPicks} catalog={snapshot().catalog}
+    onSave={override => {setSnapshot(s => withOverride(s, override));}} onReset={() => {setSnapshot(s => withOverride(s, null));}} />;
+}
+
+function Providers() {
+  return <ProviderStatusList ladder={demoSnapshot.ladder} providers={demoSnapshot.providers} onRefresh={() => { toast({ title: "Status refreshed" }); }} />;
+}
+
+export const previews: Record<string, Component> = {
+  "button": Actions,
+  "badge": Statuses,
+  "card": UsageCard,
+  "input": Search,
+  "textarea": SystemPrompt,
+  "field": ApiBaseField,
+  "select": ProviderSelect,
+  "switch": StreamingToggle,
+  "checkbox": Consent,
+  "tabs": InstallTabs,
+  "dialog": ConfirmReset,
+  "sheet": FiltersDrawer,
+  "popover": RouteInfo,
+  "dropdown-menu": SessionMenu,
+  "tooltip": Hint,
+  "alert": CooldownNotice,
+  "empty-state": NoChats,
+  "skeleton": LoadingRow,
+  "spinner": Loading,
+  "separator": Divided,
+  "table": ProvidersTable,
+  "kbd": SendHint,
+  "theme-switcher": Header,
+  "markdown": Reply,
+  "tool-call-pill": SearchCall,
+  "attachment-strip": Attachments,
+  "icon-button": CopyAction,
+  label: EmailField,
+  toast: SaveButton,
+  "app-shell": ShellExample,
+  "sidebar-nav": Navigation,
+  "mobile-topbar": Topbar,
+  "page-header": SettingsHeader,
+  "chat-composer": Composer,
+  "chat-message": Message,
+  "chat-thread": Thread,
+  "chat-session-list": Sessions,
+  "chat-panel": DemoChatPanel,
+  "chat-launcher": () => <SidebarExample launcher />,
+  "chat-sidebar": () => <SidebarExample />,
+  "ai-settings-panel": DemoAiSettings,
+  "model-picker": Picker,
+  "provider-status-list": Providers,
+};

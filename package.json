@@ -81,7 +81,7 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p site/tsconfig.json",
     "lint": "eslint .",
     "test": "npm run build && vitest run",
     "test:bun": "npm run build && vitest run --project node",
@@ -92,6 +92,8 @@
     "skills:write": "node scripts/build-skills.mjs --write",
     "build:check-themes": "node scripts/build-themes.mjs --check",
     "verify:package": "npm run build && node scripts/verify-package.mjs",
+    "site:dev": "node scripts/extract-api.mjs && vite site",
+    "site:build": "node scripts/extract-api.mjs && vite build site && node scripts/site-postbuild.mjs",
     "prepublishOnly": "npm run typecheck && npm run lint && npm run test && npm run build"
   },
   "dependencies": {
@@ -124,7 +126,9 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@kobalte/core": "^0.13.15",
+    "@solidjs/router": "^0.15.4",
     "@solidjs/testing-library": "^0.8.10",
+    "@tailwindcss/vite": "^4.3.5",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/user-event": "^14.6.14",
@@ -135,6 +139,7 @@
     "esbuild-plugin-solid": "^0.6.0",
     "eslint": "^10.16.0",
     "jsdom": "^31.0.1",
+    "marked": "^18.4.0",
     "solid-js": "^1.9.20",
     "tailwind-merge": "^3.7.3",
     "tailwindcss": "^4.3.5",

@@ -10,6 +10,7 @@ import { ToolCallPill } from "./tool-call-pill.js";
 
 /** Props for {@link ChatMessage}. */
 export interface ChatMessageProps {
+  /** Chat message to render (user bubble or assistant turn with text, reasoning, and tool parts). */
   message: UiMessage;
   /** Shows a "Retry" button on retryable errors; called with the message id. */
   onRetry?: (id: string) => void;

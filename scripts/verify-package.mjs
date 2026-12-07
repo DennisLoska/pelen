@@ -248,17 +248,17 @@ function runCommand(command, args, options = {}) {
 }
 
 function parsePackOutput(stdout) {
-  const trimmed = stdout.trim();
-  const start = trimmed.indexOf("[");
-  const end = trimmed.lastIndexOf("]");
-  if (start === -1 || end === -1 || end < start) {
-    throw new Error(`Unexpected npm pack --json output:\n${trimmed}`);
-  }
-  const parsed = JSON.parse(trimmed.slice(start, end + 1));
-  if (!Array.isArray(parsed) || parsed.length !== 1) {
+  const parsed = JSON.parse(stdout.trim());
+  // npm <= 11 emits an array; npm 12 keys the same pack entries by package name.
+  const entries = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === "object"
+      ? Object.values(parsed)
+      : [];
+  if (entries.length !== 1 || !entries[0]?.filename || !Array.isArray(entries[0].files)) {
     throw new Error(`Expected exactly 1 pack entry, received ${JSON.stringify(parsed)}`);
   }
-  return parsed[0];
+  return entries[0];
 }
 
 const SMOKE_SOURCE = `import {
