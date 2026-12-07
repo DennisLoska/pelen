@@ -1,4 +1,4 @@
-import type { ThemePaletteRecord } from "./types.js";
+import type { ThemePalette } from "../tokens.js";
 
 export const ART_ATTACK_THEME_IDS = [
   "gallery",
@@ -11,7 +11,7 @@ export const ART_ATTACK_THEME_IDS = [
 export type ArtAttackThemeId = (typeof ART_ATTACK_THEME_IDS)[number];
 
 export const ART_ATTACK_PALETTES: Readonly<
-  Record<ArtAttackThemeId, ThemePaletteRecord<ArtAttackThemeId>>
+  Record<ArtAttackThemeId, ThemePalette<ArtAttackThemeId>>
 > = {
   gallery: {
     id: "gallery",

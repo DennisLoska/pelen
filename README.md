@@ -38,7 +38,7 @@ Server-only (Node/Bun), React, and plain CSS consumers do **not** need `solid-js
 | --- | --- | --- |
 | `pelen` / `pelen/ai` | Quota-aware LLM router (`pelen()`, `createRouter`, providers, cooldown stores, errors) | None (`openai` is the sole hard dependency) |
 | `pelen/themes` | Palette definitions (`THEMES`, `PALETTES`), theme runtime (`initTheme`, `setTheme`, `getTheme`), and `THEME_INLINE_SCRIPT` | None |
-| `pelen/themes/themes.css` | Standalone CSS custom properties for Tokyo Night, Rosé Pine, and Light | None |
+| `pelen/themes/themes.css` | Standalone CSS custom properties for 13 built-in core + Omarchy themes (`tokyo-night`, `rose-pine`, `light`, `catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `catppuccin-latte`, `flexoki-light`) | None |
 | `pelen/themes/tailwind.css` | Tailwind v4 `@theme inline` bridge mapping Semantic Tokens and Chart Tokens | Tailwind CSS v4 |
 | `pelen/chat` | Isomorphic Chat Protocol (`x-pelen-chat: 1`), SSE codec, pure `reduceChat` reducer, `sseTransport`, `scriptedTransport` | None |
 | `pelen/chat/server` | Fetch-standard `createChatHandler`, `createAiSettingsHandler`, `createSSEResponse`, `memorySessionStore`, `createHonoChatRoute` | None (Node / Bun / Fetch server) |
@@ -250,22 +250,6 @@ Provide any combination of provider keys via environment variables (or `demo/.en
 - `ANTHROPIC_API_KEY` — Anthropic
 
 With no API keys set, the demo starts cleanly in deterministic **mock mode** so every chat and AI settings flow works out of the box without credentials.
-
----
-
-## Migrating from kerf
-
-`pelen` succeeds `kerf` starting at `v0.2.0` (`kerf` lives on as `pelen` / `pelen/ai`).
-
-| Old (`kerf`) | New (`pelen`) | Status |
-| --- | --- | --- |
-| `import { kerf } from "kerf"` | `import { pelen } from "pelen"` (or `"pelen/ai"`) | `kerf` re-exported as `@deprecated` alias until `1.0.0` |
-| `KerfError`, `KerfErrorOptions` | `PelenError`, `PelenErrorOptions` | `@deprecated` aliases kept until `1.0.0` |
-| `KERF_VERSION`, `KERF_USER_AGENT` | `PELEN_VERSION`, `PELEN_USER_AGENT` | `@deprecated` aliases kept until `1.0.0` |
-| `${XDG_CACHE_HOME:-~/.cache}/kerf/cooldowns.json` | `${XDG_CACHE_HOME:-~/.cache}/pelen/cooldowns.json` | Automatic read-only fallback |
-
-- **Deprecated aliases:** `kerf`, `KerfError`, `KerfErrorOptions`, `KERF_VERSION`, and `KERF_USER_AGENT` remain exported from `pelen` and `pelen/ai` until `1.0.0` so existing code can migrate incrementally.
-- **Cooldown path fallback:** `fileCooldownStore()` writes to `${XDG_CACHE_HOME:-~/.cache}/pelen/cooldowns.json`. If that file does not exist yet, it automatically falls back (read-only) to `${XDG_CACHE_HOME:-~/.cache}/kerf/cooldowns.json` so active cooldowns carry over across upgrades.
 
 ---
 

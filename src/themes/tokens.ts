@@ -75,8 +75,10 @@ export const SYNTAX_TOKENS = [
 
 export type SyntaxTokenName = (typeof SYNTAX_TOKENS)[number];
 
-export interface ThemePaletteRecord<TId extends string = string> {
-  readonly id: TId;
+export type SyntaxPalette = Readonly<Record<SyntaxTokenName, string>>;
+
+export interface ThemePalette<Id extends string = string> {
+  readonly id: Id;
   readonly label: string;
   readonly description?: string;
   readonly scheme: ColorScheme;
@@ -84,7 +86,16 @@ export interface ThemePaletteRecord<TId extends string = string> {
   readonly radius?: string;
   readonly colors: Readonly<Record<SemanticToken, string>>;
   readonly charts: ChartPalette;
-  readonly syntax?: Partial<Record<SyntaxTokenName, string>>;
+  readonly syntax?: Partial<SyntaxPalette>;
+}
+
+export interface ThemeMeta<Id extends string = string> {
+  readonly id: Id;
+  readonly label: string;
+  readonly description?: string;
+  readonly scheme: ColorScheme;
+  readonly group?: ThemeGroup;
+  readonly swatches: readonly [string, string, string];
 }
 
 export const TYPOGRAPHY = {

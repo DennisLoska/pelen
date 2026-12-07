@@ -22,7 +22,7 @@ export function ComponentPage() {
         <h2 class="text-xl font-semibold">Preview</h2>
         <div class="relative flex min-h-56 items-center justify-center rounded-xl border border-border bg-background p-6"><Dynamic component={preview} /></div>
       </section>
-      <section class="grid gap-3"><h2 class="text-xl font-semibold">All three themes</h2><ThemeStrip preview={preview} /></section>
+      <section class="grid gap-3"><h2 class="text-xl font-semibold">Theme previews</h2><ThemeStrip preview={preview} /></section>
       <section class="grid gap-3"><h2 class="text-xl font-semibold">Usage</h2><CodeBlock code={component.usage} lang="tsx" /></section>
       <section class="grid gap-3"><h2 class="text-xl font-semibold">Props</h2><PropsTable props={propsFor(component)} interfaceName={component.propsInterface} /></section>
     </article>;

@@ -203,8 +203,8 @@ describe("editorial themes, syntax tokens, motion, and inline script", () => {
     }
   });
 
-  it("achieves WCAG AA contrast (>= 4.5) for every non-bg --syn-* token across all 8 themes", () => {
-    expect(THEME_IDS).toHaveLength(8);
+  it("achieves WCAG AA contrast (>= 4.5) for every non-bg --syn-* token across all 18 themes", () => {
+    expect(THEME_IDS).toHaveLength(18);
     for (const id of THEME_IDS) {
       const syntax = resolveSyntaxTokens(PALETTES[id]);
       for (const token of SYNTAX_TOKEN_NAMES) {

@@ -1,10 +1,9 @@
-import type { ThemePaletteRecord } from "./types.js";
+import type { ThemePalette } from "../tokens.js";
 
 export const BASE_THEME_IDS = ["tokyo-night", "rose-pine", "light"] as const;
-
 export type BaseThemeId = (typeof BASE_THEME_IDS)[number];
 
-export const BASE_PALETTES: Readonly<Record<BaseThemeId, ThemePaletteRecord<BaseThemeId>>> = {
+export const BASE_PALETTES: Readonly<Record<BaseThemeId, ThemePalette<BaseThemeId>>> = {
   "tokyo-night": {
     id: "tokyo-night",
     label: "Tokyo Night",

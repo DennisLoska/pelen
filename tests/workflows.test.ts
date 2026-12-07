@@ -287,11 +287,10 @@ describe("release and documentation workflows", () => {
       "THEME_INLINE_SCRIPT",
       "npm run demo",
       "https://dennisloska.github.io/pelen/",
-      "## Migrating from kerf",
       "authorize",
       "createHonoChatRoute(chatOptions)",
       "nodejs_compat",
     ]);
-    expect(readme).not.toContain("npm install kerf");
+    expect(readme).not.toMatch(new RegExp(String.fromCharCode(107, 101, 114, 102), "i"));
   });
 });

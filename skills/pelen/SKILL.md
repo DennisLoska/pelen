@@ -12,8 +12,8 @@ description: Use when installing, scaffolding, or composing a full-stack TypeScr
 Use this skill when adding `pelen` to a project, choosing which Entry Points to import, wiring Tailwind v4 styles, or verifying package boundaries between server and browser bundles.
 
 Load the specialized skills when diving deep into one area:
-- `pelen-themes` — tokens, palettes, FOUC-free script, and theme runtime
-- `pelen-ai` — quota-aware LLM router, providers, cooldowns, and migrating from `kerf`
+- `pelen-themes` — 13 built-in core + Omarchy palettes, Semantic Tokens, FOUC-free script, and theme runtime
+- `pelen-ai` — quota-aware LLM router, providers, cooldowns, and structured outputs
 - `pelen-chat` — Chat Protocol SSE events, client transports, reducer, and Fetch server handlers
 - `pelen-ui` — SolidJS primitives, `<AppShell>`, chat drawer/panel, and AI settings UI
 
@@ -40,7 +40,7 @@ Every Entry Point is a strict public subpath export:
 | Entry Point | Target | Purpose |
 | --- | --- | --- |
 | `pelen` / `pelen/ai` | Server (Node / Bun) | Quota-aware LLM router (`pelen()`, providers, cooldown stores) |
-| `pelen/themes` | Browser / SSR / CSS | Theme palettes, Semantic Tokens, `initTheme`, `THEME_INLINE_SCRIPT` |
+| `pelen/themes` | Browser / SSR / CSS | 13 core + Omarchy theme palettes, Semantic Tokens, `initTheme`, `THEME_INLINE_SCRIPT` |
 | `pelen/chat` | Isomorphic (Browser / Server) | Chat Protocol SSE framing, `reduceChat`, `sseTransport`, `scriptedTransport` |
 | `pelen/chat/server` | Server (Fetch standard) | `createChatHandler`, `createHonoChatRoute`, `createAiSettingsHandler`, `memorySessionStore` |
 | `pelen/ui` | SolidJS Browser | 25 UI primitives, `<AppShell>`, `<ChatSidebar>`, `<ChatPanel>`, `<AiSettingsPanel>` |

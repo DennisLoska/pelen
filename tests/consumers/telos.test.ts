@@ -8,10 +8,8 @@ import {
   anthropic,
   createRouter,
   fileCooldownStore,
-  KerfError,
   openai,
   opencodeGo,
-  PelenError,
 } from "../../src/ai/index.js";
 import type { StreamEvent } from "../../src/ai/index.js";
 import { createRecordingFetch, sseData } from "../ai/helpers/fetch.js";
@@ -391,7 +389,6 @@ describe("consumer contract: telos", () => {
     expect(recording.requests[1]?.headers["x-api-key"]).toBe(ANTHROPIC_KEY);
     expect(recording.requests[2]?.url).toBe("https://api.anthropic.com/v1/messages");
     expect(recording.requests[2]?.headers["x-api-key"]).toBe(ANTHROPIC_KEY);
-    expect(new PelenError("rate_limited")).toBeInstanceOf(KerfError);
     recording.assertExhausted();
   });
 });

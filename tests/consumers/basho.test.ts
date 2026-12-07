@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   anthropic,
   createRouter,
-  KerfError,
   lmstudio,
   ModelNotAllowedError,
   openai,
@@ -316,7 +315,6 @@ describe("consumer contract: basho", () => {
       }),
     ).rejects.toSatisfy((error: unknown) => {
       expect(error).toBeInstanceOf(PelenError);
-      expect(error).toBeInstanceOf(KerfError);
       const pelenError = error as PelenError;
       expect(pelenError.code).toBe("policy");
       return true;

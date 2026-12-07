@@ -2,9 +2,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   PALETTES,
+  THEME_IDS,
   THEME_INLINE_SCRIPT,
   initTheme,
-  isThemePreference,
+  normalizeThemeValue,
   resolveTheme,
   themeInlineScript,
 } from "../../src/themes/index.js";
@@ -17,24 +18,12 @@ beforeEach(() => {
 });
 
 describe("theme pre-paint script", () => {
-  it("stays under 600 characters and bytes", () => {
-    expect(THEME_INLINE_SCRIPT.length).toBeLessThan(600);
-    expect(new TextEncoder().encode(THEME_INLINE_SCRIPT).length).toBeLessThan(600);
+  it("stays under 800 characters and bytes", () => {
+    expect(THEME_INLINE_SCRIPT.length).toBeLessThan(800);
+    expect(new TextEncoder().encode(THEME_INLINE_SCRIPT).length).toBeLessThan(800);
   });
 
-  it.each([
-    null,
-    "tokyo-night",
-    "rose-pine",
-    "light",
-    "gallery",
-    "white-cube",
-    "atelier",
-    "parchment",
-    "obsidian",
-    "system",
-    "neon",
-  ] as const)(
+  it.each([null, ...THEME_IDS, "system", "dark", "neon"] as const)(
     "matches runtime theme resolution for stored value %s and both media preferences",
     (stored) => {
       for (const dark of [true, false]) {
@@ -45,7 +34,7 @@ describe("theme pre-paint script", () => {
         document.documentElement.style.colorScheme = "";
         window.matchMedia = (() => ({ matches: dark })) as unknown as typeof window.matchMedia;
         new Function(THEME_INLINE_SCRIPT)();
-        const preference = isThemePreference(stored) ? stored : "system";
+        const preference = normalizeThemeValue(stored) ?? "system";
         const expected = resolveTheme(preference, dark);
         const expectedScheme = PALETTES[expected].scheme;
         expect(document.documentElement.dataset.theme).toBe(expected);
@@ -148,7 +137,7 @@ describe("theme pre-paint script", () => {
     expect(escaped).not.toContain("<!--");
     expect(escaped).not.toMatch(/<script/i);
     expect(escaped).toContain("\\u003c!--\\u003c/script\\u003e\\u003cscript\\u003e");
-    const withoutJsComparisons = escaped.replace("i<k.length", "").replace(">=0", "");
+    const withoutJsComparisons = escaped.replace("i<k.length", "").replaceAll(">=0", "");
     expect(withoutJsComparisons).not.toContain("<");
     expect(withoutJsComparisons).not.toContain(">");
 

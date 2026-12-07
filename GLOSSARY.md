@@ -138,7 +138,7 @@ _Considered_: Extra, optional dependency.
 
 ### Theme
 
-One of `tokyo-night`, `rose-pine`, or `light`: a complete assignment of color and styling values to every Semantic Token.
+One of Pelen's built-in palettes (`tokyo-night`, `rose-pine`, `catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `light`, `catppuccin-latte`, or `flexoki-light`): a complete assignment of color and styling values to every Semantic Token and Chart Token.
 
 _Considered_: Skin, palette.
 
@@ -150,7 +150,7 @@ _Considered_: Theme mode.
 
 ### Resolved Theme
 
-The concrete Theme (`tokyo-night`, `rose-pine`, or `light`) applied to the document after evaluating `system` against media preferences.
+The concrete Theme applied to the document after evaluating `system` against media preferences (`tokyo-night` for dark, `light` for light) or applying the user's explicit Theme selection.
 
 _Considered_: Active theme.
 

@@ -297,13 +297,12 @@ function runConsumerScript(consumerDir, packageName, binRelPath, args) {
   return runCommand(process.execPath, [scriptPath, ...args], { cwd: consumerDir });
 }
 
-const SERVER_SMOKE_SOURCE = `import {
+const SERVER_SMOKE_SOURCE = `import { readFileSync } from "node:fs";
+import {
   pelen,
-  kerf,
   custom,
   memoryCooldownStore,
   PelenError,
-  KerfError,
   PELEN_VERSION,
   PELEN_USER_AGENT,
 } from "pelen";
@@ -329,8 +328,8 @@ import {
 import { THEME_INLINE_SCRIPT, THEMES } from "pelen/themes";
 import { PELEN_SKILLS, getSkill, listSkills } from "pelen/skills";
 
-if (typeof pelen !== "function" || kerf !== pelen) {
-  throw new Error("pelen export must be a function and kerf alias must match pelen");
+if (typeof pelen !== "function") {
+  throw new Error("pelen export must be a function");
 }
 if (pelen !== pelenAi || PelenError !== PelenAiError) {
   throw new Error("Root pelen entry must re-export pelen/ai symbols");
@@ -353,11 +352,17 @@ if (!(sseSmoke instanceof Response)) {
 if (!(await sseSmoke.text()).includes('"type":"aborted"')) {
   throw new Error("createSSEResponse body must contain aborted event");
 }
-if (typeof THEME_INLINE_SCRIPT !== "string" || THEME_INLINE_SCRIPT.length >= 600) {
-  throw new Error(\`THEME_INLINE_SCRIPT must be under 600 chars (got \${THEME_INLINE_SCRIPT.length})\`);
+if (typeof THEME_INLINE_SCRIPT !== "string" || THEME_INLINE_SCRIPT.length >= 800) {
+  throw new Error(\`THEME_INLINE_SCRIPT must be under 800 chars (got \${THEME_INLINE_SCRIPT.length})\`);
 }
-if (THEMES.length !== 3) {
-  throw new Error("pelen/themes must export 3 themes");
+if (THEMES.length < 13) {
+  throw new Error(\`pelen/themes must export at least 13 themes (got \${THEMES.length})\`);
+}
+const themesCss = readFileSync(new URL(import.meta.resolve("pelen/themes/themes.css")), "utf8");
+for (const theme of THEMES) {
+  if (!themesCss.includes(\`[data-theme="\${theme.id}"]\`)) {
+    throw new Error(\`dist/themes/themes.css is missing [data-theme="\${theme.id}"]\`);
+  }
 }
 if (
   PELEN_SKILLS.length !== 5 ||
@@ -410,7 +415,7 @@ if (events.join(",") !== "start,text-delta,finish") {
 }
 
 const authError = new PelenError("auth");
-if (authError.toJSON().code !== "auth" || !(authError instanceof KerfError)) {
+if (authError.toJSON().code !== "auth" || !(authError instanceof PelenError)) {
   throw new Error("Installed package error export failed");
 }
 
@@ -460,8 +465,6 @@ const SERVER_TYPECHECK_SOURCE = `import {
   createRouter,
   custom,
   fileCooldownStore,
-  kerf,
-  KerfError,
   lmstudio,
   memoryCooldownStore,
   ModelNotAllowedError,
@@ -476,7 +479,6 @@ import type {
   Catalog,
   Completion,
   FileCooldownStoreOptions,
-  KerfErrorOptions,
   PelenErrorOptions,
   Router,
   RouterStatus,
@@ -529,16 +531,12 @@ import type { PelenSkill, SkillName } from "pelen/skills";
 
 const storeOptions: FileCooldownStoreOptions = { lockTimeoutMs: 1_000 };
 const errorOptions: PelenErrorOptions = { status: 429, retryAfterMs: 1_000 };
-const legacyErrorOptions: KerfErrorOptions = errorOptions;
 const err: PelenError = new PelenError("rate_limited", errorOptions);
-const legacyErr: KerfError = new KerfError("rate_limited", legacyErrorOptions);
 const denied: ModelNotAllowedError = new ModelNotAllowedError({ provider: "openai", model: "x" });
 const exhausted: RoutesExhaustedError = new RoutesExhaustedError([]);
 void err;
-void legacyErr;
 void denied;
 void exhausted;
-void kerf;
 void PelenErrorFromAi;
 
 const router: Router = pelen()

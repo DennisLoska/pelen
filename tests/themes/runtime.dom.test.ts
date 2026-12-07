@@ -384,4 +384,30 @@ describe("theme runtime", () => {
     expect(document.documentElement.dataset.theme).toBe(themeAfterInnerDispose);
     unsubscribe2();
   });
+
+  it("applies light and dark scheme classes and colorScheme for Omarchy themes", () => {
+    fakeMatchMedia(true);
+    dispose = initTheme();
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+
+    setTheme("catppuccin-latte");
+    expect(document.documentElement.dataset.theme).toBe("catppuccin-latte");
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+    expect(document.documentElement.style.colorScheme).toBe("light");
+
+    setTheme("nord");
+    expect(document.documentElement.dataset.theme).toBe("nord");
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    expect(document.documentElement.style.colorScheme).toBe("dark");
+
+    setTheme("flexoki-light");
+    expect(document.documentElement.dataset.theme).toBe("flexoki-light");
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+    expect(document.documentElement.style.colorScheme).toBe("light");
+
+    setTheme("osaka-jade");
+    expect(document.documentElement.dataset.theme).toBe("osaka-jade");
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    expect(document.documentElement.style.colorScheme).toBe("dark");
+  });
 });
