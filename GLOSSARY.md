@@ -357,3 +357,9 @@ _Considered_: Assistant config, agent blueprint, workflow spec.
 An event-driven vertical or horizontal step-progress component (`<SequenceCard>`) displaying status tones, connectors, metric chips, and tabular elapsed clocks from a `SequenceSnapshot`.
 
 _Considered_: Timeline card, pipeline stepper, progress card.
+
+### Icon Catalog
+
+The curated registry (`ICON_CATALOG`) of built-in geometric SolidJS icons exported from `pelen/ui`, pairing each icon component with its name, category, and search tags. Distinct from the AI model `Catalog`.
+
+_Considered_: Icon registry, icon manifest, glyph list.

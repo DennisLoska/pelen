@@ -37,7 +37,7 @@ export const IconGitBranch = createIcon("IconGitBranch", () => (
     <circle cx="6.5" cy="18" r="2.25" />
     <circle cx="17.5" cy="8.5" r="2.25" />
     <line x1="6.5" y1="8.25" x2="6.5" y2="15.75" />
-    <path d="M17.5 10.75a5 5 0 0 1-5 5H8.75" />
+    <path d="M17.5 10.75a5 5 0 0 1-5 5H6.5" />
   </>
 ));
 
