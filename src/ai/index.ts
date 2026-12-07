@@ -15,6 +15,27 @@ export { opencodeGo, openai, anthropic, openaiCompatible, lmstudio, custom } fro
 export { PELEN_VERSION, PELEN_USER_AGENT };
 export { memoryCooldownStore, fileCooldownStore } from "./cooldowns/index.js";
 export type { FileCooldownStoreOptions } from "./cooldowns/index.js";
+export { parseRateLimitHeaders } from "./transports/rate-limits.js";
+export type { ProviderRateLimits, RateLimitHeadersInput } from "./transports/rate-limits.js";
+export {
+  DEFAULT_MODEL_PRICING,
+  estimateUsageCostUsd,
+  evaluateProviderBudget,
+  memoryUsageLedger,
+} from "./usage/index.js";
+export type {
+  BudgetEvaluation,
+  BudgetMode,
+  BudgetPolicy,
+  MemoryUsageLedgerOptions,
+  ModelPricing,
+  ProviderPricingTable,
+  ProviderUsageStatus,
+  UsageLedger,
+  UsageRecord,
+  UsageSummary,
+  UsageSummaryFilter,
+} from "./usage/index.js";
 export { PelenError, ModelNotAllowedError, RoutesExhaustedError } from "./errors.js";
 export type { PelenErrorOptions };
 export type * from "./types.js";

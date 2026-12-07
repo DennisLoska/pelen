@@ -16,15 +16,24 @@ import { buildCatalog } from "../catalog.js";
 import { buildStatus } from "../status.js";
 import { completeStructured } from "../structured/structured.js";
 import type { StructuredCapabilityMemo } from "../structured/structured.js";
+import type { ProviderRateLimits } from "../transports/rate-limits.js";
 import type {
   AttemptFailure, Completion, CompletionRequest, Cooldown, CooldownStore, ErrorCode, FallbackEvent,
-  RequestOptions, Route, Router, RouterConfig, RouterEvent, RouterHooks, StreamEvent, Transport, TransportRequest,
+  ProviderId, RequestOptions, Route, Router, RouterConfig, RouterEvent, RouterHooks, StreamEvent,
+  Transport, TransportRequest, Usage,
 } from "../types.js";
+import {
+  DEFAULT_MODEL_PRICING,
+  estimateUsageCostUsd,
+  evaluateProviderBudget,
+  memoryUsageLedger,
+} from "../usage/index.js";
+import type { ProviderPricingTable, UsageLedger } from "../usage/index.js";
 import { cancellable, checkDeadline, createAttemptDeadline, requestDeadline } from "./deadline.js";
 import type { Deadline } from "./deadline.js";
 import { selectRoutes } from "./selection.js";
 
-type SkipReason = "unconfigured" | "cooldown";
+type SkipReason = "unconfigured" | "cooldown" | "budget";
 type TransitionReason = ErrorCode | SkipReason;
 
 class CooldownSkip {}
@@ -116,6 +125,8 @@ class RequestRun {
     private readonly options: RequestOptions,
     private readonly emit: (event: RouterEvent) => void,
     private readonly fallback: (event: FallbackEvent) => void,
+    private readonly isBudgetBlocked: (provider: ProviderId) => Promise<boolean>,
+    private readonly recordUsage: (route: Route, usage: Usage | undefined) => Promise<void>,
   ) {
     this.selection = selectRoutes(config, options);
     this.deadline = requestDeadline(options.timeoutMs ?? config.timeoutMs, options.signal);
@@ -160,6 +171,10 @@ class RequestRun {
       const key = provider.quotaScope?.(route) ?? route.provider;
       if (await this.bounded(() => this.cooldowns.get(key))) {
         this.skip(route, "cooldown");
+        continue;
+      }
+      if (await this.bounded(() => this.isBudgetBlocked(route.provider))) {
+        this.skip(route, "budget");
         continue;
       }
       yield { route, provider, runtime, key };
@@ -261,7 +276,9 @@ class RequestRun {
         const { transport, request: prepared } = await this.prepare(candidate, request, deadline.signal);
         const completion = await cancellable(() => transport.complete(prepared), deadline.signal);
         checkDeadline(deadline, this.options.signal, candidate.route);
-        return { ...completion, route: candidate.route };
+        const result: Completion = { ...completion, route: candidate.route };
+        await this.recordUsage(result.route, result.usage);
+        return result;
       } catch (error) {
         failure = await this.failure(candidate, error, deadline);
       } finally {
@@ -281,18 +298,29 @@ class RequestRun {
       let failure: PelenError;
       let finished = false;
       let drained = false;
+      let usageRecorded = false;
       try {
         const prepared = await this.prepare(candidate, request, signal);
         iterator = prepared.transport.stream(prepared.request)[Symbol.asyncIterator]();
         while (true) {
           const next = await cancellable(() => iterator!.next(), signal);
           checkDeadline(deadline, this.options.signal, candidate.route);
-          if (next.done) { drained = true; finished = true; return; }
+          if (next.done) {
+            drained = true;
+            finished = true;
+            if (committed && !usageRecorded) {
+              usageRecorded = true;
+              await this.recordUsage(candidate.route, undefined);
+            }
+            return;
+          }
           committed = true;
           if (next.value.type === "finish") {
             finished = true;
+            usageRecorded = true;
             deadline.dispose();
             this.dispose();
+            await this.recordUsage(candidate.route, next.value.usage);
             yield next.value;
             return;
           }
@@ -323,10 +351,16 @@ export function createRouter(input: RouterConfig): Router {
   const goDefaults = config.providers.some(provider => provider.kind === "opencode-go")
     ? { defaultSession: randomUUID() }
     : undefined;
+  const rateLimitsByProvider = new Map<ProviderId, ProviderRateLimits>();
   const providers = config.providers.map(provider => createRuntimeProvider({
     ...provider,
     headers: mergeHeaders(config.headers, provider.headers),
-  }, provider.kind === "opencode-go" ? goDefaults : undefined));
+  }, {
+    ...(provider.kind === "opencode-go" ? goDefaults : {}),
+    onRateLimits: (limits) => {
+      rateLimitsByProvider.set(provider.id, limits);
+    },
+  }));
   const runtimes = new Map(providers.map(provider => [provider.id, provider]));
   const hooks = config.hooks;
   const emit = (event: RouterEvent): void => notify(hooks, (target, payload) => target.onEvent?.(payload), event);
@@ -335,8 +369,79 @@ export function createRouter(input: RouterConfig): Router {
     emit({ type: "fallback", event });
   };
   const cooldowns = protectedStore(config.cooldowns ?? memoryCooldownStore(), emit);
+  const usageLedger: UsageLedger = config.usage ?? memoryUsageLedger();
+  const exposeEmptyUsage = config.usage !== undefined || config.budget !== undefined;
+  const effectivePricing: ProviderPricingTable =
+    config.pricing !== undefined
+      ? { ...DEFAULT_MODEL_PRICING, ...config.pricing }
+      : DEFAULT_MODEL_PRICING;
+  const isBudgetBlocked = async (providerId: ProviderId): Promise<boolean> => {
+    const budget = config.budget;
+    if (budget === undefined || budget.mode !== "enforce") {
+      return false;
+    }
+    const hasProviderCap =
+      budget.providerCapsUsd !== undefined && Object.hasOwn(budget.providerCapsUsd, providerId);
+    const hasTotalCap = budget.totalCapUsd !== undefined;
+    if (!hasProviderCap && !hasTotalCap) {
+      return false;
+    }
+    try {
+      const [providerSummary, totalSummary] = await Promise.all([
+        usageLedger.summary({ provider: providerId }),
+        hasTotalCap ? usageLedger.summary() : Promise.resolve(undefined),
+      ]);
+      const evaluation = evaluateProviderBudget(
+        budget,
+        providerId,
+        providerSummary.estimatedCostUsd,
+        totalSummary?.estimatedCostUsd ?? providerSummary.estimatedCostUsd,
+      );
+      return evaluation.blocked;
+    } catch {
+      // Usage ledger failures must never block completions.
+      return false;
+    }
+  };
+  const recordUsage = async (route: Route, usage: Usage | undefined): Promise<void> => {
+    const inputTokens =
+      typeof usage?.inputTokens === "number" && Number.isFinite(usage.inputTokens) && usage.inputTokens >= 0
+        ? usage.inputTokens
+        : 0;
+    const outputTokens =
+      typeof usage?.outputTokens === "number" && Number.isFinite(usage.outputTokens) && usage.outputTokens >= 0
+        ? usage.outputTokens
+        : 0;
+    const cachedInputTokens =
+      typeof usage?.cachedInputTokens === "number" &&
+      Number.isFinite(usage.cachedInputTokens) &&
+      usage.cachedInputTokens >= 0
+        ? usage.cachedInputTokens
+        : undefined;
+    const estimatedCostUsd = estimateUsageCostUsd(
+      route.model,
+      inputTokens,
+      outputTokens,
+      effectivePricing,
+      cachedInputTokens,
+    );
+    try {
+      await usageLedger.record({
+        provider: route.provider,
+        model: route.model,
+        inputTokens,
+        outputTokens,
+        ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+        estimatedCostUsd,
+        timestamp: Date.now(),
+      });
+    } catch {
+      // Usage ledger failures must never disrupt completions or streams.
+    }
+  };
   const memo: StructuredCapabilityMemo = new Map();
-  const runFor = (options: RequestOptions): RequestRun => new RequestRun(config, runtimes, cooldowns, options, emit, fallback);
+  const runFor = (options: RequestOptions): RequestRun =>
+    new RequestRun(config, runtimes, cooldowns, options, emit, fallback, isBudgetBlocked, recordUsage);
 
   async function execute<T>(
     options: RequestOptions,
@@ -395,6 +500,12 @@ export function createRouter(input: RouterConfig): Router {
         cooldowns,
         { ...options, timeoutMs: options?.timeoutMs ?? config.timeoutMs },
         config.ladder,
+        {
+          usage: usageLedger,
+          ...(config.budget !== undefined ? { budget: config.budget } : {}),
+          exposeEmptyUsage,
+          rateLimits: rateLimitsByProvider,
+        },
       );
     },
   };

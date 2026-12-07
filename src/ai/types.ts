@@ -1,3 +1,11 @@
+import type { ProviderRateLimits } from "./transports/rate-limits.js";
+import type {
+  BudgetPolicy,
+  ProviderPricingTable,
+  ProviderUsageStatus,
+  UsageLedger,
+} from "./usage/types.js";
+
 export type ProviderId = string;
 export type Protocol = "openai-chat" | "anthropic-messages";
 
@@ -92,6 +100,8 @@ export interface ProviderStatus {
   defaultModel: string;
   cooldowns: readonly Cooldown[];
   health: "ready" | "unreachable" | "unknown";
+  usage?: ProviderUsageStatus;
+  rateLimits?: ProviderRateLimits;
 }
 
 export interface RouterStatus {
@@ -108,19 +118,19 @@ export type AttemptFailure =
   | {
       route: Route;
       outcome: "skipped";
-      reason: "unconfigured" | "cooldown";
+      reason: "unconfigured" | "cooldown" | "budget";
     };
 
 export interface FallbackEvent {
   from: Route;
   to: Route;
-  reason: ErrorCode | "unconfigured" | "cooldown";
+  reason: ErrorCode | "unconfigured" | "cooldown" | "budget";
 }
 
 export type RouterEvent =
   | { type: "attempt-start"; route: Route; attempt: number }
   | { type: "attempt-failed"; route: Route; code: ErrorCode }
-  | { type: "route-skipped"; route: Route; reason: "unconfigured" | "cooldown" }
+  | { type: "route-skipped"; route: Route; reason: "unconfigured" | "cooldown" | "budget" }
   | { type: "cooldown-set"; cooldown: Cooldown }
   | { type: "cooldown-store-error"; operation: "get" | "set" | "list" }
   | { type: "fallback"; event: FallbackEvent };
@@ -202,6 +212,9 @@ export interface RouterConfig {
   fallback?: readonly ProviderId[];
   policy?: Partial<RoutingPolicy>;
   cooldowns?: CooldownStore;
+  usage?: UsageLedger;
+  pricing?: ProviderPricingTable;
+  budget?: BudgetPolicy;
   timeoutMs?: number;
   headers?: HeadersInit;
   hooks?: RouterHooks;
@@ -212,6 +225,9 @@ export interface RouterBuilder {
   fallback(...providers: ProviderId[]): RouterBuilder;
   policy(policy: Partial<RoutingPolicy>): RouterBuilder;
   cooldowns(store: CooldownStore): RouterBuilder;
+  usage(ledger: UsageLedger): RouterBuilder;
+  pricing(table: ProviderPricingTable): RouterBuilder;
+  budget(policy: BudgetPolicy): RouterBuilder;
   timeout(ms: number): RouterBuilder;
   headers(headers: HeadersInit): RouterBuilder;
   hooks(hooks: RouterHooks): RouterBuilder;

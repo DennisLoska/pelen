@@ -9,6 +9,12 @@ import type {
   RouterHooks,
   RoutingPolicy,
 } from "./types.js";
+import type {
+  BudgetPolicy,
+  ModelPricing,
+  ProviderPricingTable,
+  UsageLedger,
+} from "./usage/types.js";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
@@ -42,6 +48,9 @@ export interface NormalizedRouterConfig {
   readonly timeoutMs: number;
   readonly headers: Readonly<Record<string, string>>;
   readonly cooldowns?: CooldownStore;
+  readonly usage?: UsageLedger;
+  readonly pricing?: ProviderPricingTable;
+  readonly budget?: BudgetPolicy;
   readonly hooks?: RouterHooks;
 }
 
@@ -195,6 +204,52 @@ function snapshotPolicy(policy: Partial<RoutingPolicy>): Partial<RoutingPolicy> 
   return copy;
 }
 
+function snapshotPricing(pricing: ProviderPricingTable): ProviderPricingTable {
+  const copy: Record<string, ModelPricing> = {};
+  for (const [model, entry] of Object.entries(pricing)) {
+    if (model === "__proto__") {
+      continue;
+    }
+    Object.defineProperty(copy, model, {
+      value: { ...entry },
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return copy;
+}
+
+function snapshotBudget(budget: BudgetPolicy): BudgetPolicy {
+  const copy: {
+    providerCapsUsd?: Record<ProviderId, number>;
+    totalCapUsd?: number;
+    mode?: BudgetPolicy["mode"];
+  } = {};
+  if (budget.providerCapsUsd !== undefined) {
+    const caps: Record<ProviderId, number> = {};
+    for (const [id, cap] of Object.entries(budget.providerCapsUsd)) {
+      if (id === "__proto__") {
+        continue;
+      }
+      Object.defineProperty(caps, id, {
+        value: cap,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    copy.providerCapsUsd = caps;
+  }
+  if (budget.totalCapUsd !== undefined) {
+    copy.totalCapUsd = budget.totalCapUsd;
+  }
+  if (budget.mode !== undefined) {
+    copy.mode = budget.mode;
+  }
+  return copy;
+}
+
 export function snapshotConfig(config: RouterConfig): RouterConfig {
   const snapshot: RouterConfig = {
     providers: config.providers.map(snapshotProvider),
@@ -208,6 +263,15 @@ export function snapshotConfig(config: RouterConfig): RouterConfig {
   }
   if (config.cooldowns !== undefined) {
     snapshot.cooldowns = config.cooldowns;
+  }
+  if (config.usage !== undefined) {
+    snapshot.usage = config.usage;
+  }
+  if (config.pricing !== undefined) {
+    snapshot.pricing = snapshotPricing(config.pricing);
+  }
+  if (config.budget !== undefined) {
+    snapshot.budget = snapshotBudget(config.budget);
   }
   if (config.timeoutMs !== undefined) {
     snapshot.timeoutMs = config.timeoutMs;
@@ -346,6 +410,34 @@ export function normalizeConfig(config: RouterConfig): NormalizedRouterConfig {
     ladder = normalizedProviders.map((provider) => provider.id);
   }
 
+  if (snapshot.pricing !== undefined) {
+    for (const entry of Object.values(snapshot.pricing)) {
+      assertNonNegativeFinite(entry.inputPerMillionUsd);
+      assertNonNegativeFinite(entry.outputPerMillionUsd);
+      if (entry.cachedInputPerMillionUsd !== undefined) {
+        assertNonNegativeFinite(entry.cachedInputPerMillionUsd);
+      }
+    }
+  }
+
+  if (snapshot.budget !== undefined) {
+    if (
+      snapshot.budget.mode !== undefined &&
+      snapshot.budget.mode !== "warn" &&
+      snapshot.budget.mode !== "enforce"
+    ) {
+      throw new PelenError("configuration");
+    }
+    if (snapshot.budget.totalCapUsd !== undefined) {
+      assertNonNegativeFinite(snapshot.budget.totalCapUsd);
+    }
+    if (snapshot.budget.providerCapsUsd !== undefined) {
+      for (const cap of Object.values(snapshot.budget.providerCapsUsd)) {
+        assertNonNegativeFinite(cap);
+      }
+    }
+  }
+
   const normalized: NormalizedRouterConfig = {
     providers: normalizedProviders,
     ladder,
@@ -353,6 +445,9 @@ export function normalizeConfig(config: RouterConfig): NormalizedRouterConfig {
     timeoutMs,
     headers: mergeHeaders(snapshot.headers),
     ...(snapshot.cooldowns !== undefined ? { cooldowns: snapshot.cooldowns } : {}),
+    ...(snapshot.usage !== undefined ? { usage: snapshot.usage } : {}),
+    ...(snapshot.pricing !== undefined ? { pricing: snapshot.pricing } : {}),
+    ...(snapshot.budget !== undefined ? { budget: snapshot.budget } : {}),
     ...(snapshot.hooks !== undefined ? { hooks: snapshot.hooks } : {}),
   };
 

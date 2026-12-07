@@ -1,6 +1,16 @@
 import type { RuntimeProvider } from "./providers/index.js";
 import { cancellable, checkDeadline, createAttemptDeadline, requestDeadline } from "./router/deadline.js";
+import type { ProviderRateLimits } from "./transports/rate-limits.js";
 import type { Cooldown, CooldownStore, ProviderId, ProviderStatus, RouterStatus, StatusOptions } from "./types.js";
+import { evaluateProviderBudget } from "./usage/budget.js";
+import type { BudgetPolicy, ProviderUsageStatus, UsageLedger, UsageSummary } from "./usage/types.js";
+
+export interface BuildStatusTelemetry {
+  readonly usage?: UsageLedger;
+  readonly budget?: BudgetPolicy;
+  readonly exposeEmptyUsage?: boolean;
+  readonly rateLimits?: ReadonlyMap<ProviderId, ProviderRateLimits>;
+}
 
 // Internal route-scope metadata, kept off the serializable public RouterStatus.
 const routeCooldownResolver = new WeakMap<RouterStatus, (provider: ProviderStatus, model: string) => readonly Cooldown[]>();
@@ -13,17 +23,45 @@ export function routeCooldowns(status: RouterStatus, provider: ProviderStatus, m
     entry.key === provider.provider || entry.key === `${provider.provider}/${model}`);
 }
 
+function buildProviderUsageStatus(
+  summary: UsageSummary,
+  providerId: ProviderId,
+  budget: BudgetPolicy | undefined,
+  totalUsd: number,
+): ProviderUsageStatus {
+  const evaluation = evaluateProviderBudget(budget, providerId, summary.estimatedCostUsd, totalUsd);
+  return {
+    requests: summary.requests,
+    inputTokens: summary.inputTokens,
+    outputTokens: summary.outputTokens,
+    estimatedCostUsd: summary.estimatedCostUsd,
+    ...(evaluation.capUsd !== undefined ? { capUsd: evaluation.capUsd } : {}),
+    ...(evaluation.utilization !== undefined ? { utilization: evaluation.utilization } : {}),
+    ...(evaluation.capUsd !== undefined || evaluation.exceeded ? { exceeded: evaluation.exceeded } : {}),
+  };
+}
+
 export async function buildStatus(
   providers: readonly RuntimeProvider[],
   cooldowns: CooldownStore,
   options: StatusOptions = {},
   ladder?: readonly ProviderId[],
+  telemetry?: BuildStatusTelemetry,
 ): Promise<RouterStatus> {
   const deadline = requestDeadline(options.timeoutMs ?? 30_000, options.signal);
   try {
     checkDeadline(deadline, options.signal);
     const active = await cancellable(() => cooldowns.list(), deadline.signal);
-    const statuses = await Promise.all(providers.map(async provider => {
+    const usageLedger = telemetry?.usage;
+    let totalSummary: UsageSummary | undefined;
+    if (usageLedger !== undefined && telemetry?.budget?.totalCapUsd !== undefined) {
+      try {
+        totalSummary = await cancellable(() => usageLedger.summary(), deadline.signal);
+      } catch {
+        checkDeadline(deadline, options.signal);
+      }
+    }
+    const statuses = await Promise.all(providers.map(async (provider): Promise<ProviderStatus> => {
       const configured = await cancellable(() => provider.isConfigured(), deadline.signal);
       let health: ProviderStatus["health"] = "unknown";
       if (configured && options.probe) {
@@ -51,12 +89,31 @@ export async function buildStatus(
           .filter(entry => entry.until > now && (entry.provider === provider.id || entry.key === scopeKey))
           .map(entry => [entry.key, { ...entry }] as const),
       );
+      let usageStatus: ProviderUsageStatus | undefined;
+      if (usageLedger !== undefined) {
+        try {
+          const summary = await cancellable(() => usageLedger.summary({ provider: provider.id }), deadline.signal);
+          if (telemetry?.exposeEmptyUsage === true || summary.requests > 0) {
+            usageStatus = buildProviderUsageStatus(
+              summary,
+              provider.id,
+              telemetry?.budget,
+              totalSummary?.estimatedCostUsd ?? summary.estimatedCostUsd,
+            );
+          }
+        } catch {
+          checkDeadline(deadline, options.signal);
+        }
+      }
+      const rateLimits = telemetry?.rateLimits?.get(provider.id);
       return {
         provider: provider.id,
         configured,
         defaultModel: provider.config.defaultModel,
         health,
         cooldowns: [...matched.values()],
+        ...(usageStatus !== undefined ? { usage: usageStatus } : {}),
+        ...(rateLimits !== undefined ? { rateLimits: { ...rateLimits } } : {}),
       };
     }));
     checkDeadline(deadline, options.signal);

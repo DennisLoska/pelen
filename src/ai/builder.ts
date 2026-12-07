@@ -9,12 +9,16 @@ import type {
   RouterHooks,
   RoutingPolicy,
 } from "./types.js";
+import type { BudgetPolicy, ProviderPricingTable, UsageLedger } from "./usage/types.js";
 
 export function createBuilder(create: (config: RouterConfig) => Router): RouterBuilder {
   const providers: ProviderConfig[] = [];
   let fallbackOrder: ProviderId[] | undefined;
   let routingPolicy: Partial<RoutingPolicy> | undefined;
   let cooldownStore: CooldownStore | undefined;
+  let usageLedger: UsageLedger | undefined;
+  let pricingTable: ProviderPricingTable | undefined;
+  let budgetPolicy: BudgetPolicy | undefined;
   let timeoutMs: number | undefined;
   let sharedHeaders: HeadersInit | undefined;
   let routerHooks: RouterHooks | undefined;
@@ -60,6 +64,21 @@ export function createBuilder(create: (config: RouterConfig) => Router): RouterB
       return builder;
     },
 
+    usage(ledger: UsageLedger): RouterBuilder {
+      usageLedger = ledger;
+      return builder;
+    },
+
+    pricing(table: ProviderPricingTable): RouterBuilder {
+      pricingTable = snapshotConfig({ providers: [], pricing: table }).pricing;
+      return builder;
+    },
+
+    budget(policy: BudgetPolicy): RouterBuilder {
+      budgetPolicy = snapshotConfig({ providers: [], budget: policy }).budget;
+      return builder;
+    },
+
     timeout(ms: number): RouterBuilder {
       timeoutMs = ms;
       return builder;
@@ -88,6 +107,15 @@ export function createBuilder(create: (config: RouterConfig) => Router): RouterB
       }
       if (cooldownStore !== undefined) {
         draft.cooldowns = cooldownStore;
+      }
+      if (usageLedger !== undefined) {
+        draft.usage = usageLedger;
+      }
+      if (pricingTable !== undefined) {
+        draft.pricing = pricingTable;
+      }
+      if (budgetPolicy !== undefined) {
+        draft.budget = budgetPolicy;
       }
       if (timeoutMs !== undefined) {
         draft.timeoutMs = timeoutMs;

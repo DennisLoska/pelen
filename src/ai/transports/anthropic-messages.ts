@@ -23,6 +23,8 @@ import type {
 } from "../types.js";
 import { classifyHttpFailure, isOpenCodeGoMissingSession } from "./http-errors.js";
 import type { TransportProviderKind } from "./http-errors.js";
+import { parseRateLimitHeaders } from "./rate-limits.js";
+import type { ProviderRateLimits, RateLimitHeadersInput } from "./rate-limits.js";
 import { parseSse } from "./sse.js";
 
 export interface AnthropicMessagesTransportOptions {
@@ -34,6 +36,7 @@ export interface AnthropicMessagesTransportOptions {
   models?: readonly ModelDefinition[];
   /** Actual provider kind, enabling exact provider-specific error codes. */
   providerKind?: TransportProviderKind;
+  onRateLimits?: (rateLimits: ProviderRateLimits) => void;
 }
 
 const DEFAULT_ANTHROPIC_VERSION = "2023-06-01";
@@ -735,10 +738,12 @@ export class AnthropicMessagesTransport implements Transport {
   private readonly defaultHeaders: Readonly<Record<string, string>>;
   private readonly modelsById: ReadonlyMap<string, ModelDefinition>;
   private readonly providerKind: TransportProviderKind | undefined;
+  private readonly onRateLimits: ((rateLimits: ProviderRateLimits) => void) | undefined;
 
   constructor(options: AnthropicMessagesTransportOptions) {
     this.apiKey = options.apiKey;
     this.providerKind = options.providerKind;
+    this.onRateLimits = options.onRateLimits;
     this.baseURL = options.baseURL.replace(/\/+$/, "");
     this.anthropicVersion = options.anthropicVersion ?? DEFAULT_ANTHROPIC_VERSION;
     this.fetchImpl = options.fetch ?? globalThis.fetch;
@@ -889,6 +894,20 @@ export class AnthropicMessagesTransport implements Transport {
     };
   }
 
+  private reportRateLimits(headers: RateLimitHeadersInput): void {
+    if (this.onRateLimits === undefined) {
+      return;
+    }
+    const parsed = parseRateLimitHeaders(headers);
+    if (parsed !== undefined) {
+      try {
+        this.onRateLimits(parsed);
+      } catch {
+        // Rate-limit callbacks must never disrupt transport execution.
+      }
+    }
+  }
+
   async complete(transportRequest: TransportRequest): Promise<Completion> {
     const { route, request, signal, headers: requestHeaders } = transportRequest;
     if (signal.aborted) {
@@ -916,6 +935,7 @@ export class AnthropicMessagesTransport implements Transport {
     }
 
     await rejectIfRedirect(response, route);
+    this.reportRateLimits(response.headers);
 
     if (!response.ok) {
       throw await classifyResponseFailure(response, route, signal, this.providerKind);
@@ -953,6 +973,7 @@ export class AnthropicMessagesTransport implements Transport {
     }
 
     await rejectIfRedirect(response, route);
+    this.reportRateLimits(response.headers);
 
     if (!response.ok) {
       throw await classifyResponseFailure(response, route, signal, this.providerKind);
