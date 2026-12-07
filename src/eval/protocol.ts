@@ -11,6 +11,7 @@ import type {
   EvalScorerResult,
   EvalTargetOutput,
   EvalTargetToolCall,
+  EvalTraceSpan,
 } from "./types.js";
 
 export type { EvalEvent } from "./types.js";
@@ -87,7 +88,47 @@ function isCaseStatus(value: unknown): value is EvalCaseStatus {
   return typeof value === "string" && CASE_STATUSES.has(value as EvalCaseStatus);
 }
 
-function isEvalArtifact(value: unknown): value is EvalArtifact {
+const TRACE_SPAN_KINDS: ReadonlySet<NonNullable<EvalTraceSpan["kind"]>> = new Set([
+  "llm",
+  "tool",
+  "retrieval",
+  "guardrail",
+  "custom",
+]);
+
+function isEvalTraceSpan(value: unknown): value is EvalTraceSpan {
+  if (!isRecord(value) || !isNonEmptyString(value.id) || !isNonEmptyString(value.name)) {
+    return false;
+  }
+  if (value.parentId !== undefined && typeof value.parentId !== "string") {
+    return false;
+  }
+  if (
+    value.kind !== undefined &&
+    (typeof value.kind !== "string" ||
+      !TRACE_SPAN_KINDS.has(value.kind as NonNullable<EvalTraceSpan["kind"]>))
+  ) {
+    return false;
+  }
+  if (value.startMs !== undefined && !isNonNegativeNumber(value.startMs)) {
+    return false;
+  }
+  if (value.durationMs !== undefined && !isNonNegativeNumber(value.durationMs)) {
+    return false;
+  }
+  if (value.status !== undefined && value.status !== "ok" && value.status !== "error") {
+    return false;
+  }
+  if (value.error !== undefined && typeof value.error !== "string") {
+    return false;
+  }
+  if (value.attributes !== undefined && !isRecord(value.attributes)) {
+    return false;
+  }
+  return true;
+}
+
+export function isEvalArtifact(value: unknown): value is EvalArtifact {
   if (!isRecord(value) || typeof value.kind !== "string" || !ARTIFACT_KINDS.has(value.kind as EvalModality)) {
     return false;
   }
@@ -99,17 +140,17 @@ function isEvalArtifact(value: unknown): value is EvalArtifact {
     case "video":
       return typeof value.url === "string";
     case "transition":
-      return typeof value.transitionKind === "string";
+      return isNonEmptyString(value.transitionKind);
     case "json":
-      return true;
+      return "value" in value;
     case "trace":
-      return Array.isArray(value.spans);
+      return Array.isArray(value.spans) && value.spans.every(isEvalTraceSpan);
     default:
       return false;
   }
 }
 
-function isEvalTargetToolCall(value: unknown): value is EvalTargetToolCall {
+export function isEvalTargetToolCall(value: unknown): value is EvalTargetToolCall {
   if (!isRecord(value) || !isNonEmptyString(value.name)) {
     return false;
   }
@@ -117,6 +158,9 @@ function isEvalTargetToolCall(value: unknown): value is EvalTargetToolCall {
     return false;
   }
   if (value.ok !== undefined && typeof value.ok !== "boolean") {
+    return false;
+  }
+  if (value.durationMs !== undefined && !isNonNegativeNumber(value.durationMs)) {
     return false;
   }
   return true;

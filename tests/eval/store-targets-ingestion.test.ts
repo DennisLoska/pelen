@@ -11,6 +11,7 @@ import type {
   StandardSchemaV1,
   StructuredCompletion,
   StructuredRequest,
+  ZodLikeSchema,
 } from "../../src/ai/index.js";
 import type {
   EvalCase,
@@ -209,6 +210,31 @@ describe("pelen/eval/server errors & sanitization", () => {
     expect(err.status).toBe(429);
     expect(err.message).toBe("Too many active evaluation runs.");
     expect(err.retryable).toBe(true);
+
+    // Default retryable inference when omitted, plus cause forwarding.
+    const rootCause = new Error("root");
+    const rateLimitedDefault = new EvalEngineError({
+      code: "rate_limited",
+      status: 429,
+      message: "Rate limited",
+      cause: rootCause,
+    });
+    expect(rateLimitedDefault.retryable).toBe(true);
+    expect(rateLimitedDefault.cause).toBe(rootCause);
+
+    const timeoutDefault = new EvalEngineError({
+      code: "timeout",
+      status: 504,
+      message: "Timed out",
+    });
+    expect(timeoutDefault.retryable).toBe(true);
+
+    const notFoundDefault = new EvalEngineError({
+      code: "not_found",
+      status: 404,
+      message: "Missing",
+    });
+    expect(notFoundDefault.retryable).toBe(false);
   });
 
   it("sanitizeEvalError returns EvalEngineError client-safe fields unchanged", () => {
@@ -849,6 +875,46 @@ describe("fileEvalStore layout, security, size limits, and atomicity", () => {
     const files = await listFilesRecursive(dir);
     expect(files.filter((file) => file.endsWith(".tmp"))).toEqual([]);
   });
+
+  it("validates dir/caseId options and handles empty-store reads, non-matching deletes, and skipped sidecar files", async () => {
+    expect(() => fileEvalStore({ dir: "   " })).toThrow(EvalEngineError);
+
+    const dir = await makeTempDir();
+    const store = fileEvalStore({ dir });
+
+    // Empty-store operations return empty collections/nulls cleanly.
+    expect(await store.listDatasets()).toEqual([]);
+    expect(await store.listRuns()).toEqual([]);
+    expect(await store.listScorers()).toEqual([]);
+    expect(await store.getScorer("missing")).toBeNull();
+    expect(await store.getCase("ds-empty", "case-1")).toBeNull();
+    expect(await store.listCaseResults("run-empty")).toEqual([]);
+    expect(await store.listHumanReviews("run-empty")).toEqual([]);
+    await expect(store.deleteCase("ds-empty", "case-1")).resolves.toBeUndefined();
+    await expect(store.deleteScorer("missing")).resolves.toBeUndefined();
+    await expect(store.deleteRun("run-empty")).resolves.toBeUndefined();
+    await expect(store.deleteDataset("ds-empty")).resolves.toBeUndefined();
+
+    // Invalid draft.id in upsertCases is rejected.
+    await expect(
+      store.upsertCases("ds-valid", [{ id: "../escape", input: { prompt: "bad" } }]),
+    ).rejects.toMatchObject({
+      name: "EvalEngineError",
+      code: "bad_request",
+      status: 400,
+    });
+
+    // listDatasets skips .cases.json sidecars and non-matching deletes are no-ops.
+    await store.saveDataset(makeDataset({ id: "ds-sidecar" }));
+    await store.upsertCases("ds-sidecar", [{ id: "c-1", input: { prompt: "hello" } }]);
+    expect((await store.listDatasets()).map((d) => d.id)).toEqual(["ds-sidecar"]);
+    await store.deleteCase("ds-sidecar", "c-does-not-exist");
+    expect((await store.listCases("ds-sidecar")).map((c) => c.id)).toEqual(["c-1"]);
+
+    await store.saveScorer(makeScorer({ id: "s-keep" }));
+    await store.deleteScorer("s-does-not-exist");
+    expect((await store.listScorers()).map((s) => s.id)).toEqual(["s-keep"]);
+  });
 });
 
 describe("pelen/eval/server targets", () => {
@@ -1005,6 +1071,136 @@ describe("pelen/eval/server targets", () => {
     expect(sanitizedOut.toolCalls).toEqual([{ name: "search", args: { q: "jazz" } }]);
   });
 
+  it("rejects malformed kind-specific artifacts and malformed toolCalls when normalizing target output", async () => {
+    const target = createPassthroughTarget({
+      id: "passthrough-strict-validation",
+      name: "Strict Artifact & ToolCall Validation",
+    });
+
+    const validArtifacts = [
+      { kind: "text", text: "hello" },
+      { kind: "image", url: "/img.png" },
+      { kind: "audio", url: "/clip.wav" },
+      { kind: "video", url: "/clip.mp4" },
+      { kind: "transition", transitionKind: "crossfade" },
+      { kind: "json", value: null },
+      {
+        kind: "trace",
+        spans: [
+          {
+            id: "sp-1",
+            name: "tool_exec",
+            parentId: "root",
+            kind: "tool",
+            startMs: 0,
+            durationMs: 12,
+            status: "ok",
+            attributes: { step: 1 },
+          },
+        ],
+      },
+    ];
+
+    const malformedArtifacts = [
+      { kind: "text" },
+      { kind: "text", text: 42 },
+      { kind: "image" },
+      { kind: "image", url: 123 },
+      { kind: "audio" },
+      { kind: "video", url: null },
+      { kind: "transition" },
+      { kind: "transition", transitionKind: "" },
+      { kind: "transition", transitionKind: 99 },
+      { kind: "json" },
+      { kind: "trace" },
+      { kind: "trace", spans: "not-an-array" },
+      { kind: "trace", spans: [null] },
+      { kind: "trace", spans: [{ id: "", name: "missing-id" }] },
+      { kind: "trace", spans: [{ id: "sp-bad", name: "" }] },
+      { kind: "trace", spans: [{ id: "sp-bad", name: "bad-parent", parentId: 123 }] },
+      { kind: "trace", spans: [{ id: "sp-bad", name: "bad-kind", kind: "unknown" }] },
+      { kind: "trace", spans: [{ id: "sp-bad", name: "bad-start", startMs: -1 }] },
+      { kind: "trace", spans: [{ id: "sp-bad", name: "bad-dur", durationMs: Number.NaN }] },
+      { kind: "trace", spans: [{ id: "sp-bad", name: "bad-status", status: "pending" }] },
+      { kind: "trace", spans: [{ id: "sp-bad", name: "bad-err", error: 123 }] },
+      { kind: "trace", spans: [{ id: "sp-bad", name: "bad-attrs", attributes: [] }] },
+    ];
+
+    const validToolCalls = [
+      { id: "tc-1", name: "lookup", args: { q: "jazz" }, ok: true },
+      { name: "ping", args: null, durationMs: 0 },
+      { name: "compute", args: [1, 2], ok: false, durationMs: 15.5 },
+    ];
+
+    const malformedToolCalls = [
+      { name: "", args: {} },
+      { name: 123, args: {} },
+      { name: "bad-id", id: 42, args: {} },
+      { name: "bad-ok", ok: "true", args: {} },
+      { name: "neg-duration", durationMs: -1, args: {} },
+      { name: "nan-duration", durationMs: Number.NaN, args: {} },
+      { name: "inf-duration", durationMs: Number.POSITIVE_INFINITY, args: {} },
+      { name: "str-duration", durationMs: "10", args: {} },
+      null,
+      "search",
+    ];
+
+    const out = await target.execute(
+      makeEvalCase({
+        input: {
+          variables: {
+            output: {
+              text: "checked",
+              artifacts: [...validArtifacts, ...malformedArtifacts],
+              toolCalls: [...validToolCalls, ...malformedToolCalls],
+            },
+          },
+        },
+      }),
+      makeTargetContext(),
+    );
+
+    expect(out.artifacts).toEqual(validArtifacts);
+    expect(out.toolCalls).toEqual(validToolCalls);
+
+    // When all artifacts/toolCalls are malformed, fallback artifacts are used and toolCalls is omitted.
+    const fallbackOut = await target.execute(
+      makeEvalCase({
+        input: {
+          artifacts: [{ kind: "text", text: "fallback-text" }],
+          variables: {
+            output: {
+              text: "only-malformed",
+              artifacts: [{ kind: "image" }, { kind: "json" }],
+              toolCalls: [{ name: "", args: {} }],
+            },
+          },
+        },
+      }),
+      makeTargetContext(),
+    );
+    expect(fallbackOut.artifacts).toEqual([{ kind: "text", text: "fallback-text" }]);
+    expect(fallbackOut.toolCalls).toBeUndefined();
+
+    // Empty arrays are preserved as empty arrays.
+    const emptyArraysOut = await target.execute(
+      makeEvalCase({
+        input: {
+          variables: {
+            output: {
+              text: "empty-arrays",
+              artifacts: [],
+              toolCalls: [],
+            },
+          },
+        },
+      }),
+      makeTargetContext(),
+    );
+    expect(emptyArraysOut.artifacts).toEqual([]);
+    expect(emptyArraysOut.toolCalls).toEqual([]);
+  });
+
   it("createRouterPromptTarget invokes router.complete and maps text, usage, costUsd, and route metadata", async () => {
     const completeMock = vi.fn<(request: CompletionRequest) => Promise<Completion>>(async () => ({
       route: { provider: "openai", model: "gpt-4o-mini" },
@@ -1055,6 +1251,124 @@ describe("pelen/eval/server targets", () => {
     expect(output.provider).toBe("openai");
     expect(output.model).toBe("gpt-4o-mini");
     expect(output.latencyMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("createRouterPromptTarget builds multi-turn input.messages, maps toolCalls/content_filter, and applies custom pricing", async () => {
+    const completeMock = vi.fn<(request: CompletionRequest) => Promise<Completion>>(async () => ({
+      route: { provider: "anthropic", model: "custom-model" },
+      text: "Filtered response",
+      toolCalls: [
+        { id: "call-1", name: "search_tracks", arguments: '{"genre":"jazz"}' },
+        { id: "call-2", name: "raw_call", arguments: "{invalid-json" },
+      ],
+      finishReason: "content_filter",
+      usage: {
+        inputTokens: 1_000_000,
+        outputTokens: 500_000,
+        cachedInputTokens: 200_000,
+        totalTokens: 1_500_000,
+      },
+    }));
+
+    const target = createRouterPromptTarget({
+      id: "router-advanced",
+      name: "Router Advanced",
+      router: { complete: completeMock },
+      systemPrompt: "Default system prompt",
+      fallback: false,
+      pricing: {
+        "custom-model": {
+          inputPerMillionUsd: 2,
+          outputPerMillionUsd: 4,
+          cachedInputPerMillionUsd: 0.5,
+        },
+      },
+    });
+
+    // Multi-turn messages without leading system message: prepends systemPrompt and appends prompt.
+    const multiTurnCase = makeEvalCase({
+      input: {
+        prompt: "Final follow-up",
+        messages: [
+          { role: "user", content: "Find jazz" },
+          { role: "assistant", content: "Calling search..." },
+          { role: "tool", content: '{"hits":2}' },
+        ],
+      },
+    });
+
+    const out1 = await target.execute(multiTurnCase, makeTargetContext());
+    expect(completeMock.mock.calls[0]![0].fallback).toBe(false);
+    expect(completeMock.mock.calls[0]![0].messages).toEqual([
+      { role: "system", content: "Default system prompt" },
+      { role: "user", content: "Find jazz" },
+      { role: "assistant", content: "Calling search..." },
+      { role: "tool", toolCallId: "eval-tool", content: '{"hits":2}' },
+      { role: "user", content: "Final follow-up" },
+    ]);
+    expect(out1.refused).toBe(true);
+    expect(out1.toolCalls).toEqual([
+      { id: "call-1", name: "search_tracks", args: { genre: "jazz" } },
+      { id: "call-2", name: "raw_call", args: "{invalid-json" },
+    ]);
+    // 800k uncached * $2/M ($1.60) + 200k cached * $0.5/M ($0.10) + 500k output * $4/M ($2.00) = $3.70
+    expect(out1.costUsd).toBeCloseTo(3.7, 6);
+
+    // Leading system message in input.messages suppresses default systemPrompt; no prompt omits trailing user message.
+    completeMock.mockResolvedValueOnce({
+      route: { provider: "anthropic", model: "custom-model" },
+      text: "Direct answer",
+      toolCalls: [],
+      finishReason: "stop",
+    });
+    const leadingSystemCase = makeEvalCase({
+      input: {
+        messages: [
+          { role: "system", content: "Explicit system" },
+          { role: "user", content: "Hello" },
+        ],
+      },
+    });
+    const out2 = await target.execute(leadingSystemCase, makeTargetContext());
+    expect(completeMock.mock.calls[1]![0].messages).toEqual([
+      { role: "system", content: "Explicit system" },
+      { role: "user", content: "Hello" },
+    ]);
+    expect(out2.refused).toBeUndefined();
+    expect(out2.toolCalls).toBeUndefined();
+    expect(out2.inputTokens).toBeUndefined();
+    expect(out2.outputTokens).toBeUndefined();
+    expect(out2.costUsd).toBeUndefined();
+
+    // Custom buildMessages override + empty prompt fallback on default target without systemPrompt.
+    const minimalTarget = createRouterPromptTarget({
+      id: "router-minimal",
+      name: "Router Minimal",
+      router: { complete: completeMock },
+    });
+    completeMock.mockResolvedValueOnce({
+      route: { provider: "openai", model: "gpt-4o-mini" },
+      text: "Empty input reply",
+      toolCalls: [],
+      finishReason: "stop",
+    });
+    await minimalTarget.execute(makeEvalCase({ input: {} }), makeTargetContext());
+    expect(completeMock.mock.calls[2]![0].messages).toEqual([{ role: "user", content: "" }]);
+
+    const customBuilderTarget = createRouterPromptTarget({
+      id: "router-custom-builder",
+      name: "Router Custom Builder",
+      router: { complete: completeMock },
+      buildMessages: (_c, ctx) => [{ role: "user", content: `case:${ctx.caseId}` }],
+    });
+    completeMock.mockResolvedValueOnce({
+      route: { provider: "openai", model: "gpt-4o-mini" },
+      text: "Custom reply",
+      toolCalls: [],
+      finishReason: "stop",
+    });
+    await customBuilderTarget.execute(makeEvalCase(), makeTargetContext({ caseId: "case-99" }));
+    expect(completeMock.mock.calls[3]![0].messages).toEqual([{ role: "user", content: "case:case-99" }]);
   });
 
   it("createStructuredTarget invokes router.completeObject and emits EvalJsonArtifact, serialized text, and usage", async () => {
@@ -1189,6 +1503,183 @@ describe("pelen/eval/server targets", () => {
     await expect(target.execute(makeEvalCase(), makeTargetContext())).rejects.toThrow(
       /Schema validation failed for "StrictResult"/,
     );
+  });
+
+  it("createStructuredTarget supports ZodLikeSchema, validator functions, undefined schema, and rejects invalid outputs", async () => {
+    const makeRouterWithPayload = (rawPayload: unknown) => {
+      const completeObjectMock = vi.fn(
+        async <T,>(request: StructuredRequest<T>): Promise<StructuredCompletion<T>> => {
+          const validated = await request.schema.validate(rawPayload);
+          return {
+            value: validated,
+            mode: "json_schema",
+            completion: {
+              route: { provider: "openai", model: "gpt-4o-mini" },
+              text: JSON.stringify(validated),
+              toolCalls: [],
+              finishReason: "stop",
+            },
+          };
+        },
+      );
+      return {
+        completeObjectMock,
+        router: { completeObject: completeObjectMock as Router["completeObject"] },
+      };
+    };
+
+    // 1. ZodLikeSchema success and failure
+    const zodLike: ZodLikeSchema<{ tag: string }> = {
+      safeParse(input: unknown) {
+        if (
+          typeof input === "object" &&
+          input !== null &&
+          typeof (input as { tag?: unknown }).tag === "string"
+        ) {
+          return { success: true, data: { tag: (input as { tag: string }).tag } };
+        }
+        return { success: false, error: new Error("Invalid tag") };
+      },
+    };
+
+    const zodOk = makeRouterWithPayload({ tag: "jazz" });
+    const zodTargetOk = createStructuredTarget({
+      id: "struct-zod-ok",
+      name: "Zod OK",
+      router: zodOk.router,
+      schemaName: "TagSchema",
+      jsonSchema: { type: "object" },
+      schema: zodLike,
+      modes: ["json_schema"],
+      temperature: 0,
+      maxTokens: 64,
+      fallback: false,
+      buildMessages: () => [{ role: "user", content: "classify" }],
+    });
+    const outZod = await zodTargetOk.execute(makeEvalCase(), makeTargetContext());
+    expect(outZod.json).toEqual({ tag: "jazz" });
+    expect(zodOk.completeObjectMock.mock.calls[0]![0].modes).toEqual(["json_schema"]);
+    expect(zodOk.completeObjectMock.mock.calls[0]![0].temperature).toBe(0);
+    expect(zodOk.completeObjectMock.mock.calls[0]![0].maxTokens).toBe(64);
+    expect(zodOk.completeObjectMock.mock.calls[0]![0].fallback).toBe(false);
+
+    const zodBad = makeRouterWithPayload({ tag: 123 });
+    const zodTargetBad = createStructuredTarget({
+      id: "struct-zod-bad",
+      name: "Zod Bad",
+      router: zodBad.router,
+      schemaName: "TagSchema",
+      jsonSchema: { type: "object" },
+      schema: zodLike,
+    });
+    await expect(zodTargetBad.execute(makeEvalCase(), makeTargetContext())).rejects.toThrow(
+      /Schema validation failed for "TagSchema"/,
+    );
+
+    // 2. Validator function success and failure
+    const fnValidator = (value: unknown): { score: number } => {
+      if (
+        typeof value === "object" &&
+        value !== null &&
+        typeof (value as { score?: unknown }).score === "number"
+      ) {
+        return { score: (value as { score: number }).score };
+      }
+      throw new Error("Expected numeric score");
+    };
+
+    const fnOk = makeRouterWithPayload({ score: 0.9 });
+    const fnTargetOk = createStructuredTarget({
+      id: "struct-fn-ok",
+      name: "Fn OK",
+      router: fnOk.router,
+      schemaName: "ScoreSchema",
+      jsonSchema: { type: "object" },
+      schema: fnValidator,
+    });
+    const outFn = await fnTargetOk.execute(makeEvalCase(), makeTargetContext());
+    expect(outFn.json).toEqual({ score: 0.9 });
+
+    const fnBad = makeRouterWithPayload({ score: "high" });
+    const fnTargetBad = createStructuredTarget({
+      id: "struct-fn-bad",
+      name: "Fn Bad",
+      router: fnBad.router,
+      schemaName: "ScoreSchema",
+      jsonSchema: { type: "object" },
+      schema: fnValidator,
+    });
+    await expect(fnTargetBad.execute(makeEvalCase(), makeTargetContext())).rejects.toThrow(
+      /Expected numeric score/,
+    );
+
+    // 3. No schema provided passes value through directly
+    const noSchema = makeRouterWithPayload({ raw: true });
+    const noSchemaTarget = createStructuredTarget({
+      id: "struct-none",
+      name: "No Schema",
+      router: noSchema.router,
+      schemaName: "RawSchema",
+      jsonSchema: { type: "object" },
+    });
+    const outNone = await noSchemaTarget.execute(makeEvalCase(), makeTargetContext());
+    expect(outNone.json).toEqual({ raw: true });
+  });
+
+  it("createPassthroughTarget handles primitive outputs, empty cases, and full envelope metadata", async () => {
+    const target = createPassthroughTarget({
+      id: "passthrough-misc",
+      name: "Passthrough Misc",
+      metadata: { source: "offline" },
+    });
+    expect(target.descriptor.metadata).toEqual({ source: "offline" });
+
+    // Non-string primitive variables.output -> json
+    const numOut = await target.execute(
+      makeEvalCase({
+        input: {
+          variables: { output: 42 },
+          artifacts: [{ kind: "text", text: "note" }],
+        },
+      }),
+      makeTargetContext(),
+    );
+    expect(numOut.json).toBe(42);
+    expect(numOut.artifacts).toEqual([{ kind: "text", text: "note" }]);
+
+    // Empty case with neither output nor artifacts
+    const emptyOut = await target.execute(makeEvalCase({ input: {} }), makeTargetContext());
+    expect(emptyOut.text).toBeUndefined();
+    expect(emptyOut.json).toBeUndefined();
+    expect(emptyOut.artifacts).toBeUndefined();
+    expect(emptyOut.latencyMs).toBeGreaterThanOrEqual(0);
+
+    // Envelope with provider, model, metadata, json, and non-array artifacts/toolCalls
+    const fullOut = await target.execute(
+      makeEvalCase({
+        input: {
+          artifacts: [{ kind: "text", text: "kept-fallback" }],
+          variables: {
+            output: {
+              text: "hello",
+              json: { nested: true },
+              provider: "openai",
+              model: "gpt-4o-mini",
+              metadata: { traceId: "t-1" },
+              artifacts: "not-an-array",
+              toolCalls: "not-an-array",
+            },
+          },
+        },
+      }),
+      makeTargetContext(),
+    );
+    expect(fullOut.json).toEqual({ nested: true });
+    expect(fullOut.provider).toBe("openai");
+    expect(fullOut.model).toBe("gpt-4o-mini");
+    expect(fullOut.metadata).toEqual({ traceId: "t-1" });
+    expect(fullOut.artifacts).toEqual([{ kind: "text", text: "kept-fallback" }]);
+    expect(fullOut.toolCalls).toBeUndefined();
   });
 
   it("createHttpTarget sends POST JSON, parses EvalTargetOutput, enforces abort/timeout, and sanitizes non-2xx errors", async () => {
@@ -1490,6 +1981,204 @@ describe("pelen/eval/server targets", () => {
       retryable: false,
     });
   });
+
+  it("createHttpTarget handles content-length fast-reject, non-stream fallback, network failure, non-object JSON, and body abort", async () => {
+    const evalCase = makeEvalCase();
+
+    // 1. content-length header fast-rejects before reading stream and cancels body
+    const cancelSpy = vi.fn(async () => undefined);
+    const contentLengthTarget = createHttpTarget({
+      id: "http-content-length",
+      name: "Content-Length Target",
+      url: "https://eval-target.example.com/v1/cl",
+      maxResponseBytes: 32,
+      fetch: vi.fn<typeof globalThis.fetch>(async () => {
+        const fakeResponse = {
+          ok: true,
+          status: 200,
+          headers: new Headers({ "content-length": "1024" }),
+          body: { cancel: cancelSpy },
+        };
+        return fakeResponse as unknown as Response;
+      }),
+    });
+    await expect(contentLengthTarget.execute(evalCase, makeTargetContext())).rejects.toMatchObject({
+      name: "EvalEngineError",
+      code: "payload_too_large",
+      status: 413,
+      retryable: false,
+    });
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+
+    // 2. Non-stream response fallback (body: null -> response.text()) both within and over maxResponseBytes
+    const nonStreamOkTarget = createHttpTarget({
+      id: "http-nonstream-ok",
+      name: "Non-Stream OK Target",
+      url: "https://eval-target.example.com/v1/nonstream-ok",
+      headers: { "content-type": "application/json; charset=utf-8" },
+      maxResponseBytes: 128,
+      fetch: vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+        expect(new Headers(init?.headers).get("content-type")).toBe(
+          "application/json; charset=utf-8",
+        );
+        expect(JSON.parse(String(init?.body))).toMatchObject({
+          externalId: "ext-1",
+          targetParams: { temperature: 0.1 },
+        });
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          body: null,
+          text: async () => JSON.stringify({ text: "fallback-text" }),
+        } as unknown as Response;
+      }),
+    });
+    const nonStreamOut = await nonStreamOkTarget.execute(
+      evalCase,
+      makeTargetContext({ targetParams: { temperature: 0.1 } }),
+    );
+    expect(nonStreamOut.text).toBe("fallback-text");
+
+    const nonStreamTooLargeTarget = createHttpTarget({
+      id: "http-nonstream-big",
+      name: "Non-Stream Big Target",
+      url: "https://eval-target.example.com/v1/nonstream-big",
+      maxResponseBytes: 16,
+      fetch: vi.fn<typeof globalThis.fetch>(async () => ({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        body: null,
+        text: async () => JSON.stringify({ text: "exceeds-16-bytes-limit" }),
+      }) as unknown as Response),
+    });
+    await expect(
+      nonStreamTooLargeTarget.execute(evalCase, makeTargetContext()),
+    ).rejects.toMatchObject({
+      name: "EvalEngineError",
+      code: "payload_too_large",
+      status: 413,
+      retryable: false,
+    });
+
+    // 3. Network failure (fetch throws non-abort error) -> 502 internal retryable
+    const networkFailTarget = createHttpTarget({
+      id: "http-network-fail",
+      name: "Network Fail Target",
+      url: "https://eval-target.example.com/v1/netfail",
+      fetch: vi.fn<typeof globalThis.fetch>(async () => {
+        throw new TypeError("fetch failed: ECONNREFUSED");
+      }),
+    });
+    await expect(networkFailTarget.execute(evalCase, makeTargetContext())).rejects.toMatchObject({
+      name: "EvalEngineError",
+      code: "internal",
+      status: 502,
+      retryable: true,
+    });
+
+    // 4. Non-object JSON response (array / primitive) -> 502 internal non-retryable
+    for (const nonObjectJson of ["[1,2,3]", '"plain-string"', "null"]) {
+      const nonObjectTarget = createHttpTarget({
+        id: "http-non-object",
+        name: "Non-Object JSON Target",
+        url: "https://eval-target.example.com/v1/non-obj",
+        fetch: vi.fn<typeof globalThis.fetch>(
+          async () => new Response(nonObjectJson, { status: 200 }),
+        ),
+      });
+      await expect(nonObjectTarget.execute(evalCase, makeTargetContext())).rejects.toMatchObject({
+        name: "EvalEngineError",
+        code: "internal",
+        status: 502,
+        retryable: false,
+      });
+    }
+
+    // 5. Body read aborts: caller abort, timeout during body read, and generic stream error
+    const bodyAbortController = new AbortController();
+    const bodyCallerAbortTarget = createHttpTarget({
+      id: "http-body-cancel",
+      name: "Body Cancel Target",
+      url: "https://eval-target.example.com/v1/body-cancel",
+      fetch: vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+        const stream = new ReadableStream<Uint8Array>({
+          pull() {
+            return new Promise((_resolve, reject) => {
+              init?.signal?.addEventListener(
+                "abort",
+                () => reject(new DOMException("Aborted", "AbortError")),
+                { once: true },
+              );
+              bodyAbortController.abort();
+            });
+          },
+        });
+        return new Response(stream, { status: 200 });
+      }),
+    });
+    await expect(
+      bodyCallerAbortTarget.execute(
+        evalCase,
+        makeTargetContext({ signal: bodyAbortController.signal }),
+      ),
+    ).rejects.toMatchObject({
+      name: "EvalEngineError",
+      code: "cancelled",
+      status: 499,
+      retryable: false,
+    });
+
+    const bodyTimeoutTarget = createHttpTarget({
+      id: "http-body-timeout",
+      name: "Body Timeout Target",
+      url: "https://eval-target.example.com/v1/body-timeout",
+      timeoutMs: 20,
+      fetch: vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+        const stream = new ReadableStream<Uint8Array>({
+          pull() {
+            return new Promise((_resolve, reject) => {
+              init?.signal?.addEventListener(
+                "abort",
+                () => reject(new DOMException("Timed out", "TimeoutError")),
+                { once: true },
+              );
+            });
+          },
+        });
+        return new Response(stream, { status: 200 });
+      }),
+    });
+    await expect(bodyTimeoutTarget.execute(evalCase, makeTargetContext())).rejects.toMatchObject({
+      name: "EvalEngineError",
+      code: "timeout",
+      status: 504,
+      retryable: true,
+    });
+
+    const bodyStreamErrorTarget = createHttpTarget({
+      id: "http-body-stream-err",
+      name: "Body Stream Error Target",
+      url: "https://eval-target.example.com/v1/body-err",
+      fetch: vi.fn<typeof globalThis.fetch>(async () => {
+        const stream = new ReadableStream<Uint8Array>({
+          pull() {
+            return Promise.reject(new Error("socket reset"));
+          },
+        });
+        return new Response(stream, { status: 200 });
+      }),
+    });
+    await expect(
+      bodyStreamErrorTarget.execute(evalCase, makeTargetContext()),
+    ).rejects.toMatchObject({
+      name: "EvalEngineError",
+      code: "internal",
+      status: 502,
+      retryable: true,
+    });
+  });
 });
 
 describe("pelen/eval/server ingestion adapters", () => {
@@ -1692,5 +2381,49 @@ describe("pelen/eval/server ingestion adapters", () => {
       status: 499,
     });
     expect(mapRecord).not.toHaveBeenCalled();
+
+    // JSONL adapter honors pre-aborted signal and rejects non-string input.
+    const jsonlAdapter = createJsonlIngestionAdapter({ description: "JSONL desc" });
+    await expect(jsonlAdapter.ingest("{}", { signal: aborted.signal })).rejects.toMatchObject({
+      name: "EvalEngineError",
+      code: "cancelled",
+      status: 499,
+    });
+    await expect(jsonlAdapter.ingest(123 as never, {})).rejects.toMatchObject({
+      name: "EvalEngineError",
+      code: "bad_request",
+      status: 400,
+    });
+
+    // Record mapper aborts mid-iteration and rejects blank mapped externalId.
+    const midAbort = new AbortController();
+    const abortingMapper = createRecordMapperAdapter({
+      id: "mid-abort-mapper",
+      name: "Mid Abort Mapper",
+      mapRecord: (record: { id: string }, index) => {
+        if (index === 0) {
+          midAbort.abort();
+        }
+        return { externalId: record.id, input: { prompt: record.id } };
+      },
+    });
+    await expect(
+      abortingMapper.ingest([{ id: "first" }, { id: "second" }], { signal: midAbort.signal }),
+    ).rejects.toMatchObject({
+      name: "EvalEngineError",
+      code: "cancelled",
+      status: 499,
+    });
+
+    const blankExternalIdMapper = createRecordMapperAdapter({
+      id: "blank-id-mapper",
+      name: "Blank ID Mapper",
+      mapRecord: () => ({ externalId: "   ", input: { prompt: "invalid" } }),
+    });
+    await expect(blankExternalIdMapper.ingest([1], {})).rejects.toMatchObject({
+      name: "EvalEngineError",
+      code: "bad_request",
+      status: 400,
+    });
   });
 });

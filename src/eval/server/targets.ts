@@ -13,14 +13,16 @@ import {
   type StructuredSchema,
   type ZodLikeSchema,
 } from "../../ai/index.js";
-import type {
-  EvalArtifact,
-  EvalCase,
-  EvalJsonArtifact,
-  EvalModality,
-  EvalTargetDescriptor,
-  EvalTargetOutput,
-  EvalTargetToolCall,
+import {
+  isEvalArtifact,
+  isEvalTargetToolCall,
+  type EvalArtifact,
+  type EvalCase,
+  type EvalJsonArtifact,
+  type EvalModality,
+  type EvalTargetDescriptor,
+  type EvalTargetOutput,
+  type EvalTargetToolCall,
 } from "../index.js";
 import { EvalEngineError } from "./errors.js";
 
@@ -198,30 +200,8 @@ const TARGET_OUTPUT_KEYS: ReadonlySet<string> = new Set([
   "metadata",
 ]);
 
-const VALID_ARTIFACT_KINDS: ReadonlySet<EvalModality> = new Set([
-  "text",
-  "image",
-  "audio",
-  "video",
-  "transition",
-  "json",
-  "trace",
-]);
-
 function isNonNegativeFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
-}
-
-function isEvalArtifact(value: unknown): value is EvalArtifact {
-  return (
-    isRecord(value) &&
-    typeof value.kind === "string" &&
-    VALID_ARTIFACT_KINDS.has(value.kind as EvalModality)
-  );
-}
-
-function isEvalTargetToolCall(value: unknown): value is EvalTargetToolCall {
-  return isRecord(value) && typeof value.name === "string";
 }
 
 function normalizeArtifacts(

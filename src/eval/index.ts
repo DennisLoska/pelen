@@ -55,7 +55,9 @@ export {
   encodeEvalSSE,
   EVAL_PROTOCOL_HEADER,
   EVAL_PROTOCOL_VERSION,
+  isEvalArtifact,
   isEvalEvent,
+  isEvalTargetToolCall,
   type EvalSSEParser,
   type EvalSSEParserOptions,
 } from "./protocol.js";
