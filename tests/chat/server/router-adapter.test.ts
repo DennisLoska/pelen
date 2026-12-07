@@ -58,3 +58,43 @@ it.each([
   const requestInit = upstream.mock.calls[0]?.[1] as RequestInit | undefined;
   expect(JSON.parse(String(requestInit?.body)).messages[1].content).toContainEqual(expect.objectContaining({ type: "tool_use", input: expected }));
 });
+
+it.each([false, true])("keeps attachment-only turns valid through Anthropic (history replay: %s)", async (replay) => {
+  const route = { provider: "anthropic", model: "claude-test" };
+  const upstream = vi.fn<typeof fetch>(async (_input, init) => {
+    const body = JSON.parse(String(init?.body));
+    if (body.messages.some((message: { role: string; content: unknown }) => message.role === "user" && message.content === "")) {
+      return new Response(JSON.stringify({ error: { type: "invalid_request_error", message: "empty content" } }), { status: 400 });
+    }
+    return new Response(JSON.stringify({
+      id: "msg", type: "message", role: "assistant", model: route.model,
+      content: [{ type: "text", text: "done" }], stop_reason: "end_turn",
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }), { headers: { "content-type": "application/json" } });
+  });
+  const transport = new AnthropicMessagesTransport({ apiKey: "test", baseURL: "https://provider.invalid", fetch: upstream });
+  const signal = new AbortController().signal;
+  const router = {
+    async *stream(request: CompletionRequest) {
+      const completion = await transport.complete({ request, route, signal, headers: {} });
+      yield { type: "text-delta", text: completion.text };
+    },
+  } as unknown as Router;
+  const attachment = { id: "private-id", name: "notes.pdf", mimeType: "application/pdf", size: 512, url: "https://private.invalid/file", secret: "private-field" };
+  const user = { id: "u", role: "user" as const, content: "", createdAt: 0, attachments: [attachment] };
+  const messages = replay ? [
+    user,
+    { id: "a", role: "assistant" as const, content: "previous reply", createdAt: 1 },
+    { id: "u2", role: "user" as const, content: "review", createdAt: 2, attachments: [attachment] },
+  ] : [user];
+  const result = await defaultRouterStreamAdapter({ router, messages, tools: [], signal, onText: () => {}, onReasoning: () => {} });
+  expect(result.text).toBe("done");
+  expect(upstream).toHaveBeenCalledOnce();
+  const body = String(upstream.mock.calls[0]?.[1]?.body);
+  const wire = JSON.parse(body);
+  expect(wire.messages[0].content).toBe("[Attachments: notes.pdf (application/pdf, 512 B)]");
+  if (replay) expect(wire.messages[2].content).toBe("review\n\n[Attachments: notes.pdf (application/pdf, 512 B)]");
+  expect(body).not.toContain(attachment.url);
+  expect(body).not.toContain(attachment.secret);
+  expect(body).not.toContain(attachment.id);
+});

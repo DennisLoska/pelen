@@ -100,6 +100,23 @@ describe("ChatPanel", () => {
     });
   });
 
+  it("routes suggestion submissions through onSend with ready attachments", async () => {
+    const user = userEvent.setup();
+    const chat = makeChat();
+    const sendSpy = vi.spyOn(chat, "send");
+    const onSend = vi.fn();
+    render(() => <ChatPanel chat={chat} onSend={onSend} suggestions={["Summarize"]}
+      composer={{ attachments: [
+        { id: "r1", name: "notes.md", size: 128, mimeType: "text/markdown", status: "ready", previewUrl: "blob:private" },
+        { id: "r2", name: "pending.md", size: 256, mimeType: "text/markdown", status: "uploading" },
+      ] }} />);
+    await user.click(screen.getByRole("button", { name: "Summarize" }));
+    expect(onSend).toHaveBeenCalledExactlyOnceWith("Summarize", [
+      { id: "r1", name: "notes.md", mimeType: "text/markdown", size: 128 },
+    ]);
+    expect(sendSpy).not.toHaveBeenCalled();
+  });
+
   it("invokes custom onSend with text and ready attachment refs instead of calling chat.send directly", async () => {
     const user = userEvent.setup();
     const chat = makeChat();

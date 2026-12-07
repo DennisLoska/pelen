@@ -25,6 +25,41 @@ describe("AiSettingsPanel active model", () => {
     expect(within(alert).getByRole("time")).toHaveAttribute("datetime", "2026-12-06T21:00:00.000Z");
   });
 
+  it.each(["ready", "cooldown"] as const)("uses the pinned route's %s status instead of its provider default", (state) => {
+    const cooldownUntil = "2026-12-06T21:00:00.000Z";
+    const effective = { provider: "openai", model: "gpt-healthy" };
+    const snapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot, effective, override: effective,
+      providers: [{ id: "openai", state: state === "ready" ? "cooldown" : "ready" }],
+      effectiveStatus: state === "ready" ? { state } : { state, cooldownUntil },
+    };
+    render(() => <AiSettingsPanel snapshot={snapshot} />);
+    if (state === "ready") expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    else {
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent("currently unavailable");
+      expect(within(alert).getByRole("time")).toHaveAttribute("datetime", cooldownUntil);
+    }
+  });
+
+  it("shows the cooldown timestamp for an unavailable pinned route with no effective model", () => {
+    const cooldownUntil = "2026-12-06T21:00:00.000Z";
+    const snapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot, effective: null, effectiveStatus: { state: "cooldown", cooldownUntil },
+    };
+    render(() => <AiSettingsPanel snapshot={snapshot} />);
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("currently unavailable");
+    expect(within(alert).getByRole("time")).toHaveAttribute("datetime", cooldownUntil);
+  });
+
+  it("accepts the route-specific status in an endpoint JSON response", async () => {
+    const snapshot: AiSettingsSnapshot = { ...overrideSnapshot, effectiveStatus: { state: "ready" } };
+    render(() => <AiSettingsPanel endpoint="/api/ai/settings" fetch={async () => Response.json(snapshot)} />);
+    expect(await screen.findByText("Model Override")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("warns when there is no effective model", () => {
     const snapshot = { ...defaultsSnapshot, effective: null };
     render(() => <AiSettingsPanel snapshot={snapshot} />);
@@ -399,6 +434,11 @@ describe("createAiSettings edge cases", () => {
   it("rejects malformed nested provider, catalog, quickPick, override, ladder, and timestamp payloads without corrupting snapshot", async () => {
     const invalidPayloads: unknown[] = [
       { ...defaultsSnapshot, updatedAt: "not-a-date" },
+      { ...defaultsSnapshot, effectiveStatus: null },
+      { ...defaultsSnapshot, effectiveStatus: [] },
+      { ...defaultsSnapshot, effectiveStatus: { state: "unknown" } },
+      { ...defaultsSnapshot, effectiveStatus: { state: "cooldown", cooldownUntil: "2026-02-30T00:00:00Z" } },
+      { ...defaultsSnapshot, effectiveStatus: Object.assign(new Date(), { state: "ready" }) },
       { ...defaultsSnapshot, effective: { provider: "", model: "claude-x" } },
       { ...defaultsSnapshot, override: { provider: "openai", model: "   " } },
       { ...defaultsSnapshot, ladder: ["anthropic", 42] },

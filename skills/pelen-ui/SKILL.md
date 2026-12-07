@@ -127,7 +127,7 @@ export function WorkspaceApp() {
 - Hide `<ChatLauncher hidden={isFullChatRoute()} ... />` on dedicated full-page chat routes so users do not see duplicate chat entrypoints.
 - Pass your router's link component via the `link` prop (`ShellLink`) on `<AppShell>` and `<ChatSidebar>` for client-side navigation.
 - Mount `<Toaster />` once near the application root when calling `toast(...)`.
-- Compose `<ChatComposer>` through `ChatPanel`'s `composer` prop when you need file attachment (`onAttach`) or microphone (`voice` / `micSlot`) hooks without rebuilding the thread layout.
+- Compose `<ChatComposer>` through `ChatPanel`'s `composer` prop when you need file attachment (`onAttach`) or microphone (`voice` / `micSlot`) hooks without rebuilding the thread layout. Both composer submits and suggestion chips use `ChatPanel.onSend` (when supplied) and forward ready attachment refs.
 
 ## Anti-patterns
 

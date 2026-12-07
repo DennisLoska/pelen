@@ -134,6 +134,8 @@ export interface AiProviderStatus {
 export interface AiSettingsSnapshot {
   source: "override" | "defaults";
   effective: AiModelOverride | null;
+  /** Availability of the effective route, or the pinned route when unavailable. */
+  effectiveStatus?: Pick<AiProviderStatus, "state" | "cooldownUntil">;
   override: AiModelOverride | null;
   ladder: string[];
   providers: AiProviderStatus[];

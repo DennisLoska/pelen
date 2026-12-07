@@ -10,7 +10,6 @@ import {
 } from "solid-js";
 import type {
   AiModelOverride,
-  AiProviderStatus,
   AiSettingsSnapshot,
 } from "../../chat/index.js";
 import { cn } from "../cn.js";
@@ -221,19 +220,16 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
       <Switch>
         <Match when={activeSnapshot()}>
           {(snap) => {
-            const effectiveProvider = (): AiProviderStatus | undefined => {
-              const effective = snap().effective;
-              if (!effective) {
-                return undefined;
-              }
-              return snap().providers.find((provider) => provider.id === effective.provider);
-            };
+            const effectiveStatus = (): AiSettingsSnapshot["effectiveStatus"] =>
+              snap().effectiveStatus ?? (snap().effective
+                ? snap().providers.find((provider) => provider.id === snap().effective?.provider)
+                : undefined);
 
             const isEffectiveUnavailable = (): boolean => {
               if (snap().effective === null) {
                 return true;
               }
-              const provider = effectiveProvider();
+              const provider = effectiveStatus();
               return provider !== undefined && provider.state !== "ready";
             };
 
@@ -299,11 +295,11 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
                         <AlertTitle>Active model unavailable</AlertTitle>
                         <AlertDescription>
                           <Show
-                            when={snap().effective !== null}
+                            when={snap().effective !== null || effectiveStatus() !== undefined}
                             fallback="No active model is configured and the effective route is currently unavailable."
                           >
-                            The active provider is currently unavailable
-                            <Show when={effectiveProvider()?.cooldownUntil}>
+                            The active model is currently unavailable
+                            <Show when={effectiveStatus()?.cooldownUntil}>
                               {(until) => (
                                 <>
                                   {" until "}

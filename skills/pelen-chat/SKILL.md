@@ -151,7 +151,8 @@ export const handleAiSettings = createAiSettingsHandler({
 - Implement `ChatSessionStore<Ctx>` (`create`, `load`, `append`, `truncate`, `list`, plus optional `principal`) to back sessions with your own database while scoping every read/write to the authorized principal.
 - Guard `createAiSettingsHandler` with `authorize` (for example, an authenticated user or admin check) and persist overrides per authenticated principal in durable storage rather than a shared process-level variable.
 - Use `onError` on `createChatHandler` for server-side observability; client responses are automatically sanitized via `toChatError` / `SAFE_CHAT_ERROR_MESSAGES`.
-- Pass `route: (ctx) => getOverride(ctx)` into `createChatHandler` to connect saved AI Settings overrides directly to chat turns.
+- Pass `route: (ctx) => getOverride(ctx)` into `createChatHandler` to connect saved AI Settings overrides directly to chat turns. Read the optional snapshot `effectiveStatus` for the effective or unavailable pinned route’s own quota scope, not the provider default model’s status.
+- Attachment references are metadata only: the default router adapter includes filename, MIME type, and byte size in user model input; it never fetches attachment URLs.
 - Keep `maxToolSteps` bounded so tool loops always terminate cleanly with `finishReason: "tool_limit"`.
 
 ## Anti-patterns

@@ -81,6 +81,51 @@ describe("SSE chat transport", () => {
     }
   });
 
+  it.each([true, false])("honors sanitized JSON conflict retryable=%s", async (retryable) => {
+    const transport = sseTransport({
+      url: "/chat",
+      fetch: async () => response(409, JSON.stringify({ error: { code: "bad_request", message: "private-server-error", retryable } }), { "content-type": "application/json" }),
+    });
+    expect(await collect(transport(request, new AbortController().signal))).toEqual([{
+      type: "error", code: "bad_request", retryable,
+      message: retryable ? "Another message is currently being processed. Please try again." : "That message can no longer be regenerated.",
+    }]);
+  });
+
+  it("cancels oversized JSON conflicts and keeps the safe retryable fallback", async () => {
+    const cancel = vi.fn();
+    const transport = sseTransport({
+      url: "/chat",
+      fetch: async () => new Response(new ReadableStream({
+        pull(controller) { controller.enqueue(encoder.encode(" ".repeat(4097))); },
+        cancel,
+      }), { status: 409, headers: { "content-type": "application/json" } }),
+    });
+    expect(await collect(transport(request, new AbortController().signal))).toMatchObject([{ type: "error", code: "bad_request", retryable: true }]);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it.each(["{", "null", '{"error":{"retryable":"false"}}'])("keeps malformed JSON conflict %s retryable", async (body) => {
+    const transport = sseTransport({
+      url: "/chat", fetch: async () => response(409, body, { "content-type": "application/json" }),
+    });
+    expect(await collect(transport(request, new AbortController().signal))).toMatchObject([{ type: "error", code: "bad_request", retryable: true }]);
+  });
+
+  it("cancels a pending conflict body on abort", async () => {
+    const controller = new AbortController();
+    const cancel = vi.fn();
+    const transport = sseTransport({
+      url: "/chat",
+      fetch: async () => new Response(new ReadableStream({
+        pull() { controller.abort(); },
+        cancel,
+      }), { status: 409, headers: { "content-type": "application/json" } }),
+    });
+    expect(await collect(transport(request, controller.signal))).toEqual([{ type: "aborted" }]);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it("allows a retry after an HTTP 409 conflict", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(response(409))

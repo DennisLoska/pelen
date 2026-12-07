@@ -28,7 +28,7 @@ export interface ChatPanelProps {
   /** Props forwarded to the {@link ChatComposer}. */
   composer?: Omit<ChatComposerProps, "onSend" | "onStop" | "streaming">;
   /**
-   * Optional submit handler invoked instead of `chat.send` when the composer submits.
+   * Optional submit handler invoked instead of `chat.send` when the composer or a suggestion submits.
    * Receives trimmed text and any ready attachment refs from `composer.attachments`.
    */
   onSend?: (text: string, attachments?: ChatAttachmentRef[]) => void | Promise<void>;
@@ -77,7 +77,7 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
               <li>
                 <button
                   type="button"
-                  onClick={() => void chat().send(suggestion)}
+                  onClick={() => handleSend(suggestion)}
                   class="rounded-full border border-border bg-background px-3 py-1.5 text-sm text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   {suggestion}
@@ -103,7 +103,11 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
       void props.onSend(text, attachments);
       return;
     }
-    void chat().send(text, attachments);
+    if (attachments === undefined) {
+      void chat().send(text);
+    } else {
+      void chat().send(text, attachments);
+    }
   };
 
   return (

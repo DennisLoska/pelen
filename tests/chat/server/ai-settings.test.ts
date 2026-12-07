@@ -48,7 +48,7 @@ describe("createAiSettingsHandler", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(body).toEqual({
-      source: "defaults", effective: defaultModel, override: null,
+      source: "defaults", effective: defaultModel, effectiveStatus: { state: "ready" }, override: null,
       ladder: ["openai", "anthropic", "local"],
       providers: [
         { id: "openai", state: "ready", ladderIndex: 0 },
@@ -492,9 +492,32 @@ it("uses the default model and evaluates cooldowns in the route quota scope", as
   const defaultSnapshot = await buildAiSettingsSnapshot(router, null);
   expect(defaultSnapshot.providers[0]?.state).toBe("ready");
   expect(defaultSnapshot.effective).toEqual(a);
-  expect((await buildAiSettingsSnapshot(router, b)).effective).toBeNull();
+  expect(await buildAiSettingsSnapshot(router, b)).toMatchObject({ effective: null, effectiveStatus: { state: "cooldown", cooldownUntil: new Date(until).toISOString() } });
   await cooldowns.set({ key: "openai/model-a", provider: "openai", until, reason: "rate_limited" });
   const unavailable = await buildAiSettingsSnapshot(router, null);
   expect(unavailable.providers[0]?.state).toBe("cooldown");
   expect(unavailable.effective).toBeNull();
+});
+
+it("does not inherit the default route's provider-named cooldown in a different quota scope", async () => {
+  const cooldowns = memoryCooldownStore();
+  const router = pelen().use(custom({
+    id: "openai",
+    defaultModel: "model-a",
+    models: [{ id: "model-a" }, { id: "model-b" }],
+    quotaScope: route => route.model === "model-a" ? route.provider : `${route.provider}/${route.model}`,
+    transport: { complete: async () => { throw new Error("unused"); }, stream: () => { throw new Error("unused"); } },
+  })).cooldowns(cooldowns).build();
+  const b = { provider: "openai", model: "model-b" };
+  const until = Date.now() + 60_000;
+  await cooldowns.set({ key: "openai", provider: "openai", until, reason: "rate_limited" });
+  const snapshot = await buildAiSettingsSnapshot(router, b);
+  expect(snapshot.providers[0]?.state).toBe("cooldown");
+  expect(snapshot.effective).toEqual(b);
+  expect(snapshot).toMatchObject({ source: "override", effectiveStatus: { state: "ready" } });
+});
+
+it("reports an unconfigured status when a pinned route is missing from the catalog", async () => {
+  const snapshot = await buildAiSettingsSnapshot(makeRouter(), { provider: "openai", model: "missing" });
+  expect(snapshot).toMatchObject({ source: "override", effective: null, effectiveStatus: { state: "unconfigured" } });
 });

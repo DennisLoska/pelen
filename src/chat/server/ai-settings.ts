@@ -257,12 +257,25 @@ function assembleAiSettingsSnapshot(
     .filter((entry) => entry.allowed === true)
     .map(toCatalogModel);
   const cleanOverride = override !== null ? cloneOverride(override) : null;
-  const effective = resolveEffectiveRoute(status, ladder, catalog, cleanOverride ?? opts.defaults);
+  const pinned = cleanOverride ?? opts.defaults;
+  const effective = resolveEffectiveRoute(status, ladder, catalog, pinned);
+  const target = effective ?? pinned;
+  let effectiveStatus: AiSettingsSnapshot["effectiveStatus"];
+  if (target !== undefined && target !== null) {
+    const entry = status.providers.find(provider => provider.provider === target.provider);
+    if (entry === undefined || !catalog.some(model => model.provider === target.provider && model.model === target.model)) {
+      effectiveStatus = { state: "unconfigured" };
+    } else {
+      const { state, cooldownUntil } = toProviderStatus(entry, undefined, routeCooldowns(status, entry, target.model));
+      effectiveStatus = { state, ...(cooldownUntil !== undefined ? { cooldownUntil } : {}) };
+    }
+  }
   const now = opts.now ?? (() => new Date());
 
   return {
     source: cleanOverride !== null ? "override" : "defaults",
     effective,
+    ...(effectiveStatus !== undefined ? { effectiveStatus } : {}),
     override: cleanOverride,
     ladder,
     providers,

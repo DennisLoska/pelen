@@ -67,7 +67,13 @@ function toMessages(stored: readonly StoredChatMessage[], system?: string): Mess
   }
   for (const m of stored) {
     if (m.role === "user") {
-      out.push({ role: "user", content: m.content });
+      const summary = m.attachments?.length
+        ? `[Attachments: ${m.attachments.map((a) => `${a.name} (${a.mimeType}, ${a.size} B)`).join(", ")}]`
+        : undefined;
+      const content = summary === undefined
+        ? m.content
+        : m.content.trim().length > 0 ? `${m.content}\n\n${summary}` : summary;
+      out.push({ role: "user", content });
     } else if (m.role === "tool") {
       out.push({
         role: "tool",

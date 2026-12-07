@@ -61,6 +61,41 @@ function mapHttpError(status: number): {
   };
 }
 
+// Inspect only the retryability bit of a bounded JSON conflict body. Never expose its text.
+async function isSupersededConflict(response: Response, signal: AbortSignal): Promise<boolean> {
+  if (!response.headers.get("content-type")?.toLowerCase().includes("application/json") || !response.body) {
+    void response.body?.cancel().catch(() => {});
+    return false;
+  }
+  const reader = response.body.getReader();
+  const onAbort = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener("abort", onAbort, { once: true });
+  const decoder = new TextDecoder();
+  let total = 0;
+  let text = "";
+  let finished = false;
+  try {
+    while (!signal.aborted) {
+      const { value, done } = await reader.read();
+      if (done) {
+        finished = true;
+        const parsed = JSON.parse(text + decoder.decode()) as { error?: { retryable?: unknown } } | null;
+        return parsed?.error?.retryable === false;
+      }
+      total += value.byteLength;
+      if (total > 4096) return false;
+      text += decoder.decode(value, { stream: true });
+    }
+    return false;
+  } catch {
+    return false;
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+    if (!finished) void reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
 function isAbortError(err: unknown): boolean {
   return (
     typeof err === "object" &&
@@ -114,8 +149,19 @@ export function sseTransport(options: SSETransportOptions): ChatTransport {
     }
 
     if (!response.ok) {
-      void response.body?.cancel().catch(() => {});
-      const mapped = mapHttpError(response.status);
+      let superseded = false;
+      if (response.status === 409) {
+        superseded = await isSupersededConflict(response, signal);
+      } else {
+        void response.body?.cancel().catch(() => {});
+      }
+      if (signal.aborted) {
+        yield { type: "aborted" };
+        return;
+      }
+      const mapped = superseded
+        ? { code: "bad_request" as const, message: "That message can no longer be regenerated.", retryable: false }
+        : mapHttpError(response.status);
       yield { type: "error", ...mapped };
       return;
     }

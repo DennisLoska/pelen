@@ -68,7 +68,7 @@ export async function buildStatus(
       const provider = providers.find(candidate => candidate.id === entry.provider);
       const scope = provider?.config.quotaScope?.({ provider: entry.provider, model }) ?? entry.provider;
       return active.filter(cooldown => cooldown.until > now &&
-        (cooldown.key === entry.provider || cooldown.key === scope));
+        cooldown.key === scope);
     });
     return status;
   } catch (error) {

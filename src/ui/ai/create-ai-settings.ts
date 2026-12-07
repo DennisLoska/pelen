@@ -152,6 +152,20 @@ function isProviderStatus(value: unknown): value is AiProviderStatus {
   );
 }
 
+function isEffectiveStatus(value: unknown): value is NonNullable<AiSettingsSnapshot["effectiveStatus"]> {
+  if (!isRecord(value)) return false;
+  const proto = Object.getPrototypeOf(value) as { constructor?: unknown } | null;
+  const plain = proto === null || (Object.getPrototypeOf(proto) === null &&
+    typeof proto.constructor === "function" &&
+    Function.prototype.toString.call(proto.constructor) === Function.prototype.toString.call(Object));
+  return (
+    plain &&
+    typeof value.state === "string" &&
+    AI_PROVIDER_STATES.has(value.state) &&
+    (value.cooldownUntil === undefined || isIsoTimestamp(value.cooldownUntil))
+  );
+}
+
 function isCatalogModel(value: unknown): value is AiCatalogModel {
   return (
     isRecord(value) &&
@@ -181,6 +195,7 @@ function isAiSettingsSnapshot(value: unknown): value is AiSettingsSnapshot {
   return (
     (value.source === "override" || value.source === "defaults") &&
     (value.effective === null || isModelOverride(value.effective)) &&
+    (value.effectiveStatus === undefined || isEffectiveStatus(value.effectiveStatus)) &&
     (value.override === null || isModelOverride(value.override)) &&
     Array.isArray(value.ladder) &&
     value.ladder.every((item) => typeof item === "string") &&
