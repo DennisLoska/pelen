@@ -1,0 +1,17 @@
+import devServer from "@hono/vite-dev-server";
+import tailwindcss from "@tailwindcss/vite";
+import { THEME_INLINE_SCRIPT } from "pelen/themes";
+import { defineConfig, type Plugin } from "vite";
+import solid from "vite-plugin-solid";
+
+const prepaint: Plugin = {
+  name: "pelen-prepaint",
+  transformIndexHtml: html => html.replace("<!--pelen-prepaint-->", `<script>${THEME_INLINE_SCRIPT}</script>`),
+};
+
+export default defineConfig({
+  plugins: [solid(), tailwindcss(), devServer({ entry: "server/index.ts", exclude: [/^(?!\/api\/).*/] }), prepaint],
+  resolve: { dedupe: ["solid-js", "@kobalte/core"] },
+  server: { host: "127.0.0.1" },
+  build: { outDir: "dist" },
+});

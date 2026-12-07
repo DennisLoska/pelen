@@ -1,0 +1,167 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { createApp } from "../server/app.js";
+import { tools } from "../server/tools.js";
+
+describe("demo app", () => {
+  it("reports mock mode when no provider keys are configured", async () => {
+    const response = await createApp({}).request("/api/health");
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ mode: "mock", providers: [], version: "0.2.0" });
+  });
+
+  it("reports Anthropic live mode without exposing its key", async () => {
+    const response = await createApp({ ANTHROPIC_API_KEY: "sk-ant-test-SECRET" }).request("/api/health");
+    const body = await response.text();
+
+    expect(response.status).toBe(200);
+    expect(JSON.parse(body)).toMatchObject({ mode: "live", providers: ["anthropic"], version: "0.2.0" });
+    expect(body).not.toContain("SECRET");
+  });
+
+  it("reports OpenAI live mode", async () => {
+    const response = await createApp({ OPENAI_API_KEY: "sk-openai-test-SECRET" }).request("/api/health");
+    expect(await response.json()).toMatchObject({ mode: "live", providers: ["openai"] });
+  });
+
+  it("lists providers in ladder order", async () => {
+    const response = await createApp({ ANTHROPIC_API_KEY: "sk-ant-1", OPENAI_API_KEY: "sk-oai-1" }).request("/api/health");
+    expect(await response.json()).toMatchObject({ mode: "live", providers: ["anthropic", "openai"] });
+  });
+
+  it("returns an unavailable error for chat in mock mode", async () => {
+    const response = await createApp({}).request("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: { content: "hi" } }),
+    });
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      error: {
+        code: "unavailable",
+        retryable: false,
+        message: "No AI provider keys configured; the client uses mock mode.",
+      },
+    });
+  });
+
+  it("supports default, override, reset, and invalid AI settings", async () => {
+    const app = createApp({});
+    const initialResponse = await app.request("/api/ai/settings");
+    expect(initialResponse.status).toBe(200);
+    const initial = await initialResponse.json();
+    expect(initial.source).toBe("defaults");
+    expect(initial.quickPicks).toHaveLength(3);
+    expect(initial.catalog.length).toBeGreaterThan(0);
+
+    const selected = initial.catalog[0];
+    const putResponse = await app.request("/api/ai/settings", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ provider: selected.provider, model: selected.model }),
+    });
+    expect(putResponse.status).toBe(200);
+    expect(await putResponse.json()).toMatchObject({
+      source: "override",
+      override: { provider: selected.provider, model: selected.model },
+    });
+
+    const deleteResponse = await app.request("/api/ai/settings", { method: "DELETE" });
+    expect(deleteResponse.status).toBe(200);
+    expect(await deleteResponse.json()).toMatchObject({ source: "defaults", override: null });
+
+    const invalidResponse = await app.request("/api/ai/settings", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ provider: "unknown", model: "nope" }),
+    });
+    expect(invalidResponse.status).toBe(400);
+  });
+
+  it("does not expose provider keys through live AI settings", async () => {
+    const response = await createApp({ ANTHROPIC_API_KEY: "sk-ant-test-SECRET" }).request("/api/ai/settings");
+    expect(response.status).toBe(200);
+    const snapshot = await response.json();
+    expect(snapshot).toBeTruthy();
+    expect(JSON.stringify(snapshot)).not.toContain("SECRET");
+  });
+});
+
+describe("demo tools", () => {
+  it("exposes the expected tools and behavior", async () => {
+    expect(tools.map((tool) => tool.name)).toEqual([
+      "search_pelen_docs",
+      "get_server_time",
+      "run_demo_check",
+    ]);
+
+    const signal = new AbortController().signal;
+    const options = { ctx: undefined, signal, toolCallId: "test" };
+    const time = await tools.find((tool) => tool.name === "get_server_time")!.execute({}, options) as { now: string };
+    expect(time.now).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/);
+    expect(Number.isNaN(Date.parse(time.now))).toBe(false);
+
+    const search = await tools.find((tool) => tool.name === "search_pelen_docs")!.execute({ query: "sidebar" }, options);
+    expect(JSON.stringify(search)).toContain("ChatSidebar");
+
+    const check = await tools.find((tool) => tool.name === "run_demo_check")!.execute({}, options);
+    expect(check).toEqual({ ok: true, themes: 3, skills: 5 });
+  });
+});
+
+describe("demo secret-leak scan", () => {
+  it("keeps provider secrets out of client and server source", () => {
+    const root = process.cwd();
+    for (const directory of [join(root, "server"), join(root, "client")]) {
+      expect(() => readdirSync(directory)).not.toThrow();
+      const visit = (path: string): void => {
+        for (const entry of readdirSync(path, { withFileTypes: true })) {
+          const target = join(path, entry.name);
+          if (entry.isDirectory()) visit(target);
+          else {
+            const source = readFileSync(target, "utf8");
+            expect(source).not.toContain("console.log(process.env");
+            expect(source).not.toMatch(/import\.meta\.env\.[A-Z0-9_]*KEY/);
+          }
+        }
+      };
+      visit(directory);
+    }
+  });
+});
+
+describe("demo instance isolation", () => {
+  it("ignores whitespace keys and includes OpenCode Go in the ladder", async () => {
+    const response = await createApp({ ANTHROPIC_API_KEY: " ", OPENAI_API_KEY: "test", OPENCODE_GO_API_KEY: "test" }).request("/api/health");
+    expect(await response.json()).toMatchObject({ mode: "live", providers: ["openai", "opencode-go"] });
+  });
+
+  it.each([{}, { ANTHROPIC_API_KEY: "test-key" }])("does not share model overrides between app instances (%j)", async credentials => {
+    const first = createApp(credentials);
+    const second = createApp(credentials);
+    const initial = await (await first.request("/api/ai/settings")).json();
+    const selected = initial.catalog[1];
+    const update = await first.request("/api/ai/settings", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ provider: selected.provider, model: selected.model }),
+    });
+    expect(update.status).toBe(200);
+    expect(await update.json()).toMatchObject({ source: "override" });
+    expect(await (await second.request("/api/ai/settings")).json()).toMatchObject({ source: "defaults", override: null });
+  });
+
+  it("rejects malformed JSON and non-JSON settings without echoing the request", async () => {
+    const app = createApp({});
+    for (const [contentType, body] of [["application/json", "{ SECRET"], ["text/plain", '{"provider":"anthropic","model":"SECRET"}']]) {
+      const response = await app.request("/api/ai/settings", {
+        method: "PUT", headers: { "content-type": contentType! }, body,
+      });
+      expect(response.status).toBe(400);
+      expect(await response.text()).not.toContain("SECRET");
+    }
+  });
+});
