@@ -1,5 +1,20 @@
+import {
+  runOutputGuardrails,
+  runToolGuardrails,
+  type OutputGuardrail,
+  type ToolGuardrail,
+} from "../../ai/agents/guardrails.js";
+import { isToolMediaResult } from "../../ai/tools/define-tool.js";
 import type { Route, Router } from "../../ai/types.js";
-import type { ChatEvent, ChatFinishReason, ChatRouteInfo, ChatUsage } from "../protocol.js";
+import type {
+  ChatEvent,
+  ChatFinishReason,
+  ChatRouteInfo,
+  ChatUsage,
+  MediaPart,
+} from "../protocol.js";
+import { createOutputStreamPipeline, sanitizeToolMediaParts } from "./agent-adapter.js";
+import { sanitizeChatError } from "./error-map.js";
 import {
   defaultRouterStreamAdapter,
   type ChatModelTurn,
@@ -16,6 +31,10 @@ export interface RunToolLoopOptions<Ctx> {
   messages: readonly StoredChatMessage[];
   system?: string;
   tools?: readonly ChatTool<Ctx>[];
+  /** Optional tool guardrails executed before and after each tool invocation. */
+  toolGuardrails?: readonly ToolGuardrail<Ctx>[];
+  /** Optional output guardrails applied to streamed chunks and final assistant text. */
+  outputGuardrails?: readonly OutputGuardrail<Ctx>[];
   /** Pinned Route for every model turn. */
   route?: Route;
   /** Maximum tool-execution rounds before stopping with `finishReason: "tool_limit"`. Must be a non-negative integer. Default 5. */
@@ -38,11 +57,14 @@ export interface ToolLoopResult {
   finishReason: ChatFinishReason;
   route?: ChatRouteInfo;
   usage?: ChatUsage;
+  /** Set when an output guardrail blocked the assistant reply. */
+  blocked?: boolean;
 }
 
 const DEFAULT_MAX_TOOL_STEPS = 5;
 const SUMMARY_MAX_CHARS = 200;
 const TOOL_FAILED = "Tool execution failed";
+const TOOL_BLOCKED = "Tool execution blocked";
 
 /** Throws `RangeError` unless `value` is a non-negative integer (rejects `Infinity`, `NaN`, negatives). */
 function assertMaxToolSteps(value: number): void {
@@ -104,10 +126,13 @@ export async function runToolLoop<Ctx>(o: RunToolLoopOptions<Ctx>): Promise<Tool
   assertMaxToolSteps(maxToolSteps);
   const adapter = o.adapter ?? defaultRouterStreamAdapter;
   const tools = o.tools ?? [];
+  const toolGuardrails = o.toolGuardrails ?? [];
+  const outputGuardrails = o.outputGuardrails ?? [];
   const byName = new Map(tools.map((t) => [t.name, t]));
   const now = o.now ?? Date.now;
   const produced = o.produced ?? [];
   const history: StoredChatMessage[] = [...o.messages];
+  const pendingMedia: MediaPart[] = [];
   let pendingAssistantId = o.assistantMessageId;
   let usage: ChatUsage | undefined;
   let route: ChatRouteInfo | undefined;
@@ -148,30 +173,40 @@ export async function runToolLoop<Ctx>(o: RunToolLoopOptions<Ctx>): Promise<Tool
     return id;
   };
 
-  const assistant = (text: string, reasoning: string, toolCalls?: StoredToolCall[]): StoredChatMessage => ({
+  const assistant = (
+    text: string,
+    reasoning: string,
+    toolCalls?: StoredToolCall[],
+    media?: readonly MediaPart[],
+  ): StoredChatMessage => ({
     id: assistantId(),
     role: "assistant",
     content: text,
     createdAt: now(),
     ...(reasoning.length > 0 ? { reasoning } : {}),
     ...(toolCalls !== undefined && toolCalls.length > 0 ? { toolCalls } : {}),
+    ...(media !== undefined && media.length > 0 ? { media: [...media] } : {}),
   });
 
   const pushPartial = (text: string, reasoning: string): void => {
-    if (text.length > 0 || reasoning.length > 0) {
-      produced.push(assistant(text, reasoning));
+    const media = pendingMedia.length > 0 ? pendingMedia.splice(0) : undefined;
+    if (text.length > 0 || reasoning.length > 0 || media !== undefined) {
+      produced.push(assistant(text, reasoning, undefined, media));
     }
   };
 
-  const result = (finishReason: ChatFinishReason): ToolLoopResult => ({
+  const result = (finishReason: ChatFinishReason, blocked?: boolean): ToolLoopResult => ({
     produced,
     finishReason,
     ...(route !== undefined ? { route } : {}),
     ...(usage !== undefined ? { usage } : {}),
+    ...(blocked === true ? { blocked: true } : {}),
   });
 
   while (true) {
-    let text = "";
+    const streamPipeline = createOutputStreamPipeline(outputGuardrails, o.ctx);
+    let sawTextChunk = false;
+    let streamedText = "";
     let reasoning = "";
     let turn: ChatModelTurn;
     try {
@@ -186,18 +221,31 @@ export async function runToolLoop<Ctx>(o: RunToolLoopOptions<Ctx>): Promise<Tool
         ...(o.route !== undefined ? { route: o.route } : {}),
         signal: o.signal,
         onText: (chunk) => {
-          text += chunk;
-          push("delta", chunk);
+          sawTextChunk = true;
+          const transformed = streamPipeline.push(chunk);
+          if (transformed.length > 0) {
+            streamedText += transformed;
+            if (streamPipeline.canStreamDirectly) {
+              push("delta", transformed);
+            }
+          }
         },
         onReasoning: (chunk) => {
           reasoning += chunk;
           push("reasoning", chunk);
         },
       });
+      const tail = streamPipeline.flush();
+      if (tail.length > 0) {
+        streamedText += tail;
+        if (streamPipeline.canStreamDirectly) {
+          push("delta", tail);
+        }
+      }
     } catch (err) {
       flush();
       if (isAbortError(err) || o.signal.aborted) {
-        pushPartial(text, reasoning);
+        pushPartial(streamPipeline.canStreamDirectly ? streamedText : "", reasoning);
         throw isAbortError(err) ? err : abortError();
       }
       throw err;
@@ -209,56 +257,141 @@ export async function runToolLoop<Ctx>(o: RunToolLoopOptions<Ctx>): Promise<Tool
       route = { provider: turn.route.provider, model: turn.route.model };
     }
 
+    let finalText = sawTextChunk && outputGuardrails.length > 0 ? streamedText : turn.text;
+    if (outputGuardrails.length > 0 && finalText.length > 0) {
+      const verdict = await runOutputGuardrails(outputGuardrails, finalText, o.ctx);
+      if (verdict.action === "block") {
+        const safeErr = sanitizeChatError({
+          code: "bad_output",
+          message: verdict.reason,
+          retryable: false,
+        });
+        o.emit({ type: "error", ...safeErr });
+        return result("stop", true);
+      }
+      if (verdict.action === "transform") {
+        finalText = verdict.value;
+      }
+    }
+    if (!streamPipeline.canStreamDirectly && finalText.length > 0) {
+      o.emit({ type: "delta", text: finalText });
+    }
+
     if (turn.toolCalls.length === 0) {
-      pushPartial(turn.text, turn.reasoning);
+      pushPartial(finalText, turn.reasoning);
       return result(finishReasonOf(turn));
     }
     if (rounds >= maxToolSteps) {
-      pushPartial(turn.text, turn.reasoning);
+      pushPartial(finalText, turn.reasoning);
       return result("tool_limit");
     }
 
     const toolMessages: StoredChatMessage[] = [];
     for (const call of turn.toolCalls) {
       if (o.signal.aborted) {
-        pushPartial(turn.text, turn.reasoning);
+        pushPartial(finalText, turn.reasoning);
         throw abortError();
       }
-      o.emit({ type: "tool_call", id: call.id, name: call.name, args: call.args });
       const tool = byName.get(call.name);
+      const activityLabel = tool?.resolveActivityLabel?.(call.args);
+      o.emit({
+        type: "tool_call",
+        id: call.id,
+        name: call.name,
+        args: call.args,
+        ...(activityLabel !== undefined ? { activityLabel } : {}),
+      });
+      if (activityLabel !== undefined) {
+        o.emit({ type: "status", phase: "tool", label: activityLabel });
+      }
+
       let ok = false;
       let summary: string;
       let content: string;
-      if (tool === undefined) {
+      let effectiveArgs = call.args;
+      let blockedBefore = false;
+
+      if (toolGuardrails.length > 0) {
+        const beforeVerdict = await runToolGuardrails(
+          toolGuardrails,
+          { name: call.name, phase: "before", args: effectiveArgs },
+          o.ctx,
+        );
+        if (beforeVerdict.action === "block") {
+          blockedBefore = true;
+          summary = truncate(beforeVerdict.reason || TOOL_BLOCKED);
+          content = summary;
+        } else if (beforeVerdict.action === "transform") {
+          effectiveArgs = beforeVerdict.value.args;
+        }
+      }
+
+      if (blockedBefore) {
+        // Blocked by beforeTool guardrail; skip execution.
+      } else if (tool === undefined) {
         summary = truncate(`Unknown tool: ${call.name}`);
         content = summary;
       } else {
         try {
-          const value: unknown = await tool.execute(call.args, {
+          const rawValue: unknown = await tool.execute(effectiveArgs, {
             ctx: o.ctx,
             signal: o.signal,
             toolCallId: call.id,
           });
-          ok = true;
-          content = stringify(value);
-          let custom: string | undefined;
-          try {
-            custom = tool.summarize?.(value);
-          } catch {
-            custom = undefined;
+          const mediaTagged = isToolMediaResult(rawValue);
+          let llmPayload: unknown = mediaTagged ? rawValue.data : rawValue;
+          const validMedia = mediaTagged ? sanitizeToolMediaParts(rawValue.media) : [];
+
+          let blockedAfter = false;
+          if (toolGuardrails.length > 0) {
+            const afterVerdict = await runToolGuardrails(
+              toolGuardrails,
+              { name: call.name, phase: "after", args: effectiveArgs, result: llmPayload },
+              o.ctx,
+            );
+            if (afterVerdict.action === "block") {
+              blockedAfter = true;
+              summary = truncate(afterVerdict.reason || TOOL_BLOCKED);
+              content = summary;
+            } else if (afterVerdict.action === "transform") {
+              llmPayload = afterVerdict.value.result;
+            }
           }
-          summary = truncate(typeof custom === "string" ? custom : content);
+
+          if (!blockedAfter) {
+            ok = true;
+            content = stringify(llmPayload);
+            for (const media of validMedia) {
+              o.emit({ type: "media", media });
+              pendingMedia.push(media);
+            }
+            let custom: string | undefined;
+            try {
+              custom = tool.summarize?.(rawValue);
+            } catch {
+              custom = undefined;
+            }
+            const mediaSummary = mediaTagged ? rawValue.summary : undefined;
+            summary = truncate(
+              typeof custom === "string"
+                ? custom
+                : typeof mediaSummary === "string"
+                  ? mediaSummary
+                  : content,
+            );
+          }
         } catch {
           // Never surface tool error messages: they may contain secrets.
           summary = TOOL_FAILED;
           content = TOOL_FAILED;
         }
       }
-      o.emit({ type: "tool_result", id: call.id, ok, summary });
+
+      o.emit({ type: "tool_result", id: call.id, ok, summary: summary! });
       toolMessages.push({
         id: o.newId(),
         role: "tool",
-        content,
+        content: content!,
         createdAt: now(),
         toolCallId: call.id,
         toolName: call.name,
@@ -267,15 +400,18 @@ export async function runToolLoop<Ctx>(o: RunToolLoopOptions<Ctx>): Promise<Tool
     }
 
     if (o.signal.aborted) {
-      pushPartial(turn.text, turn.reasoning);
+      pushPartial(finalText, turn.reasoning);
       throw abortError();
     }
 
-    const step = [assistant(turn.text, turn.reasoning, turn.toolCalls), ...toolMessages];
+    const step = [assistant(finalText, turn.reasoning, turn.toolCalls), ...toolMessages];
     produced.push(...step);
     history.push(...step);
     rounds += 1;
     if (rounds >= maxToolSteps) {
+      if (pendingMedia.length > 0) {
+        produced.push(assistant("", "", undefined, pendingMedia.splice(0)));
+      }
       return result("tool_limit");
     }
   }

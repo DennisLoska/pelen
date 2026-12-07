@@ -74,6 +74,8 @@ export interface ChatTool<Ctx = undefined> extends ChatToolDefinition {
   execute(args: unknown, options: ChatToolExecuteOptions<Ctx>): unknown;
   /** Produces the short client-visible summary of a successful result. */
   summarize?(result: unknown): string;
+  /** Optional activity indicator label shown while this tool call is running. */
+  resolveActivityLabel?(args: unknown): string | undefined;
 }
 
 export class ChatSessionNotFoundError extends Error {

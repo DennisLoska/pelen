@@ -1,3 +1,5 @@
+import type { AgentDefinition } from "../../ai/agents/define-agent.js";
+import { runInputGuardrails, type GuardrailVerdict } from "../../ai/agents/guardrails.js";
 import type { Route, Router } from "../../ai/types.js";
 import type {
   ChatEvent,
@@ -5,6 +7,12 @@ import type {
   ChatSessionSummary,
   UiMessage,
 } from "../protocol.js";
+import {
+  adaptChatTools,
+  resolveAgentRoute,
+  resolveAgentSystemPrompt,
+  type ChatToolLike,
+} from "./agent-adapter.js";
 import { SAFE_CHAT_ERROR_MESSAGES, sanitizeChatError, toChatError, type SafeChatError } from "./error-map.js";
 import { storedToUiMessages } from "./message-mapper.js";
 import type { RouterStreamAdapter } from "./router-adapter.js";
@@ -52,6 +60,8 @@ export class ChatEngineError extends Error {
 
 export interface CreateChatEngineOptions<Ctx = undefined> {
   router: Router;
+  /** Optional declarative Agent Definition supplying default system prompt, tools, guardrails, route, and maxToolSteps. */
+  agent?: AgentDefinition<Ctx>;
   /**
    * Defaults to a per-engine `memorySessionStore()`. When `Ctx` is an object (e.g. `{ userId }`),
    * pass an explicit `store` (such as `memorySessionStore({ principal: (ctx) => ctx.userId })`)
@@ -59,7 +69,7 @@ export interface CreateChatEngineOptions<Ctx = undefined> {
    */
   store?: ChatSessionStore<Ctx>;
   system?: string | ((ctx: Ctx) => MaybePromise<string | undefined>);
-  tools?: readonly ChatTool<Ctx>[] | ((ctx: Ctx) => MaybePromise<readonly ChatTool<Ctx>[]>);
+  tools?: readonly ChatToolLike<Ctx>[] | ((ctx: Ctx) => MaybePromise<readonly ChatToolLike<Ctx>[]>);
   /** Maximum Tool Loop rounds per request. Must be a non-negative integer. Default 8. */
   maxToolSteps?: number;
   /** Returns a Pinned Route for this request, or nothing to use the Router's ladder. */
@@ -278,7 +288,7 @@ export function createChatEngine<Ctx = undefined>(
   const newId = opts.idFactory ?? defaultId;
   const now = opts.now ?? Date.now;
   const maxMessageChars = opts.maxMessageChars ?? DEFAULT_MAX_MESSAGE_CHARS;
-  const maxToolSteps = opts.maxToolSteps ?? DEFAULT_MAX_TOOL_STEPS;
+  const maxToolSteps = opts.maxToolSteps ?? opts.agent?.maxToolSteps ?? DEFAULT_MAX_TOOL_STEPS;
   if (!Number.isInteger(maxToolSteps) || maxToolSteps < 0) {
     throw new RangeError("maxToolSteps must be a non-negative integer");
   }
@@ -320,9 +330,13 @@ export function createChatEngine<Ctx = undefined>(
     }
   }
 
-  function abortActiveTurn(scope: string | symbol, id: string): void {
+  function abortActiveTurn(
+    scope: string | symbol,
+    id: string,
+    expectedEntry?: ActiveTurnEntry,
+  ): void {
     const entry = activeSessions.get(scope)?.get(id);
-    if (entry === undefined) {
+    if (entry === undefined || (expectedEntry !== undefined && entry !== expectedEntry)) {
       return;
     }
     entry.deleted = true;
@@ -428,9 +442,27 @@ export function createChatEngine<Ctx = undefined>(
         history = [];
       }
 
-      const system = typeof opts.system === "function" ? await opts.system(ctx) : opts.system;
-      const tools = (typeof opts.tools === "function" ? await opts.tools(ctx) : opts.tools) ?? [];
-      const route = (await opts.route?.(ctx)) ?? undefined;
+      const system =
+        opts.system !== undefined
+          ? typeof opts.system === "function"
+            ? await opts.system(ctx)
+            : opts.system
+          : opts.agent !== undefined
+            ? await resolveAgentSystemPrompt(opts.agent, ctx)
+            : undefined;
+      const rawTools =
+        opts.tools !== undefined
+          ? typeof opts.tools === "function"
+            ? await opts.tools(ctx)
+            : opts.tools
+          : (opts.agent?.tools ?? []);
+      const tools = adaptChatTools(rawTools);
+      const route =
+        opts.route !== undefined
+          ? (await opts.route(ctx)) ?? undefined
+          : opts.agent !== undefined
+            ? await resolveAgentRoute(opts.agent, ctx)
+            : undefined;
 
       return { ctx, chatRequest, sessionId, history, system, tools, route, lock };
     } catch (err) {
@@ -505,6 +537,8 @@ export function createChatEngine<Ctx = undefined>(
       emit({ type: "session", sessionId, messageId });
       emit({ type: "status", phase: "thinking", label: "Thinking…" });
 
+      const toolGuardrails = opts.agent?.guardrails.tool;
+      const outputGuardrails = opts.agent?.guardrails.output;
       const result = await runToolLoop<Ctx>({
         router: opts.router,
         ...(opts.streamAdapter !== undefined ? { adapter: opts.streamAdapter } : {}),
@@ -512,6 +546,10 @@ export function createChatEngine<Ctx = undefined>(
         messages,
         ...(system !== undefined ? { system } : {}),
         tools,
+        ...(toolGuardrails !== undefined && toolGuardrails.length > 0 ? { toolGuardrails } : {}),
+        ...(outputGuardrails !== undefined && outputGuardrails.length > 0
+          ? { outputGuardrails }
+          : {}),
         ...(route !== undefined ? { route } : {}),
         maxToolSteps,
         signal: turnSignal,
@@ -521,6 +559,10 @@ export function createChatEngine<Ctx = undefined>(
         assistantMessageId: messageId,
         produced,
       });
+
+      if (result.blocked === true) {
+        return;
+      }
 
       if (entry.deleted || turnSignal.aborted) {
         if (!entry.deleted && result.produced.length > 0) {
@@ -591,10 +633,41 @@ export function createChatEngine<Ctx = undefined>(
       };
     }
 
-    const resolved = await resolveSessionAndConfig(ctx, chatRequest);
+    let effectiveRequest = chatRequest;
+    const inputGuardrails = opts.agent?.guardrails.input ?? [];
+    if (inputGuardrails.length > 0 && chatRequest.regenerate !== true) {
+      let verdict: GuardrailVerdict<string>;
+      try {
+        verdict = await runInputGuardrails(inputGuardrails, chatRequest.message.content, ctx);
+      } catch (err) {
+        reportError(err, ctx);
+        throw new ChatEngineError("internal", 500, internalError());
+      }
+      if (verdict.action === "block") {
+        const safeErr = sanitizeChatError({
+          code: "bad_request",
+          message: verdict.reason,
+          retryable: false,
+        });
+        return {
+          async run(emit) {
+            emit({ type: "error", ...safeErr });
+          },
+          release() {},
+        };
+      }
+      if (verdict.action === "transform") {
+        effectiveRequest = {
+          ...chatRequest,
+          message: { ...chatRequest.message, content: verdict.value },
+        };
+      }
+    }
+
+    const resolved = await resolveSessionAndConfig(ctx, effectiveRequest);
     let cursor: { keepCount: number; reuseLatestUser: boolean };
     try {
-      cursor = resolveHistoryCursor(resolved.history, chatRequest);
+      cursor = resolveHistoryCursor(resolved.history, effectiveRequest);
     } catch (err) {
       resolved.lock.release();
       throw err;
@@ -687,9 +760,11 @@ export function createChatEngine<Ctx = undefined>(
       return { id, messages: storedToUiMessages(stored) };
     },
     async deleteSession(ctx, id) {
+      const scope = lockScopeOf(ctx);
+      const entryBeforeDelete = activeSessions.get(scope)?.get(id);
       const deleted = await store.delete(ctx, id);
-      if (deleted) {
-        abortActiveTurn(lockScopeOf(ctx), id);
+      if (deleted && memory === undefined && entryBeforeDelete !== undefined) {
+        abortActiveTurn(scope, id, entryBeforeDelete);
       }
       return deleted;
     },

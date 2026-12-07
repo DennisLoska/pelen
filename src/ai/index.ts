@@ -36,4 +36,62 @@ export type {
 } from "./usage/index.js";
 export { PelenError, ModelNotAllowedError, RoutesExhaustedError } from "./errors.js";
 export type { PelenErrorOptions } from "./errors.js";
+export {
+  defineTool,
+  isDefinedTool,
+  isToolMediaResult,
+  toolMediaResult,
+} from "./tools/index.js";
+export type {
+  DefinedTool,
+  DefineToolOptions,
+  InferToolInput,
+  StandardSchemaIssue,
+  StandardSchemaV1,
+  ToolInputSchema,
+  ToolMediaItem,
+  ToolMediaKind,
+  ToolMediaResult,
+  ZodLikeSchema,
+} from "./tools/index.js";
+export {
+  loadPromptDir,
+  loadPromptFile,
+  parsePromptMarkdown,
+  renderPromptTemplate,
+} from "./prompts/index.js";
+export type {
+  LoadPromptFileOptions,
+  ParsedPromptMarkdown,
+  PromptFrontmatterValue,
+  PromptMeta,
+  PromptScalar,
+  PromptTemplate,
+  RenderPromptTemplateOptions,
+} from "./prompts/index.js";
+export {
+  blockedPatternsGuardrail,
+  defineAgent,
+  maxLengthGuardrail,
+  piiRedactGuardrail,
+  runInputGuardrails,
+  runOutputGuardrails,
+  runToolGuardrails,
+  stripThinkTagsGuardrail,
+  toolAllowlistGuardrail,
+  toolOutputCapGuardrail,
+} from "./agents/index.js";
+export type {
+  AgentDefinition,
+  AgentDefinitionOptions,
+  AgentGuardrails,
+  AgentRouteSelector,
+  AgentSystemPrompt,
+  GuardrailVerdict,
+  InputGuardrail,
+  OutputGuardrail,
+  StreamingTextTransform,
+  ToolGuardrail,
+  ToolGuardrailInput,
+} from "./agents/index.js";
 export type * from "./types.js";

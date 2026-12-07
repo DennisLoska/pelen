@@ -1,3 +1,4 @@
+import type { AgentDefinition } from "../../ai/agents/define-agent.js";
 import type { Route, Router } from "../../ai/types.js";
 import {
   CHAT_PROTOCOL_HEADER,
@@ -5,6 +6,7 @@ import {
   type ChatAttachmentRef,
   type ChatRequest,
 } from "../protocol.js";
+import type { ChatToolLike } from "./agent-adapter.js";
 import {
   chatEngineControls,
   ChatEngineError,
@@ -14,7 +16,7 @@ import {
 import { SAFE_CHAT_ERROR_MESSAGES, type SafeChatError } from "./error-map.js";
 import type { RouterStreamAdapter } from "./router-adapter.js";
 import { createSSEResponse } from "./sse-response.js";
-import type { ChatSessionStore, ChatTool } from "./types.js";
+import type { ChatSessionStore } from "./types.js";
 
 export interface ChatHandlerLimits {
   /** Maximum request body size in bytes. Default 1_000_000. */
@@ -27,6 +29,8 @@ type MaybePromise<T> = T | Promise<T>;
 
 export interface CreateChatHandlerOptions<Ctx = undefined> {
   router: Router;
+  /** Optional declarative Agent Definition supplying default system prompt, tools, guardrails, route, and maxToolSteps. */
+  agent?: AgentDefinition<Ctx>;
   /** Resolves the request context; return `null` to reject with 401. Defaults to `undefined` ctx. */
   authorize?: (req: Request) => MaybePromise<Ctx | null>;
   /**
@@ -36,7 +40,7 @@ export interface CreateChatHandlerOptions<Ctx = undefined> {
    */
   store?: ChatSessionStore<Ctx>;
   system?: string | ((ctx: Ctx) => MaybePromise<string | undefined>);
-  tools?: readonly ChatTool<Ctx>[] | ((ctx: Ctx) => MaybePromise<readonly ChatTool<Ctx>[]>);
+  tools?: readonly ChatToolLike<Ctx>[] | ((ctx: Ctx) => MaybePromise<readonly ChatToolLike<Ctx>[]>);
   /** Maximum Tool Loop rounds per request. Must be a non-negative integer. Default 8. */
   maxToolSteps?: number;
   /** Returns a Pinned Route for this request, or nothing to use the Router's ladder. */
@@ -192,6 +196,7 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
   const maxBodyBytes = opts.limits?.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
   const engine = createChatEngine<Ctx>({
     router: opts.router,
+    ...(opts.agent !== undefined ? { agent: opts.agent } : {}),
     ...(opts.store !== undefined ? { store: opts.store } : {}),
     ...(opts.system !== undefined ? { system: opts.system } : {}),
     ...(opts.tools !== undefined ? { tools: opts.tools } : {}),
