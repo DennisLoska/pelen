@@ -40,6 +40,7 @@ const ALLOWLISTED_HEADER_NAMES = new Set<string>([
 
 const DURATION_TOKEN_RE = /(\d+(?:\.\d+)?)(ms|d|h|m|s)/gi;
 const PLAIN_NUMBER_RE = /^\d+(?:\.\d+)?$/;
+const MAX_DATE_MS = 8_640_000_000_000_000;
 
 const UNIT_MS: Readonly<Record<string, number>> = {
   ms: 1,
@@ -150,32 +151,40 @@ function parseRelativeDurationMs(raw: string): number | undefined {
   return totalMs;
 }
 
+function isValidDateMs(ms: number): boolean {
+  return Number.isFinite(ms) && Math.abs(ms) <= MAX_DATE_MS;
+}
+
+function safeIsoTimestamp(ms: number): string | undefined {
+  return isValidDateMs(ms) ? new Date(ms).toISOString() : undefined;
+}
+
 function parseResetTimestampMs(raw: string | undefined, nowMs: number): number | undefined {
   if (raw === undefined) {
     return undefined;
   }
 
+  let parsedMs: number | undefined;
   const relativeMs = parseRelativeDurationMs(raw);
   if (relativeMs !== undefined) {
-    return nowMs + relativeMs;
-  }
-
-  if (PLAIN_NUMBER_RE.test(raw)) {
+    parsedMs = nowMs + relativeMs;
+  } else if (PLAIN_NUMBER_RE.test(raw)) {
     const numeric = Number(raw);
     if (!Number.isFinite(numeric) || numeric < 0) {
       return undefined;
     }
     if (numeric >= 1_000_000_000_000) {
-      return numeric;
+      parsedMs = numeric;
+    } else if (numeric >= 1_000_000_000) {
+      parsedMs = numeric * 1_000;
+    } else {
+      parsedMs = nowMs + numeric * 1_000;
     }
-    if (numeric >= 1_000_000_000) {
-      return numeric * 1_000;
-    }
-    return nowMs + numeric * 1_000;
+  } else {
+    parsedMs = Date.parse(raw);
   }
 
-  const parsedDate = Date.parse(raw);
-  return Number.isFinite(parsedDate) ? parsedDate : undefined;
+  return parsedMs !== undefined && isValidDateMs(parsedMs) ? parsedMs : undefined;
 }
 
 function resolveResetAt(
@@ -199,9 +208,7 @@ function resolveResetAt(
     chosenMs = reqMs ?? tokMs;
   }
 
-  return chosenMs !== undefined && Number.isFinite(chosenMs)
-    ? new Date(chosenMs).toISOString()
-    : undefined;
+  return chosenMs !== undefined ? safeIsoTimestamp(chosenMs) : undefined;
 }
 
 /**
@@ -261,7 +268,9 @@ export function parseRateLimitHeaders(
     return undefined;
   }
 
-  const nowMs = Number.isFinite(now) ? now : Date.now();
+  const nowIso = safeIsoTimestamp(now);
+  const nowMs = nowIso !== undefined ? now : Date.now();
+  const updatedAt = nowIso ?? new Date(nowMs).toISOString();
   const resetAt = resolveResetAt(
     resetRequests,
     resetTokens,
@@ -280,6 +289,6 @@ export function parseRateLimitHeaders(
     ...(resetAt !== undefined ? { resetAt } : {}),
     ...(remainingCredits !== undefined ? { remainingCredits } : {}),
     ...(balanceUsd !== undefined ? { balanceUsd } : {}),
-    updatedAt: new Date(nowMs).toISOString(),
+    updatedAt,
   };
 }

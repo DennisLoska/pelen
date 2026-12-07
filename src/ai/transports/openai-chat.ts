@@ -799,13 +799,13 @@ export class OpenAIChatTransport implements Transport {
     if (this.onRateLimits === undefined) {
       return;
     }
-    const parsed = parseRateLimitHeaders(headers);
-    if (parsed !== undefined) {
-      try {
+    try {
+      const parsed = parseRateLimitHeaders(headers);
+      if (parsed !== undefined) {
         this.onRateLimits(parsed);
-      } catch {
-        // Rate-limit callbacks must never disrupt transport execution.
       }
+    } catch {
+      // Rate-limit parsing and callbacks must never disrupt transport execution.
     }
   }
 

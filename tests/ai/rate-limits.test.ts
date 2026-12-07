@@ -184,6 +184,82 @@ describe("parseRateLimitHeaders", () => {
       ),
     ).toBeUndefined();
   });
+
+  it("handles oversized duration and nanosecond epoch reset headers without throwing", () => {
+    const oversized = parseRateLimitHeaders(
+      {
+        "x-ratelimit-remaining-requests": "0",
+        "x-ratelimit-reset-requests": "999999999999d",
+      },
+      1_700_000_000_000,
+    );
+
+    expect(oversized).toMatchObject({
+      remainingRequests: 0,
+      resetRequests: "999999999999d",
+      updatedAt: new Date(1_700_000_000_000).toISOString(),
+    });
+    expect(oversized?.resetAt).toBeUndefined();
+
+    const nanosecond = parseRateLimitHeaders(
+      {
+        "x-ratelimit-remaining-requests": "10",
+        "x-ratelimit-reset-requests": "1733572800000000000",
+      },
+      1_700_000_000_000,
+    );
+
+    expect(nanosecond).toMatchObject({
+      remainingRequests: 10,
+      resetRequests: "1733572800000000000",
+      updatedAt: new Date(1_700_000_000_000).toISOString(),
+    });
+    expect(nanosecond?.resetAt).toBeUndefined();
+
+    const mixed = parseRateLimitHeaders(
+      {
+        "x-ratelimit-remaining-requests": "5",
+        "x-ratelimit-reset-requests": "999999999999d",
+        "x-ratelimit-reset-tokens": "30s",
+      },
+      1_700_000_000_000,
+    );
+
+    expect(mixed?.resetAt).toBe(new Date(1_700_000_030_000).toISOString());
+  });
+
+  it("falls back to Date.now() when nowMs is outside the valid Date range", () => {
+    const before = Date.now();
+    const high = parseRateLimitHeaders(
+      {
+        "x-ratelimit-remaining-requests": "4",
+        "x-ratelimit-reset-requests": "30s",
+      },
+      9_000_000_000_000_000,
+    );
+    const low = parseRateLimitHeaders(
+      {
+        "x-ratelimit-remaining-requests": "4",
+        "x-ratelimit-reset-requests": "30s",
+      },
+      -9_000_000_000_000_000,
+    );
+    const after = Date.now();
+
+    for (const result of [high, low]) {
+      expect(result).toBeDefined();
+      expect(result?.updatedAt).toBeDefined();
+      const updatedMs = Date.parse(result!.updatedAt!);
+      expect(Number.isFinite(updatedMs)).toBe(true);
+      expect(updatedMs).toBeGreaterThanOrEqual(before);
+      expect(updatedMs).toBeLessThanOrEqual(after);
+
+      expect(result?.resetAt).toBeDefined();
+      const resetMs = Date.parse(result!.resetAt!);
+      expect(resetMs).toBeGreaterThanOrEqual(before + 30_000);
+      expect(resetMs).toBeLessThanOrEqual(after + 30_000);
+    }
+  });
 });
 
 describe("transport rate-limit header capture into router.status()", () => {
@@ -458,6 +534,73 @@ describe("transport rate-limit header capture into router.status()", () => {
       secondStatus.providers.find((entry) => entry.provider === "openai")?.rateLimits
         ?.remainingRequests,
     ).toBe(249);
+    recording.assertExhausted();
+  });
+
+  it("does not fail complete() when OpenAI or Anthropic returns out-of-range reset headers", async () => {
+    const recording = createRecordingFetch([
+      {
+        json: OPENAI_OK_BODY,
+        headers: {
+          "x-ratelimit-limit-requests": "100",
+          "x-ratelimit-remaining-requests": "99",
+          "x-ratelimit-reset-requests": "999999999999d",
+        },
+      },
+      {
+        json: ANTHROPIC_OK_BODY,
+        headers: {
+          "anthropic-ratelimit-requests-limit": "50",
+          "anthropic-ratelimit-requests-remaining": "49",
+          "anthropic-ratelimit-requests-reset": "1733572800000000000",
+        },
+      },
+    ]);
+
+    const router = createRouter({
+      providers: [
+        openai({
+          id: "openai",
+          apiKey: "test-oai-key",
+          defaultModel: "gpt-4.1",
+          fetch: recording.fetch,
+        }),
+        anthropic({
+          id: "anthropic",
+          apiKey: "test-ant-key",
+          defaultModel: "claude-sonnet-4-5",
+          fetch: recording.fetch,
+        }),
+      ],
+    });
+
+    const oaiRes = await router.complete({
+      provider: "openai",
+      messages: [{ role: "user", content: "hi" }],
+    });
+    expect(oaiRes.text).toBe("ok");
+
+    const antRes = await router.complete({
+      provider: "anthropic",
+      messages: [{ role: "user", content: "hi" }],
+    });
+    expect(antRes.text).toBe("ok");
+
+    const status = await router.status();
+    const oai = status.providers.find((entry) => entry.provider === "openai");
+    const ant = status.providers.find((entry) => entry.provider === "anthropic");
+    expect(oai?.rateLimits).toMatchObject({
+      limitRequests: 100,
+      remainingRequests: 99,
+      resetRequests: "999999999999d",
+    });
+    expect(oai?.rateLimits?.resetAt).toBeUndefined();
+    expect(ant?.rateLimits).toMatchObject({
+      limitRequests: 50,
+      remainingRequests: 49,
+      resetRequests: "1733572800000000000",
+    });
+    expect(ant?.rateLimits?.resetAt).toBeUndefined();
     recording.assertExhausted();
   });
 });
