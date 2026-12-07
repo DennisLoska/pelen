@@ -2,9 +2,6 @@
 
 exports[`public package API > exports stable entrypoint surfaces 1`] = `
 [
-  "KERF_USER_AGENT",
-  "KERF_VERSION",
-  "KerfError",
   "ModelNotAllowedError",
   "PELEN_USER_AGENT",
   "PELEN_VERSION",
@@ -14,7 +11,6 @@ exports[`public package API > exports stable entrypoint surfaces 1`] = `
   "createRouter",
   "custom",
   "fileCooldownStore",
-  "kerf",
   "lmstudio",
   "memoryCooldownStore",
   "openai",
@@ -26,9 +22,6 @@ exports[`public package API > exports stable entrypoint surfaces 1`] = `
 
 exports[`public package API > exports stable entrypoint surfaces 2`] = `
 [
-  "KERF_USER_AGENT",
-  "KERF_VERSION",
-  "KerfError",
   "ModelNotAllowedError",
   "PELEN_USER_AGENT",
   "PELEN_VERSION",
@@ -38,7 +31,6 @@ exports[`public package API > exports stable entrypoint surfaces 2`] = `
   "createRouter",
   "custom",
   "fileCooldownStore",
-  "kerf",
   "lmstudio",
   "memoryCooldownStore",
   "openai",

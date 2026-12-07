@@ -7,8 +7,8 @@
 ## Core Architectural Rules
 
 1. **Single package, strict subpath boundaries.** Root `package.json` publishes `pelen` with subpath Entry Points:
-   - `pelen` / `pelen/ai` — quota-aware LLM router (migrated from `kerf`; only hard runtime dependency is `openai`).
-   - `pelen/themes` — zero-dependency Tokyo Night / Rosé Pine / Light CSS custom properties, Tailwind v4 bridge, and FOUC-free theme runtime.
+   - `pelen` / `pelen/ai` — quota-aware LLM router (only hard runtime dependency is `openai`).
+   - `pelen/themes` — zero-dependency CSS custom properties for 13 built-in core + Omarchy palettes, Tailwind v4 bridge, and FOUC-free theme runtime.
    - `pelen/chat` — isomorphic chat SSE protocol, parser/encoder, pure `reduceChat` reducer, `sseTransport`, `scriptedTransport`.
    - `pelen/chat/server` — Fetch-standard `createChatHandler`, `createAiSettingsHandler`, `createSSEResponse`, and `memorySessionStore` wired to `pelen/ai`.
    - `pelen/ui` — SolidJS 1.9 + `@kobalte/core` + Tailwind v4 UI kit (`solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority` are optional `peerDependencies`).

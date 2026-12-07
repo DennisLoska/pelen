@@ -1,9 +1,9 @@
 import { render, screen, waitFor } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
 import { axe } from "vitest-axe";
-import { THEMES } from "../../src/themes/palettes.js";
+import { initTheme, THEMES } from "../../src/themes/index.js";
 import { ThemeSwitcher } from "../../src/ui/index.js";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
 const normalizedColor = (color: string): string => {
   const hex = color.slice(1);
@@ -11,7 +11,25 @@ const normalizedColor = (color: string): string => {
   return `rgb(${values.join(", ")})`;
 };
 
+const findScrollWrapper = (el: HTMLElement, maxHeightClass: string): HTMLElement | null => {
+  let current: HTMLElement | null = el;
+  while (current && current !== document.body) {
+    if (
+      current.classList.contains(maxHeightClass) &&
+      current.classList.contains("overflow-y-auto")
+    ) {
+      return current;
+    }
+    current = current.parentElement;
+  }
+  return null;
+};
+
 describe("ThemeSwitcher", () => {
+  beforeEach(() => {
+    initTheme();
+  });
+
   it("renders desktop and mobile triggers", () => {
     render(() => <ThemeSwitcher />);
     expect(screen.getByRole("button", { name: "Change theme" })).toHaveClass(
@@ -21,13 +39,13 @@ describe("ThemeSwitcher", () => {
     expect(document.querySelector("button.md\\:hidden")).toBeInTheDocument();
   });
 
-  it("opens the theme radiogroup with four choices and matching swatches", async () => {
+  it("opens the theme radiogroup with all choices and matching swatches", async () => {
     const user = userEvent.setup();
     render(() => <ThemeSwitcher />);
     await user.click(screen.getByRole("button", { name: "Change theme" }));
     const group = await screen.findByRole("radiogroup", { name: "Theme" });
     const radios = screen.getAllByRole("radio");
-    expect(radios).toHaveLength(4);
+    expect(radios).toHaveLength(THEMES.length + 1);
     expect(screen.getByRole("radio", { name: "System" })).toBeInTheDocument();
     for (const theme of THEMES) {
       const radio = screen.getByRole("radio", { name: theme.label });
@@ -81,15 +99,20 @@ describe("ThemeSwitcher", () => {
     render(() => <ThemeSwitcher />);
     await user.click(screen.getByRole("button", { name: "Change theme" }));
 
+    const lastTheme = THEMES[THEMES.length - 1]!;
+    const secondLastTheme = THEMES[THEMES.length - 2]!;
+
     const system = await screen.findByRole("radio", { name: "System" });
     const tokyoNight = screen.getByRole("radio", { name: "Tokyo Night" });
     const rosePine = screen.getByRole("radio", { name: "Rosé Pine" });
-    const light = screen.getByRole("radio", { name: "Light" });
+    const lastOption = screen.getByRole("radio", { name: lastTheme.label });
+    const secondLastOption = screen.getByRole("radio", { name: secondLastTheme.label });
 
     expect(system).toHaveAttribute("tabindex", "0");
     expect(tokyoNight).toHaveAttribute("tabindex", "-1");
     expect(rosePine).toHaveAttribute("tabindex", "-1");
-    expect(light).toHaveAttribute("tabindex", "-1");
+    expect(lastOption).toHaveAttribute("tabindex", "-1");
+    expect(secondLastOption).toHaveAttribute("tabindex", "-1");
 
     system.focus();
     await user.keyboard("{ArrowDown}");
@@ -105,9 +128,9 @@ describe("ThemeSwitcher", () => {
     expect(localStorage.getItem("pelen-theme")).toBe("rose-pine");
 
     await user.keyboard("{End}");
-    expect(light).toHaveFocus();
-    expect(light).toHaveAttribute("aria-checked", "true");
-    expect(localStorage.getItem("pelen-theme")).toBe("light");
+    expect(lastOption).toHaveFocus();
+    expect(lastOption).toHaveAttribute("aria-checked", "true");
+    expect(localStorage.getItem("pelen-theme")).toBe(lastTheme.id);
 
     // Wrap forward from last to first
     await user.keyboard("{ArrowDown}");
@@ -117,18 +140,84 @@ describe("ThemeSwitcher", () => {
 
     // Wrap backward from first to last
     await user.keyboard("{ArrowUp}");
-    expect(light).toHaveFocus();
-    expect(light).toHaveAttribute("aria-checked", "true");
-    expect(localStorage.getItem("pelen-theme")).toBe("light");
+    expect(lastOption).toHaveFocus();
+    expect(lastOption).toHaveAttribute("aria-checked", "true");
+    expect(localStorage.getItem("pelen-theme")).toBe(lastTheme.id);
 
     await user.keyboard("{ArrowLeft}");
-    expect(rosePine).toHaveFocus();
-    expect(rosePine).toHaveAttribute("aria-checked", "true");
-    expect(localStorage.getItem("pelen-theme")).toBe("rose-pine");
+    expect(secondLastOption).toHaveFocus();
+    expect(secondLastOption).toHaveAttribute("aria-checked", "true");
+    expect(localStorage.getItem("pelen-theme")).toBe(secondLastTheme.id);
 
     await user.keyboard("{Home}");
     expect(system).toHaveFocus();
     expect(system).toHaveAttribute("aria-checked", "true");
     expect(localStorage.getItem("pelen-theme")).toBe("system");
+  });
+
+  it("wraps the desktop popover radio list in a scrollable container", async () => {
+    const user = userEvent.setup();
+    render(() => <ThemeSwitcher />);
+    await user.click(screen.getByRole("button", { name: "Change theme" }));
+    const group = await screen.findByRole("radiogroup", { name: "Theme" });
+    const wrapper = findScrollWrapper(group, "max-h-80");
+    expect(wrapper).not.toBeNull();
+    expect(wrapper).toHaveClass("max-h-80", "overflow-y-auto");
+  });
+
+  it("wraps the mobile sheet radio list in a scrollable container", async () => {
+    const user = userEvent.setup();
+    render(() => <ThemeSwitcher />);
+    const mobileTrigger = document.querySelector<HTMLButtonElement>("button.md\\:hidden");
+    expect(mobileTrigger).not.toBeNull();
+    await user.click(mobileTrigger!);
+    const group = await screen.findByRole("radiogroup", { name: "Theme" });
+    const wrapper = findScrollWrapper(group, "max-h-[60vh]");
+    expect(wrapper).not.toBeNull();
+    expect(wrapper).toHaveClass("max-h-[60vh]", "overflow-y-auto");
+  });
+
+  it("renders the Sun icon and omits .dark when selecting a light Omarchy theme (Catppuccin Latte)", async () => {
+    const user = userEvent.setup();
+    render(() => <ThemeSwitcher />);
+    const trigger = screen.getByRole("button", { name: "Change theme" });
+    await user.click(trigger);
+
+    await user.click(await screen.findByRole("radio", { name: "Light" }));
+    const sunIconMarkup = trigger.querySelector("svg")?.innerHTML;
+    expect(sunIconMarkup).toBeTruthy();
+
+    await user.click(screen.getByRole("radio", { name: "Tokyo Night" }));
+    const moonIconMarkup = trigger.querySelector("svg")?.innerHTML;
+    expect(moonIconMarkup).toBeTruthy();
+    expect(moonIconMarkup).not.toBe(sunIconMarkup);
+
+    await user.click(screen.getByRole("radio", { name: "Catppuccin Latte" }));
+    expect(document.documentElement.dataset.theme).toBe("catppuccin-latte");
+    expect(document.documentElement).not.toHaveClass("dark");
+    expect(trigger.querySelector("svg")?.innerHTML).toBe(sunIconMarkup);
+    expect(trigger.querySelector("svg")?.innerHTML).not.toBe(moonIconMarkup);
+  });
+
+  it("renders the Moon icon and adds .dark when selecting a dark Omarchy theme (Nord)", async () => {
+    const user = userEvent.setup();
+    render(() => <ThemeSwitcher />);
+    const trigger = screen.getByRole("button", { name: "Change theme" });
+    await user.click(trigger);
+
+    await user.click(await screen.findByRole("radio", { name: "Light" }));
+    const sunIconMarkup = trigger.querySelector("svg")?.innerHTML;
+    expect(sunIconMarkup).toBeTruthy();
+
+    await user.click(screen.getByRole("radio", { name: "Tokyo Night" }));
+    const moonIconMarkup = trigger.querySelector("svg")?.innerHTML;
+    expect(moonIconMarkup).toBeTruthy();
+    expect(moonIconMarkup).not.toBe(sunIconMarkup);
+
+    await user.click(screen.getByRole("radio", { name: "Nord" }));
+    expect(document.documentElement.dataset.theme).toBe("nord");
+    expect(document.documentElement).toHaveClass("dark");
+    expect(trigger.querySelector("svg")?.innerHTML).toBe(moonIconMarkup);
+    expect(trigger.querySelector("svg")?.innerHTML).not.toBe(sunIconMarkup);
   });
 });

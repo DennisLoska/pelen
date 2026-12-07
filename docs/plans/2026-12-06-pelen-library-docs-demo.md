@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SKILL: invoke the dispatch skill via the skill tool to implement this plan task-by-task. Execution is subagent-driven only: never execute inline. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Rename `kerf` to `pelen` v0.2.0 and grow it into one open-source TypeScript + SolidJS kit for AI-enabled web apps. It ships seven Entry Points: `pelen`, `pelen/ai`, `pelen/themes`, `pelen/chat`, `pelen/chat/server`, `pelen/ui` and `pelen/skills`. The repo also gets a GitHub Pages docs site (`site/`), a local reference demo (`demo/` with its own `demo/package.json`), and CI, Pages and Release workflows.
+**Goal:** Rename the legacy v0.1 package to `pelen` v0.2.0 and grow it into one open-source TypeScript + SolidJS kit for AI-enabled web apps. It ships seven Entry Points: `pelen`, `pelen/ai`, `pelen/themes`, `pelen/chat`, `pelen/chat/server`, `pelen/ui` and `pelen/skills`. The repo also gets a GitHub Pages docs site (`site/`), a local reference demo (`demo/` with its own `demo/package.json`), and CI, Pages and Release workflows.
 
 **Architecture:** One package at the repo root with strict subpath exports (spec Approach A, ADR-0005).
 - `src/ai` is the migrated router. `src/themes` has zero imports. `src/chat` is isomorphic and uses Web APIs only. `src/chat/server` is Fetch-standard and imports only `chat` and `ai`. `src/ui` is SolidJS + Kobalte + Tailwind v4 and imports only `themes`, `chat` and the optional UI peers. `src/skills` holds static skill strings.
@@ -69,10 +69,10 @@ These apply to every task below. They do not replace the task-specific steps.
 - Move: `src/**` → `src/ai/**` (via `git mv`). Move every `tests/*` entry except `tests/consumers` → `tests/ai/`.
 - Create: `src/index.ts`
 - Modify:
-  - `src/ai/index.ts`: canonical names plus deprecated aliases.
-  - `src/ai/providers/opencode-go.ts`: `PELEN_VERSION`, `PELEN_USER_AGENT` (with `@deprecated` `KERF_VERSION`, `KERF_USER_AGENT` aliases).
-  - `src/ai/errors.ts`: `PelenError` and `PelenErrorOptions` (with `@deprecated` `KerfError`, `KerfErrorOptions` aliases).
-  - `src/ai/cooldowns/file.ts`: new `${XDG_CACHE_HOME:-~/.cache}/pelen/cooldowns.json` default path plus one-time read-only legacy fallback to `.../kerf/cooldowns.json`.
+  - `src/ai/index.ts`: canonical `pelen` symbols (originally paired with temporary `@deprecated` v0.1 aliases, later removed pre-1.0).
+  - `src/ai/providers/opencode-go.ts`: `PELEN_VERSION`, `PELEN_USER_AGENT`.
+  - `src/ai/errors.ts`: `PelenError` and `PelenErrorOptions`.
+  - `src/ai/cooldowns/file.ts`: new `${XDG_CACHE_HOME:-~/.cache}/pelen/cooldowns.json` default path (originally with a one-time read-only fallback from the legacy v0.1 cache path, later removed pre-1.0).
   - `tests/ai/**`: relative paths, renamed symbols.
   - `tests/consumers/**`: basho, lothendil and telos contracts → `pelen/ai`.
   - `scripts/verify-package.mjs`: tarball name `pelen-0.2.0.tgz`; import specifiers `pelen` and `pelen/ai`.
@@ -109,12 +109,9 @@ These apply to every task below. They do not replace the task-specific steps.
       expect(pkg.name).toBe("pelen");
       expect(ai.PELEN_USER_AGENT).toBe(`Pelen/${pkg.version}`);
     });
-    it("keeps deprecated kerf aliases pointing at pelen symbols", () => {
-      expect(ai.kerf).toBe(ai.pelen);
-      expect(ai.KERF_VERSION).toBe(ai.PELEN_VERSION);
-      expect(ai.KERF_USER_AGENT).toBe(ai.PELEN_USER_AGENT);
-      const err = new ai.PelenError("boom");
-      expect(err).toBeInstanceOf(ai.KerfError);
+    it("exposes typed PelenError hierarchy", () => {
+      const err = new ai.PelenError("configuration");
+      expect(err).toBeInstanceOf(ai.PelenError);
       expect(new ai.ModelNotAllowedError(/* existing ctor args */ ...([] as never[]))).toBeInstanceOf(ai.PelenError);
     });
     it("root entry re-exports the full pelen/ai surface", () => {
@@ -123,11 +120,11 @@ These apply to every task below. They do not replace the task-specific steps.
     });
   });
   ```
-  For the `ModelNotAllowedError` and `RoutesExhaustedError` instance checks, call the constructors with the argument shapes already used in the existing error tests under `tests/ai/`. Assert `instanceof ai.PelenError` and `instanceof ai.KerfError` for both.
+  For the `ModelNotAllowedError` and `RoutesExhaustedError` instance checks, call the constructors with the argument shapes already used in the existing error tests under `tests/ai/`. Assert `instanceof ai.PelenError` for both.
 
   Create `tests/ai/cooldown-legacy.test.ts` (it uses a temporary `XDG_CACHE_HOME`):
   - Make a temp dir with `mkdtempSync(join(tmpdir(), "pelen-cd-"))`. Set `process.env.XDG_CACHE_HOME` to it in `beforeEach` and restore it in `afterEach`.
-  - **Case "reads legacy kerf cooldowns read-only when the pelen file is missing":** write `<tmp>/kerf/cooldowns.json` in the exact on-disk format `fileCooldownStore` already writes. Get that format by recording one cooldown with a store pointed at `<tmp>/kerf/cooldowns.json`, then reading the file. The cooldown expires 10 minutes in the future. Create `fileCooldownStore()` with no explicit path. Assert its existing list/read method returns that cooldown. Assert `<tmp>/pelen/cooldowns.json` still does not exist and the legacy file's bytes are unchanged.
+  - **Case "reads legacy v0.1 cooldowns read-only when the pelen file is missing":** write `<tmp>/<legacy-v0.1>/cooldowns.json` in the exact on-disk format `fileCooldownStore` already writes. Get that format by recording one cooldown with a store pointed at `<tmp>/<legacy-v0.1>/cooldowns.json`, then reading the file. The cooldown expires 10 minutes in the future. Create `fileCooldownStore()` with no explicit path. Assert its existing list/read method returns that cooldown. Assert `<tmp>/pelen/cooldowns.json` still does not exist and the legacy file's bytes are unchanged.
   - **Case "writes only to the pelen path":** with the legacy file present, record a new cooldown through the store's existing record method. Assert `<tmp>/pelen/cooldowns.json` now exists and contains both the legacy and the new cooldown. Assert the legacy file's bytes are unchanged.
   - **Case "ignores legacy file once the pelen file exists":** write a `pelen` file with cooldown A and a legacy file with cooldown B. Listing returns only A.
   - **Case "explicit path never consults legacy":** `fileCooldownStore({ path: <tmp>/custom.json })` (use the existing option name) with a legacy file present lists nothing.
@@ -136,7 +133,7 @@ These apply to every task below. They do not replace the task-specific steps.
 - [ ] **Step 2: Run tests to verify failure**
 
   Run: `npx vitest run tests/ai/pelen-rename.test.ts tests/ai/cooldown-legacy.test.ts`
-  Expected: FAIL. `Cannot find module '../../src/index.js'` and/or `ai.pelen is not a function`, `pkg.name` is `"kerf"`, and the legacy cooldown is not listed.
+  Expected: FAIL. `Cannot find module '../../src/index.js'` and/or `ai.pelen is not a function`, `pkg.name` is still the legacy v0.1 name, and the legacy cooldown is not listed.
 
 - [ ] **Step 3: Implement**
 
@@ -145,25 +142,10 @@ These apply to every task below. They do not replace the task-specific steps.
      export * from "./ai/index.js";
      ```
   2. In `src/ai`:
-     - Rename the `kerf` builder to `pelen`, `KerfError` to `PelenError`, `KerfErrorOptions` to `PelenErrorOptions`, `KERF_VERSION` to `PELEN_VERSION` (value `"0.2.0"`) and `KERF_USER_AGENT` to `PELEN_USER_AGENT` (value `` `Pelen/${PELEN_VERSION}` ``).
-     - Rename every other exported identifier containing `kerf`, `Kerf` or `KERF` to the matching `pelen`, `Pelen` or `PELEN` name.
+     - Rename the legacy v0.1 builder, error class, error options, version, and user-agent exports to `pelen`, `PelenError`, `PelenErrorOptions`, `PELEN_VERSION` (value `"0.2.0"`), and `PELEN_USER_AGENT` (value `` `Pelen/${PELEN_VERSION}` ``).
+     - Rename every other exported identifier containing the legacy v0.1 prefix to the matching `pelen`, `Pelen`, or `PELEN` name.
      - Update every internal reference.
-  3. In `src/ai/index.ts`, add the deprecated aliases after the canonical exports:
-     ```ts
-     /** @deprecated Use `pelen`. Removed in 1.0.0. */
-     export const kerf: typeof pelen = pelen;
-     /** @deprecated Use `PelenError`. Removed in 1.0.0. */
-     export const KerfError = PelenError;
-     /** @deprecated Use `PelenError`. Removed in 1.0.0. */
-     export type KerfError = PelenError;
-     /** @deprecated Use `PelenErrorOptions`. Removed in 1.0.0. */
-     export type KerfErrorOptions = PelenErrorOptions;
-     /** @deprecated Use `PELEN_VERSION`. Removed in 1.0.0. */
-     export const KERF_VERSION = PELEN_VERSION;
-     /** @deprecated Use `PELEN_USER_AGENT`. Removed in 1.0.0. */
-     export const KERF_USER_AGENT = PELEN_USER_AGENT;
-     ```
-     Add the same `@deprecated` alias pair for every other renamed `Kerf*` export.
+  3. In `src/ai/index.ts`, export all canonical `pelen` symbols (note: temporary `@deprecated` v0.1 aliases were added in v0.2.0 and subsequently removed during pre-1.0 cleanup).
   4. In the `fileCooldownStore` module:
      ```ts
      function cacheRoot(): string {
@@ -172,17 +154,15 @@ These apply to every task below. They do not replace the task-specific steps.
          : join(homedir(), ".cache");
      }
      const defaultPath = () => join(cacheRoot(), "pelen", "cooldowns.json");
-     const legacyPath = () => join(cacheRoot(), "kerf", "cooldowns.json");
      ```
+     (v0.2.0 initially included a read-only legacy v0.1 cache path fallback that was later removed in pre-1.0 cleanup.)
      The read path works like this:
-     - If no explicit path was given and `defaultPath()` does not exist (`ENOENT`), parse `legacyPath()` with the same parser. A missing or invalid legacy file is treated as empty.
-     - Never write to `legacyPath()`.
-     - The first write merges the legacy entries that are still active into the new file, using the existing atomic write and lock logic.
+     - Read `defaultPath()` with the existing parser; a missing or invalid file is treated as empty.
+     - Persist strictly to `defaultPath()` using the existing atomic write and lock logic.
      - Expiry filtering stays the existing logic.
   5. Update `tests/ai/**` and `tests/consumers/**`:
-     - Change any import of the package name `kerf` to `pelen/ai`.
-     - Change `kerf(` to `pelen(`, `KerfError` to `PelenError`, `Kerf/` user-agent strings to `Pelen/0.2.0`, and `.cache/kerf` path expectations to `.cache/pelen`.
-     - Keep one assertion per consumer contract that `KerfError` still matches (`instanceof`).
+     - Change any import of the legacy v0.1 package name to `pelen/ai`.
+     - Update builder calls to `pelen(`, errors to `PelenError`, user-agent strings to `Pelen/0.2.0`, and cache path expectations to `.cache/pelen`.
   6. In `package.json`:
      - `"name": "pelen"`, `"version": "0.2.0"`.
      - `"description": "Opinionated full-stack TypeScript + SolidJS kit for AI-enabled web apps: quota-aware LLM router, themes, streaming chat, and UI."`
@@ -196,7 +176,7 @@ These apply to every task below. They do not replace the task-specific steps.
          "./package.json": "./package.json"
        }
        ```
-  7. In `scripts/verify-package.mjs`, replace the `kerf` tarball name and import specifiers with `pelen` (`pelen-${version}.tgz`). Smoke-import both `pelen` and `pelen/ai`.
+  7. In `scripts/verify-package.mjs`, replace the legacy v0.1 tarball name and import specifiers with `pelen` (`pelen-${version}.tgz`). Smoke-import both `pelen` and `pelen/ai`.
 
 - [ ] **Step 4: Verify passing**
 
@@ -209,7 +189,7 @@ These apply to every task below. They do not replace the task-specific steps.
 - [ ] **Step 5: Commit**
   ```bash
   git add -A src tests package.json scripts/verify-package.mjs
-  git commit -m "feat(ai)!: rename kerf to pelen, move router to src/ai with deprecated kerf aliases"
+  git commit -m "feat(ai)!: rename legacy v0.1 package to pelen and move router to src/ai"
   ```
 
 ---
@@ -1577,7 +1557,7 @@ These apply to every task below. They do not replace the task-specific steps.
   - Required facts per skill (assert `content.includes`):
     - `pelen`: every Entry Point specifier (`pelen/ai`, `pelen/themes`, `pelen/chat`, `pelen/chat/server`, `pelen/ui`, `pelen/skills`), `@import "pelen/themes/tailwind.css"`, `@import "pelen/ui/tailwind.css"` and `peerDependencies`.
     - `pelen-themes`: `tokyo-night`, `rose-pine`, `light`, `--chart-0`, `THEME_INLINE_SCRIPT`, `themes.css`, `initTheme`.
-    - `pelen-ai`: `pelen(`, `PelenError`, `KerfError`, `fileCooldownStore`, `cooldowns.json`, `kerf`.
+    - `pelen-ai`: `pelen(`, `PelenError`, `fileCooldownStore`, `cooldowns.json`.
     - `pelen-chat`: all 9 Chat Event type names, `x-pelen-chat`, `createChatHandler`, `createHonoChatRoute`, `ChatSessionStore`, `createAiSettingsHandler`, `scriptedTransport`, `maxToolSteps`.
     - `pelen-ui`: `AppShell`, `ChatLauncher`, `ChatSidebar`, `ChatPanel`, `ChatComposer`, `AiSettingsPanel`, `createPelenChat`, and all 25 primitive names (`Button`, `IconButton`, `Badge`, `Card`, `Input`, `Textarea`, `Label`, `Field`, `Select`, `Switch`, `Checkbox`, `Tabs`, `Dialog`, `Sheet`, `Popover`, `DropdownMenu`, `Tooltip`, `Toast`, `Alert`, `EmptyState`, `Skeleton`, `Spinner`, `Separator`, `Table`, `Kbd`).
   - No skill content matches `/from ["'](\.\.\/)+src\//`.
@@ -1604,7 +1584,7 @@ These apply to every task below. They do not replace the task-specific steps.
   - For each of `../dist/index.js`, `ai/index.js`, `themes/index.js`, `chat/index.js`, `chat/server/index.js` and `skills/index.js`, `expect(Object.keys(mod).sort()).toMatchSnapshot()`.
   - `Object.keys(root)` equals `Object.keys(ai)`.
   - Must-have names via `expect.arrayContaining`:
-    - ai: `["pelen","createRouter","PelenError","ModelNotAllowedError","RoutesExhaustedError","PELEN_VERSION","PELEN_USER_AGENT","kerf","KerfError","KERF_VERSION","KERF_USER_AGENT","anthropic","openai","opencodeGo","custom","openaiCompatible","lmstudio","fileCooldownStore","memoryCooldownStore"]`
+    - ai: `["pelen","createRouter","PelenError","ModelNotAllowedError","RoutesExhaustedError","PELEN_VERSION","PELEN_USER_AGENT","anthropic","openai","opencodeGo","custom","openaiCompatible","lmstudio","fileCooldownStore","memoryCooldownStore"]`
     - themes: `["THEMES","THEME_IDS","PALETTES","SEMANTIC_TOKENS","CHART_TOKENS","TYPOGRAPHY","initTheme","setTheme","getTheme","subscribeTheme","resolveTheme","themeInlineScript","THEME_INLINE_SCRIPT"]`
     - chat: `["encodeSSE","createSSEParser","parseChatEvent","reduceChat","initialChatState","sseTransport","scriptedTransport","scriptedReply","streamChat","CHAT_PROTOCOL_HEADER","CHAT_PROTOCOL_VERSION"]`
     - chat/server: `["createSSEResponse","createChatHandler","createHonoChatRoute","createAiSettingsHandler","memorySessionStore","toChatError","SAFE_CHAT_ERROR_MESSAGES","runToolLoop","defaultRouterStreamAdapter"]`
@@ -1630,7 +1610,7 @@ These apply to every task below. They do not replace the task-specific steps.
   6. `## Anti-patterns`
 
   Each one includes the required facts listed in Step 1. In particular:
-  - `pelen-ai` has a "Migrating from kerf" table: `kerf()` → `pelen()`, `KerfError` → `PelenError`, the cooldown path `~/.cache/kerf` → `~/.cache/pelen` (read-only fallback), and the user agent `Kerf/` → `Pelen/`.
+  - `pelen-ai` documents `pelen()`, `PelenError`, the cooldown path `~/.cache/pelen/cooldowns.json`, and the `Pelen/` user agent.
   - `pelen-ui` lists every primitive with a one-line purpose and shows the ChatLauncher + ChatSidebar + ChatPanel composition snippet.
 
   `scripts/build-skills.mjs`:
@@ -1990,7 +1970,7 @@ These apply to every task below. They do not replace the task-specific steps.
     - Node versions `22` and `24`
   - `pages.yml` contains `workflow_dispatch`, `branches: [main]`, `PELEN_BASE: /pelen/`, `npm run site:build`, `actions/upload-pages-artifact`, `path: site/dist`, `actions/deploy-pages`, `pages: write`, `id-token: write`.
   - `release.yml` contains `tags: ["v*"]`, a tag/version assertion step referencing `GITHUB_REF_NAME` and `package.json`, `npm run verify:package`, `npm pack`, `pelen-themes.css`, `SHA256SUMS`, `gh release create`, `contents: write`.
-  - `README.md` contains every Entry Point specifier, `npm install pelen`, `@import "pelen/themes/tailwind.css"`, `THEME_INLINE_SCRIPT`, `npm run demo`, `https://dennisloska.github.io/pelen/`, `## Migrating from kerf`, `pelen/skills`, and does not contain `npm install kerf`.
+  - `README.md` contains every Entry Point specifier, `npm install pelen`, `@import "pelen/themes/tailwind.css"`, `THEME_INLINE_SCRIPT`, `npm run demo`, `https://dennisloska.github.io/pelen/`, `pelen/skills`, and does not reference the legacy v0.1 package name.
 
 - [ ] **Step 2: Run tests to verify failure**
 
@@ -2007,7 +1987,7 @@ These apply to every task below. They do not replace the task-specific steps.
      - `package.json` is `{ "type": "module", "dependencies": { "pelen": "file:<tgz>" }, "devDependencies": { "typescript": "<root>", "@types/node": "<root>" } }`, installed with `npm install --no-audit --no-fund`.
      - Assert `node_modules/solid-js` and `node_modules/@kobalte` do not exist.
      - `smoke.mjs` imports `pelen`, `pelen/ai`, `pelen/chat`, `pelen/chat/server`, `pelen/themes` and `pelen/skills`, and asserts:
-       - `typeof pelen === "function"` and `kerf === pelen`
+       - `typeof pelen === "function"` and `typeof createRouter === "function"`
        - `encodeSSE({ type: "aborted" })` ends with `"\n\n"`
        - `reduceChat(initialChatState(), { type: "reset" }).messages.length === 0`
        - `createSSEResponse({ onStream: (w) => w.send({ type: "aborted" }) }) instanceof Response`
@@ -2093,7 +2073,7 @@ These apply to every task below. They do not replace the task-specific steps.
         - run: gh release create "$GITHUB_REF_NAME" pelen-*.tgz pelen-themes-*.css pelen-themes.css SHA256SUMS --title "pelen $GITHUB_REF_NAME" --generate-notes
           env: { GH_TOKEN: "${{ github.token }}" }
   ```
-  `README.md` is rewritten with these sections: pelen tagline; Docs link (`https://dennisloska.github.io/pelen/`); Install (`npm install pelen` plus optional peers); Entry Points table (all seven specifiers with purpose and peer requirements); Quick start per stack (server-only Node/Bun router + `createChatHandler`, SolidJS + Tailwind v4 CSS imports + `<AppShell>` + `<ChatLauncher>`/`<ChatSidebar>`, React/plain CSS with `pelen/themes/themes.css`, Python/HTML with the `pelen-themes.css` release asset); Pre-paint Script (`THEME_INLINE_SCRIPT`); Agent Skills (`pelen/skills`, `cp -r node_modules/pelen/skills/*`); Demo (`npm run demo`, env keys, mock mode); `## Migrating from kerf` (rename table, deprecated aliases until 1.0.0, cooldown path fallback); Development commands (the `AGENTS.md` Key Commands); License.
+  `README.md` is rewritten with these sections: pelen tagline; Docs link (`https://dennisloska.github.io/pelen/`); Install (`npm install pelen` plus optional peers); Entry Points table (all seven specifiers with purpose and peer requirements); Quick start per stack (server-only Node/Bun router + `createChatHandler`, SolidJS + Tailwind v4 CSS imports + `<AppShell>` + `<ChatLauncher>`/`<ChatSidebar>`, React/plain CSS with `pelen/themes/themes.css`, Python/HTML with the `pelen-themes.css` release asset); Pre-paint Script (`THEME_INLINE_SCRIPT`); Agent Skills (`pelen/skills`, `cp -r node_modules/pelen/skills/*`); Demo (`npm run demo`, env keys, mock mode); Development commands (the `AGENTS.md` Key Commands); License.
 
 - [ ] **Step 4: Verify passing**
 
@@ -2112,9 +2092,9 @@ These apply to every task below. They do not replace the task-specific steps.
 
 | Spec item | Task(s) |
 | --- | --- |
-| Package rename `kerf` → `pelen` v0.2.0, `git mv` to `src/ai/` | 1 |
-| `PelenError`, `pelen()`, `@deprecated` `kerf`/`KerfError`/`KERF_*` aliases | 1 |
-| Legacy cooldown read-only fallback (`~/.cache/kerf` → `~/.cache/pelen`) | 1 |
+| Package rename (legacy v0.1 → `pelen` v0.2.0), `git mv` to `src/ai/` | 1 |
+| `PelenError`, `pelen()`, `PELEN_VERSION`, `PELEN_USER_AGENT` | 1 |
+| Cooldown storage path (`~/.cache/pelen/cooldowns.json`) | 1 |
 | Root `.` re-export (`src/index.ts`) | 1 |
 | Migrated `tests/ai/` + `tests/consumers/` (basho, lothendil, telos) | 1 |
 | `palettes.ts` (3 exact palettes, 8 chart tokens, typography/radius) + WCAG AA tests | 2 |

@@ -1,4 +1,4 @@
-# Kerf SDK Implementation Plan
+# Pelen AI SDK Implementation Plan
 
 > **For agentic workers:** REQUIRED SKILL: invoke the dispatch skill via the skill tool to implement this plan task-by-task. Execution is subagent-driven only: never execute inline. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -6,7 +6,7 @@
 
 **Auto-approved:** auto-approve: true
 
-**Architecture:** A Kerf-owned Router and normalized public types, with separate protocol Transports, Provider factories, and injectable CooldownStores. The Router owns selection, deadlines, eligibility, and Fallback; Transports own wire translation. Consumers own schema validation and tool execution.
+**Architecture:** A Pelen-owned Router and normalized public types, with separate protocol Transports, Provider factories, and injectable CooldownStores. The Router owns selection, deadlines, eligibility, and Fallback; Transports own wire translation. Consumers own schema validation and tool execution.
 
 **Tech Stack:** TypeScript (strict ESM), `openai`, Vitest + `@vitest/coverage-v8`, ESLint (flat config + typescript-eslint), `tsc`, Node.js >= 22.13.0 & Bun.
 
@@ -16,9 +16,9 @@
 
 Read these before implementation:
 
-- `docs/specs/2026-12-04-kerf-sdk-design.md`
+- `docs/specs/2026-12-04-pelen-ai-sdk-design.md`
 - `GLOSSARY.md`
-- `docs/adr/0001-kerf-owned-types-and-protocol-adapters.md`
+- `docs/adr/0001-pelen-owned-types-and-protocol-adapters.md`
 - `docs/adr/0002-classified-fallback-policy.md`
 - `docs/adr/0003-caller-owned-structured-validation.md`
 - `docs/adr/0004-file-backed-local-cooldown-store.md`
@@ -62,10 +62,10 @@ The approved design is authoritative for all public interfaces and architectural
 
 Create `package.json` with:
 
-- Name: `kerf`
+- Name: `pelen`
 - Version: `0.1.0`
 - License: `MIT`
-- Repository: `https://github.com/DennisLoska/kerf`
+- Repository: `https://github.com/DennisLoska/pelen`
 - `"type": "module"`
 - `"sideEffects": false`
 - `"engines": { "node": ">=22.13.0" }`
@@ -161,7 +161,7 @@ There are intentionally no behavioral tests yet.
 
 ```bash
 git add package.json package-lock.json tsconfig.json tsconfig.build.json eslint.config.mjs vitest.config.ts src/index.ts .gitignore
-git commit -m "chore: scaffold Kerf TypeScript SDK"
+git commit -m "chore: scaffold Pelen TypeScript SDK"
 ```
 
 ---
@@ -188,13 +188,13 @@ git commit -m "chore: scaffold Kerf TypeScript SDK"
 `tests/types.test.ts` uses `expectTypeOf` to verify:
 
 - The discriminated `ProviderConfig`, `Message`, `ContentPart`, `ResponseFormat`, and `StreamEvent` unions match design §2.2 and §2.4.
-- `Transport` accepts `TransportRequest`, returns Kerf-owned `Completion` and `StreamEvent` types, and permits omitted `listModels` and `probe`.
+- `Transport` accepts `TransportRequest`, returns Pelen-owned `Completion` and `StreamEvent` types, and permits omitted `listModels` and `probe`.
 - `StructuredSchema<T>.validate` accepts `unknown` and permits either `T` or `Promise<T>`.
 - `Router.completeObject<T>()` preserves the caller's validated result type.
 
 `tests/errors.test.ts` verifies:
 
-- Each `ErrorCode` is retained in its corresponding `KerfError`.
+- Each `ErrorCode` is retained in its corresponding `PelenError`.
 - `ModelNotAllowedError` uses `model_not_allowed`.
 - `RoutesExhaustedError` uses `routes_exhausted` and retains sanitized Attempt failures.
 - Error serialization excludes raw causes, response bodies, credentials, auth headers, stacks, and credential-bearing URLs.
@@ -259,7 +259,7 @@ npx vitest run tests/types.test.ts tests/errors.test.ts tests/config.test.ts tes
 
 Expected: failure because the modules and contracts do not exist.
 
-- [ ] **2.2 — Implement Kerf-owned public types and errors.**
+- [ ] **2.2 — Implement Pelen-owned public types and errors.**
 
 Implement every public type in design §2.2–§3.2 verbatim, including `Router`, `Transport`, and `CooldownStore`.
 
@@ -352,27 +352,27 @@ export interface RouterHooks {
 Implement the full `ErrorCode` union from design §5 and:
 
 ```ts
-export interface KerfErrorOptions {
+export interface PelenErrorOptions {
   route?: Route;
   status?: number;
   retryAfterMs?: number;
 }
 
-export class KerfError extends Error {
+export class PelenError extends Error {
   readonly code: ErrorCode;
   readonly route?: Route;
   readonly status?: number;
   readonly retryAfterMs?: number;
 
-  constructor(code: ErrorCode, options?: KerfErrorOptions);
+  constructor(code: ErrorCode, options?: PelenErrorOptions);
   toJSON(): Record<string, unknown>;
 }
 
-export class ModelNotAllowedError extends KerfError {
+export class ModelNotAllowedError extends PelenError {
   constructor(route: Route);
 }
 
-export class RoutesExhaustedError extends KerfError {
+export class RoutesExhaustedError extends PelenError {
   readonly attempts: readonly AttemptFailure[];
 
   constructor(attempts: readonly AttemptFailure[]);
@@ -385,7 +385,7 @@ export function parseRetryAfter(
 ): number | undefined;
 ```
 
-Error messages are generated from Kerf-owned error codes rather than arbitrary upstream messages. Copy only allowlisted metadata; do not retain raw upstream `cause`, headers, or response objects.
+Error messages are generated from Pelen-owned error codes rather than arbitrary upstream messages. Copy only allowlisted metadata; do not retain raw upstream `cause`, headers, or response objects.
 
 `parseRetryAfter()` returns nonnegative milliseconds, accepts HTTP-date values, and defaults its maximum to `86_400_000`.
 
@@ -445,7 +445,7 @@ export function createBuilder(
 
 Implement `RouterBuilder` exactly as specified in design §2.2.
 
-The injected constructor avoids introducing a dependency on the not-yet-implemented Router. Task 8 supplies the real constructor and public `kerf()` overloads.
+The injected constructor avoids introducing a dependency on the not-yet-implemented Router. Task 8 supplies the real constructor and public `pelen()` overloads.
 
 - [ ] **2.5 — Verify GREEN.**
 
@@ -463,7 +463,7 @@ Expected: all tests and checks pass.
 
 ```bash
 git add src/types.ts src/errors.ts src/config.ts src/builder.ts tests/types.test.ts tests/errors.test.ts tests/config.test.ts tests/builder.test.ts
-git commit -m "feat: define Kerf contracts, classified errors, and configuration builder"
+git commit -m "feat: define Pelen contracts, classified errors, and configuration builder"
 ```
 
 ---
@@ -540,7 +540,7 @@ it("merges expiration monotonically", async () => {
 - A contended lock fails with a bounded timeout instead of hanging.
 - Releasing one lock cannot remove a lock owned by another writer.
 - Filesystem failures reject and remain distinguishable from cache misses.
-- Default path respects `XDG_CACHE_HOME` and falls back to `~/.cache/kerf/cooldowns.json`.
+- Default path respects `XDG_CACHE_HOME` and falls back to `~/.cache/pelen/cooldowns.json`.
 
 `tests/cooldowns/concurrency.test.ts` launches independent Node processes using `node:child_process`:
 
@@ -780,7 +780,7 @@ Maintain independent state per index. Append argument fragments and name fragmen
 export function extractJson(text: string): unknown;
 ```
 
-Trim whitespace, recognize a single enclosing Markdown fence, then use `JSON.parse`. Convert parsing failures to `KerfError("invalid_output")` without exposing the original generated payload.
+Trim whitespace, recognize a single enclosing Markdown fence, then use `JSON.parse`. Convert parsing failures to `PelenError("invalid_output")` without exposing the original generated payload.
 
 - [ ] **4.5 — Verify GREEN.**
 
@@ -850,7 +850,7 @@ git commit -m "feat: add incremental reasoning, tool assembly, and JSON extracti
 | Streaming | Ordered text, reasoning, tool deltas, assembled tool calls, and finish |
 | Stream usage | Usage-only chunks after the finish-reason chunk are retained |
 | Cancellation | Abort signal reaches the HTTP boundary |
-| Listing | `GET /v1/models` returns Kerf-owned model definitions |
+| Listing | `GET /v1/models` returns Pelen-owned model definitions |
 | Probe | Uses the injected HTTP boundary without generating tokens |
 | SDK retries | A 429 or 503 causes exactly one request by default |
 
@@ -956,7 +956,7 @@ export function classifyHttpFailure(input: {
   retryAfter?: string | null;
   signal?: AbortSignal;
   networkFailure?: boolean;
-}): KerfError;
+}): PelenError;
 ```
 
 Use allowlisted provider error codes and exact parameter names for capability classification. Never infer fallback eligibility from arbitrary error messages.
@@ -990,7 +990,7 @@ export class OpenAIChatTransport implements Transport {
 
 Construct the OpenAI SDK client with explicit credentials, base URL, injected `fetch`, and `maxRetries: 0`.
 
-Translate Kerf messages, tools, tool choice, response formats, image/file content, token limits, temperature, and cache keys into the SDK's wire request.
+Translate Pelen messages, tools, tool choice, response formats, image/file content, token limits, temperature, and cache keys into the SDK's wire request.
 
 If a provider explicitly rejects `prompt_cache_key`, allow one compatibility resend on the same Route and signal, omitting only that field. Do not resend after streaming output or for unrelated failures.
 
@@ -1168,7 +1168,7 @@ Convert assistant history's tool argument strings to JSON objects; malformed arg
 
 For v1, native JSON response formats unsupported by this Transport return `unsupported_capability`, allowing Task 8's Structured Output downgrade to prompt mode.
 
-Map Anthropic stop reasons into Kerf's `FinishReason`. Normalize input usage to include separately reported cache-read and cache-creation input tokens, exposing those components individually as well.
+Map Anthropic stop reasons into Pelen's `FinishReason`. Normalize input usage to include separately reported cache-read and cache-creation input tokens, exposing those components individually as well.
 
 Feed text, thinking, and tool deltas into the shared utilities. Preserve final usage and emit a single finish event only after successful stream termination.
 
@@ -1469,7 +1469,7 @@ import { expect, it } from "vitest";
 import {
   createRouter,
   custom,
-  KerfError,
+  PelenError,
   memoryCooldownStore,
   type Transport,
 } from "../../src/index.js";
@@ -1481,10 +1481,10 @@ it("falls back on a quota failure and skips the cooling Route next time", async 
   const primary: Transport = {
     async complete() {
       primaryCalls++;
-      throw new KerfError("rate_limited", { retryAfterMs: 60_000 });
+      throw new PelenError("rate_limited", { retryAfterMs: 60_000 });
     },
     async *stream() {
-      throw new KerfError("rate_limited");
+      throw new PelenError("rate_limited");
     },
   };
 
@@ -1584,8 +1584,8 @@ it("falls back on a quota failure and skips the cooling Route next time", async 
 
 `tests/public-api.test.ts`:
 
-- `kerf()` returns a Builder.
-- `kerf(config)` and `createRouter(config)` produce equivalent behavior.
+- `pelen()` returns a Builder.
+- `pelen(config)` and `createRouter(config)` produce equivalent behavior.
 - All documented Provider and CooldownStore factories are root exports.
 - Public errors and types are importable from the package entry point.
 - Built Router configuration is isolated from subsequent source-array and builder mutations.
@@ -1653,7 +1653,7 @@ Internally:
 5. Select eligible Routes before each generation Attempt.
 6. Build fresh headers and resolve the owning Transport for that Route.
 7. Execute one Transport operation.
-8. Normalize failures into Kerf-owned errors.
+8. Normalize failures into Pelen-owned errors.
 9. Record eligible Cooldowns and select Fallback only when permitted.
 10. Enforce the shared Attempt and deadline budgets.
 
@@ -1725,19 +1725,19 @@ Status reports credentials availability, configured defaults, active Cooldowns, 
 Update `src/index.ts`:
 
 ```ts
-export function kerf(): RouterBuilder;
-export function kerf(config: RouterConfig): Router;
+export function pelen(): RouterBuilder;
+export function pelen(config: RouterConfig): Router;
 ```
 
 Dispatch the no-argument overload to `createBuilder(createRouter)` and the configured overload directly to `createRouter`.
 
 Root-export:
 
-- The complete Kerf-owned public type surface.
-- `kerf`, `createRouter`.
+- The complete Pelen-owned public type surface.
+- `pelen`, `createRouter`.
 - All six Provider factories.
 - `memoryCooldownStore`, `fileCooldownStore`.
-- `KerfError`, `ModelNotAllowedError`, `RoutesExhaustedError`.
+- `PelenError`, `ModelNotAllowedError`, `RoutesExhaustedError`.
 
 Keep internal Router, protocol, SSE, and storage implementation details private to the package.
 
@@ -1799,7 +1799,7 @@ Assert:
 - Subsequent requests reuse the capability memo.
 - Async validation works.
 - Invalid output never triggers an additional paid generation.
-- No schema-validation library is required by Kerf.
+- No schema-validation library is required by Pelen.
 
 `tests/consumers/telos.test.ts` models multimodal generation with shared subscription Cooldowns.
 
@@ -1979,19 +1979,19 @@ git commit -m "test: enforce consumer contracts, credential isolation, and cover
 
 - [ ] **10.1 — Write the README.**
 
-Create a polished, concise README that reflects Kerf's explicit, composable philosophy rather than presenting it as a generic AI framework.
+Create a polished, concise README that reflects Pelen's explicit, composable philosophy rather than presenting it as a generic AI framework.
 
 Required sections:
 
 1. **Introduction:** “One sharp interface for the models you use.”
 2. **Badges:** npm version, MIT license, and GitHub Actions CI.
-3. **Why Kerf:** normalized interfaces, deliberate Fallback, no daemon requirement, and caller-owned validation.
-4. **Installation:** `npm install kerf` and `bun add kerf`.
+3. **Why Pelen:** normalized interfaces, deliberate Fallback, no daemon requirement, and caller-owned validation.
+4. **Installation:** `npm install pelen` and `bun add pelen`.
 5. **Quickstart:** pure ESM example using the fluent Builder.
-6. **Declarative configuration:** equivalent `kerf(config)` example.
+6. **Declarative configuration:** equivalent `pelen(config)` example.
 7. **Providers:** OpenCode Go, OpenAI, Anthropic, LM Studio, compatible, and custom.
 8. **OpenCode Go setup:** credential precedence, supported auth file, Protocol selection, and distinction from Zen.
-9. **Extra Usage caveat:** Kerf cannot enforce account-level billing settings. Provider-side Extra Usage can incur charges even before Kerf falls back. Configure account billing controls independently.
+9. **Extra Usage caveat:** Pelen cannot enforce account-level billing settings. Provider-side Extra Usage can incur charges even before Pelen falls back. Configure account billing controls independently.
 10. **Fallback Ladder:** explain default eligible error codes, pinned Routes, allowlists, and explicit `fallback: true`.
 11. **Streaming:** show text deltas, reasoning activity, tool calls, finish events, cancellation, and the no-splicing guarantee.
 12. **Structured Output:** show the capability ladder and a Zod example with `validate: (value) => schema.parse(value)`.
@@ -2004,7 +2004,7 @@ Required sections:
 19. **Runtime support:** Node >= 22.13.0, Bun, ESM-only.
 20. **Development:** installation, typechecking, lint, tests, coverage, build, and package smoke verification.
 
-Ensure all code samples use actual root exports and verified signatures. Do not document unimplemented functionality or promise that Kerf prevents all provider-side charges.
+Ensure all code samples use actual root exports and verified signatures. Do not document unimplemented functionality or promise that Pelen prevents all provider-side charges.
 
 - [ ] **10.2 — Implement tarball verification.**
 
@@ -2038,13 +2038,13 @@ The smoke consumer should exercise the package:
 
 ```js
 import {
-  kerf,
+  pelen,
   custom,
   memoryCooldownStore,
-  KerfError,
-} from "kerf";
+  PelenError,
+} from "pelen/ai";
 
-const router = kerf()
+const router = pelen()
   .use(custom({
     id: "smoke",
     defaultModel: "fake",
@@ -2052,14 +2052,14 @@ const router = kerf()
       async complete({ route }) {
         return {
           route,
-          text: "kerf-ok",
+          text: "pelen-ok",
           toolCalls: [],
           finishReason: "stop",
         };
       },
       async *stream({ route }) {
         yield { type: "start", route };
-        yield { type: "text-delta", text: "kerf-ok" };
+        yield { type: "text-delta", text: "pelen-ok" };
         yield { type: "finish", route, reason: "stop" };
       },
     },
@@ -2071,7 +2071,7 @@ const result = await router.complete({
   messages: [{ role: "user", content: "test" }],
 });
 
-if (result.text !== "kerf-ok") {
+if (result.text !== "pelen-ok") {
   throw new Error("Installed package completion failed");
 }
 
@@ -2086,7 +2086,7 @@ if (events.join(",") !== "start,text-delta,finish") {
   throw new Error("Installed package stream failed");
 }
 
-if (new KerfError("auth").toJSON().code !== "auth") {
+if (new PelenError("auth").toJSON().code !== "auth") {
   throw new Error("Installed package error export failed");
 }
 ```
@@ -2160,7 +2160,7 @@ GitHub Actions availability is not assumed. If account-level CI limits prevent e
 
 ```bash
 git add README.md .github/workflows/ci.yml scripts/verify-package.mjs package.json .gitignore
-git commit -m "docs: document Kerf and verify cross-runtime package distribution"
+git commit -m "docs: document Pelen and verify cross-runtime package distribution"
 ```
 
 ---

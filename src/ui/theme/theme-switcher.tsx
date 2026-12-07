@@ -125,7 +125,7 @@ export function ThemeSwitcher(props: ThemeSwitcherProps): JSX.Element {
       <Match when={theme.preference() === "system"}>
         <IconMonitor size={16} />
       </Match>
-      <Match when={theme.resolved() === "light"}>
+      <Match when={PALETTES[theme.resolved()].scheme === "light"}>
         <IconSun size={16} />
       </Match>
     </Switch>
@@ -145,10 +145,12 @@ export function ThemeSwitcher(props: ThemeSwitcherProps): JSX.Element {
           {renderIcon()}
         </PopoverTrigger>
         <PopoverContent aria-label="Theme" class="w-56 p-2">
-          <ThemeRadioGroup
-            preference={theme.preference}
-            onSelect={(next) => theme.setPreference(next)}
-          />
+          <div class="max-h-80 overflow-y-auto pr-0.5">
+            <ThemeRadioGroup
+              preference={theme.preference}
+              onSelect={(next) => theme.setPreference(next)}
+            />
+          </div>
         </PopoverContent>
       </Popover>
 
@@ -165,10 +167,12 @@ export function ThemeSwitcher(props: ThemeSwitcherProps): JSX.Element {
         </SheetTrigger>
         <SheetContent side="bottom">
           <SheetTitle class="mb-3">Theme</SheetTitle>
-          <ThemeRadioGroup
-            preference={theme.preference}
-            onSelect={(next) => theme.setPreference(next)}
-          />
+          <div class="max-h-[60vh] overflow-y-auto pr-0.5">
+            <ThemeRadioGroup
+              preference={theme.preference}
+              onSelect={(next) => theme.setPreference(next)}
+            />
+          </div>
         </SheetContent>
       </Sheet>
     </>

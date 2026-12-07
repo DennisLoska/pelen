@@ -1,6 +1,6 @@
 ---
 name: pelen-ai
-description: Use when routing LLM calls across providers with quota cooldowns, fallback ladders, structured outputs, or migrating from kerf to pelen/ai.
+description: Use when routing LLM calls across providers with quota cooldowns, fallback ladders, or structured outputs with pelen/ai.
 ---
 
 # pelen/ai
@@ -9,7 +9,7 @@ description: Use when routing LLM calls across providers with quota cooldowns, f
 
 ## When to use
 
-Use this skill when configuring multi-provider LLM routing on Node or Bun servers, streaming completions, requesting validated structured JSON outputs, persisting rate-limit cooldowns, or migrating an existing `kerf` integration.
+Use this skill when configuring multi-provider LLM routing on Node or Bun servers, streaming completions, requesting validated structured JSON outputs, or persisting rate-limit cooldowns.
 
 ## Install
 
@@ -82,24 +82,13 @@ const status = await router.status();
 
 Cooldown persistence:
 - `memoryCooldownStore()` — in-memory store for serverless functions and tests.
-- `fileCooldownStore({ path?, lockTimeoutMs? })` — atomic lock-guarded JSON store defaulting to `<cacheRoot>/pelen/cooldowns.json` with a read-only fallback to `<cacheRoot>/kerf/cooldowns.json`, where `<cacheRoot>` is `$XDG_CACHE_HOME` if set or `<home>/.cache` (`~/.cache` on Linux/macOS, `%USERPROFILE%\.cache` / `os.homedir()/.cache` on Windows). Passing an explicit `path` disables the legacy fallback.
+- `fileCooldownStore({ path?, lockTimeoutMs? })` — atomic lock-guarded JSON store defaulting to `<cacheRoot>/pelen/cooldowns.json`, where `<cacheRoot>` is `$XDG_CACHE_HOME` if set or `<home>/.cache` (`~/.cache` on Linux/macOS, `%USERPROFILE%\.cache` / `os.homedir()/.cache` on Windows).
 - Custom `CooldownStore` — implement `{ get, set, list }` against Redis, SQLite, or Postgres.
 
 Error classes:
 - `PelenError` — typed router/provider errors with `.code` (`auth`, `rate_limited`, `timeout`, `provider_unavailable`, etc.), `.route`, `.status`, `.retryAfterMs`, and `.toJSON()`.
 - `ModelNotAllowedError` — thrown when a requested model is blocked by a provider allowlist.
 - `RoutesExhaustedError` — thrown when every eligible route on the ladder failed or is in cooldown.
-
-### Migrating from kerf
-
-Deprecated compatibility aliases (`kerf`, `KerfError`, `KERF_VERSION`, `KERF_USER_AGENT`) remain exported until 1.0.0:
-
-| Legacy `kerf` | Current `pelen/ai` | Notes |
-| --- | --- | --- |
-| `kerf()` | `pelen()` | Root `pelen` and `pelen/ai` export identical router symbols |
-| `KerfError` | `PelenError` | `KerfError === PelenError` (same class constructor, so `err instanceof KerfError` still matches in existing catch blocks) |
-| `~/.cache/kerf/cooldowns.json` | `~/.cache/pelen/cooldowns.json` | `fileCooldownStore()` resolves both paths under `<cacheRoot>` (`$XDG_CACHE_HOME`, defaulting to `<home>/.cache` such as `~/.cache`) and reads `<cacheRoot>/kerf/cooldowns.json` read-only when the `pelen` file does not exist |
-| `Kerf/<version>` (`KERF_USER_AGENT`) | `Pelen/<version>` (`PELEN_USER_AGENT`) | Updated default User-Agent prefix (`Kerf/` -> `Pelen/`) |
 
 ## Composition rules
 
@@ -113,4 +102,4 @@ Deprecated compatibility aliases (`kerf`, `KerfError`, `KERF_VERSION`, `KERF_USE
 - Importing `pelen/ai` in browser bundles or passing API keys through client code.
 - Creating a fresh `fileCooldownStore()` per request with conflicting lock files or ignoring `PelenError` codes.
 - Pinning a route (`{ provider, model }`) while expecting automatic fallback unless `fallback: true` is explicitly set.
-- Continuing to write new code with deprecated `kerf` / `KerfError` aliases instead of `pelen` / `PelenError`.
+- Ignoring `RoutesExhaustedError` or swallowing `PelenError.code` instead of handling rate limits, auth failures, and timeouts explicitly.
