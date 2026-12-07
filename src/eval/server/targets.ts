@@ -1,6 +1,7 @@
 import {
   DEFAULT_MODEL_PRICING,
   estimateUsageCostUsd,
+  type Completion,
   type CompletionRequest,
   type JsonSchema,
   type Message,
@@ -99,8 +100,11 @@ export interface CreateHttpTargetOptions extends BaseTargetOptions {
   url: string;
   headers?: HeadersInit;
   timeoutMs?: number;
+  maxResponseBytes?: number;
   fetch?: typeof globalThis.fetch;
 }
+
+const DEFAULT_MAX_HTTP_RESPONSE_BYTES = 2 * 1024 * 1024;
 
 function buildDescriptor(
   options: BaseTargetOptions,
@@ -194,46 +198,205 @@ const TARGET_OUTPUT_KEYS: ReadonlySet<string> = new Set([
   "metadata",
 ]);
 
+const VALID_ARTIFACT_KINDS: ReadonlySet<EvalModality> = new Set([
+  "text",
+  "image",
+  "audio",
+  "video",
+  "transition",
+  "json",
+  "trace",
+]);
+
+function isNonNegativeFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function isEvalArtifact(value: unknown): value is EvalArtifact {
+  return (
+    isRecord(value) &&
+    typeof value.kind === "string" &&
+    VALID_ARTIFACT_KINDS.has(value.kind as EvalModality)
+  );
+}
+
+function isEvalTargetToolCall(value: unknown): value is EvalTargetToolCall {
+  return isRecord(value) && typeof value.name === "string";
+}
+
+function normalizeArtifacts(
+  raw: unknown,
+  fallback?: readonly EvalArtifact[],
+): EvalArtifact[] | undefined {
+  if (Array.isArray(raw)) {
+    const valid = raw.filter(isEvalArtifact);
+    if (valid.length > 0 || raw.length === 0) {
+      return structuredClone(valid);
+    }
+    return fallback ? structuredClone([...fallback]) : undefined;
+  }
+  return fallback ? structuredClone([...fallback]) : undefined;
+}
+
+function normalizeToolCalls(raw: unknown): EvalTargetToolCall[] | undefined {
+  if (!Array.isArray(raw)) {
+    return undefined;
+  }
+  const valid = raw.filter(isEvalTargetToolCall);
+  if (valid.length === 0 && raw.length > 0) {
+    return undefined;
+  }
+  return structuredClone(valid);
+}
+
+function extractUsageMetrics(
+  completion: Pick<Completion, "usage" | "route">,
+  pricing: ProviderPricingTable,
+): {
+  inputTokens?: number;
+  outputTokens?: number;
+  costUsd?: number;
+} {
+  const inputTokens = completion.usage?.inputTokens;
+  const outputTokens = completion.usage?.outputTokens;
+  const costUsd =
+    inputTokens !== undefined || outputTokens !== undefined
+      ? estimateUsageCostUsd(
+          completion.route.model,
+          inputTokens ?? 0,
+          outputTokens ?? 0,
+          pricing,
+          completion.usage?.cachedInputTokens,
+        )
+      : undefined;
+
+  return {
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(costUsd !== undefined ? { costUsd } : {}),
+  };
+}
+
 function normalizeTargetOutput(
   candidate: Record<string, unknown>,
   fallbackLatencyMs: number,
   fallbackArtifacts?: readonly EvalArtifact[],
 ): EvalTargetOutput {
-  const latencyMs =
-    typeof candidate.latencyMs === "number" &&
-    Number.isFinite(candidate.latencyMs) &&
-    candidate.latencyMs >= 0
-      ? candidate.latencyMs
-      : fallbackLatencyMs;
+  const latencyMs = isNonNegativeFiniteNumber(candidate.latencyMs)
+    ? candidate.latencyMs
+    : fallbackLatencyMs;
 
-  const artifacts = Array.isArray(candidate.artifacts)
-    ? structuredClone(candidate.artifacts as readonly EvalArtifact[])
-    : fallbackArtifacts
-      ? structuredClone(fallbackArtifacts)
-      : undefined;
+  const artifacts = normalizeArtifacts(candidate.artifacts, fallbackArtifacts);
+  const toolCalls = normalizeToolCalls(candidate.toolCalls);
 
   return {
     ...(typeof candidate.text === "string" ? { text: candidate.text } : {}),
     ...(candidate.json !== undefined ? { json: structuredClone(candidate.json) } : {}),
     ...(artifacts !== undefined ? { artifacts } : {}),
-    ...(Array.isArray(candidate.toolCalls)
-      ? { toolCalls: structuredClone(candidate.toolCalls as readonly EvalTargetToolCall[]) }
-      : {}),
+    ...(toolCalls !== undefined ? { toolCalls } : {}),
     ...(typeof candidate.refused === "boolean" ? { refused: candidate.refused } : {}),
     latencyMs,
-    ...(typeof candidate.inputTokens === "number" && Number.isFinite(candidate.inputTokens)
+    ...(isNonNegativeFiniteNumber(candidate.inputTokens)
       ? { inputTokens: candidate.inputTokens }
       : {}),
-    ...(typeof candidate.outputTokens === "number" && Number.isFinite(candidate.outputTokens)
+    ...(isNonNegativeFiniteNumber(candidate.outputTokens)
       ? { outputTokens: candidate.outputTokens }
       : {}),
-    ...(typeof candidate.costUsd === "number" && Number.isFinite(candidate.costUsd)
-      ? { costUsd: candidate.costUsd }
-      : {}),
+    ...(isNonNegativeFiniteNumber(candidate.costUsd) ? { costUsd: candidate.costUsd } : {}),
     ...(typeof candidate.provider === "string" ? { provider: candidate.provider } : {}),
     ...(typeof candidate.model === "string" ? { model: candidate.model } : {}),
     ...(isRecord(candidate.metadata) ? { metadata: structuredClone(candidate.metadata) } : {}),
   };
+}
+
+function mapUpstreamHttpError(status: number): EvalEngineError {
+  if (status === 429) {
+    return new EvalEngineError({
+      code: "rate_limited",
+      status: 429,
+      message: "Target HTTP endpoint rate limited the request.",
+      retryable: true,
+    });
+  }
+  if (status === 408) {
+    return new EvalEngineError({
+      code: "timeout",
+      status: 504,
+      message: "Target HTTP request timed out.",
+      retryable: true,
+    });
+  }
+  if (status >= 500) {
+    return new EvalEngineError({
+      code: "internal",
+      status: 502,
+      message: "Target HTTP endpoint returned an upstream error.",
+      retryable: true,
+    });
+  }
+  return new EvalEngineError({
+    code: "internal",
+    status: 502,
+    message: "Target HTTP endpoint rejected the request.",
+    retryable: false,
+  });
+}
+
+async function readResponseTextBounded(response: Response, maxBytes: number): Promise<string> {
+  const contentLengthHeader = response.headers?.get("content-length") ?? null;
+  if (contentLengthHeader !== null) {
+    const declaredBytes = Number(contentLengthHeader);
+    if (Number.isFinite(declaredBytes) && declaredBytes > maxBytes) {
+      await response.body?.cancel().catch(() => {});
+      throw new EvalEngineError({
+        code: "payload_too_large",
+        status: 413,
+        message: `Target HTTP response exceeds maximum allowed size of ${maxBytes} bytes.`,
+        retryable: false,
+      });
+    }
+  }
+
+  if (response.body && typeof response.body.getReader === "function") {
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        if (value) {
+          totalBytes += value.byteLength;
+          if (totalBytes > maxBytes) {
+            await reader.cancel().catch(() => {});
+            throw new EvalEngineError({
+              code: "payload_too_large",
+              status: 413,
+              message: `Target HTTP response exceeds maximum allowed size of ${maxBytes} bytes.`,
+              retryable: false,
+            });
+          }
+          chunks.push(value);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return Buffer.concat(chunks, totalBytes).toString("utf8");
+  }
+
+  const text = await response.text();
+  if (Buffer.byteLength(text, "utf8") > maxBytes) {
+    throw new EvalEngineError({
+      code: "payload_too_large",
+      status: 413,
+      message: `Target HTTP response exceeds maximum allowed size of ${maxBytes} bytes.`,
+      retryable: false,
+    });
+  }
+  return text;
 }
 
 /**
@@ -281,8 +444,10 @@ export function createPassthroughTarget(options: CreatePassthroughTargetOptions)
       }
 
       if (isRecord(rawOutput)) {
-        const hasKnownKey = Object.keys(rawOutput).some((key) => TARGET_OUTPUT_KEYS.has(key));
-        if (hasKnownKey) {
+        const keys = Object.keys(rawOutput);
+        const isTargetOutputEnvelope =
+          keys.length > 0 && keys.every((key) => TARGET_OUTPUT_KEYS.has(key));
+        if (isTargetOutputEnvelope) {
           return normalizeTargetOutput(rawOutput, elapsed, inputArtifacts);
         }
         return {
@@ -337,19 +502,6 @@ export function createRouterPromptTarget(options: CreateRouterPromptTargetOption
       const completion = await options.router.complete(request);
       const latencyMs = Math.max(0, Math.round(performance.now() - start));
 
-      const inputTokens = completion.usage?.inputTokens;
-      const outputTokens = completion.usage?.outputTokens;
-      const costUsd =
-        inputTokens !== undefined || outputTokens !== undefined
-          ? estimateUsageCostUsd(
-              completion.route.model,
-              inputTokens ?? 0,
-              outputTokens ?? 0,
-              pricing,
-              completion.usage?.cachedInputTokens,
-            )
-          : undefined;
-
       const toolCalls: EvalTargetToolCall[] | undefined =
         completion.toolCalls.length > 0
           ? completion.toolCalls.map((tc) => ({
@@ -364,9 +516,7 @@ export function createRouterPromptTarget(options: CreateRouterPromptTargetOption
         ...(toolCalls !== undefined ? { toolCalls } : {}),
         ...(completion.finishReason === "content_filter" ? { refused: true } : {}),
         latencyMs,
-        ...(inputTokens !== undefined ? { inputTokens } : {}),
-        ...(outputTokens !== undefined ? { outputTokens } : {}),
-        ...(costUsd !== undefined ? { costUsd } : {}),
+        ...extractUsageMetrics(completion, pricing),
         provider: completion.route.provider,
         model: completion.route.model,
       };
@@ -397,11 +547,14 @@ export function createStructuredTarget<T = unknown>(
       }
       if (isStandardSchema<T>(validator)) {
         const result = await validator["~standard"].validate(value);
-        if (result.issues && result.issues.length > 0) {
-          const summary = result.issues.map((issue) => issue.message).join("; ");
+        if ("issues" in result && result.issues !== undefined) {
+          const summary =
+            result.issues.length > 0
+              ? result.issues.map((issue) => issue.message).join("; ")
+              : "Validation failed";
           throw new Error(`Schema validation failed for "${options.schemaName}": ${summary}`);
         }
-        return (result as { readonly value: T }).value;
+        return result.value;
       }
       if (isZodLikeSchema<T>(validator)) {
         const parsed = validator.safeParse(value);
@@ -445,27 +598,13 @@ export function createStructuredTarget<T = unknown>(
       };
 
       const { completion } = structured;
-      const inputTokens = completion.usage?.inputTokens;
-      const outputTokens = completion.usage?.outputTokens;
-      const costUsd =
-        inputTokens !== undefined || outputTokens !== undefined
-          ? estimateUsageCostUsd(
-              completion.route.model,
-              inputTokens ?? 0,
-              outputTokens ?? 0,
-              pricing,
-              completion.usage?.cachedInputTokens,
-            )
-          : undefined;
 
       return {
         text: serialized,
         json: structured.value,
         artifacts: [jsonArtifact],
         latencyMs,
-        ...(inputTokens !== undefined ? { inputTokens } : {}),
-        ...(outputTokens !== undefined ? { outputTokens } : {}),
-        ...(costUsd !== undefined ? { costUsd } : {}),
+        ...extractUsageMetrics(completion, pricing),
         provider: completion.route.provider,
         model: completion.route.model,
       };
@@ -480,6 +619,12 @@ export function createStructuredTarget<T = unknown>(
 export function createHttpTarget(options: CreateHttpTargetOptions): EvalTarget {
   const descriptor = buildDescriptor(options);
   const fetchFn = options.fetch ?? globalThis.fetch;
+  const maxResponseBytes =
+    options.maxResponseBytes !== undefined &&
+    Number.isFinite(options.maxResponseBytes) &&
+    options.maxResponseBytes > 0
+      ? Math.floor(options.maxResponseBytes)
+      : DEFAULT_MAX_HTTP_RESPONSE_BYTES;
 
   return {
     descriptor,
@@ -489,7 +634,15 @@ export function createHttpTarget(options: CreateHttpTargetOptions): EvalTarget {
       let timedOut = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
 
+      const clearTimer = () => {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+      };
+
       const onParentAbort = () => {
+        clearTimer();
         controller.abort(ctx.signal.reason ?? new DOMException("Aborted", "AbortError"));
       };
 
@@ -500,17 +653,30 @@ export function createHttpTarget(options: CreateHttpTargetOptions): EvalTarget {
       }
 
       if (
+        !controller.signal.aborted &&
         options.timeoutMs !== undefined &&
         Number.isFinite(options.timeoutMs) &&
         options.timeoutMs > 0
       ) {
         timer = setTimeout(() => {
+          if (controller.signal.aborted) {
+            return;
+          }
           timedOut = true;
           controller.abort(new DOMException("Target HTTP request timed out", "TimeoutError"));
         }, options.timeoutMs);
       }
 
       try {
+        if (ctx.signal.aborted) {
+          throw new EvalEngineError({
+            code: "cancelled",
+            status: 499,
+            message: "Target HTTP request was cancelled.",
+            retryable: false,
+          });
+        }
+
         const headers = new Headers(options.headers);
         if (!headers.has("content-type")) {
           headers.set("content-type", "application/json");
@@ -560,45 +726,18 @@ export function createHttpTarget(options: CreateHttpTargetOptions): EvalTarget {
         }
 
         if (!response.ok) {
-          // Never read or surface raw upstream response bodies in error messages.
+          // Never read or surface raw upstream response bodies or statuses in error messages.
           await response.body?.cancel().catch(() => {});
-
-          if (response.status === 429) {
-            throw new EvalEngineError({
-              code: "rate_limited",
-              status: 429,
-              message: "Target HTTP endpoint rate limited the request.",
-              retryable: true,
-            });
-          }
-          if (response.status === 408 || response.status === 504) {
-            throw new EvalEngineError({
-              code: "timeout",
-              status: 504,
-              message: "Target HTTP request timed out.",
-              retryable: true,
-            });
-          }
-          if (response.status >= 500) {
-            throw new EvalEngineError({
-              code: "internal",
-              status: 502,
-              message: `Target HTTP endpoint returned status ${response.status}.`,
-              retryable: true,
-            });
-          }
-          throw new EvalEngineError({
-            code: "bad_request",
-            status: response.status,
-            message: `Target HTTP endpoint returned status ${response.status}.`,
-            retryable: false,
-          });
+          throw mapUpstreamHttpError(response.status);
         }
 
-        let parsed: unknown;
+        let rawText: string;
         try {
-          parsed = await response.json();
-        } catch {
+          rawText = await readResponseTextBounded(response, maxResponseBytes);
+        } catch (err) {
+          if (err instanceof EvalEngineError) {
+            throw err;
+          }
           if (timedOut) {
             throw new EvalEngineError({
               code: "timeout",
@@ -615,6 +754,18 @@ export function createHttpTarget(options: CreateHttpTargetOptions): EvalTarget {
               retryable: false,
             });
           }
+          throw new EvalEngineError({
+            code: "internal",
+            status: 502,
+            message: "Target HTTP request failed.",
+            retryable: true,
+          });
+        }
+
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(rawText);
+        } catch {
           throw new EvalEngineError({
             code: "internal",
             status: 502,
@@ -635,9 +786,7 @@ export function createHttpTarget(options: CreateHttpTargetOptions): EvalTarget {
         const elapsed = Math.max(0, Math.round(performance.now() - start));
         return normalizeTargetOutput(parsed, elapsed);
       } finally {
-        if (timer !== undefined) {
-          clearTimeout(timer);
-        }
+        clearTimer();
         ctx.signal.removeEventListener("abort", onParentAbort);
       }
     },

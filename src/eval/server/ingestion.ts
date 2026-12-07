@@ -26,7 +26,7 @@ export interface EvalIngestionAdapter<TSource = unknown> {
   ingest(
     source: TSource,
     ctx?: EvalIngestionContext,
-  ): Promise<EvalIngestionItem[]> | EvalIngestionItem[];
+  ): Promise<readonly EvalIngestionItem[]> | readonly EvalIngestionItem[];
 }
 
 export interface CreateJsonlIngestionAdapterOptions {
@@ -50,6 +50,7 @@ function isIterable<T>(value: unknown): value is Iterable<T> {
   return (
     value !== null &&
     value !== undefined &&
+    typeof value !== "string" &&
     typeof (value as { [Symbol.iterator]?: unknown })[Symbol.iterator] === "function"
   );
 }
@@ -107,7 +108,15 @@ export function createJsonlIngestionAdapter(
       const byExternalId = new Map<string, EvalIngestionItem>();
       for (let i = 0; i < drafts.length; i += 1) {
         const draft = drafts[i]!;
-        const externalId = draft.externalId ?? draft.id ?? `jsonl-${i + 1}`;
+        const trimmedExternalId =
+          typeof draft.externalId === "string" ? draft.externalId.trim() : "";
+        const trimmedId = typeof draft.id === "string" ? draft.id.trim() : "";
+        const externalId =
+          trimmedExternalId.length > 0
+            ? trimmedExternalId
+            : trimmedId.length > 0
+              ? trimmedId
+              : `jsonl-${i + 1}`;
         const item: EvalIngestionItem = {
           externalId,
           input: draft.input,
@@ -139,6 +148,15 @@ export function createRecordMapperAdapter<TRecord>(
       source: Iterable<TRecord> | AsyncIterable<TRecord>,
       ctx: EvalIngestionContext = {},
     ): Promise<EvalIngestionItem[]> {
+      if (ctx.signal?.aborted) {
+        throw new EvalEngineError({
+          code: "cancelled",
+          status: 499,
+          message: "Record ingestion was cancelled.",
+          retryable: false,
+        });
+      }
+
       const byExternalId = new Map<string, EvalIngestionItem>();
 
       const processRecord = async (record: TRecord, index: number): Promise<void> => {
@@ -162,7 +180,11 @@ export function createRecordMapperAdapter<TRecord>(
             retryable: false,
           });
         }
-        byExternalId.set(mapped.externalId, mapped);
+        const externalId = mapped.externalId.trim();
+        byExternalId.set(
+          externalId,
+          externalId === mapped.externalId ? mapped : { ...mapped, externalId },
+        );
       };
 
       if (isIterable<TRecord>(source)) {
