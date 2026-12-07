@@ -117,6 +117,49 @@ describe("demo app", () => {
     expect(invalidResponse.status).toBe(400);
   });
 
+  it("rejects oversized PUT bodies to mock /api/ai/settings with 413", async () => {
+    const app = createApp({});
+    const oversized = JSON.stringify({ provider: "anthropic", model: "x".repeat(17_000) });
+    const response = await app.request("/api/ai/settings", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: oversized,
+    });
+    expect(response.status).toBe(413);
+    expect(await response.json()).toEqual({
+      error: { code: "bad_request", message: "Request body too large.", retryable: false },
+    });
+
+    let cancelled = false;
+    let chunksSent = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunksSent += 1;
+        if (chunksSent <= 3) {
+          controller.enqueue(new Uint8Array(9_000).fill(0x61));
+        } else {
+          controller.close();
+        }
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const streamedRequest = new Request("http://localhost/api/ai/settings", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: stream,
+      duplex: "half",
+    } as RequestInit);
+    const streamedResponse = await app.request(streamedRequest);
+    expect(streamedResponse.status).toBe(413);
+    expect(await streamedResponse.json()).toEqual({
+      error: { code: "bad_request", message: "Request body too large.", retryable: false },
+    });
+    await Promise.resolve();
+    expect(cancelled).toBe(true);
+  });
+
   it("does not expose provider keys through live AI settings", async () => {
     const response = await createApp({ ANTHROPIC_API_KEY: "sk-ant-test-SECRET" }).request("/api/ai/settings");
     expect(response.status).toBe(200);
@@ -145,6 +188,28 @@ describe("demo tools", () => {
 
     const check = await tools.find((tool) => tool.name === "run_demo_check")!.execute({}, options);
     expect(check).toEqual({ ok: true, themes: 3, skills: 5 });
+  });
+
+  it("rejects malformed or oversized search_pelen_docs arguments", () => {
+    const signal = new AbortController().signal;
+    const options = { ctx: undefined, signal, toolCallId: "test" };
+    const searchTool = tools.find((tool) => tool.name === "search_pelen_docs")!;
+
+    for (const invalidArgs of [
+      null,
+      undefined,
+      "sidebar",
+      [],
+      {},
+      { query: 123 },
+      { query: "   " },
+      { query: "a".repeat(201) },
+      { query: "a".repeat(500) },
+    ]) {
+      expect(() => searchTool.execute(invalidArgs, options)).toThrow("Invalid search query");
+    }
+
+    expect(() => searchTool.execute({ query: "a".repeat(200) }, options)).not.toThrow();
   });
 });
 

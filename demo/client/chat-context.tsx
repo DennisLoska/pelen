@@ -53,7 +53,7 @@ function createDemoChat() {
   // Track session identity, message count and terminal status; take a full snapshot on navigation.
   createEffect(on(() => [controller.sessionId(), controller.messages().length, controller.status()], saveSession));
 
-  const clearDraft = (): void => { setDraft(""); files.clear(); };
+  const clearDraft = (): void => { voice.cancel(); setDraft(""); files.clear(); };
   const selectSession = (id: string): void => {
     if (id === controller.sessionId() || !history.has(id)) return;
     controller.stop();

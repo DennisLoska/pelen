@@ -15,20 +15,37 @@ type SpeechWindow = Window & {
   webkitSpeechRecognition?: new () => SpeechRecognizer;
 };
 
-export function createVoiceInput(onText: (text: string) => void): ComposerVoice {
+export interface VoiceController extends ComposerVoice {
+  cancel(): void;
+}
+
+export function createVoiceInput(onText: (text: string) => void): VoiceController {
   const [state, setState] = createSignal<ComposerVoice["state"]>("idle");
   const [elapsedMs, setElapsedMs] = createSignal(0);
   let timer: ReturnType<typeof setInterval> | undefined;
   let transcription: ReturnType<typeof setTimeout> | undefined;
   let recognition: SpeechRecognizer | undefined;
 
-  const finish = (): void => {
+  const disposeRecognition = (active: SpeechRecognizer | undefined, abort = false): void => {
+    if (!active) return;
+    active.onresult = null;
+    active.onend = null;
+    active.onerror = null;
+    if (abort) {
+      try { active.abort(); } catch { /* Already ended. */ }
+    }
+  };
+
+  const finish = (abortRecognition = false): void => {
     clearInterval(timer);
     clearTimeout(transcription);
     timer = undefined;
     transcription = undefined;
+    const active = recognition;
     recognition = undefined;
+    disposeRecognition(active, abortRecognition);
     setState("idle");
+    setElapsedMs(0);
   };
 
   const start = (): void => {
@@ -36,8 +53,8 @@ export function createVoiceInput(onText: (text: string) => void): ComposerVoice 
     setState("recording");
     const startedAt = Date.now();
     timer = setInterval(() => setElapsedMs(Date.now() - startedAt), 100);
-    const speechWindow = window as SpeechWindow;
-    const SpeechRecognition = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
+    const speechWindow = typeof window !== "undefined" ? (window as SpeechWindow) : undefined;
+    const SpeechRecognition = speechWindow?.SpeechRecognition ?? speechWindow?.webkitSpeechRecognition;
     if (!SpeechRecognition) return;
     try {
       const active = new SpeechRecognition();
@@ -48,35 +65,33 @@ export function createVoiceInput(onText: (text: string) => void): ComposerVoice 
         if (text) onText(text);
       };
       active.onend = active.onerror = () => {
-        if (recognition === active) finish();
+        if (recognition === active) finish(false);
       };
       active.start();
     } catch {
-      recognition = undefined; // The simulated controller remains available.
+      const active = recognition;
+      recognition = undefined;
+      disposeRecognition(active, true); // The simulated controller remains available.
     }
   };
 
   const stop = (): void => {
     clearInterval(timer);
+    timer = undefined;
     setState("transcribing");
     if (recognition) {
-      try { recognition.stop(); } catch { finish(); }
+      try { recognition.stop(); } catch { finish(true); }
     } else {
       transcription = setTimeout(() => {
+        finish(false);
         onText("This is a simulated dictation from the pelen demo.");
-        finish();
       }, 600);
     }
   };
 
-  onCleanup(() => {
-    const active = recognition;
-    finish();
-    if (active) {
-      active.onresult = active.onend = active.onerror = null;
-      try { active.abort(); } catch { /* Already ended. */ }
-    }
-  });
+  const cancel = (): void => finish(true);
+
+  onCleanup(cancel);
 
   return {
     get state() { return state(); },
@@ -85,5 +100,6 @@ export function createVoiceInput(onText: (text: string) => void): ComposerVoice 
       if (state() === "idle") start();
       else if (state() === "recording") stop();
     },
+    cancel,
   };
 }

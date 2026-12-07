@@ -17,13 +17,26 @@ const snippets = [
   "ChatPanel: thread and composer driven by createPelenChat.",
 ];
 
+const MAX_SEARCH_QUERY_LENGTH = 200;
+
 export const tools: ChatTool<undefined>[] = [
   {
     name: "search_pelen_docs",
     description: "Search the local pelen documentation snippets.",
-    parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"], additionalProperties: false },
+    parameters: {
+      type: "object",
+      properties: { query: { type: "string", minLength: 1, maxLength: MAX_SEARCH_QUERY_LENGTH } },
+      required: ["query"],
+      additionalProperties: false,
+    },
     execute(args) {
-      const query = typeof args === "object" && args !== null && "query" in args && typeof args.query === "string" ? args.query : "";
+      if (typeof args !== "object" || args === null || Array.isArray(args)) {
+        throw new Error("Invalid search query");
+      }
+      const query = "query" in args ? args.query : undefined;
+      if (typeof query !== "string" || query.trim().length === 0 || query.length > MAX_SEARCH_QUERY_LENGTH) {
+        throw new Error("Invalid search query");
+      }
       const terms = query.toLowerCase().match(/[\w/-]+/g) ?? [];
       return snippets.map(text => ({ text, score: terms.filter(term => text.toLowerCase().includes(term)).length }))
         .filter(hit => hit.score > 0).sort((a, b) => b.score - a.score).slice(0, 3).map(hit => hit.text);
