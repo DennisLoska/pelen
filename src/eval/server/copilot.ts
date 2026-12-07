@@ -8,52 +8,23 @@ import {
   type StandardSchemaIssue,
   type StandardSchemaV1,
 } from "../../ai/index.js";
-import type {
-  EvalCaseDraft,
-  EvalCaseExpected,
-  EvalCaseInput,
-  EvalModality,
-  EvalScorerKind,
-  EvalScorerSpec,
-} from "../index.js";
+import type { EvalCaseDraft, EvalModality, EvalScorerSpec } from "../index.js";
 import type { EvalEngine } from "./engine.js";
 import { EvalEngineError } from "./errors.js";
+import {
+  isRecord,
+  MESSAGE_ROLES,
+  MODALITIES,
+  SCORER_KINDS,
+  VALID_MODALITIES,
+  validateCaseDraft,
+  validateScorerSpec,
+} from "./validation.js";
 
 const DEFAULT_MAX_CASES_PER_CALL = 25;
 const DEFAULT_INSPECT_LIMIT = 20;
 const MAX_INSPECT_LIMIT = 100;
 const MAX_EXCERPT_LENGTH = 500;
-
-const SCORER_KINDS: readonly EvalScorerKind[] = [
-  "exact_match",
-  "contains",
-  "regex",
-  "json_schema",
-  "json_field_match",
-  "numeric_range",
-  "label_match",
-  "guardrail_compliance",
-  "latency_budget",
-  "cost_budget",
-  "image_technical",
-  "audio_technical",
-  "video_transition",
-  "llm_judge",
-  "judge_panel",
-  "custom",
-];
-const SCORER_KIND_SET: ReadonlySet<string> = new Set(SCORER_KINDS);
-
-const MODALITIES: readonly EvalModality[] = [
-  "text",
-  "image",
-  "audio",
-  "video",
-  "transition",
-  "json",
-  "trace",
-];
-const MODALITY_SET: ReadonlySet<string> = new Set(MODALITIES);
 
 const SECRET_PATTERNS: readonly [RegExp, string][] = [
   [/\bsk-ant-[A-Za-z0-9_-]{8,}/g, "[REDACTED]"],
@@ -78,7 +49,7 @@ Your responsibilities:
 
 export interface CreateEvalCopilotToolsOptions {
   engine: EvalEngine;
-  /** When `true`, `eval_upsert_cases` and `eval_upsert_scorer` persist changes to the engine store. Default: `false` (draft-only). */
+  /** When `true` (default), `eval_upsert_cases` and `eval_upsert_scorer` persist changes to the engine store. Set to `false` for draft-only mode. */
   allowPersist?: boolean;
   /** Maximum number of cases allowed per `eval_draft_cases` / `eval_upsert_cases` invocation. Default: `25`. */
   maxCasesPerCall?: number;
@@ -90,10 +61,6 @@ export interface CreateEvalCopilotAgentOptions extends CreateEvalCopilotToolsOpt
   systemPrompt?: string;
   route?: AgentRouteSelector;
   maxToolSteps?: number;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function makeSchema<T>(
@@ -114,73 +81,13 @@ function makeSchema<T>(
   };
 }
 
-function fail(message: string, path?: readonly PropertyKey[]): { ok: false; issues: StandardSchemaIssue[] } {
+function fail(
+  message: string,
+  path?: readonly PropertyKey[],
+): { ok: false; issues: StandardSchemaIssue[] } {
   return {
     ok: false,
     issues: [{ message, ...(path !== undefined ? { path } : {}) }],
-  };
-}
-
-function validateCaseDraft(
-  raw: unknown,
-  index: number,
-): { ok: true; value: EvalCaseDraft } | { ok: false; issues: StandardSchemaIssue[] } {
-  if (!isRecord(raw)) {
-    return fail(`Case at index ${index} must be an object.`, ["cases", index]);
-  }
-  if (!isRecord(raw.input)) {
-    return fail(`Case at index ${index} must include an "input" object.`, ["cases", index, "input"]);
-  }
-  if (raw.id !== undefined && (typeof raw.id !== "string" || raw.id.trim().length === 0)) {
-    return fail(`Case at index ${index} "id" must be a non-empty string.`, ["cases", index, "id"]);
-  }
-  if (
-    raw.externalId !== undefined &&
-    (typeof raw.externalId !== "string" || raw.externalId.trim().length === 0)
-  ) {
-    return fail(`Case at index ${index} "externalId" must be a non-empty string.`, [
-      "cases",
-      index,
-      "externalId",
-    ]);
-  }
-  if (raw.expected !== undefined && !isRecord(raw.expected)) {
-    return fail(`Case at index ${index} "expected" must be an object.`, [
-      "cases",
-      index,
-      "expected",
-    ]);
-  }
-  if (
-    raw.tags !== undefined &&
-    (!Array.isArray(raw.tags) || !raw.tags.every((tag) => typeof tag === "string"))
-  ) {
-    return fail(`Case at index ${index} "tags" must be an array of strings.`, [
-      "cases",
-      index,
-      "tags",
-    ]);
-  }
-  if (raw.metadata !== undefined && !isRecord(raw.metadata)) {
-    return fail(`Case at index ${index} "metadata" must be an object.`, [
-      "cases",
-      index,
-      "metadata",
-    ]);
-  }
-
-  return {
-    ok: true,
-    value: {
-      ...(raw.id !== undefined ? { id: raw.id.trim() } : {}),
-      ...(raw.externalId !== undefined ? { externalId: raw.externalId.trim() } : {}),
-      input: structuredClone(raw.input) as EvalCaseInput,
-      ...(raw.expected !== undefined
-        ? { expected: structuredClone(raw.expected) as EvalCaseExpected }
-        : {}),
-      ...(raw.tags !== undefined ? { tags: [...raw.tags] } : {}),
-      ...(raw.metadata !== undefined ? { metadata: structuredClone(raw.metadata) } : {}),
-    },
   };
 }
 
@@ -222,18 +129,44 @@ function buildOutputExcerpt(
   return `${redacted.slice(0, MAX_EXCERPT_LENGTH)}...`;
 }
 
+const ARTIFACT_JSON_SCHEMA: JsonSchema = {
+  type: "object",
+  required: ["kind"],
+  properties: {
+    kind: { type: "string", enum: [...MODALITIES] },
+    text: { type: "string" },
+    url: { type: "string" },
+    label: { type: "string" },
+    mimeType: { type: "string" },
+    transitionKind: { type: "string" },
+    metadata: { type: "object" },
+  },
+};
+
 const CASE_DRAFT_JSON_SCHEMA: JsonSchema = {
   type: "object",
   required: ["input"],
   properties: {
-    id: { type: "string" },
-    externalId: { type: "string" },
+    id: { type: "string", minLength: 1 },
+    externalId: { type: "string", minLength: 1 },
     input: {
       type: "object",
       properties: {
         prompt: { type: "string" },
         systemPrompt: { type: "string" },
+        messages: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["role", "content"],
+            properties: {
+              role: { type: "string", enum: [...MESSAGE_ROLES] },
+              content: { type: "string" },
+            },
+          },
+        },
         variables: { type: "object" },
+        artifacts: { type: "array", items: ARTIFACT_JSON_SCHEMA },
         metadata: { type: "object" },
       },
     },
@@ -243,6 +176,7 @@ const CASE_DRAFT_JSON_SCHEMA: JsonSchema = {
         text: { type: "string" },
         label: { type: "string" },
         shouldRefuse: { type: "boolean" },
+        artifacts: { type: "array", items: ARTIFACT_JSON_SCHEMA },
         rubric: { type: "string" },
       },
     },
@@ -259,7 +193,7 @@ export function createEvalCopilotTools(
   options: CreateEvalCopilotToolsOptions,
 ): readonly DefinedTool<unknown, unknown, unknown>[] {
   const { engine } = options;
-  const allowPersist = options.allowPersist === true;
+  const allowPersist = options.allowPersist ?? true;
   const maxCasesPerCall =
     options.maxCasesPerCall !== undefined &&
     Number.isFinite(options.maxCasesPerCall) &&
@@ -269,7 +203,8 @@ export function createEvalCopilotTools(
 
   const listDatasetsTool = defineTool({
     name: "eval_list_datasets",
-    description: "List all evaluation datasets with their revisions, case counts, tags, and pinned baselines.",
+    description:
+      "List all evaluation datasets with their revisions, case counts, tags, and pinned baselines.",
     input: makeSchema<Record<string, never>>((raw) => {
       if (raw === undefined) {
         return { ok: true, value: {} };
@@ -293,7 +228,8 @@ export function createEvalCopilotTools(
 
   const listCasesTool = defineTool({
     name: "eval_list_cases",
-    description: "List evaluation cases in a dataset with optional tag, modality, search, and limit filters.",
+    description:
+      "List evaluation cases in a dataset with optional tag, modality, search, and limit filters.",
     input: makeSchema<{
       datasetId: string;
       tags?: string[];
@@ -316,7 +252,7 @@ export function createEvalCopilotTools(
       }
       let modality: EvalModality | undefined;
       if (raw.modality !== undefined) {
-        if (typeof raw.modality !== "string" || !MODALITY_SET.has(raw.modality)) {
+        if (typeof raw.modality !== "string" || !VALID_MODALITIES.has(raw.modality as EvalModality)) {
           return fail(`"modality" must be one of: ${MODALITIES.join(", ")}.`, ["modality"]);
         }
         modality = raw.modality as EvalModality;
@@ -390,11 +326,11 @@ export function createEvalCopilotTools(
     }
     const drafts: EvalCaseDraft[] = [];
     for (let i = 0; i < raw.cases.length; i += 1) {
-      const validated = validateCaseDraft(raw.cases[i], i);
-      if (!validated.ok) {
-        return validated;
+      try {
+        drafts.push(validateCaseDraft(raw.cases[i], `cases[${i}]`));
+      } catch (err) {
+        return fail(err instanceof Error ? err.message : "Invalid case draft.", ["cases", i]);
       }
-      drafts.push(validated.value);
     }
     return {
       ok: true,
@@ -499,58 +435,19 @@ export function createEvalCopilotTools(
       if (!isRecord(raw)) {
         return fail("Expected an object argument.");
       }
-      if (typeof raw.id !== "string" || raw.id.trim().length === 0) {
-        return fail('"id" must be a non-empty string.', ["id"]);
+      try {
+        const spec = validateScorerSpec({
+          ...raw,
+          weight: raw.weight ?? 1,
+          threshold: raw.threshold ?? 0.7,
+          hardFail: raw.hardFail ?? false,
+          enabled: raw.enabled ?? true,
+          config: raw.config ?? {},
+        });
+        return { ok: true, value: spec };
+      } catch (err) {
+        return fail(err instanceof Error ? err.message : "Invalid scorer specification.");
       }
-      if (typeof raw.name !== "string" || raw.name.trim().length === 0) {
-        return fail('"name" must be a non-empty string.', ["name"]);
-      }
-      if (typeof raw.kind !== "string" || !SCORER_KIND_SET.has(raw.kind)) {
-        return fail(`"kind" must be one of: ${SCORER_KINDS.join(", ")}.`, ["kind"]);
-      }
-      if (raw.description !== undefined && typeof raw.description !== "string") {
-        return fail('"description" must be a string.', ["description"]);
-      }
-      const weight = raw.weight ?? 1;
-      if (typeof weight !== "number" || !Number.isFinite(weight) || weight < 0) {
-        return fail('"weight" must be a non-negative finite number.', ["weight"]);
-      }
-      const threshold = raw.threshold ?? 0.7;
-      if (
-        typeof threshold !== "number" ||
-        !Number.isFinite(threshold) ||
-        threshold < 0 ||
-        threshold > 1
-      ) {
-        return fail('"threshold" must be a finite number between 0 and 1.', ["threshold"]);
-      }
-      const hardFail = raw.hardFail ?? false;
-      if (typeof hardFail !== "boolean") {
-        return fail('"hardFail" must be a boolean.', ["hardFail"]);
-      }
-      const enabled = raw.enabled ?? true;
-      if (typeof enabled !== "boolean") {
-        return fail('"enabled" must be a boolean.', ["enabled"]);
-      }
-      const config = raw.config ?? {};
-      if (!isRecord(config)) {
-        return fail('"config" must be an object.', ["config"]);
-      }
-
-      return {
-        ok: true,
-        value: {
-          id: raw.id.trim(),
-          name: raw.name.trim(),
-          ...(raw.description !== undefined ? { description: raw.description } : {}),
-          kind: raw.kind as EvalScorerKind,
-          weight,
-          threshold,
-          hardFail,
-          enabled,
-          config: structuredClone(config),
-        },
-      };
     }),
     jsonSchema: {
       type: "object",
@@ -714,9 +611,7 @@ export function createEvalCopilotTools(
  * Creates a reusable `pelen/ai` `AgentDefinition` named `"eval-copilot"` pre-wired with
  * the 7 Eval Copilot tools and curation instructions.
  */
-export function createEvalCopilotAgent(
-  options: CreateEvalCopilotAgentOptions,
-): AgentDefinition {
+export function createEvalCopilotAgent(options: CreateEvalCopilotAgentOptions): AgentDefinition {
   const tools = createEvalCopilotTools(options);
   return defineAgent({
     name: options.name ?? "eval-copilot",

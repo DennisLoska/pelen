@@ -29,6 +29,7 @@ import {
   type EvalJudgeRouter,
   type EvalStore,
 } from "../../src/eval/server/index.js";
+import { createRunStreamHub } from "../../src/eval/server/run-streams.js";
 
 function makeScorer(overrides: Partial<EvalScorerSpec> = {}): EvalScorerSpec {
   return {
@@ -1612,7 +1613,7 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
       ["POST", "/api/eval/datasets/seed-ds/baseline"],
       ["DELETE", "/api/eval/scorers"],
       ["GET", "/api/eval/scorers/preview"],
-      ["PUT", "/api/eval/scorers/s1"],
+      ["POST", "/api/eval/scorers/s1"],
       ["POST", "/api/eval/targets"],
       ["DELETE", "/api/eval/runs"],
       ["POST", "/api/eval/runs/cold-done"],
@@ -2203,5 +2204,663 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
       const payload = (await res.json()) as { error: { code: string; message: string } };
       expect(payload.error.code, tc.label).toBe("bad_request");
     }
+  });
+
+  it("aborts sibling workers and waits for them to settle when store.saveCaseResult throws on case 1", async () => {
+    const baseStore = memoryEvalStore();
+    let siblingStartedResolve: (() => void) | undefined;
+    const siblingStarted = new Promise<void>((resolve) => {
+      siblingStartedResolve = resolve;
+    });
+    let siblingSaveStartedResolve: (() => void) | undefined;
+    const siblingSaveStarted = new Promise<void>((resolve) => {
+      siblingSaveStartedResolve = resolve;
+    });
+    let siblingAborted = false;
+    let siblingSaveSettled = false;
+
+    const target = createFunctionTarget({
+      id: "parallel-fail-target",
+      name: "Parallel Fail Target",
+      execute: async (evalCase, ctx) => {
+        if (evalCase.externalId === "case-1") {
+          await Promise.all([siblingStarted, siblingSaveStarted]);
+          return { text: "fast-1", latencyMs: 1 };
+        }
+        if (evalCase.externalId === "case-2") {
+          return { text: "slow-save-2", latencyMs: 1 };
+        }
+        siblingStartedResolve?.();
+        await new Promise<void>((_, reject) => {
+          const onAbort = () => {
+            siblingAborted = true;
+            reject(new Error("sibling aborted"));
+          };
+          if (ctx.signal.aborted) {
+            onAbort();
+            return;
+          }
+          ctx.signal.addEventListener("abort", onAbort, { once: true });
+        });
+        return { text: "never", latencyMs: 1 };
+      },
+    });
+
+    let failedSaveSawSiblingSettled = false;
+    const failingStore: EvalStore = {
+      ...baseStore,
+      saveCaseResult: async (result) => {
+        if (result.externalId === "case-2") {
+          siblingSaveStartedResolve?.();
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          siblingSaveSettled = true;
+          return baseStore.saveCaseResult(result);
+        }
+        if (result.externalId === "case-1") {
+          throw new Error("disk write failed on case 1");
+        }
+        return baseStore.saveCaseResult(result);
+      },
+      saveRun: async (run) => {
+        if (run.status === "failed") {
+          failedSaveSawSiblingSettled = siblingSaveSettled;
+        }
+        return baseStore.saveRun(run);
+      },
+    };
+
+    const onError = vi.fn();
+    const engine = createEvalEngine({
+      store: failingStore,
+      targets: [target],
+      maxActiveRuns: 1,
+      onError,
+    });
+    const ds = await engine.createDataset({ name: "Worker Error Abort Suite" });
+    await engine.upsertCases(ds.id, [
+      { externalId: "case-1", input: { prompt: "1" } },
+      { externalId: "case-2", input: { prompt: "2" } },
+      { externalId: "case-3", input: { prompt: "3" } },
+    ]);
+
+    const run = await engine.startRun({
+      datasetId: ds.id,
+      targetId: "parallel-fail-target",
+      config: { concurrency: 3, caseTimeoutMs: 5_000 },
+    });
+
+    const events: EvalEvent[] = [];
+    const unsub = engine.subscribeRun(run.id, (ev) => events.push(ev));
+    const detail = await waitForRunCompletion(engine, run.id);
+    unsub();
+
+    expect(siblingAborted).toBe(true);
+    expect(siblingSaveSettled).toBe(true);
+    expect(failedSaveSawSiblingSettled).toBe(true);
+    expect(detail.run.status).toBe("failed");
+    expect(events.some((e) => e.type === "run_error")).toBe(true);
+    expect(onError).toHaveBeenCalled();
+
+    // Active run slot was released cleanly after workers settled and run failed.
+    const nextRun = await engine.startRun({
+      datasetId: ds.id,
+      targetId: "parallel-fail-target",
+      config: { concurrency: 1, limit: 0 },
+    });
+    const nextDetail = await waitForRunCompletion(engine, nextRun.id);
+    expect(nextDetail.run.status).toBe("completed");
+  });
+
+  it("emits terminal stream_unavailable run_error for cold non-terminal SSE runs and unsubscribes on synchronous replay", async () => {
+    const now = new Date().toISOString();
+    const coldStore = memoryEvalStore({
+      datasets: [
+        {
+          id: "cold-ds",
+          name: "Cold DS",
+          revision: 1,
+          caseCount: 1,
+          baselineRunId: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+      runs: [
+        {
+          id: "cold-running",
+          datasetId: "cold-ds",
+          datasetRevision: 1,
+          targetId: "t1",
+          scorerIds: [],
+          status: "running",
+          config: { concurrency: 1, passThreshold: 0.7, caseTimeoutMs: 5_000 },
+          createdAt: now,
+          startedAt: now,
+        },
+        {
+          id: "cold-queued",
+          datasetId: "cold-ds",
+          datasetRevision: 1,
+          targetId: "t1",
+          scorerIds: [],
+          status: "queued",
+          config: { concurrency: 1, passThreshold: 0.7, caseTimeoutMs: 5_000 },
+          createdAt: now,
+        },
+      ],
+    });
+
+    const engine = createEvalEngine({ store: coldStore });
+    const handler = createEvalHandler({ engine, basePath: "/api/eval", heartbeatMs: 10 });
+
+    for (const runId of ["cold-running", "cold-queued"]) {
+      const res = await handler(new Request(`http://local/api/eval/runs/${runId}/stream`));
+      expect(res.status).toBe(200);
+      const events = await collectSSEEvents(res);
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        type: "run_error",
+        runId,
+        code: "stream_unavailable",
+        retryable: false,
+      });
+    }
+
+    // Synchronous terminal replay inside subscribeRun immediately calls returned unsubscribe.
+    const unsubSpy = vi.fn();
+    const wrappedEngine: EvalEngine = {
+      ...engine,
+      subscribeRun: (runId, listener) => {
+        listener({
+          type: "run_done",
+          runId,
+          status: "completed",
+          completedAt: now,
+        });
+        return unsubSpy;
+      },
+    };
+    const sseHandler = createEvalSSEHandler({ engine: wrappedEngine, heartbeatMs: 10 });
+    const replayRes = await sseHandler(new Request("http://local/runs/cold-running/stream"));
+    expect(replayRes.status).toBe(200);
+    const replayEvents = await collectSSEEvents(replayRes);
+    expect(replayEvents.map((e) => e.type)).toEqual(["run_done"]);
+    expect(unsubSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("supports PUT /datasets/:id, PUT /scorers/:id, DELETE /runs/:id (including active run abort), and strict nested validation", async () => {
+    let activeRunAborted = false;
+    let startedResolve: (() => void) | undefined;
+    const started = new Promise<void>((resolve) => {
+      startedResolve = resolve;
+    });
+    const slowTarget = createFunctionTarget({
+      id: "slow-delete-run",
+      name: "Slow Delete Run",
+      execute: async (_c, ctx) => {
+        startedResolve?.();
+        await new Promise<void>((_, reject) => {
+          const onAbort = () => {
+            activeRunAborted = true;
+            reject(new Error("aborted"));
+          };
+          if (ctx.signal.aborted) {
+            onAbort();
+            return;
+          }
+          ctx.signal.addEventListener("abort", onAbort, { once: true });
+        });
+        return { text: "never", latencyMs: 1 };
+      },
+    });
+
+    // Optional store defaults to memoryEvalStore()
+    const engine = createEvalEngine({ targets: [slowTarget] });
+    const handler = createEvalHandler({ engine, basePath: "/api/eval" });
+
+    // Create & update dataset via PUT /datasets/:id
+    const ds = await engine.createDataset({
+      name: "Original Name",
+      description: "Old desc",
+      tags: ["v1"],
+    });
+    const putDsRes = await handler(
+      new Request(`http://local/api/eval/datasets/${ds.id}`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "  Updated Name  ",
+          description: "New desc",
+          tags: ["v2", "curated"],
+          metadata: { owner: "eval-team" },
+        }),
+      }),
+    );
+    expect(putDsRes.status).toBe(200);
+    const updatedDs = (await putDsRes.json()) as {
+      id: string;
+      name: string;
+      description?: string;
+      tags?: string[];
+      metadata?: Record<string, unknown>;
+      revision: number;
+    };
+    expect(updatedDs.id).toBe(ds.id);
+    expect(updatedDs.name).toBe("Updated Name");
+    expect(updatedDs.description).toBe("New desc");
+    expect(updatedDs.tags).toEqual(["v2", "curated"]);
+    expect(updatedDs.metadata).toEqual({ owner: "eval-team" });
+    expect(updatedDs.revision).toBe(1);
+
+    // PUT /datasets/:id validation & 404
+    const badPutDs = await handler(
+      new Request(`http://local/api/eval/datasets/${ds.id}`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "   " }),
+      }),
+    );
+    expect(badPutDs.status).toBe(400);
+    const missingPutDs = await handler(
+      new Request("http://local/api/eval/datasets/does-not-exist", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "New" }),
+      }),
+    );
+    expect(missingPutDs.status).toBe(404);
+
+    // PUT /scorers/:id upserts scorer using path :id
+    const putScorerRes = await handler(
+      new Request("http://local/api/eval/scorers/custom-path-id", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "Path Upserted Scorer",
+          kind: "contains",
+          weight: 2,
+          threshold: 0.8,
+          hardFail: false,
+          enabled: true,
+          config: { substrings: ["hello"] },
+        }),
+      }),
+    );
+    expect(putScorerRes.status).toBe(200);
+    const upsertedScorer = (await putScorerRes.json()) as EvalScorerSpec;
+    expect(upsertedScorer.id).toBe("custom-path-id");
+    expect(upsertedScorer.name).toBe("Path Upserted Scorer");
+    expect((await engine.getScorer("custom-path-id")).weight).toBe(2);
+
+    // DELETE /runs/:id aborts active run first and removes run from store
+    await engine.upsertCases(ds.id, [{ input: { prompt: "p1" } }]);
+    const activeRun = await engine.startRun({
+      datasetId: ds.id,
+      targetId: "slow-delete-run",
+      scorerIds: ["custom-path-id"],
+      config: { caseTimeoutMs: 10_000 },
+    });
+    const activeEvents: EvalEvent[] = [];
+    const unsubActive = engine.subscribeRun(activeRun.id, (ev) => activeEvents.push(ev));
+    await started;
+
+    const deleteRunRes = await handler(
+      new Request(`http://local/api/eval/runs/${activeRun.id}`, { method: "DELETE" }),
+    );
+    unsubActive();
+    expect(deleteRunRes.status).toBe(204);
+    expect(activeRunAborted).toBe(true);
+    expect(activeEvents.some((ev) => ev.type === "run_aborted")).toBe(true);
+    await expect(engine.getRun(activeRun.id)).rejects.toMatchObject({ status: 404 });
+
+    const deleteMissingRun = await handler(
+      new Request("http://local/api/eval/runs/missing-run", { method: "DELETE" }),
+    );
+    expect(deleteMissingRun.status).toBe(404);
+
+    // Strict nested validation for cases and scorer preview output
+    const strictInvalidCases = [
+      { id: "   ", input: { prompt: "hi" } },
+      { externalId: "  ", input: { prompt: "hi" } },
+      { input: { messages: "bad" } },
+      { input: { messages: [{ role: "wizard", content: "hi" }] } },
+      { input: { messages: [{ role: "user", content: 42 }] } },
+      { input: { artifacts: "bad" } },
+      { input: { artifacts: [{ kind: "image" }] } },
+      { input: { prompt: "hi" }, expected: { artifacts: [{ kind: "audio" }] } },
+    ];
+    for (const draft of strictInvalidCases) {
+      const res = await handler(
+        new Request(`http://local/api/eval/datasets/${ds.id}/cases`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ cases: [draft] }),
+        }),
+      );
+      expect(res.status, JSON.stringify(draft)).toBe(400);
+      const errBody = (await res.json()) as { error: { code: string } };
+      expect(errBody.error.code).toBe("bad_request");
+    }
+
+    const strictInvalidOutputs = [
+      { text: "ok", latencyMs: -1 },
+      { text: "ok" },
+      { text: "ok", latencyMs: 5, artifacts: [{ kind: "video" }] },
+      { text: "ok", latencyMs: 5, toolCalls: [{ name: "" }] },
+    ];
+    for (const output of strictInvalidOutputs) {
+      const res = await handler(
+        new Request("http://local/api/eval/scorers/preview", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            scorer: upsertedScorer,
+            caseDraft: { input: { prompt: "hi" } },
+            output,
+          }),
+        }),
+      );
+      expect(res.status, JSON.stringify(output)).toBe(400);
+    }
+  });
+
+  it("emits run_aborted when cancelRun store.saveRun throws, serializes dataset mutations, normalizes output.latencyMs, and trims review caseId", async () => {
+    // 1. cancelRun emits run_aborted in finally even when store.saveRun throws
+    const baseCancelStore = memoryEvalStore();
+    let cancelSaveCount = 0;
+    const cancelFailStore: EvalStore = {
+      ...baseCancelStore,
+      saveRun: async (run) => {
+        cancelSaveCount += 1;
+        if (run.status === "cancelled" && cancelSaveCount >= 2) {
+          throw new Error("saveRun failed on cancel");
+        }
+        return baseCancelStore.saveRun(run);
+      },
+    };
+    let cancelStartResolve: (() => void) | undefined;
+    const cancelStart = new Promise<void>((resolve) => {
+      cancelStartResolve = resolve;
+    });
+    const hangTarget = createFunctionTarget({
+      id: "cancel-hang",
+      name: "Cancel Hang",
+      execute: async (_c, ctx) => {
+        cancelStartResolve?.();
+        await new Promise<void>((_, reject) => {
+          ctx.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        });
+        return { text: "never", latencyMs: 1 };
+      },
+    });
+    const cancelEngine = createEvalEngine({ store: cancelFailStore, targets: [hangTarget] });
+    const cancelDs = await cancelEngine.createDataset({ name: "Cancel Fault" });
+    await cancelEngine.upsertCases(cancelDs.id, [{ input: { prompt: "hang" } }]);
+    const cancelRun = await cancelEngine.startRun({
+      datasetId: cancelDs.id,
+      targetId: "cancel-hang",
+      config: { caseTimeoutMs: 10_000 },
+    });
+    const cancelSseRes = await createEvalSSEHandler({ engine: cancelEngine })(
+      new Request(`http://local/runs/${cancelRun.id}/stream`),
+    );
+    await cancelStart;
+    await expect(cancelEngine.cancelRun(cancelRun.id)).rejects.toThrow("saveRun failed on cancel");
+    const cancelSseEvents = await collectSSEEvents(cancelSseRes);
+    expect(cancelSseEvents.some((ev) => ev.type === "run_aborted")).toBe(true);
+
+    // 2. Per-dataset serialization queue prevents lost updates across concurrent updateDataset, upsertCases, pinBaseline
+    const baseQueueStore = memoryEvalStore();
+    const delayedStore: EvalStore = {
+      ...baseQueueStore,
+      saveDataset: async (ds) => {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        return baseQueueStore.saveDataset(ds);
+      },
+    };
+    const weirdLatencyTarget = createFunctionTarget({
+      id: "weird-latency",
+      name: "Weird Latency Target",
+      execute: (evalCase) => ({
+        text: "ok",
+        latencyMs: evalCase.externalId === "neg" ? -42 : Number.NaN,
+      }),
+    });
+    const queueEngine = createEvalEngine({
+      store: delayedStore,
+      targets: [weirdLatencyTarget],
+    });
+    const qDs = await queueEngine.createDataset({ name: "Queue DS" });
+    await queueEngine.upsertCases(qDs.id, [
+      { id: "c-neg", externalId: "neg", input: { prompt: "a" }, expected: { text: "ok" } },
+      { id: "c-nan", externalId: "nan", input: { prompt: "b" }, expected: { text: "ok" } },
+    ]);
+    await queueEngine.saveScorer(makeScorer({ id: "s-q", kind: "exact_match" }));
+    const qRun = await queueEngine.startRun({
+      datasetId: qDs.id,
+      targetId: "weird-latency",
+      scorerIds: ["s-q"],
+    });
+
+    // 3. Normalized output.latencyMs passes SSE isEvalEvent parser cleanly
+    const sseHandler = createEvalSSEHandler({ engine: queueEngine });
+    const qSseEvents = await collectSSEEvents(
+      await sseHandler(new Request(`http://local/runs/${qRun.id}/stream`)),
+    );
+    const caseEvents = qSseEvents.filter((ev) => ev.type === "case_result");
+    expect(caseEvents).toHaveLength(2);
+    for (const ev of caseEvents) {
+      if (ev.type === "case_result") {
+        expect(Number.isFinite(ev.result.output?.latencyMs)).toBe(true);
+        expect(ev.result.output!.latencyMs).toBeGreaterThanOrEqual(0);
+      }
+    }
+
+    // Concurrent dataset metadata mutations: upsertCases (revision bump) + updateDataset + pinBaseline
+    await Promise.all([
+      queueEngine.upsertCases(qDs.id, [{ externalId: "c-3", input: { prompt: "c" } }]),
+      queueEngine.updateDataset(qDs.id, { name: "Renamed Queue DS", description: "Serialized" }),
+      queueEngine.pinBaseline(qDs.id, qRun.id),
+    ]);
+    const finalDs = await queueEngine.getDataset(qDs.id);
+    expect(finalDs.revision).toBe(3);
+    expect(finalDs.caseCount).toBe(3);
+    expect(finalDs.name).toBe("Renamed Queue DS");
+    expect(finalDs.description).toBe("Serialized");
+    expect(finalDs.baselineRunId).toBe(qRun.id);
+
+    // 4. submitReview trims caseId before lookup so whitespace does not mint duplicate review IDs
+    const r1 = await queueEngine.submitReview(qRun.id, {
+      caseId: "c-neg",
+      reviewerId: "alice",
+      verdict: "pass",
+    });
+    const r2 = await queueEngine.submitReview(qRun.id, {
+      caseId: "  c-neg  ",
+      reviewerId: "alice",
+      verdict: "fail",
+    });
+    expect(r2.id).toBe(r1.id);
+    expect(r2.caseId).toBe("c-neg");
+    expect(await queueEngine.listReviews(qRun.id)).toHaveLength(1);
+  });
+
+  it("covers run-streams pruning, listener fault isolation, mid-replay abort, and run-executor edge cases", async () => {
+    // 1. Direct createRunStreamHub lifecycle & pruning
+    let activeId: string | null = "run-active";
+    const hubErrors: unknown[] = [];
+    const hub = createRunStreamHub({
+      maxRetained: 2,
+      isRunActive: (id) => id === activeId,
+      onError: (err) => {
+        hubErrors.push(err);
+        if (hubErrors.length === 2) {
+          throw new Error("logger exploded");
+        }
+      },
+    });
+
+    const now = new Date().toISOString();
+    const sActive = hub.create("run-active");
+    const s1 = hub.create("run-1");
+    const s2 = hub.create("run-2");
+    const s3 = hub.create("run-3");
+
+    // Listener errors are caught & isolated (even if onError itself throws)
+    const unsub1 = hub.subscribe("run-1", () => {
+      throw new Error("listener-boom-1");
+    });
+    const unsub2 = hub.subscribe("run-1", () => {
+      throw new Error("listener-boom-2");
+    });
+    const received1: EvalEvent[] = [];
+    const unsubGood = hub.subscribe("run-1", (ev) => received1.push(ev));
+
+    hub.emit(s1, {
+      type: "eval_run_start",
+      runId: "run-1",
+      datasetId: "ds",
+      datasetRevision: 1,
+      totalCases: 1,
+      startedAt: now,
+    });
+    expect(hubErrors).toHaveLength(2);
+    expect(received1).toHaveLength(1);
+
+    // Double unsubscribe is idempotent
+    unsub1();
+    unsub1();
+    unsub2();
+    unsubGood();
+
+    // Terminal emit clears listeners, ignores subsequent emits, and prunes retained streams over maxRetained
+    hub.emit(s1, { type: "run_done", runId: "run-1", status: "completed", completedAt: now });
+    hub.emit(s1, { type: "run_aborted", runId: "run-1", completedAt: now });
+    expect(s1.events).toHaveLength(2);
+
+    hub.emit(s2, { type: "run_done", runId: "run-2", status: "completed", completedAt: now });
+    hub.emit(s3, { type: "run_done", runId: "run-3", status: "completed", completedAt: now });
+    // Active run is never pruned; earliest completed stream ("run-1") was evicted
+    const prunedReplay: EvalEvent[] = [];
+    hub.subscribe("run-1", (ev) => prunedReplay.push(ev));
+    expect(prunedReplay).toHaveLength(0);
+
+    // Mid-replay abort stops replaying remaining buffered events
+    hub.emit(sActive, {
+      type: "eval_run_start",
+      runId: "run-active",
+      datasetId: "ds",
+      datasetRevision: 1,
+      totalCases: 2,
+      startedAt: now,
+    });
+    hub.emit(sActive, { type: "case_start", runId: "run-active", caseId: "c1", caseIndex: 0 });
+    const midAc = new AbortController();
+    const midEvents: EvalEvent[] = [];
+    hub.subscribe(
+      "run-active",
+      (ev) => {
+        midEvents.push(ev);
+        midAc.abort();
+      },
+      midAc.signal,
+    );
+    expect(midEvents).toHaveLength(1);
+    activeId = null;
+    hub.delete("run-active");
+
+    // 2. run-executor edge cases: EvalEngineError from target, sparse scorer output, throwing onError, mid-scoring cancel
+    let scorerStartedResolve: (() => void) | undefined;
+    const scorerStarted = new Promise<void>((resolve) => {
+      scorerStartedResolve = resolve;
+    });
+
+    const registry = createDefaultScorerRegistry({
+      customScorers: {
+        "sparse-scorer": () => ({
+          scorerId: "",
+          scorerName: "",
+          kind: "" as unknown as EvalScorerSpec["kind"],
+          score: 0.9,
+          passed: true,
+          hardFail: false,
+          reason: "sparse ok",
+          latencyMs: -1,
+        }),
+        "hang-cancel-scorer": async ({ signal, spec }) => {
+          scorerStartedResolve?.();
+          await new Promise<void>((_, reject) => {
+            signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+          });
+          return {
+            scorerId: spec.id,
+            scorerName: spec.name,
+            kind: spec.kind,
+            score: 1,
+            passed: true,
+            hardFail: false,
+            reason: "never",
+            latencyMs: 1,
+          };
+        },
+      },
+    });
+
+    const edgeTarget = createFunctionTarget({
+      id: "edge-exec-target",
+      name: "Edge Exec Target",
+      execute: (evalCase) => {
+        if (evalCase.externalId === "engine-err") {
+          throw new EvalEngineError({
+            code: "bad_request",
+            status: 400,
+            message: "Custom safe target error.",
+          });
+        }
+        return { text: "ok", latencyMs: 3 };
+      },
+    });
+
+    const engine = createEvalEngine({
+      targets: [edgeTarget],
+      scorerRegistry: registry,
+      onError: () => {
+        throw new Error("broken onError handler");
+      },
+    });
+    const ds = await engine.createDataset({ name: "Executor Edges" });
+    await engine.upsertCases(ds.id, [
+      { externalId: "engine-err", input: { prompt: "err" } },
+      { externalId: "sparse-ok", input: { prompt: "ok" } },
+    ]);
+    await engine.saveScorer(makeScorer({ id: "sparse-scorer", name: "Sparse", kind: "custom" }));
+    await engine.saveScorer(
+      makeScorer({ id: "hang-cancel-scorer", name: "Hang Cancel", kind: "custom" }),
+    );
+
+    const rEdge = await engine.startRun({
+      datasetId: ds.id,
+      targetId: "edge-exec-target",
+      scorerIds: ["sparse-scorer"],
+    });
+    const dEdge = await waitForRunCompletion(engine, rEdge.id);
+    const errRes = dEdge.results.find((r) => r.externalId === "engine-err");
+    expect(errRes?.status).toBe("error");
+    expect(errRes?.error).toBe("Custom safe target error.");
+    const sparseRes = dEdge.results.find((r) => r.externalId === "sparse-ok");
+    expect(sparseRes?.scorerResults[0]?.scorerId).toBe("sparse-scorer");
+    expect(sparseRes?.scorerResults[0]?.scorerName).toBe("Sparse");
+    expect(sparseRes?.scorerResults[0]?.latencyMs).toBeGreaterThanOrEqual(0);
+
+    // Cancel while scorer is awaiting signal
+    const rCancel = await engine.startRun({
+      datasetId: ds.id,
+      targetId: "edge-exec-target",
+      scorerIds: ["hang-cancel-scorer"],
+      config: { caseTimeoutMs: 10_000, concurrency: 1 },
+    });
+    await scorerStarted;
+    const cancelled = await engine.cancelRun(rCancel.id);
+    expect(cancelled.status).toBe("cancelled");
   });
 });

@@ -538,3 +538,15 @@ _Considered_: Run frame, eval stream chunk.
 The isomorphic Fetch/SSE client interface (`EvalClient`, created by `createEvalClient`) for managing Eval Datasets, Eval Cases, Eval Scorers, Eval Runs, Eval Baselines, Human Reviews, and live Eval Protocol streams.
 
 _Considered_: Eval HTTP client, eval API adapter.
+
+### Eval Engine
+
+The transport-neutral server runtime (`EvalEngine`, created by `createEvalEngine`) that coordinates Eval Dataset versioning, bounded concurrent Eval Target execution, deterministic-first Eval Scorer evaluation with the Hard Fail invariant, live Eval Event streaming, baseline comparison, and Human Review concordance.
+
+_Considered_: Eval runtime, evaluation runner, eval service.
+
+### Eval Handler
+
+A Fetch-standard `(req: Request) => Promise<Response>` server function (`createEvalHandler` for full REST/SSE endpoints or `createEvalSSEHandler` for standalone run streams) exposing an Eval Engine with authorization, bounded request parsing, and Eval Protocol SSE streaming.
+
+_Considered_: Eval endpoint, eval HTTP controller, eval API handler.

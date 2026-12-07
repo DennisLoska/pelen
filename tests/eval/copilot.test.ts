@@ -201,7 +201,50 @@ describe("createEvalCopilotTools & createEvalCopilotAgent", () => {
     expect(blockedUpsertScorer.scorer.id).toBe("scorer-draft-only");
     expect(await engine.listScorers()).toHaveLength(0);
 
-    // Now with allowPersist: true, both upsert tools persist into the engine store
+    // Default options (allowPersist omitted) persist cases & scorers by default
+    const defaultTools = createEvalCopilotTools({
+      engine,
+      maxCasesPerCall: 20,
+    });
+
+    const defaultCases = (await findTool(defaultTools, "eval_upsert_cases").run(
+      {
+        datasetId: ds.id,
+        cases: [
+          {
+            externalId: "default-saved-1",
+            input: {
+              prompt: "Play lo-fi study beats",
+              messages: [{ role: "user", content: "Play lo-fi study beats" }],
+              artifacts: [{ kind: "text", text: "study mood" }],
+            },
+            expected: { text: "Lo-fi study beats" },
+          },
+        ],
+      },
+      undefined,
+    )) as { persisted: boolean; count: number; cases: EvalCase[] };
+    expect(defaultCases.persisted).toBe(true);
+    expect(defaultCases.count).toBe(1);
+    expect(await engine.listCases(ds.id)).toHaveLength(2);
+
+    const defaultScorer = (await findTool(defaultTools, "eval_upsert_scorer").run(
+      {
+        id: "scorer-default-saved",
+        name: "Default Gate",
+        kind: "guardrail_compliance",
+        hardFail: true,
+        threshold: 1,
+        weight: 1,
+        enabled: true,
+        config: {},
+      },
+      undefined,
+    )) as { persisted: boolean; scorer: EvalScorerSpec };
+    expect(defaultScorer.persisted).toBe(true);
+    expect((await engine.listScorers()).some((s) => s.id === "scorer-default-saved")).toBe(true);
+
+    // Explicit allowPersist: true also persists into the engine store
     const persistTools = createEvalCopilotTools({
       engine,
       allowPersist: true,
@@ -223,7 +266,7 @@ describe("createEvalCopilotTools & createEvalCopilotAgent", () => {
     )) as { persisted: boolean; count: number; cases: EvalCase[] };
     expect(persistedCases.persisted).toBe(true);
     expect(persistedCases.count).toBe(1);
-    expect(await engine.listCases(ds.id)).toHaveLength(2);
+    expect(await engine.listCases(ds.id)).toHaveLength(3);
 
     const persistedScorer = (await findTool(persistTools, "eval_upsert_scorer").run(
       {
@@ -598,5 +641,42 @@ describe("createEvalCopilotTools & createEvalCopilotAgent", () => {
     expect(customAgent.description).toBe("Custom desc");
     expect(customAgent.maxToolSteps).toBe(4);
     expect(customAgent.route).toEqual({ provider: "openai", model: "gpt-4o-mini" });
+  });
+
+  it("exposes messages and artifacts in CASE_DRAFT_JSON_SCHEMA and rejects malformed nested case fields", async () => {
+    const engine = createEvalEngine();
+    const ds = await engine.createDataset({ name: "Nested Validation Suite" });
+    const tools = createEvalCopilotTools({ engine });
+
+    const draftTool = findTool(tools, "eval_draft_cases");
+    const casesProp = (
+      draftTool.jsonSchema.properties as Record<
+        string,
+        { items?: { properties?: { input?: { properties?: Record<string, unknown> }; expected?: { properties?: Record<string, unknown> } } } }
+      >
+    ).cases;
+    const inputProps = casesProp?.items?.properties?.input?.properties;
+    expect(inputProps).toHaveProperty("messages");
+    expect(inputProps).toHaveProperty("artifacts");
+    expect(casesProp?.items?.properties?.expected?.properties).toHaveProperty("artifacts");
+
+    // Reject whitespace id/externalId, malformed input.messages, malformed input.artifacts, malformed expected.artifacts
+    const badDrafts = [
+      { id: "   ", input: { prompt: "hi" } },
+      { externalId: "   ", input: { prompt: "hi" } },
+      { input: { messages: "not-array" } },
+      { input: { messages: [{ role: "invalid", content: "hi" }] } },
+      { input: { messages: [{ role: "user", content: 123 }] } },
+      { input: { artifacts: "not-array" } },
+      { input: { artifacts: [{ kind: "image" }] } },
+      { input: { artifacts: [{ kind: "unknown", text: "x" }] } },
+      { input: { prompt: "hi" }, expected: { artifacts: [{ kind: "text" }] } },
+    ];
+    for (const draft of badDrafts) {
+      await expect(
+        draftTool.validate({ datasetId: ds.id, cases: [draft] }),
+        JSON.stringify(draft),
+      ).rejects.toThrow();
+    }
   });
 });

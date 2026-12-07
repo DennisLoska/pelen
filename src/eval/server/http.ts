@@ -1,13 +1,4 @@
-import type {
-  EvalCaseDraft,
-  EvalDatasetInput,
-  EvalHumanReviewInput,
-  EvalHumanVerdict,
-  EvalModality,
-  EvalScorerPreviewRequest,
-  EvalScorerSpec,
-  EvalStartRunRequest,
-} from "../index.js";
+import type { EvalModality, EvalScorerSpec } from "../index.js";
 import type { EvalEngine } from "./engine.js";
 import { EvalEngineError } from "./errors.js";
 import {
@@ -18,22 +9,21 @@ import {
   type EvalAuthorizeFn,
 } from "./sse.js";
 import type { EvalCaseListFilter } from "./stores/types.js";
+import {
+  badRequest,
+  isRecord,
+  VALID_MODALITIES,
+  validateCaseDraft,
+  validateDatasetInput,
+  validateDatasetPatch,
+  validateHumanReviewInput,
+  validateScorerPreviewRequest,
+  validateStartRunRequest,
+} from "./validation.js";
 
 const DEFAULT_BASE_PATH = "/api/eval";
 const DEFAULT_MAX_BODY_BYTES = 2_097_152;
 const DEFAULT_HEARTBEAT_MS = 15_000;
-
-const VALID_MODALITIES: ReadonlySet<EvalModality> = new Set([
-  "text",
-  "image",
-  "audio",
-  "video",
-  "transition",
-  "json",
-  "trace",
-]);
-
-const VALID_HUMAN_VERDICTS: ReadonlySet<EvalHumanVerdict> = new Set(["pass", "fail", "skip"]);
 
 export type EvalHandler = (req: Request) => Promise<Response>;
 
@@ -44,134 +34,6 @@ export interface CreateEvalHandlerOptions {
   maxBodyBytes?: number;
   heartbeatMs?: number;
   onError?: (err: unknown) => void;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function badRequest(message: string): EvalEngineError {
-  return new EvalEngineError({
-    code: "bad_request",
-    status: 400,
-    message,
-  });
-}
-
-function assertNonEmptyString(value: unknown, field: string): void {
-  if (typeof value !== "string" || value.trim().length === 0) {
-    throw badRequest(`Field "${field}" must be a non-empty string.`);
-  }
-}
-
-function assertOptionalString(value: unknown, field: string): void {
-  if (value !== undefined && typeof value !== "string") {
-    throw badRequest(`Field "${field}" must be a string.`);
-  }
-}
-
-function assertOptionalRecord(value: unknown, field: string): void {
-  if (value !== undefined && !isRecord(value)) {
-    throw badRequest(`Field "${field}" must be an object.`);
-  }
-}
-
-function assertOptionalFiniteNumber(value: unknown, field: string): void {
-  if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value))) {
-    throw badRequest(`Field "${field}" must be a finite number.`);
-  }
-}
-
-function assertOptionalStringArray(value: unknown, field: string): void {
-  if (value === undefined) {
-    return;
-  }
-  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
-    throw badRequest(`Field "${field}" must be an array of strings.`);
-  }
-}
-
-function validateDatasetInputBody(body: unknown): EvalDatasetInput {
-  if (!isRecord(body)) {
-    throw badRequest("Dataset payload must be a JSON object.");
-  }
-  assertNonEmptyString(body.name, "name");
-  assertOptionalString(body.description, "description");
-  assertOptionalStringArray(body.tags, "tags");
-  assertOptionalRecord(body.metadata, "metadata");
-  return body as unknown as EvalDatasetInput;
-}
-
-function validateCaseDraft(draft: unknown, fieldPrefix: string): EvalCaseDraft {
-  if (!isRecord(draft)) {
-    throw badRequest(`${fieldPrefix} must be an object.`);
-  }
-  assertOptionalString(draft.id, `${fieldPrefix}.id`);
-  assertOptionalString(draft.externalId, `${fieldPrefix}.externalId`);
-  if (!isRecord(draft.input)) {
-    throw badRequest(`${fieldPrefix}.input must be an object.`);
-  }
-  assertOptionalRecord(draft.expected, `${fieldPrefix}.expected`);
-  assertOptionalStringArray(draft.tags, `${fieldPrefix}.tags`);
-  assertOptionalRecord(draft.metadata, `${fieldPrefix}.metadata`);
-  return draft as unknown as EvalCaseDraft;
-}
-
-function validateScorerPreviewBody(body: unknown): EvalScorerPreviewRequest {
-  if (!isRecord(body)) {
-    throw badRequest("Scorer preview payload must be a JSON object.");
-  }
-  if (!isRecord(body.scorer)) {
-    throw badRequest('Field "scorer" must be an object.');
-  }
-  validateCaseDraft(body.caseDraft, "caseDraft");
-  if (!isRecord(body.output)) {
-    throw badRequest('Field "output" must be an object.');
-  }
-  return body as unknown as EvalScorerPreviewRequest;
-}
-
-function validateStartRunBody(body: unknown): EvalStartRunRequest {
-  if (!isRecord(body)) {
-    throw badRequest("Run start payload must be a JSON object.");
-  }
-  assertNonEmptyString(body.datasetId, "datasetId");
-  assertNonEmptyString(body.targetId, "targetId");
-  assertOptionalStringArray(body.scorerIds, "scorerIds");
-  assertOptionalString(body.label, "label");
-  assertOptionalRecord(body.metadata, "metadata");
-  if (body.config !== undefined) {
-    if (!isRecord(body.config)) {
-      throw badRequest('Field "config" must be an object.');
-    }
-    assertOptionalFiniteNumber(body.config.concurrency, "config.concurrency");
-    assertOptionalFiniteNumber(body.config.passThreshold, "config.passThreshold");
-    assertOptionalFiniteNumber(body.config.caseTimeoutMs, "config.caseTimeoutMs");
-    assertOptionalStringArray(body.config.caseIds, "config.caseIds");
-    assertOptionalStringArray(body.config.tags, "config.tags");
-    assertOptionalFiniteNumber(body.config.limit, "config.limit");
-    assertOptionalRecord(body.config.targetParams, "config.targetParams");
-    assertOptionalRecord(body.config.metadata, "config.metadata");
-  }
-  return body as unknown as EvalStartRunRequest;
-}
-
-function validateHumanReviewBody(body: unknown): EvalHumanReviewInput {
-  if (!isRecord(body)) {
-    throw badRequest("Human review payload must be a JSON object.");
-  }
-  assertNonEmptyString(body.caseId, "caseId");
-  assertOptionalString(body.reviewerId, "reviewerId");
-  if (typeof body.verdict !== "string" || !VALID_HUMAN_VERDICTS.has(body.verdict as EvalHumanVerdict)) {
-    throw badRequest('Field "verdict" must be "pass", "fail", or "skip".');
-  }
-  assertOptionalFiniteNumber(body.score, "score");
-  if (typeof body.score === "number" && (body.score < 0 || body.score > 1)) {
-    throw badRequest('Field "score" must be between 0 and 1.');
-  }
-  assertOptionalStringArray(body.defectTags, "defectTags");
-  assertOptionalString(body.notes, "notes");
-  return body as unknown as EvalHumanReviewInput;
 }
 
 function jsonResponse(data: unknown, status = 200): Response {
@@ -407,7 +269,7 @@ export function createEvalHandler(options: CreateEvalHandlerOptions): EvalHandle
         }
         if (method === "POST") {
           const body = await readJsonBody(req, maxBodyBytes);
-          const input = validateDatasetInputBody(body);
+          const input = validateDatasetInput(body);
           const created = await engine.createDataset(input);
           return jsonResponse(created, 201);
         }
@@ -420,11 +282,16 @@ export function createEvalHandler(options: CreateEvalHandlerOptions): EvalHandle
         if (method === "GET") {
           return jsonResponse(await engine.getDataset(datasetId));
         }
+        if (method === "PUT") {
+          const body = await readJsonBody(req, maxBodyBytes);
+          const patch = validateDatasetPatch(body);
+          return jsonResponse(await engine.updateDataset(datasetId, patch));
+        }
         if (method === "DELETE") {
           await engine.deleteDataset(datasetId);
           return noContentResponse();
         }
-        return methodNotAllowed("GET, DELETE");
+        return methodNotAllowed("GET, PUT, DELETE");
       }
 
       // /datasets/:datasetId/cases
@@ -476,11 +343,7 @@ export function createEvalHandler(options: CreateEvalHandlerOptions): EvalHandle
         if (contentType.includes("application/json")) {
           const body = await readJsonBody(req, maxBodyBytes);
           if (!isRecord(body) || typeof body.jsonl !== "string") {
-            throw new EvalEngineError({
-              code: "bad_request",
-              status: 400,
-              message: 'Request body must include a string "jsonl" field.',
-            });
+            throw badRequest('Request body must include a string "jsonl" field.');
           }
           jsonl = body.jsonl;
         } else {
@@ -533,11 +396,7 @@ export function createEvalHandler(options: CreateEvalHandlerOptions): EvalHandle
           !("runId" in body) ||
           (body.runId !== null && typeof body.runId !== "string")
         ) {
-          throw new EvalEngineError({
-            code: "bad_request",
-            status: 400,
-            message: 'Request body must include "runId" (string or null).',
-          });
+          throw badRequest('Request body must include "runId" (string or null).');
         }
         return jsonResponse(await engine.pinBaseline(datasetId, body.runId));
       }
@@ -549,11 +408,7 @@ export function createEvalHandler(options: CreateEvalHandlerOptions): EvalHandle
         }
         if (method === "POST") {
           const body = await readJsonBody(req, maxBodyBytes);
-          if (!isRecord(body)) {
-            throw badRequest("Scorer payload must be a JSON object.");
-          }
-          assertOptionalString(body.description, "description");
-          return jsonResponse(await engine.saveScorer(body as unknown as EvalScorerSpec));
+          return jsonResponse(await engine.saveScorer(body as EvalScorerSpec));
         }
         return methodNotAllowed("GET, POST");
       }
@@ -564,21 +419,30 @@ export function createEvalHandler(options: CreateEvalHandlerOptions): EvalHandle
           return methodNotAllowed("POST");
         }
         const body = await readJsonBody(req, maxBodyBytes);
-        const previewRequest = validateScorerPreviewBody(body);
+        const previewRequest = validateScorerPreviewRequest(body);
         return jsonResponse(await engine.previewScorer(previewRequest, req.signal));
       }
 
       // /scorers/:scorerId
       if (segments.length === 2 && segments[0] === "scorers") {
         const scorerId = segments[1]!;
+        if (method === "GET") {
+          return jsonResponse(await engine.getScorer(scorerId));
+        }
+        if (method === "PUT") {
+          const body = await readJsonBody(req, maxBodyBytes);
+          if (!isRecord(body)) {
+            throw badRequest("Scorer payload must be a JSON object.");
+          }
+          return jsonResponse(
+            await engine.saveScorer({ ...body, id: scorerId } as unknown as EvalScorerSpec),
+          );
+        }
         if (method === "DELETE") {
           await engine.deleteScorer(scorerId);
           return noContentResponse();
         }
-        if (method === "GET") {
-          return jsonResponse(await engine.getScorer(scorerId));
-        }
-        return methodNotAllowed("GET, DELETE");
+        return methodNotAllowed("GET, PUT, DELETE");
       }
 
       // /targets
@@ -597,7 +461,7 @@ export function createEvalHandler(options: CreateEvalHandlerOptions): EvalHandle
         }
         if (method === "POST") {
           const body = await readJsonBody(req, maxBodyBytes);
-          const startRequest = validateStartRunBody(body);
+          const startRequest = validateStartRunRequest(body);
           const started = await engine.startRun(startRequest);
           return jsonResponse(started, 201);
         }
@@ -607,10 +471,14 @@ export function createEvalHandler(options: CreateEvalHandlerOptions): EvalHandle
       // /runs/:runId
       if (segments.length === 2 && segments[0] === "runs") {
         const runId = segments[1]!;
-        if (method !== "GET") {
-          return methodNotAllowed("GET");
+        if (method === "GET") {
+          return jsonResponse(await engine.getRun(runId));
         }
-        return jsonResponse(await engine.getRun(runId));
+        if (method === "DELETE") {
+          await engine.deleteRun(runId);
+          return noContentResponse();
+        }
+        return methodNotAllowed("GET, DELETE");
       }
 
       // /runs/:runId/cancel
@@ -640,7 +508,7 @@ export function createEvalHandler(options: CreateEvalHandlerOptions): EvalHandle
         }
         if (method === "POST") {
           const body = await readJsonBody(req, maxBodyBytes);
-          const reviewInput = validateHumanReviewBody(body);
+          const reviewInput = validateHumanReviewInput(body);
           const review = await engine.submitReview(runId, reviewInput);
           return jsonResponse(review, 201);
         }
@@ -664,11 +532,7 @@ export function createEvalHandler(options: CreateEvalHandlerOptions): EvalHandle
         const baseline = url.searchParams.get("baseline")?.trim() ?? "";
         const candidate = url.searchParams.get("candidate")?.trim() ?? "";
         if (baseline.length === 0 || candidate.length === 0) {
-          throw new EvalEngineError({
-            code: "bad_request",
-            status: 400,
-            message: 'Query parameters "baseline" and "candidate" are required.',
-          });
+          throw badRequest('Query parameters "baseline" and "candidate" are required.');
         }
         return jsonResponse(await engine.compareRuns(baseline, candidate));
       }

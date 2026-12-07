@@ -252,26 +252,41 @@ export function createEvalRunSSEResponse(
         }
       };
 
-      unsubscribe = engine.subscribeRun(runId, handleEvent, req.signal);
+      const unsub = engine.subscribeRun(runId, handleEvent, req.signal);
 
       if (closed || sawTerminal) {
+        unsub();
+        closeStream();
         return;
       }
+      unsubscribe = unsub;
 
-      // Cold-store fallback: if the run is already terminal on disk/seed and has no in-memory
-      // replay buffer, synthesize its replay frames from persisted detail and close cleanly.
-      if (
-        emittedCount === 0 &&
-        (detail.run.status === "completed" ||
+      // Cold-store fallback when the run has no in-memory stream state.
+      if (emittedCount === 0) {
+        if (
+          detail.run.status === "completed" ||
           detail.run.status === "failed" ||
-          detail.run.status === "cancelled")
-      ) {
-        for (const ev of synthesizeCompletedEvents(detail)) {
-          handleEvent(ev);
-          if (closed) {
-            return;
+          detail.run.status === "cancelled"
+        ) {
+          for (const ev of synthesizeCompletedEvents(detail)) {
+            handleEvent(ev);
+            if (closed) {
+              return;
+            }
           }
+          closeStream();
+          return;
         }
+
+        // Persisted non-terminal run ("running" or "queued") with no active in-memory stream:
+        // fail fast with a terminal run_error instead of hanging indefinitely on heartbeats.
+        handleEvent({
+          type: "run_error",
+          runId,
+          code: "stream_unavailable",
+          message: "Live stream is unavailable for this evaluation run.",
+          retryable: false,
+        });
         closeStream();
         return;
       }
