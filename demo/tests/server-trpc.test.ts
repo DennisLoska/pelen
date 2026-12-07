@@ -234,6 +234,18 @@ describe("demo Hono + tRPC v11 full-stack server", () => {
       error: { code: "unauthorized" },
     });
 
+    const sessionsCollectionCrossOrigin = await app.request("http://localhost:5173/api/chat/sessions", {
+      method: "DELETE",
+      headers: {
+        host: "localhost:5173",
+        origin: "https://evil.example",
+      },
+    });
+    expect(sessionsCollectionCrossOrigin.status).toBe(403);
+    expect(await sessionsCollectionCrossOrigin.json()).toMatchObject({
+      error: { code: "unauthorized" },
+    });
+
     const trpcSameOrigin = await app.request("http://localhost:5173/api/trpc/chat.deleteSession", {
       method: "POST",
       headers: {
@@ -244,6 +256,35 @@ describe("demo Hono + tRPC v11 full-stack server", () => {
       body: JSON.stringify({ id: "sess-missing" }),
     });
     expect(trpcSameOrigin.status).toBe(200);
+  });
+
+  it("rejects non-JSON Content-Type on mutating /api/trpc/* POST requests with 415", async () => {
+    const app = createApp({});
+
+    const invalidHeaders: Record<string, string>[] = [
+      { "content-type": "multipart/form-data; boundary=----pelen" },
+      { "content-type": "text/plain" },
+      { "content-type": "application/octet-stream" },
+      {},
+    ];
+    for (const headers of invalidHeaders) {
+      const response = await app.request("/api/trpc/aiSettings.resetOverride", {
+        method: "POST",
+        headers,
+        body: "{}",
+      });
+      expect(response.status).toBe(415);
+      expect(await response.json()).toEqual({
+        error: { code: "bad_request", message: "Content-Type must be application/json.", retryable: false },
+      });
+    }
+
+    const validJson = await app.request("/api/trpc/aiSettings.resetOverride", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(validJson.status).toBe(200);
   });
 });
 

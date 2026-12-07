@@ -166,7 +166,7 @@ export function createApp(env: Record<string, string | undefined>): Hono {
   app.use("/api/*", async (c, next) => {
     const isChatPost = c.req.path === "/api/chat" && c.req.method === "POST";
     const isSettingsMutation = c.req.path === "/api/ai/settings" && (c.req.method === "PUT" || c.req.method === "DELETE");
-    const isSessionDelete = c.req.path.startsWith("/api/chat/sessions/") && c.req.method === "DELETE";
+    const isSessionDelete = (c.req.path === "/api/chat/sessions" || c.req.path.startsWith("/api/chat/sessions/")) && c.req.method === "DELETE";
     const isTrpcMutation = c.req.path.startsWith("/api/trpc/") && !["GET", "HEAD", "OPTIONS"].includes(c.req.method);
 
     if (isChatPost || isSettingsMutation || isSessionDelete || isTrpcMutation) {
@@ -177,7 +177,7 @@ export function createApp(env: Record<string, string | undefined>): Hono {
           403,
         );
       }
-      if (isChatPost || (c.req.path === "/api/ai/settings" && c.req.method === "PUT")) {
+      if (isChatPost || isTrpcMutation || (c.req.path === "/api/ai/settings" && c.req.method === "PUT")) {
         const mediaType = c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase();
         if (mediaType !== "application/json") {
           return c.json(
