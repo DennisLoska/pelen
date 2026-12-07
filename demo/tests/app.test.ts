@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { request as httpRequest, type IncomingHttpHeaders } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { THEMES } from "pelen/themes";
 import { createServer, type ViteDevServer } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../server/app.js";
@@ -191,7 +192,8 @@ describe("demo tools", () => {
     expect(JSON.stringify(search)).toContain("ChatSidebar");
 
     const check = await tools.find((tool) => tool.name === "run_demo_check")!.execute({}, options);
-    expect(check).toEqual({ ok: true, themes: 3, skills: 5 });
+    expect(THEMES.length).toBeGreaterThanOrEqual(13);
+    expect(check).toEqual({ ok: true, themes: THEMES.length, skills: 5 });
   });
 
   it("rejects malformed or oversized search_pelen_docs arguments", () => {
