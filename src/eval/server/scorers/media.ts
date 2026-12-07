@@ -3,11 +3,10 @@ import {
   type EvalAudioArtifact,
   type EvalImageArtifact,
   type EvalScorerKind,
-  type EvalScorerResult,
-  type EvalScorerSpec,
   type EvalTransitionArtifact,
   type EvalVideoArtifact,
 } from "../../index.js";
+import { buildResult, resolveThreshold, toStringArray } from "./helpers.js";
 import type { EvalScorerContext, EvalScorerFn } from "./types.js";
 
 interface TechnicalCheck {
@@ -16,45 +15,22 @@ interface TechnicalCheck {
   message: string;
 }
 
-function clampUnit(value: number): number {
-  return Math.min(1, Math.max(0, value));
-}
-
-function resolveThreshold(spec: EvalScorerSpec): number {
-  return Number.isFinite(spec.threshold) ? clampUnit(spec.threshold) : 0.7;
-}
+type MediaDataUriModality = "image" | "audio" | "video";
 
 function finiteNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-function toStringArray(value: unknown): string[] {
-  if (!Array.isArray(value)) {
-    return [];
+function safeMediaArtifactUrl(url: string, modality: MediaDataUriModality): string | null {
+  const safe = safeArtifactUrl(url, { allowDataUri: true });
+  if (safe === null) {
+    return null;
   }
-  return value.filter((item): item is string => typeof item === "string" && item.length > 0);
-}
-
-function buildResult(
-  spec: EvalScorerSpec,
-  startMs: number,
-  score: number,
-  passed: boolean,
-  reason: string,
-  details: Readonly<Record<string, unknown>>,
-): EvalScorerResult {
-  const latencyMs = Math.max(0, Math.round(performance.now() - startMs));
-  return {
-    scorerId: spec.id,
-    scorerName: spec.name,
-    kind: spec.kind,
-    score: clampUnit(score),
-    passed,
-    hardFail: Boolean(spec.hardFail),
-    reason,
-    latencyMs,
-    details,
-  };
+  const lower = safe.toLowerCase();
+  if (lower.startsWith("data:") && !lower.startsWith(`data:${modality}/`)) {
+    return null;
+  }
+  return safe;
 }
 
 function summarizeChecks(
@@ -105,7 +81,7 @@ export const scoreImageTechnical: EvalScorerFn = ({ output, spec }: EvalScorerCo
     });
   }
 
-  const safeUrl = safeArtifactUrl(image.url, { allowDataUri: true });
+  const safeUrl = safeMediaArtifactUrl(image.url, "image");
   if (safeUrl === null) {
     return buildResult(
       spec,
@@ -236,7 +212,7 @@ export const scoreAudioTechnical: EvalScorerFn = ({ output, spec }: EvalScorerCo
     });
   }
 
-  const safeUrl = safeArtifactUrl(audio.url, { allowDataUri: true });
+  const safeUrl = safeMediaArtifactUrl(audio.url, "audio");
   if (safeUrl === null) {
     return buildResult(
       spec,
@@ -374,7 +350,7 @@ export const scoreVideoTransition: EvalScorerFn = ({ output, spec }: EvalScorerC
   }
 
   if (video !== undefined) {
-    if (safeArtifactUrl(video.url, { allowDataUri: true }) === null) {
+    if (safeMediaArtifactUrl(video.url, "video") === null) {
       return buildResult(spec, start, 0, false, "Video artifact URL failed safety validation.", {
         urlValid: false,
         checks: [],
@@ -382,7 +358,7 @@ export const scoreVideoTransition: EvalScorerFn = ({ output, spec }: EvalScorerC
     }
     if (
       video.posterUrl !== undefined &&
-      safeArtifactUrl(video.posterUrl, { allowDataUri: true }) === null
+      safeMediaArtifactUrl(video.posterUrl, "image") === null
     ) {
       return buildResult(
         spec,
@@ -398,7 +374,7 @@ export const scoreVideoTransition: EvalScorerFn = ({ output, spec }: EvalScorerC
   if (transition !== undefined) {
     if (
       transition.clipUrl !== undefined &&
-      safeArtifactUrl(transition.clipUrl, { allowDataUri: true }) === null
+      safeMediaArtifactUrl(transition.clipUrl, "video") === null
     ) {
       return buildResult(
         spec,
@@ -411,7 +387,7 @@ export const scoreVideoTransition: EvalScorerFn = ({ output, spec }: EvalScorerC
     }
     if (
       transition.fromFrame !== undefined &&
-      safeArtifactUrl(transition.fromFrame.url, { allowDataUri: true }) === null
+      safeMediaArtifactUrl(transition.fromFrame.url, "image") === null
     ) {
       return buildResult(
         spec,
@@ -424,7 +400,7 @@ export const scoreVideoTransition: EvalScorerFn = ({ output, spec }: EvalScorerC
     }
     if (
       transition.toFrame !== undefined &&
-      safeArtifactUrl(transition.toFrame.url, { allowDataUri: true }) === null
+      safeMediaArtifactUrl(transition.toFrame.url, "image") === null
     ) {
       return buildResult(
         spec,

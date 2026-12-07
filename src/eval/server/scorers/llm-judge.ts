@@ -17,6 +17,7 @@ import {
   type EvalTargetOutput,
 } from "../../index.js";
 import { EvalEngineError } from "../errors.js";
+import { buildResult, clampUnit, isRecord, resolveThreshold } from "./helpers.js";
 import type { EvalJudgeRouter, EvalScorerContext, EvalScorerFn } from "./types.js";
 
 const DEFAULT_MAX_ARTIFACTS = 4;
@@ -53,21 +54,6 @@ export interface CreateLlmJudgeScorerOptions {
 export interface CreateJudgePanelScorerOptions {
   router?: EvalJudgeRouter;
   defaultRoutes?: readonly JudgeRouteConfig[];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function clampUnit(value: number): number {
-  if (!Number.isFinite(value)) {
-    return 0;
-  }
-  return Math.min(1, Math.max(0, value));
-}
-
-function resolveThreshold(spec: EvalScorerSpec): number {
-  return Number.isFinite(spec.threshold) ? clampUnit(spec.threshold) : 0.7;
 }
 
 /**
@@ -498,16 +484,7 @@ export function createLlmJudgeScorer(options: CreateLlmJudgeScorerOptions = {}):
     const router = options.router ?? ctx.router;
 
     if (router === undefined) {
-      return {
-        scorerId: spec.id,
-        scorerName: spec.name,
-        kind: spec.kind,
-        score: 0,
-        passed: false,
-        hardFail: Boolean(spec.hardFail),
-        reason: "LLM judge scorer requires a configured router.",
-        latencyMs: Math.max(0, Math.round(performance.now() - start)),
-      };
+      return buildResult(spec, start, 0, false, "LLM judge scorer requires a configured router.");
     }
 
     const route =
@@ -522,35 +499,14 @@ export function createLlmJudgeScorer(options: CreateLlmJudgeScorerOptions = {}):
       const structured = await router.completeObject(request);
       const verdict = normalizeJudgeVerdict(structured.value);
       const passed = verdict.score >= threshold;
-      const latencyMs = Math.max(0, Math.round(performance.now() - start));
 
-      return {
-        scorerId: spec.id,
-        scorerName: spec.name,
-        kind: spec.kind,
-        score: verdict.score,
-        passed,
-        hardFail: Boolean(spec.hardFail),
-        reason: verdict.reason,
-        latencyMs,
-        details: {
-          provider: structured.completion.route.provider,
-          model: structured.completion.route.model,
-          ...(verdict.criteria !== undefined ? { criteria: verdict.criteria } : {}),
-        },
-      };
+      return buildResult(spec, start, verdict.score, passed, verdict.reason, {
+        provider: structured.completion.route.provider,
+        model: structured.completion.route.model,
+        ...(verdict.criteria !== undefined ? { criteria: verdict.criteria } : {}),
+      });
     } catch (err) {
-      const latencyMs = Math.max(0, Math.round(performance.now() - start));
-      return {
-        scorerId: spec.id,
-        scorerName: spec.name,
-        kind: spec.kind,
-        score: 0,
-        passed: false,
-        hardFail: Boolean(spec.hardFail),
-        reason: sanitizeJudgeError(err),
-        latencyMs,
-      };
+      return buildResult(spec, start, 0, false, sanitizeJudgeError(err));
     }
   };
 }
@@ -609,14 +565,7 @@ export function createJudgePanelScorer(options: CreateJudgePanelScorerOptions = 
 
     if (router === undefined) {
       return {
-        scorerId: spec.id,
-        scorerName: spec.name,
-        kind: spec.kind,
-        score: 0,
-        passed: false,
-        hardFail: Boolean(spec.hardFail),
-        reason: "Judge panel scorer requires a configured router.",
-        latencyMs: Math.max(0, Math.round(performance.now() - start)),
+        ...buildResult(spec, start, 0, false, "Judge panel scorer requires a configured router."),
         panelVotes: [],
         panelSpread: 0,
         panelAgreement: 0,
@@ -629,14 +578,7 @@ export function createJudgePanelScorer(options: CreateJudgePanelScorerOptions = 
 
     if (rawRoutes.length === 0) {
       return {
-        scorerId: spec.id,
-        scorerName: spec.name,
-        kind: spec.kind,
-        score: 0,
-        passed: false,
-        hardFail: Boolean(spec.hardFail),
-        reason: "No judge panel routes configured.",
-        latencyMs: Math.max(0, Math.round(performance.now() - start)),
+        ...buildResult(spec, start, 0, false, "No judge panel routes configured."),
         panelVotes: [],
         panelSpread: 0,
         panelAgreement: 0,
@@ -679,18 +621,16 @@ export function createJudgePanelScorer(options: CreateJudgePanelScorerOptions = 
     const successfulVotes = panelVotes.filter((vote) => vote.error === undefined);
     const panelSpread = computePanelSpread(successfulVotes);
     const panelAgreement = computePanelAgreement(successfulVotes);
-    const latencyMs = Math.max(0, Math.round(performance.now() - start));
 
     if (successfulVotes.length < minSuccessfulJudges) {
       return {
-        scorerId: spec.id,
-        scorerName: spec.name,
-        kind: spec.kind,
-        score: 0,
-        passed: false,
-        hardFail: Boolean(spec.hardFail),
-        reason: `Judge panel failed: ${successfulVotes.length}/${rawRoutes.length} judges succeeded (minimum required: ${minSuccessfulJudges}).`,
-        latencyMs,
+        ...buildResult(
+          spec,
+          start,
+          0,
+          false,
+          `Judge panel failed: ${successfulVotes.length}/${rawRoutes.length} judges succeeded (minimum required: ${minSuccessfulJudges}).`,
+        ),
         panelVotes,
         panelSpread,
         panelAgreement,
@@ -708,22 +648,21 @@ export function createJudgePanelScorer(options: CreateJudgePanelScorerOptions = 
     const failureNote = failedCount > 0 ? ` (${failedCount} judge error(s))` : "";
 
     return {
-      scorerId: spec.id,
-      scorerName: spec.name,
-      kind: spec.kind,
-      score: aggregatedScore,
-      passed,
-      hardFail: Boolean(spec.hardFail),
-      reason: `Panel ${aggregation} score ${aggregatedScore.toFixed(3)} across ${successfulVotes.length}/${rawRoutes.length} judges (spread ${panelSpread.toFixed(3)}, agreement ${(panelAgreement * 100).toFixed(0)}%)${failureNote}.`,
-      latencyMs,
+      ...buildResult(
+        spec,
+        start,
+        aggregatedScore,
+        passed,
+        `Panel ${aggregation} score ${aggregatedScore.toFixed(3)} across ${successfulVotes.length}/${rawRoutes.length} judges (spread ${panelSpread.toFixed(3)}, agreement ${(panelAgreement * 100).toFixed(0)}%)${failureNote}.`,
+        {
+          aggregation,
+          successfulJudges: successfulVotes.length,
+          totalJudges: rawRoutes.length,
+        },
+      ),
       panelVotes,
       panelSpread,
       panelAgreement,
-      details: {
-        aggregation,
-        successfulJudges: successfulVotes.length,
-        totalJudges: rawRoutes.length,
-      },
     };
   };
 }

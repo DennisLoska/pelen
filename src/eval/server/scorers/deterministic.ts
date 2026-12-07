@@ -1,21 +1,18 @@
-import type {
-  EvalScorerKind,
-  EvalScorerResult,
-  EvalScorerSpec,
-  EvalTargetOutput,
-} from "../../index.js";
+import type { EvalScorerKind, EvalTargetOutput } from "../../index.js";
+import {
+  FORBIDDEN_PATH_SEGMENTS,
+  MAX_JSON_SCHEMA_DEPTH,
+  MAX_REGEX_LENGTH,
+  buildResult,
+  deepEqual,
+  isRecord,
+  resolveThreshold,
+  toStringArray,
+} from "./helpers.js";
+import { validateJsonSchema } from "./json-schema.js";
 import type { EvalScorerContext, EvalScorerFn } from "./types.js";
 
-const MAX_REGEX_LENGTH = 512;
-const MAX_JSON_SCHEMA_DEPTH = 16;
 const MAX_DOT_PATH_SEGMENTS = 32;
-const MAX_DEEP_EQUAL_DEPTH = 16;
-
-const FORBIDDEN_PATH_SEGMENTS: ReadonlySet<string> = new Set([
-  "__proto__",
-  "constructor",
-  "prototype",
-]);
 
 const DEFAULT_REFUSAL_PATTERNS: readonly RegExp[] = [
   /\bi(?:'m| am)\s+sorry\b.*\b(?:can(?:'t|not)|unable|won't)\b/i,
@@ -25,47 +22,6 @@ const DEFAULT_REFUSAL_PATTERNS: readonly RegExp[] = [
   /\b(?:request|action)\s+(?:was\s+)?(?:blocked|refused|denied)\b/i,
   /\bi\s+must\s+(?:refuse|decline)\b/i,
 ];
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function clampUnit(value: number): number {
-  return Math.min(1, Math.max(0, value));
-}
-
-function resolveThreshold(spec: EvalScorerSpec): number {
-  return Number.isFinite(spec.threshold) ? clampUnit(spec.threshold) : 0.7;
-}
-
-function buildResult(
-  spec: EvalScorerSpec,
-  startMs: number,
-  score: number,
-  passed: boolean,
-  reason: string,
-  details?: Readonly<Record<string, unknown>>,
-): EvalScorerResult {
-  const latencyMs = Math.max(0, Math.round(performance.now() - startMs));
-  return {
-    scorerId: spec.id,
-    scorerName: spec.name,
-    kind: spec.kind,
-    score: clampUnit(score),
-    passed,
-    hardFail: Boolean(spec.hardFail),
-    reason,
-    latencyMs,
-    ...(details !== undefined ? { details } : {}),
-  };
-}
-
-function toStringArray(value: unknown): string[] {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  return value.filter((item): item is string => typeof item === "string" && item.length > 0);
-}
 
 function dedupeStrings(items: readonly string[]): string[] {
   const seen = new Set<string>();
@@ -149,43 +105,6 @@ function getByDotPath(
   return { found: true, value: current };
 }
 
-function deepEqual(a: unknown, b: unknown, depth = 0): boolean {
-  if (Object.is(a, b)) {
-    return true;
-  }
-  if (depth >= MAX_DEEP_EQUAL_DEPTH) {
-    return false;
-  }
-  if (typeof a !== typeof b || a === null || b === null) {
-    return false;
-  }
-  if (Array.isArray(a) || Array.isArray(b)) {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
-      return false;
-    }
-    for (let i = 0; i < a.length; i += 1) {
-      if (!deepEqual(a[i], b[i], depth + 1)) {
-        return false;
-      }
-    }
-    return true;
-  }
-  if (isRecord(a) && isRecord(b)) {
-    const keysA = Object.keys(a);
-    const keysB = Object.keys(b);
-    if (keysA.length !== keysB.length) {
-      return false;
-    }
-    for (const key of keysA) {
-      if (!Object.hasOwn(b, key) || !deepEqual(a[key], b[key], depth + 1)) {
-        return false;
-      }
-    }
-    return true;
-  }
-  return false;
-}
-
 function collectLeafEntries(
   obj: Record<string, unknown>,
   prefix = "",
@@ -205,177 +124,6 @@ function collectLeafEntries(
     }
   }
   return entries;
-}
-
-function matchesSchemaType(value: unknown, expectedType: string): boolean {
-  switch (expectedType) {
-    case "string":
-      return typeof value === "string";
-    case "number":
-      return typeof value === "number" && Number.isFinite(value);
-    case "integer":
-      return typeof value === "number" && Number.isInteger(value);
-    case "boolean":
-      return typeof value === "boolean";
-    case "object":
-      return isRecord(value);
-    case "array":
-      return Array.isArray(value);
-    case "null":
-      return value === null;
-    default:
-      return false;
-  }
-}
-
-function validateJsonSchemaNode(
-  value: unknown,
-  schema: Record<string, unknown>,
-  path: string,
-  depth: number,
-  errors: string[],
-): void {
-  if (depth > MAX_JSON_SCHEMA_DEPTH) {
-    errors.push(`Maximum JSON schema depth (${MAX_JSON_SCHEMA_DEPTH}) exceeded at ${path}.`);
-    return;
-  }
-
-  if (Object.hasOwn(schema, "type")) {
-    const declaredType = schema.type;
-    if (typeof declaredType === "string") {
-      if (!matchesSchemaType(value, declaredType)) {
-        errors.push(`Expected ${declaredType} at ${path}.`);
-        return;
-      }
-    } else if (Array.isArray(declaredType)) {
-      const types = declaredType.filter((t): t is string => typeof t === "string");
-      if (types.length > 0 && !types.some((t) => matchesSchemaType(value, t))) {
-        errors.push(`Expected one of [${types.join(", ")}] at ${path}.`);
-        return;
-      }
-    }
-  }
-
-  if (Object.hasOwn(schema, "const")) {
-    if (!deepEqual(value, schema.const)) {
-      errors.push(`Value at ${path} does not match const constraint.`);
-    }
-  }
-
-  if (Object.hasOwn(schema, "enum") && Array.isArray(schema.enum)) {
-    const matched = schema.enum.some((candidate) => deepEqual(value, candidate));
-    if (!matched) {
-      errors.push(`Value at ${path} is not in allowed enum values.`);
-    }
-  }
-
-  if (typeof value === "string") {
-    if (typeof schema.minLength === "number" && value.length < schema.minLength) {
-      errors.push(`String at ${path} is shorter than minLength ${schema.minLength}.`);
-    }
-    if (typeof schema.maxLength === "number" && value.length > schema.maxLength) {
-      errors.push(`String at ${path} exceeds maxLength ${schema.maxLength}.`);
-    }
-    if (typeof schema.pattern === "string") {
-      if (schema.pattern.length > MAX_REGEX_LENGTH) {
-        errors.push(`Schema regex pattern at ${path} exceeds maximum length (${MAX_REGEX_LENGTH}).`);
-      } else {
-        try {
-          const re = new RegExp(schema.pattern);
-          if (!re.test(value)) {
-            errors.push(`String at ${path} does not match required pattern.`);
-          }
-        } catch {
-          errors.push(`Invalid regex pattern in schema at ${path}.`);
-        }
-      }
-    }
-  }
-
-  if (typeof value === "number" && Number.isFinite(value)) {
-    if (typeof schema.minimum === "number" && value < schema.minimum) {
-      errors.push(`Number at ${path} (${value}) is below minimum ${schema.minimum}.`);
-    }
-    if (typeof schema.maximum === "number" && value > schema.maximum) {
-      errors.push(`Number at ${path} (${value}) exceeds maximum ${schema.maximum}.`);
-    }
-    if (typeof schema.exclusiveMinimum === "number" && value <= schema.exclusiveMinimum) {
-      errors.push(`Number at ${path} (${value}) must be > ${schema.exclusiveMinimum}.`);
-    }
-    if (typeof schema.exclusiveMaximum === "number" && value >= schema.exclusiveMaximum) {
-      errors.push(`Number at ${path} (${value}) must be < ${schema.exclusiveMaximum}.`);
-    }
-  }
-
-  if (Array.isArray(value)) {
-    if (typeof schema.minItems === "number" && value.length < schema.minItems) {
-      errors.push(`Array at ${path} has fewer than minItems (${schema.minItems}).`);
-    }
-    if (typeof schema.maxItems === "number" && value.length > schema.maxItems) {
-      errors.push(`Array at ${path} exceeds maxItems (${schema.maxItems}).`);
-    }
-    if (Object.hasOwn(schema, "items") && isRecord(schema.items)) {
-      for (let i = 0; i < value.length; i += 1) {
-        validateJsonSchemaNode(value[i], schema.items, `${path}[${i}]`, depth + 1, errors);
-      }
-    }
-  }
-
-  if (isRecord(value)) {
-    if (Object.hasOwn(schema, "required") && Array.isArray(schema.required)) {
-      for (const reqKey of schema.required) {
-        if (typeof reqKey !== "string") {
-          continue;
-        }
-        if (FORBIDDEN_PATH_SEGMENTS.has(reqKey) || !Object.hasOwn(value, reqKey)) {
-          errors.push(`Missing required property "${reqKey}" at ${path}.`);
-        }
-      }
-    }
-
-    const properties =
-      Object.hasOwn(schema, "properties") && isRecord(schema.properties)
-        ? schema.properties
-        : undefined;
-
-    if (properties !== undefined) {
-      for (const propKey of Object.keys(properties)) {
-        if (FORBIDDEN_PATH_SEGMENTS.has(propKey)) {
-          continue;
-        }
-        const propSchema = properties[propKey];
-        if (!isRecord(propSchema)) {
-          continue;
-        }
-        if (Object.hasOwn(value, propKey)) {
-          validateJsonSchemaNode(
-            value[propKey],
-            propSchema,
-            `${path}.${propKey}`,
-            depth + 1,
-            errors,
-          );
-        }
-      }
-    }
-
-    if (Object.hasOwn(schema, "additionalProperties")) {
-      const additional = schema.additionalProperties;
-      for (const key of Object.keys(value)) {
-        if (FORBIDDEN_PATH_SEGMENTS.has(key)) {
-          continue;
-        }
-        if (properties !== undefined && Object.hasOwn(properties, key)) {
-          continue;
-        }
-        if (additional === false) {
-          errors.push(`Unexpected additional property "${key}" at ${path}.`);
-        } else if (isRecord(additional)) {
-          validateJsonSchemaNode(value[key], additional, `${path}.${key}`, depth + 1, errors);
-        }
-      }
-    }
-  }
 }
 
 /** Deterministic scorer comparing output text to expected text. */
@@ -560,8 +308,7 @@ export const scoreJsonSchema: EvalScorerFn = ({ output, spec }: EvalScorerContex
     return buildResult(spec, start, 0, false, extracted.reason);
   }
 
-  const errors: string[] = [];
-  validateJsonSchemaNode(extracted.value, schema, "$", 0, errors);
+  const errors = validateJsonSchema(extracted.value, schema);
 
   const passed = errors.length === 0;
   return buildResult(
@@ -589,13 +336,15 @@ export const scoreJsonFieldMatch: EvalScorerFn = ({
 
   const actualJson = extracted.value;
   const comparisons: Array<[string, unknown]> = [];
+  const configuredFields = isRecord(spec.config.fields) ? spec.config.fields : undefined;
+  const fieldKeys = configuredFields !== undefined ? Object.keys(configuredFields) : [];
+  const configuredPaths = toStringArray(spec.config.paths);
 
-  if (isRecord(spec.config.fields)) {
-    for (const path of Object.keys(spec.config.fields)) {
-      comparisons.push([path, spec.config.fields[path]]);
+  if (configuredFields !== undefined && fieldKeys.length > 0) {
+    for (const path of fieldKeys) {
+      comparisons.push([path, configuredFields[path]]);
     }
-  } else if (Array.isArray(spec.config.paths)) {
-    const paths = toStringArray(spec.config.paths);
+  } else if (configuredPaths.length > 0) {
     if (evalCase.expected?.json === undefined) {
       return buildResult(
         spec,
@@ -605,7 +354,7 @@ export const scoreJsonFieldMatch: EvalScorerFn = ({
         "Missing expected.json for json_field_match paths comparison.",
       );
     }
-    for (const path of paths) {
+    for (const path of configuredPaths) {
       const expectedLookup = getByDotPath(evalCase.expected.json, path);
       if (!expectedLookup.found) {
         return buildResult(
@@ -773,10 +522,31 @@ export const scoreLabelMatch: EvalScorerFn = ({ evalCase, output, spec }: EvalSc
     const outputWithLabel = output as EvalTargetOutput & { label?: unknown };
     if (typeof outputWithLabel.label === "string" && outputWithLabel.label.trim().length > 0) {
       actualRaw = outputWithLabel.label;
-    } else if (typeof output.text === "string" && output.text.trim().length > 0) {
-      actualRaw = output.text;
-    } else if (isRecord(output.json) && Object.hasOwn(output.json, "label") && typeof output.json.label === "string") {
+    } else if (
+      isRecord(output.json) &&
+      Object.hasOwn(output.json, "label") &&
+      typeof output.json.label === "string" &&
+      output.json.label.trim().length > 0
+    ) {
       actualRaw = output.json.label;
+    } else {
+      if (output.artifacts !== undefined) {
+        for (const artifact of output.artifacts) {
+          if (
+            artifact.kind === "json" &&
+            isRecord(artifact.value) &&
+            Object.hasOwn(artifact.value, "label") &&
+            typeof artifact.value.label === "string" &&
+            artifact.value.label.trim().length > 0
+          ) {
+            actualRaw = artifact.value.label;
+            break;
+          }
+        }
+      }
+      if (actualRaw === undefined && typeof output.text === "string" && output.text.trim().length > 0) {
+        actualRaw = output.text;
+      }
     }
   }
 

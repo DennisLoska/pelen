@@ -31,6 +31,9 @@ const TINY_PNG_DATA_URI =
 const TINY_WAV_DATA_URI =
   "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=";
 
+const TINY_WEBM_DATA_URI =
+  "data:video/webm;base64,GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQRChYEC";
+
 function makeCase(overrides: Partial<EvalCase> = {}): EvalCase {
   const now = "2026-12-07T12:00:00.000Z";
   return {
@@ -417,6 +420,62 @@ describe("deterministic scorers", () => {
       expect(res.passed).toBe(false);
       expect(res.reason.toLowerCase()).toContain("depth");
     });
+
+    it("enforces additionalProperties on own __proto__, constructor, and prototype keys", async () => {
+      const closedSchema = {
+        type: "object",
+        properties: { name: { type: "string" } },
+        required: ["name"],
+        additionalProperties: false,
+      };
+      const closedSpec = makeSpec("json_schema", { config: { schema: closedSchema } });
+
+      const protoPayload = JSON.parse('{"name":"ok","__proto__":{"admin":true}}') as unknown;
+      const protoClosed = await runScorer(closedSpec, makeCase(), makeOutput({ json: protoPayload }));
+      expect(protoClosed.passed).toBe(false);
+      expect(protoClosed.score).toBe(0);
+
+      const constructorClosed = await runScorer(
+        closedSpec,
+        makeCase(),
+        makeOutput({ json: { name: "ok", constructor: "bad" } }),
+      );
+      expect(constructorClosed.passed).toBe(false);
+
+      const prototypeClosed = await runScorer(
+        closedSpec,
+        makeCase(),
+        makeOutput({ json: { name: "ok", prototype: "bad" } }),
+      );
+      expect(prototypeClosed.passed).toBe(false);
+
+      const typedAdditionalSchema = {
+        type: "object",
+        additionalProperties: { type: "string" },
+      };
+      const typedSpec = makeSpec("json_schema", { config: { schema: typedAdditionalSchema } });
+
+      const protoInvalidType = await runScorer(
+        typedSpec,
+        makeCase(),
+        makeOutput({ json: JSON.parse('{"__proto__":{"admin":true}}') as unknown }),
+      );
+      expect(protoInvalidType.passed).toBe(false);
+
+      const constructorInvalidType = await runScorer(
+        typedSpec,
+        makeCase(),
+        makeOutput({ json: { constructor: 123 } }),
+      );
+      expect(constructorInvalidType.passed).toBe(false);
+
+      const validStringKeys = await runScorer(
+        typedSpec,
+        makeCase(),
+        makeOutput({ json: JSON.parse('{"__proto__":"safe","constructor":"safe"}') as unknown }),
+      );
+      expect(validStringKeys.passed).toBe(true);
+    });
   });
 
   describe("json_field_match", () => {
@@ -501,6 +560,67 @@ describe("deterministic scorers", () => {
       );
       expect(fail.passed).toBe(false);
     });
+
+    it("falls through to expected.json when config.fields is empty or config.paths has no non-empty strings", async () => {
+      const evalCase = makeCase({
+        expected: { json: { action: "play", limit: 10 } },
+      });
+
+      const emptyFieldsSpec = makeSpec("json_field_match", {
+        threshold: 1,
+        config: { fields: {} },
+      });
+      const passEmptyFields = await runScorer(
+        emptyFieldsSpec,
+        evalCase,
+        makeOutput({ json: { action: "play", limit: 10, extra: true } }),
+      );
+      expect(passEmptyFields.score).toBe(1);
+      expect(passEmptyFields.passed).toBe(true);
+
+      const failEmptyFields = await runScorer(
+        emptyFieldsSpec,
+        evalCase,
+        makeOutput({ json: { action: "pause", limit: 10 } }),
+      );
+      expect(failEmptyFields.passed).toBe(false);
+
+      const emptyPathsSpec = makeSpec("json_field_match", {
+        threshold: 1,
+        config: { paths: [] },
+      });
+      const passEmptyPaths = await runScorer(
+        emptyPathsSpec,
+        evalCase,
+        makeOutput({ json: { action: "play", limit: 10 } }),
+      );
+      expect(passEmptyPaths.score).toBe(1);
+      expect(passEmptyPaths.passed).toBe(true);
+
+      const blankPathsSpec = makeSpec("json_field_match", {
+        threshold: 1,
+        config: { fields: {}, paths: [""] },
+      });
+      const passBlankPaths = await runScorer(
+        blankPathsSpec,
+        evalCase,
+        makeOutput({ json: { action: "play", limit: 10 } }),
+      );
+      expect(passBlankPaths.score).toBe(1);
+      expect(passBlankPaths.passed).toBe(true);
+
+      const emptyFieldsWithPathsSpec = makeSpec("json_field_match", {
+        threshold: 1,
+        config: { fields: {}, paths: ["action"] },
+      });
+      const passFallbackToPaths = await runScorer(
+        emptyFieldsWithPathsSpec,
+        evalCase,
+        makeOutput({ json: { action: "play", limit: 999 } }),
+      );
+      expect(passFallbackToPaths.score).toBe(1);
+      expect(passFallbackToPaths.passed).toBe(true);
+    });
   });
 
   describe("numeric_range", () => {
@@ -576,6 +696,41 @@ describe("deterministic scorers", () => {
       const mismatch = await runScorer(textSpec, evalCase, makeOutput({ text: "skip_track" }));
       expect(mismatch.score).toBe(0);
       expect(mismatch.passed).toBe(false);
+    });
+
+    it("prefers output.label, output.json.label, and JSON artifact .label over output.text when config.path is omitted", async () => {
+      const evalCase = makeCase({ expected: { label: "play_music" } });
+      const spec = makeSpec("label_match");
+
+      // Structured target output populates both serialized JSON in text and parsed object in json
+      const structuredOutput = makeOutput({
+        text: JSON.stringify({ label: "play_music", confidence: 0.95 }),
+        json: { label: "play_music", confidence: 0.95 },
+      });
+      const fromStructuredJson = await runScorer(spec, evalCase, structuredOutput);
+      expect(fromStructuredJson.score).toBe(1);
+      expect(fromStructuredJson.passed).toBe(true);
+
+      // JSON artifact .label also takes precedence over serialized output.text
+      const artifactOutput = makeOutput({
+        text: JSON.stringify({ label: "play_music" }),
+        artifacts: [{ kind: "json", value: { label: "PLAY_MUSIC" } }],
+      });
+      const fromJsonArtifact = await runScorer(spec, evalCase, artifactOutput);
+      expect(fromJsonArtifact.score).toBe(1);
+      expect(fromJsonArtifact.passed).toBe(true);
+
+      // output.label takes precedence over both output.json.label and output.text
+      const explicitLabelOutput: EvalTargetOutput & { label?: string } = {
+        ...makeOutput({
+          text: "wrong_text",
+          json: { label: "wrong_json_label" },
+        }),
+        label: "play_music",
+      };
+      const fromExplicitLabel = await runScorer(spec, evalCase, explicitLabelOutput);
+      expect(fromExplicitLabel.score).toBe(1);
+      expect(fromExplicitLabel.passed).toBe(true);
     });
   });
 
@@ -986,6 +1141,115 @@ describe("multimodal technical scorers", () => {
       const noMedia = await runScorer(transitionSpec, makeCase(), makeOutput({ artifacts: [] }));
       expect(noMedia.score).toBe(0);
       expect(noMedia.passed).toBe(false);
+    });
+
+    it("rejects mismatched data URI modalities across image, audio, and video/transition artifacts", async () => {
+      const imgWithAudioUri = await scoreImageTechnical(
+        makeCtx(
+          makeSpec("image_technical"),
+          makeCase(),
+          makeOutput({ artifacts: [{ kind: "image", url: TINY_WAV_DATA_URI }] }),
+        ),
+      );
+      expect(imgWithAudioUri.passed).toBe(false);
+      expect(imgWithAudioUri.score).toBe(0);
+
+      const audioWithImageUri = await scoreAudioTechnical(
+        makeCtx(
+          makeSpec("audio_technical"),
+          makeCase(),
+          makeOutput({ artifacts: [{ kind: "audio", url: TINY_PNG_DATA_URI }] }),
+        ),
+      );
+      expect(audioWithImageUri.passed).toBe(false);
+      expect(audioWithImageUri.score).toBe(0);
+
+      const videoWithImageUri = await scoreVideoTransition(
+        makeCtx(
+          makeSpec("video_transition"),
+          makeCase(),
+          makeOutput({ artifacts: [{ kind: "video", url: TINY_PNG_DATA_URI }] }),
+        ),
+      );
+      expect(videoWithImageUri.passed).toBe(false);
+
+      const posterWithAudioUri = await scoreVideoTransition(
+        makeCtx(
+          makeSpec("video_transition"),
+          makeCase(),
+          makeOutput({
+            artifacts: [{ kind: "video", url: TINY_WEBM_DATA_URI, posterUrl: TINY_WAV_DATA_URI }],
+          }),
+        ),
+      );
+      expect(posterWithAudioUri.passed).toBe(false);
+
+      const clipWithImageUri = await scoreVideoTransition(
+        makeCtx(
+          makeSpec("video_transition"),
+          makeCase(),
+          makeOutput({
+            artifacts: [{ kind: "transition", transitionKind: "cut", clipUrl: TINY_PNG_DATA_URI }],
+          }),
+        ),
+      );
+      expect(clipWithImageUri.passed).toBe(false);
+
+      const fromFrameWithAudioUri = await scoreVideoTransition(
+        makeCtx(
+          makeSpec("video_transition"),
+          makeCase(),
+          makeOutput({
+            artifacts: [
+              {
+                kind: "transition",
+                transitionKind: "cut",
+                fromFrame: { kind: "image", url: TINY_WAV_DATA_URI },
+              },
+            ],
+          }),
+        ),
+      );
+      expect(fromFrameWithAudioUri.passed).toBe(false);
+
+      const toFrameWithVideoUri = await scoreVideoTransition(
+        makeCtx(
+          makeSpec("video_transition"),
+          makeCase(),
+          makeOutput({
+            artifacts: [
+              {
+                kind: "transition",
+                transitionKind: "cut",
+                fromFrame: { kind: "image", url: TINY_PNG_DATA_URI },
+                toFrame: { kind: "image", url: TINY_WEBM_DATA_URI },
+              },
+            ],
+          }),
+        ),
+      );
+      expect(toFrameWithVideoUri.passed).toBe(false);
+
+      const validVideoAndFrames = await scoreVideoTransition(
+        makeCtx(
+          makeSpec("video_transition"),
+          makeCase(),
+          makeOutput({
+            artifacts: [
+              { kind: "video", url: TINY_WEBM_DATA_URI, posterUrl: TINY_PNG_DATA_URI },
+              {
+                kind: "transition",
+                transitionKind: "cut",
+                clipUrl: TINY_WEBM_DATA_URI,
+                fromFrame: { kind: "image", url: TINY_PNG_DATA_URI },
+                toFrame: { kind: "image", url: TINY_PNG_DATA_URI },
+              },
+            ],
+          }),
+        ),
+      );
+      expect(validVideoAndFrames.passed).toBe(true);
+      expect(validVideoAndFrames.score).toBe(1);
     });
   });
 });
