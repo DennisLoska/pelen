@@ -8,7 +8,7 @@ import { ToolCallPill } from "./tool-call-pill.js";
 export interface ChatActivityIndicatorProps {
   /** Whether the assistant turn is actively streaming. */
   streaming?: boolean;
-  /** Live human-readable activity label (takes precedence over running tool labels). */
+  /** Live human-readable activity label (used when no tool step is actively running). */
   label?: string;
   /** Tool call steps associated with the assistant turn. */
   steps: readonly ToolPart[];
@@ -53,14 +53,14 @@ export function ChatActivityIndicator(props: ChatActivityIndicatorProps): JSX.El
   );
 
   const liveLabel = createMemo(() => {
-    const explicit = props.label?.trim();
-    if (explicit) {
-      return explicit;
-    }
     const running = activeRunningStep();
     if (running) {
       const runningLabel = running.activityLabel?.trim();
       return runningLabel || humanizeToolName(running.name);
+    }
+    const explicit = props.label?.trim();
+    if (explicit) {
+      return explicit;
     }
     return "Thinking…";
   });

@@ -279,6 +279,42 @@ describe("reduceChat media and calm activity extensions", () => {
     }
   });
 
+  it("clears stale activityLabel across unlabelled tool_call, tool_result, and text delta", () => {
+    let state = reduceChat(
+      initialChatState(),
+      { type: "session", sessionId: "s1", messageId: "m1" },
+      10,
+    );
+    state = reduceChat(state, { type: "status", phase: "thinking", label: "Analyzing prompt…" });
+    expect(state.activityLabel).toBe("Analyzing prompt…");
+
+    // Unlabelled tool call clears prior status activityLabel so UI falls back to humanized tool name
+    state = reduceChat(state, { type: "tool_call", id: "t1", name: "fetch_docs", args: {} });
+    expect(state.activityLabel).toBeUndefined();
+
+    // Parallel labelled tool sets activityLabel, then completing it clears back to undefined
+    state = reduceChat(state, {
+      type: "tool_call",
+      id: "t2",
+      name: "render_chart",
+      args: {},
+      activityLabel: "Rendering chart…",
+    });
+    expect(state.activityLabel).toBe("Rendering chart…");
+
+    state = reduceChat(state, { type: "tool_result", id: "t2", ok: true });
+    expect(state.activityLabel).toBeUndefined();
+
+    state = reduceChat(state, { type: "tool_result", id: "t1", ok: true });
+    expect(state.activityLabel).toBeUndefined();
+
+    // Subsequent status clears once text delta begins streaming
+    state = reduceChat(state, { type: "status", phase: "thinking", label: "Synthesizing…" });
+    expect(state.activityLabel).toBe("Synthesizing…");
+    state = reduceChat(state, { type: "delta", text: "Answer." });
+    expect(state.activityLabel).toBeUndefined();
+  });
+
   it("synthesizes a streaming assistant message when media arrives before session", () => {
     const next = reduceChat(
       initialChatState(),

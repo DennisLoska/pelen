@@ -130,12 +130,16 @@ function appendStreamPart(
     ...target,
     parts: nextParts,
   };
-  return {
+  const next: ChatState = {
     ...state,
     messages,
     status: "streaming",
     activeMessageId: target.id,
   };
+  if (kind === "text") {
+    delete next.activityLabel;
+  }
+  return next;
 }
 
 function withoutActive(state: ChatState): ChatState {
@@ -260,13 +264,18 @@ export function reduceChat(
           },
         ],
       };
-      return {
+      const next: ChatState = {
         ...state,
         messages,
         status: "streaming",
         activeMessageId: target.id,
-        ...(input.activityLabel !== undefined ? { activityLabel: input.activityLabel } : {}),
       };
+      if (input.activityLabel !== undefined) {
+        next.activityLabel = input.activityLabel;
+      } else {
+        delete next.activityLabel;
+      }
+      return next;
     }
 
     case "media": {
@@ -315,10 +324,24 @@ export function reduceChat(
           { ...msg, parts: nextParts },
           ...state.messages.slice(i + 1),
         ];
-        return {
+        let nextActivityLabel: string | undefined;
+        for (let p = nextParts.length - 1; p >= 0; p -= 1) {
+          const part = nextParts[p];
+          if (part && part.type === "tool" && part.status === "running") {
+            nextActivityLabel = part.activityLabel;
+            break;
+          }
+        }
+        const next: ChatState = {
           ...state,
           messages: nextMessages,
         };
+        if (nextActivityLabel !== undefined) {
+          next.activityLabel = nextActivityLabel;
+        } else {
+          delete next.activityLabel;
+        }
+        return next;
       }
       return state;
     }

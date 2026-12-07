@@ -108,6 +108,37 @@ describe("ChatComposer live voice recording waveform", () => {
     expect(parseHeight(barsAfter[1]!)).toBeLessThan(heightsBefore[1]!);
     expect(screen.getByText("0:02")).toBeInTheDocument();
   });
+
+  it("re-expands a multiline draft textarea immediately when voice recording returns to idle", () => {
+    const [voiceState, setVoiceState] = createSignal<"idle" | "recording">("idle");
+    const scrollHeightSpy = vi
+      .spyOn(HTMLTextAreaElement.prototype, "scrollHeight", "get")
+      .mockReturnValue(120);
+
+    render(() => (
+      <ChatComposer
+        value={"Line 1\nLine 2\nLine 3"}
+        onSend={() => {}}
+        voice={{
+          state: voiceState(),
+          elapsedMs: 1_000,
+          onToggle: () => {},
+        }}
+      />
+    ));
+
+    const before = screen.getByRole("textbox");
+    expect(before.style.height).toBe("120px");
+
+    setVoiceState("recording");
+    expect(screen.queryByRole("textbox")).toBeNull();
+
+    setVoiceState("idle");
+    const after = screen.getByRole("textbox");
+    expect(after).not.toBe(before);
+    expect(after.style.height).toBe("120px");
+    scrollHeightSpy.mockRestore();
+  });
 });
 
 describe("createVoiceRecorder", () => {
@@ -320,6 +351,126 @@ describe("createVoiceRecorder", () => {
               expect(cancelledResult).toBeNull();
               expect(recorder.state()).toBe("idle");
               expect(onAudio).toHaveBeenCalledTimes(1);
+
+              dispose();
+              resolve();
+            } catch (err) {
+              dispose();
+              reject(err);
+            }
+          })();
+        });
+      });
+    } finally {
+      if (originalMediaDevices) {
+        Object.defineProperty(navigator, "mediaDevices", originalMediaDevices);
+      } else {
+        delete (navigator as { mediaDevices?: unknown }).mediaDevices;
+      }
+      (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = originalMediaRecorder;
+      (globalThis as unknown as { AudioContext: unknown }).AudioContext = originalAudioContext;
+    }
+  });
+
+  it("resumes suspended AudioContext and handles recorder.onerror and unexpected onstop cleanly", async () => {
+    const trackStop = vi.fn();
+    const fakeStream = {
+      getTracks: () => [{ stop: trackStop }],
+    } as unknown as MediaStream;
+
+    const getUserMedia = vi.fn().mockResolvedValue(fakeStream);
+    const originalMediaDevices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+    const originalMediaRecorder = globalThis.MediaRecorder;
+    const originalAudioContext = globalThis.AudioContext;
+
+    const resumeAudioContext = vi.fn().mockResolvedValue(undefined);
+    const closeAudioContext = vi.fn().mockResolvedValue(undefined);
+    let triggerError: ((ev: Event) => void) | undefined;
+    let triggerUnexpectedStop: (() => void) | undefined;
+
+    class ErrorableMediaRecorder {
+      state: RecordingState = "inactive";
+      ondataavailable: ((ev: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      onerror: ((ev: Event) => void) | null = null;
+      start(): void {
+        this.state = "recording";
+        triggerError = (ev: Event) => {
+          this.onerror?.(ev);
+        };
+        triggerUnexpectedStop = () => {
+          this.onstop?.();
+        };
+      }
+      stop(): void {
+        this.state = "inactive";
+      }
+    }
+
+    class SuspendedAudioContext {
+      state: AudioContextState = "suspended";
+      resume = resumeAudioContext;
+      close = closeAudioContext;
+      createMediaStreamSource() {
+        return { connect: vi.fn(), disconnect: vi.fn() };
+      }
+      createAnalyser() {
+        return {
+          fftSize: 256,
+          frequencyBinCount: 128,
+          getByteFrequencyData(arr: Uint8Array) {
+            arr.fill(120);
+          },
+        };
+      }
+    }
+
+    try {
+      Object.defineProperty(navigator, "mediaDevices", {
+        configurable: true,
+        value: { getUserMedia },
+      });
+      (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = ErrorableMediaRecorder;
+      (globalThis as unknown as { AudioContext: unknown }).AudioContext = SuspendedAudioContext;
+
+      await new Promise<void>((resolve, reject) => {
+        createRoot((dispose) => {
+          void (async () => {
+            try {
+              const onError = vi.fn();
+              const onAudio = vi.fn();
+              const recorder = createVoiceRecorder({ onError, onAudio });
+
+              // 1. Suspended AudioContext is resumed after getUserMedia; recorder.onerror during pendingStop settles cleanly
+              await recorder.start();
+              expect(resumeAudioContext).toHaveBeenCalledTimes(1);
+              expect(recorder.state()).toBe("recording");
+
+              const pending = recorder.stop();
+              const boom = new Error("encoding failed");
+              triggerError?.({ error: boom } as unknown as Event);
+
+              expect(await pending).toBeNull();
+              expect(recorder.state()).toBe("idle");
+              expect(recorder.elapsedMs()).toBe(0);
+              expect(recorder.levels()).toEqual([]);
+              expect(onError).toHaveBeenCalledTimes(1);
+              expect(onError).toHaveBeenCalledWith(boom);
+              expect(onAudio).not.toHaveBeenCalled();
+              expect(trackStop).toHaveBeenCalledTimes(1);
+              expect(closeAudioContext).toHaveBeenCalledTimes(1);
+
+              // 2. Unexpected onstop mid-recording tears down resources, resets to idle, and calls onError
+              await recorder.start();
+              expect(recorder.state()).toBe("recording");
+              triggerUnexpectedStop?.();
+
+              expect(recorder.state()).toBe("idle");
+              expect(recorder.elapsedMs()).toBe(0);
+              expect(recorder.levels()).toEqual([]);
+              expect(onError).toHaveBeenCalledTimes(2);
+              expect(trackStop).toHaveBeenCalledTimes(2);
+              expect(closeAudioContext).toHaveBeenCalledTimes(2);
 
               dispose();
               resolve();

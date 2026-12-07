@@ -153,7 +153,42 @@ export function createVoiceRecorder(opts: VoiceRecorderOptions = {}): VoiceRecor
     }
     stopTracks(stream);
     stream = undefined;
-    mediaRecorder = undefined;
+    if (mediaRecorder) {
+      mediaRecorder.ondataavailable = null;
+      mediaRecorder.onstop = null;
+      mediaRecorder.onerror = null;
+      mediaRecorder = undefined;
+    }
+  };
+
+  const abortRecordingWithError = (token: number, err: unknown): void => {
+    if (disposed || token !== sessionToken) {
+      return;
+    }
+    sessionToken += 1;
+    pendingStop = null;
+    const activeRecorder = mediaRecorder;
+    if (activeRecorder) {
+      activeRecorder.ondataavailable = null;
+      activeRecorder.onstop = null;
+      activeRecorder.onerror = null;
+      if (activeRecorder.state !== "inactive") {
+        try {
+          activeRecorder.stop();
+        } catch {
+          // Ignore stop errors during error teardown.
+        }
+      }
+    }
+    const finishPendingStop = resolvePendingStop;
+    resolvePendingStop = undefined;
+    finishPendingStop?.();
+    chunks = [];
+    cleanupMediaResources();
+    setState("idle");
+    setElapsedMs(0);
+    setLevels([]);
+    opts.onError?.(err);
   };
 
   const startSimulatedMode = (token: number): void => {
@@ -217,6 +252,16 @@ export function createVoiceRecorder(opts: VoiceRecorderOptions = {}): VoiceRecor
           chunks.push(ev.data);
         }
       };
+      recorder.onerror = (ev: Event) => {
+        const err =
+          (ev as { error?: unknown } | undefined)?.error ??
+          ev ??
+          new Error("MediaRecorder error");
+        abortRecordingWithError(token, err);
+      };
+      recorder.onstop = () => {
+        abortRecordingWithError(token, new Error("Recording stopped unexpectedly"));
+      };
       mediaRecorder = recorder;
 
       const AudioCtxCtor = getAudioContextConstructor();
@@ -225,6 +270,12 @@ export function createVoiceRecorder(opts: VoiceRecorderOptions = {}): VoiceRecor
       if (AudioCtxCtor) {
         try {
           audioCtx = new AudioCtxCtor();
+          if (audioCtx.state === "suspended" && typeof audioCtx.resume === "function") {
+            const resumed = audioCtx.resume();
+            if (resumed && typeof resumed.catch === "function") {
+              void resumed.catch(() => undefined);
+            }
+          }
           sourceNode = audioCtx.createMediaStreamSource(acquired);
           analyser = audioCtx.createAnalyser();
           analyser.fftSize = 256;
@@ -374,6 +425,7 @@ export function createVoiceRecorder(opts: VoiceRecorderOptions = {}): VoiceRecor
     if (activeRecorder) {
       activeRecorder.ondataavailable = null;
       activeRecorder.onstop = null;
+      activeRecorder.onerror = null;
       if (activeRecorder.state !== "inactive") {
         try {
           activeRecorder.stop();

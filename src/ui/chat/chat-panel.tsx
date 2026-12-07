@@ -58,8 +58,14 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
   const hasSuggestions = (): boolean => (props.suggestions?.length ?? 0) > 0;
   const statusLabel = (): string | undefined =>
     streaming() ? chat().statusLabel() || undefined : undefined;
-  const activityLabel = (): string | undefined =>
-    streaming() ? chat().activityLabel?.() || chat().statusLabel() || undefined : undefined;
+  const activityLabel = (): string | undefined => {
+    if (!streaming()) {
+      return undefined;
+    }
+    const current = chat();
+    const label = current.activityLabel ? current.activityLabel() : current.statusLabel();
+    return label || undefined;
+  };
   const hasStreamingAssistant = (): boolean =>
     chat().messages().some((m) => m.role === "assistant" && m.status === "streaming");
 

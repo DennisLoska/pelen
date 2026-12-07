@@ -217,7 +217,7 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
                                       onDelete()(session.id);
                                     }
                                   }}
-                                  class="mr-1 shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                                  class="mr-1 shrink-0 text-muted-foreground [@media(hover:hover)]:opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                                 >
                                   <IconTrash size={13} />
                                 </IconButton>

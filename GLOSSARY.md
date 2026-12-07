@@ -310,6 +310,12 @@ The single-row message input (`<ChatComposer>`) combining attachment upload, aut
 
 _Considered_: Input bar, prompt box.
 
+### Voice Recorder
+
+The reactive browser microphone controller (`VoiceRecorder`, created by `createVoiceRecorder`) capturing audio via `MediaRecorder` and live waveform levels via `AnalyserNode` (with a simulated-waveform fallback) for `<ChatComposer>`.
+
+_Considered_: Audio recorder, mic controller, dictation hook.
+
 ### Agent Skill
 
 A structured Markdown skill document shipped under `skills/` and exported via `pelen/skills` that teaches AI coding agents how to install and compose `pelen`.

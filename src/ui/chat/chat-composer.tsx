@@ -111,9 +111,13 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
   };
 
   // Keep the DOM value and height in sync with the effective text, so initial
-  // content and external controlled updates also autogrow.
+  // content, external controlled updates, and exiting voice recording also autogrow.
   createEffect(() => {
     const value = text();
+    if (activeRecordingVoice()) {
+      textareaEl = undefined;
+      return;
+    }
     if (textareaEl && textareaEl.value !== value) {
       textareaEl.value = value;
     }
@@ -215,7 +219,14 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                 </IconButton>
               </Show>
               <textarea
-                ref={(el) => (textareaEl = el)}
+                ref={(el) => {
+                  textareaEl = el;
+                  const value = text();
+                  if (el.value !== value) {
+                    el.value = value;
+                  }
+                  autosize();
+                }}
                 rows={1}
                 aria-label="Message"
                 placeholder={props.placeholder ?? "Message…"}

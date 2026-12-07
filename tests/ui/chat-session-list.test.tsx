@@ -128,6 +128,26 @@ describe("ChatSessionList compact header, collapse rail, and delete", () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 
+  it("keeps the per-session delete button visible on touch devices using [@media(hover:hover)]:opacity-0", () => {
+    render(() => (
+      <ChatSessionList
+        sessions={SESSIONS}
+        activeId="s1"
+        onSelect={() => {}}
+        onNew={() => {}}
+        onDelete={() => {}}
+      />
+    ));
+
+    const deleteBtn = screen.getByRole("button", { name: "Delete Telemetry chat" });
+    const classes = deleteBtn.className.split(/\s+/);
+    expect(classes).toContain("[@media(hover:hover)]:opacity-0");
+    expect(classes).not.toContain("opacity-0");
+    expect(classes).toContain("group-hover:opacity-100");
+    expect(classes).toContain("group-focus-within:opacity-100");
+    expect(classes).toContain("focus-visible:opacity-100");
+  });
+
   it("supports confirmDelete two-step inline confirmation with cancel and confirm", async () => {
     const onDelete = vi.fn();
     const onSelect = vi.fn();

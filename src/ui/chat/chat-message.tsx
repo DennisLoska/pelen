@@ -6,13 +6,12 @@ import { AudioPlayer } from "../media/audio-player.js";
 import { ImageViewer, type ImageViewerItem } from "../media/image-viewer.js";
 import { Alert, AlertDescription } from "../primitives/alert.js";
 import { Button } from "../primitives/button.js";
-import { ChatActivityIndicator } from "./chat-activity-indicator.js";
 import {
-  AssistantImageGallery,
   groupAssistantParts,
-  UserAttachmentList,
   type GroupedAssistantSegment,
-} from "./chat-media.js";
+} from "./assistant-segments.js";
+import { ChatActivityIndicator } from "./chat-activity-indicator.js";
+import { AssistantImageGallery, UserAttachmentList } from "./chat-media.js";
 import { Markdown } from "./markdown.js";
 import { ToolCallPill } from "./tool-call-pill.js";
 

@@ -18,6 +18,7 @@ import { ChatPanel } from "../../src/ui/chat/chat-panel.js";
 import { ChatThread } from "../../src/ui/chat/chat-thread.js";
 import { createPelenChat } from "../../src/ui/chat/create-pelen-chat.js";
 import { Markdown } from "../../src/ui/chat/markdown.js";
+import { splitTableRow } from "../../src/ui/chat/markdown-parser.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -147,6 +148,15 @@ describe("Markdown rich blocks", () => {
     expect(container.querySelector('img[src="/solo.png"]')).not.toBeNull();
     expect(imgAllocations).toBe(1);
   });
+
+  it("preserves GFM table column boundaries when a cell ends with an escaped backslash before a pipe", () => {
+    expect(splitTableRow("| path \\\\| next |")).toEqual(["path \\\\", "next"]);
+    expect(splitTableRow("| a \\| b | c |")).toEqual(["a | b", "c"]);
+    const md = ["| Path | Next |", "| --- | --- |", "| path \\\\| next |"].join("\n");
+    const { container } = render(() => <Markdown text={md} />);
+    const cells = [...container.querySelectorAll("tbody td")].map((td) => td.textContent?.trim());
+    expect(cells).toEqual(["path \\", "next"]);
+  });
 });
 
 describe("ChatActivityIndicator", () => {
@@ -174,6 +184,23 @@ describe("ChatActivityIndicator", () => {
 
     render(() => <ChatActivityIndicator streaming steps={[]} />);
     expect(screen.getByText(/thinking/i)).toBeInTheDocument();
+  });
+
+  it("prioritizes an active running tool step over a fallback status label", () => {
+    const runningWithoutLabel = makeTool({
+      id: "t-run-no-label",
+      name: "fetch_docs",
+      status: "running",
+    });
+    render(() => (
+      <ChatActivityIndicator
+        streaming
+        label="Analyzing prompt…"
+        steps={[runningWithoutLabel]}
+      />
+    ));
+    expect(screen.getByText("Fetch docs…")).toBeInTheDocument();
+    expect(screen.queryByText("Analyzing prompt…")).toBeNull();
   });
 
   it("folds completed tool steps behind a disclosure toggle and expands ToolCallPills on click", async () => {
@@ -522,6 +549,59 @@ describe("ChatPanel URL preservation, activityLabel, and AttachmentStrip media d
     await waitFor(() => {
       expect(screen.getByRole("button", { name: /\b1 step\b/i })).toBeInTheDocument();
     });
+  });
+
+  it("updates live activity across multi-step streams (status -> tool without activityLabel -> tool_result -> delta) without stale labels sticking", async () => {
+    const user = userEvent.setup();
+    const gates: Array<() => void> = [];
+    const nextGate = (): Promise<void> =>
+      new Promise<void>((resolve) => {
+        gates.push(resolve);
+      });
+
+    const transport: ChatTransport = async function* (): AsyncIterable<ChatEvent> {
+      yield { type: "session", sessionId: "s-multi", messageId: "a-multi" };
+      yield { type: "status", phase: "thinking", label: "Analyzing prompt…" };
+      await nextGate();
+      yield { type: "tool_call", id: "tc1", name: "fetch_docs", args: { topic: "ui" } };
+      await nextGate();
+      yield { type: "tool_result", id: "tc1", ok: true, summary: "Loaded docs" };
+      await nextGate();
+      yield { type: "delta", text: "Here are the docs." };
+      await nextGate();
+      yield { type: "done", finishReason: "stop" };
+    };
+
+    const chat = createPelenChat({ transport });
+    render(() => <ChatPanel chat={chat} />);
+
+    await user.type(screen.getByRole("textbox"), "Show docs{enter}");
+    expect(await screen.findByText("Analyzing prompt…")).toBeInTheDocument();
+
+    // Tool without activityLabel takes priority over prior status label
+    gates.shift()!();
+    expect(await screen.findByText("Fetch docs…")).toBeInTheDocument();
+    expect(screen.queryByText("Analyzing prompt…")).toBeNull();
+
+    // Tool completes: stale labels clear and fallback cleanly to Thinking…
+    gates.shift()!();
+    expect(await screen.findByText("Thinking…")).toBeInTheDocument();
+    expect(screen.queryByText("Fetch docs…")).toBeNull();
+    expect(screen.queryByText("Analyzing prompt…")).toBeNull();
+    expect(screen.getByRole("button", { name: /\b1 step\b/i })).toBeInTheDocument();
+
+    // Text delta streams without resurrecting stale status/tool labels
+    gates.shift()!();
+    expect(await screen.findByText("Here are the docs.")).toBeInTheDocument();
+    expect(screen.queryByText("Analyzing prompt…")).toBeNull();
+    expect(screen.queryByText("Fetch docs…")).toBeNull();
+
+    // Stream completes
+    gates.shift()!();
+    await waitFor(() => {
+      expect(screen.queryByText("Thinking…")).toBeNull();
+    });
+    expect(screen.getByRole("button", { name: /\b1 step\b/i })).toBeInTheDocument();
   });
 
   it("visually distinguishes video/* and audio/* attachments in AttachmentStrip", async () => {
