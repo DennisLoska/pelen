@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createRouter, custom, memoryUsageLedger } from "../../../src/ai/index.js";
 import type { Catalog, Router, RouterStatus, Transport } from "../../../src/ai/types.js";
 import type {
@@ -13,14 +13,18 @@ import {
   AiSettingsError,
   buildAiSettingsSnapshot,
   ChatEngineError,
+  ChatSessionNotFoundError,
   createAiSettingsService,
   createChatEngine,
+  createChatHandler,
   createChatSessionsHandler,
   memorySessionStore,
   storedToUiMessages,
+  type ChatSessionStore,
   type StoredChatMessage,
 } from "../../../src/chat/server/index.js";
 import { memorySessionControls } from "../../../src/chat/server/stores/memory.js";
+import { readSSE } from "./fakes.js";
 
 interface UserCtx {
   userId: string;
@@ -144,6 +148,53 @@ describe("ChatSessionStore.delete and StoredChatMessage.media", () => {
         meta: { seed: 42 },
       },
     ]);
+  });
+
+  it("isolates pins by session instance across delete+recreate with the same ID and notifies onDelete listeners", async () => {
+    const ids = ["same-id", "same-id", "other-id"];
+    let index = 0;
+    const store = memorySessionStore<UserCtx>({
+      principal: (ctx) => ctx.userId,
+      maxSessions: 1,
+      idFactory: () => ids[index++] ?? `extra-${index}`,
+    });
+    const alice: UserCtx = { userId: "alice" };
+    const controls = memorySessionControls(store)!;
+    const deletedEvents: Array<[string | symbol, string]> = [];
+    const unsubscribe = controls.onDelete((scope, id) => {
+      deletedEvents.push([scope, id]);
+    });
+
+    const first = await store.create(alice);
+    expect(first.id).toBe("same-id");
+    const pinOld = controls.pin("alice", "same-id");
+    expect(pinOld).toBeDefined();
+
+    expect(await store.delete(alice, "same-id")).toBe(true);
+    expect(deletedEvents).toEqual([["alice", "same-id"]]);
+
+    const recreated = await store.create(alice);
+    expect(recreated.id).toBe("same-id");
+    await store.append(alice, "same-id", [
+      { id: "fresh", role: "user", content: "Fresh session", createdAt: 2000 },
+    ]);
+    const pinNew = controls.pin("alice", "same-id");
+    expect(pinNew).toBeDefined();
+
+    // Releasing the old session's pin must NOT unpin the newly recreated session with the same ID.
+    controls.unpin("alice", "same-id", pinOld);
+    await store.create(alice); // creates "other-id", triggering eviction check against maxSessions=1
+    expect(await store.load(alice, "same-id")).toEqual([
+      { id: "fresh", role: "user", content: "Fresh session", createdAt: 2000 },
+    ]);
+
+    // Releasing the new pin restores normal eviction.
+    controls.unpin("alice", "same-id", pinNew);
+    expect(await store.list(alice)).toHaveLength(1);
+
+    unsubscribe();
+    await store.delete(alice, "other-id");
+    expect(deletedEvents).toHaveLength(1);
   });
 });
 
@@ -407,6 +458,97 @@ describe("createChatSessionsHandler", () => {
       { type: "media", kind: "image", url: "/safe.png", alt: "Safe" },
     ]);
   });
+
+  it("returns 500 without leaking raw errors on store failures, invokes onError, sets no-store on custom auth responses, and hardens route parsing", async () => {
+    const alice: UserCtx = { userId: "alice" };
+    const secretErr = new Error("postgres://admin:sk-SECRET-STORE-ERR@db/pelen failed");
+    const reported: Array<{ err: unknown; ctx: UserCtx }> = [];
+    const failingStore: ChatSessionStore<UserCtx> = {
+      async create() {
+        throw secretErr;
+      },
+      async load() {
+        throw secretErr;
+      },
+      async append() {
+        throw secretErr;
+      },
+      async truncate() {
+        throw secretErr;
+      },
+      async list() {
+        throw secretErr;
+      },
+      async delete() {
+        throw secretErr;
+      },
+    };
+
+    const failingHandler = createChatSessionsHandler<UserCtx>({
+      store: failingStore,
+      basePath: "/api/sessions",
+      authorize: (req) => {
+        if (req.headers.get("x-custom-auth") === "return") {
+          return new Response(JSON.stringify({ error: "denied" }), { status: 403 });
+        }
+        if (req.headers.get("x-custom-auth") === "throw") {
+          throw new Response(JSON.stringify({ error: "auth-required" }), { status: 401 });
+        }
+        return alice;
+      },
+      onError: (err, ctx) => {
+        reported.push({ err, ctx });
+      },
+    });
+
+    const returned403 = await failingHandler(
+      new Request("http://local/api/sessions", { headers: { "x-custom-auth": "return" } }),
+    );
+    expect(returned403.status).toBe(403);
+    expect(returned403.headers.get("cache-control")).toBe("no-store");
+
+    const thrown401 = await failingHandler(
+      new Request("http://local/api/sessions", { headers: { "x-custom-auth": "throw" } }),
+    );
+    expect(thrown401.status).toBe(401);
+    expect(thrown401.headers.get("cache-control")).toBe("no-store");
+
+    for (const req of [
+      new Request("http://local/api/sessions"),
+      new Request("http://local/api/sessions/s1"),
+      new Request("http://local/api/sessions/s1", { method: "DELETE" }),
+    ]) {
+      const res = await failingHandler(req);
+      expect(res.status).toBe(500);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      const text = await res.text();
+      expect(text).not.toContain("sk-SECRET-STORE-ERR");
+      expect(text).not.toContain("postgres://");
+    }
+    expect(reported).toHaveLength(3);
+    expect(reported.every((r) => r.err === secretErr && r.ctx === alice)).toBe(true);
+
+    // parseSessionRoute edge cases (with basePath and at root)
+    const store = memorySessionStore<UserCtx>({ principal: (ctx) => ctx.userId });
+    const prefixed = createChatSessionsHandler<UserCtx>({
+      store,
+      basePath: "/api/sessions",
+      authorize: () => alice,
+    });
+    const rootHandler = createChatSessionsHandler<UserCtx>({
+      store,
+      authorize: () => alice,
+    });
+
+    expect((await prefixed(new Request("http://local/api/sessions//"))).status).toBe(404);
+    expect((await rootHandler(new Request("http://local//"))).status).toBe(404);
+    expect((await prefixed(new Request("http://local/api/sessions/a%2Fb"))).status).toBe(400);
+    expect((await prefixed(new Request("http://local/api/sessions/a%5Cb"))).status).toBe(400);
+    expect((await prefixed(new Request("http://local/api/sessions/abc%00def"))).status).toBe(400);
+    expect((await prefixed(new Request("http://local/api/sessions/abc%1Fdef"))).status).toBe(400);
+    expect((await prefixed(new Request(`http://local/api/sessions/${"x".repeat(201)}`))).status).toBe(400);
+    expect((await prefixed(new Request(`http://local/api/sessions/${"x".repeat(200)}`))).status).toBe(404);
+  });
 });
 
 describe("createChatEngine", () => {
@@ -543,6 +685,212 @@ describe("createChatEngine", () => {
       followUp.push(event);
     }
     expect(followUp.at(-1)).toMatchObject({ type: "done", finishReason: "stop" });
+  });
+
+  it("aborts an active turn cleanly with zero stale writes when engine.deleteSession runs mid-stream", async () => {
+    const store = memorySessionStore<UserCtx>({
+      principal: (ctx) => ctx.userId,
+      idFactory: () => "del-mid-1",
+    });
+    const alice: UserCtx = { userId: "alice" };
+    const { id: sessionId } = await store.create(alice);
+    const onError = vi.fn();
+
+    let started!: () => void;
+    const inStream = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let observedSignal: AbortSignal | undefined;
+
+    const engine = createChatEngine<UserCtx>({
+      router: createRouter({
+        providers: [
+          custom({
+            id: "mock",
+            defaultModel: "mock-1",
+            models: [{ id: "mock-1" }],
+            transport: makeStreamingTransport(["ok"]),
+          }),
+        ],
+      }),
+      store,
+      onError,
+      streamAdapter: async (input) => {
+        observedSignal = input.signal;
+        input.onText("stale-partial");
+        started();
+        await new Promise<void>((_, reject) => {
+          input.signal.addEventListener(
+            "abort",
+            () => reject(new DOMException("Aborted", "AbortError")),
+            { once: true },
+          );
+        });
+        return { text: "never", reasoning: "", toolCalls: [], finish: "stop" };
+      },
+    });
+
+    const gen = engine.streamTurn(alice, { sessionId, message: { content: "hello" } });
+    const events: ChatEvent[] = [];
+    const collect = (async () => {
+      for await (const event of gen) {
+        events.push(event);
+      }
+    })();
+
+    await inStream;
+    expect(observedSignal?.aborted).toBe(false);
+    expect(await engine.deleteSession(alice, sessionId)).toBe(true);
+    expect(observedSignal?.aborted).toBe(true);
+
+    await collect;
+    expect(events.at(-1)).toEqual({ type: "aborted" });
+    expect(events.some((e) => e.type === "error")).toBe(false);
+    expect(onError).not.toHaveBeenCalled();
+    expect(await store.load(alice, sessionId)).toBeNull();
+    expect(await store.list(alice)).toEqual([]);
+  });
+
+  it("aborts an active handler turn when createChatSessionsHandler deletes the shared session and blocks stale writes on delete+recreate same ID", async () => {
+    const store = memorySessionStore<UserCtx>({
+      principal: (ctx) => ctx.userId,
+      idFactory: () => "shared-reused",
+    });
+    const alice: UserCtx = { userId: "alice" };
+    const { id: sessionId } = await store.create(alice);
+    const onError = vi.fn();
+
+    let started!: () => void;
+    const inStream = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let observedSignal: AbortSignal | undefined;
+
+    const router = createRouter({
+      providers: [
+        custom({
+          id: "mock",
+          defaultModel: "mock-1",
+          models: [{ id: "mock-1" }],
+          transport: makeStreamingTransport(["ok"]),
+        }),
+      ],
+    });
+
+    const chatHandler = createChatHandler<UserCtx>({
+      router,
+      store,
+      heartbeatMs: 0,
+      authorize: () => alice,
+      onError,
+      streamAdapter: async (input) => {
+        observedSignal = input.signal;
+        input.onText("stale-from-deleted-turn");
+        started();
+        await new Promise<void>((_, reject) => {
+          input.signal.addEventListener(
+            "abort",
+            () => reject(new DOMException("Aborted", "AbortError")),
+            { once: true },
+          );
+        });
+        return { text: "stale-from-deleted-turn", reasoning: "", toolCalls: [], finish: "stop" };
+      },
+    });
+    const sessionsHandler = createChatSessionsHandler<UserCtx>({
+      store,
+      basePath: "/api/sessions",
+      authorize: () => alice,
+    });
+
+    const streamRes = await chatHandler(
+      new Request("http://local/api/chat", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sessionId, message: { content: "old turn" } }),
+      }),
+    );
+    expect(streamRes.status).toBe(200);
+    await inStream;
+
+    // Delete via createChatSessionsHandler on the shared store
+    const delRes = await sessionsHandler(
+      new Request(`http://local/api/sessions/${sessionId}`, { method: "DELETE" }),
+    );
+    expect(delRes.status).toBe(200);
+    expect(observedSignal?.aborted).toBe(true);
+
+    // Immediately recreate a new session with the SAME ID and write fresh state
+    const recreated = await store.create(alice);
+    expect(recreated.id).toBe(sessionId);
+    await store.append(alice, sessionId, [
+      { id: "fresh-1", role: "user", content: "brand new session", createdAt: 5000 },
+    ]);
+
+    const events = await readSSE(streamRes);
+    expect(events.at(-1)).toEqual({ type: "aborted" });
+    expect(events.some((e) => e.type === "error")).toBe(false);
+    expect(onError).not.toHaveBeenCalled();
+
+    // The recreated session must contain ONLY the fresh message (zero stale writes from the deleted turn)
+    expect(await store.load(alice, sessionId)).toEqual([
+      { id: "fresh-1", role: "user", content: "brand new session", createdAt: 5000 },
+    ]);
+  });
+
+  it("treats mid-turn ChatSessionNotFoundError on a custom store as a clean abort without calling onError", async () => {
+    const alice: UserCtx = { userId: "alice" };
+    const onError = vi.fn();
+    let appendCalls = 0;
+    const customStore: ChatSessionStore<UserCtx> = {
+      principal: (ctx) => ctx.userId,
+      async create() {
+        return { id: "custom-1" };
+      },
+      async load() {
+        return [];
+      },
+      async append() {
+        appendCalls += 1;
+        if (appendCalls >= 2) {
+          throw new ChatSessionNotFoundError();
+        }
+      },
+      async truncate() {},
+      async list() {
+        return [];
+      },
+      async delete() {
+        return true;
+      },
+    };
+
+    const engine = createChatEngine<UserCtx>({
+      router: createRouter({
+        providers: [
+          custom({
+            id: "mock",
+            defaultModel: "mock-1",
+            models: [{ id: "mock-1" }],
+            transport: makeStreamingTransport(["hello"]),
+          }),
+        ],
+      }),
+      store: customStore,
+      onError,
+    });
+
+    const events: ChatEvent[] = [];
+    for await (const event of engine.streamTurn(alice, {
+      sessionId: "custom-1",
+      message: { content: "hi" },
+    })) {
+      events.push(event);
+    }
+
+    expect(events.at(-1)).toEqual({ type: "aborted" });
+    expect(events.some((e) => e.type === "error")).toBe(false);
+    expect(onError).not.toHaveBeenCalled();
   });
 });
 
@@ -720,5 +1068,38 @@ describe("createAiSettingsService and buildAiSettingsSnapshot telemetry", () => 
     expect(serialized).not.toContain("sk-USAGE-LEAK");
     expect(serialized).not.toContain("sk-HEADER-LEAK");
     expect(serialized).not.toContain("rawHeaders");
+  });
+
+  it("rejects setOverride and resetOverride immediately on read-only service without invoking router", async () => {
+    const status = vi.fn<Router["status"]>(async () => ({
+      providers: [],
+      ladder: [],
+    }));
+    const listModels = vi.fn<Router["listModels"]>(async () => ({
+      models: [],
+    }));
+    const router: Router = {
+      status,
+      listModels,
+      complete: async () => {
+        throw new Error("unused");
+      },
+      stream: () => {
+        throw new Error("unused");
+      },
+      completeObject: async () => {
+        throw new Error("unused");
+      },
+    };
+
+    const readOnly = createAiSettingsService({ router });
+    await expect(
+      readOnly.setOverride(undefined, { provider: "openai", model: "gpt-x" }),
+    ).rejects.toThrow("setOverride callback is not configured.");
+    await expect(readOnly.resetOverride(undefined)).rejects.toThrow(
+      "setOverride callback is not configured.",
+    );
+    expect(listModels).not.toHaveBeenCalled();
+    expect(status).not.toHaveBeenCalled();
   });
 });

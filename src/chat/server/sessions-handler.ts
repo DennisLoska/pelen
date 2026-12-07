@@ -1,21 +1,25 @@
-import { safeMediaUrl } from "../media-url.js";
-import type {
-  ChatAttachmentRef,
-  MediaPart,
-  ToolPart,
-  UiMessage,
-  UiMessagePart,
-} from "../protocol.js";
 import { SAFE_CHAT_ERROR_MESSAGES, type SafeChatError } from "./error-map.js";
-import type { ChatSessionStore, StoredChatMessage } from "./types.js";
+import { storedToUiMessages } from "./message-mapper.js";
+import type { ChatSessionStore } from "./types.js";
 
 type MaybePromise<T> = T | Promise<T>;
 
+/**
+ * Options for `createChatSessionsHandler`.
+ *
+ * Security note for cookie-authenticated deployments: `DELETE /:id` mutates server state.
+ * Because browsers attach cookies automatically on cross-site requests, enforce CSRF
+ * protection (for example by checking the `Origin` / `Sec-Fetch-Site` headers or validating
+ * a CSRF token) inside `authorize` or upstream middleware before authorizing requests.
+ */
 export interface CreateChatSessionsHandlerOptions<Ctx = undefined> {
   store: ChatSessionStore<Ctx>;
   /**
    * Resolves the request context. Return `null` to reject with 401, or return/throw a `Response`
    * to send a custom auth response (for example 401 or 403). Defaults to `undefined` ctx.
+   *
+   * Every handler-produced or forwarded auth response has `cache-control: no-store` applied so
+   * private session metadata and auth rejections are never cached by intermediaries.
    */
   authorize?: (req: Request) => MaybePromise<Ctx | Response | null>;
   /**
@@ -28,6 +32,8 @@ export interface CreateChatSessionsHandlerOptions<Ctx = undefined> {
 }
 
 export type ChatSessionsHandler = (req: Request) => Promise<Response>;
+
+const MAX_ID_CHARS = 200;
 
 const SESSION_MESSAGES = {
   methodNotAllowed: "Method not allowed.",
@@ -54,170 +60,27 @@ function internalError(): SafeChatError {
   return { code: "internal", message: SAFE_CHAT_ERROR_MESSAGES.internal, retryable: false };
 }
 
-function cloneAttachments(
-  attachments: readonly ChatAttachmentRef[] | undefined,
-): ChatAttachmentRef[] | undefined {
-  if (attachments === undefined || attachments.length === 0) {
-    return undefined;
+function withNoStore(response: Response): Response {
+  if (response.headers.get("cache-control") === "no-store") {
+    return response;
   }
-  return attachments.map((attachment) => ({
-    id: attachment.id,
-    name: attachment.name,
-    mimeType: attachment.mimeType,
-    size: attachment.size,
-    ...(attachment.url !== undefined ? { url: attachment.url } : {}),
-  }));
+  const headers = new Headers(response.headers);
+  headers.set("cache-control", "no-store");
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
-function cloneMediaPart(part: MediaPart): MediaPart | null {
-  const url = safeMediaUrl(part.url);
-  if (url === null) {
-    return null;
-  }
-  let poster: string | undefined;
-  if (part.poster !== undefined) {
-    const safePoster = safeMediaUrl(part.poster);
-    if (safePoster !== null) {
-      poster = safePoster;
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
     }
   }
-  const copy: MediaPart = {
-    type: "media",
-    kind: part.kind,
-    url,
-  };
-  if (part.id !== undefined) copy.id = part.id;
-  if (part.alt !== undefined) copy.alt = part.alt;
-  if (part.title !== undefined) copy.title = part.title;
-  if (part.mimeType !== undefined) copy.mimeType = part.mimeType;
-  if (poster !== undefined) copy.poster = poster;
-  if (part.width !== undefined) copy.width = part.width;
-  if (part.height !== undefined) copy.height = part.height;
-  if (part.durationSec !== undefined) copy.durationSec = part.durationSec;
-  if (part.meta !== undefined) copy.meta = { ...part.meta };
-  return copy;
-}
-
-function cloneArgs(args: unknown): unknown {
-  if (args === undefined || args === null || typeof args !== "object") {
-    return args;
-  }
-  try {
-    return structuredClone(args);
-  } catch {
-    return args;
-  }
-}
-
-function appendAssistantParts(target: UiMessagePart[], message: StoredChatMessage): void {
-  if (typeof message.reasoning === "string" && message.reasoning.length > 0) {
-    target.push({ type: "reasoning", text: message.reasoning });
-  }
-  if (message.content.length > 0) {
-    target.push({ type: "text", text: message.content });
-  }
-  if (message.toolCalls !== undefined) {
-    for (const call of message.toolCalls) {
-      const part: ToolPart = {
-        type: "tool",
-        id: call.id,
-        name: call.name,
-        args: cloneArgs(call.args),
-        status: "failed",
-      };
-      target.push(part);
-    }
-  }
-  if (message.media !== undefined) {
-    for (const media of message.media) {
-      const cloned = cloneMediaPart(media);
-      if (cloned !== null) {
-        target.push(cloned);
-      }
-    }
-  }
-}
-
-function attachToolResult(messages: UiMessage[], toolMessage: StoredChatMessage): void {
-  const callId = toolMessage.toolCallId;
-  if (callId === undefined) {
-    return;
-  }
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const msg = messages[i];
-    if (msg === undefined || msg.role !== "assistant") {
-      continue;
-    }
-    for (let j = 0; j < msg.parts.length; j += 1) {
-      const part = msg.parts[j];
-      if (part !== undefined && part.type === "tool" && part.id === callId) {
-        msg.parts[j] = {
-          ...part,
-          status: toolMessage.ok === false ? "failed" : "done",
-          ...(toolMessage.content.length > 0 ? { summary: toolMessage.content } : {}),
-        };
-        return;
-      }
-    }
-  }
-}
-
-/**
- * Converts persisted `StoredChatMessage[]` (user, assistant, tool) into client-ready
- * `UiMessage[]`, preserving reasoning, text, tool call/result status, attachments, and media.
- */
-export function storedToUiMessages(messages: readonly StoredChatMessage[]): UiMessage[] {
-  const result: UiMessage[] = [];
-  let currentAssistant: UiMessage | null = null;
-  let lastRole: StoredChatMessage["role"] | null = null;
-
-  for (const message of messages) {
-    if (message.role === "user") {
-      currentAssistant = null;
-      const parts: UiMessagePart[] = [];
-      if (message.content.length > 0 || !message.media?.length) {
-        parts.push({ type: "text", text: message.content });
-      }
-      if (message.media !== undefined) {
-        for (const media of message.media) {
-          const cloned = cloneMediaPart(media);
-          if (cloned !== null) {
-            parts.push(cloned);
-          }
-        }
-      }
-      const attachments = cloneAttachments(message.attachments);
-      result.push({
-        id: message.id,
-        role: "user",
-        parts,
-        ...(attachments !== undefined ? { attachments } : {}),
-        status: "done",
-        createdAt: message.createdAt,
-      });
-    } else if (message.role === "assistant") {
-      if (currentAssistant !== null && lastRole === "tool") {
-        appendAssistantParts(currentAssistant.parts, message);
-      } else {
-        const parts: UiMessagePart[] = [];
-        appendAssistantParts(parts, message);
-        const uiMessage: UiMessage = {
-          id: message.id,
-          role: "assistant",
-          parts,
-          status: "done",
-          createdAt: message.createdAt,
-        };
-        result.push(uiMessage);
-        currentAssistant = uiMessage;
-      }
-    } else if (message.role === "tool") {
-      attachToolResult(result, message);
-    }
-    lastRole = message.role;
-  }
-
-  return result;
+  return false;
 }
 
 function normalizeBasePath(basePath?: string): string {
@@ -225,8 +88,7 @@ function normalizeBasePath(basePath?: string): string {
     return "";
   }
   const withLeading = basePath.startsWith("/") ? basePath : `/${basePath}`;
-  const trimmed = withLeading.replace(/\/+$/, "");
-  return trimmed;
+  return withLeading.replace(/\/+$/, "");
 }
 
 type ParsedRoute =
@@ -256,7 +118,7 @@ function parseSessionRoute(urlString: string, prefix: string): ParsedRoute {
     relative = pathname.startsWith("/") ? pathname.slice(1) : pathname;
   }
 
-  if (relative.endsWith("/")) {
+  if (relative.length > 1 && relative.endsWith("/")) {
     relative = relative.slice(0, -1);
   }
   if (relative.length === 0) {
@@ -274,6 +136,16 @@ function parseSessionRoute(urlString: string, prefix: string): ParsedRoute {
   }
   if (id.length === 0) {
     return { kind: "not_found" };
+  }
+  if (
+    id.length > MAX_ID_CHARS ||
+    hasControlChar(id) ||
+    id.includes("/") ||
+    id.includes("\\") ||
+    id === "." ||
+    id === ".."
+  ) {
+    return { kind: "bad_request" };
   }
   return { kind: "item", id };
 }
@@ -321,13 +193,13 @@ export function createChatSessionsHandler<Ctx = undefined>(
         authorized = await opts.authorize(req);
       } catch (err) {
         if (err instanceof Response) {
-          return err;
+          return withNoStore(err);
         }
         reportError(err, undefined as Ctx);
         return jsonError(500, internalError());
       }
       if (authorized instanceof Response) {
-        return authorized;
+        return withNoStore(authorized);
       }
       if (authorized === null) {
         return jsonError(401, {

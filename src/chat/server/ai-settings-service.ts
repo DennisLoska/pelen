@@ -367,6 +367,10 @@ export function createAiSettingsService<Ctx = undefined>(
     },
 
     async setOverride(ctx, override) {
+      if (opts.setOverride === undefined) {
+        throw new Error("setOverride callback is not configured.");
+      }
+
       const candidate = parseOverrideValue(override);
       if (candidate === null) {
         throw new AiSettingsError("invalid_request", SERVICE_ERROR_MESSAGES.invalidRequest, 400);
@@ -385,18 +389,16 @@ export function createAiSettingsService<Ctx = undefined>(
 
       const status = await opts.router.status();
       const snapshot = assembleAiSettingsSnapshot(status, rawCatalog, candidate, snapshotOpts);
-      if (opts.setOverride === undefined) {
-        throw new Error("setOverride callback is not configured.");
-      }
       await opts.setOverride(ctx, candidate);
       return snapshot;
     },
 
     async resetOverride(ctx) {
-      const snapshot = await buildAiSettingsSnapshot(opts.router, null, snapshotOpts);
       if (opts.setOverride === undefined) {
         throw new Error("setOverride callback is not configured.");
       }
+
+      const snapshot = await buildAiSettingsSnapshot(opts.router, null, snapshotOpts);
       await opts.setOverride(ctx, null);
       return snapshot;
     },

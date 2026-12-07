@@ -6,11 +6,20 @@ import type {
   UiMessage,
 } from "../protocol.js";
 import { SAFE_CHAT_ERROR_MESSAGES, sanitizeChatError, toChatError, type SafeChatError } from "./error-map.js";
+import { storedToUiMessages } from "./message-mapper.js";
 import type { RouterStreamAdapter } from "./router-adapter.js";
-import { storedToUiMessages } from "./sessions-handler.js";
-import { memorySessionControls, memorySessionStore } from "./stores/memory.js";
+import {
+  memorySessionControls,
+  memorySessionStore,
+  type MemorySessionPin,
+} from "./stores/memory.js";
 import { isAbortError, runToolLoop } from "./tool-loop.js";
-import type { ChatSessionStore, ChatTool, StoredChatMessage } from "./types.js";
+import {
+  ChatSessionNotFoundError,
+  type ChatSessionStore,
+  type ChatTool,
+  type StoredChatMessage,
+} from "./types.js";
 
 type MaybePromise<T> = T | Promise<T>;
 
@@ -88,6 +97,32 @@ interface ChatEngineControls<Ctx> {
   prepareTurn(ctx: Ctx, request: ChatRequest, signal?: AbortSignal): Promise<PreparedChatTurn>;
 }
 
+interface ActiveTurnEntry {
+  controller: AbortController;
+  deleted: boolean;
+  pin?: MemorySessionPin;
+}
+
+interface ActiveTurnLock {
+  readonly scope: string | symbol;
+  readonly sessionId: string;
+  readonly entry: ActiveTurnEntry;
+  release(): void;
+}
+
+interface ResolvedTurnConfig<Ctx> {
+  ctx: Ctx;
+  chatRequest: ChatRequest;
+  sessionId: string;
+  history: StoredChatMessage[];
+  system: string | undefined;
+  tools: readonly ChatTool<Ctx>[];
+  route: Route | undefined;
+  keepCount: number;
+  reuseLatestUser: boolean;
+  lock: ActiveTurnLock;
+}
+
 const engineControls = new WeakMap<object, ChatEngineControls<unknown>>();
 
 export function chatEngineControls<Ctx>(
@@ -99,6 +134,7 @@ export function chatEngineControls<Ctx>(
 const DEFAULT_MAX_MESSAGE_CHARS = 32_000;
 const DEFAULT_MAX_TOOL_STEPS = 8;
 const DEFAULT_LOCK_SCOPE = Symbol("pelen.default-lock");
+const SESSION_DELETED_REASON = new DOMException("Chat session deleted.", "AbortError");
 
 const ENGINE_MESSAGES = {
   invalidRequest: "Invalid chat request.",
@@ -130,6 +166,106 @@ function findLastUserIndex(history: readonly StoredChatMessage[]): number {
   return -1;
 }
 
+function validateChatRequest(chatRequest: ChatRequest, maxMessageChars: number): void {
+  const regenerate = chatRequest.regenerate === true;
+  if (chatRequest.message.content.length > maxMessageChars) {
+    throw new ChatEngineError("too_long", 400, {
+      code: "bad_request",
+      message: ENGINE_MESSAGES.tooLong,
+      retryable: false,
+    });
+  }
+  if (
+    !regenerate &&
+    chatRequest.message.content.trim().length === 0 &&
+    (chatRequest.message.attachments ?? []).length === 0
+  ) {
+    throw new ChatEngineError("invalid_request", 400, {
+      code: "bad_request",
+      message: ENGINE_MESSAGES.invalidRequest,
+      retryable: false,
+    });
+  }
+  if (regenerate && chatRequest.sessionId === undefined) {
+    throw new ChatEngineError("nothing_to_regenerate", 400, {
+      code: "bad_request",
+      message: ENGINE_MESSAGES.nothingToRegenerate,
+      retryable: false,
+    });
+  }
+}
+
+function resolveHistoryCursor(
+  history: readonly StoredChatMessage[],
+  chatRequest: ChatRequest,
+): { keepCount: number; reuseLatestUser: boolean } {
+  if (chatRequest.regenerate === true) {
+    const lastUser = findLastUserIndex(history);
+    if (lastUser === -1) {
+      throw new ChatEngineError("nothing_to_regenerate", 400, {
+        code: "bad_request",
+        message: ENGINE_MESSAGES.nothingToRegenerate,
+        retryable: false,
+      });
+    }
+    const latestUser = history[lastUser]!;
+    if (
+      chatRequest.clientMessageId !== undefined &&
+      latestUser.clientMessageId !== chatRequest.clientMessageId &&
+      latestUser.id !== chatRequest.clientMessageId
+    ) {
+      throw new ChatEngineError("superseded", 409, {
+        code: "bad_request",
+        message: ENGINE_MESSAGES.superseded,
+        retryable: false,
+      });
+    }
+    return { keepCount: lastUser + 1, reuseLatestUser: false };
+  }
+
+  if (chatRequest.clientMessageId !== undefined) {
+    const lastUser = findLastUserIndex(history);
+    if (lastUser !== -1 && history[lastUser]?.clientMessageId === chatRequest.clientMessageId) {
+      return { keepCount: lastUser + 1, reuseLatestUser: true };
+    }
+  }
+
+  return { keepCount: history.length, reuseLatestUser: false };
+}
+
+function linkAbortSignals(
+  a: AbortSignal,
+  b: AbortSignal,
+): { signal: AbortSignal; dispose(): void } {
+  const controller = new AbortController();
+  const forward = (source: AbortSignal): void => {
+    if (!controller.signal.aborted) {
+      controller.abort(source.reason);
+    }
+  };
+  const onA = (): void => forward(a);
+  const onB = (): void => forward(b);
+
+  if (a.aborted) {
+    onA();
+  } else {
+    a.addEventListener("abort", onA, { once: true });
+  }
+  if (b.aborted) {
+    onB();
+  } else {
+    b.addEventListener("abort", onB, { once: true });
+  }
+
+  return {
+    signal: controller.signal,
+    dispose() {
+      a.removeEventListener("abort", onA);
+      b.removeEventListener("abort", onB);
+    },
+  };
+}
+
 /**
  * Creates a transport-neutral Chat Engine that manages principal-scoped sessions, concurrency
  * locking, persistence, and bounded Tool Loop execution over `pelen/ai`.
@@ -147,8 +283,9 @@ export function createChatEngine<Ctx = undefined>(
     throw new RangeError("maxToolSteps must be a non-negative integer");
   }
 
-  /** Active session IDs scoped by principal key; a session is mutated by at most one turn at a time. */
-  const activeSessions = new Map<string | symbol, Set<string>>();
+  /** Active turns keyed by principal scope and session ID; at most one turn mutates a session. */
+  const activeSessions = new Map<string | symbol, Map<string, ActiveTurnEntry>>();
+  let unsubscribeMemoryDelete: (() => void) | undefined;
 
   const lockScopeOf = (ctx: Ctx): string | symbol =>
     typeof store.principal === "function" ? store.principal(ctx) : DEFAULT_LOCK_SCOPE;
@@ -169,37 +306,280 @@ export function createChatEngine<Ctx = undefined>(
     }
   };
 
+  function detachActiveEntry(scope: string | symbol, id: string, entry: ActiveTurnEntry): void {
+    const bucket = activeSessions.get(scope);
+    if (bucket?.get(id) === entry) {
+      bucket.delete(id);
+      if (bucket.size === 0) {
+        activeSessions.delete(scope);
+      }
+    }
+    if (activeSessions.size === 0 && unsubscribeMemoryDelete !== undefined) {
+      unsubscribeMemoryDelete();
+      unsubscribeMemoryDelete = undefined;
+    }
+  }
+
+  function abortActiveTurn(scope: string | symbol, id: string): void {
+    const entry = activeSessions.get(scope)?.get(id);
+    if (entry === undefined) {
+      return;
+    }
+    entry.deleted = true;
+    detachActiveEntry(scope, id, entry);
+    if (!entry.controller.signal.aborted) {
+      entry.controller.abort(SESSION_DELETED_REASON);
+    }
+  }
+
+  function acquireSession(scope: string | symbol, id: string): ActiveTurnLock | null {
+    let bucket = activeSessions.get(scope);
+    if (bucket?.has(id)) {
+      return null;
+    }
+    if (bucket === undefined) {
+      bucket = new Map();
+      activeSessions.set(scope, bucket);
+    }
+    const pin = memory?.pin(scope, id);
+    const entry: ActiveTurnEntry = {
+      controller: new AbortController(),
+      deleted: false,
+      ...(pin !== undefined ? { pin } : {}),
+    };
+    bucket.set(id, entry);
+    if (unsubscribeMemoryDelete === undefined && memory !== undefined) {
+      unsubscribeMemoryDelete = memory.onDelete((deletedScope, deletedId) => {
+        abortActiveTurn(deletedScope, deletedId);
+      });
+    }
+
+    let released = false;
+    return {
+      scope,
+      sessionId: id,
+      entry,
+      release() {
+        if (released) {
+          return;
+        }
+        released = true;
+        detachActiveEntry(scope, id, entry);
+        if (entry.pin !== undefined) {
+          memory?.unpin(scope, id, entry.pin);
+        }
+      },
+    };
+  }
+
+  async function resolveSessionAndConfig(
+    ctx: Ctx,
+    chatRequest: ChatRequest,
+  ): Promise<Omit<ResolvedTurnConfig<Ctx>, "keepCount" | "reuseLatestUser">> {
+    let lock: ActiveTurnLock | undefined;
+    try {
+      let sessionId: string;
+      let history: StoredChatMessage[];
+
+      if (chatRequest.sessionId !== undefined) {
+        const requestedId = chatRequest.sessionId;
+        const scope = lockScopeOf(ctx);
+        const acquired = acquireSession(scope, requestedId);
+        if (acquired === null) {
+          // Only reveal the in-flight turn to a principal that can see the session.
+          const visible = await store.load(ctx, requestedId);
+          if (visible === null) {
+            throw new ChatEngineError("not_found", 404, {
+              code: "bad_request",
+              message: ENGINE_MESSAGES.notFound,
+              retryable: false,
+            });
+          }
+          throw new ChatEngineError("busy", 409, {
+            code: "bad_request",
+            message: ENGINE_MESSAGES.busy,
+            retryable: true,
+          });
+        }
+        lock = acquired;
+        const loaded = await store.load(ctx, requestedId);
+        if (loaded === null) {
+          throw new ChatEngineError("not_found", 404, {
+            code: "bad_request",
+            message: ENGINE_MESSAGES.notFound,
+            retryable: false,
+          });
+        }
+        sessionId = requestedId;
+        history = loaded;
+      } else {
+        const scope = lockScopeOf(ctx);
+        // For the memory store, create and pin without an await between them.
+        sessionId = memory?.create(scope) ?? (await store.create(ctx)).id;
+        const acquired = acquireSession(scope, sessionId);
+        if (acquired === null) {
+          throw new ChatEngineError("busy", 409, {
+            code: "bad_request",
+            message: ENGINE_MESSAGES.busy,
+            retryable: true,
+          });
+        }
+        lock = acquired;
+        history = [];
+      }
+
+      const system = typeof opts.system === "function" ? await opts.system(ctx) : opts.system;
+      const tools = (typeof opts.tools === "function" ? await opts.tools(ctx) : opts.tools) ?? [];
+      const route = (await opts.route?.(ctx)) ?? undefined;
+
+      return { ctx, chatRequest, sessionId, history, system, tools, route, lock };
+    } catch (err) {
+      lock?.release();
+      if (err instanceof ChatEngineError) {
+        throw err;
+      }
+      reportError(err, ctx);
+      throw new ChatEngineError("internal", 500, internalError());
+    }
+  }
+
+  async function executeTurn(
+    turn: ResolvedTurnConfig<Ctx>,
+    emit: (event: ChatEvent) => void,
+    runSignal: AbortSignal,
+  ): Promise<void> {
+    const {
+      ctx,
+      chatRequest,
+      sessionId,
+      history,
+      system,
+      tools,
+      route,
+      keepCount,
+      reuseLatestUser,
+      lock,
+    } = turn;
+    const { entry } = lock;
+    const linked = linkAbortSignals(runSignal, entry.controller.signal);
+    const turnSignal = linked.signal;
+    const produced: StoredChatMessage[] = [];
+    let persistenceAttempted = false;
+
+    try {
+      if (entry.deleted || turnSignal.aborted) {
+        // The client left or the session was deleted before anything was persisted.
+        emit({ type: "aborted" });
+        return;
+      }
+
+      const messageId = newId();
+      let messages: StoredChatMessage[];
+      if (chatRequest.regenerate === true || reuseLatestUser) {
+        if (keepCount < history.length) {
+          await store.truncate(ctx, sessionId, keepCount);
+        }
+        messages = history.slice(0, keepCount);
+      } else {
+        const userMessage: StoredChatMessage = {
+          id: newId(),
+          role: "user",
+          content: chatRequest.message.content,
+          createdAt: now(),
+          ...(chatRequest.clientMessageId !== undefined
+            ? { clientMessageId: chatRequest.clientMessageId }
+            : {}),
+          ...(chatRequest.message.attachments !== undefined
+            ? { attachments: chatRequest.message.attachments }
+            : {}),
+        };
+        await store.append(ctx, sessionId, [userMessage]);
+        messages = [...history, userMessage];
+      }
+
+      if (entry.deleted || turnSignal.aborted) {
+        emit({ type: "aborted" });
+        return;
+      }
+
+      emit({ type: "session", sessionId, messageId });
+      emit({ type: "status", phase: "thinking", label: "Thinking…" });
+
+      const result = await runToolLoop<Ctx>({
+        router: opts.router,
+        ...(opts.streamAdapter !== undefined ? { adapter: opts.streamAdapter } : {}),
+        ctx,
+        messages,
+        ...(system !== undefined ? { system } : {}),
+        tools,
+        ...(route !== undefined ? { route } : {}),
+        maxToolSteps,
+        signal: turnSignal,
+        emit,
+        newId,
+        now,
+        assistantMessageId: messageId,
+        produced,
+      });
+
+      if (entry.deleted || turnSignal.aborted) {
+        if (!entry.deleted && result.produced.length > 0) {
+          persistenceAttempted = true;
+          try {
+            await store.append(ctx, sessionId, result.produced);
+          } catch (storeErr) {
+            if (!(storeErr instanceof ChatSessionNotFoundError)) {
+              reportError(storeErr, ctx);
+            }
+          }
+        }
+        emit({ type: "aborted" });
+        return;
+      }
+
+      if (result.produced.length > 0) {
+        persistenceAttempted = true;
+        await store.append(ctx, sessionId, result.produced);
+      }
+      if (entry.deleted) {
+        emit({ type: "aborted" });
+        return;
+      }
+      emit({
+        type: "done",
+        finishReason: result.finishReason,
+        ...(result.route !== undefined ? { route: result.route } : {}),
+        ...(result.usage !== undefined ? { usage: result.usage } : {}),
+      });
+    } catch (err) {
+      const deletedOrNotFound = entry.deleted || err instanceof ChatSessionNotFoundError;
+      if (!deletedOrNotFound && !persistenceAttempted && produced.length > 0) {
+        try {
+          await store.append(ctx, sessionId, produced);
+        } catch (storeErr) {
+          if (!entry.deleted && !(storeErr instanceof ChatSessionNotFoundError)) {
+            reportError(storeErr, ctx);
+          }
+        }
+      }
+      if (deletedOrNotFound || isAbortError(err) || turnSignal.aborted) {
+        emit({ type: "aborted" });
+      } else {
+        reportError(err, ctx);
+        emit({ type: "error", ...safeError(err) });
+      }
+    } finally {
+      linked.dispose();
+      lock.release();
+    }
+  }
+
   async function prepareTurn(
     ctx: Ctx,
     chatRequest: ChatRequest,
     signal?: AbortSignal,
   ): Promise<PreparedChatTurn> {
-    const regenerate = chatRequest.regenerate === true;
-    if (chatRequest.message.content.length > maxMessageChars) {
-      throw new ChatEngineError("too_long", 400, {
-        code: "bad_request",
-        message: ENGINE_MESSAGES.tooLong,
-        retryable: false,
-      });
-    }
-    if (
-      !regenerate &&
-      chatRequest.message.content.trim().length === 0 &&
-      (chatRequest.message.attachments ?? []).length === 0
-    ) {
-      throw new ChatEngineError("invalid_request", 400, {
-        code: "bad_request",
-        message: ENGINE_MESSAGES.invalidRequest,
-        retryable: false,
-      });
-    }
-    if (regenerate && chatRequest.sessionId === undefined) {
-      throw new ChatEngineError("nothing_to_regenerate", 400, {
-        code: "bad_request",
-        message: ENGINE_MESSAGES.nothingToRegenerate,
-        retryable: false,
-      });
-    }
+    validateChatRequest(chatRequest, maxMessageChars);
 
     // An already-aborted turn must never touch persistence (no create, truncate, or append).
     if (signal?.aborted) {
@@ -211,216 +591,20 @@ export function createChatEngine<Ctx = undefined>(
       };
     }
 
-    let locked: { scope: string | symbol; sessionId: string } | undefined;
-    const acquireSession = (scope: string | symbol, id: string): boolean => {
-      let bucket = activeSessions.get(scope);
-      if (bucket?.has(id)) {
-        return false;
-      }
-      if (bucket === undefined) {
-        bucket = new Set();
-        activeSessions.set(scope, bucket);
-      }
-      bucket.add(id);
-      memory?.pin(scope, id);
-      locked = { scope, sessionId: id };
-      return true;
-    };
-    const release = (): void => {
-      if (locked !== undefined) {
-        const bucket = activeSessions.get(locked.scope);
-        if (bucket !== undefined) {
-          bucket.delete(locked.sessionId);
-          if (bucket.size === 0) {
-            activeSessions.delete(locked.scope);
-          }
-        }
-        memory?.unpin(locked.scope, locked.sessionId);
-        locked = undefined;
-      }
-    };
-
+    const resolved = await resolveSessionAndConfig(ctx, chatRequest);
+    let cursor: { keepCount: number; reuseLatestUser: boolean };
     try {
-      let sessionId: string;
-      let history: StoredChatMessage[];
-      let system: string | undefined;
-      let tools: readonly ChatTool<Ctx>[];
-      let route: Route | undefined;
-
-      try {
-        if (chatRequest.sessionId !== undefined) {
-          const requestedId = chatRequest.sessionId;
-          const scope = lockScopeOf(ctx);
-          if (!acquireSession(scope, requestedId)) {
-            // Only reveal the in-flight turn to a principal that can see the session.
-            const visible = await store.load(ctx, requestedId);
-            if (visible === null) {
-              throw new ChatEngineError("not_found", 404, {
-                code: "bad_request",
-                message: ENGINE_MESSAGES.notFound,
-                retryable: false,
-              });
-            }
-            throw new ChatEngineError("busy", 409, {
-              code: "bad_request",
-              message: ENGINE_MESSAGES.busy,
-              retryable: true,
-            });
-          }
-          const loaded = await store.load(ctx, requestedId);
-          if (loaded === null) {
-            throw new ChatEngineError("not_found", 404, {
-              code: "bad_request",
-              message: ENGINE_MESSAGES.notFound,
-              retryable: false,
-            });
-          }
-          sessionId = requestedId;
-          history = loaded;
-        } else {
-          const scope = lockScopeOf(ctx);
-          // For the memory store, create and pin without an await between them.
-          sessionId = memory?.create(scope) ?? (await store.create(ctx)).id;
-          if (!acquireSession(scope, sessionId)) {
-            throw new ChatEngineError("busy", 409, {
-              code: "bad_request",
-              message: ENGINE_MESSAGES.busy,
-              retryable: true,
-            });
-          }
-          history = [];
-        }
-        system = typeof opts.system === "function" ? await opts.system(ctx) : opts.system;
-        tools = (typeof opts.tools === "function" ? await opts.tools(ctx) : opts.tools) ?? [];
-        route = (await opts.route?.(ctx)) ?? undefined;
-      } catch (err) {
-        if (err instanceof ChatEngineError) {
-          throw err;
-        }
-        reportError(err, ctx);
-        throw new ChatEngineError("internal", 500, internalError());
-      }
-
-      let keepCount = history.length;
-      let reuseLatestUser = false;
-      if (regenerate) {
-        const lastUser = findLastUserIndex(history);
-        if (lastUser === -1) {
-          throw new ChatEngineError("nothing_to_regenerate", 400, {
-            code: "bad_request",
-            message: ENGINE_MESSAGES.nothingToRegenerate,
-            retryable: false,
-          });
-        }
-        const latestUser = history[lastUser]!;
-        if (
-          chatRequest.clientMessageId !== undefined &&
-          latestUser.clientMessageId !== chatRequest.clientMessageId &&
-          latestUser.id !== chatRequest.clientMessageId
-        ) {
-          throw new ChatEngineError("superseded", 409, {
-            code: "bad_request",
-            message: ENGINE_MESSAGES.superseded,
-            retryable: false,
-          });
-        }
-        keepCount = lastUser + 1;
-      } else if (chatRequest.clientMessageId !== undefined) {
-        const lastUser = findLastUserIndex(history);
-        if (lastUser !== -1 && history[lastUser]?.clientMessageId === chatRequest.clientMessageId) {
-          reuseLatestUser = true;
-          keepCount = lastUser + 1;
-        }
-      }
-
-      return {
-        release,
-        async run(emit, runSignal) {
-          const produced: StoredChatMessage[] = [];
-          let persistenceAttempted = false;
-          try {
-            if (runSignal.aborted) {
-              // The client left before anything was persisted: leave the session untouched.
-              emit({ type: "aborted" });
-              return;
-            }
-            const messageId = newId();
-            let messages: StoredChatMessage[];
-            if (regenerate || reuseLatestUser) {
-              if (keepCount < history.length) {
-                await store.truncate(ctx, sessionId, keepCount);
-              }
-              messages = history.slice(0, keepCount);
-            } else {
-              const userMessage: StoredChatMessage = {
-                id: newId(),
-                role: "user",
-                content: chatRequest.message.content,
-                createdAt: now(),
-                ...(chatRequest.clientMessageId !== undefined
-                  ? { clientMessageId: chatRequest.clientMessageId }
-                  : {}),
-                ...(chatRequest.message.attachments !== undefined
-                  ? { attachments: chatRequest.message.attachments }
-                  : {}),
-              };
-              await store.append(ctx, sessionId, [userMessage]);
-              messages = [...history, userMessage];
-            }
-
-            emit({ type: "session", sessionId, messageId });
-            emit({ type: "status", phase: "thinking", label: "Thinking…" });
-
-            const result = await runToolLoop<Ctx>({
-              router: opts.router,
-              ...(opts.streamAdapter !== undefined ? { adapter: opts.streamAdapter } : {}),
-              ctx,
-              messages,
-              ...(system !== undefined ? { system } : {}),
-              tools,
-              ...(route !== undefined ? { route } : {}),
-              maxToolSteps,
-              signal: runSignal,
-              emit,
-              newId,
-              now,
-              assistantMessageId: messageId,
-              produced,
-            });
-
-            if (result.produced.length > 0) {
-              persistenceAttempted = true;
-              await store.append(ctx, sessionId, result.produced);
-            }
-            emit({
-              type: "done",
-              finishReason: result.finishReason,
-              ...(result.route !== undefined ? { route: result.route } : {}),
-              ...(result.usage !== undefined ? { usage: result.usage } : {}),
-            });
-          } catch (err) {
-            if (!persistenceAttempted && produced.length > 0) {
-              try {
-                await store.append(ctx, sessionId, produced);
-              } catch (storeErr) {
-                reportError(storeErr, ctx);
-              }
-            }
-            if (isAbortError(err) || runSignal.aborted) {
-              emit({ type: "aborted" });
-            } else {
-              reportError(err, ctx);
-              emit({ type: "error", ...safeError(err) });
-            }
-          } finally {
-            release();
-          }
-        },
-      };
+      cursor = resolveHistoryCursor(resolved.history, chatRequest);
     } catch (err) {
-      release();
+      resolved.lock.release();
       throw err;
     }
+
+    const turnConfig: ResolvedTurnConfig<Ctx> = { ...resolved, ...cursor };
+    return {
+      release: resolved.lock.release,
+      run: (emit, runSignal) => executeTurn(turnConfig, emit, runSignal),
+    };
   }
 
   async function* streamTurn(
@@ -502,8 +686,12 @@ export function createChatEngine<Ctx = undefined>(
       }
       return { id, messages: storedToUiMessages(stored) };
     },
-    deleteSession(ctx, id) {
-      return store.delete(ctx, id);
+    async deleteSession(ctx, id) {
+      const deleted = await store.delete(ctx, id);
+      if (deleted) {
+        abortActiveTurn(lockScopeOf(ctx), id);
+      }
+      return deleted;
     },
   };
 

@@ -3,6 +3,7 @@ export * from "./error-map.js";
 export * from "./sse-response.js";
 export * from "./router-adapter.js";
 export * from "./tool-loop.js";
+export * from "./message-mapper.js";
 export * from "./sessions-handler.js";
 export {
   ChatEngineError,

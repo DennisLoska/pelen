@@ -192,7 +192,7 @@ _Considered_: Conversation, thread.
 
 ### Chat Session Store
 
-The database-agnostic persistence seam (`ChatSessionStore`) for creating, loading, appending, truncating, and listing Chat Sessions.
+The database-agnostic persistence seam (`ChatSessionStore`) for creating, loading, appending, truncating, listing, and deleting Chat Sessions.
 
 _Considered_: Chat repository, history store.
 
@@ -202,11 +202,23 @@ The server-side seam (`RouterStreamAdapter`) through which the Tool Loop streams
 
 _Considered_: Model driver, stream bridge.
 
+### Chat Engine
+
+The transport-neutral server runtime (`ChatEngine`, created by `createChatEngine`) that manages principal-scoped Chat Sessions, per-session concurrency locks, persistence, and bounded Tool Loop streaming over a `pelen/ai` Router.
+
+_Considered_: Chat runtime, turn runner, chat service.
+
 ### Chat Handler
 
 A Fetch-standard `(req: Request) => Promise<Response>` server function that streams Chat Events from a `pelen/ai` Router with a bounded Tool Loop.
 
 _Considered_: Chat endpoint, chat controller.
+
+### Chat Sessions Handler
+
+A Fetch-standard `(req: Request) => Promise<Response>` server function (`createChatSessionsHandler`) exposing principal-scoped session listing, loading, and deletion over a Chat Session Store.
+
+_Considered_: Sessions endpoint, history handler, session REST controller.
 
 ### Chat Transport
 
@@ -232,11 +244,17 @@ A serializable server-to-client snapshot (`AiSettingsSnapshot`) describing the e
 
 _Considered_: AI config payload, router status snapshot.
 
+### AI Settings Service
+
+The transport-neutral server interface (`AiSettingsService`, created by `createAiSettingsService`) for reading sanitized AI Settings Snapshots and validating, persisting, or resetting Model Overrides.
+
+_Considered_: AI config service, override manager.
+
 ### AI Settings Client
 
 The client-side interface (`AiSettingsClient`) for reading, saving, and resetting AI settings via `AiSettingsSnapshot` (`get`, `save`, `reset`).
 
-_Considered_: Settings service, AI config client, settings adapter.
+_Considered_: AI config client, settings adapter.
 
 ### Model Override
 
