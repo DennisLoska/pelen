@@ -114,17 +114,34 @@ export function renderDefaultToneIcon(tone: SequenceTone): JSX.Element {
   }
 }
 
-export function formatDurationMs(ms: number, live: boolean): string {
-  const safe = Math.max(0, Number.isFinite(ms) ? ms : 0);
-  if (safe < 1000 && !live) return `${Math.round(safe)}ms`;
-  const totalSeconds = Math.floor(safe / 1000);
-  if (totalSeconds < 60) {
-    if (live || safe % 1000 === 0) return `${totalSeconds}s`;
-    return `${(safe / 1000).toFixed(1)}s`;
+function formatMinutesOrHours(totalSeconds: number): string {
+  if (totalSeconds >= 3600) {
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const seconds = totalSeconds % 60;
+    return `${hours}h ${String(minutes).padStart(2, "0")}m ${String(seconds).padStart(2, "0")}s`;
   }
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
+}
+
+export function formatDurationMs(ms: number, live: boolean): string {
+  const safe = Math.max(0, Number.isFinite(ms) ? ms : 0);
+  if (!live) {
+    const roundedMs = Math.round(safe);
+    if (roundedMs < 1000) return `${roundedMs}ms`;
+    const tenths = Math.round(safe / 100);
+    if (tenths < 600) {
+      if (safe % 1000 === 0) return `${Math.floor(safe / 1000)}s`;
+      return `${(tenths / 10).toFixed(1)}s`;
+    }
+    const totalSeconds = Math.max(60, Math.floor(safe / 1000));
+    return formatMinutesOrHours(totalSeconds);
+  }
+  const totalSeconds = Math.floor(safe / 1000);
+  if (totalSeconds < 60) return `${totalSeconds}s`;
+  return formatMinutesOrHours(totalSeconds);
 }
 
 export function resolveDuration(
@@ -236,7 +253,7 @@ export function SequenceStepList(props: {
                         aria-hidden="true"
                       >
                         <Show when={step.icon} fallback={renderDefaultToneIcon(step.tone)}>
-                          {(customIcon) => customIcon()}
+                          {(customIcon) => <>{customIcon()}</>}
                         </Show>
                       </span>
                       <Show when={!isLast()}>
@@ -274,7 +291,7 @@ export function SequenceStepList(props: {
                     aria-hidden="true"
                   >
                     <Show when={step.icon} fallback={renderDefaultToneIcon(step.tone)}>
-                      {(customIcon) => customIcon()}
+                      {(customIcon) => <>{customIcon()}</>}
                     </Show>
                   </span>
                   <Show when={!isLast()}>

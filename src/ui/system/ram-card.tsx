@@ -6,6 +6,7 @@ import { Skeleton } from "../primitives/skeleton.js";
 import type { SystemTelemetryController } from "./create-system-telemetry.js";
 import {
   HardwareCard,
+  ratioPercent,
   resolveThresholdTone,
   Sparkline,
   toneBarClass,
@@ -27,8 +28,7 @@ export interface RamCardProps {
 }
 
 function pctOf(part: number, total: number): number {
-  if (!Number.isFinite(part) || !Number.isFinite(total) || total <= 0) return 0;
-  return Math.min(100, Math.max(0, (part / total) * 100));
+  return ratioPercent(part, total);
 }
 
 /** Memory telemetry card displaying used/cached/swap breakdown, stacked bar, GiB readouts, and sparkline. */

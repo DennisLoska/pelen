@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@solidjs/testing-library";
+import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { createRoot, createSignal, type JSX } from "solid-js";
 import { axe } from "vitest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -379,6 +379,104 @@ describe("createSystemTelemetry", () => {
       disposePaused();
     }
   });
+
+  it("aborts in-flight automatic initial poll when setPaused(true) is called, clears loading, and does not commit while paused", async () => {
+    let capturedSignal: AbortSignal | undefined;
+    let resolvePoll!: (snap: SystemSnapshot) => void;
+
+    const client: SystemTelemetryClient = {
+      snapshot: vi.fn((signal?: AbortSignal) => {
+        capturedSignal = signal;
+        return new Promise<SystemSnapshot>((resolve) => {
+          resolvePoll = resolve;
+        });
+      }),
+    };
+
+    let dispose!: () => void;
+    let telemetry!: ReturnType<typeof createSystemTelemetry>;
+    createRoot((d) => {
+      dispose = d;
+      telemetry = createSystemTelemetry({ client, intervalMs: 60_000 });
+    });
+
+    try {
+      expect(telemetry.loading()).toBe(true);
+      expect(capturedSignal).toBeDefined();
+      expect(capturedSignal?.aborted).toBe(false);
+
+      telemetry.setPaused(true);
+
+      await waitFor(() => {
+        expect(capturedSignal?.aborted).toBe(true);
+        expect(telemetry.loading()).toBe(false);
+      });
+
+      // Even if the underlying promise resolves after abort, it must not commit while paused
+      resolvePoll(makeSnapshot({ cpu: { usagePercent: 99, cores: [99], loadAvg: [1, 1, 1] } }));
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(telemetry.snapshot()).toBeUndefined();
+      expect(telemetry.history()).toHaveLength(0);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("allows refresh() to restart a dead stream when !paused() without duplicating controllers", async () => {
+    let streamCalls = 0;
+    const signals: Array<AbortSignal | undefined> = [];
+
+    const client: SystemTelemetryClient = {
+      snapshot: vi.fn(async () => makeSnapshot()),
+      async *stream(signal?: AbortSignal) {
+        streamCalls += 1;
+        signals.push(signal);
+        if (streamCalls === 1) {
+          throw new Error("Stream disconnected");
+        }
+        yield makeSnapshot({
+          timestamp: 99_000,
+          cpu: { usagePercent: 73, cores: [73], loadAvg: [0.9, 0.8, 0.7] },
+        });
+        await new Promise<void>((resolve) => {
+          signal?.addEventListener("abort", () => resolve(), { once: true });
+        });
+      },
+    };
+
+    let dispose!: () => void;
+    let telemetry!: ReturnType<typeof createSystemTelemetry>;
+    createRoot((d) => {
+      dispose = d;
+      telemetry = createSystemTelemetry({ client });
+    });
+
+    try {
+      await waitFor(() => {
+        expect(telemetry.error()?.message).toMatch(/stream disconnected/i);
+        expect(telemetry.loading()).toBe(false);
+      });
+      expect(streamCalls).toBe(1);
+
+      // refresh() restarts the inactive stream when not paused
+      await telemetry.refresh();
+      await waitFor(() => {
+        expect(telemetry.snapshot()?.cpu.usagePercent).toBe(73);
+        expect(telemetry.error()).toBeUndefined();
+      });
+      expect(streamCalls).toBe(2);
+      expect(signals[1]?.aborted).toBe(false);
+
+      // Calling refresh() while the stream is already active does NOT duplicate the stream
+      await telemetry.refresh();
+      expect(streamCalls).toBe(2);
+      expect(client.snapshot).toHaveBeenCalledTimes(1);
+    } finally {
+      dispose();
+    }
+    expect(signals[1]?.aborted).toBe(true);
+  });
 });
 
 describe("Hardware Telemetry UI Components", () => {
@@ -664,5 +762,103 @@ describe("Hardware Telemetry UI Components", () => {
     expect(gpuBarAfter).toHaveAttribute("aria-valuenow", "75");
     expect(rootDiskBarAfter).toHaveAttribute("aria-valuenow", "70");
     expect(dataDiskBarAfter).toHaveAttribute("aria-valuenow", "85");
+  });
+
+  it("invokes updated SystemStatusStrip onClick handler reactively when replaced while truthy", async () => {
+    const firstHandler = vi.fn();
+    const secondHandler = vi.fn();
+    const boundHandler = vi.fn();
+    const [handler, setHandler] = createSignal<
+      JSX.EventHandlerUnion<HTMLButtonElement, MouseEvent>
+    >(firstHandler);
+    const snap = makeSnapshot();
+
+    render(() => <SystemStatusStrip snapshot={snap} onClick={handler()} />);
+
+    const btn = screen.getByRole("button");
+    await fireEvent.click(btn);
+    expect(firstHandler).toHaveBeenCalledTimes(1);
+    expect(secondHandler).toHaveBeenCalledTimes(0);
+
+    // Swap function handler while truthy (same <button> element stays mounted)
+    setHandler(() => secondHandler);
+    expect(screen.getByRole("button")).toBe(btn);
+    await fireEvent.click(btn);
+    expect(firstHandler).toHaveBeenCalledTimes(1);
+    expect(secondHandler).toHaveBeenCalledTimes(1);
+
+    // Swap to Solid tuple [handler, data] event handler while truthy
+    setHandler([boundHandler, "gpu-panel"]);
+    await fireEvent.click(btn);
+    expect(boundHandler).toHaveBeenCalledTimes(1);
+    expect(boundHandler).toHaveBeenCalledWith("gpu-panel", expect.any(MouseEvent));
+  });
+
+  it("guards NaN and Infinity numerators in GpuCard, DiskCard, and CpuCard without emitting NaN attributes or styles", () => {
+    const nanSnap = makeSnapshot({
+      cpu: {
+        usagePercent: Number.NaN,
+        cores: [Number.NaN, Number.POSITIVE_INFINITY, 50],
+        loadAvg: [0.5, 0.4, 0.3],
+      },
+      gpus: [
+        {
+          index: 0,
+          name: "Test GPU",
+          vendor: "nvidia",
+          utilizationPercent: Number.NaN,
+          vramUsedBytes: Number.NaN,
+          vramTotalBytes: 24 * GIB,
+        },
+      ],
+      disks: [
+        {
+          mount: "/broken",
+          totalBytes: 500 * GIB,
+          usedBytes: Number.NaN,
+          availableBytes: 500 * GIB,
+        },
+      ],
+    });
+
+    const { container } = render(() => (
+      <div>
+        <CpuCard snapshot={nanSnap} />
+        <GpuCard snapshot={nanSnap} />
+        <DiskCard snapshot={nanSnap} />
+      </div>
+    ));
+
+    const gpuBar = container.querySelector('[aria-label="Test GPU VRAM usage"]');
+    const diskBar = container.querySelector('[aria-label="/broken disk usage"]');
+
+    expect(gpuBar).toHaveAttribute("aria-valuenow", "0");
+    expect(diskBar).toHaveAttribute("aria-valuenow", "0");
+    expect(container.innerHTML).not.toContain("NaN%");
+    expect(container.innerHTML).not.toContain('aria-valuenow="NaN"');
+    expect(container.innerHTML).not.toContain("Infinity%");
+  });
+
+  it("omits empty GPU telemetry footer container when temperature, power, and fan are all absent", () => {
+    const minimalGpuSnap = makeSnapshot({
+      gpus: [
+        {
+          index: 0,
+          name: "Minimal GPU",
+          vendor: "amd",
+          utilizationPercent: 35,
+          vramUsedBytes: 4 * GIB,
+          vramTotalBytes: 16 * GIB,
+        },
+      ],
+    });
+
+    const { container } = render(() => <GpuCard snapshot={minimalGpuSnap} />);
+    expect(screen.getByText("Minimal GPU")).toBeInTheDocument();
+    // No empty flex-wrap footer div rendered
+    const footerCandidates = Array.from(container.querySelectorAll("div")).filter(
+      (div) => div.className.includes("gap-x-3") && div.className.includes("gap-y-1"),
+    );
+    expect(footerCandidates).toHaveLength(0);
   });
 });

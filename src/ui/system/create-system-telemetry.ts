@@ -99,10 +99,10 @@ export function createSystemTelemetry(
   let disposed = false;
   let hasSnapshot = false;
   let initialPollStarted = false;
-  let snapshotInFlight = false;
   let snapshotSeq = 0;
   let pollTimer: ReturnType<typeof globalThis.setInterval> | undefined;
   let activeSnapshotController: AbortController | undefined;
+  let activeSnapshotSource: "auto" | "manual" | undefined;
   let activeStreamController: AbortController | undefined;
 
   const commitSnapshot = (next: SystemSnapshot): void => {
@@ -129,31 +129,50 @@ export function createSystemTelemetry(
   const abortSnapshot = (): void => {
     activeSnapshotController?.abort();
     activeSnapshotController = undefined;
+    activeSnapshotSource = undefined;
   };
 
-  const runSnapshot = async (interruptExisting: boolean): Promise<void> => {
+  const runSnapshot = async (
+    source: "auto" | "manual",
+    interruptExisting: boolean,
+  ): Promise<void> => {
     if (disposed || !resolvedClient) return;
-    if (!interruptExisting && snapshotInFlight) return;
+    if (source === "auto" && paused()) return;
+    if (!interruptExisting && activeSnapshotController !== undefined) return;
     if (interruptExisting) abortSnapshot();
 
     const controller = new AbortController();
     activeSnapshotController = controller;
-    snapshotInFlight = true;
+    activeSnapshotSource = source;
     const seq = ++snapshotSeq;
     if (!hasSnapshot) setLoading(true);
 
     try {
       const next = await resolvedClient.snapshot(controller.signal);
-      if (disposed || controller.signal.aborted || seq !== snapshotSeq) return;
+      if (
+        disposed ||
+        controller.signal.aborted ||
+        seq !== snapshotSeq ||
+        (source === "auto" && paused())
+      ) {
+        return;
+      }
       commitSnapshot(next);
     } catch (err) {
-      if (disposed || controller.signal.aborted || seq !== snapshotSeq) return;
+      if (
+        disposed ||
+        controller.signal.aborted ||
+        seq !== snapshotSeq ||
+        (source === "auto" && paused())
+      ) {
+        return;
+      }
       setError(toError(err));
       setLoading(false);
     } finally {
       if (activeSnapshotController === controller) {
         activeSnapshotController = undefined;
-        snapshotInFlight = false;
+        activeSnapshotSource = undefined;
       }
     }
   };
@@ -162,7 +181,7 @@ export function createSystemTelemetry(
     stopPolling();
     pollTimer = globalThis.setInterval(() => {
       if (!disposed && !paused()) {
-        void runSnapshot(false);
+        void runSnapshot("auto", false);
       }
     }, intervalMs);
   };
@@ -215,7 +234,13 @@ export function createSystemTelemetry(
       if (isPaused) {
         stopPolling();
         stopStream();
-        if (!snapshotInFlight) {
+        if (activeSnapshotSource === "auto") {
+          abortSnapshot();
+          if (!hasSnapshot) {
+            initialPollStarted = false;
+          }
+        }
+        if (activeSnapshotSource !== "manual") {
           setLoading(false);
         }
         return;
@@ -225,7 +250,7 @@ export function createSystemTelemetry(
       } else {
         if (!initialPollStarted) {
           initialPollStarted = true;
-          void runSnapshot(true);
+          void runSnapshot("auto", false);
         }
         startPolling();
       }
@@ -241,7 +266,16 @@ export function createSystemTelemetry(
   };
 
   const refresh = async (): Promise<void> => {
-    await runSnapshot(true);
+    if (disposed || !resolvedClient) return;
+    if (
+      typeof resolvedClient.stream === "function" &&
+      !paused() &&
+      activeStreamController === undefined
+    ) {
+      startStream(resolvedClient.stream.bind(resolvedClient));
+      return;
+    }
+    await runSnapshot("manual", true);
   };
 
   return {

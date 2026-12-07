@@ -22,6 +22,7 @@ import {
 import {
   alignClass,
   filterAndSortRows,
+  isInteractiveRowClick,
   renderCellContent,
   type DataTableColumn,
   type DataTableDensity,
@@ -224,95 +225,102 @@ export function DataTable<T>(props: DataTableProps<T>): JSX.Element {
           </Show>
         }
       >
-        <div class={cn("overflow-hidden rounded-lg border border-border bg-card", isStack() && "hidden sm:block")}>
-          <Table>
-            <TableHeader class={cn(local.stickyHeader && "sticky top-0 z-10 bg-card/95 backdrop-blur-xs")}>
-              <TableRow class="hover:bg-transparent">
-                <For each={local.columns}>
-                  {(col) => (
-                    <TableHead
-                      aria-sort={ariaSortFor(col)}
-                      style={col.width ? { width: col.width } : undefined}
-                      class={cn(
-                        headPad(),
-                        alignClass(col.align),
-                        local.stickyHeader && "sticky top-0 bg-card/95",
-                        col.headerClass,
-                      )}
-                    >
-                      <Show when={col.sortable} fallback={col.header}>
-                        <button
-                          type="button"
-                          onClick={() => cycleSort(col)}
-                          class={cn(
-                            "inline-flex cursor-pointer items-center gap-1 rounded-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                            col.align === "right" && "ml-auto flex-row-reverse",
-                            col.align === "center" && "mx-auto",
-                          )}
-                        >
-                          <span>{col.header}</span>
-                          <Show when={activeSort()?.key === col.key}>
-                            {activeSort()?.direction === "asc" ? <IconArrowUp size={13} /> : <IconArrowDown size={13} />}
-                          </Show>
-                        </button>
-                      </Show>
-                    </TableHead>
-                  )}
-                </For>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              <Show
-                when={!local.loading}
-                fallback={
-                  <For each={skeletonIndices()}>
-                    {() => (
-                      <TableRow class="hover:bg-transparent">
-                        <For each={local.columns}>
-                          {() => (
-                            <TableCell class={cellPad()}>
-                              <Skeleton class="h-4 w-full max-w-[140px]" />
-                            </TableCell>
-                          )}
-                        </For>
-                      </TableRow>
+        <Table
+          containerClass={cn(
+            "rounded-lg border border-border bg-card",
+            local.stickyHeader ? "overflow-clip" : "overflow-auto",
+            isStack() && "hidden sm:block",
+          )}
+        >
+          <TableHeader class={cn(local.stickyHeader && "sticky top-0 z-10 bg-card/95 backdrop-blur-xs")}>
+            <TableRow class="hover:bg-transparent">
+              <For each={local.columns}>
+                {(col) => (
+                  <TableHead
+                    aria-sort={ariaSortFor(col)}
+                    style={col.width ? { width: col.width } : undefined}
+                    class={cn(
+                      headPad(),
+                      alignClass(col.align),
+                      local.stickyHeader && "sticky top-0 z-10 bg-card/95",
+                      col.headerClass,
                     )}
-                  </For>
-                }
-              >
-                <For each={visibleRows()}>
-                  {(row, index) => (
-                    <TableRow
-                      data-row-id={local.getRowId(row, index())}
-                      tabIndex={local.onRowClick ? 0 : undefined}
-                      class={cn(
-                        local.onRowClick &&
-                          "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-                      )}
-                      onClick={() => local.onRowClick?.(row)}
-                      onKeyDown={(e) => {
-                        if (!local.onRowClick) return;
-                        if (e.target !== e.currentTarget) return;
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          local.onRowClick(row);
-                        }
-                      }}
-                    >
+                  >
+                    <Show when={col.sortable} fallback={col.header}>
+                      <button
+                        type="button"
+                        onClick={() => cycleSort(col)}
+                        class={cn(
+                          "inline-flex cursor-pointer items-center gap-1 rounded-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          col.align === "right" && "ml-auto flex-row-reverse",
+                          col.align === "center" && "mx-auto",
+                        )}
+                      >
+                        <span>{col.header}</span>
+                        <Show when={activeSort()?.key === col.key}>
+                          {activeSort()?.direction === "asc" ? <IconArrowUp size={13} /> : <IconArrowDown size={13} />}
+                        </Show>
+                      </button>
+                    </Show>
+                  </TableHead>
+                )}
+              </For>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            <Show
+              when={!local.loading}
+              fallback={
+                <For each={skeletonIndices()}>
+                  {() => (
+                    <TableRow class="hover:bg-transparent">
                       <For each={local.columns}>
-                        {(col) => (
-                          <TableCell class={cn(cellPad(), alignClass(col.align), col.class)}>
-                            {renderCellContent(row, col)}
+                        {() => (
+                          <TableCell class={cellPad()}>
+                            <Skeleton class="h-4 w-full max-w-[140px]" />
                           </TableCell>
                         )}
                       </For>
                     </TableRow>
                   )}
                 </For>
-              </Show>
-            </TableBody>
-          </Table>
-        </div>
+              }
+            >
+              <For each={visibleRows()}>
+                {(row, index) => (
+                  <TableRow
+                    data-row-id={local.getRowId(row, index())}
+                    tabIndex={local.onRowClick ? 0 : undefined}
+                    class={cn(
+                      local.onRowClick &&
+                        "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                    )}
+                    onClick={(e) => {
+                      if (!local.onRowClick || isInteractiveRowClick(e)) return;
+                      local.onRowClick(row);
+                    }}
+                    onKeyDown={(e) => {
+                      if (!local.onRowClick) return;
+                      if (e.target !== e.currentTarget) return;
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        local.onRowClick(row);
+                      }
+                    }}
+                  >
+                    <For each={local.columns}>
+                      {(col) => (
+                        <TableCell class={cn(cellPad(), alignClass(col.align), col.class)}>
+                          {renderCellContent(row, col)}
+                        </TableCell>
+                      )}
+                    </For>
+                  </TableRow>
+                )}
+              </For>
+            </Show>
+          </TableBody>
+        </Table>
 
         <Show when={isStack()}>
           <DataTableMobileCards

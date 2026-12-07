@@ -12,6 +12,7 @@ import { Skeleton } from "../primitives/skeleton.js";
 import type { SystemTelemetryController } from "./create-system-telemetry.js";
 import {
   maxHardwareTone,
+  ratioPercent,
   resolveThresholdTone,
   toneTextClass,
   type HardwareTone,
@@ -32,11 +33,6 @@ export interface SystemStatusStripProps {
   onClick?: JSX.EventHandlerUnion<HTMLButtonElement, MouseEvent>;
   /** Additional classes merged onto the outer strip container. */
   class?: string;
-}
-
-function ratioPercent(used: number, total: number): number {
-  if (!Number.isFinite(used) || !Number.isFinite(total) || total <= 0) return 0;
-  return Math.min(100, Math.max(0, (used / total) * 100));
 }
 
 /** Live compact or full-bar hardware telemetry strip showing CPU, RAM, optional GPU, and Disk I/O. */
@@ -194,7 +190,14 @@ export function SystemStatusStrip(props: SystemStatusStripProps): JSX.Element {
         data-variant={variant()}
         data-tone={metrics()?.overallTone ?? "normal"}
         class={stripClasses()}
-        onClick={local.onClick}
+        onClick={(e) => {
+          const handler = local.onClick;
+          if (typeof handler === "function") {
+            handler(e);
+          } else if (Array.isArray(handler)) {
+            handler[0](handler[1], e);
+          }
+        }}
       >
         {renderBody()}
       </button>

@@ -49,14 +49,37 @@ export function extractValue<T>(row: T, col: DataTableColumn<T>): unknown {
   return undefined;
 }
 
+const INTERACTIVE_ROW_TARGET_SELECTOR =
+  "a, button, input, select, textarea, summary, [role='button'], [role='link']";
+
+export function isInteractiveRowClick(e: MouseEvent): boolean {
+  const target = e.target;
+  if (!(target instanceof Element)) return false;
+  const interactive = target.closest(INTERACTIVE_ROW_TARGET_SELECTOR);
+  return interactive !== null && interactive !== e.currentTarget;
+}
+
+function isNullishOrInvalid(v: unknown): boolean {
+  if (v === null || v === undefined) return true;
+  if (typeof v === "number" && Number.isNaN(v)) return true;
+  if (v instanceof Date && !Number.isFinite(v.getTime())) return true;
+  return false;
+}
+
+function compareNumbers(a: number, b: number): number {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+}
+
 export function compareValues(a: unknown, b: unknown): number {
-  const aNull = a === null || a === undefined;
-  const bNull = b === null || b === undefined;
-  if (aNull && bNull) return 0;
-  if (aNull) return 1;
-  if (bNull) return -1;
-  if (typeof a === "number" && typeof b === "number") return a - b;
-  if (a instanceof Date && b instanceof Date) return a.getTime() - b.getTime();
+  const aMissing = isNullishOrInvalid(a);
+  const bMissing = isNullishOrInvalid(b);
+  if (aMissing && bMissing) return 0;
+  if (aMissing) return 1;
+  if (bMissing) return -1;
+  if (typeof a === "number" && typeof b === "number") return compareNumbers(a, b);
+  if (a instanceof Date && b instanceof Date) return compareNumbers(a.getTime(), b.getTime());
   if (typeof a === "boolean" && typeof b === "boolean") return Number(a) - Number(b);
   return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
 }
@@ -71,7 +94,10 @@ export function renderCellContent<T>(row: T, col: DataTableColumn<T>): JSX.Eleme
   if (col.cell) return col.cell(row);
   const val = extractValue(row, col);
   if (val === null || val === undefined) return "";
-  return val instanceof Date ? val.toISOString() : String(val);
+  if (val instanceof Date) {
+    return Number.isFinite(val.getTime()) ? val.toISOString() : "";
+  }
+  return String(val);
 }
 
 export function filterAndSortRows<T>(
@@ -102,7 +128,7 @@ export function filterAndSortRows<T>(
       const cmp = col.sortFn
         ? col.sortFn(a.row, b.row)
         : compareValues(extractValue(a.row, col), extractValue(b.row, col));
-      return cmp !== 0 ? cmp * factor : a.index - b.index;
+      return cmp !== 0 && Number.isFinite(cmp) ? cmp * factor : a.index - b.index;
     })
     .map((entry) => entry.row);
 }

@@ -5,6 +5,7 @@ import { IconCpu } from "../icons.js";
 import { Skeleton } from "../primitives/skeleton.js";
 import type { SystemTelemetryController } from "./create-system-telemetry.js";
 import {
+  clampPercent,
   HardwareCard,
   resolveThresholdTone,
   Sparkline,
@@ -81,7 +82,7 @@ export function CpuCard(props: CpuCardProps): JSX.Element {
               >
                 <Index each={s().cpu.cores}>
                   {(coreVal) => {
-                    const pct = () => Math.min(100, Math.max(4, coreVal()));
+                    const pct = () => clampPercent(coreVal(), 4, 100);
                     const coreTone = () => resolveThresholdTone(coreVal());
                     return (
                       <div class="flex h-full flex-1 items-end">

@@ -1,7 +1,12 @@
 import { For, Show, type JSX } from "solid-js";
 import { cn } from "../cn.js";
 import { Skeleton } from "../primitives/skeleton.js";
-import { alignClass, renderCellContent, type DataTableColumn } from "./data-table-helpers.js";
+import {
+  alignClass,
+  isInteractiveRowClick,
+  renderCellContent,
+  type DataTableColumn,
+} from "./data-table-helpers.js";
 
 function renderMobileHeader(header: unknown): JSX.Element {
   if (typeof header === "function") {
@@ -50,7 +55,10 @@ export function DataTableMobileCards<T>(props: {
                 props.onRowClick &&
                   "cursor-pointer hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               )}
-              onClick={() => props.onRowClick?.(row)}
+              onClick={(e) => {
+                if (!props.onRowClick || isInteractiveRowClick(e)) return;
+                props.onRowClick(row);
+              }}
               onKeyDown={(e) => {
                 if (!props.onRowClick) return;
                 if (e.target !== e.currentTarget) return;

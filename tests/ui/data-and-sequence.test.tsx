@@ -10,6 +10,7 @@ import {
   type SequenceStep,
   type SequenceTone,
 } from "../../src/ui/index.js";
+import { formatDurationMs } from "../../src/ui/sequence/sequence-helpers.js";
 
 interface ModelRow {
   id: string;
@@ -394,6 +395,182 @@ describe("DataTable", () => {
     expect(screen.getByTestId("empty-b")).toHaveTextContent("Updated empty state");
     expect(screen.queryByTestId("empty-a")).not.toBeInTheDocument();
   });
+
+  it("handles NaN, ±Infinity, extreme numbers, invalid Dates, and non-finite custom sortFn safely", async () => {
+    interface EdgeRow {
+      id: string;
+      score: number | null;
+      recordedAt: Date | null;
+    }
+
+    const edgeRows: EdgeRow[] = [
+      { id: "nan", score: Number.NaN, recordedAt: new Date("invalid") },
+      { id: "pos-inf", score: Number.POSITIVE_INFINITY, recordedAt: new Date("2026-06-01T00:00:00Z") },
+      { id: "max", score: Number.MAX_VALUE, recordedAt: new Date("2026-03-01T00:00:00Z") },
+      { id: "null", score: null, recordedAt: null },
+      { id: "neg-inf", score: Number.NEGATIVE_INFINITY, recordedAt: new Date("2026-01-01T00:00:00Z") },
+      { id: "neg-max", score: -Number.MAX_VALUE, recordedAt: new Date("2026-02-01T00:00:00Z") },
+    ];
+
+    const edgeColumns: DataTableColumn<EdgeRow>[] = [
+      { key: "id", header: "ID", accessor: (r) => r.id },
+      { key: "score", header: "Score", sortable: true, accessor: (r) => r.score },
+      { key: "recordedAt", header: "Recorded", sortable: true, accessor: (r) => r.recordedAt },
+      {
+        key: "badCustom",
+        header: "Custom",
+        sortable: true,
+        accessor: (r) => r.id,
+        sortFn: () => Number.NaN,
+      },
+    ];
+
+    render(() => (
+      <DataTable rows={edgeRows} getRowId={(r) => r.id} columns={edgeColumns} />
+    ));
+
+    const table = screen.getByRole("table");
+    const scoreBtn = within(within(table).getByRole("columnheader", { name: /score/i })).getByRole("button");
+
+    // Asc: -Infinity < -MAX_VALUE < MAX_VALUE < +Infinity, followed stably by NaN then null
+    await fireEvent.click(scoreBtn);
+    expect(getBodyRowTexts(table).map((c) => c[0])).toEqual([
+      "neg-inf",
+      "neg-max",
+      "max",
+      "pos-inf",
+      "nan",
+      "null",
+    ]);
+
+    // Desc: missing/NaN values flip to front stably, then +Infinity > MAX_VALUE > -MAX_VALUE > -Infinity
+    await fireEvent.click(scoreBtn);
+    expect(getBodyRowTexts(table).map((c) => c[0])).toEqual([
+      "nan",
+      "null",
+      "pos-inf",
+      "max",
+      "neg-max",
+      "neg-inf",
+    ]);
+
+    // Date sorting with invalid Date normalized alongside null
+    const dateBtn = within(within(table).getByRole("columnheader", { name: /recorded/i })).getByRole("button");
+    await fireEvent.click(dateBtn);
+    expect(getBodyRowTexts(table).map((c) => c[0])).toEqual([
+      "neg-inf",
+      "neg-max",
+      "max",
+      "pos-inf",
+      "nan",
+      "null",
+    ]);
+
+    // Custom sortFn returning NaN preserves original row index order stably
+    const customBtn = within(within(table).getByRole("columnheader", { name: /custom/i })).getByRole("button");
+    await fireEvent.click(customBtn);
+    expect(getBodyRowTexts(table).map((c) => c[0])).toEqual([
+      "nan",
+      "pos-inf",
+      "max",
+      "null",
+      "neg-inf",
+      "neg-max",
+    ]);
+  });
+
+  it("ignores onRowClick when clicking nested interactive elements in desktop rows and mobile cards", async () => {
+    const onRowClick = vi.fn();
+    const onActionClick = vi.fn();
+
+    const interactiveColumns: DataTableColumn<ModelRow>[] = [
+      { key: "name", header: "Model", accessor: (r) => r.name },
+      {
+        key: "actions",
+        header: "Actions",
+        cell: (r) => (
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              data-testid={`btn-${r.id}`}
+              onClick={() => onActionClick(r.id)}
+            >
+              <span>Inspect</span>
+            </button>
+            <a href={`#model-${r.id}`} data-testid={`link-${r.id}`}>
+              Docs
+            </a>
+            <input type="checkbox" aria-label={`Select ${r.name}`} data-testid={`check-${r.id}`} />
+          </div>
+        ),
+      },
+    ];
+
+    const { container } = render(() => (
+      <DataTable
+        rows={SAMPLE_ROWS.slice(0, 2)}
+        getRowId={(r) => r.id}
+        columns={interactiveColumns}
+        responsive="stack"
+        onRowClick={onRowClick}
+      />
+    ));
+
+    const table = screen.getByRole("table");
+    const desktopRow = table.querySelector('tbody tr[data-row-id="1"]') as HTMLElement;
+    const mobileCard = container.querySelector(
+      '[data-responsive-view="stack"] [data-row-id="1"]',
+    ) as HTMLElement;
+
+    // Clicking nested button span, link, or input in desktop row must NOT fire onRowClick
+    const desktopBtnSpan = within(desktopRow).getByTestId("btn-1").querySelector("span")!;
+    await fireEvent.click(desktopBtnSpan);
+    await fireEvent.click(within(desktopRow).getByTestId("link-1"));
+    await fireEvent.click(within(desktopRow).getByTestId("check-1"));
+    expect(onActionClick).toHaveBeenCalledTimes(1);
+    expect(onRowClick).not.toHaveBeenCalled();
+
+    // Clicking plain text cell in desktop row DOES fire onRowClick
+    await fireEvent.click(within(desktopRow).getByText("Beta"));
+    expect(onRowClick).toHaveBeenCalledTimes(1);
+    expect(onRowClick).toHaveBeenLastCalledWith(SAMPLE_ROWS[0]);
+
+    // Clicking nested button or link inside mobile card must NOT fire onRowClick
+    await fireEvent.click(within(mobileCard).getByTestId("btn-1"));
+    await fireEvent.click(within(mobileCard).getByTestId("link-1"));
+    expect(onRowClick).toHaveBeenCalledTimes(1);
+
+    // Clicking non-interactive content inside mobile card DOES fire onRowClick (card itself has role="button")
+    await fireEvent.click(within(mobileCard).getByText("Beta"));
+    expect(onRowClick).toHaveBeenCalledTimes(2);
+    expect(onRowClick).toHaveBeenLastCalledWith(SAMPLE_ROWS[0]);
+  });
+
+  it("does not trap stickyHeader inside overflow-hidden or nested overflow-auto wrappers", () => {
+    const { container } = render(() => (
+      <DataTable
+        rows={SAMPLE_ROWS}
+        getRowId={(r) => r.id}
+        columns={BASE_COLUMNS}
+        stickyHeader
+      />
+    ));
+
+    const table = screen.getByRole("table");
+    const root = container.firstElementChild as HTMLElement;
+    let node: HTMLElement | null = table.parentElement;
+    const wrappers: HTMLElement[] = [];
+    while (node && node !== root) {
+      wrappers.push(node);
+      node = node.parentElement;
+    }
+
+    // Single wrapper div using overflow-clip (no overflow-hidden or overflow-auto scroll trap)
+    expect(wrappers).toHaveLength(1);
+    expect(wrappers[0]?.className).toContain("overflow-clip");
+    expect(wrappers[0]?.className).not.toContain("overflow-hidden");
+    expect(wrappers[0]?.className).not.toContain("overflow-auto");
+  });
 });
 
 describe("SequenceCard", () => {
@@ -644,5 +821,55 @@ describe("SequenceCard", () => {
     const neutralChip = screen.getByText("neutral").parentElement;
     expect(neutralChip?.hasAttribute("data-tone")).toBe(false);
     expect(container.querySelectorAll('[data-tone="warning"]').length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("formats durations across ms/s/m/h boundaries without rounding artifacts", () => {
+    expect(formatDurationMs(0, false)).toBe("0ms");
+    expect(formatDurationMs(999.4, false)).toBe("999ms");
+    expect(formatDurationMs(999.6, false)).toBe("1.0s");
+    expect(formatDurationMs(1000, false)).toBe("1s");
+    expect(formatDurationMs(1250, false)).toBe("1.3s");
+    expect(formatDurationMs(59949, false)).toBe("59.9s");
+    expect(formatDurationMs(59990, false)).toBe("1m 00s");
+    expect(formatDurationMs(60000, false)).toBe("1m 00s");
+    expect(formatDurationMs(3599000, false)).toBe("59m 59s");
+    expect(formatDurationMs(3600000, false)).toBe("1h 00m 00s");
+    expect(formatDurationMs(7265000, false)).toBe("2h 01m 05s");
+    expect(formatDurationMs(7265000, true)).toBe("2h 01m 05s");
+  });
+
+  it("updates reactive step.icon while truthy in both vertical and horizontal orientations", () => {
+    const [useSecond, setUseSecond] = createSignal(false);
+    const reactiveStep: SequenceStep = {
+      id: "step-reactive-icon",
+      label: "Reactive Step",
+      tone: "ok",
+      get icon() {
+        return useSecond() ? (
+          <span data-testid="icon-b">B</span>
+        ) : (
+          <span data-testid="icon-a">A</span>
+        );
+      },
+    };
+    const snapshot: SequenceSnapshot = {
+      title: "Icon Update",
+      status: "ok",
+      steps: [reactiveStep],
+    };
+
+    const { unmount } = render(() => <SequenceCard snapshot={snapshot} orientation="vertical" />);
+    expect(screen.getByTestId("icon-a")).toBeInTheDocument();
+    setUseSecond(true);
+    expect(screen.getByTestId("icon-b")).toBeInTheDocument();
+    expect(screen.queryByTestId("icon-a")).not.toBeInTheDocument();
+    unmount();
+
+    setUseSecond(false);
+    render(() => <SequenceCard snapshot={snapshot} orientation="horizontal" />);
+    expect(screen.getByTestId("icon-a")).toBeInTheDocument();
+    setUseSecond(true);
+    expect(screen.getByTestId("icon-b")).toBeInTheDocument();
+    expect(screen.queryByTestId("icon-a")).not.toBeInTheDocument();
   });
 });

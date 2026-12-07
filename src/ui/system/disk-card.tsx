@@ -14,6 +14,7 @@ import type { SystemTelemetryController } from "./create-system-telemetry.js";
 import {
   HardwareCard,
   maxHardwareTone,
+  ratioPercent,
   resolveThresholdTone,
   toneBarClass,
 } from "./hardware-card.js";
@@ -31,8 +32,7 @@ export interface DiskCardProps {
 }
 
 function diskUsedPercent(disk: DiskTelemetry): number {
-  if (!Number.isFinite(disk.totalBytes) || disk.totalBytes <= 0) return 0;
-  return Math.min(100, Math.max(0, (disk.usedBytes / disk.totalBytes) * 100));
+  return ratioPercent(disk.usedBytes, disk.totalBytes);
 }
 
 /** Storage telemetry card rendering per-mount capacity bars, read/write throughput, and IOPS badges. */

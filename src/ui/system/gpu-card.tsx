@@ -14,6 +14,7 @@ import type { SystemTelemetryController } from "./create-system-telemetry.js";
 import {
   HardwareCard,
   maxHardwareTone,
+  ratioPercent,
   resolveThresholdTone,
   Sparkline,
   toneBarClass,
@@ -35,8 +36,7 @@ export interface GpuCardProps {
 }
 
 function vramPercent(gpu: GpuTelemetry): number {
-  if (!Number.isFinite(gpu.vramTotalBytes) || gpu.vramTotalBytes <= 0) return 0;
-  return Math.min(100, Math.max(0, (gpu.vramUsedBytes / gpu.vramTotalBytes) * 100));
+  return ratioPercent(gpu.vramUsedBytes, gpu.vramTotalBytes);
 }
 
 /** GPU telemetry card showing per-GPU utilization, sparkline, VRAM progress, temperature, power, and fan speed. */
@@ -137,22 +137,30 @@ export function GpuCard(props: GpuCardProps): JSX.Element {
                         </div>
                       </div>
 
-                      <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground font-mono tabular-nums">
-                        <Show when={gpu().temperatureC !== undefined}>
-                          <span>Temp {formatTempC(gpu().temperatureC ?? 0)}</span>
-                        </Show>
-                        <Show when={gpu().powerWatts !== undefined}>
-                          <span>
-                            {Math.round(gpu().powerWatts ?? 0)} W
-                            <Show when={gpu().powerLimitWatts !== undefined}>
-                              {` / ${Math.round(gpu().powerLimitWatts ?? 0)} W`}
-                            </Show>
-                          </span>
-                        </Show>
-                        <Show when={gpu().fanPercent !== undefined}>
-                          <span>Fan {formatPercent(gpu().fanPercent ?? 0, 0)}</span>
-                        </Show>
-                      </div>
+                      <Show
+                        when={
+                          gpu().temperatureC !== undefined ||
+                          gpu().powerWatts !== undefined ||
+                          gpu().fanPercent !== undefined
+                        }
+                      >
+                        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground font-mono tabular-nums">
+                          <Show when={gpu().temperatureC !== undefined}>
+                            <span>Temp {formatTempC(gpu().temperatureC ?? 0)}</span>
+                          </Show>
+                          <Show when={gpu().powerWatts !== undefined}>
+                            <span>
+                              {Math.round(gpu().powerWatts ?? 0)} W
+                              <Show when={gpu().powerLimitWatts !== undefined}>
+                                {` / ${Math.round(gpu().powerLimitWatts ?? 0)} W`}
+                              </Show>
+                            </span>
+                          </Show>
+                          <Show when={gpu().fanPercent !== undefined}>
+                            <span>Fan {formatPercent(gpu().fanPercent ?? 0, 0)}</span>
+                          </Show>
+                        </div>
+                      </Show>
                     </div>
                   );
                 }}

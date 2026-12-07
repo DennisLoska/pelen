@@ -5,6 +5,20 @@ import { Badge } from "../primitives/badge.js";
 /** Semantic threshold tone for hardware telemetry components. */
 export type HardwareTone = "normal" | "warning" | "critical";
 
+/** Clamps a numeric percentage to `[min, max]`, falling back to `min` for non-finite values. */
+export function clampPercent(value: number, min = 0, max = 100): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, value));
+}
+
+/** Computes a finite `[0, 100]` percentage from `used / total`, returning `0` on non-finite or non-positive totals. */
+export function ratioPercent(used: number, total: number): number {
+  if (!Number.isFinite(used) || !Number.isFinite(total) || total <= 0) return 0;
+  if (used <= 0) return 0;
+  if (used >= total) return 100;
+  return clampPercent((used / total) * 100);
+}
+
 /** Computes semantic threshold tone (`>=90` critical, `>=75` warning, otherwise normal). */
 export function resolveThresholdTone(percent: number): HardwareTone {
   if (!Number.isFinite(percent)) return "normal";
