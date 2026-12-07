@@ -72,21 +72,18 @@ describe("demo app", () => {
     expect(await response.json()).toMatchObject({ mode: "live", providers: ["anthropic", "openai", "opencode-go"] });
   });
 
-  it("returns an unavailable error for chat in mock mode", async () => {
+  it("streams rich mock chat responses in mock mode", async () => {
     const response = await createApp({}).request("/api/chat", {
       method: "POST",
       headers: { "content-type": "application/json", "x-pelen-chat": "1" },
       body: JSON.stringify({ message: { content: "hi" } }),
     });
 
-    expect(response.status).toBe(503);
-    expect(await response.json()).toEqual({
-      error: {
-        code: "unavailable",
-        retryable: false,
-        message: "No AI provider keys configured; the client uses mock mode.",
-      },
-    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("text/event-stream");
+    const body = await response.text();
+    expect(body).toContain('"type":"session"');
+    expect(body).toContain('"type":"done"');
   });
 
   it("supports default, override, reset, and invalid AI settings", async () => {
@@ -286,7 +283,7 @@ describe("demo mutation request validation", () => {
       method: "POST", headers: { origin, "content-type": "Application/JSON; charset=utf-8", "x-pelen-chat": "1" },
       body: JSON.stringify({ message: { content: "hello" } }),
     });
-    expect(response.status).toBe(503);
+    expect(response.status).toBe(200);
   });
 
   it("accepts exact same-origin Tailscale requests to PUT /api/ai/settings", async () => {
