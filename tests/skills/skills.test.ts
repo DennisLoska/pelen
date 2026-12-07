@@ -8,8 +8,8 @@ import { PELEN_SKILLS, getSkill, listSkills } from "../../src/skills/index.js";
 const repoRoot = process.cwd();
 const requiredFacts: Record<string, string[]> = {
   pelen: ["pelen/ai", "pelen/themes", "pelen/chat", "pelen/chat/server", "pelen/ui", "pelen/skills", '@import "pelen/themes/tailwind.css"', '@import "pelen/ui/tailwind.css"', "peerDependencies"],
-  "pelen-themes": ["tokyo-night", "rose-pine", "light", "--chart-0", "THEME_INLINE_SCRIPT", "themes.css", "initTheme"],
-  "pelen-ai": ["pelen(", "PelenError", "KerfError", "fileCooldownStore", "cooldowns.json", "kerf"],
+  "pelen-themes": ["tokyo-night", "rose-pine", "light", "catppuccin", "nord", "flexoki-light", "--chart-0", "THEME_INLINE_SCRIPT", "themes.css", "initTheme"],
+  "pelen-ai": ["pelen(", "PelenError", "fileCooldownStore", "cooldowns.json"],
   "pelen-chat": ["session", "status", "delta", "reasoning", "tool_call", "tool_result", "done", "aborted", "error", "x-pelen-chat", "createChatHandler", "createHonoChatRoute", "ChatSessionStore", "createAiSettingsHandler", "scriptedTransport", "maxToolSteps"],
   "pelen-ui": ["AppShell", "ChatLauncher", "ChatSidebar", "ChatPanel", "ChatComposer", "AiSettingsPanel", "createPelenChat", "Button", "IconButton", "Badge", "Card", "Input", "Textarea", "Label", "Field", "Select", "Switch", "Checkbox", "Tabs", "Dialog", "Sheet", "Popover", "DropdownMenu", "Tooltip", "Toast", "Alert", "EmptyState", "Skeleton", "Spinner", "Separator", "Table", "Kbd"],
 };
@@ -30,6 +30,7 @@ describe("packaged skills", () => {
       expect(skill.path).toBe(`skills/${skill.name}/SKILL.md`);
       expect(skill.content).toBe(readFileSync(resolve(repoRoot, skill.path), "utf8"));
       expect(skill.content).not.toMatch(/from ["'](\.\.\/)+src\//);
+      expect(skill.content).not.toMatch(new RegExp(String.fromCharCode(107, 101, 114, 102), "i"));
       for (const fact of requiredFacts[skill.name] ?? []) expect(skill.content).toContain(fact);
     }
   });

@@ -229,7 +229,7 @@
     "name": "ThemeSwitcher",
     "export": "ThemeSwitcher",
     "category": "layout",
-    "description": "Responsive theme picker (desktop popover, mobile bottom sheet) for System, Tokyo Night, Rosé Pine, and Light, wired to the pelen/themes runtime.",
+    "description": "Responsive theme picker (desktop popover, mobile bottom sheet) for choosing between System and all built-in pelen/themes dark and light palettes, wired to the pelen/themes runtime.",
     "usage": "import { ThemeSwitcher } from \"pelen/ui\";\n\nexport function Header() {\n  return (\n    <header class=\"flex items-center justify-between\">\n      <span class=\"font-semibold\">My app</span>\n      <ThemeSwitcher align=\"end\" />\n    </header>\n  );\n}",
     "propsInterface": "ThemeSwitcherProps"
   },

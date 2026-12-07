@@ -5,7 +5,7 @@ description: Use when configuring themes, Semantic Tokens, Chart Tokens, Tailwin
 
 # pelen/themes
 
-`pelen/themes` provides three built-in themes (`tokyo-night`, `rose-pine`, and `light`), Semantic Tokens, Chart Tokens, Tailwind v4 `@theme` bindings, and a zero-dependency FOUC-free browser runtime.
+`pelen/themes` provides 13 built-in themes (3 core + 10 Omarchy palettes: `tokyo-night`, `rose-pine`, `light`, `catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `catppuccin-latte`, `flexoki-light`), Semantic Tokens, Chart Tokens, Tailwind v4 `@theme` bindings, and a zero-dependency FOUC-free browser runtime.
 
 ## When to use
 
@@ -84,21 +84,22 @@ const resolved = resolveTheme("system", true); // "tokyo-night"
 ```
 
 Built-in themes and tokens:
-- `THEME_IDS`: `["tokyo-night", "rose-pine", "light"]` (plus `"system"` preference, where dark resolves to `tokyo-night` and light resolves to `light`).
+- `THEME_IDS`: `["tokyo-night", "rose-pine", "light", "catppuccin", "gruvbox", "kanagawa", "everforest", "nord", "osaka-jade", "matte-black", "ristretto", "catppuccin-latte", "flexoki-light"]` (plus `"system"` preference, where dark resolves to `tokyo-night` and light resolves to `light`).
+- `THEMES` / `PALETTES`: per-theme metadata (`id`, `label`, `scheme`, optional `group` (`"core"` | `"omarchy"` | `"editorial"`), `swatches`) and full palette definitions (including optional per-theme `group` and `radius` overrides).
 - `SEMANTIC_TOKENS`: `--background`, `--foreground`, `--surface`, `--card`, `--card-foreground`, `--popover`, `--popover-foreground`, `--primary`, `--primary-foreground`, `--secondary`, `--secondary-foreground`, `--muted`, `--muted-foreground`, `--accent`, `--accent-foreground`, `--destructive`, `--destructive-foreground`, `--border`, `--input`, `--ring`, `--success`, `--success-foreground`, `--warning`, `--warning-foreground`, `--info`, `--info-foreground`.
 - `CHART_TOKENS`: categorical series `--chart-0` through `--chart-7`.
-- `TYPOGRAPHY`: `--radius` (`0.625rem`) and font-family stack metadata (`fontSans`, `fontMono`).
+- `TYPOGRAPHY`: `--radius` (`0.625rem`) and font-family stack metadata (`fontSans`, `fontMono`, `fontSerif`).
 
 ## Composition rules
 
 - Emit `THEME_INLINE_SCRIPT` (or `themeInlineScript(opts)`) synchronously in `<head>` with the exact same `storageKey`, `legacyKeys`, and `defaultPreference` passed to `initTheme(...)`.
 - Call `initTheme()` once at browser startup; in SolidJS apps using `pelen/ui`, `createTheme()` wraps the shared `pelen/themes` runtime automatically.
-- Use Semantic Tokens (`bg-background`, `text-foreground`, `border-border`, `bg-card`, `text-muted-foreground`) and `--chart-0`..`--chart-7` so all three themes (`tokyo-night`, `rose-pine`, `light`) stay high-contrast.
+- Use Semantic Tokens (`bg-background`, `text-foreground`, `border-border`, `bg-card`, `text-muted-foreground`) and `--chart-0`..`--chart-7` so all 13 built-in themes stay high-contrast.
 - Dispose the cleanup returned by `initTheme()` and `subscribeTheme()` when tearing down embedded widgets or tests.
 
 ## Anti-patterns
 
 - Reading `localStorage.getItem("pelen-theme")` manually inside components instead of using `getTheme()` / `subscribeTheme()` or `createTheme()`.
 - Importing both `pelen/themes/themes.css` and `pelen/themes/tailwind.css` redundantly when Tailwind v4 is active (`tailwind.css` already bundles the theme variables).
-- Writing raw Tailwind color scales (`bg-slate-900`, `text-zinc-400`) instead of semantic utilities (`bg-card`, `text-muted-foreground`), which breaks `rose-pine` and `light`.
+- Writing raw Tailwind color scales (`bg-slate-900`, `text-zinc-400`) instead of semantic utilities (`bg-card`, `text-muted-foreground`), which breaks light and warm/muted built-in themes (`rose-pine`, `light`, `catppuccin-latte`, `flexoki-light`, etc.).
 - Mutating `document.documentElement.dataset.theme` directly without calling `setTheme()`, leaving subscribers and `localStorage` out of sync.

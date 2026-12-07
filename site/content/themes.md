@@ -1,14 +1,24 @@
 # Themes
 
-`pelen/themes` ships three hand-tuned themes as CSS custom properties, a Tailwind v4 bridge, and a tiny runtime that keeps the document, `localStorage`, and your components in sync. It has zero dependencies and works with SolidJS, React, or plain HTML.
+`pelen/themes` ships 13 hand-tuned built-in themes (3 core + 10 Omarchy palettes) as CSS custom properties, a Tailwind v4 bridge, and a tiny runtime that keeps the document, `localStorage`, and your components in sync. It has zero dependencies and works with SolidJS, React, or plain HTML.
 
 ## Built-in themes
 
-| Id | Scheme | Notes |
-| --- | --- | --- |
-| `tokyo-night` | dark | Default dark theme; `"system"` resolves to it when the OS prefers dark. |
-| `rose-pine` | dark | Muted, warm dark palette. |
-| `light` | light | Clean light theme; `"system"` resolves to it otherwise. |
+| Id | Scheme | Group | Notes |
+| --- | --- | --- | --- |
+| `tokyo-night` | dark | core | Default dark theme; `"system"` resolves to it when the OS prefers dark. |
+| `rose-pine` | dark | core | Muted, warm dark palette. |
+| `light` | light | core | Clean light theme; `"system"` resolves to it otherwise. |
+| `catppuccin` | dark | omarchy | Soothing pastel dark palette (Mocha). |
+| `gruvbox` | dark | omarchy | Warm retro dark palette with amber accents. |
+| `kanagawa` | dark | omarchy | Deep indigo dark palette inspired by Katsushika Hokusai. |
+| `everforest` | dark | omarchy | Soft green-tinted dark palette designed for low eye strain. |
+| `nord` | dark | omarchy | Cool arctic blue-grey dark palette. |
+| `osaka-jade` | dark | omarchy | Deep forest-jade dark palette with vivid mint accents. |
+| `matte-black` | dark | omarchy | Minimal charcoal-black dark palette with amber highlights. |
+| `ristretto` | dark | omarchy | Espresso-toned warm dark palette with coral accents. |
+| `catppuccin-latte` | light | omarchy | Soft pastel light palette (Catppuccin Latte). |
+| `flexoki-light` | light | omarchy | Warm ink-on-paper light palette. |
 
 The user's choice is a Theme Preference: one of the ids above or `"system"`.
 
@@ -27,7 +37,7 @@ Pick one:
 @import "pelen/themes/themes.css";
 ```
 
-Each theme is scoped by `[data-theme="…"]`, so you can nest themes. The docs site uses this to render every component preview in all three themes side by side.
+Each theme is scoped by `[data-theme="…"]`, so you can nest themes. The docs site uses this to render component previews across all built-in themes side by side.
 
 ## Semantic Tokens
 
@@ -86,11 +96,11 @@ In SolidJS, `createTheme()` from `pelen/ui` wraps the same runtime with signals,
 
 ## Metadata
 
-- `THEME_IDS`: `["tokyo-night", "rose-pine", "light"]`
-- `THEMES`: id, label, scheme, and three swatch colors per theme (handy for pickers)
-- `PALETTES`: every resolved color per theme
+- `THEME_IDS`: `["tokyo-night", "rose-pine", "light", "catppuccin", "gruvbox", "kanagawa", "everforest", "nord", "osaka-jade", "matte-black", "ristretto", "catppuccin-latte", "flexoki-light"]`
+- `THEMES`: id, label, scheme, optional `group` (`"core"` | `"omarchy"` | `"editorial"`), and three swatch colors per theme (handy for pickers)
+- `PALETTES`: every resolved color, chart palette, and optional `group`/`radius` per theme
 - `SEMANTIC_TOKENS`, `CHART_TOKENS`: token name lists
-- `TYPOGRAPHY`: `--radius` (`0.625rem`) plus the Plus Jakarta Sans and JetBrains Mono font stacks
+- `TYPOGRAPHY`: `--radius` (`0.625rem`) plus the Plus Jakarta Sans, JetBrains Mono, and Newsreader font stacks
 
 ## Rules of thumb
 

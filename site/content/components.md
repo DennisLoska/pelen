@@ -1,6 +1,6 @@
 # Components
 
-`pelen/ui` is an accessible SolidJS 1.9 component kit built on `@kobalte/core` and Tailwind v4. Every component uses `pelen/themes` Semantic Tokens, so it looks right in Tokyo Night, Rosé Pine, and Light without extra CSS.
+`pelen/ui` is an accessible SolidJS 1.9 component kit built on `@kobalte/core` and Tailwind v4. Every component uses `pelen/themes` Semantic Tokens, so it looks right across all 13 built-in `pelen/themes` palettes without extra CSS.
 
 ## Install
 
@@ -65,4 +65,4 @@ export function WorkspaceApp() {
 - Mount `<Toaster />` once near the root.
 - Style custom elements with Semantic Token utilities (`bg-card`, `text-muted-foreground`) and merge classes with `cn()`.
 
-Each component page shows a live preview, the same preview in all three themes, copyable usage code, and a props table extracted from the TypeScript source.
+Each component page shows a live preview, expandable theme previews across all built-in `pelen/themes` palettes, copyable usage code, and a props table extracted from the TypeScript source.

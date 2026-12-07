@@ -8,7 +8,7 @@
 | --- | --- |
 | `pelen` | Package map, installation, optional peers, Tailwind v4 setup, and full-stack composition rules. |
 | `pelen-themes` | Palettes, Semantic and Chart Tokens, the Tailwind v4 bridge, and the pre-paint script. |
-| `pelen-ai` | The router builder, provider ladders, cooldown stores, structured output, and migrating from `kerf`. |
+| `pelen-ai` | The router builder, provider ladders, cooldown stores, and structured output. |
 | `pelen-chat` | Chat Protocol v1, `createChatHandler`, `ChatSessionStore`, `createAiSettingsHandler`, and transports. |
 | `pelen-ui` | `AppShell`, `ChatLauncher` + `ChatSidebar`, `ChatPanel`, `AiSettingsPanel`, and every primitive. |
 
