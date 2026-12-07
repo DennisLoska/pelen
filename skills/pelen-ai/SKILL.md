@@ -80,7 +80,7 @@ const structured = await router.completeObject({
   schema: {
     name: "status_check",
     jsonSchema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] },
-    validate: (v): { ok: boolean } => {
+    validate: (v: unknown): { ok: boolean } => {
       if (typeof v !== "object" || v === null || typeof (v as { ok?: unknown }).ok !== "boolean") {
         throw new Error("Expected { ok: boolean }");
       }
@@ -89,6 +89,8 @@ const structured = await router.completeObject({
   },
 });
 const status = await router.status(); // includes observed rateLimits and usage budget status
+const cost = estimateUsageCostUsd("gpt-4o-mini", 1_000, 500, DEFAULT_MODEL_PRICING);
+const budgetCheck = evaluateProviderBudget(budget, "openai", cost, cost);
 const rateLimits = parseRateLimitHeaders(new Headers());
 ```
 
@@ -126,11 +128,15 @@ const renderChart = defineTool({
   },
   jsonSchema: { type: "object", properties: { title: { type: "string" } }, required: ["title"] },
   execute: ({ title }) =>
-    toolMediaResult({ media: [{ kind: "image", url: `/charts/${encodeURIComponent(title)}.png`, alt: title }] }),
+    toolMediaResult(
+      { title },
+      [{ kind: "image", url: `/charts/${encodeURIComponent(title)}.png`, alt: title }],
+      `Rendered ${title}`,
+    ),
 });
 
 const prompt = parsePromptMarkdown("---\nname: analyst\n---\nYou assist {{team}}.");
-const systemText = renderPromptTemplate(prompt, { team: "ops" });
+const systemText = renderPromptTemplate(prompt.body, { team: "ops" });
 
 const analystAgent = defineAgent({
   name: "analyst",

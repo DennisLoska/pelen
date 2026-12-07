@@ -32,9 +32,9 @@ All 10 Chat Event `type` variants:
 2. `status` — `{ type: "status", phase, label? }`
 3. `delta` — `{ type: "delta", text }`
 4. `reasoning` — `{ type: "reasoning", text }`
-5. `tool_call` — `{ type: "tool_call", id, name, args, label? }`
+5. `tool_call` — `{ type: "tool_call", id, name, args, activityLabel? }`
 6. `tool_result` — `{ type: "tool_result", id, ok, summary?, result? }`
-7. `media` — `{ type: "media", media: MediaPart[] }` (`kind: "image" | "video" | "audio"`, validated `url`, optional `alt`, `title`, `mimeType`, `width`, `height`, `durationSec`)
+7. `media` — `{ type: "media", media: MediaPart }` (`type: "media"`, `kind: "image" | "video" | "audio"`, validated `url`, optional `id`, `alt`, `title`, `mimeType`, `poster`, `width`, `height`, `durationSec`, `meta`)
 8. `done` — `{ type: "done", finishReason, route?, usage? }`
 9. `aborted` — `{ type: "aborted" }`
 10. `error` — `{ type: "error", code, message, retryable }`
@@ -131,18 +131,21 @@ export const handleSessions = createChatSessionsHandler({ store, authorize });
 
 // Local-dev only; persist overrides per authenticated principal in your DB in production.
 const devOverrides = new Map<string, { provider: string; model: string }>();
-const aiSettingsService = createAiSettingsService<AuthPrincipal>({
+const aiSettingsOptions = {
   router,
-  getOverride: (ctx) => devOverrides.get(ctx.userId) ?? null,
-  setOverride: (ctx, next) => {
+  getOverride: (ctx: AuthPrincipal) => devOverrides.get(ctx.userId) ?? null,
+  setOverride: (ctx: AuthPrincipal, next: { provider: string; model: string } | null) => {
     if (next === null) devOverrides.delete(ctx.userId);
     else devOverrides.set(ctx.userId, next);
   },
-  quickPicks: [{ id: "fast", label: "Fast", provider: "openai", model: "gpt-4o-mini", capabilities: ["tools"] }],
-});
+  quickPicks: [{ id: "fast", label: "Fast", provider: "openai", model: "gpt-4o-mini", capabilities: ["tools" as const] }],
+};
 
-export const handleAiSettings = createAiSettingsHandler({
-  service: aiSettingsService,
+// Transport-neutral service (pass `{ service: aiSettingsService }` to `createAiSettingsTrpcRouter`):
+export const aiSettingsService = createAiSettingsService<AuthPrincipal>(aiSettingsOptions);
+
+export const handleAiSettings = createAiSettingsHandler<AuthPrincipal>({
+  ...aiSettingsOptions,
   authorize: async (req) => {
     const user = await verifySessionCookie(req);
     return user && user.role === "admin" ? { userId: user.id } : null;

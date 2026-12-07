@@ -95,7 +95,7 @@ Built-in themes and tokens:
 - `CHART_TOKENS`: categorical series `--chart-0` through `--chart-7`.
 - `SYNTAX_TOKENS` (`--syn-*`): `--syn-bg`, `--syn-fg`, `--syn-comment`, `--syn-keyword`, `--syn-string`, `--syn-number`, `--syn-function`, `--syn-type`, `--syn-operator`, `--syn-punctuation`, `--syn-tag`, `--syn-attr`, `--syn-diff-add`, `--syn-diff-del`.
 - Elevation & motion CSS variables: `--elevation-sm`, `--elevation-md`, `--elevation-lg`, `--shadow-sm`, `--shadow-md`, `--shadow-lg`, `--ease-out-expo`, `--duration-fast` (`120ms`), `--duration-normal` (`200ms`), `--duration-slow` (`320ms`).
-- `TYPOGRAPHY`: `--radius` (`0.625rem` default; editorial palettes may override) and font stacks (`fontSans`, `fontMono`, `fontSerif`).
+- `TYPOGRAPHY`: `radius` (`0.625rem` default, emitted as `--radius`; editorial palettes may override) and font stacks (`fontSans`, `fontMono`, `fontSerif`).
 
 ## Composition rules
 

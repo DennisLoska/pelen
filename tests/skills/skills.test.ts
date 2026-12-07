@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { PELEN_SKILLS, getSkill, listSkills } from "../../src/skills/index.js";
 import { THEME_IDS } from "../../src/themes/index.js";
@@ -188,6 +189,132 @@ describe("packaged skills", () => {
       expect(glossary, `GLOSSARY.md missing theme "${themeId}"`).toContain(`\`${themeId}\``);
     }
     expect(glossary, "GLOSSARY.md has stale 13 built-in count").not.toMatch(/\b13\s+built-in\b/i);
+
+    const usageLedgerSection = glossary.slice(
+      glossary.indexOf("### Usage Ledger"),
+      glossary.indexOf("### Budget Policy"),
+    );
+    expect(usageLedgerSection).toContain("`UsageRecord`");
+    expect(usageLedgerSection).not.toMatch(/recording[^.]*Provider Rate Limits/);
+
+    const agentDefSection = glossary.slice(
+      glossary.indexOf("### Agent Definition"),
+      glossary.indexOf("### Sequence Card"),
+    );
+    expect(agentDefSection).toContain("`AgentDefinition`");
+
+    const rpcRouterSection = glossary.slice(
+      glossary.indexOf("### RPC Router"),
+      glossary.indexOf("### RPC Fetch Handler"),
+    );
+    expect(rpcRouterSection).toContain("`PelenRouter`");
+  });
+
+  it("documents exact protocol event shapes and UI prop requirements in prose", () => {
+    const chatSkill = readFileSync(resolve(repoRoot, "skills/pelen-chat/SKILL.md"), "utf8");
+    expect(chatSkill).toContain('{ type: "tool_call", id, name, args, activityLabel? }');
+    expect(chatSkill).toContain('{ type: "media", media: MediaPart }');
+    expect(chatSkill).not.toContain('{ type: "media", media: MediaPart[] }');
+
+    const uiSkill = readFileSync(resolve(repoRoot, "skills/pelen-ui/SKILL.md"), "utf8");
+    expect(uiSkill).toContain("`IconButton` (requires `label`");
+    expect(uiSkill).toContain("ComposerVoice");
+  });
+
+  it("typechecks every fenced ts/tsx snippet across all skills against built public types", () => {
+    const pkgJson = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8")) as {
+      exports: Record<string, string | { types?: string }>;
+    };
+    const paths: Record<string, string[]> = {};
+    for (const [key, value] of Object.entries(pkgJson.exports)) {
+      if (typeof value === "object" && value.types) {
+        const specifier = key === "." ? "pelen" : `pelen/${key.slice(2)}`;
+        paths[specifier] = [resolve(repoRoot, value.types)];
+      }
+    }
+
+    const virtualFiles = new Map<string, string>();
+    const roots: string[] = [];
+
+    for (const skill of PELEN_SKILLS) {
+      const md = readFileSync(resolve(repoRoot, skill.path), "utf8");
+      const byLang = new Map<"ts" | "tsx", { imports: string[]; bodies: string[] }>();
+      const fenceRe = /```(ts|tsx)\n([\s\S]*?)```/g;
+      for (const match of md.matchAll(fenceRe)) {
+        const lang = match[1] as "ts" | "tsx";
+        const raw = match[2] ?? "";
+        const entry = byLang.get(lang) ?? { imports: [], bodies: [] };
+        const lines = raw.split("\n");
+        let idx = 0;
+        while (idx < lines.length) {
+          const line = lines[idx] ?? "";
+          if (/^import\b/.test(line)) {
+            const stmt = [line];
+            while (!stmt[stmt.length - 1]!.includes(";") && idx + 1 < lines.length) {
+              idx += 1;
+              stmt.push(lines[idx]!);
+            }
+            entry.imports.push(stmt.join("\n"));
+          } else {
+            entry.bodies.push(line);
+          }
+          idx += 1;
+        }
+        byLang.set(lang, entry);
+      }
+
+      for (const [lang, { imports, bodies }] of byLang) {
+        const fileName = resolve(repoRoot, `__skill_check_${skill.name}.${lang}`);
+        const source = [...imports, "", ...bodies, "", "export {};"].join("\n");
+        virtualFiles.set(fileName, source);
+        roots.push(fileName);
+      }
+    }
+
+    const compilerOptions: ts.CompilerOptions = {
+      target: ts.ScriptTarget.ES2023,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      lib: ["lib.es2023.d.ts", "lib.dom.d.ts"],
+      types: ["node"],
+      jsx: ts.JsxEmit.Preserve,
+      jsxImportSource: "solid-js",
+      strict: true,
+      noEmit: true,
+      skipLibCheck: true,
+      paths,
+    };
+
+    const host = ts.createCompilerHost(compilerOptions);
+    const origGetSourceFile = host.getSourceFile.bind(host);
+    const origFileExists = host.fileExists.bind(host);
+    const origReadFile = host.readFile.bind(host);
+    host.getSourceFile = (fileName, languageVersion, onError) => {
+      const content = virtualFiles.get(resolve(fileName));
+      if (content !== undefined) {
+        return ts.createSourceFile(fileName, content, languageVersion, true);
+      }
+      return origGetSourceFile(fileName, languageVersion, onError);
+    };
+    host.fileExists = (fileName) => virtualFiles.has(resolve(fileName)) || origFileExists(fileName);
+    host.readFile = (fileName) => virtualFiles.get(resolve(fileName)) ?? origReadFile(fileName);
+
+    const program = ts.createProgram(roots, compilerOptions, host);
+    const errors: string[] = [];
+    for (const root of roots) {
+      const sf = program.getSourceFile(root);
+      if (!sf) continue;
+      for (const diag of ts.getPreEmitDiagnostics(program, sf)) {
+        const msg = ts.flattenDiagnosticMessageText(diag.messageText, " ");
+        const loc =
+          diag.file && diag.start !== undefined
+            ? `:${diag.file.getLineAndCharacterOfPosition(diag.start).line + 1}`
+            : "";
+        errors.push(`${root}${loc} TS${diag.code}: ${msg}`);
+      }
+    }
+
+    expect(errors).toEqual([]);
   });
 
   it("looks up a skill by name", () => {

@@ -372,7 +372,7 @@ _Considered_: Telemetry adapter, metrics client, system stream client.
 
 ### Usage Ledger
 
-The database-agnostic interface (`UsageLedger`, with in-memory default `memoryUsageLedger`) recording per-provider token counts, estimated spend, and observed Provider Rate Limits.
+The database-agnostic interface (`UsageLedger`, with in-memory default `memoryUsageLedger`) recording per-provider token counts and estimated spend (`UsageRecord`). Provider Rate Limits are tracked separately by the `Router`.
 
 _Considered_: Cost tracker, spend store, billing ledger.
 
@@ -408,7 +408,7 @@ _Considered_: Safety filter, content middleware, policy hook.
 
 ### Agent Definition
 
-A declarative server-side bundle (`defineAgent`) combining a Prompt Template, typed tools (`defineTool`), Guardrails, and routing preferences.
+A declarative server-side bundle (`AgentDefinition`, created via `defineAgent`) combining a Prompt Template, typed tools (`defineTool`), Guardrails, and routing preferences.
 
 _Considered_: Assistant config, agent blueprint, workflow spec.
 
@@ -426,7 +426,7 @@ _Considered_: Icon registry, icon manifest, glyph list.
 
 ### RPC Router
 
-A typed tRPC v11 procedure router exported or composed via `pelen/rpc/server` (`createPelenRouter`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, `createSystemTrpcRouter`) that dispatches typed client calls to Pelen services. Distinct from `pelen/ai`'s LLM `Router`.
+A typed tRPC v11 procedure router (`PelenRouter`, composed via `createPelenRouter`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, and `createSystemTrpcRouter` in `pelen/rpc/server`) that dispatches typed client calls to Pelen services. Distinct from `pelen/ai`'s LLM `Router`.
 
 _Considered_: tRPC router, API router, procedure tree.
 

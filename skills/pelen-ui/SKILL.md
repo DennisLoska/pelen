@@ -30,7 +30,7 @@ Import the Tailwind v4 bridges in your app CSS:
 
 ### 25 UI Primitives & 68 Icons
 
-- Actions & status: `Button`, `IconButton` (requires `aria-label`), `Badge`, `Alert`, `EmptyState`, `Skeleton`, `Spinner`, `Separator`, `Kbd`, `Toast` (`Toaster` + `toast`).
+- Actions & status: `Button`, `IconButton` (requires `label`, rendered as `aria-label`), `Badge`, `Alert`, `EmptyState`, `Skeleton`, `Spinner`, `Separator`, `Kbd`, `Toast` (`Toaster` + `toast`).
 - Forms: `Input`, `Textarea`, `Label`, `Field`, `Select`, `Switch`, `Checkbox`.
 - Surfaces & overlays: `Card` (`CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter`), `Tabs` (`TabsList`, `TabsTrigger`, `TabsContent`), `Table` (`TableHeader`, `TableBody`, `TableRow`, `TableHead`, `TableCell`, `TableCaption`), `Dialog`, `Sheet`, `Popover`, `DropdownMenu` (including checkbox/radio/group items), `Tooltip`.
 - Icons (`68` built-in geometric SolidJS icons): import named icons (`IconCpu`, `IconSparkles`, `IconMic`, etc.), inspect `ICON_CATALOG` (name, category, tags, component), or author custom icons with `createIcon`.
@@ -73,7 +73,7 @@ export function WorkspaceApp() {
   const chat = createPelenChat({ transport: sseTransport({ url: "/api/chat" }) });
   const voice = createVoiceRecorder({ onAudio: (blob) => console.log("audio", blob.size) });
   const telemetry = createSystemTelemetry({
-    client: sseSystemTelemetryClient("/api/system/stream", { snapshotUrl: "/api/system" }),
+    client: sseSystemTelemetryClient("/api/system/stream", { snapshotEndpoint: "/api/system" }),
   });
 
   return (
@@ -113,7 +113,20 @@ export function WorkspaceApp() {
 
       <ChatLauncher open={chatOpen()} onOpen={() => setChatOpen(true)} />
       <ChatSidebar open={chatOpen()} onClose={() => setChatOpen(false)} title="Assistant" expandHref="/chat">
-        <ChatPanel chat={chat} variant="drawer" composer={{ voice, placeholder: "Ask anything..." }} />
+        <ChatPanel
+          chat={chat}
+          variant="drawer"
+          composer={{
+            voice: {
+              state: voice.state(),
+              elapsedMs: voice.elapsedMs(),
+              levels: voice.levels(),
+              onToggle: () => void voice.toggle(),
+              onCancel: () => voice.cancel(),
+            },
+            placeholder: "Ask anything...",
+          }}
+        />
       </ChatSidebar>
       <Toaster />
     </>
@@ -127,7 +140,7 @@ export function WorkspaceApp() {
 - Hide `<ChatLauncher hidden={isFullChatRoute()} ... />` on dedicated full-page chat routes.
 - Pass your router's link component via `link` (`ShellLink`) on `<AppShell>` and `<ChatSidebar>` for client-side navigation.
 - Mount `<Toaster />` once near the root when calling `toast(...)`.
-- Wire `createVoiceRecorder()` into `<ChatComposer>` (via `ChatPanel`'s `composer.voice` prop) and pass `client` (e.g. `trpcAiSettingsClient`) or `endpoint` to `<AiSettingsPanel>`.
+- Adapt `createVoiceRecorder()` into a `ComposerVoice` object (`{ state: voice.state(), elapsedMs: voice.elapsedMs(), levels: voice.levels(), onToggle: () => void voice.toggle(), onCancel: () => voice.cancel() }`) for `<ChatComposer>` / `<ChatPanel>`'s `composer.voice` prop, and pass `client` (e.g. `trpcAiSettingsClient`) or `endpoint` to `<AiSettingsPanel>`.
 - Share one `createSystemTelemetry(...)` controller across `<SystemStatusStrip>`, `<CpuCard>`, `<GpuCard>`, `<RamCard>`, and `<DiskCard>` so the page holds a single SSE/tRPC stream.
 
 ## Anti-patterns
