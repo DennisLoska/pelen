@@ -48,6 +48,11 @@ const CAPABILITY_LABELS: Record<AiCapabilityTag, string> = {
   json: "JSON",
 };
 
+interface ActivePickRef {
+  id: string;
+  occurrence: number;
+}
+
 function isSameModel(
   a: AiModelOverride | null,
   b: { provider: string; model: string } | null,
@@ -55,12 +60,46 @@ function isSameModel(
   return a !== null && b !== null && a.provider === b.provider && a.model === b.model;
 }
 
+function getPickRefAt(picks: readonly AiQuickPick[], index: number, id: string): ActivePickRef {
+  let occurrence = 0;
+  for (let i = 0; i < index; i += 1) {
+    if (picks[i]?.id === id) {
+      occurrence += 1;
+    }
+  }
+  return { id, occurrence };
+}
+
+function findPickIndexByRef(
+  picks: readonly AiQuickPick[],
+  ref: ActivePickRef,
+  selection: AiModelOverride,
+): number {
+  let seen = 0;
+  let firstMatchingId = -1;
+  for (let i = 0; i < picks.length; i += 1) {
+    const pick = picks[i];
+    if (!pick || pick.id !== ref.id) {
+      continue;
+    }
+    const matches = isSameModel(selection, pick);
+    if (firstMatchingId === -1 && matches) {
+      firstMatchingId = i;
+    }
+    if (seen === ref.occurrence && matches) {
+      return i;
+    }
+    seen += 1;
+  }
+  return firstMatchingId;
+}
+
 /** Lothendil-inspired model selector combining curated Quick Picks with a searchable Catalog. */
 export function ModelPicker(props: ModelPickerProps): JSX.Element {
   const [selected, setSelected] = createSignal<AiModelOverride | null>(
     props.current ? { provider: props.current.provider, model: props.current.model } : null,
   );
-  const [activePickIndex, setActivePickIndex] = createSignal<number | null>(null);
+  const [activePickRef, setActivePickRef] = createSignal<ActivePickRef | null>(null);
   const [query, setQuery] = createSignal("");
   const searchId = createUniqueId();
   let quickPicksGroupRef: HTMLDivElement | undefined;
@@ -74,7 +113,7 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
       currentKey,
       () => {
         const current = props.current;
-        setActivePickIndex(null);
+        setActivePickRef(null);
         setSelected(current ? { provider: current.provider, model: current.model } : null);
       },
       { defer: true },
@@ -86,11 +125,11 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
     if (!currentSelection) {
       return -1;
     }
-    const idx = activePickIndex();
-    if (idx !== null && idx >= 0 && idx < props.quickPicks.length) {
-      const activePick = props.quickPicks[idx];
-      if (activePick && isSameModel(currentSelection, activePick)) {
-        return idx;
+    const active = activePickRef();
+    if (active) {
+      const refIndex = findPickIndexByRef(props.quickPicks, active, currentSelection);
+      if (refIndex >= 0) {
+        return refIndex;
       }
     }
     return props.quickPicks.findIndex((pick) => isSameModel(currentSelection, pick));
@@ -111,7 +150,7 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
     if (!nextPick) {
       return;
     }
-    setActivePickIndex(wrapped);
+    setActivePickRef(getPickRefAt(props.quickPicks, wrapped, nextPick.id));
     setSelected({ provider: nextPick.provider, model: nextPick.model });
     quickPicksGroupRef?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[wrapped]?.focus();
   };
@@ -197,7 +236,7 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
                     aria-checked={isSelected() ? "true" : "false"}
                     tabIndex={index() === focusableQuickPickIndex() ? 0 : -1}
                     onClick={() => {
-                      setActivePickIndex(index());
+                      setActivePickRef(getPickRefAt(props.quickPicks, index(), pick.id));
                       setSelected({ provider: pick.provider, model: pick.model });
                     }}
                     onKeyDown={(event) => handleQuickPickKeyDown(index(), event)}
@@ -269,7 +308,7 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
                       type="button"
                       aria-pressed={isSelected() ? "true" : "false"}
                       onClick={() => {
-                        setActivePickIndex(null);
+                        setActivePickRef(null);
                         setSelected({ provider: item.provider, model: item.model });
                       }}
                       class={cn(

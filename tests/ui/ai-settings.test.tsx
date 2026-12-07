@@ -1208,4 +1208,60 @@ describe("ModelPicker draft preservation and keyboard navigation", () => {
     expect(radios[0]).toHaveAttribute("aria-checked", "false");
     expect(radios[0]).toHaveAttribute("tabindex", "-1");
   });
+
+  it("keeps the selected quick pick checked and focusable when shared-model quick picks are reordered", async () => {
+    const user = userEvent.setup();
+    const pickA = { id: "fast-default", label: "Fast Default", provider: "openai", model: "gpt-x" };
+    const pickB = { id: "coding-alias", label: "Coding Alias", provider: "openai", model: "gpt-x" };
+    const [quickPicks, setQuickPicks] = createSignal([pickA, pickB]);
+
+    render(() => (
+      <ModelPicker
+        catalog={defaultsSnapshot.catalog}
+        quickPicks={quickPicks()}
+        current={{ provider: "openai", model: "gpt-x" }}
+        source="override"
+        onSave={vi.fn()}
+        onReset={vi.fn()}
+      />
+    ));
+
+    const group = screen.getByRole("radiogroup", { name: "Quick picks" });
+    const cardA = within(group).getByText("Fast Default").closest('[role="radio"]') as HTMLElement;
+    const cardB = within(group).getByText("Coding Alias").closest('[role="radio"]') as HTMLElement;
+
+    await user.click(cardB);
+    expect(cardB).toHaveAttribute("aria-checked", "true");
+    expect(cardB).toHaveAttribute("tabindex", "0");
+    expect(cardA).toHaveAttribute("aria-checked", "false");
+    expect(cardA).toHaveAttribute("tabindex", "-1");
+
+    // Reorder [A, B] -> [B, A]
+    setQuickPicks([pickB, pickA]);
+
+    const reorderedB = within(group).getByText("Coding Alias").closest('[role="radio"]') as HTMLElement;
+    const reorderedA = within(group).getByText("Fast Default").closest('[role="radio"]') as HTMLElement;
+    expect(reorderedB).toHaveAttribute("aria-checked", "true");
+    expect(reorderedB).toHaveAttribute("tabindex", "0");
+    expect(reorderedA).toHaveAttribute("aria-checked", "false");
+    expect(reorderedA).toHaveAttribute("tabindex", "-1");
+
+    // Removing the active pick id falls back to the first pick matching the selected model
+    setQuickPicks([pickA]);
+    const remainingA = within(group).getByText("Fast Default").closest('[role="radio"]') as HTMLElement;
+    expect(remainingA).toHaveAttribute("aria-checked", "true");
+    expect(remainingA).toHaveAttribute("tabindex", "0");
+
+    // Duplicate IDs stay disambiguated by occurrence and fall back to the first matching ID if count shrinks
+    const dup0 = { id: "dup", label: "Dup First", provider: "openai", model: "gpt-x" };
+    const dup1 = { id: "dup", label: "Dup Second", provider: "openai", model: "gpt-x" };
+    setQuickPicks([pickA, dup0, dup1]);
+    await user.click(within(group).getByText("Dup Second").closest('[role="radio"]') as HTMLElement);
+    expect(within(group).getByText("Dup Second").closest('[role="radio"]')).toHaveAttribute("aria-checked", "true");
+
+    setQuickPicks([pickA, dup0]);
+    expect(within(group).getByText("Dup First").closest('[role="radio"]')).toHaveAttribute("aria-checked", "true");
+    expect(within(group).getByText("Dup First").closest('[role="radio"]')).toHaveAttribute("tabindex", "0");
+    expect(within(group).getByText("Fast Default").closest('[role="radio"]')).toHaveAttribute("aria-checked", "false");
+  });
 });
