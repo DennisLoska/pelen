@@ -82,6 +82,7 @@ export const toast: ToastFn = Object.assign(
     kobalteToaster.show((toastProps) => (
       <KobalteToast
         toastId={toastProps.toastId}
+        data-toast-id={toastProps.toastId}
         duration={opts.duration}
         class={toastVariants({ variant: opts.variant })}
       >

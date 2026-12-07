@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { onCleanup } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Button, Toaster, toast } from "../../src/ui/index.js";
 import {
@@ -15,7 +16,63 @@ function trackToast(opts: Parameters<typeof toast>[0]): number {
   return id;
 }
 
+interface TrackedObserver {
+  instance: MutationObserver;
+  disconnect: ReturnType<typeof vi.fn>;
+}
+
+function spyMutationObservers(): {
+  observers: TrackedObserver[];
+  restore: () => void;
+} {
+  const OriginalMutationObserver = globalThis.MutationObserver;
+  const observers: TrackedObserver[] = [];
+
+  class TrackingMutationObserver extends OriginalMutationObserver {
+    constructor(callback: MutationCallback) {
+      super(callback);
+      const originalDisconnect = this.disconnect.bind(this);
+      const disconnect = vi.fn(() => {
+        originalDisconnect();
+      });
+      this.disconnect = disconnect;
+      observers.push({ instance: this, disconnect });
+    }
+  }
+
+  vi.stubGlobal("MutationObserver", TrackingMutationObserver);
+
+  return {
+    observers,
+    restore: () => {
+      vi.stubGlobal("MutationObserver", OriginalMutationObserver);
+    },
+  };
+}
+
+function useTrackedPreviewToast(): (opts: Parameters<typeof toast>[0]) => number {
+  const theme = usePreviewTheme();
+  const pendingCleanups = new Map<number, () => void>();
+  onCleanup(() => {
+    for (const cancel of Array.from(pendingCleanups.values())) cancel();
+    pendingCleanups.clear();
+  });
+  return (opts) => {
+    const id = trackToast(opts);
+    if (theme) {
+      let settled = false;
+      const cancel = scopeNextToastTheme(id, theme, () => {
+        settled = true;
+        pendingCleanups.delete(id);
+      });
+      if (!settled) pendingCleanups.set(id, cancel);
+    }
+    return id;
+  };
+}
+
 afterEach(async () => {
+  vi.unstubAllGlobals();
   while (toastIds.length > 0) {
     const id = toastIds.pop();
     if (id !== undefined) toast.dismiss(id);
@@ -29,12 +86,12 @@ describe("ThemeStrip toast theme scoping", () => {
   it("scopes concurrent toasts from Tokyo Night, Rosé Pine, and Light tiles without theming the outer region or unrelated toasts", async () => {
     function SavePreview() {
       const theme = usePreviewTheme();
+      const showToast = useTrackedPreviewToast();
       const label = theme ? `Save ${theme}` : "Save global";
       return (
         <Button
           onClick={() => {
-            scopeNextToastTheme(theme);
-            trackToast({ title: `Saved (${theme ?? "global"})`, variant: "success" });
+            showToast({ title: `Saved (${theme ?? "global"})`, variant: "success" });
           }}
         >
           {label}
@@ -90,73 +147,228 @@ describe("ThemeStrip toast theme scoping", () => {
     expect(globalItem).not.toHaveAttribute("data-theme");
   });
 
-  it("disconnects its MutationObserver on cleanup or microtask expiry without leaking onto later toasts", async () => {
-    const disconnectSpy = vi.spyOn(MutationObserver.prototype, "disconnect");
-    render(() => <Toaster />);
-
-    const cancel = scopeNextToastTheme("rose-pine");
-    cancel();
-
-    expect(disconnectSpy).toHaveBeenCalled();
-    disconnectSpy.mockClear();
-
-    // Expire without triggering any toast.
-    scopeNextToastTheme("tokyo-night");
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(disconnectSpy).toHaveBeenCalled();
-
-    // A later unrelated global toast must NOT inherit the expired scope.
-    trackToast({ title: "Later global toast" });
-    const later = (await screen.findByText("Later global toast")).closest('li[role="status"]');
-    expect(later).not.toHaveAttribute("data-theme");
-
-    disconnectSpy.mockRestore();
-  });
-
-  it("preserves already-rendered toast themes when another tile triggers a toast later, and cleans up on unmount", async () => {
-    const disconnectSpy = vi.spyOn(MutationObserver.prototype, "disconnect");
-
-    function ScopedPreview() {
+  it("preserves the originating tile theme for toasts queued behind Toaster's limit={5} until earlier toasts are dismissed", async () => {
+    function SavePreview() {
       const theme = usePreviewTheme();
+      const showToast = useTrackedPreviewToast();
       return (
         <Button
           onClick={() => {
-            scopeNextToastTheme(theme);
-            trackToast({ title: `Toast ${theme ?? "global"}` });
+            showToast({ title: `Queued (${theme ?? "global"})`, variant: "info" });
           }}
         >
-          Trigger {theme ?? "global"}
+          Queue {theme ?? "global"}
         </Button>
       );
     }
 
-    const { unmount } = render(() => (
+    render(() => (
       <>
-        <ThemeStrip preview={ScopedPreview} />
+        <ThemeStrip preview={SavePreview} />
         <Toaster />
       </>
     ));
 
-    fireEvent.click(screen.getByRole("button", { name: "Trigger tokyo-night" }));
-    const tokyo = (await screen.findByText("Toast tokyo-night")).closest('li[role="status"]') as HTMLElement;
-    await waitFor(() => expect(tokyo).toHaveAttribute("data-theme", "tokyo-night"));
+    // Saturate Toaster's default limit={5} with visible global toasts.
+    const visibleIds: number[] = [];
+    for (let i = 1; i <= 5; i += 1) {
+      visibleIds.push(trackToast({ title: `Visible ${i}` }));
+    }
 
-    fireEvent.click(screen.getByRole("button", { name: "Trigger light" }));
-    const light = (await screen.findByText("Toast light")).closest('li[role="status"]') as HTMLElement;
-    await waitFor(() => expect(light).toHaveAttribute("data-theme", "light"));
+    const region = await screen.findByRole("region");
+    await waitFor(() => {
+      expect(region.querySelectorAll('li[role="status"]')).toHaveLength(5);
+    });
 
-    // Earlier toast remains in Tokyo Night while the new toast uses Light.
-    expect(tokyo).toHaveAttribute("data-theme", "tokyo-night");
-    expect(tokyo).toHaveClass("dark");
-    expect(tokyo.style.colorScheme).toBe("dark");
-    expect(light).not.toHaveClass("dark");
-    expect(light.style.colorScheme).toBe("light");
+    // Trigger 6th and 7th toasts from Light and Rosé Pine tiles while queue is full.
+    fireEvent.click(screen.getByRole("button", { name: "Queue light" }));
+    fireEvent.click(screen.getByRole("button", { name: "Queue rose-pine" }));
 
-    disconnectSpy.mockClear();
-    unmount();
-    expect(disconnectSpy).toHaveBeenCalled();
-    disconnectSpy.mockRestore();
+    // Let microtasks and a macrotask drain so any short-lived expiry would have triggered.
+    await Promise.resolve();
+    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(screen.queryByText("Queued (light)")).not.toBeInTheDocument();
+    expect(screen.queryByText("Queued (rose-pine)")).not.toBeInTheDocument();
+
+    // Dismiss the first visible toast so the 6th (Light) toast renders.
+    toast.dismiss(visibleIds[0]!);
+    const lightItem = (await screen.findByText("Queued (light)")).closest(
+      'li[role="status"]',
+    ) as HTMLElement;
+    await waitFor(() => {
+      expect(lightItem).toHaveAttribute("data-theme", "light");
+    });
+    expect(lightItem).not.toHaveClass("dark");
+    expect(lightItem.style.colorScheme).toBe("light");
+    expect(lightItem).toHaveAttribute("data-toast-id");
+
+    // Dismiss the second visible toast so the 7th (Rosé Pine) toast renders.
+    toast.dismiss(visibleIds[1]!);
+    const roseItem = (await screen.findByText("Queued (rose-pine)")).closest(
+      'li[role="status"]',
+    ) as HTMLElement;
+    await waitFor(() => {
+      expect(roseItem).toHaveAttribute("data-theme", "rose-pine");
+    });
+    expect(roseItem).toHaveClass("dark");
+    expect(roseItem.style.colorScheme).toBe("dark");
+
+    // Remaining global toasts stay unthemed.
+    const visible3 = screen.getByText("Visible 3").closest('li[role="status"]') as HTMLElement;
+    expect(visible3).not.toHaveAttribute("data-theme");
+  });
+
+  it("disconnects its pending toast MutationObserver on manual cancel without leaking onto later renders", async () => {
+    const { observers, restore } = spyMutationObservers();
+    try {
+      render(() => <Toaster />);
+
+      // Fill the 5 visible toast slots so the next toast stays queued.
+      const visibleIds: number[] = [];
+      for (let i = 1; i <= 5; i += 1) {
+        visibleIds.push(trackToast({ title: `Slot ${i}` }));
+      }
+      const region = await screen.findByRole("region");
+      await waitFor(() => {
+        expect(region.querySelectorAll('li[role="status"]')).toHaveLength(5);
+      });
+
+      const observersBefore = observers.length;
+      const queuedId = trackToast({ title: "Cancelled queued toast" });
+      const cancel = scopeNextToastTheme(queuedId, "rose-pine");
+
+      expect(observers).toHaveLength(observersBefore + 1);
+      const toastObserver = observers[observersBefore]!;
+      expect(toastObserver.disconnect).not.toHaveBeenCalled();
+
+      cancel();
+      expect(toastObserver.disconnect).toHaveBeenCalledTimes(1);
+
+      // Once a slot frees up and the toast renders, it must NOT inherit the cancelled scope.
+      toast.dismiss(visibleIds[0]!);
+      const rendered = (await screen.findByText("Cancelled queued toast")).closest(
+        'li[role="status"]',
+      ) as HTMLElement;
+      await Promise.resolve();
+      expect(rendered).not.toHaveAttribute("data-theme");
+    } finally {
+      restore();
+    }
+  });
+
+  it("preserves already-rendered toast themes when another tile triggers a toast later, and disconnects the pending toast MutationObserver specifically on unmount", async () => {
+    const { observers, restore } = spyMutationObservers();
+    try {
+      function ScopedPreview() {
+        const theme = usePreviewTheme();
+        const showToast = useTrackedPreviewToast();
+        return (
+          <Button
+            onClick={() => {
+              showToast({ title: `Toast ${theme ?? "global"}` });
+            }}
+          >
+            Trigger {theme ?? "global"}
+          </Button>
+        );
+      }
+
+      render(() => <Toaster />);
+      const { unmount: unmountStrip } = render(() => <ThemeStrip preview={ScopedPreview} />);
+
+      fireEvent.click(screen.getByRole("button", { name: "Trigger tokyo-night" }));
+      const tokyo = (await screen.findByText("Toast tokyo-night")).closest(
+        'li[role="status"]',
+      ) as HTMLElement;
+      await waitFor(() => expect(tokyo).toHaveAttribute("data-theme", "tokyo-night"));
+
+      fireEvent.click(screen.getByRole("button", { name: "Trigger light" }));
+      const light = (await screen.findByText("Toast light")).closest(
+        'li[role="status"]',
+      ) as HTMLElement;
+      await waitFor(() => expect(light).toHaveAttribute("data-theme", "light"));
+
+      // Earlier toast remains in Tokyo Night while the new toast uses Light.
+      expect(tokyo).toHaveAttribute("data-theme", "tokyo-night");
+      expect(tokyo).toHaveClass("dark");
+      expect(tokyo.style.colorScheme).toBe("dark");
+      expect(light).not.toHaveClass("dark");
+      expect(light.style.colorScheme).toBe("light");
+
+      // Fill the remaining 3 visible slots so the next ThemeStrip toast is queued behind limit={5}.
+      const fillerIds: number[] = [];
+      for (let i = 1; i <= 3; i += 1) {
+        fillerIds.push(trackToast({ title: `Filler ${i}` }));
+      }
+      const region = await screen.findByRole("region");
+      await waitFor(() => {
+        expect(region.querySelectorAll('li[role="status"]')).toHaveLength(5);
+      });
+
+      // ThemeStrip's portal observers are already created; snapshot observer count now.
+      const observersBeforeQueue = observers.length;
+
+      // Trigger a 6th toast from Rosé Pine tile so the pending toast observer is created and active.
+      fireEvent.click(screen.getByRole("button", { name: "Trigger rose-pine" }));
+      expect(observers).toHaveLength(observersBeforeQueue + 1);
+      const pendingToastObserver = observers[observersBeforeQueue]!;
+      expect(pendingToastObserver.disconnect).not.toHaveBeenCalled();
+
+      // Unmount ThemeStrip before the queued 6th toast renders; the pending toast observer itself must disconnect.
+      unmountStrip();
+      expect(pendingToastObserver.disconnect).toHaveBeenCalledTimes(1);
+
+      // Releasing a slot lets the queued toast render, and it must not be stamped after cleanup.
+      toast.dismiss(fillerIds[0]!);
+      const renderedAfterUnmount = (await screen.findByText("Toast rose-pine")).closest(
+        'li[role="status"]',
+      ) as HTMLElement;
+      await Promise.resolve();
+      expect(renderedAfterUnmount).not.toHaveAttribute("data-theme");
+    } finally {
+      restore();
+    }
+  });
+
+  it("disconnects its pending toast MutationObserver when a reactive owner calling scopeNextToastTheme directly unmounts", async () => {
+    const { observers, restore } = spyMutationObservers();
+    try {
+      render(() => <Toaster />);
+      const visibleIds: number[] = [];
+      for (let i = 1; i <= 5; i += 1) {
+        visibleIds.push(trackToast({ title: `Owner slot ${i}` }));
+      }
+      const region = await screen.findByRole("region");
+      await waitFor(() => {
+        expect(region.querySelectorAll('li[role="status"]')).toHaveLength(5);
+      });
+
+      const observersBefore = observers.length;
+      const queuedId = trackToast({ title: "Owner-scoped queued toast" });
+
+      function OwnerComponent() {
+        scopeNextToastTheme(queuedId, "tokyo-night");
+        return <div />;
+      }
+
+      const { unmount } = render(() => <OwnerComponent />);
+      expect(observers).toHaveLength(observersBefore + 1);
+      const toastObserver = observers[observersBefore]!;
+      expect(toastObserver.disconnect).not.toHaveBeenCalled();
+
+      unmount();
+      expect(toastObserver.disconnect).toHaveBeenCalledTimes(1);
+
+      toast.dismiss(visibleIds[0]!);
+      const rendered = (await screen.findByText("Owner-scoped queued toast")).closest(
+        'li[role="status"]',
+      ) as HTMLElement;
+      await Promise.resolve();
+      expect(rendered).not.toHaveAttribute("data-theme");
+    } finally {
+      restore();
+    }
   });
 });

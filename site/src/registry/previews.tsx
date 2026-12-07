@@ -98,28 +98,22 @@ import { copyText } from "../lib/site";
 
 function usePreviewToast(): (opts: ToastOptions) => number {
   const theme = usePreviewTheme();
-  const pendingCleanups = new Set<() => void>();
+  const pendingCleanups = new Map<number, () => void>();
   onCleanup(() => {
-    for (const cancel of pendingCleanups) cancel();
+    for (const cancel of Array.from(pendingCleanups.values())) cancel();
     pendingCleanups.clear();
   });
   return (opts: ToastOptions) => {
-    const cancel = scopeNextToastTheme(theme);
+    const id = toast(opts);
     if (theme) {
-      pendingCleanups.add(cancel);
-      queueMicrotask(() => {
-        queueMicrotask(() => {
-          pendingCleanups.delete(cancel);
-        });
+      let settled = false;
+      const cancel = scopeNextToastTheme(id, theme, () => {
+        settled = true;
+        pendingCleanups.delete(id);
       });
+      if (!settled) pendingCleanups.set(id, cancel);
     }
-    try {
-      return toast(opts);
-    } catch (error) {
-      pendingCleanups.delete(cancel);
-      cancel();
-      throw error;
-    }
+    return id;
   };
 }
 
