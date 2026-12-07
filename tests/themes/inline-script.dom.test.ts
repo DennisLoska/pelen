@@ -1,6 +1,13 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
-import { THEME_INLINE_SCRIPT, initTheme, resolveTheme, themeInlineScript } from "../../src/themes/index.js";
+import {
+  PALETTES,
+  THEME_INLINE_SCRIPT,
+  initTheme,
+  isThemePreference,
+  resolveTheme,
+  themeInlineScript,
+} from "../../src/themes/index.js";
 
 beforeEach(() => {
   localStorage.clear();
@@ -15,7 +22,19 @@ describe("theme pre-paint script", () => {
     expect(new TextEncoder().encode(THEME_INLINE_SCRIPT).length).toBeLessThan(600);
   });
 
-  it.each([null, "tokyo-night", "rose-pine", "light", "system", "neon"] as const)(
+  it.each([
+    null,
+    "tokyo-night",
+    "rose-pine",
+    "light",
+    "gallery",
+    "white-cube",
+    "atelier",
+    "parchment",
+    "obsidian",
+    "system",
+    "neon",
+  ] as const)(
     "matches runtime theme resolution for stored value %s and both media preferences",
     (stored) => {
       for (const dark of [true, false]) {
@@ -26,13 +45,12 @@ describe("theme pre-paint script", () => {
         document.documentElement.style.colorScheme = "";
         window.matchMedia = (() => ({ matches: dark })) as unknown as typeof window.matchMedia;
         new Function(THEME_INLINE_SCRIPT)();
-        const preference = stored === "tokyo-night" || stored === "rose-pine" || stored === "light" || stored === "system"
-          ? stored
-          : "system";
+        const preference = isThemePreference(stored) ? stored : "system";
         const expected = resolveTheme(preference, dark);
+        const expectedScheme = PALETTES[expected].scheme;
         expect(document.documentElement.dataset.theme).toBe(expected);
-        expect(document.documentElement.classList.contains("dark")).toBe(expected !== "light");
-        expect(document.documentElement.style.colorScheme).toBe(expected === "light" ? "light" : "dark");
+        expect(document.documentElement.classList.contains("dark")).toBe(expectedScheme === "dark");
+        expect(document.documentElement.style.colorScheme).toBe(expectedScheme);
       }
     },
   );

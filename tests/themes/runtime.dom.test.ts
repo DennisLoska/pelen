@@ -92,6 +92,27 @@ describe("theme runtime", () => {
     expect(document.documentElement.dataset.theme).toBe("rose-pine");
   });
 
+  it("applies editorial light themes without .dark and editorial dark themes with .dark", () => {
+    fakeMatchMedia(true);
+    dispose = initTheme();
+
+    for (const id of ["gallery", "atelier", "obsidian"] as const) {
+      setTheme(id);
+      expect(document.documentElement.dataset.theme).toBe(id);
+      expect(document.documentElement.classList.contains("dark")).toBe(true);
+      expect(document.documentElement.style.colorScheme).toBe("dark");
+      expect(getTheme()).toEqual({ preference: id, resolved: id });
+    }
+
+    for (const id of ["white-cube", "parchment"] as const) {
+      setTheme(id);
+      expect(document.documentElement.dataset.theme).toBe(id);
+      expect(document.documentElement.classList.contains("dark")).toBe(false);
+      expect(document.documentElement.style.colorScheme).toBe("light");
+      expect(getTheme()).toEqual({ preference: id, resolved: id });
+    }
+  });
+
   it("stores system preference and resolves it from media", () => {
     fakeMatchMedia(true);
     dispose = initTheme();

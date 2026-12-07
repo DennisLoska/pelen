@@ -15,7 +15,7 @@ describe("generated theme CSS", () => {
     expect(css).toContain('[data-theme="tokyo-night"] {');
     expect(css).toContain('[data-theme="rose-pine"] {');
     expect(css).toMatch(/@media \(prefers-color-scheme: dark\)\s*\{\s*:root:not\(\[data-theme\]\)\s*\{[^}]*--background: #1a1b26;/s);
-    expect(css.match(/--chart-7:/g)).toHaveLength(4);
+    expect(css.match(/--chart-7:/g)).toHaveLength(THEME_IDS.length + 1);
     expect(css).toContain("--radius: 0.625rem;");
     expect(css).toContain("color-scheme: dark;");
   });
@@ -49,8 +49,10 @@ describe("generated theme CSS", () => {
       expect(css).toContain(`--color-${token}: var(--${token});`);
     }
     expect(css).toContain("--radius-lg: var(--radius);");
+    expect(css).toContain("--shadow-sm: var(--shadow-sm);");
+    expect(css).toContain("--ease-out-expo: var(--ease-out-expo);");
     expect(css).toContain('--font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;');
-    expect(THEME_IDS).toHaveLength(3);
+    expect(THEME_IDS).toHaveLength(8);
   });
 
   it("matches the checked-in generated CSS", () => {

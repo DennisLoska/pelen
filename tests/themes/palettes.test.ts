@@ -32,10 +32,37 @@ const contrastPairs = [
 
 describe("theme palettes", () => {
   it("exports the supported theme ids and metadata", () => {
-    expect(THEME_IDS).toEqual(["tokyo-night", "rose-pine", "light"]);
-    expect(THEMES).toHaveLength(3);
-    expect(THEMES.map(({ label }) => label)).toEqual(["Tokyo Night", "Rosé Pine", "Light"]);
-    expect(THEMES.map(({ scheme }) => scheme)).toEqual(["dark", "dark", "light"]);
+    expect(THEME_IDS).toEqual([
+      "tokyo-night",
+      "rose-pine",
+      "light",
+      "gallery",
+      "white-cube",
+      "atelier",
+      "parchment",
+      "obsidian",
+    ]);
+    expect(THEMES).toHaveLength(8);
+    expect(THEMES.map(({ label }) => label)).toEqual([
+      "Tokyo Night",
+      "Rosé Pine",
+      "Light",
+      "Gallery",
+      "White Cube",
+      "Atelier",
+      "Parchment",
+      "Obsidian",
+    ]);
+    expect(THEMES.map(({ scheme }) => scheme)).toEqual([
+      "dark",
+      "dark",
+      "light",
+      "dark",
+      "light",
+      "dark",
+      "light",
+      "dark",
+    ]);
     for (const theme of THEMES) {
       expect(theme.swatches).toEqual([
         PALETTES[theme.id].colors.background,
@@ -45,16 +72,17 @@ describe("theme palettes", () => {
     }
   });
 
-  it("defines all semantic and chart tokens as hex colors", () => {
+  it("defines all semantic and chart tokens as hex or OKLCH colors", () => {
+    const colorPattern = /^(#[0-9a-f]{6}|oklch\(.+\))$/i;
     expect(SEMANTIC_TOKENS).toHaveLength(26);
     expect(CHART_TOKENS).toEqual(Array.from({ length: 8 }, (_, i) => `chart-${i}`));
     for (const id of THEME_IDS) {
       const palette = PALETTES[id];
       for (const token of SEMANTIC_TOKENS) {
-        expect(palette.colors[token], `${id}.${token}`).toMatch(/^#[0-9a-f]{6}$/i);
+        expect(palette.colors[token], `${id}.${token}`).toMatch(colorPattern);
       }
       expect(palette.charts).toHaveLength(8);
-      for (const color of palette.charts) expect(color).toMatch(/^#[0-9a-f]{6}$/i);
+      for (const color of palette.charts) expect(color).toMatch(colorPattern);
     }
   });
 
@@ -63,7 +91,9 @@ describe("theme palettes", () => {
     expect(PALETTES["tokyo-night"].colors.primary).toBe("#7aa2f7");
     expect(PALETTES["rose-pine"].colors.primary).toBe("#ebbcba");
     expect(PALETTES.light.colors.primary).toBe("#4f46e5");
-    for (const id of THEME_IDS) expect(PALETTES[id].charts).toEqual(expectedCharts[id]);
+    for (const id of ["tokyo-night", "rose-pine", "light"] as const) {
+      expect(PALETTES[id].charts).toEqual(expectedCharts[id]);
+    }
   });
 
   it("exports the specified typography", () => {
