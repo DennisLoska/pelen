@@ -187,8 +187,16 @@ describe("site docs", () => {
     expect(chatDoc).toContain("Response");
     expect(chatDoc).toContain("ReadableStream");
     expect(chatDoc).toContain("Node 22+");
-    expect(chatDoc).toContain("streamAdapter");
+    expect(chatDoc).toContain("nodejs_compat");
+    expect(chatDoc).toContain("CooldownStore");
     expect(chatDoc).toContain("fileCooldownStore");
+    expect(chatDoc).toMatch(
+      /`createChatHandler` and `createAiSettingsHandler` return Fetch-standard `\((?:req|request): Request\) => Promise<Response>`/,
+    );
+    expect(chatDoc).toMatch(/`createSSEResponse` returns a Fetch `Response` directly/);
+    expect(chatDoc).not.toMatch(
+      /`createChatHandler`, `createSSEResponse`, and `createAiSettingsHandler`.*=> Promise<Response>/,
+    );
     expect(chatDoc).not.toMatch(/works in Bun, Deno, Cloudflare Workers, Node/);
   });
 

@@ -20,7 +20,7 @@ Requests are `POST`ed as JSON (`{ sessionId?, message: { content, attachments? }
 
 ## Server: `createChatHandler`
 
-`createChatHandler`, `createSSEResponse`, and `createAiSettingsHandler` use standard Fetch APIs (`Request`, `Response`, `ReadableStream`) and return `(request: Request) => Promise<Response>` handlers suitable for Node 22+ (via Hono or any Fetch adapter), Bun, and Next.js route handlers. Because `pelen/ai` uses Node runtime APIs, non-Node runtimes such as Cloudflare Workers require Node compatibility (`nodejs_compat`) or a custom `streamAdapter` without `fileCooldownStore`.
+`createChatHandler` and `createAiSettingsHandler` return Fetch-standard `(req: Request) => Promise<Response>` handlers (for Node 22+ via Hono or any Fetch adapter, Bun, and Next.js route handlers), whereas `createSSEResponse` returns a Fetch `Response` directly, streaming SSE events via a `ReadableStream`. Because `pelen/chat/server` integrates with `pelen/ai`—which relies on Node.js built-ins such as `node:crypto` and `node:fs`—`pelen/chat/server` targets Node 22+ and Bun; edge and Workers runtimes require Node.js compatibility enabled (for example, `nodejs_compat`) together with `memoryCooldownStore` or a custom `CooldownStore` instead of `fileCooldownStore`.
 
 ```ts
 import { openai, pelen } from "pelen/ai";
