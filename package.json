@@ -150,6 +150,7 @@
     "vite": "^8.4.1",
     "vite-plugin-solid": "^2.11.17",
     "vitest": "^5.1.2",
-    "vitest-axe": "^0.1.0"
+    "vitest-axe": "^0.1.0",
+    "yaml": "^2.9.1"
   }
 }

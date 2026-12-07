@@ -2,9 +2,61 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
+
+interface WorkflowDefaults {
+  run?: {
+    "working-directory"?: string;
+    shell?: string;
+  };
+}
+
+interface WorkflowStep {
+  name?: string;
+  id?: string;
+  uses?: string;
+  run?: string;
+  "working-directory"?: string;
+  env?: Record<string, string>;
+  with?: Record<string, unknown>;
+}
+
+interface WorkflowJob {
+  name?: string;
+  needs?: string | string[];
+  "runs-on"?: string;
+  permissions?: Record<string, string>;
+  defaults?: WorkflowDefaults;
+  strategy?: {
+    "fail-fast"?: boolean;
+    matrix?: Record<string, unknown[]>;
+  };
+  environment?: string | { name?: string; url?: string };
+  steps?: WorkflowStep[];
+}
+
+interface WorkflowFile {
+  name?: string;
+  on?: {
+    push?: {
+      branches?: string[];
+      tags?: string[];
+    };
+    pull_request?: unknown;
+    workflow_dispatch?: unknown;
+  };
+  permissions?: Record<string, string>;
+  defaults?: WorkflowDefaults;
+  concurrency?: {
+    group?: string;
+    "cancel-in-progress"?: boolean;
+  };
+  jobs?: Record<string, WorkflowJob>;
+}
 
 const repoRoot = resolve(fileURLToPath(new URL(".", import.meta.url)), "..");
 const readRepoFile = (path: string) => readFileSync(resolve(repoRoot, path), "utf8");
+const readWorkflow = (path: string): WorkflowFile => parse(readRepoFile(path)) as WorkflowFile;
 
 const includesAll = (actual: string, expected: string[]) => {
   for (const value of expected) {
@@ -14,9 +66,12 @@ const includesAll = (actual: string, expected: string[]) => {
 
 describe("release and documentation workflows", () => {
   it("runs the full Node, Bun, and demo checks in CI", () => {
-    const ci = readRepoFile(".github/workflows/ci.yml");
+    const ci = readWorkflow(".github/workflows/ci.yml");
 
-    includesAll(ci, [
+    const allRuns = Object.values(ci.jobs ?? {}).flatMap((job) =>
+      (job.steps ?? []).map((step) => step.run?.trim() ?? ""),
+    );
+    for (const command of [
       "npm run typecheck",
       "npm run lint",
       "npm run build",
@@ -26,93 +81,106 @@ describe("release and documentation workflows", () => {
       "npm run site:build",
       "npm pack --dry-run",
       "bun --bun run test:bun",
-    ]);
-    expect(ci).toMatch(/node-version:\s*\[?\s*22\s*,\s*24\s*\]?/);
+    ]) {
+      expect(allRuns, `expected CI workflow to run ${JSON.stringify(command)}`).toContain(command);
+    }
+    expect(ci.jobs?.node?.strategy?.matrix?.["node-version"]).toEqual([22, 24]);
 
-    const demoJob = ci.match(/(?:^|\n) {2}demo:\s*([\s\S]*?)(?=\n {2}[\w-]+:|\s*$)/)?.[1] ?? "";
-    expect(demoJob, "expected a demo job").not.toBe("");
-    expect(demoJob).toMatch(/working-directory:\s*demo|(?:^|\n)\s*directory:\s*demo/);
-    includesAll(demoJob, [
-      "npm run build",
-      "npm pack",
-      "npm ci",
-      "npm install --no-save ../pelen-*.tgz",
-      "npm run typecheck",
-      "npm test",
-    ]);
-
-    const ciHeader = ci.split(/\r?\njobs:\s*\r?\n/)[0] ?? "";
-    const ciTopLevelDefaults =
-      ci.match(/(?:^|\r?\n)defaults:[\s\S]*?(?=\r?\n[\w-]+:|\s*$)/g)?.join("\n") ?? "";
     expect(
-      `${ciHeader}\n${ciTopLevelDefaults}`,
+      ci.defaults?.run?.["working-directory"],
       "expected CI workflow not to set workflow-level default working-directory",
-    ).not.toMatch(/\bworking-directory\s*:/);
+    ).toBeUndefined();
 
-    const [demoHeader = "", demoStepsBody = ""] = demoJob.split(/\r?\n\s*steps:\s*\r?\n/);
-    expect(demoHeader, "expected demo job not to set job-level working-directory").not.toMatch(
-      /\bworking-directory\s*:/,
-    );
-    const stepIndent = demoStepsBody.match(/^([ \t]*)- /)?.[1] ?? "      ";
-    const demoSteps = demoStepsBody.split(new RegExp(`\\r?\\n(?=${stepIndent}- )`));
-    const isDemoStep = (step: string, command: RegExp) =>
-      /^\s*working-directory:\s*demo\s*$/m.test(step) && command.test(step);
-
-    const buildPelenIdx = demoSteps.findIndex(
-      (step) => /^\s*run:\s*npm run build\s*$/m.test(step) && !/^\s*working-directory:/m.test(step),
-    );
-    const packIdx = demoSteps.findIndex((step) => /^\s*run:\s*npm pack\s*$/m.test(step));
-    const demoCiIdx = demoSteps.findIndex((step) => isDemoStep(step, /^\s*run:\s*npm ci\s*$/m));
-    const demoTarballIdx = demoSteps.findIndex((step) =>
-      isDemoStep(step, /^\s*run:\s*npm install --no-save \.\.\/pelen-\*\.tgz\s*$/m),
-    );
-    const demoTypecheckIdx = demoSteps.findIndex((step) =>
-      isDemoStep(step, /^\s*run:\s*npm run typecheck\s*$/m),
-    );
-    const demoTestIdx = demoSteps.findIndex((step) => isDemoStep(step, /^\s*run:\s*npm test\s*$/m));
-    const demoBuildIdx = demoSteps.findIndex((step) =>
-      isDemoStep(step, /^\s*run:\s*npm run build\s*$/m),
-    );
-
-    expect(buildPelenIdx, "expected root npm run build in demo job").toBeGreaterThanOrEqual(0);
-    expect(packIdx, "expected root npm pack in demo job").toBeGreaterThan(buildPelenIdx);
+    const demoJob = ci.jobs?.demo;
+    expect(demoJob, "expected a demo job").toBeDefined();
     expect(
-      demoSteps[packIdx],
+      demoJob?.defaults?.run?.["working-directory"],
+      "expected demo job not to set job-level working-directory",
+    ).toBeUndefined();
+
+    const demoSteps = demoJob?.steps ?? [];
+    const rootBuildIdx = demoSteps.findIndex(
+      (step) => step.run?.trim() === "npm run build" && step["working-directory"] === undefined,
+    );
+    const packIdx = demoSteps.findIndex((step) => step.run?.trim() === "npm pack");
+    const demoCiIdx = demoSteps.findIndex(
+      (step) => step.run?.trim() === "npm ci" && step["working-directory"] === "demo",
+    );
+    const demoInstallIdx = demoSteps.findIndex(
+      (step) => step.run?.trim() === "npm install --no-save ../pelen-*.tgz",
+    );
+    const demoTypecheckIdx = demoSteps.findIndex((step) => step.run?.trim() === "npm run typecheck");
+    const demoTestIdx = demoSteps.findIndex((step) => step.run?.trim() === "npm test");
+    const demoBuildIdx = demoSteps.findIndex(
+      (step) => step.run?.trim() === "npm run build" && step["working-directory"] === "demo",
+    );
+
+    expect(rootBuildIdx, "expected root npm run build in demo job").toBeGreaterThanOrEqual(0);
+    expect(
+      demoSteps[rootBuildIdx]?.["working-directory"],
+      "expected root npm run build step to have no working-directory",
+    ).toBeUndefined();
+
+    expect(packIdx, "expected root npm pack after root npm run build").toBeGreaterThan(rootBuildIdx);
+    expect(
+      demoSteps[packIdx]?.["working-directory"],
       "expected npm pack step to have no working-directory (runs from repository root)",
-    ).not.toMatch(/^\s*working-directory:/m);
+    ).toBeUndefined();
+
     expect(demoCiIdx, "expected demo npm ci after npm pack").toBeGreaterThan(packIdx);
-    expect(demoTarballIdx, "expected tarball install after demo npm ci").toBeGreaterThan(demoCiIdx);
-    expect(demoTypecheckIdx, "expected demo typecheck after tarball install").toBeGreaterThan(demoTarballIdx);
-    expect(demoTestIdx, "expected demo test after tarball install").toBeGreaterThan(demoTarballIdx);
-    expect(demoBuildIdx, "expected demo build after tarball install").toBeGreaterThan(demoTarballIdx);
+    expect(demoSteps[demoCiIdx]?.["working-directory"]).toBe("demo");
+
+    expect(demoInstallIdx, "expected tarball install after demo npm ci").toBeGreaterThan(demoCiIdx);
+    expect(demoSteps[demoInstallIdx]?.["working-directory"]).toBe("demo");
+
+    expect(demoTypecheckIdx, "expected demo typecheck after tarball install").toBeGreaterThan(
+      demoInstallIdx,
+    );
+    expect(demoSteps[demoTypecheckIdx]?.["working-directory"]).toBe("demo");
+
+    expect(demoTestIdx, "expected demo test after tarball install").toBeGreaterThan(demoInstallIdx);
+    expect(demoSteps[demoTestIdx]?.["working-directory"]).toBe("demo");
+
+    expect(demoBuildIdx, "expected demo build after tarball install").toBeGreaterThan(
+      demoInstallIdx,
+    );
+    expect(demoSteps[demoBuildIdx]?.["working-directory"]).toBe("demo");
   });
 
   it("builds and deploys GitHub Pages from main with least-privilege permissions", () => {
-    const pages = readRepoFile(".github/workflows/pages.yml");
+    const pages = readWorkflow(".github/workflows/pages.yml");
 
-    includesAll(pages, [
-      "workflow_dispatch",
-      "PELEN_BASE: /pelen/",
-      "npm run site:build",
-      "actions/upload-pages-artifact",
-      "path: site/dist",
-      "actions/deploy-pages",
-    ]);
-    expect(pages).toMatch(/branches:\s*(?:\[\s*main\s*\]|\n\s*-\s*main\b)/);
+    expect(pages.on?.push?.branches).toEqual(["main"]);
+    expect(pages.on).toHaveProperty("workflow_dispatch");
 
-    const topLevelHeader = pages.split(/\njobs:\s*\n/)[0] ?? "";
-    expect(topLevelHeader).toContain("contents: read");
-    expect(topLevelHeader).not.toContain("pages: write");
-    expect(topLevelHeader).not.toContain("id-token: write");
+    expect(pages.permissions?.contents).toBe("read");
+    expect(pages.permissions?.pages).toBeUndefined();
+    expect(pages.permissions?.["id-token"]).toBeUndefined();
 
-    const buildJob = pages.match(/(?:^|\n) {2}build:\s*([\s\S]*?)(?=\n {2}[\w-]+:|\s*$)/)?.[1] ?? "";
-    expect(buildJob, "expected a build job").not.toBe("");
-    expect(buildJob).not.toContain("pages: write");
-    expect(buildJob).not.toContain("id-token: write");
+    const buildJob = pages.jobs?.build;
+    expect(buildJob, "expected a build job").toBeDefined();
+    expect(buildJob?.permissions?.pages).toBeUndefined();
+    expect(buildJob?.permissions?.["id-token"]).toBeUndefined();
 
-    const deployJob = pages.match(/(?:^|\n) {2}deploy:\s*([\s\S]*?)(?=\n {2}[\w-]+:|\s*$)/)?.[1] ?? "";
-    expect(deployJob, "expected a deploy job").not.toBe("");
-    includesAll(deployJob, ["pages: write", "id-token: write"]);
+    const buildSteps = buildJob?.steps ?? [];
+    const siteBuildStep = buildSteps.find((step) => step.run?.trim() === "npm run site:build");
+    expect(siteBuildStep, "expected npm run site:build step").toBeDefined();
+    expect(siteBuildStep?.env?.PELEN_BASE).toBe("/pelen/");
+
+    const uploadStep = buildSteps.find((step) =>
+      step.uses?.startsWith("actions/upload-pages-artifact"),
+    );
+    expect(uploadStep, "expected actions/upload-pages-artifact step").toBeDefined();
+    expect(uploadStep?.with?.path).toBe("site/dist");
+
+    const deployJob = pages.jobs?.deploy;
+    expect(deployJob, "expected a deploy job").toBeDefined();
+    expect(deployJob?.permissions?.pages).toBe("write");
+    expect(deployJob?.permissions?.["id-token"]).toBe("write");
+    expect(
+      (deployJob?.steps ?? []).some((step) => step.uses?.startsWith("actions/deploy-pages")),
+      "expected actions/deploy-pages step",
+    ).toBe(true);
   });
 
   it("keeps verify-package.mjs completely shell-free", () => {
@@ -123,19 +191,40 @@ describe("release and documentation workflows", () => {
   });
 
   it("packages and publishes release assets for version tags", () => {
-    const release = readRepoFile(".github/workflows/release.yml");
+    const release = readWorkflow(".github/workflows/release.yml");
 
-    includesAll(release, [
-      "tags:",
-      "npm run verify:package",
-      "npm pack",
-      "pelen-themes.css",
-      "SHA256SUMS",
-      "gh release create",
-      "contents: write",
-    ]);
-    expect(release).toMatch(/tags:[\s\S]{0,100}[-\s]+v\*/);
-    expect(release).toMatch(/GITHUB_REF_NAME[\s\S]*package\.json|package\.json[\s\S]*GITHUB_REF_NAME/);
+    expect(release.on?.push?.tags).toContain("v*");
+    expect(release.permissions?.contents).toBe("write");
+
+    const releaseJob = release.jobs?.release;
+    expect(releaseJob, "expected a release job").toBeDefined();
+    const releaseSteps = releaseJob?.steps ?? [];
+    const releaseRuns = releaseSteps.map((step) => step.run?.trim() ?? "");
+
+    expect(releaseRuns).toContain("npm run verify:package");
+    expect(releaseRuns).toContain("npm pack");
+    expect(
+      releaseSteps.some((step) =>
+        Boolean(step.run?.includes("GITHUB_REF_NAME") && step.run?.includes("package.json")),
+      ),
+      "expected a step checking GITHUB_REF_NAME against package.json version",
+    ).toBe(true);
+    expect(
+      releaseSteps.some((step) =>
+        Boolean(step.run?.includes("pelen-themes.css") && step.run?.includes("SHA256SUMS")),
+      ),
+      "expected a step preparing pelen-themes.css and SHA256SUMS",
+    ).toBe(true);
+    expect(
+      releaseSteps.some((step) =>
+        Boolean(
+          step.run?.includes("gh release create") &&
+            step.run?.includes("pelen-themes.css") &&
+            step.run?.includes("SHA256SUMS"),
+        ),
+      ),
+      "expected a step running gh release create with release assets",
+    ).toBe(true);
   });
 
   it("documents every public entry point and the pelen setup path", () => {
