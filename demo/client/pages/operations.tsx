@@ -138,10 +138,11 @@ export function Operations() {
         title="Operations"
         description="Inspect multi-stage pipelines with SequenceCard and filterable run history with DataTable."
         actions={
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-2" role="group" aria-label="Sequence orientation">
             <Button
               size="sm"
               variant={orientation() === "vertical" ? "default" : "outline"}
+              aria-pressed={orientation() === "vertical"}
               onClick={() => setOrientation("vertical")}
             >
               Vertical
@@ -149,6 +150,7 @@ export function Operations() {
             <Button
               size="sm"
               variant={orientation() === "horizontal" ? "default" : "outline"}
+              aria-pressed={orientation() === "horizontal"}
               onClick={() => setOrientation("horizontal")}
             >
               Horizontal

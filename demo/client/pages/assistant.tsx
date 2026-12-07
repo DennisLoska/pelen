@@ -1,22 +1,23 @@
-import type { ToolPart } from "pelen/chat";
+import type { ToolPart, UiMessage } from "pelen/chat";
 import { ChatActivityIndicator, ChatPanel, ChatSessionList, PageHeader } from "pelen/ui";
 import { createMemo, createSignal, Show } from "solid-js";
 import { useDemoChat } from "../chat-context.js";
+
+export function selectStreamingToolSteps(messages: readonly UiMessage[]): readonly ToolPart[] {
+  const last = messages.at(-1);
+  if (last?.role !== "assistant" || last.status !== "streaming") {
+    return [];
+  }
+  return last.parts.filter((part): part is ToolPart => part.type === "tool");
+}
 
 export function Assistant() {
   const context = useDemoChat();
   const [collapsed, setCollapsed] = createSignal(false);
 
-  const latestToolSteps = createMemo<readonly ToolPart[]>(() => {
-    const messages = context.chat.messages();
-    for (let i = messages.length - 1; i >= 0; i -= 1) {
-      const msg = messages[i];
-      if (msg?.role === "assistant") {
-        return msg.parts.filter((part): part is ToolPart => part.type === "tool");
-      }
-    }
-    return [];
-  });
+  const latestToolSteps = createMemo<readonly ToolPart[]>(() =>
+    selectStreamingToolSteps(context.chat.messages()),
+  );
 
   const isStreaming = () => context.chat.status() === "streaming";
 

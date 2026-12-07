@@ -11,7 +11,29 @@ import { createContext, createEffect, createSignal, on, onCleanup, onMount, useC
 import { createAttachments } from "./attachments.js";
 import { chatTransport, pelenClient } from "./trpc.js";
 
-function createDemoChat() {
+function isAbortError(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) {
+    return false;
+  }
+  const record = err as { name?: unknown; cause?: unknown };
+  if (record.name === "AbortError") {
+    return true;
+  }
+  if (record.cause !== undefined && record.cause !== err) {
+    return isAbortError(record.cause);
+  }
+  return false;
+}
+
+function isMediaCaptureSupported(): boolean {
+  return (
+    typeof globalThis.MediaRecorder === "function"
+    && typeof navigator !== "undefined"
+    && typeof navigator.mediaDevices?.getUserMedia === "function"
+  );
+}
+
+export function createDemoChat() {
   const [mode, setMode] = createSignal<"live" | "mock">("mock");
   const [ready, setReady] = createSignal(false);
   const [sessions, setSessions] = createSignal<ChatSessionSummary[]>([]);
@@ -19,8 +41,29 @@ function createDemoChat() {
   const files = createAttachments();
   const [draft, setDraft] = createSignal("");
 
+  let disposed = false;
+  let sessionOpSeq = 0;
+  let selectAbort: AbortController | undefined;
+  let refreshSeq = 0;
+  const deletingIds = new Set<string>();
+
+  let voiceSessionSeq = 0;
+  let voiceSimulated = false;
+  let voiceErrored = false;
+  let voiceCancelled = false;
+
+  const cancelPendingSelect = (): number => {
+    sessionOpSeq += 1;
+    selectAbort?.abort();
+    selectAbort = undefined;
+    return sessionOpSeq;
+  };
+
   const recorder = createVoiceRecorder({
     onAudio(blob) {
+      if (disposed) {
+        return;
+      }
       const ext = blob.type.includes("ogg") ? "ogg" : blob.type.includes("mp4") ? "m4a" : "webm";
       const file = new File([blob], `voice-note-${Date.now()}.${ext}`, {
         type: blob.type || "audio/webm",
@@ -29,19 +72,49 @@ function createDemoChat() {
       toast({ title: "Voice clip attached", variant: "success" });
     },
     onError() {
-      toast({ title: "Microphone unavailable", description: "Check browser permissions and try again.", variant: "warning" });
+      voiceErrored = true;
+      voiceSimulated = false;
+      if (!disposed) {
+        toast({ title: "Microphone unavailable", description: "Check browser permissions and try again.", variant: "warning" });
+      }
     },
   });
 
+  const cancelVoice = (): void => {
+    voiceSessionSeq += 1;
+    voiceCancelled = true;
+    voiceSimulated = false;
+    recorder.cancel();
+  };
+
   const handleVoiceToggle = async (): Promise<void> => {
+    if (disposed) {
+      return;
+    }
     if (recorder.state() === "recording") {
+      const seq = voiceSessionSeq;
+      const wasSimulated = voiceSimulated;
       const clip = await recorder.stop();
-      if (clip === null) {
+      if (
+        !disposed
+        && seq === voiceSessionSeq
+        && wasSimulated
+        && !voiceCancelled
+        && !voiceErrored
+        && clip === null
+      ) {
         setDraft(previous => (previous ? `${previous} ` : "") + "Show me host telemetry and a demo asset.");
       }
       return;
     }
+    const seq = ++voiceSessionSeq;
+    voiceCancelled = false;
+    voiceErrored = false;
+    voiceSimulated = !isMediaCaptureSupported();
     await recorder.start();
+    if (disposed || seq !== voiceSessionSeq || voiceErrored || voiceCancelled || recorder.state() !== "recording") {
+      voiceSimulated = false;
+    }
   };
 
   const voice: ComposerVoice = {
@@ -49,22 +122,27 @@ function createDemoChat() {
     get elapsedMs() { return recorder.elapsedMs(); },
     get levels() { return recorder.levels(); },
     onToggle: () => { void handleVoiceToggle(); },
-    onCancel: () => recorder.cancel(),
+    onCancel: cancelVoice,
   };
 
-  let disposed = false;
-  const controller = createPelenChat({ transport: chatTransport });
+  const controller = createPelenChat({
+    transport: chatTransport,
+    onSession: (id) => {
+      files.bindSession(id);
+    },
+  });
 
   const refreshSessions = async (): Promise<void> => {
+    const seq = ++refreshSeq;
     try {
       const list = await pelenClient.chat.listSessions.query();
-      if (!disposed) {
-        setSessions(list);
+      if (!disposed && seq === refreshSeq) {
+        setSessions(list.filter(session => !deletingIds.has(session.id)));
       }
     } catch {
       // Keep current session list if backend is temporarily unreachable.
     } finally {
-      if (!disposed) {
+      if (!disposed && seq === refreshSeq) {
         setSessionsLoading(false);
       }
     }
@@ -76,31 +154,32 @@ function createDemoChat() {
       const response = await fetch("/api/health", { signal: healthController.signal });
       if (response.ok) {
         const body: unknown = await response.json();
-        if (!healthController.signal.aborted && body && typeof body === "object" && "mode" in body && body.mode === "live") {
+        if (!disposed && !healthController.signal.aborted && body && typeof body === "object" && "mode" in body && body.mode === "live") {
           setMode("live");
         }
       }
     } catch {
       // Health probe failures fall back to mock indicator.
     } finally {
-      if (!healthController.signal.aborted) {
+      if (!disposed && !healthController.signal.aborted) {
         setReady(true);
       }
     }
-    await refreshSessions();
+    if (!disposed) {
+      await refreshSessions();
+    }
   });
 
   onCleanup(() => {
     disposed = true;
+    cancelPendingSelect();
+    cancelVoice();
     healthController.abort();
   });
 
   createEffect(on(
     () => [controller.sessionId(), controller.status()] as const,
-    ([sessionId, status]) => {
-      if (sessionId) {
-        files.bindSession(sessionId);
-      }
+    ([, status]) => {
       if (status !== "streaming" && ready()) {
         void refreshSessions();
       }
@@ -109,20 +188,30 @@ function createDemoChat() {
   ));
 
   const clearDraft = (): void => {
-    recorder.cancel();
+    cancelVoice();
     setDraft("");
     files.clear();
   };
 
   const selectSession = async (id: string): Promise<void> => {
     if (id === controller.sessionId()) {
+      if (selectAbort) {
+        cancelPendingSelect();
+      }
       return;
     }
+    const seq = cancelPendingSelect();
+    const abortController = new AbortController();
+    selectAbort = abortController;
     controller.stop();
     clearDraft();
+    files.revokePending();
     try {
-      const loaded = await pelenClient.chat.getSession.query({ id });
-      if (!disposed && loaded) {
+      const loaded = await pelenClient.chat.getSession.query({ id }, { signal: abortController.signal });
+      if (selectAbort === abortController) {
+        selectAbort = undefined;
+      }
+      if (!disposed && seq === sessionOpSeq && loaded) {
         const normalized: UiMessage[] = loaded.messages.map(msg => ({
           ...msg,
           parts: msg.parts.map(part =>
@@ -131,30 +220,50 @@ function createDemoChat() {
         })) as UiMessage[];
         controller.loadSession(loaded.id, normalized);
       }
-    } catch {
-      toast({ title: "Unable to load conversation", variant: "destructive" });
+    } catch (err) {
+      if (selectAbort === abortController) {
+        selectAbort = undefined;
+      }
+      if (!disposed && seq === sessionOpSeq && !abortController.signal.aborted && !isAbortError(err)) {
+        toast({ title: "Unable to load conversation", variant: "destructive" });
+      }
     }
   };
 
   const deleteSession = async (id: string): Promise<void> => {
+    if (deletingIds.has(id)) {
+      return;
+    }
+    cancelPendingSelect();
+    deletingIds.add(id);
+    refreshSeq += 1;
     if (controller.sessionId() === id) {
       controller.stop();
       controller.reset();
       clearDraft();
+      files.revokePending();
     }
     files.revokeSession(id);
     setSessions(previous => previous.filter(session => session.id !== id));
     try {
       await pelenClient.chat.deleteSession.mutate({ id });
     } catch {
-      toast({ title: "Failed to delete conversation", variant: "destructive" });
-      await refreshSessions();
+      if (!disposed) {
+        toast({ title: "Failed to delete conversation", variant: "destructive" });
+      }
+    } finally {
+      deletingIds.delete(id);
+      if (!disposed) {
+        await refreshSessions();
+      }
     }
   };
 
   const newChat = (): void => {
+    cancelPendingSelect();
     controller.stop();
     clearDraft();
+    files.revokePending();
     controller.reset();
   };
 
@@ -162,16 +271,15 @@ function createDemoChat() {
     if (!ready() || controller.status() === "streaming") {
       return;
     }
+    cancelPendingSelect();
     const outgoingAttachments = attachments ?? (files.attachments().length > 0 ? files.toRefs() : undefined);
-    recorder.cancel();
+    cancelVoice();
     setDraft("");
     files.commit(controller.sessionId());
     await controller.send(text, outgoingAttachments);
-    const activeId = controller.sessionId();
-    if (activeId) {
-      files.bindSession(activeId);
+    if (!disposed) {
+      await refreshSessions();
     }
-    await refreshSessions();
   };
 
   const chat: PelenChat = {

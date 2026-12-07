@@ -34,13 +34,21 @@ export function createDemoAgent(options: CreateDemoAgentOptions): AgentDefinitio
 
   const resolveSystemPrompt = (): Promise<string> => {
     if (cachedPrompt === undefined) {
-      cachedPrompt = loadPromptFile(assistantPromptPath, { baseDir: promptsDir }).then(template =>
-        renderPromptTemplate(
-          template.body,
-          { appName, liveMode: options.liveMode },
-          { strict: true },
-        ),
-      );
+      const pending = loadPromptFile(assistantPromptPath, { baseDir: promptsDir })
+        .then(template =>
+          renderPromptTemplate(
+            template.body,
+            { appName, liveMode: options.liveMode },
+            { strict: true },
+          ),
+        )
+        .catch((err: unknown) => {
+          if (cachedPrompt === pending) {
+            cachedPrompt = undefined;
+          }
+          throw err;
+        });
+      cachedPrompt = pending;
     }
     return cachedPrompt;
   };

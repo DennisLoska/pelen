@@ -59,6 +59,56 @@ describe("createAttachments blob URL lifecycle", () => {
       expect(revokeObjectURL).toHaveBeenCalledTimes(4);
     });
   });
+
+  it("revokePending() revokes only pending (unbound) blob URLs and leaves bound sessions untouched", () => {
+    let seq = 0;
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => `blob:http://localhost/pending-${++seq}`);
+    const revokeObjectURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+
+    createRoot(dispose => {
+      const files = createAttachments();
+
+      // 1. Bind an image to an existing session.
+      files.add([new File(["bound"], "bound.png", { type: "image/png" })]);
+      files.commit("sess-bound");
+
+      // 2. Commit an image and audio without a session id (pending/unbound).
+      files.add([
+        new File(["pending-img"], "pending.png", { type: "image/png" }),
+        new File(["pending-audio"], "pending.webm", { type: "audio/webm" }),
+      ]);
+      files.commit(undefined);
+
+      // 3. Keep an unsent draft attachment in the composer strip.
+      files.add([new File(["draft"], "draft.png", { type: "image/png" })]);
+
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+
+      // Revoking pending URLs must revoke ONLY pending-2 and pending-3.
+      files.revokePending();
+      expect(revokeObjectURL).toHaveBeenCalledTimes(2);
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:http://localhost/pending-2");
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:http://localhost/pending-3");
+      expect(revokeObjectURL).not.toHaveBeenCalledWith("blob:http://localhost/pending-1");
+      expect(revokeObjectURL).not.toHaveBeenCalledWith("blob:http://localhost/pending-4");
+
+      // Subsequent bindSession must not attach already-revoked pending URLs to another session.
+      files.bindSession("sess-other");
+      files.revokeSession("sess-other");
+      expect(revokeObjectURL).toHaveBeenCalledTimes(2);
+
+      // Bound session remains intact and revokes cleanly on revokeSession.
+      files.revokeSession("sess-bound");
+      expect(revokeObjectURL).toHaveBeenCalledTimes(3);
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:http://localhost/pending-1");
+
+      // Unsent draft remains in strip until dispose.
+      expect(files.attachments()).toHaveLength(1);
+      dispose();
+      expect(revokeObjectURL).toHaveBeenCalledTimes(4);
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:http://localhost/pending-4");
+    });
+  });
 });
 
 describe("demo tRPC client streaming, usage ledger, and demo assets", () => {

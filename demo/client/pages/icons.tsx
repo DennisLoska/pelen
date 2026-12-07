@@ -24,6 +24,24 @@ const CATEGORIES: readonly ("all" | IconCategory)[] = [
   "code",
 ];
 
+export async function copyIconImport(icon: Pick<IconMeta, "name">): Promise<void> {
+  const snippet = `import { ${icon.name} } from "pelen/ui";`;
+  if (
+    typeof navigator !== "undefined"
+    && navigator.clipboard
+    && typeof navigator.clipboard.writeText === "function"
+  ) {
+    try {
+      await navigator.clipboard.writeText(snippet);
+      toast({ title: `Copied ${icon.name}`, description: snippet, variant: "success" });
+      return;
+    } catch {
+      // Fall through to info toast when clipboard write fails.
+    }
+  }
+  toast({ title: icon.name, description: snippet, variant: "info" });
+}
+
 export function Icons() {
   const [query, setQuery] = createSignal("");
   const [category, setCategory] = createSignal<"all" | IconCategory>("all");
@@ -46,15 +64,7 @@ export function Icons() {
     });
   });
 
-  const copyImport = async (icon: IconMeta): Promise<void> => {
-    const snippet = `import { ${icon.name} } from "pelen/ui";`;
-    try {
-      await navigator.clipboard?.writeText(snippet);
-      toast({ title: `Copied ${icon.name}`, description: snippet, variant: "success" });
-    } catch {
-      toast({ title: icon.name, description: snippet, variant: "info" });
-    }
-  };
+  const copyImport = (icon: IconMeta): Promise<void> => copyIconImport(icon);
 
   return (
     <div class="space-y-6">
@@ -82,6 +92,7 @@ export function Icons() {
               <Button
                 size="sm"
                 variant={category() === cat ? "default" : "outline"}
+                aria-pressed={category() === cat}
                 onClick={() => setCategory(cat)}
                 class="capitalize"
               >

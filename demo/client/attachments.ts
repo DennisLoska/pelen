@@ -111,6 +111,13 @@ export function createAttachments() {
     return urls;
   };
 
+  const revokePending = (): void => {
+    for (const url of pendingBlobUrls) {
+      revokeUrl(url);
+    }
+    pendingBlobUrls.clear();
+  };
+
   const revokeSession = (sessionId: string): void => {
     const bucket = sessionBlobUrls.get(sessionId);
     if (!bucket) {
@@ -124,10 +131,7 @@ export function createAttachments() {
 
   const disposeAll = (): void => {
     clear();
-    for (const url of pendingBlobUrls) {
-      revokeUrl(url);
-    }
-    pendingBlobUrls.clear();
+    revokePending();
     for (const bucket of sessionBlobUrls.values()) {
       for (const url of bucket) {
         revokeUrl(url);
@@ -147,6 +151,7 @@ export function createAttachments() {
     detach,
     commit,
     bindSession,
+    revokePending,
     revokeSession,
   };
 }
