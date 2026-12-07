@@ -11,6 +11,7 @@ const prepaint: Plugin = {
 
 export function resolveDemoServerConfig(env: Record<string, string | undefined>): {
   host: string;
+  cors: false;
   allowedHosts?: string[];
 } {
   const host = env.DEMO_HOST?.trim() || "127.0.0.1";
@@ -19,7 +20,9 @@ export function resolveDemoServerConfig(env: Record<string, string | undefined>)
     .map(entry => entry.trim())
     .filter(Boolean);
 
-  return allowedHosts && allowedHosts.length > 0 ? { host, allowedHosts } : { host };
+  return allowedHosts && allowedHosts.length > 0
+    ? { host, cors: false, allowedHosts }
+    : { host, cors: false };
 }
 
 export default defineConfig({

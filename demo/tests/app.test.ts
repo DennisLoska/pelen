@@ -276,8 +276,8 @@ describe("demo mutation request validation", () => {
     expect(await response.json()).toEqual({ error: { code: "unauthorized", message: "Cross-origin requests are not allowed.", retryable: false } });
   });
 
-  it.each(["http://localhost:5173", "http://127.0.0.1", "http://[::1]:5173"])("accepts local origins (%s)", async origin => {
-    const response = await createApp({}).request("/api/chat", {
+  it.each(["http://localhost:5173", "http://127.0.0.1", "http://[::1]:5173"])("accepts exact same-origin local requests (%s)", async origin => {
+    const response = await createApp({}).request(`${origin}/api/chat`, {
       method: "POST", headers: { origin, "content-type": "Application/JSON; charset=utf-8", "x-pelen-chat": "1" },
       body: JSON.stringify({ message: { content: "hello" } }),
     });
@@ -288,7 +288,7 @@ describe("demo mutation request validation", () => {
     const app = createApp({});
     const initial = await (await app.request("/api/ai/settings")).json();
     const selected = initial.catalog[0];
-    const response = await app.request("/api/ai/settings", {
+    const response = await app.request("http://100.64.0.1:5174/api/ai/settings", {
       method: "PUT",
       headers: {
         host: "100.64.0.1:5174",
@@ -305,7 +305,7 @@ describe("demo mutation request validation", () => {
   });
 
   it("accepts exact same-origin HTTPS MagicDNS requests", async () => {
-    const response = await createApp({}).request("/api/ai/settings", {
+    const response = await createApp({}).request("https://demo.example.ts.net/api/ai/settings", {
       method: "DELETE",
       headers: {
         host: "demo.example.ts.net",
@@ -315,11 +315,32 @@ describe("demo mutation request validation", () => {
     expect(response.status).toBe(200);
   });
 
+  it("accepts explicit default ports in Host headers when normalized origin matches", async () => {
+    const app = createApp({});
+    const httpsResponse = await app.request("https://demo.example.ts.net/api/ai/settings", {
+      method: "DELETE",
+      headers: {
+        host: "demo.example.ts.net:443",
+        origin: "https://demo.example.ts.net",
+      },
+    });
+    expect(httpsResponse.status).toBe(200);
+
+    const httpResponse = await app.request("http://100.64.0.1/api/ai/settings", {
+      method: "DELETE",
+      headers: {
+        host: "100.64.0.1:80",
+        origin: "http://100.64.0.1",
+      },
+    });
+    expect(httpResponse.status).toBe(200);
+  });
+
   it("rejects cross-origin requests to a Tailscale host with 403", async () => {
     const app = createApp({});
     const initial = await (await app.request("/api/ai/settings")).json();
     const selected = initial.catalog[0];
-    const response = await app.request("/api/ai/settings", {
+    const response = await app.request("http://100.64.0.1:5174/api/ai/settings", {
       method: "PUT",
       headers: {
         host: "100.64.0.1:5174",
@@ -334,14 +355,61 @@ describe("demo mutation request validation", () => {
     });
   });
 
-  it("rejects malformed origin paths or mismatched ports even for the same hostname", async () => {
+  it.each([
+    { url: "http://100.64.0.1:5174/api/chat", method: "POST", origin: "http://localhost:5173", host: "100.64.0.1:5174" },
+    { url: "http://100.64.0.1:5174/api/chat", method: "POST", origin: "http://127.0.0.1:5173", host: "100.64.0.1:5174" },
+    { url: "https://demo.example.ts.net/api/ai/settings", method: "DELETE", origin: "http://localhost:5173", host: "demo.example.ts.net" },
+    { url: "https://demo.example.ts.net/api/ai/settings", method: "DELETE", origin: "http://127.0.0.1:5173", host: "demo.example.ts.net" },
+  ])("rejects loopback origin ($origin) against remote request ($url) with 403", async ({ url, method, origin, host }) => {
+    const headers: Record<string, string> = { host, origin };
+    let body: string | undefined;
+    if (method === "POST") {
+      headers["content-type"] = "application/json";
+      headers["x-pelen-chat"] = "1";
+      body = JSON.stringify({ message: { content: "hello" } });
+    }
+    const response = await createApp({}).request(url, { method, headers, body });
+    expect(response.status).toBe(403);
+  });
+
+  it.each([
+    { url: "http://localhost:5173/api/chat", origin: "http://localhost:9999" },
+    { url: "http://localhost:5173/api/chat", origin: "http://127.0.0.1:5173" },
+  ])("rejects mismatched loopback port or host ($origin -> $url) with 403", async ({ url, origin }) => {
+    const response = await createApp({}).request(url, {
+      method: "POST",
+      headers: {
+        host: "localhost:5173",
+        origin,
+        "content-type": "application/json",
+        "x-pelen-chat": "1",
+      },
+      body: JSON.stringify({ message: { content: "hello" } }),
+    });
+    expect(response.status).toBe(403);
+  });
+
+  it.each([
+    { url: "http://demo.example.ts.net/api/ai/settings", origin: "https://demo.example.ts.net" },
+    { url: "https://demo.example.ts.net/api/ai/settings", origin: "http://demo.example.ts.net" },
+  ])("rejects protocol mismatches ($origin -> $url) with 403", async ({ url, origin }) => {
+    const response = await createApp({}).request(url, {
+      method: "DELETE",
+      headers: { host: "demo.example.ts.net", origin },
+    });
+    expect(response.status).toBe(403);
+  });
+
+  it("rejects trailing slashes, malformed origin/host headers, and mismatched hosts with 403", async () => {
     const app = createApp({});
     for (const headers of [
+      { host: "100.64.0.1:5174", origin: "http://100.64.0.1:5174/" },
       { host: "100.64.0.1:5174", origin: "http://100.64.0.1:5174/extra" },
       { host: "100.64.0.1:5174", origin: "http://100.64.0.1:9999" },
       { host: "100.64.0.1:5174/path", origin: "http://100.64.0.1:5174" },
+      { host: "evil.example", origin: "http://100.64.0.1:5174" },
     ]) {
-      const response = await app.request("/api/ai/settings", { method: "DELETE", headers });
+      const response = await app.request("http://100.64.0.1:5174/api/ai/settings", { method: "DELETE", headers });
       expect(response.status).toBe(403);
     }
   });
@@ -364,12 +432,16 @@ describe("demo mutation request validation", () => {
 });
 
 describe("demo Vite server config", () => {
-  it("defaults to 127.0.0.1 with no extra allowedHosts", () => {
-    expect(resolveDemoServerConfig({})).toEqual({ host: "127.0.0.1" });
-    expect(resolveDemoServerConfig({ DEMO_HOST: "   ", DEMO_ALLOWED_HOSTS: " , , " })).toEqual({ host: "127.0.0.1" });
+  it("defaults to 127.0.0.1 with cors disabled and no extra allowedHosts", () => {
+    expect(resolveDemoServerConfig({})).toEqual({ host: "127.0.0.1", cors: false });
+    expect(resolveDemoServerConfig({ DEMO_HOST: "   ", DEMO_ALLOWED_HOSTS: " , , " })).toEqual({ host: "127.0.0.1", cors: false });
   });
 
-  it("reads DEMO_HOST and comma-separated DEMO_ALLOWED_HOSTS", () => {
+  it("reads DEMO_HOST and comma-separated DEMO_ALLOWED_HOSTS with cors disabled", () => {
+    expect(resolveDemoServerConfig({ DEMO_HOST: "100.64.0.1" })).toEqual({
+      host: "100.64.0.1",
+      cors: false,
+    });
     expect(
       resolveDemoServerConfig({
         DEMO_HOST: "100.64.0.1",
@@ -377,6 +449,7 @@ describe("demo Vite server config", () => {
       }),
     ).toEqual({
       host: "100.64.0.1",
+      cors: false,
       allowedHosts: [".ts.net", "demo.local"],
     });
   });

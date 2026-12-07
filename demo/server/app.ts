@@ -7,20 +7,42 @@ import { detectProviders } from "./providers.js";
 import { createOverrideStore, QUICK_PICKS } from "./settings.js";
 import { tools } from "./tools.js";
 
-function isAllowedOrigin(origin: string, hostHeader: string | undefined): boolean {
+function isAllowedOrigin(origin: string, requestUrl: string, hostHeader: string | undefined): boolean {
   try {
-    const url = new URL(origin);
-    if ((url.protocol !== "http:" && url.protocol !== "https:")
-      || url.pathname !== "/" || url.search !== "" || url.hash !== ""
-      || url.username !== "" || url.password !== "") {
+    if (!/^https?:\/\/[^/\s?#@\\]+$/i.test(origin)) {
       return false;
     }
-    if (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) {
-      return true;
+    const originUrl = new URL(origin);
+    const targetUrl = new URL(requestUrl);
+    if (
+      (originUrl.protocol !== "http:" && originUrl.protocol !== "https:")
+      || (targetUrl.protocol !== "http:" && targetUrl.protocol !== "https:")
+      || originUrl.pathname !== "/"
+      || originUrl.search !== ""
+      || originUrl.hash !== ""
+      || originUrl.username !== ""
+      || originUrl.password !== ""
+    ) {
+      return false;
     }
-    const host = hostHeader?.trim();
-    return typeof host === "string" && host.length > 0 && !/[\s/?#@\\]/.test(host)
-      && url.host.toLowerCase() === host.toLowerCase();
+    if (hostHeader !== undefined) {
+      const host = hostHeader.trim();
+      if (host.length === 0 || /[\s/?#@\\]/.test(host)) {
+        return false;
+      }
+      const hostUrl = new URL(`${targetUrl.protocol}//${host}`);
+      if (
+        hostUrl.pathname !== "/"
+        || hostUrl.search !== ""
+        || hostUrl.hash !== ""
+        || hostUrl.username !== ""
+        || hostUrl.password !== ""
+        || hostUrl.host !== targetUrl.host
+      ) {
+        return false;
+      }
+    }
+    return originUrl.origin === targetUrl.origin;
   } catch {
     return false;
   }
@@ -38,7 +60,7 @@ export function createApp(env: Record<string, string | undefined>): Hono {
     const settings = c.req.path === "/api/ai/settings" && ["PUT", "DELETE"].includes(c.req.method);
     if (chat || settings) {
       const origin = c.req.header("origin");
-      if (origin !== undefined && !isAllowedOrigin(origin, c.req.header("host"))) {
+      if (origin !== undefined && !isAllowedOrigin(origin, c.req.url, c.req.header("host"))) {
         return c.json({ error: { code: "unauthorized", message: "Cross-origin requests are not allowed.", retryable: false } }, 403);
       }
       if (chat || c.req.method === "PUT") {
