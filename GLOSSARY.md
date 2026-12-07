@@ -138,9 +138,15 @@ _Considered_: Extra, optional dependency.
 
 ### Theme
 
-One of Pelen's built-in palettes (`tokyo-night`, `rose-pine`, `catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `light`, `catppuccin-latte`, or `flexoki-light`): a complete assignment of color and styling values to every Semantic Token and Chart Token.
+One of Pelen's 18 built-in palettes across 3 core themes (`tokyo-night`, `rose-pine`, `light`), 10 Omarchy themes (`catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `catppuccin-latte`, `flexoki-light`), and 5 editorial themes (`gallery`, `white-cube`, `atelier`, `parchment`, `obsidian`): a complete assignment of color and styling values to every Semantic Token, Chart Token, Syntax Token, and elevation/motion token.
 
 _Considered_: Skin, palette.
+
+### Theme Group
+
+The curated category (`ThemeGroup`: `"core"`, `"omarchy"`, or `"editorial"`) assigned to each built-in Theme palette and exposed on `THEMES` / `PALETTES` for grouped presentation in `<ThemeSwitcher>`.
+
+_Considered_: Palette family, theme collection, theme tier.
 
 ### Theme Preference
 
@@ -366,9 +372,27 @@ _Considered_: Telemetry adapter, metrics client, system stream client.
 
 ### Usage Ledger
 
-The database-agnostic interface (`UsageLedger`) recording per-provider token counts, estimated spend, budget caps, and observed rate-limit or credit metadata.
+The database-agnostic interface (`UsageLedger`, with in-memory default `memoryUsageLedger`) recording per-provider token counts, estimated spend, and observed Provider Rate Limits.
 
 _Considered_: Cost tracker, spend store, billing ledger.
+
+### Budget Policy
+
+A spend-cap configuration (`BudgetPolicy`: `providerCapsUsd`, `totalCapUsd`, and `mode` of `"warn"` or `"enforce"`) evaluated against a Usage Ledger via `evaluateProviderBudget` before routing requests.
+
+_Considered_: Spend cap, quota budget, cost guard.
+
+### Provider Rate Limits
+
+Normalized rate-limit and remaining-capacity metadata (`ProviderRateLimits`, parsed from HTTP response headers via `parseRateLimitHeaders`) capturing request/token limits, remaining allowances, and reset timestamps per provider.
+
+_Considered_: Quota headers, rate-limit telemetry, upstream limits.
+
+### Defined Tool
+
+A schema-validated, typed server tool (`DefinedTool`, created via `defineTool` in `pelen/ai` or `zodChatTool` in `pelen/rpc/server`) pairing a JSON Schema, runtime input validator, optional `activityLabel`, and `execute` handler that may return plain data or `toolMediaResult` Media Parts.
+
+_Considered_: Typed tool, schema tool, agent tool.
 
 ### Prompt Template
 

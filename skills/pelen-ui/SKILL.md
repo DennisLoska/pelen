@@ -1,15 +1,15 @@
 ---
 name: pelen-ui
-description: Use when building SolidJS interfaces, AppShell layouts, floating chat sidebars, chat panels, or AI settings screens with pelen/ui.
+description: Use when building SolidJS interfaces, AppShell layouts, 68 built-in icons, rich chat/media/voice panels, CodeBlock, DataTable, SequenceCard, hardware telemetry cards, or AI settings screens with pelen/ui.
 ---
 
 # pelen/ui
 
-`pelen/ui` is an accessible SolidJS 1.9 + `@kobalte/core` + Tailwind v4 UI kit providing 25 primitives, `<AppShell>`, a floating `<ChatLauncher>` + resizable `<ChatSidebar>` + `<ChatPanel>` + `<ChatComposer>`, and `<AiSettingsPanel>`.
+`pelen/ui` is an accessible SolidJS 1.9 + `@kobalte/core` + Tailwind v4 UI kit providing 25 primitives, 68 geometric icons (`ICON_CATALOG`), `<AppShell>`, rich chat (`<ChatLauncher>`, `<ChatSidebar>`, `<ChatPanel>`, `<ChatComposer>`, `<ChatActivityIndicator>`, `createVoiceRecorder`), media & code components (`<CodeBlock>`, `<AudioPlayer>`, `<ImageViewer>`, `<MediaCard>`, `<AssetGrid>`), `<DataTable>`, `<SequenceCard>`, hardware telemetry cards (`createSystemTelemetry`, `<SystemStatusStrip>`, `<CpuCard>`, `<GpuCard>`, `<RamCard>`, `<DiskCard>`), and `<AiSettingsPanel>`.
 
 ## When to use
 
-Use this skill when composing SolidJS pages with `pelen/ui` primitives, wiring `createPelenChat` to `sseTransport` or `scriptedTransport`, embedding the floating assistant drawer, or adding an AI model picker and provider status panel.
+Use this skill when composing SolidJS pages with `pelen/ui`, wiring `createPelenChat` to `sseTransport`, `trpcChatTransport`, or `scriptedTransport`, embedding the floating assistant drawer with voice recording and inline media, displaying syntax-highlighted code or step sequences, or rendering live hardware telemetry from `pelen/system`.
 
 ## Install
 
@@ -28,93 +28,93 @@ Import the Tailwind v4 bridges in your app CSS:
 
 ## Core API
 
-### 25 UI Primitives
+### 25 UI Primitives & 68 Icons
 
-| Primitive | Purpose |
-| --- | --- |
-| `Button` | Action button with variants (`default`, `secondary`, `outline`, `ghost`, `destructive`, `link`) and sizes |
-| `IconButton` | Square icon-only button requiring an accessible `aria-label` |
-| `Badge` | Compact status or metadata pill (`default`, `secondary`, `outline`, `success`, `warning`, `destructive`, `info`) |
-| `Card` | Surface container with `CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, and `CardFooter` |
-| `Input` | Single-line text input styled with semantic border and focus ring tokens |
-| `Textarea` | Styled multi-line text input with semantic border/focus tokens and `invalid` error state |
-| `Label` | Accessible form label element |
-| `Field` | Form field wrapper connecting label, helper description, and error message to a control |
-| `Select` | Accessible `@kobalte/core` dropdown select for typed `SelectOption` lists |
-| `Switch` | Accessible toggle switch for boolean settings |
-| `Checkbox` | Accessible `@kobalte/core` boolean checkbox primitive with check indicator and label support |
-| `Tabs` | Accessible tabbed panels (`Tabs`, `TabsList`, `TabsTrigger`, `TabsContent`) |
-| `Dialog` | Modal dialog (`Dialog`, `DialogTrigger`, `DialogContent`, `DialogHeader`, `DialogTitle`, `DialogDescription`, `DialogFooter`) |
-| `Sheet` | Edge-anchored modal drawer (`Sheet`, `SheetTrigger`, `SheetContent`, `SheetTitle`, `SheetClose`) |
-| `Popover` | Anchored floating panel (`Popover`, `PopoverTrigger`, `PopoverContent`) |
-| `DropdownMenu` | Accessible action menu (`DropdownMenu`, `DropdownMenuTrigger`, `DropdownMenuContent`, `DropdownMenuItem`, `DropdownMenuLabel`, `DropdownMenuSeparator`) |
-| `Tooltip` | Hover/focus hint (`Tooltip`, `TooltipTrigger`, `TooltipContent`) |
-| `Toast` | Notification region and imperative trigger (`Toaster` + `toast`) |
-| `Alert` | Inline callout banner (`Alert`, `AlertTitle`, `AlertDescription`) |
-| `EmptyState` | Centered placeholder for empty views with icon, title, description, and action slot |
-| `Skeleton` | Animated loading placeholder block |
-| `Spinner` | Accessible indeterminate loading indicator |
-| `Separator` | Horizontal or vertical divider line |
-| `Table` | Styled semantic data table (`Table`, `TableHeader`, `TableBody`, `TableRow`, `TableHead`, `TableCell`, `TableCaption`) |
-| `Kbd` | Keyboard shortcut keycap badge |
+- Actions & status: `Button`, `IconButton` (requires `aria-label`), `Badge`, `Alert`, `EmptyState`, `Skeleton`, `Spinner`, `Separator`, `Kbd`, `Toast` (`Toaster` + `toast`).
+- Forms: `Input`, `Textarea`, `Label`, `Field`, `Select`, `Switch`, `Checkbox`.
+- Surfaces & overlays: `Card` (`CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter`), `Tabs` (`TabsList`, `TabsTrigger`, `TabsContent`), `Table` (`TableHeader`, `TableBody`, `TableRow`, `TableHead`, `TableCell`, `TableCaption`), `Dialog`, `Sheet`, `Popover`, `DropdownMenu` (including checkbox/radio/group items), `Tooltip`.
+- Icons (`68` built-in geometric SolidJS icons): import named icons (`IconCpu`, `IconSparkles`, `IconMic`, etc.), inspect `ICON_CATALOG` (name, category, tags, component), or author custom icons with `createIcon`.
 
-### Shell, Chat, and AI Settings
+### Shell, Rich Chat, Media, Data, Sequence & Hardware Telemetry
 
 - Shell & theme: `AppShell`, `SidebarNav`, `MobileTopbar`, `PageHeader`, `ThemeSwitcher`, `createTheme`, `cn`.
-- Chat: `createPelenChat`, `ChatLauncher`, `ChatSidebar`, `ChatPanel`, `ChatComposer`, `ChatThread`, `ChatMessage`, `ChatSessionList`, `AttachmentStrip`, `ToolCallPill`, `Markdown`.
-- AI Settings: `AiSettingsPanel`, `ModelPicker`, `ProviderStatusList`, `createAiSettings`.
+- Chat & voice: `createPelenChat`, `ChatLauncher`, `ChatSidebar`, `ChatPanel`, `ChatComposer`, `ChatActivityIndicator`, `createVoiceRecorder`, `ChatThread`, `ChatMessage`, `ChatSessionList`, `AttachmentStrip`, `ToolCallPill`, `Markdown` (`safeHref`).
+- Code & media: `CodeBlock` (uses `tokenizeCode` + `--syn-*` tokens + copy button), `AudioPlayer` (playback controls + waveform + seek), `ImageViewer` (zoom/pan lightbox), `MediaCard`, `AssetGrid`.
+- Data & workflows: `DataTable` (sortable, searchable, density toggle, sticky header, mobile card stack), `SequenceCard` (vertical/horizontal step timeline from `SequenceSnapshot` with tones, connectors, metric chips, tabular elapsed clocks).
+- Hardware telemetry (`pelen/system` + `pelen/ui`): `createSystemTelemetry` (wraps `sseSystemTelemetryClient` or `trpcSystemTelemetryClient`), `SystemStatusStrip` (`"compact"` | `"bar"`), `HardwareCard`, `Sparkline`, `CpuCard`, `GpuCard`, `RamCard`, `DiskCard`.
+- AI Settings: `AiSettingsPanel` (accepts `endpoint`, `client` / `AiSettingsClient`, or static `snapshot`), `ModelPicker`, `ProviderStatusList`, `createAiSettings`.
 
-### AppShell + ChatLauncher + ChatSidebar + ChatPanel Composition
+### Full Composition Example
 
 ```tsx
 import { createSignal } from "solid-js";
 import { sseTransport } from "pelen/chat";
+import { sseSystemTelemetryClient } from "pelen/system";
 import {
   AiSettingsPanel,
   AppShell,
   ChatLauncher,
   ChatPanel,
   ChatSidebar,
+  CodeBlock,
+  CpuCard,
+  DataTable,
+  ICON_CATALOG,
+  SequenceCard,
+  SystemStatusStrip,
   Toaster,
   createPelenChat,
+  createSystemTelemetry,
+  createVoiceRecorder,
 } from "pelen/ui";
 
 export function WorkspaceApp() {
   const [chatOpen, setChatOpen] = createSignal(false);
-  const chat = createPelenChat({
-    transport: sseTransport({ url: "/api/chat" }),
+  const chat = createPelenChat({ transport: sseTransport({ url: "/api/chat" }) });
+  const voice = createVoiceRecorder({ onAudio: (blob) => console.log("audio", blob.size) });
+  const telemetry = createSystemTelemetry({
+    client: sseSystemTelemetryClient("/api/system/stream", { snapshotUrl: "/api/system" }),
   });
 
   return (
     <>
       <AppShell
-        brand={<span class="font-semibold">My App</span>}
+        brand={<span class="font-semibold">My App ({ICON_CATALOG.length} icons)</span>}
         nav={[
           { label: "Dashboard", href: "/" },
           { label: "AI Settings", href: "/settings/ai" },
         ]}
         currentPath="/"
       >
+        <SystemStatusStrip telemetry={telemetry} variant="bar" />
+        <CpuCard telemetry={telemetry} />
+        <CodeBlock code="const ok = true;" language="ts" filename="app.ts" />
+        <DataTable
+          rows={[{ id: "1", name: "gallery", group: "editorial" }]}
+          getRowId={(r) => r.id}
+          columns={[
+            { key: "name", header: "Theme", accessor: (r) => r.name, sortable: true },
+            { key: "group", header: "Group", accessor: (r) => r.group },
+          ]}
+          searchable
+        />
+        <SequenceCard
+          snapshot={{
+            title: "Pipeline",
+            status: "running",
+            steps: [
+              { id: "plan", label: "Plan", tone: "ok" },
+              { id: "build", label: "Build", tone: "running" },
+            ],
+          }}
+        />
         <AiSettingsPanel endpoint="/api/ai-settings" />
       </AppShell>
 
       <ChatLauncher open={chatOpen()} onOpen={() => setChatOpen(true)} />
-
-      <ChatSidebar
-        open={chatOpen()}
-        onClose={() => setChatOpen(false)}
-        title="Assistant"
-        expandHref="/chat"
-        onNewChat={() => chat.reset()}
-      >
-        <ChatPanel
-          chat={chat}
-          variant="drawer"
-          suggestions={["Summarize recent activity", "Check provider status"]}
-          composer={{ placeholder: "Ask anything..." }}
-        />
+      <ChatSidebar open={chatOpen()} onClose={() => setChatOpen(false)} title="Assistant" expandHref="/chat">
+        <ChatPanel chat={chat} variant="drawer" composer={{ voice, placeholder: "Ask anything..." }} />
       </ChatSidebar>
-
       <Toaster />
     </>
   );
@@ -123,15 +123,16 @@ export function WorkspaceApp() {
 
 ## Composition rules
 
-- Pass `variant="drawer"` to `<ChatPanel>` when nesting inside `<ChatSidebar>`, `variant="page"` for full-page `/chat` routes, and `variant="panel"` for embedded cards.
-- Hide `<ChatLauncher hidden={isFullChatRoute()} ... />` on dedicated full-page chat routes so users do not see duplicate chat entrypoints.
-- Pass your router's link component via the `link` prop (`ShellLink`) on `<AppShell>` and `<ChatSidebar>` for client-side navigation.
-- Mount `<Toaster />` once near the application root when calling `toast(...)`.
-- Compose `<ChatComposer>` through `ChatPanel`'s `composer` prop when you need file attachment (`onAttach`) or microphone (`voice` / `micSlot`) hooks without rebuilding the thread layout. Both composer submits and suggestion chips use `ChatPanel.onSend` (when supplied) and forward ready attachment refs.
+- Pass `variant="drawer"` to `<ChatPanel>` inside `<ChatSidebar>`, `variant="page"` for full-page `/chat` routes, and `variant="panel"` for embedded cards.
+- Hide `<ChatLauncher hidden={isFullChatRoute()} ... />` on dedicated full-page chat routes.
+- Pass your router's link component via `link` (`ShellLink`) on `<AppShell>` and `<ChatSidebar>` for client-side navigation.
+- Mount `<Toaster />` once near the root when calling `toast(...)`.
+- Wire `createVoiceRecorder()` into `<ChatComposer>` (via `ChatPanel`'s `composer.voice` prop) and pass `client` (e.g. `trpcAiSettingsClient`) or `endpoint` to `<AiSettingsPanel>`.
+- Share one `createSystemTelemetry(...)` controller across `<SystemStatusStrip>`, `<CpuCard>`, `<GpuCard>`, `<RamCard>`, and `<DiskCard>` so the page holds a single SSE/tRPC stream.
 
 ## Anti-patterns
 
-- Calling `createPelenChat(...)` inline inside JSX (`chat={createPelenChat(...)}`) instead of creating the controller once in the component body.
-- Importing `pelen/ui` on the server or in React projects without SolidJS.
-- Hardcoding colors in custom classes instead of using `cn(...)` with `pelen/themes` Semantic Token utilities (`bg-card`, `text-foreground`, `border-border`).
-- Passing unsanitized HTML to custom message renderers when `<Markdown>` already sanitizes links with `safeHref`.
+- Calling `createPelenChat(...)`, `createVoiceRecorder(...)`, or `createSystemTelemetry(...)` inline inside JSX instead of once in the component body.
+- Importing `pelen/ui` on the server or in React projects without SolidJS optional `peerDependencies`.
+- Hardcoding colors in custom classes instead of using `cn(...)` with `pelen/themes` Semantic Tokens (`bg-card`, `text-foreground`, `border-border`) and `--syn-*` syntax tokens.
+- Passing unsanitized HTML or unvalidated media URLs when `<Markdown>` (`safeHref`) and `safeMediaUrl` already sanitize them.

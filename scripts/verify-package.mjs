@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
@@ -31,6 +31,22 @@ const REQUIRED_FILES = [
   "dist/chat/index.d.ts",
   "dist/chat/server/index.js",
   "dist/chat/server/index.d.ts",
+  "dist/system/index.js",
+  "dist/system/index.d.ts",
+  "dist/system/index.js.map",
+  "dist/system/index.d.ts.map",
+  "dist/system/server/index.js",
+  "dist/system/server/index.d.ts",
+  "dist/system/server/index.js.map",
+  "dist/system/server/index.d.ts.map",
+  "dist/rpc/index.js",
+  "dist/rpc/index.d.ts",
+  "dist/rpc/index.js.map",
+  "dist/rpc/index.d.ts.map",
+  "dist/rpc/server/index.js",
+  "dist/rpc/server/index.d.ts",
+  "dist/rpc/server/index.js.map",
+  "dist/rpc/server/index.d.ts.map",
   "dist/ui/index.jsx",
   "dist/ui/index.js",
   "dist/ui/index.d.ts",
@@ -70,9 +86,13 @@ const UI_DIST_PREFIX = "ui/";
 const UI_ALLOWED_DIST_EXTENSIONS = [".d.ts.map", ".d.ts"];
 
 // Entry Points that must stay free of Optional UI Peers.
-const NON_UI_DIST_DIRS = ["ai", "themes", "chat"];
+const NON_UI_DIST_DIRS = ["ai", "themes", "chat", "system", "rpc"];
 const UI_PEER_IMPORT = /["'](?:solid-js|@kobalte\/core)(?:\/[^"']*)?["']/;
 const UI_PEER_SPECIFIER = /^(?:solid-js|@kobalte)(?:\/|$)/;
+const RPC_OPTIONAL_PEER_SPECIFIER = /^(?:@trpc|zod)(?:\/|$)/;
+const RPC_CLIENT_FORBIDDEN_SPECIFIER =
+  /^(?:@trpc\/server|node:|openai|pelen\/ai|pelen\/(?:chat|system|rpc)\/server)(?:\/|$)/;
+const RPC_CLIENT_FORBIDDEN_REL = /^(?:ai|chat\/server|system\/server|rpc\/server)(?:\/|$)/;
 
 function extractModuleSpecifiers(fileName, content) {
   const source = ts.createSourceFile(fileName, content, ts.ScriptTarget.Latest, true);
@@ -197,11 +217,57 @@ async function verifyDistBoundaries() {
     if (/from\s*["']\.\.?\//.test(source) || /import\(\s*["']\.\.?\//.test(source)) {
       throw new Error(`${bundle} must not contain relative imports`);
     }
-    if (!/from\s*["']pelen\/themes["']/.test(source)) {
-      throw new Error(`${bundle} must import the shared "pelen/themes" runtime`);
+    for (const externalEntry of ["pelen/themes", "pelen/chat", "pelen/system"]) {
+      const escaped = externalEntry.replace("/", "\\/");
+      if (!new RegExp(`from\\s*["']${escaped}["']`).test(source)) {
+        throw new Error(`${bundle} must externalize "${externalEntry}"`);
+      }
     }
   }
-  console.log("Verified dist/ boundaries (no UI peers outside dist/ui, shared pelen/themes runtime).");
+
+  const rpcPeerOffenders = [];
+  const rpcClientOffenders = [];
+  for (const file of await collectJsAndDtsFiles(distDir)) {
+    const rel = relative(distDir, file).replace(/\\/g, "/");
+    const content = await readFile(file, "utf8");
+    const specifiers = extractModuleSpecifiers(file, content);
+
+    if (!rel.startsWith("rpc/")) {
+      for (const specifier of specifiers) {
+        if (RPC_OPTIONAL_PEER_SPECIFIER.test(specifier)) {
+          rpcPeerOffenders.push(`dist/${rel} -> ${specifier}`);
+        }
+      }
+    } else if (!rel.startsWith("rpc/server/") && file.endsWith(".js")) {
+      for (const specifier of specifiers) {
+        if (RPC_CLIENT_FORBIDDEN_SPECIFIER.test(specifier)) {
+          rpcClientOffenders.push(`dist/${rel} -> ${specifier}`);
+        } else if (specifier.startsWith(".")) {
+          const targetRel = relative(distDir, resolve(dirname(file), specifier)).replace(
+            /\\/g,
+            "/",
+          );
+          if (RPC_CLIENT_FORBIDDEN_REL.test(targetRel)) {
+            rpcClientOffenders.push(`dist/${rel} -> ${specifier}`);
+          }
+        }
+      }
+    }
+  }
+  if (rpcPeerOffenders.length > 0) {
+    throw new Error(
+      `Non-RPC dist files must not reference @trpc or zod: ${rpcPeerOffenders.join(", ")}`,
+    );
+  }
+  if (rpcClientOffenders.length > 0) {
+    throw new Error(
+      `dist/rpc client JS contains forbidden server/node/openai imports: ${rpcClientOffenders.join(", ")}`,
+    );
+  }
+
+  console.log(
+    "Verified dist/ boundaries (no UI peers outside dist/ui, externalized pelen/themes+chat+system, @trpc/zod confined to dist/rpc).",
+  );
 }
 
 function isForbiddenPath(filePath) {
@@ -298,6 +364,7 @@ function runConsumerScript(consumerDir, packageName, binRelPath, args) {
 }
 
 const SERVER_SMOKE_SOURCE = `import { readFileSync } from "node:fs";
+import { z } from "zod";
 import {
   pelen,
   custom,
@@ -320,11 +387,26 @@ import {
   streamChat,
 } from "pelen/chat";
 import {
+  createAiSettingsService,
+  createChatEngine,
   createChatHandler,
+  createChatSessionsHandler,
   createSSEResponse,
   memorySessionStore,
   toChatError,
 } from "pelen/chat/server";
+import { formatBytesPerSec, formatGib } from "pelen/system";
+import {
+  createSystemHandler,
+  createSystemSSEHandler,
+  createSystemSampler,
+} from "pelen/system/server";
+import {
+  createPelenFetchHandler,
+  createPelenRouter,
+  createSystemTrpcRouter,
+  zodChatTool,
+} from "pelen/rpc/server";
 import { THEME_INLINE_SCRIPT, THEMES } from "pelen/themes";
 import { PELEN_SKILLS, getSkill, listSkills } from "pelen/skills";
 
@@ -355,8 +437,8 @@ if (!(await sseSmoke.text()).includes('"type":"aborted"')) {
 if (typeof THEME_INLINE_SCRIPT !== "string" || THEME_INLINE_SCRIPT.length >= 800) {
   throw new Error(\`THEME_INLINE_SCRIPT must be under 800 chars (got \${THEME_INLINE_SCRIPT.length})\`);
 }
-if (THEMES.length < 13) {
-  throw new Error(\`pelen/themes must export at least 13 themes (got \${THEMES.length})\`);
+if (THEMES.length !== 18) {
+  throw new Error(\`pelen/themes must export 18 themes (got \${THEMES.length})\`);
 }
 const themesCss = readFileSync(new URL(import.meta.resolve("pelen/themes/themes.css")), "utf8");
 for (const theme of THEMES) {
@@ -438,7 +520,30 @@ if (chatState.messages.length !== 1 || chatState.status !== "idle") {
   throw new Error("Installed package pelen/chat stream smoke failed");
 }
 
-const chatHandler = createChatHandler({ router, store: memorySessionStore(), heartbeatMs: 0 });
+const sessionStore = memorySessionStore();
+const chatEngine = createChatEngine({ router, store: sessionStore });
+const chatSessionsHandler = createChatSessionsHandler({
+  store: sessionStore,
+  basePath: "/api/chat/sessions",
+});
+const aiSettingsService = createAiSettingsService({
+  router,
+  getOverride: () => null,
+  setOverride: () => {},
+});
+const aiSettingsSnapshot = await aiSettingsService.get(undefined);
+if (aiSettingsSnapshot.effective?.provider !== "smoke") {
+  throw new Error("Installed package createAiSettingsService smoke failed");
+}
+const sessionsResp = await chatSessionsHandler(new Request("http://localhost/api/chat/sessions"));
+if (sessionsResp.status !== 200) {
+  throw new Error("Installed package createChatSessionsHandler smoke failed");
+}
+if (typeof chatEngine.streamTurn !== "function") {
+  throw new Error("Installed package createChatEngine smoke failed");
+}
+
+const chatHandler = createChatHandler({ router, store: sessionStore, heartbeatMs: 0 });
 const chatResponse = await chatHandler(
   new Request("http://localhost/api/chat", {
     method: "POST",
@@ -458,24 +563,107 @@ if (
 if (toChatError(new Error("secret")).code !== "internal") {
   throw new Error("Installed package pelen/chat/server error map smoke failed");
 }
+
+if (!formatGib(1024 ** 3).includes("1.0") || !formatBytesPerSec(1024 ** 2).includes("MB/s")) {
+  throw new Error("Installed package pelen/system formatters smoke failed");
+}
+
+const mockSnapshot = {
+  timestamp: 1700000000000,
+  platform: "linux",
+  uptimeSec: 3600,
+  cpu: { usagePercent: 25, cores: [20, 30], loadAvg: [0.5, 0.4, 0.3], model: "Mock CPU" },
+  memory: {
+    totalBytes: 16 * 1024 ** 3,
+    usedBytes: 8 * 1024 ** 3,
+    freeBytes: 8 * 1024 ** 3,
+    cachedBytes: 1024 ** 3,
+    swapTotalBytes: 0,
+    swapUsedBytes: 0,
+  },
+  gpus: [],
+  disks: [{ mount: "/", totalBytes: 100 * 1024 ** 3, usedBytes: 40 * 1024 ** 3, availableBytes: 60 * 1024 ** 3 }],
+};
+const sampler = createSystemSampler({
+  probe: {
+    async sample() {
+      return mockSnapshot;
+    },
+  },
+  minIntervalMs: 0,
+});
+const systemHandler = createSystemHandler({ sampler });
+const sysRes = await systemHandler(new Request("http://localhost/api/system"));
+const sysJson = await sysRes.json();
+if (sysRes.status !== 200 || sysJson.cpu?.usagePercent !== 25) {
+  throw new Error("Installed package pelen/system/server handler smoke failed");
+}
+const sysSseHandler = createSystemSSEHandler({ sampler, intervalMs: 50, heartbeatMs: 0 });
+const sysAbort = new AbortController();
+const sysSseRes = await sysSseHandler(
+  new Request("http://localhost/api/system/stream", { signal: sysAbort.signal }),
+);
+const sysReader = sysSseRes.body?.getReader();
+if (!sysReader) {
+  throw new Error("Installed package pelen/system/server SSE body missing");
+}
+const firstChunk = await sysReader.read();
+sysAbort.abort();
+await sysReader.cancel();
+if (!new TextDecoder().decode(firstChunk.value).includes('"usagePercent":25')) {
+  throw new Error("Installed package pelen/system/server SSE smoke failed");
+}
+
+const echoTool = zodChatTool({
+  name: "echo",
+  description: "Echo text",
+  input: z.object({ text: z.string() }),
+  execute: ({ text }) => ({ echoed: text }),
+});
+if (echoTool.name !== "echo" || echoTool.parameters.type !== "object") {
+  throw new Error("Installed package zodChatTool smoke failed");
+}
+
+const trpcRouter = createPelenRouter({
+  system: createSystemTrpcRouter({ sampler }),
+});
+const trpcHandler = createPelenFetchHandler({
+  router: trpcRouter,
+  endpoint: "/api/trpc",
+});
+const trpcRes = await trpcHandler(new Request("http://localhost/api/trpc/system.snapshot"));
+const trpcJson = await trpcRes.json();
+if (
+  trpcRes.status !== 200 ||
+  trpcRes.headers.get("cache-control") !== "no-store" ||
+  trpcJson?.result?.data?.cpu?.usagePercent !== 25
+) {
+  throw new Error("Installed package pelen/rpc/server fetch handler smoke failed");
+}
 `;
 
-const SERVER_TYPECHECK_SOURCE = `import {
+const SERVER_TYPECHECK_SOURCE = `import { z } from "zod";
+import {
   anthropic,
   createRouter,
   custom,
+  defineAgent,
+  defineTool,
   fileCooldownStore,
   lmstudio,
   memoryCooldownStore,
+  memoryUsageLedger,
   ModelNotAllowedError,
   openai,
   openaiCompatible,
   opencodeGo,
+  parseRateLimitHeaders,
   pelen,
   PelenError,
   RoutesExhaustedError,
 } from "pelen";
 import type {
+  BudgetPolicy,
   Catalog,
   Completion,
   FileCooldownStoreOptions,
@@ -484,6 +672,7 @@ import type {
   RouterStatus,
   StreamEvent,
   StructuredCompletion,
+  UsageLedger,
 } from "pelen";
 import { pelen as pelenFromAi, PelenError as PelenErrorFromAi } from "pelen/ai";
 import type { Router as AiRouter } from "pelen/ai";
@@ -497,10 +686,12 @@ import {
   messageText,
   parseChatEvent,
   reduceChat,
+  safeMediaUrl,
   scriptedReply,
   scriptedTransport,
   sseTransport,
   streamChat,
+  tokenizeCode,
 } from "pelen/chat";
 import type {
   AiSettingsSnapshot,
@@ -508,24 +699,53 @@ import type {
   ChatRequest,
   ChatState,
   ChatTransport,
+  MediaPart,
   SSEMessage,
   UiMessage,
 } from "pelen/chat";
 import {
   createAiSettingsHandler,
+  createAiSettingsService,
+  createChatEngine,
   createChatHandler,
+  createChatSessionsHandler,
   createHonoChatRoute,
   createSSEResponse,
   memorySessionStore,
 } from "pelen/chat/server";
-import type { ChatSessionStore, ChatTool, SafeChatError } from "pelen/chat/server";
+import type {
+  AiSettingsService,
+  ChatEngine,
+  ChatSessionStore,
+  ChatTool,
+  SafeChatError,
+} from "pelen/chat/server";
+import { formatBytesPerSec, formatGib, createTelemetryHistory } from "pelen/system";
+import type { SystemSnapshot } from "pelen/system";
+import {
+  createNativeSystemProbe,
+  createSystemHandler,
+  createSystemSampler,
+  createSystemSSEHandler,
+} from "pelen/system/server";
+import type { SystemProbe, SystemSampler } from "pelen/system/server";
+import {
+  createAiSettingsTrpcRouter,
+  createChatTrpcRouter,
+  createHonoTrpcRoute,
+  createPelenFetchHandler,
+  createPelenRouter,
+  createSystemTrpcRouter,
+  zodChatTool,
+} from "pelen/rpc/server";
 import {
   PALETTES,
+  SYNTAX_TOKENS,
   THEME_INLINE_SCRIPT,
   THEMES,
   themeInlineScript,
 } from "pelen/themes";
-import type { ThemeId, ThemeMeta, ThemePreference, ThemeState } from "pelen/themes";
+import type { ThemeGroup, ThemeId, ThemeMeta, ThemePreference, ThemeState } from "pelen/themes";
 import { PELEN_SKILLS, getSkill, listSkills } from "pelen/skills";
 import type { PelenSkill, SkillName } from "pelen/skills";
 
@@ -534,10 +754,30 @@ const errorOptions: PelenErrorOptions = { status: 429, retryAfterMs: 1_000 };
 const err: PelenError = new PelenError("rate_limited", errorOptions);
 const denied: ModelNotAllowedError = new ModelNotAllowedError({ provider: "openai", model: "x" });
 const exhausted: RoutesExhaustedError = new RoutesExhaustedError([]);
+const ledger: UsageLedger = memoryUsageLedger();
+const budget: BudgetPolicy = { providerCapsUsd: { openai: 10 }, totalCapUsd: 25, mode: "warn" };
+const rateLimits = parseRateLimitHeaders(new Headers());
+const typedTool = defineTool({
+  name: "ping",
+  input: {
+    safeParse(raw: unknown) {
+      return typeof raw === "object" && raw !== null
+        ? { success: true as const, data: raw as Record<string, unknown> }
+        : { success: false as const, error: new Error("bad") };
+    },
+  },
+  jsonSchema: { type: "object" },
+  execute: () => ({ ok: true }),
+});
+const agent = defineAgent({ name: "helper", systemPrompt: "Be concise.", tools: [typedTool] });
 void err;
 void denied;
 void exhausted;
 void PelenErrorFromAi;
+void ledger;
+void budget;
+void rateLimits;
+void agent;
 
 const router: Router = pelen()
   .use(opencodeGo({ defaultModel: "gpt-6-luna" }))
@@ -606,6 +846,8 @@ async function checkTypes(): Promise<void> {
   }
   const msg: UiMessage | undefined = chatState.messages[0];
   const txt: string = msg ? messageText(msg) : "";
+  const media: MediaPart = { type: "media", kind: "image", url: safeMediaUrl("https://example.com/a.png") ?? "" };
+  const tokens = tokenizeCode("const x = 1;", "ts");
   const snap: AiSettingsSnapshot | null = null;
   void CHAT_PROTOCOL_HEADER;
   void CHAT_PROTOCOL_VERSION;
@@ -614,6 +856,8 @@ async function checkTypes(): Promise<void> {
   void scripted;
   void streamChat;
   void txt;
+  void media;
+  void tokens;
   void snap;
 }
 
@@ -626,6 +870,20 @@ const chatTool: ChatTool<string> = {
   parameters: { type: "object" },
   execute: (args) => args,
 };
+const chatEngine: ChatEngine<string> = createChatEngine({
+  router,
+  store: chatStore,
+  tools: [chatTool],
+});
+const chatSessionsHandler: (req: Request) => Promise<Response> = createChatSessionsHandler({
+  store: chatStore,
+  authorize: () => "user",
+});
+const aiSettingsService: AiSettingsService<string> = createAiSettingsService({
+  router,
+  getOverride: () => null,
+  setOverride: () => {},
+});
 const chatHandler: (req: Request) => Promise<Response> = createChatHandler({
   router,
   store: chatStore,
@@ -642,7 +900,32 @@ const sseResp: Response = createSSEResponse({
 });
 const honoRoute = createHonoChatRoute({ router });
 const safeErr: SafeChatError = { code: "internal", message: "x", retryable: false };
-const themeId: ThemeId = "tokyo-night";
+
+const nativeProbe: SystemProbe = createNativeSystemProbe();
+const sampler: SystemSampler = createSystemSampler({ probe: nativeProbe });
+const systemHandler: (req: Request) => Promise<Response> = createSystemHandler({ sampler });
+const systemSseHandler: (req: Request) => Promise<Response> = createSystemSSEHandler({ sampler });
+const history = createTelemetryHistory(30);
+const sysSnapCheck = (s: SystemSnapshot): string =>
+  \`\${formatGib(s.memory.usedBytes)} \${formatBytesPerSec(1024)}\`;
+
+const zTool = zodChatTool({
+  name: "z_echo",
+  input: z.object({ q: z.string() }),
+  execute: ({ q }) => q,
+});
+const trpcRouter = createPelenRouter({
+  chat: createChatTrpcRouter({ engine: createChatEngine({ router }) }),
+  aiSettings: createAiSettingsTrpcRouter({
+    service: createAiSettingsService({ router, getOverride: () => null, setOverride: () => {} }),
+  }),
+  system: createSystemTrpcRouter({ sampler }),
+});
+const trpcFetch = createPelenFetchHandler({ router: trpcRouter });
+const trpcHono = createHonoTrpcRoute({ router: trpcRouter });
+
+const themeId: ThemeId = "gallery";
+const themeGroup: ThemeGroup = "editorial";
 const themePref: ThemePreference = "system";
 const themeState: ThemeState = { preference: themePref, resolved: themeId };
 const themeMeta: readonly ThemeMeta[] = THEMES;
@@ -651,41 +934,120 @@ const skillName: SkillName = "pelen-ui";
 const skillEntry: PelenSkill | undefined = getSkill(skillName);
 const skillMeta = listSkills();
 void PALETTES;
+void SYNTAX_TOKENS;
 void THEME_INLINE_SCRIPT;
+void themeGroup;
 void themeState;
 void themeMeta;
 void inlineScript;
 void PELEN_SKILLS;
 void skillEntry;
 void skillMeta;
+void chatEngine;
+void chatSessionsHandler;
+void aiSettingsService;
 void chatHandler;
 void aiSettingsHandler;
 void sseResp;
 void honoRoute;
 void safeErr;
+void systemHandler;
+void systemSseHandler;
+void history;
+void sysSnapCheck;
+void zTool;
+void trpcFetch;
+void trpcHono;
 `;
 
 const REACT_COMPONENT_SOURCE = `import type { ReactElement } from "react";
-import type { ChatEvent } from "pelen/chat";
-import { THEMES } from "pelen/themes";
+import { safeMediaUrl, tokenizeCode, type ChatEvent } from "pelen/chat";
+import {
+  ChatRequestSchema,
+  createPelenClient,
+  trpcChatTransport,
+  type ChatTrpcClientLike,
+} from "pelen/rpc";
+import { formatBytesPerSec, formatGib } from "pelen/system";
+import { PALETTES, THEMES } from "pelen/themes";
+
+const rpcClient = createPelenClient({ url: "/api/trpc" });
+const chatClient: ChatTrpcClientLike = {
+  chat: {
+    send: {
+      mutate: async () => (async function* () {})(),
+    },
+  },
+};
+const transport = trpcChatTransport(chatClient);
+void rpcClient;
+void transport;
 
 export function ThemeStatus(props: { event?: ChatEvent }): ReactElement {
+  const tokens = tokenizeCode("const ok = true;", "ts");
+  const validReq = ChatRequestSchema.safeParse({ message: { content: "hi" } });
+  const img = safeMediaUrl("https://example.com/art.png");
   return (
-    <section data-themes={THEMES.map((theme) => theme.id).join(",")}>
+    <section
+      data-themes={THEMES.map((theme) => theme.id).join(",")}
+      data-gallery={PALETTES.gallery.colors.background}
+      data-mem={formatGib(1024 ** 3)}
+      data-io={formatBytesPerSec(1024 ** 2)}
+      data-tokens={tokens.length}
+      data-valid={String(validReq.success)}
+      data-img={img ?? ""}
+    >
       <span>{props.event?.type ?? "idle"}</span>
     </section>
   );
 }
 `;
 
+const REACT_SMOKE_SOURCE = `import { safeMediaUrl, tokenizeCode } from "pelen/chat";
+import { ChatRequestSchema, createPelenClient, trpcChatTransport } from "pelen/rpc";
+import { formatBytesPerSec, formatGib } from "pelen/system";
+import { PALETTES, THEMES } from "pelen/themes";
+
+if (THEMES.length !== 18 || !PALETTES.gallery?.colors?.background) {
+  throw new Error("React/plain consumer pelen/themes smoke failed");
+}
+const tokens = tokenizeCode("const x = 42;", "ts");
+if (!tokens.some((t) => t.type === "keyword" && t.value === "const")) {
+  throw new Error("React/plain consumer tokenizeCode smoke failed");
+}
+if (safeMediaUrl("javascript:alert(1)") !== null || safeMediaUrl("https://example.com/a.png") === null) {
+  throw new Error("React/plain consumer safeMediaUrl smoke failed");
+}
+if (!formatGib(2 * 1024 ** 3).includes("2.0") || !formatBytesPerSec(1024 ** 2).includes("MB/s")) {
+  throw new Error("React/plain consumer pelen/system smoke failed");
+}
+const parsedReq = ChatRequestSchema.safeParse({ message: { content: "hello" } });
+if (!parsedReq.success) {
+  throw new Error("React/plain consumer ChatRequestSchema smoke failed");
+}
+const client = createPelenClient({ url: "http://localhost/api/trpc" });
+const transport = trpcChatTransport(client);
+if (typeof transport !== "function") {
+  throw new Error("React/plain consumer pelen/rpc client smoke failed");
+}
+`;
+
 const SOLID_APP_SOURCE = `import type { JSX } from "solid-js";
 import { scriptedReply, scriptedTransport, type AiSettingsSnapshot } from "pelen/chat";
+import type { SystemSnapshot } from "pelen/system";
 import {
   AiSettingsPanel,
   AppShell,
   ChatPanel,
   ChatSidebar,
+  CodeBlock,
+  CpuCard,
+  DataTable,
+  ICON_CATALOG,
+  SequenceCard,
+  SystemStatusStrip,
   createPelenChat,
+  createSystemTelemetry,
 } from "pelen/ui";
 
 const snapshot: AiSettingsSnapshot = {
@@ -699,17 +1061,56 @@ const snapshot: AiSettingsSnapshot = {
   updatedAt: "2026-12-06T00:00:00.000Z",
 };
 
+const sysSnapshot: SystemSnapshot = {
+  timestamp: 1700000000000,
+  platform: "linux",
+  uptimeSec: 3600,
+  cpu: { usagePercent: 32, cores: [28, 36], loadAvg: [0.6, 0.5, 0.4], model: "Consumer CPU" },
+  memory: {
+    totalBytes: 16 * 1024 ** 3,
+    usedBytes: 6 * 1024 ** 3,
+    freeBytes: 10 * 1024 ** 3,
+    cachedBytes: 1024 ** 3,
+    swapTotalBytes: 0,
+    swapUsedBytes: 0,
+  },
+  gpus: [],
+  disks: [{ mount: "/", totalBytes: 256 * 1024 ** 3, usedBytes: 64 * 1024 ** 3, availableBytes: 192 * 1024 ** 3 }],
+};
+
 export function App(): JSX.Element {
   const chat = createPelenChat({
     transport: scriptedTransport({ script: () => scriptedReply("ok") }),
   });
+  const telemetry = createSystemTelemetry({
+    client: { snapshot: async () => sysSnapshot },
+    paused: true,
+  });
 
   return (
     <AppShell
-      brand={<span>pelen</span>}
+      brand={<span>pelen ({ICON_CATALOG.length})</span>}
       nav={[{ label: "Home", href: "/" }]}
       currentPath="/"
     >
+      <SystemStatusStrip snapshot={sysSnapshot} telemetry={telemetry} />
+      <CpuCard snapshot={sysSnapshot} />
+      <CodeBlock code="const ready = true;" language="ts" filename="example.ts" />
+      <DataTable
+        rows={[{ id: "1", name: "gallery", group: "editorial" }]}
+        getRowId={(row) => row.id}
+        columns={[
+          { key: "name", header: "Theme", accessor: (row) => row.name },
+          { key: "group", header: "Group", accessor: (row) => row.group },
+        ]}
+      />
+      <SequenceCard
+        snapshot={{
+          title: "Verify",
+          status: "ok",
+          steps: [{ id: "build", label: "Build", tone: "ok" }],
+        }}
+      />
       <ChatPanel chat={chat} />
       <AiSettingsPanel snapshot={snapshot} />
       <ChatSidebar open onClose={() => {}}>
@@ -768,6 +1169,8 @@ async function verifyServerConsumer(consumerDir, tarballPath, pkg) {
         type: "module",
         dependencies: {
           pelen: `file:${tarballPath}`,
+          zod: pkg.devDependencies.zod,
+          "@trpc/server": pkg.devDependencies["@trpc/server"],
         },
         devDependencies: {
           typescript: pkg.devDependencies.typescript,
@@ -808,10 +1211,14 @@ async function verifyServerConsumer(consumerDir, tarballPath, pkg) {
   runConsumerScript(consumerDir, "typescript", "bin/tsc", [
     "--ignoreConfig",
     "--noEmit",
+    "--target",
+    "esnext",
     "--module",
     "nodenext",
     "--moduleResolution",
     "nodenext",
+    "--types",
+    "node",
     "--strict",
     "--skipLibCheck",
     "false",
@@ -830,6 +1237,8 @@ async function verifyReactConsumer(consumerDir, tarballPath, pkg) {
         type: "module",
         dependencies: {
           pelen: `file:${tarballPath}`,
+          zod: pkg.devDependencies.zod,
+          "@trpc/client": pkg.devDependencies["@trpc/client"],
         },
         devDependencies: {
           "@types/react": "^19.0.0",
@@ -846,15 +1255,20 @@ async function verifyReactConsumer(consumerDir, tarballPath, pkg) {
     cwd: consumerDir,
   });
 
-  if (existsSync(join(consumerDir, "node_modules", "solid-js"))) {
-    throw new Error("React/plain consumer unexpectedly installed solid-js");
+  for (const forbiddenPeer of ["solid-js", "@kobalte"]) {
+    if (existsSync(join(consumerDir, "node_modules", forbiddenPeer))) {
+      throw new Error(`React/plain consumer unexpectedly installed ${forbiddenPeer}`);
+    }
   }
 
   await writeFile(join(consumerDir, "component.tsx"), REACT_COMPONENT_SOURCE, "utf8");
+  await writeFile(join(consumerDir, "smoke.mjs"), REACT_SMOKE_SOURCE, "utf8");
 
   runConsumerScript(consumerDir, "typescript", "bin/tsc", [
     "--ignoreConfig",
     "--noEmit",
+    "--target",
+    "esnext",
     "--jsx",
     "react-jsx",
     "--module",
@@ -864,6 +1278,8 @@ async function verifyReactConsumer(consumerDir, tarballPath, pkg) {
     "--strict",
     "component.tsx",
   ]);
+
+  runCommand(process.execPath, ["smoke.mjs"], { cwd: consumerDir });
 
   const cssCheckScript = `
     import { existsSync } from "node:fs";
@@ -882,7 +1298,7 @@ async function verifyReactConsumer(consumerDir, tarballPath, pkg) {
   runCommand(process.execPath, ["--input-type=module", "-e", cssCheckScript], {
     cwd: consumerDir,
   });
-  console.log("React/plain consumer: JSX typecheck, CSS resolution, and zero-solid check passed.");
+  console.log("React/plain consumer: JSX typecheck, ESM smoke, CSS resolution, and zero-solid/kobalte check passed.");
 }
 
 async function verifySolidConsumer(consumerDir, tarballPath, pkg) {
@@ -961,7 +1377,7 @@ async function verifySolidConsumer(consumerDir, tarballPath, pkg) {
     await Promise.all(cssFiles.map((file) => readFile(join(assetsDir, file), "utf8")))
   ).join("\n");
 
-  for (const requiredToken of [".bg-card", ".w-60", "--chart-0"]) {
+  for (const requiredToken of [".bg-card", ".w-60", "--chart-0", "--syn-keyword"]) {
     if (!combinedCss.includes(requiredToken)) {
       throw new Error(
         `Solid + Tailwind v4 consumer CSS is missing expected token/utility: ${requiredToken}`,
@@ -1010,6 +1426,12 @@ async function verifySiteBuild() {
 
 async function main() {
   const pkg = JSON.parse(await readFile(join(repoRoot, "package.json"), "utf8"));
+  const depNames = Object.keys(pkg.dependencies ?? {});
+  if (depNames.length !== 1 || depNames[0] !== "openai") {
+    throw new Error(
+      `Expected package.json dependencies to be strictly ["openai"], received ${JSON.stringify(depNames)}`,
+    );
+  }
   const expectedTarball = `pelen-${pkg.version}.tgz`;
   const tempDirs = [];
   const createTempDir = async (prefix) => {

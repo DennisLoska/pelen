@@ -229,6 +229,7 @@ describe("module boundaries", () => {
     const ui = readFileSync(resolve(root, "dist/ui/index.js"), "utf8");
     expect(ui).toMatch(/from\s*["']pelen\/themes["']/);
     expect(ui).toMatch(/from\s*["']pelen\/chat["']/);
+    expect(ui).toMatch(/from\s*["']pelen\/system["']/);
     expect(ui).not.toContain('localStorage.getItem("pelen-theme")');
   });
 
@@ -247,7 +248,7 @@ describe("module boundaries", () => {
         checkedRpcClientJs += 1;
         for (const specifier of importsOf(file)) {
           expect(specifier, `${rel} -> ${specifier}`).not.toMatch(
-            /^(?:@trpc\/server|node:|openai)(?:\/|$)/,
+            /^(?:@trpc\/server|node:|openai|pelen\/ai|pelen\/(?:chat|system|rpc)\/server)(?:\/|$)/,
           );
           if (specifier.startsWith(".")) {
             const targetRel = relative(distRoot, resolve(dirname(file), specifier)).replaceAll(

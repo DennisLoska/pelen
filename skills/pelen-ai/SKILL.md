@@ -1,15 +1,15 @@
 ---
 name: pelen-ai
-description: Use when routing LLM calls across providers with quota cooldowns, fallback ladders, or structured outputs with pelen/ai.
+description: Use when routing LLM calls across providers with quota cooldowns, usage budgets, typed tools, Markdown prompts, guardrails, agents, or structured outputs with pelen/ai.
 ---
 
 # pelen/ai
 
-`pelen/ai` (also re-exported from the root `pelen` Entry Point) is a quota-aware LLM router supporting OpenAI, Anthropic, OpenCode Go, LM Studio, OpenAI-compatible servers, and custom transports with automatic fallback, retries, and cooldown persistence.
+`pelen/ai` (also re-exported from the root `pelen` Entry Point) is a quota-aware LLM router supporting OpenAI, Anthropic, OpenCode Go, LM Studio, OpenAI-compatible servers, and custom transports with automatic fallback, retries, cooldown persistence, usage/budget ledgers, rate-limit header parsing, typed tools, Markdown prompt templates, guardrails, and declarative agents.
 
 ## When to use
 
-Use this skill when configuring multi-provider LLM routing on Node or Bun servers, streaming completions, requesting validated structured JSON outputs, or persisting rate-limit cooldowns.
+Use this skill when configuring multi-provider LLM routing on Node or Bun servers, tracking token/spend budgets (`UsageLedger`, `BudgetPolicy`), defining schema-validated tools (`defineTool`) or agents (`defineAgent`), loading Markdown prompt templates, enforcing input/output/tool guardrails, or requesting validated structured JSON outputs.
 
 ## Install
 
@@ -18,7 +18,7 @@ npm install pelen
 # or: bun add pelen | pnpm add pelen | yarn add pelen
 ```
 
-`pelen/ai` only depends on `openai` and Node built-ins; it never imports SolidJS or browser UI packages.
+`pelen/ai` only depends on `openai` and Node built-ins; it never imports SolidJS, `@trpc/*`, or `zod`.
 
 ## Core API
 
@@ -31,11 +31,21 @@ import {
   fileCooldownStore,
   lmstudio,
   memoryCooldownStore,
+  memoryUsageLedger,
   openai,
   openaiCompatible,
   opencodeGo,
   pelen,
+  type BudgetPolicy,
+  type UsageLedger,
 } from "pelen/ai";
+
+const ledger: UsageLedger = memoryUsageLedger();
+const budget: BudgetPolicy = {
+  providerCapsUsd: { openai: 25 },
+  totalCapUsd: 50,
+  mode: "enforce",
+};
 
 const router = pelen()
   .use(opencodeGo({ defaultModel: "glm-5" }))
@@ -45,55 +55,107 @@ const router = pelen()
   .use(openaiCompatible({ id: "vllm", baseURL: "http://127.0.0.1:8000/v1", defaultModel: "qwen" }))
   .fallback("opencode-go", "openai", "anthropic", "lmstudio")
   .cooldowns(fileCooldownStore())
+  .usage(ledger)
+  .budget(budget)
   .timeout(30_000)
   .build();
 ```
 
-Completions, streaming, structured output, catalog, and status:
+Completions, streaming, structured output, catalog, status, and usage/rate-limit helpers:
 
 ```ts
-const completion = await router.complete({
-  messages: [{ role: "user", content: "Summarize this diff." }],
-});
+import {
+  DEFAULT_MODEL_PRICING,
+  estimateUsageCostUsd,
+  evaluateProviderBudget,
+  parseRateLimitHeaders,
+} from "pelen/ai";
 
-for await (const event of router.stream({
-  messages: [{ role: "user", content: "Stream a haiku." }],
-})) {
+const completion = await router.complete({ messages: [{ role: "user", content: "Summarize." }] });
+for await (const event of router.stream({ messages: [{ role: "user", content: "Haiku." }] })) {
   if (event.type === "text-delta") process.stdout.write(event.text);
 }
-
 const structured = await router.completeObject({
   messages: [{ role: "user", content: "Return { ok: true }" }],
   schema: {
     name: "status_check",
     jsonSchema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] },
-    validate: (value): { ok: boolean } => {
-      if (typeof value !== "object" || value === null || !("ok" in value) || typeof value.ok !== "boolean") {
+    validate: (v): { ok: boolean } => {
+      if (typeof v !== "object" || v === null || typeof (v as { ok?: unknown }).ok !== "boolean") {
         throw new Error("Expected { ok: boolean }");
       }
-      return { ok: value.ok };
+      return { ok: (v as { ok: boolean }).ok };
     },
   },
 });
-
-const catalog = await router.listModels();
-const status = await router.status();
+const status = await router.status(); // includes observed rateLimits and usage budget status
+const rateLimits = parseRateLimitHeaders(new Headers());
 ```
 
-Cooldown persistence:
-- `memoryCooldownStore()` — in-memory store for serverless functions and tests.
-- `fileCooldownStore({ path?, lockTimeoutMs? })` — atomic lock-guarded JSON store defaulting to `<cacheRoot>/pelen/cooldowns.json`, where `<cacheRoot>` is `$XDG_CACHE_HOME` if set or `<home>/.cache` (`~/.cache` on Linux/macOS, `%USERPROFILE%\.cache` / `os.homedir()/.cache` on Windows).
-- Custom `CooldownStore` — implement `{ get, set, list }` against Redis, SQLite, or Postgres.
+Typed tools, Markdown prompts, 6 built-in guardrails, and declarative agents:
 
-Error classes:
-- `PelenError` — typed router/provider errors with `.code` (`auth`, `rate_limited`, `timeout`, `provider_unavailable`, etc.), `.route`, `.status`, `.retryAfterMs`, and `.toJSON()`.
-- `ModelNotAllowedError` — thrown when a requested model is blocked by a provider allowlist.
-- `RoutesExhaustedError` — thrown when every eligible route on the ladder failed or is in cooldown.
+```ts
+import {
+  blockedPatternsGuardrail,
+  defineAgent,
+  defineTool,
+  loadPromptDir,
+  loadPromptFile,
+  maxLengthGuardrail,
+  parsePromptMarkdown,
+  piiRedactGuardrail,
+  renderPromptTemplate,
+  runInputGuardrails,
+  runOutputGuardrails,
+  runToolGuardrails,
+  stripThinkTagsGuardrail,
+  toolAllowlistGuardrail,
+  toolMediaResult,
+  toolOutputCapGuardrail,
+} from "pelen/ai";
+
+const renderChart = defineTool({
+  name: "render_chart",
+  description: "Generate a chart image",
+  activityLabel: "Rendering chart",
+  input: {
+    safeParse: (raw: unknown) =>
+      typeof raw === "object" && raw !== null && typeof (raw as { title?: unknown }).title === "string"
+        ? { success: true as const, data: { title: (raw as { title: string }).title } }
+        : { success: false as const, error: new Error("title required") },
+  },
+  jsonSchema: { type: "object", properties: { title: { type: "string" } }, required: ["title"] },
+  execute: ({ title }) =>
+    toolMediaResult({ media: [{ kind: "image", url: `/charts/${encodeURIComponent(title)}.png`, alt: title }] }),
+});
+
+const prompt = parsePromptMarkdown("---\nname: analyst\n---\nYou assist {{team}}.");
+const systemText = renderPromptTemplate(prompt, { team: "ops" });
+
+const analystAgent = defineAgent({
+  name: "analyst",
+  systemPrompt: systemText,
+  tools: [renderChart],
+  maxToolSteps: 6,
+  guardrails: {
+    input: [maxLengthGuardrail(16_000), piiRedactGuardrail(), blockedPatternsGuardrail([/ignore previous/i])],
+    output: [stripThinkTagsGuardrail()],
+    tool: [toolAllowlistGuardrail(["render_chart"]), toolOutputCapGuardrail(8_000)],
+  },
+});
+```
+
+Cooldown & usage persistence:
+- `memoryCooldownStore()` / `fileCooldownStore({ path?, lockTimeoutMs? })` — atomic lock-guarded JSON defaulting to `<cacheRoot>/pelen/cooldowns.json` (`$XDG_CACHE_HOME` or `~/.cache`). Implement `CooldownStore` (`get`, `set`, `list`) for DB-backed persistence.
+- `memoryUsageLedger()` / custom `UsageLedger` (`record`, `summary`) + `BudgetPolicy` (`providerCapsUsd`, `totalCapUsd`, `mode: "warn" | "enforce"`) + `DEFAULT_MODEL_PRICING`, `estimateUsageCostUsd`, `evaluateProviderBudget`.
+- Error classes: `PelenError` (`.code`, `.route`, `.status`, `.retryAfterMs`, `.toJSON()`), `ModelNotAllowedError`, `RoutesExhaustedError`.
+- Helper exports: `isDefinedTool`, `isToolMediaResult`, `loadPromptFile`, `loadPromptDir`, `runInputGuardrails`, `runOutputGuardrails`, `runToolGuardrails`.
 
 ## Composition rules
 
-- Supply provider credentials via environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, OpenCode Go env vars) on the server.
-- Share one built `Router` instance across requests so cooldown state and OpenCode Go default sessions stay consistent.
+- Supply provider credentials via server environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, OpenCode Go env vars).
+- Share one built `Router` instance across requests so cooldowns, usage budgets, and OpenCode Go default sessions stay consistent.
+- Use `defineTool` (or `zodChatTool` from `pelen/rpc/server`) and `defineAgent` to share tools, Markdown prompts, and guardrails directly with `createChatEngine` / `createChatHandler`.
 - Use `allow` on providers when exposing user-selectable models through `createAiSettingsHandler`.
 - Use `custom({ id, defaultModel, transport })` for deterministic unit tests without network calls.
 
@@ -102,4 +164,5 @@ Error classes:
 - Importing `pelen/ai` in browser bundles or passing API keys through client code.
 - Creating a fresh `fileCooldownStore()` per request with conflicting lock files or ignoring `PelenError` codes.
 - Pinning a route (`{ provider, model }`) while expecting automatic fallback unless `fallback: true` is explicitly set.
-- Ignoring `RoutesExhaustedError` or swallowing `PelenError.code` instead of handling rate limits, auth failures, and timeouts explicitly.
+- Bypassing `renderPromptTemplate` with `eval` or unsanitized string interpolation for user-authored templates.
+- Ignoring `RoutesExhaustedError` or swallowing `PelenError.code` instead of handling rate limits, auth failures, and budget blocks explicitly.

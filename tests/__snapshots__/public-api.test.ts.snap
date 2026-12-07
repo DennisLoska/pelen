@@ -2,41 +2,87 @@
 
 exports[`public package API > exports stable entrypoint surfaces 1`] = `
 [
+  "DEFAULT_MODEL_PRICING",
   "ModelNotAllowedError",
   "PELEN_USER_AGENT",
   "PELEN_VERSION",
   "PelenError",
   "RoutesExhaustedError",
   "anthropic",
+  "blockedPatternsGuardrail",
   "createRouter",
   "custom",
+  "defineAgent",
+  "defineTool",
+  "estimateUsageCostUsd",
+  "evaluateProviderBudget",
   "fileCooldownStore",
+  "isDefinedTool",
+  "isToolMediaResult",
   "lmstudio",
+  "loadPromptDir",
+  "loadPromptFile",
+  "maxLengthGuardrail",
   "memoryCooldownStore",
+  "memoryUsageLedger",
   "openai",
   "openaiCompatible",
   "opencodeGo",
+  "parsePromptMarkdown",
+  "parseRateLimitHeaders",
   "pelen",
+  "piiRedactGuardrail",
+  "renderPromptTemplate",
+  "runInputGuardrails",
+  "runOutputGuardrails",
+  "runToolGuardrails",
+  "stripThinkTagsGuardrail",
+  "toolAllowlistGuardrail",
+  "toolMediaResult",
+  "toolOutputCapGuardrail",
 ]
 `;
 
 exports[`public package API > exports stable entrypoint surfaces 2`] = `
 [
+  "DEFAULT_MODEL_PRICING",
   "ModelNotAllowedError",
   "PELEN_USER_AGENT",
   "PELEN_VERSION",
   "PelenError",
   "RoutesExhaustedError",
   "anthropic",
+  "blockedPatternsGuardrail",
   "createRouter",
   "custom",
+  "defineAgent",
+  "defineTool",
+  "estimateUsageCostUsd",
+  "evaluateProviderBudget",
   "fileCooldownStore",
+  "isDefinedTool",
+  "isToolMediaResult",
   "lmstudio",
+  "loadPromptDir",
+  "loadPromptFile",
+  "maxLengthGuardrail",
   "memoryCooldownStore",
+  "memoryUsageLedger",
   "openai",
   "openaiCompatible",
   "opencodeGo",
+  "parsePromptMarkdown",
+  "parseRateLimitHeaders",
   "pelen",
+  "piiRedactGuardrail",
+  "renderPromptTemplate",
+  "runInputGuardrails",
+  "runOutputGuardrails",
+  "runToolGuardrails",
+  "stripThinkTagsGuardrail",
+  "toolAllowlistGuardrail",
+  "toolMediaResult",
+  "toolOutputCapGuardrail",
 ]
 `;
 
@@ -46,6 +92,7 @@ exports[`public package API > exports stable entrypoint surfaces 3`] = `
   "DEFAULT_THEME_STORAGE_KEY",
   "PALETTES",
   "SEMANTIC_TOKENS",
+  "SYNTAX_TOKENS",
   "THEMES",
   "THEME_IDS",
   "THEME_INLINE_SCRIPT",
@@ -66,6 +113,7 @@ exports[`public package API > exports stable entrypoint surfaces 4`] = `
   "CHAT_ERROR_CODES",
   "CHAT_PROTOCOL_HEADER",
   "CHAT_PROTOCOL_VERSION",
+  "MAX_HIGHLIGHT_CHARS",
   "SSE_HEARTBEAT",
   "createSSEParser",
   "encodeSSE",
@@ -74,32 +122,114 @@ exports[`public package API > exports stable entrypoint surfaces 4`] = `
   "messageText",
   "parseChatEvent",
   "reduceChat",
+  "safeMediaUrl",
   "scriptedReply",
   "scriptedTransport",
   "sseTransport",
   "streamChat",
+  "tokenizeCode",
 ]
 `;
 
 exports[`public package API > exports stable entrypoint surfaces 5`] = `
 [
+  "AiSettingsError",
+  "ChatEngineError",
   "ChatSessionNotFoundError",
   "SAFE_CHAT_ERROR_MESSAGES",
+  "adaptChatTool",
+  "adaptChatTools",
   "buildAiSettingsSnapshot",
   "createAiSettingsHandler",
+  "createAiSettingsService",
+  "createChatEngine",
   "createChatHandler",
+  "createChatSessionsHandler",
   "createHonoChatRoute",
+  "createOutputStreamPipeline",
   "createSSEResponse",
   "defaultRouterStreamAdapter",
   "isAbortError",
   "memorySessionStore",
+  "resolveAgentRoute",
+  "resolveAgentSystemPrompt",
   "runToolLoop",
   "sanitizeChatError",
+  "sanitizeToolMediaParts",
+  "storedToUiMessages",
   "toChatError",
 ]
 `;
 
 exports[`public package API > exports stable entrypoint surfaces 6`] = `
+[
+  "createTelemetryHistory",
+  "fetchSystemSnapshot",
+  "formatBytesPerSec",
+  "formatGib",
+  "formatPercent",
+  "formatTempC",
+  "sseSystemTelemetryClient",
+]
+`;
+
+exports[`public package API > exports stable entrypoint surfaces 7`] = `
+[
+  "ENOENT_CACHE_TTL_MS",
+  "SAFE_EXEC_MAX_BUFFER",
+  "SAFE_EXEC_TIMEOUT_MS",
+  "createNativeSystemProbe",
+  "createSystemHandler",
+  "createSystemSSEHandler",
+  "createSystemSampler",
+  "parseLinuxDiskstats",
+  "parseLinuxMeminfo",
+  "parseLinuxMounts",
+  "parseLinuxProcStat",
+  "parseMacOsDf",
+  "parseMacOsIostat",
+  "parseMacOsSysctl",
+  "parseMacOsVmStat",
+  "parseNvidiaSmiCsv",
+  "parseRocmSmiJson",
+  "probeGpus",
+]
+`;
+
+exports[`public package API > exports stable entrypoint surfaces 8`] = `
+[
+  "AiModelOverrideSchema",
+  "AiSettingsSnapshotSchema",
+  "ChatAttachmentRefSchema",
+  "ChatEventSchema",
+  "ChatRequestSchema",
+  "ChatSessionSummarySchema",
+  "MediaPartSchema",
+  "StoredChatMessageSchema",
+  "SystemSnapshotSchema",
+  "ThemeIdSchema",
+  "createPelenClient",
+  "trpcAiSettingsClient",
+  "trpcChatTransport",
+  "trpcSystemTelemetryClient",
+  "zodStructuredSchema",
+]
+`;
+
+exports[`public package API > exports stable entrypoint surfaces 9`] = `
+[
+  "createAiSettingsTrpcRouter",
+  "createChatTrpcRouter",
+  "createHonoTrpcRoute",
+  "createPelenFetchHandler",
+  "createPelenRouter",
+  "createPelenTrpc",
+  "createSystemTrpcRouter",
+  "zodChatTool",
+]
+`;
+
+exports[`public package API > exports stable entrypoint surfaces 10`] = `
 [
   "PELEN_SKILLS",
   "getSkill",
