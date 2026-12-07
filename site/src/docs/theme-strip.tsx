@@ -3,6 +3,7 @@ import { PALETTES, THEMES, type ThemeId } from "pelen/themes";
 import {
   createContext,
   For,
+  getOwner,
   onCleanup,
   onMount,
   Show,
@@ -30,6 +31,141 @@ function applyPortalTheme(host: HTMLElement, themeId: ThemeId): void {
   host.classList.toggle("dark", scheme === "dark");
   host.style.colorScheme = scheme;
   host.style.display = "contents";
+}
+
+interface PendingToastScope {
+  theme: ThemeId;
+  active: boolean;
+  cancel: () => void;
+}
+
+const pendingToastScopes: PendingToastScope[] = [];
+const stampedToastItems = new WeakSet<HTMLElement>();
+let toastObserver: MutationObserver | null = null;
+
+function applyToastTheme(item: HTMLElement, themeId: ThemeId): void {
+  const scheme = PALETTES[themeId].scheme;
+  item.setAttribute("data-theme", themeId);
+  item.classList.toggle("dark", scheme === "dark");
+  item.style.colorScheme = scheme;
+}
+
+function isToastItem(node: HTMLElement): boolean {
+  if (node.tagName !== "LI") return false;
+  const role = node.getAttribute("role");
+  if (role !== "status" && role !== "alert") return false;
+  return node.closest('[role="region"]') !== null;
+}
+
+function collectAddedToastItems(node: Node, out: HTMLElement[]): void {
+  if (!(node instanceof HTMLElement)) return;
+  if (isToastItem(node)) {
+    out.push(node);
+    return;
+  }
+  const selector = node.closest('[role="region"]')
+    ? 'li[role="status"], li[role="alert"]'
+    : '[role="region"] li[role="status"], [role="region"] li[role="alert"]';
+  for (const item of node.querySelectorAll<HTMLElement>(selector)) {
+    out.push(item);
+  }
+}
+
+function disconnectToastObserverIfIdle(): void {
+  if (pendingToastScopes.length === 0 && toastObserver) {
+    toastObserver.disconnect();
+    toastObserver = null;
+  }
+}
+
+function processToastMutations(records: MutationRecord[]): void {
+  if (pendingToastScopes.length === 0) {
+    disconnectToastObserverIfIdle();
+    return;
+  }
+  const added: HTMLElement[] = [];
+  for (const record of records) {
+    for (const node of record.addedNodes) {
+      collectAddedToastItems(node, added);
+    }
+  }
+  for (const item of added) {
+    if (stampedToastItems.has(item)) continue;
+    const next = pendingToastScopes.shift();
+    if (!next) break;
+    next.active = false;
+    stampedToastItems.add(item);
+    applyToastTheme(item, next.theme);
+  }
+  disconnectToastObserverIfIdle();
+}
+
+function flushToastMutations(): void {
+  if (!toastObserver) return;
+  const records = toastObserver.takeRecords();
+  if (records.length > 0) processToastMutations(records);
+}
+
+function ensureToastObserver(): void {
+  if (
+    toastObserver ||
+    typeof document === "undefined" ||
+    !document.body ||
+    typeof MutationObserver === "undefined"
+  ) {
+    return;
+  }
+  toastObserver = new MutationObserver(processToastMutations);
+  toastObserver.observe(document.body, { childList: true, subtree: true });
+}
+
+/**
+ * Stamps the next toast item (`<li role="status" | "alert">`) inserted into the single
+ * global `Toaster` region with the originating `ThemeStrip` tile's theme, leaving
+ * the outer region and previously rendered toasts untouched. Returns a cleanup callback
+ * that disconnects the observer if no toast is inserted. No-op when `theme` is `undefined`.
+ */
+export function scopeNextToastTheme(theme: ThemeId | undefined): () => void {
+  flushToastMutations();
+  if (
+    !theme ||
+    typeof document === "undefined" ||
+    !document.body ||
+    typeof MutationObserver === "undefined"
+  ) {
+    return () => {};
+  }
+
+  const entry: PendingToastScope = {
+    theme,
+    active: true,
+    cancel: () => {
+      if (!entry.active) return;
+      flushToastMutations();
+      if (!entry.active) return;
+      entry.active = false;
+      const index = pendingToastScopes.indexOf(entry);
+      if (index !== -1) pendingToastScopes.splice(index, 1);
+      disconnectToastObserverIfIdle();
+    },
+  };
+
+  pendingToastScopes.push(entry);
+  ensureToastObserver();
+
+  if (getOwner()) onCleanup(entry.cancel);
+
+  queueMicrotask(() => {
+    if (!entry.active) return;
+    flushToastMutations();
+    if (!entry.active) return;
+    queueMicrotask(() => {
+      if (!entry.active) return;
+      entry.cancel();
+    });
+  });
+
+  return entry.cancel;
 }
 
 function findBodyPortalHost(node: HTMLElement, excludeContaining?: HTMLElement): HTMLElement | null {

@@ -83,16 +83,45 @@ import {
   toast,
   type ComposerAttachment,
   type ShellLink,
+  type ToastOptions,
 } from "pelen/ui";
 import { PALETTES } from "pelen/themes";
 import {
   createSignal,
   createUniqueId,
+  onCleanup,
   type Component,
 } from "solid-js";
-import { PreviewPortalTheme, usePreviewTheme } from "../docs/theme-strip";
+import { PreviewPortalTheme, scopeNextToastTheme, usePreviewTheme } from "../docs/theme-strip";
 import { demoSnapshot, withOverride, createDemoChat, demoMessages, demoSessions, demoSuggestions } from "./demo-data";
 import { copyText } from "../lib/site";
+
+function usePreviewToast(): (opts: ToastOptions) => number {
+  const theme = usePreviewTheme();
+  const pendingCleanups = new Set<() => void>();
+  onCleanup(() => {
+    for (const cancel of pendingCleanups) cancel();
+    pendingCleanups.clear();
+  });
+  return (opts: ToastOptions) => {
+    const cancel = scopeNextToastTheme(theme);
+    if (theme) {
+      pendingCleanups.add(cancel);
+      queueMicrotask(() => {
+        queueMicrotask(() => {
+          pendingCleanups.delete(cancel);
+        });
+      });
+    }
+    try {
+      return toast(opts);
+    } catch (error) {
+      pendingCleanups.delete(cancel);
+      cancel();
+      throw error;
+    }
+  };
+}
 
 function Actions() {
   return (
@@ -230,15 +259,16 @@ function RouteInfo() {
 }
 
 function SessionMenu() {
+  const showToast = usePreviewToast();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger class={buttonVariants({ variant: "outline" })}>Session</DropdownMenuTrigger>
       <DropdownMenuContent>
         <PreviewPortalTheme>
           <DropdownMenuLabel>Chat session</DropdownMenuLabel>
-          <DropdownMenuItem onSelect={() => toast({ title: "Rename selected" })}>Rename</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => showToast({ title: "Rename selected" })}>Rename</DropdownMenuItem>
           <DropdownMenuSeparator />
-          <DropdownMenuItem destructive onSelect={() => toast({ title: "Delete selected" })}>Delete</DropdownMenuItem>
+          <DropdownMenuItem destructive onSelect={() => showToast({ title: "Delete selected" })}>Delete</DropdownMenuItem>
         </PreviewPortalTheme>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -368,8 +398,9 @@ function EmailField() {
 }
 
 function SaveButton() {
+  const showToast = usePreviewToast();
   // The site mounts one global Toaster; duplicate regions would repeat announcements.
-  return <Button onClick={() => toast({ title: "Saved", description: "Model override updated.", variant: "success" })}>Save</Button>;
+  return <Button onClick={() => showToast({ title: "Saved", description: "Model override updated.", variant: "success" })}>Save</Button>;
 }
 
 const exampleNav = [{ title: "Workspace", items: [{ href: "/dashboard", label: "Dashboard" }, { href: "/assistant", label: "Assistant" }] }];
@@ -394,18 +425,21 @@ function Navigation() {
 }
 
 function Topbar() {
-  return <div class="w-full [&>header]:flex"><MobileTopbar brand={<span>Acme AI</span>} onMenu={() => toast({ title: "Menu opened" })} actions={<ThemeSwitcher />} /></div>;
+  const showToast = usePreviewToast();
+  return <div class="w-full [&>header]:flex"><MobileTopbar brand={<span>Acme AI</span>} onMenu={() => showToast({ title: "Menu opened" })} actions={<ThemeSwitcher />} /></div>;
 }
 
 function SettingsHeader() {
-  return <PageHeader title="Settings" description="Choose a model." actions={<Button size="sm" onClick={() => toast({title: "Saved"})}>Save</Button>} />;
+  const showToast = usePreviewToast();
+  return <PageHeader title="Settings" description="Choose a model." actions={<Button size="sm" onClick={() => showToast({ title: "Saved" })}>Save</Button>} />;
 }
 
 function Composer() {
+  const showToast = usePreviewToast();
   const [recording, setRecording] = createSignal(false);
   const [files, setFiles] = createSignal<ComposerAttachment[]>([]);
   return (
-    <ChatComposer class="w-full" onSend={(text) => toast({ title: "Message sent", description: text })}
+    <ChatComposer class="w-full" onSend={(text) => showToast({ title: "Message sent", description: text })}
       attachments={files()} onRemoveAttachment={(id) => setFiles(all => all.filter(file => file.id !== id))}
       onAttach={(attached) => setFiles(all => [...all, ...Array.from(attached, file => ({ id: crypto.randomUUID(), name: file.name, size: file.size, mimeType: file.type, status: "ready" as const }))])}
       voice={{ state: recording() ? "recording" : "idle", elapsedMs: 0, onToggle: () => setRecording(r => !r) }} />
@@ -468,7 +502,8 @@ function Picker() {
 }
 
 function Providers() {
-  return <ProviderStatusList ladder={demoSnapshot.ladder} providers={demoSnapshot.providers} onRefresh={() => { toast({ title: "Status refreshed" }); }} />;
+  const showToast = usePreviewToast();
+  return <ProviderStatusList ladder={demoSnapshot.ladder} providers={demoSnapshot.providers} onRefresh={() => { showToast({ title: "Status refreshed" }); }} />;
 }
 
 export const previews: Record<string, Component> = {

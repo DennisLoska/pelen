@@ -118,11 +118,17 @@ describe("site docs", () => {
     expect(prepaintSection).toMatch(/plugins:\s*\[[^\]]*pelenPrepaint\(\)[^\]]*\]/);
   });
 
-  it("provides preview theme context and portal scoping in ThemeStrip and previews", () => {
+  it("provides preview theme context, portal scoping, and single-Toaster toast scoping in ThemeStrip and previews", () => {
     const stripSource = readFileSync(resolve(repoRoot, "site/src/docs/theme-strip.tsx"), "utf8");
     const previewsSource = readFileSync(resolve(repoRoot, "site/src/registry/previews.tsx"), "utf8");
+    const appSource = readFileSync(resolve(repoRoot, "site/src/app.tsx"), "utf8");
     expect(stripSource).toContain("export function usePreviewTheme");
+    expect(stripSource).toContain("export function scopeNextToastTheme");
     expect(stripSource).toContain("PreviewThemeContext.Provider");
+    expect(stripSource).not.toContain("<Toaster");
     expect(previewsSource).toContain("usePreviewTheme");
+    expect(previewsSource).toContain("scopeNextToastTheme");
+    expect(previewsSource).not.toContain("<Toaster");
+    expect(appSource.match(/<Toaster\b/g)).toHaveLength(1);
   });
 });
