@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
-import { createRoot } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { describe, expect, it, vi } from "vitest";
 import type { AiSettingsClient, AiSettingsSnapshot } from "../../src/chat/index.js";
@@ -117,6 +117,80 @@ describe("createAiSettings client seam", () => {
     expect(alert).toHaveTextContent("Could not load AI settings.");
     expect(document.body.textContent).not.toContain("SECRET_INTERNAL_STACK_TRACE");
   });
+
+  it("handles client.save and client.reset failures without leaking raw error text", async () => {
+    const user = userEvent.setup();
+    const overrideSnapshot: AiSettingsSnapshot = {
+      ...usageSnapshot,
+      source: "override",
+      effective: { provider: "anthropic", model: "claude-x" },
+      override: { provider: "anthropic", model: "claude-x" },
+    };
+
+    const client: AiSettingsClient = {
+      get: vi.fn(async () => overrideSnapshot),
+      save: vi.fn(async () => {
+        throw new Error("SECRET_SAVE_FAILURE");
+      }),
+      reset: vi.fn(async () => {
+        throw new Error("SECRET_RESET_FAILURE");
+      }),
+    };
+
+    render(() => <AiSettingsPanel client={client} />);
+    await screen.findByText("Model Override");
+
+    await user.click(screen.getByText("gpt-mini"));
+    await user.click(screen.getByRole("button", { name: "Save Override" }));
+    await waitFor(() => expect(client.save).toHaveBeenCalledTimes(1));
+    const saveAlert = await screen.findByRole("alert");
+    expect(saveAlert).toHaveTextContent("Could not update AI settings.");
+    expect(document.body.textContent).not.toContain("SECRET_SAVE_FAILURE");
+
+    await user.click(screen.getByRole("button", { name: "Reset to Defaults" }));
+    await waitFor(() => expect(client.reset).toHaveBeenCalledTimes(1));
+    const resetAlert = await screen.findByRole("alert");
+    expect(resetAlert).toHaveTextContent("Could not update AI settings.");
+    expect(document.body.textContent).not.toContain("SECRET_RESET_FAILURE");
+  });
+
+  it("sets error state and preserves valid snapshot on malformed payloads from client", async () => {
+    const malformed = { notASnapshot: true } as unknown as AiSettingsSnapshot;
+    let getCalls = 0;
+
+    const client: AiSettingsClient = {
+      get: vi.fn(async () => {
+        getCalls += 1;
+        return getCalls === 1 ? malformed : usageSnapshot;
+      }),
+      save: vi.fn(async () => malformed),
+      reset: vi.fn(async () => malformed),
+    };
+
+    await createRoot(async (dispose) => {
+      const ctrl = createAiSettings({ client });
+
+      await ctrl.refresh();
+      expect(ctrl.error()).toBe(true);
+      expect(ctrl.snapshot()).toBeUndefined();
+
+      await ctrl.refresh();
+      expect(ctrl.error()).toBe(false);
+      expect(ctrl.snapshot()).toEqual(usageSnapshot);
+
+      await ctrl.save({ provider: "openai", model: "gpt-mini" });
+      expect(ctrl.error()).toBe(true);
+      expect(ctrl.saving()).toBe(false);
+      expect(ctrl.snapshot()).toEqual(usageSnapshot);
+
+      await ctrl.reset();
+      expect(ctrl.error()).toBe(true);
+      expect(ctrl.saving()).toBe(false);
+      expect(ctrl.snapshot()).toEqual(usageSnapshot);
+
+      dispose();
+    });
+  });
 });
 
 describe("ProviderStatusList usage, budget progress, rate limits, and cooldown badges", () => {
@@ -161,6 +235,71 @@ describe("ProviderStatusList usage, budget progress, rate limits, and cooldown b
 
     expect(await axe(container)).toHaveNoViolations();
   });
+
+  it("renders capUsd: 0 as a configured cap and marks positive spend or exceeded flag as 100% exceeded", () => {
+    render(() => (
+      <ProviderStatusList
+        ladder={["spent-zero", "flagged-zero", "idle-zero"]}
+        providers={[
+          {
+            id: "spent-zero",
+            label: "Spent Zero Cap",
+            state: "ready",
+            usage: {
+              requests: 2,
+              inputTokens: 100,
+              outputTokens: 50,
+              estimatedCostUsd: 0.42,
+              capUsd: 0,
+            },
+          },
+          {
+            id: "flagged-zero",
+            label: "Flagged Zero Cap",
+            state: "ready",
+            usage: {
+              requests: 0,
+              inputTokens: 0,
+              outputTokens: 0,
+              estimatedCostUsd: 0,
+              capUsd: 0,
+              exceeded: true,
+            },
+          },
+          {
+            id: "idle-zero",
+            label: "Idle Zero Cap",
+            state: "ready",
+            usage: {
+              requests: 0,
+              inputTokens: 0,
+              outputTokens: 0,
+              estimatedCostUsd: 0,
+              capUsd: 0,
+            },
+          },
+        ]}
+      />
+    ));
+
+    const items = screen.getAllByRole("listitem");
+    expect(items).toHaveLength(3);
+
+    const spentRow = items[0]!;
+    expect(within(spentRow).getByText("$0.42 / $0.00")).toBeInTheDocument();
+    expect(within(spentRow).getByText("cap exceeded")).toBeInTheDocument();
+    expect(within(spentRow).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100");
+
+    const flaggedRow = items[1]!;
+    expect(within(flaggedRow).getByText("$0.00 / $0.00")).toBeInTheDocument();
+    expect(within(flaggedRow).getByText("cap exceeded")).toBeInTheDocument();
+    expect(within(flaggedRow).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100");
+
+    const idleRow = items[2]!;
+    expect(within(idleRow).getByText("$0.00 / $0.00")).toBeInTheDocument();
+    expect(within(idleRow).queryByText("cap exceeded")).toBeNull();
+    expect(within(idleRow).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "0");
+  });
 });
 
 describe("AiSettingsPanel client mode end-to-end", () => {
@@ -200,5 +339,31 @@ describe("AiSettingsPanel client mode end-to-end", () => {
     await user.click(screen.getByRole("button", { name: "Reset to Defaults" }));
     await waitFor(() => expect(client.reset).toHaveBeenCalledTimes(1));
     expect(await screen.findByText("Deployment Defaults")).toBeInTheDocument();
+  });
+
+  it("does not recreate the client controller when unused endpoint or fetch props change", async () => {
+    const client: AiSettingsClient = {
+      get: vi.fn(async () => usageSnapshot),
+      save: vi.fn(async () => usageSnapshot),
+      reset: vi.fn(async () => usageSnapshot),
+    };
+    const [endpoint, setEndpoint] = createSignal("/api/ai-1");
+    const fetchA = vi.fn() as unknown as typeof fetch;
+    const fetchB = vi.fn() as unknown as typeof fetch;
+    const [fetchImpl, setFetchImpl] = createSignal<typeof fetch>(fetchA);
+
+    render(() => <AiSettingsPanel client={client} endpoint={endpoint()} fetch={fetchImpl()} />);
+
+    await waitFor(() => expect(screen.getByText(/\$3\.50/)).toBeInTheDocument());
+    expect(client.get).toHaveBeenCalledTimes(1);
+
+    setEndpoint("/api/ai-2");
+    setFetchImpl(() => fetchB);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(client.get).toHaveBeenCalledTimes(1);
+    expect(fetchA).not.toHaveBeenCalled();
+    expect(fetchB).not.toHaveBeenCalled();
   });
 });

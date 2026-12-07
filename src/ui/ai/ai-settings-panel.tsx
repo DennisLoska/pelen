@@ -75,19 +75,23 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
       return undefined;
     }
     const client = props.client;
+    if (client !== undefined) {
+      return untrack(() => {
+        const ctrl = createAiSettings({ client });
+        void ctrl.refresh();
+        return ctrl;
+      });
+    }
     const endpoint = props.endpoint;
-    if (client === undefined && endpoint === undefined) {
+    if (endpoint === undefined) {
       return undefined;
     }
     const fetchFn = props.fetch;
     return untrack(() => {
-      const ctrl =
-        client !== undefined
-          ? createAiSettings({ client })
-          : createAiSettings({
-              endpoint: endpoint!,
-              ...(fetchFn !== undefined ? { fetch: fetchFn } : {}),
-            });
+      const ctrl = createAiSettings({
+        endpoint,
+        ...(fetchFn !== undefined ? { fetch: fetchFn } : {}),
+      });
       void ctrl.refresh();
       return ctrl;
     });

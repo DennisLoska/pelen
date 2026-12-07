@@ -1,4 +1,5 @@
 import {
+  children,
   createEffect,
   createMemo,
   createSignal,
@@ -62,6 +63,13 @@ function ShellFooter(props: { footer: JSX.Element; themeMode?: ThemeSwitcherMode
   );
 }
 
+function hasResolvedContent(value: JSX.Element): boolean {
+  if (Array.isArray(value)) {
+    return value.some(hasResolvedContent);
+  }
+  return value !== undefined && value !== null && typeof value !== "boolean" && value !== "";
+}
+
 function useIsDesktop(): Accessor<boolean> {
   const [isDesktop, setIsDesktop] = createSignal(true);
   onMount(() => {
@@ -93,6 +101,8 @@ export function AppShell(props: AppShellProps): JSX.Element {
   ]);
   const [drawerOpen, setDrawerOpen] = createSignal(false);
   const isDesktop = useIsDesktop();
+  const resolvedHeaderStrip = children(() => local.headerStrip);
+  const resolvedFooterStrip = children(() => local.footerStrip);
 
   createEffect(
     on(
@@ -145,24 +155,20 @@ export function AppShell(props: AppShellProps): JSX.Element {
             }
             actions={local.topbarActions}
           />
-          <Show when={local.headerStrip}>
-            {(strip) => (
-              <div
-                role="region"
-                aria-label="Header status"
-                class="shrink-0 border-b border-border bg-card/50 px-4 py-2"
-              >
-                {strip()}
-              </div>
-            )}
+          <Show when={hasResolvedContent(resolvedHeaderStrip())}>
+            <div
+              role="region"
+              aria-label="Header status"
+              class="shrink-0 border-b border-border bg-card/50 px-4 py-2"
+            >
+              {resolvedHeaderStrip()}
+            </div>
           </Show>
           <main class="flex-1">{local.children}</main>
-          <Show when={local.footerStrip}>
-            {(strip) => (
-              <footer class="shrink-0 border-t border-border bg-card/50 px-4 py-2">
-                {strip()}
-              </footer>
-            )}
+          <Show when={hasResolvedContent(resolvedFooterStrip())}>
+            <footer class="shrink-0 border-t border-border bg-card/50 px-4 py-2">
+              {resolvedFooterStrip()}
+            </footer>
           </Show>
         </div>
 

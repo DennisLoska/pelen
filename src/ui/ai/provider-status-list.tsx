@@ -78,6 +78,10 @@ function buildRateLimitChips(limits: AiProviderRateLimits): string[] {
   return chips;
 }
 
+function hasConfiguredCap(usage: AiProviderUsage): boolean {
+  return usage.capUsd !== undefined && Number.isFinite(usage.capUsd) && usage.capUsd >= 0;
+}
+
 function computeBudgetProgress(usage: AiProviderUsage): {
   showBar: boolean;
   percent: number;
@@ -85,18 +89,24 @@ function computeBudgetProgress(usage: AiProviderUsage): {
   exceeded: boolean;
   warning: boolean;
 } {
-  const hasCap = usage.capUsd !== undefined && usage.capUsd > 0;
-  const hasUtilization = usage.utilization !== undefined;
+  const hasCap = hasConfiguredCap(usage);
+  const hasUtilization = usage.utilization !== undefined && Number.isFinite(usage.utilization);
   const showBar = hasCap || hasUtilization;
-  const rawRatio = hasUtilization
-    ? usage.utilization!
-    : hasCap
-      ? usage.estimatedCostUsd / usage.capUsd!
-      : 0;
+  const zeroCapExceeded =
+    hasCap && usage.capUsd === 0 && (usage.estimatedCostUsd > 0 || usage.exceeded === true);
+  const rawRatio = zeroCapExceeded
+    ? 1
+    : hasUtilization
+      ? usage.utilization!
+      : hasCap
+        ? usage.capUsd === 0
+          ? 0
+          : usage.estimatedCostUsd / usage.capUsd!
+        : 0;
   const safeRatio = Number.isFinite(rawRatio) ? Math.max(0, rawRatio) : 0;
   const rawPercent = Math.round(safeRatio * 100);
   const clampedPercent = Math.min(100, rawPercent);
-  const exceeded = usage.exceeded === true || safeRatio >= 1;
+  const exceeded = usage.exceeded === true || zeroCapExceeded || safeRatio >= 1;
   const warning = !exceeded && safeRatio >= 0.8;
   return {
     showBar,
@@ -206,7 +216,7 @@ export function ProviderStatusList(props: ProviderStatusListProps): JSX.Element 
                                       : "text-muted-foreground",
                                 )}
                               >
-                                {usage().capUsd !== undefined && usage().capUsd! > 0
+                                {hasConfiguredCap(usage())
                                   ? `${formatUsd(usage().estimatedCostUsd)} / ${formatUsd(usage().capUsd!)}`
                                   : formatUsd(usage().estimatedCostUsd)}
                               </span>

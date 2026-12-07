@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
-import { createSignal, onMount } from "solid-js";
+import { createSignal, onMount, Show } from "solid-js";
 import { axe } from "vitest-axe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UiMessage } from "../../src/chat/index.js";
@@ -189,6 +189,49 @@ describe("DropdownMenu polish & subcomponents", () => {
     await user.click(screen.getByRole("button", { name: "Options" }));
     await screen.findByRole("menu");
     expect(await axe(document.body)).toHaveNoViolations();
+  });
+
+  it("renders a dash indicator when DropdownMenuCheckboxItem has indeterminate={true}", async () => {
+    const user = userEvent.setup();
+    const [checked, setChecked] = createSignal(false);
+    const [indeterminate, setIndeterminate] = createSignal(true);
+
+    render(() => (
+      <main>
+        <DropdownMenu>
+          <DropdownMenuTrigger>Selection</DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuCheckboxItem
+              checked={checked()}
+              indeterminate={indeterminate()}
+              onChange={setChecked}
+            >
+              Select all
+            </DropdownMenuCheckboxItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </main>
+    ));
+
+    await user.click(screen.getByRole("button", { name: "Selection" }));
+    const item = await screen.findByRole("menuitemcheckbox", { name: "Select all" });
+    expect(item).toHaveAttribute("aria-checked", "mixed");
+    expect(item.querySelector("svg line")).not.toBeNull();
+    expect(item.querySelector("svg polyline")).toBeNull();
+
+    setChecked(true);
+    expect(item).toHaveAttribute("aria-checked", "mixed");
+    expect(item.querySelector("svg line")).not.toBeNull();
+    expect(item.querySelector("svg polyline")).toBeNull();
+
+    setIndeterminate(false);
+    expect(item).toHaveAttribute("aria-checked", "true");
+    expect(item.querySelector("svg polyline")).not.toBeNull();
+    expect(item.querySelector("svg line")).toBeNull();
+
+    setChecked(false);
+    expect(item).toHaveAttribute("aria-checked", "false");
+    expect(item.querySelector("svg")).toBeNull();
   });
 });
 
@@ -565,6 +608,73 @@ describe("ThemeSwitcher modes & AppShell strips/mobile drawer", () => {
     expect(await screen.findByTestId("single-select-icon")).toBeInTheDocument();
     expect(selectIconCreates).toBe(1);
     expect(selectIconMounts).toBe(1);
+  });
+
+  it("omits headerStrip and footerStrip wrappers when conditional children resolve falsy without double-mounting", () => {
+    const [showHeader, setShowHeader] = createSignal(false);
+    const [showFooter, setShowFooter] = createSignal(false);
+    let headerCreates = 0;
+    let headerMounts = 0;
+    let footerCreates = 0;
+    let footerMounts = 0;
+
+    function ConditionalHeader() {
+      headerCreates += 1;
+      onMount(() => {
+        headerMounts += 1;
+      });
+      return <div data-testid="cond-hdr-strip">Live header</div>;
+    }
+
+    function ConditionalFooter() {
+      footerCreates += 1;
+      onMount(() => {
+        footerMounts += 1;
+      });
+      return <div data-testid="cond-ftr-strip">Live footer</div>;
+    }
+
+    const { container } = render(() => (
+      <AppShell
+        brand={<span>Pelen</span>}
+        currentPath="/"
+        nav={[{ href: "/", label: "Home" }]}
+        headerStrip={
+          <Show when={showHeader()}>
+            <ConditionalHeader />
+          </Show>
+        }
+        footerStrip={
+          <Show when={showFooter()}>
+            <ConditionalFooter />
+          </Show>
+        }
+      >
+        <p>Body</p>
+      </AppShell>
+    ));
+
+    expect(screen.queryByRole("region", { name: "Header status" })).toBeNull();
+    expect(container.querySelector("footer")).toBeNull();
+    expect(headerCreates).toBe(0);
+    expect(footerCreates).toBe(0);
+
+    setShowHeader(true);
+    setShowFooter(true);
+    const headerRegion = screen.getByRole("region", { name: "Header status" });
+    expect(within(headerRegion).getByTestId("cond-hdr-strip")).toHaveTextContent("Live header");
+    const footerEl = container.querySelector("footer");
+    expect(footerEl).not.toBeNull();
+    expect(within(footerEl!).getByTestId("cond-ftr-strip")).toHaveTextContent("Live footer");
+    expect(headerCreates).toBe(1);
+    expect(headerMounts).toBe(1);
+    expect(footerCreates).toBe(1);
+    expect(footerMounts).toBe(1);
+
+    setShowHeader(false);
+    setShowFooter(false);
+    expect(screen.queryByRole("region", { name: "Header status" })).toBeNull();
+    expect(container.querySelector("footer")).toBeNull();
   });
 });
 

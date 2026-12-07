@@ -4,7 +4,7 @@ import {
 } from "@kobalte/core/dropdown-menu";
 import { Show, splitProps, type JSX } from "solid-js";
 import { cn } from "../cn.js";
-import { IconCheck } from "../icons.js";
+import { IconCheck, IconMinus } from "../icons.js";
 
 /** Props for {@link DropdownMenu}. */
 export interface DropdownMenuProps {
@@ -144,10 +144,11 @@ export interface DropdownMenuCheckboxItemProps {
 
 /** Toggleable checkbox item rendered inside {@link DropdownMenuContent}. */
 export function DropdownMenuCheckboxItem(props: DropdownMenuCheckboxItemProps): JSX.Element {
-  const [local, rest] = splitProps(props, ["closeOnSelect", "class", "children"]);
+  const [local, rest] = splitProps(props, ["closeOnSelect", "indeterminate", "class", "children"]);
   return (
     <KobalteDropdownMenu.CheckboxItem
       closeOnSelect={local.closeOnSelect ?? true}
+      indeterminate={local.indeterminate}
       class={cn(
         "relative flex cursor-pointer select-none items-center gap-2 rounded-sm py-1.5 pl-2 pr-2 text-sm outline-none transition-colors data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
         local.class,
@@ -155,9 +156,16 @@ export function DropdownMenuCheckboxItem(props: DropdownMenuCheckboxItemProps): 
       {...rest}
     >
       <span class="inline-flex size-4 shrink-0 items-center justify-center">
-        <KobalteDropdownMenu.ItemIndicator>
-          <IconCheck size={14} class="text-primary" />
-        </KobalteDropdownMenu.ItemIndicator>
+        <Show
+          when={local.indeterminate}
+          fallback={
+            <KobalteDropdownMenu.ItemIndicator>
+              <IconCheck size={14} class="text-primary" />
+            </KobalteDropdownMenu.ItemIndicator>
+          }
+        >
+          <IconMinus size={12} class="text-primary" />
+        </Show>
       </span>
       <span class="flex-1 truncate">{local.children}</span>
     </KobalteDropdownMenu.CheckboxItem>
