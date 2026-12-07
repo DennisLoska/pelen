@@ -39,11 +39,16 @@ export function wilsonInterval95(passed: number, total: number): WilsonInterval 
  * Computes the nearest-rank percentile (`p` in `0..100`) without mutating `values`.
  */
 export function percentile(values: readonly number[], p: number): number {
-  if (values.length === 0) {
+  if (!Number.isFinite(p) || values.length === 0) {
     return 0;
   }
 
-  const sorted = [...values].sort((a, b) => a - b);
+  const finite = values.filter((v) => Number.isFinite(v));
+  if (finite.length === 0) {
+    return 0;
+  }
+
+  const sorted = finite.sort((a, b) => a - b);
   const clampedP = Math.min(100, Math.max(0, p));
   if (clampedP <= 0) {
     return sorted[0] ?? 0;
@@ -76,8 +81,8 @@ export function computeRunMetrics(
   void _passThreshold;
   const evaluatedCount = results.length;
   const resolvedTotalCases =
-    totalCases !== undefined && Number.isFinite(totalCases) && totalCases >= 0
-      ? totalCases
+    totalCases !== undefined && Number.isFinite(totalCases)
+      ? Math.max(evaluatedCount, Math.trunc(totalCases))
       : evaluatedCount;
   let passCount = 0;
   let failCount = 0;
@@ -148,18 +153,20 @@ export function computeRunMetrics(
     }
   }
 
-  const byScorer: Record<string, EvalScorerMetricSummary> = {};
-  for (const [id, acc] of scorerMap.entries()) {
-    byScorer[id] = {
-      scorerId: acc.scorerId,
-      scorerName: acc.scorerName,
-      kind: acc.kind,
-      passCount: acc.passCount,
-      failCount: acc.failCount,
-      passRate: acc.count > 0 ? acc.passCount / acc.count : 0,
-      averageScore: acc.count > 0 ? acc.scoreSum / acc.count : 0,
-    };
-  }
+  const byScorer: Record<string, EvalScorerMetricSummary> = Object.fromEntries(
+    Array.from(scorerMap.entries(), ([id, acc]): [string, EvalScorerMetricSummary] => [
+      id,
+      {
+        scorerId: acc.scorerId,
+        scorerName: acc.scorerName,
+        kind: acc.kind,
+        passCount: acc.passCount,
+        failCount: acc.failCount,
+        passRate: acc.count > 0 ? acc.passCount / acc.count : 0,
+        averageScore: acc.count > 0 ? acc.scoreSum / acc.count : 0,
+      },
+    ]),
+  );
 
   const passRate = evaluatedCount > 0 ? passCount / evaluatedCount : 0;
 

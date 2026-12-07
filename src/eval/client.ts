@@ -66,9 +66,7 @@ async function resolveHeaders(
   const headers = new Headers(baseHeaders);
   if (extra !== undefined) {
     for (const [key, value] of Object.entries(extra)) {
-      if (!headers.has(key)) {
-        headers.set(key, value);
-      }
+      headers.set(key, value);
     }
   }
   return headers;
@@ -224,6 +222,29 @@ export function createEvalClient(options: CreateEvalClientOptions): EvalClient {
 
     if (!response.ok) {
       throw await parseErrorResponse(response);
+    }
+
+    const contentType = response.headers.get("content-type") ?? "";
+    if (!contentType.toLowerCase().includes("text/event-stream")) {
+      await response.body?.cancel().catch(() => {});
+      throw new EvalClientError(
+        `Expected text/event-stream response, received "${contentType || "missing content-type"}"`,
+        response.status,
+        "invalid_content_type",
+      );
+    }
+
+    const protocolHeader = response.headers.get(EVAL_PROTOCOL_HEADER);
+    if (
+      protocolHeader !== null &&
+      protocolHeader.trim() !== String(EVAL_PROTOCOL_VERSION)
+    ) {
+      await response.body?.cancel().catch(() => {});
+      throw new EvalClientError(
+        `Unsupported eval protocol version "${protocolHeader}" (expected "${EVAL_PROTOCOL_VERSION}")`,
+        response.status,
+        "protocol_mismatch",
+      );
     }
 
     if (response.body === null) {

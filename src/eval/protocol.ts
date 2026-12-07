@@ -1,11 +1,16 @@
 import type {
+  EvalArtifact,
   EvalCaseResult,
   EvalCaseStatus,
   EvalEvent,
+  EvalModality,
   EvalRunMetrics,
   EvalScorerKind,
   EvalScorerMetricSummary,
+  EvalScorerPanelVote,
   EvalScorerResult,
+  EvalTargetOutput,
+  EvalTargetToolCall,
 } from "./types.js";
 
 export type { EvalEvent } from "./types.js";
@@ -43,12 +48,19 @@ const SCORER_KINDS: ReadonlySet<EvalScorerKind> = new Set([
 ]);
 
 const CASE_STATUSES: ReadonlySet<EvalCaseStatus> = new Set([
-  "pending",
-  "running",
   "passed",
   "failed",
   "error",
-  "skipped",
+]);
+
+const ARTIFACT_KINDS: ReadonlySet<EvalModality> = new Set([
+  "text",
+  "image",
+  "audio",
+  "video",
+  "transition",
+  "json",
+  "trace",
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -75,18 +87,139 @@ function isCaseStatus(value: unknown): value is EvalCaseStatus {
   return typeof value === "string" && CASE_STATUSES.has(value as EvalCaseStatus);
 }
 
+function isEvalArtifact(value: unknown): value is EvalArtifact {
+  if (!isRecord(value) || typeof value.kind !== "string" || !ARTIFACT_KINDS.has(value.kind as EvalModality)) {
+    return false;
+  }
+  switch (value.kind) {
+    case "text":
+      return typeof value.text === "string";
+    case "image":
+    case "audio":
+    case "video":
+      return typeof value.url === "string";
+    case "transition":
+      return typeof value.transitionKind === "string";
+    case "json":
+      return true;
+    case "trace":
+      return Array.isArray(value.spans);
+    default:
+      return false;
+  }
+}
+
+function isEvalTargetToolCall(value: unknown): value is EvalTargetToolCall {
+  if (!isRecord(value) || !isNonEmptyString(value.name)) {
+    return false;
+  }
+  if (value.id !== undefined && typeof value.id !== "string") {
+    return false;
+  }
+  if (value.ok !== undefined && typeof value.ok !== "boolean") {
+    return false;
+  }
+  return true;
+}
+
+function isEvalTargetOutput(value: unknown): value is EvalTargetOutput {
+  if (!isRecord(value) || !isNonNegativeNumber(value.latencyMs)) {
+    return false;
+  }
+  if (value.text !== undefined && typeof value.text !== "string") {
+    return false;
+  }
+  if (value.refused !== undefined && typeof value.refused !== "boolean") {
+    return false;
+  }
+  if (value.inputTokens !== undefined && !isNonNegativeNumber(value.inputTokens)) {
+    return false;
+  }
+  if (value.outputTokens !== undefined && !isNonNegativeNumber(value.outputTokens)) {
+    return false;
+  }
+  if (value.costUsd !== undefined && !isNonNegativeNumber(value.costUsd)) {
+    return false;
+  }
+  if (value.provider !== undefined && typeof value.provider !== "string") {
+    return false;
+  }
+  if (value.model !== undefined && typeof value.model !== "string") {
+    return false;
+  }
+  if (value.metadata !== undefined && !isRecord(value.metadata)) {
+    return false;
+  }
+  if (
+    value.artifacts !== undefined &&
+    (!Array.isArray(value.artifacts) || !value.artifacts.every(isEvalArtifact))
+  ) {
+    return false;
+  }
+  if (
+    value.toolCalls !== undefined &&
+    (!Array.isArray(value.toolCalls) || !value.toolCalls.every(isEvalTargetToolCall))
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function isEvalScorerPanelVote(value: unknown): value is EvalScorerPanelVote {
+  if (
+    !isRecord(value) ||
+    !isNonEmptyString(value.provider) ||
+    !isNonEmptyString(value.model) ||
+    !isFiniteNumber(value.score) ||
+    typeof value.passed !== "boolean"
+  ) {
+    return false;
+  }
+  if (value.reason !== undefined && typeof value.reason !== "string") {
+    return false;
+  }
+  if (value.latencyMs !== undefined && !isNonNegativeNumber(value.latencyMs)) {
+    return false;
+  }
+  if (value.error !== undefined && typeof value.error !== "string") {
+    return false;
+  }
+  return true;
+}
+
 function isEvalScorerResult(value: unknown): value is EvalScorerResult {
-  return (
-    isRecord(value) &&
-    isNonEmptyString(value.scorerId) &&
-    typeof value.scorerName === "string" &&
-    isScorerKind(value.kind) &&
-    isFiniteNumber(value.score) &&
-    typeof value.passed === "boolean" &&
-    typeof value.hardFail === "boolean" &&
-    typeof value.reason === "string" &&
-    isNonNegativeNumber(value.latencyMs)
-  );
+  if (
+    !isRecord(value) ||
+    !isNonEmptyString(value.scorerId) ||
+    typeof value.scorerName !== "string" ||
+    !isScorerKind(value.kind) ||
+    !isFiniteNumber(value.score) ||
+    typeof value.passed !== "boolean" ||
+    typeof value.hardFail !== "boolean" ||
+    typeof value.reason !== "string" ||
+    !isNonNegativeNumber(value.latencyMs)
+  ) {
+    return false;
+  }
+  if (
+    value.panelVotes !== undefined &&
+    (!Array.isArray(value.panelVotes) || !value.panelVotes.every(isEvalScorerPanelVote))
+  ) {
+    return false;
+  }
+  if (value.panelSpread !== undefined && !isNonNegativeNumber(value.panelSpread)) {
+    return false;
+  }
+  if (value.panelAgreement !== undefined && !isNonNegativeNumber(value.panelAgreement)) {
+    return false;
+  }
+  if (value.details !== undefined && !isRecord(value.details)) {
+    return false;
+  }
+  if (value.metadata !== undefined && !isRecord(value.metadata)) {
+    return false;
+  }
+  return true;
 }
 
 function isEvalCaseResult(value: unknown): value is EvalCaseResult {
@@ -103,6 +236,12 @@ function isEvalCaseResult(value: unknown): value is EvalCaseResult {
     !isNonNegativeNumber(value.latencyMs) ||
     typeof value.completedAt !== "string"
   ) {
+    return false;
+  }
+  if (value.externalId !== undefined && typeof value.externalId !== "string") {
+    return false;
+  }
+  if (value.output !== undefined && !isEvalTargetOutput(value.output)) {
     return false;
   }
   if (value.error !== undefined && typeof value.error !== "string") {
@@ -177,7 +316,7 @@ export function isEvalEvent(value: unknown): value is EvalEvent {
     case "scorer_result":
       return isNonEmptyString(value.caseId) && isEvalScorerResult(value.result);
     case "case_result":
-      return isEvalCaseResult(value.result);
+      return isEvalCaseResult(value.result) && value.result.runId === value.runId;
     case "run_summary":
       return isEvalRunMetrics(value.metrics);
     case "run_done":

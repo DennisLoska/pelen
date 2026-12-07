@@ -24,7 +24,7 @@ export interface EvalRunStreamState {
   readonly abortReason?: string;
 }
 
-export function initialEvalRunStreamState(runId: string): EvalRunStreamState {
+export function initialEvalRunStreamState(runId = ""): EvalRunStreamState {
   return {
     runId,
     status: "queued",
@@ -40,14 +40,17 @@ export function reduceEvalRun(
   state: EvalRunStreamState,
   event: EvalEvent,
 ): EvalRunStreamState {
-  if (event.runId !== state.runId) {
+  if (state.runId !== "" && event.runId !== state.runId) {
     return state;
   }
+
+  const baseState: EvalRunStreamState =
+    state.runId === "" ? { ...state, runId: event.runId } : state;
 
   switch (event.type) {
     case "eval_run_start":
       return {
-        ...state,
+        ...baseState,
         datasetId: event.datasetId,
         datasetRevision: event.datasetRevision,
         status: "running",
@@ -56,28 +59,30 @@ export function reduceEvalRun(
       };
 
     case "case_start": {
-      const alreadyActive = state.activeCaseIds.includes(event.caseId);
+      const alreadyActive = baseState.activeCaseIds.includes(event.caseId);
       const nextActiveCaseIds = alreadyActive
-        ? [...state.activeCaseIds]
-        : [...state.activeCaseIds, event.caseId];
+        ? [...baseState.activeCaseIds]
+        : [...baseState.activeCaseIds, event.caseId];
       return {
-        ...state,
-        status: state.status === "queued" ? "running" : state.status,
+        ...baseState,
+        status: baseState.status === "queued" ? "running" : baseState.status,
         activeCaseIds: nextActiveCaseIds,
       };
     }
 
     case "scorer_result": {
-      const existing = state.partialScorersByCaseId[event.caseId] ?? [];
+      const existing = Object.hasOwn(baseState.partialScorersByCaseId, event.caseId)
+        ? (baseState.partialScorersByCaseId[event.caseId] ?? [])
+        : [];
       const idx = existing.findIndex((item) => item.scorerId === event.result.scorerId);
       const nextScorers =
         idx === -1
           ? [...existing, event.result]
           : existing.map((item, i) => (i === idx ? event.result : item));
       return {
-        ...state,
+        ...baseState,
         partialScorersByCaseId: {
-          ...state.partialScorersByCaseId,
+          ...baseState.partialScorersByCaseId,
           [event.caseId]: nextScorers,
         },
       };
@@ -85,21 +90,19 @@ export function reduceEvalRun(
 
     case "case_result": {
       const { caseId } = event.result;
-      const alreadyRecorded = Object.hasOwn(state.caseResultsById, caseId);
+      const alreadyRecorded = Object.hasOwn(baseState.caseResultsById, caseId);
       const nextCaseResultsById: Record<string, EvalCaseResult> = {
-        ...state.caseResultsById,
+        ...baseState.caseResultsById,
         [caseId]: event.result,
       };
-      const nextActiveCaseIds = state.activeCaseIds.filter((id) => id !== caseId);
-      const nextPartialScorersByCaseId: Record<string, readonly EvalScorerResult[]> = {};
-      for (const [key, value] of Object.entries(state.partialScorersByCaseId)) {
-        if (key !== caseId) {
-          nextPartialScorersByCaseId[key] = value;
-        }
-      }
+      const nextActiveCaseIds = baseState.activeCaseIds.filter((id) => id !== caseId);
+      const nextPartialScorersByCaseId: Record<string, readonly EvalScorerResult[]> =
+        Object.fromEntries(
+          Object.entries(baseState.partialScorersByCaseId).filter(([key]) => key !== caseId),
+        );
       return {
-        ...state,
-        completedCases: alreadyRecorded ? state.completedCases : state.completedCases + 1,
+        ...baseState,
+        completedCases: alreadyRecorded ? baseState.completedCases : baseState.completedCases + 1,
         activeCaseIds: nextActiveCaseIds,
         caseResultsById: nextCaseResultsById,
         partialScorersByCaseId: nextPartialScorersByCaseId,
@@ -108,13 +111,13 @@ export function reduceEvalRun(
 
     case "run_summary":
       return {
-        ...state,
+        ...baseState,
         liveMetrics: event.metrics,
       };
 
     case "run_done":
       return {
-        ...state,
+        ...baseState,
         status: event.status,
         activeCaseIds: [],
         completedAt: event.completedAt,
@@ -123,7 +126,7 @@ export function reduceEvalRun(
 
     case "run_aborted":
       return {
-        ...state,
+        ...baseState,
         status: "cancelled",
         activeCaseIds: [],
         completedAt: event.completedAt,
@@ -132,7 +135,7 @@ export function reduceEvalRun(
 
     case "run_error":
       return {
-        ...state,
+        ...baseState,
         status: "failed",
         activeCaseIds: [],
         error: event.message,

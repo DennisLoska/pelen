@@ -10,6 +10,8 @@ const HTTP_SCHEME_RE = /^https?:\/\//i;
 const SAFE_DATA_URI_RE =
   /^data:(?:image\/(?:png|jpeg|webp|gif|avif)|audio\/(?:wav|x-wav|mpeg|ogg|webm)|video\/(?:webm|mp4));base64,([A-Za-z0-9+/]+={0,2})$/i;
 
+const BASE64_PAYLOAD_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+
 function hasAsciiControlChar(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);
@@ -18,6 +20,19 @@ function hasAsciiControlChar(value: string): boolean {
     }
   }
   return false;
+}
+
+function isValidBase64Payload(payload: string): boolean {
+  if (payload.length === 0 || payload.length % 4 === 1) {
+    return false;
+  }
+  if (!BASE64_PAYLOAD_RE.test(payload)) {
+    return false;
+  }
+  if (payload.includes("=") && payload.length % 4 !== 0) {
+    return false;
+  }
+  return true;
 }
 
 function estimateBase64Bytes(payload: string): number {
@@ -95,12 +110,12 @@ export function safeArtifactUrl(
       return null;
     }
     const maxBytes = opts.maxDataUriBytes ?? DEFAULT_MAX_DATA_URI_BYTES;
-    if (!Number.isFinite(maxBytes) || maxBytes < 0) {
+    if (!Number.isFinite(maxBytes) || maxBytes <= 0) {
       return null;
     }
     const match = SAFE_DATA_URI_RE.exec(trimmed);
     const payload = match?.[1];
-    if (payload === undefined) {
+    if (payload === undefined || !isValidBase64Payload(payload)) {
       return null;
     }
     if (estimateBase64Bytes(payload) > maxBytes) {

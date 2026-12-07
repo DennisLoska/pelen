@@ -9,6 +9,7 @@ import {
   encodeEvalSSE,
   EVAL_PROTOCOL_HEADER,
   EVAL_PROTOCOL_VERSION,
+  EvalClientError,
   initialEvalRunStreamState,
   isEvalEvent,
   parseEvalDatasetJsonl,
@@ -18,17 +19,22 @@ import {
   serializeEvalDatasetJsonl,
   wilsonInterval95,
   type EvalArtifact,
+  type EvalCase,
   type EvalCaseDraft,
   type EvalCaseResult,
+  type EvalConcordanceMetrics,
   type EvalDataset,
   type EvalEvent,
   type EvalHumanReview,
   type EvalIngestionSummary,
   type EvalRun,
+  type EvalRunDetail,
   type EvalRunMetrics,
   type EvalScorerKind,
+  type EvalScorerPreviewResult,
   type EvalScorerResult,
   type EvalScorerSpec,
+  type EvalTargetDescriptor,
 } from "../../src/eval/index.js";
 
 const encoder = new TextEncoder();
@@ -196,6 +202,31 @@ describe("safeArtifactUrl", () => {
     expect(safeArtifactUrl(largeUri, { allowDataUri: true, maxDataUriBytes: 64 })).toBeNull();
     expect(safeArtifactUrl(largeUri, { allowDataUri: true, maxDataUriBytes: 512 })).toBe(largeUri);
   });
+
+  it("rejects malformed base64 payloads and non-empty data URIs when maxDataUriBytes <= 0", () => {
+    const malformed = [
+      "data:image/png;base64,",
+      "data:image/png;base64,A",
+      "data:image/png;base64,AAAAA",
+      "data:image/png;base64,A=",
+      "data:image/png;base64,A==",
+      "data:image/png;base64,AA=",
+      "data:image/png;base64,AAAA==",
+      "data:image/png;base64,AB=C",
+      "data:image/png;base64,A===",
+      "data:image/png;base64,====",
+      "data:image/png;base64,not*base64!",
+    ];
+
+    for (const uri of malformed) {
+      expect(safeArtifactUrl(uri, { allowDataUri: true }), `should reject ${uri}`).toBeNull();
+    }
+
+    const validSmall = "data:image/png;base64,AA==";
+    expect(safeArtifactUrl(validSmall, { allowDataUri: true, maxDataUriBytes: 0 })).toBeNull();
+    expect(safeArtifactUrl(validSmall, { allowDataUri: true, maxDataUriBytes: -10 })).toBeNull();
+    expect(safeArtifactUrl(validSmall, { allowDataUri: true, maxDataUriBytes: 1 })).toBe(validSmall);
+  });
 });
 
 describe("eval SSE protocol", () => {
@@ -288,6 +319,80 @@ describe("eval SSE protocol", () => {
 
     for (const candidate of invalid) {
       expect(isEvalEvent(candidate), `should reject ${JSON.stringify(candidate)}`).toBe(false);
+    }
+  });
+
+  it("enforces strict EvalCaseStatus, optional field shapes, and matching case_result runId", () => {
+    for (const validStatus of ["passed", "failed", "error"] as const) {
+      expect(
+        isEvalEvent({
+          type: "case_result",
+          runId: "run-1",
+          result: makeCaseResult({ runId: "run-1", status: validStatus }),
+        }),
+      ).toBe(true);
+    }
+
+    for (const disallowedStatus of ["pending", "running", "skipped"]) {
+      expect(
+        isEvalEvent({
+          type: "case_result",
+          runId: "run-1",
+          result: { ...makeCaseResult({ runId: "run-1" }), status: disallowedStatus },
+        }),
+        `should reject status ${disallowedStatus}`,
+      ).toBe(false);
+    }
+
+    // Mismatched runId on case_result
+    expect(
+      isEvalEvent({
+        type: "case_result",
+        runId: "run-1",
+        result: makeCaseResult({ runId: "run-other" }),
+      }),
+    ).toBe(false);
+
+    // Invalid optional fields on EvalScorerResult
+    const badScorerVariants: unknown[] = [
+      { ...makeScorerResult(), panelVotes: "not-an-array" },
+      { ...makeScorerResult(), panelVotes: [{ provider: "", model: "m", score: 1, passed: true }] },
+      { ...makeScorerResult(), panelVotes: [{ provider: "p", model: "m", score: Number.NaN, passed: true }] },
+      { ...makeScorerResult(), panelSpread: "0.1" },
+      { ...makeScorerResult(), panelSpread: -0.1 },
+      { ...makeScorerResult(), panelAgreement: Number.POSITIVE_INFINITY },
+      { ...makeScorerResult(), details: ["not-a-record"] },
+      { ...makeScorerResult(), metadata: "not-a-record" },
+    ];
+    for (const badScorer of badScorerVariants) {
+      expect(
+        isEvalEvent({
+          type: "scorer_result",
+          runId: "run-1",
+          caseId: "case-1",
+          result: badScorer,
+        }),
+      ).toBe(false);
+    }
+
+    // Invalid optional output on EvalCaseResult
+    const badOutputs: unknown[] = [
+      "plain-string-output",
+      { text: 123, latencyMs: 10 },
+      { text: "ok", latencyMs: -5 },
+      { text: "ok", latencyMs: 10, inputTokens: -1 },
+      { text: "ok", latencyMs: 10, artifacts: [{ kind: "invalid_kind" }] },
+      { text: "ok", latencyMs: 10, toolCalls: [{ name: "", args: {} }] },
+      { text: "ok", latencyMs: 10, metadata: [] },
+    ];
+    for (const badOutput of badOutputs) {
+      expect(
+        isEvalEvent({
+          type: "case_result",
+          runId: "run-1",
+          result: { ...makeCaseResult({ runId: "run-1" }), output: badOutput },
+        }),
+      ).toBe(false);
     }
   });
 
@@ -521,6 +626,67 @@ describe("eval run stream reducer", () => {
     expect(errored.activeCaseIds).toEqual([]);
     expect(errored.error).toContain("Run deadline exceeded");
   });
+
+  it("adopts runId when initialized empty, ignores mismatched runId, and handles prototype keys safely", () => {
+    const empty = freezeDeep(initialEvalRunStreamState());
+    expect(empty.runId).toBe("");
+
+    const adopted = freezeDeep(
+      reduceEvalRun(empty, {
+        type: "eval_run_start",
+        runId: "run-adopted",
+        datasetId: "ds-1",
+        datasetRevision: 1,
+        totalCases: 2,
+        startedAt: "2026-12-07T10:00:00.000Z",
+      }),
+    );
+    expect(adopted.runId).toBe("run-adopted");
+    expect(adopted.status).toBe("running");
+
+    // Mismatched runId should be ignored without modifying state
+    const ignored = reduceEvalRun(adopted, {
+      type: "case_start",
+      runId: "run-other",
+      caseId: "case-x",
+      caseIndex: 0,
+    });
+    expect(ignored).toBe(adopted);
+
+    // Prototype keys like "constructor" and "toString" must not collide with Object.prototype
+    const s1 = freezeDeep(
+      reduceEvalRun(adopted, {
+        type: "scorer_result",
+        runId: "run-adopted",
+        caseId: "constructor",
+        result: makeScorerResult({ scorerId: "s-proto" }),
+      }),
+    );
+    expect(Object.hasOwn(s1.partialScorersByCaseId, "constructor")).toBe(true);
+    expect(s1.partialScorersByCaseId["constructor"]).toHaveLength(1);
+
+    const s2 = freezeDeep(
+      reduceEvalRun(s1, {
+        type: "case_result",
+        runId: "run-adopted",
+        result: makeCaseResult({ runId: "run-adopted", caseId: "constructor" }),
+      }),
+    );
+    expect(s2.completedCases).toBe(1);
+    expect(Object.hasOwn(s2.caseResultsById, "constructor")).toBe(true);
+    expect(Object.hasOwn(s2.partialScorersByCaseId, "constructor")).toBe(false);
+
+    const s3 = freezeDeep(
+      reduceEvalRun(s2, {
+        type: "scorer_result",
+        runId: "run-adopted",
+        caseId: "toString",
+        result: makeScorerResult({ scorerId: "s-proto-2" }),
+      }),
+    );
+    expect(Object.hasOwn(s3.partialScorersByCaseId, "toString")).toBe(true);
+    expect(s3.partialScorersByCaseId["toString"]).toHaveLength(1);
+  });
 });
 
 describe("statistics and concordance", () => {
@@ -544,13 +710,18 @@ describe("statistics and concordance", () => {
     expect(zeroPass.upper).toBeLessThan(0.4);
   });
 
-  it("computes nearest-rank percentiles without mutating input arrays", () => {
+  it("computes nearest-rank percentiles without mutating input arrays and ignores non-finite inputs", () => {
     const input = [100, 10, 40, 20, 30];
     const snapshot = [...input];
     expect(percentile(input, 50)).toBe(30);
     expect(percentile(input, 95)).toBe(100);
     expect(percentile([], 50)).toBe(0);
     expect(input).toEqual(snapshot);
+
+    expect(percentile([Number.NaN, 10, Number.POSITIVE_INFINITY, 30, Number.NEGATIVE_INFINITY, 20], 50)).toBe(20);
+    expect(percentile([Number.NaN, Number.POSITIVE_INFINITY], 50)).toBe(0);
+    expect(percentile([10, 20, 30], Number.NaN)).toBe(0);
+    expect(percentile([10, 20, 30], Number.POSITIVE_INFINITY)).toBe(0);
   });
 
   it("computes full EvalRunMetrics including latency, tokens, cost, Wilson CI, and per-scorer breakdown", () => {
@@ -663,6 +834,12 @@ describe("statistics and concordance", () => {
     expect(metrics.passRate).toBeCloseTo(1, 6);
     expect(metrics.wilson95).toEqual(wilsonInterval95(2, 2));
     expect(metrics.averageScore).toBeCloseTo(0.9, 6);
+
+    // Clamps totalCases to Math.max(evaluatedCount, Math.trunc(totalCases))
+    expect(computeRunMetrics(partialResults, specs, 0.7, 1).totalCases).toBe(2);
+    expect(computeRunMetrics(partialResults, specs, 0.7, -5).totalCases).toBe(2);
+    expect(computeRunMetrics(partialResults, specs, 0.7, 5.9).totalCases).toBe(5);
+    expect(computeRunMetrics(partialResults, specs, 0.7, Number.NaN).totalCases).toBe(2);
   });
 
   it("computes judge-human concordance including zero-review and perfect-agreement edge cases", () => {
@@ -848,7 +1025,7 @@ describe("compareRuns", () => {
     );
   });
 
-  it("never classifies scoreDelta === 0 as regression or improvement when scoreEpsilon is 0 or negative", () => {
+  it("never classifies scoreDelta === 0 as regression or improvement when scoreDeltaThreshold is 0 or negative", () => {
     const baselineResults: readonly EvalCaseResult[] = [
       makeCaseResult({ runId: "run-base", caseId: "case-zero", status: "passed", score: 0.85 }),
       makeCaseResult({ runId: "run-base", caseId: "case-tiny-drop", status: "passed", score: 0.85 }),
@@ -863,23 +1040,78 @@ describe("compareRuns", () => {
     const baseRun = makeRun({ id: "run-base", metrics: computeRunMetrics(baselineResults) });
     const candRun = makeRun({ id: "run-cand", metrics: computeRunMetrics(candidateResults) });
 
-    const withZeroEpsilon = compareRuns(
+    const withZeroThreshold = compareRuns(
       { run: baseRun, results: baselineResults },
       { run: candRun, results: candidateResults },
-      { scoreEpsilon: 0 },
+      { scoreDeltaThreshold: 0 },
     );
-    expect(withZeroEpsilon.unchanged.map((d) => d.caseId)).toEqual(["case-zero"]);
-    expect(withZeroEpsilon.regressions.map((d) => d.caseId)).toEqual(["case-tiny-drop"]);
-    expect(withZeroEpsilon.improvements.map((d) => d.caseId)).toEqual(["case-tiny-gain"]);
+    expect(withZeroThreshold.unchanged.map((d) => d.caseId)).toEqual(["case-zero"]);
+    expect(withZeroThreshold.regressions.map((d) => d.caseId)).toEqual(["case-tiny-drop"]);
+    expect(withZeroThreshold.improvements.map((d) => d.caseId)).toEqual(["case-tiny-gain"]);
 
-    const withNegativeEpsilon = compareRuns(
+    const withNegativeThreshold = compareRuns(
       { run: baseRun, results: baselineResults },
       { run: candRun, results: candidateResults },
-      { scoreEpsilon: -0.2 },
+      { scoreDeltaThreshold: -0.2 },
     );
-    expect(withNegativeEpsilon.unchanged.map((d) => d.caseId)).toEqual(["case-zero"]);
-    expect(withNegativeEpsilon.regressions.map((d) => d.caseId)).toEqual(["case-tiny-drop"]);
-    expect(withNegativeEpsilon.improvements.map((d) => d.caseId)).toEqual(["case-tiny-gain"]);
+    expect(withNegativeThreshold.unchanged.map((d) => d.caseId)).toEqual(["case-zero"]);
+    expect(withNegativeThreshold.regressions.map((d) => d.caseId)).toEqual(["case-tiny-drop"]);
+    expect(withNegativeThreshold.improvements.map((d) => d.caseId)).toEqual(["case-tiny-gain"]);
+  });
+
+  it("deduplicates duplicate caseIds, supports externalId fallback matching, and guards prototype scorer keys", () => {
+    const baselineResults: readonly EvalCaseResult[] = [
+      makeCaseResult({ runId: "run-base", caseId: "dup-1", status: "failed", score: 0.2 }),
+      makeCaseResult({ runId: "run-base", caseId: "dup-1", status: "passed", score: 1.0 }),
+      makeCaseResult({
+        runId: "run-base",
+        caseId: "base-only-id",
+        externalId: "ext-shared",
+        status: "passed",
+        score: 0.9,
+      }),
+      makeCaseResult({ runId: "run-base", caseId: "removed-dup", status: "passed", score: 1.0 }),
+      makeCaseResult({ runId: "run-base", caseId: "removed-dup", status: "passed", score: 1.0 }),
+    ];
+
+    const candidateResults: readonly EvalCaseResult[] = [
+      makeCaseResult({ runId: "run-cand", caseId: "dup-1", status: "passed", score: 1.0 }),
+      makeCaseResult({ runId: "run-cand", caseId: "dup-1", status: "failed", score: 0.1 }),
+      makeCaseResult({
+        runId: "run-cand",
+        caseId: "cand-recreated-id",
+        externalId: "ext-shared",
+        status: "failed",
+        score: 0.3,
+      }),
+      makeCaseResult({ runId: "run-cand", caseId: "added-dup", status: "passed", score: 1.0 }),
+      makeCaseResult({ runId: "run-cand", caseId: "added-dup", status: "passed", score: 1.0 }),
+    ];
+
+    const baseMetrics = computeRunMetrics(baselineResults, [
+      makeScorerSpec({ id: "constructor", name: "Ctor Scorer", kind: "exact_match" }),
+    ]);
+    const candMetrics = computeRunMetrics(candidateResults, [
+      makeScorerSpec({ id: "toString", name: "ToString Scorer", kind: "contains" }),
+    ]);
+
+    const comparison = compareRuns(
+      { run: makeRun({ id: "run-base", metrics: baseMetrics }), results: baselineResults },
+      { run: makeRun({ id: "run-cand", metrics: candMetrics }), results: candidateResults },
+    );
+
+    expect(comparison.regressions.map((d) => d.caseId)).toEqual(["dup-1", "base-only-id"]);
+    expect(comparison.improvements).toEqual([]);
+    expect(comparison.unchanged).toEqual([]);
+    expect(comparison.onlyInBaseline).toEqual(["removed-dup"]);
+    expect(comparison.onlyInCandidate).toEqual(["added-dup"]);
+
+    const ctorDelta = comparison.scorerDeltas.find((s) => s.scorerId === "constructor");
+    expect(ctorDelta).toBeDefined();
+    expect(ctorDelta?.candidatePassRate).toBe(0);
+    const toStringDelta = comparison.scorerDeltas.find((s) => s.scorerId === "toString");
+    expect(toStringDelta).toBeDefined();
+    expect(toStringDelta?.baselinePassRate).toBe(0);
   });
 });
 
@@ -977,6 +1209,52 @@ describe("JSONL dataset codec", () => {
 
     const nonObject = '{"input":{"prompt":"ok"}}\n\n[1, 2, 3]\n';
     expect(() => parseEvalDatasetJsonl(nonObject)).toThrow(/line 3/i);
+  });
+
+  it("validates input subfields and strips unknown extra properties from parsed EvalCaseDraft", () => {
+    expect(() => parseEvalDatasetJsonl('{"input":{"prompt":42}}')).toThrow(/line 1/i);
+    expect(() => parseEvalDatasetJsonl('{"input":{"messages":"not-array"}}')).toThrow(/line 1/i);
+    expect(() =>
+      parseEvalDatasetJsonl('{"input":{"messages":[{"role":"invalid","content":"hi"}]}}'),
+    ).toThrow(/line 1/i);
+    expect(() =>
+      parseEvalDatasetJsonl('{"input":{"messages":[{"role":"user","content":123}]}}'),
+    ).toThrow(/line 1/i);
+    expect(() => parseEvalDatasetJsonl('{"input":{"variables":["not","record"]}}')).toThrow(
+      /line 1/i,
+    );
+    expect(() => parseEvalDatasetJsonl('{"input":{"artifacts":"not-array"}}')).toThrow(/line 1/i);
+    expect(() =>
+      parseEvalDatasetJsonl('{"input":{"artifacts":[{"kind":"bogus_kind"}]}}'),
+    ).toThrow(/line 1/i);
+
+    const parsed = parseEvalDatasetJsonl(
+      JSON.stringify({
+        externalId: "clean-1",
+        input: {
+          prompt: "Hello",
+          messages: [{ role: "user", content: "Hi", extraMsgField: true }],
+          variables: { locale: "en" },
+          artifacts: [{ kind: "text", text: "note" }],
+          leakedInputProp: "should-strip",
+        },
+        leakedTopProp: "should-strip",
+      }),
+    );
+
+    expect(parsed).toEqual([
+      {
+        externalId: "clean-1",
+        input: {
+          prompt: "Hello",
+          messages: [{ role: "user", content: "Hi" }],
+          variables: { locale: "en" },
+          artifacts: [{ kind: "text", text: "note" }],
+        },
+      },
+    ]);
+    expect("leakedTopProp" in (parsed[0] as unknown as Record<string, unknown>)).toBe(false);
+    expect("leakedInputProp" in (parsed[0]?.input as unknown as Record<string, unknown>)).toBe(false);
   });
 });
 
@@ -1247,5 +1525,362 @@ describe("createEvalClient", () => {
 
     expect(received).toEqual(streamedEvents);
     expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("covers all remaining EvalClient endpoints and prevents caller headers from clobbering protocol headers", async () => {
+    const calls: Array<{ url: string; method: string; headers: Headers; body: string | null }> = [];
+    const sampleDataset: EvalDataset = {
+      id: "ds-1",
+      name: "Bench",
+      revision: 1,
+      createdAt: "2026-12-07T10:00:00.000Z",
+      updatedAt: "2026-12-07T10:00:00.000Z",
+    };
+    const sampleCase: EvalCase = {
+      id: "case-1",
+      datasetId: "ds-1",
+      input: { prompt: "Hi" },
+      createdAt: "2026-12-07T10:00:00.000Z",
+      updatedAt: "2026-12-07T10:00:00.000Z",
+    };
+    const sampleScorer = makeScorerSpec();
+    const samplePreview: EvalScorerPreviewResult = { result: makeScorerResult() };
+    const sampleTarget: EvalTargetDescriptor = {
+      id: "target-1",
+      name: "Default Target",
+      modalities: ["text"],
+    };
+    const sampleRun = makeRun();
+    const sampleRunDetail: EvalRunDetail = {
+      run: sampleRun,
+      results: [makeCaseResult()],
+    };
+    const sampleReview: EvalHumanReview = {
+      id: "rev-1",
+      runId: "run-1",
+      caseId: "case-1",
+      reviewerId: "alice",
+      verdict: "pass",
+      createdAt: "2026-12-07T10:05:00.000Z",
+    };
+    const sampleConcordance: EvalConcordanceMetrics = {
+      totalReviewed: 1,
+      agreementRate: 1,
+      cohensKappa: 1,
+      precision: 1,
+      recall: 1,
+      truePositives: 1,
+      trueNegatives: 0,
+      falsePositives: 0,
+      falseNegatives: 0,
+    };
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const method = (init?.method ?? "GET").toUpperCase();
+      const headers = new Headers(init?.headers);
+      const body = typeof init?.body === "string" ? init.body : null;
+      calls.push({ url, method, headers, body });
+
+      if (url.endsWith("/datasets/ds-1") && method === "GET") {
+        return new Response(JSON.stringify(sampleDataset), { status: 200 });
+      }
+      if (url.endsWith("/datasets/ds-1") && method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      if (url.endsWith("/datasets/ds-1/cases") && method === "GET") {
+        return new Response(JSON.stringify([sampleCase]), { status: 200 });
+      }
+      if (url.endsWith("/datasets/ds-1/cases/case-1") && method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      if (url.endsWith("/scorers") && method === "GET") {
+        return new Response(JSON.stringify([sampleScorer]), { status: 200 });
+      }
+      if (url.endsWith("/scorers") && method === "POST") {
+        return new Response(JSON.stringify(sampleScorer), { status: 200 });
+      }
+      if (url.endsWith("/scorers/scorer-1") && method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      if (url.endsWith("/scorers/preview") && method === "POST") {
+        return new Response(JSON.stringify(samplePreview), { status: 200 });
+      }
+      if (url.endsWith("/targets") && method === "GET") {
+        return new Response(JSON.stringify([sampleTarget]), { status: 200 });
+      }
+      if ((url.endsWith("/runs") || url.endsWith("/runs?datasetId=ds-1")) && method === "GET") {
+        return new Response(JSON.stringify([sampleRun]), { status: 200 });
+      }
+      if (url.endsWith("/runs/run-1") && method === "GET") {
+        return new Response(JSON.stringify(sampleRunDetail), { status: 200 });
+      }
+      if (url.endsWith("/runs/run-1/reviews") && method === "GET") {
+        return new Response(JSON.stringify([sampleReview]), { status: 200 });
+      }
+      if (url.endsWith("/runs/run-1/reviews") && method === "POST") {
+        return new Response(JSON.stringify(sampleReview), { status: 201 });
+      }
+      if (url.endsWith("/runs/run-1/concordance") && method === "GET") {
+        return new Response(JSON.stringify(sampleConcordance), { status: 200 });
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    const client = createEvalClient({
+      baseUrl: "https://eval.local/api/eval",
+      fetch: mockFetch,
+      // Caller attempts to set conflicting protocol headers; client must enforce protocol headers
+      headers: {
+        authorization: "Bearer secret",
+        accept: "text/xml",
+        "content-type": "text/plain",
+        [EVAL_PROTOCOL_HEADER]: "999",
+      },
+    });
+
+    expect(await client.getDataset("ds-1")).toEqual(sampleDataset);
+    await expect(client.deleteDataset("ds-1")).resolves.toBeUndefined();
+    expect(await client.listCases("ds-1")).toEqual([sampleCase]);
+    await expect(client.deleteCase("ds-1", "case-1")).resolves.toBeUndefined();
+    expect(await client.listScorers()).toEqual([sampleScorer]);
+    expect(await client.saveScorer(sampleScorer)).toEqual(sampleScorer);
+    await expect(client.deleteScorer("scorer-1")).resolves.toBeUndefined();
+    expect(
+      await client.previewScorer({
+        scorer: sampleScorer,
+        caseDraft: { input: { prompt: "Hi" } },
+        output: { text: "Hi", latencyMs: 10 },
+      }),
+    ).toEqual(samplePreview);
+    expect(await client.listTargets()).toEqual([sampleTarget]);
+    expect(await client.listRuns()).toEqual([sampleRun]);
+    expect(await client.listRuns("ds-1")).toEqual([sampleRun]);
+    expect(await client.getRun("run-1")).toEqual(sampleRunDetail);
+    expect(await client.listReviews("run-1")).toEqual([sampleReview]);
+    expect(
+      await client.submitReview("run-1", { caseId: "case-1", reviewerId: "alice", verdict: "pass" }),
+    ).toEqual(sampleReview);
+    expect(await client.getConcordance("run-1")).toEqual(sampleConcordance);
+
+    // Protocol headers must override caller defaults while preserving auth
+    expect(calls[0]?.headers.get("authorization")).toBe("Bearer secret");
+    expect(calls[0]?.headers.get("accept")).toBe("application/json");
+    const saveScorerCall = calls.find((c) => c.url.endsWith("/scorers") && c.method === "POST");
+    expect(saveScorerCall?.headers.get("content-type")).toBe("application/json");
+    expect(saveScorerCall?.headers.get("accept")).toBe("application/json");
+
+    expect(calls.map((c) => `${c.method} ${new URL(c.url).pathname}${new URL(c.url).search}`)).toEqual([
+      "GET /api/eval/datasets/ds-1",
+      "DELETE /api/eval/datasets/ds-1",
+      "GET /api/eval/datasets/ds-1/cases",
+      "DELETE /api/eval/datasets/ds-1/cases/case-1",
+      "GET /api/eval/scorers",
+      "POST /api/eval/scorers",
+      "DELETE /api/eval/scorers/scorer-1",
+      "POST /api/eval/scorers/preview",
+      "GET /api/eval/targets",
+      "GET /api/eval/runs",
+      "GET /api/eval/runs?datasetId=ds-1",
+      "GET /api/eval/runs/run-1",
+      "GET /api/eval/runs/run-1/reviews",
+      "POST /api/eval/runs/run-1/reviews",
+      "GET /api/eval/runs/run-1/concordance",
+    ]);
+  });
+
+  it("constructs EvalClientError with status and code across JSON, plain-text, and empty error responses", async () => {
+    const directErr = new EvalClientError("Boom", 422, "validation_error");
+    expect(directErr).toBeInstanceOf(Error);
+    expect(directErr.name).toBe("EvalClientError");
+    expect(directErr.status).toBe(422);
+    expect(directErr.code).toBe("validation_error");
+    expect(directErr.message).toBe("Boom");
+
+    const responses: Response[] = [
+      new Response(JSON.stringify({ error: { code: "bad_input", message: "Invalid payload" } }), {
+        status: 400,
+      }),
+      new Response(JSON.stringify({ error: "Simple string error" }), { status: 403 }),
+      new Response(JSON.stringify({ message: "Top-level message", code: "rate_limited" }), {
+        status: 429,
+      }),
+      new Response("Plain gateway failure", { status: 502 }),
+      new Response("", { status: 503, statusText: "Service Unavailable" }),
+    ];
+
+    const client = createEvalClient({
+      baseUrl: "https://eval.local/api/eval",
+      fetch: vi.fn(async () => responses.shift() ?? new Response("", { status: 500 })),
+    });
+
+    await expect(client.listDatasets()).rejects.toMatchObject({
+      name: "EvalClientError",
+      status: 400,
+      code: "bad_input",
+      message: "Invalid payload",
+    });
+    await expect(client.listDatasets()).rejects.toMatchObject({
+      name: "EvalClientError",
+      status: 403,
+      message: "Simple string error",
+    });
+    await expect(client.listDatasets()).rejects.toMatchObject({
+      name: "EvalClientError",
+      status: 429,
+      code: "rate_limited",
+      message: "Top-level message",
+    });
+    await expect(client.listDatasets()).rejects.toMatchObject({
+      name: "EvalClientError",
+      status: 502,
+      message: "Plain gateway failure",
+    });
+    await expect(client.listDatasets()).rejects.toMatchObject({
+      name: "EvalClientError",
+      status: 503,
+      message: expect.stringContaining("503"),
+    });
+  });
+
+  it("handles streamRun non-2xx, non-SSE content-type, protocol mismatch, parse errors, and AbortSignal", async () => {
+    async function collectStream(stream: AsyncIterable<EvalEvent>): Promise<EvalEvent[]> {
+      const items: EvalEvent[] = [];
+      for await (const ev of stream) {
+        items.push(ev);
+      }
+      return items;
+    }
+
+    // 1. Non-2xx error
+    const non2xxClient = createEvalClient({
+      baseUrl: "https://eval.local/api/eval",
+      fetch: vi.fn(async () =>
+        new Response(JSON.stringify({ error: { code: "not_found", message: "Run not found" } }), {
+          status: 404,
+        }),
+      ),
+    });
+    await expect(collectStream(non2xxClient.streamRun("missing"))).rejects.toMatchObject({
+      name: "EvalClientError",
+      status: 404,
+      code: "not_found",
+      message: "Run not found",
+    });
+
+    // 2. Non-SSE content-type (also verifies caller default headers cannot clobber stream headers)
+    const nonSseFetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      expect(headers.get("accept")).toBe("text/event-stream");
+      expect(headers.get(EVAL_PROTOCOL_HEADER)).toBe(String(EVAL_PROTOCOL_VERSION));
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    const nonSseClient = createEvalClient({
+      baseUrl: "https://eval.local/api/eval",
+      fetch: nonSseFetch,
+      headers: { accept: "application/json", [EVAL_PROTOCOL_HEADER]: "999" },
+    });
+    await expect(collectStream(nonSseClient.streamRun("run-1"))).rejects.toBeInstanceOf(
+      EvalClientError,
+    );
+
+    // 3. Mismatched x-pelen-eval response header
+    const badProtoClient = createEvalClient({
+      baseUrl: "https://eval.local/api/eval",
+      fetch: vi.fn(async () =>
+        new Response("", {
+          status: 200,
+          headers: {
+            "content-type": "text/event-stream",
+            [EVAL_PROTOCOL_HEADER]: "2",
+          },
+        }),
+      ),
+    });
+    await expect(collectStream(badProtoClient.streamRun("run-1"))).rejects.toBeInstanceOf(
+      EvalClientError,
+    );
+
+    // 4. Parse error mid-stream
+    const parseErrClient = createEvalClient({
+      baseUrl: "https://eval.local/api/eval",
+      fetch: vi.fn(async () => {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode("data: {broken-json\n\n"));
+            controller.close();
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: {
+            "content-type": "text/event-stream",
+            [EVAL_PROTOCOL_HEADER]: "1",
+          },
+        });
+      }),
+    });
+    await expect(collectStream(parseErrClient.streamRun("run-1"))).rejects.toThrow(
+      /Malformed eval SSE JSON/i,
+    );
+
+    // 5. Pre-aborted AbortSignal returns cleanly without calling fetch
+    const abortFetch = vi.fn();
+    const abortClient = createEvalClient({
+      baseUrl: "https://eval.local/api/eval",
+      fetch: abortFetch,
+    });
+    const preAborted = new AbortController();
+    preAborted.abort();
+    const preEvents: EvalEvent[] = [];
+    for await (const ev of abortClient.streamRun("run-1", preAborted.signal)) {
+      preEvents.push(ev);
+    }
+    expect(preEvents).toEqual([]);
+    expect(abortFetch).not.toHaveBeenCalled();
+
+    // 6. Mid-stream abort stops cleanly after yielding first event
+    const midAbortController = new AbortController();
+    const firstEvent: EvalEvent = {
+      type: "case_start",
+      runId: "run-abort",
+      caseId: "case-1",
+      caseIndex: 0,
+    };
+    const secondEvent: EvalEvent = {
+      type: "case_start",
+      runId: "run-abort",
+      caseId: "case-2",
+      caseIndex: 1,
+    };
+    const midAbortClient = createEvalClient({
+      baseUrl: "https://eval.local/api/eval",
+      fetch: vi.fn(async () => {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode(encodeEvalSSE(firstEvent)));
+            controller.enqueue(encoder.encode(encodeEvalSSE(secondEvent)));
+            controller.close();
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: {
+            "content-type": "text/event-stream",
+            [EVAL_PROTOCOL_HEADER]: "1",
+          },
+        });
+      }),
+    });
+
+    const receivedBeforeAbort: EvalEvent[] = [];
+    for await (const ev of midAbortClient.streamRun("run-abort", midAbortController.signal)) {
+      receivedBeforeAbort.push(ev);
+      midAbortController.abort();
+    }
+    expect(receivedBeforeAbort).toEqual([firstEvent]);
   });
 });

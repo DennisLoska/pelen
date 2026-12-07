@@ -271,7 +271,7 @@ export interface EvalTargetOutput {
 
 export type EvalRunStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 
-export type EvalCaseStatus = "pending" | "running" | "passed" | "failed" | "error" | "skipped";
+export type EvalCaseStatus = "passed" | "failed" | "error";
 
 export interface EvalRunConfig {
   concurrency: number;
@@ -324,6 +324,7 @@ export interface EvalRunMetrics {
 export interface EvalCaseResult {
   runId: string;
   caseId: string;
+  externalId?: string;
   status: EvalCaseStatus;
   score: number;
   hardFailed: boolean;

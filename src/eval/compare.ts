@@ -15,16 +15,16 @@ export interface EvalRunComparisonInput {
 
 export interface CompareRunsOptions {
   /** Minimum absolute score delta treated as a regression/improvement when pass/fail status is unchanged. Default: 0.05. */
-  scoreEpsilon?: number;
+  scoreDeltaThreshold?: number;
 }
 
-const DEFAULT_SCORE_EPSILON = 0.05;
+const DEFAULT_SCORE_DELTA_THRESHOLD = 0.05;
 
 function classifyDelta(
   baseline: EvalCaseResult,
   candidate: EvalCaseResult,
   scoreDelta: number,
-  epsilon: number,
+  threshold: number,
 ): EvalCaseDeltaClassification {
   const basePassed = baseline.status === "passed";
   const candPassed = candidate.status === "passed";
@@ -35,11 +35,11 @@ function classifyDelta(
   if (!basePassed && candPassed) {
     return "improvement";
   }
-  const safeEpsilon = Math.max(0, epsilon);
-  if (scoreDelta < -safeEpsilon) {
+  const safeThreshold = Math.max(0, threshold);
+  if (scoreDelta < -safeThreshold) {
     return "regression";
   }
-  if (scoreDelta > safeEpsilon) {
+  if (scoreDelta > safeThreshold) {
     return "improvement";
   }
   return "unchanged";
@@ -54,8 +54,10 @@ export function compareRuns(
   candidate: EvalRunComparisonInput,
   options?: CompareRunsOptions,
 ): EvalBaselineComparison {
-  const rawEpsilon = options?.scoreEpsilon ?? DEFAULT_SCORE_EPSILON;
-  const epsilon = Number.isFinite(rawEpsilon) ? Math.max(0, rawEpsilon) : DEFAULT_SCORE_EPSILON;
+  const rawThreshold = options?.scoreDeltaThreshold ?? DEFAULT_SCORE_DELTA_THRESHOLD;
+  const threshold = Number.isFinite(rawThreshold)
+    ? Math.max(0, rawThreshold)
+    : DEFAULT_SCORE_DELTA_THRESHOLD;
   const baselineMetrics = baseline.run.metrics ?? computeRunMetrics(baseline.results);
   const candidateMetrics = candidate.run.metrics ?? computeRunMetrics(candidate.results);
 
@@ -69,22 +71,46 @@ export function compareRuns(
     candidateByCase.set(res.caseId, res);
   }
 
+  const candidateByExternalId = new Map<string, EvalCaseResult>();
+  for (const candRes of candidateByCase.values()) {
+    if (
+      !baselineByCase.has(candRes.caseId) &&
+      candRes.externalId !== undefined &&
+      candRes.externalId.length > 0
+    ) {
+      candidateByExternalId.set(candRes.externalId, candRes);
+    }
+  }
+
   const regressions: EvalCaseDelta[] = [];
   const improvements: EvalCaseDelta[] = [];
   const unchanged: EvalCaseDelta[] = [];
   const onlyInBaseline: string[] = [];
   const onlyInCandidate: string[] = [];
+  const matchedCandidateCaseIds = new Set<string>();
 
-  for (const baseRes of baseline.results) {
-    const candRes = candidateByCase.get(baseRes.caseId);
+  for (const [caseId, baseRes] of baselineByCase.entries()) {
+    let candRes = candidateByCase.get(caseId);
+    if (
+      candRes === undefined &&
+      baseRes.externalId !== undefined &&
+      baseRes.externalId.length > 0
+    ) {
+      const fallback = candidateByExternalId.get(baseRes.externalId);
+      if (fallback !== undefined && !matchedCandidateCaseIds.has(fallback.caseId)) {
+        candRes = fallback;
+      }
+    }
     if (candRes === undefined) {
-      onlyInBaseline.push(baseRes.caseId);
+      onlyInBaseline.push(caseId);
       continue;
     }
 
+    matchedCandidateCaseIds.add(candRes.caseId);
+
     const scoreDelta = candRes.score - baseRes.score;
     const latencyDeltaMs = candRes.latencyMs - baseRes.latencyMs;
-    const classification = classifyDelta(baseRes, candRes, scoreDelta, epsilon);
+    const classification = classifyDelta(baseRes, candRes, scoreDelta, threshold);
 
     const delta: EvalCaseDelta = {
       caseId: baseRes.caseId,
@@ -106,9 +132,9 @@ export function compareRuns(
     }
   }
 
-  for (const candRes of candidate.results) {
-    if (!baselineByCase.has(candRes.caseId)) {
-      onlyInCandidate.push(candRes.caseId);
+  for (const candCaseId of candidateByCase.keys()) {
+    if (!matchedCandidateCaseIds.has(candCaseId)) {
+      onlyInCandidate.push(candCaseId);
     }
   }
 
@@ -119,8 +145,12 @@ export function compareRuns(
 
   const scorerDeltas: EvalScorerDelta[] = [];
   for (const scorerId of scorerIds) {
-    const baseS = baselineMetrics.byScorer[scorerId];
-    const candS = candidateMetrics.byScorer[scorerId];
+    const baseS = Object.hasOwn(baselineMetrics.byScorer, scorerId)
+      ? baselineMetrics.byScorer[scorerId]
+      : undefined;
+    const candS = Object.hasOwn(candidateMetrics.byScorer, scorerId)
+      ? candidateMetrics.byScorer[scorerId]
+      : undefined;
     const baselinePassRate = baseS?.passRate ?? 0;
     const candidatePassRate = candS?.passRate ?? 0;
     const baselineAverageScore = baseS?.averageScore ?? 0;

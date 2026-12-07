@@ -520,3 +520,21 @@ _Considered_: Eval repository, eval database, storage backend.
 A reusable `pelen/ai` `AgentDefinition` and `DefinedTool` set enabling an embedded chat assistant to draft or persist Eval Cases, author declarative scorers, and diagnose failing Eval Runs.
 
 _Considered_: Curation assistant, eval agent.
+
+### Eval Protocol
+
+The versioned SSE framing (`x-pelen-eval: 1`) and typed Eval Event contract shared between `pelen/eval` clients and `pelen/eval/server`.
+
+_Considered_: Eval wire format, run stream schema.
+
+### Eval Event
+
+One typed JSON payload transmitted over an Eval Protocol SSE stream (`eval_run_start`, `case_start`, `scorer_result`, `case_result`, `run_summary`, `run_done`, `run_aborted`, `run_error`).
+
+_Considered_: Run frame, eval stream chunk.
+
+### Eval Client
+
+The isomorphic Fetch/SSE client interface (`EvalClient`, created by `createEvalClient`) for managing Eval Datasets, Eval Cases, Eval Scorers, Eval Runs, Eval Baselines, Human Reviews, and live Eval Protocol streams.
+
+_Considered_: Eval HTTP client, eval API adapter.
