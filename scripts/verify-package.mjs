@@ -8,6 +8,16 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, "..");
 const runBun = process.argv.includes("--bun");
 
+const SKILL_FILES = [
+  "skills/pelen/SKILL.md",
+  "skills/pelen-themes/SKILL.md",
+  "skills/pelen-ai/SKILL.md",
+  "skills/pelen-chat/SKILL.md",
+  "skills/pelen-ui/SKILL.md",
+];
+
+const ALLOWED_SKILL_FILES = new Set(SKILL_FILES);
+
 const REQUIRED_FILES = [
   "dist/index.js",
   "dist/index.d.ts",
@@ -29,6 +39,9 @@ const REQUIRED_FILES = [
   "dist/ui/index.js",
   "dist/ui/index.d.ts",
   "dist/ui/tailwind.css",
+  "dist/skills/index.js",
+  "dist/skills/index.d.ts",
+  ...SKILL_FILES,
   "README.md",
   "LICENSE",
   "package.json",
@@ -63,6 +76,8 @@ const UI_ALLOWED_DIST_EXTENSIONS = [".d.ts.map", ".d.ts"];
 // Entry Points that must stay free of Optional UI Peers.
 const NON_UI_DIST_DIRS = ["ai", "themes", "chat"];
 const UI_PEER_IMPORT = /["'](?:solid-js|@kobalte\/core)(?:\/[^"']*)?["']/;
+const UI_PEER_IMPORT_STATEMENT =
+  /(?:from\s*["']|import\s*\(\s*["'])(?:solid-js|@kobalte\/core)(?:\/[^"']*)?["']/;
 
 async function collectSrcModules(dir, prefix = "", modules = new Set()) {
   const entries = await readdir(dir, { withFileTypes: true });
@@ -110,6 +125,19 @@ async function collectJsFiles(dir, files = []) {
   return files;
 }
 
+async function collectJsAndDtsFiles(dir, files = []) {
+  const entries = await readdir(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      await collectJsAndDtsFiles(full, files);
+    } else if (entry.isFile() && (entry.name.endsWith(".js") || entry.name.endsWith(".d.ts"))) {
+      files.push(full);
+    }
+  }
+  return files;
+}
+
 async function verifyDistBoundaries() {
   const distDir = join(repoRoot, "dist");
   const offenders = [];
@@ -118,6 +146,11 @@ async function verifyDistBoundaries() {
       if (UI_PEER_IMPORT.test(await readFile(file, "utf8"))) {
         offenders.push(file.slice(repoRoot.length + 1));
       }
+    }
+  }
+  for (const file of await collectJsAndDtsFiles(join(distDir, "skills"))) {
+    if (UI_PEER_IMPORT_STATEMENT.test(await readFile(file, "utf8"))) {
+      offenders.push(file.slice(repoRoot.length + 1));
     }
   }
   const rootEntry = join(distDir, "index.js");
@@ -219,6 +252,7 @@ import {
   memorySessionStore,
   toChatError,
 } from "pelen/chat/server";
+import { PELEN_SKILLS, getSkill, listSkills } from "pelen/skills";
 
 if (pelen !== pelenAi || PelenError !== PelenAiError) {
   throw new Error("Root pelen entry must re-export pelen/ai symbols");
@@ -314,6 +348,13 @@ const sseResponse = createSSEResponse({ heartbeatMs: 0, onStream(w) { w.send({ t
 if (!(await sseResponse.text()).includes('"type":"aborted"')) {
   throw new Error("Installed package pelen/chat/server SSE smoke failed");
 }
+if (
+  PELEN_SKILLS.length !== 5 ||
+  listSkills().length !== 5 ||
+  getSkill("pelen-ui")?.name !== "pelen-ui"
+) {
+  throw new Error("Installed package pelen/skills smoke failed");
+}
 `;
 
 const TYPECHECK_SOURCE = `import {
@@ -372,6 +413,8 @@ import type {
 } from "pelen/chat";
 import { createChatHandler, createHonoChatRoute, memorySessionStore } from "pelen/chat/server";
 import type { ChatSessionStore, ChatTool, SafeChatError } from "pelen/chat/server";
+import { PELEN_SKILLS, getSkill, listSkills } from "pelen/skills";
+import type { PelenSkill, SkillName } from "pelen/skills";
 
 const storeOptions: FileCooldownStoreOptions = { lockTimeoutMs: 1_000 };
 const errorOptions: PelenErrorOptions = { status: 429, retryAfterMs: 1_000 };
@@ -482,6 +525,12 @@ const chatHandler: (req: Request) => Promise<Response> = createChatHandler({
 });
 const honoRoute = createHonoChatRoute({ router });
 const safeErr: SafeChatError = { code: "internal", message: "x", retryable: false };
+const skillName: SkillName = "pelen-ui";
+const skillEntry: PelenSkill | undefined = getSkill(skillName);
+const skillMeta = listSkills();
+void PELEN_SKILLS;
+void skillEntry;
+void skillMeta;
 void chatHandler;
 void honoRoute;
 void safeErr;
@@ -531,6 +580,16 @@ async function main() {
     if (unexpectedDistFiles.length > 0) {
       throw new Error(
         `Packed tarball includes unexpected dist/ artifacts: ${unexpectedDistFiles.join(", ")}`,
+      );
+    }
+
+    const unexpectedSkillFiles = packedPaths.filter((filePath) => {
+      const normalized = filePath.replace(/\\/g, "/");
+      return normalized.startsWith("skills/") && !ALLOWED_SKILL_FILES.has(normalized);
+    });
+    if (unexpectedSkillFiles.length > 0) {
+      throw new Error(
+        `Packed tarball includes unexpected skills/ files: ${unexpectedSkillFiles.join(", ")}`,
       );
     }
 

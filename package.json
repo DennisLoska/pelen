@@ -37,6 +37,7 @@
   },
   "files": [
     "dist",
+    "skills",
     "README.md",
     "LICENSE"
   ],
@@ -73,6 +74,10 @@
       "import": "./dist/ui/index.js"
     },
     "./ui/tailwind.css": "./dist/ui/tailwind.css",
+    "./skills": {
+      "types": "./dist/skills/index.d.ts",
+      "import": "./dist/skills/index.js"
+    },
     "./package.json": "./package.json"
   },
   "scripts": {
@@ -83,7 +88,8 @@
     "test:watch": "npm run build && vitest",
     "test:coverage": "npm run build && vitest run --coverage",
     "clean": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\"",
-    "build": "npm run clean && tsc -p tsconfig.build.json && node scripts/build-themes.mjs && node scripts/build-ui.mjs && tsc -p tsconfig.ui.json",
+    "build": "npm run clean && node scripts/build-skills.mjs --check && tsc -p tsconfig.build.json && node scripts/build-themes.mjs && node scripts/build-ui.mjs && tsc -p tsconfig.ui.json",
+    "skills:write": "node scripts/build-skills.mjs --write",
     "build:check-themes": "node scripts/build-themes.mjs --check",
     "verify:package": "npm run build && node scripts/verify-package.mjs",
     "prepublishOnly": "npm run typecheck && npm run lint && npm run test && npm run build"
