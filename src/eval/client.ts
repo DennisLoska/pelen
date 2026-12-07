@@ -14,6 +14,7 @@ import type {
   EvalEvent,
   EvalHumanReview,
   EvalHumanReviewInput,
+  EvalIngestionSummary,
   EvalRun,
   EvalRunDetail,
   EvalScorerPreviewRequest,
@@ -148,6 +149,39 @@ export function createEvalClient(options: CreateEvalClientOptions): EvalClient {
     }
 
     return (await response.json()) as T;
+  }
+
+  async function requestText(
+    path: string,
+    init: {
+      method: "GET" | "POST";
+      body?: string;
+      contentType?: string;
+      accept?: string;
+      signal?: AbortSignal;
+    },
+  ): Promise<string> {
+    const extra: Record<string, string> = {
+      accept: init.accept ?? "text/plain",
+    };
+    if (init.contentType !== undefined) {
+      extra["content-type"] = init.contentType;
+    }
+    const headers = await resolveHeaders(options.headers, extra);
+
+    const response = await getFetch()(`${baseUrl}${path}`, {
+      method: init.method,
+      headers,
+      ...(init.body !== undefined ? { body: init.body } : {}),
+      ...(options.credentials !== undefined ? { credentials: options.credentials } : {}),
+      ...(init.signal !== undefined ? { signal: init.signal } : {}),
+    });
+
+    if (!response.ok) {
+      throw await parseErrorResponse(response);
+    }
+
+    return response.text();
   }
 
   async function* streamRun(
@@ -316,6 +350,22 @@ export function createEvalClient(options: CreateEvalClientOptions): EvalClient {
         `/datasets/${encodeURIComponent(datasetId)}/cases/${encodeURIComponent(caseId)}`,
         { method: "DELETE", signal },
       ),
+    importJsonl: (datasetId, jsonl, signal) =>
+      requestJson<{ dataset: EvalDataset; imported: number }>(
+        `/datasets/${encodeURIComponent(datasetId)}/import.jsonl`,
+        { method: "POST", body: { jsonl }, signal },
+      ),
+    exportJsonl: (datasetId, signal) =>
+      requestText(`/datasets/${encodeURIComponent(datasetId)}/export.jsonl`, {
+        method: "GET",
+        accept: "application/x-ndjson, text/plain;q=0.9",
+        signal,
+      }),
+    ingest: (datasetId, adapterId, source, signal) =>
+      requestJson<EvalIngestionSummary>(
+        `/datasets/${encodeURIComponent(datasetId)}/ingest/${encodeURIComponent(adapterId)}`,
+        { method: "POST", body: { source }, signal },
+      ),
     listScorers: (signal) =>
       requestJson<EvalScorerSpec[]>("/scorers", { method: "GET", signal }),
     saveScorer: (scorer, signal) =>
@@ -361,7 +411,7 @@ export function createEvalClient(options: CreateEvalClientOptions): EvalClient {
     pinBaseline: (datasetId, runId, signal) =>
       requestJson<EvalDataset>(
         `/datasets/${encodeURIComponent(datasetId)}/baseline`,
-        { method: "POST", body: { runId }, signal },
+        { method: "PUT", body: { runId }, signal },
       ),
     listReviews: (runId, signal) =>
       requestJson<EvalHumanReview[]>(`/runs/${encodeURIComponent(runId)}/reviews`, {

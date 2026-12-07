@@ -35,10 +35,11 @@ function classifyDelta(
   if (!basePassed && candPassed) {
     return "improvement";
   }
-  if (scoreDelta <= -epsilon) {
+  const safeEpsilon = Math.max(0, epsilon);
+  if (scoreDelta < -safeEpsilon) {
     return "regression";
   }
-  if (scoreDelta >= epsilon) {
+  if (scoreDelta > safeEpsilon) {
     return "improvement";
   }
   return "unchanged";
@@ -53,7 +54,8 @@ export function compareRuns(
   candidate: EvalRunComparisonInput,
   options?: CompareRunsOptions,
 ): EvalBaselineComparison {
-  const epsilon = options?.scoreEpsilon ?? DEFAULT_SCORE_EPSILON;
+  const rawEpsilon = options?.scoreEpsilon ?? DEFAULT_SCORE_EPSILON;
+  const epsilon = Number.isFinite(rawEpsilon) ? Math.max(0, rawEpsilon) : DEFAULT_SCORE_EPSILON;
   const baselineMetrics = baseline.run.metrics ?? computeRunMetrics(baseline.results);
   const candidateMetrics = candidate.run.metrics ?? computeRunMetrics(candidate.results);
 

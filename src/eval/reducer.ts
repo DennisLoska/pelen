@@ -27,7 +27,7 @@ export interface EvalRunStreamState {
 export function initialEvalRunStreamState(runId: string): EvalRunStreamState {
   return {
     runId,
-    status: "pending",
+    status: "queued",
     totalCases: 0,
     completedCases: 0,
     activeCaseIds: [],
@@ -62,7 +62,7 @@ export function reduceEvalRun(
         : [...state.activeCaseIds, event.caseId];
       return {
         ...state,
-        status: state.status === "pending" ? "running" : state.status,
+        status: state.status === "queued" ? "running" : state.status,
         activeCaseIds: nextActiveCaseIds,
       };
     }

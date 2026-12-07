@@ -23,8 +23,10 @@ import {
   type EvalDataset,
   type EvalEvent,
   type EvalHumanReview,
+  type EvalIngestionSummary,
   type EvalRun,
   type EvalRunMetrics,
+  type EvalScorerKind,
   type EvalScorerResult,
   type EvalScorerSpec,
 } from "../../src/eval/index.js";
@@ -289,6 +291,69 @@ describe("eval SSE protocol", () => {
     }
   });
 
+  it("accepts all 16 canonical EvalScorerKind values in isEvalEvent and rejects unspecified kinds", () => {
+    const canonicalKinds: readonly EvalScorerKind[] = [
+      "exact_match",
+      "contains",
+      "regex",
+      "json_schema",
+      "json_field_match",
+      "numeric_range",
+      "label_match",
+      "guardrail_compliance",
+      "latency_budget",
+      "cost_budget",
+      "image_technical",
+      "audio_technical",
+      "video_transition",
+      "llm_judge",
+      "judge_panel",
+      "custom",
+    ];
+
+    expect(canonicalKinds).toHaveLength(16);
+
+    for (const kind of canonicalKinds) {
+      const event: EvalEvent = {
+        type: "scorer_result",
+        runId: "run-1",
+        caseId: "case-1",
+        result: makeScorerResult({
+          kind,
+          details: { checked: true },
+          ...(kind === "judge_panel"
+            ? {
+                panelVotes: [
+                  { provider: "openai", model: "gpt-4o", score: 0.9, passed: true },
+                  { provider: "anthropic", model: "claude-sonnet", score: 0.8, passed: true },
+                ],
+                panelSpread: 0.1,
+                panelAgreement: 1,
+              }
+            : {}),
+        }),
+      };
+      expect(isEvalEvent(event), `should accept canonical scorer kind ${kind}`).toBe(true);
+    }
+
+    for (const removedKind of [
+      "media_constraints",
+      "audio_loudness",
+      "transition_continuity",
+      "vlm_judge",
+    ]) {
+      const invalidEvent = {
+        type: "scorer_result",
+        runId: "run-1",
+        caseId: "case-1",
+        result: { ...makeScorerResult(), kind: removedKind },
+      };
+      expect(isEvalEvent(invalidEvent), `should reject unspecified scorer kind ${removedKind}`).toBe(
+        false,
+      );
+    }
+  });
+
   it("round-trips all 8 events across chunked UTF-8 byte splits and ignores keepalive comments", () => {
     const wire = allEvents.map((ev) => encodeEvalSSE(ev)).join(": keepalive\n\n");
     const bytes = encoder.encode(wire);
@@ -337,6 +402,7 @@ describe("eval run stream reducer", () => {
   it("reduces a full run lifecycle immutably without mutating prior states", () => {
     const s0 = freezeDeep(initialEvalRunStreamState("run-1"));
     expect(s0.runId).toBe("run-1");
+    expect(s0.status).toBe("queued");
     expect(s0.completedCases).toBe(0);
     expect(s0.totalCases).toBe(0);
     expect(s0.activeCaseIds).toEqual([]);
@@ -567,6 +633,38 @@ describe("statistics and concordance", () => {
     expect(matchStats?.averageScore).toBeCloseTo(2 / 3, 6);
   });
 
+  it("supports explicit totalCases in computeRunMetrics for partial/live runs", () => {
+    const specs: readonly EvalScorerSpec[] = [
+      makeScorerSpec({ id: "s-match", name: "Contains", kind: "contains" }),
+    ];
+
+    const partialResults: readonly EvalCaseResult[] = [
+      makeCaseResult({
+        caseId: "c1",
+        status: "passed",
+        score: 1.0,
+        latencyMs: 100,
+        scorerResults: [makeScorerResult({ scorerId: "s-match", scorerName: "Contains", kind: "contains", score: 1, passed: true })],
+      }),
+      makeCaseResult({
+        caseId: "c2",
+        status: "passed",
+        score: 0.8,
+        latencyMs: 200,
+        scorerResults: [makeScorerResult({ scorerId: "s-match", scorerName: "Contains", kind: "contains", score: 0.8, passed: true })],
+      }),
+    ];
+
+    const metrics = computeRunMetrics(partialResults, specs, 0.7, 5);
+    expect(metrics.totalCases).toBe(5);
+    expect(metrics.passCount).toBe(2);
+    expect(metrics.failCount).toBe(0);
+    expect(metrics.errorCount).toBe(0);
+    expect(metrics.passRate).toBeCloseTo(1, 6);
+    expect(metrics.wilson95).toEqual(wilsonInterval95(2, 2));
+    expect(metrics.averageScore).toBeCloseTo(0.9, 6);
+  });
+
   it("computes judge-human concordance including zero-review and perfect-agreement edge cases", () => {
     const empty = computeConcordance([], []);
     expect(empty).toEqual({
@@ -749,6 +847,40 @@ describe("compareRuns", () => {
       6,
     );
   });
+
+  it("never classifies scoreDelta === 0 as regression or improvement when scoreEpsilon is 0 or negative", () => {
+    const baselineResults: readonly EvalCaseResult[] = [
+      makeCaseResult({ runId: "run-base", caseId: "case-zero", status: "passed", score: 0.85 }),
+      makeCaseResult({ runId: "run-base", caseId: "case-tiny-drop", status: "passed", score: 0.85 }),
+      makeCaseResult({ runId: "run-base", caseId: "case-tiny-gain", status: "passed", score: 0.85 }),
+    ];
+    const candidateResults: readonly EvalCaseResult[] = [
+      makeCaseResult({ runId: "run-cand", caseId: "case-zero", status: "passed", score: 0.85 }),
+      makeCaseResult({ runId: "run-cand", caseId: "case-tiny-drop", status: "passed", score: 0.84 }),
+      makeCaseResult({ runId: "run-cand", caseId: "case-tiny-gain", status: "passed", score: 0.86 }),
+    ];
+
+    const baseRun = makeRun({ id: "run-base", metrics: computeRunMetrics(baselineResults) });
+    const candRun = makeRun({ id: "run-cand", metrics: computeRunMetrics(candidateResults) });
+
+    const withZeroEpsilon = compareRuns(
+      { run: baseRun, results: baselineResults },
+      { run: candRun, results: candidateResults },
+      { scoreEpsilon: 0 },
+    );
+    expect(withZeroEpsilon.unchanged.map((d) => d.caseId)).toEqual(["case-zero"]);
+    expect(withZeroEpsilon.regressions.map((d) => d.caseId)).toEqual(["case-tiny-drop"]);
+    expect(withZeroEpsilon.improvements.map((d) => d.caseId)).toEqual(["case-tiny-gain"]);
+
+    const withNegativeEpsilon = compareRuns(
+      { run: baseRun, results: baselineResults },
+      { run: candRun, results: candidateResults },
+      { scoreEpsilon: -0.2 },
+    );
+    expect(withNegativeEpsilon.unchanged.map((d) => d.caseId)).toEqual(["case-zero"]);
+    expect(withNegativeEpsilon.regressions.map((d) => d.caseId)).toEqual(["case-tiny-drop"]);
+    expect(withNegativeEpsilon.improvements.map((d) => d.caseId)).toEqual(["case-tiny-gain"]);
+  });
 });
 
 describe("JSONL dataset codec", () => {
@@ -759,6 +891,7 @@ describe("JSONL dataset codec", () => {
         url: "/assets/frame-a.png",
         width: 1920,
         height: 1080,
+        aspectRatio: 16 / 9,
         hasTextOverlay: false,
       },
       {
@@ -777,6 +910,24 @@ describe("JSONL dataset codec", () => {
         toFrame: { kind: "image", url: "/assets/frame-b.png" },
         continuityScoreHint: 0.92,
       },
+      {
+        kind: "json",
+        value: { intent: "play_playlist", mood: "chill" },
+        schemaName: "MusicIntent",
+      },
+      {
+        kind: "trace",
+        spans: [
+          {
+            id: "span-1",
+            name: "guardrail_check",
+            kind: "guardrail",
+            status: "ok",
+            input: { prompt: "Play chill lo-fi" },
+            output: { allowed: true },
+          },
+        ],
+      },
     ];
 
     const drafts: readonly EvalCaseDraft[] = [
@@ -792,6 +943,7 @@ describe("JSONL dataset codec", () => {
           shouldRefuse: false,
           requiredSubstrings: ["clean"],
           maxLatencyMs: 2500,
+          rubric: "Frame must have zero text overlays and smooth transition continuity.",
         },
         tags: ["telos", "multimodal"],
         metadata: { recipeId: "rcp-42" },
@@ -865,6 +1017,45 @@ describe("createEvalClient", () => {
           headers: { "content-type": "application/json" },
         });
       }
+      if (url.endsWith("/datasets/ds-1/import.jsonl") && method === "POST") {
+        return new Response(
+          JSON.stringify({ dataset: { ...sampleDataset, revision: 2 }, imported: 2 }),
+          {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          },
+        );
+      }
+      if (url.endsWith("/datasets/ds-1/export.jsonl") && method === "GET") {
+        return new Response('{"input":{"prompt":"Play jazz"}}\n', {
+          status: 200,
+          headers: { "content-type": "application/x-ndjson; charset=utf-8" },
+        });
+      }
+      if (url.endsWith("/datasets/ds-1/ingest/telos-recipes") && method === "POST") {
+        const summary: EvalIngestionSummary = {
+          datasetId: "ds-1",
+          adapterId: "telos-recipes",
+          inserted: 3,
+          updated: 1,
+          skipped: 0,
+          total: 4,
+          datasetRevision: 3,
+        };
+        return new Response(JSON.stringify(summary), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.endsWith("/datasets/ds-1/baseline") && method === "PUT") {
+        return new Response(
+          JSON.stringify({ ...sampleDataset, baselineRunId: "run-1" }),
+          {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          },
+        );
+      }
       if (url.endsWith("/runs") && method === "POST") {
         return new Response(JSON.stringify(makeRun()), {
           status: 201,
@@ -919,6 +1110,20 @@ describe("createEvalClient", () => {
     expect(created.id).toBe("ds-1");
 
     await client.upsertCases("ds-1", [{ input: { prompt: "Play jazz" }, tags: ["playlist"] }]);
+    const importResult = await client.importJsonl("ds-1", '{"input":{"prompt":"Play jazz"}}\n');
+    expect(importResult.imported).toBe(2);
+    expect(importResult.dataset.revision).toBe(2);
+
+    const exportedJsonl = await client.exportJsonl("ds-1");
+    expect(exportedJsonl).toBe('{"input":{"prompt":"Play jazz"}}\n');
+
+    const ingestSummary = await client.ingest("ds-1", "telos-recipes", { recipes: ["r1"] });
+    expect(ingestSummary.inserted).toBe(3);
+    expect(ingestSummary.datasetRevision).toBe(3);
+
+    const pinned = await client.pinBaseline("ds-1", "run-1");
+    expect(pinned.baselineRunId).toBe("run-1");
+
     await client.startRun({ datasetId: "ds-1", targetId: "target-v1", scorerIds: ["scorer-1"] });
     await client.cancelRun("run-1");
     await client.compareRuns("run-1", "run-2");
@@ -937,19 +1142,36 @@ describe("createEvalClient", () => {
     expect(calls[2]?.url).toBe("https://eval.local/api/eval/datasets/ds-1/cases");
     expect(calls[2]?.method).toBe("POST");
 
-    expect(calls[3]?.url).toBe("https://eval.local/api/eval/runs");
+    expect(calls[3]?.url).toBe("https://eval.local/api/eval/datasets/ds-1/import.jsonl");
     expect(calls[3]?.method).toBe("POST");
-    expect(JSON.parse(calls[3]?.body ?? "{}")).toMatchObject({
+    expect(JSON.parse(calls[3]?.body ?? "{}")).toEqual({
+      jsonl: '{"input":{"prompt":"Play jazz"}}\n',
+    });
+
+    expect(calls[4]?.url).toBe("https://eval.local/api/eval/datasets/ds-1/export.jsonl");
+    expect(calls[4]?.method).toBe("GET");
+
+    expect(calls[5]?.url).toBe("https://eval.local/api/eval/datasets/ds-1/ingest/telos-recipes");
+    expect(calls[5]?.method).toBe("POST");
+    expect(JSON.parse(calls[5]?.body ?? "{}")).toEqual({ source: { recipes: ["r1"] } });
+
+    expect(calls[6]?.url).toBe("https://eval.local/api/eval/datasets/ds-1/baseline");
+    expect(calls[6]?.method).toBe("PUT");
+    expect(JSON.parse(calls[6]?.body ?? "{}")).toEqual({ runId: "run-1" });
+
+    expect(calls[7]?.url).toBe("https://eval.local/api/eval/runs");
+    expect(calls[7]?.method).toBe("POST");
+    expect(JSON.parse(calls[7]?.body ?? "{}")).toMatchObject({
       datasetId: "ds-1",
       targetId: "target-v1",
       scorerIds: ["scorer-1"],
     });
 
-    expect(calls[4]?.url).toBe("https://eval.local/api/eval/runs/run-1/cancel");
-    expect(calls[4]?.method).toBe("POST");
+    expect(calls[8]?.url).toBe("https://eval.local/api/eval/runs/run-1/cancel");
+    expect(calls[8]?.method).toBe("POST");
 
-    expect(calls[5]?.url).toBe("https://eval.local/api/eval/compare?baseline=run-1&candidate=run-2");
-    expect(calls[5]?.method).toBe("GET");
+    expect(calls[9]?.url).toBe("https://eval.local/api/eval/compare?baseline=run-1&candidate=run-2");
+    expect(calls[9]?.method).toBe("GET");
 
     await expect(client.getDataset("missing-id")).rejects.toThrow(/Dataset missing-id not found/);
   });

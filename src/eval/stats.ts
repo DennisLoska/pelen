@@ -71,9 +71,14 @@ export function computeRunMetrics(
   results: readonly EvalCaseResult[],
   scorers?: readonly EvalScorerSpec[],
   _passThreshold?: number,
+  totalCases?: number,
 ): EvalRunMetrics {
   void _passThreshold;
-  const totalCases = results.length;
+  const evaluatedCount = results.length;
+  const resolvedTotalCases =
+    totalCases !== undefined && Number.isFinite(totalCases) && totalCases >= 0
+      ? totalCases
+      : evaluatedCount;
   let passCount = 0;
   let failCount = 0;
   let errorCount = 0;
@@ -156,16 +161,16 @@ export function computeRunMetrics(
     };
   }
 
-  const passRate = totalCases > 0 ? passCount / totalCases : 0;
+  const passRate = evaluatedCount > 0 ? passCount / evaluatedCount : 0;
 
   return {
-    totalCases,
+    totalCases: resolvedTotalCases,
     passCount,
     failCount,
     errorCount,
     passRate,
-    wilson95: wilsonInterval95(passCount, totalCases),
-    averageScore: totalCases > 0 ? scoreSum / totalCases : 0,
+    wilson95: wilsonInterval95(passCount, evaluatedCount),
+    averageScore: evaluatedCount > 0 ? scoreSum / evaluatedCount : 0,
     latencyMs: {
       p50: percentile(latencies, 50),
       p95: percentile(latencies, 95),

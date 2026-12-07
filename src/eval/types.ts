@@ -11,10 +11,13 @@ export interface EvalTraceSpan {
   id: string;
   name: string;
   parentId?: string;
-  startMs: number;
-  durationMs: number;
+  kind?: "llm" | "tool" | "retrieval" | "guardrail" | "custom";
+  startMs?: number;
+  durationMs?: number;
   status?: "ok" | "error";
   error?: string;
+  input?: unknown;
+  output?: unknown;
   attributes?: Record<string, unknown>;
 }
 
@@ -34,6 +37,7 @@ export interface EvalImageArtifact {
   mimeType?: string;
   width?: number;
   height?: number;
+  aspectRatio?: number;
   hasTextOverlay?: boolean;
   metadata?: Record<string, unknown>;
 }
@@ -81,7 +85,7 @@ export interface EvalTransitionArtifact {
 
 export interface EvalJsonArtifact {
   kind: "json";
-  data: unknown;
+  value: unknown;
   label?: string;
   schemaName?: string;
   metadata?: Record<string, unknown>;
@@ -129,7 +133,7 @@ export interface EvalCaseExpected {
   maxLatencyMs?: number;
   maxCostUsd?: number;
   artifacts?: readonly EvalArtifact[];
-  rubricNotes?: string;
+  rubric?: string;
   metadata?: Record<string, unknown>;
 }
 
@@ -179,14 +183,16 @@ export type EvalScorerKind =
   | "contains"
   | "regex"
   | "json_schema"
+  | "json_field_match"
+  | "numeric_range"
+  | "label_match"
+  | "guardrail_compliance"
   | "latency_budget"
   | "cost_budget"
-  | "guardrail_compliance"
-  | "media_constraints"
-  | "audio_loudness"
-  | "transition_continuity"
+  | "image_technical"
+  | "audio_technical"
+  | "video_transition"
   | "llm_judge"
-  | "vlm_judge"
   | "judge_panel"
   | "custom";
 
@@ -223,9 +229,10 @@ export interface EvalScorerResult {
   hardFail: boolean;
   reason: string;
   latencyMs: number;
-  votes?: readonly EvalScorerPanelVote[];
-  spread?: number;
-  agreementRate?: number;
+  panelVotes?: readonly EvalScorerPanelVote[];
+  panelSpread?: number;
+  panelAgreement?: number;
+  details?: Readonly<Record<string, unknown>>;
   metadata?: Record<string, unknown>;
 }
 
@@ -262,7 +269,7 @@ export interface EvalTargetOutput {
   metadata?: Record<string, unknown>;
 }
 
-export type EvalRunStatus = "pending" | "running" | "completed" | "failed" | "cancelled";
+export type EvalRunStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 
 export type EvalCaseStatus = "pending" | "running" | "passed" | "failed" | "error" | "skipped";
 
@@ -521,6 +528,18 @@ export interface EvalClient {
     signal?: AbortSignal,
   ): Promise<EvalCase[]>;
   deleteCase(datasetId: string, caseId: string, signal?: AbortSignal): Promise<void>;
+  importJsonl(
+    datasetId: string,
+    jsonl: string,
+    signal?: AbortSignal,
+  ): Promise<{ dataset: EvalDataset; imported: number }>;
+  exportJsonl(datasetId: string, signal?: AbortSignal): Promise<string>;
+  ingest(
+    datasetId: string,
+    adapterId: string,
+    source: unknown,
+    signal?: AbortSignal,
+  ): Promise<EvalIngestionSummary>;
   listScorers(signal?: AbortSignal): Promise<EvalScorerSpec[]>;
   saveScorer(scorer: EvalScorerSpec, signal?: AbortSignal): Promise<EvalScorerSpec>;
   deleteScorer(scorerId: string, signal?: AbortSignal): Promise<void>;
