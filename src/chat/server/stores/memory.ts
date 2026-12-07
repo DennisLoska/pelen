@@ -163,6 +163,25 @@ export function memorySessionStore<Ctx = undefined>(
       }
       return summaries.reverse();
     },
+    async delete(ctx, id) {
+      const scope = principalOf(ctx);
+      const sessions = principals.get(scope);
+      if (sessions === undefined || !sessions.has(id)) {
+        return false;
+      }
+      sessions.delete(id);
+      if (sessions.size === 0) {
+        principals.delete(scope);
+      }
+      const pinned = pins.get(scope);
+      if (pinned !== undefined) {
+        pinned.delete(id);
+        if (pinned.size === 0) {
+          pins.delete(scope);
+        }
+      }
+      return true;
+    },
   };
   controls.set(store, {
     create: createSession,

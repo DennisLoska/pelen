@@ -1,5 +1,5 @@
 import type { JsonSchema } from "../../ai/types.js";
-import type { ChatAttachmentRef, ChatSessionSummary } from "../protocol.js";
+import type { ChatAttachmentRef, ChatSessionSummary, MediaPart } from "../protocol.js";
 
 /** A tool invocation requested by the model and persisted on an assistant message. */
 export interface StoredToolCall {
@@ -28,6 +28,8 @@ export interface StoredChatMessage {
   clientMessageId?: string;
   /** For `role: "user"`: attachment references sent with the message. */
   attachments?: ChatAttachmentRef[];
+  /** Media items produced or attached alongside the message. */
+  media?: readonly MediaPart[];
 }
 
 /**
@@ -49,6 +51,8 @@ export interface ChatSessionStore<Ctx = undefined> {
   /** Keeps only the first `keepCount` messages. Throws `ChatSessionNotFoundError` for unknown/foreign sessions. */
   truncate(ctx: Ctx, id: string, keepCount: number): Promise<void>;
   list(ctx: Ctx): Promise<ChatSessionSummary[]>;
+  /** Deletes the session for this principal. Returns `true` if deleted, `false` if unknown or foreign. */
+  delete(ctx: Ctx, id: string): Promise<boolean>;
 }
 
 /** The model-facing description of a tool. */

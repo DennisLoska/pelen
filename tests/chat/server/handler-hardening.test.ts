@@ -161,6 +161,9 @@ describe("createChatHandler concurrent session turns", () => {
         const list = buckets.get(`${ctx.userId}:shared-id`);
         return list ? [{ id: "shared-id", title: "Shared", updatedAt: 1, messageCount: list.length }] : [];
       },
+      async delete(ctx, id) {
+        return buckets.delete(`${ctx.userId}:${id}`);
+      },
     };
 
     let releaseAlice!: () => void;
@@ -265,6 +268,7 @@ describe("createChatHandler concurrent session turns", () => {
       append: (ctx, id, messages) => backing.append(ctx, id, messages),
       truncate: (ctx, id, keepCount) => backing.truncate(ctx, id, keepCount),
       list: (ctx) => backing.list(ctx),
+      delete: (ctx, id) => backing.delete(ctx, id),
     };
 
     let release!: () => void;

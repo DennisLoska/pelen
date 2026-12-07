@@ -5,12 +5,16 @@ import {
   type ChatAttachmentRef,
   type ChatRequest,
 } from "../protocol.js";
-import { SAFE_CHAT_ERROR_MESSAGES, sanitizeChatError, toChatError, type SafeChatError } from "./error-map.js";
+import {
+  chatEngineControls,
+  ChatEngineError,
+  createChatEngine,
+  type PreparedChatTurn,
+} from "./chat-engine.js";
+import { SAFE_CHAT_ERROR_MESSAGES, type SafeChatError } from "./error-map.js";
 import type { RouterStreamAdapter } from "./router-adapter.js";
 import { createSSEResponse } from "./sse-response.js";
-import { memorySessionControls, memorySessionStore } from "./stores/memory.js";
-import { isAbortError, runToolLoop } from "./tool-loop.js";
-import type { ChatSessionStore, ChatTool, StoredChatMessage } from "./types.js";
+import type { ChatSessionStore, ChatTool } from "./types.js";
 
 export interface ChatHandlerLimits {
   /** Maximum request body size in bytes. Default 1_000_000. */
@@ -52,8 +56,6 @@ export interface CreateChatHandlerOptions<Ctx = undefined> {
 export type ChatHandler = (req: Request) => Promise<Response>;
 
 const DEFAULT_MAX_BODY_BYTES = 1_000_000;
-const DEFAULT_MAX_MESSAGE_CHARS = 32_000;
-const DEFAULT_MAX_TOOL_STEPS = 8;
 const MAX_ID_CHARS = 200;
 const MAX_ATTACHMENTS = 32;
 
@@ -62,10 +64,6 @@ const HTTP_MESSAGES = {
   tooLarge: "Request body is too large.",
   invalidJson: "Request body must be valid JSON.",
   invalidRequest: "Invalid chat request.",
-  tooLong: "Message is too long.",
-  notFound: "Chat session not found.",
-  nothingToRegenerate: "There is no message to regenerate.",
-  busy: "A chat turn is already in progress for this session.",
 } as const;
 
 function jsonError(status: number, error: SafeChatError, headers: HeadersInit = {}): Response {
@@ -77,14 +75,6 @@ function jsonError(status: number, error: SafeChatError, headers: HeadersInit = 
 
 function badRequest(status: number, message: string, headers?: HeadersInit): Response {
   return jsonError(status, { code: "bad_request", message, retryable: false }, headers);
-}
-
-function defaultId(): string {
-  const cryptoApi = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  if (cryptoApi?.randomUUID) {
-    return cryptoApi.randomUUID();
-  }
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
 
 const TOO_LARGE = Symbol("too-large");
@@ -194,51 +184,35 @@ function internalError(): SafeChatError {
   return { code: "internal", message: SAFE_CHAT_ERROR_MESSAGES.internal, retryable: false };
 }
 
-function findLastUserIndex(history: readonly StoredChatMessage[]): number {
-  for (let i = history.length - 1; i >= 0; i -= 1) {
-    if (history[i]?.role === "user") {
-      return i;
-    }
-  }
-  return -1;
-}
-
-const DEFAULT_LOCK_SCOPE = Symbol("pelen.default-lock");
-
 /**
  * Creates a Fetch-standard Chat Handler: `(req: Request) => Promise<Response>` streaming Chat
  * Events over SSE from a `pelen/ai` Router with a bounded Tool Loop.
  */
 export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOptions<Ctx>): ChatHandler {
-  const store = opts.store ?? memorySessionStore<Ctx>();
-  const memory = memorySessionControls(store);
-  const newId = opts.idFactory ?? defaultId;
-  const now = opts.now ?? Date.now;
   const maxBodyBytes = opts.limits?.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
-  const maxMessageChars = opts.limits?.maxMessageChars ?? DEFAULT_MAX_MESSAGE_CHARS;
-  const maxToolSteps = opts.maxToolSteps ?? DEFAULT_MAX_TOOL_STEPS;
-  if (!Number.isInteger(maxToolSteps) || maxToolSteps < 0) {
-    throw new RangeError("maxToolSteps must be a non-negative integer");
-  }
-  /** Active session IDs scoped by principal key; a session is mutated by at most one request at a time. */
-  const activeSessions = new Map<string | symbol, Set<string>>();
-
-  const lockScopeOf = (ctx: Ctx): string | symbol =>
-    typeof store.principal === "function" ? store.principal(ctx) : DEFAULT_LOCK_SCOPE;
+  const engine = createChatEngine<Ctx>({
+    router: opts.router,
+    ...(opts.store !== undefined ? { store: opts.store } : {}),
+    ...(opts.system !== undefined ? { system: opts.system } : {}),
+    ...(opts.tools !== undefined ? { tools: opts.tools } : {}),
+    ...(opts.maxToolSteps !== undefined ? { maxToolSteps: opts.maxToolSteps } : {}),
+    ...(opts.route !== undefined ? { route: opts.route } : {}),
+    ...(opts.limits?.maxMessageChars !== undefined
+      ? { maxMessageChars: opts.limits.maxMessageChars }
+      : {}),
+    ...(opts.streamAdapter !== undefined ? { streamAdapter: opts.streamAdapter } : {}),
+    ...(opts.idFactory !== undefined ? { idFactory: opts.idFactory } : {}),
+    ...(opts.mapError !== undefined ? { mapError: opts.mapError } : {}),
+    ...(opts.onError !== undefined ? { onError: opts.onError } : {}),
+    ...(opts.now !== undefined ? { now: opts.now } : {}),
+  });
+  const controls = chatEngineControls(engine)!;
 
   const reportError = (err: unknown, ctx: Ctx): void => {
     try {
       opts.onError?.(err, ctx);
     } catch {
       // A failing logger must never break the response.
-    }
-  };
-
-  const safeError = (err: unknown): SafeChatError => {
-    try {
-      return sanitizeChatError((opts.mapError ?? toChatError)(err));
-    } catch {
-      return internalError();
     }
   };
 
@@ -288,212 +262,31 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
     if (chatRequest === null) {
       return badRequest(400, HTTP_MESSAGES.invalidRequest);
     }
-    const regenerate = chatRequest.regenerate === true;
-    if (chatRequest.message.content.length > maxMessageChars) {
-      return badRequest(400, HTTP_MESSAGES.tooLong);
-    }
-    if (
-      !regenerate &&
-      chatRequest.message.content.trim().length === 0 &&
-      (chatRequest.message.attachments ?? []).length === 0
-    ) {
-      return badRequest(400, HTTP_MESSAGES.invalidRequest);
-    }
-    if (regenerate && chatRequest.sessionId === undefined) {
-      return badRequest(400, HTTP_MESSAGES.nothingToRegenerate);
+
+    let prepared: PreparedChatTurn;
+    try {
+      prepared = await controls.prepareTurn(ctx, chatRequest, req.signal);
+    } catch (err) {
+      if (err instanceof ChatEngineError) {
+        return jsonError(err.status, err.safeError);
+      }
+      reportError(err, ctx);
+      return jsonError(500, internalError());
     }
 
     const protocolHeaders = { [CHAT_PROTOCOL_HEADER]: String(CHAT_PROTOCOL_VERSION) };
-
-    // An already-aborted request must never touch persistence (no create, truncate or append).
-    if (req.signal.aborted) {
-      return createSSEResponse({
-        signal: req.signal,
-        headers: protocolHeaders,
-        onStream(writer) {
-          writer.send({ type: "aborted" });
-        },
-      });
-    }
-
-    let locked: { scope: string | symbol; sessionId: string } | undefined;
-    const acquireSession = (scope: string | symbol, id: string): boolean => {
-      let bucket = activeSessions.get(scope);
-      if (bucket?.has(id)) {
-        return false;
-      }
-      if (bucket === undefined) {
-        bucket = new Set();
-        activeSessions.set(scope, bucket);
-      }
-      bucket.add(id);
-      memory?.pin(scope, id);
-      locked = { scope, sessionId: id };
-      return true;
-    };
-    const releaseSession = (): void => {
-      if (locked !== undefined) {
-        const bucket = activeSessions.get(locked.scope);
-        if (bucket !== undefined) {
-          bucket.delete(locked.sessionId);
-          if (bucket.size === 0) {
-            activeSessions.delete(locked.scope);
-          }
-        }
-        memory?.unpin(locked.scope, locked.sessionId);
-        locked = undefined;
-      }
-    };
     let streaming = false;
     try {
-      let sessionId: string;
-      let history: StoredChatMessage[];
-      let system: string | undefined;
-      let tools: readonly ChatTool<Ctx>[];
-      let route: Route | undefined;
-      try {
-        if (chatRequest.sessionId !== undefined) {
-          const requestedId = chatRequest.sessionId;
-          const scope = lockScopeOf(ctx);
-          if (!acquireSession(scope, requestedId)) {
-            // Only reveal the in-flight turn to a principal that can see the session.
-            const visible = await store.load(ctx, requestedId);
-            if (visible === null) {
-              return badRequest(404, HTTP_MESSAGES.notFound);
-            }
-            return jsonError(409, { code: "bad_request", message: HTTP_MESSAGES.busy, retryable: true });
-          }
-          const loaded = await store.load(ctx, requestedId);
-          if (loaded === null) {
-            return badRequest(404, HTTP_MESSAGES.notFound);
-          }
-          sessionId = requestedId;
-          history = loaded;
-        } else {
-          const scope = lockScopeOf(ctx);
-          // For the memory store, create and pin without an await between them.
-          sessionId = memory?.create(scope) ?? (await store.create(ctx)).id;
-          if (!acquireSession(scope, sessionId)) {
-            return jsonError(409, { code: "bad_request", message: HTTP_MESSAGES.busy, retryable: true });
-          }
-          history = [];
-        }
-        system = typeof opts.system === "function" ? await opts.system(ctx) : opts.system;
-        tools = (typeof opts.tools === "function" ? await opts.tools(ctx) : opts.tools) ?? [];
-        route = (await opts.route?.(ctx)) ?? undefined;
-      } catch (err) {
-        reportError(err, ctx);
-        return jsonError(500, internalError());
-      }
-
-      let keepCount = history.length;
-      let reuseLatestUser = false;
-      if (regenerate) {
-        const lastUser = findLastUserIndex(history);
-        if (lastUser === -1) {
-          return badRequest(400, HTTP_MESSAGES.nothingToRegenerate);
-        }
-        const latestUser = history[lastUser]!;
-        if (chatRequest.clientMessageId !== undefined &&
-          latestUser.clientMessageId !== chatRequest.clientMessageId &&
-          latestUser.id !== chatRequest.clientMessageId) {
-          return badRequest(409, "Cannot regenerate a superseded message.");
-        }
-        keepCount = lastUser + 1;
-      } else if (chatRequest.clientMessageId !== undefined) {
-        const lastUser = findLastUserIndex(history);
-        if (lastUser !== -1 && history[lastUser]?.clientMessageId === chatRequest.clientMessageId) {
-          reuseLatestUser = true;
-          keepCount = lastUser + 1;
-        }
-      }
-
       const response = createSSEResponse({
         signal: req.signal,
         headers: protocolHeaders,
         ...(opts.heartbeatMs !== undefined ? { heartbeatMs: opts.heartbeatMs } : {}),
         async onStream(writer) {
-          const produced: StoredChatMessage[] = [];
-          let persistenceAttempted = false;
           try {
-            if (writer.signal.aborted) {
-              // The client left before anything was persisted: leave the session untouched.
-              writer.send({ type: "aborted" });
-              return;
-            }
-            const messageId = newId();
-            let messages: StoredChatMessage[];
-            if (regenerate || reuseLatestUser) {
-              if (keepCount < history.length) {
-                await store.truncate(ctx, sessionId, keepCount);
-              }
-              messages = history.slice(0, keepCount);
-            } else {
-              const userMessage: StoredChatMessage = {
-                id: newId(),
-                role: "user",
-                content: chatRequest.message.content,
-                createdAt: now(),
-                ...(chatRequest.clientMessageId !== undefined
-                  ? { clientMessageId: chatRequest.clientMessageId }
-                  : {}),
-                ...(chatRequest.message.attachments !== undefined
-                  ? { attachments: chatRequest.message.attachments }
-                  : {}),
-              };
-              await store.append(ctx, sessionId, [userMessage]);
-              messages = [...history, userMessage];
-            }
-
-            writer.send({ type: "session", sessionId, messageId });
-            writer.send({ type: "status", phase: "thinking", label: "Thinking…" });
-
-            const result = await runToolLoop<Ctx>({
-              router: opts.router,
-              ...(opts.streamAdapter !== undefined ? { adapter: opts.streamAdapter } : {}),
-              ctx,
-              messages,
-              ...(system !== undefined ? { system } : {}),
-              tools,
-              ...(route !== undefined ? { route } : {}),
-              maxToolSteps,
-              signal: writer.signal,
-              emit: (event) => writer.send(event),
-              newId,
-              now,
-              assistantMessageId: messageId,
-              produced,
-            });
-
-            if (result.produced.length > 0) {
-              persistenceAttempted = true;
-              await store.append(ctx, sessionId, result.produced);
-            }
-            writer.send({
-              type: "done",
-              finishReason: result.finishReason,
-              ...(result.route !== undefined ? { route: result.route } : {}),
-              ...(result.usage !== undefined ? { usage: result.usage } : {}),
-            });
-          } catch (err) {
-            if (!persistenceAttempted && produced.length > 0) {
-              try {
-                await store.append(ctx, sessionId, produced);
-              } catch (storeErr) {
-                reportError(storeErr, ctx);
-              }
-            }
-            if (isAbortError(err) || writer.signal.aborted) {
-              if (!writer.closed) {
-                writer.send({ type: "aborted" });
-              }
-            } else {
-              reportError(err, ctx);
-              writer.send({ type: "error", ...safeError(err) });
-            }
+            await prepared.run((event) => writer.send(event), writer.signal);
           } finally {
             // Release before closing so a client reacting to end-of-stream is never rejected with 409.
-            releaseSession();
+            prepared.release();
             writer.close();
           }
         },
@@ -502,7 +295,7 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
       return response;
     } finally {
       if (!streaming) {
-        releaseSession();
+        prepared.release();
       }
     }
   };
