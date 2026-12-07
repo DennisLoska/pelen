@@ -2,6 +2,7 @@
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { onCleanup } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { THEMES } from "../../src/themes/index.js";
 import { Button, Toaster, toast } from "../../src/ui/index.js";
 import {
   ThemeStrip,
@@ -415,5 +416,56 @@ describe("ThemeStrip toast theme scoping", () => {
         configurable: true,
       });
     }
+  });
+});
+
+describe("ThemeStrip expandable theme toggle", () => {
+  function SimplePreview() {
+    const theme = usePreviewTheme();
+    return <span>Preview {theme}</span>;
+  }
+
+  function getTileIds(container: HTMLElement): (string | null)[] {
+    return Array.from(container.querySelectorAll<HTMLElement>("[data-pelen-theme-tile]")).map(
+      (el) => el.getAttribute("data-pelen-theme-tile"),
+    );
+  }
+
+  it("renders only the 3 featured themes (tokyo-night, rose-pine, light) by default", () => {
+    const { container } = render(() => <ThemeStrip preview={SimplePreview} />);
+
+    expect(getTileIds(container)).toEqual(["tokyo-night", "rose-pine", "light"]);
+  });
+
+  it("expands to all themes with scoped light/dark classes and colorScheme, then collapses back to featured themes", () => {
+    const { container } = render(() => <ThemeStrip preview={SimplePreview} />);
+
+    const expandButton = screen.getByRole("button", { name: /all themes/i });
+    fireEvent.click(expandButton);
+
+    const expandedTiles = Array.from(
+      container.querySelectorAll<HTMLElement>("[data-pelen-theme-tile]"),
+    );
+    expect(expandedTiles).toHaveLength(THEMES.length);
+    expect(getTileIds(container)).toEqual(THEMES.map((theme) => theme.id));
+
+    const catppuccinLatte = container.querySelector<HTMLElement>(
+      '[data-pelen-theme-tile="catppuccin-latte"]',
+    );
+    expect(catppuccinLatte).toBeInstanceOf(HTMLElement);
+    expect(catppuccinLatte).toHaveAttribute("data-theme", "catppuccin-latte");
+    expect(catppuccinLatte).not.toHaveClass("dark");
+    expect(catppuccinLatte!.style.colorScheme).toBe("light");
+
+    const nord = container.querySelector<HTMLElement>('[data-pelen-theme-tile="nord"]');
+    expect(nord).toBeInstanceOf(HTMLElement);
+    expect(nord).toHaveAttribute("data-theme", "nord");
+    expect(nord).toHaveClass("dark");
+    expect(nord!.style.colorScheme).toBe("dark");
+
+    const collapseButton = screen.getByRole("button", { name: /featured themes/i });
+    fireEvent.click(collapseButton);
+
+    expect(getTileIds(container)).toEqual(["tokyo-night", "rose-pine", "light"]);
   });
 });

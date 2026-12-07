@@ -1,7 +1,8 @@
-import { cn } from "pelen/ui";
+import { Button, cn } from "pelen/ui";
 import { PALETTES, THEMES, type ThemeId } from "pelen/themes";
 import {
   createContext,
+  createSignal,
   For,
   getOwner,
   onCleanup,
@@ -12,6 +13,11 @@ import {
   type JSX,
 } from "solid-js";
 import { Dynamic } from "solid-js/web";
+
+const FEATURED_THEME_IDS: readonly ThemeId[] = ["tokyo-night", "rose-pine", "light"];
+const FEATURED_THEMES = FEATURED_THEME_IDS.map((id) => THEMES.find((t) => t.id === id)).filter(
+  (t): t is (typeof THEMES)[number] => t !== undefined,
+);
 
 const PreviewThemeContext = createContext<ThemeId | undefined>(undefined);
 const PreviewTileContext = createContext<(() => HTMLDivElement | undefined) | undefined>(undefined);
@@ -234,13 +240,16 @@ export interface ThemeStripProps {
 }
 
 /**
- * Renders the same preview side by side in Tokyo Night, Rosé Pine, and Light using scoped
- * `data-theme` containers (every `pelen/themes` token is defined per `[data-theme]`).
+ * Renders the same preview side by side across featured themes (Tokyo Night, Rosé Pine, and Light)
+ * by default, with a toggle to expand to all registered themes using scoped `data-theme` containers
+ * (every `pelen/themes` token is defined per `[data-theme]`).
  * Also propagates each tile's theme to any Kobalte portals opened from within the tile
  * (such as `Select`, `ThemeSwitcher`, `AppShell`, `Dialog`, `Sheet`, `Popover`, `DropdownMenu`, `Tooltip`).
  */
 export function ThemeStrip(props: ThemeStripProps): JSX.Element {
   let stripEl: HTMLDivElement | undefined;
+  const [showAll, setShowAll] = createSignal(false);
+  const visibleThemes = () => (showAll() ? THEMES : FEATURED_THEMES);
 
   onMount(() => {
     if (!stripEl || typeof document === "undefined" || typeof MutationObserver === "undefined") return;
@@ -284,37 +293,51 @@ export function ThemeStrip(props: ThemeStripProps): JSX.Element {
   });
 
   return (
-    <div ref={(el) => { stripEl = el; }} class={cn("grid gap-4 md:grid-cols-3", props.class)}>
-      <For each={THEMES}>
-        {(theme) => {
-          let tileEl: HTMLDivElement | undefined;
-          return (
-            <div
-              ref={(el) => { tileEl = el; }}
-              data-theme={theme.id}
-              data-pelen-theme-tile={theme.id}
-              class={cn("flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground", theme.scheme === "dark" && "dark")}
-              style={{ "color-scheme": theme.scheme }}
-            >
-              <div class="flex items-center justify-between border-b border-border px-3 py-2">
-                <span class="text-xs font-medium text-muted-foreground">{theme.label}</span>
-                <span class="flex gap-1" aria-hidden="true">
-                  <For each={theme.swatches}>
-                    {(color) => <span class="size-2.5 rounded-full border border-border" style={{ background: color }} />}
-                  </For>
-                </span>
+    <div class={cn("grid gap-3", props.class)}>
+      <div class="flex items-center justify-end">
+        <Button
+          variant="outline"
+          size="sm"
+          aria-expanded={showAll()}
+          onClick={() => setShowAll((v) => !v)}
+        >
+          {showAll()
+            ? `Featured themes (${FEATURED_THEMES.length})`
+            : `All themes (${THEMES.length})`}
+        </Button>
+      </div>
+      <div ref={(el) => { stripEl = el; }} class="grid gap-4 md:grid-cols-3">
+        <For each={visibleThemes()}>
+          {(theme) => {
+            let tileEl: HTMLDivElement | undefined;
+            return (
+              <div
+                ref={(el) => { tileEl = el; }}
+                data-theme={theme.id}
+                data-pelen-theme-tile={theme.id}
+                class={cn("flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground", theme.scheme === "dark" && "dark")}
+                style={{ "color-scheme": theme.scheme }}
+              >
+                <div class="flex items-center justify-between border-b border-border px-3 py-2">
+                  <span class="text-xs font-medium text-muted-foreground">{theme.label}</span>
+                  <span class="flex gap-1" aria-hidden="true">
+                    <For each={theme.swatches}>
+                      {(color) => <span class="size-2.5 rounded-full border border-border" style={{ background: color }} />}
+                    </For>
+                  </span>
+                </div>
+                <div class="relative flex min-h-40 flex-1 items-center justify-center overflow-x-auto p-4">
+                  <PreviewTileContext.Provider value={() => tileEl}>
+                    <PreviewThemeContext.Provider value={theme.id}>
+                      <Dynamic component={props.preview} />
+                    </PreviewThemeContext.Provider>
+                  </PreviewTileContext.Provider>
+                </div>
               </div>
-              <div class="relative flex min-h-40 flex-1 items-center justify-center overflow-x-auto p-4">
-                <PreviewTileContext.Provider value={() => tileEl}>
-                  <PreviewThemeContext.Provider value={theme.id}>
-                    <Dynamic component={props.preview} />
-                  </PreviewThemeContext.Provider>
-                </PreviewTileContext.Provider>
-              </div>
-            </div>
-          );
-        }}
-      </For>
+            );
+          }}
+        </For>
+      </div>
     </div>
   );
 }
