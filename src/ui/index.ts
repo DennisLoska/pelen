@@ -215,3 +215,45 @@ export {
 } from "./media/image-viewer.js";
 export { MediaCard, type MediaCardItem, type MediaCardProps } from "./media/media-card.js";
 export { AssetGrid, type AssetGridProps } from "./media/asset-grid.js";
+export {
+  DataTable,
+  type DataTableColumn,
+  type DataTableDensity,
+  type DataTableProps,
+  type DataTableResponsiveMode,
+  type DataTableSort,
+  type DataTableSortDirection,
+} from "./data/data-table.js";
+export {
+  SequenceCard,
+  type SequenceCardProps,
+} from "./sequence/sequence-card.js";
+export type {
+  SequenceGroup,
+  SequenceMetricChip,
+  SequenceOrientation,
+  SequenceSnapshot,
+  SequenceStep,
+  SequenceTone,
+} from "./sequence/types.js";
+export {
+  createSystemTelemetry,
+  type CreateSystemTelemetryOptions,
+  type SystemTelemetryController,
+} from "./system/create-system-telemetry.js";
+export {
+  SystemStatusStrip,
+  type SystemStatusStripProps,
+  type SystemStatusStripVariant,
+} from "./system/system-status-strip.js";
+export {
+  HardwareCard,
+  Sparkline,
+  type HardwareCardProps,
+  type HardwareTone,
+  type SparklineProps,
+} from "./system/hardware-card.js";
+export { CpuCard, type CpuCardProps } from "./system/cpu-card.js";
+export { GpuCard, type GpuCardProps } from "./system/gpu-card.js";
+export { RamCard, type RamCardProps } from "./system/ram-card.js";
+export { DiskCard, type DiskCardProps } from "./system/disk-card.js";
