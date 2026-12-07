@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, "..");
@@ -76,8 +77,42 @@ const UI_ALLOWED_DIST_EXTENSIONS = [".d.ts.map", ".d.ts"];
 // Entry Points that must stay free of Optional UI Peers.
 const NON_UI_DIST_DIRS = ["ai", "themes", "chat"];
 const UI_PEER_IMPORT = /["'](?:solid-js|@kobalte\/core)(?:\/[^"']*)?["']/;
-const UI_PEER_IMPORT_STATEMENT =
-  /(?:from\s*["']|import\s*\(\s*["'])(?:solid-js|@kobalte\/core)(?:\/[^"']*)?["']/;
+const UI_PEER_SPECIFIER = /^(?:solid-js|@kobalte)(?:\/|$)/;
+
+function extractModuleSpecifiers(fileName, content) {
+  const source = ts.createSourceFile(fileName, content, ts.ScriptTarget.Latest, true);
+  const specifiers = [];
+  const visit = (node) => {
+    if (
+      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteral(node.moduleSpecifier)
+    ) {
+      specifiers.push(node.moduleSpecifier.text);
+    }
+    if (
+      ts.isCallExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+      node.arguments[0] &&
+      (ts.isStringLiteral(node.arguments[0]) || ts.isNoSubstitutionTemplateLiteral(node.arguments[0]))
+    ) {
+      specifiers.push(node.arguments[0].text);
+    }
+    if (
+      ts.isImportTypeNode(node) &&
+      ts.isLiteralTypeNode(node.argument) &&
+      ts.isStringLiteral(node.argument.literal)
+    ) {
+      specifiers.push(node.argument.literal.text);
+    }
+    if (ts.isExternalModuleReference(node) && ts.isStringLiteral(node.expression)) {
+      specifiers.push(node.expression.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return specifiers;
+}
 
 async function collectSrcModules(dir, prefix = "", modules = new Set()) {
   const entries = await readdir(dir, { withFileTypes: true });
@@ -149,7 +184,8 @@ async function verifyDistBoundaries() {
     }
   }
   for (const file of await collectJsAndDtsFiles(join(distDir, "skills"))) {
-    if (UI_PEER_IMPORT_STATEMENT.test(await readFile(file, "utf8"))) {
+    const content = await readFile(file, "utf8");
+    if (extractModuleSpecifiers(file, content).some((specifier) => UI_PEER_SPECIFIER.test(specifier))) {
       offenders.push(file.slice(repoRoot.length + 1));
     }
   }

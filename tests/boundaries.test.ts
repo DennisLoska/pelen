@@ -27,7 +27,14 @@ const importsOfSource = (fileName: string, content: string): string[] => {
   const imports: string[] = [];
   const visit = (node: ts.Node) => {
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) imports.push(node.moduleSpecifier.text);
-    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments[0] && ts.isStringLiteral(node.arguments[0])) imports.push(node.arguments[0].text);
+    if (
+      ts.isCallExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+      node.arguments[0] &&
+      (ts.isStringLiteral(node.arguments[0]) || ts.isNoSubstitutionTemplateLiteral(node.arguments[0]))
+    ) {
+      imports.push(node.arguments[0].text);
+    }
     if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) imports.push(node.argument.literal.text);
     if (ts.isExternalModuleReference(node) && ts.isStringLiteral(node.expression)) imports.push(node.expression.text);
     ts.forEachChild(node, visit);
@@ -122,6 +129,26 @@ describe("module boundaries", () => {
       "./themes/index.js",
       "solid-js/web",
       "./chat/index.js",
+    ]);
+  });
+
+  it("extracts dynamic string/template, type-only, import-type, and side-effect imports while ignoring string literals", () => {
+    const sample = [
+      'import "solid-js/web";',
+      'import type { JSX } from "solid-js";',
+      'type Foo = import("@kobalte/core/dialog").DialogRootProps;',
+      'const lazyStr = () => import("./chat/index.js");',
+      "const lazyTpl = () => import(`solid-js`);",
+      'const docs = "import { x } from \\"solid-js\\"; import(\\"@kobalte/core\\")";',
+      "export type { Foo, JSX };",
+      "export { lazyStr, lazyTpl, docs };",
+    ].join("\n");
+    expect(importsOfSource("sample.ts", sample)).toEqual([
+      "solid-js/web",
+      "solid-js",
+      "@kobalte/core/dialog",
+      "./chat/index.js",
+      "solid-js",
     ]);
   });
 

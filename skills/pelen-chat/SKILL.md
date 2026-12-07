@@ -78,12 +78,24 @@ import {
   memorySessionStore,
   type ChatSessionStore,
   type ChatTool,
+  type CreateChatHandlerOptions,
 } from "pelen/chat/server";
 
-const router = pelen().use(openai({ defaultModel: "gpt-4o-mini" })).build();
-const store: ChatSessionStore<string> = memorySessionStore({ principal: (userId) => userId });
+interface AuthPrincipal {
+  userId: string;
+}
 
-const lookupTool: ChatTool<string> = {
+// Replace with your app's verified session cookie or signed bearer token authenticator.
+declare function verifySessionCookie(
+  req: Request,
+): Promise<{ id: string; role: "user" | "admin" } | null>;
+
+const router = pelen().use(openai({ defaultModel: "gpt-4o-mini" })).build();
+const store: ChatSessionStore<AuthPrincipal> = memorySessionStore({
+  principal: (ctx) => ctx.userId,
+});
+
+const lookupTool: ChatTool<AuthPrincipal> = {
   name: "lookup_status",
   description: "Return system health",
   parameters: { type: "object", properties: {} },
@@ -91,29 +103,41 @@ const lookupTool: ChatTool<string> = {
   summarize: () => "System healthy",
 };
 
-export const handleChat = createChatHandler({
+const chatHandlerOptions: CreateChatHandlerOptions<AuthPrincipal> = {
   router,
   store,
-  authorize: (req) => req.headers.get("x-user-id"),
+  authorize: async (req) => {
+    const user = await verifySessionCookie(req);
+    return user ? { userId: user.id } : null;
+  },
   tools: [lookupTool],
   maxToolSteps: 6,
-  onError: (err, userId) => console.error("chat error", userId, err),
-});
+  onError: (err, ctx) => console.error("chat error", ctx.userId, err),
+};
 
-// Hono integration: app.post("/api/chat", createHonoChatRoute({ router, store }))
-export const honoChat = createHonoChatRoute({ router, store });
+export const handleChat = createChatHandler(chatHandlerOptions);
+
+// Hono integration reuses the exact same authorized, bounded options:
+// app.post("/api/chat", createHonoChatRoute(chatHandlerOptions))
+export const honoChat = createHonoChatRoute(chatHandlerOptions);
 ```
 
 AI Settings endpoint (`GET`, `PUT`, `DELETE`):
 
 ```ts
-let activeOverride: { provider: string; model: string } | null = null;
+// Local-dev only: in production, persist model overrides per authenticated principal in your DB.
+const devOverrides = new Map<string, { provider: string; model: string }>();
 
 export const handleAiSettings = createAiSettingsHandler({
   router,
-  getOverride: () => activeOverride,
-  setOverride: (_ctx, next) => {
-    activeOverride = next;
+  authorize: async (req) => {
+    const user = await verifySessionCookie(req);
+    return user && user.role === "admin" ? { userId: user.id } : null;
+  },
+  getOverride: (ctx) => devOverrides.get(ctx.userId) ?? null,
+  setOverride: (ctx, next) => {
+    if (next === null) devOverrides.delete(ctx.userId);
+    else devOverrides.set(ctx.userId, next);
   },
   quickPicks: [
     { id: "fast", label: "Fast", provider: "openai", model: "gpt-4o-mini", capabilities: ["tools", "json"] },
@@ -123,13 +147,17 @@ export const handleAiSettings = createAiSettingsHandler({
 
 ## Composition rules
 
+- Verify caller identity inside `authorize` using a signed session cookie or verified bearer token; never trust unverified client-supplied headers such as `x-user-id` for principal identity.
 - Implement `ChatSessionStore<Ctx>` (`create`, `load`, `append`, `truncate`, `list`, plus optional `principal`) to back sessions with your own database while scoping every read/write to the authorized principal.
+- Guard `createAiSettingsHandler` with `authorize` (for example, an authenticated user or admin check) and persist overrides per authenticated principal in durable storage rather than a shared process-level variable.
 - Use `onError` on `createChatHandler` for server-side observability; client responses are automatically sanitized via `toChatError` / `SAFE_CHAT_ERROR_MESSAGES`.
 - Pass `route: (ctx) => getOverride(ctx)` into `createChatHandler` to connect saved AI Settings overrides directly to chat turns.
 - Keep `maxToolSteps` bounded so tool loops always terminate cleanly with `finishReason: "tool_limit"`.
 
 ## Anti-patterns
 
+- Trusting unverified client headers like `x-user-id` in `authorize` instead of verifying a signed session cookie or token.
+- Omitting `authorize`, `tools`, or `maxToolSteps` when wiring `createHonoChatRoute` or exposing `createAiSettingsHandler` without authentication and per-principal persistence.
 - Importing `pelen/chat/server` in browser bundles; browsers should only import `pelen/chat`.
 - Sharing `memorySessionStore()` without a `principal` resolver when `authorize` returns per-request objects.
 - Returning raw stack traces or upstream provider error bodies inside `mapError` or tool `summarize` outputs.

@@ -82,7 +82,7 @@ const status = await router.status();
 
 Cooldown persistence:
 - `memoryCooldownStore()` — in-memory store for serverless functions and tests.
-- `fileCooldownStore({ path?, lockTimeoutMs? })` — atomic lock-guarded JSON store defaulting to `${XDG_CACHE_HOME ?? ~/.cache}/pelen/cooldowns.json` (with read-only fallback to `~/.cache/kerf/cooldowns.json`).
+- `fileCooldownStore({ path?, lockTimeoutMs? })` — atomic lock-guarded JSON store defaulting to `<cacheRoot>/pelen/cooldowns.json` with a read-only fallback to `<cacheRoot>/kerf/cooldowns.json`, where `<cacheRoot>` is `$XDG_CACHE_HOME` if set or `<home>/.cache` (`~/.cache` on Linux/macOS, `%USERPROFILE%\.cache` / `os.homedir()/.cache` on Windows). Passing an explicit `path` disables the legacy fallback.
 - Custom `CooldownStore` — implement `{ get, set, list }` against Redis, SQLite, or Postgres.
 
 Error classes:
@@ -98,7 +98,7 @@ Deprecated compatibility aliases (`kerf`, `KerfError`, `KERF_VERSION`, `KERF_USE
 | --- | --- | --- |
 | `kerf()` | `pelen()` | Root `pelen` and `pelen/ai` export identical router symbols |
 | `KerfError` | `PelenError` | `KerfError === PelenError` (same class constructor, so `err instanceof KerfError` still matches in existing catch blocks) |
-| `~/.cache/kerf/cooldowns.json` | `~/.cache/pelen/cooldowns.json` | `fileCooldownStore()` reads legacy `~/.cache/kerf` as read-only fallback |
+| `~/.cache/kerf/cooldowns.json` | `~/.cache/pelen/cooldowns.json` | `fileCooldownStore()` resolves both paths under `<cacheRoot>` (`$XDG_CACHE_HOME`, defaulting to `<home>/.cache` such as `~/.cache`) and reads `<cacheRoot>/kerf/cooldowns.json` read-only when the `pelen` file does not exist |
 | `Kerf/<version>` (`KERF_USER_AGENT`) | `Pelen/<version>` (`PELEN_USER_AGENT`) | Updated default User-Agent prefix (`Kerf/` -> `Pelen/`) |
 
 ## Composition rules
