@@ -47,12 +47,8 @@ function resolveCacheRoot(): string {
   return join(resolveHomeDir(), ".cache");
 }
 
-function resolveDefaultCooldownPaths(): { filePath: string; legacyPath: string } {
-  const root = resolveCacheRoot();
-  return {
-    filePath: join(root, "pelen", "cooldowns.json"),
-    legacyPath: join(root, "kerf", "cooldowns.json"),
-  };
+function resolveDefaultCooldownPath(): string {
+  return join(resolveCacheRoot(), "pelen", "cooldowns.json");
 }
 
 function cloneCooldown(cooldown: Cooldown): Cooldown {
@@ -85,27 +81,15 @@ function isValidCooldown(value: unknown): value is Cooldown {
 async function readActiveCooldowns(
   filePath: string,
   now: number,
-  legacyPath?: string,
 ): Promise<Map<string, Cooldown>> {
   let raw: string;
   try {
     raw = await readFile(filePath, "utf8");
   } catch (error) {
     if (getErrorCode(error) === "ENOENT") {
-      if (legacyPath === undefined) {
-        return new Map();
-      }
-      try {
-        raw = await readFile(legacyPath, "utf8");
-      } catch (legacyError) {
-        if (getErrorCode(legacyError) === "ENOENT") {
-          return new Map();
-        }
-        throw legacyError;
-      }
-    } else {
-      throw error;
+      return new Map();
     }
+    throw error;
   }
 
   let parsed: unknown;
@@ -168,15 +152,12 @@ async function writeSnapshotAtomic(filePath: string, snapshot: CooldownSnapshot)
 }
 
 export function fileCooldownStore(options?: FileCooldownStoreOptions): CooldownStore {
-  const explicitPath = options?.path;
-  const defaultPaths = explicitPath === undefined ? resolveDefaultCooldownPaths() : undefined;
-  const filePath = explicitPath ?? defaultPaths!.filePath;
-  const legacyPath = defaultPaths?.legacyPath;
+  const filePath = options?.path ?? resolveDefaultCooldownPath();
   const lockTimeoutMs = options?.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS;
 
   return {
     async get(key: string): Promise<Cooldown | undefined> {
-      const active = await readActiveCooldowns(filePath, Date.now(), legacyPath);
+      const active = await readActiveCooldowns(filePath, Date.now());
       const entry = active.get(key);
       return entry ? cloneCooldown(entry) : undefined;
     },
@@ -186,7 +167,7 @@ export function fileCooldownStore(options?: FileCooldownStoreOptions): CooldownS
 
       await withFileLock(filePath, lockTimeoutMs, async () => {
         const now = Date.now();
-        const active = await readActiveCooldowns(filePath, now, legacyPath);
+        const active = await readActiveCooldowns(filePath, now);
 
         if (isValidCooldown(cooldown) && cooldown.until > now) {
           const existing = active.get(cooldown.key);
@@ -203,7 +184,7 @@ export function fileCooldownStore(options?: FileCooldownStoreOptions): CooldownS
     },
 
     async list(): Promise<readonly Cooldown[]> {
-      const active = await readActiveCooldowns(filePath, Date.now(), legacyPath);
+      const active = await readActiveCooldowns(filePath, Date.now());
       return Array.from(active.values(), cloneCooldown);
     },
   };

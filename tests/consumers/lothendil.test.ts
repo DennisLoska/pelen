@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest";
 import {
   anthropic,
   createRouter,
-  KerfError,
   openai,
   opencodeGo,
   PelenError,
@@ -253,7 +252,6 @@ describe("consumer contract: lothendil", () => {
       }),
     ).rejects.toSatisfy((error: unknown) => {
       expect(error).toBeInstanceOf(PelenError);
-      expect(error).toBeInstanceOf(KerfError);
       expect((error as PelenError).code).toBe("invalid_output");
       return true;
     });

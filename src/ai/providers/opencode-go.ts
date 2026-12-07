@@ -10,10 +10,6 @@ export const DEFAULT_OPENCODE_GO_ANTHROPIC_BASE_URL =
 export const PELEN_VERSION = "0.2.0";
 /** Default client identification sent to OpenCode Go unless the caller sets user-agent. */
 export const PELEN_USER_AGENT = `Pelen/${PELEN_VERSION}`;
-/** @deprecated Use `PELEN_VERSION`. Removed in 1.0.0. */
-export const KERF_VERSION = PELEN_VERSION;
-/** @deprecated Use `PELEN_USER_AGENT`. Removed in 1.0.0. */
-export const KERF_USER_AGENT = PELEN_USER_AGENT;
 
 function stripProviderPrefix(model: string, id: string): string {
   const idPrefix = `${id}/`;

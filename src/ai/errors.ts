@@ -154,13 +154,6 @@ export class PelenError extends Error {
   }
 }
 
-/** @deprecated Use `PelenError`. Removed in 1.0.0. */
-export const KerfError = PelenError;
-/** @deprecated Use `PelenError`. Removed in 1.0.0. */
-export type KerfError = PelenError;
-/** @deprecated Use `PelenErrorOptions`. Removed in 1.0.0. */
-export type KerfErrorOptions = PelenErrorOptions;
-
 export class ModelNotAllowedError extends PelenError {
   constructor(route: Route) {
     super("model_not_allowed", { route });
