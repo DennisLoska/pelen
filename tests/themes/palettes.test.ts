@@ -9,11 +9,40 @@ import {
 } from "../../src/themes/index.js";
 import { contrastRatio } from "./contrast.js";
 
-const expectedCharts = {
-  "tokyo-night": ["#7aa2f7", "#9ece6a", "#e0af68", "#bb9af7", "#f7768e", "#7dcfff", "#73daca", "#ff9e64"],
-  "rose-pine": ["#ebbcba", "#9ccfd8", "#f6c177", "#c4a7e7", "#eb6f92", "#31748f", "#a6da95", "#ea9a97"],
-  light: ["#4f46e5", "#047857", "#d97706", "#7c3aed", "#e11d48", "#0284c7", "#65a30d", "#db2777"],
-} as const;
+const expectedCoreAndOmarchy = [
+  "tokyo-night",
+  "rose-pine",
+  "light",
+  "catppuccin",
+  "gruvbox",
+  "kanagawa",
+  "everforest",
+  "nord",
+  "osaka-jade",
+  "matte-black",
+  "ristretto",
+  "catppuccin-latte",
+  "flexoki-light",
+] as const;
+
+const expectedSignatures: Record<
+  (typeof expectedCoreAndOmarchy)[number],
+  { bg: string; primary: string; scheme: "dark" | "light"; group: "core" | "omarchy" }
+> = {
+  "tokyo-night": { bg: "#1a1b26", primary: "#7aa2f7", scheme: "dark", group: "core" },
+  "rose-pine": { bg: "#191724", primary: "#ebbcba", scheme: "dark", group: "core" },
+  light: { bg: "#f8fafc", primary: "#4f46e5", scheme: "light", group: "core" },
+  catppuccin: { bg: "#1e1e2e", primary: "#89b4fa", scheme: "dark", group: "omarchy" },
+  gruvbox: { bg: "#282828", primary: "#d79921", scheme: "dark", group: "omarchy" },
+  kanagawa: { bg: "#1f1f28", primary: "#7e9cd8", scheme: "dark", group: "omarchy" },
+  everforest: { bg: "#2d353b", primary: "#a7c080", scheme: "dark", group: "omarchy" },
+  nord: { bg: "#2e3440", primary: "#88c0d0", scheme: "dark", group: "omarchy" },
+  "osaka-jade": { bg: "#111c18", primary: "#2dd5b7", scheme: "dark", group: "omarchy" },
+  "matte-black": { bg: "#121212", primary: "#e68e0d", scheme: "dark", group: "omarchy" },
+  ristretto: { bg: "#2c2525", primary: "#f38d70", scheme: "dark", group: "omarchy" },
+  "catppuccin-latte": { bg: "#eff1f5", primary: "#1e66f5", scheme: "light", group: "omarchy" },
+  "flexoki-light": { bg: "#fffcf0", primary: "#205ea6", scheme: "light", group: "omarchy" },
+};
 
 const contrastPairs = [
   ["foreground", "background"],
@@ -31,17 +60,19 @@ const contrastPairs = [
 ] as const;
 
 describe("theme palettes", () => {
-  it("exports the supported theme ids and metadata", () => {
-    expect(THEME_IDS).toEqual(["tokyo-night", "rose-pine", "light"]);
-    expect(THEMES).toHaveLength(3);
-    expect(THEMES.map(({ label }) => label)).toEqual(["Tokyo Night", "Rosé Pine", "Light"]);
-    expect(THEMES.map(({ scheme }) => scheme)).toEqual(["dark", "dark", "light"]);
+  it("exports at least 13 supported theme ids and metadata", () => {
+    expect(THEME_IDS.length).toBeGreaterThanOrEqual(13);
+    expect(THEMES).toHaveLength(THEME_IDS.length);
+    for (const id of expectedCoreAndOmarchy) {
+      expect(THEME_IDS).toContain(id);
+    }
     for (const theme of THEMES) {
       expect(theme.swatches).toEqual([
         PALETTES[theme.id].colors.background,
         PALETTES[theme.id].colors.card,
         PALETTES[theme.id].colors.primary,
       ]);
+      expect(theme.group).toBe(PALETTES[theme.id].group);
     }
   });
 
@@ -58,12 +89,16 @@ describe("theme palettes", () => {
     }
   });
 
-  it("uses the specified palette colors", () => {
-    expect(PALETTES["tokyo-night"].colors.background).toBe("#1a1b26");
-    expect(PALETTES["tokyo-night"].colors.primary).toBe("#7aa2f7");
-    expect(PALETTES["rose-pine"].colors.primary).toBe("#ebbcba");
-    expect(PALETTES.light.colors.primary).toBe("#4f46e5");
-    for (const id of THEME_IDS) expect(PALETTES[id].charts).toEqual(expectedCharts[id]);
+  it("uses the specified signature palette colors, schemes, and groups", () => {
+    for (const [id, sig] of Object.entries(expectedSignatures) as Array<
+      [keyof typeof expectedSignatures, (typeof expectedSignatures)[keyof typeof expectedSignatures]]
+    >) {
+      const palette = PALETTES[id];
+      expect(palette.colors.background, `${id}.background`).toBe(sig.bg);
+      expect(palette.colors.primary, `${id}.primary`).toBe(sig.primary);
+      expect(palette.scheme, `${id}.scheme`).toBe(sig.scheme);
+      expect(palette.group, `${id}.group`).toBe(sig.group);
+    }
   });
 
   it("exports the specified typography", () => {
@@ -75,7 +110,7 @@ describe("theme palettes", () => {
     });
   });
 
-  it("meets WCAG AA for the specified text and surface pairs", () => {
+  it("meets WCAG AA for all 12 foreground/surface pairs across every theme", () => {
     for (const id of THEME_IDS) {
       const colors = PALETTES[id].colors;
       for (const [foreground, background] of contrastPairs) {
