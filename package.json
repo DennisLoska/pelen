@@ -81,6 +81,10 @@
       "types": "./dist/eval/index.d.ts",
       "import": "./dist/eval/index.js"
     },
+    "./eval/server": {
+      "types": "./dist/eval/server/index.d.ts",
+      "import": "./dist/eval/server/index.js"
+    },
     "./rpc": {
       "types": "./dist/rpc/index.d.ts",
       "import": "./dist/rpc/index.js"
