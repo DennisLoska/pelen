@@ -107,6 +107,13 @@ describe("packaged skills", () => {
     expect(sq.name).toBe("pelen");
     expect(sq.description).toBe("Use when testing single's quotes: ok # safe");
 
+    const unicodeOk = parseAndValidateSkill(
+      "pelen",
+      "skills/pelen/SKILL.md",
+      `---\nname: pelen\ndescription: Use when styling Rosé Pine — themes with emoji 🎨 safely.\n---${body}`,
+    );
+    expect(unicodeOk.description).toBe("Use when styling Rosé Pine — themes with emoji 🎨 safely.");
+
     const invalidCases: Array<[string, string]> = [
       ["CRLF line endings", `---\r\nname: pelen\r\ndescription: ${validDesc}\r\n---\r\n# pelen\r\n`],
       ["missing opening delimiter", `name: pelen\ndescription: ${validDesc}\n---${body}`],
@@ -127,6 +134,15 @@ describe("packaged skills", () => {
       ["unquoted hash comment", `---\nname: pelen\ndescription: Use when testing # unquoted comment\n---${body}`],
       ["control character in value", `---\nname: pelen\ndescription: Use when testing\u0007bell control char\n---${body}`],
       ["tab character in frontmatter", `---\nname:\tpelen\ndescription: ${validDesc}\n---${body}`],
+      ["C1 control character U+0080", `---\nname: pelen\ndescription: Use when testing\u0080C1 control char\n---${body}`],
+      ["C1 NEL character U+0085", `---\nname: pelen\ndescription: Use when testing\u0085NEL control char\n---${body}`],
+      ["C1 control character U+009F", `---\nname: pelen\ndescription: Use when testing\u009FC1 upper bound\n---${body}`],
+      ["noncharacter U+FFFE", `---\nname: pelen\ndescription: Use when testing\uFFFEbom-reversed nonchar\n---${body}`],
+      ["noncharacter U+FFFF", `---\nname: pelen\ndescription: Use when testing\uFFFFnoncharacter\n---${body}`],
+      ["lone high surrogate U+D800", `---\nname: pelen\ndescription: Use when testing\uD800lone surrogate\n---${body}`],
+      ["lone low surrogate U+DC00", `---\nname: pelen\ndescription: Use when testing\uDC00lone low surrogate\n---${body}`],
+      ["escaped C1 control U+0080", `---\nname: pelen\ndescription: "Use when testing \\u0080 escaped C1"\n---${body}`],
+      ["escaped surrogate pair", `---\nname: pelen\ndescription: "Use when testing \\uD83D\\uDE00 surrogate escape"\n---${body}`],
     ];
 
     for (const [label, content] of invalidCases) {

@@ -43,12 +43,22 @@ function fail(message) {
   process.exit(1);
 }
 
-function hasControlChar(value) {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) {
+function isAllowedYamlChar(cp) {
+  return (
+    (cp >= 0x20 && cp <= 0x7e) ||
+    (cp >= 0xa0 && cp <= 0xd7ff) ||
+    (cp >= 0xe000 && cp <= 0xfffd) ||
+    (cp >= 0x10000 && cp <= 0x10ffff)
+  );
+}
+
+function hasDisallowedYamlChar(value) {
+  for (let i = 0; i < value.length; ) {
+    const cp = value.codePointAt(i);
+    if (cp === undefined || !isAllowedYamlChar(cp)) {
       return true;
     }
+    i += cp > 0xffff ? 2 : 1;
   }
   return false;
 }
@@ -70,7 +80,11 @@ function parseDoubleQuotedScalar(raw, relPath, key) {
         if (!HEX4_RE.test(hex)) {
           throw new Error(`${relPath}: invalid unicode escape in frontmatter key ${JSON.stringify(key)}`);
         }
-        out += String.fromCharCode(Number.parseInt(hex, 16));
+        const code = Number.parseInt(hex, 16);
+        if (code >= 0xd800 && code <= 0xdfff) {
+          throw new Error(`${relPath}: invalid surrogate escape in frontmatter key ${JSON.stringify(key)}`);
+        }
+        out += String.fromCharCode(code);
         i += 5;
       } else {
         throw new Error(`${relPath}: unsupported escape "\\${next}" in frontmatter key ${JSON.stringify(key)}`);
@@ -135,7 +149,7 @@ function parseYamlScalar(rawValue, relPath, key) {
     parsed = trimmed;
   }
 
-  if (!parsed || hasControlChar(parsed)) {
+  if (!parsed || hasDisallowedYamlChar(parsed)) {
     throw new Error(`${relPath}: invalid frontmatter value for key ${JSON.stringify(key)}`);
   }
   return parsed;
@@ -167,8 +181,8 @@ export function parseAndValidateSkill(expectedName, relPath, content) {
   const fields = new Map();
 
   for (const line of frontmatter.split("\n")) {
-    if (hasControlChar(line)) {
-      throw new Error(`${relPath}: frontmatter contains forbidden control character`);
+    if (hasDisallowedYamlChar(line)) {
+      throw new Error(`${relPath}: frontmatter contains forbidden non-printable character`);
     }
     const match = FRONTMATTER_LINE_RE.exec(line);
     if (!match) {
