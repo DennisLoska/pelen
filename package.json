@@ -1,7 +1,7 @@
 {
   "name": "pelen",
   "version": "0.2.0",
-  "description": "Opinionated full-stack TypeScript + SolidJS kit for AI-enabled web apps: quota-aware LLM router, themes, streaming chat, and UI.",
+  "description": "Opinionated full-stack TypeScript + SolidJS kit for AI web apps: quota-aware LLM router, Omarchy themes, streaming chat, and UI.",
   "license": "MIT",
   "author": "Dennis Loska",
   "repository": {
@@ -25,6 +25,7 @@
     "solidjs",
     "tailwind",
     "themes",
+    "omarchy",
     "chat",
     "sse"
   ],
