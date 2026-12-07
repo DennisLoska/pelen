@@ -39,12 +39,13 @@ export function createSystemSSEHandler(options: CreateSystemSSEHandlerOptions): 
     }
 
     const encoder = new TextEncoder();
+    const streamAc = new AbortController();
     let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
     let pollTimer: ReturnType<typeof setTimeout> | undefined;
     let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
     let closed = false;
 
-    const cleanup = (): void => {
+    const cleanup = (reason?: unknown): void => {
       if (closed) {
         return;
       }
@@ -58,10 +59,13 @@ export function createSystemSSEHandler(options: CreateSystemSSEHandlerOptions): 
         heartbeatTimer = undefined;
       }
       req.signal.removeEventListener("abort", onAbort);
+      if (!streamAc.signal.aborted) {
+        streamAc.abort(reason);
+      }
     };
 
-    const closeStream = (): void => {
-      cleanup();
+    const closeStream = (reason?: unknown): void => {
+      cleanup(reason);
       try {
         controller?.close();
       } catch {
@@ -70,12 +74,15 @@ export function createSystemSSEHandler(options: CreateSystemSSEHandlerOptions): 
     };
 
     const onAbort = (): void => {
-      closeStream();
+      closeStream(req.signal.reason);
     };
 
     const enqueueText = (frame: string): boolean => {
       if (closed || controller === undefined) {
         return false;
+      }
+      if (controller.desiredSize !== null && controller.desiredSize <= 0) {
+        return true;
       }
       try {
         controller.enqueue(encoder.encode(frame));
@@ -87,7 +94,7 @@ export function createSystemSSEHandler(options: CreateSystemSSEHandlerOptions): 
     };
 
     const scheduleNext = (): void => {
-      if (closed || req.signal.aborted) {
+      if (closed || streamAc.signal.aborted) {
         return;
       }
       pollTimer = setTimeout(() => {
@@ -97,12 +104,12 @@ export function createSystemSSEHandler(options: CreateSystemSSEHandlerOptions): 
     };
 
     const emitSnapshot = async (): Promise<void> => {
-      if (closed || req.signal.aborted) {
+      if (closed || streamAc.signal.aborted) {
         return;
       }
       try {
-        const snapshot = await options.sampler.sample(req.signal);
-        if (closed || req.signal.aborted) {
+        const snapshot = await options.sampler.sample(streamAc.signal);
+        if (closed || streamAc.signal.aborted) {
           return;
         }
         const frame = `event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`;
@@ -110,7 +117,7 @@ export function createSystemSSEHandler(options: CreateSystemSSEHandlerOptions): 
           return;
         }
       } catch (err) {
-        if (closed || req.signal.aborted) {
+        if (closed || streamAc.signal.aborted) {
           return;
         }
         reportSafe(options.onError, err);
@@ -122,7 +129,7 @@ export function createSystemSSEHandler(options: CreateSystemSSEHandlerOptions): 
       start(c) {
         controller = c;
         if (req.signal.aborted) {
-          closeStream();
+          closeStream(req.signal.reason);
           return;
         }
         req.signal.addEventListener("abort", onAbort, { once: true });
@@ -133,8 +140,8 @@ export function createSystemSSEHandler(options: CreateSystemSSEHandlerOptions): 
         }
         void emitSnapshot();
       },
-      cancel() {
-        cleanup();
+      cancel(reason) {
+        cleanup(reason);
       },
     });
 

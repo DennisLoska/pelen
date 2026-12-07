@@ -127,8 +127,12 @@ function createFrameParser(): {
   };
 }
 
+type FetchFn = (...args: Parameters<typeof globalThis.fetch>) => ReturnType<typeof globalThis.fetch>;
+
+const defaultFetch: FetchFn = (input, reqInit) => globalThis.fetch(input, reqInit);
+
 async function fetchSnapshotWith(
-  fetchImpl: typeof globalThis.fetch,
+  fetchImpl: FetchFn,
   endpoint: string,
   init?: RequestInit,
 ): Promise<SystemSnapshot> {
@@ -136,6 +140,7 @@ async function fetchSnapshotWith(
   if (!headers.has("accept")) headers.set("accept", "application/json");
   const response = await fetchImpl(endpoint, { ...init, headers });
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
     throw new Error(`Failed to fetch system snapshot: HTTP ${response.status}`);
   }
   const payload: unknown = await response.json();
@@ -150,7 +155,7 @@ export async function fetchSystemSnapshot(
   endpoint: string,
   init?: RequestInit,
 ): Promise<SystemSnapshot> {
-  return fetchSnapshotWith(globalThis.fetch, endpoint, init);
+  return fetchSnapshotWith(defaultFetch, endpoint, init);
 }
 
 /**
@@ -161,7 +166,7 @@ export function sseSystemTelemetryClient(
   endpoint: string,
   opts?: SseSystemTelemetryClientOptions,
 ): SystemTelemetryClient {
-  const getFetch = (): typeof globalThis.fetch => opts?.fetch ?? globalThis.fetch;
+  const getFetch = (): FetchFn => opts?.fetch ?? defaultFetch;
 
   async function* stream(signal?: AbortSignal): AsyncIterable<SystemSnapshot> {
     if (signal?.aborted) return;

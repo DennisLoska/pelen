@@ -126,7 +126,7 @@ _Considered_: Output strategy, schema mode, capability ladder.
 
 ### Entry Point
 
-A public subpath export of the `pelen` package (`pelen`, `pelen/ai`, `pelen/themes`, `pelen/chat`, `pelen/chat/server`, `pelen/ui`, `pelen/skills`).
+A public subpath export of the `pelen` package (`pelen`, `pelen/ai`, `pelen/themes`, `pelen/chat`, `pelen/chat/server`, `pelen/system`, `pelen/system/server`, `pelen/ui`, `pelen/skills`).
 
 _Considered_: Module, subpackage.
 
@@ -345,6 +345,18 @@ _Considered_: Hardware stats, host metrics, telemetry frame.
 The server-side interface (`SystemProbe`) responsible for sampling host hardware metrics behind a replaceable seam.
 
 _Considered_: Hardware collector, OS sampler, metrics provider.
+
+### System Sampler
+
+The server-side coordinator (`SystemSampler`, created by `createSystemSampler`) that coalesces concurrent callers onto a single in-flight System Probe execution and caches snapshots within `minIntervalMs`.
+
+_Considered_: Metrics cache, probe coalescer, telemetry scheduler.
+
+### System Telemetry Client
+
+The isomorphic client interface (`SystemTelemetryClient`, e.g., `sseSystemTelemetryClient`) for fetching single System Snapshots and consuming live SSE telemetry streams.
+
+_Considered_: Telemetry adapter, metrics client, system stream client.
 
 ### Usage Ledger
 

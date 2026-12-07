@@ -8,30 +8,14 @@ import {
   type LinuxReaderDeps,
 } from "./linux.js";
 import { sampleMacOs } from "./macos.js";
+import {
+  computeTickPercent,
+  extractOsCpuTicks,
+  raceWithAbort,
+  throwIfAborted,
+  type OsCpuTicks,
+} from "./os-utils.js";
 import type { NativeSystemProbeDeps, SystemProbe, SystemProbeOptions } from "./types.js";
-
-interface OsCpuTicks {
-  total: number;
-  idle: number;
-}
-
-function readOsCpuTicks(): OsCpuTicks[] {
-  return os.cpus().map((cpu) => {
-    const t = cpu.times;
-    const total = t.user + t.nice + t.sys + t.idle + t.irq;
-    return { total, idle: t.idle };
-  });
-}
-
-function computeTickPercent(prev: OsCpuTicks | undefined, curr: OsCpuTicks): number {
-  const dtTotal = prev !== undefined ? curr.total - prev.total : curr.total;
-  const dtIdle = prev !== undefined ? curr.idle - prev.idle : curr.idle;
-  if (dtTotal <= 0) {
-    return 0;
-  }
-  const busy = Math.max(0, dtTotal - Math.max(0, dtIdle));
-  return Math.min(100, Math.max(0, Number(((busy / dtTotal) * 100).toFixed(1))));
-}
 
 function sampleNodeOs(prevTicks: OsCpuTicks[] | undefined): {
   cpu: CpuTelemetry;
@@ -39,7 +23,8 @@ function sampleNodeOs(prevTicks: OsCpuTicks[] | undefined): {
   disks: DiskTelemetry[];
   nextTicks: OsCpuTicks[];
 } {
-  const nextTicks = readOsCpuTicks();
+  const cpus = os.cpus();
+  const nextTicks = extractOsCpuTicks(cpus);
   const cores = nextTicks.map((tick, idx) => computeTickPercent(prevTicks?.[idx], tick));
   const usagePercent =
     cores.length > 0
@@ -47,7 +32,7 @@ function sampleNodeOs(prevTicks: OsCpuTicks[] | undefined): {
       : 0;
   const rawLoad = os.loadavg();
   const loadAvg: [number, number, number] = [rawLoad[0] ?? 0, rawLoad[1] ?? 0, rawLoad[2] ?? 0];
-  const cpuModel = os.cpus()[0]?.model;
+  const cpuModel = cpus[0]?.model;
 
   const totalBytes = os.totalmem();
   const freeBytes = os.freemem();
@@ -93,34 +78,48 @@ export function createNativeSystemProbe(deps?: NativeSystemProbeDeps): SystemPro
 
   return {
     async sample(options?: SystemProbeOptions): Promise<SystemSnapshot> {
+      const signal = options?.signal;
+      throwIfAborted(signal);
+
       const timestamp = now();
       const enableGpu = options?.enableGpu ?? true;
       const includeHostname = options?.includeHostname ?? false;
 
       const gpuPromise = enableGpu
-        ? probeGpus(execFile, timestamp, enoentCache, options?.signal)
+        ? probeGpus(execFile, timestamp, enoentCache, signal)
         : Promise.resolve([]);
 
-      let hostMetrics: { cpu: CpuTelemetry; memory: MemoryTelemetry; disks: DiskTelemetry[] };
-
-      if (platform === "linux") {
-        const linux = await sampleLinux(linuxDeps, linuxState, timestamp);
-        if (linux !== undefined) {
-          hostMetrics = linux;
-        } else {
+      const hostPromise = (async (): Promise<{
+        cpu: CpuTelemetry;
+        memory: MemoryTelemetry;
+        disks: DiskTelemetry[];
+      }> => {
+        if (platform === "linux") {
+          const linux = await sampleLinux(linuxDeps, linuxState, timestamp, signal);
+          throwIfAborted(signal);
+          if (linux !== undefined) {
+            return linux;
+          }
           const fallback = sampleNodeOs(prevOsTicks);
           prevOsTicks = fallback.nextTicks;
-          hostMetrics = fallback;
+          return fallback;
         }
-      } else if (platform === "darwin") {
-        hostMetrics = await sampleMacOs(execFile, timestamp, enoentCache, options?.signal);
-      } else {
+        if (platform === "darwin") {
+          const mac = await sampleMacOs(execFile, timestamp, enoentCache, prevOsTicks, signal);
+          throwIfAborted(signal);
+          prevOsTicks = mac.nextTicks;
+          return mac;
+        }
         const fallback = sampleNodeOs(prevOsTicks);
         prevOsTicks = fallback.nextTicks;
-        hostMetrics = fallback;
-      }
+        return fallback;
+      })();
 
-      const gpus = await gpuPromise;
+      const [hostMetrics, gpus] = await raceWithAbort(
+        Promise.all([hostPromise, gpuPromise]),
+        signal,
+      );
+      throwIfAborted(signal);
 
       return {
         timestamp,

@@ -1,6 +1,7 @@
 import os from "node:os";
 import type { CpuTelemetry, DiskTelemetry, MemoryTelemetry } from "../index.js";
-import { buildSafeExecOptions, ENOENT_CACHE_TTL_MS, isEnoentError } from "./gpu.js";
+import { buildSafeExecOptions, ENOENT_CACHE_TTL_MS, isEnoentCacheHit, isEnoentError } from "./gpu.js";
+import { computeTickPercent, extractOsCpuTicks, throwIfAborted, type OsCpuTicks } from "./os-utils.js";
 import type { ExecFileLike } from "./types.js";
 
 export interface MacOsSysctlInfo {
@@ -175,7 +176,7 @@ export function parseMacOsIostat(output: string): MacOsIostatInfo {
   }
   const header = lines[1]!.split(/\s+/);
   const values = lines[lines.length - 1]!.split(/\s+/).map(Number);
-  if (values.some((v) => !Number.isFinite(v))) {
+  if (values.length !== header.length || values.some((v) => !Number.isFinite(v))) {
     return {};
   }
 
@@ -221,15 +222,19 @@ async function safeExecCached(
   enoentCache: Map<string, number>,
   signal?: AbortSignal,
 ): Promise<string | undefined> {
-  const cachedUntil = enoentCache.get(binary);
-  if (cachedUntil !== undefined && nowMs < cachedUntil) {
+  throwIfAborted(signal);
+  if (isEnoentCacheHit(enoentCache, binary, nowMs)) {
     return undefined;
   }
   try {
     const { stdout } = await execFile(binary, args, buildSafeExecOptions(signal));
+    throwIfAborted(signal);
     enoentCache.delete(binary);
     return stdout;
   } catch (err) {
+    if (signal?.aborted) {
+      throw signal.reason ?? err;
+    }
     if (isEnoentError(err)) {
       enoentCache.set(binary, nowMs + ENOENT_CACHE_TTL_MS);
     }
@@ -241,8 +246,15 @@ export async function sampleMacOs(
   execFile: ExecFileLike,
   nowMs: number,
   enoentCache: Map<string, number>,
+  prevTicks?: OsCpuTicks[],
   signal?: AbortSignal,
-): Promise<{ cpu: CpuTelemetry; memory: MemoryTelemetry; disks: DiskTelemetry[] }> {
+): Promise<{
+  cpu: CpuTelemetry;
+  memory: MemoryTelemetry;
+  disks: DiskTelemetry[];
+  nextTicks: OsCpuTicks[];
+}> {
+  throwIfAborted(signal);
   const [sysctlOut, vmStatOut, dfOut, iostatOut] = await Promise.all([
     safeExecCached(
       execFile,
@@ -256,6 +268,7 @@ export async function sampleMacOs(
     safeExecCached(execFile, "df", ["-kP"], nowMs, enoentCache, signal),
     safeExecCached(execFile, "iostat", ["-c", "1"], nowMs, enoentCache, signal),
   ]);
+  throwIfAborted(signal);
 
   const sysctl = sysctlOut !== undefined ? parseMacOsSysctl(sysctlOut) : { swapTotalBytes: 0, swapUsedBytes: 0 };
   const totalBytes = sysctl.totalBytes ?? os.totalmem();
@@ -275,25 +288,29 @@ export async function sampleMacOs(
   const disks = dfOut !== undefined ? parseMacOsDf(dfOut) : [];
   if (disks[0] !== undefined && iostat.iops !== undefined) {
     disks[0].iops = iostat.iops;
-    if (iostat.throughputBytesPerSec !== undefined) {
-      disks[0].readBytesPerSec = iostat.throughputBytesPerSec;
-    }
   }
 
   const cpus = os.cpus();
+  const nextTicks = extractOsCpuTicks(cpus);
+  const cores = nextTicks.map((tick, idx) => computeTickPercent(prevTicks?.[idx], tick));
+  const avgCoreUsage =
+    cores.length > 0
+      ? Number((cores.reduce((acc, v) => acc + v, 0) / cores.length).toFixed(1))
+      : 0;
   const rawLoad = os.loadavg();
   const loadAvg: [number, number, number] = [rawLoad[0] ?? 0, rawLoad[1] ?? 0, rawLoad[2] ?? 0];
   const cpuModel = sysctl.cpuModel ?? cpus[0]?.model;
-  const usagePercent = iostat.cpuUsagePercent ?? 0;
+  const usagePercent = iostat.cpuUsagePercent ?? avgCoreUsage;
 
   return {
     cpu: {
       usagePercent,
-      cores: cpus.map(() => usagePercent),
+      cores,
       loadAvg,
       ...(cpuModel !== undefined ? { model: cpuModel } : {}),
     },
     memory,
     disks,
+    nextTicks,
   };
 }

@@ -1,6 +1,8 @@
+import os from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createTelemetryHistory,
+  fetchSystemSnapshot,
   sseSystemTelemetryClient,
   type DiskTelemetry,
   type SystemSnapshot,
@@ -15,6 +17,7 @@ import {
   parseMacOsIostat,
   parseMacOsSysctl,
   parseMacOsVmStat,
+  probeGpus,
   type ExecFileLike,
   type SystemProbe,
 } from "../../src/system/server/index.js";
@@ -383,5 +386,344 @@ describe("pelen/system/server platform parsers, error hygiene, and coalescing", 
     resolveProbe(expected);
     expect(await p2).toEqual(expected);
     expect(probe.sample).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels response body on !response.ok and binds default globalThis.fetch receiver", async () => {
+    const cancelSpy = vi.fn();
+    let boundToGlobalThis = false;
+    const strictFetch = function (this: unknown): Promise<Response> {
+      boundToGlobalThis = this === globalThis;
+      if (!boundToGlobalThis) {
+        return Promise.reject(new TypeError("Illegal invocation"));
+      }
+      return Promise.resolve(
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(encoder.encode("error payload"));
+            },
+            cancel: cancelSpy,
+          }),
+          { status: 503 },
+        ),
+      );
+    };
+    vi.stubGlobal("fetch", strictFetch);
+
+    await expect(fetchSystemSnapshot("/api/system")).rejects.toThrow(/503/);
+    expect(boundToGlobalThis).toBe(true);
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+
+    const cancelSpy2 = vi.fn();
+    const strictSseFetch = function (this: unknown): Promise<Response> {
+      if (this !== globalThis) {
+        return Promise.reject(new TypeError("Illegal invocation"));
+      }
+      return Promise.resolve(
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(encoder.encode("denied"));
+            },
+            cancel: cancelSpy2,
+          }),
+          { status: 502 },
+        ),
+      );
+    };
+    vi.stubGlobal("fetch", strictSseFetch);
+
+    const client = sseSystemTelemetryClient("/api/system/stream", {
+      snapshotEndpoint: "/api/system",
+    });
+    await expect(client.snapshot()).rejects.toThrow(/502/);
+    expect(cancelSpy2).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips empty or whitespace-only Linux thermal files instead of reporting 0°C", async () => {
+    const files = new Map<string, string>([
+      ["/proc/stat", "cpu  100 0 50 850 0 0 0 0\ncpu0 50 0 25 425 0 0 0 0\n"],
+      ["/proc/meminfo", "MemTotal: 8000000 kB\nMemFree: 2000000 kB\nMemAvailable: 4000000 kB\n"],
+      ["/proc/mounts", ""],
+      ["/proc/diskstats", ""],
+      ["/sys/class/thermal/thermal_zone0/type", "x86_pkg_temp\n"],
+      ["/sys/class/thermal/thermal_zone0/temp", "   \n"],
+    ]);
+
+    const probeEmptyOnly = createNativeSystemProbe({
+      platform: "linux",
+      execFile: vi.fn().mockRejectedValue(Object.assign(new Error("ENOENT"), { code: "ENOENT" })) as never,
+      readdir: async () => ["thermal_zone0"],
+      readFile: async (path) => {
+        const content = files.get(path);
+        if (content === undefined) throw new Error(`ENOENT ${path}`);
+        return content;
+      },
+      statfs: async () => ({ bsize: 4096, blocks: 1000, bfree: 400, bavail: 350 }),
+    });
+
+    const snapEmpty = await probeEmptyOnly.sample({ enableGpu: false });
+    expect(snapEmpty.cpu.temperatureC).toBeUndefined();
+
+    files.set("/sys/class/thermal/thermal_zone1/type", "acpitz\n");
+    files.set("/sys/class/thermal/thermal_zone1/temp", "48000\n");
+
+    const probeWithFallback = createNativeSystemProbe({
+      platform: "linux",
+      execFile: vi.fn().mockRejectedValue(Object.assign(new Error("ENOENT"), { code: "ENOENT" })) as never,
+      readdir: async () => ["thermal_zone0", "thermal_zone1"],
+      readFile: async (path) => {
+        const content = files.get(path);
+        if (content === undefined) throw new Error(`ENOENT ${path}`);
+        return content;
+      },
+      statfs: async () => ({ bsize: 4096, blocks: 1000, bfree: 400, bavail: 350 }),
+    });
+
+    const snapFallback = await probeWithFallback.sample({ enableGpu: false });
+    expect(snapFallback.cpu.temperatureC).toBe(48);
+  });
+
+  it("ignores Object.prototype keys in Linux diskstats lookup", async () => {
+    const files = new Map<string, string>([
+      ["/proc/stat", "cpu  100 0 50 850 0 0 0 0\n"],
+      ["/proc/meminfo", "MemTotal: 8000000 kB\nMemFree: 2000000 kB\nMemAvailable: 4000000 kB\n"],
+      ["/proc/mounts", "/dev/toString /data ext4 rw 0 0\n"],
+      ["/proc/diskstats", " 259 0 nvme0n1 1000 0 20000 0 500 0 10000 0 0 0 0\n"],
+    ]);
+    let nowMs = 10_000;
+    const probe = createNativeSystemProbe({
+      platform: "linux",
+      now: () => nowMs,
+      readdir: async () => [],
+      readFile: async (path) => {
+        const content = files.get(path);
+        if (content === undefined) throw new Error(`ENOENT ${path}`);
+        return content;
+      },
+      statfs: async () => ({ bsize: 4096, blocks: 1000, bfree: 400, bavail: 350 }),
+    });
+
+    await probe.sample({ enableGpu: false });
+    nowMs += 2000;
+    const second = await probe.sample({ enableGpu: false });
+    expect(second.disks).toHaveLength(1);
+    expect(second.disks[0]?.readBytesPerSec).toBeUndefined();
+    expect(second.disks[0]?.writeBytesPerSec).toBeUndefined();
+    expect(second.disks[0]?.iops).toBeUndefined();
+  });
+
+  it("rejects cleanly when probe.sample({ signal }) is pre-aborted or aborted mid-flight", async () => {
+    const preAborted = new AbortController();
+    const preReason = new Error("pre-aborted");
+    preAborted.abort(preReason);
+
+    const execFileSpy = vi.fn<ExecFileLike>();
+    const readFileSpy = vi.fn(async () => "");
+    const linuxProbe = createNativeSystemProbe({
+      platform: "linux",
+      execFile: execFileSpy,
+      readFile: readFileSpy,
+    });
+    await expect(linuxProbe.sample({ signal: preAborted.signal })).rejects.toBe(preReason);
+    expect(execFileSpy).not.toHaveBeenCalled();
+    expect(readFileSpy).not.toHaveBeenCalled();
+
+    // Mid-flight abort during GPU + macOS execFile should reject instead of returning empty telemetry
+    const midAc = new AbortController();
+    const midReason = new Error("mid-flight-abort");
+    const hangingExec: ExecFileLike = (_file, _args, opts) =>
+      new Promise((_resolve, reject) => {
+        const onAbort = () => reject(opts.signal?.reason ?? new DOMException("Aborted", "AbortError"));
+        if (opts.signal?.aborted) {
+          onAbort();
+          return;
+        }
+        opts.signal?.addEventListener("abort", onAbort, { once: true });
+      });
+
+    const darwinProbe = createNativeSystemProbe({
+      platform: "darwin",
+      execFile: hangingExec,
+    });
+    const pendingDarwin = darwinProbe.sample({ enableGpu: true, signal: midAc.signal });
+    midAc.abort(midReason);
+    await expect(pendingDarwin).rejects.toBe(midReason);
+
+    // Mid-flight abort during Linux readFile should also reject cleanly
+    const linuxMidAc = new AbortController();
+    const linuxMidReason = new Error("linux-abort");
+    const slowLinuxProbe = createNativeSystemProbe({
+      platform: "linux",
+      readFile: () => new Promise<string>(() => {}),
+    });
+    const pendingLinux = slowLinuxProbe.sample({ enableGpu: false, signal: linuxMidAc.signal });
+    linuxMidAc.abort(linuxMidReason);
+    await expect(pendingLinux).rejects.toBe(linuxMidReason);
+  });
+
+  it("emits heartbeatMs comment frames and aborts sampler on reader.cancel()-only SSE teardown", async () => {
+    const snap = makeSnapshot(77_000, 22);
+    const heartbeatHandler = createSystemSSEHandler({
+      sampler: { sample: vi.fn(async () => snap) },
+      intervalMs: 5000,
+      heartbeatMs: 25,
+    });
+
+    const hbRes = await heartbeatHandler(new Request("http://local/api/system/stream"));
+    const hbReader = hbRes.body!.getReader();
+    const decoder = new TextDecoder();
+
+    const first = await hbReader.read();
+    expect(first.done).toBe(false);
+    expect(decoder.decode(first.value)).toContain("event: snapshot");
+
+    const hbChunk = await hbReader.read();
+    expect(hbChunk.done).toBe(false);
+    expect(decoder.decode(hbChunk.value)).toBe(": ping\n\n");
+    await hbReader.cancel();
+
+    // reader.cancel() without req.signal abort must abort the signal passed to sampler.sample
+    let receivedSignal: AbortSignal | undefined;
+    const onError = vi.fn();
+    const hangingSampler = {
+      sample: vi.fn(
+        (signal?: AbortSignal) =>
+          new Promise<SystemSnapshot>((_resolve, reject) => {
+            receivedSignal = signal;
+            signal?.addEventListener(
+              "abort",
+              () => reject(signal.reason ?? new DOMException("Aborted", "AbortError")),
+              { once: true },
+            );
+          }),
+      ),
+    };
+
+    const cancelOnlyHandler = createSystemSSEHandler({
+      sampler: hangingSampler,
+      intervalMs: 25,
+      heartbeatMs: 0,
+      onError,
+    });
+    const cancelRes = await cancelOnlyHandler(new Request("http://local/api/system/stream"));
+    const cancelReader = cancelRes.body!.getReader();
+    await Promise.resolve();
+    expect(receivedSignal).toBeDefined();
+    expect(receivedSignal?.aborted).toBe(false);
+
+    await cancelReader.cancel();
+    expect(receivedSignal?.aborted).toBe(true);
+
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(hangingSampler.sample).toHaveBeenCalledTimes(1);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("rejects parseMacOsIostat column mismatches and omits unsplit macOS disk byte throughput", async () => {
+    expect(
+      parseMacOsIostat(
+        [
+          "              disk0               cpu    load average",
+          "    KB/t  tps  MB/s  us sy id   1m   5m   15m",
+          "   32.00  200  6.25  18  7 75",
+        ].join("\n"),
+      ),
+    ).toEqual({});
+
+    expect(
+      parseMacOsIostat(
+        [
+          "              disk0               cpu",
+          "    KB/t  tps  MB/s  us sy id",
+          "   32.00  200  6.25  18  7 75  1.2",
+        ].join("\n"),
+      ),
+    ).toEqual({});
+
+    const execFileMock = vi.fn<ExecFileLike>(async (file) => {
+      if (file === "sysctl") return { stdout: "hw.memsize: 17179869184\n", stderr: "" };
+      if (file === "vm_stat") return { stdout: "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages active: 1000.\n", stderr: "" };
+      if (file === "df") return { stdout: "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s1 1000 400 600 40% /\n", stderr: "" };
+      if (file === "iostat") return { stdout: " disk0 cpu\n KB/t tps MB/s us sy id\n 16 100 12.5 10 5 85\n", stderr: "" };
+      throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+    });
+
+    const darwinProbe = createNativeSystemProbe({ platform: "darwin", execFile: execFileMock });
+    const cpusSpy = vi.spyOn(os, "cpus");
+    cpusSpy.mockReturnValueOnce([
+      { model: "Apple M3", speed: 3000, times: { user: 100, nice: 0, sys: 0, idle: 900, irq: 0 } },
+      { model: "Apple M3", speed: 3000, times: { user: 500, nice: 0, sys: 0, idle: 500, irq: 0 } },
+    ]);
+    const snap1 = await darwinProbe.sample({ enableGpu: false });
+    expect(snap1.disks[0]?.iops).toBe(100);
+    expect(snap1.disks[0]?.readBytesPerSec).toBeUndefined();
+    expect(snap1.disks[0]?.writeBytesPerSec).toBeUndefined();
+    expect(snap1.cpu.cores).toEqual([10, 50]);
+
+    cpusSpy.mockReturnValueOnce([
+      { model: "Apple M3", speed: 3000, times: { user: 180, nice: 0, sys: 0, idle: 920, irq: 0 } },
+      { model: "Apple M3", speed: 3000, times: { user: 520, nice: 0, sys: 0, idle: 580, irq: 0 } },
+    ]);
+    const snap2 = await darwinProbe.sample({ enableGpu: false });
+    expect(snap2.cpu.cores).toEqual([80, 20]);
+  });
+
+  it("drops SSE frames under backpressure when consumer stops reading and resumes when drained", async () => {
+    let seq = 0;
+    const handler = createSystemSSEHandler({
+      sampler: {
+        sample: vi.fn(async () => {
+          seq += 1;
+          return makeSnapshot(seq * 1000, seq * 5);
+        }),
+      },
+      intervalMs: 15,
+      heartbeatMs: 15,
+    });
+
+    const res = await handler(new Request("http://local/api/system/stream"));
+    // Wait several intervals without reading so desiredSize hits 0 and frames are dropped
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    expect(seq).toBeGreaterThanOrEqual(3);
+
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    // First read drains the single buffered initial chunk (seq=1)
+    const first = await reader.read();
+    expect(first.done).toBe(false);
+    expect(decoder.decode(first.value)).toContain('"timestamp":1000');
+
+    // Subsequent read receives a fresh post-drain snapshot (dropped intermediate frames aren't queued)
+    let nextText = "";
+    for (let i = 0; i < 3; i += 1) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      nextText = decoder.decode(chunk.value);
+      if (nextText.includes("event: snapshot")) break;
+    }
+    expect(nextText).toContain("event: snapshot");
+    expect(nextText).not.toContain('"timestamp":2000');
+    await reader.cancel();
+  });
+
+  it("isolates default GPU ENOENT caches per execFile and invalidates on backward clock jumps", async () => {
+    const missingExecA = vi
+      .fn<ExecFileLike>()
+      .mockRejectedValue(Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
+    const missingExecB = vi
+      .fn<ExecFileLike>()
+      .mockRejectedValue(Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
+
+    await probeGpus(missingExecA, 500_000);
+    expect(missingExecA).toHaveBeenCalledTimes(2);
+
+    // Distinct execFile function must not share missingExecA's default ENOENT cache
+    await probeGpus(missingExecB, 500_000);
+    expect(missingExecB).toHaveBeenCalledTimes(2);
+
+    // Backward clock jump exceeding TTL must invalidate stale cache entry
+    await probeGpus(missingExecA, 100_000);
+    expect(missingExecA).toHaveBeenCalledTimes(4);
   });
 });

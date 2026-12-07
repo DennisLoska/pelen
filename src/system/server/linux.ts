@@ -11,6 +11,7 @@ import {
   type LinuxMountEntry,
   type LinuxProcStatSample,
 } from "./linux-parsers.js";
+import { throwIfAborted } from "./os-utils.js";
 import type { StatFsResult } from "./types.js";
 
 export {
@@ -31,7 +32,7 @@ export interface LinuxProbeState {
 }
 
 export interface LinuxReaderDeps {
-  readFile: (path: string) => Promise<string>;
+  readFile: (path: string, signal?: AbortSignal) => Promise<string>;
   readdir: (path: string) => Promise<string[]>;
   statfs: (path: string) => Promise<StatFsResult>;
 }
@@ -58,21 +59,27 @@ function resolveDiskstatKey(
   stats: Record<string, LinuxDiskstatEntry>,
 ): string | undefined {
   const base = devicePath.replace(/^\/dev\//, "");
-  if (base in stats) return base;
+  if (Object.hasOwn(stats, base)) return base;
   const strippedNvme = base.replace(/p\d+$/, "");
-  if (strippedNvme in stats) return strippedNvme;
+  if (Object.hasOwn(stats, strippedNvme)) return strippedNvme;
   const strippedSd = base.replace(/\d+$/, "");
-  if (strippedSd in stats) return strippedSd;
+  if (Object.hasOwn(stats, strippedSd)) return strippedSd;
   return undefined;
 }
 
-export async function readLinuxThermalTempC(deps: LinuxReaderDeps): Promise<number | undefined> {
+export async function readLinuxThermalTempC(
+  deps: LinuxReaderDeps,
+  signal?: AbortSignal,
+): Promise<number | undefined> {
+  throwIfAborted(signal);
   let entries: string[];
   try {
     entries = await deps.readdir("/sys/class/thermal");
-  } catch {
+  } catch (err) {
+    if (signal?.aborted) throw signal.reason ?? err;
     return undefined;
   }
+  throwIfAborted(signal);
 
   const zones = entries.filter((name) => name.startsWith("thermal_zone"));
   let bestTemp: number | undefined;
@@ -80,12 +87,19 @@ export async function readLinuxThermalTempC(deps: LinuxReaderDeps): Promise<numb
 
   await Promise.all(
     zones.map(async (zone) => {
+      throwIfAborted(signal);
       try {
         const [rawTemp, rawType] = await Promise.all([
-          deps.readFile(`/sys/class/thermal/${zone}/temp`),
-          deps.readFile(`/sys/class/thermal/${zone}/type`).catch(() => ""),
+          deps.readFile(`/sys/class/thermal/${zone}/temp`, signal),
+          deps.readFile(`/sys/class/thermal/${zone}/type`, signal).catch((err) => {
+            if (signal?.aborted) throw signal.reason ?? err;
+            return "";
+          }),
         ]);
-        const rawNum = Number(rawTemp.trim());
+        throwIfAborted(signal);
+        const trimmedTemp = rawTemp.trim();
+        if (trimmedTemp.length === 0) return;
+        const rawNum = Number(trimmedTemp);
         if (!Number.isFinite(rawNum)) return;
         const tempC = Math.abs(rawNum) >= 1000 ? rawNum / 1000 : rawNum;
         if (tempC < -20 || tempC > 150) return;
@@ -96,17 +110,20 @@ export async function readLinuxThermalTempC(deps: LinuxReaderDeps): Promise<numb
           bestPriority = priority;
           bestTemp = Number(tempC.toFixed(1));
         }
-      } catch {
+      } catch (err) {
+        if (signal?.aborted) throw signal.reason ?? err;
         // Ignore unreadable thermal zones.
       }
     }),
   );
 
+  throwIfAborted(signal);
   return bestTemp;
 }
 
 export const defaultLinuxReaderDeps: LinuxReaderDeps = {
-  readFile: (path) => fsReadFile(path, "utf8"),
+  readFile: (path, signal) =>
+    fsReadFile(path, { encoding: "utf8", ...(signal !== undefined ? { signal } : {}) }),
   readdir: (path) => fsReaddir(path),
   statfs: async (path) => {
     const s = await fsStatfs(path);
@@ -123,23 +140,34 @@ export async function sampleLinux(
   deps: LinuxReaderDeps,
   state: LinuxProbeState,
   nowMs: number,
+  signal?: AbortSignal,
 ): Promise<{ cpu: CpuTelemetry; memory: MemoryTelemetry; disks: DiskTelemetry[] } | undefined> {
+  throwIfAborted(signal);
   let procStatRaw: string;
   let meminfoRaw: string;
   try {
     [procStatRaw, meminfoRaw] = await Promise.all([
-      deps.readFile("/proc/stat"),
-      deps.readFile("/proc/meminfo"),
+      deps.readFile("/proc/stat", signal),
+      deps.readFile("/proc/meminfo", signal),
     ]);
-  } catch {
+  } catch (err) {
+    if (signal?.aborted) throw signal.reason ?? err;
     return undefined;
   }
+  throwIfAborted(signal);
 
   const [diskstatsRaw, mountsRaw, temperatureC] = await Promise.all([
-    deps.readFile("/proc/diskstats").catch(() => ""),
-    deps.readFile("/proc/mounts").catch(() => ""),
-    readLinuxThermalTempC(deps),
+    deps.readFile("/proc/diskstats", signal).catch((err) => {
+      if (signal?.aborted) throw signal.reason ?? err;
+      return "";
+    }),
+    deps.readFile("/proc/mounts", signal).catch((err) => {
+      if (signal?.aborted) throw signal.reason ?? err;
+      return "";
+    }),
+    readLinuxThermalTempC(deps, signal),
   ]);
+  throwIfAborted(signal);
 
   const stat = parseLinuxProcStat(procStatRaw);
   const memory = parseLinuxMeminfo(meminfoRaw);
@@ -160,8 +188,10 @@ export async function sampleLinux(
   const disks: DiskTelemetry[] = [];
   await Promise.all(
     mounts.map(async (entry) => {
+      throwIfAborted(signal);
       try {
         const fs = await deps.statfs(entry.mount);
+        throwIfAborted(signal);
         const totalBytes = Math.max(0, fs.blocks * fs.bsize);
         if (totalBytes === 0) return;
         const availableBytes = Math.max(0, fs.bavail * fs.bsize);
@@ -194,12 +224,14 @@ export async function sampleLinux(
           ...(writeBytesPerSec !== undefined ? { writeBytesPerSec } : {}),
           ...(iops !== undefined ? { iops } : {}),
         });
-      } catch {
+      } catch (err) {
+        if (signal?.aborted) throw signal.reason ?? err;
         // Ignore mounts that cannot be statfs'd.
       }
     }),
   );
 
+  throwIfAborted(signal);
   disks.sort((a, b) => a.mount.localeCompare(b.mount));
   state.prevStat = stat;
   state.prevDiskstats = nextDiskstats;

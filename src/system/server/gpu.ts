@@ -1,5 +1,6 @@
 import { execFile as nodeExecFile } from "node:child_process";
 import type { GpuTelemetry } from "../index.js";
+import { throwIfAborted } from "./os-utils.js";
 import type { ExecFileLike, ExecFileOptions } from "./types.js";
 
 export const SAFE_EXEC_TIMEOUT_MS = 1500;
@@ -24,7 +25,32 @@ const ROCM_SMI_ARGS = [
   "--json",
 ] as const;
 
-const defaultEnoentCache = new Map<string, number>();
+const defaultEnoentCaches = new WeakMap<ExecFileLike, Map<string, number>>();
+
+function getDefaultEnoentCache(execFile: ExecFileLike): Map<string, number> {
+  let cache = defaultEnoentCaches.get(execFile);
+  if (cache === undefined) {
+    cache = new Map<string, number>();
+    defaultEnoentCaches.set(execFile, cache);
+  }
+  return cache;
+}
+
+export function isEnoentCacheHit(
+  negativeCache: Map<string, number>,
+  binary: string,
+  nowMs: number,
+): boolean {
+  const cachedUntil = negativeCache.get(binary);
+  if (cachedUntil === undefined) {
+    return false;
+  }
+  if (nowMs >= cachedUntil || cachedUntil - nowMs > ENOENT_CACHE_TTL_MS) {
+    negativeCache.delete(binary);
+    return false;
+  }
+  return true;
+}
 
 export function buildSafeExecOptions(signal?: AbortSignal): ExecFileOptions {
   return {
@@ -201,16 +227,20 @@ async function execWithNegativeCache(
   negativeCache: Map<string, number>,
   signal?: AbortSignal,
 ): Promise<string | undefined> {
-  const cachedUntil = negativeCache.get(binary);
-  if (cachedUntil !== undefined && nowMs < cachedUntil) {
+  throwIfAborted(signal);
+  if (isEnoentCacheHit(negativeCache, binary, nowMs)) {
     return undefined;
   }
 
   try {
     const { stdout } = await execFile(binary, args, buildSafeExecOptions(signal));
+    throwIfAborted(signal);
     negativeCache.delete(binary);
     return stdout;
   } catch (err) {
+    if (signal?.aborted) {
+      throw signal.reason ?? err;
+    }
     if (isEnoentError(err)) {
       negativeCache.set(binary, nowMs + ENOENT_CACHE_TTL_MS);
     }
@@ -225,13 +255,16 @@ async function execWithNegativeCache(
 export async function probeGpus(
   execFile: ExecFileLike = defaultExecFile,
   nowMs: number = Date.now(),
-  negativeCache: Map<string, number> = defaultEnoentCache,
+  negativeCache?: Map<string, number>,
   signal?: AbortSignal,
 ): Promise<GpuTelemetry[]> {
+  throwIfAborted(signal);
+  const cache = negativeCache ?? getDefaultEnoentCache(execFile);
   const [nvidiaOut, rocmOut] = await Promise.all([
-    execWithNegativeCache(execFile, "nvidia-smi", NVIDIA_SMI_ARGS, nowMs, negativeCache, signal),
-    execWithNegativeCache(execFile, "rocm-smi", ROCM_SMI_ARGS, nowMs, negativeCache, signal),
+    execWithNegativeCache(execFile, "nvidia-smi", NVIDIA_SMI_ARGS, nowMs, cache, signal),
+    execWithNegativeCache(execFile, "rocm-smi", ROCM_SMI_ARGS, nowMs, cache, signal),
   ]);
+  throwIfAborted(signal);
 
   const gpus: GpuTelemetry[] = [];
   if (nvidiaOut !== undefined) {
