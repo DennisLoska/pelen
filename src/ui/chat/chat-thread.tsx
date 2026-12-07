@@ -14,6 +14,10 @@ export interface ChatThreadProps {
   onRetry?: (id: string) => void;
   /** Forwarded to each {@link ChatMessage}. */
   renderContent?: ChatMessageProps["renderContent"];
+  /** Forwarded to each {@link ChatMessage} to show raw tool call pills inline. @default false */
+  showToolDetails?: boolean;
+  /** Live activity label forwarded to the currently streaming assistant {@link ChatMessage}. */
+  activityLabel?: string;
   /** Rendered when there are no messages. */
   emptyState?: JSX.Element;
   /** Additional classes merged onto the root element. */
@@ -32,6 +36,7 @@ function trackMessages(messages: UiMessage[]): void {
       if (part.type === "tool") {
         void part.status;
         void part.summary;
+        void part.activityLabel;
       } else if (part.type === "media") {
         void part.url;
       } else {
@@ -112,6 +117,10 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
                     message={message}
                     {...(props.onRetry ? { onRetry: props.onRetry } : {})}
                     {...(props.renderContent ? { renderContent: props.renderContent } : {})}
+                    {...(props.showToolDetails !== undefined ? { showToolDetails: props.showToolDetails } : {})}
+                    {...(message.role === "assistant" && message.status === "streaming" && props.activityLabel !== undefined
+                      ? { activityLabel: props.activityLabel }
+                      : {})}
                   />
                 )}
               </For>

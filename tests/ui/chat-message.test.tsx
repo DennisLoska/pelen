@@ -11,7 +11,7 @@ describe("ChatMessage", () => {
   });
   it("expands tool details and renders status icons", () => {
     const part = (status: "running" | "done" | "failed") => ({ type: "tool" as const, id: status, name: "search", args: { q: "x" }, status, summary: "Found it" });
-    const { unmount } = render(() => <ChatMessage message={msg("assistant", [part("running"), part("done"), part("failed")])} />);
+    const { unmount } = render(() => <ChatMessage message={msg("assistant", [part("running"), part("done"), part("failed")])} showToolDetails />);
     const pills = screen.getAllByRole("button", { name: /search/i }); expect(pills).toHaveLength(3); const pill = pills[0]!; expect(pill).toHaveAttribute("aria-expanded", "false"); fireEvent.click(pill); expect(screen.getByText(/"q": "x"/)).toBeInTheDocument(); expect(screen.getByText("Found it")).toBeInTheDocument(); expect(document.querySelector(".animate-spin")).toBeInTheDocument(); expect(document.querySelector(".text-destructive")).toBeInTheDocument(); expect(document.querySelector("svg")).toBeInTheDocument(); unmount();
   });
   it("copies text, offers retry for retryable errors, and allows custom text rendering", async () => {

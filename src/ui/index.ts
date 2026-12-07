@@ -167,6 +167,10 @@ export {
 export { Markdown, safeHref, type MarkdownProps } from "./chat/markdown.js";
 export { ToolCallPill, type ToolCallPillProps } from "./chat/tool-call-pill.js";
 export {
+  ChatActivityIndicator,
+  type ChatActivityIndicatorProps,
+} from "./chat/chat-activity-indicator.js";
+export {
   AttachmentStrip,
   formatBytes,
   type AttachmentStripProps,
@@ -178,6 +182,12 @@ export {
   type ChatComposerProps,
   type ComposerVoice,
 } from "./chat/chat-composer.js";
+export {
+  createVoiceRecorder,
+  type VoiceRecorder,
+  type VoiceRecorderOptions,
+  type VoiceRecorderState,
+} from "./chat/create-voice-recorder.js";
 export { ChatMessage, type ChatMessageProps } from "./chat/chat-message.js";
 export { ChatThread, type ChatThreadProps } from "./chat/chat-thread.js";
 export { ChatSessionList, type ChatSessionListProps } from "./chat/chat-session-list.js";

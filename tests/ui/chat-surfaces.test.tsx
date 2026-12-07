@@ -86,9 +86,8 @@ describe("ChatPanel", () => {
     expect(await screen.findByText("Got 1 files:")).toBeInTheDocument();
     expect(capturedRequests[0]).toEqual({
       content: "",
-      attachments: [{ id: "a-ready", name: "spec.png", mimeType: "image/png", size: 512 }],
+      attachments: [{ id: "a-ready", name: "spec.png", mimeType: "image/png", size: 512, url: "blob:http://localhost/spec" }],
     });
-    expect(capturedRequests[0]?.attachments?.[0]).not.toHaveProperty("url");
     expect(capturedRequests[0]?.attachments?.[0]).not.toHaveProperty("previewUrl");
 
     // Text + attachment submit
@@ -96,7 +95,7 @@ describe("ChatPanel", () => {
     expect(await screen.findByText("Got 1 files: inspect this")).toBeInTheDocument();
     expect(capturedRequests[1]).toEqual({
       content: "inspect this",
-      attachments: [{ id: "a-ready", name: "spec.png", mimeType: "image/png", size: 512 }],
+      attachments: [{ id: "a-ready", name: "spec.png", mimeType: "image/png", size: 512, url: "blob:http://localhost/spec" }],
     });
   });
 

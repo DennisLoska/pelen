@@ -1,0 +1,391 @@
+import { createSignal, getOwner, onCleanup, type Accessor } from "solid-js";
+
+/** Lifecycle state of {@link VoiceRecorder}. */
+export type VoiceRecorderState = "idle" | "recording" | "transcribing";
+
+/** Options for {@link createVoiceRecorder}. */
+export interface VoiceRecorderOptions {
+  /** Number of normalized amplitude bars sampled for the waveform. @default 16 */
+  barCount?: number;
+  /** Optional `MediaRecorder` MIME type hint when supported by the browser. */
+  mimeType?: string;
+  /** Called with the captured audio `Blob` after `stop()` finishes. */
+  onAudio?: (blob: Blob) => void | Promise<void>;
+  /** Called if microphone acquisition or recording fails. */
+  onError?: (error: unknown) => void;
+}
+
+/** Reactive browser voice recorder controller compatible with {@link ComposerVoice}. */
+export interface VoiceRecorder {
+  /** Current recorder state (`"idle"`, `"recording"`, or `"transcribing"`). */
+  state: Accessor<VoiceRecorderState>;
+  /** Elapsed recording time in milliseconds. */
+  elapsedMs: Accessor<number>;
+  /** Normalized live waveform bar levels in `[0, 1]`. */
+  levels: Accessor<readonly number[]>;
+  /** Starts capturing microphone audio (or simulated waveform fallback when media APIs are unavailable). */
+  start(): Promise<void>;
+  /** Stops recording, releases media resources, and resolves with the recorded audio `Blob` (or `null`). */
+  stop(): Promise<Blob | null>;
+  /** Cancels recording, discards captured audio, resets timer/levels, and releases resources. */
+  cancel(): void;
+  /** Convenience toggle: starts when idle, stops when recording. */
+  toggle(): Promise<void>;
+}
+
+const DEFAULT_BAR_COUNT = 16;
+const TICK_INTERVAL_MS = 100;
+
+function sampleSimulatedLevels(barCount: number, tick: number): number[] {
+  const phase = tick * 0.45;
+  return Array.from({ length: barCount }, (_, i) => {
+    const envelope = 0.4 + 0.6 * Math.sin(((i + 0.5) / barCount) * Math.PI);
+    const wave = 0.5 + 0.5 * Math.sin(i * 0.75 + phase);
+    return Number(Math.min(1, Math.max(0.08, (0.15 + 0.85 * wave) * envelope)).toFixed(3));
+  });
+}
+
+function sampleAnalyserLevels(analyser: AnalyserNode, buffer: Uint8Array, barCount: number): number[] {
+  analyser.getByteFrequencyData(buffer as Uint8Array<ArrayBuffer>);
+  const binCount = buffer.length;
+  if (binCount === 0) {
+    return Array.from({ length: barCount }, () => 0);
+  }
+  const stride = Math.max(1, Math.floor(binCount / barCount));
+  const out: number[] = [];
+  for (let i = 0; i < barCount; i += 1) {
+    const start = Math.min(binCount - 1, i * stride);
+    const end = Math.min(binCount, start + stride);
+    let sum = 0;
+    for (let j = start; j < end; j += 1) {
+      sum += buffer[j] ?? 0;
+    }
+    const avg = end > start ? sum / ((end - start) * 255) : 0;
+    out.push(Number(Math.min(1, Math.max(0, avg)).toFixed(3)));
+  }
+  return out;
+}
+
+function getAudioContextConstructor(): (typeof AudioContext) | undefined {
+  const g = globalThis as {
+    AudioContext?: typeof AudioContext;
+    webkitAudioContext?: typeof AudioContext;
+  };
+  return typeof g.AudioContext === "function"
+    ? g.AudioContext
+    : typeof g.webkitAudioContext === "function"
+      ? g.webkitAudioContext
+      : undefined;
+}
+
+/**
+ * Creates a reactive voice recorder wrapping `MediaRecorder` + `AudioContext`/`AnalyserNode`
+ * + `requestAnimationFrame` level sampling, with a clean simulated-waveform fallback when
+ * browser media APIs are unavailable. Automatically cleans up tracks, audio context, timers,
+ * and animation frames on `stop()`, `cancel()`, and Solid `onCleanup`.
+ */
+export function createVoiceRecorder(opts: VoiceRecorderOptions = {}): VoiceRecorder {
+  const barCount = Math.max(1, Math.trunc(opts.barCount ?? DEFAULT_BAR_COUNT));
+
+  const [state, setState] = createSignal<VoiceRecorderState>("idle");
+  const [elapsedMs, setElapsedMs] = createSignal(0);
+  const [levels, setLevels] = createSignal<readonly number[]>([]);
+
+  let sessionToken = 0;
+  let disposed = false;
+  let starting = false;
+  let startedAt = 0;
+  let simulatedTick = 0;
+  let stream: MediaStream | undefined;
+  let audioCtx: AudioContext | undefined;
+  let sourceNode: MediaStreamAudioSourceNode | undefined;
+  let mediaRecorder: MediaRecorder | undefined;
+  let chunks: Blob[] = [];
+  let elapsedTimer: ReturnType<typeof setInterval> | undefined;
+  let rafId: number | undefined;
+  let resolvePendingStop: (() => void) | undefined;
+
+  const stopTracks = (target: MediaStream | undefined): void => {
+    if (!target) {
+      return;
+    }
+    try {
+      for (const track of target.getTracks()) {
+        try {
+          track.stop();
+        } catch {
+          // Ignore track stop errors during teardown.
+        }
+      }
+    } catch {
+      // Ignore getTracks errors on synthetic streams.
+    }
+  };
+
+  const cleanupMediaResources = (): void => {
+    if (elapsedTimer !== undefined) {
+      clearInterval(elapsedTimer);
+      elapsedTimer = undefined;
+    }
+    if (rafId !== undefined && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(rafId);
+      rafId = undefined;
+    }
+    if (sourceNode) {
+      try {
+        sourceNode.disconnect();
+      } catch {
+        // Ignore disconnect errors during teardown.
+      }
+      sourceNode = undefined;
+    }
+    if (audioCtx) {
+      try {
+        const res = audioCtx.close();
+        if (res && typeof res.catch === "function") {
+          res.catch(() => undefined);
+        }
+      } catch {
+        // Ignore AudioContext close errors during teardown.
+      }
+      audioCtx = undefined;
+    }
+    stopTracks(stream);
+    stream = undefined;
+    mediaRecorder = undefined;
+  };
+
+  const startSimulatedMode = (token: number): void => {
+    startedAt = Date.now();
+    simulatedTick = 0;
+    setElapsedMs(0);
+    setLevels(sampleSimulatedLevels(barCount, simulatedTick));
+    setState("recording");
+
+    elapsedTimer = setInterval(() => {
+      if (disposed || token !== sessionToken) {
+        return;
+      }
+      simulatedTick += 1;
+      setElapsedMs(Math.max(0, Date.now() - startedAt));
+      setLevels(sampleSimulatedLevels(barCount, simulatedTick));
+    }, TICK_INTERVAL_MS);
+  };
+
+  const start = async (): Promise<void> => {
+    if (disposed || starting || state() !== "idle") {
+      return;
+    }
+    starting = true;
+    const token = ++sessionToken;
+    chunks = [];
+
+    const hasMediaRecorder = typeof globalThis.MediaRecorder === "function";
+    const getUserMedia =
+      typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getUserMedia === "function"
+        ? navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+        : undefined;
+
+    if (!hasMediaRecorder || !getUserMedia) {
+      starting = false;
+      startSimulatedMode(token);
+      return;
+    }
+
+    try {
+      const acquired = await getUserMedia({ audio: true });
+      if (disposed || token !== sessionToken) {
+        stopTracks(acquired);
+        return;
+      }
+      stream = acquired;
+
+      const RecorderCtor = globalThis.MediaRecorder;
+      const recorderOptions =
+        opts.mimeType &&
+        typeof RecorderCtor.isTypeSupported === "function" &&
+        RecorderCtor.isTypeSupported(opts.mimeType)
+          ? { mimeType: opts.mimeType }
+          : undefined;
+      const recorder = recorderOptions
+        ? new RecorderCtor(acquired, recorderOptions)
+        : new RecorderCtor(acquired);
+
+      recorder.ondataavailable = (ev: BlobEvent) => {
+        if (ev.data && ev.data.size > 0) {
+          chunks.push(ev.data);
+        }
+      };
+      mediaRecorder = recorder;
+
+      const AudioCtxCtor = getAudioContextConstructor();
+      let analyser: AnalyserNode | undefined;
+      let freqBuffer: Uint8Array | undefined;
+      if (AudioCtxCtor) {
+        try {
+          audioCtx = new AudioCtxCtor();
+          sourceNode = audioCtx.createMediaStreamSource(acquired);
+          analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 256;
+          sourceNode.connect(analyser);
+          freqBuffer = new Uint8Array(analyser.frequencyBinCount);
+        } catch {
+          analyser = undefined;
+          freqBuffer = undefined;
+        }
+      }
+
+      startedAt = Date.now();
+      simulatedTick = 0;
+      setElapsedMs(0);
+      setLevels(
+        analyser && freqBuffer
+          ? sampleAnalyserLevels(analyser, freqBuffer, barCount)
+          : sampleSimulatedLevels(barCount, 0),
+      );
+      recorder.start();
+      setState("recording");
+
+      elapsedTimer = setInterval(() => {
+        if (disposed || token !== sessionToken) {
+          return;
+        }
+        setElapsedMs(Math.max(0, Date.now() - startedAt));
+        if (!analyser || !freqBuffer) {
+          simulatedTick += 1;
+          setLevels(sampleSimulatedLevels(barCount, simulatedTick));
+        }
+      }, TICK_INTERVAL_MS);
+
+      if (analyser && freqBuffer && typeof requestAnimationFrame === "function") {
+        const activeAnalyser = analyser;
+        const activeBuffer = freqBuffer;
+        const sampleFrame = (): void => {
+          if (disposed || token !== sessionToken) {
+            return;
+          }
+          setLevels(sampleAnalyserLevels(activeAnalyser, activeBuffer, barCount));
+          rafId = requestAnimationFrame(sampleFrame);
+        };
+        rafId = requestAnimationFrame(sampleFrame);
+      }
+    } catch (error) {
+      cleanupMediaResources();
+      if (!disposed && token === sessionToken) {
+        setState("idle");
+        setElapsedMs(0);
+        setLevels([]);
+      }
+      opts.onError?.(error);
+    } finally {
+      starting = false;
+    }
+  };
+
+  const stop = async (): Promise<Blob | null> => {
+    if (state() !== "recording") {
+      return null;
+    }
+    const token = sessionToken;
+    const activeRecorder = mediaRecorder;
+    let blob: Blob | null = null;
+
+    if (activeRecorder && activeRecorder.state !== "inactive") {
+      await new Promise<void>((resolve) => {
+        const finish = (): void => {
+          resolvePendingStop = undefined;
+          resolve();
+        };
+        resolvePendingStop = finish;
+        activeRecorder.onstop = finish;
+        try {
+          activeRecorder.stop();
+        } catch {
+          finish();
+        }
+      });
+      if (chunks.length > 0) {
+        blob = new Blob(chunks, {
+          type: chunks[0]?.type || opts.mimeType || "audio/webm",
+        });
+      }
+    }
+
+    chunks = [];
+    cleanupMediaResources();
+
+    if (disposed || token !== sessionToken) {
+      return null;
+    }
+
+    if (blob !== null && opts.onAudio) {
+      setState("transcribing");
+      try {
+        await opts.onAudio(blob);
+      } catch (error) {
+        opts.onError?.(error);
+      } finally {
+        if (!disposed && token === sessionToken) {
+          setState("idle");
+          setElapsedMs(0);
+          setLevels([]);
+        }
+      }
+      return blob;
+    }
+
+    setState("idle");
+    setElapsedMs(0);
+    setLevels([]);
+    return blob;
+  };
+
+  const cancel = (): void => {
+    sessionToken += 1;
+    const activeRecorder = mediaRecorder;
+    if (activeRecorder) {
+      activeRecorder.ondataavailable = null;
+      activeRecorder.onstop = null;
+      if (activeRecorder.state !== "inactive") {
+        try {
+          activeRecorder.stop();
+        } catch {
+          // Ignore stop errors during cancel.
+        }
+      }
+    }
+    const finishPendingStop = resolvePendingStop;
+    resolvePendingStop = undefined;
+    finishPendingStop?.();
+    chunks = [];
+    cleanupMediaResources();
+    setState("idle");
+    setElapsedMs(0);
+    setLevels([]);
+  };
+
+  const toggle = async (): Promise<void> => {
+    if (state() === "recording") {
+      await stop();
+    } else if (state() === "idle") {
+      await start();
+    }
+  };
+
+  if (getOwner()) {
+    onCleanup(() => {
+      disposed = true;
+      cancel();
+    });
+  }
+
+  return {
+    state,
+    elapsedMs,
+    levels,
+    start,
+    stop,
+    cancel,
+    toggle,
+  };
+}

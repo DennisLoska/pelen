@@ -1,5 +1,5 @@
 import { children, createMemo, For, Show, type JSX } from "solid-js";
-import type { ChatAttachmentRef } from "../../chat/index.js";
+import { safeMediaUrl, type ChatAttachmentRef } from "../../chat/index.js";
 import { cn } from "../cn.js";
 import { ChatComposer, type ChatComposerProps } from "./chat-composer.js";
 import type { ChatMessageProps } from "./chat-message.js";
@@ -34,6 +34,8 @@ export interface ChatPanelProps {
   onSend?: (text: string, attachments?: ChatAttachmentRef[]) => void | Promise<void>;
   /** Custom message content renderer forwarded to each message. */
   renderContent?: ChatMessageProps["renderContent"];
+  /** Forwarded to {@link ChatThread} to show raw tool call cards inline. @default false */
+  showToolDetails?: boolean;
   /** Additional classes merged onto the root element. */
   class?: string;
 }
@@ -56,6 +58,10 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
   const hasSuggestions = (): boolean => (props.suggestions?.length ?? 0) > 0;
   const statusLabel = (): string | undefined =>
     streaming() ? chat().statusLabel() || undefined : undefined;
+  const activityLabel = (): string | undefined =>
+    streaming() ? chat().activityLabel?.() || chat().statusLabel() || undefined : undefined;
+  const hasStreamingAssistant = (): boolean =>
+    chat().messages().some((m) => m.role === "assistant" && m.status === "streaming");
 
   const header = children(() => props.header);
   const title = children(() => (header() != null ? undefined : props.title));
@@ -74,15 +80,15 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
           <ul aria-label="Suggestions" class="flex flex-wrap justify-center gap-2">
             <For each={props.suggestions}>
               {(suggestion) => (
-              <li>
-                <button
-                  type="button"
-                  onClick={() => handleSend(suggestion)}
-                  class="rounded-full border border-border bg-background px-3 py-1.5 text-sm text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {suggestion}
-                </button>
-              </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => handleSend(suggestion)}
+                    class="rounded-full border border-border bg-background px-3 py-1.5 text-sm text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {suggestion}
+                  </button>
+                </li>
               )}
             </For>
           </ul>
@@ -94,7 +100,23 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
   const readyAttachmentRefs = (): ChatAttachmentRef[] =>
     (props.composer?.attachments ?? [])
       .filter((attachment) => attachment.status === "ready")
-      .map(({ id, name, mimeType, size }) => ({ id, name, mimeType, size }));
+      .map((attachment) => {
+        const rawUrl = attachment.url ?? attachment.previewUrl ?? "";
+        const safeUrl =
+          rawUrl.length > 0
+            ? safeMediaUrl(rawUrl, {
+                allowBlob: true,
+                allowDataImage: attachment.mimeType.startsWith("image/"),
+              }) ?? undefined
+            : undefined;
+        return {
+          id: attachment.id,
+          name: attachment.name,
+          mimeType: attachment.mimeType,
+          size: attachment.size,
+          ...(safeUrl !== undefined ? { url: safeUrl } : {}),
+        };
+      });
 
   const handleSend = (text: string): void => {
     const refs = readyAttachmentRefs();
@@ -129,10 +151,12 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
         messages={chat().messages()}
         streaming={streaming()}
         onRetry={(id) => void chat().retry(id)}
-        renderContent={props.renderContent}
+        {...(props.renderContent ? { renderContent: props.renderContent } : {})}
+        {...(props.showToolDetails !== undefined ? { showToolDetails: props.showToolDetails } : {})}
+        {...(activityLabel() !== undefined ? { activityLabel: activityLabel() } : {})}
         emptyState={emptyContent()}
       />
-      <Show when={statusLabel()}>
+      <Show when={!hasStreamingAssistant() ? statusLabel() : undefined}>
         {(label) => (
           <p role="status" class="shrink-0 px-4 pb-1 text-xs text-muted-foreground">
             {label()}
