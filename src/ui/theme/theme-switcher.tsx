@@ -26,12 +26,24 @@ const THEME_OPTIONS: readonly ThemeOption[] = [
   ...THEMES,
 ];
 
+/** Presentation mode for {@link ThemeSwitcher}. */
+export type ThemeSwitcherMode = "auto" | "popover" | "sheet" | "inline";
+
 /** Props for {@link ThemeSwitcher}. */
 export interface ThemeSwitcherProps {
-  /** Additional classes merged onto both desktop and mobile trigger buttons. */
+  /** Additional classes merged onto the trigger button(s) or inline wrapper. */
   class?: string;
   /** Horizontal alignment of the desktop popover relative to its trigger. @default "end" */
   align?: "start" | "end";
+  /**
+   * Presentation mode:
+   * - `"auto"` (default): desktop popover + mobile bottom sheet
+   * - `"popover"`: popover trigger only
+   * - `"sheet"`: bottom sheet trigger only
+   * - `"inline"`: renders the theme radiogroup directly in place (e.g. inside a mobile drawer)
+   * @default "auto"
+   */
+  mode?: ThemeSwitcherMode;
 }
 
 function ThemeRadioGroup(props: {
@@ -116,9 +128,10 @@ function ThemeRadioGroup(props: {
   );
 }
 
-/** Responsive theme selector using a desktop {@link Popover} and a mobile bottom {@link Sheet}. */
+/** Responsive theme selector using a desktop {@link Popover}, mobile bottom {@link Sheet}, or inline radiogroup. */
 export function ThemeSwitcher(props: ThemeSwitcherProps): JSX.Element {
   const theme = createTheme();
+  const mode = (): ThemeSwitcherMode => props.mode ?? "auto";
 
   const renderIcon = (): JSX.Element => (
     <Switch fallback={<IconMoon size={16} />}>
@@ -131,50 +144,71 @@ export function ThemeSwitcher(props: ThemeSwitcherProps): JSX.Element {
     </Switch>
   );
 
-  return (
-    <>
-      <Popover placement={props.align === "start" ? "bottom-start" : "bottom-end"}>
-        <PopoverTrigger
-          aria-label="Change theme"
-          class={cn(
-            buttonVariants({ variant: "ghost", size: "icon" }),
-            "hidden md:inline-flex",
-            props.class,
-          )}
-        >
-          {renderIcon()}
-        </PopoverTrigger>
-        <PopoverContent aria-label="Theme" class="w-56 p-2">
-          <div class="max-h-80 overflow-y-auto pr-0.5">
-            <ThemeRadioGroup
-              preference={theme.preference}
-              onSelect={(next) => theme.setPreference(next)}
-            />
-          </div>
-        </PopoverContent>
-      </Popover>
+  const renderPopover = (responsive: boolean): JSX.Element => (
+    <Popover placement={props.align === "start" ? "bottom-start" : "bottom-end"}>
+      <PopoverTrigger
+        aria-label="Change theme"
+        class={cn(
+          buttonVariants({ variant: "ghost", size: "icon" }),
+          responsive ? "hidden md:inline-flex" : "inline-flex",
+          props.class,
+        )}
+      >
+        {renderIcon()}
+      </PopoverTrigger>
+      <PopoverContent aria-label="Theme" class="w-56 p-2">
+        <div class="max-h-80 overflow-y-auto pr-0.5">
+          <ThemeRadioGroup
+            preference={theme.preference}
+            onSelect={(next) => theme.setPreference(next)}
+          />
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
 
-      <Sheet>
-        <SheetTrigger
-          aria-label="Select theme"
-          class={cn(
-            buttonVariants({ variant: "ghost", size: "icon" }),
-            "inline-flex md:hidden",
-            props.class,
-          )}
-        >
-          {renderIcon()}
-        </SheetTrigger>
-        <SheetContent side="bottom">
-          <SheetTitle class="mb-3">Theme</SheetTitle>
-          <div class="max-h-[60vh] overflow-y-auto pr-0.5">
-            <ThemeRadioGroup
-              preference={theme.preference}
-              onSelect={(next) => theme.setPreference(next)}
-            />
-          </div>
-        </SheetContent>
-      </Sheet>
-    </>
+  const renderSheet = (responsive: boolean): JSX.Element => (
+    <Sheet>
+      <SheetTrigger
+        aria-label="Select theme"
+        class={cn(
+          buttonVariants({ variant: "ghost", size: "icon" }),
+          responsive ? "inline-flex md:hidden" : "inline-flex",
+          props.class,
+        )}
+      >
+        {renderIcon()}
+      </SheetTrigger>
+      <SheetContent side="bottom">
+        <SheetTitle class="mb-3">Theme</SheetTitle>
+        <div class="max-h-[60vh] overflow-y-auto pr-0.5">
+          <ThemeRadioGroup
+            preference={theme.preference}
+            onSelect={(next) => theme.setPreference(next)}
+          />
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+
+  return (
+    <Switch>
+      <Match when={mode() === "inline"}>
+        <div class={cn("max-h-80 overflow-y-auto pr-0.5", props.class)}>
+          <ThemeRadioGroup
+            preference={theme.preference}
+            onSelect={(next) => theme.setPreference(next)}
+          />
+        </div>
+      </Match>
+      <Match when={mode() === "popover"}>{renderPopover(false)}</Match>
+      <Match when={mode() === "sheet"}>{renderSheet(false)}</Match>
+      <Match when={mode() === "auto"}>
+        <>
+          {renderPopover(true)}
+          {renderSheet(true)}
+        </>
+      </Match>
+    </Switch>
   );
 }

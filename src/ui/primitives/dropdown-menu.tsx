@@ -2,8 +2,9 @@ import {
   DropdownMenu as KobalteDropdownMenu,
   type DropdownMenuRootProps,
 } from "@kobalte/core/dropdown-menu";
-import { splitProps, type JSX } from "solid-js";
+import { Show, splitProps, type JSX } from "solid-js";
 import { cn } from "../cn.js";
+import { IconCheck } from "../icons.js";
 
 /** Props for {@link DropdownMenu}. */
 export interface DropdownMenuProps {
@@ -62,13 +63,15 @@ export function DropdownMenuContent(props: DropdownMenuContentProps): JSX.Elemen
   const [local, rest] = splitProps(props, ["class"]);
   return (
     <KobalteDropdownMenu.Portal>
-      <KobalteDropdownMenu.Content
-        class={cn(
-          "z-50 min-w-40 overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md outline-none",
-          local.class,
-        )}
-        {...rest}
-      />
+      <div role="region" aria-label="Menu">
+        <KobalteDropdownMenu.Content
+          class={cn(
+            "z-50 min-w-40 overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md outline-none [transform-origin:var(--kb-popper-content-transform-origin)] data-[expanded]:animate-[pelen-pop-in_150ms_var(--ease-out-expo)] data-[closed]:animate-[pelen-pop-out_120ms_ease-in_forwards]",
+            local.class,
+          )}
+          {...rest}
+        />
+      </div>
     </KobalteDropdownMenu.Portal>
   );
 }
@@ -81,8 +84,12 @@ export interface DropdownMenuItemProps {
   disabled?: boolean;
   /** Closes the menu after selection when `true`. @default true */
   closeOnSelect?: boolean;
-  /** Applies destructive text styling when `true`. @default false */
+  /** Applies destructive text and hover tint styling when `true`. @default false */
   destructive?: boolean;
+  /** Optional leading icon rendered before the label. */
+  icon?: JSX.Element;
+  /** Optional right-aligned keyboard shortcut hint. */
+  shortcut?: string;
   /** Additional classes merged onto the menu item. */
   class?: string;
   /** Menu item label and optional icon or shortcut. */
@@ -91,14 +98,158 @@ export interface DropdownMenuItemProps {
 
 /** Interactive action row rendered inside {@link DropdownMenuContent}. */
 export function DropdownMenuItem(props: DropdownMenuItemProps): JSX.Element {
-  const [local, rest] = splitProps(props, ["destructive", "class"]);
+  const [local, rest] = splitProps(props, ["destructive", "icon", "shortcut", "class", "children"]);
   return (
     <KobalteDropdownMenu.Item
       class={cn(
-        "relative flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
-        local.destructive && "text-destructive data-[highlighted]:text-destructive",
+        "relative flex cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+        local.destructive &&
+          "text-destructive data-[highlighted]:bg-destructive/12 data-[highlighted]:text-destructive",
         local.class,
       )}
+      {...rest}
+    >
+      <Show when={local.icon}>
+        <span class="inline-flex shrink-0 items-center text-current">{local.icon}</span>
+      </Show>
+      <span class="flex-1 truncate">{local.children}</span>
+      <Show when={local.shortcut}>
+        <span class="ml-auto pl-4 font-mono text-xs tracking-widest text-muted-foreground">
+          {local.shortcut}
+        </span>
+      </Show>
+    </KobalteDropdownMenu.Item>
+  );
+}
+
+/** Props for {@link DropdownMenuCheckboxItem}. */
+export interface DropdownMenuCheckboxItemProps {
+  /** Controlled checked state. */
+  checked?: boolean;
+  /** Initial checked state in uncontrolled mode. */
+  defaultChecked?: boolean;
+  /** Renders an indeterminate checkbox state when `true`. */
+  indeterminate?: boolean;
+  /** Called when the checked state toggles. */
+  onChange?: (checked: boolean) => void;
+  /** Prevents toggling this item when `true`. @default false */
+  disabled?: boolean;
+  /** Closes the menu after toggling when `true`. @default true */
+  closeOnSelect?: boolean;
+  /** Additional classes merged onto the checkbox menu item. */
+  class?: string;
+  /** Checkbox item label content. */
+  children?: JSX.Element;
+}
+
+/** Toggleable checkbox item rendered inside {@link DropdownMenuContent}. */
+export function DropdownMenuCheckboxItem(props: DropdownMenuCheckboxItemProps): JSX.Element {
+  const [local, rest] = splitProps(props, ["closeOnSelect", "class", "children"]);
+  return (
+    <KobalteDropdownMenu.CheckboxItem
+      closeOnSelect={local.closeOnSelect ?? true}
+      class={cn(
+        "relative flex cursor-pointer select-none items-center gap-2 rounded-sm py-1.5 pl-2 pr-2 text-sm outline-none transition-colors data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+        local.class,
+      )}
+      {...rest}
+    >
+      <span class="inline-flex size-4 shrink-0 items-center justify-center">
+        <KobalteDropdownMenu.ItemIndicator>
+          <IconCheck size={14} class="text-primary" />
+        </KobalteDropdownMenu.ItemIndicator>
+      </span>
+      <span class="flex-1 truncate">{local.children}</span>
+    </KobalteDropdownMenu.CheckboxItem>
+  );
+}
+
+/** Props for {@link DropdownMenuRadioGroup}. */
+export interface DropdownMenuRadioGroupProps {
+  /** Controlled selected radio item value. */
+  value?: string;
+  /** Initial selected radio item value in uncontrolled mode. */
+  defaultValue?: string;
+  /** Called when the selected radio item changes. */
+  onChange?: (value: string) => void;
+  /** Disables all radio items in the group when `true`. */
+  disabled?: boolean;
+  /** Additional classes merged onto the radio group container. */
+  class?: string;
+  /** {@link DropdownMenuRadioItem} children. */
+  children?: JSX.Element;
+}
+
+/** Single-selection radio group inside {@link DropdownMenuContent}. */
+export function DropdownMenuRadioGroup(props: DropdownMenuRadioGroupProps): JSX.Element {
+  const [local, rest] = splitProps(props, ["class"]);
+  return <KobalteDropdownMenu.RadioGroup class={cn(local.class)} {...rest} />;
+}
+
+/** Props for {@link DropdownMenuRadioItem}. */
+export interface DropdownMenuRadioItemProps {
+  /** Unique option value within its parent {@link DropdownMenuRadioGroup}. */
+  value: string;
+  /** Prevents selecting this item when `true`. @default false */
+  disabled?: boolean;
+  /** Closes the menu after selection when `true`. @default true */
+  closeOnSelect?: boolean;
+  /** Additional classes merged onto the radio menu item. */
+  class?: string;
+  /** Radio item label content. */
+  children?: JSX.Element;
+}
+
+/** Selectable radio option rendered inside {@link DropdownMenuRadioGroup}. */
+export function DropdownMenuRadioItem(props: DropdownMenuRadioItemProps): JSX.Element {
+  const [local, rest] = splitProps(props, ["closeOnSelect", "class", "children"]);
+  return (
+    <KobalteDropdownMenu.RadioItem
+      closeOnSelect={local.closeOnSelect ?? true}
+      class={cn(
+        "relative flex cursor-pointer select-none items-center gap-2 rounded-sm py-1.5 pl-2 pr-2 text-sm outline-none transition-colors data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+        local.class,
+      )}
+      {...rest}
+    >
+      <span class="inline-flex size-4 shrink-0 items-center justify-center">
+        <KobalteDropdownMenu.ItemIndicator>
+          <span class="size-1.5 rounded-full bg-primary" />
+        </KobalteDropdownMenu.ItemIndicator>
+      </span>
+      <span class="flex-1 truncate">{local.children}</span>
+    </KobalteDropdownMenu.RadioItem>
+  );
+}
+
+/** Props for {@link DropdownMenuGroup}. */
+export interface DropdownMenuGroupProps {
+  /** Additional classes merged onto the group container. */
+  class?: string;
+  /** Grouped menu items and optional {@link DropdownMenuGroupLabel}. */
+  children?: JSX.Element;
+}
+
+/** Semantic grouping container for related items inside {@link DropdownMenuContent}. */
+export function DropdownMenuGroup(props: DropdownMenuGroupProps): JSX.Element {
+  const [local, rest] = splitProps(props, ["class"]);
+  return <KobalteDropdownMenu.Group class={cn(local.class)} {...rest} />;
+}
+
+/** Props for {@link DropdownMenuGroupLabel}. */
+export interface DropdownMenuGroupLabelProps {
+  /** Additional classes merged onto the group label. */
+  class?: string;
+  /** Accessible group heading text. */
+  children?: JSX.Element;
+}
+
+/** Accessible label describing a {@link DropdownMenuGroup}. */
+export function DropdownMenuGroupLabel(props: DropdownMenuGroupLabelProps): JSX.Element {
+  const [local, rest] = splitProps(props, ["class"]);
+  return (
+    <KobalteDropdownMenu.GroupLabel
+      class={cn("px-2 py-1.5 text-xs font-semibold text-muted-foreground", local.class)}
       {...rest}
     />
   );

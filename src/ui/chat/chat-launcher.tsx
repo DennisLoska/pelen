@@ -16,6 +16,11 @@ export interface ChatLauncherProps {
   class?: string;
 }
 
+const LAUNCHER_INSET_PROP = "--pelen-launcher-inset";
+const LAUNCHER_INSET_VALUE = "4rem";
+
+let visibleLauncherCount = 0;
+
 /**
  * Floating round button in the bottom-right corner that opens the chat.
  * It hides while the chat is open and takes focus back when the chat closes.
@@ -27,6 +32,22 @@ export function ChatLauncher(props: ChatLauncherProps): JSX.Element {
     disposed = true;
   });
 
+  const isVisible = (): boolean => !props.open && !props.hidden;
+
+  createEffect(() => {
+    if (!isVisible() || typeof document === "undefined") {
+      return;
+    }
+    visibleLauncherCount += 1;
+    document.documentElement.style.setProperty(LAUNCHER_INSET_PROP, LAUNCHER_INSET_VALUE);
+    onCleanup(() => {
+      visibleLauncherCount = Math.max(0, visibleLauncherCount - 1);
+      if (visibleLauncherCount === 0) {
+        document.documentElement.style.removeProperty(LAUNCHER_INSET_PROP);
+      }
+    });
+  });
+
   // Created once and re-inserted, so focus returns to the same element the user pressed.
   const button = (
     <button
@@ -35,8 +56,8 @@ export function ChatLauncher(props: ChatLauncherProps): JSX.Element {
       aria-label={props.label ?? "Open assistant"}
       onClick={() => props.onOpen()}
       class={cn(
-        "fixed right-4 bottom-4 z-40 inline-flex size-12 items-center justify-center rounded-full shadow-lg",
-        "bg-primary text-primary-foreground transition-transform hover:scale-105 hover:bg-primary/90",
+        "fixed right-4 bottom-4 z-40 inline-flex size-12 cursor-pointer items-center justify-center rounded-full shadow-lg",
+        "bg-primary text-primary-foreground transition-transform hover:scale-105 hover:bg-primary/90 active:scale-95",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
         props.class,
       )}
@@ -60,5 +81,5 @@ export function ChatLauncher(props: ChatLauncherProps): JSX.Element {
     ),
   );
 
-  return <Show when={!props.open && !props.hidden}>{button}</Show>;
+  return <Show when={isVisible()}>{button}</Show>;
 }

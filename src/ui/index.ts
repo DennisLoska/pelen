@@ -1,7 +1,11 @@
 export { cn, type ClassValue } from "./cn.js";
 export * from "./icons.js";
 export { createTheme, type ThemeController } from "./theme/create-theme.js";
-export { ThemeSwitcher, type ThemeSwitcherProps } from "./theme/theme-switcher.js";
+export {
+  ThemeSwitcher,
+  type ThemeSwitcherMode,
+  type ThemeSwitcherProps,
+} from "./theme/theme-switcher.js";
 export { Alert, AlertDescription, AlertTitle } from "./primitives/alert.js";
 export type { AlertDescriptionProps, AlertProps, AlertTitleProps } from "./primitives/alert.js";
 export { Badge, badgeVariants, type BadgeProps } from "./primitives/badge.js";
@@ -43,23 +47,37 @@ export type {
 } from "./primitives/dialog.js";
 export {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuGroupLabel,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "./primitives/dropdown-menu.js";
 export type {
+  DropdownMenuCheckboxItemProps,
   DropdownMenuContentProps,
+  DropdownMenuGroupLabelProps,
+  DropdownMenuGroupProps,
   DropdownMenuItemProps,
   DropdownMenuLabelProps,
   DropdownMenuProps,
+  DropdownMenuRadioGroupProps,
+  DropdownMenuRadioItemProps,
   DropdownMenuSeparatorProps,
   DropdownMenuTriggerProps,
 } from "./primitives/dropdown-menu.js";
 export { EmptyState, type EmptyStateProps } from "./primitives/empty-state.js";
 export { Field, type FieldProps, type FieldRenderProps } from "./primitives/field.js";
-export { IconButton, type IconButtonProps } from "./primitives/icon-button.js";
+export {
+  IconButton,
+  type IconButtonProps,
+  type IconButtonSize,
+} from "./primitives/icon-button.js";
 export { Input, type InputProps } from "./primitives/input.js";
 export { Kbd, type KbdProps } from "./primitives/kbd.js";
 export { Label, type LabelProps } from "./primitives/label.js";
@@ -117,6 +135,7 @@ export { Textarea, type TextareaProps } from "./primitives/textarea.js";
 export {
   toast,
   Toaster,
+  type ToasterPlacement,
   type ToasterProps,
   type ToastFn,
   type ToastOptions,

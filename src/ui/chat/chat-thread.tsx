@@ -1,6 +1,7 @@
 import { children, createEffect, createSignal, For, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import type { UiMessage } from "../../chat/index.js";
 import { cn } from "../cn.js";
+import { IconArrowDown } from "../icons.js";
 import { ChatMessage, type ChatMessageProps } from "./chat-message.js";
 
 /** Props for {@link ChatThread}. */
@@ -125,9 +126,10 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
             scrollToBottom();
             setStick(true);
           }}
-          class="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-secondary px-3 py-1 text-xs text-secondary-foreground shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          class="absolute bottom-3 left-1/2 inline-flex -translate-x-1/2 cursor-pointer items-center gap-1.5 rounded-full bg-secondary px-3 py-1 text-xs text-secondary-foreground shadow transition-colors hover:bg-secondary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          Jump to latest
+          <IconArrowDown size={14} />
+          <span>Jump to latest</span>
         </button>
       </Show>
     </div>

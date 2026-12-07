@@ -14,7 +14,7 @@ import { cn } from "../cn.js";
 import { IconMenu } from "../icons.js";
 import { buttonVariants } from "../primitives/button.js";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "../primitives/sheet.js";
-import { ThemeSwitcher } from "../theme/theme-switcher.js";
+import { ThemeSwitcher, type ThemeSwitcherMode } from "../theme/theme-switcher.js";
 import { MobileTopbar } from "./mobile-topbar.js";
 import { SidebarNav, type NavItem, type NavSection, type ShellLink } from "./sidebar-nav.js";
 
@@ -37,18 +37,26 @@ export interface AppShellProps {
   footer?: JSX.Element;
   /** Optional action controls rendered on the right side of {@link MobileTopbar}. */
   topbarActions?: JSX.Element;
+  /** Optional status or telemetry strip rendered above `<main>`. */
+  headerStrip?: JSX.Element;
+  /** Optional status or telemetry strip rendered below `<main>`. */
+  footerStrip?: JSX.Element;
   /** Additional classes merged onto the root shell container. */
   class?: string;
   /** Main page content rendered inside `<main>`. */
   children: JSX.Element;
 }
 
-function ShellFooter(props: { footer: JSX.Element }): JSX.Element {
+function ShellFooter(props: { footer: JSX.Element; themeMode?: ThemeSwitcherMode }): JSX.Element {
   const customFooter = createMemo(() => props.footer);
   return (
     <Show when={customFooter() !== null && customFooter() !== false}>
       <div class="border-t border-border p-3">
-        {customFooter() === undefined ? <ThemeSwitcher /> : customFooter()}
+        {customFooter() === undefined ? (
+          <ThemeSwitcher mode={props.themeMode ?? "auto"} />
+        ) : (
+          customFooter()
+        )}
       </div>
     </Show>
   );
@@ -78,6 +86,8 @@ export function AppShell(props: AppShellProps): JSX.Element {
     "link",
     "footer",
     "topbarActions",
+    "headerStrip",
+    "footerStrip",
     "class",
     "children",
   ]);
@@ -117,7 +127,7 @@ export function AppShell(props: AppShellProps): JSX.Element {
           </Show>
         </div>
         <Show when={!drawerOpen()}>
-          <ShellFooter footer={local.footer} />
+          <ShellFooter footer={local.footer} themeMode="popover" />
         </Show>
       </aside>
 
@@ -135,7 +145,21 @@ export function AppShell(props: AppShellProps): JSX.Element {
             }
             actions={local.topbarActions}
           />
+          <Show when={local.headerStrip}>
+            <div
+              role="region"
+              aria-label="Header status"
+              class="shrink-0 border-b border-border bg-card/50 px-4 py-2"
+            >
+              {local.headerStrip}
+            </div>
+          </Show>
           <main class="flex-1">{local.children}</main>
+          <Show when={local.footerStrip}>
+            <footer class="shrink-0 border-t border-border bg-card/50 px-4 py-2">
+              {local.footerStrip}
+            </footer>
+          </Show>
         </div>
 
         <SheetContent side="left" class="p-0">
@@ -151,7 +175,7 @@ export function AppShell(props: AppShellProps): JSX.Element {
                 onNavigate={() => setDrawerOpen(false)}
               />
             </div>
-            <ShellFooter footer={local.footer} />
+            <ShellFooter footer={local.footer} themeMode="inline" />
           </Show>
         </SheetContent>
       </Sheet>

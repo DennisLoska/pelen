@@ -61,11 +61,11 @@ export function DialogContent(props: DialogContentProps): JSX.Element {
   return (
     <KobalteDialog.Portal>
       <Show when={isModal()}>
-        <KobalteDialog.Overlay class="fixed inset-0 z-50 bg-black/50" />
+        <KobalteDialog.Overlay class="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs data-[expanded]:animate-[pelen-fade-in_150ms_ease-out] data-[closed]:animate-[pelen-fade-out_120ms_ease-in_forwards]" />
       </Show>
       <KobalteDialog.Content
         class={cn(
-          "fixed left-1/2 top-1/2 z-50 max-h-[85dvh] w-full max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-border bg-popover p-6 text-popover-foreground shadow-lg focus:outline-none",
+          "fixed left-1/2 top-1/2 z-50 max-h-[85dvh] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-border bg-popover p-6 text-popover-foreground shadow-lg focus:outline-none data-[expanded]:animate-[pelen-pop-in_180ms_var(--ease-out-expo)] data-[closed]:animate-[pelen-pop-out_120ms_ease-in_forwards]",
           local.class,
         )}
         {...rest}

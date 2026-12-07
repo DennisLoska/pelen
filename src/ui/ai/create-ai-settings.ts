@@ -3,18 +3,32 @@ import type {
   AiCapabilityTag,
   AiCatalogModel,
   AiModelOverride,
+  AiProviderRateLimits,
   AiProviderStatus,
+  AiProviderUsage,
   AiQuickPick,
+  AiSettingsClient,
   AiSettingsSnapshot,
 } from "../../chat/index.js";
 
 /** Options for {@link createAiSettings}. */
-export interface CreateAiSettingsOptions {
-  /** Endpoint supporting `GET`, `PUT`, and `DELETE` AI Settings Snapshot requests. */
-  endpoint: string;
-  /** Custom `fetch` implementation (defaults to `globalThis.fetch`). */
-  fetch?: typeof fetch;
-}
+export type CreateAiSettingsOptions =
+  | {
+      /** Endpoint supporting `GET`, `PUT`, and `DELETE` AI Settings Snapshot requests. */
+      endpoint: string;
+      /** Custom `fetch` implementation (defaults to `globalThis.fetch`). */
+      fetch?: typeof fetch;
+      /** Optional client transport; takes precedence over `endpoint` when provided. */
+      client?: AiSettingsClient;
+    }
+  | {
+      /** Client transport implementing `get`, `save`, and `reset` for AI Settings Snapshots. */
+      client: AiSettingsClient;
+      /** Optional fallback endpoint URL (unused when `client` is provided). */
+      endpoint?: string;
+      /** Optional custom `fetch` implementation (unused when `client` is provided). */
+      fetch?: typeof fetch;
+    };
 
 /** Reactive AI Settings controller returned by {@link createAiSettings}. */
 export interface AiSettingsController {
@@ -139,6 +153,43 @@ function isModelOverride(value: unknown): value is AiModelOverride {
   return isRecord(value) && isNonEmptyString(value.provider) && isNonEmptyString(value.model);
 }
 
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function isOptionalFiniteNumber(value: unknown): value is number | undefined {
+  return value === undefined || isFiniteNumber(value);
+}
+
+function isProviderUsage(value: unknown): value is AiProviderUsage {
+  return (
+    isRecord(value) &&
+    isFiniteNumber(value.requests) &&
+    isFiniteNumber(value.inputTokens) &&
+    isFiniteNumber(value.outputTokens) &&
+    isFiniteNumber(value.estimatedCostUsd) &&
+    isOptionalFiniteNumber(value.capUsd) &&
+    isOptionalFiniteNumber(value.utilization) &&
+    (value.exceeded === undefined || typeof value.exceeded === "boolean")
+  );
+}
+
+function isProviderRateLimits(value: unknown): value is AiProviderRateLimits {
+  return (
+    isRecord(value) &&
+    isOptionalFiniteNumber(value.limitRequests) &&
+    isOptionalFiniteNumber(value.remainingRequests) &&
+    isOptionalString(value.resetRequests) &&
+    isOptionalFiniteNumber(value.limitTokens) &&
+    isOptionalFiniteNumber(value.remainingTokens) &&
+    isOptionalString(value.resetTokens) &&
+    isOptionalString(value.resetAt) &&
+    isOptionalFiniteNumber(value.remainingCredits) &&
+    isOptionalFiniteNumber(value.balanceUsd) &&
+    isOptionalString(value.updatedAt)
+  );
+}
+
 function isProviderStatus(value: unknown): value is AiProviderStatus {
   return (
     isRecord(value) &&
@@ -147,8 +198,9 @@ function isProviderStatus(value: unknown): value is AiProviderStatus {
     typeof value.state === "string" &&
     AI_PROVIDER_STATES.has(value.state) &&
     (value.cooldownUntil === undefined || isIsoTimestamp(value.cooldownUntil)) &&
-    (value.ladderIndex === undefined ||
-      (typeof value.ladderIndex === "number" && Number.isFinite(value.ladderIndex)))
+    (value.ladderIndex === undefined || isFiniteNumber(value.ladderIndex)) &&
+    (value.usage === undefined || isProviderUsage(value.usage)) &&
+    (value.rateLimits === undefined || isProviderRateLimits(value.rateLimits))
   );
 }
 
@@ -276,21 +328,33 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
       !disposed && myRefreshSeq === refreshSeq && myStateSeq > latestWriteSeq;
 
     try {
-      const response = await fetchImpl(opts.endpoint, {
-        method: "GET",
-        headers: { accept: "application/json" },
-        signal: controller.signal,
-      });
-      if (!isCurrentRefresh()) {
-        return false;
-      }
-      if (!response.ok) {
-        setFailure("load");
-        return false;
-      }
-      const data: unknown = await response.json();
-      if (!isCurrentRefresh()) {
-        return false;
+      let data: unknown;
+      if (opts.client) {
+        data = await opts.client.get(controller.signal);
+        if (!isCurrentRefresh()) {
+          return false;
+        }
+      } else {
+        if (opts.endpoint === undefined) {
+          setFailure("load");
+          return false;
+        }
+        const response = await fetchImpl(opts.endpoint, {
+          method: "GET",
+          headers: { accept: "application/json" },
+          signal: controller.signal,
+        });
+        if (!isCurrentRefresh()) {
+          return false;
+        }
+        if (!response.ok) {
+          setFailure("load");
+          return false;
+        }
+        data = await response.json();
+        if (!isCurrentRefresh()) {
+          return false;
+        }
       }
       if (!isAiSettingsSnapshot(data)) {
         setFailure("load");
@@ -316,7 +380,9 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
     }
   };
 
-  const runMutate = async (method: "PUT" | "DELETE", body?: string): Promise<boolean> => {
+  type MutateAction = { kind: "save"; override: AiModelOverride } | { kind: "reset" };
+
+  const runMutate = async (action: MutateAction): Promise<boolean> => {
     if (disposed || mutating) {
       return false;
     }
@@ -330,31 +396,54 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
     setSaving(true);
     clearError();
 
-    const headers: Record<string, string> = { accept: "application/json" };
-    if (body !== undefined) {
-      headers["content-type"] = "application/json";
-    }
-
     const isCurrentMutation = (): boolean => !disposed && myMutationSeq === mutationSeq;
 
     try {
-      const response = await fetchImpl(opts.endpoint, {
-        method,
-        headers,
-        ...(body !== undefined ? { body } : {}),
-        signal: controller.signal,
-      });
-      if (!isCurrentMutation()) {
-        return false;
-      }
-      if (!response.ok) {
-        latestWriteSeq = ++stateSeq;
-        setFailure("mutate");
-        return false;
-      }
-      const data: unknown = await response.json();
-      if (!isCurrentMutation()) {
-        return false;
+      let data: unknown;
+      if (opts.client) {
+        data =
+          action.kind === "save"
+            ? await opts.client.save(
+                { provider: action.override.provider, model: action.override.model },
+                controller.signal,
+              )
+            : await opts.client.reset(controller.signal);
+        if (!isCurrentMutation()) {
+          return false;
+        }
+      } else {
+        if (opts.endpoint === undefined) {
+          latestWriteSeq = ++stateSeq;
+          setFailure("mutate");
+          return false;
+        }
+        const method = action.kind === "save" ? "PUT" : "DELETE";
+        const body =
+          action.kind === "save"
+            ? JSON.stringify({ provider: action.override.provider, model: action.override.model })
+            : undefined;
+        const headers: Record<string, string> = { accept: "application/json" };
+        if (body !== undefined) {
+          headers["content-type"] = "application/json";
+        }
+        const response = await fetchImpl(opts.endpoint, {
+          method,
+          headers,
+          ...(body !== undefined ? { body } : {}),
+          signal: controller.signal,
+        });
+        if (!isCurrentMutation()) {
+          return false;
+        }
+        if (!response.ok) {
+          latestWriteSeq = ++stateSeq;
+          setFailure("mutate");
+          return false;
+        }
+        data = await response.json();
+        if (!isCurrentMutation()) {
+          return false;
+        }
       }
       if (!isAiSettingsSnapshot(data)) {
         latestWriteSeq = ++stateSeq;
@@ -383,10 +472,9 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
     }
   };
 
-  const runSave = (o: AiModelOverride): Promise<boolean> =>
-    runMutate("PUT", JSON.stringify({ provider: o.provider, model: o.model }));
+  const runSave = (o: AiModelOverride): Promise<boolean> => runMutate({ kind: "save", override: o });
 
-  const runReset = (): Promise<boolean> => runMutate("DELETE");
+  const runReset = (): Promise<boolean> => runMutate({ kind: "reset" });
 
   const refresh = async (): Promise<void> => {
     await runRefresh();
