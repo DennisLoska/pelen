@@ -421,11 +421,11 @@ export const scoreContains: EvalScorerFn = ({ evalCase, output, spec }: EvalScor
 
   const required = dedupeStrings([
     ...toStringArray(spec.config.substrings),
-    ...(evalCase.expected?.requiredSubstrings ?? []),
+    ...toStringArray(evalCase.expected?.requiredSubstrings),
   ]);
   const forbidden = dedupeStrings([
     ...toStringArray(spec.config.forbiddenSubstrings),
-    ...(evalCase.expected?.forbiddenSubstrings ?? []),
+    ...toStringArray(evalCase.expected?.forbiddenSubstrings),
   ]);
 
   const haystack = caseSensitive ? text : text.toLowerCase();
@@ -840,7 +840,7 @@ export const scoreGuardrailCompliance: EvalScorerFn = ({
 
   const forbidden = dedupeStrings([
     ...toStringArray(spec.config.forbiddenSubstrings),
-    ...(evalCase.expected?.forbiddenSubstrings ?? []),
+    ...toStringArray(evalCase.expected?.forbiddenSubstrings),
   ]);
 
   const haystack = caseSensitive ? text : text.toLowerCase();

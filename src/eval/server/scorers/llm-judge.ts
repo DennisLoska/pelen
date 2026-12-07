@@ -413,7 +413,11 @@ function buildJudgeMessages(ctx: EvalScorerContext): Message[] {
     spec.config.maxArtifactBase64Bytes,
     DEFAULT_MAX_ARTIFACT_BASE64_BYTES,
   );
-  const imageParts = collectImageParts(output.artifacts, maxArtifacts, maxBase64Bytes);
+  const imageParts = collectImageParts(
+    [...(output.artifacts ?? []), ...(evalCase.input.artifacts ?? [])],
+    maxArtifacts,
+    maxBase64Bytes,
+  );
 
   const userMessage: Message =
     imageParts.length > 0

@@ -324,6 +324,99 @@ describe("createLlmJudgeScorer", () => {
     expect(parts2).toHaveLength(2);
   });
 
+  it("collects multimodal artifacts from both output.artifacts and evalCase.input.artifacts under shared limits", async () => {
+    const captured: Array<StructuredRequest<unknown>> = [];
+    const router: Pick<Router, "completeObject"> = {
+      completeObject: vi.fn(async <T,>(request: StructuredRequest<T>) => {
+        captured.push(request as StructuredRequest<unknown>);
+        return {
+          value: { score: 0.9, reason: "Input and output visuals verified." } as T,
+          mode: "json_schema" as const,
+          completion: {
+            route: { provider: "openai", model: "gpt-4o" },
+            text: "{}",
+            toolCalls: [],
+            finishReason: "stop" as const,
+          },
+        };
+      }) as Router["completeObject"],
+    };
+
+    const scorer = createLlmJudgeScorer({ router });
+
+    const inputOnlyCase = makeCase({
+      input: {
+        prompt: "Describe the reference image.",
+        artifacts: [
+          { kind: "image", url: "https://cdn.example.com/input-ref.png" },
+          { kind: "image", url: TINY_PNG_DATA_URI },
+        ],
+      },
+    });
+    const spec = makeSpec("llm_judge", {
+      config: {
+        route: { provider: "openai", model: "gpt-4o" },
+      },
+    });
+
+    await scorer(makeCtx(spec, inputOnlyCase, makeOutput({ artifacts: undefined })));
+
+    const inputParts = extractImageParts(captured[0]?.messages ?? []);
+    expect(inputParts).toHaveLength(2);
+    expect(inputParts[0]?.source).toEqual({
+      type: "url",
+      url: "https://cdn.example.com/input-ref.png",
+    });
+    expect(inputParts[1]?.source).toEqual({
+      type: "base64",
+      data: TINY_PNG_BASE64,
+    });
+
+    // Shared maxArtifacts + maxArtifactBase64Bytes across output.artifacts + evalCase.input.artifacts
+    const oversizedBase64 = "A".repeat(400);
+    const sharedCapSpec = makeSpec("llm_judge", {
+      config: {
+        route: { provider: "openai", model: "gpt-4o" },
+        maxArtifacts: 3,
+        maxArtifactBase64Bytes: 200,
+      },
+    });
+    const combinedCase = makeCase({
+      input: {
+        prompt: "Compare input transition and poster against output.",
+        artifacts: [
+          { kind: "image", url: `data:image/png;base64,${oversizedBase64}` },
+          {
+            kind: "transition",
+            transitionKind: "cut",
+            fromFrame: { kind: "image", url: "https://cdn.example.com/input-from.png" },
+            toFrame: { kind: "image", url: "https://cdn.example.com/input-to.png" },
+          },
+          {
+            kind: "video",
+            url: "https://cdn.example.com/input.mp4",
+            posterUrl: "https://cdn.example.com/input-poster.jpg",
+          },
+        ],
+      },
+    });
+    const combinedOutput = makeOutput({
+      artifacts: [{ kind: "image", url: "https://cdn.example.com/output-1.png" }],
+    });
+
+    await scorer(makeCtx(sharedCapSpec, combinedCase, combinedOutput));
+
+    const sharedParts = extractImageParts(captured[1]?.messages ?? []);
+    expect(sharedParts).toHaveLength(3);
+    expect(
+      sharedParts.map((part) => (part.source.type === "url" ? part.source.url : part.source.data)),
+    ).toEqual([
+      "https://cdn.example.com/output-1.png",
+      "https://cdn.example.com/input-from.png",
+      "https://cdn.example.com/input-to.png",
+    ]);
+  });
+
   it("clamps returned scores to [0, 1], computes passed from spec.threshold, and sanitizes router errors", async () => {
     let nextScore = 1.6;
     const router: Pick<Router, "completeObject"> = {

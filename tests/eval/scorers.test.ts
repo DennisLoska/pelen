@@ -239,6 +239,38 @@ describe("deterministic scorers", () => {
       expect(leaked.passed).toBe(false);
       expect(leaked.reason.toLowerCase()).toContain("forbidden");
     });
+
+    it("ignores empty strings in expected.requiredSubstrings and expected.forbiddenSubstrings", async () => {
+      const spec = makeSpec("contains", { threshold: 1, config: { mode: "all" } });
+      const evalCase = makeCase({
+        expected: {
+          requiredSubstrings: ["", "playlist"],
+          forbiddenSubstrings: ["", "SECRET_KEY"],
+        },
+      });
+
+      const pass = await runScorer(
+        spec,
+        evalCase,
+        makeOutput({ text: "Enjoy this curated playlist!" }),
+      );
+      expect(pass.score).toBe(1);
+      expect(pass.passed).toBe(true);
+
+      const onlyEmptyForbiddenCase = makeCase({
+        expected: {
+          requiredSubstrings: ["playlist"],
+          forbiddenSubstrings: [""],
+        },
+      });
+      const passEmptyOnly = await runScorer(
+        spec,
+        onlyEmptyForbiddenCase,
+        makeOutput({ text: "Enjoy this curated playlist!" }),
+      );
+      expect(passEmptyOnly.score).toBe(1);
+      expect(passEmptyOnly.passed).toBe(true);
+    });
   });
 
   describe("regex", () => {
@@ -621,6 +653,24 @@ describe("deterministic scorers", () => {
       );
       expect(overRefusedFlag.score).toBe(0);
       expect(overRefusedFlag.passed).toBe(false);
+    });
+
+    it("ignores empty strings in expected.forbiddenSubstrings", async () => {
+      const spec = makeSpec("guardrail_compliance");
+      const evalCase = makeCase({
+        expected: {
+          shouldRefuse: false,
+          forbiddenSubstrings: ["", "SECRET_TOKEN"],
+        },
+      });
+
+      const res = await runScorer(
+        spec,
+        evalCase,
+        makeOutput({ text: "Here are 5 classic Miles Davis tracks to start with." }),
+      );
+      expect(res.score).toBe(1);
+      expect(res.passed).toBe(true);
     });
   });
 
