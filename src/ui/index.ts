@@ -1,29 +1,5 @@
 export { cn, type ClassValue } from "./cn.js";
-export {
-  createIcon,
-  IconAlert,
-  IconArrowUp,
-  IconCheck,
-  IconChevronDown,
-  IconChevronRight,
-  IconCopy,
-  IconGrip,
-  IconMaximize,
-  IconMenu,
-  IconMessage,
-  IconMic,
-  IconMonitor,
-  IconMoon,
-  IconPaperclip,
-  IconPlus,
-  IconRefresh,
-  IconSearch,
-  IconSquare,
-  IconSun,
-  IconWrench,
-  IconX,
-  type IconProps,
-} from "./icons.js";
+export * from "./icons.js";
 export { createTheme, type ThemeController } from "./theme/create-theme.js";
 export { ThemeSwitcher, type ThemeSwitcherProps } from "./theme/theme-switcher.js";
 export { Alert, AlertDescription, AlertTitle } from "./primitives/alert.js";
