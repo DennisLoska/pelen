@@ -180,7 +180,7 @@ _Considered_: Wire format, stream schema.
 
 ### Chat Event
 
-One typed JSON payload transmitted over a Chat Protocol SSE stream (`session`, `status`, `delta`, `reasoning`, `tool_call`, `tool_result`, `done`, `aborted`, `error`).
+One typed JSON payload transmitted over a Chat Protocol SSE stream (`session`, `status`, `delta`, `reasoning`, `tool_call`, `tool_result`, `media`, `done`, `aborted`, `error`).
 
 _Considered_: Frame, chunk.
 
@@ -231,6 +231,12 @@ _Considered_: Agent loop.
 A serializable server-to-client snapshot (`AiSettingsSnapshot`) describing the effective provider/model route, active Model Override, fallback Ladder, provider availability/cooldown states, available model catalog, and Quick Picks. Optional `effectiveStatus` describes the effective route’s own quota scope (or the pinned route when it is unavailable and `effective` is null), rather than the provider’s default model.
 
 _Considered_: AI config payload, router status snapshot.
+
+### AI Settings Client
+
+The client-side interface (`AiSettingsClient`) for reading, saving, and resetting AI settings via `AiSettingsSnapshot` (`get`, `save`, `reset`).
+
+_Considered_: Settings service, AI config client, settings adapter.
 
 ### Model Override
 

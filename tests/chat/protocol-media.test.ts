@@ -144,7 +144,9 @@ describe("chat protocol media, activityLabel, and AI settings extensions", () =>
       remainingRequests: 480,
       limitTokens: 200_000,
       remainingTokens: 195_000,
+      resetAt: "2026-12-07T11:00:00.000Z",
       remainingCredits: 25,
+      balanceUsd: 18.75,
     };
     const provider: AiProviderStatus = {
       id: "openai",
@@ -318,6 +320,30 @@ describe("reduceChat media and calm activity extensions", () => {
       kind: "image",
       url: "/a.png",
       meta: { model: "flux", steps: 12 },
+    });
+
+    const loadMeta = { model: "sdxl", seed: 42 };
+    const loaded = reduceChat(initialChatState(), {
+      type: "load",
+      sessionId: "s-loaded",
+      messages: [
+        {
+          id: "m2",
+          role: "assistant",
+          status: "done",
+          createdAt: 2,
+          parts: [{ type: "media", kind: "image", url: "/b.png", meta: loadMeta }],
+        },
+      ],
+    });
+    loadMeta.seed = 777;
+    const loadedPart = loaded.messages[0]?.parts[0];
+    expect(loaded.sessionId).toBe("s-loaded");
+    expect(loadedPart).toEqual({
+      type: "media",
+      kind: "image",
+      url: "/b.png",
+      meta: { model: "sdxl", seed: 42 },
     });
   });
 });

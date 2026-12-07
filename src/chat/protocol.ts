@@ -1,4 +1,4 @@
-import { safeMediaUrl } from "./highlight.js";
+import { safeMediaUrl } from "./media-url.js";
 
 export const CHAT_PROTOCOL_VERSION = 1 as const;
 export const CHAT_PROTOCOL_HEADER = "x-pelen-chat";
@@ -161,7 +161,9 @@ export interface AiProviderRateLimits {
   limitTokens?: number;
   remainingTokens?: number;
   resetTokens?: string;
+  resetAt?: string;
   remainingCredits?: number;
+  balanceUsd?: number;
   updatedAt?: string;
 }
 

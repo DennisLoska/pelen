@@ -161,6 +161,93 @@ describe("tokenizeCode", () => {
     expect(cssTokens.some((t) => t.type === "attr" && t.value === "--accent")).toBe(true);
     expect(cssTokens.some((t) => t.type === "number" && t.value === "#7aa2f7")).toBe(true);
   });
+
+  it("terminates HTML attribute strings and Go raw backtick strings ending with a backslash", () => {
+    const html = '<input value="C:\\" type="text">';
+    const htmlTokens = assertPreservesText(html, "html");
+    expect(htmlTokens).toEqual([
+      { type: "punctuation", value: "<" },
+      { type: "tag", value: "input" },
+      { type: "plain", value: " " },
+      { type: "attr", value: "value" },
+      { type: "operator", value: "=" },
+      { type: "string", value: '"C:\\"' },
+      { type: "plain", value: " " },
+      { type: "attr", value: "type" },
+      { type: "operator", value: "=" },
+      { type: "string", value: '"text"' },
+      { type: "punctuation", value: ">" },
+    ]);
+
+    const go = 'const p = `C:\\` + "bin"';
+    const goTokens = assertPreservesText(go, "go");
+    expect(goTokens).toContainEqual({ type: "string", value: "`C:\\`" });
+    expect(goTokens).toContainEqual({ type: "operator", value: "+" });
+    expect(goTokens).toContainEqual({ type: "string", value: '"bin"' });
+  });
+
+  it("emits attr tokens for JSX/TSX opening-tag props and punctuation for closing > and />", () => {
+    const tsx =
+      'export function View() { return <Card title="hi" count={1} disabled icon={<Icon size={16} />} data-id="a">ok</Card>; }';
+    const tokens = assertPreservesText(tsx, "tsx");
+
+    expect(tokens).toContainEqual({ type: "tag", value: "Card" });
+    expect(tokens).toContainEqual({ type: "attr", value: "title" });
+    expect(tokens).toContainEqual({ type: "attr", value: "count" });
+    expect(tokens).toContainEqual({ type: "attr", value: "disabled" });
+    expect(tokens).toContainEqual({ type: "attr", value: "icon" });
+    expect(tokens).toContainEqual({ type: "tag", value: "Icon" });
+    expect(tokens).toContainEqual({ type: "attr", value: "size" });
+    expect(tokens).toContainEqual({ type: "attr", value: "data-id" });
+    expect(tokens.some((t) => t.type === "punctuation" && t.value.includes("/>"))).toBe(true);
+    expect(tokens.some((t) => t.type === "punctuation" && t.value === ">")).toBe(true);
+    expect(tokens.some((t) => t.type === "punctuation" && t.value.startsWith(">"))).toBe(true);
+    expect(tokens.some((t) => t.type === "operator" && t.value.includes(">"))).toBe(false);
+
+    const selfClosing = assertPreservesText('<Badge label="new" />', "jsx");
+    expect(selfClosing).toEqual([
+      { type: "punctuation", value: "<" },
+      { type: "tag", value: "Badge" },
+      { type: "plain", value: " " },
+      { type: "attr", value: "label" },
+      { type: "operator", value: "=" },
+      { type: "string", value: '"new"' },
+      { type: "plain", value: " " },
+      { type: "punctuation", value: "/>" },
+    ]);
+  });
+
+  it("tokenizes YAML CRLF mapping keys identically to LF", () => {
+    const lf = 'name:\n  nested: "ok"\nitems:\n  - one\n';
+    const crlf = lf.replaceAll("\n", "\r\n");
+
+    const lfTokens = assertPreservesText(lf, "yaml");
+    const crlfTokens = assertPreservesText(crlf, "yaml");
+
+    const lfKeys = lfTokens.filter((t) => t.type === "attr").map((t) => t.value);
+    const crlfKeys = crlfTokens.filter((t) => t.type === "attr").map((t) => t.value);
+    expect(crlfKeys).toEqual(["name", "nested", "items"]);
+    expect(crlfKeys).toEqual(lfKeys);
+  });
+
+  it("runs in linear time on adversarial inputs across html, css, yaml, markdown, and json", () => {
+    const cases: ReadonlyArray<{ lang: string; input: string }> = [
+      { lang: "html", input: `${"<div a=".repeat(6_000)}${"<!--".repeat(4_000)}${'"\\'.repeat(4_000)}` },
+      { lang: "css", input: `${"/* ".repeat(5_000)}${"--var:".repeat(5_000)}${"{a:1;}".repeat(4_000)}` },
+      { lang: "yaml", input: `${"key: ".repeat(5_000)}\n${"  - item: \"val\"\r\n".repeat(2_000)}` },
+      { lang: "markdown", input: `${"`".repeat(20_000)}\n${"###### ".repeat(5_000)}\n${"[(".repeat(5_000)}` },
+      { lang: "json", input: `${'{"a":'.repeat(6_000)}${'"\\"'.repeat(6_000)}${"}".repeat(6_000)}` },
+    ];
+
+    for (const { lang, input } of cases) {
+      expect(input.length, lang).toBeLessThanOrEqual(MAX_HIGHLIGHT_CHARS);
+      const start = performance.now();
+      const tokens = assertPreservesText(input, lang);
+      const elapsedMs = performance.now() - start;
+      expect(tokens.length, lang).toBeGreaterThan(0);
+      expect(elapsedMs, `${lang} took ${elapsedMs}ms`).toBeLessThan(1_000);
+    }
+  });
 });
 
 describe("safeMediaUrl", () => {
@@ -220,5 +307,44 @@ describe("safeMediaUrl", () => {
         `permissive opts: ${JSON.stringify(bad)}`,
       ).toBeNull();
     }
+  });
+
+  it("rejects scheme-relative/backslash http(s) URLs, /\\ paths, and malformed blob URLs", () => {
+    const rejected = [
+      "http:javascript:alert(1)",
+      "https:evil.com/a.png",
+      "https:\\evil.com/a.png",
+      "https:\\\\evil.com/a.png",
+      "https://\\evil.com/a.png",
+      "https://evil.com\\a.png",
+      "https:///a.png",
+      "/\\evil",
+      "/\\evil.example/a.png",
+      "blob:https://app.local",
+      "blob:https://app.local/",
+      "blob:https://",
+      "blob:http:evil.com/123",
+      "blob:https://app.local/has space",
+      "blob:https://app.local/has\\backslash",
+      "blob:javascript:alert(1)",
+      "blob:null/",
+      "blob:null/has space",
+      "blob:null/has\\backslash",
+      "blob:data:image/png;base64,AAAA",
+    ];
+
+    for (const bad of rejected) {
+      expect(safeMediaUrl(bad), `default: ${JSON.stringify(bad)}`).toBeNull();
+      expect(
+        safeMediaUrl(bad, { allowBlob: true, allowDataImage: true }),
+        `permissive: ${JSON.stringify(bad)}`,
+      ).toBeNull();
+    }
+
+    expect(safeMediaUrl("blob:null/123e4567-e89b")).toBe("blob:null/123e4567-e89b");
+    expect(safeMediaUrl("blob:null/123e4567-e89b", { allowBlob: false })).toBeNull();
+    expect(safeMediaUrl("blob:http://localhost:3000/abc-123")).toBe(
+      "blob:http://localhost:3000/abc-123",
+    );
   });
 });
