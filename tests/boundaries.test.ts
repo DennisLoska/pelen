@@ -134,6 +134,9 @@ const internalAllowed: Record<Area, Area[]> = {
   root: ["ai"],
 };
 
+const FORBIDDEN_RPC_CLIENT_SPECIFIER =
+  /^(?:node:|(?:@trpc\/server|openai|pelen\/ai|pelen\/(?:chat|system|rpc)\/server)(?:\/|$))/;
+
 describe("module boundaries", () => {
   it("keeps source imports within the allowed dependency matrix", () => {
     for (const file of files) {
@@ -247,9 +250,7 @@ describe("module boundaries", () => {
       if (isRpcClient && file.endsWith(".js")) {
         checkedRpcClientJs += 1;
         for (const specifier of importsOf(file)) {
-          expect(specifier, `${rel} -> ${specifier}`).not.toMatch(
-            /^(?:@trpc\/server|node:|openai|pelen\/ai|pelen\/(?:chat|system|rpc)\/server)(?:\/|$)/,
-          );
+          expect(specifier, `${rel} -> ${specifier}`).not.toMatch(FORBIDDEN_RPC_CLIENT_SPECIFIER);
           if (specifier.startsWith(".")) {
             const targetRel = relative(distRoot, resolve(dirname(file), specifier)).replaceAll(
               "\\",
@@ -272,5 +273,34 @@ describe("module boundaries", () => {
 
     expect(checkedRpcClientJs).toBeGreaterThan(0);
     expect(checkedNonRpcFiles).toBeGreaterThan(0);
+  });
+
+  it("matches node built-ins and server/ai specifiers in the forbidden RPC client pattern", () => {
+    for (const forbidden of [
+      "node:fs",
+      "node:crypto",
+      "@trpc/server",
+      "@trpc/server/adapters/fetch",
+      "openai",
+      "openai/resources",
+      "pelen/ai",
+      "pelen/chat/server",
+      "pelen/system/server",
+      "pelen/rpc/server",
+    ]) {
+      expect(forbidden, `${forbidden} should be forbidden`).toMatch(FORBIDDEN_RPC_CLIENT_SPECIFIER);
+    }
+
+    for (const allowed of [
+      "zod",
+      "zod/v4",
+      "@trpc/client",
+      "@trpc/client/links/httpBatchLink",
+      "pelen/chat",
+      "pelen/system",
+      "pelen/themes",
+    ]) {
+      expect(allowed, `${allowed} should be allowed`).not.toMatch(FORBIDDEN_RPC_CLIENT_SPECIFIER);
+    }
   });
 });
