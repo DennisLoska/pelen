@@ -1,12 +1,14 @@
 import { createMemo, Show, splitProps, type JSX } from "solid-js";
 import { cn } from "../cn.js";
-import { Sparkline } from "../system/hardware-card.js";
+import { Badge, type BadgeProps } from "../primitives/badge.js";
+import { Card } from "../primitives/card.js";
+import { Sparkline, toneTextClass, type HardwareTone } from "../system/hardware-card.js";
 
 /** Semantic tone applied to the delta indicator in {@link MetricCard}. */
 export type MetricCardDeltaTone = "positive" | "negative" | "neutral";
 
 /** Props for {@link MetricCard}. */
-export interface MetricCardProps extends JSX.HTMLAttributes<HTMLElement> {
+export interface MetricCardProps extends JSX.HTMLAttributes<HTMLDivElement> {
   /** Primary metric heading (for example `"Pass Rate"`). */
   label: string;
   /** Formatted headline value rendered with tabular numerals. */
@@ -15,6 +17,8 @@ export interface MetricCardProps extends JSX.HTMLAttributes<HTMLElement> {
   delta?: string;
   /** Semantic tone for the delta pill and default sparkline stroke. @default "neutral" */
   deltaTone?: MetricCardDeltaTone;
+  /** Semantic threshold tone applied to the card border, headline value, and fallback sparkline stroke. @default "normal" */
+  tone?: HardwareTone;
   /** Optional supporting line below the value (for example a 95% confidence interval). */
   subtitle?: string;
   /** Optional numeric series rendered as an inline {@link Sparkline}. */
@@ -25,36 +29,36 @@ export interface MetricCardProps extends JSX.HTMLAttributes<HTMLElement> {
   class?: string;
 }
 
-function deltaPillClass(tone: MetricCardDeltaTone): string {
-  if (tone === "positive") {
-    return "border-success/25 bg-success/15 text-success";
-  }
-  if (tone === "negative") {
-    return "border-destructive/25 bg-destructive/15 text-destructive";
-  }
-  return "border-border bg-muted text-muted-foreground";
+function deltaBadgeVariant(tone: MetricCardDeltaTone): BadgeProps["variant"] {
+  if (tone === "positive") return "success";
+  if (tone === "negative") return "destructive";
+  return "secondary";
 }
 
-function defaultTrendColor(tone: MetricCardDeltaTone): string {
-  if (tone === "positive") return "var(--success)";
-  if (tone === "negative") return "var(--destructive)";
+function defaultTrendColor(cardTone: HardwareTone, deltaTone: MetricCardDeltaTone): string {
+  if (cardTone === "critical") return "var(--destructive)";
+  if (cardTone === "warning") return "var(--warning)";
+  if (deltaTone === "positive") return "var(--success)";
+  if (deltaTone === "negative") return "var(--destructive)";
   return "var(--chart-0)";
 }
 
-/** Crisp KPI summary card with tabular numerals, semantic delta pill, subtitle, and optional sparkline. */
+/** Crisp KPI summary card composing {@link Card} and {@link Badge} with tabular numerals, semantic delta badge, subtitle, and optional sparkline. */
 export function MetricCard(props: MetricCardProps): JSX.Element {
   const [local, rest] = splitProps(props, [
     "label",
     "value",
     "delta",
     "deltaTone",
+    "tone",
     "subtitle",
     "trend",
     "trendColor",
     "class",
   ]);
 
-  const tone = createMemo<MetricCardDeltaTone>(() => local.deltaTone ?? "neutral");
+  const cardTone = createMemo<HardwareTone>(() => local.tone ?? "normal");
+  const deltaTone = createMemo<MetricCardDeltaTone>(() => local.deltaTone ?? "neutral");
 
   const trendBounds = createMemo(() => {
     const values = local.trend;
@@ -69,13 +73,18 @@ export function MetricCard(props: MetricCardProps): JSX.Element {
     return { min: minVal, max: maxVal };
   });
 
-  const sparklineColor = createMemo(() => local.trendColor ?? defaultTrendColor(tone()));
+  const sparklineColor = createMemo(
+    () => local.trendColor ?? defaultTrendColor(cardTone(), deltaTone()),
+  );
 
   return (
-    <section
-      data-delta-tone={tone()}
+    <Card
+      data-tone={cardTone()}
+      data-delta-tone={deltaTone()}
       class={cn(
-        "flex flex-col gap-2 rounded-xl border border-border bg-card p-4 text-card-foreground shadow-xs transition-colors hover:border-border/80",
+        "flex flex-col gap-2 p-4 transition-colors hover:border-border/80",
+        cardTone() === "critical" && "border-destructive/50",
+        cardTone() === "warning" && "border-warning/50",
         local.class,
       )}
       {...rest}
@@ -85,18 +94,13 @@ export function MetricCard(props: MetricCardProps): JSX.Element {
           {local.label}
         </span>
         <Show when={local.delta !== undefined && local.delta.length > 0}>
-          <span
-            class={cn(
-              "inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 font-mono text-xs font-medium tabular-nums",
-              deltaPillClass(tone()),
-            )}
-          >
+          <Badge variant={deltaBadgeVariant(deltaTone())} class="shrink-0 font-mono tabular-nums">
             {local.delta}
-          </span>
+          </Badge>
         </Show>
       </div>
 
-      <div class="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
+      <div class={cn("text-2xl font-semibold tracking-tight tabular-nums", toneTextClass(cardTone()))}>
         {local.value}
       </div>
 
@@ -120,6 +124,6 @@ export function MetricCard(props: MetricCardProps): JSX.Element {
           </div>
         )}
       </Show>
-    </section>
+    </Card>
   );
 }

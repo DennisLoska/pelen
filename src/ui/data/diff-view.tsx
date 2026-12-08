@@ -281,6 +281,12 @@ function diffMarkerClass(kind: DiffLineKind): string {
   return "text-muted-foreground/60";
 }
 
+function diffSrLabel(kind: DiffLineKind): string | undefined {
+  if (kind === "add") return "Added: ";
+  if (kind === "del") return "Removed: ";
+  return undefined;
+}
+
 /** Pure line-level diff viewer supporting unified and side-by-side split layouts for text and JSON. */
 export function DiffView(props: DiffViewProps): JSX.Element {
   const mode = createMemo<DiffViewMode>(() => props.mode ?? "unified");
@@ -303,7 +309,7 @@ export function DiffView(props: DiffViewProps): JSX.Element {
     return { added, removed };
   });
 
-  const splitRows = createMemo(() => buildSplitRows(diffLines()));
+  const splitRows = createMemo(() => (mode() === "split" ? buildSplitRows(diffLines()) : []));
 
   return (
     <div
@@ -364,7 +370,12 @@ export function DiffView(props: DiffViewProps): JSX.Element {
                     >
                       {diffMarker(line.kind)}
                     </span>
-                    <span class="whitespace-pre-wrap break-words">{line.text}</span>
+                    <span class="whitespace-pre-wrap break-words">
+                      <Show when={diffSrLabel(line.kind)}>
+                        {(sr) => <span class="sr-only">{sr()}</span>}
+                      </Show>
+                      {line.text}
+                    </span>
                   </div>
                 )}
               </For>
@@ -396,7 +407,12 @@ export function DiffView(props: DiffViewProps): JSX.Element {
                         >
                           {diffMarker(left().kind)}
                         </span>
-                        <span class="whitespace-pre-wrap break-words">{left().text}</span>
+                        <span class="whitespace-pre-wrap break-words">
+                          <Show when={diffSrLabel(left().kind)}>
+                            {(sr) => <span class="sr-only">{sr()}</span>}
+                          </Show>
+                          {left().text}
+                        </span>
                       </div>
                     )}
                   </Show>
@@ -422,7 +438,12 @@ export function DiffView(props: DiffViewProps): JSX.Element {
                         >
                           {diffMarker(right().kind)}
                         </span>
-                        <span class="whitespace-pre-wrap break-words">{right().text}</span>
+                        <span class="whitespace-pre-wrap break-words">
+                          <Show when={diffSrLabel(right().kind)}>
+                            {(sr) => <span class="sr-only">{sr()}</span>}
+                          </Show>
+                          {right().text}
+                        </span>
                       </div>
                     )}
                   </Show>

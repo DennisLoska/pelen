@@ -127,6 +127,7 @@ export function BarChart(props: BarChartProps): JSX.Element {
   };
 
   const horizontalLayout = createMemo(() => {
+    if (orientation() !== "horizontal") return null;
     const viewWidth = 560;
     const labelWidth = 132;
     const valueWidth = 56;
@@ -209,6 +210,7 @@ export function BarChart(props: BarChartProps): JSX.Element {
   });
 
   const verticalLayout = createMemo(() => {
+    if (orientation() !== "vertical") return null;
     const seriesList = activeSeries();
     const seriesCount = seriesList ? seriesList.length : 1;
     const count = Math.max(1, props.data.length);
@@ -241,7 +243,7 @@ export function BarChart(props: BarChartProps): JSX.Element {
       const bars = seriesList
         ? seriesList.map((s, sIdx) => {
             const val = finiteNonNegative(item.values?.[s.key]);
-            const height = Math.max(0, Math.min(plotHeight, (val / max) * plotHeight));
+            const height = Math.max(1, Math.min(plotHeight, (val / max) * plotHeight));
             const x = clusterStart + sIdx * (barWidth + barGap);
             const y = baselineY - height;
             return {
@@ -258,7 +260,7 @@ export function BarChart(props: BarChartProps): JSX.Element {
         : [
             (() => {
               const val = finiteNonNegative(item.value);
-              const height = Math.max(0, Math.min(plotHeight, (val / max) * plotHeight));
+              const height = Math.max(1, Math.min(plotHeight, (val / max) * plotHeight));
               const x = clusterStart;
               const y = baselineY - height;
               return {
@@ -337,68 +339,184 @@ export function BarChart(props: BarChartProps): JSX.Element {
       </Show>
 
       <Show
-        when={orientation() === "horizontal"}
+        when={horizontalLayout()}
         fallback={
+          <Show when={verticalLayout()}>
+            {(layout) => (
+              <svg
+                role="img"
+                aria-label={svgAriaLabel()}
+                viewBox={`0 0 ${layout().viewWidth} ${layout().viewHeight}`}
+                class="block h-auto w-full overflow-visible"
+              >
+                <line
+                  x1={layout().leftPad}
+                  x2={layout().viewWidth - layout().rightPad}
+                  y1={layout().baselineY}
+                  y2={layout().baselineY}
+                  stroke="var(--border)"
+                  stroke-width="1"
+                />
+
+                <For each={layout().groups}>
+                  {(group) => (
+                    <g>
+                      <For each={group.bars}>
+                        {(bar) => {
+                          const isInteractive = () => Boolean(props.onBarSelect);
+                          const labelText = createMemo(() =>
+                            bar.seriesLabel
+                              ? `${bar.item.label} (${bar.seriesLabel}): ${formatVal(bar.value)}`
+                              : `${bar.item.label}: ${formatVal(bar.value)}`,
+                          );
+                          return (
+                            <g>
+                              <rect
+                                x={bar.x}
+                                y={bar.y}
+                                width={layout().barWidth}
+                                height={bar.height}
+                                rx="4"
+                                fill={bar.color}
+                                role={isInteractive() ? "button" : undefined}
+                                tabIndex={isInteractive() ? 0 : undefined}
+                                aria-label={isInteractive() ? labelText() : undefined}
+                                class={cn(
+                                  "transition-opacity",
+                                  isInteractive() &&
+                                    "cursor-pointer hover:opacity-85 focus-visible:outline-none focus-visible:stroke-ring focus-visible:stroke-2",
+                                )}
+                                onClick={() => props.onBarSelect?.(bar.item, bar.seriesKey)}
+                                onKeyDown={(e) => handleBarKeyDown(e, bar.item, bar.seriesKey)}
+                              >
+                                <title>{labelText()}</title>
+                              </rect>
+                              <text
+                                x={bar.x + layout().barWidth / 2}
+                                y={bar.y - 6}
+                                text-anchor="middle"
+                                fill="var(--muted-foreground)"
+                                class="font-mono text-[10px] tabular-nums"
+                              >
+                                {formatVal(bar.value)}
+                              </text>
+                            </g>
+                          );
+                        }}
+                      </For>
+                      <text
+                        x={group.labelX}
+                        y={layout().baselineY + 18}
+                        text-anchor="middle"
+                        fill="var(--foreground)"
+                        class="text-[11px] font-medium"
+                      >
+                        {group.item.label}
+                      </text>
+                    </g>
+                  )}
+                </For>
+
+                <Show when={layout().threshold}>
+                  {(threshold) => (
+                    <g>
+                      <line
+                        x1={layout().leftPad}
+                        x2={layout().viewWidth - layout().rightPad}
+                        y1={threshold().y}
+                        y2={threshold().y}
+                        stroke={threshold().color}
+                        stroke-width="1.5"
+                        stroke-dasharray="4 3"
+                      />
+                      <text
+                        x={layout().viewWidth - layout().rightPad}
+                        y={threshold().y - 5}
+                        text-anchor="end"
+                        fill={threshold().color}
+                        class="font-mono text-[10px] font-medium tabular-nums"
+                      >
+                        {threshold().label}
+                      </text>
+                    </g>
+                  )}
+                </Show>
+              </svg>
+            )}
+          </Show>
+        }
+      >
+        {(layout) => (
           <svg
             role="img"
             aria-label={svgAriaLabel()}
-            viewBox={`0 0 ${verticalLayout().viewWidth} ${verticalLayout().viewHeight}`}
+            viewBox={`0 0 ${layout().viewWidth} ${layout().viewHeight}`}
             class="block h-auto w-full overflow-visible"
           >
-            <line
-              x1={verticalLayout().leftPad}
-              x2={verticalLayout().viewWidth - verticalLayout().rightPad}
-              y1={verticalLayout().baselineY}
-              y2={verticalLayout().baselineY}
-              stroke="var(--border)"
-              stroke-width="1"
-            />
-
-            <For each={verticalLayout().groups}>
-              {(group) => (
+            <For each={layout().rows}>
+              {(row) => (
                 <g>
-                  <For each={group.bars}>
+                  <text
+                    x={layout().labelWidth}
+                    y={row.labelY}
+                    text-anchor="end"
+                    fill="var(--foreground)"
+                    class="text-[12px] font-medium"
+                  >
+                    {row.item.label}
+                  </text>
+                  <For each={row.bars}>
                     {(bar) => {
-                      const interactive = Boolean(props.onBarSelect);
-                      const labelText = bar.seriesLabel
-                        ? `${bar.item.label} (${bar.seriesLabel}): ${formatVal(bar.value)}`
-                        : `${bar.item.label}: ${formatVal(bar.value)}`;
+                      const isInteractive = () => Boolean(props.onBarSelect);
+                      const labelText = createMemo(() =>
+                        bar.seriesLabel
+                          ? `${bar.item.label} (${bar.seriesLabel}): ${formatVal(bar.value)}`
+                          : `${bar.item.label}: ${formatVal(bar.value)}`,
+                      );
                       return (
-                        <g>
+                        <g class={cn(isInteractive() && "transition-opacity hover:opacity-85")}>
                           <rect
-                            x={bar.x}
+                            x={layout().plotX}
                             y={bar.y}
-                            width={verticalLayout().barWidth}
-                            height={Math.max(1, bar.height)}
+                            width={layout().plotWidth}
+                            height={layout().barHeight}
+                            rx="4"
+                            fill="var(--muted)"
+                            fill-opacity="0.45"
+                          />
+                          <rect
+                            x={layout().plotX}
+                            y={bar.y}
+                            width={Math.max(0, bar.width)}
+                            height={layout().barHeight}
                             rx="4"
                             fill={bar.color}
-                            role={interactive ? "button" : undefined}
-                            tabIndex={interactive ? 0 : undefined}
-                            aria-label={interactive ? labelText : undefined}
+                          />
+                          <rect
+                            x={layout().plotX}
+                            y={bar.y}
+                            width={layout().plotWidth}
+                            height={layout().barHeight}
+                            rx="4"
+                            fill="transparent"
+                            role={isInteractive() ? "button" : undefined}
+                            tabIndex={isInteractive() ? 0 : undefined}
+                            aria-label={isInteractive() ? labelText() : undefined}
                             class={cn(
-                              "transition-opacity",
-                              interactive &&
-                                "cursor-pointer hover:opacity-85 focus-visible:outline-none",
+                              isInteractive() &&
+                                "cursor-pointer focus-visible:outline-none focus-visible:stroke-ring focus-visible:stroke-2",
                             )}
-                            onClick={
-                              interactive
-                                ? () => props.onBarSelect?.(bar.item, bar.seriesKey)
-                                : undefined
-                            }
-                            onKeyDown={
-                              interactive
-                                ? (e) => handleBarKeyDown(e, bar.item, bar.seriesKey)
-                                : undefined
-                            }
+                            onClick={() => props.onBarSelect?.(bar.item, bar.seriesKey)}
+                            onKeyDown={(e) => handleBarKeyDown(e, bar.item, bar.seriesKey)}
                           >
-                            <title>{labelText}</title>
+                            <title>{labelText()}</title>
                           </rect>
                           <text
-                            x={bar.x + verticalLayout().barWidth / 2}
-                            y={bar.y - 6}
-                            text-anchor="middle"
+                            x={layout().plotX + layout().plotWidth + 8}
+                            y={bar.y + layout().barHeight / 2 + 4}
+                            text-anchor="start"
                             fill="var(--muted-foreground)"
-                            class="font-mono text-[10px] tabular-nums"
+                            class="font-mono text-[11px] tabular-nums"
                           >
                             {formatVal(bar.value)}
                           </text>
@@ -406,35 +524,26 @@ export function BarChart(props: BarChartProps): JSX.Element {
                       );
                     }}
                   </For>
-                  <text
-                    x={group.labelX}
-                    y={verticalLayout().baselineY + 18}
-                    text-anchor="middle"
-                    fill="var(--foreground)"
-                    class="text-[11px] font-medium"
-                  >
-                    {group.item.label}
-                  </text>
                 </g>
               )}
             </For>
 
-            <Show when={verticalLayout().threshold}>
+            <Show when={layout().threshold}>
               {(threshold) => (
                 <g>
                   <line
-                    x1={verticalLayout().leftPad}
-                    x2={verticalLayout().viewWidth - verticalLayout().rightPad}
-                    y1={threshold().y}
-                    y2={threshold().y}
+                    x1={threshold().x}
+                    x2={threshold().x}
+                    y1={layout().topPad - 4}
+                    y2={layout().viewHeight - layout().bottomPad}
                     stroke={threshold().color}
                     stroke-width="1.5"
                     stroke-dasharray="4 3"
                   />
                   <text
-                    x={verticalLayout().viewWidth - verticalLayout().rightPad}
-                    y={threshold().y - 5}
-                    text-anchor="end"
+                    x={threshold().x}
+                    y={layout().topPad - 8}
+                    text-anchor="middle"
                     fill={threshold().color}
                     class="font-mono text-[10px] font-medium tabular-nums"
                   >
@@ -444,113 +553,7 @@ export function BarChart(props: BarChartProps): JSX.Element {
               )}
             </Show>
           </svg>
-        }
-      >
-        <svg
-          role="img"
-          aria-label={svgAriaLabel()}
-          viewBox={`0 0 ${horizontalLayout().viewWidth} ${horizontalLayout().viewHeight}`}
-          class="block h-auto w-full overflow-visible"
-        >
-          <For each={horizontalLayout().rows}>
-            {(row) => (
-              <g>
-                <text
-                  x={horizontalLayout().labelWidth}
-                  y={row.labelY}
-                  text-anchor="end"
-                  fill="var(--foreground)"
-                  class="text-[12px] font-medium"
-                >
-                  {row.item.label}
-                </text>
-                <For each={row.bars}>
-                  {(bar) => {
-                    const interactive = Boolean(props.onBarSelect);
-                    const labelText = bar.seriesLabel
-                      ? `${bar.item.label} (${bar.seriesLabel}): ${formatVal(bar.value)}`
-                      : `${bar.item.label}: ${formatVal(bar.value)}`;
-                    return (
-                      <g>
-                        <rect
-                          x={horizontalLayout().plotX}
-                          y={bar.y}
-                          width={horizontalLayout().plotWidth}
-                          height={horizontalLayout().barHeight}
-                          rx="4"
-                          fill="var(--muted)"
-                          fill-opacity="0.45"
-                        />
-                        <rect
-                          x={horizontalLayout().plotX}
-                          y={bar.y}
-                          width={Math.max(0, bar.width)}
-                          height={horizontalLayout().barHeight}
-                          rx="4"
-                          fill={bar.color}
-                          role={interactive ? "button" : undefined}
-                          tabIndex={interactive ? 0 : undefined}
-                          aria-label={interactive ? labelText : undefined}
-                          class={cn(
-                            "transition-opacity",
-                            interactive &&
-                              "cursor-pointer hover:opacity-85 focus-visible:outline-none",
-                          )}
-                          onClick={
-                            interactive
-                              ? () => props.onBarSelect?.(bar.item, bar.seriesKey)
-                              : undefined
-                          }
-                          onKeyDown={
-                            interactive
-                              ? (e) => handleBarKeyDown(e, bar.item, bar.seriesKey)
-                              : undefined
-                          }
-                        >
-                          <title>{labelText}</title>
-                        </rect>
-                        <text
-                          x={horizontalLayout().plotX + horizontalLayout().plotWidth + 8}
-                          y={bar.y + horizontalLayout().barHeight / 2 + 4}
-                          text-anchor="start"
-                          fill="var(--muted-foreground)"
-                          class="font-mono text-[11px] tabular-nums"
-                        >
-                          {formatVal(bar.value)}
-                        </text>
-                      </g>
-                    );
-                  }}
-                </For>
-              </g>
-            )}
-          </For>
-
-          <Show when={horizontalLayout().threshold}>
-            {(threshold) => (
-              <g>
-                <line
-                  x1={threshold().x}
-                  x2={threshold().x}
-                  y1={horizontalLayout().topPad - 4}
-                  y2={horizontalLayout().viewHeight - horizontalLayout().bottomPad}
-                  stroke={threshold().color}
-                  stroke-width="1.5"
-                  stroke-dasharray="4 3"
-                />
-                <text
-                  x={threshold().x}
-                  y={horizontalLayout().topPad - 8}
-                  text-anchor="middle"
-                  fill={threshold().color}
-                  class="font-mono text-[10px] font-medium tabular-nums"
-                >
-                  {threshold().label}
-                </text>
-              </g>
-            )}
-          </Show>
-        </svg>
+        )}
       </Show>
     </div>
   );

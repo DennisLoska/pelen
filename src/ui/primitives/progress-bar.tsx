@@ -25,6 +25,8 @@ export interface ProgressBarProps {
   max?: number;
   /** Accessible label rendered above the progress track. */
   label?: string;
+  /** Accessible `aria-label` used when `label` is omitted. */
+  ariaLabel?: string;
   /** Shows the formatted current value (or total count in multi-segment mode). @default false */
   showValue?: boolean;
   /** Custom value formatter for single-value mode. */
@@ -107,6 +109,7 @@ export function ProgressBar(props: ProgressBarProps): JSX.Element {
           minValue={singleBounds().min}
           maxValue={singleBounds().max}
           indeterminate={props.indeterminate}
+          aria-label={!props.label ? (props.ariaLabel ?? "Progress") : undefined}
           getValueLabel={({ value, min, max }) => {
             if (props.formatValue) {
               return props.formatValue(value, max);
@@ -137,7 +140,7 @@ export function ProgressBar(props: ProgressBarProps): JSX.Element {
           >
             <KobalteProgress.Fill
               class={cn(
-                "h-full w-[var(--kb-progress-fill-width)] rounded-full transition-[width] duration-200",
+                "h-full w-[var(--kb-progress-fill-width)] rounded-full transition-[width] duration-200 data-[indeterminate]:w-1/3 data-[indeterminate]:animate-pulse",
                 toneFillClass(props.tone),
               )}
             />
@@ -147,7 +150,7 @@ export function ProgressBar(props: ProgressBarProps): JSX.Element {
     >
       <div
         role="group"
-        aria-label={props.label ?? "Progress breakdown"}
+        aria-label={props.label ?? props.ariaLabel ?? "Progress breakdown"}
         class={cn("flex w-full flex-col gap-2", props.class)}
       >
         <Show when={props.label || props.showValue}>

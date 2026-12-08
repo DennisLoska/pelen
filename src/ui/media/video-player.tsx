@@ -40,7 +40,7 @@ export interface VideoPlayerProps {
   fps?: number;
   /** Optional known duration in seconds used before media metadata loads. */
   durationSec?: number;
-  /** Initial muted state. @default false */
+  /** Muted state; reactive prop updates sync to the player. @default false */
   muted?: boolean;
   /** Enables native looping on the underlying `<video>` element. @default false */
   loop?: boolean;
@@ -102,6 +102,19 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
     el.playbackRate = rate;
     el.muted = muted();
   };
+
+  createEffect(
+    on(
+      () => props.muted,
+      (m) => {
+        if (m !== undefined) {
+          setMuted(m);
+          if (videoEl) videoEl.muted = m;
+        }
+      },
+      { defer: true },
+    ),
+  );
 
   createEffect(
     on(
@@ -202,6 +215,14 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
   };
 
   const stepFrame = (direction: -1 | 1): void => {
+    if (playing()) {
+      try {
+        videoEl?.pause();
+      } catch {
+        // Ignore pause errors in non-media environments.
+      }
+      setPlaying(false);
+    }
     const delta = direction / effectiveFps();
     const base =
       videoEl && Number.isFinite(videoEl.currentTime) ? videoEl.currentTime : currentTime();
@@ -242,7 +263,7 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
             </div>
           </Show>
 
-          <div class="relative bg-black/90">
+          <div class="relative bg-muted">
             <video
               ref={(el) => {
                 videoEl = el;
@@ -271,13 +292,19 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
               <input
                 type="range"
                 min={0}
-                max={effectiveDuration() || 1}
-                step="any"
-                value={currentTime()}
+                max={effectiveDuration()}
+                step={1 / effectiveFps()}
+                disabled={effectiveDuration() === 0}
+                value={
+                  effectiveDuration() > 0
+                    ? Math.min(effectiveDuration(), Math.max(0, currentTime()))
+                    : 0
+                }
                 aria-label={props.title ? `Seek ${props.title}` : "Video timeline"}
+                aria-valuetext={`${formatMediaTime(currentTime())} of ${formatMediaTime(effectiveDuration())}`}
                 onInput={(e) => seekTo(Number.parseFloat(e.currentTarget.value))}
                 onChange={(e) => seekTo(Number.parseFloat(e.currentTarget.value))}
-                class="h-1.5 min-w-0 flex-1 cursor-pointer accent-primary"
+                class="h-1.5 min-w-0 flex-1 cursor-pointer accent-primary disabled:cursor-not-allowed disabled:opacity-50"
               />
               <span class="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
                 {`${formatMediaTime(currentTime())} / ${formatMediaTime(effectiveDuration())}`}

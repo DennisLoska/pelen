@@ -728,4 +728,171 @@ describe("eval primitives edge cases", () => {
     expect(container.textContent).toContain("del2");
     expect(container.textContent).toContain("0.0%");
   });
+
+  it("supports MetricCard tone ('warning' and 'critical') with Card and Badge composition", () => {
+    const { container } = render(() => (
+      <div>
+        <MetricCard
+          label="Error Rate"
+          value="12.5%"
+          delta="+3.0%"
+          deltaTone="negative"
+          tone="warning"
+          trend={[8, 10, 12.5]}
+        />
+        <MetricCard
+          label="Failure Rate"
+          value="31.0%"
+          tone="critical"
+          trend={[15, 22, 31]}
+        />
+      </div>
+    ));
+
+    const warningCard = container.querySelector('[data-tone="warning"]');
+    const criticalCard = container.querySelector('[data-tone="critical"]');
+    expect(warningCard).not.toBeNull();
+    expect(criticalCard).not.toBeNull();
+    expect(warningCard?.className).toMatch(/border-warning/);
+    expect(criticalCard?.className).toMatch(/border-destructive/);
+
+    const polylines = container.querySelectorAll("polyline");
+    expect(polylines[0]?.getAttribute("stroke")).toBe("var(--warning)");
+    expect(polylines[1]?.getAttribute("stroke")).toBe("var(--destructive)");
+  });
+
+  it("supports ProgressBar indeterminate styling and ariaLabel fallback in single-value mode", () => {
+    const { container } = render(() => (
+      <div>
+        <ProgressBar indeterminate ariaLabel="Evaluating cases" />
+        <ProgressBar value={50} />
+      </div>
+    ));
+
+    const bars = screen.getAllByRole("progressbar");
+    expect(bars[0]).toHaveAttribute("aria-label", "Evaluating cases");
+    expect(bars[0]).toHaveAttribute("data-indeterminate");
+    expect(bars[0]).not.toHaveAttribute("aria-valuenow");
+    expect(bars[1]).toHaveAttribute("aria-label", "Progress");
+
+    const indeterminateFill = container.querySelector("[data-indeterminate] .animate-pulse, [data-indeterminate][class*='data-[indeterminate]:animate-pulse']");
+    expect(indeterminateFill).not.toBeNull();
+    expect(indeterminateFill?.className).toContain("data-[indeterminate]:w-1/3");
+    expect(indeterminateFill?.className).toContain("data-[indeterminate]:animate-pulse");
+  });
+
+  it("keeps BarChart onBarSelect and formatValue reactive, renders visible focus indicator, and handles zero-value bars", async () => {
+    const firstHandler = vi.fn();
+    const secondHandler = vi.fn();
+    const [handler, setHandler] = createSignal<((item: { id: string; label: string; value?: number }) => void) | undefined>(undefined);
+    const [suffix, setSuffix] = createSignal("%");
+
+    const { container: horiz } = render(() => (
+      <BarChart
+        orientation="horizontal"
+        maxValue={100}
+        onBarSelect={handler()}
+        formatValue={(v) => `${v}${suffix()}`}
+        data={[
+          { id: "zero", label: "Zero", value: 0 },
+          { id: "half", label: "Half", value: 50 },
+        ]}
+      />
+    ));
+
+    expect(horiz.querySelectorAll('[role="button"]')).toHaveLength(0);
+
+    setHandler(() => firstHandler);
+    setSuffix("pts");
+
+    const buttons = horiz.querySelectorAll<SVGElement>('[role="button"]');
+    expect(buttons).toHaveLength(2);
+    expect(buttons[0]?.getAttribute("aria-label")).toBe("Zero: 0pts");
+    expect(Number.parseFloat(buttons[0]?.getAttribute("width") ?? "0")).toBeGreaterThan(0);
+    expect(buttons[0]?.getAttribute("class")).toContain("focus-visible:stroke-ring");
+    expect(buttons[0]?.getAttribute("class")).toContain("focus-visible:stroke-2");
+
+    await fireEvent.click(buttons[0]!);
+    expect(firstHandler).toHaveBeenCalledTimes(1);
+
+    setHandler(() => secondHandler);
+    await fireEvent.click(buttons[0]!);
+    expect(secondHandler).toHaveBeenCalledTimes(1);
+
+    const { container: vert } = render(() => (
+      <BarChart
+        orientation="vertical"
+        maxValue={100}
+        onBarSelect={vi.fn()}
+        data={[{ id: "zero", label: "Zero", value: 0 }]}
+      />
+    ));
+    const baseline = vert.querySelector("svg line");
+    const zeroRect = vert.querySelector('svg rect[role="button"]');
+    expect(baseline).not.toBeNull();
+    expect(zeroRect).not.toBeNull();
+    const baselineY = Number.parseFloat(baseline?.getAttribute("y1") ?? "0");
+    const rectY = Number.parseFloat(zeroRect?.getAttribute("y") ?? "0");
+    const rectH = Number.parseFloat(zeroRect?.getAttribute("height") ?? "0");
+    expect(rectY + rectH).toBeCloseTo(baselineY, 4);
+    expect(zeroRect?.getAttribute("class")).toContain("focus-visible:stroke-ring");
+  });
+
+  it("syncs VideoPlayer reactive muted prop, pauses playback on stepFrame, uses semantic surface, and guards zero-duration scrubber", async () => {
+    const [muted, setMuted] = createSignal(false);
+    const { container } = render(() => (
+      <VideoPlayer src="/clips/reactive.mp4" title="Reactive Clip" fps={25} muted={muted()} />
+    ));
+
+    expect(container.innerHTML).not.toContain("bg-black");
+
+    const video = container.querySelector("video") as HTMLVideoElement;
+    const scrubber = container.querySelector('input[type="range"]') as HTMLInputElement;
+    expect(scrubber.disabled).toBe(true);
+    expect(scrubber.getAttribute("step")).toBe(String(1 / 25));
+    expect(scrubber.getAttribute("aria-valuetext")).toBe("0:00 of 0:00");
+
+    expect(video.muted).toBe(false);
+    setMuted(true);
+    expect(video.muted).toBe(true);
+    setMuted(false);
+    expect(video.muted).toBe(false);
+
+    Object.defineProperty(video, "duration", { value: 10, configurable: true });
+    await fireEvent(video, new Event("loadedmetadata"));
+    expect(scrubber.disabled).toBe(false);
+    expect(scrubber.getAttribute("aria-valuetext")).toBe("0:00 of 0:10");
+
+    const playSpy = vi.spyOn(video, "play").mockResolvedValue(undefined);
+    const pauseSpy = vi.spyOn(video, "pause").mockImplementation(() => {});
+
+    await fireEvent.click(screen.getByRole("button", { name: /play video/i }));
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    await fireEvent.click(screen.getByRole("button", { name: /\+1 frame/i }));
+    expect(pauseSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: /play video/i })).toBeInTheDocument();
+  });
+
+  it("renders screen-reader Added/Removed labels in DiffView unified and split modes", () => {
+    const { container: unified } = render(() => (
+      <DiffView mode="unified" before={"same\nold"} after={"same\nnew"} />
+    ));
+
+    const unifiedDel = unified.querySelector('[data-diff-kind="del"] .sr-only');
+    const unifiedAdd = unified.querySelector('[data-diff-kind="add"] .sr-only');
+    expect(unifiedDel?.textContent).toBe("Removed: ");
+    expect(unifiedAdd?.textContent).toBe("Added: ");
+    expect(unified.querySelector('[data-diff-kind="context"] .sr-only')).toBeNull();
+
+    const { container: split } = render(() => (
+      <DiffView mode="split" before={"same\nold"} after={"same\nnew"} />
+    ));
+
+    const splitDel = split.querySelector('[data-diff-kind="del"] .sr-only');
+    const splitAdd = split.querySelector('[data-diff-kind="add"] .sr-only');
+    expect(splitDel?.textContent).toBe("Removed: ");
+    expect(splitAdd?.textContent).toBe("Added: ");
+    expect(split.querySelector('[data-diff-kind="context"] .sr-only')).toBeNull();
+  });
 });
