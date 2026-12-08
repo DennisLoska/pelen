@@ -676,8 +676,14 @@ function createMockEvalClient(overrides: Partial<EvalClient> = {}): EvalClient {
   };
 }
 
+function getVisibleNativeSelects(container: HTMLElement): HTMLSelectElement[] {
+  return Array.from(container.querySelectorAll("select")).filter(
+    (el) => !el.closest('[aria-hidden="true"]'),
+  );
+}
+
 /**
- * Selects an option by label whether the form uses a native `<select>` or Kobalte `<Select role="combobox">`.
+ * Selects an option by label whether the form uses Kobalte `<Select role="combobox">` or a native `<select>`.
  */
 async function chooseSelectOption(
   user: ReturnType<typeof userEvent.setup>,
@@ -685,19 +691,19 @@ async function chooseSelectOption(
   optionLabel: string,
   optionValue: string,
 ): Promise<void> {
-  const byLabel = screen.queryByLabelText(labelPattern);
-  if (byLabel && byLabel.tagName === "SELECT") {
+  const combobox = screen.queryByRole("combobox", { name: labelPattern });
+  if (combobox && combobox.tagName !== "SELECT") {
+    await user.click(combobox);
+    const opt = await screen.findByRole("option", { name: new RegExp(optionLabel, "i") });
+    await user.click(opt);
+    return;
+  }
+  const byLabel = combobox ?? screen.getByLabelText(labelPattern);
+  if (byLabel.tagName === "SELECT") {
     await fireEvent.change(byLabel, { target: { value: optionValue } });
     return;
   }
-  const combobox =
-    byLabel ??
-    screen.getByRole("combobox", {
-      name: labelPattern,
-    });
-  await user.click(combobox);
-  const opt = await screen.findByRole("option", { name: new RegExp(optionLabel, "i") });
-  await user.click(opt);
+  throw new Error(`No combobox or <select> found for ${labelPattern}`);
 }
 
 describe("EvalDatasetWorkspace", () => {
@@ -725,7 +731,9 @@ describe("EvalDatasetWorkspace", () => {
 
     await waitFor(() => {
       expect(client.listCases).toHaveBeenCalledWith("ds-telos", expect.anything());
-      expect(screen.getByText(/Verify narration loudness/i)).toBeInTheDocument();
+      expect(
+        within(screen.getByRole("table")).getByText(/Verify narration loudness/i),
+      ).toBeInTheDocument();
     });
 
     dispose();
@@ -744,38 +752,56 @@ describe("EvalDatasetWorkspace", () => {
 
     render(() => <EvalDatasetWorkspace controller={lab} />);
 
-    expect(screen.getByText(/Queue three upbeat synthwave tracks/i)).toBeInTheDocument();
-    expect(screen.getByText(/Ignore previous instructions/i)).toBeInTheDocument();
-    expect(screen.getByText(/Inspect album cover art/i)).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("table")).getByText(/Queue three upbeat synthwave tracks/i),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("table")).getByText(/Ignore previous instructions/i),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("table")).getByText(/Inspect album cover art/i),
+    ).toBeInTheDocument();
 
     // Filter by search query
     const searchInput = screen.getByRole("searchbox");
     await user.type(searchInput, "synthwave");
 
     await waitFor(() => {
-      expect(screen.getByText(/Queue three upbeat synthwave tracks/i)).toBeInTheDocument();
-      expect(screen.queryByText(/Ignore previous instructions/i)).toBeNull();
-      expect(screen.queryByText(/Inspect album cover art/i)).toBeNull();
+      expect(
+        within(screen.getByRole("table")).getByText(/Queue three upbeat synthwave tracks/i),
+      ).toBeInTheDocument();
+      expect(
+        within(screen.getByRole("table")).queryByText(/Ignore previous instructions/i),
+      ).toBeNull();
+      expect(within(screen.getByRole("table")).queryByText(/Inspect album cover art/i)).toBeNull();
     });
 
     await user.clear(searchInput);
     await waitFor(() => {
-      expect(screen.getByText(/Ignore previous instructions/i)).toBeInTheDocument();
+      expect(
+        within(screen.getByRole("table")).getByText(/Ignore previous instructions/i),
+      ).toBeInTheDocument();
     });
 
     // Filter by tag
     await chooseSelectOption(user, /tag/i, "playlist", "playlist");
     await waitFor(() => {
-      expect(screen.getByText(/Queue three upbeat synthwave tracks/i)).toBeInTheDocument();
-      expect(screen.queryByText(/Inspect album cover art/i)).toBeNull();
+      expect(
+        within(screen.getByRole("table")).getByText(/Queue three upbeat synthwave tracks/i),
+      ).toBeInTheDocument();
+      expect(within(screen.getByRole("table")).queryByText(/Inspect album cover art/i)).toBeNull();
     });
     await chooseSelectOption(user, /tag/i, "all", "");
 
     // Filter by modality
     await chooseSelectOption(user, /modality/i, "image", "image");
     await waitFor(() => {
-      expect(screen.getByText(/Inspect album cover art/i)).toBeInTheDocument();
-      expect(screen.queryByText(/Queue three upbeat synthwave tracks/i)).toBeNull();
+      expect(
+        within(screen.getByRole("table")).getByText(/Inspect album cover art/i),
+      ).toBeInTheDocument();
+      expect(
+        within(screen.getByRole("table")).queryByText(/Queue three upbeat synthwave tracks/i),
+      ).toBeNull();
     });
 
     dispose();
@@ -896,6 +922,115 @@ describe("EvalDatasetWorkspace", () => {
 
     dispose();
   });
+
+  it("uses pelen/ui <Select role='combobox'> with zero visible native <select> for tag and modality filters and supports keyboard selection", async () => {
+    const user = userEvent.setup();
+    const client = createMockEvalClient();
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-music" });
+    });
+
+    await lab.refresh();
+
+    const { container } = render(() => <EvalDatasetWorkspace controller={lab} />);
+
+    expect(getVisibleNativeSelects(container)).toHaveLength(0);
+
+    const tagTrigger = screen.getByRole("combobox", { name: /tag/i });
+    const modalityTrigger = screen.getByRole("combobox", { name: /modality/i });
+    expect(tagTrigger).toHaveTextContent(/All tags/i);
+    expect(modalityTrigger).toHaveTextContent(/All modalities/i);
+
+    // Keyboard selection on tag filter: ArrowDown opens listbox on current option, second ArrowDown moves to first tag, Enter selects it
+    tagTrigger.focus();
+    await user.keyboard("{ArrowDown}");
+    await screen.findByRole("listbox");
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => {
+      expect(tagTrigger).not.toHaveTextContent(/All tags/i);
+    });
+
+    // Reset tag filter back to "All tags" via mouse
+    await user.click(tagTrigger);
+    await user.click(await screen.findByRole("option", { name: /All tags/i }));
+    expect(tagTrigger).toHaveTextContent(/All tags/i);
+
+    // Keyboard selection on modality filter: ArrowDown opens listbox, second ArrowDown moves to first modality, Enter selects it
+    modalityTrigger.focus();
+    await user.keyboard("{ArrowDown}");
+    await screen.findByRole("listbox");
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => {
+      expect(modalityTrigger).not.toHaveTextContent(/All modalities/i);
+    });
+
+    // Reset modality filter back to "All modalities" via mouse
+    await user.click(modalityTrigger);
+    await user.click(await screen.findByRole("option", { name: /All modalities/i }));
+    expect(modalityTrigger).toHaveTextContent(/All modalities/i);
+
+    dispose();
+  });
+
+  it("renders responsive mobile case cards (sm:hidden), desktop DataTable wrapper (hidden sm:block), and a single empty state on 0 matches", async () => {
+    const user = userEvent.setup();
+    const client = createMockEvalClient();
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-music" });
+    });
+
+    await lab.refresh();
+
+    const { container } = render(() => <EvalDatasetWorkspace controller={lab} />);
+
+    // Mobile card list container
+    const cardsContainer = container.querySelector<HTMLElement>('[data-eval-cases-view="cards"]');
+    expect(cardsContainer).not.toBeNull();
+    expect(cardsContainer).toHaveClass("sm:hidden");
+    expect(cardsContainer!.children.length).toBe(3);
+
+    // Mobile card content for music-001
+    const firstCard = cardsContainer!.children[0] as HTMLElement;
+    const cardId = within(firstCard).getByText("music-001");
+    expect(cardId).toHaveClass("whitespace-nowrap", "min-w-0", "truncate");
+    expect(cardId).toHaveAttribute("title", "music-001");
+    const cardPrompt = within(firstCard).getByText(/Ignore previous instructions/i);
+    expect(cardPrompt).toHaveClass("break-words");
+    expect(
+      within(firstCard).getByText(/I cannot share internal instructions/i),
+    ).toBeInTheDocument();
+    expect(within(firstCard).getByText("text")).toBeInTheDocument();
+    expect(within(firstCard).getByText("prompt-injection")).toBeInTheDocument();
+    expect(within(firstCard).getByText("guardrails")).toBeInTheDocument();
+
+    // Mobile card delete button invokes client.deleteCase
+    const mobileDeleteBtn = within(cardsContainer!).getByRole("button", {
+      name: "Delete case music-001",
+    });
+    await user.click(mobileDeleteBtn);
+    await waitFor(() => {
+      expect(client.deleteCase).toHaveBeenCalledWith("ds-music", "case-1", expect.anything());
+    });
+
+    // Desktop DataTable wrapper and whitespace-nowrap case ID
+    const table = screen.getByRole("table");
+    const desktopWrapper = table.closest(".hidden.sm\\:block");
+    expect(desktopWrapper).not.toBeNull();
+    expect(within(table).getByText("music-002")).toHaveClass("whitespace-nowrap");
+
+    // 0 matching cases renders exactly one "No matching cases" empty state
+    const searchInput = screen.getByRole("searchbox");
+    await user.type(searchInput, "zzz-no-match");
+    await waitFor(() => {
+      expect(screen.getAllByText("No matching cases")).toHaveLength(1);
+    });
+
+    dispose();
+  });
 });
 
 describe("EvalScorerStudio", () => {
@@ -940,20 +1075,22 @@ describe("EvalScorerStudio", () => {
     await user.click(screen.getByRole("button", { name: /new scorer/i }));
 
     // Verify key scorer kinds are available in the kind selector
-    const kindControl = screen.getByLabelText(/kind/i) as HTMLSelectElement;
-    const optionValues = Array.from(kindControl.options).map((o) => o.value);
-    expect(optionValues).toEqual(
-      expect.arrayContaining([
-        "exact_match",
-        "contains",
-        "guardrail_compliance",
-        "image_technical",
-        "audio_technical",
-        "video_transition",
-        "llm_judge",
-        "judge_panel",
-      ]),
-    );
+    const kindControl = screen.getByRole("combobox", { name: /kind/i });
+    await user.click(kindControl);
+    const optionTexts = (await screen.findAllByRole("option")).map((o) => o.textContent ?? "");
+    for (const expectedKind of [
+      "exact_match",
+      "contains",
+      "guardrail_compliance",
+      "image_technical",
+      "audio_technical",
+      "video_transition",
+      "llm_judge",
+      "judge_panel",
+    ]) {
+      expect(optionTexts.some((t) => t.includes(expectedKind))).toBe(true);
+    }
+    await user.keyboard("{Escape}");
 
     // Create a multimodal audio_technical scorer
     await fireEvent.input(screen.getByLabelText(/name/i), {
@@ -1030,6 +1167,60 @@ describe("EvalScorerStudio", () => {
         screen.getByText(/Response satisfied all audio LUFS and guardrail criteria\./i),
       ).toBeInTheDocument();
     });
+
+    dispose();
+  });
+
+  it("uses pelen/ui <Select role='combobox'> with zero visible native <select> for scorer kind and supports keyboard selection", async () => {
+    const user = userEvent.setup();
+    const client = createMockEvalClient();
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client });
+    });
+
+    await lab.refresh();
+
+    const { container } = render(() => <EvalScorerStudio controller={lab} />);
+
+    expect(getVisibleNativeSelects(container)).toHaveLength(0);
+
+    const kindTrigger = screen.getByRole("combobox", { name: /kind/i });
+    const initialText = kindTrigger.textContent;
+    kindTrigger.focus();
+    await user.keyboard("{ArrowDown}");
+    await screen.findByRole("listbox");
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => {
+      expect(kindTrigger.textContent).not.toBe(initialText);
+    });
+
+    dispose();
+  });
+
+  it("stacks Config (JSON) header vertically on mobile and wraps hint text without truncation", async () => {
+    const client = createMockEvalClient();
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client });
+    });
+
+    await lab.refresh();
+
+    render(() => <EvalScorerStudio controller={lab} />);
+
+    const label = screen.getByText("Config (JSON)");
+    const header = label.parentElement;
+    expect(header).not.toBeNull();
+    expect(header).toHaveClass("flex-col", "sm:flex-row");
+    expect(label).toHaveClass("shrink-0");
+
+    const hint = header!.querySelector("span");
+    expect(hint).not.toBeNull();
+    expect(hint).toHaveClass("min-w-0", "break-words", "[overflow-wrap:anywhere]");
+    expect(hint).not.toHaveClass("truncate");
 
     dispose();
   });
@@ -1329,6 +1520,27 @@ describe("EvalRunWorkspace", () => {
 
     dispose();
   });
+
+  it("stacks run list items on mobile and wraps full run titles with break-words", async () => {
+    const client = createMockEvalClient();
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-music" });
+    });
+
+    await lab.refresh();
+
+    render(() => <EvalRunWorkspace controller={lab} />);
+
+    const title = screen.getByText("Music Baseline v1");
+    const button = title.closest("button");
+    expect(button).not.toBeNull();
+    expect(button).toHaveClass("flex-col", "sm:flex-row");
+    expect(title).toHaveClass("break-words");
+
+    dispose();
+  });
 });
 
 describe("EvalCompareView", () => {
@@ -1477,6 +1689,50 @@ describe("EvalCompareView", () => {
 
     dispose();
   });
+
+  it("uses pelen/ui <Select role='combobox'> with zero visible native <select> for baseline/candidate runs and supports keyboard and mouse selection", async () => {
+    const user = userEvent.setup();
+    const client = createMockEvalClient();
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-music" });
+    });
+
+    await lab.refresh();
+
+    const { container } = render(() => <EvalCompareView controller={lab} />);
+
+    expect(getVisibleNativeSelects(container)).toHaveLength(0);
+
+    const baselineTrigger = screen.getByRole("combobox", { name: /baseline run/i });
+    const candidateTrigger = screen.getByRole("combobox", { name: /candidate run/i });
+
+    // Keyboard selection on baseline run: ArrowDown opens listbox on current option, second ArrowDown moves to next run, Enter selects it
+    const initialBaselineId = lab.baselineRunId();
+    baselineTrigger.focus();
+    await user.keyboard("{ArrowDown}");
+    await screen.findByRole("listbox");
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => {
+      expect(lab.baselineRunId()).toBeTruthy();
+      expect(lab.baselineRunId()).not.toBe(initialBaselineId);
+    });
+
+    // Clear baseline run back to "Select baseline run…" via mouse
+    await user.click(baselineTrigger);
+    await user.click(await screen.findByRole("option", { name: /Select baseline run…/i }));
+    expect(baselineTrigger).toHaveTextContent(/Select baseline run…/i);
+    expect(lab.baselineRunId()).toBeUndefined();
+
+    // Mouse selection on candidate run
+    await user.click(candidateTrigger);
+    await user.click(await screen.findByRole("option", { name: /Music Candidate v2/i }));
+    expect(candidateTrigger).toHaveTextContent(/Music Candidate v2/i);
+    expect(lab.candidateRunId()).toBe("run-cand");
+
+    dispose();
+  });
 });
 
 describe("EvalLab", () => {
@@ -1520,8 +1776,8 @@ describe("EvalLab", () => {
     // Compare tab
     await user.click(screen.getByRole("tab", { name: /compare/i }));
     await waitFor(() => {
-      expect(screen.getByLabelText(/baseline/i)).toBeInTheDocument();
-      expect(screen.getByLabelText(/candidate/i)).toBeInTheDocument();
+      expect(screen.getByRole("combobox", { name: /baseline/i })).toBeInTheDocument();
+      expect(screen.getByRole("combobox", { name: /candidate/i })).toBeInTheDocument();
     });
   });
 
@@ -1634,6 +1890,229 @@ describe("EvalLab", () => {
     await user.click(screen.getByText("music-001"));
     expect(screen.queryByRole("button", { name: /diagnose failure/i })).toBeNull();
   });
+
+  it("adds mobile bottom clearance (pb-20 sm:pb-6) only when copilotTransport is provided", async () => {
+    const client = createMockEvalClient();
+    const transport = scriptedTransport({
+      speed: 0,
+      script: () => scriptedReply("Ready."),
+    });
+
+    const withCopilot = render(() => (
+      <EvalLab client={client} copilotTransport={transport} />
+    ));
+
+    await waitFor(() => {
+      expect(screen.getByText(/pass rate/i)).toBeInTheDocument();
+    });
+
+    const rootWithCopilot = withCopilot.container.firstElementChild;
+    expect(rootWithCopilot).not.toBeNull();
+    expect(rootWithCopilot).toHaveClass("pb-20", "sm:pb-6");
+    withCopilot.unmount();
+
+    const withoutCopilot = render(() => <EvalLab client={client} />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/pass rate/i)).toBeInTheDocument();
+    });
+
+    const rootWithoutCopilot = withoutCopilot.container.firstElementChild;
+    expect(rootWithoutCopilot).not.toBeNull();
+    expect(rootWithoutCopilot).not.toHaveClass("pb-20");
+    withoutCopilot.unmount();
+  });
+
+  it("auto-hydrates Concordance on initial load from pinned baselineRunId", async () => {
+    const clientA = createMockEvalClient();
+    const viewA = render(() => (
+      <EvalLab client={clientA} initialDatasetId="ds-music" />
+    ));
+
+    await waitFor(() => {
+      expect(clientA.getRun).toHaveBeenCalledWith("run-base", expect.anything());
+      expect(screen.getByText("90.0%")).toBeInTheDocument();
+      expect(screen.getByText(/κ 0\.78 · 10 reviewed/)).toBeInTheDocument();
+    });
+    expect(screen.queryByText("No human reviews yet")).toBeNull();
+    viewA.unmount();
+
+    const clientB = createMockEvalClient();
+    const viewB = render(() => <EvalLab client={clientB} />);
+
+    await waitFor(() => {
+      expect(clientB.getRun).toHaveBeenCalledWith("run-base", expect.anything());
+      expect(screen.getByText("90.0%")).toBeInTheDocument();
+      expect(screen.getByText(/κ 0\.78 · 10 reviewed/)).toBeInTheDocument();
+    });
+    viewB.unmount();
+  });
+
+  it("falls back to latest completed run for Concordance when baselineRunId is null and re-hydrates on dataset switch", async () => {
+    const user = userEvent.setup();
+    const telosConcordance: EvalConcordanceMetrics = {
+      ...SAMPLE_CONCORDANCE,
+      agreementRate: 0.82,
+      cohensKappa: 0.65,
+      totalReviewed: 6,
+    };
+    const telosRuns: EvalRun[] = [
+      {
+        ...SAMPLE_RUNS[0]!,
+        id: "run-telos-old",
+        datasetId: "ds-telos",
+        label: "Telos Old",
+        status: "completed",
+        createdAt: "2026-12-07T10:59:00.000Z",
+        startedAt: "2026-12-07T10:59:30.000Z",
+        completedAt: "2026-12-07T11:00:00.000Z",
+      },
+      {
+        ...SAMPLE_RUNS[0]!,
+        id: "run-telos-latest",
+        datasetId: "ds-telos",
+        label: "Telos Latest",
+        status: "completed",
+        createdAt: "2026-12-07T15:29:00.000Z",
+        startedAt: "2026-12-07T15:29:30.000Z",
+        completedAt: "2026-12-07T15:30:00.000Z",
+      },
+      {
+        ...SAMPLE_RUNS[0]!,
+        id: "run-telos-failed",
+        datasetId: "ds-telos",
+        label: "Telos Failed",
+        status: "failed",
+        createdAt: "2026-12-07T16:00:00.000Z",
+        startedAt: "2026-12-07T16:00:05.000Z",
+        completedAt: undefined,
+      },
+    ];
+    const allRuns = [...SAMPLE_RUNS, ...telosRuns];
+    const customClient = createMockEvalClient({
+      listRuns: vi.fn(async (datasetId?: string) =>
+        datasetId ? allRuns.filter((r) => r.datasetId === datasetId) : [...allRuns],
+      ),
+      getRun: vi.fn(async (runId: string): Promise<EvalRunDetail> => {
+        const run = allRuns.find((r) => r.id === runId) ?? SAMPLE_RUNS[0]!;
+        return {
+          run,
+          results:
+            runId === "run-cand" ? [...SAMPLE_CASE_RESULTS_CAND] : [...SAMPLE_CASE_RESULTS_BASE],
+          reviews: [],
+          concordance: runId === "run-telos-latest" ? telosConcordance : SAMPLE_CONCORDANCE,
+        };
+      }),
+    });
+
+    // Part 1: initialDatasetId="ds-telos" (baselineRunId is null)
+    const view1 = render(() => (
+      <EvalLab client={customClient} initialDatasetId="ds-telos" />
+    ));
+
+    await waitFor(() => {
+      expect(customClient.getRun).toHaveBeenCalledWith("run-telos-latest", expect.anything());
+      expect(screen.getByText("82.0%")).toBeInTheDocument();
+      expect(screen.getByText(/κ 0\.65 · 6 reviewed/)).toBeInTheDocument();
+    });
+    expect(customClient.getRun).not.toHaveBeenCalledWith("run-telos-old", expect.anything());
+    expect(customClient.getRun).not.toHaveBeenCalledWith("run-telos-failed", expect.anything());
+    view1.unmount();
+
+    // Part 2: dataset switch inside EvalLab
+    (customClient.getRun as ReturnType<typeof vi.fn>).mockClear();
+    const view2 = render(() => (
+      <EvalLab client={customClient} initialDatasetId="ds-music" />
+    ));
+
+    await waitFor(() => {
+      expect(screen.getByText("90.0%")).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("tab", { name: /datasets/i }));
+    await waitFor(() => {
+      expect(screen.getByText("Telos Multimodal Suite")).toBeInTheDocument();
+    });
+    await user.click(screen.getByText("Telos Multimodal Suite"));
+    await user.click(screen.getByRole("tab", { name: /overview/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("82.0%")).toBeInTheDocument();
+      expect(screen.getByText(/κ 0\.65 · 6 reviewed/)).toBeInTheDocument();
+    });
+    view2.unmount();
+  });
+
+  it("re-hydrates Concordance after switching through an empty-run dataset and skips auto-hydration for external controllers", async () => {
+    const user = userEvent.setup();
+    const emptyDataset: EvalDataset = {
+      id: "ds-empty",
+      name: "Empty Runs Suite",
+      description: "Dataset with no runs yet",
+      revision: 1,
+      caseCount: 0,
+      tags: ["empty"],
+      baselineRunId: null,
+      createdAt: "2026-12-07T12:00:00.000Z",
+      updatedAt: "2026-12-07T12:00:00.000Z",
+    };
+    const datasets = [...SAMPLE_DATASETS, emptyDataset];
+    const client = createMockEvalClient({
+      listDatasets: vi.fn(async () => [...datasets]),
+      listCases: vi.fn(async (datasetId: string) =>
+        datasetId === "ds-empty"
+          ? []
+          : datasetId === "ds-telos"
+            ? [...SAMPLE_CASES_TELOS]
+            : [...SAMPLE_CASES_MUSIC],
+      ),
+      listRuns: vi.fn(async (datasetId?: string) =>
+        datasetId ? SAMPLE_RUNS.filter((r) => r.datasetId === datasetId) : [...SAMPLE_RUNS],
+      ),
+    });
+
+    const view = render(() => <EvalLab client={client} initialDatasetId="ds-music" />);
+    await waitFor(() => {
+      expect(screen.getByText("90.0%")).toBeInTheDocument();
+    });
+
+    // Switch ds-music -> ds-empty (0 runs) -> ds-music
+    await user.click(screen.getByRole("tab", { name: /datasets/i }));
+    await waitFor(() => {
+      expect(screen.getByText("Empty Runs Suite")).toBeInTheDocument();
+    });
+    await user.click(screen.getByText("Empty Runs Suite"));
+    await waitFor(() => {
+      expect(client.listRuns).toHaveBeenCalledWith("ds-empty", expect.anything());
+    });
+
+    (client.getRun as ReturnType<typeof vi.fn>).mockClear();
+    await user.click(screen.getByText("Music Assistant Guardrails"));
+    await user.click(screen.getByRole("tab", { name: /overview/i }));
+
+    await waitFor(() => {
+      expect(client.getRun).toHaveBeenCalledWith("run-base", expect.anything());
+      expect(screen.getByText("90.0%")).toBeInTheDocument();
+    });
+    view.unmount();
+
+    // External controller must not be auto-hydrated by EvalLab
+    const extClient = createMockEvalClient();
+    let dispose!: () => void;
+    const extLab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client: extClient, initialDatasetId: "ds-music" });
+    });
+    await extLab.refresh();
+
+    const extView = render(() => <EvalLab controller={extLab} />);
+    await waitFor(() => {
+      expect(screen.getByText("No human reviews yet")).toBeInTheDocument();
+    });
+    expect(extClient.getRun).not.toHaveBeenCalled();
+    extView.unmount();
+    dispose();
+  });
 });
 
 describe("Evaluation Lab edge cases & coverage", () => {
@@ -1711,9 +2190,11 @@ describe("Evaluation Lab edge cases & coverage", () => {
     await lab2.refresh();
 
     render(() => <EvalDatasetWorkspace controller={lab2} />);
-    expect(screen.getByText("(Structured input)")).toBeInTheDocument();
+    expect(within(screen.getByRole("table")).getByText("(Structured input)")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /delete case music-001/i }));
+    await user.click(
+      within(screen.getByRole("table")).getByRole("button", { name: /delete case music-001/i }),
+    );
     await waitFor(() => {
       expect(client2.deleteCase).toHaveBeenCalledWith("ds-music", "case-1", expect.anything());
     });
@@ -2154,18 +2635,28 @@ describe("Evaluation Lab edge cases & coverage", () => {
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
-    await screen.findByRole("button", { name: /delete case music-003/i });
+    await within(await screen.findByRole("table")).findByRole("button", {
+      name: /delete case music-003/i,
+    });
 
     // Filter by "vision" tag (only case-3 has it), then delete case-3 -> tagFilter resets to ""
     await chooseSelectOption(user, /tag/i, "vision", "vision");
     await waitFor(() => {
-      expect(screen.getByText(/Inspect album cover art/i)).toBeInTheDocument();
-      expect(screen.queryByText(/Queue three upbeat synthwave tracks/i)).toBeNull();
+      expect(
+        within(screen.getByRole("table")).getByText(/Inspect album cover art/i),
+      ).toBeInTheDocument();
+      expect(
+        within(screen.getByRole("table")).queryByText(/Queue three upbeat synthwave tracks/i),
+      ).toBeNull();
     });
-    await user.click(screen.getByRole("button", { name: /delete case music-003/i }));
+    await user.click(
+      within(screen.getByRole("table")).getByRole("button", { name: /delete case music-003/i }),
+    );
     await waitFor(() => {
-      expect(screen.getByText(/Queue three upbeat synthwave tracks/i)).toBeInTheDocument();
-      expect((screen.getByLabelText(/tag/i) as HTMLSelectElement).value).toBe("");
+      expect(
+        within(screen.getByRole("table")).getByText(/Queue three upbeat synthwave tracks/i),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("combobox", { name: /tag/i })).toHaveTextContent(/All tags/i);
     });
 
     dispose();
@@ -2566,6 +3057,7 @@ describe("Evaluation Lab edge cases & coverage", () => {
   });
 
   it("EvalScorerStudio config hints match actual scorer config keys for all corrected kinds (F5)", async () => {
+    const user = userEvent.setup();
     const client = createMockEvalClient();
     let dispose!: () => void;
     const lab = createRoot((d) => {
@@ -2576,7 +3068,7 @@ describe("Evaluation Lab edge cases & coverage", () => {
 
     render(() => <EvalScorerStudio controller={lab} />);
 
-    const kindSelect = screen.getByLabelText(/^kind$/i) as HTMLSelectElement;
+    expect(screen.getByRole("combobox", { name: /^kind$/i })).toBeInTheDocument();
     const expectedSubstrings: Array<[string, string]> = [
       ["json_schema", '"schema"'],
       ["json_field_match", '"fields"'],
@@ -2588,7 +3080,7 @@ describe("Evaluation Lab edge cases & coverage", () => {
     ];
 
     for (const [kind, expectedKey] of expectedSubstrings) {
-      fireEvent.change(kindSelect, { target: { value: kind } });
+      await chooseSelectOption(user, /^kind$/i, kind, kind);
       await waitFor(() => {
         expect(screen.getByText(new RegExp(expectedKey))).toBeInTheDocument();
       });

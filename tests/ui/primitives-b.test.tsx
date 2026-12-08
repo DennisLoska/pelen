@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@solidjs/testing-library";
+import { render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
 import { createSignal } from "solid-js";
 import { axe } from "vitest-axe";
@@ -99,6 +99,60 @@ describe("Select", () => {
     ));
     expect(screen.getByRole("combobox")).toHaveTextContent("Beta");
     second.unmount();
+  });
+
+  it("supports shrink-0 chevron, labelClass, ariaLabel without visible label, and keyboard selection", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const { unmount } = render(() => (
+      <div>
+        <Select
+          label="Filter tag"
+          labelClass="text-xs text-muted-foreground"
+          options={[
+            { value: "all", label: "All" },
+            { value: "music", label: "Music" },
+          ]}
+          defaultValue="all"
+        />
+        <Select
+          ariaLabel="Dataset filter"
+          placeholder="Choose dataset"
+          onChange={onChange}
+          options={[
+            { value: "music", label: "Music" },
+            { value: "video", label: "Video" },
+          ]}
+        />
+      </div>
+    ));
+
+    const labelEl = screen.getByText("Filter tag");
+    expect(labelEl).toHaveClass("text-xs", "text-muted-foreground");
+
+    const labelledTrigger = screen.getByRole("combobox", { name: "Filter tag" });
+    expect(labelledTrigger).not.toHaveAttribute("aria-label");
+    expect(within(labelledTrigger).getByText("All")).toHaveClass("min-w-0", "flex-1", "text-left");
+
+    const trigger = screen.getByRole("combobox", { name: "Dataset filter" });
+    expect(trigger).toHaveClass("px-3");
+    expect(within(trigger).getByText("Choose dataset")).toHaveClass(
+      "min-w-0",
+      "flex-1",
+      "text-left",
+    );
+    const chevronWrapper = trigger.querySelector("svg")?.parentElement;
+    expect(chevronWrapper).not.toBeNull();
+    expect(chevronWrapper).toHaveClass("shrink-0");
+
+    trigger.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(await screen.findByRole("region", { name: "Dataset filter options" })).toBeInTheDocument();
+    await user.keyboard("{Enter}");
+    expect(onChange).toHaveBeenCalledWith("music");
+    expect(trigger).toHaveTextContent("Music");
+    expect(within(trigger).getByText("Music")).toHaveClass("min-w-0", "flex-1", "text-left");
+    unmount();
   });
 });
 

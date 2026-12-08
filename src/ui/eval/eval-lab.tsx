@@ -1,4 +1,12 @@
-import { createMemo, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  onMount,
+  Show,
+  type JSX,
+} from "solid-js";
 import type { ChatTransport } from "../../chat/index.js";
 import type {
   EvalCaseResult,
@@ -83,6 +91,29 @@ function buildFailureDiagnosisPrompt(result: EvalCaseResult, run: EvalRun | unde
   return `Diagnose failure for case ${caseRef} in run ${runRef} (status: ${result.status}, score: ${result.score.toFixed(2)}).${detail} Identify the root cause and propose concrete prompt or scorer fixes.`;
 }
 
+function pickDefaultRunId(
+  runs: readonly EvalRun[],
+  dataset: EvalDataset | undefined,
+): string | undefined {
+  if (runs.length === 0) return undefined;
+  if (dataset?.baselineRunId && runs.some((r) => r.id === dataset.baselineRunId)) {
+    return dataset.baselineRunId;
+  }
+  const completed = runs.filter((r) => r.status === "completed");
+  if (completed.length === 0) return undefined;
+  const sorted = [...completed].sort((a, b) => {
+    const aTs = a.completedAt ?? a.createdAt;
+    const bTs = b.completedAt ?? b.createdAt;
+    const aMs = Date.parse(aTs);
+    const bMs = Date.parse(bTs);
+    if (Number.isFinite(aMs) && Number.isFinite(bMs) && bMs !== aMs) {
+      return bMs - aMs;
+    }
+    return bTs.localeCompare(aTs);
+  });
+  return sorted[0]?.id;
+}
+
 /** Complete Evaluation Lab workspace combining Overview, Datasets, Scorers, Runs, Compare, and optional Eval Copilot. */
 export function EvalLab(props: EvalLabProps): JSX.Element {
   if (!props.controller && !props.client) {
@@ -109,9 +140,23 @@ export function EvalLab(props: EvalLabProps): JSX.Element {
 
   const hasCopilot = createMemo(() => copilotChat() !== undefined);
 
+  const [initialHydrationDone, setInitialHydrationDone] = createSignal(false);
+  let lastAutoHydratedDatasetId: string | undefined;
+
   let mounted = true;
   onCleanup(() => {
     mounted = false;
+  });
+
+  const activeDataset = createMemo<EvalDataset | undefined>(() => {
+    const id = controller.selectedDatasetId();
+    if (!id) return undefined;
+    return controller.datasets().find((d) => d.id === id);
+  });
+
+  const selectedRun = createMemo<EvalRun | undefined>(() => {
+    const id = controller.selectedRunId();
+    return controller.runs().find((r) => r.id === id);
   });
 
   onMount(() => {
@@ -126,9 +171,17 @@ export function EvalLab(props: EvalLabProps): JSX.Element {
           if (matchedRun) {
             if (!controller.selectedDatasetId()) {
               await controller.selectDataset(matchedRun.datasetId);
-              if (!mounted || controller.selectedRunId() !== initialRunId) return;
+              if (!mounted) return;
+              if (controller.selectedRunId() !== initialRunId) {
+                lastAutoHydratedDatasetId = controller.selectedDatasetId();
+                setInitialHydrationDone(true);
+                return;
+              }
             }
             await controller.selectRun(initialRunId);
+            if (!mounted) return;
+            lastAutoHydratedDatasetId = controller.selectedDatasetId();
+            setInitialHydrationDone(true);
             return;
           }
 
@@ -139,28 +192,76 @@ export function EvalLab(props: EvalLabProps): JSX.Element {
             const targetDatasetId = hydratedRun?.datasetId ?? controller.datasets()[0]?.id;
             if (targetDatasetId) {
               await controller.selectDataset(targetDatasetId);
+              if (!mounted) return;
             }
           }
+          lastAutoHydratedDatasetId = controller.selectedDatasetId();
+          setInitialHydrationDone(true);
           return;
         }
 
         if (!controller.selectedDatasetId() && controller.datasets().length > 0) {
           await controller.selectDataset(controller.datasets()[0]!.id);
+          if (!mounted) return;
         }
+
+        if (controller.selectedRunId()) {
+          lastAutoHydratedDatasetId = controller.selectedDatasetId();
+        } else {
+          const dsId = controller.selectedDatasetId();
+          const ds = dsId ? controller.datasets().find((d) => d.id === dsId) : undefined;
+          const datasetRuns = dsId
+            ? controller.runs().filter((r) => r.datasetId === dsId)
+            : controller.runs();
+          if (datasetRuns.length > 0) {
+            const defaultRunId = pickDefaultRunId(datasetRuns, ds);
+            lastAutoHydratedDatasetId = dsId;
+            if (defaultRunId) {
+              await controller.selectRun(defaultRunId);
+              if (!mounted) return;
+            }
+          }
+        }
+
+        setInitialHydrationDone(true);
       })();
     }
   });
 
-  const activeDataset = createMemo<EvalDataset | undefined>(() => {
-    const id = controller.selectedDatasetId();
-    if (!id) return undefined;
-    return controller.datasets().find((d) => d.id === id);
-  });
+  if (!props.controller) {
+    createEffect(() => {
+      const hydrated = initialHydrationDone();
+      const dsId = controller.selectedDatasetId();
+      const runs = controller.runs();
+      const currentRunId = controller.selectedRunId();
+      const ds = activeDataset();
 
-  const selectedRun = createMemo<EvalRun | undefined>(() => {
-    const id = controller.selectedRunId();
-    return controller.runs().find((r) => r.id === id);
-  });
+      if (!hydrated || !mounted) return;
+      if (!dsId) {
+        lastAutoHydratedDatasetId = undefined;
+        return;
+      }
+      if (dsId !== lastAutoHydratedDatasetId) {
+        lastAutoHydratedDatasetId = undefined;
+      }
+      if (currentRunId) {
+        if (runs.some((r) => r.id === currentRunId && r.datasetId === dsId)) {
+          lastAutoHydratedDatasetId = dsId;
+        }
+        return;
+      }
+      if (dsId === lastAutoHydratedDatasetId) return;
+
+      const datasetRuns = runs.filter((r) => r.datasetId === dsId);
+      if (datasetRuns.length === 0) return;
+
+      const defaultRunId = pickDefaultRunId(datasetRuns, ds);
+      lastAutoHydratedDatasetId = dsId;
+      if (defaultRunId) {
+        void controller.selectRun(defaultRunId);
+      }
+    });
+  }
 
   const openCopilotWithPrompt = (prompt: string): void => {
     if (!hasCopilot()) return;
@@ -196,7 +297,7 @@ export function EvalLab(props: EvalLabProps): JSX.Element {
   });
 
   return (
-    <div class={cn("flex flex-col gap-5", props.class)}>
+    <div class={cn("flex flex-col gap-5", hasCopilot() && "pb-20 sm:pb-6", props.class)}>
       {/* Header */}
       <header class="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
         <div class="flex min-w-0 flex-col gap-1">

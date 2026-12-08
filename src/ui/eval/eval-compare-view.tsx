@@ -2,7 +2,6 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  createUniqueId,
   For,
   onCleanup,
   Show,
@@ -21,7 +20,7 @@ import { Badge, type BadgeProps } from "../primitives/badge.js";
 import { Button } from "../primitives/button.js";
 import { Card, CardContent, CardHeader, CardTitle } from "../primitives/card.js";
 import { EmptyState } from "../primitives/empty-state.js";
-import { Label } from "../primitives/label.js";
+import { Select, type SelectOption } from "../primitives/select.js";
 import type { EvalLabController } from "./create-eval-lab.js";
 import { EvalArtifactPreview } from "./eval-artifact-preview.js";
 
@@ -40,6 +39,8 @@ export interface EvalCompareViewProps {
 }
 
 type DeltaFilter = "all" | "regressed" | "improved" | "unchanged";
+
+const EMPTY_RUN_OPTION = "__pelen_empty_run__";
 
 const SCORER_COMPARE_SERIES: readonly BarChartSeries[] = [
   { key: "baseline", label: "Baseline", color: "var(--chart-0)" },
@@ -94,13 +95,26 @@ function extractDiffPayload(output: EvalTargetOutput | undefined, error?: string
 
 /** Side-by-side baseline vs. candidate comparison with KPI CompareBars, grouped scorer BarChart, and inline DiffView. */
 export function EvalCompareView(props: EvalCompareViewProps): JSX.Element {
-  const baselineFieldId = createUniqueId();
-  const candidateFieldId = createUniqueId();
-
   const [deltaFilter, setDeltaFilter] = createSignal<DeltaFilter>("all");
   const [selectedCaseId, setSelectedCaseId] = createSignal<string | undefined>(undefined);
   const [diffMode, setDiffMode] = createSignal<DiffViewMode>("unified");
   const [comparing, setComparing] = createSignal(false);
+
+  const baselineOptions = createMemo<SelectOption[]>(() => [
+    { value: EMPTY_RUN_OPTION, label: "Select baseline run…" },
+    ...props.controller.runs().map((run) => ({
+      value: run.id,
+      label: run.label ?? run.id,
+    })),
+  ]);
+
+  const candidateOptions = createMemo<SelectOption[]>(() => [
+    { value: EMPTY_RUN_OPTION, label: "Select candidate run…" },
+    ...props.controller.runs().map((run) => ({
+      value: run.id,
+      label: run.label ?? run.id,
+    })),
+  ]);
 
   const [fetchedBaselineResults, setFetchedBaselineResults] = createSignal<
     readonly EvalCaseResult[]
@@ -307,53 +321,23 @@ export function EvalCompareView(props: EvalCompareViewProps): JSX.Element {
       {/* Run pickers */}
       <Card>
         <CardContent class="grid grid-cols-1 items-end gap-3 p-4 sm:grid-cols-12">
-          <div class="flex flex-col gap-1.5 sm:col-span-5">
-            <Label for={baselineFieldId}>Baseline run</Label>
-            <select
-              id={baselineFieldId}
-              value={props.controller.baselineRunId() ?? ""}
-              onChange={(e) => handleBaselineChange(e.currentTarget.value)}
-              class="flex h-9 w-full cursor-pointer rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <option value="" selected={!props.controller.baselineRunId()}>
-                Select baseline run…
-              </option>
-              <For each={props.controller.runs()}>
-                {(run) => (
-                  <option
-                    value={run.id}
-                    selected={props.controller.baselineRunId() === run.id}
-                  >
-                    {run.label ?? run.id}
-                  </option>
-                )}
-              </For>
-            </select>
-          </div>
+          <Select
+            label="Baseline run"
+            options={baselineOptions()}
+            value={props.controller.baselineRunId() || EMPTY_RUN_OPTION}
+            onChange={(next) => handleBaselineChange(next === EMPTY_RUN_OPTION ? "" : next)}
+            placeholder="Select baseline run…"
+            class="sm:col-span-5"
+          />
 
-          <div class="flex flex-col gap-1.5 sm:col-span-5">
-            <Label for={candidateFieldId}>Candidate run</Label>
-            <select
-              id={candidateFieldId}
-              value={props.controller.candidateRunId() ?? ""}
-              onChange={(e) => handleCandidateChange(e.currentTarget.value)}
-              class="flex h-9 w-full cursor-pointer rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <option value="" selected={!props.controller.candidateRunId()}>
-                Select candidate run…
-              </option>
-              <For each={props.controller.runs()}>
-                {(run) => (
-                  <option
-                    value={run.id}
-                    selected={props.controller.candidateRunId() === run.id}
-                  >
-                    {run.label ?? run.id}
-                  </option>
-                )}
-              </For>
-            </select>
-          </div>
+          <Select
+            label="Candidate run"
+            options={candidateOptions()}
+            value={props.controller.candidateRunId() || EMPTY_RUN_OPTION}
+            onChange={(next) => handleCandidateChange(next === EMPTY_RUN_OPTION ? "" : next)}
+            placeholder="Select candidate run…"
+            class="sm:col-span-5"
+          />
 
           <div class="sm:col-span-2">
             <Button

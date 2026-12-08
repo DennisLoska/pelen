@@ -28,6 +28,7 @@ import {
 } from "../primitives/dialog.js";
 import { Input } from "../primitives/input.js";
 import { Label } from "../primitives/label.js";
+import { Select, type SelectOption } from "../primitives/select.js";
 
 /** Props for {@link EvalRunLaunchDialog}. */
 export interface EvalRunLaunchDialogProps {
@@ -73,10 +74,16 @@ function defaultSelectedScorerIds(scorers: readonly EvalScorerSpec[]): string[] 
 
 /** Modal dialog for configuring and launching an evaluation run. */
 export function EvalRunLaunchDialog(props: EvalRunLaunchDialogProps): JSX.Element {
-  const datasetFieldId = createUniqueId();
-  const targetFieldId = createUniqueId();
   const concurrencyFieldId = createUniqueId();
   const labelFieldId = createUniqueId();
+
+  const datasetOptions = createMemo<SelectOption[]>(() =>
+    props.datasets.map((ds) => ({ value: ds.id, label: ds.name })),
+  );
+
+  const targetOptions = createMemo<SelectOption[]>(() =>
+    props.targets.map((target) => ({ value: target.id, label: target.name })),
+  );
 
   const resolveInitialDataset = (): string => {
     if (props.defaultDatasetId && props.datasets.some((d) => d.id === props.defaultDatasetId)) {
@@ -221,43 +228,23 @@ export function EvalRunLaunchDialog(props: EvalRunLaunchDialogProps): JSX.Elemen
           class="mt-4 flex flex-col gap-4"
         >
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div class="flex flex-col gap-1.5">
-              <Label for={datasetFieldId}>Dataset</Label>
-              <select
-                id={datasetFieldId}
-                value={datasetId()}
-                disabled={launching() || props.datasets.length === 0}
-                onChange={(e) => setDatasetId(e.currentTarget.value)}
-                class="flex h-9 w-full cursor-pointer rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <For each={props.datasets}>
-                  {(ds) => (
-                    <option value={ds.id} selected={datasetId() === ds.id}>
-                      {ds.name}
-                    </option>
-                  )}
-                </For>
-              </select>
-            </div>
+            <Select
+              label="Dataset"
+              options={datasetOptions()}
+              value={datasetId()}
+              disabled={launching() || props.datasets.length === 0}
+              onChange={setDatasetId}
+              placeholder="No datasets available"
+            />
 
-            <div class="flex flex-col gap-1.5">
-              <Label for={targetFieldId}>Target</Label>
-              <select
-                id={targetFieldId}
-                value={targetId()}
-                disabled={launching() || props.targets.length === 0}
-                onChange={(e) => setTargetId(e.currentTarget.value)}
-                class="flex h-9 w-full cursor-pointer rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <For each={props.targets}>
-                  {(target) => (
-                    <option value={target.id} selected={targetId() === target.id}>
-                      {target.name}
-                    </option>
-                  )}
-                </For>
-              </select>
-            </div>
+            <Select
+              label="Target"
+              options={targetOptions()}
+              value={targetId()}
+              disabled={launching() || props.targets.length === 0}
+              onChange={setTargetId}
+              placeholder="No targets available"
+            />
           </div>
 
           <fieldset class="flex flex-col gap-2">

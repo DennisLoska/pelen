@@ -450,6 +450,28 @@ describe("Button, IconButton & Tabs polish", () => {
     expect(tablist).toHaveClass("overflow-x-auto", "justify-start");
     expect(tablist).not.toHaveClass("justify-center");
   });
+
+  it("applies compact mobile sizing classes on TabsTrigger", () => {
+    render(() => (
+      <Tabs defaultValue="overview">
+        <TabsList>
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="datasets">Datasets</TabsTrigger>
+          <TabsTrigger value="scorers">Scorers</TabsTrigger>
+          <TabsTrigger value="runs">Runs</TabsTrigger>
+          <TabsTrigger value="compare">Compare</TabsTrigger>
+        </TabsList>
+        <TabsContent value="overview">Overview panel</TabsContent>
+        <TabsContent value="datasets">Datasets panel</TabsContent>
+        <TabsContent value="scorers">Scorers panel</TabsContent>
+        <TabsContent value="runs">Runs panel</TabsContent>
+        <TabsContent value="compare">Compare panel</TabsContent>
+      </Tabs>
+    ));
+
+    const compareTab = screen.getByRole("tab", { name: "Compare" });
+    expect(compareTab).toHaveClass("px-2.5", "text-xs", "sm:px-3", "sm:text-sm");
+  });
 });
 
 describe("ThemeSwitcher modes & AppShell strips/mobile drawer", () => {

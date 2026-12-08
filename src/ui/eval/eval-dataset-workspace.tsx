@@ -25,6 +25,7 @@ import { Button } from "../primitives/button.js";
 import { Card, CardContent, CardHeader, CardTitle } from "../primitives/card.js";
 import { EmptyState } from "../primitives/empty-state.js";
 import { Label } from "../primitives/label.js";
+import { Select, type SelectOption } from "../primitives/select.js";
 import type { EvalLabController } from "./create-eval-lab.js";
 import {
   AddEvalCaseDialog,
@@ -42,6 +43,8 @@ export interface EvalDatasetWorkspaceProps {
   class?: string;
 }
 
+const ALL_FILTER_OPTION = "__pelen_all__";
+
 const ALL_MODALITIES: readonly EvalModality[] = [
   "text",
   "image",
@@ -50,6 +53,11 @@ const ALL_MODALITIES: readonly EvalModality[] = [
   "transition",
   "json",
   "trace",
+];
+
+const MODALITY_OPTIONS: SelectOption[] = [
+  { value: ALL_FILTER_OPTION, label: "All modalities" },
+  ...ALL_MODALITIES.map((mod) => ({ value: mod, label: mod })),
 ];
 
 function extractCaseModalities(item: EvalCase): EvalModality[] {
@@ -101,8 +109,6 @@ function triggerJsonlDownload(filename: string, content: string): void {
 /** Dataset catalog, tag/modality/search filtering, sortable case table, JSONL import/export, and AI curation trigger. */
 export function EvalDatasetWorkspace(props: EvalDatasetWorkspaceProps): JSX.Element {
   const searchInputId = createUniqueId();
-  const tagSelectId = createUniqueId();
-  const modalitySelectId = createUniqueId();
 
   const [searchQuery, setSearchQuery] = createSignal("");
   const [tagFilter, setTagFilter] = createSignal("");
@@ -142,6 +148,11 @@ export function EvalDatasetWorkspace(props: EvalDatasetWorkspaceProps): JSX.Elem
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   });
+
+  const tagOptions = createMemo<SelectOption[]>(() => [
+    { value: ALL_FILTER_OPTION, label: "All tags" },
+    ...availableTags().map((tag) => ({ value: tag, label: tag })),
+  ]);
 
   createEffect(() => {
     const currentTag = tagFilter();
@@ -212,7 +223,7 @@ export function EvalDatasetWorkspace(props: EvalDatasetWorkspaceProps): JSX.Elem
       width: "130px",
       accessor: (row) => row.externalId ?? row.id,
       cell: (row) => (
-        <span class="font-mono text-xs font-medium text-foreground">
+        <span class="whitespace-nowrap font-mono text-xs font-medium text-foreground">
           {row.externalId ?? row.id}
         </span>
       ),
@@ -484,51 +495,23 @@ export function EvalDatasetWorkspace(props: EvalDatasetWorkspaceProps): JSX.Elem
                       </div>
                     </div>
 
-                    <div class="flex flex-col gap-1 sm:col-span-3">
-                      <Label for={tagSelectId} class="text-xs text-muted-foreground">
-                        Tag
-                      </Label>
-                      <select
-                        id={tagSelectId}
-                        value={tagFilter()}
-                        onChange={(e) => setTagFilter(e.currentTarget.value)}
-                        class="flex h-9 w-full cursor-pointer rounded-md border border-input bg-background px-2.5 py-1 text-sm text-foreground shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        <option value="" selected={tagFilter() === ""}>
-                          All tags
-                        </option>
-                        <For each={availableTags()}>
-                          {(tag) => (
-                            <option value={tag} selected={tagFilter() === tag}>
-                              {tag}
-                            </option>
-                          )}
-                        </For>
-                      </select>
-                    </div>
+                    <Select
+                      label="Tag"
+                      labelClass="text-xs text-muted-foreground"
+                      options={tagOptions()}
+                      value={tagFilter() || ALL_FILTER_OPTION}
+                      onChange={(next) => setTagFilter(next === ALL_FILTER_OPTION ? "" : next)}
+                      class="gap-1 sm:col-span-3"
+                    />
 
-                    <div class="flex flex-col gap-1 sm:col-span-3">
-                      <Label for={modalitySelectId} class="text-xs text-muted-foreground">
-                        Modality
-                      </Label>
-                      <select
-                        id={modalitySelectId}
-                        value={modalityFilter()}
-                        onChange={(e) => setModalityFilter(e.currentTarget.value)}
-                        class="flex h-9 w-full cursor-pointer rounded-md border border-input bg-background px-2.5 py-1 text-sm text-foreground shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        <option value="" selected={modalityFilter() === ""}>
-                          All modalities
-                        </option>
-                        <For each={ALL_MODALITIES}>
-                          {(mod) => (
-                            <option value={mod} selected={modalityFilter() === mod}>
-                              {mod}
-                            </option>
-                          )}
-                        </For>
-                      </select>
-                    </div>
+                    <Select
+                      label="Modality"
+                      labelClass="text-xs text-muted-foreground"
+                      options={MODALITY_OPTIONS}
+                      value={modalityFilter() || ALL_FILTER_OPTION}
+                      onChange={(next) => setModalityFilter(next === ALL_FILTER_OPTION ? "" : next)}
+                      class="gap-1 sm:col-span-3"
+                    />
                   </div>
 
                   <Show when={exportNotice()}>
@@ -541,11 +524,9 @@ export function EvalDatasetWorkspace(props: EvalDatasetWorkspaceProps): JSX.Elem
                 </CardContent>
               </Card>
 
-              <DataTable
-                rows={filteredCases()}
-                columns={columns}
-                getRowId={(row) => row.id}
-                emptyState={
+              <Show
+                when={filteredCases().length > 0}
+                fallback={
                   <EmptyState
                     title="No matching cases"
                     description="Adjust your search, tag, or modality filters, or add new eval cases to this dataset."
@@ -556,7 +537,69 @@ export function EvalDatasetWorkspace(props: EvalDatasetWorkspaceProps): JSX.Elem
                     }
                   />
                 }
-              />
+              >
+                <div data-eval-cases-view="cards" class="flex flex-col gap-2.5 sm:hidden">
+                  <For each={filteredCases()}>
+                    {(row) => (
+                      <Card class="flex flex-col gap-2 p-3">
+                        <div class="flex items-center justify-between gap-2">
+                          <span
+                            title={row.externalId ?? row.id}
+                            class="min-w-0 truncate whitespace-nowrap font-mono text-xs font-medium text-foreground"
+                          >
+                            {row.externalId ?? row.id}
+                          </span>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Delete case ${row.externalId ?? row.id}`}
+                            onClick={() => void props.controller.deleteCase(row.datasetId, row.id)}
+                            class="h-7 w-7 shrink-0 p-0 text-muted-foreground hover:text-destructive"
+                          >
+                            <IconTrash size={14} />
+                          </Button>
+                        </div>
+
+                        <div class="flex flex-col gap-1">
+                          <p class="break-words text-xs font-medium text-foreground">
+                            {row.input.prompt ?? "(Structured input)"}
+                          </p>
+                          <Show when={row.expected?.text || row.expected?.label}>
+                            <p class="break-words text-[11px] text-muted-foreground">
+                              {row.expected?.text ?? `Expected label: ${row.expected?.label}`}
+                            </p>
+                          </Show>
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-1">
+                          <For each={extractCaseModalities(row)}>
+                            {(mod) => (
+                              <Badge variant="secondary" class="font-mono text-[10px]">
+                                {mod}
+                              </Badge>
+                            )}
+                          </For>
+                          <For each={row.tags ?? []}>
+                            {(tag) => (
+                              <Badge variant="outline" class="text-[10px]">
+                                {tag}
+                              </Badge>
+                            )}
+                          </For>
+                        </div>
+                      </Card>
+                    )}
+                  </For>
+                </div>
+
+                <div class="hidden sm:block">
+                  <DataTable
+                    rows={filteredCases()}
+                    columns={columns}
+                    getRowId={(row) => row.id}
+                  />
+                </div>
+              </Show>
             </>
           )}
         </Show>

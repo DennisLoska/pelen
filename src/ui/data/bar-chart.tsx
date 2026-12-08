@@ -77,6 +77,15 @@ function defaultFormatValue(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(1);
 }
 
+function truncateAxisLabel(
+  label: string,
+  maxChars = 52,
+): { display: string; truncated: boolean } {
+  const chars = Array.from(label);
+  if (chars.length <= maxChars) return { display: label, truncated: false };
+  return { display: `${chars.slice(0, maxChars - 1).join("").trimEnd()}…`, truncated: true };
+}
+
 /** Responsive, accessible SVG bar chart supporting horizontal/vertical orientations, grouped series, and threshold lines. */
 export function BarChart(props: BarChartProps): JSX.Element {
   const orientation = createMemo<BarChartOrientation>(() => props.orientation ?? "horizontal");
@@ -128,19 +137,33 @@ export function BarChart(props: BarChartProps): JSX.Element {
 
   const horizontalLayout = createMemo(() => {
     if (orientation() !== "horizontal") return null;
-    const viewWidth = 560;
-    const labelWidth = 132;
-    const valueWidth = 56;
-    const plotX = labelWidth + 10;
+    const seriesList = activeSeries();
+    let maxValueChars = 4;
+    for (const item of props.data) {
+      if (seriesList) {
+        for (const s of seriesList) {
+          const len = Array.from(formatVal(finiteNonNegative(item.values?.[s.key]))).length;
+          if (len > maxValueChars) maxValueChars = len;
+        }
+      } else {
+        const len = Array.from(formatVal(finiteNonNegative(item.value))).length;
+        if (len > maxValueChars) maxValueChars = len;
+      }
+    }
+    const viewWidth = 440;
+    const plotX = 2;
+    const valueWidth = Math.min(120, Math.max(48, maxValueChars * 7 + 12));
     const plotWidth = viewWidth - plotX - valueWidth - 8;
     const topPad = props.thresholdLine ? 24 : 8;
     const bottomPad = 10;
-    const seriesList = activeSeries();
     const seriesCount = seriesList ? seriesList.length : 1;
-    const barHeight = seriesCount > 1 ? 14 : 22;
+    const labelLineHeight = 15;
+    const labelBarGap = 5;
+    const barHeight = seriesCount > 1 ? 12 : 18;
     const barGap = 4;
-    const rowGap = 12;
-    const rowHeight = seriesCount * barHeight + Math.max(0, seriesCount - 1) * barGap;
+    const rowGap = 14;
+    const barsHeight = seriesCount * barHeight + Math.max(0, seriesCount - 1) * barGap;
+    const rowHeight = labelLineHeight + labelBarGap + barsHeight;
     const count = props.data.length;
     const viewHeight = Math.max(
       72,
@@ -150,6 +173,12 @@ export function BarChart(props: BarChartProps): JSX.Element {
 
     const rows = props.data.map((item, itemIdx) => {
       const rowY = topPad + itemIdx * (rowHeight + rowGap);
+      const labelY = rowY + 12;
+      const barStartY = rowY + labelLineHeight + labelBarGap;
+      const { display: displayLabel, truncated: labelTruncated } = truncateAxisLabel(
+        item.label,
+        52,
+      );
       const bars = seriesList
         ? seriesList.map((s, sIdx) => {
             const val = finiteNonNegative(item.values?.[s.key]);
@@ -159,7 +188,7 @@ export function BarChart(props: BarChartProps): JSX.Element {
               seriesKey: s.key,
               seriesLabel: s.label,
               value: val,
-              y: rowY + sIdx * (barHeight + barGap),
+              y: barStartY + sIdx * (barHeight + barGap),
               width,
               color: chartTokenColor(sIdx, s.color),
             };
@@ -173,7 +202,7 @@ export function BarChart(props: BarChartProps): JSX.Element {
                 seriesKey: undefined as string | undefined,
                 seriesLabel: undefined as string | undefined,
                 value: val,
-                y: rowY,
+                y: barStartY,
                 width,
                 color: chartTokenColor(0, item.color),
               };
@@ -181,24 +210,39 @@ export function BarChart(props: BarChartProps): JSX.Element {
           ];
       return {
         item,
-        labelY: rowY + rowHeight / 2 + 4,
+        displayLabel,
+        labelTruncated,
+        labelY,
         bars,
       };
     });
 
     const threshold =
       props.thresholdLine && Number.isFinite(props.thresholdLine.value)
-        ? {
-            x: plotX + Math.max(0, Math.min(1, props.thresholdLine.value / max)) * plotWidth,
-            label: props.thresholdLine.label ?? formatVal(props.thresholdLine.value),
-            color: props.thresholdLine.color ?? "var(--warning)",
-          }
+        ? (() => {
+            const ratio = Math.max(0, Math.min(1, props.thresholdLine.value / max));
+            const x = plotX + ratio * plotWidth;
+            const anchor: "start" | "middle" | "end" =
+              ratio > 0.78 ? "end" : ratio < 0.22 ? "start" : "middle";
+            const labelX =
+              anchor === "end"
+                ? Math.min(viewWidth - 2, x)
+                : anchor === "start"
+                  ? Math.max(plotX, x)
+                  : x;
+            return {
+              x,
+              labelX,
+              anchor,
+              label: props.thresholdLine.label ?? formatVal(props.thresholdLine.value),
+              color: props.thresholdLine.color ?? "var(--warning)",
+            };
+          })()
         : null;
 
     return {
       viewWidth,
       viewHeight,
-      labelWidth,
       plotX,
       plotWidth,
       topPad,
@@ -451,20 +495,11 @@ export function BarChart(props: BarChartProps): JSX.Element {
             role="img"
             aria-label={svgAriaLabel()}
             viewBox={`0 0 ${layout().viewWidth} ${layout().viewHeight}`}
-            class="block h-auto w-full overflow-visible"
+            class="block h-auto w-full overflow-hidden"
           >
             <For each={layout().rows}>
               {(row) => (
                 <g>
-                  <text
-                    x={layout().labelWidth}
-                    y={row.labelY}
-                    text-anchor="end"
-                    fill="var(--foreground)"
-                    class="text-[12px] font-medium"
-                  >
-                    {row.item.label}
-                  </text>
                   <For each={row.bars}>
                     {(bar) => {
                       const isInteractive = () => Boolean(props.onBarSelect);
@@ -530,7 +565,7 @@ export function BarChart(props: BarChartProps): JSX.Element {
 
             <Show when={layout().threshold}>
               {(threshold) => (
-                <g>
+                <g pointer-events="none">
                   <line
                     x1={threshold().x}
                     x2={threshold().x}
@@ -541,9 +576,9 @@ export function BarChart(props: BarChartProps): JSX.Element {
                     stroke-dasharray="4 3"
                   />
                   <text
-                    x={threshold().x}
+                    x={threshold().labelX}
                     y={layout().topPad - 8}
-                    text-anchor="middle"
+                    text-anchor={threshold().anchor}
                     fill={threshold().color}
                     class="font-mono text-[10px] font-medium tabular-nums"
                   >
@@ -552,6 +587,36 @@ export function BarChart(props: BarChartProps): JSX.Element {
                 </g>
               )}
             </Show>
+
+            <For each={layout().rows}>
+              {(row) => (
+                <Show
+                  when={row.labelTruncated}
+                  fallback={
+                    <text
+                      x={layout().plotX}
+                      y={row.labelY}
+                      text-anchor="start"
+                      fill="var(--foreground)"
+                      class="text-[12px] font-medium"
+                    >
+                      {row.displayLabel}
+                    </text>
+                  }
+                >
+                  <text
+                    x={layout().plotX}
+                    y={row.labelY}
+                    text-anchor="start"
+                    fill="var(--foreground)"
+                    class="text-[12px] font-medium"
+                  >
+                    {row.displayLabel}
+                    <title>{row.item.label}</title>
+                  </text>
+                </Show>
+              )}
+            </For>
           </svg>
         )}
       </Show>

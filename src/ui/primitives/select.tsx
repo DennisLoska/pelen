@@ -29,6 +29,10 @@ export interface SelectProps {
   onChange?: (value: string) => void;
   /** Optional accessible label rendered above the trigger. */
   label?: string;
+  /** Additional classes merged onto the visible label element. */
+  labelClass?: string;
+  /** Accessible `aria-label` applied to the trigger when no visible `label` is provided. */
+  ariaLabel?: string;
   /** Placeholder text shown when no option is selected. */
   placeholder?: string;
   /** Disables opening and changing the select when `true`. @default false */
@@ -45,9 +49,13 @@ function SelectValueDisplay(props: { placeholder?: string }): JSX.Element {
   return (
     <Show
       when={current()}
-      fallback={<span class="truncate text-muted-foreground">{props.placeholder}</span>}
+      fallback={
+        <span class="min-w-0 flex-1 truncate text-left text-muted-foreground">
+          {props.placeholder}
+        </span>
+      }
     >
-      {(opt) => <span class="truncate">{opt().label}</span>}
+      {(opt) => <span class="min-w-0 flex-1 truncate text-left">{opt().label}</span>}
     </Show>
   );
 }
@@ -117,22 +125,35 @@ export function Select(props: SelectProps): JSX.Element {
       )}
     >
       <Show when={props.label}>
-        <KobalteSelect.Label class="text-sm font-medium leading-none text-foreground">
+        <KobalteSelect.Label
+          class={cn("text-sm font-medium leading-none text-foreground", props.labelClass)}
+        >
           {props.label}
         </KobalteSelect.Label>
       </Show>
       <KobalteSelect.HiddenSelect />
       <KobalteSelect.Trigger
         role="combobox"
+        aria-label={props.label ? undefined : props.ariaLabel}
         class="flex h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-sm transition-colors hover:border-ring/50 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50"
       >
         <SelectValueDisplay placeholder={props.placeholder} />
-        <KobalteSelect.Icon class="text-muted-foreground transition-transform duration-150 data-[expanded]:rotate-180">
+        <KobalteSelect.Icon class="inline-flex shrink-0 items-center text-muted-foreground transition-transform duration-150 data-[expanded]:rotate-180">
           <IconChevronDown size={14} />
         </KobalteSelect.Icon>
       </KobalteSelect.Trigger>
       <KobalteSelect.Portal>
-        <div role="region" aria-label={props.label ? `${props.label} options` : "Select options"}>
+        <div
+          role="region"
+          data-kb-top-layer=""
+          aria-label={
+            props.label
+              ? `${props.label} options`
+              : props.ariaLabel
+                ? `${props.ariaLabel} options`
+                : "Select options"
+          }
+        >
           <KobalteSelect.Content class="z-50 min-w-[8rem] overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md [transform-origin:var(--kb-popper-content-transform-origin)] data-[expanded]:animate-[pelen-pop-in_150ms_var(--ease-out-expo)] data-[closed]:animate-[pelen-pop-out_120ms_ease-in_forwards]">
             <KobalteSelect.Listbox class="max-h-60 overflow-y-auto focus:outline-none" />
           </KobalteSelect.Content>
