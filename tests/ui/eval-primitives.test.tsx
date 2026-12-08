@@ -219,9 +219,11 @@ describe("BarChart", () => {
     expect(onBarSelect.mock.calls[0]?.[1]).toBe("candidate");
   });
 
-  it("prevents horizontal label clipping, truncates ultra-long labels with title tooltip, and clamps threshold callouts", () => {
+  it("prevents horizontal label clipping, truncates ultra-long labels with SVG title tooltip, clamps threshold callouts, and enforces paint order", () => {
     const moderateLabel = "Music Assistant Envelope JSON Schema";
-    const ultraLongLabel = "Music Assistant Structured Envelope JSON Schema Compliance Validation Gate";
+    const exact52Label = "A".repeat(52);
+    const over53Label = "B".repeat(53);
+    const emoji53Label = "🎵".repeat(53);
 
     const { container: highContainer, unmount: unmountHigh } = render(() => (
       <BarChart
@@ -229,9 +231,12 @@ describe("BarChart", () => {
         orientation="horizontal"
         maxValue={100}
         thresholdLine={{ value: 90, label: "Threshold 90%" }}
+        formatValue={(v) => `${v.toLocaleString("en-US")} ms`}
         data={[
           { id: "mod", label: moderateLabel, value: 92 },
-          { id: "long", label: ultraLongLabel, value: 74 },
+          { id: "exact52", label: exact52Label, value: 80 },
+          { id: "over53", label: over53Label, value: 74 },
+          { id: "emoji53", label: emoji53Label, value: 60 },
         ]}
       />
     ));
@@ -244,15 +249,71 @@ describe("BarChart", () => {
     const modText = screen.getByText(moderateLabel);
     expect(modText).toHaveAttribute("text-anchor", "start");
     expect(Number(modText.getAttribute("x"))).toBeGreaterThanOrEqual(0);
+    expect(modText.querySelector("title")).toBeNull();
 
+    // 52-char boundary is NOT truncated and has no <title>
+    const exact52Text = screen.getByText(exact52Label);
+    expect(exact52Text.querySelector("title")).toBeNull();
+
+    // 53-char boundary IS truncated with SVG-namespaced <title>
     const truncatedText = Array.from(svg?.querySelectorAll("text") ?? []).find(
-      (el) => el.textContent?.includes("…") && el.querySelector("title")?.textContent === ultraLongLabel,
+      (el) => el.textContent?.includes("…") && el.querySelector("title")?.textContent === over53Label,
     );
     expect(truncatedText).toBeDefined();
+    expect(truncatedText?.querySelector("title")?.namespaceURI).toBe("http://www.w3.org/2000/svg");
+
+    // 53-emoji label truncates cleanly by code point without splitting surrogate pairs
+    const emojiText = Array.from(svg?.querySelectorAll("text") ?? []).find(
+      (el) => el.querySelector("title")?.textContent === emoji53Label,
+    );
+    expect(emojiText).toBeDefined();
+    expect(emojiText?.querySelector("title")?.namespaceURI).toBe("http://www.w3.org/2000/svg");
+    const emojiDisplay = emojiText?.firstChild?.textContent ?? "";
+    expect(Array.from(emojiDisplay)).toHaveLength(52);
+    expect(emojiDisplay.endsWith("…")).toBe(true);
+    expect(emojiDisplay).not.toContain("\uFFFD");
+
+    // Dynamic valueWidth accommodates wide formatted strings like "1,234 ms" without clipping
+    const firstTrackRect = svg?.querySelector("rect");
+    expect(firstTrackRect).not.toBeNull();
+    const plotWidth = Number(firstTrackRect?.getAttribute("width"));
+    // "92 ms" -> 5 chars; default valueWidth=48 gives plotWidth=382, verify value text starts inside viewBox
+    const valueText = screen.getByText("92 ms");
+    expect(Number(valueText.getAttribute("x"))).toBe(2 + plotWidth + 8);
+
+    // Paint order: bars before threshold before row category labels
+    const thresholdLine = svg?.querySelector("line[stroke-dasharray]");
+    expect(firstTrackRect).not.toBeNull();
+    expect(thresholdLine).not.toBeNull();
+    expect(
+      firstTrackRect!.compareDocumentPosition(thresholdLine!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      thresholdLine!.compareDocumentPosition(modText) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
 
     const highThresholdText = screen.getByText("Threshold 90%");
     expect(highThresholdText).toHaveAttribute("text-anchor", "end");
     unmountHigh();
+
+    // Middle threshold anchor (50%) and wide formatted values ("1,234 ms")
+    const { container: midContainer, unmount: unmountMid } = render(() => (
+      <BarChart
+        title="Mid Threshold"
+        orientation="horizontal"
+        maxValue={2000}
+        thresholdLine={{ value: 1000, label: "Threshold 50%" }}
+        formatValue={(v) => `${v.toLocaleString("en-US")} ms`}
+        data={[{ id: "lat", label: moderateLabel, value: 1234 }]}
+      />
+    ));
+
+    const midThresholdText = screen.getByText("Threshold 50%");
+    expect(midThresholdText).toHaveAttribute("text-anchor", "middle");
+    const midTrackRect = midContainer.querySelector('svg[role="img"] rect');
+    // "1,234 ms" is 8 chars -> valueWidth = 8 * 7 + 12 = 68 -> plotWidth = 440 - 2 - 68 - 8 = 362 (< 382)
+    expect(Number(midTrackRect?.getAttribute("width"))).toBeLessThan(382);
+    unmountMid();
 
     render(() => (
       <BarChart

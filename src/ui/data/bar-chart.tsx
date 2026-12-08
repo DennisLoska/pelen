@@ -81,8 +81,9 @@ function truncateAxisLabel(
   label: string,
   maxChars = 52,
 ): { display: string; truncated: boolean } {
-  if (label.length <= maxChars) return { display: label, truncated: false };
-  return { display: `${label.slice(0, maxChars - 1).trimEnd()}…`, truncated: true };
+  const chars = Array.from(label);
+  if (chars.length <= maxChars) return { display: label, truncated: false };
+  return { display: `${chars.slice(0, maxChars - 1).join("").trimEnd()}…`, truncated: true };
 }
 
 /** Responsive, accessible SVG bar chart supporting horizontal/vertical orientations, grouped series, and threshold lines. */
@@ -136,13 +137,25 @@ export function BarChart(props: BarChartProps): JSX.Element {
 
   const horizontalLayout = createMemo(() => {
     if (orientation() !== "horizontal") return null;
+    const seriesList = activeSeries();
+    let maxValueChars = 4;
+    for (const item of props.data) {
+      if (seriesList) {
+        for (const s of seriesList) {
+          const len = Array.from(formatVal(finiteNonNegative(item.values?.[s.key]))).length;
+          if (len > maxValueChars) maxValueChars = len;
+        }
+      } else {
+        const len = Array.from(formatVal(finiteNonNegative(item.value))).length;
+        if (len > maxValueChars) maxValueChars = len;
+      }
+    }
     const viewWidth = 440;
     const plotX = 2;
-    const valueWidth = 48;
+    const valueWidth = Math.min(120, Math.max(48, maxValueChars * 7 + 12));
     const plotWidth = viewWidth - plotX - valueWidth - 8;
     const topPad = props.thresholdLine ? 24 : 8;
     const bottomPad = 10;
-    const seriesList = activeSeries();
     const seriesCount = seriesList ? seriesList.length : 1;
     const labelLineHeight = 15;
     const labelBarGap = 5;
@@ -484,46 +497,9 @@ export function BarChart(props: BarChartProps): JSX.Element {
             viewBox={`0 0 ${layout().viewWidth} ${layout().viewHeight}`}
             class="block h-auto w-full overflow-hidden"
           >
-            <Show when={layout().threshold}>
-              {(threshold) => (
-                <g>
-                  <line
-                    x1={threshold().x}
-                    x2={threshold().x}
-                    y1={layout().topPad - 4}
-                    y2={layout().viewHeight - layout().bottomPad}
-                    stroke={threshold().color}
-                    stroke-width="1.5"
-                    stroke-dasharray="4 3"
-                  />
-                  <text
-                    x={threshold().labelX}
-                    y={layout().topPad - 8}
-                    text-anchor={threshold().anchor}
-                    fill={threshold().color}
-                    class="font-mono text-[10px] font-medium tabular-nums"
-                  >
-                    {threshold().label}
-                  </text>
-                </g>
-              )}
-            </Show>
-
             <For each={layout().rows}>
               {(row) => (
                 <g>
-                  <text
-                    x={layout().plotX}
-                    y={row.labelY}
-                    text-anchor="start"
-                    fill="var(--foreground)"
-                    class="text-[12px] font-medium"
-                  >
-                    {row.displayLabel}
-                    <Show when={row.labelTruncated}>
-                      <title>{row.item.label}</title>
-                    </Show>
-                  </text>
                   <For each={row.bars}>
                     {(bar) => {
                       const isInteractive = () => Boolean(props.onBarSelect);
@@ -584,6 +560,61 @@ export function BarChart(props: BarChartProps): JSX.Element {
                     }}
                   </For>
                 </g>
+              )}
+            </For>
+
+            <Show when={layout().threshold}>
+              {(threshold) => (
+                <g pointer-events="none">
+                  <line
+                    x1={threshold().x}
+                    x2={threshold().x}
+                    y1={layout().topPad - 4}
+                    y2={layout().viewHeight - layout().bottomPad}
+                    stroke={threshold().color}
+                    stroke-width="1.5"
+                    stroke-dasharray="4 3"
+                  />
+                  <text
+                    x={threshold().labelX}
+                    y={layout().topPad - 8}
+                    text-anchor={threshold().anchor}
+                    fill={threshold().color}
+                    class="font-mono text-[10px] font-medium tabular-nums"
+                  >
+                    {threshold().label}
+                  </text>
+                </g>
+              )}
+            </Show>
+
+            <For each={layout().rows}>
+              {(row) => (
+                <Show
+                  when={row.labelTruncated}
+                  fallback={
+                    <text
+                      x={layout().plotX}
+                      y={row.labelY}
+                      text-anchor="start"
+                      fill="var(--foreground)"
+                      class="text-[12px] font-medium"
+                    >
+                      {row.displayLabel}
+                    </text>
+                  }
+                >
+                  <text
+                    x={layout().plotX}
+                    y={row.labelY}
+                    text-anchor="start"
+                    fill="var(--foreground)"
+                    class="text-[12px] font-medium"
+                  >
+                    {row.displayLabel}
+                    <title>{row.item.label}</title>
+                  </text>
+                </Show>
               )}
             </For>
           </svg>
