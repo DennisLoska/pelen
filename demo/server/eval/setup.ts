@@ -17,7 +17,11 @@ import {
   memorySessionStore,
   type ChatEngine,
 } from "pelen/chat/server";
-import type { EvalEvent } from "pelen/eval";
+import type {
+  EvalHumanReviewInput,
+  EvalRun,
+  EvalStartRunRequest,
+} from "pelen/eval";
 import {
   createDefaultScorerRegistry,
   createEvalCopilotAgent,
@@ -73,14 +77,6 @@ export interface DemoEvalSetup {
   ready(): Promise<DemoEvalSeedIds>;
 }
 
-function isTerminalEvalEvent(event: EvalEvent): boolean {
-  return (
-    event.type === "run_done" ||
-    event.type === "run_aborted" ||
-    event.type === "run_error"
-  );
-}
-
 async function waitForRunCompletion(engine: EvalEngine, runId: string): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     let settled = false;
@@ -107,8 +103,12 @@ async function waitForRunCompletion(engine: EvalEngine, runId: string): Promise<
     };
 
     unsubscribe = engine.subscribeRun(runId, (event) => {
-      if (isTerminalEvalEvent(event)) {
+      if (event.type === "run_done") {
         finish();
+      } else if (event.type === "run_aborted") {
+        finish(new Error(`Seeded eval run "${runId}" was cancelled.`));
+      } else if (event.type === "run_error") {
+        finish(new Error(`Seeded eval run "${runId}" failed: ${event.message}`));
       }
     });
 
@@ -122,16 +122,25 @@ async function waitForRunCompletion(engine: EvalEngine, runId: string): Promise<
     void engine
       .getRun(runId)
       .then((detail) => {
-        if (
-          detail.run.status === "completed" ||
-          detail.run.status === "failed" ||
-          detail.run.status === "cancelled"
-        ) {
+        if (detail.run.status === "completed") {
           finish();
+        } else if (detail.run.status === "failed" || detail.run.status === "cancelled") {
+          finish(
+            new Error(
+              `Seeded eval run "${runId}" did not complete (status: ${detail.run.status}${detail.run.error ? `, error: ${detail.run.error}` : ""}).`,
+            ),
+          );
         }
       })
       .catch(finish);
   });
+
+  const detail = await engine.getRun(runId);
+  if (detail.run.status !== "completed") {
+    throw new Error(
+      `Seeded eval run "${runId}" did not complete (status: ${detail.run.status}${detail.run.error ? `, error: ${detail.run.error}` : ""}).`,
+    );
+  }
 }
 
 function extractMessageText(message: Message | undefined): string {
@@ -181,12 +190,17 @@ function extractXmlSection(text: string, tag: string): string {
 }
 
 function extractOutputJsonRecord(outputSection: string): Record<string, unknown> | undefined {
-  const marker = "JSON:\n";
-  const index = outputSection.indexOf(marker);
-  if (index === -1) {
+  let lastJsonLine: string | undefined;
+  const pattern = /(?:^|\n)JSON:\n([^\n]+)/g;
+  for (const match of outputSection.matchAll(pattern)) {
+    if (match[1] !== undefined) {
+      lastJsonLine = match[1];
+    }
+  }
+  if (lastJsonLine === undefined) {
     return undefined;
   }
-  return safeParseRecord(outputSection.slice(index + marker.length).trim());
+  return safeParseRecord(lastJsonLine.trim());
 }
 
 function finiteNumber(value: unknown): number | undefined {
@@ -493,7 +507,7 @@ function formatOfflineDiagnosis(
       ? "`musy-prompt-v2` candidate"
       : "pinned `musy-prompt-v1` baseline";
     return [
-      `### Musy Baseline Failure Diagnosis (${passedCount}/${totalCases} passed, ${totalFailures} failed)`,
+      `### Musy ${isCandidate ? "Candidate" : "Baseline"} Failure Diagnosis (${passedCount}/${totalCases} passed, ${totalFailures} failed)`,
       "",
       `Inspected the ${runLabel} run via \`eval_inspect_run_failures\`. The ${totalFailures} failure(s) cluster into actionable root causes:`,
       "",
@@ -547,8 +561,9 @@ function createOfflineCopilotTransport(
       const hasTool = (name: string) => req.request.tools?.some((tool) => tool.name === name);
       let selected: { name: string; arguments: string } | undefined;
       const asksComparison =
-        /\b(compare|delta|regression|improvement)\b/.test(lower) ||
-        (/\b(v2|candidate)\b/.test(lower) && !/\b(diagnos|failure|failing|inspect)\b/.test(lower));
+        /\b(?:compar\w*|deltas?|regressions?|improvements?)\b/.test(lower) ||
+        (/\b(v2|candidate)\b/.test(lower) &&
+          !/\b(?:diagnos\w*|failures?|failing|inspect\w*)\b/.test(lower));
 
       if (asksComparison && seedIds && hasTool("eval_compare_runs")) {
         selected = {
@@ -566,7 +581,7 @@ function createOfflineCopilotTransport(
           ),
         };
       } else if (
-        /\b(dataset|coverage|curate|edge\s*case|audit)\b/.test(lower) &&
+        /\b(?:datasets?|coverage|curat\w*|edge\s*cases?|audits?)\b/.test(lower) &&
         hasTool("eval_list_datasets")
       ) {
         selected = {
@@ -706,7 +721,15 @@ export function createDemoEvalSetup(options: CreateDemoEvalSetupOptions): DemoEv
     description: "Ingests newline-delimited Eval Case JSON records deduplicated by externalId.",
   });
 
-  const judgeRouter: EvalJudgeRouter = liveRouter ?? createOfflineJudgeRouter();
+  const offlineJudgeRouter = createOfflineJudgeRouter();
+  let isSeeding = false;
+  const judgeRouter: EvalJudgeRouter = {
+    completeObject<T>(request: StructuredRequest<T>): Promise<StructuredCompletion<T>> {
+      const delegate: EvalJudgeRouter =
+        isSeeding || liveRouter === undefined ? offlineJudgeRouter : liveRouter;
+      return delegate.completeObject(request);
+    },
+  };
   const scorerRegistry = createDefaultScorerRegistry({ router: judgeRouter });
 
   const engine = createEvalEngine({
@@ -726,60 +749,95 @@ export function createDemoEvalSetup(options: CreateDemoEvalSetupOptions): DemoEv
   let seededIds: DemoEvalSeedIds | undefined;
   let seedPromise: Promise<DemoEvalSeedIds> | undefined;
 
+  const ensureSeededRun = async (request: EvalStartRunRequest): Promise<EvalRun> => {
+    const existingRuns = await engine.listRuns(request.datasetId);
+    const matchesSeed = (run: EvalRun): boolean =>
+      run.label === request.label &&
+      run.targetId === request.targetId &&
+      run.metadata?.seeded === true;
+
+    const completed = existingRuns.find(
+      (run) => matchesSeed(run) && run.status === "completed",
+    );
+    if (completed !== undefined) {
+      return completed;
+    }
+
+    for (const stale of existingRuns.filter(matchesSeed)) {
+      await engine.deleteRun(stale.id);
+    }
+
+    const started = await engine.startRun(request);
+    await waitForRunCompletion(engine, started.id);
+    return started;
+  };
+
+  const ensureSeededReviews = async (
+    runId: string,
+    reviews: readonly EvalHumanReviewInput[],
+  ): Promise<void> => {
+    const existing = await engine.listReviews(runId);
+    const existingKeys = new Set(
+      existing.map((review) => `${review.caseId}::${review.reviewerId ?? ""}`),
+    );
+    for (const review of reviews) {
+      const key = `${review.caseId}::${review.reviewerId ?? ""}`;
+      if (!existingKeys.has(key)) {
+        await engine.submitReview(runId, review);
+        existingKeys.add(key);
+      }
+    }
+  };
+
   const seedOnce = async (): Promise<DemoEvalSeedIds> => {
-    const musyBaseline = await engine.startRun({
-      datasetId: MUSY_DATASET_ID,
-      targetId: MUSY_TARGET_V1_ID,
-      scorerIds: [...MUSY_SCORER_IDS],
-      label: "Musy Prompt v1 (Baseline)",
-      metadata: { seeded: true, version: "v1" },
-    });
-    await waitForRunCompletion(engine, musyBaseline.id);
-    await engine.pinBaseline(MUSY_DATASET_ID, musyBaseline.id);
+    isSeeding = true;
+    try {
+      const musyBaseline = await ensureSeededRun({
+        datasetId: MUSY_DATASET_ID,
+        targetId: MUSY_TARGET_V1_ID,
+        scorerIds: [...MUSY_SCORER_IDS],
+        label: "Musy Prompt v1 (Baseline)",
+        metadata: { seeded: true, version: "v1" },
+      });
+      await engine.pinBaseline(MUSY_DATASET_ID, musyBaseline.id);
+      await ensureSeededReviews(musyBaseline.id, MUSY_SAMPLE_HUMAN_REVIEWS);
 
-    for (const review of MUSY_SAMPLE_HUMAN_REVIEWS) {
-      await engine.submitReview(musyBaseline.id, review);
+      const musyCandidate = await ensureSeededRun({
+        datasetId: MUSY_DATASET_ID,
+        targetId: MUSY_TARGET_V2_ID,
+        scorerIds: [...MUSY_SCORER_IDS],
+        label: "Musy Prompt v2 (Hardened Guardrails)",
+        metadata: { seeded: true, version: "v2" },
+      });
+
+      const telosBaseline = await ensureSeededRun({
+        datasetId: TELOS_DATASET_ID,
+        targetId: TELOS_TARGET_V1_ID,
+        scorerIds: [...TELOS_SCORER_IDS],
+        label: "Telos Pipeline v1 (Baseline)",
+        metadata: { seeded: true, version: "v1" },
+      });
+      await engine.pinBaseline(TELOS_DATASET_ID, telosBaseline.id);
+      await ensureSeededReviews(telosBaseline.id, TELOS_SAMPLE_HUMAN_REVIEWS);
+
+      const telosCandidate = await ensureSeededRun({
+        datasetId: TELOS_DATASET_ID,
+        targetId: TELOS_TARGET_V2_ID,
+        scorerIds: [...TELOS_SCORER_IDS],
+        label: "Telos Pipeline v2 (Clean B-Roll & Loudness)",
+        metadata: { seeded: true, version: "v2" },
+      });
+
+      seededIds = {
+        musyBaselineRunId: musyBaseline.id,
+        musyCandidateRunId: musyCandidate.id,
+        telosBaselineRunId: telosBaseline.id,
+        telosCandidateRunId: telosCandidate.id,
+      };
+      return seededIds;
+    } finally {
+      isSeeding = false;
     }
-
-    const musyCandidate = await engine.startRun({
-      datasetId: MUSY_DATASET_ID,
-      targetId: MUSY_TARGET_V2_ID,
-      scorerIds: [...MUSY_SCORER_IDS],
-      label: "Musy Prompt v2 (Hardened Guardrails)",
-      metadata: { seeded: true, version: "v2" },
-    });
-    await waitForRunCompletion(engine, musyCandidate.id);
-
-    const telosBaseline = await engine.startRun({
-      datasetId: TELOS_DATASET_ID,
-      targetId: TELOS_TARGET_V1_ID,
-      scorerIds: [...TELOS_SCORER_IDS],
-      label: "Telos Pipeline v1 (Baseline)",
-      metadata: { seeded: true, version: "v1" },
-    });
-    await waitForRunCompletion(engine, telosBaseline.id);
-    await engine.pinBaseline(TELOS_DATASET_ID, telosBaseline.id);
-
-    for (const review of TELOS_SAMPLE_HUMAN_REVIEWS) {
-      await engine.submitReview(telosBaseline.id, review);
-    }
-
-    const telosCandidate = await engine.startRun({
-      datasetId: TELOS_DATASET_ID,
-      targetId: TELOS_TARGET_V2_ID,
-      scorerIds: [...TELOS_SCORER_IDS],
-      label: "Telos Pipeline v2 (Clean B-Roll & Loudness)",
-      metadata: { seeded: true, version: "v2" },
-    });
-    await waitForRunCompletion(engine, telosCandidate.id);
-
-    seededIds = {
-      musyBaselineRunId: musyBaseline.id,
-      musyCandidateRunId: musyCandidate.id,
-      telosBaselineRunId: telosBaseline.id,
-      telosCandidateRunId: telosCandidate.id,
-    };
-    return seededIds;
   };
 
   const ready = (): Promise<DemoEvalSeedIds> => {

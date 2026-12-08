@@ -188,13 +188,16 @@ export function createApp(env: Record<string, string | undefined>): Hono {
           403,
         );
       }
-      const isEvalJsonMutation = isEvalMutation
-        && (c.req.method === "POST" || c.req.method === "PUT")
-        && !c.req.path.endsWith("/cancel")
-        && !c.req.path.endsWith("/import.jsonl");
+      const isEvalRunCancel = isEvalMutation
+        && c.req.method === "POST"
+        && /^\/api\/eval\/runs\/[^/]+\/cancel$/.test(c.req.path);
       const isEvalImportJsonl = isEvalMutation
         && c.req.method === "POST"
-        && c.req.path.endsWith("/import.jsonl");
+        && /^\/api\/eval\/datasets\/[^/]+\/import\.jsonl$/.test(c.req.path);
+      const isEvalJsonMutation = isEvalMutation
+        && (c.req.method === "POST" || c.req.method === "PUT")
+        && !isEvalRunCancel
+        && !isEvalImportJsonl;
       const mediaType = c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase();
 
       if (
@@ -217,7 +220,7 @@ export function createApp(env: Record<string, string | undefined>): Hono {
         && mediaType !== "text/plain"
       ) {
         return c.json(
-          { error: { code: "bad_request", message: "Content-Type must be application/json, application/x-ndjson, or text/plain.", retryable: false } },
+          { error: { code: "bad_request", message: "Content-Type must be application/json, application/x-ndjson, application/jsonl, or text/plain.", retryable: false } },
           415,
         );
       }

@@ -338,9 +338,10 @@ export function createEvalHandler(options: CreateEvalHandlerOptions): EvalHandle
         if (method !== "POST") {
           return methodNotAllowed("POST");
         }
-        const contentType = (req.headers.get("content-type") ?? "").toLowerCase();
+        const rawContentType = req.headers.get("content-type") ?? "";
+        const mediaType = rawContentType.split(";")[0]?.trim().toLowerCase() ?? "";
         let jsonl: string;
-        if (contentType.includes("application/json")) {
+        if (mediaType === "application/json") {
           const body = await readJsonBody(req, maxBodyBytes);
           if (!isRecord(body) || typeof body.jsonl !== "string") {
             throw badRequest('Request body must include a string "jsonl" field.');

@@ -2863,4 +2863,45 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
     const cancelled = await engine.cancelRun(rCancel.id);
     expect(cancelled.status).toBe("cancelled");
   });
+
+  it("treats Content-Type: application/jsonl on POST /datasets/:id/import.jsonl as raw JSONL rather than a JSON envelope", async () => {
+    const engine = createEvalEngine({ store: memoryEvalStore() });
+    const handler = createEvalHandler({ engine, basePath: "/api/eval" });
+
+    const ds = await engine.createDataset({ name: "JSONL Media Type Suite" });
+    const rawJsonl = [
+      JSON.stringify({ externalId: "line-1", input: { prompt: "First case" } }),
+      JSON.stringify({ externalId: "line-2", input: { prompt: "Second case" } }),
+    ].join("\n");
+
+    const res = await handler(
+      new Request(`http://local/api/eval/datasets/${ds.id}/import.jsonl`, {
+        method: "POST",
+        headers: { "content-type": "application/jsonl; charset=utf-8" },
+        body: rawJsonl,
+      }),
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { imported: number; dataset: { caseCount: number } };
+    expect(body.imported).toBe(2);
+    expect(body.dataset.caseCount).toBe(2);
+
+    // JSON envelope still works when media type is strictly application/json
+    const envelopeRes = await handler(
+      new Request(`http://local/api/eval/datasets/${ds.id}/import.jsonl`, {
+        method: "POST",
+        headers: { "content-type": "application/json; charset=utf-8" },
+        body: JSON.stringify({
+          jsonl: JSON.stringify({ externalId: "line-3", input: { prompt: "Third case" } }),
+        }),
+      }),
+    );
+    expect(envelopeRes.status).toBe(200);
+    const envelopeBody = (await envelopeRes.json()) as {
+      imported: number;
+      dataset: { caseCount: number };
+    };
+    expect(envelopeBody.imported).toBe(1);
+    expect(envelopeBody.dataset.caseCount).toBe(3);
+  });
 });

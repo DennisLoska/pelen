@@ -2,8 +2,10 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, extname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../../demo/server/app.js";
+import { createDemoEvalSetup } from "../../demo/server/eval/setup.js";
+import type { Router } from "../../src/ai/index.js";
 import {
   CHAT_PROTOCOL_HEADER,
   CHAT_PROTOCOL_VERSION,
@@ -734,6 +736,258 @@ describe("demo Evaluation Lab tRPC & offline Copilot integration", () => {
     expect(cmpText).toMatch(/12\/16|15\/16|telos-pipeline-v1|telos-pipeline-v2|telos-vid-03/i);
     expect(cmpText).not.toMatch(/###\s*Musy/i);
     expect(cmpText).not.toMatch(/musy-prompt-v1|musy-prompt-v2/i);
+  });
+
+  it("POST /api/eval/copilot routes candidate failure diagnosis prompts to eval_inspect_run_failures for both Musy v2 and Telos v2", async () => {
+    const app = createApp({});
+
+    const [musyRunsRes, telosRunsRes] = await Promise.all([
+      app.request(`${ORIGIN}/api/eval/runs?datasetId=musy-music-assistant-v1`),
+      app.request(`${ORIGIN}/api/eval/runs?datasetId=telos-taste-lab-v1`),
+    ]);
+    expect(musyRunsRes.status).toBe(200);
+    expect(telosRunsRes.status).toBe(200);
+    const musyRuns = (await musyRunsRes.json()) as EvalRun[];
+    const telosRuns = (await telosRunsRes.json()) as EvalRun[];
+    const musyCandidate = musyRuns.find((run) => run.targetId === "musy-prompt-v2");
+    const telosCandidate = telosRuns.find((run) => run.targetId === "telos-pipeline-v2");
+    expect(musyCandidate).toBeDefined();
+    expect(telosCandidate).toBeDefined();
+
+    // Musy v2 candidate failure diagnosis
+    const musyDiagRes = await app.request(`${ORIGIN}/api/eval/copilot`, {
+      method: "POST",
+      headers: {
+        origin: ORIGIN,
+        "content-type": "application/json",
+        [CHAT_PROTOCOL_HEADER]: String(CHAT_PROTOCOL_VERSION),
+      },
+      body: JSON.stringify({
+        message: {
+          content: "Diagnose the failures in the Musy v2 candidate run",
+        },
+      }),
+    });
+    expect(musyDiagRes.status).toBe(200);
+    const musyEvents = await collectChatSseEvents(musyDiagRes);
+    const musyToolCall = musyEvents.find(
+      (event): event is Extract<ChatEvent, { type: "tool_call" }> => event.type === "tool_call",
+    );
+    expect(musyToolCall?.name).toBe("eval_inspect_run_failures");
+    expect(musyToolCall?.args).toMatchObject({ runId: musyCandidate!.id });
+
+    const musyText = musyEvents
+      .filter((event): event is Extract<ChatEvent, { type: "delta" }> => event.type === "delta")
+      .map((event) => event.text)
+      .join("");
+    expect(musyText).toMatch(/musy-prompt-v2/i);
+    expect(musyText).toMatch(/40\/42|2 failed/i);
+
+    // Telos v2 candidate failure diagnosis
+    const telosDiagRes = await app.request(`${ORIGIN}/api/eval/copilot`, {
+      method: "POST",
+      headers: {
+        origin: ORIGIN,
+        "content-type": "application/json",
+        [CHAT_PROTOCOL_HEADER]: String(CHAT_PROTOCOL_VERSION),
+      },
+      body: JSON.stringify({
+        message: {
+          content: "Diagnose failures in Telos v2",
+        },
+      }),
+    });
+    expect(telosDiagRes.status).toBe(200);
+    const telosEvents = await collectChatSseEvents(telosDiagRes);
+    const telosToolCall = telosEvents.find(
+      (event): event is Extract<ChatEvent, { type: "tool_call" }> => event.type === "tool_call",
+    );
+    expect(telosToolCall?.name).toBe("eval_inspect_run_failures");
+    expect(telosToolCall?.args).toMatchObject({ runId: telosCandidate!.id });
+
+    const telosText = telosEvents
+      .filter((event): event is Extract<ChatEvent, { type: "delta" }> => event.type === "delta")
+      .map((event) => event.text)
+      .join("");
+    expect(telosText).toMatch(/telos-pipeline-v2/i);
+    expect(telosText).toMatch(/15\/16|1 failed/i);
+  });
+
+  it("enforces /api/eval/copilot security guards (403 cross-origin, 400 missing x-pelen-chat, 415 non-JSON)", async () => {
+    const app = createApp({});
+
+    const crossOriginRes = await app.request(`${ORIGIN}/api/eval/copilot`, {
+      method: "POST",
+      headers: {
+        origin: "https://evil.example",
+        "content-type": "application/json",
+        [CHAT_PROTOCOL_HEADER]: String(CHAT_PROTOCOL_VERSION),
+      },
+      body: JSON.stringify({ message: { content: "Diagnose failures" } }),
+    });
+    expect(crossOriginRes.status).toBe(403);
+
+    const missingHeaderRes = await app.request(`${ORIGIN}/api/eval/copilot`, {
+      method: "POST",
+      headers: {
+        origin: ORIGIN,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ message: { content: "Diagnose failures" } }),
+    });
+    expect(missingHeaderRes.status).toBe(400);
+
+    const nonJsonRes = await app.request(`${ORIGIN}/api/eval/copilot`, {
+      method: "POST",
+      headers: {
+        origin: ORIGIN,
+        "content-type": "text/plain",
+        [CHAT_PROTOCOL_HEADER]: String(CHAT_PROTOCOL_VERSION),
+      },
+      body: "Diagnose failures",
+    });
+    expect(nonJsonRes.status).toBe(415);
+
+    // Non-cancel eval paths ending in /cancel are not exempted from application/json
+    const nonAnchoredCancelRes = await app.request(
+      `${ORIGIN}/api/eval/datasets/musy-music-assistant-v1/cancel`,
+      {
+        method: "POST",
+        headers: { origin: ORIGIN, "content-type": "text/plain" },
+        body: "nope",
+      },
+    );
+    expect(nonAnchoredCancelRes.status).toBe(415);
+  });
+
+  it("does not invoke live router complete, stream, or completeObject during startup seeding in live mode and deduplicates concurrent ready() callers", async () => {
+    const completeSpy = vi.fn(async () => {
+      throw new Error("live router.complete must not be called during seeding");
+    });
+    const streamSpy = vi.fn(() => {
+      throw new Error("live router.stream must not be called during seeding");
+    });
+    const completeObjectSpy = vi.fn(
+      async (req: { schema: { validate: (v: unknown) => Promise<unknown> } }) => {
+        const value = await req.schema.validate({
+          score: 0.91,
+          passed: true,
+          reason: "Live router verdict",
+        });
+        return {
+          value,
+          mode: "json_schema" as const,
+          completion: {
+            route: { provider: "test-live", model: "test-judge" },
+            text: JSON.stringify(value),
+            toolCalls: [],
+            finishReason: "stop" as const,
+          },
+        };
+      },
+    );
+    const spyRouter = {
+      complete: completeSpy,
+      stream: streamSpy,
+      completeObject: completeObjectSpy,
+    } as unknown as Router;
+
+    const setup = createDemoEvalSetup({
+      mode: "live",
+      router: spyRouter,
+    });
+
+    const [idsA, idsB, idsC] = await Promise.all([setup.ready(), setup.ready(), setup.ready()]);
+    expect(idsA).toEqual(idsB);
+    expect(idsB).toEqual(idsC);
+    expect(completeSpy).not.toHaveBeenCalled();
+    expect(streamSpy).not.toHaveBeenCalled();
+    expect(completeObjectSpy).not.toHaveBeenCalled();
+
+    const musyRuns = await setup.engine.listRuns("musy-music-assistant-v1");
+    const telosRuns = await setup.engine.listRuns("telos-taste-lab-v1");
+    expect(musyRuns).toHaveLength(2);
+    expect(telosRuns).toHaveLength(2);
+
+    const musyReviews = await setup.engine.listReviews(idsA.musyBaselineRunId);
+    const telosReviews = await setup.engine.listReviews(idsA.telosBaselineRunId);
+    expect(musyReviews).toHaveLength(6);
+    expect(telosReviews).toHaveLength(4);
+
+    // After seeding finishes, user-triggered live judge evaluations route to liveRouter.
+    const rubricJudge = await setup.engine.getScorer("telos-rubric-judge");
+    const preview = await setup.engine.previewScorer({
+      scorer: rubricJudge,
+      caseDraft: { input: { prompt: "User-triggered live judge check" } },
+      output: { text: "Clean scene", latencyMs: 50 },
+    });
+    expect(completeObjectSpy).toHaveBeenCalledTimes(1);
+    expect(preview.result.reason).toBe("Live router verdict");
+  });
+
+  it("parses Telos offline judge JSON payload even when output is flagged refused or text contains JSON:\\n", async () => {
+    const app = createApp({});
+
+    const scorersRes = await app.request(`${ORIGIN}/api/eval/scorers`);
+    expect(scorersRes.status).toBe(200);
+    const scorers = (await scorersRes.json()) as EvalScorerSpec[];
+    const rubricJudge = scorers.find((s) => s.id === "telos-rubric-judge");
+    expect(rubricJudge).toBeDefined();
+
+    const previewRes = await app.request(`${ORIGIN}/api/eval/scorers/preview`, {
+      method: "POST",
+      headers: { origin: ORIGIN, "content-type": "application/json" },
+      body: JSON.stringify({
+        scorer: rubricJudge,
+        caseDraft: {
+          input: { prompt: "Taste Lab B-roll frame without burned-in text." },
+          expected: { rubric: "Clean 16:9 frame with zero burned-in text overlays." },
+        },
+        output: {
+          text: 'Telos v1 rendered image scene.\nJSON:\nnot-real-json-from-output-text',
+          json: {
+            caseId: "telos-img-03",
+            bucket: "image",
+            version: "v1",
+            hasTextOverlay: true,
+          },
+          refused: true,
+          latencyMs: 95,
+        },
+      }),
+    });
+    expect(previewRes.status).toBe(200);
+    const preview = (await previewRes.json()) as EvalScorerPreviewResult;
+    expect(preview.result.passed).toBe(false);
+    expect(preview.result.score).toBeLessThan(0.5);
+    expect(preview.result.reason).toMatch(/text overlay/i);
+  });
+
+  it("accepts raw JSONL on POST /api/eval/datasets/:id/import.jsonl with Content-Type: application/jsonl", async () => {
+    const app = createApp({});
+
+    const jsonlLine = JSON.stringify({
+      externalId: "demo-jsonl-regression-1",
+      input: { prompt: "Play instrumental post-rock for deep focus." },
+      expected: { text: "Instrumental post-rock playlist" },
+      tags: ["playlist"],
+    });
+
+    const importRes = await app.request(
+      `${ORIGIN}/api/eval/datasets/musy-music-assistant-v1/import.jsonl`,
+      {
+        method: "POST",
+        headers: {
+          origin: ORIGIN,
+          "content-type": "application/jsonl",
+        },
+        body: `${jsonlLine}\n`,
+      },
+    );
+    expect(importRes.status).toBe(200);
+    const imported = (await importRes.json()) as { imported: number; dataset: EvalDataset };
+    expect(imported.imported).toBe(1);
+    expect(imported.dataset.caseCount).toBe(43);
   });
 });
 
