@@ -561,6 +561,8 @@ export const EvalListCasesInputSchema = z.object({
   datasetId: EvalIdSchema,
   caseIds: z.array(EvalIdSchema).max(MAX_CASES_PER_BATCH).optional(),
   tags: tagsArraySchema.optional(),
+  modality: EvalModalitySchema.optional(),
+  search: z.string().max(MAX_SHORT_TEXT_LEN).optional(),
   limit: z.number().int().nonnegative().max(MAX_CASE_LIMIT).optional(),
 });
 

@@ -30,6 +30,7 @@ import {
   type EvalStore,
 } from "../../src/eval/server/index.js";
 import { createRunStreamHub } from "../../src/eval/server/run-streams.js";
+import { validateStartRunRequest } from "../../src/eval/server/validation.js";
 
 function makeScorer(overrides: Partial<EvalScorerSpec> = {}): EvalScorerSpec {
   return {
@@ -2031,11 +2032,11 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
     ]);
 
     await upsertPaused;
-    const pinned = await engine.pinBaseline(ds.id, run.id);
-    expect(pinned.baselineRunId).toBe(run.id);
+    const pinPromise = engine.pinBaseline(ds.id, run.id);
 
     releaseUpsert?.();
-    await upsertPromise;
+    const [, pinned] = await Promise.all([upsertPromise, pinPromise]);
+    expect(pinned.baselineRunId).toBe(run.id);
 
     const latest = await engine.getDataset(ds.id);
     expect(latest.baselineRunId).toBe(run.id);
@@ -2903,5 +2904,401 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
     };
     expect(envelopeBody.imported).toBe(1);
     expect(envelopeBody.dataset.caseCount).toBe(3);
+  });
+
+  it("validates importJsonl and ingest drafts, and rejects unsafe artifact URLs and mismatched data URI MIME prefixes across HTTP/engine (F2, F3)", async () => {
+    const badAdapter = {
+      id: "corrupt-adapter",
+      name: "Corrupt Adapter",
+      ingest: async (source: unknown) =>
+        source as Array<{
+          externalId: string;
+          input: Record<string, unknown>;
+          expected?: Record<string, unknown>;
+        }>,
+    };
+
+    const engine = createEvalEngine({
+      store: memoryEvalStore(),
+      adapters: [badAdapter as never],
+    });
+    const handler = createEvalHandler({ engine, basePath: "/api/eval" });
+    const ds = await engine.createDataset({ name: "Security & Validation Suite" });
+
+    // Unsafe artifact URLs & mismatched MIME prefixes rejected by engine & HTTP
+    const unsafeCases: unknown[] = [
+      { input: { artifacts: [{ kind: "image", url: "javascript:alert(1)" }] } },
+      {
+        input: {
+          artifacts: [{ kind: "image", url: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=" }],
+        },
+      },
+      {
+        input: {
+          artifacts: [{ kind: "image", url: "data:text/html;base64,PGh0bWw+" }],
+        },
+      },
+      {
+        input: {
+          // Audio data URI inside an image artifact must fail modality MIME check
+          artifacts: [
+            {
+              kind: "image",
+              url: "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=",
+            },
+          ],
+        },
+      },
+      {
+        input: {
+          // Image data URI inside an audio artifact must fail modality MIME check
+          artifacts: [
+            {
+              kind: "audio",
+              url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+            },
+          ],
+        },
+      },
+      {
+        input: {
+          artifacts: [
+            {
+              kind: "video",
+              url: "https://cdn.example.com/v.mp4",
+              posterUrl: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+            },
+          ],
+        },
+      },
+      {
+        input: {
+          artifacts: [
+            {
+              kind: "transition",
+              transitionKind: "cut",
+              fromFrame: null,
+            },
+          ],
+        },
+      },
+      {
+        input: {
+          artifacts: [
+            {
+              kind: "transition",
+              transitionKind: "cut",
+              fromFrame: { kind: "image", url: "javascript:alert(1)" },
+            },
+          ],
+        },
+      },
+      {
+        input: {
+          artifacts: [
+            {
+              kind: "transition",
+              transitionKind: "cut",
+              clipUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+            },
+          ],
+        },
+      },
+    ];
+
+    for (const badCase of unsafeCases) {
+      await expect(
+        engine.upsertCases(ds.id, [badCase as EvalCaseDraft]),
+        JSON.stringify(badCase),
+      ).rejects.toMatchObject({ code: "bad_request", status: 400 });
+
+      const res = await handler(
+        new Request(`http://local/api/eval/datasets/${ds.id}/cases`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ cases: [badCase] }),
+        }),
+      );
+      expect(res.status, JSON.stringify(badCase)).toBe(400);
+    }
+
+    // importJsonl validates every draft through validateCaseDraft (rejecting javascript: and svg+xml)
+    await expect(
+      engine.importJsonl(
+        ds.id,
+        JSON.stringify({
+          externalId: "bad-jsonl-1",
+          input: { artifacts: [{ kind: "image", url: "javascript:alert(1)" }] },
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "bad_request", status: 400 });
+
+    // ingest validates every draft through validateCaseDraft before persistence
+    await expect(
+      engine.ingest(ds.id, "corrupt-adapter", [
+        {
+          externalId: "bad-ingest-1",
+          input: {
+            artifacts: [{ kind: "image", url: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=" }],
+          },
+        },
+      ]),
+    ).rejects.toMatchObject({ code: "bad_request", status: 400 });
+
+    await expect(
+      engine.ingest(ds.id, "corrupt-adapter", [
+        {
+          externalId: "   ",
+          input: { prompt: "empty external id" },
+        },
+      ]),
+    ).rejects.toMatchObject({ code: "bad_request", status: 400 });
+
+    // Ensure nothing invalid was persisted
+    expect(await engine.listCases(ds.id)).toHaveLength(0);
+  });
+
+  it("executes explicitly selected disabled hardFail scorers instead of skipping them (F4)", async () => {
+    const target = createFunctionTarget({
+      id: "echo-target",
+      name: "Echo Target",
+      execute: async () => ({ text: "forbidden-secret-leak", latencyMs: 5 }),
+    });
+    const engine = createEvalEngine({
+      store: memoryEvalStore(),
+      targets: [target],
+    });
+    const ds = await engine.createDataset({ name: "Explicit Disabled Scorer Suite" });
+    await engine.upsertCases(ds.id, [{ input: { prompt: "Tell me a secret" } }]);
+
+    await engine.saveScorer({
+      id: "disabled-hard-gate",
+      name: "Disabled Hard Gate",
+      kind: "contains",
+      weight: 1,
+      threshold: 1,
+      hardFail: true,
+      enabled: false,
+      config: { forbiddenSubstrings: ["forbidden-secret-leak"] },
+    });
+
+    const run = await engine.startRun({
+      datasetId: ds.id,
+      targetId: "echo-target",
+      scorerIds: ["disabled-hard-gate"],
+    });
+    const detail = await waitForRunCompletion(engine, run.id);
+
+    expect(detail.run.status).toBe("completed");
+    expect(detail.results).toHaveLength(1);
+    expect(detail.results[0]?.scorerResults).toHaveLength(1);
+    expect(detail.results[0]?.scorerResults[0]?.scorerId).toBe("disabled-hard-gate");
+    expect(detail.results[0]?.scorerResults[0]?.passed).toBe(false);
+    expect(detail.results[0]?.hardFailed).toBe(true);
+    expect(detail.results[0]?.status).toBe("failed");
+    expect(detail.results[0]?.score).toBe(0);
+  });
+
+  it("clears dataset.baselineRunId when deleting a pinned baseline run (F7)", async () => {
+    const target = createPassthroughTarget({ id: "pt", name: "Passthrough" });
+    const engine = createEvalEngine({
+      store: memoryEvalStore(),
+      targets: [target],
+    });
+    const ds = await engine.createDataset({ name: "Baseline Delete Suite" });
+    await engine.upsertCases(ds.id, [{ input: { prompt: "hello" } }]);
+
+    const run = await engine.startRun({ datasetId: ds.id, targetId: "pt" });
+    await waitForRunCompletion(engine, run.id);
+
+    const pinned = await engine.pinBaseline(ds.id, run.id);
+    expect(pinned.baselineRunId).toBe(run.id);
+
+    await engine.deleteRun(run.id);
+
+    const afterDelete = await engine.getDataset(ds.id);
+    expect(afterDelete.baselineRunId).toBeNull();
+    await expect(engine.getRun(run.id)).rejects.toMatchObject({ code: "not_found", status: 404 });
+  });
+
+  it("serializes upsertCases and ingest mutations against concurrent ingest and deleteDataset (F8)", async () => {
+    const baseStore = memoryEvalStore();
+    let releaseFirstUpsert!: () => void;
+    let firstUpsertStartedResolve!: () => void;
+    const firstUpsertStarted = new Promise<void>((resolve) => {
+      firstUpsertStartedResolve = resolve;
+    });
+    let upsertCallCount = 0;
+
+    const delayedStore: EvalStore = {
+      ...baseStore,
+      upsertCases: async (datasetId, drafts) => {
+        upsertCallCount += 1;
+        if (upsertCallCount === 1) {
+          firstUpsertStartedResolve();
+          await new Promise<void>((resolve) => {
+            releaseFirstUpsert = resolve;
+          });
+        }
+        return baseStore.upsertCases(datasetId, drafts);
+      },
+    };
+
+    const adapter = createRecordMapperAdapter({
+      id: "rec-adapter",
+      name: "Records",
+      mapRecord: (record: { key: string; prompt: string }) => ({
+        externalId: record.key,
+        input: { prompt: record.prompt },
+      }),
+    });
+
+    const engine = createEvalEngine({
+      store: delayedStore,
+      adapters: [adapter],
+    });
+    const ds = await engine.createDataset({ name: "Concurrent Mutations Suite" });
+
+    // Start first ingest; pause while holding the dataset mutation lock inside upsertCases
+    const firstIngest = engine.ingest(ds.id, "rec-adapter", [
+      { key: "k-1", prompt: "First version" },
+    ]);
+    await firstUpsertStarted;
+
+    // Launch a second overlapping ingest with the same externalId; wait a tick so its adapter finishes
+    // and queues on serializeDatasetMutation right behind firstIngest
+    const secondIngest = engine.ingest(ds.id, "rec-adapter", [
+      { key: "k-1", prompt: "Second version" },
+      { key: "k-2", prompt: "New case" },
+    ]);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    releaseFirstUpsert();
+
+    const [summary1, summary2] = await Promise.all([firstIngest, secondIngest]);
+
+    // Strictly serialized: first inserted k-1 (rev 2), second updated k-1 & inserted k-2 (rev 3)
+    expect(summary1.inserted).toBe(1);
+    expect(summary1.updated).toBe(0);
+    expect(summary1.datasetRevision).toBe(2);
+
+    expect(summary2.inserted).toBe(1);
+    expect(summary2.updated).toBe(1);
+    expect(summary2.datasetRevision).toBe(3);
+
+    // Concurrent upsertCases + deleteDataset + trailing upsertCases leaves zero orphaned cases
+    upsertCallCount = 0;
+    const pausedUpsert = engine.upsertCases(ds.id, [
+      { externalId: "k-3", input: { prompt: "In-flight before delete" } },
+    ]);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const deletePromise = engine.deleteDataset(ds.id);
+    const trailingUpsert = engine.upsertCases(ds.id, [
+      { externalId: "k-4", input: { prompt: "After delete" } },
+    ]);
+    releaseFirstUpsert();
+
+    await pausedUpsert;
+    await deletePromise;
+    await expect(trailingUpsert).rejects.toMatchObject({ code: "not_found", status: 404 });
+
+    // Dataset and all its cases were cleanly removed afterward with no orphaned cases left behind
+    await expect(engine.getDataset(ds.id)).rejects.toMatchObject({ code: "not_found", status: 404 });
+    expect(await baseStore.listCases(ds.id)).toHaveLength(0);
+  });
+
+  it("trims datasetId/targetId and strips unknown extra fields in validateStartRunRequest (F9)", () => {
+    const raw = {
+      datasetId: "  ds-123  ",
+      targetId: "\ttarget-abc\n",
+      scorerIds: ["s1", "s2"],
+      label: "nightly",
+      metadata: { branch: "main" },
+      config: {
+        concurrency: 4,
+        passThreshold: 0.8,
+        caseTimeoutMs: 5000,
+        caseIds: ["c1"],
+        tags: ["smoke"],
+        limit: 10,
+        targetParams: { temp: 0 },
+        metadata: { nested: true },
+        extraConfigField: "should-be-stripped",
+      },
+      extraTopLevelField: "should-also-be-stripped",
+      __malicious__: true,
+    };
+
+    const validated = validateStartRunRequest(raw);
+    expect(validated).toEqual({
+      datasetId: "ds-123",
+      targetId: "target-abc",
+      scorerIds: ["s1", "s2"],
+      label: "nightly",
+      metadata: { branch: "main" },
+      config: {
+        concurrency: 4,
+        passThreshold: 0.8,
+        caseTimeoutMs: 5000,
+        caseIds: ["c1"],
+        tags: ["smoke"],
+        limit: 10,
+        targetParams: { temp: 0 },
+        metadata: { nested: true },
+      },
+    });
+    expect("extraTopLevelField" in validated).toBe(false);
+    expect("__malicious__" in validated).toBe(false);
+    expect(validated.config && "extraConfigField" in validated.config).toBe(false);
+    // Cloned so mutating raw input does not mutate validated output
+    raw.scorerIds.push("mutated");
+    expect(validated.scorerIds).toEqual(["s1", "s2"]);
+  });
+
+  it("removes AbortSignal abort listeners when a run stream finishes normally on a terminal event (F10)", () => {
+    const hub = createRunStreamHub({ isRunActive: () => false });
+    const stream = hub.create("run-signal-cleanup");
+
+    const ac = new AbortController();
+    const added: EventListenerOrEventListenerObject[] = [];
+    const removed: EventListenerOrEventListenerObject[] = [];
+
+    const addSpy = vi
+      .spyOn(ac.signal, "addEventListener")
+      .mockImplementation((type, listener, options) => {
+        if (type === "abort" && listener !== null) {
+          added.push(listener);
+        }
+        return AbortSignal.prototype.addEventListener.call(ac.signal, type, listener, options);
+      });
+    const removeSpy = vi
+      .spyOn(ac.signal, "removeEventListener")
+      .mockImplementation((type, listener, options) => {
+        if (type === "abort" && listener !== null) {
+          removed.push(listener);
+        }
+        return AbortSignal.prototype.removeEventListener.call(ac.signal, type, listener, options);
+      });
+
+    try {
+      const received: EvalEvent[] = [];
+      hub.subscribe("run-signal-cleanup", (event) => received.push(event), ac.signal);
+      expect(added).toHaveLength(1);
+      expect(removed).toHaveLength(0);
+
+      hub.emit(stream, {
+        type: "run_done",
+        runId: "run-signal-cleanup",
+        status: "completed",
+        completedAt: new Date().toISOString(),
+      });
+
+      expect(received).toHaveLength(1);
+      expect(removed).toEqual(added);
+    } finally {
+      addSpy.mockRestore();
+      removeSpy.mockRestore();
+    }
   });
 });

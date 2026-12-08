@@ -497,7 +497,10 @@ export function EvalRunWorkspace(props: EvalRunWorkspaceProps): JSX.Element {
               result={inspectorActive() ? selectedResult() : undefined}
               review={inspectorActive() ? selectedReview() : undefined}
               onSubmitReview={async (input) => {
-                await props.controller.submitHumanReview(input);
+                const saved = await props.controller.submitHumanReview(input);
+                if (!saved) {
+                  throw new Error(props.controller.error() ?? "Failed to save human review.");
+                }
               }}
               onDiagnose={props.onDiagnose}
             />

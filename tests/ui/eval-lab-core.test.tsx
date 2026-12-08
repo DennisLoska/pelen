@@ -2804,4 +2804,86 @@ describe("Eval Lab Core edge cases", () => {
     expect(traceEl.textContent).not.toContain("NaN");
     expect(traceEl.querySelectorAll(".tabular-nums")).toHaveLength(0);
   });
+
+  it("createEvalLab refreshes dataset revision/caseCount after upsertCases and deleteCase, and aborts/clears active stream on deleteDataset (F12)", async () => {
+    let revision = 3;
+    let caseCount = 2;
+    let streamSignal: AbortSignal | undefined;
+    let streamStartedResolve!: () => void;
+    const streamStarted = new Promise<void>((resolve) => {
+      streamStartedResolve = resolve;
+    });
+
+    const client = createMockEvalClient({
+      getDataset: vi.fn(async (id: string) => {
+        const base = SAMPLE_DATASETS.find((d) => d.id === id) ?? SAMPLE_DATASETS[0]!;
+        return { ...base, revision, caseCount };
+      }),
+      upsertCases: vi.fn(async (datasetId: string) => {
+        revision += 1;
+        caseCount += 1;
+        return [
+          {
+            id: "case-new",
+            datasetId,
+            input: { prompt: "New case" },
+            createdAt: "2026-12-07T14:00:00.000Z",
+            updatedAt: "2026-12-07T14:00:00.000Z",
+          },
+        ];
+      }),
+      deleteCase: vi.fn(async () => {
+        revision += 1;
+        caseCount -= 1;
+      }),
+      streamRun: vi.fn(async function* (_runId: string, signal?: AbortSignal): AsyncIterable<EvalEvent> {
+        streamSignal = signal;
+        yield {
+          type: "eval_run_start",
+          runId: "run-live",
+          datasetId: "ds-musy",
+          datasetRevision: revision,
+          totalCases: 2,
+          startedAt: "2026-12-07T14:00:00.000Z",
+        };
+        streamStartedResolve();
+        await new Promise<void>((resolve) => {
+          signal?.addEventListener("abort", () => resolve(), { once: true });
+        });
+      }),
+    });
+
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-musy" });
+    });
+
+    await lab.refresh();
+    expect(lab.datasets().find((d) => d.id === "ds-musy")?.revision).toBe(3);
+    expect(lab.datasets().find((d) => d.id === "ds-musy")?.caseCount).toBe(2);
+
+    // 1. upsertCases updates dataset revision & caseCount in datasets()
+    await lab.upsertCases("ds-musy", [{ input: { prompt: "New case" } }]);
+    expect(lab.datasets().find((d) => d.id === "ds-musy")?.revision).toBe(4);
+    expect(lab.datasets().find((d) => d.id === "ds-musy")?.caseCount).toBe(3);
+
+    // 2. deleteCase updates dataset revision & caseCount in datasets()
+    await lab.deleteCase("ds-musy", "case-new");
+    expect(lab.datasets().find((d) => d.id === "ds-musy")?.revision).toBe(5);
+    expect(lab.datasets().find((d) => d.id === "ds-musy")?.caseCount).toBe(2);
+
+    // 3. deleteDataset aborts an active stream belonging to the deleted dataset and clears streamState()
+    const launchPromise = lab.launchRun({ datasetId: "ds-musy", targetId: "target-v1" });
+    await streamStarted;
+    expect(lab.streamState()?.datasetId).toBe("ds-musy");
+    expect(streamSignal?.aborted).toBe(false);
+
+    await lab.deleteDataset("ds-musy");
+    expect(streamSignal?.aborted).toBe(true);
+    expect(lab.streamState()).toBeUndefined();
+
+    await launchPromise;
+    dispose();
+  });
 });

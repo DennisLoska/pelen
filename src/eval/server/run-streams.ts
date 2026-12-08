@@ -4,9 +4,14 @@ const DEFAULT_MAX_RETAINED_RUN_STREAMS = 200;
 
 export type EvalEventListener = (event: EvalEvent) => void;
 
+export interface RunStreamSubscription {
+  listener: EvalEventListener;
+  unsubscribe: () => void;
+}
+
 export interface RunStreamState {
   events: EvalEvent[];
-  listeners: Set<EvalEventListener>;
+  listeners: Set<RunStreamSubscription>;
   done: boolean;
 }
 
@@ -79,14 +84,17 @@ export function createRunStreamHub(options: CreateRunStreamHubOptions): RunStrea
       if (isTerminalEvent(copy)) {
         stream.done = true;
       }
-      for (const listener of [...stream.listeners]) {
+      for (const entry of [...stream.listeners]) {
         try {
-          listener(structuredClone(copy));
+          entry.listener(structuredClone(copy));
         } catch (err) {
           reportSafe(options.onError, err);
         }
       }
       if (stream.done) {
+        for (const entry of [...stream.listeners]) {
+          entry.unsubscribe();
+        }
         stream.listeners.clear();
         pruneRetained();
       }
@@ -115,17 +123,21 @@ export function createRunStreamHub(options: CreateRunStreamHubOptions): RunStrea
         return () => {};
       }
 
-      stream.listeners.add(listener);
-
       let unsubscribed = false;
+      const entry: RunStreamSubscription = {
+        listener,
+        unsubscribe: () => {},
+      };
       const unsubscribe = (): void => {
         if (unsubscribed) {
           return;
         }
         unsubscribed = true;
-        stream.listeners.delete(listener);
+        stream.listeners.delete(entry);
         signal?.removeEventListener("abort", unsubscribe);
       };
+      entry.unsubscribe = unsubscribe;
+      stream.listeners.add(entry);
 
       if (signal !== undefined) {
         signal.addEventListener("abort", unsubscribe, { once: true });
@@ -135,6 +147,13 @@ export function createRunStreamHub(options: CreateRunStreamHubOptions): RunStrea
     },
 
     delete(runId: string): void {
+      const stream = streams.get(runId);
+      if (stream !== undefined) {
+        for (const entry of [...stream.listeners]) {
+          entry.unsubscribe();
+        }
+        stream.listeners.clear();
+      }
       streams.delete(runId);
     },
   };

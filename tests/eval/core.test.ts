@@ -11,6 +11,7 @@ import {
   EVAL_PROTOCOL_VERSION,
   EvalClientError,
   initialEvalRunStreamState,
+  isEvalArtifact,
   isEvalEvent,
   parseEvalDatasetJsonl,
   percentile,
@@ -1882,5 +1883,64 @@ describe("createEvalClient", () => {
       midAbortController.abort();
     }
     expect(receivedBeforeAbort).toEqual([firstEvent]);
+  });
+
+  it("validates nested video/transition artifacts in isEvalArtifact and rejects corrupt JSONL drafts (F2, F3)", () => {
+    // F3: isEvalArtifact nested field validation
+    expect(isEvalArtifact({ kind: "video", url: "https://cdn.example.com/a.mp4", posterUrl: 123 })).toBe(false);
+    expect(
+      isEvalArtifact({
+        kind: "video",
+        url: "https://cdn.example.com/a.mp4",
+        posterUrl: "https://cdn.example.com/poster.png",
+      }),
+    ).toBe(true);
+    expect(
+      isEvalArtifact({
+        kind: "transition",
+        transitionKind: "crossfade",
+        fromFrame: null,
+      }),
+    ).toBe(false);
+    expect(
+      isEvalArtifact({
+        kind: "transition",
+        transitionKind: "crossfade",
+        toFrame: { kind: "audio", url: "https://cdn.example.com/a.wav" },
+      }),
+    ).toBe(false);
+    expect(
+      isEvalArtifact({
+        kind: "transition",
+        transitionKind: "crossfade",
+        clipUrl: 42,
+      }),
+    ).toBe(false);
+    expect(
+      isEvalArtifact({
+        kind: "transition",
+        transitionKind: "crossfade",
+        fromFrame: { kind: "image", url: "https://cdn.example.com/a.png" },
+        toFrame: { kind: "image", url: "https://cdn.example.com/b.png" },
+        clipUrl: "https://cdn.example.com/c.webm",
+      }),
+    ).toBe(true);
+
+    // F2: parseEvalDatasetJsonl rejects empty/whitespace id/externalId, incomplete artifacts, and malformed expected fields
+    const badJsonlLines = [
+      JSON.stringify({ id: "   ", input: { prompt: "hi" } }),
+      JSON.stringify({ externalId: "", input: { prompt: "hi" } }),
+      JSON.stringify({ input: { artifacts: [{ kind: "trace" }] } }),
+      JSON.stringify({ input: { artifacts: [{ kind: "transition", transitionKind: "cut", fromFrame: null }] } }),
+      JSON.stringify({ input: { prompt: "hi" }, expected: { text: 123 } }),
+      JSON.stringify({ input: { prompt: "hi" }, expected: { shouldRefuse: "yes" } }),
+      JSON.stringify({ input: { prompt: "hi" }, expected: { requiredSubstrings: [42] } }),
+      JSON.stringify({ input: { prompt: "hi" }, expected: { maxLatencyMs: -5 } }),
+      JSON.stringify({ input: { prompt: "hi" }, expected: { artifacts: [{ kind: "trace" }] } }),
+    ];
+
+    for (const line of badJsonlLines) {
+      expect(() => parseEvalDatasetJsonl(line), line).toThrow(/Invalid JSONL at line 1/);
+    }
   });
 });

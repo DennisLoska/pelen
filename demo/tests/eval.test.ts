@@ -1,18 +1,14 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, extname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
-import { describe, expect, it, vi } from "vitest";
-import { createApp } from "../../demo/server/app.js";
-import { createDemoEvalSetup } from "../../demo/server/eval/setup.js";
-import type { Router } from "../../src/ai/index.js";
+import type { Router } from "pelen/ai";
 import {
   CHAT_PROTOCOL_HEADER,
   CHAT_PROTOCOL_VERSION,
   createSSEParser,
   parseChatEvent,
   type ChatEvent,
-} from "../../src/chat/index.js";
+} from "pelen/chat";
 import {
   createEvalSSEParser,
   EVAL_PROTOCOL_HEADER,
@@ -30,7 +26,11 @@ import {
   type EvalScorerSpec,
   type EvalTargetDescriptor,
   type EvalTransitionArtifact,
-} from "../../src/eval/index.js";
+} from "pelen/eval";
+import ts from "typescript";
+import { describe, expect, it, vi } from "vitest";
+import { createApp } from "../server/app.js";
+import { createDemoEvalSetup } from "../server/eval/setup.js";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const ORIGIN = "http://localhost";
@@ -170,7 +170,7 @@ function extractModuleSpecifiers(fileName: string): string[] {
 
 describe("demo/server/eval/media-fixtures programmatic media fixtures", () => {
   it("generates a valid PNG data URI with PNG magic bytes (89 50 4E 47 0D 0A 1A 0A)", async () => {
-    const { createPngDataUri } = await import("../../demo/server/eval/media-fixtures.js");
+    const { createPngDataUri } = await import("../server/eval/media-fixtures.js");
     const uri = createPngDataUri();
     const bytes = decodeBase64DataUri(uri, "image/png");
 
@@ -181,7 +181,7 @@ describe("demo/server/eval/media-fixtures programmatic media fixtures", () => {
   });
 
   it("generates a valid WAV data URI with RIFF/WAVE header (52 49 46 46 ... 57 41 56 45)", async () => {
-    const { createWavDataUri } = await import("../../demo/server/eval/media-fixtures.js");
+    const { createWavDataUri } = await import("../server/eval/media-fixtures.js");
     const uri = createWavDataUri();
     const bytes = decodeBase64DataUri(uri, "audio/wav");
 
@@ -191,7 +191,7 @@ describe("demo/server/eval/media-fixtures programmatic media fixtures", () => {
   });
 
   it("generates a valid WebM data URI with EBML header (1A 45 DF A3)", async () => {
-    const { createWebmDataUri } = await import("../../demo/server/eval/media-fixtures.js");
+    const { createWebmDataUri } = await import("../server/eval/media-fixtures.js");
     const uri = createWebmDataUri();
     const bytes = decodeBase64DataUri(uri, "video/webm");
 
@@ -483,7 +483,7 @@ describe("demo Evaluation Lab seeded datasets, baselines, concordance & comparis
     }
 
     // Preview confirms out-of-window loudness (-13.9 LUFS) and dead air (0.45s) fail the tightened gate.
-    const { createWavDataUri } = await import("../../demo/server/eval/media-fixtures.js");
+    const { createWavDataUri } = await import("../server/eval/media-fixtures.js");
     const wavUrl = createWavDataUri({ durationSec: 0.1 });
     const failPreviewRes = await app.request(`${ORIGIN}/api/eval/scorers/preview`, {
       method: "POST",

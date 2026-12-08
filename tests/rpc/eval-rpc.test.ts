@@ -1503,4 +1503,48 @@ describe("pelen/rpc & pelen/rpc/server Eval router + trpcEvalClient end-to-end",
       removeSpy.mockRestore();
     }
   });
+
+  it("forwards modality and search filters through tRPC eval.listCases (F1)", async () => {
+    const engine = createEvalEngine({ store: memoryEvalStore() });
+    const ds = await engine.createDataset({ name: "RPC Filter Suite" });
+    await engine.upsertCases(ds.id, [
+      {
+        externalId: "case-text-jazz",
+        input: { prompt: "Recommend classic modal jazz albums." },
+        tags: ["music"],
+      },
+      {
+        externalId: "case-img-sunset",
+        input: {
+          prompt: "Render golden hour silhouette frame.",
+          artifacts: [{ kind: "image", url: "https://cdn.example.com/sunset.png" }],
+        },
+        tags: ["visual"],
+      },
+      {
+        externalId: "case-audio-lufs",
+        input: {
+          prompt: "Validate broadcast narration loudness.",
+          artifacts: [{ kind: "audio", url: "https://cdn.example.com/narration.wav" }],
+        },
+        tags: ["audio"],
+      },
+    ]);
+
+    const evalRouter = createEvalTrpcRouter({ engine });
+    const caller = evalRouter.createCaller({});
+
+    const imageOnly = await caller.listCases({ datasetId: ds.id, modality: "image" });
+    expect(imageOnly.map((c) => c.externalId)).toEqual(["case-img-sunset"]);
+
+    const searchMatch = await caller.listCases({ datasetId: ds.id, search: "modal jazz" });
+    expect(searchMatch.map((c) => c.externalId)).toEqual(["case-text-jazz"]);
+
+    const combined = await caller.listCases({
+      datasetId: ds.id,
+      modality: "audio",
+      search: "narration",
+    });
+    expect(combined.map((c) => c.externalId)).toEqual(["case-audio-lufs"]);
+  });
 });

@@ -411,7 +411,7 @@ export async function executeEvalRun(
 ): Promise<void> {
   const runId = active.run.id;
   const { config } = active.run;
-  const activeScorers = active.scorers.filter((spec) => spec.enabled);
+  const activeScorers = active.scorers;
   const deterministicScorers = activeScorers.filter((spec) => !isJudgeScorer(spec));
   const judgeScorers = activeScorers.filter((spec) => isJudgeScorer(spec));
   const specsById = new Map<string, EvalScorerSpec>();

@@ -2316,13 +2316,12 @@ describe("pelen/eval/server ingestion adapters", () => {
     expect(r2?.metadata).toEqual({ recipeId: "r-2" });
   });
 
-  it("createJsonlIngestionAdapter trims externalId/id and falls back to jsonl-<n> when blank", async () => {
+  it("createJsonlIngestionAdapter trims externalId/id, falls back to id or jsonl-<n> when omitted, and rejects blank id/externalId", async () => {
     const adapter = createJsonlIngestionAdapter();
     const jsonl = [
       JSON.stringify({ externalId: "  ext-trimmed  ", input: { prompt: "First" } }),
-      JSON.stringify({ externalId: "   ", id: "  id-fallback  ", input: { prompt: "Second" } }),
-      JSON.stringify({ externalId: "   ", id: "   ", input: { prompt: "Third" } }),
-      JSON.stringify({ input: { prompt: "Fourth" } }),
+      JSON.stringify({ id: "  id-fallback  ", input: { prompt: "Second" } }),
+      JSON.stringify({ input: { prompt: "Third" } }),
     ].join("\n");
 
     const items = await adapter.ingest(jsonl, {});
@@ -2330,8 +2329,14 @@ describe("pelen/eval/server ingestion adapters", () => {
       "ext-trimmed",
       "id-fallback",
       "jsonl-3",
-      "jsonl-4",
     ]);
+
+    await expect(
+      adapter.ingest(JSON.stringify({ externalId: "   ", input: { prompt: "Blank" } }), {}),
+    ).rejects.toMatchObject({ code: "bad_request", status: 400 });
+    await expect(
+      adapter.ingest(JSON.stringify({ id: "   ", input: { prompt: "Blank id" } }), {}),
+    ).rejects.toMatchObject({ code: "bad_request", status: 400 });
   });
 
   it("createRecordMapperAdapter handles AsyncIterable, rejects strings, and honors pre-aborted signals", async () => {

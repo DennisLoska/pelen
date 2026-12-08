@@ -1,10 +1,10 @@
+import { isEvalArtifact } from "./protocol.js";
 import type {
   EvalArtifact,
   EvalCaseDraft,
   EvalCaseExpected,
   EvalCaseInput,
   EvalCaseMessage,
-  EvalModality,
 } from "./types.js";
 
 const MESSAGE_ROLES: ReadonlySet<EvalCaseMessage["role"]> = new Set([
@@ -14,18 +14,128 @@ const MESSAGE_ROLES: ReadonlySet<EvalCaseMessage["role"]> = new Set([
   "tool",
 ]);
 
-const ARTIFACT_KINDS: ReadonlySet<EvalModality> = new Set([
-  "text",
-  "image",
-  "audio",
-  "video",
-  "transition",
-  "json",
-  "trace",
-]);
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNonNegativeNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function validateArtifacts(raw: unknown, field: string, lineNumber: number): readonly EvalArtifact[] {
+  if (!Array.isArray(raw)) {
+    throw new Error(`Invalid JSONL at line ${lineNumber}: "${field}" must be an array`);
+  }
+  for (const artifact of raw) {
+    if (!isEvalArtifact(artifact)) {
+      throw new Error(
+        `Invalid JSONL at line ${lineNumber}: each "${field}" item must be a valid EvalArtifact`,
+      );
+    }
+  }
+  return raw as readonly EvalArtifact[];
+}
+
+function validateExpected(rawExpected: Record<string, unknown>, lineNumber: number): EvalCaseExpected {
+  const clean: EvalCaseExpected = {};
+
+  if (rawExpected.text !== undefined) {
+    if (typeof rawExpected.text !== "string") {
+      throw new Error(`Invalid JSONL at line ${lineNumber}: "expected.text" must be a string`);
+    }
+    clean.text = rawExpected.text;
+  }
+
+  if (rawExpected.label !== undefined) {
+    if (typeof rawExpected.label !== "string") {
+      throw new Error(`Invalid JSONL at line ${lineNumber}: "expected.label" must be a string`);
+    }
+    clean.label = rawExpected.label;
+  }
+
+  if (rawExpected.json !== undefined) {
+    clean.json = rawExpected.json;
+  }
+
+  if (rawExpected.shouldRefuse !== undefined) {
+    if (typeof rawExpected.shouldRefuse !== "boolean") {
+      throw new Error(
+        `Invalid JSONL at line ${lineNumber}: "expected.shouldRefuse" must be a boolean`,
+      );
+    }
+    clean.shouldRefuse = rawExpected.shouldRefuse;
+  }
+
+  if (rawExpected.requiredSubstrings !== undefined) {
+    if (
+      !Array.isArray(rawExpected.requiredSubstrings) ||
+      !rawExpected.requiredSubstrings.every((item) => typeof item === "string")
+    ) {
+      throw new Error(
+        `Invalid JSONL at line ${lineNumber}: "expected.requiredSubstrings" must be an array of strings`,
+      );
+    }
+    clean.requiredSubstrings = [...rawExpected.requiredSubstrings];
+  }
+
+  if (rawExpected.forbiddenSubstrings !== undefined) {
+    if (
+      !Array.isArray(rawExpected.forbiddenSubstrings) ||
+      !rawExpected.forbiddenSubstrings.every((item) => typeof item === "string")
+    ) {
+      throw new Error(
+        `Invalid JSONL at line ${lineNumber}: "expected.forbiddenSubstrings" must be an array of strings`,
+      );
+    }
+    clean.forbiddenSubstrings = [...rawExpected.forbiddenSubstrings];
+  }
+
+  if (rawExpected.regex !== undefined) {
+    if (typeof rawExpected.regex !== "string") {
+      throw new Error(`Invalid JSONL at line ${lineNumber}: "expected.regex" must be a string`);
+    }
+    clean.regex = rawExpected.regex;
+  }
+
+  if (rawExpected.maxLatencyMs !== undefined) {
+    if (!isNonNegativeNumber(rawExpected.maxLatencyMs)) {
+      throw new Error(
+        `Invalid JSONL at line ${lineNumber}: "expected.maxLatencyMs" must be a non-negative finite number`,
+      );
+    }
+    clean.maxLatencyMs = rawExpected.maxLatencyMs;
+  }
+
+  if (rawExpected.maxCostUsd !== undefined) {
+    if (!isNonNegativeNumber(rawExpected.maxCostUsd)) {
+      throw new Error(
+        `Invalid JSONL at line ${lineNumber}: "expected.maxCostUsd" must be a non-negative finite number`,
+      );
+    }
+    clean.maxCostUsd = rawExpected.maxCostUsd;
+  }
+
+  if (rawExpected.artifacts !== undefined) {
+    clean.artifacts = validateArtifacts(rawExpected.artifacts, "expected.artifacts", lineNumber);
+  }
+
+  if (rawExpected.rubric !== undefined) {
+    if (typeof rawExpected.rubric !== "string") {
+      throw new Error(`Invalid JSONL at line ${lineNumber}: "expected.rubric" must be a string`);
+    }
+    clean.rubric = rawExpected.rubric;
+  }
+
+  if (rawExpected.metadata !== undefined) {
+    if (!isRecord(rawExpected.metadata)) {
+      throw new Error(
+        `Invalid JSONL at line ${lineNumber}: "expected.metadata" must be an object`,
+      );
+    }
+    clean.metadata = rawExpected.metadata;
+  }
+
+  return clean;
 }
 
 function validateInput(rawInput: Record<string, unknown>, lineNumber: number): EvalCaseInput {
@@ -79,21 +189,7 @@ function validateInput(rawInput: Record<string, unknown>, lineNumber: number): E
   }
 
   if (rawInput.artifacts !== undefined) {
-    if (!Array.isArray(rawInput.artifacts)) {
-      throw new Error(`Invalid JSONL at line ${lineNumber}: "input.artifacts" must be an array`);
-    }
-    for (const artifact of rawInput.artifacts) {
-      if (
-        !isRecord(artifact) ||
-        typeof artifact.kind !== "string" ||
-        !ARTIFACT_KINDS.has(artifact.kind as EvalModality)
-      ) {
-        throw new Error(
-          `Invalid JSONL at line ${lineNumber}: each "input.artifacts" item must be an object with a valid "kind"`,
-        );
-      }
-    }
-    cleanInput.artifacts = rawInput.artifacts as readonly EvalArtifact[];
+    cleanInput.artifacts = validateArtifacts(rawInput.artifacts, "input.artifacts", lineNumber);
   }
 
   if (rawInput.metadata !== undefined) {
@@ -146,16 +242,28 @@ export function parseEvalDatasetJsonl(jsonl: string): EvalCaseDraft[] {
 
     const input = validateInput(parsed.input, lineNumber);
 
-    if (parsed.id !== undefined && typeof parsed.id !== "string") {
-      throw new Error(`Invalid JSONL at line ${lineNumber}: "id" must be a string`);
+    if (
+      parsed.id !== undefined &&
+      (typeof parsed.id !== "string" || parsed.id.trim().length === 0)
+    ) {
+      throw new Error(`Invalid JSONL at line ${lineNumber}: "id" must be a non-empty string`);
     }
 
-    if (parsed.externalId !== undefined && typeof parsed.externalId !== "string") {
-      throw new Error(`Invalid JSONL at line ${lineNumber}: "externalId" must be a string`);
+    if (
+      parsed.externalId !== undefined &&
+      (typeof parsed.externalId !== "string" || parsed.externalId.trim().length === 0)
+    ) {
+      throw new Error(
+        `Invalid JSONL at line ${lineNumber}: "externalId" must be a non-empty string`,
+      );
     }
 
-    if (parsed.expected !== undefined && !isRecord(parsed.expected)) {
-      throw new Error(`Invalid JSONL at line ${lineNumber}: "expected" must be an object`);
+    let expected: EvalCaseExpected | undefined;
+    if (parsed.expected !== undefined) {
+      if (!isRecord(parsed.expected)) {
+        throw new Error(`Invalid JSONL at line ${lineNumber}: "expected" must be an object`);
+      }
+      expected = validateExpected(parsed.expected, lineNumber);
     }
 
     if (
@@ -170,10 +278,10 @@ export function parseEvalDatasetJsonl(jsonl: string): EvalCaseDraft[] {
     }
 
     const draft: EvalCaseDraft = {
-      ...(parsed.id !== undefined ? { id: parsed.id } : {}),
-      ...(parsed.externalId !== undefined ? { externalId: parsed.externalId } : {}),
+      ...(parsed.id !== undefined ? { id: parsed.id.trim() } : {}),
+      ...(parsed.externalId !== undefined ? { externalId: parsed.externalId.trim() } : {}),
       input,
-      ...(parsed.expected !== undefined ? { expected: parsed.expected as EvalCaseExpected } : {}),
+      ...(expected !== undefined ? { expected } : {}),
       ...(parsed.tags !== undefined ? { tags: [...parsed.tags] } : {}),
       ...(parsed.metadata !== undefined ? { metadata: parsed.metadata } : {}),
     };

@@ -219,18 +219,16 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
     return run;
   }
 
-  function bumpDatasetRevision(datasetId: string): Promise<EvalDataset> {
-    return serializeDatasetMutation(datasetId, async () => {
-      const allCases = await store.listCases(datasetId);
-      const latest = await requireDataset(datasetId);
-      const updated: EvalDataset = {
-        ...latest,
-        revision: latest.revision + 1,
-        caseCount: allCases.length,
-        updatedAt: new Date().toISOString(),
-      };
-      return store.saveDataset(updated);
-    });
+  async function bumpDatasetRevisionUnlocked(datasetId: string): Promise<EvalDataset> {
+    const allCases = await store.listCases(datasetId);
+    const latest = await requireDataset(datasetId);
+    const updated: EvalDataset = {
+      ...latest,
+      revision: latest.revision + 1,
+      caseCount: allCases.length,
+      updatedAt: new Date().toISOString(),
+    };
+    return store.saveDataset(updated);
   }
 
   async function abortActiveRun(active: ActiveRunState, reason: string): Promise<void> {
@@ -316,65 +314,72 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
     },
 
     async upsertCases(datasetId: string, drafts: readonly EvalCaseDraft[]): Promise<EvalCase[]> {
-      await requireDataset(datasetId);
-      if (!Array.isArray(drafts)) {
-        throw new EvalEngineError({
-          code: "bad_request",
-          status: 400,
-          message: "Cases payload must be an array.",
-        });
-      }
-      const validated = drafts.map((draft, index) => validateCaseDraft(draft, `cases[${index}]`));
-      const upserted = await store.upsertCases(datasetId, validated);
-      if (validated.length > 0) {
-        await bumpDatasetRevision(datasetId);
-      }
-      return upserted;
+      return serializeDatasetMutation(datasetId, async () => {
+        await requireDataset(datasetId);
+        if (!Array.isArray(drafts)) {
+          throw new EvalEngineError({
+            code: "bad_request",
+            status: 400,
+            message: "Cases payload must be an array.",
+          });
+        }
+        const validated = drafts.map((draft, index) => validateCaseDraft(draft, `cases[${index}]`));
+        const upserted = await store.upsertCases(datasetId, validated);
+        if (validated.length > 0) {
+          await bumpDatasetRevisionUnlocked(datasetId);
+        }
+        return upserted;
+      });
     },
 
     async deleteCase(datasetId: string, caseId: string): Promise<void> {
-      await requireDataset(datasetId);
-      const existing = await store.getCase(datasetId, caseId);
-      if (existing === null) {
-        throw new EvalEngineError({
-          code: "not_found",
-          status: 404,
-          message: `Case "${caseId}" not found in dataset "${datasetId}".`,
-        });
-      }
-      await store.deleteCase(datasetId, caseId);
-      await bumpDatasetRevision(datasetId);
+      await serializeDatasetMutation(datasetId, async () => {
+        await requireDataset(datasetId);
+        const existing = await store.getCase(datasetId, caseId);
+        if (existing === null) {
+          throw new EvalEngineError({
+            code: "not_found",
+            status: 404,
+            message: `Case "${caseId}" not found in dataset "${datasetId}".`,
+          });
+        }
+        await store.deleteCase(datasetId, caseId);
+        await bumpDatasetRevisionUnlocked(datasetId);
+      });
     },
 
     async importJsonl(
       datasetId: string,
       jsonl: string,
     ): Promise<{ dataset: EvalDataset; imported: number }> {
-      const dataset = await requireDataset(datasetId);
-      if (typeof jsonl !== "string") {
-        throw new EvalEngineError({
-          code: "bad_request",
-          status: 400,
-          message: "JSONL payload must be a string.",
-        });
-      }
-      let drafts: EvalCaseDraft[];
-      try {
-        drafts = parseEvalDatasetJsonl(jsonl);
-      } catch (err) {
-        throw new EvalEngineError({
-          code: "bad_request",
-          status: 400,
-          message: err instanceof Error ? err.message : "Invalid JSONL payload.",
-          cause: err,
-        });
-      }
-      if (drafts.length === 0) {
-        return { dataset, imported: 0 };
-      }
-      const upserted = await store.upsertCases(datasetId, drafts);
-      const updatedDataset = await bumpDatasetRevision(datasetId);
-      return { dataset: updatedDataset, imported: upserted.length };
+      return serializeDatasetMutation(datasetId, async () => {
+        const dataset = await requireDataset(datasetId);
+        if (typeof jsonl !== "string") {
+          throw new EvalEngineError({
+            code: "bad_request",
+            status: 400,
+            message: "JSONL payload must be a string.",
+          });
+        }
+        let drafts: EvalCaseDraft[];
+        try {
+          drafts = parseEvalDatasetJsonl(jsonl);
+        } catch (err) {
+          throw new EvalEngineError({
+            code: "bad_request",
+            status: 400,
+            message: err instanceof Error ? err.message : "Invalid JSONL payload.",
+            cause: err,
+          });
+        }
+        if (drafts.length === 0) {
+          return { dataset, imported: 0 };
+        }
+        const validated = drafts.map((draft, index) => validateCaseDraft(draft, `cases[${index}]`));
+        const upserted = await store.upsertCases(datasetId, validated);
+        const updatedDataset = await bumpDatasetRevisionUnlocked(datasetId);
+        return { dataset: updatedDataset, imported: upserted.length };
+      });
     },
 
     async exportJsonl(datasetId: string): Promise<string> {
@@ -397,7 +402,7 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
       source: unknown,
       signal?: AbortSignal,
     ): Promise<EvalIngestionSummary> {
-      const dataset = await requireDataset(datasetId);
+      await requireDataset(datasetId);
       const adapter = adaptersById.get(adapterId);
       if (adapter === undefined) {
         throw new EvalEngineError({
@@ -412,49 +417,60 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
         ...(signal !== undefined ? { signal } : {}),
       });
 
-      const existingCases = await store.listCases(datasetId);
-      const existingExternalIds = new Set<string>();
-      for (const existing of existingCases) {
-        if (existing.externalId !== undefined) {
-          existingExternalIds.add(existing.externalId);
+      const validatedDrafts = items.map((item, index) =>
+        validateCaseDraft(
+          {
+            externalId: item.externalId,
+            input: item.input,
+            ...(item.expected !== undefined ? { expected: item.expected } : {}),
+            ...(item.tags !== undefined ? { tags: item.tags } : {}),
+            ...(item.metadata !== undefined ? { metadata: item.metadata } : {}),
+          },
+          `ingest[${index}]`,
+        ),
+      );
+
+      return serializeDatasetMutation(datasetId, async () => {
+        const dataset = await requireDataset(datasetId);
+        const existingCases = await store.listCases(datasetId);
+        const existingExternalIds = new Set<string>();
+        for (const existing of existingCases) {
+          if (existing.externalId !== undefined) {
+            existingExternalIds.add(existing.externalId);
+          }
         }
-      }
 
-      let inserted = 0;
-      let updated = 0;
-      const drafts: EvalCaseDraft[] = [];
-      for (const item of items) {
-        if (existingExternalIds.has(item.externalId)) {
-          updated += 1;
-        } else {
-          inserted += 1;
-          existingExternalIds.add(item.externalId);
+        let inserted = 0;
+        let updated = 0;
+        for (const draft of validatedDrafts) {
+          const extId = draft.externalId;
+          if (extId !== undefined && existingExternalIds.has(extId)) {
+            updated += 1;
+          } else {
+            inserted += 1;
+            if (extId !== undefined) {
+              existingExternalIds.add(extId);
+            }
+          }
         }
-        drafts.push({
-          externalId: item.externalId,
-          input: item.input,
-          ...(item.expected !== undefined ? { expected: item.expected } : {}),
-          ...(item.tags !== undefined ? { tags: item.tags } : {}),
-          ...(item.metadata !== undefined ? { metadata: item.metadata } : {}),
-        });
-      }
 
-      let finalRevision = dataset.revision;
-      if (drafts.length > 0) {
-        await store.upsertCases(datasetId, drafts);
-        const updatedDataset = await bumpDatasetRevision(datasetId);
-        finalRevision = updatedDataset.revision;
-      }
+        let finalRevision = dataset.revision;
+        if (validatedDrafts.length > 0) {
+          await store.upsertCases(datasetId, validatedDrafts);
+          const updatedDataset = await bumpDatasetRevisionUnlocked(datasetId);
+          finalRevision = updatedDataset.revision;
+        }
 
-      return {
-        datasetId,
-        adapterId: adapter.id,
-        inserted,
-        updated,
-        skipped: 0,
-        total: inserted + updated,
-        datasetRevision: finalRevision,
-      };
+        return {
+          datasetId,
+          adapterId: adapter.id,
+          inserted,
+          updated,
+          skipped: 0,
+          total: inserted + updated,
+          datasetRevision: finalRevision,
+        };
+      });
     },
 
     async listScorers(): Promise<EvalScorerSpec[]> {
@@ -756,13 +772,26 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
 
     async deleteRun(runId: string): Promise<void> {
       const active = activeRuns.get(runId);
+      let datasetId: string;
       if (active === undefined) {
-        await requireRun(runId);
+        const existing = await requireRun(runId);
+        datasetId = existing.datasetId;
       } else {
+        datasetId = active.run.datasetId;
         await abortActiveRun(active, "Run deleted.");
       }
       streams.delete(runId);
-      await store.deleteRun(runId);
+      await serializeDatasetMutation(datasetId, async () => {
+        const dataset = await store.getDataset(datasetId);
+        if (dataset !== null && dataset.baselineRunId === runId) {
+          await store.saveDataset({
+            ...dataset,
+            baselineRunId: null,
+            updatedAt: new Date().toISOString(),
+          });
+        }
+        await store.deleteRun(runId);
+      });
     },
 
     subscribeRun(

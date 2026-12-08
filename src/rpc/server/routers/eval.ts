@@ -212,13 +212,19 @@ export function createEvalTrpcRouter<
     listCases: t.procedure.input(EvalListCasesInputSchema).query(({ ctx, input }) =>
       invoke(ctx, "listCases", () => {
         const hasFilter =
-          input.caseIds !== undefined || input.tags !== undefined || input.limit !== undefined;
+          input.caseIds !== undefined ||
+          input.tags !== undefined ||
+          input.modality !== undefined ||
+          input.search !== undefined ||
+          input.limit !== undefined;
         return opts.engine.listCases(
           input.datasetId,
           hasFilter
             ? {
                 ...(input.caseIds !== undefined ? { caseIds: input.caseIds } : {}),
                 ...(input.tags !== undefined ? { tags: input.tags } : {}),
+                ...(input.modality !== undefined ? { modality: input.modality } : {}),
+                ...(input.search !== undefined ? { search: input.search } : {}),
                 ...(input.limit !== undefined ? { limit: input.limit } : {}),
               }
             : undefined,

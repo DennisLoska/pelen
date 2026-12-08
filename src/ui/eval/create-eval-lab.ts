@@ -214,6 +214,8 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
   let streamController: AbortController | undefined;
   let compareController: AbortController | undefined;
   let activeStreamRunId: string | undefined;
+  let activeStreamDatasetId: string | undefined;
+  const deletedDatasetIds = new Set<string>();
   const activeControllers = new Set<AbortController>();
 
   const trackController = (): AbortController => {
@@ -252,6 +254,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
       streamController = undefined;
     }
     activeStreamRunId = undefined;
+    activeStreamDatasetId = undefined;
   };
 
   const abortStream = (): void => {
@@ -360,6 +363,9 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
 
       if (disposed || mySeq !== refreshSeq) return;
 
+      for (const ds of nextDatasets) {
+        deletedDatasetIds.delete(ds.id);
+      }
       setDatasets([...nextDatasets]);
       setScorers([...nextScorers]);
       setTargets([...nextTargets]);
@@ -474,6 +480,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
     const nextStreamController = trackController();
     streamController = nextStreamController;
     activeStreamRunId = createdRun.id;
+    activeStreamDatasetId = createdRun.datasetId;
 
     setRuns((prev) => upsertById(prev, createdRun));
     setSelectedRunId(createdRun.id);
@@ -544,6 +551,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
       }
       if (activeStreamRunId === createdRun.id) {
         activeStreamRunId = undefined;
+        activeStreamDatasetId = undefined;
       }
     }
 
@@ -666,9 +674,31 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
     }
   };
 
+  const refreshDatasetSummary = async (datasetId: string): Promise<void> => {
+    if (disposed || deletedDatasetIds.has(datasetId)) return;
+    const wasInList = datasets().some((item) => item.id === datasetId);
+    const controller = trackController();
+    try {
+      const updated = await client.getDataset(datasetId, controller.signal);
+      if (
+        !disposed &&
+        updated &&
+        !deletedDatasetIds.has(datasetId) &&
+        (!wasInList || datasets().some((item) => item.id === datasetId))
+      ) {
+        setDatasets((prev) => upsertById(prev, updated));
+      }
+    } catch {
+      // Non-fatal: the case mutation already succeeded; avoid clobbering state on summary refresh failure.
+    } finally {
+      releaseController(controller);
+    }
+  };
+
   const createDataset = async (input: EvalDatasetInput): Promise<EvalDataset | undefined> => {
     const created = await runAction((signal) => client.createDataset(input, signal));
     if (!created) return undefined;
+    deletedDatasetIds.delete(created.id);
     datasetSeq += 1;
     datasetController?.abort();
     datasetController = undefined;
@@ -687,6 +717,17 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
       return true;
     });
     if (!ok) return;
+    deletedDatasetIds.add(datasetId);
+    const currentStream = streamState();
+    const streamBelongsToDeletedDataset =
+      activeStreamDatasetId === datasetId ||
+      currentStream?.datasetId === datasetId ||
+      (currentStream !== undefined &&
+        runs().some((r) => r.id === currentStream.runId && r.datasetId === datasetId));
+    if (streamBelongsToDeletedDataset) {
+      abortStream();
+      setStreamState(undefined);
+    }
     setDatasets((prev) => prev.filter((item) => item.id !== datasetId));
     if (selectedDatasetId() === datasetId) {
       datasetSeq += 1;
@@ -709,6 +750,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
     if (selectedDatasetId() === datasetId) {
       setCases((prev) => mergeCases(prev, saved));
     }
+    await refreshDatasetSummary(datasetId);
     return saved;
   };
 
@@ -724,6 +766,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
     if (selectedCaseId() === caseId) {
       setSelectedCaseId(undefined);
     }
+    await refreshDatasetSummary(datasetId);
   };
 
   const importJsonl = async (

@@ -194,6 +194,17 @@ export function EvalCompareView(props: EvalCompareViewProps): JSX.Element {
     return map;
   });
 
+  const candidateByExternalId = createMemo(() => {
+    const baseIds = baselineMap();
+    const map = new Map<string, EvalCaseResult>();
+    for (const item of effectiveCandidateResults()) {
+      if (!baseIds.has(item.caseId) && item.externalId && item.externalId.length > 0) {
+        map.set(item.externalId, item);
+      }
+    }
+    return map;
+  });
+
   const caseLabelMap = createMemo(() => {
     const map = new Map<string, string>();
     for (const item of props.controller.cases()) {
@@ -252,7 +263,11 @@ export function EvalCompareView(props: EvalCompareViewProps): JSX.Element {
     const delta = activeDelta();
     if (!delta) return undefined;
     const baseRes = baselineMap().get(delta.caseId);
-    const candRes = candidateMap().get(delta.caseId);
+    const deltaExternalId = (delta as EvalCaseDelta & { externalId?: string }).externalId;
+    const externalId = baseRes?.externalId ?? deltaExternalId ?? caseLabelMap().get(delta.caseId);
+    const candRes =
+      candidateMap().get(delta.caseId) ??
+      (externalId ? candidateByExternalId().get(externalId) : undefined);
     const before = extractDiffPayload(baseRes?.output, baseRes?.error);
     const after = extractDiffPayload(candRes?.output, candRes?.error);
     const format: "text" | "json" =

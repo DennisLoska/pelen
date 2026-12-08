@@ -671,6 +671,9 @@ describe("createEvalCopilotTools & createEvalCopilotAgent", () => {
       { input: { artifacts: [{ kind: "image" }] } },
       { input: { artifacts: [{ kind: "unknown", text: "x" }] } },
       { input: { prompt: "hi" }, expected: { artifacts: [{ kind: "text" }] } },
+      { input: { artifacts: [{ kind: "image", url: "javascript:alert(1)" }] } },
+      { input: { artifacts: [{ kind: "image", url: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=" }] } },
+      { input: { artifacts: [{ kind: "transition", transitionKind: "cut", fromFrame: null }] } },
     ];
     for (const draft of badDrafts) {
       await expect(

@@ -2564,4 +2564,157 @@ describe("Evaluation Lab edge cases & coverage", () => {
 
     dispose();
   });
+
+  it("EvalScorerStudio config hints match actual scorer config keys for all corrected kinds (F5)", async () => {
+    const client = createMockEvalClient();
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client });
+    });
+    await lab.refresh();
+
+    render(() => <EvalScorerStudio controller={lab} />);
+
+    const kindSelect = screen.getByLabelText(/^kind$/i) as HTMLSelectElement;
+    const expectedSubstrings: Array<[string, string]> = [
+      ["json_schema", '"schema"'],
+      ["json_field_match", '"fields"'],
+      ["json_field_match", '"paths"'],
+      ["guardrail_compliance", '"refusalPatterns"'],
+      ["video_transition", '"minContinuityScore"'],
+      ["judge_panel", '"routes"'],
+      ["custom", '"customId"'],
+    ];
+
+    for (const [kind, expectedKey] of expectedSubstrings) {
+      fireEvent.change(kindSelect, { target: { value: kind } });
+      await waitFor(() => {
+        expect(screen.getByText(new RegExp(expectedKey))).toBeInTheDocument();
+      });
+    }
+
+    dispose();
+  });
+
+  it("EvalRunWorkspace surfaces human review submission errors instead of falsely showing Saved (F6)", async () => {
+    const user = userEvent.setup();
+    const client = createMockEvalClient({
+      submitReview: vi.fn(async () => {
+        throw new Error("Review service unavailable");
+      }),
+    });
+
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-musy", initialRunId: "run-base" });
+    });
+    await lab.refresh();
+    await lab.selectRun("run-base");
+
+    render(() => <EvalRunWorkspace controller={lab} />);
+
+    // Select a case row to open EvalCaseInspector & EvalHumanReviewForm
+    const row = await screen.findByText(/musy-001/i);
+    await user.click(row);
+
+    const saveBtn = await screen.findByRole("button", { name: /save review/i });
+    await user.click(saveBtn);
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent("Review service unavailable");
+    });
+    expect(screen.queryByText(/^Saved$/)).toBeNull();
+
+    dispose();
+  });
+
+  it("EvalCompareView matches candidate results by externalId when baseline and candidate caseIds differ (F13)", async () => {
+    const user = userEvent.setup();
+    const comparison: EvalBaselineComparison = {
+      baselineRunId: "run-base",
+      candidateRunId: "run-cand",
+      passRateDelta: 1,
+      averageScoreDelta: 0.7,
+      latencyP50DeltaMs: -20,
+      costUsdDelta: 0,
+      regressions: [],
+      improvements: [
+        {
+          caseId: "case-base-uuid-1",
+          baselineStatus: "failed",
+          candidateStatus: "passed",
+          baselineScore: 0.2,
+          candidateScore: 0.9,
+          scoreDelta: 0.7,
+          latencyDeltaMs: -20,
+          classification: "improvement",
+        },
+      ],
+      unchanged: [],
+      onlyInBaseline: [],
+      onlyInCandidate: [],
+      scorerDeltas: [],
+    };
+
+    const baselineResults: EvalCaseResult[] = [
+      {
+        runId: "run-base",
+        caseId: "case-base-uuid-1",
+        externalId: "shared-ext-42",
+        status: "failed",
+        score: 0.2,
+        hardFailed: false,
+        output: { text: "Baseline wrong output", latencyMs: 120 },
+        scorerResults: [],
+        latencyMs: 120,
+        completedAt: "2026-12-07T12:00:00.000Z",
+      },
+    ];
+    const candidateResults: EvalCaseResult[] = [
+      {
+        runId: "run-cand",
+        caseId: "case-cand-uuid-99",
+        externalId: "shared-ext-42",
+        status: "passed",
+        score: 0.9,
+        hardFailed: false,
+        output: { text: "Candidate fixed output", latencyMs: 100 },
+        scorerResults: [],
+        latencyMs: 100,
+        completedAt: "2026-12-07T12:05:00.000Z",
+      },
+    ];
+
+    const client = createMockEvalClient({
+      compareRuns: vi.fn(async () => comparison),
+    });
+
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-musy" });
+    });
+    await lab.refresh();
+    await lab.compareSelectedRuns("run-base", "run-cand");
+
+    render(() => (
+      <EvalCompareView
+        controller={lab}
+        baselineResults={baselineResults}
+        candidateResults={candidateResults}
+      />
+    ));
+
+    const caseBtn = await screen.findByRole("button", { name: /shared-ext-42/i });
+    await user.click(caseBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Baseline wrong output/)).toBeInTheDocument();
+      expect(screen.getByText(/Candidate fixed output/)).toBeInTheDocument();
+    });
+
+    dispose();
+  });
 });

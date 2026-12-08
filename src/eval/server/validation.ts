@@ -1,6 +1,7 @@
 import {
   isEvalArtifact,
   isEvalTargetToolCall,
+  safeArtifactUrl,
   type EvalArtifact,
   type EvalCaseDraft,
   type EvalCaseExpected,
@@ -10,6 +11,7 @@ import {
   type EvalHumanReviewInput,
   type EvalHumanVerdict,
   type EvalModality,
+  type EvalRunConfig,
   type EvalScorerKind,
   type EvalScorerPreviewRequest,
   type EvalScorerSpec,
@@ -134,14 +136,65 @@ function assertOptionalStringArray(value: unknown, field: string): void {
   }
 }
 
+function assertSafeMediaUrl(
+  url: string,
+  modality: "image" | "audio" | "video",
+  field: string,
+): void {
+  const safe = safeArtifactUrl(url, { allowDataUri: true });
+  if (safe === null) {
+    throw badRequest(`Field "${field}" must be a safe ${modality} artifact URL.`);
+  }
+  const lower = safe.toLowerCase();
+  if (lower.startsWith("data:") && !lower.startsWith(`data:${modality}/`)) {
+    throw badRequest(
+      `Field "${field}" data URI must use a supported ${modality}/* media type.`,
+    );
+  }
+}
+
+function validateArtifactUrls(artifact: EvalArtifact, field: string): void {
+  switch (artifact.kind) {
+    case "image":
+      assertSafeMediaUrl(artifact.url, "image", `${field}.url`);
+      return;
+    case "audio":
+      assertSafeMediaUrl(artifact.url, "audio", `${field}.url`);
+      return;
+    case "video":
+      assertSafeMediaUrl(artifact.url, "video", `${field}.url`);
+      if (artifact.posterUrl !== undefined) {
+        assertSafeMediaUrl(artifact.posterUrl, "image", `${field}.posterUrl`);
+      }
+      return;
+    case "transition":
+      if (artifact.fromFrame !== undefined) {
+        validateArtifactUrls(artifact.fromFrame, `${field}.fromFrame`);
+      }
+      if (artifact.toFrame !== undefined) {
+        validateArtifactUrls(artifact.toFrame, `${field}.toFrame`);
+      }
+      if (artifact.clipUrl !== undefined) {
+        assertSafeMediaUrl(artifact.clipUrl, "video", `${field}.clipUrl`);
+      }
+      return;
+    case "text":
+    case "json":
+    case "trace":
+      return;
+  }
+}
+
 function validateArtifacts(value: unknown, field: string): readonly EvalArtifact[] {
   if (!Array.isArray(value)) {
     throw badRequest(`Field "${field}" must be an array of valid EvalArtifact objects.`);
   }
   for (let i = 0; i < value.length; i += 1) {
-    if (!isEvalArtifact(value[i])) {
+    const item = value[i];
+    if (!isEvalArtifact(item)) {
       throw badRequest(`Field "${field}[${i}]" must be a valid EvalArtifact.`);
     }
+    validateArtifactUrls(item, `${field}[${i}]`);
   }
   return structuredClone(value) as readonly EvalArtifact[];
 }
@@ -370,11 +423,12 @@ export function validateStartRunRequest(body: unknown): EvalStartRunRequest {
   if (!isRecord(body)) {
     throw badRequest("Run start payload must be a JSON object.");
   }
-  assertNonEmptyString(body.datasetId, "datasetId");
-  assertNonEmptyString(body.targetId, "targetId");
+  const datasetId = assertNonEmptyString(body.datasetId, "datasetId");
+  const targetId = assertNonEmptyString(body.targetId, "targetId");
   assertOptionalStringArray(body.scorerIds, "scorerIds");
   assertOptionalString(body.label, "label");
   assertOptionalRecord(body.metadata, "metadata");
+  let cleanConfig: Partial<EvalRunConfig> | undefined;
   if (body.config !== undefined) {
     if (!isRecord(body.config)) {
       throw badRequest('Field "config" must be an object.');
@@ -387,8 +441,37 @@ export function validateStartRunRequest(body: unknown): EvalStartRunRequest {
     assertOptionalFiniteNumber(body.config.limit, "config.limit");
     assertOptionalRecord(body.config.targetParams, "config.targetParams");
     assertOptionalRecord(body.config.metadata, "config.metadata");
+    cleanConfig = {
+      ...(body.config.concurrency !== undefined
+        ? { concurrency: body.config.concurrency as number }
+        : {}),
+      ...(body.config.passThreshold !== undefined
+        ? { passThreshold: body.config.passThreshold as number }
+        : {}),
+      ...(body.config.caseTimeoutMs !== undefined
+        ? { caseTimeoutMs: body.config.caseTimeoutMs as number }
+        : {}),
+      ...(body.config.caseIds !== undefined ? { caseIds: [...(body.config.caseIds as string[])] } : {}),
+      ...(body.config.tags !== undefined ? { tags: [...(body.config.tags as string[])] } : {}),
+      ...(body.config.limit !== undefined ? { limit: body.config.limit as number } : {}),
+      ...(body.config.targetParams !== undefined
+        ? { targetParams: structuredClone(body.config.targetParams as Record<string, unknown>) }
+        : {}),
+      ...(body.config.metadata !== undefined
+        ? { metadata: structuredClone(body.config.metadata as Record<string, unknown>) }
+        : {}),
+    };
   }
-  return body as unknown as EvalStartRunRequest;
+  return {
+    datasetId,
+    targetId,
+    ...(body.scorerIds !== undefined ? { scorerIds: [...(body.scorerIds as string[])] } : {}),
+    ...(cleanConfig !== undefined ? { config: cleanConfig } : {}),
+    ...(body.label !== undefined ? { label: body.label as string } : {}),
+    ...(body.metadata !== undefined
+      ? { metadata: structuredClone(body.metadata as Record<string, unknown>) }
+      : {}),
+  };
 }
 
 export function validateHumanReviewInput(body: unknown): EvalHumanReviewInput {

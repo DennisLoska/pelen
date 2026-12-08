@@ -137,10 +137,21 @@ export function isEvalArtifact(value: unknown): value is EvalArtifact {
       return typeof value.text === "string";
     case "image":
     case "audio":
-    case "video":
       return typeof value.url === "string";
+    case "video":
+      return (
+        typeof value.url === "string" &&
+        (value.posterUrl === undefined || typeof value.posterUrl === "string")
+      );
     case "transition":
-      return isNonEmptyString(value.transitionKind);
+      return (
+        isNonEmptyString(value.transitionKind) &&
+        (value.fromFrame === undefined ||
+          (isEvalArtifact(value.fromFrame) && value.fromFrame.kind === "image")) &&
+        (value.toFrame === undefined ||
+          (isEvalArtifact(value.toFrame) && value.toFrame.kind === "image")) &&
+        (value.clipUrl === undefined || typeof value.clipUrl === "string")
+      );
     case "json":
       return "value" in value;
     case "trace":

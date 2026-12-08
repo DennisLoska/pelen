@@ -23,7 +23,7 @@ import type { EvalJudgeRouter, EvalScorerContext, EvalScorerFn } from "./types.j
 const DEFAULT_MAX_ARTIFACTS = 4;
 const DEFAULT_MAX_ARTIFACT_BASE64_BYTES = 2_000_000;
 
-const UNTRUSTED_TAG_RE = /<(\/?\s*untrusted_(?:input|output|expected)\b[^>]*)>/gi;
+const UNTRUSTED_TAG_RE = /<(\s*\/?\s*untrusted_(?:input|output|expected)\b[^>]*)>/gi;
 
 const SAFE_IMAGE_DATA_URI_RE =
   /^data:(image\/(?:png|jpeg|webp|gif|avif));base64,([A-Za-z0-9+/]+={0,2})$/i;
