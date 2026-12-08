@@ -1,7 +1,7 @@
 import { PageHeader } from "pelen/ui";
 import { Show, type JSX } from "solid-js";
-import { CopyMarkdownButton } from "./copy-markdown-button";
-import { DocProse, InlineMarkdown, splitDoc } from "./doc-prose";
+import { CopyMarkdownButton } from "./copy-markdown-button.js";
+import { DocProse, InlineMarkdown, splitDoc } from "./doc-prose.js";
 
 export interface DocPageProps {
   /** Raw Markdown of the page (title + summary feed the header). */

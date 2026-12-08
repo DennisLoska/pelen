@@ -1,6 +1,6 @@
 import { Badge, EmptyState, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "pelen/ui";
 import { For, Show, type JSX } from "solid-js";
-import type { ApiProp } from "../registry/content";
+import type { ApiProp } from "../registry/content.js";
 
 export interface PropsTableProps {
   /** Extracted props from `site/generated/api.json`. */
