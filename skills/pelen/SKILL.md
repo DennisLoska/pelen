@@ -5,17 +5,18 @@ description: Use when installing, scaffolding, or composing a full-stack TypeScr
 
 # pelen
 
-`pelen` is a single-package, opinionated full-stack TypeScript + SolidJS kit for AI-enabled web applications: quota-aware LLM routing, 18 built-in themes with syntax/elevation/motion tokens, streaming SSE chat, host hardware telemetry, typed tRPC v11 RPC routers, and accessible SolidJS UI components.
+`pelen` is a single-package, opinionated full-stack TypeScript + SolidJS kit for AI-enabled web applications: quota-aware LLM routing, 18 built-in themes with syntax/elevation/motion tokens, streaming SSE chat, host hardware telemetry, multimodal AI evaluation, typed tRPC v11 RPC routers, and accessible SolidJS UI components.
 
 ## When to use
 
-Use this skill when adding `pelen` to a project, choosing which of the 11 Entry Points to import, wiring Tailwind v4 styles, or verifying package boundaries between server and browser bundles.
+Use this skill when adding `pelen` to a project, choosing which of the 13 Entry Points to import, wiring Tailwind v4 styles, or verifying package boundaries between server and browser bundles.
 
 Load the specialized skills when diving deep into one area:
 - `pelen-themes` — 18 built-in themes (3 core + 10 Omarchy + 5 editorial), Semantic Tokens, `--syn-*` syntax tokens, elevation/motion tokens, FOUC-free script, and theme runtime
 - `pelen-ai` — quota-aware LLM router, providers, cooldowns, `UsageLedger`, `BudgetPolicy`, `defineTool`, `defineAgent`, Markdown prompts, guardrails, and structured outputs
 - `pelen-chat` — Chat Protocol SSE events (`media`, `MediaPart`), `tokenizeCode`, `safeMediaUrl`, client transports, reducer, `createChatEngine`, Fetch/Hono handlers, and `pelen/rpc`
-- `pelen-ui` — SolidJS primitives, 68 built-in icons (`ICON_CATALOG`), `<AppShell>`, rich chat/media/voice, `<CodeBlock>`, `<DataTable>`, `<SequenceCard>`, hardware telemetry cards, and `<AiSettingsPanel>`
+- `pelen-ui` — SolidJS primitives, 68 built-in icons (`ICON_CATALOG`), `<AppShell>`, rich chat/media/voice, `<CodeBlock>`, `<DataTable>`, `<SequenceCard>`, `<MetricCard>`, `<BarChart>`, `<DiffView>`, `<EvalLab>`, hardware telemetry cards, and `<AiSettingsPanel>`
+- `pelen-eval` — multimodal evaluation workbench (`pelen/eval`, `pelen/eval/server`, `EvalStore`, `EvalTarget`, `EvalIngestionAdapter`, 15 scorers + `judge_panel`, Hard-Fail Invariant, AI Curation Copilot, and `<EvalLab>`)
 
 ## Install
 
@@ -51,9 +52,11 @@ Every Entry Point is a strict public subpath export:
 | `pelen/chat/server` | Server (Fetch standard) | `createChatEngine`, `createChatHandler`, `createChatSessionsHandler`, `createHonoChatRoute`, `createAiSettingsService`, `createAiSettingsHandler`, `memorySessionStore` |
 | `pelen/system` | Isomorphic (Browser / Server) | Hardware telemetry types (`SystemSnapshot`), formatters (`formatGib`, `formatBytesPerSec`), `createTelemetryHistory`, `sseSystemTelemetryClient` |
 | `pelen/system/server` | Server (Node / Bun) | `createNativeSystemProbe`, `createSystemSampler`, `createSystemHandler`, `createSystemSSEHandler` |
-| `pelen/rpc` | Isomorphic (optional `zod` + `@trpc/client`) | Zod v4 schemas (`ChatRequestSchema`, `SystemSnapshotSchema`), `createPelenClient`, `trpcChatTransport`, `trpcAiSettingsClient`, `trpcSystemTelemetryClient`, `zodStructuredSchema` |
-| `pelen/rpc/server` | Server (optional `zod` + `@trpc/server`) | `createPelenTrpc`, `createPelenRouter`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, `createSystemTrpcRouter`, `createPelenFetchHandler`, `createHonoTrpcRoute`, `zodChatTool` |
-| `pelen/ui` | SolidJS Browser | 25 UI primitives, 68 icons (`ICON_CATALOG`), `<AppShell>`, rich chat & media, `<CodeBlock>`, `<DataTable>`, `<SequenceCard>`, hardware telemetry cards, `<AiSettingsPanel>` |
+| `pelen/eval` | Isomorphic (Browser / Server) | Eval types, `safeArtifactUrl`, Eval Protocol SSE (`x-pelen-eval: 1`), `reduceEvalRun`, `computeRunMetrics`, `wilsonInterval95`, `computeConcordance`, `compareRuns`, `createEvalClient` |
+| `pelen/eval/server` | Server (Node / Bun) | `memoryEvalStore`, `fileEvalStore`, `EvalTarget` helpers, `EvalIngestionAdapter`, 15 scorers (`createDefaultScorerRegistry`), `createEvalEngine`, `createEvalHandler`, `createEvalCopilotAgent` |
+| `pelen/rpc` | Isomorphic (optional `zod` + `@trpc/client`) | Zod v4 schemas (`ChatRequestSchema`, `SystemSnapshotSchema`, `EvalRunSchema`), `createPelenClient`, `trpcChatTransport`, `trpcAiSettingsClient`, `trpcSystemTelemetryClient`, `trpcEvalClient`, `zodStructuredSchema` |
+| `pelen/rpc/server` | Server (optional `zod` + `@trpc/server`) | `createPelenTrpc`, `createPelenRouter`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, `createSystemTrpcRouter`, `createEvalTrpcRouter`, `createPelenFetchHandler`, `createHonoTrpcRoute`, `zodChatTool` |
+| `pelen/ui` | SolidJS Browser | 64+ UI components, 68 icons (`ICON_CATALOG`), `<AppShell>`, rich chat & media, `<CodeBlock>`, `<DataTable>`, `<SequenceCard>`, `<MetricCard>`, `<BarChart>`, `<DiffView>`, `<EvalLab>`, hardware telemetry cards, `<AiSettingsPanel>` |
 | `pelen/skills` | Node / Tooling | Packaged Agent Skills (`PELEN_SKILLS`, `listSkills`, `getSkill`) |
 
 Tailwind v4 stylesheet setup in your app CSS:
@@ -102,17 +105,17 @@ export function Assistant() {
 
 ## Composition rules
 
-- Always import from public subpath specifiers (`pelen`, `pelen/ai`, `pelen/themes`, `pelen/chat`, `pelen/chat/server`, `pelen/system`, `pelen/system/server`, `pelen/rpc`, `pelen/rpc/server`, `pelen/ui`, `pelen/skills`).
-- Keep server code on `pelen/ai`, `pelen/chat/server`, `pelen/system/server`, and `pelen/rpc/server`; none pulls `solid-js` or `@kobalte/core`.
+- Always import from public subpath specifiers (`pelen`, `pelen/ai`, `pelen/themes`, `pelen/chat`, `pelen/chat/server`, `pelen/system`, `pelen/system/server`, `pelen/eval`, `pelen/eval/server`, `pelen/rpc`, `pelen/rpc/server`, `pelen/ui`, `pelen/skills`).
+- Keep server code on `pelen/ai`, `pelen/chat/server`, `pelen/system/server`, `pelen/eval/server`, and `pelen/rpc/server`; none pulls `solid-js` or `@kobalte/core`.
 - Keep `@trpc/*` and `zod` optional: non-RPC entrypoints never import them, and `pelen/rpc` client never imports `@trpc/server` at runtime.
-- Keep persistence behind `CooldownStore`, `UsageLedger`, `ChatSessionStore`, `SystemProbe`, and AI settings override callbacks so your database stays decoupled.
+- Keep persistence behind `CooldownStore`, `UsageLedger`, `ChatSessionStore`, `SystemProbe`, `EvalStore`, and AI settings override callbacks so your database stays decoupled.
 - Load `THEME_INLINE_SCRIPT` in `<head>` and import `pelen/themes/tailwind.css` before `pelen/ui/tailwind.css`.
 - Store provider API keys strictly in server environment variables; never expose secrets to browser bundles.
 
 ## Anti-patterns
 
-- Importing `pelen/ai`, `pelen/chat/server`, `pelen/system/server`, or `pelen/rpc/server` inside browser components.
+- Importing `pelen/ai`, `pelen/chat/server`, `pelen/system/server`, `pelen/eval/server`, or `pelen/rpc/server` inside browser components.
 - Importing `pelen/ui` in server-only or React bundles that do not install SolidJS optional `peerDependencies`.
 - Deep-importing internal paths inside `pelen/dist/*` instead of documented Entry Points.
 - Hardcoding hex color values in UI components instead of using `pelen/themes` Semantic Tokens and `--syn-*` syntax tokens.
-- Forwarding raw upstream provider errors to chat or RPC clients instead of using `createChatHandler` / `toChatError` / `createPelenTrpc`.
+- Forwarding raw upstream provider errors to chat, eval, or RPC clients instead of using `createChatHandler` / `createEvalHandler` / `toChatError` / `createPelenTrpc`.

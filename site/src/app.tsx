@@ -8,6 +8,7 @@ import {
   IconImage,
   IconLink,
   IconMessage,
+  IconShield,
   IconSliders,
   IconSparkles,
   IconSun,
@@ -26,6 +27,7 @@ import { Ai } from "./routes/ai";
 import { Chat } from "./routes/chat";
 import { ComponentPage } from "./routes/component-page";
 import { ComponentsIndex } from "./routes/components-index";
+import { Eval } from "./routes/eval";
 import { GettingStarted } from "./routes/getting-started";
 import { Home } from "./routes/home";
 import { Icons } from "./routes/icons";
@@ -48,6 +50,7 @@ const nav: NavSection[] = [
       { href: "/agents", label: "Agents & tools", icon: IconBot },
       { href: "/chat", label: "Chat", icon: IconMessage },
       { href: "/system", label: "System telemetry", icon: IconCpu },
+      { href: "/eval", label: "Evaluation Lab", icon: IconShield },
       { href: "/rpc", label: "RPC (tRPC + Zod)", icon: IconLink },
       { href: "/skills", label: "Agent skills", icon: IconWrench },
     ],
@@ -125,6 +128,7 @@ export function App() {
       <Route path="/agents" component={Agents} />
       <Route path="/chat" component={Chat} />
       <Route path="/system" component={System} />
+      <Route path="/eval" component={Eval} />
       <Route path="/rpc" component={Rpc} />
       <Route path="/components" component={ComponentsIndex} />
       <Route path="/components/:slug" component={ComponentPage} />

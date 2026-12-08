@@ -10,7 +10,7 @@ export interface ComponentEntry {
   slug: string;
   name: string;
   export: string;
-  category: "primitives" | "media" | "layout" | "chat" | "ai" | "system";
+  category: "primitives" | "media" | "layout" | "chat" | "ai" | "system" | "eval";
   description: string;
   usage: string;
   propsInterface: string;

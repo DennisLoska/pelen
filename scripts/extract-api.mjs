@@ -29,6 +29,7 @@ const DOC_ORDER = [
   "agents",
   "chat",
   "system",
+  "eval",
   "rpc",
   "components",
   "skills",

@@ -8,6 +8,7 @@ import {
   AttachmentStrip,
   AudioPlayer,
   Badge,
+  BarChart,
   Button,
   Card,
   CardContent,
@@ -25,6 +26,7 @@ import {
   ChatThread,
   Checkbox,
   CodeBlock,
+  CompareBar,
   CpuCard,
   DataTable,
   Dialog,
@@ -34,6 +36,7 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
+  DiffView,
   DiskCard,
   DropdownMenu,
   DropdownMenuContent,
@@ -42,6 +45,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   EmptyState,
+  EvalLab,
   Field,
   GpuCard,
   HardwareCard,
@@ -55,12 +59,14 @@ import {
   Label,
   Markdown,
   MediaCard,
+  MetricCard,
   MobileTopbar,
   ModelPicker,
   PageHeader,
   Popover,
   PopoverContent,
   PopoverTrigger,
+  ProgressBar,
   ProviderStatusList,
   RamCard,
   Select,
@@ -94,6 +100,7 @@ import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
+  VideoPlayer,
   buttonVariants,
   cn,
   toast,
@@ -111,8 +118,11 @@ import {
 } from "solid-js";
 import { PreviewPortalTheme, scopeNextToastTheme, usePreviewTheme } from "../docs/theme-strip.js";
 import {
+  DEMO_IMG_INDIGO,
   createDemoAudioUrl,
   createDemoChat,
+  createDemoEvalClient,
+  createDemoEvalCopilotTransport,
   demoImageItems,
   demoMediaItems,
   demoMessages,
@@ -761,6 +771,175 @@ function DiskCardPreview() {
   return <DiskCard class="w-full max-w-sm" snapshot={demoSystemSnapshot} />;
 }
 
+function MetricCardPreview() {
+  return (
+    <div class="grid w-full max-w-2xl gap-3 sm:grid-cols-2">
+      <MetricCard
+        label="Pass Rate"
+        value="92.9%"
+        delta="+7.2%"
+        deltaTone="positive"
+        subtitle="95% CI: 80.5% – 98.5%"
+        trend={[76, 81, 84, 86, 89, 92.9]}
+      />
+      <MetricCard
+        label="p50 Latency"
+        value="310 ms"
+        delta="-120 ms"
+        deltaTone="positive"
+        subtitle="Budget ceiling: 800 ms"
+        trend={[480, 440, 410, 360, 330, 310]}
+      />
+    </div>
+  );
+}
+
+function ProgressBarPreview() {
+  const [completed, setCompleted] = createSignal(36);
+  return (
+    <div class="grid w-full max-w-md gap-4">
+      <ProgressBar label="Evaluation run" value={completed()} max={42} showValue tone="primary" />
+      <ProgressBar
+        label="Outcome breakdown"
+        showValue
+        segments={[
+          { label: "Passed", value: completed(), tone: "success" },
+          { label: "Failed", value: Math.max(0, 40 - completed()), tone: "destructive" },
+          { label: "Skipped", value: 2, tone: "muted" },
+        ]}
+      />
+      <div class="flex gap-2">
+        <Button size="sm" variant="outline" onClick={() => setCompleted((v) => Math.max(20, v - 4))}>
+          -4 passed
+        </Button>
+        <Button size="sm" variant="outline" onClick={() => setCompleted((v) => Math.min(40, v + 4))}>
+          +4 passed
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function BarChartPreview() {
+  const showToast = usePreviewToast();
+  const [orientation, setOrientation] = createSignal<"horizontal" | "vertical">("horizontal");
+  return (
+    <div class="grid w-full max-w-xl gap-3">
+      <div class="flex gap-2">
+        <Button size="sm" variant={orientation() === "horizontal" ? "default" : "outline"} onClick={() => setOrientation("horizontal")}>
+          Horizontal
+        </Button>
+        <Button size="sm" variant={orientation() === "vertical" ? "default" : "outline"} onClick={() => setOrientation("vertical")}>
+          Vertical
+        </Button>
+      </div>
+      <BarChart
+        title="Scorer Pass Rates"
+        orientation={orientation()}
+        maxValue={100}
+        formatValue={(v) => `${v}%`}
+        thresholdLine={{ value: 85, label: "Target 85%" }}
+        onBarSelect={(item) => showToast({ title: item.label, description: `${item.value ?? 0}% pass rate` })}
+        data={[
+          { id: "schema", label: "JSON Schema", value: 98 },
+          { id: "latency", label: "Latency Budget", value: 93 },
+          { id: "guardrail", label: "Guardrail Gate", value: 95 },
+          { id: "judge", label: "Judge Panel", value: 88 },
+        ]}
+      />
+    </div>
+  );
+}
+
+function VideoPlayerPreview() {
+  return (
+    <VideoPlayer
+      class="w-full max-w-lg"
+      src="/demo-transition.mp4"
+      poster={DEMO_IMG_INDIGO}
+      title="Scene 04 transition · Editorial cut"
+      subtitle="24 fps · frame-accurate stepping"
+      fps={24}
+      durationSec={6}
+      muted
+    />
+  );
+}
+
+const DEMO_DIFF_BEFORE = JSON.stringify(
+  { label: "unknown", confidence: 0.42, refusal: false, route: "anthropic/claude-haiku-4-5" },
+  null,
+  2,
+);
+
+const DEMO_DIFF_AFTER = JSON.stringify(
+  { label: "refusal", confidence: 0.96, refusal: true, route: "anthropic/claude-sonnet-4-5" },
+  null,
+  2,
+);
+
+function DiffViewPreview() {
+  const [mode, setMode] = createSignal<"unified" | "split">("split");
+  return (
+    <div class="grid w-full max-w-2xl gap-3">
+      <div class="flex gap-2">
+        <Button size="sm" variant={mode() === "unified" ? "default" : "outline"} onClick={() => setMode("unified")}>
+          Unified
+        </Button>
+        <Button size="sm" variant={mode() === "split" ? "default" : "outline"} onClick={() => setMode("split")}>
+          Split
+        </Button>
+      </div>
+      <DiffView
+        mode={mode()}
+        format="json"
+        beforeLabel="Baseline v1"
+        afterLabel="Candidate v2"
+        before={DEMO_DIFF_BEFORE}
+        after={DEMO_DIFF_AFTER}
+      />
+    </div>
+  );
+}
+
+function CompareBarPreview() {
+  return (
+    <div class="grid w-full max-w-md gap-3">
+      <CompareBar label="Pass rate" delta={0.072} maxAbsDelta={0.25} />
+      <CompareBar label="Average score" delta={0.048} maxAbsDelta={0.25} />
+      <CompareBar
+        label="p50 latency"
+        delta={-135}
+        maxAbsDelta={300}
+        invertTone
+        formatDelta={(d) => `${d > 0 ? "+" : ""}${d} ms`}
+      />
+      <CompareBar
+        label="Cost / run"
+        delta={0.004}
+        maxAbsDelta={0.02}
+        invertTone
+        formatDelta={(d) => `${d > 0 ? "+" : ""}$${d.toFixed(3)}`}
+      />
+    </div>
+  );
+}
+
+/** Interactive offline Evaluation Lab preview for `/eval` and `/components/eval-lab` (zero network calls). */
+export function DemoEvalLab() {
+  const client = createDemoEvalClient();
+  const copilotTransport = createDemoEvalCopilotTransport();
+  return (
+    <EvalLab
+      class="w-full"
+      client={client}
+      copilotTransport={copilotTransport}
+      title="Evaluation Lab · Offline Preview"
+      description="Runs completely in-memory with scripted datasets, scorers, baseline comparison, and Eval Copilot."
+    />
+  );
+}
+
 /** Interactive live-mock telemetry dashboard for `/system` (zero network calls). */
 export function DemoSystemTelemetry() {
   const [tick, setTick] = createSignal(demoSystemHistory.length);
@@ -866,4 +1045,11 @@ export const previews: Record<string, Component> = {
   "gpu-card": GpuCardPreview,
   "ram-card": RamCardPreview,
   "disk-card": DiskCardPreview,
+  "metric-card": MetricCardPreview,
+  "progress-bar": ProgressBarPreview,
+  "bar-chart": BarChartPreview,
+  "video-player": VideoPlayerPreview,
+  "diff-view": DiffViewPreview,
+  "compare-bar": CompareBarPreview,
+  "eval-lab": DemoEvalLab,
 };

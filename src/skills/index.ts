@@ -1,6 +1,12 @@
 import { SKILL_SOURCES } from "./data.js";
 
-export type SkillName = "pelen" | "pelen-themes" | "pelen-ai" | "pelen-chat" | "pelen-ui";
+export type SkillName =
+  | "pelen"
+  | "pelen-themes"
+  | "pelen-ai"
+  | "pelen-chat"
+  | "pelen-ui"
+  | "pelen-eval";
 
 export interface PelenSkill {
   name: SkillName;

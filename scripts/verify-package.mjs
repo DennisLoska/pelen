@@ -10,7 +10,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, "..");
 const runBunRequired = process.argv.includes("--bun");
 
-const SKILL_NAMES = ["pelen", "pelen-themes", "pelen-ai", "pelen-chat", "pelen-ui"];
+const SKILL_NAMES = ["pelen", "pelen-themes", "pelen-ai", "pelen-chat", "pelen-ui", "pelen-eval"];
 const SKILL_FILES = SKILL_NAMES.map((name) => `skills/${name}/SKILL.md`);
 const ALLOWED_SKILL_FILES = new Set(SKILL_FILES);
 
@@ -39,6 +39,14 @@ const REQUIRED_FILES = [
   "dist/system/server/index.d.ts",
   "dist/system/server/index.js.map",
   "dist/system/server/index.d.ts.map",
+  "dist/eval/index.js",
+  "dist/eval/index.d.ts",
+  "dist/eval/index.js.map",
+  "dist/eval/index.d.ts.map",
+  "dist/eval/server/index.js",
+  "dist/eval/server/index.d.ts",
+  "dist/eval/server/index.js.map",
+  "dist/eval/server/index.d.ts.map",
   "dist/rpc/index.js",
   "dist/rpc/index.d.ts",
   "dist/rpc/index.js.map",
@@ -89,10 +97,10 @@ const UI_PEER_SPECIFIER = /^(?:solid-js|@kobalte)(?:\/|$)/;
 const RPC_OPTIONAL_PEER_SPECIFIER = /^(?:@trpc|zod)(?:\/|$)/;
 const TRPC_SERVER_SPECIFIER = /^@trpc\/server(?:\/|$)/;
 const RPC_CLIENT_JS_FORBIDDEN_SPECIFIER =
-  /^(?:node:|(?:@trpc\/server|openai|pelen\/ai|pelen\/(?:chat|system|rpc)\/server)(?:\/|$))/;
+  /^(?:node:|(?:@trpc\/server|openai|pelen\/ai|pelen\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/;
 const RPC_CLIENT_DTS_FORBIDDEN_SPECIFIER =
-  /^(?:node:|(?:openai|pelen\/ai|pelen\/(?:chat|system|rpc)\/server)(?:\/|$))/;
-const RPC_CLIENT_FORBIDDEN_REL = /^(?:ai|chat\/server|system\/server|rpc\/server)(?:\/|$)/;
+  /^(?:node:|(?:openai|pelen\/ai|pelen\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/;
+const RPC_CLIENT_FORBIDDEN_REL = /^(?:ai|chat\/server|system\/server|eval\/server|rpc\/server)(?:\/|$)/;
 
 function extractModuleSpecifierEntries(fileName, content) {
   const source = ts.createSourceFile(fileName, content, ts.ScriptTarget.Latest, true);
@@ -269,7 +277,7 @@ async function verifyDistBoundaries() {
     if (relativeSpecifiers.length > 0) {
       throw new Error(`${bundle} must not contain relative imports: ${relativeSpecifiers.join(", ")}`);
     }
-    for (const externalEntry of ["pelen/themes", "pelen/chat", "pelen/system"]) {
+    for (const externalEntry of ["pelen/themes", "pelen/chat", "pelen/system", "pelen/eval"]) {
       if (!specifiers.includes(externalEntry)) {
         throw new Error(`${bundle} must externalize "${externalEntry}"`);
       }
@@ -281,7 +289,7 @@ async function verifyDistBoundaries() {
   }
 
   console.log(
-    "Verified dist/ boundaries (AST-checked .js/.jsx/.d.ts: no UI peers outside dist/ui, externalized pelen/themes+chat+system, @trpc/zod confined to dist/rpc, clean dist/rpc client JS+d.ts).",
+    "Verified dist/ boundaries (AST-checked .js/.jsx/.d.ts: no UI peers outside dist/ui, externalized pelen/themes+chat+system+eval, @trpc/zod confined to dist/rpc, clean dist/rpc client JS+d.ts).",
   );
 }
 
@@ -417,6 +425,20 @@ import {
   createSystemSampler,
 } from "pelen/system/server";
 import {
+  computeRunMetrics,
+  safeArtifactUrl,
+  wilsonInterval95,
+} from "pelen/eval";
+import {
+  createDefaultScorerRegistry,
+  createEvalCopilotAgent,
+  createEvalEngine,
+  createEvalHandler,
+  createFunctionTarget,
+  memoryEvalStore,
+} from "pelen/eval/server";
+import {
+  createEvalTrpcRouter,
   createPelenFetchHandler,
   createPelenRouter,
   createSystemTrpcRouter,
@@ -462,9 +484,10 @@ for (const theme of THEMES) {
   }
 }
 if (
-  PELEN_SKILLS.length !== 5 ||
-  listSkills().length !== 5 ||
-  getSkill("pelen-ui")?.name !== "pelen-ui"
+  PELEN_SKILLS.length !== 6 ||
+  listSkills().length !== 6 ||
+  getSkill("pelen-ui")?.name !== "pelen-ui" ||
+  getSkill("pelen-eval")?.name !== "pelen-eval"
 ) {
   throw new Error("Installed package pelen/skills smoke failed");
 }
@@ -639,8 +662,45 @@ if (echoTool.name !== "echo" || echoTool.parameters.type !== "object") {
   throw new Error("Installed package zodChatTool smoke failed");
 }
 
+const evalStore = memoryEvalStore();
+const evalEngine = createEvalEngine({
+  store: evalStore,
+  router,
+  scorerRegistry: createDefaultScorerRegistry({ router }),
+  targets: [
+    createFunctionTarget({
+      id: "echo-target",
+      name: "Echo Target",
+      execute: (c) => ({ text: c.input.prompt ?? "", latencyMs: 12 }),
+    }),
+  ],
+});
+const evalDs = await evalEngine.createDataset({ name: "Smoke Dataset", tags: ["smoke"] });
+await evalEngine.upsertCases(evalDs.id, [
+  { externalId: "c1", input: { prompt: "hello" }, expected: { text: "hello" } },
+]);
+const evalCopilot = createEvalCopilotAgent({ engine: evalEngine });
+if (evalCopilot.tools.length < 5) {
+  throw new Error("Installed package createEvalCopilotAgent smoke failed");
+}
+const evalHandler = createEvalHandler({ engine: evalEngine, basePath: "/api/eval" });
+const evalRes = await evalHandler(new Request("http://localhost/api/eval/datasets"));
+const evalJson = await evalRes.json();
+if (evalRes.status !== 200 || !Array.isArray(evalJson) || evalJson.length !== 1) {
+  throw new Error("Installed package pelen/eval/server handler smoke failed");
+}
+if (
+  safeArtifactUrl("javascript:alert(1)") !== null ||
+  safeArtifactUrl("https://example.com/a.png") === null ||
+  wilsonInterval95(9, 10).upper <= 0.9 ||
+  computeRunMetrics([]).totalCases !== 0
+) {
+  throw new Error("Installed package pelen/eval helpers smoke failed");
+}
+
 const trpcRouter = createPelenRouter({
   system: createSystemTrpcRouter({ sampler }),
+  eval: createEvalTrpcRouter({ engine: evalEngine }),
 });
 const trpcHandler = createPelenFetchHandler({
   router: trpcRouter,
@@ -654,6 +714,15 @@ if (
   trpcJson?.result?.data?.cpu?.usagePercent !== 25
 ) {
   throw new Error("Installed package pelen/rpc/server fetch handler smoke failed");
+}
+const trpcEvalRes = await trpcHandler(new Request("http://localhost/api/trpc/eval.listDatasets"));
+const trpcEvalJson = await trpcEvalRes.json();
+if (
+  trpcEvalRes.status !== 200 ||
+  !Array.isArray(trpcEvalJson?.result?.data) ||
+  trpcEvalJson.result.data[0]?.id !== evalDs.id
+) {
+  throw new Error("Installed package pelen/rpc/server eval router smoke failed");
 }
 `;
 
@@ -745,8 +814,28 @@ import {
 } from "pelen/system/server";
 import type { SystemProbe, SystemSampler } from "pelen/system/server";
 import {
+  compareRuns,
+  computeConcordance,
+  computeRunMetrics,
+  createEvalClient,
+  safeArtifactUrl,
+  wilsonInterval95,
+} from "pelen/eval";
+import type { EvalClient, EvalDataset, EvalRun } from "pelen/eval";
+import {
+  createDefaultScorerRegistry,
+  createEvalCopilotAgent,
+  createEvalEngine,
+  createEvalHandler,
+  createFunctionTarget,
+  fileEvalStore,
+  memoryEvalStore,
+} from "pelen/eval/server";
+import type { EvalEngine, EvalStore, EvalTarget } from "pelen/eval/server";
+import {
   createAiSettingsTrpcRouter,
   createChatTrpcRouter,
+  createEvalTrpcRouter,
   createHonoTrpcRoute,
   createPelenFetchHandler,
   createPelenRouter,
@@ -924,6 +1013,41 @@ const history = createTelemetryHistory(30);
 const sysSnapCheck = (s: SystemSnapshot): string =>
   \`\${formatGib(s.memory.usedBytes)} \${formatBytesPerSec(1024)}\`;
 
+const evalStoreTyped: EvalStore = memoryEvalStore();
+const evalFileStore: EvalStore = fileEvalStore({ dir: "/tmp/pelen-eval-typecheck" });
+const evalTargetTyped: EvalTarget = createFunctionTarget({
+  id: "typed-target",
+  name: "Typed Target",
+  execute: () => ({ text: "ok" }),
+});
+const evalEngineTyped: EvalEngine = createEvalEngine({
+  store: evalStoreTyped,
+  router,
+  scorerRegistry: createDefaultScorerRegistry({ router }),
+  targets: [evalTargetTyped],
+});
+const evalHttpHandler: (req: Request) => Promise<Response> = createEvalHandler({
+  engine: evalEngineTyped,
+});
+const evalCopilotTyped = createEvalCopilotAgent({ engine: evalEngineTyped });
+const evalClientTyped: EvalClient = createEvalClient({ baseUrl: "/api/eval" });
+const evalMetricsTyped = computeRunMetrics([]);
+const evalCiTyped = wilsonInterval95(8, 10);
+const evalArtifactSafe: string | null = safeArtifactUrl("https://example.com/a.png");
+const evalDatasetCheck: EvalDataset | null = null;
+const evalRunCheck: EvalRun | null = null;
+void evalFileStore;
+void evalHttpHandler;
+void evalCopilotTyped;
+void evalClientTyped;
+void evalMetricsTyped;
+void evalCiTyped;
+void evalArtifactSafe;
+void evalDatasetCheck;
+void evalRunCheck;
+void compareRuns;
+void computeConcordance;
+
 const zTool = zodChatTool({
   name: "z_echo",
   input: z.object({ q: z.string() }),
@@ -935,6 +1059,7 @@ const trpcRouter = createPelenRouter({
     service: createAiSettingsService({ router, getOverride: () => null, setOverride: () => {} }),
   }),
   system: createSystemTrpcRouter({ sampler }),
+  eval: createEvalTrpcRouter({ engine: evalEngineTyped }),
 });
 const trpcFetch = createPelenFetchHandler({ router: trpcRouter });
 const trpcHono = createHonoTrpcRoute({ router: trpcRouter });
@@ -945,7 +1070,7 @@ const themePref: ThemePreference = "system";
 const themeState: ThemeState = { preference: themePref, resolved: themeId };
 const themeMeta: readonly ThemeMeta[] = THEMES;
 const inlineScript: string = themeInlineScript({ defaultPreference: themePref });
-const skillName: SkillName = "pelen-ui";
+const skillName: SkillName = "pelen-eval";
 const skillEntry: PelenSkill | undefined = getSkill(skillName);
 const skillMeta = listSkills();
 void PALETTES;
@@ -978,9 +1103,18 @@ void trpcHono;
 const REACT_COMPONENT_SOURCE = `import type { ReactElement } from "react";
 import { safeMediaUrl, tokenizeCode, type ChatEvent } from "pelen/chat";
 import {
+  computeRunMetrics,
+  createEvalClient,
+  safeArtifactUrl,
+  wilsonInterval95,
+  type EvalClient,
+} from "pelen/eval";
+import {
   ChatRequestSchema,
+  EvalDatasetInputSchema,
   createPelenClient,
   trpcChatTransport,
+  trpcEvalClient,
   type ChatTrpcClientLike,
 } from "pelen/rpc";
 import { formatBytesPerSec, formatGib } from "pelen/system";
@@ -995,8 +1129,19 @@ const chatClient: ChatTrpcClientLike = {
   },
 };
 const transport = trpcChatTransport(chatClient);
+const httpEvalClient: EvalClient = createEvalClient({ baseUrl: "/api/eval" });
+const evalMetrics = computeRunMetrics([]);
+const evalCi = wilsonInterval95(9, 10);
+const evalArtifact = safeArtifactUrl("https://example.com/clip.mp4");
+const validDatasetInput = EvalDatasetInputSchema.safeParse({ name: "Smoke", tags: ["smoke"] });
 void rpcClient;
 void transport;
+void trpcEvalClient;
+void httpEvalClient;
+void evalMetrics;
+void evalCi;
+void evalArtifact;
+void validDatasetInput;
 
 export function ThemeStatus(props: { event?: ChatEvent }): ReactElement {
   const tokens = tokenizeCode("const ok = true;", "ts");
@@ -1019,7 +1164,19 @@ export function ThemeStatus(props: { event?: ChatEvent }): ReactElement {
 `;
 
 const REACT_SMOKE_SOURCE = `import { safeMediaUrl, tokenizeCode } from "pelen/chat";
-import { ChatRequestSchema, createPelenClient, trpcChatTransport } from "pelen/rpc";
+import {
+  computeRunMetrics,
+  createEvalClient,
+  safeArtifactUrl,
+  wilsonInterval95,
+} from "pelen/eval";
+import {
+  ChatRequestSchema,
+  EvalDatasetInputSchema,
+  createPelenClient,
+  trpcChatTransport,
+  trpcEvalClient,
+} from "pelen/rpc";
 import { formatBytesPerSec, formatGib } from "pelen/system";
 import { PALETTES, THEMES } from "pelen/themes";
 
@@ -1036,31 +1193,53 @@ if (safeMediaUrl("javascript:alert(1)") !== null || safeMediaUrl("https://exampl
 if (!formatGib(2 * 1024 ** 3).includes("2.0") || !formatBytesPerSec(1024 ** 2).includes("MB/s")) {
   throw new Error("React/plain consumer pelen/system smoke failed");
 }
+if (
+  safeArtifactUrl("javascript:alert(1)") !== null ||
+  safeArtifactUrl("https://example.com/clip.mp4") === null ||
+  wilsonInterval95(9, 10).upper <= 0.9 ||
+  computeRunMetrics([]).totalCases !== 0 ||
+  typeof createEvalClient({ baseUrl: "/api/eval" }).listDatasets !== "function"
+) {
+  throw new Error("React/plain consumer pelen/eval smoke failed");
+}
 const parsedReq = ChatRequestSchema.safeParse({ message: { content: "hello" } });
 if (!parsedReq.success) {
   throw new Error("React/plain consumer ChatRequestSchema smoke failed");
 }
+if (!EvalDatasetInputSchema.safeParse({ name: "React Suite", tags: ["react"] }).success) {
+  throw new Error("React/plain consumer EvalDatasetInputSchema smoke failed");
+}
 const client = createPelenClient({ url: "http://localhost/api/trpc" });
 const transport = trpcChatTransport(client);
-if (typeof transport !== "function") {
+const evalRpcClient = trpcEvalClient(client);
+if (typeof transport !== "function" || typeof evalRpcClient.listDatasets !== "function") {
   throw new Error("React/plain consumer pelen/rpc client smoke failed");
 }
 `;
 
 const SOLID_APP_SOURCE = `import type { JSX } from "solid-js";
 import { scriptedReply, scriptedTransport, type AiSettingsSnapshot } from "pelen/chat";
+import { createEvalClient, safeArtifactUrl } from "pelen/eval";
 import type { SystemSnapshot } from "pelen/system";
 import {
   AiSettingsPanel,
   AppShell,
+  BarChart,
   ChatPanel,
   ChatSidebar,
   CodeBlock,
+  CompareBar,
   CpuCard,
   DataTable,
+  DiffView,
+  EvalLab,
   ICON_CATALOG,
+  MetricCard,
+  ProgressBar,
   SequenceCard,
   SystemStatusStrip,
+  VideoPlayer,
+  createEvalLab,
   createPelenChat,
   createSystemTelemetry,
 } from "pelen/ui";
@@ -1101,6 +1280,9 @@ export function App(): JSX.Element {
     client: { snapshot: async () => sysSnapshot },
     paused: true,
   });
+  const evalClient = createEvalClient({ baseUrl: "/api/eval" });
+  const evalController = createEvalLab({ client: evalClient });
+  const safeVideo = safeArtifactUrl("/demo-clip.mp4") ?? "/demo-clip.mp4";
 
   return (
     <AppShell
@@ -1110,6 +1292,13 @@ export function App(): JSX.Element {
     >
       <SystemStatusStrip snapshot={sysSnapshot} telemetry={telemetry} />
       <CpuCard snapshot={sysSnapshot} />
+      <MetricCard label="Pass Rate" value="94.2%" delta="+4.1%" deltaTone="positive" trend={[88, 90, 94.2]} />
+      <ProgressBar label="Progress" value={18} max={20} showValue />
+      <BarChart data={[{ id: "s1", label: "Schema", value: 98 }]} maxValue={100} />
+      <VideoPlayer src={safeVideo} title="Clip" fps={24} durationSec={4} muted />
+      <DiffView before="v1" after="v2" mode="split" />
+      <CompareBar label="Pass Rate" delta={0.041} maxAbsDelta={0.2} />
+      <EvalLab controller={evalController} />
       <CodeBlock code="const ready = true;" language="ts" filename="example.ts" />
       <DataTable
         rows={[{ id: "1", name: "gallery", group: "editorial" }]}
@@ -1186,6 +1375,15 @@ import {
 } from "pelen/chat/server";
 import { formatBytesPerSec, formatGib } from "pelen/system";
 import { createSystemHandler, createSystemSampler } from "pelen/system/server";
+import { computeRunMetrics, safeArtifactUrl, wilsonInterval95 } from "pelen/eval";
+import {
+  createDefaultScorerRegistry,
+  createEvalCopilotAgent,
+  createEvalEngine,
+  createEvalHandler,
+  createFunctionTarget,
+  memoryEvalStore,
+} from "pelen/eval/server";
 import { PELEN_SKILLS, getSkill, listSkills } from "pelen/skills";
 
 if (pelen !== pelenAi) {
@@ -1203,7 +1401,12 @@ if (reduceChat(initialChatState(), { type: "reset" }).messages.length !== 0) {
 if (!formatGib(1024 ** 3).includes("1.0") || !formatBytesPerSec(1024 ** 2).includes("MB/s")) {
   throw new Error("Bare consumer: pelen/system formatters failed");
 }
-if (PELEN_SKILLS.length !== 5 || listSkills().length !== 5 || getSkill("pelen")?.name !== "pelen") {
+if (
+  PELEN_SKILLS.length !== 6 ||
+  listSkills().length !== 6 ||
+  getSkill("pelen")?.name !== "pelen" ||
+  getSkill("pelen-eval")?.name !== "pelen-eval"
+) {
   throw new Error("Bare consumer: pelen/skills check failed");
 }
 
@@ -1286,6 +1489,40 @@ const sysRes = await sysHandler(new Request("http://localhost/api/system"));
 const sysJson = await sysRes.json();
 if (sysRes.status !== 200 || sysJson.cpu?.usagePercent !== 10) {
   throw new Error("Bare consumer: createSystemHandler failed");
+}
+
+if (
+  safeArtifactUrl("javascript:alert(1)") !== null ||
+  safeArtifactUrl("https://example.com/a.png") === null ||
+  wilsonInterval95(9, 10).upper <= 0.9 ||
+  computeRunMetrics([]).totalCases !== 0
+) {
+  throw new Error("Bare consumer: pelen/eval helpers failed");
+}
+const evalEngine = createEvalEngine({
+  store: memoryEvalStore(),
+  router,
+  scorerRegistry: createDefaultScorerRegistry({ router }),
+  targets: [
+    createFunctionTarget({
+      id: "bare-target",
+      name: "Bare Target",
+      execute: () => ({ text: "bare-ok", latencyMs: 5 }),
+    }),
+  ],
+});
+const bareDs = await evalEngine.createDataset({ name: "Bare Suite", tags: ["bare"] });
+const bareCopilot = createEvalCopilotAgent({ engine: evalEngine });
+const bareEvalHandler = createEvalHandler({ engine: evalEngine, basePath: "/api/eval" });
+const bareEvalRes = await bareEvalHandler(new Request("http://localhost/api/eval/datasets"));
+const bareEvalJson = await bareEvalRes.json();
+if (
+  bareEvalRes.status !== 200 ||
+  !Array.isArray(bareEvalJson) ||
+  bareEvalJson[0]?.id !== bareDs.id ||
+  bareCopilot.tools.length < 5
+) {
+  throw new Error("Bare consumer: pelen/eval/server smoke failed");
 }
 `;
 
@@ -1587,7 +1824,9 @@ async function verifySiteBuild() {
     "site/dist/llms-full.txt",
     "site/dist/404.html",
     "site/dist/getting-started/index.html",
+    "site/dist/eval/index.html",
     "site/dist/components/chat-sidebar/index.html",
+    "site/dist/components/eval-lab/index.html",
     ...SKILL_NAMES.map((name) => `site/dist/skills/${name}.md`),
     "site/dist/skills/pelen-skills.md",
   ];

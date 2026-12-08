@@ -1,0 +1,11 @@
+import markdown from "../../content/eval.md?raw";
+import { DocPage } from "../docs/doc-page";
+import { DemoEvalLab } from "../registry/previews";
+
+export function Eval() {
+  return (
+    <DocPage markdown={markdown} docPath="docs/eval.md" eyebrow="Entry Point · pelen/eval">
+      <DemoEvalLab />
+    </DocPage>
+  );
+}

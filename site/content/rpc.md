@@ -1,6 +1,6 @@
 # RPC (tRPC v11 + Zod v4)
 
-`pelen/rpc` and `pelen/rpc/server` provide an optional, end-to-end typed tRPC v11 + Zod v4 bridge over Pelen's chat engine, AI settings service, and hardware telemetry sampler — keeping core `pelen/ai`, `pelen/chat`, and `pelen/ui` completely free of tRPC or Zod dependencies.
+`pelen/rpc` and `pelen/rpc/server` provide an optional, end-to-end typed tRPC v11 + Zod v4 bridge over Pelen's chat engine, AI settings service, hardware telemetry sampler, and evaluation engine — keeping core `pelen/ai`, `pelen/chat`, `pelen/eval`, and `pelen/ui` completely free of tRPC or Zod dependencies.
 
 ## Optional peer dependencies
 
@@ -12,7 +12,7 @@ npm install zod@^4 @trpc/server@^11 @trpc/client@^11
 
 ## Server: composing `createPelenRouter`
 
-Build sub-routers around Pelen's transport-agnostic services (`createChatEngine`, `createAiSettingsService`, `createSystemSampler`), compose them with `createPelenRouter`, and expose them through Fetch or Hono:
+Build sub-routers around Pelen's transport-agnostic services (`createChatEngine`, `createAiSettingsService`, `createSystemSampler`, `createEvalEngine`), compose them with `createPelenRouter`, and expose them through Fetch or Hono:
 
 ```ts
 import { anthropic, openai, pelen } from "pelen/ai";
@@ -21,9 +21,11 @@ import {
   createChatEngine,
   memorySessionStore,
 } from "pelen/chat/server";
+import { createEvalEngine, memoryEvalStore } from "pelen/eval/server";
 import {
   createAiSettingsTrpcRouter,
   createChatTrpcRouter,
+  createEvalTrpcRouter,
   createHonoTrpcRoute,
   createPelenFetchHandler,
   createPelenRouter,
@@ -40,11 +42,13 @@ const router = pelen()
 const chatEngine = createChatEngine({ router, store: memorySessionStore() });
 const aiSettingsService = createAiSettingsService({ router });
 const systemSampler = createSystemSampler();
+const evalEngine = createEvalEngine({ store: memoryEvalStore(), router });
 
 export const appRouter = createPelenRouter({
   chat: createChatTrpcRouter({ engine: chatEngine }),
   aiSettings: createAiSettingsTrpcRouter({ service: aiSettingsService }),
   system: createSystemTrpcRouter({ sampler: systemSampler, intervalMs: 2000 }),
+  eval: createEvalTrpcRouter({ engine: evalEngine }),
 });
 
 export type AppRouter = typeof appRouter;
@@ -64,13 +68,14 @@ export const handleTrpc = createPelenFetchHandler({
 
 ## Client: `createPelenClient` & UI adapters
 
-`createPelenClient` automatically splits traffic between `httpBatchStreamLink` (for streaming procedures such as `chat.send` and `system.stream`) and `httpBatchLink` (for standard queries and mutations):
+`createPelenClient` automatically splits traffic between `httpBatchStreamLink` (for streaming procedures such as `chat.send`, `system.stream`, and `eval.stream`) and `httpBatchLink` (for standard queries and mutations):
 
 ```ts
 import {
   createPelenClient,
   trpcAiSettingsClient,
   trpcChatTransport,
+  trpcEvalClient,
   trpcSystemTelemetryClient,
 } from "pelen/rpc";
 import type { AppRouter } from "../server/router";
@@ -83,9 +88,10 @@ export const trpc = createPelenClient<AppRouter>({
 export const chatTransport = trpcChatTransport(trpc);
 export const aiSettingsClient = trpcAiSettingsClient(trpc);
 export const systemClient = trpcSystemTelemetryClient(trpc);
+export const evalClient = trpcEvalClient(trpc);
 ```
 
-Because `trpcChatTransport`, `trpcAiSettingsClient`, and `trpcSystemTelemetryClient` implement the exact same interfaces as Pelen's SSE/HTTP transports, `<ChatPanel>`, `<AiSettingsPanel>`, and `<SystemStatusStrip>` work unchanged.
+Because `trpcChatTransport`, `trpcAiSettingsClient`, `trpcSystemTelemetryClient`, and `trpcEvalClient` implement the exact same interfaces as Pelen's SSE/HTTP transports, `<ChatPanel>`, `<AiSettingsPanel>`, `<SystemStatusStrip>`, and `<EvalLab>` work unchanged.
 
 ## Zod v4 helpers for AI tools & structured output
 
@@ -135,4 +141,5 @@ const ReleaseNotes = zodStructuredSchema(
 - `ChatRequestSchema`, `ChatEventSchema`, `ChatAttachmentRefSchema`, `ChatSessionSummarySchema`, `StoredChatMessageSchema`, `MediaPartSchema`
 - `AiModelOverrideSchema`, `AiSettingsSnapshotSchema`
 - `SystemSnapshotSchema`
+- `EvalDatasetSchema`, `EvalCaseSchema`, `EvalArtifactSchema`, `EvalScorerSpecSchema`, `EvalRunSchema`, `EvalEventSchema`, `EvalHumanReviewSchema`, and procedure input schemas
 - `ThemeIdSchema`

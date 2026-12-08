@@ -13,9 +13,10 @@ const modules = [
   { name: "pelen/themes", path: "/themes", description: "18 built-in palettes (core, Omarchy, editorial) and syntax tokens." },
   { name: "pelen/chat", path: "/chat", description: "Streaming chat protocol, syntax highlighter, and Fetch-standard handler." },
   { name: "pelen/system", path: "/system", description: "Live host CPU, RAM, GPU, and disk telemetry over HTTP and SSE." },
+  { name: "pelen/eval", path: "/eval", description: "Multimodal evaluation datasets, 15 scorers, Hard-Fail gates, and EvalLab." },
   { name: "pelen/rpc", path: "/rpc", description: "Optional tRPC v11 + Zod v4 router, Fetch/Hono adapters, and typed client." },
-  { name: "pelen/ui", path: "/components", description: "57+ accessible SolidJS components, 68 icons, media, and chat surfaces." },
-  { name: "pelen/skills", path: "/skills", description: "Teach coding agents to build with the kit." },
+  { name: "pelen/ui", path: "/components", description: "64+ accessible SolidJS components, 68 icons, media, eval, and chat surfaces." },
+  { name: "pelen/skills", path: "/skills", description: "6 packaged agent skills teaching coding agents to build with the kit." },
 ];
 
 export function Home() {

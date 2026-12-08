@@ -438,98 +438,98 @@ _Considered_: tRPC handler, RPC adapter, Fetch endpoint.
 
 ### Eval Dataset
 
-A named, versioned collection of Eval Cases whose monotonic `revision` increments on every case mutation so Eval Runs can pin an exact snapshot.
+A named, versioned collection (`EvalDataset`) of Eval Cases whose monotonic `revision` increments on every case mutation so Eval Runs can pin an exact snapshot.
 
 _Considered_: Benchmark, suite, test set.
 
 ### Eval Case
 
-A single evaluation item pairing structured or multimodal input (`EvalCaseInput`) with optional expected ground truth (`EvalCaseExpected`), tags, metadata, and an optional idempotent `externalId`.
+A single evaluation item (`EvalCase`) pairing structured or multimodal input (`EvalCaseInput`) with optional expected ground truth (`EvalCaseExpected`), tags, metadata, and an optional idempotent `externalId`.
 
 _Considered_: Sample, example, test case, row.
 
 ### Eval Artifact
 
-A typed multimodal payload (`text`, `image`, `audio`, `video`, `transition`, `json`, or `trace`) carried as case input, expected reference, or target output, including optional technical metadata.
+A typed multimodal payload (`EvalArtifact`: `text`, `image`, `audio`, `video`, `transition`, `json`, or `trace`) carried as case input, expected reference, or target output, including optional technical metadata and validated via `safeArtifactUrl`.
 
 _Considered_: Attachment, asset, media item.
 
 ### Eval Target
 
-The execution boundary invoked once per Eval Case during an Eval Run to produce an `EvalTargetOutput`, decoupling evaluation from specific prompts, routers, HTTP services, or offline fixtures.
+The execution boundary (`EvalTarget`, described by `EvalTargetDescriptor`) invoked once per Eval Case during an Eval Run to produce an `EvalTargetOutput`, decoupling evaluation from specific prompts, routers, HTTP services, or offline fixtures.
 
 _Considered_: Subject, system under test, candidate.
 _Avoid_: Route (reserved for `pelen/ai` provider/model pairs).
 
 ### Eval Ingestion Adapter
 
-A host-supplied mapping boundary that converts external application records into canonical Eval Cases with stable `externalId` keys for repeatable synchronization.
+A host-supplied mapping boundary (`EvalIngestionAdapter`) that converts external application records into canonical `EvalIngestionItem` Eval Cases with stable `externalId` keys for repeatable synchronization.
 
 _Considered_: Importer, connector, loader.
 
 ### Eval Scorer
 
-A deterministic check, LLM/VLM judge, or Judge Panel that grades one Eval Case output on a normalized `0..1` scale with a pass boolean, rationale, and optional `hardFail` flag.
+A declarative specification (`EvalScorerSpec`) and server scorer function (`EvalScorerFn`) — deterministic check, technical media validator, LLM/VLM judge, or Judge Panel — that grades one Eval Case output on a normalized `0..1` scale (`EvalScorerResult`) with a pass boolean, rationale, and optional `hardFail` flag.
 
 _Considered_: Grader, evaluator, metric, assertion.
 
 ### Hard Fail
 
-A blocking failure emitted by a deterministic Eval Scorer that forces the Eval Case outcome to fail regardless of any LLM/VLM judge score or weighted average.
+A blocking failure (`hardFail: true` on `EvalScorerSpec` / `EvalScorerResult`, setting `hardFailed: true` on `EvalCaseResult`) emitted by a deterministic or technical Eval Scorer that forces the Eval Case outcome to fail regardless of any LLM/VLM judge score or weighted average.
 
 _Considered_: Blocking failure, fatal assertion, gate failure.
 
 ### Judge Panel
 
-An Eval Scorer that aggregates structured verdicts from multiple pinned LLM/VLM judge routes using mean or median scoring while reporting inter-judge spread and agreement.
+An Eval Scorer (`kind: "judge_panel"`, created by `createJudgePanelScorer`) that aggregates structured `JudgeVerdict` votes (`EvalScorerPanelVote`) from multiple pinned LLM/VLM judge routes using mean or median scoring while reporting inter-judge spread and agreement.
 
 _Considered_: Jury, ensemble judge, council scorer.
 
 ### Eval Run
 
-An immutable execution record pinning an Eval Dataset revision, Eval Target configuration, scorer specs, and pass threshold, along with per-case results and aggregate telemetry.
+An immutable execution record (`EvalRun`, paired with `EvalRunMetrics` and per-case `EvalCaseResult` entries in `EvalRunDetail`) pinning an Eval Dataset revision, Eval Target configuration, scorer specs, and pass threshold, along with per-case results and aggregate telemetry.
 
 _Considered_: Experiment, job, evaluation session.
 
 ### Eval Baseline
 
-An Eval Run pinned for an Eval Dataset as the reference point for side-by-side regression comparison against candidate runs.
+An Eval Run pinned on an `EvalDataset` (`baselineRunId`) as the reference point for side-by-side regression comparison (`EvalBaselineComparison`, computed via `compareRuns`) against candidate runs.
 
 _Considered_: Reference run, control, gold run.
 
 ### Human Review
 
-A human-authored annotation on an Eval Case result recording a pass/fail verdict, optional `0..1` score, defect tags, and notes used to audit outcomes and compute Judge-Human Concordance.
+A human-authored annotation (`EvalHumanReview`, submitted via `EvalHumanReviewInput`) on an Eval Case result recording a pass/fail/skip verdict (`EvalHumanVerdict`), optional `0..1` score, defect tags, and notes used to audit outcomes and compute Judge-Human Concordance.
 
 _Considered_: Label, feedback, manual grade.
 
 ### Judge-Human Concordance
 
-Agreement statistics (raw agreement rate, Cohen's kappa, precision, and recall) comparing automated scorer pass/fail verdicts against Human Review verdicts across an Eval Run.
+Agreement statistics (`EvalConcordanceMetrics`, computed via `computeConcordance`: raw agreement rate, Cohen's kappa, precision, and recall) comparing automated scorer pass/fail verdicts against Human Review verdicts across an Eval Run.
 
 _Considered_: Alignment, calibration, inter-rater reliability.
 
 ### Eval Store
 
-A database-agnostic persistence boundary for reading and writing Eval Datasets, Eval Scorers, Eval Runs, Eval Baselines, and Human Reviews.
+A database-agnostic persistence boundary (`EvalStore`, with `memoryEvalStore` and `fileEvalStore` defaults) for reading and writing Eval Datasets, Eval Scorers, Eval Runs, Eval Baselines, and Human Reviews.
 
 _Considered_: Eval repository, eval database, storage backend.
 
 ### Eval Copilot
 
-A reusable `pelen/ai` `AgentDefinition` and `DefinedTool` set enabling an embedded chat assistant to draft or persist Eval Cases, author declarative scorers, and diagnose failing Eval Runs.
+A reusable `pelen/ai` `AgentDefinition` (`createEvalCopilotAgent`) and `DefinedTool` set (`createEvalCopilotTools`) enabling an embedded chat assistant to draft or persist Eval Cases, author declarative scorers, and diagnose failing Eval Runs.
 
 _Considered_: Curation assistant, eval agent.
 
 ### Eval Protocol
 
-The versioned SSE framing (`x-pelen-eval: 1`) and typed Eval Event contract shared between `pelen/eval` clients and `pelen/eval/server`.
+The versioned SSE framing (`x-pelen-eval: 1`, `EVAL_PROTOCOL_HEADER` / `EVAL_PROTOCOL_VERSION`) and typed Eval Event contract shared between `pelen/eval` clients and `pelen/eval/server`.
 
 _Considered_: Eval wire format, run stream schema.
 
 ### Eval Event
 
-One typed JSON payload transmitted over an Eval Protocol SSE stream (`eval_run_start`, `case_start`, `scorer_result`, `case_result`, `run_summary`, `run_done`, `run_aborted`, `run_error`).
+One typed JSON payload (`EvalEvent`) transmitted over an Eval Protocol SSE stream (`eval_run_start`, `case_start`, `scorer_result`, `case_result`, `run_summary`, `run_done`, `run_aborted`, `run_error`) and folded into reactive UI state by `reduceEvalRun`.
 
 _Considered_: Run frame, eval stream chunk.
 

@@ -10,7 +10,8 @@
 | `pelen-themes` | Palettes, Semantic and Chart Tokens, the Tailwind v4 bridge, and the pre-paint script. |
 | `pelen-ai` | The router builder, provider ladders, cooldown stores, and structured output. |
 | `pelen-chat` | Chat Protocol v1, `createChatHandler`, `ChatSessionStore`, `createAiSettingsHandler`, and transports. |
-| `pelen-ui` | `AppShell`, `ChatLauncher` + `ChatSidebar`, `ChatPanel`, `AiSettingsPanel`, and every primitive. |
+| `pelen-ui` | `AppShell`, `ChatLauncher` + `ChatSidebar`, `ChatPanel`, `AiSettingsPanel`, `EvalLab`, and every primitive. |
+| `pelen-eval` | `pelen/eval` & `pelen/eval/server` seams, 15 scorers, Hard-Fail Invariant, Judge Panels, Eval Copilot, and `EvalLab`. |
 
 ## Install from the package
 
@@ -38,8 +39,8 @@ curl -O https://dennisloska.github.io/pelen/skills/pelen-skills.md
 import { PELEN_SKILLS, getSkill, listSkills } from "pelen/skills";
 
 listSkills(); // [{ name, description, path }, ...]
-getSkill("pelen-ui")?.content; // full SKILL.md text
-PELEN_SKILLS.length; // 5
+getSkill("pelen-eval")?.content; // full SKILL.md text
+PELEN_SKILLS.length; // 6
 ```
 
 ## For LLMs

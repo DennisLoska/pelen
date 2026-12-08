@@ -5,11 +5,11 @@ description: Use when building SolidJS interfaces, AppShell layouts, 68 built-in
 
 # pelen/ui
 
-`pelen/ui` is an accessible SolidJS 1.9 + `@kobalte/core` + Tailwind v4 UI kit providing 25 primitives, 68 geometric icons (`ICON_CATALOG`), `<AppShell>`, rich chat (`<ChatLauncher>`, `<ChatSidebar>`, `<ChatPanel>`, `<ChatComposer>`, `<ChatActivityIndicator>`, `createVoiceRecorder`), media & code components (`<CodeBlock>`, `<AudioPlayer>`, `<ImageViewer>`, `<MediaCard>`, `<AssetGrid>`), `<DataTable>`, `<SequenceCard>`, hardware telemetry cards (`createSystemTelemetry`, `<SystemStatusStrip>`, `<CpuCard>`, `<GpuCard>`, `<RamCard>`, `<DiskCard>`), and `<AiSettingsPanel>`.
+`pelen/ui` is an accessible SolidJS 1.9 + `@kobalte/core` + Tailwind v4 UI kit providing 64+ components: core primitives, 68 geometric icons (`ICON_CATALOG`), `<AppShell>`, rich chat (`<ChatLauncher>`, `<ChatSidebar>`, `<ChatPanel>`, `<ChatComposer>`, `<ChatActivityIndicator>`, `createVoiceRecorder`), media & code (`<CodeBlock>`, `<AudioPlayer>`, `<VideoPlayer>`, `<ImageViewer>`, `<MediaCard>`, `<AssetGrid>`), data & comparison (`<DataTable>`, `<SequenceCard>`, `<MetricCard>`, `<ProgressBar>`, `<BarChart>`, `<DiffView>`, `<CompareBar>`), hardware telemetry cards (`createSystemTelemetry`, `<SystemStatusStrip>`, `<CpuCard>`, `<GpuCard>`, `<RamCard>`, `<DiskCard>`), `<AiSettingsPanel>`, and the `<EvalLab>` evaluation workspace (`createEvalLab`).
 
 ## When to use
 
-Use this skill when composing SolidJS pages with `pelen/ui`, wiring `createPelenChat` to `sseTransport`, `trpcChatTransport`, or `scriptedTransport`, embedding the floating assistant drawer with voice recording and inline media, displaying syntax-highlighted code or step sequences, or rendering live hardware telemetry from `pelen/system`.
+Use this skill when composing SolidJS pages with `pelen/ui`, wiring `createPelenChat` to `sseTransport`, `trpcChatTransport`, or `scriptedTransport`, embedding the floating assistant drawer with voice recording and inline media, displaying syntax-highlighted code, KPI metrics, bar charts, diffs, video players, step sequences, live hardware telemetry from `pelen/system`, or the full `<EvalLab>` workspace from `pelen/eval`.
 
 ## Install
 
@@ -28,21 +28,22 @@ Import the Tailwind v4 bridges in your app CSS:
 
 ## Core API
 
-### 25 UI Primitives & 68 Icons
+### Core UI Primitives & 68 Icons
 
-- Actions & status: `Button`, `IconButton` (requires `label`, rendered as `aria-label`), `Badge`, `Alert`, `EmptyState`, `Skeleton`, `Spinner`, `Separator`, `Kbd`, `Toast` (`Toaster` + `toast`).
+- Actions & status: `Button`, `IconButton` (requires `label`, rendered as `aria-label`), `Badge`, `Alert`, `EmptyState`, `Skeleton`, `Spinner`, `Separator`, `Kbd`, `ProgressBar` (single-value via `@kobalte/core/progress` or stacked multi-segment breakdown), `Toast` (`Toaster` + `toast`).
 - Forms: `Input`, `Textarea`, `Label`, `Field`, `Select`, `Switch`, `Checkbox`.
 - Surfaces & overlays: `Card` (`CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter`), `Tabs` (`TabsList`, `TabsTrigger`, `TabsContent`), `Table` (`TableHeader`, `TableBody`, `TableRow`, `TableHead`, `TableCell`, `TableCaption`), `Dialog`, `Sheet`, `Popover`, `DropdownMenu` (including checkbox/radio/group items), `Tooltip`.
 - Icons (`68` built-in geometric SolidJS icons): import named icons (`IconCpu`, `IconSparkles`, `IconMic`, etc.), inspect `ICON_CATALOG` (name, category, tags, component), or author custom icons with `createIcon`.
 
-### Shell, Rich Chat, Media, Data, Sequence & Hardware Telemetry
+### Shell, Rich Chat, Media, Data, Sequence, Telemetry & Evaluation Lab
 
 - Shell & theme: `AppShell`, `SidebarNav`, `MobileTopbar`, `PageHeader`, `ThemeSwitcher`, `createTheme`, `cn`.
 - Chat & voice: `createPelenChat`, `ChatLauncher`, `ChatSidebar`, `ChatPanel`, `ChatComposer`, `ChatActivityIndicator`, `createVoiceRecorder`, `ChatThread`, `ChatMessage`, `ChatSessionList`, `AttachmentStrip`, `ToolCallPill`, `Markdown` (`safeHref`).
-- Code & media: `CodeBlock` (uses `tokenizeCode` + `--syn-*` tokens + copy button), `AudioPlayer` (playback controls + waveform + seek), `ImageViewer` (zoom/pan lightbox), `MediaCard`, `AssetGrid`.
-- Data & workflows: `DataTable` (sortable, searchable, density toggle, sticky header, mobile card stack), `SequenceCard` (vertical/horizontal step timeline from `SequenceSnapshot` with tones, connectors, metric chips, tabular elapsed clocks).
+- Code & media: `CodeBlock` (uses `tokenizeCode` + `--syn-*` tokens + copy button), `AudioPlayer` (playback controls + waveform + seek), `VideoPlayer` (HTML5 video player with `safeArtifactUrl` sanitization, playback rate, scrub bar, and ±1 frame stepping), `ImageViewer` (zoom/pan lightbox), `MediaCard`, `AssetGrid`.
+- Data, metrics & comparison: `DataTable` (sortable, searchable, density toggle, sticky header, mobile card stack), `SequenceCard` (vertical/horizontal step timeline from `SequenceSnapshot`), `MetricCard` (KPI headline with semantic delta badge, subtitle, and inline `Sparkline`), `BarChart` (horizontal/vertical SVG chart with grouped series and dashed threshold line), `DiffView` (unified/split line diff for text or pretty-printed JSON), `CompareBar` (centered diverging delta bar).
 - Hardware telemetry (`pelen/system` + `pelen/ui`): `createSystemTelemetry` (wraps `sseSystemTelemetryClient` or `trpcSystemTelemetryClient`), `SystemStatusStrip` (`"compact"` | `"bar"`), `HardwareCard`, `Sparkline`, `CpuCard`, `GpuCard`, `RamCard`, `DiskCard`.
 - AI Settings: `AiSettingsPanel` (accepts `endpoint`, `client` / `AiSettingsClient`, or static `snapshot`), `ModelPicker`, `ProviderStatusList`, `createAiSettings`.
+- Evaluation Lab (`pelen/eval` + `pelen/ui`): `createEvalLab` (reactive controller wrapping `EvalClient` from `createEvalClient` or `trpcEvalClient`) and `EvalLab` (5-tab workspace: Overview, Datasets, Scorers, Runs, Compare, plus optional embedded Eval Copilot sidebar via `copilotTransport`).
 
 ### Full Composition Example
 
