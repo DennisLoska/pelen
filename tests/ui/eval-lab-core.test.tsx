@@ -1924,4 +1924,402 @@ describe("Eval Lab Core edge cases", () => {
     expect(await lab.compareSelectedRuns("run-base", "run-cand")).toBeUndefined();
     expect(await lab.createDataset({ name: "ignored" })).toBeUndefined();
   });
+
+  it("EvalArtifactPreview renders valid data:audio/ URIs via native <audio controls> and blocks unsafe audio URLs", () => {
+    const dataAudio: EvalAudioArtifact = {
+      kind: "audio",
+      label: "Inline WAV Clip",
+      url: "data:audio/wav;base64,UklGRg==",
+      lufs: -16.0,
+      truePeakDbfs: -1.2,
+    };
+
+    const { container: dataContainer } = render(() => (
+      <EvalArtifactPreview artifact={dataAudio} />
+    ));
+    const nativeAudio = dataContainer.querySelector("audio");
+    expect(nativeAudio).not.toBeNull();
+    expect(nativeAudio?.getAttribute("src")).toBe("data:audio/wav;base64,UklGRg==");
+    expect(nativeAudio?.hasAttribute("controls")).toBe(true);
+    expect(nativeAudio?.getAttribute("aria-label")).toBe("Inline WAV Clip");
+    expect(nativeAudio?.className).toContain("w-full");
+    expect(dataContainer.textContent).toContain("-16.0 LUFS");
+    expect(dataContainer.textContent).toContain("-1.2 dBFS");
+
+    const unsafeUrls = [
+      "javascript:alert(1)",
+      "blob:https://example.com/1234",
+      "/media\\escaped.wav",
+      "data:image/png;base64,iVBORw0KGgo=",
+      "data:text/html;base64,PHNjcmlwdD4=",
+    ];
+
+    for (const url of unsafeUrls) {
+      const unsafeAudio: EvalAudioArtifact = {
+        kind: "audio",
+        label: "Unsafe Clip",
+        url,
+      };
+      const { container: badContainer } = render(() => (
+        <EvalArtifactPreview artifact={unsafeAudio} />
+      ));
+      expect(badContainer.querySelector("audio")).toBeNull();
+      expect(badContainer.querySelector('[role="status"]')?.textContent).toMatch(
+        /invalid|unsafe|unavailable/i,
+      );
+    }
+  });
+
+  it("createEvalLab refresh() does not clobber a newer selectDataset() when refresh resolves late", async () => {
+    let resolveSlowRefreshCases!: (cases: EvalCase[]) => void;
+    let resolveSlowRefreshRuns!: (runs: EvalRun[]) => void;
+
+    const client = createMockEvalClient({
+      listCases: vi.fn(async (datasetId: string) => {
+        if (datasetId === "ds-musy") {
+          return await new Promise<EvalCase[]>((resolve) => {
+            resolveSlowRefreshCases = resolve;
+          });
+        }
+        return [...SAMPLE_CASES_TELOS];
+      }),
+      listRuns: vi.fn(async (datasetId?: string) => {
+        if (datasetId === "ds-musy") {
+          return await new Promise<EvalRun[]>((resolve) => {
+            resolveSlowRefreshRuns = resolve;
+          });
+        }
+        return SAMPLE_RUNS.filter((r) => r.datasetId === datasetId);
+      }),
+    });
+
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-musy" });
+    });
+
+    const slowRefresh = lab.refresh();
+    await lab.selectDataset("ds-telos");
+
+    expect(lab.selectedDatasetId()).toBe("ds-telos");
+    expect(lab.cases().map((c) => c.id)).toEqual(["case-t1"]);
+    expect(lab.runs().map((r) => r.id)).toEqual(["run-telos"]);
+    expect(lab.baselineRunId()).toBeUndefined();
+
+    // Now resolve the earlier slow refresh for ds-musy.
+    resolveSlowRefreshCases([...SAMPLE_CASES_MUSY]);
+    resolveSlowRefreshRuns(SAMPLE_RUNS.filter((r) => r.datasetId === "ds-musy"));
+    await slowRefresh;
+
+    expect(lab.selectedDatasetId()).toBe("ds-telos");
+    expect(lab.cases().map((c) => c.id)).toEqual(["case-t1"]);
+    expect(lab.runs().map((r) => r.id)).toEqual(["run-telos"]);
+    expect(lab.baselineRunId()).toBeUndefined();
+
+    dispose();
+  });
+
+  it("createEvalLab launchRun() bails out if superseded or cancelled while startRun() is pending", async () => {
+    let resolveRunA!: (run: EvalRun) => void;
+    let resolveRunC!: (run: EvalRun) => void;
+    let streamBSignal: AbortSignal | undefined;
+    let releaseStreamB!: () => void;
+    const streamedRunIds: string[] = [];
+
+    const client = createMockEvalClient({
+      startRun: vi.fn(async (req: EvalStartRunRequest): Promise<EvalRun> => {
+        if (req.label === "run-a") {
+          return await new Promise<EvalRun>((resolve) => {
+            resolveRunA = resolve;
+          });
+        }
+        if (req.label === "run-c") {
+          return await new Promise<EvalRun>((resolve) => {
+            resolveRunC = resolve;
+          });
+        }
+        return {
+          ...SAMPLE_RUNS[0]!,
+          id: "run-fast-b",
+          status: "running",
+          label: "run-b",
+        };
+      }),
+      streamRun: vi.fn(async function* (runId: string, signal?: AbortSignal): AsyncIterable<EvalEvent> {
+        streamedRunIds.push(runId);
+        if (runId === "run-fast-b") {
+          streamBSignal = signal;
+          yield {
+            type: "eval_run_start",
+            runId,
+            datasetId: "ds-musy",
+            datasetRevision: 3,
+            totalCases: 2,
+            startedAt: "2026-12-07T16:00:00.000Z",
+          };
+          await new Promise<void>((resolve) => {
+            releaseStreamB = resolve;
+            signal?.addEventListener("abort", () => resolve(), { once: true });
+          });
+        }
+      }),
+    });
+
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client });
+    });
+
+    const launchA = lab.launchRun({ datasetId: "ds-musy", targetId: "target-v1", label: "run-a" });
+    const launchB = lab.launchRun({ datasetId: "ds-musy", targetId: "target-v1", label: "run-b" });
+
+    await waitFor(() => {
+      expect(streamBSignal).toBeDefined();
+      expect(lab.selectedRunId()).toBe("run-fast-b");
+    });
+
+    // Resolve earlier slow startRun A; it must bail out without touching B's stream.
+    resolveRunA({
+      ...SAMPLE_RUNS[0]!,
+      id: "run-slow-a",
+      status: "running",
+      label: "run-a",
+    });
+    const resultA = await launchA;
+    expect(resultA).toBeUndefined();
+    expect(streamedRunIds).toEqual(["run-fast-b"]);
+    expect(streamBSignal?.aborted).toBe(false);
+    expect(lab.selectedRunId()).toBe("run-fast-b");
+
+    releaseStreamB();
+    await launchB;
+
+    // Also verify cancelActiveRun() while startRun() is pending prevents streaming.
+    const launchC = lab.launchRun({ datasetId: "ds-musy", targetId: "target-v1", label: "run-c" });
+    await lab.cancelActiveRun();
+    resolveRunC({
+      ...SAMPLE_RUNS[0]!,
+      id: "run-cancelled-c",
+      status: "running",
+      label: "run-c",
+    });
+    expect(await launchC).toBeUndefined();
+    expect(streamedRunIds).toEqual(["run-fast-b"]);
+
+    dispose();
+  });
+
+  it("createEvalLab launchRun() does not corrupt caseResults or overwrite run detail after selectRun() mid-stream", async () => {
+    let resumeStream!: () => void;
+    const getRunCalls: string[] = [];
+
+    const liveCaseResult: EvalCaseResult = {
+      ...SAMPLE_CASE_RESULT,
+      runId: "run-live",
+      caseId: "case-live-99",
+      status: "passed",
+      score: 1,
+    };
+
+    const client = createMockEvalClient({
+      streamRun: vi.fn(async function* (): AsyncIterable<EvalEvent> {
+        yield {
+          type: "eval_run_start",
+          runId: "run-live",
+          datasetId: "ds-musy",
+          datasetRevision: 3,
+          totalCases: 1,
+          startedAt: "2026-12-07T16:10:00.000Z",
+        };
+        await new Promise<void>((resolve) => {
+          resumeStream = resolve;
+        });
+        yield {
+          type: "case_result",
+          runId: "run-live",
+          result: liveCaseResult,
+        };
+        yield {
+          type: "run_done",
+          runId: "run-live",
+          status: "completed",
+          completedAt: "2026-12-07T16:10:05.000Z",
+          metrics: SAMPLE_METRICS,
+        };
+      }),
+      getRun: vi.fn(async (runId: string): Promise<EvalRunDetail> => {
+        getRunCalls.push(runId);
+        const run = SAMPLE_RUNS.find((r) => r.id === runId) ?? SAMPLE_RUNS[0]!;
+        return {
+          run,
+          results: [SAMPLE_CASE_RESULT],
+          reviews: [],
+          concordance: SAMPLE_CONCORDANCE,
+        };
+      }),
+    });
+
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client });
+    });
+
+    const launchPromise = lab.launchRun({ datasetId: "ds-musy", targetId: "target-v1" });
+    await waitFor(() => {
+      expect(resumeStream).toBeDefined();
+      expect(lab.selectedRunId()).toBe("run-live");
+    });
+
+    // Switch to historical run mid-stream.
+    await lab.selectRun("run-base");
+    expect(lab.selectedRunId()).toBe("run-base");
+    expect(lab.caseResults().map((r) => r.caseId)).toEqual(["case-1"]);
+
+    // Let streaming run emit case_result + run_done.
+    resumeStream();
+    await launchPromise;
+
+    expect(lab.selectedRunId()).toBe("run-base");
+    expect(lab.caseResults().map((r) => r.caseId)).toEqual(["case-1"]);
+    expect(getRunCalls).toEqual(["run-base"]);
+
+    dispose();
+  });
+
+  it("createEvalLab createDataset() aborts in-flight selectDataset, resets baselineRunId, and clears run selection state", async () => {
+    let inFlightSignal: AbortSignal | undefined;
+    let resolveInFlightCases!: (cases: EvalCase[]) => void;
+
+    const client = createMockEvalClient({
+      listCases: vi.fn(async (datasetId: string, signal?: AbortSignal) => {
+        if (datasetId === "ds-telos") {
+          inFlightSignal = signal;
+          return await new Promise<EvalCase[]>((resolve) => {
+            resolveInFlightCases = resolve;
+          });
+        }
+        return [...SAMPLE_CASES_MUSY];
+      }),
+    });
+
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client });
+    });
+
+    await lab.refresh();
+    await lab.selectDataset("ds-musy");
+    await lab.selectRun("run-base");
+
+    expect(lab.baselineRunId()).toBe("run-base");
+    expect(lab.selectedRunId()).toBe("run-base");
+    expect(lab.caseResults()).toHaveLength(1);
+    expect(lab.concordance()).toBeDefined();
+
+    // Start slow selectDataset("ds-telos"), then create a new dataset before it finishes.
+    const slowSelect = lab.selectDataset("ds-telos");
+    await waitFor(() => {
+      expect(inFlightSignal).toBeDefined();
+    });
+
+    const created = await lab.createDataset({ name: "Clean Slate Suite" });
+    expect(created?.id).toBe("ds-new");
+    expect(inFlightSignal?.aborted).toBe(true);
+    expect(lab.selectedDatasetId()).toBe("ds-new");
+    expect(lab.baselineRunId()).toBeUndefined();
+    expect(lab.selectedRunId()).toBeUndefined();
+    expect(lab.caseResults()).toEqual([]);
+    expect(lab.selectedCaseId()).toBeUndefined();
+    expect(lab.reviews()).toEqual([]);
+    expect(lab.concordance()).toBeUndefined();
+
+    // Resolving the aborted selectDataset late must not overwrite the new dataset's empty cases/runs.
+    resolveInFlightCases([...SAMPLE_CASES_TELOS]);
+    await slowSelect;
+
+    expect(lab.selectedDatasetId()).toBe("ds-new");
+    expect(lab.cases()).toEqual([]);
+    expect(lab.runs()).toEqual([]);
+
+    dispose();
+  });
+
+  it("EvalRunLaunchDialog preserves intentionally unchecked scorers across prop re-renders and re-initializes on reopen", async () => {
+    const user = userEvent.setup();
+    const [open, setOpen] = createSignal(true);
+    const [datasets, setDatasets] = createSignal<EvalDataset[]>([...SAMPLE_DATASETS]);
+    const [scorers, setScorers] = createSignal<EvalScorerSpec[]>([...SAMPLE_SCORERS]);
+
+    render(() => (
+      <EvalRunLaunchDialog
+        open={open()}
+        onOpenChange={setOpen}
+        datasets={datasets()}
+        targets={SAMPLE_TARGETS}
+        scorers={scorers()}
+        onLaunch={async () => undefined}
+      />
+    ));
+
+    await screen.findByRole("dialog");
+
+    const guardrailCb = screen.getByRole("checkbox", { name: /Guardrail Compliance/i });
+    const panelCb = screen.getByRole("checkbox", { name: /Quality Judge Panel/i });
+    expect(guardrailCb).toBeChecked();
+    expect(panelCb).toBeChecked();
+
+    // Intentionally uncheck all enabled scorers.
+    await user.click(guardrailCb);
+    await user.click(panelCb);
+    expect(guardrailCb).not.toBeChecked();
+    expect(panelCb).not.toBeChecked();
+    expect(screen.getByRole("button", { name: /launch run/i })).toBeDisabled();
+
+    // Trigger prop updates while open — must NOT re-check scorers.
+    setDatasets([...SAMPLE_DATASETS]);
+    setScorers([...SAMPLE_SCORERS]);
+
+    await waitFor(() => {
+      expect(guardrailCb).not.toBeChecked();
+      expect(panelCb).not.toBeChecked();
+      expect(screen.getByRole("button", { name: /launch run/i })).toBeDisabled();
+    });
+
+    // Closing and reopening resets defaults for the new open session.
+    setOpen(false);
+    setOpen(true);
+    await screen.findByRole("dialog");
+
+    await waitFor(() => {
+      expect(screen.getByRole("checkbox", { name: /Guardrail Compliance/i })).toBeChecked();
+      expect(screen.getByRole("checkbox", { name: /Quality Judge Panel/i })).toBeChecked();
+    });
+  });
+
+  it("EvalOverview shows historical Case Outcomes when another run is streaming", () => {
+    const { container } = render(() => (
+      <EvalOverview
+        runs={SAMPLE_RUNS}
+        selectedRun={SAMPLE_RUNS[0]}
+        datasets={SAMPLE_DATASETS}
+        streamState={{
+          runId: "run-other-streaming",
+          status: "running",
+          totalCases: 10,
+          completedCases: 4,
+          activeCaseIds: ["case-5"],
+          caseResultsById: {},
+          partialScorersByCaseId: {},
+        }}
+      />
+    ));
+
+    expect(container.textContent).toContain("Case Outcomes");
+    expect(container.textContent).not.toContain("Active Run Progress");
+    expect(container.textContent).not.toContain("4 / 10 cases");
+  });
 });

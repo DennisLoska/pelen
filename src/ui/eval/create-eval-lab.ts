@@ -227,6 +227,9 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
   };
 
   const clearRunSelectionState = (): void => {
+    runSeq += 1;
+    runController?.abort();
+    runController = undefined;
     setSelectedRunId(undefined);
     setCaseResults([]);
     setSelectedCaseId(undefined);
@@ -234,14 +237,18 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
     setConcordance(undefined);
   };
 
-  const abortStream = (): void => {
-    streamSeq += 1;
+  const abortActiveStreamController = (): void => {
     if (streamController) {
       streamController.abort();
       releaseController(streamController);
       streamController = undefined;
     }
     activeStreamRunId = undefined;
+  };
+
+  const abortStream = (): void => {
+    streamSeq += 1;
+    abortActiveStreamController();
   };
 
   const dispose = (): void => {
@@ -296,7 +303,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
 
     try {
       const detail = await client.getRun(runId, controller.signal);
-      if (disposed || expectedRunSeq !== runSeq) return;
+      if (disposed || expectedRunSeq !== runSeq || selectedRunId() !== runId) return;
       setRuns((prev) => upsertById(prev, detail.run));
       setCaseResults([...detail.results]);
       setReviews(detail.reviews ? [...detail.reviews] : []);
@@ -325,6 +332,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
     const controller = trackController();
     refreshController = controller;
     const mySeq = ++refreshSeq;
+    const myDatasetSeq = datasetSeq;
 
     setLoading(true);
     setError(undefined);
@@ -347,12 +355,18 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
       setDatasets([...nextDatasets]);
       setScorers([...nextScorers]);
       setTargets([...nextTargets]);
-      setRuns([...nextRuns]);
-      if (activeDatasetId) {
-        setCases([...nextCases]);
-        const ds = nextDatasets.find((item) => item.id === activeDatasetId);
-        if (ds?.baselineRunId && !baselineRunId()) {
-          setBaselineRunId(ds.baselineRunId);
+      if (
+        mySeq === refreshSeq &&
+        myDatasetSeq === datasetSeq &&
+        selectedDatasetId() === activeDatasetId
+      ) {
+        setRuns([...nextRuns]);
+        if (activeDatasetId) {
+          setCases([...nextCases]);
+          const ds = nextDatasets.find((item) => item.id === activeDatasetId);
+          if (ds?.baselineRunId && !baselineRunId()) {
+            setBaselineRunId(ds.baselineRunId);
+          }
         }
       }
     } catch (err) {
@@ -438,12 +452,16 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
   const launchRun = async (input: EvalStartRunRequest): Promise<EvalRun | undefined> => {
     if (disposed) return undefined;
 
-    abortStream();
+    const myLaunchSeq = ++streamSeq;
+    abortActiveStreamController();
     const createdRun = await runAction((signal) => client.startRun(input, signal));
-    if (!createdRun || disposed) return undefined;
+    if (!createdRun || disposed || myLaunchSeq !== streamSeq) return undefined;
 
-    const myStreamSeq = ++streamSeq;
+    const myStreamSeq = myLaunchSeq;
     const myRunSeq = ++runSeq;
+    runController?.abort();
+    runController = undefined;
+    abortActiveStreamController();
     const nextStreamController = trackController();
     streamController = nextStreamController;
     activeStreamRunId = createdRun.id;
@@ -472,7 +490,9 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
           reduceEvalRun(prev ?? initialEvalRunStreamState(createdRun.id), event),
         );
         if (event.type === "case_result") {
-          setCaseResults((prev) => upsertCaseResult(prev, event.result));
+          if (myRunSeq === runSeq && selectedRunId() === createdRun.id) {
+            setCaseResults((prev) => upsertCaseResult(prev, event.result));
+          }
         } else if (event.type === "run_done") {
           sawRunDone = true;
         }
@@ -491,7 +511,14 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
       }
     }
 
-    if (!disposed && myStreamSeq === streamSeq && !nextStreamController.signal.aborted && sawRunDone) {
+    if (
+      !disposed &&
+      myStreamSeq === streamSeq &&
+      !nextStreamController.signal.aborted &&
+      sawRunDone &&
+      myRunSeq === runSeq &&
+      selectedRunId() === createdRun.id
+    ) {
       await loadRunDetail(createdRun.id, myRunSeq);
     }
 
@@ -597,6 +624,11 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
   const createDataset = async (input: EvalDatasetInput): Promise<EvalDataset | undefined> => {
     const created = await runAction((signal) => client.createDataset(input, signal));
     if (!created) return undefined;
+    datasetSeq += 1;
+    datasetController?.abort();
+    datasetController = undefined;
+    setBaselineRunId(undefined);
+    clearRunSelectionState();
     setDatasets((prev) => upsertById(prev, created));
     setSelectedDatasetId(created.id);
     setCases([]);

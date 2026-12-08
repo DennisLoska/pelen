@@ -38,6 +38,16 @@ function sanitizeImageUrl(url: string): string | null {
   return safe;
 }
 
+function sanitizeAudioUrl(url: string): string | null {
+  const safe = safeArtifactUrl(url, { allowDataUri: true });
+  if (!safe) return null;
+  const lower = safe.toLowerCase();
+  if (lower.startsWith("data:") && !lower.startsWith("data:audio/")) {
+    return null;
+  }
+  return safe;
+}
+
 function formatJsonValue(value: unknown): string {
   try {
     const serialized = JSON.stringify(value, null, 2);
@@ -151,6 +161,12 @@ function ImageArtifactBody(props: { artifact: EvalImageArtifact; compact?: boole
 }
 
 function AudioArtifactBody(props: { artifact: EvalAudioArtifact; compact?: boolean }): JSX.Element {
+  const safeSrc = createMemo(() => sanitizeAudioUrl(props.artifact.url));
+  const isDataAudio = createMemo(() => {
+    const url = safeSrc();
+    return url !== null && url.toLowerCase().startsWith("data:audio/");
+  });
+
   const chips = createMemo(() => {
     const out: string[] = [];
     if (props.artifact.lufs !== undefined && Number.isFinite(props.artifact.lufs)) {
@@ -176,12 +192,52 @@ function AudioArtifactBody(props: { artifact: EvalAudioArtifact; compact?: boole
 
   return (
     <div class="flex flex-col gap-2">
-      <AudioPlayer
-        src={props.artifact.url}
-        title={props.artifact.label}
-        durationSec={props.artifact.durationSec}
-        variant={props.compact ? "inline" : "standalone"}
-      />
+      <Show
+        when={safeSrc()}
+        fallback={
+          <div
+            role="status"
+            class="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2.5 text-xs text-destructive"
+          >
+            <IconAlert size={15} class="shrink-0" />
+            <span>Audio unavailable: invalid or unsafe audio source URL.</span>
+          </div>
+        }
+      >
+        {(validUrl) => (
+          <Show
+            when={isDataAudio()}
+            fallback={
+              <AudioPlayer
+                src={validUrl()}
+                title={props.artifact.label}
+                durationSec={props.artifact.durationSec}
+                variant={props.compact ? "inline" : "standalone"}
+              />
+            }
+          >
+            <div
+              class={cn(
+                props.compact
+                  ? "flex flex-col gap-1.5 rounded-lg border border-border bg-muted/40 px-3 py-2 text-foreground"
+                  : "flex flex-col gap-2 rounded-xl border border-border bg-card p-3.5 text-card-foreground shadow-xs",
+              )}
+            >
+              <Show when={props.artifact.label}>
+                {(label) => (
+                  <span class="truncate text-xs font-semibold text-foreground">{label()}</span>
+                )}
+              </Show>
+              <audio
+                controls
+                src={validUrl()}
+                class="w-full"
+                aria-label={props.artifact.label ?? "Evaluation audio artifact"}
+              />
+            </div>
+          </Show>
+        )}
+      </Show>
       <Show when={chips().length > 0}>
         <div class="flex flex-wrap items-center gap-1.5">
           <For each={chips()}>

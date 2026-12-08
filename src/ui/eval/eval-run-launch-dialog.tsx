@@ -96,6 +96,7 @@ export function EvalRunLaunchDialog(props: EvalRunLaunchDialogProps): JSX.Elemen
   const [selectedScorerIds, setSelectedScorerIds] = createSignal<string[]>(
     defaultSelectedScorerIds(props.scorers),
   );
+  let initializedForOpen = props.open && props.scorers.length > 0;
   const [concurrencyText, setConcurrencyText] = createSignal<string>(
     String(clampConcurrency(props.defaultConcurrency)),
   );
@@ -107,10 +108,14 @@ export function EvalRunLaunchDialog(props: EvalRunLaunchDialogProps): JSX.Elemen
     on(
       () => props.open,
       (isOpen) => {
-        if (!isOpen) return;
+        if (!isOpen) {
+          initializedForOpen = false;
+          return;
+        }
         setDatasetId(resolveInitialDataset());
         setTargetId(resolveInitialTarget());
         setSelectedScorerIds(defaultSelectedScorerIds(props.scorers));
+        initializedForOpen = props.scorers.length > 0;
         setConcurrencyText(String(clampConcurrency(props.defaultConcurrency)));
         setLabel("");
         setLaunchError(undefined);
@@ -130,8 +135,9 @@ export function EvalRunLaunchDialog(props: EvalRunLaunchDialogProps): JSX.Elemen
         if (targetId().length === 0 && targets.length > 0) {
           setTargetId(resolveInitialTarget());
         }
-        if (selectedScorerIds().length === 0 && scorers.length > 0) {
+        if (!initializedForOpen && scorers.length > 0) {
           setSelectedScorerIds(defaultSelectedScorerIds(scorers));
+          initializedForOpen = true;
         }
       },
       { defer: true },
@@ -139,6 +145,7 @@ export function EvalRunLaunchDialog(props: EvalRunLaunchDialogProps): JSX.Elemen
   );
 
   const toggleScorer = (scorerId: string, checked: boolean): void => {
+    initializedForOpen = true;
     setSelectedScorerIds((prev) => {
       if (checked) {
         return prev.includes(scorerId) ? prev : [...prev, scorerId];

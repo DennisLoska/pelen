@@ -172,7 +172,10 @@ export function EvalOverview(props: EvalOverviewProps): JSX.Element {
 
   const isStreamingActive = createMemo(() => {
     const s = props.streamState;
-    return Boolean(s && (s.status === "running" || s.status === "queued"));
+    const focus = focusRun();
+    return Boolean(
+      s && focus && s.runId === focus.id && (s.status === "running" || s.status === "queued"),
+    );
   });
 
   return (
