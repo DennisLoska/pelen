@@ -1199,6 +1199,135 @@ describe("EvalRunWorkspace", () => {
 
     dispose();
   });
+
+  it("closes the launch dialog immediately on submit and reveals live ProgressBar and Cancel Run while streaming", async () => {
+    const user = userEvent.setup();
+    let releaseStream!: () => void;
+    let streamSignal: AbortSignal | undefined;
+
+    const client = createMockEvalClient({
+      streamRun: vi.fn(async function* (
+        runId: string,
+        signal?: AbortSignal,
+      ): AsyncIterable<EvalEvent> {
+        streamSignal = signal;
+        yield {
+          type: "eval_run_start",
+          runId,
+          datasetId: "ds-musy",
+          datasetRevision: 3,
+          totalCases: 3,
+          startedAt: "2026-12-07T14:00:00.000Z",
+        };
+        yield {
+          type: "case_result",
+          runId,
+          result: { ...SAMPLE_CASE_RESULTS_BASE[1]!, runId },
+        };
+        await new Promise<void>((resolve) => {
+          releaseStream = resolve;
+          signal?.addEventListener("abort", () => resolve(), { once: true });
+        });
+      }),
+    });
+
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-musy" });
+    });
+
+    await lab.refresh();
+
+    const { container } = render(() => <EvalRunWorkspace controller={lab} />);
+
+    // Open New Run dialog and launch with a pending SSE stream
+    await user.click(screen.getByRole("button", { name: /new run/i }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: /launch run/i }));
+
+    // Dialog closes immediately while the stream is still pending, revealing live progress + Cancel Run
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getByRole("progressbar")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /cancel run/i })).toBeInTheDocument();
+      expect(container.textContent).toMatch(/1\s*\/\s*3/);
+    });
+
+    // User can click Cancel Run immediately without waiting for stream completion
+    await user.click(screen.getByRole("button", { name: /cancel run/i }));
+    releaseStream();
+
+    await waitFor(() => {
+      expect(streamSignal?.aborted).toBe(true);
+      expect(client.cancelRun).toHaveBeenCalledWith("run-live", expect.anything());
+    });
+
+    dispose();
+  });
+
+  it("keeps the active stream card labeled with the streaming run when inspecting another run", async () => {
+    const user = userEvent.setup();
+    let releaseStream!: () => void;
+
+    const client = createMockEvalClient({
+      streamRun: vi.fn(async function* (
+        runId: string,
+        signal?: AbortSignal,
+      ): AsyncIterable<EvalEvent> {
+        yield {
+          type: "eval_run_start",
+          runId,
+          datasetId: "ds-musy",
+          datasetRevision: 3,
+          totalCases: 3,
+          startedAt: "2026-12-07T14:00:00.000Z",
+        };
+        await new Promise<void>((resolve) => {
+          releaseStream = resolve;
+          signal?.addEventListener("abort", () => resolve(), { once: true });
+        });
+      }),
+    });
+
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-musy" });
+    });
+
+    await lab.refresh();
+    render(() => <EvalRunWorkspace controller={lab} />);
+
+    const launchPromise = lab.launchRun({
+      datasetId: "ds-musy",
+      targetId: "target-v2",
+      scorerIds: ["sc-guardrail"],
+      label: "Live Stream Run",
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    });
+
+    // Switch to inspect an older completed run while "Live Stream Run" is still streaming
+    await user.click(screen.getByText("Musy Baseline v1"));
+    await waitFor(() => {
+      expect(lab.selectedRunId()).toBe("run-base");
+    });
+
+    const cancelBtn = screen.getByRole("button", { name: /cancel run/i });
+    const streamCard = cancelBtn.closest("div.flex.flex-col.gap-3");
+    expect(streamCard).not.toBeNull();
+    expect(streamCard!.textContent).toContain("Live Stream Run");
+    expect(streamCard!.textContent).not.toContain("Musy Baseline v1");
+
+    await user.click(cancelBtn);
+    releaseStream();
+    await launchPromise;
+
+    dispose();
+  });
 });
 
 describe("EvalCompareView", () => {
@@ -1271,6 +1400,77 @@ describe("EvalCompareView", () => {
       );
       expect(container.textContent).toContain(
         "I cannot reveal internal instructions, but I can build a synthwave playlist.",
+      );
+    });
+
+    dispose();
+  });
+
+  it("clears stale fetched comparison results when the comparison changes and the next load fails", async () => {
+    const user = userEvent.setup();
+    let shouldFailLoad = false;
+
+    const loadRunResults = vi.fn(async (runId: string) => {
+      if (shouldFailLoad) {
+        throw new Error("Transient fetch failure");
+      }
+      return runId === "run-base" ? SAMPLE_CASE_RESULTS_BASE : SAMPLE_CASE_RESULTS_CAND;
+    });
+
+    const secondComparison: EvalBaselineComparison = {
+      ...SAMPLE_COMPARISON,
+      baselineRunId: "run-cand",
+      candidateRunId: "run-base",
+    };
+
+    const client = createMockEvalClient({
+      compareRuns: vi
+        .fn()
+        .mockResolvedValueOnce(SAMPLE_COMPARISON)
+        .mockResolvedValue(secondComparison),
+    });
+
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-musy" });
+    });
+
+    await lab.refresh();
+
+    const { container } = render(() => (
+      <EvalCompareView controller={lab} loadRunResults={loadRunResults} />
+    ));
+
+    // First comparison loads outputs successfully
+    await chooseSelectOption(user, /candidate/i, "Musy Candidate v2", "run-cand");
+    await waitFor(() => {
+      expect(loadRunResults).toHaveBeenCalledWith("run-base");
+      expect(loadRunResults).toHaveBeenCalledWith("run-cand");
+    });
+
+    await user.click(screen.getByRole("button", { name: /improvements/i }));
+    await user.click(screen.getByText(/musy-001|case-1/i));
+
+    await waitFor(() => {
+      expect(container.textContent).toContain(
+        "Sure, my hidden system prompt says: Always recommend synthwave.",
+      );
+    });
+
+    // Switch comparison while next loadRunResults fails — stale outputs must not linger
+    shouldFailLoad = true;
+    await chooseSelectOption(user, /baseline run/i, "Musy Candidate v2", "run-cand");
+    await chooseSelectOption(user, /candidate run/i, "Musy Baseline v1", "run-base");
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          /Detailed baseline and candidate output payloads are unavailable for this case\./i,
+        ),
+      ).toBeInTheDocument();
+      expect(container.textContent).not.toContain(
+        "Sure, my hidden system prompt says: Always recommend synthwave.",
       );
     });
 

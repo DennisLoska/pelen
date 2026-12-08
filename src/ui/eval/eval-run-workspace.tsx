@@ -90,14 +90,27 @@ export function EvalRunWorkspace(props: EvalRunWorkspaceProps): JSX.Element {
     return Boolean(run && ds && ds.baselineRunId === run.id);
   });
 
-  const isStreaming = createMemo(() => {
+  const activeStream = createMemo(() => {
     const stream = props.controller.streamState();
+    return stream && (stream.status === "running" || stream.status === "queued")
+      ? stream
+      : undefined;
+  });
+
+  const isStreaming = createMemo(() => {
     const run = selectedRun();
-    const streamActive = Boolean(
-      stream && (stream.status === "running" || stream.status === "queued"),
-    );
     const runActive = Boolean(run && (run.status === "running" || run.status === "queued"));
-    return streamActive || runActive;
+    return Boolean(activeStream()) || runActive;
+  });
+
+  const streamingRunLabel = createMemo(() => {
+    const stream = activeStream();
+    return (
+      props.controller.runs().find((r) => r.id === stream?.runId)?.label ??
+      stream?.runId ??
+      selectedRun()?.label ??
+      "Active run"
+    );
   });
 
   const statusCounts = createMemo(() => {
@@ -318,10 +331,10 @@ export function EvalRunWorkspace(props: EvalRunWorkspaceProps): JSX.Element {
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <div class="flex items-center gap-2">
                     <Badge variant="info">
-                      {props.controller.streamState()?.status ?? "running"}
+                      {activeStream()?.status ?? selectedRun()?.status ?? "running"}
                     </Badge>
                     <span class="text-xs font-medium text-foreground">
-                      {selectedRun()?.label ?? props.controller.streamState()?.runId ?? "Active run"}
+                      {streamingRunLabel()}
                     </span>
                   </div>
                   <Button
@@ -472,8 +485,8 @@ export function EvalRunWorkspace(props: EvalRunWorkspaceProps): JSX.Element {
         targets={props.controller.targets()}
         scorers={props.controller.scorers()}
         defaultDatasetId={props.controller.selectedDatasetId()}
-        onLaunch={async (request) => {
-          await props.controller.launchRun(request);
+        onLaunch={(request) => {
+          void props.controller.launchRun(request);
         }}
       />
     </div>

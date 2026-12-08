@@ -143,10 +143,12 @@ export function EvalCompareView(props: EvalCompareViewProps): JSX.Element {
   createEffect(() => {
     const comp = props.controller.comparison();
     const loader = props.loadRunResults;
+    const seq = ++fetchSeq;
+    setFetchedBaselineResults([]);
+    setFetchedCandidateResults([]);
     if (!comp || !loader || (props.baselineResults && props.candidateResults)) {
       return;
     }
-    const seq = ++fetchSeq;
     const basePromise = props.baselineResults
       ? Promise.resolve(props.baselineResults)
       : loader(comp.baselineRunId);
