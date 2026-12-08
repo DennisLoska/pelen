@@ -21,11 +21,18 @@ interface WorkflowStep {
   with?: Record<string, unknown>;
 }
 
+interface WorkflowConcurrency {
+  group?: string;
+  "cancel-in-progress"?: boolean;
+}
+
 interface WorkflowJob {
   name?: string;
   needs?: string | string[];
   "runs-on"?: string;
+  concurrency?: WorkflowConcurrency;
   permissions?: Record<string, string>;
+  outputs?: Record<string, string>;
   defaults?: WorkflowDefaults;
   strategy?: {
     "fail-fast"?: boolean;
@@ -47,10 +54,7 @@ interface WorkflowFile {
   };
   permissions?: Record<string, string>;
   defaults?: WorkflowDefaults;
-  concurrency?: {
-    group?: string;
-    "cancel-in-progress"?: boolean;
-  };
+  concurrency?: WorkflowConcurrency;
   jobs?: Record<string, WorkflowJob>;
 }
 
@@ -213,60 +217,196 @@ describe("release and documentation workflows", () => {
     expect(script).not.toContain(".cmd");
   });
 
-  it("packages and publishes release assets for version tags", () => {
+  it("packages and publishes npm and GitHub release assets with split least-privilege build and publish jobs", () => {
     const release = readWorkflow(".github/workflows/release.yml");
 
     expect(release.on?.push?.tags).toContain("v*");
-    expect(release.permissions?.contents).toBe("write");
+    expect(release.concurrency).toBeUndefined();
+    expect(release.permissions?.contents).toBe("read");
+    expect(release.permissions?.["id-token"]).toBeUndefined();
 
-    const releaseJob = release.jobs?.release;
-    expect(releaseJob, "expected a release job").toBeDefined();
-    const releaseSteps = releaseJob?.steps ?? [];
+    const buildJob = release.jobs?.build;
+    expect(buildJob, "expected a build job").toBeDefined();
+    expect(buildJob?.concurrency).toEqual({
+      group: "release-build-${{ github.ref }}",
+      "cancel-in-progress": false,
+    });
+    expect(buildJob?.permissions?.contents).toBe("read");
+    expect(buildJob?.permissions?.["id-token"]).toBeUndefined();
+    expect(buildJob?.outputs?.version).toContain("steps.release_meta.outputs.version");
+    expect(buildJob?.outputs?.dist_tag).toContain("steps.release_meta.outputs.dist_tag");
+    expect(buildJob?.outputs?.is_prerelease).toContain("steps.release_meta.outputs.is_prerelease");
 
-    const ciIdx = releaseSteps.findIndex((step) => step.run?.trim() === "npm ci");
-    const tagIdx = releaseSteps.findIndex((step) =>
+    const buildSteps = buildJob?.steps ?? [];
+    const checkoutStep = buildSteps.find((step) => step.uses?.startsWith("actions/checkout"));
+    expect(checkoutStep?.with?.["persist-credentials"]).toBe(false);
+
+    const buildNodeStep = buildSteps.find((step) => step.uses?.startsWith("actions/setup-node"));
+    expect(buildNodeStep?.with?.["node-version"]).toBe(24);
+    expect(buildNodeStep?.with?.cache).toBe("npm");
+    expect(buildNodeStep?.with?.["registry-url"]).toBeUndefined();
+
+    const setupBunIdx = buildSteps.findIndex((step) =>
+      Boolean(step.uses?.startsWith("oven-sh/setup-bun")),
+    );
+    const ciIdx = buildSteps.findIndex((step) => step.run?.trim() === "npm ci");
+    const tagIdx = buildSteps.findIndex((step) =>
       Boolean(
         step.run?.includes("GITHUB_REF_NAME") &&
           step.run?.includes("package.json") &&
-          !step.run?.includes("gh release create"),
+          step.run?.includes("npm run version:check") &&
+          step.run?.includes("alpha") &&
+          step.run?.includes("beta") &&
+          step.run?.includes("rc") &&
+          step.run?.includes("canary") &&
+          step.run?.includes("next") &&
+          step.run?.includes("dev") &&
+          step.run?.includes("nightly"),
       ),
     );
-    const verifyIdx = releaseSteps.findIndex(
-      (step) => step.run?.trim() === "npm run verify:package",
+    const typecheckIdx = buildSteps.findIndex((step) => step.run?.trim() === "npm run typecheck");
+    const lintIdx = buildSteps.findIndex((step) => step.run?.trim() === "npm run lint");
+    const buildIdx = buildSteps.findIndex((step) => step.run?.trim() === "npm run build");
+    const themesIdx = buildSteps.findIndex(
+      (step) => step.run?.trim() === "npm run build:check-themes",
     );
-    const packIdx = releaseSteps.findIndex((step) => step.run?.trim() === "npm pack");
-    const assetsIdx = releaseSteps.findIndex((step) =>
+    const testIdx = buildSteps.findIndex((step) => step.run?.trim() === "npm run test");
+    const bunTestIdx = buildSteps.findIndex(
+      (step) => step.run?.trim() === "bun --bun run test:bun",
+    );
+    const verifyIdx = buildSteps.findIndex(
+      (step) => step.run?.trim() === "npm run verify:package -- --bun",
+    );
+    const packIdx = buildSteps.findIndex((step) => step.run?.trim() === "npm pack");
+    const assetsIdx = buildSteps.findIndex((step) =>
       Boolean(
         step.run?.includes("cp ") &&
           step.run?.includes("pelen-themes.css") &&
           step.run?.includes("sha256sum") &&
-          step.run?.includes("SHA256SUMS") &&
-          !step.run?.includes("gh release create"),
-      ),
-    );
-    const releaseIdx = releaseSteps.findIndex((step) =>
-      Boolean(
-        step.run?.includes("gh release create") &&
-          step.run?.includes("pelen-themes.css") &&
           step.run?.includes("SHA256SUMS"),
       ),
     );
+    const uploadIdx = buildSteps.findIndex((step) =>
+      Boolean(
+        step.uses?.startsWith("actions/upload-artifact") &&
+          step.with?.name === "release-assets" &&
+          step.with?.["if-no-files-found"] === "error",
+      ),
+    );
 
-    expect(ciIdx, "expected npm ci in release job").toBeGreaterThanOrEqual(0);
+    expect(setupBunIdx, "expected oven-sh/setup-bun in build job").toBeGreaterThanOrEqual(0);
+    expect(ciIdx, "expected npm ci in build job").toBeGreaterThan(setupBunIdx);
     expect(
       tagIdx,
-      "expected tag/version check referencing GITHUB_REF_NAME and package.json after npm ci",
+      "expected tag/version check with safe prerelease allowlist after npm ci",
     ).toBeGreaterThan(ciIdx);
-    expect(verifyIdx, "expected npm run verify:package after tag check").toBeGreaterThan(tagIdx);
-    expect(packIdx, "expected npm pack after npm run verify:package").toBeGreaterThan(verifyIdx);
+    expect(typecheckIdx, "expected npm run typecheck after tag check").toBeGreaterThan(tagIdx);
+    expect(lintIdx, "expected npm run lint after typecheck").toBeGreaterThan(typecheckIdx);
+    expect(buildIdx, "expected npm run build after lint").toBeGreaterThan(lintIdx);
+    expect(themesIdx, "expected npm run build:check-themes after build").toBeGreaterThan(buildIdx);
+    expect(testIdx, "expected npm run test after theme check").toBeGreaterThan(themesIdx);
+    expect(bunTestIdx, "expected bun --bun run test:bun after npm run test").toBeGreaterThan(testIdx);
+    expect(
+      verifyIdx,
+      "expected npm run verify:package -- --bun after bun tests",
+    ).toBeGreaterThan(bunTestIdx);
+    expect(packIdx, "expected npm pack after verify:package").toBeGreaterThan(verifyIdx);
     expect(
       assetsIdx,
       "expected asset prep copying pelen-themes.css and creating SHA256SUMS after npm pack",
     ).toBeGreaterThan(packIdx);
     expect(
-      releaseIdx,
-      "expected gh release create with release assets after asset prep",
+      uploadIdx,
+      "expected actions/upload-artifact@v4 uploading release-assets after asset prep",
     ).toBeGreaterThan(assetsIdx);
+
+    const publishJob = release.jobs?.publish;
+    expect(publishJob, "expected a publish job").toBeDefined();
+    expect(publishJob?.concurrency).toEqual({
+      group: "release-publish",
+      "cancel-in-progress": false,
+    });
+    expect(publishJob?.concurrency?.group).not.toContain("github.ref");
+    const publishNeeds = publishJob?.needs;
+    expect(
+      Array.isArray(publishNeeds) ? publishNeeds.includes("build") : publishNeeds === "build",
+      "expected publish job to need build job",
+    ).toBe(true);
+    expect(publishJob?.permissions?.contents).toBe("write");
+    expect(publishJob?.permissions?.["id-token"]).toBe("write");
+
+    const publishSteps = publishJob?.steps ?? [];
+    expect(
+      publishSteps.some((step) => step.uses?.startsWith("actions/checkout")),
+      "publish job must not checkout repository",
+    ).toBe(false);
+    expect(
+      publishSteps.some((step) => step.run?.trim() === "npm ci"),
+      "publish job must not run npm ci",
+    ).toBe(false);
+
+    const publishNodeStep = publishSteps.find((step) =>
+      step.uses?.startsWith("actions/setup-node"),
+    );
+    expect(publishNodeStep?.with?.["node-version"]).toBe(24);
+    expect(
+      publishNodeStep?.with?.["registry-url"],
+      "publish job setup-node must NOT set registry-url (breaks npm OIDC Trusted Publishing)",
+    ).toBeUndefined();
+
+    const downloadIdx = publishSteps.findIndex((step) =>
+      Boolean(
+        step.uses?.startsWith("actions/download-artifact") &&
+          step.with?.name === "release-assets",
+      ),
+    );
+    const npmVersionIdx = publishSteps.findIndex((step) =>
+      Boolean(
+        step.run?.includes("11.5.1") &&
+          step.run?.includes("npm@11") &&
+          step.run?.includes("npm --version"),
+      ),
+    );
+    const publishIdx = publishSteps.findIndex((step) =>
+      Boolean(
+        step.run?.includes("https://registry.npmjs.org") &&
+          step.run?.includes("dist-tags.latest") &&
+          step.run?.includes("release-") &&
+          step.run?.includes("pelen-") &&
+          step.run?.includes(".tgz") &&
+          step.run?.includes("--provenance") &&
+          step.run?.includes("--access") &&
+          step.run?.includes("--ignore-scripts"),
+      ),
+    );
+    const releaseIdx = publishSteps.findIndex((step) =>
+      Boolean(
+        step.run?.includes("isDraft,assets") &&
+          step.run?.includes("release") &&
+          step.run?.includes("create") &&
+          step.run?.includes("upload") &&
+          step.run?.includes("--clobber") &&
+          step.run?.includes("edit") &&
+          step.run?.includes("--draft=false") &&
+          step.run?.includes("--prerelease") &&
+          step.run?.includes("pelen-themes.css") &&
+          step.run?.includes("SHA256SUMS"),
+      ),
+    );
+
+    expect(downloadIdx, "expected download-artifact in publish job").toBeGreaterThanOrEqual(0);
+    expect(
+      npmVersionIdx,
+      "expected npm >= 11.5.1 check after download-artifact",
+    ).toBeGreaterThan(downloadIdx);
+    expect(
+      publishIdx,
+      "expected idempotent npm publish of packed tarball with latest downgrade guard",
+    ).toBeGreaterThan(npmVersionIdx);
+    expect(
+      releaseIdx,
+      "expected idempotent GitHub release create/upload/edit step after npm publish",
+    ).toBeGreaterThan(publishIdx);
   });
 
   it("documents every public entry point and the pelen setup path", () => {
@@ -279,9 +419,18 @@ describe("release and documentation workflows", () => {
       "pelen/themes/tailwind.css",
       "pelen/chat",
       "pelen/chat/server",
+      "pelen/system",
+      "pelen/system/server",
+      "pelen/eval",
+      "pelen/eval/server",
+      "pelen/rpc",
+      "pelen/rpc/server",
       "pelen/ui",
       "pelen/ui/tailwind.css",
       "pelen/skills",
+      "pelen-eval",
+      "createEvalTrpcRouter",
+      "<EvalLab>",
       "npm install pelen",
       '@import "pelen/themes/tailwind.css"',
       "THEME_INLINE_SCRIPT",

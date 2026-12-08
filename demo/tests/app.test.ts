@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { request as httpRequest, type IncomingHttpHeaders } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { PELEN_VERSION } from "pelen/ai";
 import { THEMES } from "pelen/themes";
 import { createServer, type ViteDevServer } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -14,7 +15,7 @@ describe("demo app", () => {
     const response = await createApp({}).request("/api/health");
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ mode: "mock", providers: [], version: "0.2.0" });
+    expect(await response.json()).toEqual({ mode: "mock", providers: [], version: PELEN_VERSION });
   });
 
   it("reports Anthropic live mode without exposing its key", async () => {
@@ -22,7 +23,7 @@ describe("demo app", () => {
     const body = await response.text();
 
     expect(response.status).toBe(200);
-    expect(JSON.parse(body)).toMatchObject({ mode: "live", providers: ["anthropic"], version: "0.2.0" });
+    expect(JSON.parse(body)).toMatchObject({ mode: "live", providers: ["anthropic"], version: PELEN_VERSION });
     expect(body).not.toContain("SECRET");
   });
 
@@ -576,7 +577,7 @@ describe("demo Vite + Hono dev server integration", () => {
     });
     expect(response.status).toBe(200);
     expect(response.headers["access-control-allow-origin"]).toBeUndefined();
-    expect(JSON.parse(response.body)).toMatchObject({ version: "0.2.0" });
+    expect(JSON.parse(response.body)).toMatchObject({ version: PELEN_VERSION });
   });
 
   it("omits CORS headers on cross-origin OPTIONS /api/ai/settings preflight", async () => {
