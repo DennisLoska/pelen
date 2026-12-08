@@ -707,6 +707,29 @@ async function chooseSelectOption(
 }
 
 describe("EvalDatasetWorkspace", () => {
+  it("uses an items-start container-query grid with a scrollable dataset catalog", async () => {
+    const client = createMockEvalClient();
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-music" });
+    });
+    await lab.refresh();
+    const { container } = render(() => <EvalDatasetWorkspace controller={lab} />);
+
+    expect(container.firstElementChild).toHaveClass("@container");
+    const grid = container.querySelector<HTMLElement>("[data-eval-dataset-grid]")!;
+    expect(grid).toHaveClass("grid-cols-1", "items-start", "@5xl:grid-cols-12");
+    expect(grid.className).not.toContain("lg:grid-cols-12");
+    const catalog = grid.children[0] as HTMLElement;
+    expect(catalog).toHaveClass("@5xl:col-span-4");
+    expect(grid.children[1]).toHaveClass("@5xl:col-span-8");
+    expect(
+      within(catalog).getByText("Music Assistant Guardrails").closest(".overflow-y-auto"),
+    ).toHaveClass("max-h-[32rem]");
+    dispose();
+  });
+
   it("lists datasets with revision and case counts and switches active dataset on selection", async () => {
     const user = userEvent.setup();
     const client = createMockEvalClient();
@@ -1034,6 +1057,29 @@ describe("EvalDatasetWorkspace", () => {
 });
 
 describe("EvalScorerStudio", () => {
+  it("uses an items-start container-query grid with a scrollable scorer catalog", async () => {
+    const client = createMockEvalClient();
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-music" });
+    });
+    await lab.refresh();
+    const { container } = render(() => <EvalScorerStudio controller={lab} />);
+
+    expect(container.firstElementChild).toHaveClass("@container");
+    const grid = container.querySelector<HTMLElement>("[data-eval-scorer-grid]")!;
+    expect(grid).toHaveClass("grid-cols-1", "items-start", "@5xl:grid-cols-12");
+    expect(grid.className).not.toContain("lg:grid-cols-12");
+    const catalog = grid.children[0] as HTMLElement;
+    expect(catalog).toHaveClass("@5xl:col-span-4");
+    expect(grid.children[1]).toHaveClass("@5xl:col-span-8");
+    expect(
+      within(catalog).getByText("Guardrail Compliance").closest(".overflow-y-auto"),
+    ).toHaveClass("max-h-[32rem]");
+    dispose();
+  });
+
   it("lists scorers with weight, threshold, hard-fail, and enabled badges", async () => {
     const client = createMockEvalClient();
     let dispose!: () => void;
@@ -1771,6 +1817,30 @@ describe("EvalRunWorkspace", () => {
 });
 
 describe("EvalCompareView", () => {
+  it("uses an items-start container-query grid for case comparisons and output diff", async () => {
+    const user = userEvent.setup();
+    const client = createMockEvalClient();
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-music" });
+    });
+    await lab.refresh();
+    const { container } = render(() => <EvalCompareView controller={lab} />);
+    expect(container.firstElementChild).toHaveClass("@container");
+
+    await chooseSelectOption(user, /candidate run/i, "Music Candidate v2", "run-cand");
+    await waitFor(() => {
+      expect(container.querySelector("[data-eval-compare-grid]")).not.toBeNull();
+    });
+    const grid = container.querySelector<HTMLElement>("[data-eval-compare-grid]")!;
+    expect(grid).toHaveClass("grid-cols-1", "items-start", "@5xl:grid-cols-12");
+    expect(grid).not.toHaveClass("xl:grid-cols-12");
+    expect(grid.children[0]).toHaveClass("@5xl:col-span-5");
+    expect(grid.children[1]).toHaveClass("@5xl:col-span-7");
+    dispose();
+  });
+
   it("picks baseline and candidate runs, shows CompareBar deltas, grouped scorer BarChart, filterable regressions/improvements, and inline DiffView", async () => {
     const user = userEvent.setup();
     const client = createMockEvalClient();

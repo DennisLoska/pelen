@@ -3,18 +3,24 @@ import type {
   EvalConcordanceMetrics,
   EvalDataset,
   EvalRun,
-  EvalRunStatus,
   EvalRunStreamState,
 } from "../../eval/index.js";
 import { cn } from "../cn.js";
 import { BarChart, type BarChartItem } from "../data/bar-chart.js";
 import { MetricCard } from "../data/metric-card.js";
-import { Badge, type BadgeProps } from "../primitives/badge.js";
+import { Badge } from "../primitives/badge.js";
 import { Button } from "../primitives/button.js";
 import { Card, CardContent, CardHeader, CardTitle } from "../primitives/card.js";
 import { EmptyState } from "../primitives/empty-state.js";
 import { ProgressBar, type ProgressSegment } from "../primitives/progress-bar.js";
 import type { HardwareTone } from "../system/hardware-card.js";
+import {
+  formatLatency,
+  formatPercent,
+  formatTimestamp,
+  runStatusVariant,
+  shortId,
+} from "./eval-format.js";
 
 /** Props for {@link EvalOverview}. */
 export interface EvalOverviewProps {
@@ -36,36 +42,12 @@ export interface EvalOverviewProps {
   class?: string;
 }
 
-function formatPercent(ratio: number | undefined): string {
-  if (ratio === undefined || !Number.isFinite(ratio)) return "—";
-  return `${(ratio * 100).toFixed(1)}%`;
-}
-
-function formatMs(ms: number | undefined): string {
-  if (ms === undefined || !Number.isFinite(ms)) return "—";
-  return `${Math.round(ms)} ms`;
-}
-
 function formatUsd(costUsd: number | undefined): string {
   if (costUsd === undefined || !Number.isFinite(costUsd)) return "—";
   if (costUsd === 0) return "$0.00";
   if (costUsd < 0.01) return `$${costUsd.toFixed(4)}`;
   if (costUsd < 1) return `$${costUsd.toFixed(3)}`;
   return `$${costUsd.toFixed(2)}`;
-}
-
-function runStatusVariant(status: EvalRunStatus): BadgeProps["variant"] {
-  switch (status) {
-    case "completed":
-      return "success";
-    case "failed":
-      return "destructive";
-    case "running":
-    case "queued":
-      return "info";
-    case "cancelled":
-      return "warning";
-  }
 }
 
 function passRateTone(passRate: number | undefined, threshold: number): HardwareTone {
@@ -127,7 +109,7 @@ export function EvalOverview(props: EvalOverviewProps): JSX.Element {
   const latencySubtitle = createMemo(() => {
     const m = metrics();
     if (!m) return "Awaiting telemetry";
-    return `p95 ${formatMs(m.latencyMs.p95)} · mean ${formatMs(m.latencyMs.mean)}`;
+    return `p95 ${formatLatency(m.latencyMs.p95)} · mean ${formatLatency(m.latencyMs.mean)}`;
   });
 
   const costSubtitle = createMemo(() => {
@@ -154,15 +136,19 @@ export function EvalOverview(props: EvalOverviewProps): JSX.Element {
     const m = metrics();
     if (!m) return [];
     const threshold = thresholdRatio();
-    return Object.values(m.byScorer).map((summary, idx) => ({
-      id: summary.scorerId,
-      label: summary.scorerName,
-      value: Number.isFinite(summary.passRate) ? summary.passRate * 100 : 0,
-      color:
-        Number.isFinite(summary.passRate) && summary.passRate < threshold
-          ? "var(--destructive)"
-          : `var(--chart-${idx % 8})`,
-    }));
+    return Object.values(m.byScorer)
+      .map((summary, index) => ({
+        summary,
+        index,
+        rate: Number.isFinite(summary.passRate) ? summary.passRate : 0,
+      }))
+      .sort((a, b) => a.rate - b.rate || a.index - b.index)
+      .map(({ summary, rate }) => ({
+        id: summary.scorerId,
+        label: summary.scorerName,
+        value: rate * 100,
+        color: rate >= threshold ? "var(--success)" : "var(--destructive)",
+      }));
   });
 
   const outcomeSegments = createMemo<ProgressSegment[]>(() => {
@@ -204,9 +190,9 @@ export function EvalOverview(props: EvalOverviewProps): JSX.Element {
         />
       }
     >
-      <div class={cn("flex flex-col gap-4", props.class)}>
+      <div class={cn("@container flex flex-col gap-4", props.class)}>
         {/* KPI Metric Cards */}
-        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div data-eval-overview-kpis class="grid grid-cols-1 gap-4 @xl:grid-cols-2 @4xl:grid-cols-4">
           <MetricCard
             label="Pass Rate"
             value={formatPercent(metrics()?.passRate)}
@@ -216,7 +202,7 @@ export function EvalOverview(props: EvalOverviewProps): JSX.Element {
           />
           <MetricCard
             label="Latency (p50)"
-            value={formatMs(metrics()?.latencyMs.p50)}
+            value={formatLatency(metrics()?.latencyMs.p50)}
             subtitle={latencySubtitle()}
           />
           <MetricCard
@@ -231,40 +217,13 @@ export function EvalOverview(props: EvalOverviewProps): JSX.Element {
           />
         </div>
 
-        {/* Live run progress or completed case outcome breakdown */}
-        <Show
-          when={isStreamingActive()}
-          fallback={
-            <Show when={outcomeSegments().length > 0}>
-              <Card class="p-4">
-                <ProgressBar
-                  label="Case Outcomes"
-                  showValue
-                  segments={outcomeSegments()}
-                />
-              </Card>
-            </Show>
-          }
-        >
-          <Card class="p-4">
-            <ProgressBar
-              label="Active Run Progress"
-              value={props.streamState?.completedCases ?? 0}
-              max={Math.max(1, props.streamState?.totalCases ?? 1)}
-              showValue
-              tone="primary"
-              formatValue={(val, max) => `${val} / ${max} cases`}
-            />
-          </Card>
-        </Show>
-
-        {/* Scorer Pass-Rate BarChart & Recent Runs */}
-        <div class="grid grid-cols-1 gap-4 lg:grid-cols-5">
-          <div class="lg:col-span-3">
+        {/* Scorer Pass-Rate BarChart, Case Outcomes / Active Progress, & Recent Runs */}
+        <div data-eval-overview-grid class="grid grid-cols-1 items-start gap-4 @4xl:grid-cols-5">
+          <div class="min-w-0 @4xl:col-span-3">
             <Show
               when={scorerChartData().length > 0}
               fallback={
-                <Card class="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">
+                <Card class="flex items-center justify-center p-6 text-sm text-muted-foreground">
                   No per-scorer metrics available for this run.
                 </Card>
               }
@@ -283,61 +242,108 @@ export function EvalOverview(props: EvalOverviewProps): JSX.Element {
             </Show>
           </div>
 
-          <Card class="flex flex-col lg:col-span-2">
-            <CardHeader class="p-4 pb-2">
-              <CardTitle class="text-sm">Recent Runs</CardTitle>
-            </CardHeader>
-            <CardContent class="flex flex-col gap-1.5 p-4 pt-2">
-              <For each={props.runs}>
-                {(run) => {
-                  const isSelected = () => focusRun()?.id === run.id;
-                  const dataset = () => datasetMap().get(run.datasetId);
-                  const isBaseline = () => dataset()?.baselineRunId === run.id;
+          <div class="flex min-w-0 flex-col gap-4 @4xl:col-span-2">
+            {/* Live run progress or completed case outcome breakdown */}
+            <Show
+              when={isStreamingActive()}
+              fallback={
+                <Show when={outcomeSegments().length > 0}>
+                  <Card class="p-4">
+                    <ProgressBar
+                      label="Case Outcomes"
+                      showValue
+                      segments={outcomeSegments()}
+                    />
+                  </Card>
+                </Show>
+              }
+            >
+              <Card class="p-4">
+                <ProgressBar
+                  label="Active Run Progress"
+                  value={props.streamState?.completedCases ?? 0}
+                  max={Math.max(1, props.streamState?.totalCases ?? 1)}
+                  showValue
+                  tone="primary"
+                  formatValue={(val, max) => `${val} / ${max} cases`}
+                />
+              </Card>
+            </Show>
 
-                  return (
-                    <button
-                      type="button"
-                      onClick={() => props.onSelectRun?.(run.id)}
-                      aria-current={isSelected() ? "true" : undefined}
-                      class={cn(
-                        "flex w-full cursor-pointer flex-col gap-2 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-row sm:items-center sm:justify-between",
-                        isSelected()
-                          ? "border-primary bg-primary/10 text-foreground"
-                          : "border-border/70 bg-background text-foreground hover:bg-accent/50",
-                      )}
-                    >
-                      <div class="flex min-w-0 flex-col gap-0.5">
-                        <span class="break-words text-xs font-semibold text-foreground sm:truncate">
-                          {run.label ?? run.id}
-                        </span>
-                        <span class="truncate text-[11px] text-muted-foreground">
-                          {dataset()?.name ?? run.datasetId}
-                        </span>
-                      </div>
+            <Card class="flex flex-col">
+              <CardHeader class="p-4 pb-2">
+                <CardTitle class="text-sm">Recent Runs</CardTitle>
+              </CardHeader>
+              <CardContent class="flex max-h-[28rem] flex-col gap-1.5 overflow-y-auto p-4 pt-2">
+                <For each={props.runs}>
+                  {(run) => {
+                    const isSelected = () => focusRun()?.id === run.id;
+                    const dataset = () => datasetMap().get(run.datasetId);
+                    const isBaseline = () => dataset()?.baselineRunId === run.id;
 
-                      <div class="flex flex-wrap items-center gap-1.5 sm:shrink-0 sm:justify-end">
-                        <Show when={isBaseline()}>
-                          <Badge variant="outline" class="text-[10px]">
-                            Baseline
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => props.onSelectRun?.(run.id)}
+                        aria-current={isSelected() ? "true" : undefined}
+                        class={cn(
+                          "flex w-full cursor-pointer flex-col gap-2 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-row sm:items-center sm:justify-between",
+                          isSelected()
+                            ? "border-primary bg-primary/10 text-foreground"
+                            : "border-border/70 bg-background text-foreground hover:bg-accent/50",
+                        )}
+                      >
+                        <div class="flex min-w-0 flex-col gap-0.5">
+                          <span
+                            title={run.id}
+                            class="break-words text-xs font-semibold text-foreground sm:truncate"
+                          >
+                            {run.label ?? shortId(run.id)}
+                          </span>
+                          <span class="truncate text-[11px] text-muted-foreground">
+                            {dataset()?.name ?? run.datasetId}
+                          </span>
+                          <Show when={formatTimestamp(run.completedAt ?? run.createdAt)}>
+                            {(stamp) => (
+                              <time
+                                datetime={run.completedAt ?? run.createdAt}
+                                class="text-[11px] text-muted-foreground"
+                              >
+                                {stamp()}
+                              </time>
+                            )}
+                          </Show>
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-1.5 sm:shrink-0 sm:justify-end">
+                          <Show when={isBaseline()}>
+                            <Badge variant="outline" class="text-[10px]">
+                              Baseline
+                            </Badge>
+                          </Show>
+                          <Show when={run.metrics}>
+                            {(m) => (
+                              <>
+                                <span class="whitespace-nowrap font-mono text-[11px] text-muted-foreground tabular-nums">
+                                  {`${m().passCount}/${m().totalCases}`}
+                                </span>
+                                <span class="font-mono text-xs font-medium text-foreground tabular-nums">
+                                  {formatPercent(m().passRate)}
+                                </span>
+                              </>
+                            )}
+                          </Show>
+                          <Badge variant={runStatusVariant(run.status)} class="text-[10px]">
+                            {run.status}
                           </Badge>
-                        </Show>
-                        <Show when={run.metrics}>
-                          {(m) => (
-                            <span class="font-mono text-xs font-medium text-foreground tabular-nums">
-                              {formatPercent(m().passRate)}
-                            </span>
-                          )}
-                        </Show>
-                        <Badge variant={runStatusVariant(run.status)} class="text-[10px]">
-                          {run.status}
-                        </Badge>
-                      </div>
-                    </button>
-                  );
-                }}
-              </For>
-            </CardContent>
-          </Card>
+                        </div>
+                      </button>
+                    );
+                  }}
+                </For>
+              </CardContent>
+            </Card>
+          </div>
         </div>
       </div>
     </Show>

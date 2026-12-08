@@ -317,7 +317,7 @@ export function EvalCompareView(props: EvalCompareViewProps): JSX.Element {
   ];
 
   return (
-    <div class={cn("flex flex-col gap-4", props.class)}>
+    <div class={cn("@container flex flex-col gap-4", props.class)}>
       {/* Run pickers */}
       <Card>
         <CardContent class="grid grid-cols-1 items-end gap-3 p-4 sm:grid-cols-12">
@@ -411,8 +411,8 @@ export function EvalCompareView(props: EvalCompareViewProps): JSX.Element {
             </Show>
 
             {/* Case deltas & inline output diff */}
-            <div class="grid grid-cols-1 gap-4 xl:grid-cols-12">
-              <Card class="flex flex-col xl:col-span-5">
+            <div data-eval-compare-grid class="grid grid-cols-1 items-start gap-4 @5xl:grid-cols-12">
+              <Card class="flex min-w-0 flex-col @5xl:col-span-5">
                 <CardHeader class="flex flex-col gap-2 p-4 pb-2">
                   <CardTitle class="text-sm">Case Comparisons</CardTitle>
                   <div
@@ -510,7 +510,7 @@ export function EvalCompareView(props: EvalCompareViewProps): JSX.Element {
                 </CardContent>
               </Card>
 
-              <Card class="flex flex-col xl:col-span-7">
+              <Card class="flex min-w-0 flex-col @5xl:col-span-7">
                 <CardHeader class="flex flex-row flex-wrap items-center justify-between gap-2 p-4 pb-2">
                   <CardTitle class="text-sm">Output Comparison</CardTitle>
                   <div class="inline-flex items-center gap-1 rounded-md border border-border bg-muted/40 p-0.5">

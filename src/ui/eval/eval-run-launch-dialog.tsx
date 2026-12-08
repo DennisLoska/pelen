@@ -168,6 +168,16 @@ export function EvalRunLaunchDialog(props: EvalRunLaunchDialogProps): JSX.Elemen
     });
   };
 
+  const selectAllScorers = (): void => {
+    initializedForOpen = true;
+    setSelectedScorerIds(props.scorers.map((s) => s.id));
+  };
+
+  const clearScorers = (): void => {
+    initializedForOpen = true;
+    setSelectedScorerIds([]);
+  };
+
   const canSubmit = createMemo(
     () =>
       !launching() &&
@@ -212,7 +222,7 @@ export function EvalRunLaunchDialog(props: EvalRunLaunchDialogProps): JSX.Elemen
 
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent class={cn("max-w-xl", props.class)}>
+      <DialogContent class={cn("max-w-2xl", props.class)}>
         <DialogHeader>
           <DialogTitle>Launch Evaluation Run</DialogTitle>
           <DialogDescription>
@@ -255,12 +265,40 @@ export function EvalRunLaunchDialog(props: EvalRunLaunchDialogProps): JSX.Elemen
                 <p class="text-xs text-muted-foreground">No evaluation scorers configured.</p>
               }
             >
-              <div class="flex max-h-48 flex-col gap-2 overflow-y-auto rounded-lg border border-border bg-muted/30 p-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span aria-live="polite" class="text-xs text-muted-foreground tabular-nums">
+                  {`${selectedScorerIds().length} of ${props.scorers.length} selected`}
+                </span>
+                <div class="flex items-center gap-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={launching() || selectedScorerIds().length === props.scorers.length}
+                    onClick={selectAllScorers}
+                  >
+                    Select all
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={launching() || selectedScorerIds().length === 0}
+                    onClick={clearScorers}
+                  >
+                    Clear
+                  </Button>
+                </div>
+              </div>
+              <div
+                data-eval-launch-scorers
+                class="grid max-h-64 grid-cols-1 gap-2 overflow-y-auto rounded-lg border border-border bg-muted/30 p-3 sm:grid-cols-2"
+              >
                 <For each={props.scorers}>
                   {(scorer) => {
                     const checked = () => selectedScorerIds().includes(scorer.id);
                     return (
-                      <div class="flex items-center justify-between gap-2">
+                      <div class="flex min-w-0 items-center justify-between gap-2">
                         <Checkbox
                           checked={checked()}
                           disabled={launching()}
@@ -282,6 +320,11 @@ export function EvalRunLaunchDialog(props: EvalRunLaunchDialogProps): JSX.Elemen
                   }}
                 </For>
               </div>
+              <Show when={selectedScorerIds().length === 0}>
+                <p class="text-xs font-medium text-destructive">
+                  Select at least one scorer to launch a run.
+                </p>
+              </Show>
             </Show>
           </fieldset>
 

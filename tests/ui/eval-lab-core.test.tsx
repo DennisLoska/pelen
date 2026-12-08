@@ -1301,6 +1301,63 @@ describe("EvalCaseInspector", () => {
 });
 
 describe("EvalRunLaunchDialog", () => {
+  it("shows a selected-scorer counter with Select all / Clear in a two-column scrollable grid", async () => {
+    const user = userEvent.setup();
+    const onLaunch = vi.fn<(request: EvalStartRunRequest) => Promise<void>>(async () => undefined);
+    const [scorers, setScorers] = createSignal<EvalScorerSpec[]>([...SAMPLE_SCORERS]);
+
+    render(() => (
+      <EvalRunLaunchDialog
+        open={true}
+        onOpenChange={() => undefined}
+        datasets={SAMPLE_DATASETS}
+        targets={SAMPLE_TARGETS}
+        scorers={scorers()}
+        defaultDatasetId="ds-music"
+        onLaunch={onLaunch}
+      />
+    ));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(document.querySelector(".max-w-2xl")).not.toBeNull();
+    expect(document.querySelector(".max-w-xl")).toBeNull();
+    expect(within(dialog).getByText("2 of 3 selected")).toBeInTheDocument();
+    expect(dialog.querySelector("[data-eval-launch-scorers]")).toHaveClass(
+      "grid", "grid-cols-1", "sm:grid-cols-2", "max-h-64", "overflow-y-auto",
+    );
+
+    const selectAll = within(dialog).getByRole("button", { name: "Select all" });
+    const clear = within(dialog).getByRole("button", { name: "Clear" });
+    expect(selectAll).toHaveAttribute("type", "button");
+    expect(clear).toHaveAttribute("type", "button");
+
+    await user.click(selectAll);
+    expect(within(dialog).getByText("3 of 3 selected")).toBeInTheDocument();
+    expect(within(dialog).getByRole("checkbox", { name: /Latency Budget/i })).toBeChecked();
+    expect(onLaunch).not.toHaveBeenCalled();
+
+    await user.click(clear);
+    expect(within(dialog).getByText("0 of 3 selected")).toBeInTheDocument();
+    expect(within(dialog).getByRole("checkbox", { name: /Guardrail Compliance/i })).not.toBeChecked();
+    expect(within(dialog).getByText("Select at least one scorer to launch a run.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: /launch run/i })).toBeDisabled();
+
+    setScorers([...SAMPLE_SCORERS]);
+    await waitFor(() => {
+      expect(within(dialog).getByText("0 of 3 selected")).toBeInTheDocument();
+    });
+
+    await user.click(selectAll);
+    expect(within(dialog).queryByText("Select at least one scorer to launch a run.")).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: /launch run/i }));
+    await waitFor(() => {
+      expect(onLaunch).toHaveBeenCalledTimes(1);
+    });
+    expect((onLaunch.mock.calls[0]?.[0] as EvalStartRunRequest).scorerIds).toEqual([
+      "sc-guardrail", "sc-panel", "sc-latency",
+    ]);
+  });
+
   it("lets user pick dataset, target, scorer checkboxes, concurrency (1..16), and run label, submitting payload via onLaunch", async () => {
     const user = userEvent.setup();
     const onLaunch = vi.fn<(request: EvalStartRunRequest) => Promise<void>>(async () => undefined);
@@ -1474,6 +1531,79 @@ describe("EvalRunLaunchDialog", () => {
 });
 
 describe("EvalOverview", () => {
+  it("colors scorer bars semantically against the pass threshold and lists the weakest scorers first", () => {
+    const summary = (scorerId: string, scorerName: string, passRate: number) => ({
+      scorerId, scorerName, kind: "guardrail_compliance" as const,
+      passCount: Math.round(passRate * 20), failCount: 20 - Math.round(passRate * 20),
+      passRate, averageScore: passRate,
+    });
+    const metrics: EvalRunMetrics = {
+      ...SAMPLE_METRICS,
+      byScorer: {
+        "sc-perfect": summary("sc-perfect", "Schema Gate", 1),
+        "sc-weak": summary("sc-weak", "Tone Rubric", 0.4),
+        "sc-edge": summary("sc-edge", "Citation Check", 0.85),
+        "sc-mid": summary("sc-mid", "Latency Budget", 0.7),
+      },
+    };
+    const run: EvalRun = { ...SAMPLE_RUNS[0]!, metrics };
+
+    const { container } = render(() => (
+      <EvalOverview runs={[run]} selectedRun={run} datasets={SAMPLE_DATASETS} />
+    ));
+
+    const chart = container.querySelector('svg[role="img"]')!;
+    expect(chart.querySelectorAll('rect[fill="var(--success)"]')).toHaveLength(2);
+    expect(chart.querySelectorAll('rect[fill="var(--destructive)"]')).toHaveLength(2);
+    expect(chart.querySelectorAll('rect[fill^="var(--chart-"]')).toHaveLength(0);
+
+    const text = container.textContent ?? "";
+    const positions = ["Tone Rubric", "Latency Budget", "Citation Check", "Schema Gate"].map((label) =>
+      text.indexOf(label),
+    );
+    expect(positions.every((index) => index >= 0)).toBe(true);
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+  });
+
+  it("stacks Case Outcomes above a scrollable Recent Runs list inside items-start container-query grids", () => {
+    const { container } = render(() => (
+      <EvalOverview runs={SAMPLE_RUNS} selectedRun={SAMPLE_RUNS[0]} datasets={SAMPLE_DATASETS} />
+    ));
+
+    expect(container.firstElementChild).toHaveClass("@container");
+    expect(container.querySelector("[data-eval-overview-kpis]")).toHaveClass(
+      "grid-cols-1", "@xl:grid-cols-2", "@4xl:grid-cols-4",
+    );
+
+    const grid = container.querySelector<HTMLElement>("[data-eval-overview-grid]")!;
+    expect(grid).toHaveClass("grid-cols-1", "items-start", "@4xl:grid-cols-5");
+    expect(grid.children).toHaveLength(2);
+    expect(grid.children[0]).toHaveClass("@4xl:col-span-3");
+    const side = grid.children[1] as HTMLElement;
+    expect(side).toHaveClass("@4xl:col-span-2", "flex", "flex-col", "gap-4");
+
+    const sideText = side.textContent ?? "";
+    expect(sideText.indexOf("Case Outcomes")).toBeGreaterThanOrEqual(0);
+    expect(sideText.indexOf("Case Outcomes")).toBeLessThan(sideText.indexOf("Recent Runs"));
+    expect(screen.getByText("Music Baseline v1").closest(".overflow-y-auto")).toHaveClass("max-h-[28rem]");
+  });
+
+  it("shows short ids, pass fractions, and <time> stamps in Recent Runs", () => {
+    const RUN_ID = "9b2d5f3a-1c4e-4a6b-8d7f-0e1a2b3c4d5e";
+    const unlabeled: EvalRun = { ...SAMPLE_RUNS[1]!, id: RUN_ID, label: undefined };
+    render(() => (
+      <EvalOverview runs={[SAMPLE_RUNS[0]!, unlabeled]} selectedRun={SAMPLE_RUNS[0]} datasets={SAMPLE_DATASETS} />
+    ));
+
+    const title = screen.getByText("9b2d5f3a");
+    expect(title).toHaveAttribute("title", RUN_ID);
+    const button = title.closest("button") as HTMLElement;
+    expect(button).toHaveClass("flex-col", "sm:flex-row");
+    expect(button).toHaveTextContent("19/20");
+    expect(button.querySelector("time")).toHaveAttribute("datetime", "2026-12-07T12:15:10.000Z");
+    expect(screen.getByText("Music Baseline v1").closest("button")).toHaveTextContent("17/20");
+  });
+
   it("renders pass-rate (with Wilson 95% CI), latency, cost, and concordance MetricCards, scorer BarChart with threshold line, and recent runs list", async () => {
     const user = userEvent.setup();
     const onSelectRun = vi.fn();
