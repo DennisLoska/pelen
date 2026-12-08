@@ -21,10 +21,16 @@ interface WorkflowStep {
   with?: Record<string, unknown>;
 }
 
+interface WorkflowConcurrency {
+  group?: string;
+  "cancel-in-progress"?: boolean;
+}
+
 interface WorkflowJob {
   name?: string;
   needs?: string | string[];
   "runs-on"?: string;
+  concurrency?: WorkflowConcurrency;
   permissions?: Record<string, string>;
   outputs?: Record<string, string>;
   defaults?: WorkflowDefaults;
@@ -48,10 +54,7 @@ interface WorkflowFile {
   };
   permissions?: Record<string, string>;
   defaults?: WorkflowDefaults;
-  concurrency?: {
-    group?: string;
-    "cancel-in-progress"?: boolean;
-  };
+  concurrency?: WorkflowConcurrency;
   jobs?: Record<string, WorkflowJob>;
 }
 
@@ -218,15 +221,16 @@ describe("release and documentation workflows", () => {
     const release = readWorkflow(".github/workflows/release.yml");
 
     expect(release.on?.push?.tags).toContain("v*");
-    expect(release.concurrency).toEqual({
-      group: "release-${{ github.ref }}",
-      "cancel-in-progress": false,
-    });
+    expect(release.concurrency).toBeUndefined();
     expect(release.permissions?.contents).toBe("read");
     expect(release.permissions?.["id-token"]).toBeUndefined();
 
     const buildJob = release.jobs?.build;
     expect(buildJob, "expected a build job").toBeDefined();
+    expect(buildJob?.concurrency).toEqual({
+      group: "release-build-${{ github.ref }}",
+      "cancel-in-progress": false,
+    });
     expect(buildJob?.permissions?.contents).toBe("read");
     expect(buildJob?.permissions?.["id-token"]).toBeUndefined();
     expect(buildJob?.outputs?.version).toContain("steps.release_meta.outputs.version");
@@ -318,6 +322,11 @@ describe("release and documentation workflows", () => {
 
     const publishJob = release.jobs?.publish;
     expect(publishJob, "expected a publish job").toBeDefined();
+    expect(publishJob?.concurrency).toEqual({
+      group: "release-publish",
+      "cancel-in-progress": false,
+    });
+    expect(publishJob?.concurrency?.group).not.toContain("github.ref");
     const publishNeeds = publishJob?.needs;
     expect(
       Array.isArray(publishNeeds) ? publishNeeds.includes("build") : publishNeeds === "build",

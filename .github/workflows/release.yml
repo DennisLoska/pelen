@@ -5,10 +5,6 @@ on:
     tags:
       - v*
 
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
-
 permissions:
   contents: read
 
@@ -16,6 +12,9 @@ jobs:
   build:
     name: Build and verify release assets
     runs-on: ubuntu-latest
+    concurrency:
+      group: release-build-${{ github.ref }}
+      cancel-in-progress: false
     permissions:
       contents: read
     outputs:
@@ -133,6 +132,9 @@ jobs:
     name: Publish to npm and GitHub Releases
     needs: build
     runs-on: ubuntu-latest
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
     permissions:
       contents: write
       id-token: write
