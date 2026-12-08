@@ -88,7 +88,7 @@ export const trpc = createPelenClient<AppRouter>({
 export const chatTransport = trpcChatTransport(trpc);
 export const aiSettingsClient = trpcAiSettingsClient(trpc);
 export const systemClient = trpcSystemTelemetryClient(trpc);
-export const evalClient = trpcEvalClient(trpc);
+export const evalClient = trpcEvalClient(trpc.eval);
 ```
 
 Because `trpcChatTransport`, `trpcAiSettingsClient`, `trpcSystemTelemetryClient`, and `trpcEvalClient` implement the exact same interfaces as Pelen's SSE/HTTP transports, `<ChatPanel>`, `<AiSettingsPanel>`, `<SystemStatusStrip>`, and `<EvalLab>` work unchanged.

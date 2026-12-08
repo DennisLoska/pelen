@@ -1116,6 +1116,7 @@ import {
   trpcChatTransport,
   trpcEvalClient,
   type ChatTrpcClientLike,
+  type EvalTrpcClientLike,
 } from "pelen/rpc";
 import { formatBytesPerSec, formatGib } from "pelen/system";
 import { PALETTES, THEMES } from "pelen/themes";
@@ -1129,6 +1130,8 @@ const chatClient: ChatTrpcClientLike = {
   },
 };
 const transport = trpcChatTransport(chatClient);
+const adaptEvalRpcClient = (evalClient: EvalTrpcClientLike): EvalClient =>
+  trpcEvalClient(evalClient);
 const httpEvalClient: EvalClient = createEvalClient({ baseUrl: "/api/eval" });
 const evalMetrics = computeRunMetrics([]);
 const evalCi = wilsonInterval95(9, 10);
@@ -1136,7 +1139,7 @@ const evalArtifact = safeArtifactUrl("https://example.com/clip.mp4");
 const validDatasetInput = EvalDatasetInputSchema.safeParse({ name: "Smoke", tags: ["smoke"] });
 void rpcClient;
 void transport;
-void trpcEvalClient;
+void adaptEvalRpcClient;
 void httpEvalClient;
 void evalMetrics;
 void evalCi;
@@ -1211,7 +1214,7 @@ if (!EvalDatasetInputSchema.safeParse({ name: "React Suite", tags: ["react"] }).
 }
 const client = createPelenClient({ url: "http://localhost/api/trpc" });
 const transport = trpcChatTransport(client);
-const evalRpcClient = trpcEvalClient(client);
+const evalRpcClient = trpcEvalClient(client.eval);
 if (typeof transport !== "function" || typeof evalRpcClient.listDatasets !== "function") {
   throw new Error("React/plain consumer pelen/rpc client smoke failed");
 }

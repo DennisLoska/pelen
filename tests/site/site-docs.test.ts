@@ -267,6 +267,8 @@ describe("site docs", () => {
     const rpcDoc = readFileSync(resolve(repoRoot, "site/content/rpc.md"), "utf8");
     expect(rpcDoc).not.toContain("router.structured");
     expect(rpcDoc).toContain("router.completeObject");
+    expect(rpcDoc).toContain("trpcEvalClient(trpc.eval)");
+    expect(rpcDoc).not.toContain("trpcEvalClient(trpc)");
 
     const iconsDoc = readFileSync(resolve(repoRoot, "site/content/icons.md"), "utf8");
     expect(iconsDoc).not.toMatch(/<Icon(?!Button\b)\w+[^>]*\blabel=/);
@@ -307,6 +309,13 @@ describe("site docs", () => {
     expect(evalDoc).toContain("<untrusted_expected>");
     expect(evalDoc).not.toContain("<untrusted_artifact>");
     expect(evalDoc).not.toContain("eval_inspect_dataset");
+    expect(evalDoc).toContain("trpcEvalClient(trpc.eval)");
+    expect(evalDoc).not.toContain("trpcEvalClient(trpc)");
+
+    const evalSkill = readFileSync(resolve(repoRoot, "skills/pelen-eval/SKILL.md"), "utf8");
+    expect(evalSkill).toContain("trpcEvalClient(trpc.eval)");
+    expect(evalSkill).not.toContain("trpcEvalClient(trpc)");
+    expect(evalSkill).toContain("client={client}");
 
     const copilotTools = createEvalCopilotTools({
       engine: createEvalEngine({ store: memoryEvalStore() }),

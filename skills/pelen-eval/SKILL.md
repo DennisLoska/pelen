@@ -115,20 +115,20 @@ export const handleCopilotChat = createChatHandler({
 
 ### Browser Client, Stats & `<EvalLab>` (`pelen/eval` + `pelen/ui`)
 
-`pelen/eval` exports isomorphic helpers (`createEvalClient`, `computeRunMetrics`, `wilsonInterval95`, `computeConcordance`, `compareRuns`, `safeArtifactUrl`, `reduceEvalRun`, `parseEvalDatasetJsonl`, `serializeEvalDatasetJsonl`). `pelen/rpc` exports `trpcEvalClient(trpc)` as a drop-in `EvalClient`.
+`pelen/eval` exports isomorphic helpers (`createEvalClient`, `computeRunMetrics`, `wilsonInterval95`, `computeConcordance`, `compareRuns`, `safeArtifactUrl`, `reduceEvalRun`, `parseEvalDatasetJsonl`, `serializeEvalDatasetJsonl`). `pelen/rpc` exports `trpcEvalClient(trpc.eval)` as a drop-in `EvalClient`. For custom layouts outside `<EvalLab>`, use `createEvalLab({ client })` directly and trigger `controller.refresh()` on mount.
 
 ```tsx
 import { createEvalClient } from "pelen/eval";
 import { sseTransport } from "pelen/chat";
-import { createEvalLab, EvalLab } from "pelen/ui";
+import { EvalLab } from "pelen/ui";
 
 export function EvalPage() {
   const client = createEvalClient({ baseUrl: "/api/eval" });
-  const controller = createEvalLab({ client, initialTab: "overview" });
 
   return (
     <EvalLab
-      controller={controller}
+      client={client}
+      initialTab="overview"
       copilotTransport={sseTransport({ url: "/api/eval/copilot" })}
       title="Evaluation Lab"
     />
@@ -143,7 +143,7 @@ export function EvalPage() {
 - Use `safeArtifactUrl` for every rendered media artifact URL (`image`, `audio`, `video`) to block `javascript:`, `vbscript:`, and non-media `data:` URIs.
 - Pin explicit `provider` and `model` routes on `llm_judge` and `judge_panel` scorers so evaluation comparisons stay reproducible across runs.
 - Use `allowPersist: false` on `createEvalCopilotAgent` when you want draft-only copilot proposals requiring human approval before mutating datasets or scorers.
-- Create `createEvalLab({ client })` once in a Solid component body (or let `<EvalLab client={client} />` manage it), and swap `createEvalClient` with `trpcEvalClient(trpc)` without changing UI code.
+- Pass `client={client}` directly to `<EvalLab />` for automatic mount refresh and Compare diffs (or create `createEvalLab({ client })` once in a Solid component body and call `controller.refresh()` on mount), and swap `createEvalClient` with `trpcEvalClient(trpc.eval)` without changing UI code.
 
 ## Anti-patterns
 

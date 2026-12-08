@@ -114,7 +114,7 @@ export const handleEvalCopilot = createChatHandler({
 
 ## Isomorphic client, stats & `<EvalLab>`
 
-`pelen/eval` works in any browser or server runtime with zero extra dependencies (`createEvalClient`, `reduceEvalRun`, `computeRunMetrics`, `wilsonInterval95`, `computeConcordance`, `compareRuns`, `safeArtifactUrl`, `parseEvalDatasetJsonl`, `serializeEvalDatasetJsonl`). In SolidJS apps, mount `<EvalLab>` from `pelen/ui` with either `createEvalClient` or `trpcEvalClient(trpc)`:
+`pelen/eval` works in any browser or server runtime with zero extra dependencies (`createEvalClient`, `reduceEvalRun`, `computeRunMetrics`, `wilsonInterval95`, `computeConcordance`, `compareRuns`, `safeArtifactUrl`, `parseEvalDatasetJsonl`, `serializeEvalDatasetJsonl`). In SolidJS apps, mount `<EvalLab>` from `pelen/ui` with either `createEvalClient` or `trpcEvalClient(trpc.eval)`:
 
 ```tsx
 import { sseTransport } from "pelen/chat";

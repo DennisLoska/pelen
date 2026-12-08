@@ -927,8 +927,9 @@ function CompareBarPreview() {
 
 /** Interactive offline Evaluation Lab preview for `/eval` and `/components/eval-lab` (zero network calls). */
 export function DemoEvalLab() {
+  const theme = usePreviewTheme();
   const client = createDemoEvalClient();
-  const copilotTransport = createDemoEvalCopilotTransport();
+  const copilotTransport = theme ? undefined : createDemoEvalCopilotTransport();
   return (
     <EvalLab
       class="w-full"

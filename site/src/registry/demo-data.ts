@@ -855,8 +855,9 @@ export function createDemoEvalClient(): EvalClient {
       };
     },
     async startRun(request: EvalStartRunRequest) {
+      const ds = datasets.find((d) => d.id === request.datasetId);
+      if (!ds) throw new Error(`Dataset ${request.datasetId} not found`);
       seq += 1;
-      const ds = datasets.find((d) => d.id === request.datasetId) ?? datasets[0]!;
       const runId = `run-live-${seq}`;
       const nowIso = new Date().toISOString();
       const targetCases = casesByDataset.get(ds.id) ?? [];
@@ -937,20 +938,29 @@ export function createDemoEvalClient(): EvalClient {
       return [...(reviewsByRun.get(runId) ?? [])];
     },
     async submitReview(runId: string, review: EvalHumanReviewInput) {
-      seq += 1;
       const existing = reviewsByRun.get(runId) ?? [];
+      const reviewerId =
+        typeof review.reviewerId === "string" && review.reviewerId.trim().length > 0
+          ? review.reviewerId.trim()
+          : "demo-reviewer";
+      const idx = existing.findIndex(
+        (r) => r.caseId === review.caseId && r.reviewerId === reviewerId,
+      );
+      const prev = idx >= 0 ? existing[idx] : undefined;
+      if (!prev) seq += 1;
+      const nowIso = new Date().toISOString();
       const saved: EvalHumanReview = {
-        id: `rev-${seq}`,
+        id: prev?.id ?? `rev-${seq}`,
         runId,
         caseId: review.caseId,
-        reviewerId: review.reviewerId ?? "demo-reviewer",
+        reviewerId,
         verdict: review.verdict,
         score: review.score,
         defectTags: review.defectTags,
         notes: review.notes,
-        createdAt: new Date().toISOString(),
+        createdAt: prev?.createdAt ?? nowIso,
+        updatedAt: nowIso,
       };
-      const idx = existing.findIndex((r) => r.caseId === review.caseId);
       if (idx >= 0) existing[idx] = saved;
       else existing.push(saved);
       reviewsByRun.set(runId, existing);
