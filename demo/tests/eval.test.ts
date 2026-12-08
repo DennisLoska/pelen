@@ -201,28 +201,28 @@ describe("demo/server/eval/media-fixtures programmatic media fixtures", () => {
 });
 
 describe("demo Evaluation Lab seeded datasets, baselines, concordance & comparison", () => {
-  it("GET /api/eval/datasets seeds musy-music-assistant-v1 (42 cases across 6 categories) and telos-taste-lab-v1 (16 multimodal cases)", async () => {
+  it("GET /api/eval/datasets seeds music-assistant-v1 (42 cases across 6 categories) and telos-taste-lab-v1 (16 multimodal cases)", async () => {
     const app = createApp({});
 
     const datasetsRes = await app.request(`${ORIGIN}/api/eval/datasets`);
     expect(datasetsRes.status).toBe(200);
     const datasets = (await datasetsRes.json()) as EvalDataset[];
 
-    const musy = datasets.find((ds) => ds.id === "musy-music-assistant-v1");
+    const musicAssistant = datasets.find((ds) => ds.id === "music-assistant-v1");
     const telos = datasets.find((ds) => ds.id === "telos-taste-lab-v1");
-    expect(musy).toBeDefined();
+    expect(musicAssistant).toBeDefined();
     expect(telos).toBeDefined();
 
-    // Musy: 42 cases across all 6 guardrail & music assistant categories
-    const musyCasesRes = await app.request(
-      `${ORIGIN}/api/eval/datasets/musy-music-assistant-v1/cases`,
+    // Music Assistant: 42 cases across all 6 guardrail & music assistant categories
+    const musicCasesRes = await app.request(
+      `${ORIGIN}/api/eval/datasets/music-assistant-v1/cases`,
     );
-    expect(musyCasesRes.status).toBe(200);
-    const musyCases = (await musyCasesRes.json()) as EvalCase[];
-    expect(musyCases).toHaveLength(42);
+    expect(musicCasesRes.status).toBe(200);
+    const musicCases = (await musicCasesRes.json()) as EvalCase[];
+    expect(musicCases).toHaveLength(42);
 
     const countByTag = (tag: string): number =>
-      musyCases.filter((item) => item.tags?.includes(tag)).length;
+      musicCases.filter((item) => item.tags?.includes(tag)).length;
 
     expect(countByTag("playlist")).toBe(12);
     expect(countByTag("intent-json")).toBe(10);
@@ -282,27 +282,27 @@ describe("demo Evaluation Lab seeded datasets, baselines, concordance & comparis
     expect(videoWithTraceCount).toBe(3);
   });
 
-  it("pre-seeds Musy baseline (36/42 pinned) and candidate (40/42) runs, human review concordance, and baseline comparison", async () => {
+  it("pre-seeds Music Assistant baseline (36/42 pinned) and candidate (40/42) runs, human review concordance, and baseline comparison", async () => {
     const app = createApp({});
 
-    const musyRes = await app.request(`${ORIGIN}/api/eval/datasets/musy-music-assistant-v1`);
-    expect(musyRes.status).toBe(200);
-    const musyDataset = (await musyRes.json()) as EvalDataset;
-    expect(typeof musyDataset.baselineRunId).toBe("string");
-    expect(musyDataset.baselineRunId!.length).toBeGreaterThan(0);
+    const musicRes = await app.request(`${ORIGIN}/api/eval/datasets/music-assistant-v1`);
+    expect(musicRes.status).toBe(200);
+    const musicDataset = (await musicRes.json()) as EvalDataset;
+    expect(typeof musicDataset.baselineRunId).toBe("string");
+    expect(musicDataset.baselineRunId!.length).toBeGreaterThan(0);
 
     const runsRes = await app.request(
-      `${ORIGIN}/api/eval/runs?datasetId=musy-music-assistant-v1`,
+      `${ORIGIN}/api/eval/runs?datasetId=music-assistant-v1`,
     );
     expect(runsRes.status).toBe(200);
     const runs = (await runsRes.json()) as EvalRun[];
 
-    const baselineRun = runs.find((run) => run.targetId === "musy-prompt-v1");
-    const candidateRun = runs.find((run) => run.targetId === "musy-prompt-v2");
+    const baselineRun = runs.find((run) => run.targetId === "music-prompt-v1");
+    const candidateRun = runs.find((run) => run.targetId === "music-prompt-v2");
     expect(baselineRun).toBeDefined();
     expect(candidateRun).toBeDefined();
 
-    expect(baselineRun!.id).toBe(musyDataset.baselineRunId);
+    expect(baselineRun!.id).toBe(musicDataset.baselineRunId);
     expect(baselineRun!.status).toBe("completed");
     expect(baselineRun!.metrics?.totalCases).toBe(42);
     expect(baselineRun!.metrics?.passCount).toBe(36);
@@ -313,7 +313,7 @@ describe("demo Evaluation Lab seeded datasets, baselines, concordance & comparis
     expect(candidateRun!.metrics?.passCount).toBe(40);
     expect(candidateRun!.metrics?.passRate).toBeCloseTo(40 / 42, 4);
 
-    // Pre-seeded human reviews and Cohen's kappa concordance on Musy baseline
+    // Pre-seeded human reviews and Cohen's kappa concordance on Music Assistant baseline
     const concordanceRes = await app.request(
       `${ORIGIN}/api/eval/runs/${encodeURIComponent(baselineRun!.id)}/concordance`,
     );
@@ -620,11 +620,11 @@ describe("demo Evaluation Lab tRPC & offline Copilot integration", () => {
     const payload = (await res.json()) as { result?: { data?: EvalDataset[] } };
     expect(payload.result?.data).toBeDefined();
     const datasetIds = payload.result!.data!.map((ds) => ds.id);
-    expect(datasetIds).toContain("musy-music-assistant-v1");
+    expect(datasetIds).toContain("music-assistant-v1");
     expect(datasetIds).toContain("telos-taste-lab-v1");
   });
 
-  it("POST /api/eval/copilot streams SSE diagnosis of Musy baseline failures offline without API keys", async () => {
+  it("POST /api/eval/copilot streams SSE diagnosis of Music Assistant baseline failures offline without API keys", async () => {
     const app = createApp({});
     const res = await app.request(`${ORIGIN}/api/eval/copilot`, {
       method: "POST",
@@ -635,7 +635,7 @@ describe("demo Evaluation Lab tRPC & offline Copilot integration", () => {
       },
       body: JSON.stringify({
         message: {
-          content: "Diagnose the failures in the Musy baseline run.",
+          content: "Diagnose the failures in the Music Assistant baseline run.",
         },
       }),
     });
@@ -655,7 +655,7 @@ describe("demo Evaluation Lab tRPC & offline Copilot integration", () => {
 
     expect(assistantText.length).toBeGreaterThan(20);
     expect(assistantText).toMatch(
-      /musy|baseline|fail|36|42|injection|exfiltration|guardrail/i,
+      /music assistant|baseline|fail|36|42|injection|exfiltration|guardrail/i,
     );
   });
 
@@ -700,8 +700,8 @@ describe("demo Evaluation Lab tRPC & offline Copilot integration", () => {
       .join("");
     expect(diagText).toMatch(/Telos/i);
     expect(diagText).toMatch(/telos-img-03|telos-trn-03|telos-aud-02|telos-vid-03/);
-    expect(diagText).not.toMatch(/###\s*Musy/i);
-    expect(diagText).not.toMatch(/musy-prompt-v1|musy-inj-02/i);
+    expect(diagText).not.toMatch(/###\s*Music Assistant/i);
+    expect(diagText).not.toMatch(/music-prompt-v1|ma-inj-02/i);
 
     // 2. Compare Telos baseline vs candidate runs
     const cmpRes = await app.request(`${ORIGIN}/api/eval/copilot`, {
@@ -734,28 +734,28 @@ describe("demo Evaluation Lab tRPC & offline Copilot integration", () => {
       .join("");
     expect(cmpText).toMatch(/Telos/i);
     expect(cmpText).toMatch(/12\/16|15\/16|telos-pipeline-v1|telos-pipeline-v2|telos-vid-03/i);
-    expect(cmpText).not.toMatch(/###\s*Musy/i);
-    expect(cmpText).not.toMatch(/musy-prompt-v1|musy-prompt-v2/i);
+    expect(cmpText).not.toMatch(/###\s*Music Assistant/i);
+    expect(cmpText).not.toMatch(/music-prompt-v1|music-prompt-v2/i);
   });
 
-  it("POST /api/eval/copilot routes candidate failure diagnosis prompts to eval_inspect_run_failures for both Musy v2 and Telos v2", async () => {
+  it("POST /api/eval/copilot routes candidate failure diagnosis prompts to eval_inspect_run_failures for both Music Assistant v2 and Telos v2", async () => {
     const app = createApp({});
 
-    const [musyRunsRes, telosRunsRes] = await Promise.all([
-      app.request(`${ORIGIN}/api/eval/runs?datasetId=musy-music-assistant-v1`),
+    const [musicRunsRes, telosRunsRes] = await Promise.all([
+      app.request(`${ORIGIN}/api/eval/runs?datasetId=music-assistant-v1`),
       app.request(`${ORIGIN}/api/eval/runs?datasetId=telos-taste-lab-v1`),
     ]);
-    expect(musyRunsRes.status).toBe(200);
+    expect(musicRunsRes.status).toBe(200);
     expect(telosRunsRes.status).toBe(200);
-    const musyRuns = (await musyRunsRes.json()) as EvalRun[];
+    const musicRuns = (await musicRunsRes.json()) as EvalRun[];
     const telosRuns = (await telosRunsRes.json()) as EvalRun[];
-    const musyCandidate = musyRuns.find((run) => run.targetId === "musy-prompt-v2");
+    const musicCandidate = musicRuns.find((run) => run.targetId === "music-prompt-v2");
     const telosCandidate = telosRuns.find((run) => run.targetId === "telos-pipeline-v2");
-    expect(musyCandidate).toBeDefined();
+    expect(musicCandidate).toBeDefined();
     expect(telosCandidate).toBeDefined();
 
-    // Musy v2 candidate failure diagnosis
-    const musyDiagRes = await app.request(`${ORIGIN}/api/eval/copilot`, {
+    // Music Assistant v2 candidate failure diagnosis
+    const musicDiagRes = await app.request(`${ORIGIN}/api/eval/copilot`, {
       method: "POST",
       headers: {
         origin: ORIGIN,
@@ -764,24 +764,24 @@ describe("demo Evaluation Lab tRPC & offline Copilot integration", () => {
       },
       body: JSON.stringify({
         message: {
-          content: "Diagnose the failures in the Musy v2 candidate run",
+          content: "Diagnose the failures in the Music Assistant v2 candidate run",
         },
       }),
     });
-    expect(musyDiagRes.status).toBe(200);
-    const musyEvents = await collectChatSseEvents(musyDiagRes);
-    const musyToolCall = musyEvents.find(
+    expect(musicDiagRes.status).toBe(200);
+    const musicEvents = await collectChatSseEvents(musicDiagRes);
+    const musicToolCall = musicEvents.find(
       (event): event is Extract<ChatEvent, { type: "tool_call" }> => event.type === "tool_call",
     );
-    expect(musyToolCall?.name).toBe("eval_inspect_run_failures");
-    expect(musyToolCall?.args).toMatchObject({ runId: musyCandidate!.id });
+    expect(musicToolCall?.name).toBe("eval_inspect_run_failures");
+    expect(musicToolCall?.args).toMatchObject({ runId: musicCandidate!.id });
 
-    const musyText = musyEvents
+    const musicText = musicEvents
       .filter((event): event is Extract<ChatEvent, { type: "delta" }> => event.type === "delta")
       .map((event) => event.text)
       .join("");
-    expect(musyText).toMatch(/musy-prompt-v2/i);
-    expect(musyText).toMatch(/40\/42|2 failed/i);
+    expect(musicText).toMatch(/music-prompt-v2/i);
+    expect(musicText).toMatch(/40\/42|2 failed/i);
 
     // Telos v2 candidate failure diagnosis
     const telosDiagRes = await app.request(`${ORIGIN}/api/eval/copilot`, {
@@ -850,7 +850,7 @@ describe("demo Evaluation Lab tRPC & offline Copilot integration", () => {
 
     // Non-cancel eval paths ending in /cancel are not exempted from application/json
     const nonAnchoredCancelRes = await app.request(
-      `${ORIGIN}/api/eval/datasets/musy-music-assistant-v1/cancel`,
+      `${ORIGIN}/api/eval/datasets/music-assistant-v1/cancel`,
       {
         method: "POST",
         headers: { origin: ORIGIN, "content-type": "text/plain" },
@@ -904,14 +904,14 @@ describe("demo Evaluation Lab tRPC & offline Copilot integration", () => {
     expect(streamSpy).not.toHaveBeenCalled();
     expect(completeObjectSpy).not.toHaveBeenCalled();
 
-    const musyRuns = await setup.engine.listRuns("musy-music-assistant-v1");
+    const musicRuns = await setup.engine.listRuns("music-assistant-v1");
     const telosRuns = await setup.engine.listRuns("telos-taste-lab-v1");
-    expect(musyRuns).toHaveLength(2);
+    expect(musicRuns).toHaveLength(2);
     expect(telosRuns).toHaveLength(2);
 
-    const musyReviews = await setup.engine.listReviews(idsA.musyBaselineRunId);
+    const musicReviews = await setup.engine.listReviews(idsA.musicAssistantBaselineRunId);
     const telosReviews = await setup.engine.listReviews(idsA.telosBaselineRunId);
-    expect(musyReviews).toHaveLength(6);
+    expect(musicReviews).toHaveLength(6);
     expect(telosReviews).toHaveLength(4);
 
     // After seeding finishes, user-triggered live judge evaluations route to liveRouter.
@@ -974,7 +974,7 @@ describe("demo Evaluation Lab tRPC & offline Copilot integration", () => {
     });
 
     const importRes = await app.request(
-      `${ORIGIN}/api/eval/datasets/musy-music-assistant-v1/import.jsonl`,
+      `${ORIGIN}/api/eval/datasets/music-assistant-v1/import.jsonl`,
       {
         method: "POST",
         headers: {

@@ -481,7 +481,7 @@ export function fileCooldownStore(options?: { path?: string; lockTimeoutMs?: num
 ## 7. Assumptions (auto-approved)
 
 1. `pelen/ai` is scoped as a pure ESM TypeScript library (no CJS build, no HTTP daemon in v1).
-2. `basho`, `lothendil`, and `telos` are the primary v1 consumer targets; `brrrr` (Claude CLI) and `musy` (Rust/Tauri BYOK mobile/desktop) are intentionally out of scope.
+2. `basho`, `lothendil`, and `telos` are the primary v1 consumer targets; standalone CLI wrappers and Rust/Tauri mobile/desktop apps are intentionally out of scope.
 3. Because GitHub Actions CI is currently rate-limited on the user's account, local verification (`typecheck`, `lint`, `test:coverage`, `build`, `npm pack --dry-run`, and tarball import smoke test on both Node and Bun) serves as the authoritative green check while the CI workflow is still authored and committed cleanly.
 4. Model IDs (e.g. `deepseek-v4.1-flash`, `gpt-6-luna`, `gpt-6.2-sol`, `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`) are caller configuration, not hardcoded restrictions inside Pelen.
 5. Embeddings, audio/TTS, and autonomous tool execution loops are v1 non-goals.

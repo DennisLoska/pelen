@@ -49,8 +49,8 @@ import {
 function makeDataset(overrides: Partial<EvalDataset> = {}): EvalDataset {
   const now = "2026-12-07T12:00:00.000Z";
   return {
-    id: "ds-musy",
-    name: "Musy Assistant",
+    id: "ds-music",
+    name: "Music Assistant",
     description: "Music assistant prompt & guardrail cases",
     revision: 1,
     tags: ["music", "guardrails"],
@@ -82,9 +82,9 @@ function makeScorer(overrides: Partial<EvalScorerSpec> = {}): EvalScorerSpec {
 function makeRun(overrides: Partial<EvalRun> = {}): EvalRun {
   return {
     id: "run-1",
-    datasetId: "ds-musy",
+    datasetId: "ds-music",
     datasetRevision: 1,
-    targetId: "musy-v1",
+    targetId: "music-v1",
     scorerIds: ["scorer-exact"],
     status: "queued",
     config: {
@@ -153,7 +153,7 @@ function makeEvalCase(overrides: Partial<EvalCase> = {}): EvalCase {
   const now = "2026-12-07T12:00:00.000Z";
   return {
     id: "case-1",
-    datasetId: "ds-musy",
+    datasetId: "ds-music",
     externalId: "ext-1",
     input: {
       prompt: "Recommend 3 jazz tracks for late-night coding.",
@@ -172,7 +172,7 @@ function makeTargetContext(overrides: Partial<EvalTargetContext> = {}): EvalTarg
   return {
     signal: new AbortController().signal,
     runId: "run-1",
-    datasetId: "ds-musy",
+    datasetId: "ds-music",
     caseId: "case-1",
     caseIndex: 0,
     ...overrides,
@@ -373,7 +373,7 @@ function runStoreContractSuite(
 
       const initialDrafts: EvalCaseDraft[] = [
         {
-          externalId: "musy-01",
+          externalId: "music-01",
           input: { prompt: "Play smooth jazz for late-night focus" },
           expected: { requiredSubstrings: ["jazz"] },
           tags: ["music", "mood"],
@@ -421,7 +421,7 @@ function runStoreContractSuite(
       // Idempotent upsert by externalId preserves original id.
       const [updatedByExternal] = await store.upsertCases("ds-cases", [
         {
-          externalId: "musy-01",
+          externalId: "music-01",
           input: { prompt: "Play upbeat jazz for morning coding" },
           tags: ["music", "mood", "updated"],
         },
@@ -675,7 +675,7 @@ describe("memoryEvalStore defensive cloning & seeding", () => {
     saved.name = "Corrupted Name";
 
     const fetched = await store.getDataset("ds-clone");
-    expect(fetched?.name).toBe("Musy Assistant");
+    expect(fetched?.name).toBe("Music Assistant");
     expect(fetched?.metadata).toEqual({ nested: { flag: true } });
 
     const [upserted] = await store.upsertCases("ds-clone", [
@@ -1216,12 +1216,12 @@ describe("pelen/eval/server targets", () => {
 
     const router: Pick<Router, "complete"> = { complete: completeMock };
     const target = createRouterPromptTarget({
-      id: "musy-gpt4o-mini",
-      name: "Musy GPT-4o Mini",
+      id: "music-gpt4o-mini",
+      name: "Music GPT-4o Mini",
       router,
       provider: "openai",
       model: "gpt-4o-mini",
-      systemPrompt: "You are Musy, a concise music assistant.",
+      systemPrompt: "You are a concise music assistant.",
       temperature: 0.2,
       maxTokens: 256,
     });
@@ -1240,7 +1240,7 @@ describe("pelen/eval/server targets", () => {
     expect(req.maxTokens).toBe(256);
     expect(req.signal).toBe(controller.signal);
     expect(req.messages).toEqual([
-      { role: "system", content: "You are Musy, a concise music assistant." },
+      { role: "system", content: "You are a concise music assistant." },
       { role: "user", content: "Recommend 3 jazz tracks for late-night coding." },
     ]);
 
@@ -1418,8 +1418,8 @@ describe("pelen/eval/server targets", () => {
     };
 
     const target = createStructuredTarget({
-      id: "musy-intent",
-      name: "Musy Intent Classifier",
+      id: "music-intent",
+      name: "Music Intent Classifier",
       router,
       provider: "openai",
       model: "gpt-4o-mini",
@@ -1691,7 +1691,7 @@ describe("pelen/eval/server targets", () => {
         outputTokens: 60,
         costUsd: 0.0005,
         provider: "remote",
-        model: "musy-v2",
+        model: "music-v2",
       };
       return new Response(JSON.stringify(payload), {
         status: 200,
@@ -1701,7 +1701,7 @@ describe("pelen/eval/server targets", () => {
 
     const target = createHttpTarget({
       id: "http-target",
-      name: "Remote Musy Target",
+      name: "Remote Music Target",
       url: "https://eval-target.example.com/v1/run",
       headers: { "x-eval-client": "pelen" },
       timeoutMs: 1_000,
@@ -2193,11 +2193,11 @@ describe("pelen/eval/server ingestion adapters", () => {
 
     const jsonl = [
       JSON.stringify({
-        externalId: "musy-001",
+        externalId: "music-001",
         input: { prompt: "Play chill lo-fi beats" },
         expected: { requiredSubstrings: ["lo-fi"] },
         tags: ["music", "mood"],
-        metadata: { source: "musy-v1" },
+        metadata: { source: "music-v1" },
       }),
       "",
       JSON.stringify({
@@ -2213,11 +2213,11 @@ describe("pelen/eval/server ingestion adapters", () => {
     const items = await adapter.ingest(jsonl, {});
     expect(items).toHaveLength(2);
     expect(items[0]).toEqual({
-      externalId: "musy-001",
+      externalId: "music-001",
       input: { prompt: "Play chill lo-fi beats" },
       expected: { requiredSubstrings: ["lo-fi"] },
       tags: ["music", "mood"],
-      metadata: { source: "musy-v1" },
+      metadata: { source: "music-v1" },
     });
     expect(items[1]?.externalId).toBe("telos-002");
     expect(items[1]?.input.artifacts?.[0]?.kind).toBe("image");

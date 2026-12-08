@@ -159,7 +159,7 @@ describe("createEvalEngine", () => {
     });
 
     const created = await engine.createDataset({
-      name: "Musy Guardrails",
+      name: "Music Guardrails",
       description: "Prompt & refusal suite",
       tags: ["music", "guardrails"],
     });

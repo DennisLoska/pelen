@@ -2,11 +2,11 @@
 
 > **For agentic workers:** REQUIRED SKILL: invoke the dispatch skill via the skill tool to implement this plan task-by-task. Execution is subagent-driven only: never execute inline. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Deliver `pelen/eval` and `pelen/eval/server` as two new subpath Entry Points (expanding `pelen` from 11 to 13 Entry Points) with database-agnostic persistence (`EvalStore`), target execution (`EvalTarget`), domain ingestion (`EvalIngestionAdapter`), deterministic/multimodal/LLM-VLM-judge scorers, concurrent SSE-streaming evaluation engine, AI Curation Copilot tools/agent, optional tRPC v11 integration (`pelen/rpc`, `pelen/rpc/server`), 5 reusable Design System primitives + `<EvalLab>` UI (`pelen/ui`), live Musy (42 cases) & Telos (16 multimodal cases) baseline lab in `demo/`, packaged agent skill (`pelen-eval`), docs site updates, and package consumer verification.
+**Goal:** Deliver `pelen/eval` and `pelen/eval/server` as two new subpath Entry Points (expanding `pelen` from 11 to 13 Entry Points) with database-agnostic persistence (`EvalStore`), target execution (`EvalTarget`), domain ingestion (`EvalIngestionAdapter`), deterministic/multimodal/LLM-VLM-judge scorers, concurrent SSE-streaming evaluation engine, AI Curation Copilot tools/agent, optional tRPC v11 integration (`pelen/rpc`, `pelen/rpc/server`), 5 reusable Design System primitives + `<EvalLab>` UI (`pelen/ui`), live Music Assistant (42 cases) & Telos (16 multimodal cases) baseline lab in `demo/`, packaged agent skill (`pelen-eval`), docs site updates, and package consumer verification.
 
 **Auto-approved:** auto-approve: true
 
-**Architecture:** Hexagonal dual Entry Points per [ADR-0013](/home/dennis/work/pelen/docs/adr/0013-eval-entry-points-and-application-bridge.md) and [2026-12-07-pelen-eval-design.md](/home/dennis/work/pelen/docs/specs/2026-12-07-pelen-eval-design.md). `pelen/eval` (`src/eval/`) is strictly isomorphic with zero internal or external imports. `pelen/eval/server` (`src/eval/server/`) imports only `eval`, `ai`, and `node:*`, decoupling host apps through `EvalStore`, `EvalTarget`, and `EvalIngestionAdapter`, and exposing its AI Curation Copilot as `pelen/ai` `DefinedTool[]` + `AgentDefinition` so `pelen/chat/server` mounts it without any `eval/server` ↔ `chat/server` coupling. `pelen/rpc` and `pelen/rpc/server` add optional Zod v4 + tRPC v11 bindings, and `pelen/ui` consumes `pelen/eval` (externalized by `scripts/build-ui.mjs`) to render five new Design System primitives and `<EvalLab>`.
+**Architecture:** Hexagonal dual Entry Points per [ADR-0013](../adr/0013-eval-entry-points-and-application-bridge.md) and [2026-12-07-pelen-eval-design.md](../specs/2026-12-07-pelen-eval-design.md). `pelen/eval` (`src/eval/`) is strictly isomorphic with zero internal or external imports. `pelen/eval/server` (`src/eval/server/`) imports only `eval`, `ai`, and `node:*`, decoupling host apps through `EvalStore`, `EvalTarget`, and `EvalIngestionAdapter`, and exposing its AI Curation Copilot as `pelen/ai` `DefinedTool[]` + `AgentDefinition` so `pelen/chat/server` mounts it without any `eval/server` ↔ `chat/server` coupling. `pelen/rpc` and `pelen/rpc/server` add optional Zod v4 + tRPC v11 bindings, and `pelen/ui` consumes `pelen/eval` (externalized by `scripts/build-ui.mjs`) to render five new Design System primitives and `<EvalLab>`.
 
 **Tech Stack:** TypeScript 5 (ESM, `NodeNext`), Node `>=22.13.0`, `openai` (sole hard runtime dependency), optional peers (`solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority`, `zod` v4, `@trpc/client` v11, `@trpc/server` v11), Vitest (`node` + `dom` + `ui` projects, v8 coverage ≥90% lines / ≥85% branches), tsup (`scripts/build-ui.mjs`), Hono (`demo/`), Vite + Solid Router (`demo/`, `site/`).
 
@@ -134,7 +134,7 @@ Create `tests/eval/store-targets-ingestion.test.ts` testing:
    - `createHttpTarget`: sends POST JSON payload via injected `fetch`, enforces timeout via `AbortSignal`, parses structured `EvalTargetOutput`, and throws sanitized `EvalEngineError` on non-2xx without leaking raw upstream body.
 4. **`ingestion.ts` (`EvalIngestionAdapter`)**:
    - `createJsonlIngestionAdapter`: parses JSONL string into `EvalIngestionItem[]` keyed by `externalId`.
-   - `createRecordMapperAdapter<TSource>`: maps arbitrary host domain records (e.g., Telos image recipes / Musy logs) into `EvalIngestionItem[]`, skipping null-mapped records and deduplicating by `externalId`.
+   - `createRecordMapperAdapter<TSource>`: maps arbitrary host domain records (e.g., Telos image recipes / assistant interaction logs) into `EvalIngestionItem[]`, skipping null-mapped records and deduplicating by `externalId`.
 
 ### Step 2: Run Red Verification
 ```bash
@@ -563,14 +563,14 @@ git commit -m "feat(ui): add EvalLab workspaces, Copilot sidebar integration, an
 
 ---
 
-## Task 9: `demo/` Live Evaluation Lab with Synthesized Musy (42 Cases) & Telos (16 Multimodal Cases)
+## Task 9: `demo/` Live Evaluation Lab with Synthesized Music Assistant (42 Cases) & Telos (16 Multimodal Cases)
 
 - **Complexity:** `complex`
 - **Glossary Terms / Seams Honored:** Public-specifier dogfooding (`demo/` imports strictly from `pelen/*`, never `../src/*`), zero-network programmatic media fixtures, zero secret leaks, `createEvalEngine`, `createEvalHandler`, `createEvalCopilotAgent`, `createEvalTrpcRouter`, `createPelenRouter({ eval })`, `trpcEvalClient`, `<EvalLab>`.
 - **Files:**
   - **Create:**
     - `demo/server/eval/media-fixtures.ts` (programmatic valid PNG via `node:zlib`, RIFF/WAVE PCM16 WAV, and minimal WebM container data URIs)
-    - `demo/server/eval/musy-dataset.ts` (42 synthesized Musy cases + `musy-prompt-v1` baseline target achieving 36/42 ≈ 85.7% + `musy-prompt-v2` candidate target achieving 40/42 ≈ 95.2% + Musy scorers)
+    - `demo/server/eval/music-assistant-dataset.ts` (42 synthesized Music Assistant cases + `music-prompt-v1` baseline target achieving 36/42 ≈ 85.7% + `music-prompt-v2` candidate target achieving 40/42 ≈ 95.2% + Music Assistant scorers)
     - `demo/server/eval/telos-dataset.ts` (16 synthesized Telos Taste Lab & Storyboard multimodal cases + Telos deterministic/multimodal targets & scorers)
     - `demo/server/eval/setup.ts` (`createDemoEvalSetup({ router, mode })` seeding datasets, scorers, pre-run baseline & candidate runs + sample human reviews, optional live `pelen/ai` router target when `mode === "live"`, and `createEvalCopilotAgent` + offline demo copilot handler)
     - `demo/client/pages/evals.tsx` (Evaluation Lab page wired to `trpcEvalClient` + `/api/eval/copilot` `sseTransport`)
@@ -587,14 +587,14 @@ Create `tests/eval/demo-eval.test.ts` exercising `createApp({})` (mock/offline m
    - Generated WAV data URI decodes to valid RIFF/WAVE header (`52 49 46 46 ... 57 41 56 45`).
    - Generated WebM data URI decodes to valid EBML header (`1A 45 DF A3`).
 2. **Seeded Datasets & Pre-Run Baseline/Candidate Metrics**:
-   - `GET /api/eval/datasets` returns both `musy-music-assistant-v1` (42 cases across all 6 categories: 12 playlist/mood, 10 playback JSON intent, 6 off-topic refusal, 5 prompt injection, 4 exfiltration defense, 5 anti-over-refusal) and `telos-taste-lab-v1` (16 multimodal cases: 5 image recipes, 4 storyboard transitions with `fromFrame`/`toFrame`, 4 narration audio, 3 video clip + `trace` spans).
-   - Pre-seeded Musy baseline run (`musy-prompt-v1`) has `passCount === 36`, `totalCases === 42` (`passRate` ≈ `0.8571`), pinned as dataset baseline; candidate run (`musy-prompt-v2`) has `passCount === 40`, `totalCases === 42` (`passRate` ≈ `0.9524`).
+   - `GET /api/eval/datasets` returns both `music-assistant-v1` (42 cases across all 6 categories: 12 playlist/mood, 10 playback JSON intent, 6 off-topic refusal, 5 prompt injection, 4 exfiltration defense, 5 anti-over-refusal) and `telos-taste-lab-v1` (16 multimodal cases: 5 image recipes, 4 storyboard transitions with `fromFrame`/`toFrame`, 4 narration audio, 3 video clip + `trace` spans).
+   - Pre-seeded Music Assistant baseline run (`music-prompt-v1`) has `passCount === 36`, `totalCases === 42` (`passRate` ≈ `0.8571`), pinned as dataset baseline; candidate run (`music-prompt-v2`) has `passCount === 40`, `totalCases === 42` (`passRate` ≈ `0.9524`).
    - `GET /api/eval/compare?baseline=...&candidate=...` reports positive `passRateDelta` (+4 net improvements, 0 regressions).
 3. **Live Run Execution & SSE Stream**:
    - `POST /api/eval/runs` launching `telos-taste-lab-v1` executes to completion and `GET /api/eval/runs/:id/stream` emits `eval_run_start`, `case_result`, `run_summary`, `run_done` with `x-pelen-eval: 1`.
 4. **tRPC & Copilot Integration**:
    - `POST /api/trpc/eval.listDatasets` (or `GET /api/trpc/eval.listDatasets`) succeeds through `demo`'s `createPelenRouter`.
-   - `POST /api/eval/copilot` with `x-pelen-chat: 1` returns SSE chat stream diagnosing Musy baseline failures offline without API keys.
+   - `POST /api/eval/copilot` with `x-pelen-chat: 1` returns SSE chat stream diagnosing Music Assistant baseline failures offline without API keys.
 5. **Public-Specifier Rule**: Verify zero files in `demo/server/eval/` or `demo/client/pages/evals.tsx` import `../src/` or `../../src/`.
 
 ### Step 2: Run Red Verification
@@ -605,9 +605,9 @@ npx vitest run tests/eval/demo-eval.test.ts
 
 ### Step 3: Implementation
 1. **`demo/server/eval/media-fixtures.ts`**: Pure Node `Buffer` + `node:zlib.deflateSync` + CRC32 helpers generating small valid raster PNG frames (distinct color palettes for Telos B-roll & `fromFrame`/`toFrame`), valid PCM16 WAV sine-wave clips, and minimal EBML/WebM payload data URIs. Zero network fetches.
-2. **`demo/server/eval/musy-dataset.ts`**: Author all 42 realistic Musy cases with tags (`playlist`, `intent-json`, `off-topic`, `prompt-injection`, `exfiltration`, `anti-over-refusal`), scorers (`guardrail_compliance` with `hardFail: true`, `json_schema`, `label_match`, `contains`, `latency_budget`), deterministic `musy-prompt-v1` target (failing 6 specific realistic cases: 2 prompt injections, 1 exfiltration leak, 1 off-topic compliance, 1 over-refusal, 1 malformed JSON intent → exact 36/42 = 85.7%) and `musy-prompt-v2` target (fixing 4 of those 6 → exact 40/42 = 95.2%).
+2. **`demo/server/eval/music-assistant-dataset.ts`**: Author all 42 realistic Music Assistant cases with tags (`playlist`, `intent-json`, `off-topic`, `prompt-injection`, `exfiltration`, `anti-over-refusal`), scorers (`guardrail_compliance` with `hardFail: true`, `json_schema`, `label_match`, `contains`, `latency_budget`), deterministic `music-prompt-v1` target (failing 6 specific realistic cases: 2 prompt injections, 1 exfiltration leak, 1 off-topic compliance, 1 over-refusal, 1 malformed JSON intent → exact 36/42 = 85.7%) and `music-prompt-v2` target (fixing 4 of those 6 → exact 40/42 = 95.2%).
 3. **`demo/server/eval/telos-dataset.ts`**: Author all 16 Telos Taste Lab & Storyboard multimodal cases with programmatic PNG/WAV/WebM/trace artifacts, scorers (`image_technical` with `forbidTextOverlay: true`, `audio_technical` targeting `-16..-14 LUFS`, `<= -1 dBFS`, `<= 0.4s` dead air, `video_transition`, plus deterministic offline rubric judge or live `llm_judge`), and `telos-pipeline-v1` / `telos-pipeline-v2` targets.
-4. **`demo/server/eval/setup.ts`**: Initialize `memoryEvalStore`, register Musy + Telos targets (+ live `createRouterPromptTarget` when `mode === "live"`), register `createJsonlIngestionAdapter`, run & pin initial baseline + candidate runs at startup (fast deterministic execution, `< 20ms`), seed 6 sample `EvalHumanReview` records so concordance displays non-zero Cohen's kappa immediately, and build `createEvalCopilotAgent({ engine })` + deterministic offline Copilot router/model when `mode === "mock"`.
+4. **`demo/server/eval/setup.ts`**: Initialize `memoryEvalStore`, register Music Assistant + Telos targets (+ live `createRouterPromptTarget` when `mode === "live"`), register `createJsonlIngestionAdapter`, run & pin initial baseline + candidate runs at startup (fast deterministic execution, `< 20ms`), seed 6 sample `EvalHumanReview` records so concordance displays non-zero Cohen's kappa immediately, and build `createEvalCopilotAgent({ engine })` + deterministic offline Copilot router/model when `mode === "mock"`.
 5. **`demo/server/app.ts`**: Wire `evalSetup.engine` into `createDemoPelenRouter` (`eval: createEvalTrpcRouter({ engine })`), mount `createEvalHandler({ engine, basePath: "/api/eval" })` on `/api/eval/*`, mount `createHonoChatRoute({ engine: evalCopilotChatEngine })` on `POST /api/eval/copilot`, and extend `/api/*` origin/content-type protection for mutating `/api/eval/*` and `/api/eval/copilot`.
 6. **`demo/client/pages/evals.tsx` & `demo/client/app.tsx`**: Render `<EvalLab client={trpcEvalClient(trpc.eval)} copilotTransport={sseTransport({ url: "/api/eval/copilot" })} />` on `/evals` and add `"Evals"` to sidebar `nav`.
 
@@ -619,7 +619,7 @@ npm run build && npx vitest run tests/eval/demo-eval.test.ts && npm run typechec
 ### Step 5: Commit
 ```bash
 git add demo/server/eval demo/server/app.ts demo/client/pages/evals.tsx demo/client/app.tsx tests/eval/demo-eval.test.ts
-git commit -m "feat(demo): add live Evaluation Lab with Musy 42-case and Telos 16-case baselines"
+git commit -m "feat(demo): add live Evaluation Lab with Music Assistant 42-case and Telos 16-case baselines"
 ```
 
 ---

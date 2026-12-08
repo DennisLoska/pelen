@@ -113,7 +113,7 @@ describe("createEvalCopilotTools & createEvalCopilotAgent", () => {
   it("lists datasets/cases, drafts without mutating, persists when allowPersist=true, and stays draft-only when allowPersist=false", async () => {
     const engine = createEvalEngine({ store: memoryEvalStore() });
     const ds = await engine.createDataset({
-      name: "Musy Curation",
+      name: "Music Curation",
       description: "Music prompt eval cases",
     });
     await engine.upsertCases(ds.id, [
