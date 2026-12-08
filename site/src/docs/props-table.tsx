@@ -34,7 +34,11 @@ export function PropsTable(props: PropsTableProps): JSX.Element {
         <EmptyState
           class="rounded-xl border border-dashed border-border"
           title="No component-specific props"
-          description={`${props.interfaceName} only forwards native attributes. Run \`npm run site:build\` if you expected a table here.`}
+          description={
+            <InlineCode
+              text={`${props.interfaceName} only forwards native attributes. Run \`npm run site:build\` if you expected a table here.`}
+            />
+          }
         />
       }
     >

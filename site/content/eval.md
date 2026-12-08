@@ -132,3 +132,5 @@ export function EvalsPage() {
   );
 }
 ```
+
+`<EvalLab>` renders its title as an `<h1>` by default. Pass `headingLevel={2}` (or `3`) when you embed the lab under an existing page heading so the page keeps a single `<h1>`. Without `initialDatasetId` or `initialRunId`, the lab opens on the first dataset in catalog order that already has at least one run (falling back to the first dataset), and catalogs with more than one dataset get an **Active dataset** switcher in the header.

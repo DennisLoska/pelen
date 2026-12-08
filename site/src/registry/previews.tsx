@@ -935,6 +935,7 @@ export function DemoEvalLab() {
       class="w-full"
       client={client}
       copilotTransport={copilotTransport}
+      headingLevel={2}
       title="Evaluation Lab · Offline Preview"
       description="Runs completely in-memory with scripted datasets, scorers, baseline comparison, and Eval Copilot."
     />

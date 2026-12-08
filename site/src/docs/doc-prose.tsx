@@ -62,13 +62,12 @@ export interface RenderMarkdownOptions {
   idPrefix?: string;
 }
 
-/** Renders trusted repository Markdown to HTML with raw HTML escaped, links allowlisted, and unique heading IDs. */
-export function renderMarkdown(markdown: string, options?: RenderMarkdownOptions): string {
+function createDocMarked(options?: RenderMarkdownOptions): Marked {
   const normalizedPrefix = options?.idPrefix ? slugify(options.idPrefix) : "";
   const prefix = normalizedPrefix ? `${normalizedPrefix}-` : "";
   const usedIds = new Set<string>();
 
-  const marked = new Marked({
+  return new Marked({
     gfm: true,
     async: false,
     renderer: {
@@ -128,8 +127,28 @@ export function renderMarkdown(markdown: string, options?: RenderMarkdownOptions
       },
     },
   });
+}
 
-  return marked.parse(markdown) as string;
+/** Renders trusted repository Markdown to HTML with raw HTML escaped, links allowlisted, and unique heading IDs. */
+export function renderMarkdown(markdown: string, options?: RenderMarkdownOptions): string {
+  return createDocMarked(options).parse(markdown) as string;
+}
+
+/** Renders one line of trusted repository Markdown as inline HTML (no block wrappers), with raw HTML escaped and links allowlisted. */
+export function renderInlineMarkdown(markdown: string, options?: RenderMarkdownOptions): string {
+  return createDocMarked(options).parseInline(markdown) as string;
+}
+
+export interface InlineMarkdownProps {
+  /** Single-line Markdown source (trusted repo content). */
+  markdown: string;
+  class?: string;
+}
+
+/** Inline Markdown span for titles and summaries (code, emphasis, allowlisted links). */
+export function InlineMarkdown(props: InlineMarkdownProps): JSX.Element {
+  const html = createMemo(() => renderInlineMarkdown(props.markdown));
+  return <span class={cn("doc-inline", props.class)} innerHTML={html()} />;
 }
 
 /** Splits a docs page into its `# ` title, first paragraph summary, and the remaining body. */

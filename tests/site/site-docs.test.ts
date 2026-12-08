@@ -40,6 +40,30 @@ const slugs = [
 ];
 
 describe("site docs", () => {
+  it("wraps docs prose by word, keeps inline code breakable, and styles inline doc code", () => {
+    const stylesSource = readFileSync(resolve(repoRoot, "site/src/styles.css"), "utf8");
+    expect(stylesSource).toMatch(/\.doc-prose\s*\{[^}]*overflow-wrap:\s*break-word/);
+    expect(stylesSource).not.toMatch(/\.doc-prose\s*\{[^}]*overflow-wrap:\s*anywhere/);
+    expect(stylesSource).toMatch(/\.doc-prose\s+:not\(pre\)\s*>\s*code\s*\{[^}]*overflow-wrap:\s*anywhere/);
+    expect(stylesSource).toMatch(/\.doc-prose\s+th\s*\{[^}]*white-space:\s*nowrap/);
+    expect(stylesSource).toMatch(/\.doc-inline\s+code\s*\{[^}]*font-family:\s*var\(--font-mono\)/);
+  });
+
+  it("embeds EvalLab previews at headingLevel 2 and documents headingLevel and smart dataset selection", () => {
+    const previews = readFileSync(resolve(repoRoot, "site/src/registry/previews.tsx"), "utf8");
+    expect(previews).toMatch(/<EvalLab[^>]*headingLevel=\{2\}/);
+
+    const docPage = readFileSync(resolve(repoRoot, "site/src/docs/doc-page.tsx"), "utf8");
+    expect(docPage).toContain("InlineMarkdown");
+    expect(docPage).not.toContain("plainInline(");
+
+    for (const path of ["site/content/eval.md", "skills/pelen-eval/SKILL.md"]) {
+      const source = readFileSync(resolve(repoRoot, path), "utf8");
+      expect(source, path).toContain("headingLevel");
+      expect(source, path).toMatch(/first dataset[^.]*has at least one run/i);
+    }
+  });
+
   it("describes all public UI components with importable usage examples", () => {
     expect(components.map((component) => component.slug)).toEqual(slugs);
     for (const component of components) {

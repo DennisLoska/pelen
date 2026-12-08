@@ -1,7 +1,7 @@
 import { PageHeader } from "pelen/ui";
 import { Show, type JSX } from "solid-js";
 import { CopyMarkdownButton } from "./copy-markdown-button";
-import { DocProse, plainInline, splitDoc } from "./doc-prose";
+import { DocProse, InlineMarkdown, splitDoc } from "./doc-prose";
 
 export interface DocPageProps {
   /** Raw Markdown of the page (title + summary feed the header). */
@@ -27,8 +27,12 @@ export function DocPage(props: DocPageProps): JSX.Element {
         </Show>
         <PageHeader
           class="items-start gap-4 [&_h1]:text-3xl [&_h1]:font-bold [&_h1]:tracking-tight md:[&_h1]:text-4xl"
-          title={doc().title}
-          description={<span class="text-base leading-relaxed">{plainInline(doc().summary)}</span>}
+          title={<InlineMarkdown markdown={doc().title} />}
+          description={
+            doc().summary ? (
+              <InlineMarkdown markdown={doc().summary} class="text-base leading-relaxed" />
+            ) : undefined
+          }
           actions={
             <div class="flex flex-wrap items-center gap-2">
               {props.actions}
