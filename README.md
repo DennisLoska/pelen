@@ -1,6 +1,6 @@
 # pelen
 
-> Opinionated full-stack TypeScript + SolidJS kit for AI-enabled web applications: quota-aware LLM routing, accessible themes, streaming chat protocol + server handler, SolidJS UI primitives, and packaged agent skills.
+> Opinionated full-stack TypeScript + SolidJS kit for AI-enabled web applications: quota-aware LLM routing, accessible themes, streaming chat protocol + server handler, multimodal evaluation (`pelen/eval`), hardware telemetry (`pelen/system`), typed tRPC v11 + Zod v4 RPC (`pelen/rpc`), SolidJS UI primitives, and packaged agent skills.
 
 [![npm version](https://img.shields.io/npm/v/pelen)](https://www.npmjs.com/package/pelen)
 [![license](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
@@ -40,7 +40,7 @@ Server-only (Node/Bun), React, and plain CSS consumers do **not** need `solid-js
 
 ## Entry Points
 
-`pelen` publishes 11 TypeScript/ESM Entry Points (plus 3 CSS subpaths):
+`pelen` publishes 13 TypeScript/ESM Entry Points (plus 3 CSS subpaths):
 
 | Specifier | Purpose | Peer Requirements |
 | --- | --- | --- |
@@ -52,9 +52,11 @@ Server-only (Node/Bun), React, and plain CSS consumers do **not** need `solid-js
 | `pelen/chat/server` | Fetch-standard `createChatHandler`, `createChatSessionsHandler`, `createAiSettingsHandler`, `createSSEResponse`, transport-agnostic `createChatEngine` / `createAiSettingsService`, `memorySessionStore`, `createHonoChatRoute` | None (Node / Bun / Fetch server) |
 | `pelen/system` | Isomorphic system telemetry types, formatters, rolling history (`createTelemetryHistory`), `fetchSystemSnapshot`, `sseSystemTelemetryClient` | None |
 | `pelen/system/server` | Host telemetry probe (`createNativeSystemProbe`), sampler (`createSystemSampler`), and Fetch-standard HTTP/SSE handlers (`createSystemHandler`, `createSystemSSEHandler`) | None (Node / Bun server) |
-| `pelen/rpc` | Isomorphic Zod v4 protocol schemas, typed tRPC client factory (`createPelenClient`), and tRPC adapters (`trpcChatTransport`, `trpcAiSettingsClient`, `trpcSystemTelemetryClient`, `zodStructuredSchema`) | `zod@^4`, `@trpc/client@^11` |
-| `pelen/rpc/server` | tRPC v11 router factories (`createPelenTrpc`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, `createSystemTrpcRouter`, `createPelenRouter`), `zodChatTool`, Fetch/Hono adapters (`createPelenFetchHandler`, `createHonoTrpcRoute`) | `zod@^4`, `@trpc/server@^11` |
-| `pelen/ui` | SolidJS + `@kobalte/core` UI primitives, icons, media/data/system cards, `<AppShell>`, `<ChatLauncher>`, `<ChatSidebar>`, `<ChatPanel>`, `<AiSettingsPanel>` | `solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority` |
+| `pelen/eval` | Isomorphic evaluation domain types, artifact URL sanitizer (`safeArtifactUrl`), SSE protocol/parser/encoder, pure `reduceEvalRun` reducer, Wilson CI & concordance statistics, baseline comparison, JSONL codec, and Fetch/SSE `createEvalClient` | None |
+| `pelen/eval/server` | Server-side evaluation stores (`memoryEvalStore`, `fileEvalStore`), deterministic/LLM/VLM/panel scorers, concurrent run engine (`createEvalEngine`), ingestion adapters, Eval Copilot tools, and Fetch-standard HTTP/SSE handlers (`createEvalHandler`, `createEvalSSEHandler`) | None (Node / Bun / Fetch server) |
+| `pelen/rpc` | Isomorphic Zod v4 protocol schemas, typed tRPC client factory (`createPelenClient`), and tRPC adapters (`trpcChatTransport`, `trpcAiSettingsClient`, `trpcSystemTelemetryClient`, `trpcEvalClient`, `zodStructuredSchema`) | `zod@^4`, `@trpc/client@^11` |
+| `pelen/rpc/server` | tRPC v11 router factories (`createPelenTrpc`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, `createSystemTrpcRouter`, `createEvalTrpcRouter`, `createPelenRouter`), `zodChatTool`, Fetch/Hono adapters (`createPelenFetchHandler`, `createHonoTrpcRoute`) | `zod@^4`, `@trpc/server@^11` |
+| `pelen/ui` | SolidJS + `@kobalte/core` UI primitives, icons, media/data/system cards, `<AppShell>`, `<ChatLauncher>`, `<ChatSidebar>`, `<ChatPanel>`, `<AiSettingsPanel>`, `<EvalLab>` | `solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority` |
 | `pelen/ui/tailwind.css` | `@source` directive scanning compiled `pelen/ui` utility classes | Tailwind CSS v4 |
 | `pelen/skills` | Packaged Agent Skills (`PELEN_SKILLS`, `listSkills()`, `getSkill()`) | None |
 
@@ -225,7 +227,7 @@ const customHtml = `<script>${themeInlineScript({
 
 ## Agent Skills
 
-`pelen` ships five structured Agent Skills (`pelen`, `pelen-themes`, `pelen-ai`, `pelen-chat`, `pelen-ui`) under `skills/` and exports them via `pelen/skills`:
+`pelen` ships six structured Agent Skills (`pelen`, `pelen-themes`, `pelen-ai`, `pelen-chat`, `pelen-ui`, `pelen-eval`) under `skills/` and exports them via `pelen/skills`:
 
 ```bash
 mkdir -p .agents/skills
@@ -238,7 +240,7 @@ Programmatic inspection:
 import { getSkill, listSkills } from "pelen/skills";
 
 console.log(listSkills().map((s) => s.name));
-// ["pelen", "pelen-themes", "pelen-ai", "pelen-chat", "pelen-ui"]
+// ["pelen", "pelen-themes", "pelen-ai", "pelen-chat", "pelen-ui", "pelen-eval"]
 
 const uiSkill = getSkill("pelen-ui");
 ```
@@ -273,7 +275,7 @@ Requirements: Node.js `>= 22.13.0` (and optionally Bun for Bun runtime checks).
 npm run typecheck      # TypeScript check across library and site
 npm run lint           # ESLint across library, tests, site, and demo
 npm run test           # Build + full Vitest suite (node + jsdom/Solid projects)
-npm run build          # Build dist/ (ai, themes, chat, system, rpc, ui, skills)
+npm run build          # Build dist/ (ai, themes, chat, system, eval, rpc, ui, skills)
 npm run verify:package # Pack tarball and verify server-only (Node/Bun), React/plain, Solid/TW4, and site
 npm run site:build     # Build the GitHub Pages docs site (including llms.txt, llms-full.txt, skills)
 npm run demo           # Run the local evaluation baseline (demo/ with its own demo/package.json)

@@ -5,12 +5,17 @@ on:
     tags:
       - v*
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: write
+  id-token: write
 
 jobs:
   release:
-    name: Package and publish release assets
+    name: Package and publish release
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -21,36 +26,128 @@ jobs:
         with:
           node-version: 24
           cache: npm
+          registry-url: https://registry.npmjs.org
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Assert tag matches package.json version
-        run: >-
-          node --input-type=module -e "import { readFileSync } from 'node:fs';
-          const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
-          const expected = 'v' + version;
-          if (process.env.GITHUB_REF_NAME !== expected) {
-          console.error('Tag ' + process.env.GITHUB_REF_NAME + ' does not match ' + expected);
-          process.exit(1);
-          }"
+      - name: Validate release tag and version metadata
+        id: release_meta
+        run: |
+          npm run version:check
+          node --input-type=module -e '
+            import { appendFileSync, readFileSync } from "node:fs";
+            const { version } = JSON.parse(readFileSync("package.json", "utf8"));
+            const semverRe = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+            const match = typeof version === "string" ? semverRe.exec(version) : null;
+            if (!match) {
+              console.error(`Invalid SemVer version in package.json: ${String(version)}`);
+              process.exit(1);
+            }
+            const expectedTag = `v${version}`;
+            if (process.env.GITHUB_REF_NAME !== expectedTag) {
+              console.error(`Tag ${process.env.GITHUB_REF_NAME} does not match ${expectedTag}`);
+              process.exit(1);
+            }
+            const prerelease = match[1] ?? "";
+            const isPrerelease = prerelease.length > 0;
+            let distTag = "latest";
+            if (isPrerelease) {
+              const firstId = prerelease.split(".")[0]?.toLowerCase() ?? "";
+              distTag = /^[a-z]+$/.test(firstId) && firstId !== "latest" ? firstId : "next";
+            }
+            const out = process.env.GITHUB_OUTPUT;
+            if (!out) {
+              console.error("GITHUB_OUTPUT is not set");
+              process.exit(1);
+            }
+            appendFileSync(
+              out,
+              `version=${version}\ndist_tag=${distTag}\nis_prerelease=${isPrerelease ? "true" : "false"}\n`,
+            );
+            console.log(`Release metadata: version=${version} dist_tag=${distTag} is_prerelease=${isPrerelease}`);
+          '
 
-      - name: Verify publishable package
-        run: npm run verify:package
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build
+        run: npm run build
+
+      - name: Check theme CSS synchronization
+        run: npm run build:check-themes
+
+      - name: Run full test suite
+        run: npm run test
+
+      - name: Run Bun test suite
+        run: bun --bun run test:bun
+
+      - name: Verify publishable package (Node + Bun)
+        run: npm run verify:package -- --bun
+
+      - name: Ensure npm >= 11.5.1 for OIDC Trusted Publishing
+        run: |
+          CURRENT_NPM=$(npm --version)
+          if node --input-type=module -e '
+            const [maj = 0, min = 0, pat = 0] = process.argv[1].split("-")[0].split(".").map(Number);
+            const ok = maj > 11 || (maj === 11 && (min > 5 || (min === 5 && pat >= 1)));
+            process.exit(ok ? 0 : 1);
+          ' "$CURRENT_NPM"; then
+            echo "npm ${CURRENT_NPM} satisfies >= 11.5.1 for OIDC Trusted Publishing."
+          else
+            echo "Upgrading npm from ${CURRENT_NPM} to npm@11 for OIDC Trusted Publishing..."
+            npm install -g npm@11
+            npm --version
+          fi
+
+      - name: Publish package to npm
+        env:
+          VERSION: ${{ steps.release_meta.outputs.version }}
+          DIST_TAG: ${{ steps.release_meta.outputs.dist_tag }}
+        run: |
+          if npm view "pelen@${VERSION}" version >/dev/null 2>&1; then
+            echo "pelen@${VERSION} is already published on npm; skipping npm publish."
+          else
+            npm publish --provenance --access public --tag "$DIST_TAG" --ignore-scripts
+          fi
 
       - name: Pack tarball
         run: npm pack
 
       - name: Prepare theme CSS assets and checksums
+        env:
+          VERSION: ${{ steps.release_meta.outputs.version }}
         run: |
-          V=$(node --input-type=module -e "import { readFileSync } from 'node:fs'; console.log(JSON.parse(readFileSync('package.json', 'utf8')).version)")
-          cp dist/themes/themes.css "pelen-themes-$V.css"
+          cp dist/themes/themes.css "pelen-themes-${VERSION}.css"
           cp dist/themes/themes.css pelen-themes.css
-          sha256sum "pelen-$V.tgz" "pelen-themes-$V.css" pelen-themes.css > SHA256SUMS
+          sha256sum "pelen-${VERSION}.tgz" "pelen-themes-${VERSION}.css" pelen-themes.css > SHA256SUMS
 
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release_meta.outputs.version }}
+          IS_PRERELEASE: ${{ steps.release_meta.outputs.is_prerelease }}
         run: |
-          V=$(node --input-type=module -e "import { readFileSync } from 'node:fs'; console.log(JSON.parse(readFileSync('package.json', 'utf8')).version)")
-          gh release create "$GITHUB_REF_NAME" "pelen-$V.tgz" "pelen-themes-$V.css" pelen-themes.css SHA256SUMS --title "pelen $GITHUB_REF_NAME" --generate-notes
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "GitHub Release ${GITHUB_REF_NAME} already exists; skipping gh release create."
+          else
+            EXTRA_ARGS=()
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              EXTRA_ARGS+=(--prerelease)
+            fi
+            gh release create "$GITHUB_REF_NAME" \
+              "pelen-${VERSION}.tgz" \
+              "pelen-themes-${VERSION}.css" \
+              pelen-themes.css \
+              SHA256SUMS \
+              --title "pelen $GITHUB_REF_NAME" \
+              --generate-notes \
+              ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
+          fi

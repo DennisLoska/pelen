@@ -1,6 +1,6 @@
 {
   "name": "pelen",
-  "version": "0.2.0",
+  "version": "0.1.0",
   "description": "Opinionated full-stack TypeScript + SolidJS kit for AI web apps: quota-aware LLM router, Omarchy themes, streaming chat, and UI.",
   "license": "MIT",
   "author": "Dennis Loska",
@@ -27,7 +27,14 @@
     "themes",
     "omarchy",
     "chat",
-    "sse"
+    "sse",
+    "eval",
+    "evaluation",
+    "trpc",
+    "zod",
+    "telemetry",
+    "agents",
+    "skills"
   ],
   "type": "module",
   "sideEffects": [
@@ -117,9 +124,11 @@
     "skills:write": "node scripts/build-skills.mjs --write",
     "build:check-themes": "node scripts/build-themes.mjs --check",
     "verify:package": "npm run build && node scripts/verify-package.mjs",
+    "version:check": "node scripts/sync-version.mjs --check",
+    "version": "node scripts/sync-version.mjs && git add src/ai/providers/opencode-go.ts",
     "site:dev": "node scripts/extract-api.mjs && vite site",
     "site:build": "node scripts/extract-api.mjs && vite build site && node scripts/site-postbuild.mjs",
-    "prepublishOnly": "npm run typecheck && npm run lint && npm run test && npm run build && npm run verify:package",
+    "prepublishOnly": "npm run version:check && npm run typecheck && npm run lint && npm run test && npm run build && npm run verify:package",
     "demo": "npm run build && npm --prefix demo install && npm --prefix demo run dev"
   },
   "dependencies": {

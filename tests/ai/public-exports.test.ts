@@ -20,7 +20,7 @@ describe("pelen/ai public exports", () => {
     expect(typeof ai.pelen).toBe("function");
     expect(typeof ai.createRouter).toBe("function");
     expect(ai.PELEN_VERSION).toBe(pkg.version);
-    expect(pkg.version).toBe("0.2.0");
+    expect(pkg.version).toMatch(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
     expect(pkg.name).toBe("pelen");
     expect(ai.PELEN_USER_AGENT).toBe(`Pelen/${pkg.version}`);
 

@@ -213,26 +213,58 @@ describe("release and documentation workflows", () => {
     expect(script).not.toContain(".cmd");
   });
 
-  it("packages and publishes release assets for version tags", () => {
+  it("packages and publishes npm and GitHub release assets for version tags", () => {
     const release = readWorkflow(".github/workflows/release.yml");
 
     expect(release.on?.push?.tags).toContain("v*");
+    expect(release.concurrency).toEqual({
+      group: "release-${{ github.ref }}",
+      "cancel-in-progress": false,
+    });
     expect(release.permissions?.contents).toBe("write");
+    expect(release.permissions?.["id-token"]).toBe("write");
 
     const releaseJob = release.jobs?.release;
     expect(releaseJob, "expected a release job").toBeDefined();
     const releaseSteps = releaseJob?.steps ?? [];
 
+    const setupNodeStep = releaseSteps.find((step) => step.uses?.startsWith("actions/setup-node"));
+    expect(setupNodeStep?.with?.["node-version"]).toBe(24);
+    expect(setupNodeStep?.with?.["registry-url"]).toBe("https://registry.npmjs.org");
+
+    const setupBunIdx = releaseSteps.findIndex((step) =>
+      Boolean(step.uses?.startsWith("oven-sh/setup-bun")),
+    );
     const ciIdx = releaseSteps.findIndex((step) => step.run?.trim() === "npm ci");
     const tagIdx = releaseSteps.findIndex((step) =>
       Boolean(
         step.run?.includes("GITHUB_REF_NAME") &&
           step.run?.includes("package.json") &&
+          step.run?.includes("npm run version:check") &&
           !step.run?.includes("gh release create"),
       ),
     );
+    const typecheckIdx = releaseSteps.findIndex((step) => step.run?.trim() === "npm run typecheck");
+    const lintIdx = releaseSteps.findIndex((step) => step.run?.trim() === "npm run lint");
+    const buildIdx = releaseSteps.findIndex((step) => step.run?.trim() === "npm run build");
+    const themesIdx = releaseSteps.findIndex(
+      (step) => step.run?.trim() === "npm run build:check-themes",
+    );
+    const testIdx = releaseSteps.findIndex((step) => step.run?.trim() === "npm run test");
+    const bunTestIdx = releaseSteps.findIndex(
+      (step) => step.run?.trim() === "bun --bun run test:bun",
+    );
     const verifyIdx = releaseSteps.findIndex(
-      (step) => step.run?.trim() === "npm run verify:package",
+      (step) => step.run?.trim() === "npm run verify:package -- --bun",
+    );
+    const npmVersionIdx = releaseSteps.findIndex((step) =>
+      Boolean(step.run?.includes("11.5.1") || (step.run?.includes("npm@11") && step.run?.includes("npm --version"))),
+    );
+    const publishIdx = releaseSteps.findIndex((step) =>
+      Boolean(
+        step.run?.includes("npm view") &&
+          step.run?.includes("npm publish --provenance --access public"),
+      ),
     );
     const packIdx = releaseSteps.findIndex((step) => step.run?.trim() === "npm pack");
     const assetsIdx = releaseSteps.findIndex((step) =>
@@ -246,26 +278,46 @@ describe("release and documentation workflows", () => {
     );
     const releaseIdx = releaseSteps.findIndex((step) =>
       Boolean(
-        step.run?.includes("gh release create") &&
+        step.run?.includes("gh release view") &&
+          step.run?.includes("gh release create") &&
+          step.run?.includes("--prerelease") &&
           step.run?.includes("pelen-themes.css") &&
           step.run?.includes("SHA256SUMS"),
       ),
     );
 
-    expect(ciIdx, "expected npm ci in release job").toBeGreaterThanOrEqual(0);
+    expect(setupBunIdx, "expected oven-sh/setup-bun in release job").toBeGreaterThanOrEqual(0);
+    expect(ciIdx, "expected npm ci in release job").toBeGreaterThan(setupBunIdx);
     expect(
       tagIdx,
-      "expected tag/version check referencing GITHUB_REF_NAME and package.json after npm ci",
+      "expected tag/version check referencing GITHUB_REF_NAME, package.json, and npm run version:check after npm ci",
     ).toBeGreaterThan(ciIdx);
-    expect(verifyIdx, "expected npm run verify:package after tag check").toBeGreaterThan(tagIdx);
-    expect(packIdx, "expected npm pack after npm run verify:package").toBeGreaterThan(verifyIdx);
+    expect(typecheckIdx, "expected npm run typecheck after tag check").toBeGreaterThan(tagIdx);
+    expect(lintIdx, "expected npm run lint after typecheck").toBeGreaterThan(typecheckIdx);
+    expect(buildIdx, "expected npm run build after lint").toBeGreaterThan(lintIdx);
+    expect(themesIdx, "expected npm run build:check-themes after build").toBeGreaterThan(buildIdx);
+    expect(testIdx, "expected npm run test after theme check").toBeGreaterThan(themesIdx);
+    expect(bunTestIdx, "expected bun --bun run test:bun after npm run test").toBeGreaterThan(testIdx);
+    expect(
+      verifyIdx,
+      "expected npm run verify:package -- --bun after bun tests",
+    ).toBeGreaterThan(bunTestIdx);
+    expect(
+      npmVersionIdx,
+      "expected npm >= 11.5.1 check before npm publish",
+    ).toBeGreaterThan(verifyIdx);
+    expect(
+      publishIdx,
+      "expected idempotent npm publish with provenance after npm version check",
+    ).toBeGreaterThan(npmVersionIdx);
+    expect(packIdx, "expected npm pack after npm publish").toBeGreaterThan(publishIdx);
     expect(
       assetsIdx,
       "expected asset prep copying pelen-themes.css and creating SHA256SUMS after npm pack",
     ).toBeGreaterThan(packIdx);
     expect(
       releaseIdx,
-      "expected gh release create with release assets after asset prep",
+      "expected idempotent gh release create with release assets after asset prep",
     ).toBeGreaterThan(assetsIdx);
   });
 
@@ -279,9 +331,18 @@ describe("release and documentation workflows", () => {
       "pelen/themes/tailwind.css",
       "pelen/chat",
       "pelen/chat/server",
+      "pelen/system",
+      "pelen/system/server",
+      "pelen/eval",
+      "pelen/eval/server",
+      "pelen/rpc",
+      "pelen/rpc/server",
       "pelen/ui",
       "pelen/ui/tailwind.css",
       "pelen/skills",
+      "pelen-eval",
+      "createEvalTrpcRouter",
+      "<EvalLab>",
       "npm install pelen",
       '@import "pelen/themes/tailwind.css"',
       "THEME_INLINE_SCRIPT",
