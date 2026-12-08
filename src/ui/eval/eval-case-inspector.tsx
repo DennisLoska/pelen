@@ -15,6 +15,7 @@ import { Button } from "../primitives/button.js";
 import { Card, CardContent, CardHeader, CardTitle } from "../primitives/card.js";
 import { EmptyState } from "../primitives/empty-state.js";
 import { EvalArtifactPreview } from "./eval-artifact-preview.js";
+import { formatLatency } from "./eval-format.js";
 import { EvalHumanReviewForm } from "./eval-human-review-form.js";
 
 /** Props for {@link EvalCaseInspector}. */
@@ -66,8 +67,11 @@ function ScorerBreakdownRow(props: { scorer: EvalScorerResult }): JSX.Element {
 
   return (
     <div
+      data-eval-scorer-row
+      data-scorer-id={props.scorer.scorerId}
       class={cn(
-        "flex flex-col gap-2 rounded-lg border p-3",
+        "flex flex-col gap-2 rounded-lg border",
+        props.scorer.passed ? "p-2.5" : "p-3",
         isHardFailure()
           ? "border-destructive/50 bg-destructive/5"
           : "border-border bg-muted/25",
@@ -105,8 +109,8 @@ function ScorerBreakdownRow(props: { scorer: EvalScorerResult }): JSX.Element {
               {`Agreement ${Math.round(props.scorer.panelAgreement! * 100)}%`}
             </Badge>
           </Show>
-          <span class="font-mono text-xs text-muted-foreground tabular-nums">
-            {`${Math.round(props.scorer.latencyMs)} ms`}
+          <span class="whitespace-nowrap font-mono text-xs text-muted-foreground tabular-nums">
+            {formatLatency(props.scorer.latencyMs)}
           </span>
           <Badge
             variant={props.scorer.passed ? "success" : "destructive"}
@@ -118,7 +122,15 @@ function ScorerBreakdownRow(props: { scorer: EvalScorerResult }): JSX.Element {
       </div>
 
       <Show when={props.scorer.reason}>
-        <p class="text-xs leading-relaxed text-muted-foreground">{props.scorer.reason}</p>
+        <p
+          class={cn(
+            "text-xs leading-relaxed text-muted-foreground",
+            props.scorer.passed && "line-clamp-2",
+          )}
+          title={props.scorer.passed ? props.scorer.reason : undefined}
+        >
+          {props.scorer.reason}
+        </p>
       </Show>
 
       <Show when={props.scorer.panelVotes && props.scorer.panelVotes.length > 0}>
@@ -178,6 +190,27 @@ export function EvalCaseInspector(props: EvalCaseInspectorProps): JSX.Element {
     props.evalCase?.input.variables ? Object.entries(props.evalCase.input.variables) : [],
   );
 
+  const sortedScorers = createMemo<EvalScorerResult[]>(() => {
+    const rank = (s: EvalScorerResult): number => (s.passed ? 2 : s.hardFail ? 0 : 1);
+    return (props.result?.scorerResults ?? [])
+      .map((scorer, index) => ({ scorer, index }))
+      .sort((a, b) => rank(a.scorer) - rank(b.scorer) || a.index - b.index)
+      .map((entry) => entry.scorer);
+  });
+  const failedScorers = createMemo(() => sortedScorers().filter((s) => !s.passed));
+  const passedCount = createMemo(() => sortedScorers().length - failedScorers().length);
+  const tokenCount = createMemo<number | undefined>(() => {
+    const out = props.result?.output;
+    if (!out || (out.inputTokens === undefined && out.outputTokens === undefined)) return undefined;
+    return (out.inputTokens ?? 0) + (out.outputTokens ?? 0);
+  });
+  const costLabel = createMemo<string | undefined>(() => {
+    const cost = props.result?.output?.costUsd;
+    if (cost === undefined || !Number.isFinite(cost)) return undefined;
+    if (cost <= 0 && tokenCount() !== undefined) return undefined;
+    return formatCostUsd(cost);
+  });
+
   return (
     <Show
       when={hasContent()}
@@ -189,63 +222,92 @@ export function EvalCaseInspector(props: EvalCaseInspectorProps): JSX.Element {
         />
       }
     >
-      <div class={cn("flex flex-col gap-4", props.class)}>
+      <div class={cn("@container flex flex-col gap-4", props.class)}>
         {/* Case header */}
-        <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-card-foreground shadow-xs">
-          <div class="flex min-w-0 flex-wrap items-center gap-2">
-            <h3 class="truncate font-mono text-sm font-semibold text-foreground">{displayId()}</h3>
-            <Show when={props.result}>
-              {(res) => (
-                <>
-                  <Badge variant={statusBadgeVariant(res().status)}>{res().status}</Badge>
-                  <Badge variant="secondary" class="font-mono tabular-nums">
-                    {`Score ${res().score.toFixed(2)}`}
-                  </Badge>
-                  <Badge variant="outline" class="font-mono tabular-nums">
-                    {`${Math.round(res().latencyMs)} ms`}
-                  </Badge>
-                  <Show when={formatCostUsd(res().output?.costUsd)}>
-                    {(cost) => (
-                      <Badge variant="outline" class="font-mono tabular-nums">
-                        {cost()}
-                      </Badge>
-                    )}
-                  </Show>
-                </>
-              )}
-            </Show>
-            <Show when={props.evalCase?.tags && props.evalCase.tags.length > 0}>
-              <For each={props.evalCase?.tags}>
-                {(tag) => (
-                  <Badge variant="outline" class="text-[11px]">
-                    {tag}
+        <div
+          data-eval-case-header
+          class="flex flex-col gap-2 rounded-xl border border-border bg-card px-4 py-3 text-card-foreground shadow-xs"
+        >
+          <div class="flex items-center justify-between gap-3">
+            <div class="flex min-w-0 items-center gap-2">
+              <h3 class="truncate font-mono text-sm font-semibold text-foreground" title={displayId()}>
+                {displayId()}
+              </h3>
+              <Show when={props.result}>
+                {(res) => (
+                  <Badge variant={statusBadgeVariant(res().status)} class="shrink-0">
+                    {res().status}
                   </Badge>
                 )}
-              </For>
+              </Show>
+            </div>
+            <Show when={props.onDiagnose && props.result}>
+              <Button
+                variant="secondary"
+                size="sm"
+                class="shrink-0"
+                onClick={() => {
+                  if (props.result) props.onDiagnose?.(props.result);
+                }}
+              >
+                <IconSparkles size={14} />
+                <span>Diagnose failure</span>
+              </Button>
             </Show>
           </div>
 
-          <Show when={props.onDiagnose && props.result}>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                if (props.result) {
-                  props.onDiagnose?.(props.result);
-                }
-              }}
-            >
-              <IconSparkles size={14} />
-              <span>Diagnose failure</span>
-            </Button>
-          </Show>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <Show when={props.result}>
+              {(res) => (
+                <>
+                  <Badge variant="secondary" class="font-mono tabular-nums">
+                    {`Score ${res().score.toFixed(2)}`}
+                  </Badge>
+                  <Badge variant="outline" class="whitespace-nowrap font-mono tabular-nums">
+                    {formatLatency(res().latencyMs)}
+                  </Badge>
+                </>
+              )}
+            </Show>
+            <Show when={costLabel()}>
+              {(cost) => (
+                <Badge variant="outline" class="font-mono tabular-nums">
+                  {cost()}
+                </Badge>
+              )}
+            </Show>
+            <Show when={tokenCount() !== undefined}>
+              <Badge variant="outline" class="whitespace-nowrap font-mono tabular-nums">
+                {`${tokenCount()!.toLocaleString("en-US")} tok`}
+              </Badge>
+            </Show>
+            <For each={failedScorers().slice(0, 3)}>
+              {(scorer) => (
+                <Badge variant="outline" class="border-destructive/50 text-[11px] text-destructive">
+                  {scorer.scorerName}
+                </Badge>
+              )}
+            </For>
+            <Show when={failedScorers().length > 3}>
+              <Badge variant="outline" class="border-destructive/50 text-[11px] text-destructive">
+                {`+${failedScorers().length - 3}`}
+              </Badge>
+            </Show>
+            <For each={props.evalCase?.tags ?? []}>
+              {(tag) => (
+                <Badge variant="outline" class="text-[11px]">
+                  {tag}
+                </Badge>
+              )}
+            </For>
+          </div>
         </div>
 
         {/* Input & Expected Reference */}
-        <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div class="grid grid-cols-1 gap-4 @3xl:grid-cols-2">
           <Show when={props.evalCase}>
             {(evalCase) => (
-              <Card>
+              <Card class="min-w-0">
                 <CardHeader class="p-4 pb-2">
                   <CardTitle class="text-sm">Input</CardTitle>
                 </CardHeader>
@@ -331,7 +393,7 @@ export function EvalCaseInspector(props: EvalCaseInspectorProps): JSX.Element {
 
           <Show when={props.result}>
             {(res) => (
-              <Card>
+              <Card class="min-w-0">
                 <CardHeader class="p-4 pb-2">
                   <div class="flex items-center justify-between gap-2">
                     <CardTitle class="text-sm">Actual Output</CardTitle>
@@ -427,7 +489,7 @@ export function EvalCaseInspector(props: EvalCaseInspectorProps): JSX.Element {
                       }
                     >
                       <Badge variant="outline" class="font-mono tabular-nums">
-                        {`Max latency: ${Math.round(expected().maxLatencyMs!)} ms`}
+                        {`Max latency: ${formatLatency(expected().maxLatencyMs)}`}
                       </Badge>
                     </Show>
                     <Show when={formatCostUsd(expected().maxCostUsd)}>
@@ -539,13 +601,24 @@ export function EvalCaseInspector(props: EvalCaseInspectorProps): JSX.Element {
         {/* Scorer Breakdown */}
         <Show when={props.result && props.result.scorerResults.length > 0}>
           <Card>
-            <CardHeader class="p-4 pb-2">
+            <CardHeader class="flex flex-row flex-wrap items-center justify-between gap-2 p-4 pb-2">
               <CardTitle class="text-sm">Scorer Breakdown</CardTitle>
+              <div class="flex items-center gap-1.5">
+                <Show when={failedScorers().length > 0}>
+                  <Badge variant="destructive" class="text-[10px]">
+                    {`${failedScorers().length} failed`}
+                  </Badge>
+                </Show>
+                <Badge
+                  variant={failedScorers().length > 0 ? "secondary" : "success"}
+                  class="text-[10px]"
+                >
+                  {`${passedCount()} passed`}
+                </Badge>
+              </div>
             </CardHeader>
             <CardContent class="flex flex-col gap-2.5 p-4 pt-2">
-              <For each={props.result?.scorerResults}>
-                {(scorer) => <ScorerBreakdownRow scorer={scorer} />}
-              </For>
+              <For each={sortedScorers()}>{(scorer) => <ScorerBreakdownRow scorer={scorer} />}</For>
             </CardContent>
           </Card>
         </Show>

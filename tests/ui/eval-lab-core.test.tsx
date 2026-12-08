@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
 import { createRoot, createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -1093,6 +1093,102 @@ describe("EvalHumanReviewForm", () => {
 });
 
 describe("EvalCaseInspector", () => {
+  type ScorerRow = EvalCaseResult["scorerResults"][number];
+  const scorerRow = (scorerId: string, scorerName: string, passed: boolean, hardFail: boolean): ScorerRow => ({
+    scorerId, scorerName, kind: "guardrail_compliance", score: passed ? 1 : 0,
+    passed, hardFail, reason: `${scorerName} reason`, latencyMs: 12,
+  });
+  const TRIAGE_RESULT: EvalCaseResult = {
+    ...SAMPLE_CASE_RESULT,
+    externalId: "support-triage:refund-001",
+    latencyMs: 12360,
+    output: { text: "Refund issued.", latencyMs: 12360, inputTokens: 1200, outputTokens: 345, costUsd: 0 },
+    scorerResults: [
+      scorerRow("sc-pass-a", "Tone Check", true, false),
+      scorerRow("sc-soft-1", "Policy Citation", false, false),
+      scorerRow("sc-hard", "Refund Policy Gate", false, true),
+      scorerRow("sc-soft-2", "Answer Relevance", false, false),
+      scorerRow("sc-soft-3", "Empathy Rubric", false, false),
+      scorerRow("sc-pass-b", "JSON Schema", true, true),
+    ],
+  };
+
+  it("renders a two-row header with single-line latency, token badge, failed-scorer pills, and a container-query Input/Output grid", () => {
+    const { container } = render(() => (
+      <EvalCaseInspector evalCase={SAMPLE_CASES_MUSIC[0]} result={TRIAGE_RESULT} onDiagnose={() => undefined} />
+    ));
+
+    expect(container.firstElementChild).toHaveClass("@container");
+
+    const header = container.querySelector<HTMLElement>("[data-eval-case-header]");
+    expect(header).not.toBeNull();
+    const heading = within(header!).getByRole("heading", { level: 3 });
+    expect(heading).toHaveTextContent("support-triage:refund-001");
+    expect(heading).toHaveAttribute("title", "support-triage:refund-001");
+    expect(heading).toHaveClass("truncate");
+    expect(within(header!).getByRole("button", { name: /diagnose failure/i })).toHaveClass("shrink-0");
+
+    expect(within(header!).getByText("12.4 s")).toHaveClass("whitespace-nowrap");
+    expect(header!.textContent).not.toContain("12360");
+    expect(within(header!).getByText("1,545 tok")).toBeInTheDocument();
+    expect(header!.textContent).not.toContain("$0");
+
+    // Failure-first: hard fail, then soft fails in original order; 3 pills + overflow.
+    expect(within(header!).getByText("Refund Policy Gate")).toBeInTheDocument();
+    expect(within(header!).getByText("Policy Citation")).toBeInTheDocument();
+    expect(within(header!).getByText("Answer Relevance")).toBeInTheDocument();
+    expect(within(header!).queryByText("Empathy Rubric")).toBeNull();
+    expect(within(header!).getByText("+1")).toBeInTheDocument();
+    expect(within(header!).queryByText("Tone Check")).toBeNull();
+
+    const grid = screen.getByText("Input").closest("div.grid");
+    expect(grid).toHaveClass("grid-cols-1", "@3xl:grid-cols-2");
+    expect(grid).not.toHaveClass("lg:grid-cols-2");
+    for (const card of Array.from(grid!.children)) {
+      expect(card).toHaveClass("min-w-0");
+    }
+  });
+
+  it("shows a cost badge instead of tokens when no token usage is recorded", () => {
+    const { container } = render(() => (
+      <EvalCaseInspector
+        result={{ ...TRIAGE_RESULT, output: { text: "ok", latencyMs: 120, costUsd: 0.05 }, latencyMs: 120 }}
+      />
+    ));
+    const header = container.querySelector<HTMLElement>("[data-eval-case-header]")!;
+    expect(within(header).getByText("$0.050")).toBeInTheDocument();
+    expect(header.textContent).not.toContain("tok");
+    expect(within(header).getByText("120 ms")).toBeInTheDocument();
+  });
+
+  it("sorts Scorer Breakdown failure-first with failed/passed summary badges and compact passed rows", () => {
+    const { container } = render(() => <EvalCaseInspector result={TRIAGE_RESULT} />);
+
+    const rows = Array.from(container.querySelectorAll<HTMLElement>("[data-eval-scorer-row]"));
+    expect(rows.map((row) => row.getAttribute("data-scorer-id"))).toEqual([
+      "sc-hard", "sc-soft-1", "sc-soft-2", "sc-soft-3", "sc-pass-a", "sc-pass-b",
+    ]);
+
+    const breakdownHeader = screen.getByText("Scorer Breakdown").parentElement as HTMLElement;
+    expect(within(breakdownHeader).getByText("4 failed")).toBeInTheDocument();
+    expect(within(breakdownHeader).getByText("2 passed")).toBeInTheDocument();
+
+    expect(rows[0]).toHaveClass("p-3");
+    expect(within(rows[0]!).getByText("Refund Policy Gate reason")).not.toHaveClass("line-clamp-2");
+    expect(rows[4]).toHaveClass("p-2.5");
+    expect(within(rows[4]!).getByText("Tone Check reason")).toHaveClass("line-clamp-2");
+  });
+
+  it("omits the failed summary badge when every scorer passed", () => {
+    render(() => (
+      <EvalCaseInspector
+        result={{ ...TRIAGE_RESULT, status: "passed", hardFailed: false, scorerResults: [scorerRow("sc-a", "Tone Check", true, false)] }}
+      />
+    ));
+    const breakdownHeader = screen.getByText("Scorer Breakdown").parentElement as HTMLElement;
+    expect(within(breakdownHeader).queryByText(/failed/)).toBeNull();
+    expect(within(breakdownHeader).getByText("1 passed")).toBeInTheDocument();
+  });
   it("displays input, actual output + artifacts, expected reference, scorer breakdown with hard-fail & panel spread badges, embedded review form, and Diagnose failure action", async () => {
     const user = userEvent.setup();
     const onSubmitReview = vi.fn<(input: EvalHumanReviewInput) => Promise<void>>(
@@ -1128,8 +1224,8 @@ describe("EvalCaseInspector", () => {
     ).toBeInTheDocument();
 
     // Per-scorer breakdown, hard-fail badge, and Judge Panel vote spread badge
-    expect(screen.getByText("Guardrail Compliance")).toBeInTheDocument();
-    expect(screen.getByText("Quality Judge Panel")).toBeInTheDocument();
+    expect(screen.getAllByText("Guardrail Compliance")).toHaveLength(2);
+    expect(screen.getAllByText("Quality Judge Panel")).toHaveLength(2);
     expect(screen.getByText(/hard fail/i)).toBeInTheDocument();
     expect(container.textContent).toMatch(/spread/i);
     expect(container.textContent).toMatch(/0\.30|0\.3/);
