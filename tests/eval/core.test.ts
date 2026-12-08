@@ -1182,7 +1182,7 @@ describe("JSONL dataset codec", () => {
         metadata: { recipeId: "rcp-42" },
       },
       {
-        externalId: "musy-001",
+        externalId: "music-001",
         input: {
           prompt: "Play chill lo-fi beats for coding",
         },
@@ -1264,7 +1264,7 @@ describe("createEvalClient", () => {
     const calls: Array<{ url: string; method: string; headers: Headers; body: string | null }> = [];
     const sampleDataset: EvalDataset = {
       id: "ds-1",
-      name: "Musy Guardrails",
+      name: "Music Guardrails",
       description: "Prompt & guardrail benchmark",
       revision: 1,
       createdAt: "2026-12-07T10:00:00.000Z",
@@ -1383,7 +1383,7 @@ describe("createEvalClient", () => {
     expect(datasets).toEqual([sampleDataset]);
 
     const created = await client.createDataset({
-      name: "Musy Guardrails",
+      name: "Music Guardrails",
       description: "Prompt & guardrail benchmark",
     });
     expect(created.id).toBe("ds-1");
@@ -1414,7 +1414,7 @@ describe("createEvalClient", () => {
     expect(calls[1]?.url).toBe("https://eval.local/api/eval/datasets");
     expect(calls[1]?.method).toBe("POST");
     expect(JSON.parse(calls[1]?.body ?? "{}")).toEqual({
-      name: "Musy Guardrails",
+      name: "Music Guardrails",
       description: "Prompt & guardrail benchmark",
     });
 
