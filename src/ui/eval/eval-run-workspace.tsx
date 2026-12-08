@@ -113,6 +113,33 @@ export function EvalRunWorkspace(props: EvalRunWorkspaceProps): JSX.Element {
     );
   });
 
+  const streamProgress = createMemo(() => {
+    const stream = activeStream();
+    if (stream) {
+      return {
+        value: stream.completedCases,
+        max: Math.max(1, stream.totalCases),
+      };
+    }
+    const run = selectedRun();
+    const metrics = run?.metrics;
+    const runResultCount = run
+      ? props.controller.caseResults().filter((r) => r.runId === run.id).length
+      : 0;
+    const completed = metrics
+      ? metrics.passCount + metrics.failCount + metrics.errorCount
+      : runResultCount;
+    const rawTotal =
+      metrics?.totalCases ??
+      run?.config.caseIds?.length ??
+      activeDataset()?.caseCount ??
+      runResultCount;
+    return {
+      value: completed,
+      max: Math.max(1, completed, rawTotal),
+    };
+  });
+
   const statusCounts = createMemo(() => {
     const list = props.controller.caseResults();
     let passed = 0;
@@ -349,8 +376,8 @@ export function EvalRunWorkspace(props: EvalRunWorkspaceProps): JSX.Element {
                 </div>
                 <ProgressBar
                   label="Live Run Progress"
-                  value={props.controller.streamState()?.completedCases ?? 0}
-                  max={Math.max(1, props.controller.streamState()?.totalCases ?? 1)}
+                  value={streamProgress().value}
+                  max={streamProgress().max}
                   showValue
                   tone="primary"
                   formatValue={(val, max) => `${val} / ${max} cases`}

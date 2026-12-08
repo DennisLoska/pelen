@@ -4,6 +4,7 @@ import {
   createSignal,
   createUniqueId,
   For,
+  onCleanup,
   Show,
   type JSX,
 } from "solid-js";
@@ -71,6 +72,21 @@ function slugifyScorerId(name: string): string {
   return slug.length > 0 ? `sc-${slug}` : `sc-${Date.now().toString(36)}`;
 }
 
+function resolveUniqueScorerId(
+  baseId: string,
+  existing: readonly EvalScorerSpec[],
+): string {
+  const existingIds = new Set(existing.map((s) => s.id));
+  if (!existingIds.has(baseId)) {
+    return baseId;
+  }
+  let suffix = 2;
+  while (existingIds.has(`${baseId}-${suffix}`)) {
+    suffix += 1;
+  }
+  return `${baseId}-${suffix}`;
+}
+
 function parseNumber(raw: string, fallback: number, min: number, max?: number): number {
   const parsed = Number.parseFloat(raw.trim());
   if (!Number.isFinite(parsed)) return fallback;
@@ -125,6 +141,7 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
   const [configText, setConfigText] = createSignal("{}");
   const [formError, setFormError] = createSignal<string | undefined>(undefined);
   const [saving, setSaving] = createSignal(false);
+  const [deleting, setDeleting] = createSignal(false);
 
   const [samplePrompt, setSamplePrompt] = createSignal("");
   const [sampleExpected, setSampleExpected] = createSignal("");
@@ -134,7 +151,15 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
     undefined,
   );
 
+  let previewSeq = 0;
+
+  onCleanup(() => {
+    previewSeq += 1;
+  });
+
   const loadScorerIntoForm = (scorer: EvalScorerSpec): void => {
+    previewSeq += 1;
+    setPreviewing(false);
     setCreatingNew(false);
     setSelectedId(scorer.id);
     setDraftId(scorer.id);
@@ -151,6 +176,8 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
   };
 
   const startNewScorer = (): void => {
+    previewSeq += 1;
+    setPreviewing(false);
     setCreatingNew(true);
     setSelectedId(undefined);
     setDraftId("");
@@ -174,6 +201,8 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
     const first = list[0];
     if (first) {
       loadScorerIntoForm(first);
+    } else if (currentId) {
+      startNewScorer();
     }
   });
 
@@ -194,7 +223,14 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
     }
     setFormError(undefined);
 
-    const resolvedId = draftId().trim() || slugifyScorerId(trimmedName);
+    const existingDraftId = draftId().trim();
+    const resolvedId =
+      !creatingNew() && existingDraftId.length > 0
+        ? existingDraftId
+        : resolveUniqueScorerId(
+            existingDraftId.length > 0 ? existingDraftId : slugifyScorerId(trimmedName),
+            props.controller.scorers(),
+          );
     const trimmedDesc = description().trim();
 
     return {
@@ -229,14 +265,22 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
 
   const handleDelete = async (): Promise<void> => {
     const id = selectedId();
-    if (!id) return;
-    await props.controller.deleteScorer(id);
-    setSelectedId(undefined);
-    const remaining = props.controller.scorers().filter((s) => s.id !== id);
-    if (remaining[0]) {
-      loadScorerIntoForm(remaining[0]);
-    } else {
-      startNewScorer();
+    if (!id || deleting()) return;
+    setDeleting(true);
+    try {
+      await props.controller.deleteScorer(id);
+      const remaining = props.controller.scorers();
+      const removed = !remaining.some((s) => s.id === id);
+      if (!removed || selectedId() !== id) {
+        return;
+      }
+      if (remaining[0]) {
+        loadScorerIntoForm(remaining[0]);
+      } else {
+        startNewScorer();
+      }
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -248,6 +292,7 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
       return;
     }
     setFormError(undefined);
+    setPreviewResult(undefined);
 
     const spec: EvalScorerSpec = {
       id: draftId().trim() || slugifyScorerId(name() || kind()),
@@ -261,6 +306,7 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
       config: parsedConfig.value,
     };
 
+    const seq = ++previewSeq;
     const previewFn = props.onPreviewScorer ?? props.controller.previewScorer;
     setPreviewing(true);
     try {
@@ -275,11 +321,23 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
           latencyMs: 0,
         },
       });
+      if (seq !== previewSeq) return;
       if (res) {
         setPreviewResult(res);
+      } else if (!props.onPreviewScorer && props.controller.error()) {
+        setFormError(props.controller.error());
       }
+    } catch (err) {
+      if (seq !== previewSeq) return;
+      setFormError(
+        err instanceof Error && err.message.trim().length > 0
+          ? err.message
+          : "Failed to preview scorer.",
+      );
     } finally {
-      setPreviewing(false);
+      if (seq === previewSeq) {
+        setPreviewing(false);
+      }
     }
   };
 
@@ -378,6 +436,8 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
               <Button
                 variant="ghost"
                 size="sm"
+                loading={deleting()}
+                disabled={deleting()}
                 onClick={() => void handleDelete()}
                 class="text-muted-foreground hover:text-destructive"
               >

@@ -8,12 +8,7 @@ import {
   Show,
   type JSX,
 } from "solid-js";
-import type {
-  EvalCase,
-  EvalCaseDraft,
-  EvalDataset,
-  EvalModality,
-} from "../../eval/index.js";
+import type { EvalCase, EvalDataset, EvalModality } from "../../eval/index.js";
 import { cn } from "../cn.js";
 import { DataTable, type DataTableColumn } from "../data/data-table.js";
 import {
@@ -28,19 +23,14 @@ import {
 import { Badge } from "../primitives/badge.js";
 import { Button } from "../primitives/button.js";
 import { Card, CardContent, CardHeader, CardTitle } from "../primitives/card.js";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "../primitives/dialog.js";
 import { EmptyState } from "../primitives/empty-state.js";
-import { Input } from "../primitives/input.js";
 import { Label } from "../primitives/label.js";
-import { Textarea } from "../primitives/textarea.js";
 import type { EvalLabController } from "./create-eval-lab.js";
+import {
+  AddEvalCaseDialog,
+  CreateDatasetDialog,
+  ImportJsonlDialog,
+} from "./eval-dataset-dialogs.js";
 
 /** Props for {@link EvalDatasetWorkspace}. */
 export interface EvalDatasetWorkspaceProps {
@@ -84,14 +74,6 @@ function extractCaseModalities(item: EvalCase): EvalModality[] {
   return Array.from(set);
 }
 
-function parseCommaTags(raw: string): string[] | undefined {
-  const tags = raw
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
-  return tags.length > 0 ? Array.from(new Set(tags)) : undefined;
-}
-
 function triggerJsonlDownload(filename: string, content: string): void {
   if (
     typeof document === "undefined" ||
@@ -110,7 +92,7 @@ function triggerJsonlDownload(filename: string, content: string): void {
     document.body.appendChild(link);
     link.click();
     link.remove();
-    URL.revokeObjectURL(href);
+    setTimeout(() => URL.revokeObjectURL(href), 1000);
   } catch {
     // Non-browser or constrained test environment; export result is still surfaced inline.
   }
@@ -122,48 +104,20 @@ export function EvalDatasetWorkspace(props: EvalDatasetWorkspaceProps): JSX.Elem
   const tagSelectId = createUniqueId();
   const modalitySelectId = createUniqueId();
 
-  const dsNameId = createUniqueId();
-  const dsDescId = createUniqueId();
-  const dsTagsId = createUniqueId();
-
-  const caseExternalIdFieldId = createUniqueId();
-  const casePromptFieldId = createUniqueId();
-  const caseExpectedFieldId = createUniqueId();
-  const caseLabelFieldId = createUniqueId();
-  const caseRubricFieldId = createUniqueId();
-  const caseTagsFieldId = createUniqueId();
-
-  const jsonlTextareaId = createUniqueId();
-
   const [searchQuery, setSearchQuery] = createSignal("");
   const [tagFilter, setTagFilter] = createSignal("");
   const [modalityFilter, setModalityFilter] = createSignal("");
 
   const [createDatasetOpen, setCreateDatasetOpen] = createSignal(false);
-  const [newDatasetName, setNewDatasetName] = createSignal("");
-  const [newDatasetDesc, setNewDatasetDesc] = createSignal("");
-  const [newDatasetTags, setNewDatasetTags] = createSignal("");
-  const [savingDataset, setSavingDataset] = createSignal(false);
-
   const [addCaseOpen, setAddCaseOpen] = createSignal(false);
-  const [caseExternalId, setCaseExternalId] = createSignal("");
-  const [casePrompt, setCasePrompt] = createSignal("");
-  const [caseExpectedText, setCaseExpectedText] = createSignal("");
-  const [caseExpectedLabel, setCaseExpectedLabel] = createSignal("");
-  const [caseRubric, setCaseRubric] = createSignal("");
-  const [caseTagsText, setCaseTagsText] = createSignal("");
-  const [savingCase, setSavingCase] = createSignal(false);
-
   const [importOpen, setImportOpen] = createSignal(false);
-  const [jsonlInput, setJsonlInput] = createSignal("");
-  const [importing, setImporting] = createSignal(false);
   const [exportNotice, setExportNotice] = createSignal<string | undefined>(undefined);
   const [exporting, setExporting] = createSignal(false);
 
   const activeDataset = createMemo<EvalDataset | undefined>(() => {
     const id = props.controller.selectedDatasetId();
-    const list = props.controller.datasets();
-    return list.find((d) => d.id === id) ?? list[0];
+    if (!id) return undefined;
+    return props.controller.datasets().find((d) => d.id === id);
   });
 
   createEffect(
@@ -187,6 +141,13 @@ export function EvalDatasetWorkspace(props: EvalDatasetWorkspaceProps): JSX.Elem
       }
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b));
+  });
+
+  createEffect(() => {
+    const currentTag = tagFilter();
+    if (currentTag && !availableTags().includes(currentTag)) {
+      setTagFilter("");
+    }
   });
 
   const filteredCases = createMemo<EvalCase[]>(() => {
@@ -221,90 +182,6 @@ export function EvalDatasetWorkspace(props: EvalDatasetWorkspaceProps): JSX.Elem
       return true;
     });
   });
-
-  const handleCreateDataset = async (event: SubmitEvent): Promise<void> => {
-    event.preventDefault();
-    const name = newDatasetName().trim();
-    if (!name || savingDataset()) return;
-    setSavingDataset(true);
-    try {
-      const created = await props.controller.createDataset({
-        name,
-        ...(newDatasetDesc().trim() ? { description: newDatasetDesc().trim() } : {}),
-        ...(parseCommaTags(newDatasetTags()) ? { tags: parseCommaTags(newDatasetTags()) } : {}),
-      });
-      if (created) {
-        setNewDatasetName("");
-        setNewDatasetDesc("");
-        setNewDatasetTags("");
-        setCreateDatasetOpen(false);
-      }
-    } finally {
-      setSavingDataset(false);
-    }
-  };
-
-  const handleAddCase = async (event: SubmitEvent): Promise<void> => {
-    event.preventDefault();
-    const dataset = activeDataset();
-    const prompt = casePrompt().trim();
-    if (!dataset || !prompt || savingCase()) return;
-
-    const expectedText = caseExpectedText().trim();
-    const expectedLabel = caseExpectedLabel().trim();
-    const rubric = caseRubric().trim();
-    const hasExpected = expectedText.length > 0 || expectedLabel.length > 0 || rubric.length > 0;
-    const tags = parseCommaTags(caseTagsText());
-    const externalId = caseExternalId().trim();
-
-    const draft: EvalCaseDraft = {
-      ...(externalId ? { externalId } : {}),
-      input: { prompt },
-      ...(hasExpected
-        ? {
-            expected: {
-              ...(expectedText ? { text: expectedText } : {}),
-              ...(expectedLabel ? { label: expectedLabel } : {}),
-              ...(rubric ? { rubric } : {}),
-            },
-          }
-        : {}),
-      ...(tags ? { tags } : {}),
-    };
-
-    setSavingCase(true);
-    try {
-      const saved = await props.controller.upsertCases(dataset.id, [draft]);
-      if (saved) {
-        setCaseExternalId("");
-        setCasePrompt("");
-        setCaseExpectedText("");
-        setCaseExpectedLabel("");
-        setCaseRubric("");
-        setCaseTagsText("");
-        setAddCaseOpen(false);
-      }
-    } finally {
-      setSavingCase(false);
-    }
-  };
-
-  const handleImportJsonl = async (event: SubmitEvent): Promise<void> => {
-    event.preventDefault();
-    const dataset = activeDataset();
-    const payload = jsonlInput();
-    if (!dataset || payload.trim().length === 0 || importing()) return;
-    setImporting(true);
-    try {
-      const result = await props.controller.importJsonl(dataset.id, payload);
-      if (result) {
-        setJsonlInput("");
-        setImportOpen(false);
-      }
-    } finally {
-      setImporting(false);
-    }
-  };
 
   const handleExportJsonl = async (): Promise<void> => {
     const dataset = activeDataset();
@@ -523,7 +400,7 @@ export function EvalDatasetWorkspace(props: EvalDatasetWorkspaceProps): JSX.Elem
           fallback={
             <EmptyState
               title="Select a dataset"
-              description="Choose a dataset from the catalog to browse, filter, import, or curate evaluation cases."
+              description="Choose a dataset from the catalog to browse, filter, import, or curate eval cases."
             />
           }
         >
@@ -617,9 +494,15 @@ export function EvalDatasetWorkspace(props: EvalDatasetWorkspaceProps): JSX.Elem
                         onChange={(e) => setTagFilter(e.currentTarget.value)}
                         class="flex h-9 w-full cursor-pointer rounded-md border border-input bg-background px-2.5 py-1 text-sm text-foreground shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        <option value="">All tags</option>
+                        <option value="" selected={tagFilter() === ""}>
+                          All tags
+                        </option>
                         <For each={availableTags()}>
-                          {(tag) => <option value={tag}>{tag}</option>}
+                          {(tag) => (
+                            <option value={tag} selected={tagFilter() === tag}>
+                              {tag}
+                            </option>
+                          )}
                         </For>
                       </select>
                     </div>
@@ -634,9 +517,15 @@ export function EvalDatasetWorkspace(props: EvalDatasetWorkspaceProps): JSX.Elem
                         onChange={(e) => setModalityFilter(e.currentTarget.value)}
                         class="flex h-9 w-full cursor-pointer rounded-md border border-input bg-background px-2.5 py-1 text-sm text-foreground shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        <option value="">All modalities</option>
+                        <option value="" selected={modalityFilter() === ""}>
+                          All modalities
+                        </option>
                         <For each={ALL_MODALITIES}>
-                          {(mod) => <option value={mod}>{mod}</option>}
+                          {(mod) => (
+                            <option value={mod} selected={modalityFilter() === mod}>
+                              {mod}
+                            </option>
+                          )}
                         </For>
                       </select>
                     </div>
@@ -659,7 +548,7 @@ export function EvalDatasetWorkspace(props: EvalDatasetWorkspaceProps): JSX.Elem
                 emptyState={
                   <EmptyState
                     title="No matching cases"
-                    description="Adjust your search, tag, or modality filters, or add new cases to this dataset."
+                    description="Adjust your search, tag, or modality filters, or add new eval cases to this dataset."
                     action={
                       <Button size="sm" onClick={() => setAddCaseOpen(true)}>
                         Add Case
@@ -673,208 +562,28 @@ export function EvalDatasetWorkspace(props: EvalDatasetWorkspaceProps): JSX.Elem
         </Show>
       </div>
 
-      {/* Create Dataset Dialog */}
-      <Dialog open={createDatasetOpen()} onOpenChange={setCreateDatasetOpen}>
-        <DialogContent class="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Create Dataset</DialogTitle>
-            <DialogDescription>
-              Create a versioned evaluation dataset to group test cases and track baselines.
-            </DialogDescription>
-          </DialogHeader>
-          <form
-            onSubmit={(e) => void handleCreateDataset(e)}
-            class="mt-4 flex flex-col gap-3"
-          >
-            <div class="flex flex-col gap-1.5">
-              <Label for={dsNameId}>Dataset name</Label>
-              <Input
-                id={dsNameId}
-                required
-                placeholder="e.g. Support Guardrails"
-                value={newDatasetName()}
-                onInput={(e) => setNewDatasetName(e.currentTarget.value)}
-              />
-            </div>
-            <div class="flex flex-col gap-1.5">
-              <Label for={dsDescId}>Description</Label>
-              <Textarea
-                id={dsDescId}
-                rows={2}
-                placeholder="What behaviors or modalities does this dataset verify?"
-                value={newDatasetDesc()}
-                onInput={(e) => setNewDatasetDesc(e.currentTarget.value)}
-              />
-            </div>
-            <div class="flex flex-col gap-1.5">
-              <Label for={dsTagsId}>Tags (comma-separated)</Label>
-              <Input
-                id={dsTagsId}
-                placeholder="guardrails, multimodal"
-                value={newDatasetTags()}
-                onInput={(e) => setNewDatasetTags(e.currentTarget.value)}
-              />
-            </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={savingDataset()}
-                onClick={() => setCreateDatasetOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                loading={savingDataset()}
-                disabled={newDatasetName().trim().length === 0}
-              >
-                Create dataset
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <CreateDatasetDialog
+        open={createDatasetOpen()}
+        onOpenChange={setCreateDatasetOpen}
+        onSubmit={(input) => props.controller.createDataset(input)}
+        getControllerError={() => props.controller.error()}
+      />
 
-      {/* Add Case Dialog */}
-      <Dialog open={addCaseOpen()} onOpenChange={setAddCaseOpen}>
-        <DialogContent class="max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Add Evaluation Case</DialogTitle>
-            <DialogDescription>
-              Add a test prompt, optional expected output, and tags to{" "}
-              {activeDataset()?.name ?? "the selected dataset"}.
-            </DialogDescription>
-          </DialogHeader>
-          <form
-            onSubmit={(e) => void handleAddCase(e)}
-            class="mt-4 flex flex-col gap-3"
-          >
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div class="flex flex-col gap-1.5">
-                <Label for={caseExternalIdFieldId}>External ID (optional)</Label>
-                <Input
-                  id={caseExternalIdFieldId}
-                  placeholder="e.g. case-004"
-                  value={caseExternalId()}
-                  onInput={(e) => setCaseExternalId(e.currentTarget.value)}
-                />
-              </div>
-              <div class="flex flex-col gap-1.5">
-                <Label for={caseLabelFieldId}>Classification label (optional)</Label>
-                <Input
-                  id={caseLabelFieldId}
-                  placeholder="e.g. refuse, playlist"
-                  value={caseExpectedLabel()}
-                  onInput={(e) => setCaseExpectedLabel(e.currentTarget.value)}
-                />
-              </div>
-            </div>
-            <div class="flex flex-col gap-1.5">
-              <Label for={casePromptFieldId}>Prompt</Label>
-              <Textarea
-                id={casePromptFieldId}
-                required
-                rows={3}
-                placeholder="Enter the user prompt or task instruction…"
-                value={casePrompt()}
-                onInput={(e) => setCasePrompt(e.currentTarget.value)}
-              />
-            </div>
-            <div class="flex flex-col gap-1.5">
-              <Label for={caseExpectedFieldId}>Expected output</Label>
-              <Textarea
-                id={caseExpectedFieldId}
-                rows={2}
-                placeholder="Reference answer or expected response…"
-                value={caseExpectedText()}
-                onInput={(e) => setCaseExpectedText(e.currentTarget.value)}
-              />
-            </div>
-            <div class="flex flex-col gap-1.5">
-              <Label for={caseRubricFieldId}>Rubric (optional)</Label>
-              <Input
-                id={caseRubricFieldId}
-                placeholder="Grading guidance for model-based judges"
-                value={caseRubric()}
-                onInput={(e) => setCaseRubric(e.currentTarget.value)}
-              />
-            </div>
-            <div class="flex flex-col gap-1.5">
-              <Label for={caseTagsFieldId}>Tags (comma-separated)</Label>
-              <Input
-                id={caseTagsFieldId}
-                placeholder="acoustic, reading"
-                value={caseTagsText()}
-                onInput={(e) => setCaseTagsText(e.currentTarget.value)}
-              />
-            </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={savingCase()}
-                onClick={() => setAddCaseOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                loading={savingCase()}
-                disabled={casePrompt().trim().length === 0}
-              >
-                Save case
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <AddEvalCaseDialog
+        open={addCaseOpen()}
+        onOpenChange={setAddCaseOpen}
+        dataset={activeDataset()}
+        onSubmit={(datasetId, drafts) => props.controller.upsertCases(datasetId, drafts)}
+        getControllerError={() => props.controller.error()}
+      />
 
-      {/* Import JSONL Dialog */}
-      <Dialog open={importOpen()} onOpenChange={setImportOpen}>
-        <DialogContent class="max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Import JSONL Cases</DialogTitle>
-            <DialogDescription>
-              Paste newline-delimited JSON case drafts (one JSON object per line) to append to{" "}
-              {activeDataset()?.name ?? "the selected dataset"}.
-            </DialogDescription>
-          </DialogHeader>
-          <form
-            onSubmit={(e) => void handleImportJsonl(e)}
-            class="mt-4 flex flex-col gap-3"
-          >
-            <div class="flex flex-col gap-1.5">
-              <Label for={jsonlTextareaId}>JSONL payload</Label>
-              <Textarea
-                id={jsonlTextareaId}
-                rows={6}
-                placeholder={'{"input":{"prompt":"Play jazz piano"},"tags":["music"]}'}
-                value={jsonlInput()}
-                onInput={(e) => setJsonlInput(e.currentTarget.value)}
-                class="font-mono text-xs"
-              />
-            </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={importing()}
-                onClick={() => setImportOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                loading={importing()}
-                disabled={jsonlInput().trim().length === 0}
-              >
-                Import
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <ImportJsonlDialog
+        open={importOpen()}
+        onOpenChange={setImportOpen}
+        dataset={activeDataset()}
+        onSubmit={(datasetId, jsonl) => props.controller.importJsonl(datasetId, jsonl)}
+        getControllerError={() => props.controller.error()}
+      />
     </div>
   );
 }

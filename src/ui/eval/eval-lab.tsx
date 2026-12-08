@@ -1,4 +1,4 @@
-import { createMemo, createSignal, onMount, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 import type { ChatTransport } from "../../chat/index.js";
 import type {
   EvalCaseResult,
@@ -45,6 +45,8 @@ export interface EvalLabProps {
   initialDatasetId?: string;
   /** Initial selected run ID when creating an internal controller. */
   initialRunId?: string;
+  /** Optional async loader used by the Compare tab to fetch run case results (defaults to `client.getRun(runId)` when `client` is passed). */
+  loadRunResults?: (runId: string) => Promise<readonly EvalCaseResult[]>;
   /** Title rendered in the Eval Copilot sidebar header. @default "Eval Copilot" */
   copilotTitle?: string;
   /** Prompt suggestion chips shown in the Eval Copilot empty state. */
@@ -107,20 +109,52 @@ export function EvalLab(props: EvalLabProps): JSX.Element {
 
   const hasCopilot = createMemo(() => copilotChat() !== undefined);
 
+  let mounted = true;
+  onCleanup(() => {
+    mounted = false;
+  });
+
   onMount(() => {
     if (!props.controller) {
-      void controller.refresh().then(() => {
-        if (!controller.selectedDatasetId() && controller.datasets().length > 0) {
-          void controller.selectDataset(controller.datasets()[0]!.id);
+      void (async () => {
+        await controller.refresh();
+        if (!mounted) return;
+
+        const initialRunId = props.initialRunId;
+        if (initialRunId && controller.selectedRunId() === initialRunId) {
+          const matchedRun = controller.runs().find((r) => r.id === initialRunId);
+          if (matchedRun) {
+            if (!controller.selectedDatasetId()) {
+              await controller.selectDataset(matchedRun.datasetId);
+              if (!mounted || controller.selectedRunId() !== initialRunId) return;
+            }
+            await controller.selectRun(initialRunId);
+            return;
+          }
+
+          await controller.selectRun(initialRunId);
+          if (!mounted) return;
+          const hydratedRun = controller.runs().find((r) => r.id === initialRunId);
+          if (!controller.selectedDatasetId()) {
+            const targetDatasetId = hydratedRun?.datasetId ?? controller.datasets()[0]?.id;
+            if (targetDatasetId) {
+              await controller.selectDataset(targetDatasetId);
+            }
+          }
+          return;
         }
-      });
+
+        if (!controller.selectedDatasetId() && controller.datasets().length > 0) {
+          await controller.selectDataset(controller.datasets()[0]!.id);
+        }
+      })();
     }
   });
 
   const activeDataset = createMemo<EvalDataset | undefined>(() => {
     const id = controller.selectedDatasetId();
-    const list = controller.datasets();
-    return list.find((d) => d.id === id) ?? list[0];
+    if (!id) return undefined;
+    return controller.datasets().find((d) => d.id === id);
   });
 
   const selectedRun = createMemo<EvalRun | undefined>(() => {
@@ -145,12 +179,21 @@ export function EvalLab(props: EvalLabProps): JSX.Element {
     openCopilotWithPrompt(buildFailureDiagnosisPrompt(result, run));
   };
 
-  const loadRunResults = props.client
-    ? async (runId: string): Promise<readonly EvalCaseResult[]> => {
-        const detail = await props.client!.getRun(runId);
-        return detail.results;
-      }
-    : undefined;
+  const loadRunResults = createMemo<
+    ((runId: string) => Promise<readonly EvalCaseResult[]>) | undefined
+  >(() => {
+    if (props.loadRunResults) {
+      return props.loadRunResults;
+    }
+    const client = props.client;
+    if (!client) {
+      return undefined;
+    }
+    return async (runId: string): Promise<readonly EvalCaseResult[]> => {
+      const detail = await client.getRun(runId);
+      return detail.results;
+    };
+  });
 
   return (
     <div class={cn("flex flex-col gap-5", props.class)}>
@@ -270,7 +313,7 @@ export function EvalLab(props: EvalLabProps): JSX.Element {
         <TabsContent value="compare">
           <EvalCompareView
             controller={controller}
-            loadRunResults={loadRunResults}
+            loadRunResults={loadRunResults()}
           />
         </TabsContent>
       </Tabs>

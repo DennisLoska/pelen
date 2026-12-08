@@ -4,6 +4,7 @@ import {
   createSignal,
   createUniqueId,
   For,
+  onCleanup,
   Show,
   type JSX,
 } from "solid-js";
@@ -109,35 +110,37 @@ export function EvalCompareView(props: EvalCompareViewProps): JSX.Element {
   >([]);
 
   let fetchSeq = 0;
+  let compareUiSeq = 0;
+
+  onCleanup(() => {
+    fetchSeq += 1;
+    compareUiSeq += 1;
+  });
 
   const triggerCompare = async (baseId?: string, candId?: string): Promise<void> => {
-    const resolvedBase = baseId ?? props.controller.baselineRunId();
-    const resolvedCand = candId ?? props.controller.candidateRunId();
-    if (!resolvedBase || !resolvedCand) return;
-    setComparing(true);
+    const seq = ++compareUiSeq;
+    const resolvedBase = baseId !== undefined ? baseId : props.controller.baselineRunId();
+    const resolvedCand = candId !== undefined ? candId : props.controller.candidateRunId();
+    setComparing(Boolean(resolvedBase && resolvedCand));
     try {
       await props.controller.compareSelectedRuns(resolvedBase, resolvedCand);
     } finally {
-      setComparing(false);
+      if (seq === compareUiSeq) {
+        setComparing(false);
+      }
     }
   };
 
   const handleBaselineChange = (nextBase: string): void => {
     const value = nextBase || undefined;
     props.controller.setBaselineRunId(value);
-    const cand = props.controller.candidateRunId();
-    if (value && cand) {
-      void triggerCompare(value, cand);
-    }
+    void triggerCompare(value, props.controller.candidateRunId());
   };
 
   const handleCandidateChange = (nextCand: string): void => {
     const value = nextCand || undefined;
     props.controller.setCandidateRunId(value);
-    const base = props.controller.baselineRunId();
-    if (base && value) {
-      void triggerCompare(base, value);
-    }
+    void triggerCompare(props.controller.baselineRunId(), value);
   };
 
   createEffect(() => {
@@ -297,7 +300,9 @@ export function EvalCompareView(props: EvalCompareViewProps): JSX.Element {
               onChange={(e) => handleBaselineChange(e.currentTarget.value)}
               class="flex h-9 w-full cursor-pointer rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <option value="">Select baseline run…</option>
+              <option value="" selected={!props.controller.baselineRunId()}>
+                Select baseline run…
+              </option>
               <For each={props.controller.runs()}>
                 {(run) => (
                   <option
@@ -319,7 +324,9 @@ export function EvalCompareView(props: EvalCompareViewProps): JSX.Element {
               onChange={(e) => handleCandidateChange(e.currentTarget.value)}
               class="flex h-9 w-full cursor-pointer rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <option value="">Select candidate run…</option>
+              <option value="" selected={!props.controller.candidateRunId()}>
+                Select candidate run…
+              </option>
               <For each={props.controller.runs()}>
                 {(run) => (
                   <option
