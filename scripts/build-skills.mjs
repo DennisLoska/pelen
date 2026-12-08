@@ -12,6 +12,7 @@ const SKILL_NAMES = [
   "pelen-ai",
   "pelen-chat",
   "pelen-ui",
+  "pelen-eval",
 ];
 
 const MAX_SKILL_BYTES = 12_000;

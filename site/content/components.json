@@ -511,5 +511,68 @@
     "description": "Storage telemetry card rendering per-mount capacity bars, available GiB, read/write throughput, and IOPS badges.",
     "usage": "import { DiskCard } from \"pelen/ui\";\nimport type { SystemSnapshot } from \"pelen/system\";\n\nexport function StorageOverview(props: { snapshot: SystemSnapshot }) {\n  return <DiskCard snapshot={props.snapshot} />;\n}",
     "propsInterface": "DiskCardProps"
+  },
+  {
+    "slug": "metric-card",
+    "name": "MetricCard",
+    "export": "MetricCard",
+    "category": "primitives",
+    "description": "KPI summary card displaying a headline metric with tabular numerals, semantic delta badge, subtitle, threshold tone, and optional inline Sparkline trend.",
+    "usage": "import { MetricCard } from \"pelen/ui\";\n\nexport function PassRateKpi() {\n  return (\n    <MetricCard\n      label=\"Pass Rate\"\n      value=\"92.9%\"\n      delta=\"+7.2%\"\n      deltaTone=\"positive\"\n      subtitle=\"95% CI: 80.5% – 98.5%\"\n      trend={[76, 81, 84, 86, 89, 92.9]}\n    />\n  );\n}",
+    "propsInterface": "MetricCardProps"
+  },
+  {
+    "slug": "progress-bar",
+    "name": "ProgressBar",
+    "export": "ProgressBar",
+    "category": "primitives",
+    "description": "Accessible progress indicator supporting single-value progress via @kobalte/core/progress and stacked multi-segment breakdown bars.",
+    "usage": "import { ProgressBar } from \"pelen/ui\";\n\nexport function RunProgress() {\n  return (\n    <div class=\"grid gap-4\">\n      <ProgressBar label=\"Evaluation run\" value={38} max={42} showValue tone=\"primary\" />\n      <ProgressBar\n        label=\"Case outcomes\"\n        showValue\n        segments={[\n          { label: \"Passed\", value: 36, tone: \"success\" },\n          { label: \"Failed\", value: 4, tone: \"destructive\" },\n          { label: \"Skipped\", value: 2, tone: \"muted\" },\n        ]}\n      />\n    </div>\n  );\n}",
+    "propsInterface": "ProgressBarProps"
+  },
+  {
+    "slug": "bar-chart",
+    "name": "BarChart",
+    "export": "BarChart",
+    "category": "primitives",
+    "description": "Responsive, accessible SVG bar chart supporting horizontal and vertical layouts, grouped multi-series comparisons, dashed threshold lines, and keyboard-selectable bars.",
+    "usage": "import { BarChart } from \"pelen/ui\";\n\nexport function ScorerBreakdown() {\n  return (\n    <BarChart\n      title=\"Scorer Pass Rates\"\n      maxValue={100}\n      formatValue={(v) => `${v}%`}\n      thresholdLine={{ value: 85, label: \"Target 85%\" }}\n      data={[\n        { id: \"schema\", label: \"JSON Schema\", value: 98 },\n        { id: \"latency\", label: \"Latency Budget\", value: 91 },\n        { id: \"judge\", label: \"Rubric Judge\", value: 86 },\n      ]}\n    />\n  );\n}",
+    "propsInterface": "BarChartProps"
+  },
+  {
+    "slug": "video-player",
+    "name": "VideoPlayer",
+    "export": "VideoPlayer",
+    "category": "media",
+    "description": "Themed HTML5 video player with safeArtifactUrl validation, scrub timeline, playback speed selector (0.5x–2x), mute toggle, and ±1 frame stepping controls.",
+    "usage": "import { VideoPlayer } from \"pelen/ui\";\n\nexport function TransitionClip() {\n  return (\n    <VideoPlayer\n      src=\"/media/transition-clip.mp4\"\n      poster=\"/media/transition-poster.png\"\n      title=\"Scene 04 transition\"\n      subtitle=\"24 fps · 1080p\"\n      fps={24}\n      durationSec={6}\n    />\n  );\n}",
+    "propsInterface": "VideoPlayerProps"
+  },
+  {
+    "slug": "diff-view",
+    "name": "DiffView",
+    "export": "DiffView",
+    "category": "primitives",
+    "description": "Unified or side-by-side line diff viewer with bounded LCS diffing and optional automatic JSON pretty-printing for comparing baseline vs. candidate outputs.",
+    "usage": "import { DiffView } from \"pelen/ui\";\n\nexport function OutputDiff() {\n  return (\n    <DiffView\n      mode=\"split\"\n      format=\"json\"\n      beforeLabel=\"Baseline v1\"\n      afterLabel=\"Candidate v2\"\n      before='{\"status\":\"pending\",\"confidence\":0.71}'\n      after='{\"status\":\"approved\",\"confidence\":0.94}'\n    />\n  );\n}",
+    "propsInterface": "DiffViewProps"
+  },
+  {
+    "slug": "compare-bar",
+    "name": "CompareBar",
+    "export": "CompareBar",
+    "category": "primitives",
+    "description": "Centered diverging delta bar comparing a candidate metric against a baseline with semantic gain/regression tones and optional inverted polarity for latency or cost.",
+    "usage": "import { CompareBar } from \"pelen/ui\";\n\nexport function RegressionDeltas() {\n  return (\n    <div class=\"grid gap-3\">\n      <CompareBar label=\"Pass rate\" delta={0.072} maxAbsDelta={0.25} />\n      <CompareBar label=\"p50 latency\" delta={-140} maxAbsDelta={400} invertTone formatDelta={(d) => `${d > 0 ? \"+\" : \"\"}${d}ms`} />\n    </div>\n  );\n}",
+    "propsInterface": "CompareBarProps"
+  },
+  {
+    "slug": "eval-lab",
+    "name": "EvalLab",
+    "export": "EvalLab",
+    "category": "eval",
+    "description": "Complete reactive SolidJS evaluation workspace with Overview, Datasets, Scorers, Runs, and Compare tabs, live SSE run streaming, multimodal artifact inspection, human review, and optional Eval Copilot sidebar.",
+    "usage": "import { createEvalClient } from \"pelen/eval\";\nimport { sseTransport } from \"pelen/chat\";\nimport { EvalLab } from \"pelen/ui\";\n\nexport function EvaluationWorkspace() {\n  const client = createEvalClient({ baseUrl: \"/api/eval\" });\n  return (\n    <EvalLab\n      client={client}\n      copilotTransport={sseTransport({ url: \"/api/eval/copilot\" })}\n      title=\"Evaluation Lab\"\n    />\n  );\n}",
+    "propsInterface": "EvalLabProps"
   }
 ]

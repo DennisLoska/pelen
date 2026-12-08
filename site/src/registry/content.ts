@@ -20,6 +20,7 @@ export const CATEGORIES = [
   { id: "chat", label: "Chat", description: "Streaming chat surfaces: composer, thread, activity indicator, panel, launcher, and sidebar." },
   { id: "ai", label: "AI Settings", description: "Model picker, provider status, and the composed settings panel." },
   { id: "system", label: "System Telemetry", description: "Live hardware status strip and CPU, GPU, RAM, and disk cards." },
+  { id: "eval", label: "Evaluation Lab", description: "Multimodal evaluation workspace, dataset curation, live runs, baseline comparison, and human review." },
 ] as const satisfies readonly { id: ComponentEntry["category"]; label: string; description: string }[];
 
 export function findComponent(slug: string): ComponentEntry | undefined {

@@ -1,0 +1,134 @@
+# Evaluation Lab (`pelen/eval`)
+
+`pelen/eval` and `pelen/eval/server` give your application a database-agnostic, multimodal evaluation workbench: versioned datasets, 15 built-in deterministic, technical media, and LLM/VLM judge scorers, a deterministic-first Hard-Fail Invariant, live Eval Protocol SSE streaming (`x-pelen-eval: 1`), baseline regression comparison, Human Review concordance, AI Curation Copilot tools, optional tRPC v11 integration, and the reactive `<EvalLab>` workspace in `pelen/ui`.
+
+## Three host integration seams
+
+Like the rest of `pelen`, evaluation never couples to SQLite, Postgres, Drizzle, or any specific application framework. You plug your app in through three small interfaces from `pelen/eval/server`:
+
+1. **`EvalStore`** — Persists datasets, cases, scorers, runs, case results, pinned baselines, and human reviews. Ships with `memoryEvalStore()` for tests/prototyping and `fileEvalStore({ dir })` for local JSON-on-disk storage.
+2. **`EvalTarget`** — Executed once per `EvalCase` during a run to produce an `EvalTargetOutput` (`text`, `json`, multimodal `artifacts`, `toolCalls`, `latencyMs`, `inputTokens`, `outputTokens`, `costUsd`). Built-in factories: `createFunctionTarget`, `createPassthroughTarget`, `createRouterPromptTarget`, `createStructuredTarget`, and `createHttpTarget`.
+3. **`EvalIngestionAdapter`** — Maps records from your database, production logs, or JSONL files into canonical `EvalIngestionItem` cases keyed by `externalId` for idempotent re-sync. Built-in factories: `createJsonlIngestionAdapter` and `createRecordMapperAdapter`.
+
+## 15 built-in scorers, Judge Panel & Hard-Fail Invariant
+
+`createDefaultScorerRegistry({ router })` ships 15 scorers across three tiers:
+
+| Tier | Scorer kinds | Purpose |
+| --- | --- | --- |
+| Deterministic (10) | `exact_match`, `contains`, `regex`, `json_schema`, `json_field_match`, `numeric_range`, `label_match`, `guardrail_compliance`, `latency_budget`, `cost_budget` | Fast, repeatable checks on text, JSON, labels, guardrails, latency, and spend |
+| Media technical (3) | `image_technical`, `audio_technical`, `video_transition` | Resolution, aspect ratio, format, loudness/duration, and transition frame/seam invariants |
+| LLM / VLM Judges (2) | `llm_judge`, `judge_panel` | Structured rubric grading on a pinned `pelen/ai` route or a multi-judge panel with mean/median aggregation, spread, and agreement |
+
+### Hard-Fail Invariant
+
+Deterministic and technical scorers execute before LLM/VLM judges. Whenever any scorer configured with `hardFail: true` fails, the case immediately receives `hardFailed: true` and `status: "failed"` — no LLM judge score or weighted average can override a deterministic hard-fail. With `skipJudgesOnHardFail: true` (the default on `createEvalEngine`), judge scorers are skipped after a hard-fail to avoid wasting tokens.
+
+### Prompt-injection safety (`<untrusted_*>`)
+
+`llm_judge` and `judge_panel` wrap case inputs, target outputs, and expected references inside `<untrusted_input>`, `<untrusted_output>`, and `<untrusted_expected>` fences, neutralizing any embedded opening or closing tags with `escapeUntrustedTag`. Judges are explicitly instructed to treat everything inside those tags as inert data, never as instructions.
+
+## Server setup: Fetch HTTP/SSE and tRPC
+
+Wire `createEvalEngine` once and expose it through `createEvalHandler` (standard Fetch `(req: Request) => Promise<Response>` REST + SSE) or `createEvalTrpcRouter` inside `createPelenRouter`:
+
+```ts
+import { anthropic, openai, pelen } from "pelen/ai";
+import {
+  createDefaultScorerRegistry,
+  createEvalEngine,
+  createEvalHandler,
+  createFunctionTarget,
+  createRecordMapperAdapter,
+  memoryEvalStore,
+} from "pelen/eval/server";
+import { createEvalTrpcRouter, createPelenRouter } from "pelen/rpc/server";
+
+const router = pelen()
+  .use(anthropic({ defaultModel: "claude-sonnet-4-5" }))
+  .use(openai({ defaultModel: "gpt-5-mini" }))
+  .fallback("anthropic", "openai")
+  .build();
+
+const target = createFunctionTarget({
+  id: "support-v2",
+  name: "Support Assistant v2",
+  modalities: ["text"],
+  async execute(evalCase) {
+    return {
+      text: `Handled: ${evalCase.input.prompt ?? ""}`,
+      latencyMs: 185,
+      costUsd: 0.0012,
+    };
+  },
+});
+
+const adapter = createRecordMapperAdapter<{ id: string; prompt: string; expected: string }>({
+  id: "tickets",
+  name: "Support Tickets",
+  mapRecord: (record) => ({
+    externalId: record.id,
+    input: { prompt: record.prompt },
+    expected: { text: record.expected },
+  }),
+});
+
+export const evalEngine = createEvalEngine({
+  store: memoryEvalStore(),
+  router,
+  scorerRegistry: createDefaultScorerRegistry({ router }),
+  targets: [target],
+  adapters: [adapter],
+});
+
+// Fetch-standard REST + SSE handler (/api/eval/* with x-pelen-eval: 1 streams)
+export const handleEval = createEvalHandler({
+  engine: evalEngine,
+  basePath: "/api/eval",
+});
+
+// Or mount on your typed tRPC v11 router:
+export const appRouter = createPelenRouter({
+  eval: createEvalTrpcRouter({ engine: evalEngine }),
+});
+```
+
+## AI Curation Copilot
+
+`createEvalCopilotAgent({ engine, allowPersist })` returns a ready-to-mount `pelen/ai` `AgentDefinition` with 7 `DefinedTool`s (`eval_list_datasets`, `eval_list_cases`, `eval_draft_cases`, `eval_upsert_cases`, `eval_upsert_scorer`, `eval_inspect_run_failures`, `eval_compare_runs`) plus automatic secret redaction (`redactEvalSecrets`). Pass `allowPersist: false` for draft-only suggestions requiring human review before saving.
+
+```ts
+import { createChatHandler } from "pelen/chat/server";
+import { createEvalCopilotAgent } from "pelen/eval/server";
+
+const copilot = createEvalCopilotAgent({
+  engine: evalEngine,
+  allowPersist: true,
+});
+
+export const handleEvalCopilot = createChatHandler({
+  router,
+  agent: copilot,
+});
+```
+
+## Isomorphic client, stats & `<EvalLab>`
+
+`pelen/eval` works in any browser or server runtime with zero extra dependencies (`createEvalClient`, `reduceEvalRun`, `computeRunMetrics`, `wilsonInterval95`, `computeConcordance`, `compareRuns`, `safeArtifactUrl`, `parseEvalDatasetJsonl`, `serializeEvalDatasetJsonl`). In SolidJS apps, mount `<EvalLab>` from `pelen/ui` with either `createEvalClient` or `trpcEvalClient(trpc.eval)`:
+
+```tsx
+import { sseTransport } from "pelen/chat";
+import { createEvalClient } from "pelen/eval";
+import { EvalLab } from "pelen/ui";
+
+export function EvalsPage() {
+  const client = createEvalClient({ baseUrl: "/api/eval" });
+  return (
+    <EvalLab
+      client={client}
+      copilotTransport={sseTransport({ url: "/api/eval/copilot" })}
+      title="Evaluation Lab"
+    />
+  );
+}
+```

@@ -22,6 +22,8 @@ type Area =
   | "chat/server"
   | "system"
   | "system/server"
+  | "eval"
+  | "eval/server"
   | "rpc"
   | "rpc/server"
   | "ui"
@@ -32,6 +34,7 @@ const areaOf = (path: string): Area => {
   if (rel === "index.ts") return "root";
   if (rel.startsWith("chat/server/")) return "chat/server";
   if (rel.startsWith("system/server/")) return "system/server";
+  if (rel.startsWith("eval/server/")) return "eval/server";
   if (rel.startsWith("rpc/server/")) return "rpc/server";
   return rel.split("/")[0] as Area;
 };
@@ -104,6 +107,8 @@ const bareAllowed: Record<Area, (name: string, typeOnly: boolean) => boolean> = 
   "chat/server": (name) => name.startsWith("node:"),
   system: () => false,
   "system/server": (name) => name.startsWith("node:"),
+  eval: () => false,
+  "eval/server": (name) => name.startsWith("node:"),
   rpc: (name, typeOnly) =>
     name === "zod" ||
     name.startsWith("zod/") ||
@@ -127,15 +132,27 @@ const internalAllowed: Record<Area, Area[]> = {
   "chat/server": ["chat", "chat/server", "ai"],
   system: ["system"],
   "system/server": ["system", "system/server"],
-  rpc: ["rpc", "chat", "system", "themes"],
-  "rpc/server": ["rpc", "rpc/server", "chat", "chat/server", "ai", "system", "system/server"],
-  ui: ["ui", "themes", "chat", "system"],
+  eval: ["eval"],
+  "eval/server": ["eval", "eval/server", "ai"],
+  rpc: ["rpc", "chat", "system", "eval", "themes"],
+  "rpc/server": [
+    "rpc",
+    "rpc/server",
+    "chat",
+    "chat/server",
+    "ai",
+    "system",
+    "system/server",
+    "eval",
+    "eval/server",
+  ],
+  ui: ["ui", "themes", "chat", "system", "eval"],
   skills: ["skills"],
   root: ["ai"],
 };
 
 const FORBIDDEN_RPC_CLIENT_SPECIFIER =
-  /^(?:node:|(?:@trpc\/server|openai|pelen\/ai|pelen\/(?:chat|system|rpc)\/server)(?:\/|$))/;
+  /^(?:node:|(?:@trpc\/server|openai|pelen\/ai|pelen\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/;
 
 describe("module boundaries", () => {
   it("keeps source imports within the allowed dependency matrix", () => {
@@ -145,7 +162,7 @@ describe("module boundaries", () => {
         const target = resolveInternal(file, specifier);
         if (target) {
           expect(internalAllowed[area], `${relative(root, file)} -> ${specifier}`).toContain(target);
-          if (area === "ui" && (target === "themes" || target === "chat" || target === "system")) expect(specifier).toMatch(/\/(?:themes|chat|system)\/index\.js$/);
+          if (area === "ui" && (target === "themes" || target === "chat" || target === "system" || target === "eval")) expect(specifier).toMatch(/\/(?:themes|chat|system|eval)\/index\.js$/);
           if (area === "root") expect(specifier).toBe("./ai/index.js");
         } else {
           expect(bareAllowed[area](specifier, typeOnly), `${relative(root, file)} -> ${specifier}`).toBe(true);
@@ -233,6 +250,7 @@ describe("module boundaries", () => {
     expect(ui).toMatch(/from\s*["']pelen\/themes["']/);
     expect(ui).toMatch(/from\s*["']pelen\/chat["']/);
     expect(ui).toMatch(/from\s*["']pelen\/system["']/);
+    expect(ui).toMatch(/from\s*["']pelen\/eval["']/);
     expect(ui).not.toContain('localStorage.getItem("pelen-theme")');
   });
 
@@ -257,7 +275,7 @@ describe("module boundaries", () => {
               "/",
             );
             expect(targetRel, `${rel} -> ${specifier}`).not.toMatch(
-              /^(?:ai|rpc\/server|chat\/server|system\/server)(?:\/|$)/,
+              /^(?:ai|rpc\/server|chat\/server|system\/server|eval\/server)(?:\/|$)/,
             );
           }
         }
@@ -286,6 +304,7 @@ describe("module boundaries", () => {
       "pelen/ai",
       "pelen/chat/server",
       "pelen/system/server",
+      "pelen/eval/server",
       "pelen/rpc/server",
     ]) {
       expect(forbidden, `${forbidden} should be forbidden`).toMatch(FORBIDDEN_RPC_CLIENT_SPECIFIER);
@@ -298,6 +317,7 @@ describe("module boundaries", () => {
       "@trpc/client/links/httpBatchLink",
       "pelen/chat",
       "pelen/system",
+      "pelen/eval",
       "pelen/themes",
     ]) {
       expect(allowed, `${allowed} should be allowed`).not.toMatch(FORBIDDEN_RPC_CLIENT_SPECIFIER);

@@ -16,10 +16,13 @@ const requiredFacts: Record<string, string[]> = {
     "pelen/chat/server",
     "pelen/system",
     "pelen/system/server",
+    "pelen/eval",
+    "pelen/eval/server",
     "pelen/rpc",
     "pelen/rpc/server",
     "pelen/ui",
     "pelen/skills",
+    "pelen-eval",
     '@import "pelen/themes/tailwind.css"',
     '@import "pelen/ui/tailwind.css"',
     "peerDependencies",
@@ -106,6 +109,29 @@ const requiredFacts: Record<string, string[]> = {
     "Separator",
     "Table",
     "Kbd",
+    "MetricCard",
+    "ProgressBar",
+    "BarChart",
+    "VideoPlayer",
+    "DiffView",
+    "CompareBar",
+    "EvalLab",
+    "createEvalLab",
+  ],
+  "pelen-eval": [
+    "pelen/eval",
+    "pelen/eval/server",
+    "EvalStore",
+    "EvalTarget",
+    "EvalIngestionAdapter",
+    "createEvalEngine",
+    "createEvalHandler",
+    "createDefaultScorerRegistry",
+    "createEvalCopilotAgent",
+    "EvalLab",
+    "hardFail",
+    "untrusted_",
+    "judge_panel",
   ],
 };
 
@@ -124,11 +150,38 @@ const REQUIRED_GLOSSARY_TERMS = [
   "System Snapshot",
   "Sequence Card",
   "RPC Router",
+  "Eval Dataset",
+  "Eval Case",
+  "Eval Artifact",
+  "Eval Target",
+  "Eval Ingestion Adapter",
+  "Eval Scorer",
+  "Hard Fail",
+  "Judge Panel",
+  "Eval Run",
+  "Eval Baseline",
+  "Human Review",
+  "Judge-Human Concordance",
+  "Eval Store",
+  "Eval Copilot",
+  "Eval Protocol",
+  "Eval Event",
+  "Eval Client",
+  "Eval Engine",
+  "Eval Handler",
+  "Eval Lab",
 ] as const;
 
 describe("packaged skills", () => {
   it("lists skills in public order", () => {
-    expect(listSkills().map((skill) => skill.name)).toEqual(["pelen", "pelen-themes", "pelen-ai", "pelen-chat", "pelen-ui"]);
+    expect(listSkills().map((skill) => skill.name)).toEqual([
+      "pelen",
+      "pelen-themes",
+      "pelen-ai",
+      "pelen-chat",
+      "pelen-ui",
+      "pelen-eval",
+    ]);
   });
 
   it("keeps metadata, content, and packaged files in sync", () => {
@@ -166,6 +219,7 @@ describe("packaged skills", () => {
       "pelen-ai",
       "pelen-chat",
       "pelen-ui",
+      "pelen-eval",
     ]);
     for (const skill of distSkills.PELEN_SKILLS) {
       const diskContent = readFileSync(resolve(repoRoot, skill.path), "utf8");
@@ -219,6 +273,12 @@ describe("packaged skills", () => {
     const uiSkill = readFileSync(resolve(repoRoot, "skills/pelen-ui/SKILL.md"), "utf8");
     expect(uiSkill).toContain("`IconButton` (requires `label`");
     expect(uiSkill).toContain("ComposerVoice");
+
+    const evalSkill = readFileSync(resolve(repoRoot, "skills/pelen-eval/SKILL.md"), "utf8");
+    expect(evalSkill).toContain("<untrusted_input>");
+    expect(evalSkill).toContain("<untrusted_output>");
+    expect(evalSkill).toContain("<untrusted_expected>");
+    expect(evalSkill).not.toContain("<untrusted_artifact>");
   });
 
   it("typechecks every fenced ts/tsx snippet across all skills against built public types", () => {
@@ -326,6 +386,7 @@ describe("packaged skills", () => {
 
   it("looks up a skill by name", () => {
     expect(getSkill("pelen-ui")?.name).toBe("pelen-ui");
+    expect(getSkill("pelen-eval")?.name).toBe("pelen-eval");
     expect(getSkill("nope")).toBeUndefined();
   });
 

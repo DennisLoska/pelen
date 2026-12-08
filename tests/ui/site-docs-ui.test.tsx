@@ -3,10 +3,14 @@ import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { For } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PELEN_SKILLS } from "../../src/skills/index.js";
+import { computeRunMetrics } from "../../src/eval/index.js";
 import { CodeBlock } from "../../site/src/docs/code-block.js";
 import { CopyMarkdownButton } from "../../site/src/docs/copy-markdown-button.js";
 import { DocProse, renderMarkdown } from "../../site/src/docs/doc-prose.js";
 import { InstallTabs } from "../../site/src/docs/install-tabs.js";
+import { ThemeStrip } from "../../site/src/docs/theme-strip.js";
+import { createDemoEvalClient } from "../../site/src/registry/demo-data.js";
+import { DemoEvalLab } from "../../site/src/registry/previews.js";
 
 function createDeferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -254,5 +258,68 @@ describe("copy feedback timer lifecycle and disposal guards", () => {
     } finally {
       restoreClipboard();
     }
+  });
+});
+
+describe("demo eval client Hard-Fail Invariant", () => {
+  it("sets score to 0 for hard-failed preview cases and keeps run summary avgScore consistent", async () => {
+    const client = createDemoEvalClient();
+    const detail = await client.getRun("run-baseline-v1");
+    const hardFailedResults = detail.results.filter((result) => result.hardFailed);
+    expect(hardFailedResults.length).toBeGreaterThan(0);
+
+    for (const result of hardFailedResults) {
+      expect(result.status).toBe("failed");
+      expect(result.score).toBe(0);
+    }
+
+    const expectedMetrics = computeRunMetrics(detail.results);
+    expect(detail.run.metrics?.averageScore).toBeCloseTo(expectedMetrics.averageScore, 10);
+    expect(detail.run.metrics?.averageScore).toBeCloseTo((0.88 + 0 + 0.82 + 0.86) / 4, 10);
+  });
+
+  it("preserves id and createdAt when updating an existing review for a case", async () => {
+    const client = createDemoEvalClient();
+    const before = await client.listReviews("run-candidate-v2");
+    const existing = before.find((r) => r.caseId === "case-1");
+    expect(existing).toBeDefined();
+
+    const updated = await client.submitReview("run-candidate-v2", {
+      caseId: "case-1",
+      verdict: "fail",
+      score: 0.25,
+      notes: "Updated verdict after closer inspection.",
+    });
+
+    expect(updated.id).toBe(existing!.id);
+    expect(updated.createdAt).toBe(existing!.createdAt);
+    expect(updated.verdict).toBe("fail");
+    expect(updated.score).toBe(0.25);
+
+    const after = await client.listReviews("run-candidate-v2");
+    expect(after.filter((r) => r.caseId === "case-1")).toHaveLength(1);
+    expect(after.map((r) => r.id)).toEqual(before.map((r) => r.id));
+  });
+
+  it("throws when startRun is called with an unknown datasetId", async () => {
+    const client = createDemoEvalClient();
+    await expect(
+      client.startRun({
+        datasetId: "ds-does-not-exist",
+        targetId: "tgt-prompt-v2",
+      }),
+    ).rejects.toThrow("Dataset ds-does-not-exist not found");
+  });
+});
+
+describe("DemoEvalLab preview copilot gating", () => {
+  it("mounts the floating Eval Copilot launcher standalone and omits it inside ThemeStrip tiles", () => {
+    const standalone = render(() => <DemoEvalLab />);
+    expect(screen.getByRole("button", { name: "Open Eval Copilot" })).toBeInTheDocument();
+    standalone.unmount();
+
+    const strip = render(() => <ThemeStrip preview={DemoEvalLab} />);
+    expect(screen.queryByRole("button", { name: "Open Eval Copilot" })).toBeNull();
+    strip.unmount();
   });
 });

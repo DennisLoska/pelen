@@ -23,6 +23,8 @@
       "pelen/chat/server": ["../src/chat/server/index.ts"],
       "pelen/system": ["../src/system/index.ts"],
       "pelen/system/server": ["../src/system/server/index.ts"],
+      "pelen/eval": ["../src/eval/index.ts"],
+      "pelen/eval/server": ["../src/eval/server/index.ts"],
       "pelen/rpc": ["../src/rpc/index.ts"],
       "pelen/rpc/server": ["../src/rpc/server/index.ts"],
       "pelen/ui": ["../src/ui/index.ts"],

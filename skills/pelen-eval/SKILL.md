@@ -1,0 +1,154 @@
+---
+name: pelen-eval
+description: Use when building, running, or integrating multimodal AI evaluations with pelen/eval, pelen/eval/server, or EvalLab.
+---
+
+# pelen/eval
+
+`pelen/eval` and `pelen/eval/server` provide a database-agnostic, multimodal evaluation workbench for AI applications: versioned datasets, 15 built-in deterministic, technical media, and LLM/VLM judge scorers, a deterministic-first Hard-Fail Invariant, live Eval Protocol SSE streaming (`x-pelen-eval: 1`), baseline regression comparison, Human Review concordance, AI Curation Copilot tools, optional tRPC v11 integration, and the SolidJS `<EvalLab>` workspace in `pelen/ui`.
+
+## When to use
+
+Use this skill when building evaluation pipelines, regression gates, multimodal scoring (text, image, audio, video, transitions, JSON, traces), dataset ingestion from your app's database or JSONL, human-in-the-loop review workflows, or embedding `<EvalLab>` into a SolidJS app.
+
+## Install
+
+`pelen/eval` and `pelen/eval/server` require only `pelen` (zero extra dependencies; LLM/VLM judge scorers reuse your `pelen/ai` router):
+
+```bash
+npm install pelen
+```
+
+For `<EvalLab>` in SolidJS apps, also install the optional UI peers (`solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority`). For typed tRPC transport, install optional RPC peers (`zod`, `@trpc/server`, `@trpc/client`).
+
+## Core API
+
+### Three Host Integration Seams (`pelen/eval/server`)
+
+1. **`EvalStore`** — Database-agnostic persistence for datasets, cases, scorers, runs, case results, baselines, and human reviews. Ships with `memoryEvalStore()` and `fileEvalStore({ dir })`.
+2. **`EvalTarget`** — Invoked once per `EvalCase` to produce an `EvalTargetOutput` (`text`, `json`, `artifacts`, `toolCalls`, `latencyMs`, `inputTokens`, `outputTokens`, `costUsd`). Built-in helpers: `createFunctionTarget`, `createPassthroughTarget`, `createRouterPromptTarget`, `createStructuredTarget`, `createHttpTarget`.
+3. **`EvalIngestionAdapter`** — Maps external application records into canonical `EvalIngestionItem` cases with stable `externalId` keys for idempotent re-sync. Built-in helpers: `createJsonlIngestionAdapter`, `createRecordMapperAdapter`.
+
+### 15 Built-in Scorers & Hard-Fail Invariant
+
+`createDefaultScorerRegistry({ router })` registers 15 scorer kinds across three tiers:
+
+- **10 Deterministic scorers:** `exact_match`, `contains`, `regex`, `json_schema`, `json_field_match`, `numeric_range`, `label_match`, `guardrail_compliance`, `latency_budget`, `cost_budget`.
+- **3 Media technical scorers:** `image_technical`, `audio_technical`, `video_transition`.
+- **2 LLM/VLM judge scorers:** `llm_judge` (single pinned route with structured rubric verdict) and `judge_panel` (multi-judge ensemble with mean/median aggregation, spread, and agreement metrics).
+
+**Hard-Fail Invariant:** Deterministic and technical scorers run before LLM/VLM judges. Whenever any scorer with `hardFail: true` fails, the case immediately fails (`hardFailed: true`, `status: "failed"`) regardless of any weighted average or judge score. By default (`skipJudgesOnHardFail: true`), judge scorers are skipped after a hard-fail to save tokens.
+
+**Prompt-injection safety:** `llm_judge` and `judge_panel` wrap untrusted case inputs, target outputs, and expected references inside `<untrusted_input>`, `<untrusted_output>`, and `<untrusted_expected>` fences and neutralize embedded opening or closing tags via `escapeUntrustedTag`.
+
+### Server Wiring (`pelen/eval/server` + `pelen/rpc/server`)
+
+```ts
+import { anthropic, openai, pelen } from "pelen/ai";
+import { createChatHandler } from "pelen/chat/server";
+import {
+  createDefaultScorerRegistry,
+  createEvalCopilotAgent,
+  createEvalEngine,
+  createEvalHandler,
+  createFunctionTarget,
+  createRecordMapperAdapter,
+  memoryEvalStore,
+  type EvalIngestionAdapter,
+  type EvalStore,
+  type EvalTarget,
+} from "pelen/eval/server";
+import { createEvalTrpcRouter, createPelenRouter } from "pelen/rpc/server";
+
+const router = pelen()
+  .use(anthropic({ defaultModel: "claude-sonnet-4-5" }))
+  .use(openai({ defaultModel: "gpt-5-mini" }))
+  .fallback("anthropic", "openai")
+  .build();
+
+const store: EvalStore = memoryEvalStore();
+
+const target: EvalTarget = createFunctionTarget({
+  id: "support-v2",
+  name: "Support Assistant v2",
+  modalities: ["text"],
+  async execute(evalCase) {
+    const prompt = evalCase.input.prompt ?? "";
+    return { text: `Resolved: ${prompt}`, latencyMs: 120, costUsd: 0.001 };
+  },
+});
+
+const adapter: EvalIngestionAdapter<{ id: string; q: string; a: string }[]> =
+  createRecordMapperAdapter({
+    id: "tickets",
+    name: "Support Tickets",
+    mapRecord: (rec) => ({
+      externalId: rec.id,
+      input: { prompt: rec.q },
+      expected: { text: rec.a },
+    }),
+  });
+
+const engine = createEvalEngine({
+  store,
+  router,
+  scorerRegistry: createDefaultScorerRegistry({ router }),
+  targets: [target],
+  adapters: [adapter],
+});
+
+// Fetch-standard REST + SSE handler (/api/eval/*)
+export const handleEval = createEvalHandler({ engine, basePath: "/api/eval" });
+
+// Optional typed tRPC v11 router
+export const appRouter = createPelenRouter({
+  eval: createEvalTrpcRouter({ engine }),
+});
+
+// AI Curation Copilot (7 DefinedTools: inspect, draft, upsert, diagnose, compare)
+const copilot = createEvalCopilotAgent({ engine, allowPersist: true });
+export const handleCopilotChat = createChatHandler({
+  router,
+  agent: copilot,
+});
+```
+
+### Browser Client, Stats & `<EvalLab>` (`pelen/eval` + `pelen/ui`)
+
+`pelen/eval` exports isomorphic helpers (`createEvalClient`, `computeRunMetrics`, `wilsonInterval95`, `computeConcordance`, `compareRuns`, `safeArtifactUrl`, `reduceEvalRun`, `parseEvalDatasetJsonl`, `serializeEvalDatasetJsonl`). `pelen/rpc` exports `trpcEvalClient(trpc.eval)` as a drop-in `EvalClient`. For custom layouts outside `<EvalLab>`, use `createEvalLab({ client })` directly and trigger `controller.refresh()` on mount.
+
+```tsx
+import { createEvalClient } from "pelen/eval";
+import { sseTransport } from "pelen/chat";
+import { EvalLab } from "pelen/ui";
+
+export function EvalPage() {
+  const client = createEvalClient({ baseUrl: "/api/eval" });
+
+  return (
+    <EvalLab
+      client={client}
+      initialTab="overview"
+      copilotTransport={sseTransport({ url: "/api/eval/copilot" })}
+      title="Evaluation Lab"
+    />
+  );
+}
+```
+
+## Composition rules
+
+- Keep `pelen/eval` on isomorphic code (client/server); keep `pelen/eval/server` strictly on the server (never imported by browser bundles or `pelen/ui`).
+- Mark objective safety, schema, budget, and technical invariants with `hardFail: true` so deterministic failures always block a case pass regardless of LLM judge scores.
+- Use `safeArtifactUrl` for every rendered media artifact URL (`image`, `audio`, `video`) to block `javascript:`, `vbscript:`, and non-media `data:` URIs.
+- Pin explicit `provider` and `model` routes on `llm_judge` and `judge_panel` scorers so evaluation comparisons stay reproducible across runs.
+- Use `allowPersist: false` on `createEvalCopilotAgent` when you want draft-only copilot proposals requiring human approval before mutating datasets or scorers.
+- Pass `client={client}` directly to `<EvalLab />` for automatic mount refresh and Compare diffs (or create `createEvalLab({ client })` once in a Solid component body and call `controller.refresh()` on mount), and swap `createEvalClient` with `trpcEvalClient(trpc.eval)` without changing UI code.
+
+## Anti-patterns
+
+- Importing `pelen/eval/server` inside browser components or `pelen/ui` modules.
+- Relying on an LLM judge alone for schema validity, latency/cost caps, or safety refusals instead of a deterministic `hardFail: true` scorer.
+- Interpolating raw user prompts or model outputs into custom judge prompts without `<untrusted_*>` delimiters and `escapeUntrustedTag`.
+- Comparing runs from different dataset revisions without checking `datasetRevision` or pinning an official baseline via `pinBaseline`.
+- Passing unsanitized artifact URLs straight to `<img>`, `<audio>`, or `<video>` elements instead of using `safeArtifactUrl` or `pelen/ui` media components.

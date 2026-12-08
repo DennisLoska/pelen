@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { Marked, type Tokens } from "marked";
 import { describe, expect, it } from "vitest";
 import {
@@ -9,6 +9,8 @@ import {
   renderComponentMarkdown,
   siteRoutes,
 } from "../../scripts/lib/site-docs.mjs";
+import { PELEN_SKILLS } from "../../src/skills/index.js";
+import { createEvalCopilotTools, createEvalEngine, memoryEvalStore } from "../../src/eval/server/index.js";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const components = JSON.parse(
@@ -33,6 +35,8 @@ const slugs = [
   "code-block", "data-table", "sequence-card", "audio-player", "image-viewer", "media-card",
   "asset-grid", "chat-activity-indicator", "system-status-strip", "hardware-card", "cpu-card",
   "gpu-card", "ram-card", "disk-card",
+  "metric-card", "progress-bar", "bar-chart", "video-player", "diff-view", "compare-bar",
+  "eval-lab",
 ];
 
 describe("site docs", () => {
@@ -42,7 +46,7 @@ describe("site docs", () => {
       expect(component.slug).toBeTruthy();
       expect(component.name).toBeTruthy();
       expect(component.export).toBeTruthy();
-      expect(["primitives", "media", "layout", "chat", "ai", "system"]).toContain(component.category);
+      expect(["primitives", "media", "layout", "chat", "ai", "system", "eval"]).toContain(component.category);
       expect(component.description.trim()).not.toBe("");
       expect(component.usage.trim()).not.toBe("");
       expect(component.usage).toMatch(/from\s+["']pelen\/ui["']/);
@@ -52,15 +56,21 @@ describe("site docs", () => {
 
   it("generates fixed docs routes followed by every component route", () => {
     expect(siteRoutes(components as never)).toEqual([
-      "/", "/getting-started", "/themes", "/icons", "/ai", "/agents", "/chat", "/system", "/rpc",
+      "/", "/getting-started", "/themes", "/icons", "/ai", "/agents", "/chat", "/system", "/eval", "/rpc",
       "/components", "/skills",
       ...components.map((component) => `/components/${component.slug}`),
     ]);
   });
 
   it("builds an llms.txt index with docs, component, and skill links", () => {
-    const docs = [{ slug: "getting-started", title: "Getting started", summary: "Install pelen", markdown: "# Start" }];
-    const skills = [{ name: "pelen-ui", description: "Build with pelen UI", content: "# UI skill" }];
+    const docs = [
+      { slug: "getting-started", title: "Getting started", summary: "Install pelen", markdown: "# Start" },
+      { slug: "eval", title: "Evaluation", summary: "Dataset-driven evaluation", markdown: "# Eval" },
+    ];
+    const skills = [
+      { name: "pelen-ui", description: "Build with pelen UI", content: "# UI skill" },
+      { name: "pelen-eval", description: "Build eval workflows", content: "# Eval skill" },
+    ];
     const output = buildLlmsTxt({
       baseUrl: "https://dennisloska.github.io/pelen/",
       docs,
@@ -69,13 +79,57 @@ describe("site docs", () => {
     });
 
     expect(output).toMatch(/^# pelen\n\n> /);
+    expect(output).toContain("pelen/eval");
     expect(output).toContain("## Docs");
     expect(output).toContain("https://dennisloska.github.io/pelen/docs/getting-started.md");
+    expect(output).toContain("https://dennisloska.github.io/pelen/docs/eval.md");
+    expect(output).toContain("/eval");
     expect(output).toContain("## Components");
     expect(output).toContain("https://dennisloska.github.io/pelen/docs/components/chat-sidebar.md");
     expect(output).toContain("## Skills");
     expect(output).toContain("https://dennisloska.github.io/pelen/skills/pelen-ui.md");
+    expect(output).toContain("https://dennisloska.github.io/pelen/skills/pelen-eval.md");
+    expect(output).toContain("pelen-eval");
     expect(output).toContain("Build with pelen UI");
+  });
+
+  it("includes eval in docs page slugs and generated llms.txt from repo content", async () => {
+    const extractApiUrl = pathToFileURL(resolve(repoRoot, "scripts/extract-api.mjs")).href;
+    const { readDocs } = (await import(extractApiUrl)) as {
+      readDocs: () => Array<{ slug: string; title: string; summary: string; markdown: string }>;
+    };
+    const docs = readDocs();
+    expect(docs.map((doc) => doc.slug)).toEqual([
+      "index",
+      "getting-started",
+      "themes",
+      "icons",
+      "ai",
+      "agents",
+      "chat",
+      "system",
+      "eval",
+      "rpc",
+      "components",
+      "skills",
+    ]);
+
+    const output = buildLlmsTxt({
+      baseUrl: "https://dennisloska.github.io/pelen/",
+      docs,
+      components: components as never,
+      skills: PELEN_SKILLS.map((skill) => ({
+        name: skill.name,
+        description: skill.description,
+        content: skill.content,
+      })),
+    });
+
+    expect(output).toContain("pelen/eval");
+    expect(output).toContain("pelen/eval/server");
+    expect(output).toContain("https://dennisloska.github.io/pelen/docs/eval.md");
+    expect(output).toContain("https://dennisloska.github.io/pelen/skills/pelen-eval.md");
+    expect(output).toContain("pelen-eval");
   });
 
   it("assembles llms-full from each docs, component, and skill body", () => {
@@ -213,6 +267,8 @@ describe("site docs", () => {
     const rpcDoc = readFileSync(resolve(repoRoot, "site/content/rpc.md"), "utf8");
     expect(rpcDoc).not.toContain("router.structured");
     expect(rpcDoc).toContain("router.completeObject");
+    expect(rpcDoc).toContain("trpcEvalClient(trpc.eval)");
+    expect(rpcDoc).not.toContain("trpcEvalClient(trpc)");
 
     const iconsDoc = readFileSync(resolve(repoRoot, "site/content/icons.md"), "utf8");
     expect(iconsDoc).not.toMatch(/<Icon(?!Button\b)\w+[^>]*\blabel=/);
@@ -244,5 +300,39 @@ describe("site docs", () => {
     expect(docProseSource).not.toContain('button.textContent = "Copy"');
     expect(docProseSource).not.toContain('copied ? "Copied" : "Copy"');
     expect(stylesSource).toMatch(/\.doc-prose\s+\.doc-code-copy\s*\{[^}]*display:\s*inline-flex/);
+  });
+
+  it("matches pelen/eval untrusted tags, copilot tool names, and site build/tsconfig paths", () => {
+    const evalDoc = readFileSync(resolve(repoRoot, "site/content/eval.md"), "utf8");
+    expect(evalDoc).toContain("<untrusted_input>");
+    expect(evalDoc).toContain("<untrusted_output>");
+    expect(evalDoc).toContain("<untrusted_expected>");
+    expect(evalDoc).not.toContain("<untrusted_artifact>");
+    expect(evalDoc).not.toContain("eval_inspect_dataset");
+    expect(evalDoc).toContain("trpcEvalClient(trpc.eval)");
+    expect(evalDoc).not.toContain("trpcEvalClient(trpc)");
+
+    const evalSkill = readFileSync(resolve(repoRoot, "skills/pelen-eval/SKILL.md"), "utf8");
+    expect(evalSkill).toContain("trpcEvalClient(trpc.eval)");
+    expect(evalSkill).not.toContain("trpcEvalClient(trpc)");
+    expect(evalSkill).toContain("client={client}");
+
+    const copilotTools = createEvalCopilotTools({
+      engine: createEvalEngine({ store: memoryEvalStore() }),
+    });
+    expect(copilotTools).toHaveLength(7);
+    for (const tool of copilotTools) {
+      expect(evalDoc, `site/content/eval.md missing copilot tool ${tool.name}`).toContain(`\`${tool.name}\``);
+    }
+
+    const siteTsconfig = JSON.parse(readFileSync(resolve(repoRoot, "site/tsconfig.json"), "utf8")) as {
+      compilerOptions: { paths: Record<string, string[]> };
+    };
+    expect(siteTsconfig.compilerOptions.paths["pelen/eval"]).toEqual(["../src/eval/index.ts"]);
+    expect(siteTsconfig.compilerOptions.paths["pelen/eval/server"]).toEqual(["../src/eval/server/index.ts"]);
+
+    const viteConfig = readFileSync(resolve(repoRoot, "site/vite.config.ts"), "utf8");
+    expect(viteConfig).toMatch(/find:\s*\/\^pelen\\\/\([^)]*\beval\b[^)]*\)\$\//);
+    expect(viteConfig).toMatch(/find:\s*\/\^pelen\\\/\([^)]*\beval\b[^)]*\)\\\/server\$\//);
   });
 });
