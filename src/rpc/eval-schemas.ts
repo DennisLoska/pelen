@@ -46,6 +46,8 @@ const MAX_EXTERNAL_ID_LEN = 200;
 const MAX_SHORT_TEXT_LEN = 500;
 const MAX_DESCRIPTION_LEN = 4_000;
 const MAX_URL_LEN = 8_192;
+const MAX_DATA_URI_LEN = 524_288;
+const MAX_DATA_URI_BYTES = 393_216;
 const MAX_TEXT_LEN = 100_000;
 const MAX_JSONL_LEN = 1_000_000;
 const MAX_TIMESTAMP_LEN = 64;
@@ -75,10 +77,24 @@ const unitScoreSchema = z.number().finite().min(0).max(1);
 const safeArtifactUrlSchema = z
   .string()
   .min(1)
-  .max(MAX_URL_LEN)
-  .refine((value) => safeArtifactUrl(value) !== null, {
-    message: "Invalid or unsafe artifact URL.",
-  });
+  .max(MAX_DATA_URI_LEN)
+  .refine(
+    (value) => {
+      const isDataUri = value.trimStart().toLowerCase().startsWith("data:");
+      if (!isDataUri && value.length > MAX_URL_LEN) {
+        return false;
+      }
+      return (
+        safeArtifactUrl(value, {
+          allowDataUri: true,
+          maxDataUriBytes: MAX_DATA_URI_BYTES,
+        }) !== null
+      );
+    },
+    {
+      message: "Invalid or unsafe artifact URL.",
+    },
+  );
 
 export const EvalModalitySchema = z.enum([
   "text",

@@ -360,10 +360,12 @@ export function createEvalTrpcRouter<
         wake();
       };
 
-      signal?.addEventListener("abort", onAbort, { once: true });
-      const unsubscribe = opts.engine.subscribeRun(input.runId, push, signal);
+      let unsubscribe: (() => void) | undefined;
 
       try {
+        signal?.addEventListener("abort", onAbort, { once: true });
+        unsubscribe = opts.engine.subscribeRun(input.runId, push, signal);
+
         if (emittedCount === 0 && !signal?.aborted) {
           if (
             detail.run.status === "completed" ||
@@ -405,10 +407,12 @@ export function createEvalTrpcRouter<
             notify = resolve;
           });
         }
+      } catch (err) {
+        throw mapEvalError(err);
       } finally {
         done = true;
         signal?.removeEventListener("abort", onAbort);
-        unsubscribe();
+        unsubscribe?.();
       }
     }),
 

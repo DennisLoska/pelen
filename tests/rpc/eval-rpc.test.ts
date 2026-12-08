@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type {
   EvalArtifact,
   EvalCaseDraft,
@@ -498,6 +498,84 @@ describe("pelen/rpc eval Zod v4 schemas", () => {
       EvalArtifactSchema.safeParse({
         kind: "image",
         url: "javascript:alert(1)",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("allows bounded safe media data URIs while rejecting unsafe schemes, SVG/HTML data URIs, oversized data URIs, and oversized non-data URLs", () => {
+    const smallPngDataUri = "data:image/png;base64,iVBORw0KGgo=";
+    const smallWavDataUri = "data:audio/wav;base64,UklGRg==";
+    const smallMp4DataUri = "data:video/mp4;base64,AAAAIGZ0eXA=";
+
+    expect(
+      EvalArtifactSchema.safeParse({
+        kind: "image",
+        url: smallPngDataUri,
+      }).success,
+    ).toBe(true);
+    expect(
+      EvalArtifactSchema.safeParse({
+        kind: "audio",
+        url: smallWavDataUri,
+      }).success,
+    ).toBe(true);
+    expect(
+      EvalArtifactSchema.safeParse({
+        kind: "video",
+        url: smallMp4DataUri,
+        posterUrl: smallPngDataUri,
+      }).success,
+    ).toBe(true);
+
+    // Media data URI larger than MAX_URL_LEN (8,192) but within 524,288 chars / 393,216 bytes passes
+    const mediumPngDataUri = `data:image/png;base64,${"A".repeat(16_384)}`;
+    expect(mediumPngDataUri.length).toBeGreaterThan(8_192);
+    expect(mediumPngDataUri.length).toBeLessThanOrEqual(524_288);
+    expect(
+      EvalArtifactSchema.safeParse({
+        kind: "image",
+        url: mediumPngDataUri,
+      }).success,
+    ).toBe(true);
+
+    // Non-data URL up to 8,192 chars passes, 8,193 chars fails
+    const maxHttpUrl = `https://example.com/${"a".repeat(8_192 - "https://example.com/".length)}`;
+    expect(maxHttpUrl.length).toBe(8_192);
+    expect(
+      EvalArtifactSchema.safeParse({
+        kind: "image",
+        url: maxHttpUrl,
+      }).success,
+    ).toBe(true);
+    expect(
+      EvalArtifactSchema.safeParse({
+        kind: "image",
+        url: `${maxHttpUrl}a`,
+      }).success,
+    ).toBe(false);
+
+    // Unsafe data URIs and script schemes fail
+    for (const unsafeUrl of [
+      "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+      "data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==",
+      "javascript:alert(1)",
+    ]) {
+      expect(
+        EvalArtifactSchema.safeParse({
+          kind: "image",
+          url: unsafeUrl,
+        }).success,
+        `unsafeUrl=${unsafeUrl}`,
+      ).toBe(false);
+    }
+
+    // Oversized data URI (> 524,288 chars) fails
+    const oversizedDataUri = `data:image/png;base64,${"A".repeat(524_288)}`;
+    expect(oversizedDataUri.length).toBeGreaterThan(524_288);
+    expect(
+      EvalArtifactSchema.safeParse({
+        kind: "image",
+        url: oversizedDataUri,
       }).success,
     ).toBe(false);
   });
@@ -1305,5 +1383,124 @@ describe("pelen/rpc & pelen/rpc/server Eval router + trpcEvalClient end-to-end",
       }
     }).rejects.toThrow("Stream disconnected");
     expect(receivedBeforeError).toHaveLength(1);
+  });
+
+  it("maps synchronous subscribeRun errors via mapEvalError without leaking abort listeners", async () => {
+    const store = memoryEvalStore({
+      datasets: [
+        {
+          id: "ds-sub-err",
+          name: "Sub Error Dataset",
+          revision: 1,
+          createdAt: ISO_NOW,
+          updatedAt: ISO_NOW,
+        },
+      ],
+      runs: [
+        {
+          id: "run-sub-err",
+          datasetId: "ds-sub-err",
+          datasetRevision: 1,
+          targetId: "t-1",
+          scorerIds: [],
+          status: "running",
+          config: { concurrency: 1, passThreshold: 0.7, caseTimeoutMs: 5_000 },
+          createdAt: ISO_NOW,
+        },
+      ],
+    });
+    const baseEngine = createEvalEngine({ store });
+
+    let nextSubscribeError: Error = new EvalEngineError({
+      code: "rate_limited",
+      status: 429,
+      message: "Too many stream subscribers.",
+      retryable: true,
+    });
+    const wrappedEngine: EvalEngine = {
+      ...baseEngine,
+      subscribeRun() {
+        throw nextSubscribeError;
+      },
+    };
+
+    const evalRouter = createEvalTrpcRouter({ engine: wrappedEngine });
+
+    // 1. Direct caller with spied AbortSignal verifies mapEvalError + zero leaked abort listeners
+    const controller = new AbortController();
+    const addedHandlers: EventListenerOrEventListenerObject[] = [];
+    const removedHandlers: EventListenerOrEventListenerObject[] = [];
+    const addSpy = vi
+      .spyOn(controller.signal, "addEventListener")
+      .mockImplementation((type, listener, options) => {
+        if (type === "abort" && listener !== null) {
+          addedHandlers.push(listener);
+        }
+        return AbortSignal.prototype.addEventListener.call(
+          controller.signal,
+          type,
+          listener,
+          options,
+        );
+      });
+    const removeSpy = vi
+      .spyOn(controller.signal, "removeEventListener")
+      .mockImplementation((type, listener, options) => {
+        if (type === "abort" && listener !== null) {
+          removedHandlers.push(listener);
+        }
+        return AbortSignal.prototype.removeEventListener.call(
+          controller.signal,
+          type,
+          listener,
+          options,
+        );
+      });
+
+    try {
+      const caller = evalRouter.createCaller({}, { signal: controller.signal });
+      const streamIter = await caller.stream({ runId: "run-sub-err" });
+      const seenFirst: EvalEvent[] = [];
+
+      await expect(async () => {
+        for await (const ev of streamIter) {
+          seenFirst.push(ev);
+        }
+      }).rejects.toMatchObject({
+        code: "TOO_MANY_REQUESTS",
+        message: "Too many stream subscribers.",
+      });
+
+      expect(seenFirst).toEqual([]);
+      expect(addedHandlers).toHaveLength(1);
+      expect(removedHandlers).toEqual(addedHandlers);
+
+      // 2. Raw secret-bearing synchronous throw sanitizes to INTERNAL_SERVER_ERROR without leaking listeners
+      const secret = "sk-live-SUBSCRIBE-SECRET-999";
+      nextSubscribeError = new Error(`subscribe failed with token ${secret}`);
+      const streamIter2 = await caller.stream({ runId: "run-sub-err" });
+      const seenSecond: EvalEvent[] = [];
+
+      let caught: unknown;
+      try {
+        for await (const ev of streamIter2) {
+          seenSecond.push(ev);
+        }
+      } catch (err) {
+        caught = err;
+      }
+      expect(seenSecond).toEqual([]);
+      expect(caught).toBeInstanceOf(TRPCError);
+      expect(caught).toMatchObject({
+        code: "INTERNAL_SERVER_ERROR",
+        message: "Internal server error.",
+      });
+      expect((caught as Error).message).not.toContain(secret);
+      expect(addedHandlers).toHaveLength(2);
+      expect(removedHandlers).toEqual(addedHandlers);
+    } finally {
+      addSpy.mockRestore();
+      removeSpy.mockRestore();
+    }
   });
 });
