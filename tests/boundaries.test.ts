@@ -250,6 +250,7 @@ describe("module boundaries", () => {
     expect(ui).toMatch(/from\s*["']pelen\/themes["']/);
     expect(ui).toMatch(/from\s*["']pelen\/chat["']/);
     expect(ui).toMatch(/from\s*["']pelen\/system["']/);
+    expect(ui).toMatch(/from\s*["']pelen\/eval["']/);
     expect(ui).not.toContain('localStorage.getItem("pelen-theme")');
   });
 

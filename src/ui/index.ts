@@ -288,3 +288,43 @@ export { CpuCard, type CpuCardProps } from "./system/cpu-card.js";
 export { GpuCard, type GpuCardProps } from "./system/gpu-card.js";
 export { RamCard, type RamCardProps } from "./system/ram-card.js";
 export { DiskCard, type DiskCardProps } from "./system/disk-card.js";
+export {
+  createEvalLab,
+  type CreateEvalLabOptions,
+  type EvalLabController,
+  type EvalLabTab,
+} from "./eval/create-eval-lab.js";
+export {
+  EvalArtifactPreview,
+  type EvalArtifactPreviewProps,
+} from "./eval/eval-artifact-preview.js";
+export {
+  EvalHumanReviewForm,
+  type EvalHumanReviewFormProps,
+} from "./eval/eval-human-review-form.js";
+export { EvalOverview, type EvalOverviewProps } from "./eval/eval-overview.js";
+export {
+  EvalCaseInspector,
+  type EvalCaseInspectorProps,
+} from "./eval/eval-case-inspector.js";
+export {
+  EvalRunLaunchDialog,
+  type EvalRunLaunchDialogProps,
+} from "./eval/eval-run-launch-dialog.js";
+export {
+  EvalDatasetWorkspace,
+  type EvalDatasetWorkspaceProps,
+} from "./eval/eval-dataset-workspace.js";
+export {
+  EvalScorerStudio,
+  type EvalScorerStudioProps,
+} from "./eval/eval-scorer-studio.js";
+export {
+  EvalRunWorkspace,
+  type EvalRunWorkspaceProps,
+} from "./eval/eval-run-workspace.js";
+export {
+  EvalCompareView,
+  type EvalCompareViewProps,
+} from "./eval/eval-compare-view.js";
+export { EvalLab, type EvalLabProps } from "./eval/eval-lab.js";
