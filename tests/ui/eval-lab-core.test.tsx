@@ -1204,6 +1204,36 @@ describe("EvalCaseInspector", () => {
     expect(metricsGroup).toHaveClass("min-w-0", "flex-wrap");
     expect(metricsGroup).not.toHaveClass("shrink-0");
   });
+
+  it("constrains failed-scorer and tag badges in the case header with max-w-full, truncation, and title attributes", () => {
+    const longScorerName = "Comprehensive Refund Policy Guardrail Verification Scorer Name";
+    const longTag = "prompt-injection-and-policy-exfiltration-regression-suite-tag";
+
+    const { container } = render(() => (
+      <EvalCaseInspector
+        evalCase={{ ...SAMPLE_CASES_MUSIC[0]!, tags: [longTag] }}
+        result={{
+          ...TRIAGE_RESULT,
+          scorerResults: [scorerRow("sc-long-fail", longScorerName, false, true)],
+        }}
+      />
+    ));
+
+    const header = container.querySelector<HTMLElement>("[data-eval-case-header]");
+    expect(header).not.toBeNull();
+
+    const scorerLabel = within(header!).getByText(longScorerName);
+    const scorerBadge = scorerLabel.parentElement as HTMLElement;
+    expect(scorerLabel).toHaveClass("truncate");
+    expect(scorerBadge).toHaveClass("max-w-full", "overflow-hidden");
+    expect(scorerBadge).toHaveAttribute("title", longScorerName);
+
+    const tagLabel = within(header!).getByText(longTag);
+    const tagBadge = tagLabel.parentElement as HTMLElement;
+    expect(tagLabel).toHaveClass("truncate");
+    expect(tagBadge).toHaveClass("max-w-full", "overflow-hidden");
+    expect(tagBadge).toHaveAttribute("title", longTag);
+  });
   it("displays input, actual output + artifacts, expected reference, scorer breakdown with hard-fail & panel spread badges, embedded review form, and Diagnose failure action", async () => {
     const user = userEvent.setup();
     const onSubmitReview = vi.fn<(input: EvalHumanReviewInput) => Promise<void>>(

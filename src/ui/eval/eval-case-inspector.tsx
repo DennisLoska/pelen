@@ -283,8 +283,12 @@ export function EvalCaseInspector(props: EvalCaseInspectorProps): JSX.Element {
             </Show>
             <For each={failedScorers().slice(0, 3)}>
               {(scorer) => (
-                <Badge variant="outline" class="border-destructive/50 text-[11px] text-destructive">
-                  {scorer.scorerName}
+                <Badge
+                  variant="outline"
+                  title={scorer.scorerName}
+                  class="max-w-full overflow-hidden border-destructive/50 text-[11px] text-destructive"
+                >
+                  <span class="truncate">{scorer.scorerName}</span>
                 </Badge>
               )}
             </For>
@@ -295,8 +299,8 @@ export function EvalCaseInspector(props: EvalCaseInspectorProps): JSX.Element {
             </Show>
             <For each={props.evalCase?.tags ?? []}>
               {(tag) => (
-                <Badge variant="outline" class="text-[11px]">
-                  {tag}
+                <Badge variant="outline" title={tag} class="max-w-full overflow-hidden text-[11px]">
+                  <span class="truncate">{tag}</span>
                 </Badge>
               )}
             </For>
