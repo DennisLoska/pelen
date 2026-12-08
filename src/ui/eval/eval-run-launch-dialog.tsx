@@ -298,14 +298,15 @@ export function EvalRunLaunchDialog(props: EvalRunLaunchDialogProps): JSX.Elemen
                   {(scorer) => {
                     const checked = () => selectedScorerIds().includes(scorer.id);
                     return (
-                      <div class="flex min-w-0 items-center justify-between gap-2">
+                      <div class="flex min-w-0 flex-col gap-1.5 rounded-md border border-border/60 bg-background/60 p-2">
                         <Checkbox
                           checked={checked()}
                           disabled={launching()}
                           onChange={(next) => toggleScorer(scorer.id, next)}
                           label={scorer.name}
+                          class="min-w-0"
                         />
-                        <div class="flex shrink-0 items-center gap-1">
+                        <div class="flex min-w-0 flex-wrap items-center gap-1 pl-6">
                           <Badge variant="outline" class="font-mono text-[10px]">
                             {scorer.kind}
                           </Badge>

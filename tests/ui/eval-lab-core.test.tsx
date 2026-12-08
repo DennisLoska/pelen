@@ -1373,6 +1373,39 @@ describe("EvalRunLaunchDialog", () => {
     ]);
   });
 
+  it("stacks scorer checkbox and wrapping badges vertically inside each two-column grid item", async () => {
+    render(() => (
+      <EvalRunLaunchDialog
+        open={true}
+        onOpenChange={() => undefined}
+        datasets={SAMPLE_DATASETS}
+        targets={SAMPLE_TARGETS}
+        scorers={SAMPLE_SCORERS}
+        defaultDatasetId="ds-music"
+        onLaunch={() => undefined}
+      />
+    ));
+
+    const dialog = await screen.findByRole("dialog");
+    const grid = dialog.querySelector<HTMLElement>("[data-eval-launch-scorers]")!;
+    expect(grid.children).toHaveLength(SAMPLE_SCORERS.length);
+
+    for (const item of Array.from(grid.children) as HTMLElement[]) {
+      expect(item).toHaveClass("flex", "min-w-0", "flex-col");
+      expect(item).not.toHaveClass("justify-between");
+
+      const checkboxRoot = item.children[0] as HTMLElement;
+      expect(checkboxRoot).toHaveClass("min-w-0");
+
+      const badgeRow = item.children[1] as HTMLElement;
+      expect(badgeRow).toHaveClass("flex", "min-w-0", "flex-wrap");
+      expect(badgeRow).not.toHaveClass("shrink-0");
+    }
+
+    expect(within(grid).getByText("guardrail_compliance")).toBeInTheDocument();
+    expect(within(grid).getByText("Hard fail")).toBeInTheDocument();
+  });
+
   it("lets user pick dataset, target, scorer checkboxes, concurrency (1..16), and run label, submitting payload via onLaunch", async () => {
     const user = userEvent.setup();
     const onLaunch = vi.fn<(request: EvalStartRunRequest) => Promise<void>>(async () => undefined);
