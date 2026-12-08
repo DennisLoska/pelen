@@ -524,7 +524,7 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
               <div class="flex flex-col gap-1.5">
                 <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
                   <Label for={configFieldId} class="shrink-0">Config (JSON)</Label>
-                  <span class="break-words font-mono text-[11px] text-muted-foreground sm:text-right">
+                  <span class="min-w-0 break-words [overflow-wrap:anywhere] font-mono text-[11px] text-muted-foreground sm:text-right">
                     {activeKindMeta().hint}
                   </span>
                 </div>

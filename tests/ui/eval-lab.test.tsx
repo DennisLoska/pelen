@@ -1218,7 +1218,7 @@ describe("EvalScorerStudio", () => {
 
     const hint = header!.querySelector("span");
     expect(hint).not.toBeNull();
-    expect(hint).toHaveClass("break-words");
+    expect(hint).toHaveClass("min-w-0", "break-words", "[overflow-wrap:anywhere]");
     expect(hint).not.toHaveClass("truncate");
 
     dispose();

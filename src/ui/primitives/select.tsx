@@ -145,6 +145,7 @@ export function Select(props: SelectProps): JSX.Element {
       <KobalteSelect.Portal>
         <div
           role="region"
+          data-kb-top-layer=""
           aria-label={
             props.label
               ? `${props.label} options`

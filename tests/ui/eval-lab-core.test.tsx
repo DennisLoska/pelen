@@ -1230,6 +1230,45 @@ describe("EvalRunLaunchDialog", () => {
       expect(targetTrigger).toHaveTextContent("Music Prompt v2");
     });
   });
+
+  it("keeps portaled Select listbox out of aria-hidden after modal dialog animation frames", async () => {
+    const user = userEvent.setup();
+
+    render(() => (
+      <EvalRunLaunchDialog
+        open={true}
+        onOpenChange={() => undefined}
+        datasets={SAMPLE_DATASETS}
+        targets={SAMPLE_TARGETS}
+        scorers={SAMPLE_SCORERS}
+        defaultDatasetId="ds-music"
+        defaultTargetId="target-v1"
+        onLaunch={vi.fn(async () => undefined)}
+      />
+    ));
+
+    await screen.findByRole("dialog");
+
+    const datasetTrigger = screen.getByRole("combobox", { name: /dataset/i });
+    await user.click(datasetTrigger);
+
+    const listbox = await screen.findByRole("listbox");
+
+    // Wait for ariaHideOutside's MutationObserver -> setTimeout -> requestAnimationFrame cycle
+    await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await new Promise((r) => setTimeout(r, 20));
+
+    let current: HTMLElement | null = listbox;
+    while (current && current !== document.body) {
+      expect(current.getAttribute("aria-hidden")).not.toBe("true");
+      current = current.parentElement;
+    }
+
+    const region = listbox.closest('[role="region"]');
+    expect(region).not.toBeNull();
+    expect(region).toHaveAttribute("data-kb-top-layer");
+  });
 });
 
 describe("EvalOverview", () => {
