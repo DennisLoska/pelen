@@ -22,6 +22,12 @@ export {
   type CreateSystemTrpcRouterOptions,
   type SystemTrpcRouter,
 } from "./routers/system.js";
+export {
+  createEvalTrpcRouter,
+  type CreateEvalTrpcRouterOptions,
+  type EvalTrpcAction,
+  type EvalTrpcRouter,
+} from "./routers/eval.js";
 export { createPelenRouter, type PelenRouterSubRouters } from "./router.js";
 export {
   createHonoTrpcRoute,

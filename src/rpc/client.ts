@@ -18,10 +18,32 @@ import {
   type ChatRequest,
   type ChatTransport,
 } from "../chat/index.js";
+import {
+  isEvalEvent,
+  type EvalBaselineComparison,
+  type EvalCase,
+  type EvalCaseDraft,
+  type EvalClient,
+  type EvalConcordanceMetrics,
+  type EvalDataset,
+  type EvalDatasetInput,
+  type EvalEvent,
+  type EvalHumanReview,
+  type EvalHumanReviewInput,
+  type EvalIngestionSummary,
+  type EvalRun,
+  type EvalRunDetail,
+  type EvalScorerPreviewRequest,
+  type EvalScorerPreviewResult,
+  type EvalScorerSpec,
+  type EvalStartRunRequest,
+  type EvalTargetDescriptor,
+} from "../eval/index.js";
 import type { SystemSnapshot, SystemTelemetryClient } from "../system/index.js";
 import type {
   AiSettingsTrpcClientLike,
   ChatTrpcClientLike,
+  EvalTrpcClientLike,
   PelenRouter,
   SystemTelemetryTrpcClientLike,
 } from "./types.js";
@@ -36,8 +58,8 @@ export interface CreatePelenClientOptions {
   fetch?: typeof globalThis.fetch;
   /**
    * Optional predicate deciding whether an operation should route through `httpBatchStreamLink`
-   * instead of `httpBatchLink`. Defaults to `chat.send`, `system.stream`, `*.stream`, or
-   * operations with `context.stream === true`.
+   * instead of `httpBatchLink`. Defaults to `chat.send`, `system.stream`, `eval.stream`,
+   * `*.stream`, or operations with `context.stream === true`.
    */
   isStreamProcedure?: (op: {
     path: string;
@@ -124,6 +146,7 @@ function defaultIsStreamProcedure(op: {
   return (
     op.path === "chat.send" ||
     op.path === "system.stream" ||
+    op.path === "eval.stream" ||
     op.path.endsWith(".stream") ||
     op.context.stream === true
   );
@@ -131,9 +154,9 @@ function defaultIsStreamProcedure(op: {
 
 /**
  * Creates a typed tRPC v11 client routing streaming procedures (`chat.send`, `system.stream`,
- * `*.stream`, or `context.stream === true`) through `httpBatchStreamLink` and unary procedures
- * through `httpBatchLink` (preserving HTTP status codes), with a safely bound `globalThis.fetch`
- * fallback for browser, SSR, and Node/Bun runtimes.
+ * `eval.stream`, `*.stream`, or `context.stream === true`) through `httpBatchStreamLink` and
+ * unary procedures through `httpBatchLink` (preserving HTTP status codes), with a safely bound
+ * `globalThis.fetch` fallback for browser, SSR, and Node/Bun runtimes.
  */
 export function createPelenClient<TRouter extends AnyTRPCRouter = PelenRouter>(
   options: CreatePelenClientOptions,
@@ -302,4 +325,158 @@ export function trpcSystemTelemetryClient(
   }
 
   return result;
+}
+
+/**
+ * Adapts a `pelen/rpc` tRPC client's `eval` sub-client (`client.eval`) into an `EvalClient`
+ * with clean `AbortSignal` cancellation for unary procedures and streamed run events.
+ */
+export function trpcEvalClient(client: EvalTrpcClientLike): EvalClient {
+  const callOpts = (signal?: AbortSignal) => (signal ? { signal } : undefined);
+
+  async function* streamRun(runId: string, signal?: AbortSignal): AsyncIterable<EvalEvent> {
+    if (signal?.aborted) {
+      return;
+    }
+    let iterable: AsyncIterable<unknown>;
+    try {
+      iterable = await client.stream.query({ runId }, callOpts(signal));
+    } catch (err) {
+      if (signal?.aborted || isAbortLike(err)) {
+        return;
+      }
+      throw err;
+    }
+    try {
+      for await (const event of iterable) {
+        if (signal?.aborted) {
+          return;
+        }
+        if (isEvalEvent(event)) {
+          yield event;
+        }
+      }
+    } catch (err) {
+      if (signal?.aborted || isAbortLike(err)) {
+        return;
+      }
+      throw err;
+    }
+  }
+
+  return {
+    listDatasets(signal?: AbortSignal) {
+      return client.listDatasets.query(undefined, callOpts(signal)) as Promise<EvalDataset[]>;
+    },
+    getDataset(datasetId: string, signal?: AbortSignal) {
+      return client.getDataset.query({ datasetId }, callOpts(signal)) as Promise<EvalDataset>;
+    },
+    createDataset(input: EvalDatasetInput, signal?: AbortSignal) {
+      return client.createDataset.mutate(
+        input as Parameters<EvalTrpcClientLike["createDataset"]["mutate"]>[0],
+        callOpts(signal),
+      ) as Promise<EvalDataset>;
+    },
+    async deleteDataset(datasetId: string, signal?: AbortSignal) {
+      await client.deleteDataset.mutate({ datasetId }, callOpts(signal));
+    },
+    listCases(datasetId: string, signal?: AbortSignal) {
+      return client.listCases.query({ datasetId }, callOpts(signal)) as Promise<EvalCase[]>;
+    },
+    upsertCases(datasetId: string, cases: readonly EvalCaseDraft[], signal?: AbortSignal) {
+      return client.upsertCases.mutate(
+        {
+          datasetId,
+          cases: [...cases],
+        } as Parameters<EvalTrpcClientLike["upsertCases"]["mutate"]>[0],
+        callOpts(signal),
+      ) as Promise<EvalCase[]>;
+    },
+    async deleteCase(datasetId: string, caseId: string, signal?: AbortSignal) {
+      await client.deleteCase.mutate({ datasetId, caseId }, callOpts(signal));
+    },
+    importJsonl(datasetId: string, jsonl: string, signal?: AbortSignal) {
+      return client.importJsonl.mutate({ datasetId, jsonl }, callOpts(signal)) as Promise<{
+        dataset: EvalDataset;
+        imported: number;
+      }>;
+    },
+    exportJsonl(datasetId: string, signal?: AbortSignal) {
+      return client.exportJsonl.query({ datasetId }, callOpts(signal));
+    },
+    ingest(datasetId: string, adapterId: string, source: unknown, signal?: AbortSignal) {
+      return client.ingest.mutate(
+        { datasetId, adapterId, source },
+        callOpts(signal),
+      ) as Promise<EvalIngestionSummary>;
+    },
+    listScorers(signal?: AbortSignal) {
+      return client.listScorers.query(undefined, callOpts(signal)) as Promise<EvalScorerSpec[]>;
+    },
+    saveScorer(scorer: EvalScorerSpec, signal?: AbortSignal) {
+      return client.saveScorer.mutate(
+        scorer as Parameters<EvalTrpcClientLike["saveScorer"]["mutate"]>[0],
+        callOpts(signal),
+      ) as Promise<EvalScorerSpec>;
+    },
+    async deleteScorer(scorerId: string, signal?: AbortSignal) {
+      await client.deleteScorer.mutate({ scorerId }, callOpts(signal));
+    },
+    previewScorer(request: EvalScorerPreviewRequest, signal?: AbortSignal) {
+      return client.previewScorer.mutate(
+        request as Parameters<EvalTrpcClientLike["previewScorer"]["mutate"]>[0],
+        callOpts(signal),
+      ) as Promise<EvalScorerPreviewResult>;
+    },
+    listTargets(signal?: AbortSignal) {
+      return client.listTargets.query(undefined, callOpts(signal)) as Promise<
+        EvalTargetDescriptor[]
+      >;
+    },
+    listRuns(datasetId?: string, signal?: AbortSignal) {
+      return client.listRuns.query(
+        datasetId !== undefined ? { datasetId } : undefined,
+        callOpts(signal),
+      ) as Promise<EvalRun[]>;
+    },
+    getRun(runId: string, signal?: AbortSignal) {
+      return client.getRun.query({ runId }, callOpts(signal)) as Promise<EvalRunDetail>;
+    },
+    startRun(request: EvalStartRunRequest, signal?: AbortSignal) {
+      return client.startRun.mutate(
+        request as Parameters<EvalTrpcClientLike["startRun"]["mutate"]>[0],
+        callOpts(signal),
+      ) as Promise<EvalRun>;
+    },
+    cancelRun(runId: string, signal?: AbortSignal) {
+      return client.cancelRun.mutate({ runId }, callOpts(signal)) as Promise<EvalRun>;
+    },
+    streamRun,
+    compareRuns(baselineRunId: string, candidateRunId: string, signal?: AbortSignal) {
+      return client.compareRuns.query(
+        { baselineRunId, candidateRunId },
+        callOpts(signal),
+      ) as Promise<EvalBaselineComparison>;
+    },
+    pinBaseline(datasetId: string, runId: string | null, signal?: AbortSignal) {
+      return client.pinBaseline.mutate({ datasetId, runId }, callOpts(signal)) as Promise<EvalDataset>;
+    },
+    listReviews(runId: string, signal?: AbortSignal) {
+      return client.listReviews.query({ runId }, callOpts(signal)) as Promise<EvalHumanReview[]>;
+    },
+    submitReview(runId: string, review: EvalHumanReviewInput, signal?: AbortSignal) {
+      return client.submitReview.mutate(
+        {
+          runId,
+          review,
+        } as Parameters<EvalTrpcClientLike["submitReview"]["mutate"]>[0],
+        callOpts(signal),
+      ) as Promise<EvalHumanReview>;
+    },
+    getConcordance(runId: string, signal?: AbortSignal) {
+      return client.getConcordance.query({ runId }, callOpts(signal)) as Promise<
+        EvalConcordanceMetrics
+      >;
+    },
+  };
 }

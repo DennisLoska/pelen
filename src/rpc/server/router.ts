@@ -5,6 +5,7 @@ export interface PelenRouterSubRouters {
   chat?: AnyTRPCRouter | TRPCRouterRecord;
   aiSettings?: AnyTRPCRouter | TRPCRouterRecord;
   system?: AnyTRPCRouter | TRPCRouterRecord;
+  eval?: AnyTRPCRouter | TRPCRouterRecord;
 }
 
 type IsGenericRecord<T> = Record<string, unknown> extends T ? true : false;
@@ -23,8 +24,11 @@ type NarrowContext<A, B> = IsGenericRecord<A> extends true
 
 type InferPelenContext<T extends PelenRouterSubRouters> = PelenTrpcContext<
   NarrowContext<
-    NarrowContext<SubRouterContext<T["chat"]>, SubRouterContext<T["aiSettings"]>>,
-    SubRouterContext<T["system"]>
+    NarrowContext<
+      NarrowContext<SubRouterContext<T["chat"]>, SubRouterContext<T["aiSettings"]>>,
+      SubRouterContext<T["system"]>
+    >,
+    SubRouterContext<T["eval"]>
   >
 >;
 
@@ -33,7 +37,7 @@ type PresentSubRouters<T extends PelenRouterSubRouters> = {
 };
 
 /**
- * Composes optional `chat`, `aiSettings`, and `system` tRPC v11 sub-routers into a single
+ * Composes optional `chat`, `aiSettings`, `system`, and `eval` tRPC v11 sub-routers into a single
  * root router carrying Pelen's sanitized error formatter and inferred request context.
  */
 export function createPelenRouter<TRouters extends PelenRouterSubRouters>(
@@ -51,6 +55,9 @@ export function createPelenRouter<TRouters extends PelenRouterSubRouters>(
   }
   if (routers.system !== undefined) {
     record.system = routers.system;
+  }
+  if (routers.eval !== undefined) {
+    record.eval = routers.eval;
   }
 
   return t.router(record as PresentSubRouters<TRouters>);
