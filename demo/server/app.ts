@@ -12,8 +12,13 @@ import {
   type ChatEngine,
 } from "pelen/chat/server";
 import {
+  createEvalHandler,
+  type EvalEngine,
+} from "pelen/eval/server";
+import {
   createAiSettingsTrpcRouter,
   createChatTrpcRouter,
+  createEvalTrpcRouter,
   createHonoTrpcRoute,
   createPelenRouter,
   createSystemTrpcRouter,
@@ -27,6 +32,7 @@ import {
 } from "pelen/system/server";
 import { createDemoAgent } from "./agent.js";
 import { getDemoAsset } from "./demo-assets.js";
+import { createDemoEvalSetup } from "./eval/setup.js";
 import { detectProviders } from "./providers.js";
 import { createOverrideStore, MOCK_QUICK_PICKS, QUICK_PICKS } from "./settings.js";
 
@@ -133,11 +139,13 @@ function createDemoPelenRouter(
   chatEngine: ChatEngine<undefined>,
   aiSettingsService: AiSettingsService<undefined>,
   systemSampler: SystemSampler,
+  evalEngine: EvalEngine,
 ) {
   return createPelenRouter({
     chat: createChatTrpcRouter({ engine: chatEngine }),
     aiSettings: createAiSettingsTrpcRouter({ service: aiSettingsService }),
     system: createSystemTrpcRouter({ sampler: systemSampler }),
+    eval: createEvalTrpcRouter({ engine: evalEngine }),
   });
 }
 
@@ -164,12 +172,15 @@ export function createApp(env: Record<string, string | undefined>): Hono {
   });
 
   app.use("/api/*", async (c, next) => {
-    const isChatPost = c.req.path === "/api/chat" && c.req.method === "POST";
+    const isChatPost = (c.req.path === "/api/chat" || c.req.path === "/api/eval/copilot") && c.req.method === "POST";
     const isSettingsMutation = c.req.path === "/api/ai/settings" && (c.req.method === "PUT" || c.req.method === "DELETE");
     const isSessionDelete = (c.req.path === "/api/chat/sessions" || c.req.path.startsWith("/api/chat/sessions/")) && c.req.method === "DELETE";
+    const isEvalMutation = c.req.path.startsWith("/api/eval/")
+      && c.req.path !== "/api/eval/copilot"
+      && !["GET", "HEAD", "OPTIONS"].includes(c.req.method);
     const isTrpcMutation = c.req.path.startsWith("/api/trpc/") && !["GET", "HEAD", "OPTIONS"].includes(c.req.method);
 
-    if (isChatPost || isSettingsMutation || isSessionDelete || isTrpcMutation) {
+    if (isChatPost || isSettingsMutation || isSessionDelete || isEvalMutation || isTrpcMutation) {
       const origin = c.req.header("origin");
       if (origin !== undefined && !isAllowedOrigin(origin, c.req.url, c.req.header("host"))) {
         return c.json(
@@ -177,14 +188,38 @@ export function createApp(env: Record<string, string | undefined>): Hono {
           403,
         );
       }
-      if (isChatPost || isTrpcMutation || (c.req.path === "/api/ai/settings" && c.req.method === "PUT")) {
-        const mediaType = c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase();
+      const isEvalJsonMutation = isEvalMutation
+        && (c.req.method === "POST" || c.req.method === "PUT")
+        && !c.req.path.endsWith("/cancel")
+        && !c.req.path.endsWith("/import.jsonl");
+      const isEvalImportJsonl = isEvalMutation
+        && c.req.method === "POST"
+        && c.req.path.endsWith("/import.jsonl");
+      const mediaType = c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase();
+
+      if (
+        isChatPost
+        || isTrpcMutation
+        || isEvalJsonMutation
+        || (c.req.path === "/api/ai/settings" && c.req.method === "PUT")
+      ) {
         if (mediaType !== "application/json") {
           return c.json(
             { error: { code: "bad_request", message: "Content-Type must be application/json.", retryable: false } },
             415,
           );
         }
+      } else if (
+        isEvalImportJsonl
+        && mediaType !== "application/json"
+        && mediaType !== "application/x-ndjson"
+        && mediaType !== "application/jsonl"
+        && mediaType !== "text/plain"
+      ) {
+        return c.json(
+          { error: { code: "bad_request", message: "Content-Type must be application/json, application/x-ndjson, or text/plain.", retryable: false } },
+          415,
+        );
       }
       if (isChatPost && c.req.header(CHAT_PROTOCOL_HEADER) !== String(CHAT_PROTOCOL_VERSION)) {
         return c.json(
@@ -194,6 +229,12 @@ export function createApp(env: Record<string, string | undefined>): Hono {
       }
     }
     await next();
+  });
+
+  const evalSetup = createDemoEvalSetup({
+    router: detected.router,
+    mode: detected.mode,
+    onError: logError("eval"),
   });
 
   const chatEngine = createChatEngine({
@@ -226,8 +267,27 @@ export function createApp(env: Record<string, string | undefined>): Hono {
 
   const systemHandler = createSystemHandler({ sampler, onError: logError("system") });
   const systemSseHandler = createSystemSSEHandler({ sampler, intervalMs: 2_000, onError: logError("system-sse") });
+  const evalHandler = createEvalHandler({
+    engine: evalSetup.engine,
+    basePath: "/api/eval",
+    onError: logError("eval"),
+  });
+  const evalCopilotRoute = createHonoChatRoute({
+    engine: evalSetup.copilotChatEngine,
+    onError: logError("eval-copilot"),
+  });
 
-  const pelenRouter = createDemoPelenRouter(chatEngine, aiSettingsService, sampler);
+  const pelenRouter = createDemoPelenRouter(
+    chatEngine,
+    aiSettingsService,
+    sampler,
+    evalSetup.engine,
+  );
+  const trpcRoute = createHonoTrpcRoute({
+    router: pelenRouter,
+    endpoint: "/api/trpc",
+    onError: ({ error }) => logError("trpc")(error),
+  });
 
   app.get("/api/health", c => c.json({ mode: detected.mode, providers: detected.providers, version: PELEN_VERSION }));
 
@@ -279,14 +339,22 @@ export function createApp(env: Record<string, string | undefined>): Hono {
     });
   });
 
-  app.all(
-    "/api/trpc/*",
-    createHonoTrpcRoute({
-      router: pelenRouter,
-      endpoint: "/api/trpc",
-      onError: ({ error }) => logError("trpc")(error),
-    }),
-  );
+  app.post("/api/eval/copilot", async c => {
+    await evalSetup.ready();
+    return evalCopilotRoute(c);
+  });
+
+  app.all("/api/eval/*", async c => {
+    await evalSetup.ready();
+    return evalHandler(c.req.raw);
+  });
+
+  app.all("/api/trpc/*", async c => {
+    if (c.req.path.includes("eval.")) {
+      await evalSetup.ready();
+    }
+    return trpcRoute(c);
+  });
 
   return app;
 }

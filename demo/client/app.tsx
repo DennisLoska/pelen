@@ -6,6 +6,7 @@ import {
   ChatLauncher,
   ChatPanel,
   ChatSidebar,
+  IconCheck,
   IconCode,
   IconCpu,
   IconGitBranch,
@@ -25,6 +26,7 @@ import { Assets } from "./pages/assets.js";
 import { Assistant } from "./pages/assistant.js";
 import { Components } from "./pages/components.js";
 import { Dashboard } from "./pages/dashboard.js";
+import { Evals } from "./pages/evals.js";
 import { Icons } from "./pages/icons.js";
 import { Operations } from "./pages/operations.js";
 import { Settings } from "./pages/settings.js";
@@ -34,6 +36,7 @@ import { TelemetryProvider, useDemoTelemetry } from "./telemetry-context.js";
 const nav: NavItem[] = [
   { href: "/", label: "Dashboard", icon: IconMonitor, match: "exact" },
   { href: "/assistant", label: "Assistant", icon: IconMessage },
+  { href: "/evals", label: "Evals", icon: IconCheck },
   { href: "/assets", label: "Assets", icon: IconImage },
   { href: "/telemetry", label: "Telemetry", icon: IconCpu },
   { href: "/operations", label: "Operations", icon: IconGitBranch },
@@ -59,7 +62,10 @@ function Layout(props: ParentProps) {
   const context = useDemoChat();
   const telemetry = useDemoTelemetry();
   const [drawer, setDrawer] = createSignal(false);
-  const onAssistant = () => location.pathname.replace(/\/+$/, "") === "/assistant";
+  const hideGlobalChat = () => {
+    const normalized = location.pathname.replace(/\/+$/, "");
+    return normalized === "/assistant" || normalized === "/evals";
+  };
   const ModeBadge = () => (
     <Badge variant={context.mode() === "live" ? "success" : "secondary"}>
       {context.mode() === "live" ? "Live" : "Mock"}
@@ -98,9 +104,9 @@ function Layout(props: ParentProps) {
         </Show>
         {props.children}
       </div>
-      <ChatLauncher open={drawer() && !onAssistant()} hidden={onAssistant()} onOpen={() => setDrawer(true)} />
+      <ChatLauncher open={drawer() && !hideGlobalChat()} hidden={hideGlobalChat()} onOpen={() => setDrawer(true)} />
       <ChatSidebar
-        open={drawer() && !onAssistant()}
+        open={drawer() && !hideGlobalChat()}
         onClose={() => setDrawer(false)}
         expandHref="/assistant"
         link={RouterLink}
@@ -137,6 +143,7 @@ export function App() {
     <Router root={Root}>
       <Route path="/" component={Dashboard} />
       <Route path="/assistant" component={Assistant} />
+      <Route path="/evals" component={Evals} />
       <Route path="/assets" component={Assets} />
       <Route path="/telemetry" component={Telemetry} />
       <Route path="/operations" component={Operations} />
