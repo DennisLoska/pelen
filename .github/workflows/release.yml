@@ -10,23 +10,29 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
-  id-token: write
+  contents: read
 
 jobs:
-  release:
-    name: Package and publish release
+  build:
+    name: Build and verify release assets
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.release_meta.outputs.version }}
+      dist_tag: ${{ steps.release_meta.outputs.dist_tag }}
+      is_prerelease: ${{ steps.release_meta.outputs.is_prerelease }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-          registry-url: https://registry.npmjs.org
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -52,12 +58,21 @@ jobs:
               console.error(`Tag ${process.env.GITHUB_REF_NAME} does not match ${expectedTag}`);
               process.exit(1);
             }
+            const allowedPrereleaseTags = new Set([
+              "alpha",
+              "beta",
+              "rc",
+              "canary",
+              "next",
+              "dev",
+              "nightly",
+            ]);
             const prerelease = match[1] ?? "";
             const isPrerelease = prerelease.length > 0;
             let distTag = "latest";
             if (isPrerelease) {
               const firstId = prerelease.split(".")[0]?.toLowerCase() ?? "";
-              distTag = /^[a-z]+$/.test(firstId) && firstId !== "latest" ? firstId : "next";
+              distTag = allowedPrereleaseTags.has(firstId) ? firstId : "next";
             }
             const out = process.env.GITHUB_OUTPUT;
             if (!out) {
@@ -92,6 +107,46 @@ jobs:
       - name: Verify publishable package (Node + Bun)
         run: npm run verify:package -- --bun
 
+      - name: Pack tarball
+        run: npm pack
+
+      - name: Prepare theme CSS assets and checksums
+        env:
+          VERSION: ${{ steps.release_meta.outputs.version }}
+        run: |
+          cp dist/themes/themes.css "pelen-themes-${VERSION}.css"
+          cp dist/themes/themes.css pelen-themes.css
+          sha256sum "pelen-${VERSION}.tgz" "pelen-themes-${VERSION}.css" pelen-themes.css > SHA256SUMS
+
+      - name: Upload release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          if-no-files-found: error
+          path: |
+            pelen-${{ steps.release_meta.outputs.version }}.tgz
+            pelen-themes-${{ steps.release_meta.outputs.version }}.css
+            pelen-themes.css
+            SHA256SUMS
+
+  publish:
+    name: Publish to npm and GitHub Releases
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Download release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+
       - name: Ensure npm >= 11.5.1 for OIDC Trusted Publishing
         run: |
           CURRENT_NPM=$(npm --version)
@@ -109,45 +164,218 @@ jobs:
 
       - name: Publish package to npm
         env:
-          VERSION: ${{ steps.release_meta.outputs.version }}
-          DIST_TAG: ${{ steps.release_meta.outputs.dist_tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+          DIST_TAG: ${{ needs.build.outputs.dist_tag }}
+          IS_PRERELEASE: ${{ needs.build.outputs.is_prerelease }}
         run: |
-          if npm view "pelen@${VERSION}" version >/dev/null 2>&1; then
-            echo "pelen@${VERSION} is already published on npm; skipping npm publish."
-          else
-            npm publish --provenance --access public --tag "$DIST_TAG" --ignore-scripts
-          fi
+          node --input-type=module -e '
+            import { spawnSync } from "node:child_process";
 
-      - name: Pack tarball
-        run: npm pack
+            const registry = "https://registry.npmjs.org";
+            const version = process.env.VERSION;
+            const distTag = process.env.DIST_TAG;
+            const isPrerelease = process.env.IS_PRERELEASE === "true";
 
-      - name: Prepare theme CSS assets and checksums
-        env:
-          VERSION: ${{ steps.release_meta.outputs.version }}
-        run: |
-          cp dist/themes/themes.css "pelen-themes-${VERSION}.css"
-          cp dist/themes/themes.css pelen-themes.css
-          sha256sum "pelen-${VERSION}.tgz" "pelen-themes-${VERSION}.css" pelen-themes.css > SHA256SUMS
+            if (!version || !distTag) {
+              console.error("Missing VERSION or DIST_TAG environment variable.");
+              process.exit(1);
+            }
 
-      - name: Create GitHub release
+            const semverRe = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+            const parseSemver = (v) => {
+              const m = semverRe.exec(v);
+              if (!m) return null;
+              return {
+                major: Number(m[1]),
+                minor: Number(m[2]),
+                patch: Number(m[3]),
+                pre: m[4] ? m[4].split(".") : [],
+              };
+            };
+            const compareSemver = (aStr, bStr) => {
+              const a = parseSemver(aStr);
+              const b = parseSemver(bStr);
+              if (!a || !b) return null;
+              for (const key of ["major", "minor", "patch"]) {
+                if (a[key] !== b[key]) return a[key] - b[key];
+              }
+              if (a.pre.length === 0 && b.pre.length === 0) return 0;
+              if (a.pre.length === 0) return 1;
+              if (b.pre.length === 0) return -1;
+              const len = Math.max(a.pre.length, b.pre.length);
+              for (let i = 0; i < len; i += 1) {
+                const ai = a.pre[i];
+                const bi = b.pre[i];
+                if (ai === undefined) return -1;
+                if (bi === undefined) return 1;
+                if (ai === bi) continue;
+                const aNum = /^\d+$/.test(ai);
+                const bNum = /^\d+$/.test(bi);
+                if (aNum && bNum) return Number(ai) - Number(bi);
+                if (aNum) return -1;
+                if (bNum) return 1;
+                return ai < bi ? -1 : 1;
+              }
+              return 0;
+            };
+
+            const isNotFound = (res) =>
+              (res.status === 0 && res.stdout.trim() === "") ||
+              (res.status !== 0 && /\bE404\b|\b404\b/i.test(res.stderr));
+
+            const runCapture = (cmd, args) => {
+              const res = spawnSync(cmd, args, { encoding: "utf8" });
+              if (res.error) throw res.error;
+              return res;
+            };
+
+            const viewVersion = runCapture("npm", [
+              "view",
+              `pelen@${version}`,
+              "version",
+              "--registry",
+              registry,
+            ]);
+            const publishedVersion = viewVersion.stdout.trim();
+            if (viewVersion.status === 0 && publishedVersion === version) {
+              console.log(`pelen@${version} is already published on npm; skipping npm publish.`);
+              process.exit(0);
+            }
+            if (!isNotFound(viewVersion)) {
+              if (viewVersion.stdout) process.stderr.write(viewVersion.stdout);
+              if (viewVersion.stderr) process.stderr.write(viewVersion.stderr);
+              console.error(`npm view pelen@${version} failed with exit code ${viewVersion.status}`);
+              process.exit(1);
+            }
+
+            let publishTag = distTag;
+            if (!isPrerelease) {
+              const viewLatest = runCapture("npm", [
+                "view",
+                "pelen",
+                "dist-tags.latest",
+                "--registry",
+                registry,
+              ]);
+              if (isNotFound(viewLatest)) {
+                publishTag = "latest";
+              } else if (viewLatest.status !== 0) {
+                if (viewLatest.stdout) process.stderr.write(viewLatest.stdout);
+                if (viewLatest.stderr) process.stderr.write(viewLatest.stderr);
+                console.error(`npm view pelen dist-tags.latest failed with exit code ${viewLatest.status}`);
+                process.exit(1);
+              } else {
+                const existingLatest = viewLatest.stdout.trim();
+                const cmp = compareSemver(existingLatest, version);
+                if (cmp !== null && cmp >= 0) {
+                  const parsed = parseSemver(version);
+                  publishTag = `release-${parsed.major}.${parsed.minor}`;
+                  console.log(
+                    `Existing npm latest (${existingLatest}) >= ${version}; publishing under --tag ${publishTag} instead of latest.`,
+                  );
+                } else {
+                  publishTag = "latest";
+                }
+              }
+            }
+
+            const tarball = `./pelen-${version}.tgz`;
+            console.log(`Publishing ${tarball} to ${registry} with --tag ${publishTag}...`);
+            const publish = spawnSync(
+              "npm",
+              [
+                "publish",
+                tarball,
+                "--registry",
+                registry,
+                "--provenance",
+                "--access",
+                "public",
+                "--tag",
+                publishTag,
+                "--ignore-scripts",
+              ],
+              { stdio: "inherit" },
+            );
+            if (publish.error) throw publish.error;
+            process.exit(publish.status ?? 1);
+          '
+
+      - name: Create or update GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.release_meta.outputs.version }}
-          IS_PRERELEASE: ${{ steps.release_meta.outputs.is_prerelease }}
+          VERSION: ${{ needs.build.outputs.version }}
+          IS_PRERELEASE: ${{ needs.build.outputs.is_prerelease }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            echo "GitHub Release ${GITHUB_REF_NAME} already exists; skipping gh release create."
-          else
-            EXTRA_ARGS=()
-            if [ "$IS_PRERELEASE" = "true" ]; then
-              EXTRA_ARGS+=(--prerelease)
-            fi
-            gh release create "$GITHUB_REF_NAME" \
-              "pelen-${VERSION}.tgz" \
-              "pelen-themes-${VERSION}.css" \
-              pelen-themes.css \
-              SHA256SUMS \
-              --title "pelen $GITHUB_REF_NAME" \
-              --generate-notes \
-              ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
-          fi
+          node --input-type=module -e '
+            import { spawnSync } from "node:child_process";
+
+            const tag = process.env.GITHUB_REF_NAME;
+            const repo = process.env.GITHUB_REPOSITORY;
+            const version = process.env.VERSION;
+            const isPrerelease = process.env.IS_PRERELEASE === "true";
+
+            if (!tag || !repo || !version) {
+              console.error("Missing GITHUB_REF_NAME, GITHUB_REPOSITORY, or VERSION.");
+              process.exit(1);
+            }
+
+            const assets = [
+              `pelen-${version}.tgz`,
+              `pelen-themes-${version}.css`,
+              "pelen-themes.css",
+              "SHA256SUMS",
+            ];
+
+            const runInherit = (args) => {
+              const res = spawnSync("gh", args, { stdio: "inherit" });
+              if (res.error) throw res.error;
+              if (res.status !== 0) {
+                process.exit(res.status ?? 1);
+              }
+            };
+
+            const view = spawnSync(
+              "gh",
+              ["release", "view", tag, "--repo", repo, "--json", "isDraft,assets"],
+              { encoding: "utf8" },
+            );
+            if (view.error) throw view.error;
+
+            if (view.status !== 0) {
+              if (/release not found|\b404\b/i.test(view.stderr)) {
+                const createArgs = [
+                  "release",
+                  "create",
+                  tag,
+                  "--repo",
+                  repo,
+                  ...assets,
+                  "--title",
+                  `pelen ${tag}`,
+                  "--generate-notes",
+                ];
+                if (isPrerelease) {
+                  createArgs.push("--prerelease");
+                }
+                runInherit(createArgs);
+                process.exit(0);
+              }
+              if (view.stdout) process.stderr.write(view.stdout);
+              if (view.stderr) process.stderr.write(view.stderr);
+              console.error(`gh release view ${tag} failed with exit code ${view.status}`);
+              process.exit(1);
+            }
+
+            const info = JSON.parse(view.stdout);
+            console.log(`GitHub Release ${tag} already exists (isDraft=${Boolean(info.isDraft)}); uploading assets with --clobber.`);
+            runInherit(["release", "upload", tag, "--repo", repo, ...assets, "--clobber"]);
+
+            if (info.isDraft === true) {
+              const editArgs = ["release", "edit", tag, "--repo", repo, "--draft=false"];
+              if (isPrerelease) {
+                editArgs.push("--prerelease");
+              }
+              runInherit(editArgs);
+            }
+          '

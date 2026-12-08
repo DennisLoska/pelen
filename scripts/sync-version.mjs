@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -33,7 +33,48 @@ export function replacePelenVersion(source, version) {
   return source.replace(PELEN_VERSION_RE, (_, prefix) => `${prefix}${JSON.stringify(version)};`);
 }
 
-export function syncVersion({ packageJsonPath, targetPath, check = false }) {
+function syncDemoLockfile(demoLockPath, version, check) {
+  if (!demoLockPath || !existsSync(demoLockPath)) {
+    return {
+      previousVersion: null,
+      changed: false,
+      inSync: true,
+    };
+  }
+
+  const lock = JSON.parse(readFileSync(demoLockPath, "utf8"));
+  const parentPkg = lock?.packages?.[".."];
+  if (!parentPkg || typeof parentPkg !== "object" || typeof parentPkg.version !== "string") {
+    throw new Error(`Expected packages[".."].version string in ${demoLockPath}.`);
+  }
+
+  const previousVersion = parentPkg.version;
+  if (previousVersion === version) {
+    return {
+      previousVersion,
+      changed: false,
+      inSync: true,
+    };
+  }
+
+  if (check) {
+    return {
+      previousVersion,
+      changed: false,
+      inSync: false,
+    };
+  }
+
+  parentPkg.version = version;
+  writeFileSync(demoLockPath, JSON.stringify(lock, null, 2) + "\n", "utf8");
+  return {
+    previousVersion,
+    changed: true,
+    inSync: true,
+  };
+}
+
+export function syncVersion({ packageJsonPath, targetPath, demoLockPath, check = false }) {
   const pkg = JSON.parse(readFileSync(packageJsonPath, "utf8"));
   const version = pkg?.version;
   if (typeof version !== "string" || !SEMVER_RE.test(version)) {
@@ -44,32 +85,25 @@ export function syncVersion({ packageJsonPath, targetPath, check = false }) {
 
   const source = readFileSync(targetPath, "utf8");
   const previousVersion = extractPelenVersion(source);
+  const codeInSync = previousVersion === version;
+  let codeChanged = false;
 
-  if (previousVersion === version) {
-    return {
-      version,
-      previousVersion,
-      changed: false,
-      inSync: true,
-    };
+  if (!codeInSync && !check) {
+    const updated = replacePelenVersion(source, version);
+    writeFileSync(targetPath, updated, "utf8");
+    codeChanged = true;
   }
 
-  if (check) {
-    return {
-      version,
-      previousVersion,
-      changed: false,
-      inSync: false,
-    };
-  }
+  const demoLock = syncDemoLockfile(demoLockPath, version, check);
 
-  const updated = replacePelenVersion(source, version);
-  writeFileSync(targetPath, updated, "utf8");
   return {
     version,
     previousVersion,
-    changed: true,
-    inSync: true,
+    changed: codeChanged || demoLock.changed,
+    inSync: (codeInSync || codeChanged) && demoLock.inSync,
+    demoLockPreviousVersion: demoLock.previousVersion,
+    demoLockChanged: demoLock.changed,
+    demoLockInSync: demoLock.inSync,
   };
 }
 
@@ -117,12 +151,14 @@ function main() {
 
   const packageJsonPath = resolve(options.root, "package.json");
   const targetPath = resolve(options.root, "src/ai/providers/opencode-go.ts");
+  const demoLockPath = resolve(options.root, "demo/package-lock.json");
 
   let result;
   try {
     result = syncVersion({
       packageJsonPath,
       targetPath,
+      demoLockPath,
       check: options.check,
     });
   } catch (err) {
@@ -130,12 +166,34 @@ function main() {
   }
 
   if (options.check && !result.inSync) {
+    const drifts = [];
+    if (result.previousVersion !== result.version) {
+      drifts.push(
+        `PELEN_VERSION (${result.previousVersion}) in src/ai/providers/opencode-go.ts`,
+      );
+    }
+    if (!result.demoLockInSync) {
+      drifts.push(
+        `packages[".."].version (${result.demoLockPreviousVersion}) in demo/package-lock.json`,
+      );
+    }
     fail(
-      `PELEN_VERSION (${result.previousVersion}) in src/ai/providers/opencode-go.ts does not match package.json (${result.version}). Run \`node scripts/sync-version.mjs\`.`,
+      `${drifts.join(" and ")} does not match package.json (${result.version}). Run \`node scripts/sync-version.mjs\`.`,
     );
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+function isMainModule() {
+  if (!process.argv[1]) {
+    return false;
+  }
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isMainModule()) {
   main();
 }

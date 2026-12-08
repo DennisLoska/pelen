@@ -15,12 +15,17 @@ const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.ur
 const legacyBrand = String.fromCharCode(107, 101, 114, 102);
 const legacyBrandPattern = new RegExp(legacyBrand, "i");
 
+const STRICT_SEMVER_RE =
+  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
 describe("pelen/ai public exports", () => {
   it("exposes canonical pelen symbols with no legacy v0.1 aliases", () => {
     expect(typeof ai.pelen).toBe("function");
     expect(typeof ai.createRouter).toBe("function");
     expect(ai.PELEN_VERSION).toBe(pkg.version);
-    expect(pkg.version).toMatch(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
+    expect(pkg.version).toMatch(STRICT_SEMVER_RE);
+    expect("0.1.1+build.1").toMatch(STRICT_SEMVER_RE);
+    expect("01.2.3").not.toMatch(STRICT_SEMVER_RE);
     expect(pkg.name).toBe("pelen");
     expect(ai.PELEN_USER_AGENT).toBe(`Pelen/${pkg.version}`);
 
