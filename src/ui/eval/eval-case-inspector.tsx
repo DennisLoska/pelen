@@ -93,7 +93,7 @@ function ScorerBreakdownRow(props: { scorer: EvalScorerResult }): JSX.Element {
           </Show>
         </div>
 
-        <div class="flex shrink-0 flex-wrap items-center gap-1.5">
+        <div class="flex min-w-0 flex-wrap items-center gap-1.5">
           <Show when={props.scorer.panelSpread !== undefined && Number.isFinite(props.scorer.panelSpread)}>
             <Badge variant="secondary" class="font-mono tabular-nums">
               {`Spread ${props.scorer.panelSpread!.toFixed(2)}`}

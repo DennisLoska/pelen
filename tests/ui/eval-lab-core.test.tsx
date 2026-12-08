@@ -1189,6 +1189,21 @@ describe("EvalCaseInspector", () => {
     expect(within(breakdownHeader).queryByText(/failed/)).toBeNull();
     expect(within(breakdownHeader).getByText("1 passed")).toBeInTheDocument();
   });
+
+  it("allows ScorerBreakdownRow metrics/verdict group to shrink and wrap on narrow screens", () => {
+    const { container } = render(() => <EvalCaseInspector result={SAMPLE_CASE_RESULT} />);
+
+    const panelRow = container.querySelector<HTMLElement>(
+      '[data-eval-scorer-row][data-scorer-id="sc-panel"]',
+    );
+    expect(panelRow).not.toBeNull();
+
+    const metricsGroup = within(panelRow!).getByText("Spread 0.30").parentElement as HTMLElement;
+    expect(metricsGroup).toContainElement(within(panelRow!).getByText("Agreement 67%"));
+    expect(metricsGroup).toContainElement(within(panelRow!).getByText("Fail · 0.45"));
+    expect(metricsGroup).toHaveClass("min-w-0", "flex-wrap");
+    expect(metricsGroup).not.toHaveClass("shrink-0");
+  });
   it("displays input, actual output + artifacts, expected reference, scorer breakdown with hard-fail & panel spread badges, embedded review form, and Diagnose failure action", async () => {
     const user = userEvent.setup();
     const onSubmitReview = vi.fn<(input: EvalHumanReviewInput) => Promise<void>>(
