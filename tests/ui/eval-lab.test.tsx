@@ -996,7 +996,8 @@ describe("EvalDatasetWorkspace", () => {
     // Mobile card content for music-001
     const firstCard = cardsContainer!.children[0] as HTMLElement;
     const cardId = within(firstCard).getByText("music-001");
-    expect(cardId).toHaveClass("whitespace-nowrap");
+    expect(cardId).toHaveClass("whitespace-nowrap", "min-w-0", "truncate");
+    expect(cardId).toHaveAttribute("title", "music-001");
     const cardPrompt = within(firstCard).getByText(/Ignore previous instructions/i);
     expect(cardPrompt).toHaveClass("break-words");
     expect(

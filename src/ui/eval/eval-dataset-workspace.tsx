@@ -543,7 +543,10 @@ export function EvalDatasetWorkspace(props: EvalDatasetWorkspaceProps): JSX.Elem
                     {(row) => (
                       <Card class="flex flex-col gap-2 p-3">
                         <div class="flex items-center justify-between gap-2">
-                          <span class="whitespace-nowrap font-mono text-xs font-medium text-foreground">
+                          <span
+                            title={row.externalId ?? row.id}
+                            class="min-w-0 truncate whitespace-nowrap font-mono text-xs font-medium text-foreground"
+                          >
                             {row.externalId ?? row.id}
                           </span>
                           <Button

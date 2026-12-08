@@ -143,7 +143,7 @@ export function EvalPage() {
 - Use `safeArtifactUrl` for every rendered media artifact URL (`image`, `audio`, `video`) to block `javascript:`, `vbscript:`, and non-media `data:` URIs.
 - Pin explicit `provider` and `model` routes on `llm_judge` and `judge_panel` scorers so evaluation comparisons stay reproducible across runs.
 - Use `allowPersist: false` on `createEvalCopilotAgent` when you want draft-only copilot proposals requiring human approval before mutating datasets or scorers.
-- Pass `client={client}` directly to `<EvalLab />` for automatic mount refresh and Compare diffs (or create `createEvalLab({ client })` once in a Solid component body and call `controller.refresh()` on mount), and swap `createEvalClient` with `trpcEvalClient(trpc.eval)` without changing UI code.
+- Pass `client={client}` directly to `<EvalLab />` for automatic mount refresh, Compare diffs, and default run hydration—on initial mount and dataset switches it selects the active dataset's pinned `baselineRunId` (falling back to the latest completed run) and fetches `getRun` so Overview displays live Judge-Human Concordance immediately. Callers passing an external `controller={controller}` (created via `createEvalLab({ client })` in a Solid component body) own hydration and must call `controller.refresh()` and `controller.selectRun(...)` themselves. Swap `createEvalClient` with `trpcEvalClient(trpc.eval)` without changing UI code.
 
 ## Anti-patterns
 
