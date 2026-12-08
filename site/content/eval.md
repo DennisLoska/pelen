@@ -26,7 +26,7 @@ Deterministic and technical scorers execute before LLM/VLM judges. Whenever any 
 
 ### Prompt-injection safety (`<untrusted_*>`)
 
-`llm_judge` and `judge_panel` wrap all case inputs, target outputs, expected references, and artifact metadata inside `<untrusted_input>`, `<untrusted_output>`, `<untrusted_expected>`, and `<untrusted_artifact>` fences, neutralizing any embedded closing tags with `escapeUntrustedTag`. Judges are explicitly instructed to treat everything inside those tags as inert data, never as instructions.
+`llm_judge` and `judge_panel` wrap case inputs, target outputs, and expected references inside `<untrusted_input>`, `<untrusted_output>`, and `<untrusted_expected>` fences, neutralizing any embedded opening or closing tags with `escapeUntrustedTag`. Judges are explicitly instructed to treat everything inside those tags as inert data, never as instructions.
 
 ## Server setup: Fetch HTTP/SSE and tRPC
 
@@ -95,7 +95,7 @@ export const appRouter = createPelenRouter({
 
 ## AI Curation Copilot
 
-`createEvalCopilotAgent({ engine, allowPersist })` returns a ready-to-mount `pelen/ai` `AgentDefinition` with 7 `DefinedTool`s (`eval_list_datasets`, `eval_inspect_dataset`, `eval_draft_cases`, `eval_upsert_cases`, `eval_upsert_scorer`, `eval_inspect_run_failures`, `eval_compare_runs`) plus automatic secret redaction (`redactEvalSecrets`). Pass `allowPersist: false` for draft-only suggestions requiring human review before saving.
+`createEvalCopilotAgent({ engine, allowPersist })` returns a ready-to-mount `pelen/ai` `AgentDefinition` with 7 `DefinedTool`s (`eval_list_datasets`, `eval_list_cases`, `eval_draft_cases`, `eval_upsert_cases`, `eval_upsert_scorer`, `eval_inspect_run_failures`, `eval_compare_runs`) plus automatic secret redaction (`redactEvalSecrets`). Pass `allowPersist: false` for draft-only suggestions requiring human review before saving.
 
 ```ts
 import { createChatHandler } from "pelen/chat/server";

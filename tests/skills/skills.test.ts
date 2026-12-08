@@ -273,6 +273,12 @@ describe("packaged skills", () => {
     const uiSkill = readFileSync(resolve(repoRoot, "skills/pelen-ui/SKILL.md"), "utf8");
     expect(uiSkill).toContain("`IconButton` (requires `label`");
     expect(uiSkill).toContain("ComposerVoice");
+
+    const evalSkill = readFileSync(resolve(repoRoot, "skills/pelen-eval/SKILL.md"), "utf8");
+    expect(evalSkill).toContain("<untrusted_input>");
+    expect(evalSkill).toContain("<untrusted_output>");
+    expect(evalSkill).toContain("<untrusted_expected>");
+    expect(evalSkill).not.toContain("<untrusted_artifact>");
   });
 
   it("typechecks every fenced ts/tsx snippet across all skills against built public types", () => {

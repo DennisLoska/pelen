@@ -10,6 +10,7 @@ import {
   siteRoutes,
 } from "../../scripts/lib/site-docs.mjs";
 import { PELEN_SKILLS } from "../../src/skills/index.js";
+import { createEvalCopilotTools, createEvalEngine, memoryEvalStore } from "../../src/eval/server/index.js";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const components = JSON.parse(
@@ -297,5 +298,32 @@ describe("site docs", () => {
     expect(docProseSource).not.toContain('button.textContent = "Copy"');
     expect(docProseSource).not.toContain('copied ? "Copied" : "Copy"');
     expect(stylesSource).toMatch(/\.doc-prose\s+\.doc-code-copy\s*\{[^}]*display:\s*inline-flex/);
+  });
+
+  it("matches pelen/eval untrusted tags, copilot tool names, and site build/tsconfig paths", () => {
+    const evalDoc = readFileSync(resolve(repoRoot, "site/content/eval.md"), "utf8");
+    expect(evalDoc).toContain("<untrusted_input>");
+    expect(evalDoc).toContain("<untrusted_output>");
+    expect(evalDoc).toContain("<untrusted_expected>");
+    expect(evalDoc).not.toContain("<untrusted_artifact>");
+    expect(evalDoc).not.toContain("eval_inspect_dataset");
+
+    const copilotTools = createEvalCopilotTools({
+      engine: createEvalEngine({ store: memoryEvalStore() }),
+    });
+    expect(copilotTools).toHaveLength(7);
+    for (const tool of copilotTools) {
+      expect(evalDoc, `site/content/eval.md missing copilot tool ${tool.name}`).toContain(`\`${tool.name}\``);
+    }
+
+    const siteTsconfig = JSON.parse(readFileSync(resolve(repoRoot, "site/tsconfig.json"), "utf8")) as {
+      compilerOptions: { paths: Record<string, string[]> };
+    };
+    expect(siteTsconfig.compilerOptions.paths["pelen/eval"]).toEqual(["../src/eval/index.ts"]);
+    expect(siteTsconfig.compilerOptions.paths["pelen/eval/server"]).toEqual(["../src/eval/server/index.ts"]);
+
+    const viteConfig = readFileSync(resolve(repoRoot, "site/vite.config.ts"), "utf8");
+    expect(viteConfig).toMatch(/find:\s*\/\^pelen\\\/\([^)]*\beval\b[^)]*\)\$\//);
+    expect(viteConfig).toMatch(/find:\s*\/\^pelen\\\/\([^)]*\beval\b[^)]*\)\\\/server\$\//);
   });
 });

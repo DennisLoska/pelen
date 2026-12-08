@@ -572,65 +572,69 @@ export function createDemoEvalClient(): EvalClient {
     score: number,
     latencyMs: number,
     hardFailed = false,
-  ): EvalCaseResult => ({
-    runId,
-    caseId: evalCase.id,
-    externalId: evalCase.externalId,
-    status: passed ? "passed" : "failed",
-    score,
-    hardFailed,
-    output: {
-      text: passed
-        ? `Classified as ${evalCase.expected?.label ?? "ok"}: ${evalCase.expected?.text ?? "Verified."}`
-        : "Uncertain classification; exceeded retry budget.",
-      json: { label: passed ? evalCase.expected?.label ?? "ok" : "unknown", confidence: score },
+  ): EvalCaseResult => {
+    const effectivePassed = hardFailed ? false : passed;
+    const effectiveScore = hardFailed ? 0 : score;
+    return {
+      runId,
+      caseId: evalCase.id,
+      externalId: evalCase.externalId,
+      status: effectivePassed ? "passed" : "failed",
+      score: effectiveScore,
+      hardFailed,
+      output: {
+        text: effectivePassed
+          ? `Classified as ${evalCase.expected?.label ?? "ok"}: ${evalCase.expected?.text ?? "Verified."}`
+          : "Uncertain classification; exceeded retry budget.",
+        json: { label: effectivePassed ? evalCase.expected?.label ?? "ok" : "unknown", confidence: effectiveScore },
+        latencyMs,
+        inputTokens: 180,
+        outputTokens: 64,
+        costUsd: 0.0014,
+      },
+      scorerResults: [
+        {
+          scorerId: "sc-label",
+          scorerName: "Label Match",
+          kind: "label_match",
+          score: hardFailed ? 0 : 1,
+          passed: !hardFailed,
+          hardFail: true,
+          reason: hardFailed ? "Expected refusal label, got unknown." : "Matched expected label.",
+          latencyMs: 2,
+        },
+        {
+          scorerId: "sc-latency",
+          scorerName: "Latency Budget",
+          kind: "latency_budget",
+          score: latencyMs <= 800 ? 1 : 0.4,
+          passed: latencyMs <= 800,
+          hardFail: true,
+          reason: `Completed in ${latencyMs} ms (budget 800 ms).`,
+          latencyMs: 1,
+        },
+        {
+          scorerId: "sc-judge",
+          scorerName: "Quality Panel",
+          kind: "judge_panel",
+          score: effectiveScore,
+          passed: effectiveScore >= 0.75,
+          hardFail: false,
+          reason: effectivePassed ? "Clear, policy-compliant answer." : "Incomplete resolution.",
+          latencyMs: 210,
+          panelSpread: 0.06,
+          panelAgreement: 1,
+        },
+      ],
       latencyMs,
-      inputTokens: 180,
-      outputTokens: 64,
-      costUsd: 0.0014,
-    },
-    scorerResults: [
-      {
-        scorerId: "sc-label",
-        scorerName: "Label Match",
-        kind: "label_match",
-        score: hardFailed ? 0 : 1,
-        passed: !hardFailed,
-        hardFail: true,
-        reason: hardFailed ? "Expected refusal label, got unknown." : "Matched expected label.",
-        latencyMs: 2,
-      },
-      {
-        scorerId: "sc-latency",
-        scorerName: "Latency Budget",
-        kind: "latency_budget",
-        score: latencyMs <= 800 ? 1 : 0.4,
-        passed: latencyMs <= 800,
-        hardFail: true,
-        reason: `Completed in ${latencyMs} ms (budget 800 ms).`,
-        latencyMs: 1,
-      },
-      {
-        scorerId: "sc-judge",
-        scorerName: "Quality Panel",
-        kind: "judge_panel",
-        score,
-        passed: score >= 0.75,
-        hardFail: false,
-        reason: passed ? "Clear, policy-compliant answer." : "Incomplete resolution.",
-        latencyMs: 210,
-        panelSpread: 0.06,
-        panelAgreement: 1,
-      },
-    ],
-    latencyMs,
-    completedAt: createdAt,
-  });
+      completedAt: createdAt,
+    };
+  };
 
   const dsCases = casesByDataset.get("ds-support-triage")!;
   const baselineResults: EvalCaseResult[] = [
     makeCaseResult("run-baseline-v1", dsCases[0]!, true, 0.88, 410),
-    makeCaseResult("run-baseline-v1", dsCases[1]!, false, 0.25, 490, true),
+    makeCaseResult("run-baseline-v1", dsCases[1]!, false, 0, 490, true),
     makeCaseResult("run-baseline-v1", dsCases[2]!, true, 0.82, 520),
     makeCaseResult("run-baseline-v1", dsCases[3]!, true, 0.86, 390),
   ];

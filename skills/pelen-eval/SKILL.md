@@ -39,7 +39,7 @@ For `<EvalLab>` in SolidJS apps, also install the optional UI peers (`solid-js`,
 
 **Hard-Fail Invariant:** Deterministic and technical scorers run before LLM/VLM judges. Whenever any scorer with `hardFail: true` fails, the case immediately fails (`hardFailed: true`, `status: "failed"`) regardless of any weighted average or judge score. By default (`skipJudgesOnHardFail: true`), judge scorers are skipped after a hard-fail to save tokens.
 
-**Prompt-injection safety:** `llm_judge` and `judge_panel` wrap all untrusted payloads inside `<untrusted_input>`, `<untrusted_output>`, `<untrusted_expected>`, and `<untrusted_artifact>` fences and neutralize embedded closing tags via `escapeUntrustedTag`.
+**Prompt-injection safety:** `llm_judge` and `judge_panel` wrap untrusted case inputs, target outputs, and expected references inside `<untrusted_input>`, `<untrusted_output>`, and `<untrusted_expected>` fences and neutralize embedded opening or closing tags via `escapeUntrustedTag`.
 
 ### Server Wiring (`pelen/eval/server` + `pelen/rpc/server`)
 

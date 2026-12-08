@@ -3,10 +3,12 @@ import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { For } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PELEN_SKILLS } from "../../src/skills/index.js";
+import { computeRunMetrics } from "../../src/eval/index.js";
 import { CodeBlock } from "../../site/src/docs/code-block.js";
 import { CopyMarkdownButton } from "../../site/src/docs/copy-markdown-button.js";
 import { DocProse, renderMarkdown } from "../../site/src/docs/doc-prose.js";
 import { InstallTabs } from "../../site/src/docs/install-tabs.js";
+import { createDemoEvalClient } from "../../site/src/registry/demo-data.js";
 
 function createDeferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -254,5 +256,23 @@ describe("copy feedback timer lifecycle and disposal guards", () => {
     } finally {
       restoreClipboard();
     }
+  });
+});
+
+describe("demo eval client Hard-Fail Invariant", () => {
+  it("sets score to 0 for hard-failed preview cases and keeps run summary avgScore consistent", async () => {
+    const client = createDemoEvalClient();
+    const detail = await client.getRun("run-baseline-v1");
+    const hardFailedResults = detail.results.filter((result) => result.hardFailed);
+    expect(hardFailedResults.length).toBeGreaterThan(0);
+
+    for (const result of hardFailedResults) {
+      expect(result.status).toBe("failed");
+      expect(result.score).toBe(0);
+    }
+
+    const expectedMetrics = computeRunMetrics(detail.results);
+    expect(detail.run.metrics?.averageScore).toBeCloseTo(expectedMetrics.averageScore, 10);
+    expect(detail.run.metrics?.averageScore).toBeCloseTo((0.88 + 0 + 0.82 + 0.86) / 4, 10);
   });
 });
