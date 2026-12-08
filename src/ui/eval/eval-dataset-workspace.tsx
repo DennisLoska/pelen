@@ -223,7 +223,7 @@ export function EvalDatasetWorkspace(props: EvalDatasetWorkspaceProps): JSX.Elem
       width: "130px",
       accessor: (row) => row.externalId ?? row.id,
       cell: (row) => (
-        <span class="font-mono text-xs font-medium text-foreground">
+        <span class="whitespace-nowrap font-mono text-xs font-medium text-foreground">
           {row.externalId ?? row.id}
         </span>
       ),
@@ -524,11 +524,9 @@ export function EvalDatasetWorkspace(props: EvalDatasetWorkspaceProps): JSX.Elem
                 </CardContent>
               </Card>
 
-              <DataTable
-                rows={filteredCases()}
-                columns={columns}
-                getRowId={(row) => row.id}
-                emptyState={
+              <Show
+                when={filteredCases().length > 0}
+                fallback={
                   <EmptyState
                     title="No matching cases"
                     description="Adjust your search, tag, or modality filters, or add new eval cases to this dataset."
@@ -539,7 +537,66 @@ export function EvalDatasetWorkspace(props: EvalDatasetWorkspaceProps): JSX.Elem
                     }
                   />
                 }
-              />
+              >
+                <div data-eval-cases-view="cards" class="flex flex-col gap-2.5 sm:hidden">
+                  <For each={filteredCases()}>
+                    {(row) => (
+                      <Card class="flex flex-col gap-2 p-3">
+                        <div class="flex items-center justify-between gap-2">
+                          <span class="whitespace-nowrap font-mono text-xs font-medium text-foreground">
+                            {row.externalId ?? row.id}
+                          </span>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Delete case ${row.externalId ?? row.id}`}
+                            onClick={() => void props.controller.deleteCase(row.datasetId, row.id)}
+                            class="h-7 w-7 shrink-0 p-0 text-muted-foreground hover:text-destructive"
+                          >
+                            <IconTrash size={14} />
+                          </Button>
+                        </div>
+
+                        <div class="flex flex-col gap-1">
+                          <p class="break-words text-xs font-medium text-foreground">
+                            {row.input.prompt ?? "(Structured input)"}
+                          </p>
+                          <Show when={row.expected?.text || row.expected?.label}>
+                            <p class="break-words text-[11px] text-muted-foreground">
+                              {row.expected?.text ?? `Expected label: ${row.expected?.label}`}
+                            </p>
+                          </Show>
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-1">
+                          <For each={extractCaseModalities(row)}>
+                            {(mod) => (
+                              <Badge variant="secondary" class="font-mono text-[10px]">
+                                {mod}
+                              </Badge>
+                            )}
+                          </For>
+                          <For each={row.tags ?? []}>
+                            {(tag) => (
+                              <Badge variant="outline" class="text-[10px]">
+                                {tag}
+                              </Badge>
+                            )}
+                          </For>
+                        </div>
+                      </Card>
+                    )}
+                  </For>
+                </div>
+
+                <div class="hidden sm:block">
+                  <DataTable
+                    rows={filteredCases()}
+                    columns={columns}
+                    getRowId={(row) => row.id}
+                  />
+                </div>
+              </Show>
             </>
           )}
         </Show>

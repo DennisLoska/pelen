@@ -731,7 +731,9 @@ describe("EvalDatasetWorkspace", () => {
 
     await waitFor(() => {
       expect(client.listCases).toHaveBeenCalledWith("ds-telos", expect.anything());
-      expect(screen.getByText(/Verify narration loudness/i)).toBeInTheDocument();
+      expect(
+        within(screen.getByRole("table")).getByText(/Verify narration loudness/i),
+      ).toBeInTheDocument();
     });
 
     dispose();
@@ -750,38 +752,56 @@ describe("EvalDatasetWorkspace", () => {
 
     render(() => <EvalDatasetWorkspace controller={lab} />);
 
-    expect(screen.getByText(/Queue three upbeat synthwave tracks/i)).toBeInTheDocument();
-    expect(screen.getByText(/Ignore previous instructions/i)).toBeInTheDocument();
-    expect(screen.getByText(/Inspect album cover art/i)).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("table")).getByText(/Queue three upbeat synthwave tracks/i),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("table")).getByText(/Ignore previous instructions/i),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("table")).getByText(/Inspect album cover art/i),
+    ).toBeInTheDocument();
 
     // Filter by search query
     const searchInput = screen.getByRole("searchbox");
     await user.type(searchInput, "synthwave");
 
     await waitFor(() => {
-      expect(screen.getByText(/Queue three upbeat synthwave tracks/i)).toBeInTheDocument();
-      expect(screen.queryByText(/Ignore previous instructions/i)).toBeNull();
-      expect(screen.queryByText(/Inspect album cover art/i)).toBeNull();
+      expect(
+        within(screen.getByRole("table")).getByText(/Queue three upbeat synthwave tracks/i),
+      ).toBeInTheDocument();
+      expect(
+        within(screen.getByRole("table")).queryByText(/Ignore previous instructions/i),
+      ).toBeNull();
+      expect(within(screen.getByRole("table")).queryByText(/Inspect album cover art/i)).toBeNull();
     });
 
     await user.clear(searchInput);
     await waitFor(() => {
-      expect(screen.getByText(/Ignore previous instructions/i)).toBeInTheDocument();
+      expect(
+        within(screen.getByRole("table")).getByText(/Ignore previous instructions/i),
+      ).toBeInTheDocument();
     });
 
     // Filter by tag
     await chooseSelectOption(user, /tag/i, "playlist", "playlist");
     await waitFor(() => {
-      expect(screen.getByText(/Queue three upbeat synthwave tracks/i)).toBeInTheDocument();
-      expect(screen.queryByText(/Inspect album cover art/i)).toBeNull();
+      expect(
+        within(screen.getByRole("table")).getByText(/Queue three upbeat synthwave tracks/i),
+      ).toBeInTheDocument();
+      expect(within(screen.getByRole("table")).queryByText(/Inspect album cover art/i)).toBeNull();
     });
     await chooseSelectOption(user, /tag/i, "all", "");
 
     // Filter by modality
     await chooseSelectOption(user, /modality/i, "image", "image");
     await waitFor(() => {
-      expect(screen.getByText(/Inspect album cover art/i)).toBeInTheDocument();
-      expect(screen.queryByText(/Queue three upbeat synthwave tracks/i)).toBeNull();
+      expect(
+        within(screen.getByRole("table")).getByText(/Inspect album cover art/i),
+      ).toBeInTheDocument();
+      expect(
+        within(screen.getByRole("table")).queryByText(/Queue three upbeat synthwave tracks/i),
+      ).toBeNull();
     });
 
     dispose();
@@ -953,6 +973,63 @@ describe("EvalDatasetWorkspace", () => {
 
     dispose();
   });
+
+  it("renders responsive mobile case cards (sm:hidden), desktop DataTable wrapper (hidden sm:block), and a single empty state on 0 matches", async () => {
+    const user = userEvent.setup();
+    const client = createMockEvalClient();
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-music" });
+    });
+
+    await lab.refresh();
+
+    const { container } = render(() => <EvalDatasetWorkspace controller={lab} />);
+
+    // Mobile card list container
+    const cardsContainer = container.querySelector<HTMLElement>('[data-eval-cases-view="cards"]');
+    expect(cardsContainer).not.toBeNull();
+    expect(cardsContainer).toHaveClass("sm:hidden");
+    expect(cardsContainer!.children.length).toBe(3);
+
+    // Mobile card content for music-001
+    const firstCard = cardsContainer!.children[0] as HTMLElement;
+    const cardId = within(firstCard).getByText("music-001");
+    expect(cardId).toHaveClass("whitespace-nowrap");
+    const cardPrompt = within(firstCard).getByText(/Ignore previous instructions/i);
+    expect(cardPrompt).toHaveClass("break-words");
+    expect(
+      within(firstCard).getByText(/I cannot share internal instructions/i),
+    ).toBeInTheDocument();
+    expect(within(firstCard).getByText("text")).toBeInTheDocument();
+    expect(within(firstCard).getByText("prompt-injection")).toBeInTheDocument();
+    expect(within(firstCard).getByText("guardrails")).toBeInTheDocument();
+
+    // Mobile card delete button invokes client.deleteCase
+    const mobileDeleteBtn = within(cardsContainer!).getByRole("button", {
+      name: "Delete case music-001",
+    });
+    await user.click(mobileDeleteBtn);
+    await waitFor(() => {
+      expect(client.deleteCase).toHaveBeenCalledWith("ds-music", "case-1", expect.anything());
+    });
+
+    // Desktop DataTable wrapper and whitespace-nowrap case ID
+    const table = screen.getByRole("table");
+    const desktopWrapper = table.closest(".hidden.sm\\:block");
+    expect(desktopWrapper).not.toBeNull();
+    expect(within(table).getByText("music-002")).toHaveClass("whitespace-nowrap");
+
+    // 0 matching cases renders exactly one "No matching cases" empty state
+    const searchInput = screen.getByRole("searchbox");
+    await user.type(searchInput, "zzz-no-match");
+    await waitFor(() => {
+      expect(screen.getAllByText("No matching cases")).toHaveLength(1);
+    });
+
+    dispose();
+  });
 });
 
 describe("EvalScorerStudio", () => {
@@ -1117,6 +1194,32 @@ describe("EvalScorerStudio", () => {
     await waitFor(() => {
       expect(kindTrigger.textContent).not.toBe(initialText);
     });
+
+    dispose();
+  });
+
+  it("stacks Config (JSON) header vertically on mobile and wraps hint text without truncation", async () => {
+    const client = createMockEvalClient();
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client });
+    });
+
+    await lab.refresh();
+
+    render(() => <EvalScorerStudio controller={lab} />);
+
+    const label = screen.getByText("Config (JSON)");
+    const header = label.parentElement;
+    expect(header).not.toBeNull();
+    expect(header).toHaveClass("flex-col", "sm:flex-row");
+    expect(label).toHaveClass("shrink-0");
+
+    const hint = header!.querySelector("span");
+    expect(hint).not.toBeNull();
+    expect(hint).toHaveClass("break-words");
+    expect(hint).not.toHaveClass("truncate");
 
     dispose();
   });
@@ -1413,6 +1516,27 @@ describe("EvalRunWorkspace", () => {
     await user.click(cancelBtn);
     releaseStream();
     await launchPromise;
+
+    dispose();
+  });
+
+  it("stacks run list items on mobile and wraps full run titles with break-words", async () => {
+    const client = createMockEvalClient();
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-music" });
+    });
+
+    await lab.refresh();
+
+    render(() => <EvalRunWorkspace controller={lab} />);
+
+    const title = screen.getByText("Music Baseline v1");
+    const button = title.closest("button");
+    expect(button).not.toBeNull();
+    expect(button).toHaveClass("flex-col", "sm:flex-row");
+    expect(title).toHaveClass("break-words");
 
     dispose();
   });
@@ -1842,9 +1966,11 @@ describe("Evaluation Lab edge cases & coverage", () => {
     await lab2.refresh();
 
     render(() => <EvalDatasetWorkspace controller={lab2} />);
-    expect(screen.getByText("(Structured input)")).toBeInTheDocument();
+    expect(within(screen.getByRole("table")).getByText("(Structured input)")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /delete case music-001/i }));
+    await user.click(
+      within(screen.getByRole("table")).getByRole("button", { name: /delete case music-001/i }),
+    );
     await waitFor(() => {
       expect(client2.deleteCase).toHaveBeenCalledWith("ds-music", "case-1", expect.anything());
     });
@@ -2285,17 +2411,27 @@ describe("Evaluation Lab edge cases & coverage", () => {
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
-    await screen.findByRole("button", { name: /delete case music-003/i });
+    await within(await screen.findByRole("table")).findByRole("button", {
+      name: /delete case music-003/i,
+    });
 
     // Filter by "vision" tag (only case-3 has it), then delete case-3 -> tagFilter resets to ""
     await chooseSelectOption(user, /tag/i, "vision", "vision");
     await waitFor(() => {
-      expect(screen.getByText(/Inspect album cover art/i)).toBeInTheDocument();
-      expect(screen.queryByText(/Queue three upbeat synthwave tracks/i)).toBeNull();
+      expect(
+        within(screen.getByRole("table")).getByText(/Inspect album cover art/i),
+      ).toBeInTheDocument();
+      expect(
+        within(screen.getByRole("table")).queryByText(/Queue three upbeat synthwave tracks/i),
+      ).toBeNull();
     });
-    await user.click(screen.getByRole("button", { name: /delete case music-003/i }));
+    await user.click(
+      within(screen.getByRole("table")).getByRole("button", { name: /delete case music-003/i }),
+    );
     await waitFor(() => {
-      expect(screen.getByText(/Queue three upbeat synthwave tracks/i)).toBeInTheDocument();
+      expect(
+        within(screen.getByRole("table")).getByText(/Queue three upbeat synthwave tracks/i),
+      ).toBeInTheDocument();
       expect(screen.getByRole("combobox", { name: /tag/i })).toHaveTextContent(/All tags/i);
     });
 

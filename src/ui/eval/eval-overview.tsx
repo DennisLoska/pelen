@@ -300,29 +300,27 @@ export function EvalOverview(props: EvalOverviewProps): JSX.Element {
                       onClick={() => props.onSelectRun?.(run.id)}
                       aria-current={isSelected() ? "true" : undefined}
                       class={cn(
-                        "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        "flex w-full cursor-pointer flex-col gap-2 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-row sm:items-center sm:justify-between",
                         isSelected()
                           ? "border-primary bg-primary/10 text-foreground"
                           : "border-border/70 bg-background text-foreground hover:bg-accent/50",
                       )}
                     >
                       <div class="flex min-w-0 flex-col gap-0.5">
-                        <div class="flex items-center gap-1.5">
-                          <span class="truncate text-xs font-semibold text-foreground">
-                            {run.label ?? run.id}
-                          </span>
-                          <Show when={isBaseline()}>
-                            <Badge variant="outline" class="text-[10px]">
-                              Baseline
-                            </Badge>
-                          </Show>
-                        </div>
+                        <span class="break-words text-xs font-semibold text-foreground sm:truncate">
+                          {run.label ?? run.id}
+                        </span>
                         <span class="truncate text-[11px] text-muted-foreground">
                           {dataset()?.name ?? run.datasetId}
                         </span>
                       </div>
 
-                      <div class="flex shrink-0 items-center gap-2">
+                      <div class="flex flex-wrap items-center gap-1.5 sm:shrink-0 sm:justify-end">
+                        <Show when={isBaseline()}>
+                          <Badge variant="outline" class="text-[10px]">
+                            Baseline
+                          </Badge>
+                        </Show>
                         <Show when={run.metrics}>
                           {(m) => (
                             <span class="font-mono text-xs font-medium text-foreground tabular-nums">

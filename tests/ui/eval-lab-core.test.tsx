@@ -1289,6 +1289,16 @@ describe("EvalOverview", () => {
     expect(container.innerHTML).not.toContain("NaN");
     expect(container.textContent).toMatch(/no runs|no evaluation runs/i);
   });
+
+  it("stacks Recent Runs buttons on mobile and wraps run titles with break-words", () => {
+    render(() => <EvalOverview runs={SAMPLE_RUNS} datasets={SAMPLE_DATASETS} />);
+
+    const title = screen.getByText("Music Baseline v1");
+    const button = title.closest("button");
+    expect(button).not.toBeNull();
+    expect(button).toHaveClass("flex-col", "sm:flex-row");
+    expect(title).toHaveClass("break-words");
+  });
 });
 
 describe("Eval Lab Core edge cases", () => {
