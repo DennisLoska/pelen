@@ -207,6 +207,13 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
   let streamSeq = 0;
   let compareSeq = 0;
   let reviewSeq = 0;
+  const summarySeqByDataset = new Map<string, number>();
+
+  const bumpDatasetSummarySeq = (datasetId: string): number => {
+    const next = (summarySeqByDataset.get(datasetId) ?? 0) + 1;
+    summarySeqByDataset.set(datasetId, next);
+    return next;
+  };
 
   let refreshController: AbortController | undefined;
   let datasetController: AbortController | undefined;
@@ -269,6 +276,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
     runSeq += 1;
     compareSeq += 1;
     reviewSeq += 1;
+    summarySeqByDataset.clear();
     abortStream();
     for (const controller of activeControllers) {
       controller.abort();
@@ -592,6 +600,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
   ): Promise<EvalDataset | undefined> => {
     const updated = await runAction((signal) => client.pinBaseline(datasetId, runId, signal));
     if (!updated) return undefined;
+    bumpDatasetSummarySeq(datasetId);
     setDatasets((prev) => upsertById(prev, updated));
     if (selectedDatasetId() === datasetId) {
       setBaselineRunId(updated.baselineRunId ?? undefined);
@@ -676,6 +685,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
 
   const refreshDatasetSummary = async (datasetId: string): Promise<void> => {
     if (disposed || deletedDatasetIds.has(datasetId)) return;
+    const mySeq = bumpDatasetSummarySeq(datasetId);
     const wasInList = datasets().some((item) => item.id === datasetId);
     const controller = trackController();
     try {
@@ -683,10 +693,17 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
       if (
         !disposed &&
         updated &&
+        summarySeqByDataset.get(datasetId) === mySeq &&
         !deletedDatasetIds.has(datasetId) &&
         (!wasInList || datasets().some((item) => item.id === datasetId))
       ) {
-        setDatasets((prev) => upsertById(prev, updated));
+        setDatasets((prev) => {
+          const existing = prev.find((item) => item.id === datasetId);
+          if (existing && updated.revision < existing.revision) {
+            return prev;
+          }
+          return upsertById(prev, updated);
+        });
       }
     } catch {
       // Non-fatal: the case mutation already succeeded; avoid clobbering state on summary refresh failure.
@@ -699,6 +716,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
     const created = await runAction((signal) => client.createDataset(input, signal));
     if (!created) return undefined;
     deletedDatasetIds.delete(created.id);
+    bumpDatasetSummarySeq(created.id);
     datasetSeq += 1;
     datasetController?.abort();
     datasetController = undefined;
@@ -718,6 +736,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
     });
     if (!ok) return;
     deletedDatasetIds.add(datasetId);
+    bumpDatasetSummarySeq(datasetId);
     const currentStream = streamState();
     const streamBelongsToDeletedDataset =
       activeStreamDatasetId === datasetId ||
@@ -775,6 +794,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
   ): Promise<{ dataset: EvalDataset; imported: number } | undefined> => {
     const result = await runAction((signal) => client.importJsonl(datasetId, jsonl, signal));
     if (!result) return undefined;
+    bumpDatasetSummarySeq(datasetId);
     setDatasets((prev) => upsertById(prev, result.dataset));
     if (selectedDatasetId() === datasetId) {
       const refreshed = await runAction((signal) => client.listCases(datasetId, signal));

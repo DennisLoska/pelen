@@ -2886,4 +2886,95 @@ describe("Eval Lab Core edge cases", () => {
     await launchPromise;
     dispose();
   });
+
+  it("createEvalLab discards stale out-of-order refreshDatasetSummary responses and guards deleteDataset races (R2-F3)", async () => {
+    let resolveFirstSummary!: (dataset: EvalDataset) => void;
+    let resolveSecondSummary!: (dataset: EvalDataset) => void;
+    let resolveThirdSummary!: (dataset: EvalDataset) => void;
+    let resolveFourthSummary!: (dataset: EvalDataset) => void;
+    let getDatasetCalls = 0;
+
+    const baseDs = SAMPLE_DATASETS[0]!;
+    const client = createMockEvalClient({
+      getDataset: vi.fn(async () => {
+        getDatasetCalls += 1;
+        if (getDatasetCalls === 1) {
+          return await new Promise<EvalDataset>((resolve) => {
+            resolveFirstSummary = resolve;
+          });
+        }
+        if (getDatasetCalls === 2) {
+          return await new Promise<EvalDataset>((resolve) => {
+            resolveSecondSummary = resolve;
+          });
+        }
+        if (getDatasetCalls === 3) {
+          return await new Promise<EvalDataset>((resolve) => {
+            resolveThirdSummary = resolve;
+          });
+        }
+        return await new Promise<EvalDataset>((resolve) => {
+          resolveFourthSummary = resolve;
+        });
+      }),
+      upsertCases: vi.fn(async (datasetId: string) => [
+        {
+          id: "case-r2-1",
+          datasetId,
+          input: { prompt: "Case 1" },
+          createdAt: "2026-12-07T14:00:00.000Z",
+          updatedAt: "2026-12-07T14:00:00.000Z",
+        },
+      ]),
+      deleteCase: vi.fn(async () => undefined),
+    });
+
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-musy" });
+    });
+
+    await lab.refresh();
+    expect(lab.datasets().find((d) => d.id === "ds-musy")?.revision).toBe(3);
+
+    // 1. Out-of-order getDataset: upsertCases starts refresh #1, deleteCase starts refresh #2.
+    const upsertPromise = lab.upsertCases("ds-musy", [{ input: { prompt: "Case 1" } }]);
+    await waitFor(() => expect(getDatasetCalls).toBe(1));
+
+    const deletePromise = lab.deleteCase("ds-musy", "case-r2-1");
+    await waitFor(() => expect(getDatasetCalls).toBe(2));
+
+    // Newer response resolves first (revision 5, caseCount 2)
+    resolveSecondSummary({ ...baseDs, revision: 5, caseCount: 2 });
+    await deletePromise;
+    expect(lab.datasets().find((d) => d.id === "ds-musy")?.revision).toBe(5);
+    expect(lab.datasets().find((d) => d.id === "ds-musy")?.caseCount).toBe(2);
+
+    // Earlier response resolves second (revision 4, caseCount 3) -> must NOT roll back state
+    resolveFirstSummary({ ...baseDs, revision: 4, caseCount: 3 });
+    await upsertPromise;
+    expect(lab.datasets().find((d) => d.id === "ds-musy")?.revision).toBe(5);
+    expect(lab.datasets().find((d) => d.id === "ds-musy")?.caseCount).toBe(2);
+
+    // 2. Even a latest-seq response with a lower revision (e.g., stale replica) must NOT roll back
+    const staleRevPromise = lab.upsertCases("ds-musy", [{ input: { prompt: "Case 2" } }]);
+    await waitFor(() => expect(getDatasetCalls).toBe(3));
+    resolveThirdSummary({ ...baseDs, revision: 4, caseCount: 99 });
+    await staleRevPromise;
+    expect(lab.datasets().find((d) => d.id === "ds-musy")?.revision).toBe(5);
+    expect(lab.datasets().find((d) => d.id === "ds-musy")?.caseCount).toBe(2);
+
+    // 3. In-flight refresh resolving after deleteDataset must NOT resurrect the deleted dataset
+    const pendingBeforeDelete = lab.upsertCases("ds-musy", [{ input: { prompt: "Case 3" } }]);
+    await waitFor(() => expect(getDatasetCalls).toBe(4));
+    await lab.deleteDataset("ds-musy");
+    expect(lab.datasets().find((d) => d.id === "ds-musy")).toBeUndefined();
+
+    resolveFourthSummary({ ...baseDs, revision: 6, caseCount: 3 });
+    await pendingBeforeDelete;
+    expect(lab.datasets().find((d) => d.id === "ds-musy")).toBeUndefined();
+
+    dispose();
+  });
 });

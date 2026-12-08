@@ -1943,4 +1943,28 @@ describe("createEvalClient", () => {
       expect(() => parseEvalDatasetJsonl(line), line).toThrow(/Invalid JSONL at line 1/);
     }
   });
+
+  it("returns false without stack overflow for cyclic and deeply nested transition artifacts (R2-F2)", () => {
+    const cyclic: Record<string, unknown> = {
+      kind: "transition",
+      transitionKind: "crossfade",
+    };
+    cyclic.fromFrame = cyclic;
+    expect(() => isEvalArtifact(cyclic)).not.toThrow();
+    expect(isEvalArtifact(cyclic)).toBe(false);
+
+    let nested: Record<string, unknown> = {
+      kind: "image",
+      url: "https://cdn.example.com/leaf.png",
+    };
+    for (let i = 0; i < 20_000; i += 1) {
+      nested = {
+        kind: "transition",
+        transitionKind: "cut",
+        fromFrame: nested,
+      };
+    }
+    expect(() => isEvalArtifact(nested)).not.toThrow();
+    expect(isEvalArtifact(nested)).toBe(false);
+  });
 });

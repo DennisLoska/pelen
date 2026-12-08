@@ -3,6 +3,7 @@ import type {
   EvalCaseResult,
   EvalCaseStatus,
   EvalEvent,
+  EvalImageArtifact,
   EvalModality,
   EvalRunMetrics,
   EvalScorerKind,
@@ -128,6 +129,10 @@ function isEvalTraceSpan(value: unknown): value is EvalTraceSpan {
   return true;
 }
 
+function isImageArtifact(value: unknown): value is EvalImageArtifact {
+  return isRecord(value) && value.kind === "image" && typeof value.url === "string";
+}
+
 export function isEvalArtifact(value: unknown): value is EvalArtifact {
   if (!isRecord(value) || typeof value.kind !== "string" || !ARTIFACT_KINDS.has(value.kind as EvalModality)) {
     return false;
@@ -136,6 +141,7 @@ export function isEvalArtifact(value: unknown): value is EvalArtifact {
     case "text":
       return typeof value.text === "string";
     case "image":
+      return isImageArtifact(value);
     case "audio":
       return typeof value.url === "string";
     case "video":
@@ -146,10 +152,8 @@ export function isEvalArtifact(value: unknown): value is EvalArtifact {
     case "transition":
       return (
         isNonEmptyString(value.transitionKind) &&
-        (value.fromFrame === undefined ||
-          (isEvalArtifact(value.fromFrame) && value.fromFrame.kind === "image")) &&
-        (value.toFrame === undefined ||
-          (isEvalArtifact(value.toFrame) && value.toFrame.kind === "image")) &&
+        (value.fromFrame === undefined || isImageArtifact(value.fromFrame)) &&
+        (value.toFrame === undefined || isImageArtifact(value.toFrame)) &&
         (value.clipUrl === undefined || typeof value.clipUrl === "string")
       );
     case "json":
