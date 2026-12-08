@@ -2977,4 +2977,100 @@ describe("Eval Lab Core edge cases", () => {
 
     dispose();
   });
+
+  it("createEvalLab invalidates pre-refresh refreshDatasetSummary so it cannot clobber same-revision metadata or re-insert externally deleted datasets (R3-F2)", async () => {
+    const baseDs = SAMPLE_DATASETS[0]!;
+    let resolveFirstSummary!: (dataset: EvalDataset) => void;
+    let resolveSecondSummary!: (dataset: EvalDataset) => void;
+    let getDatasetCalls = 0;
+    let listedDatasets: EvalDataset[] = [...SAMPLE_DATASETS];
+
+    const client = createMockEvalClient({
+      listDatasets: vi.fn(async () => [...listedDatasets]),
+      getDataset: vi.fn(async () => {
+        getDatasetCalls += 1;
+        if (getDatasetCalls === 1) {
+          return await new Promise<EvalDataset>((resolve) => {
+            resolveFirstSummary = resolve;
+          });
+        }
+        return await new Promise<EvalDataset>((resolve) => {
+          resolveSecondSummary = resolve;
+        });
+      }),
+      upsertCases: vi.fn(async (datasetId: string) => [
+        {
+          id: "case-r3-1",
+          datasetId,
+          input: { prompt: "Case R3" },
+          createdAt: "2026-12-07T14:00:00.000Z",
+          updatedAt: "2026-12-07T14:00:00.000Z",
+        },
+      ]),
+    });
+
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-musy" });
+    });
+
+    // Scenario 1: Pre-refresh refreshDatasetSummary resolves after refresh() at the SAME revision
+    // with stale metadata (e.g. before an external updateDataset / pinBaseline).
+    await lab.refresh();
+    const pendingSameRev = lab.upsertCases("ds-musy", [{ input: { prompt: "Case R3" } }]);
+    await waitFor(() => expect(getDatasetCalls).toBe(1));
+
+    // External metadata update (same revision 4 as what the in-flight summary will return)
+    listedDatasets = [
+      {
+        ...baseDs,
+        revision: 4,
+        caseCount: 3,
+        name: "Musy Externally Updated",
+        baselineRunId: "run-cand",
+      },
+      SAMPLE_DATASETS[1]!,
+    ];
+    await lab.refresh();
+    expect(lab.datasets().find((d) => d.id === "ds-musy")?.name).toBe("Musy Externally Updated");
+    expect(lab.datasets().find((d) => d.id === "ds-musy")?.baselineRunId).toBe("run-cand");
+
+    // Stale pre-refresh summary resolves at revision 4 with old name & baselineRunId -> must be discarded
+    resolveFirstSummary({
+      ...baseDs,
+      revision: 4,
+      caseCount: 3,
+      name: "Musy Assistant Guardrails",
+      baselineRunId: "run-base",
+    });
+    await pendingSameRev;
+    expect(lab.datasets().find((d) => d.id === "ds-musy")?.name).toBe("Musy Externally Updated");
+    expect(lab.datasets().find((d) => d.id === "ds-musy")?.baselineRunId).toBe("run-cand");
+
+    dispose();
+
+    // Scenario 2: Pre-refresh refreshDatasetSummary started when dataset was not yet in datasets(),
+    // followed by refresh() after external dataset deletion -> must NOT re-insert the deleted dataset.
+    let dispose2!: () => void;
+    const lab2 = createRoot((d) => {
+      dispose2 = d;
+      return createEvalLab({ client });
+    });
+
+    const pendingExternalDelete = lab2.upsertCases("ds-musy", [{ input: { prompt: "Case R3" } }]);
+    await waitFor(() => expect(getDatasetCalls).toBe(2));
+
+    // Dataset was externally deleted before refresh()
+    listedDatasets = [SAMPLE_DATASETS[1]!];
+    await lab2.refresh();
+    expect(lab2.datasets().find((d) => d.id === "ds-musy")).toBeUndefined();
+
+    // Pre-refresh summary resolves -> must be discarded and NOT re-insert ds-musy
+    resolveSecondSummary({ ...baseDs, revision: 5, caseCount: 3 });
+    await pendingExternalDelete;
+    expect(lab2.datasets().find((d) => d.id === "ds-musy")).toBeUndefined();
+
+    dispose2();
+  });
 });

@@ -351,6 +351,9 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
     const controller = trackController();
     refreshController = controller;
     const mySeq = ++refreshSeq;
+    for (const id of Array.from(summarySeqByDataset.keys())) {
+      summarySeqByDataset.set(id, (summarySeqByDataset.get(id) ?? 0) + 1);
+    }
     const myDatasetSeq = datasetSeq;
 
     setLoading(true);

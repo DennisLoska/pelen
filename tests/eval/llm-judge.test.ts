@@ -157,6 +157,33 @@ describe("escapeUntrustedTag", () => {
     expect(out).toBe(pathological);
     expect(elapsedMs).toBeLessThan(200);
   });
+
+  it("executes in O(N) time on repeated unclosed <untrusted_input prefixes with or without '>' (R3-F1)", () => {
+    const unclosedOnly = "<untrusted_input".repeat(125_000);
+    const t0 = performance.now();
+    const outUnclosed = escapeUntrustedTag(unclosedOnly);
+    const elapsedUnclosed = performance.now() - t0;
+    expect(outUnclosed).toBe(unclosedOnly);
+    expect(elapsedUnclosed).toBeLessThan(250);
+
+    const leadingGt = `>${"<untrusted_input".repeat(125_000)}`;
+    const t1 = performance.now();
+    const outLeadingGt = escapeUntrustedTag(leadingGt);
+    const elapsedLeadingGt = performance.now() - t1;
+    expect(outLeadingGt).toBe(leadingGt);
+    expect(elapsedLeadingGt).toBeLessThan(250);
+
+    const trailingGt = `${"<untrusted_input".repeat(50_000)}>`;
+    const t2 = performance.now();
+    const outTrailingGt = escapeUntrustedTag(trailingGt);
+    const elapsedTrailingGt = performance.now() - t2;
+    expect(outTrailingGt).not.toMatch(/<\s*(?:\/\s*)?untrusted_(?:input|output|expected)\b[^>]*>/i);
+    expect(outTrailingGt).not.toContain("<");
+    expect(outTrailingGt).not.toContain(">");
+    expect(outTrailingGt.startsWith("&lt;untrusted_input")).toBe(true);
+    expect(outTrailingGt.endsWith("&gt;")).toBe(true);
+    expect(elapsedTrailingGt).toBeLessThan(250);
+  });
 });
 
 describe("createLlmJudgeScorer", () => {

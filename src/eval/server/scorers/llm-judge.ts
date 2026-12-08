@@ -64,10 +64,16 @@ export interface CreateJudgePanelScorerOptions {
 export function escapeUntrustedTag(text: string): string {
   let current = text;
   for (let pass = 0; pass < 4; pass += 1) {
-    const next = current.replace(UNTRUSTED_TAG_RE, (_match, inner: string) => {
+    const lastGt = current.lastIndexOf(">");
+    if (lastGt === -1) {
+      break;
+    }
+    const head = current.slice(0, lastGt + 1);
+    const replacedHead = head.replace(UNTRUSTED_TAG_RE, (_match, inner: string) => {
       const sanitizedInner = inner.replaceAll("<", "&lt;").replaceAll(">", "&gt;");
       return `&lt;${sanitizedInner}&gt;`;
     });
+    const next = replacedHead + current.slice(lastGt + 1);
     if (next === current) {
       break;
     }
