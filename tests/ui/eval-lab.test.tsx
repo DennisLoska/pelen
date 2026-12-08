@@ -1889,6 +1889,229 @@ describe("EvalLab", () => {
     await user.click(screen.getByText("music-001"));
     expect(screen.queryByRole("button", { name: /diagnose failure/i })).toBeNull();
   });
+
+  it("adds mobile bottom clearance (pb-20 sm:pb-6) only when copilotTransport is provided", async () => {
+    const client = createMockEvalClient();
+    const transport = scriptedTransport({
+      speed: 0,
+      script: () => scriptedReply("Ready."),
+    });
+
+    const withCopilot = render(() => (
+      <EvalLab client={client} copilotTransport={transport} />
+    ));
+
+    await waitFor(() => {
+      expect(screen.getByText(/pass rate/i)).toBeInTheDocument();
+    });
+
+    const rootWithCopilot = withCopilot.container.firstElementChild;
+    expect(rootWithCopilot).not.toBeNull();
+    expect(rootWithCopilot).toHaveClass("pb-20", "sm:pb-6");
+    withCopilot.unmount();
+
+    const withoutCopilot = render(() => <EvalLab client={client} />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/pass rate/i)).toBeInTheDocument();
+    });
+
+    const rootWithoutCopilot = withoutCopilot.container.firstElementChild;
+    expect(rootWithoutCopilot).not.toBeNull();
+    expect(rootWithoutCopilot).not.toHaveClass("pb-20");
+    withoutCopilot.unmount();
+  });
+
+  it("auto-hydrates Concordance on initial load from pinned baselineRunId", async () => {
+    const clientA = createMockEvalClient();
+    const viewA = render(() => (
+      <EvalLab client={clientA} initialDatasetId="ds-music" />
+    ));
+
+    await waitFor(() => {
+      expect(clientA.getRun).toHaveBeenCalledWith("run-base", expect.anything());
+      expect(screen.getByText("90.0%")).toBeInTheDocument();
+      expect(screen.getByText(/κ 0\.78 · 10 reviewed/)).toBeInTheDocument();
+    });
+    expect(screen.queryByText("No human reviews yet")).toBeNull();
+    viewA.unmount();
+
+    const clientB = createMockEvalClient();
+    const viewB = render(() => <EvalLab client={clientB} />);
+
+    await waitFor(() => {
+      expect(clientB.getRun).toHaveBeenCalledWith("run-base", expect.anything());
+      expect(screen.getByText("90.0%")).toBeInTheDocument();
+      expect(screen.getByText(/κ 0\.78 · 10 reviewed/)).toBeInTheDocument();
+    });
+    viewB.unmount();
+  });
+
+  it("falls back to latest completed run for Concordance when baselineRunId is null and re-hydrates on dataset switch", async () => {
+    const user = userEvent.setup();
+    const telosConcordance: EvalConcordanceMetrics = {
+      ...SAMPLE_CONCORDANCE,
+      agreementRate: 0.82,
+      cohensKappa: 0.65,
+      totalReviewed: 6,
+    };
+    const telosRuns: EvalRun[] = [
+      {
+        ...SAMPLE_RUNS[0]!,
+        id: "run-telos-old",
+        datasetId: "ds-telos",
+        label: "Telos Old",
+        status: "completed",
+        createdAt: "2026-12-07T10:59:00.000Z",
+        startedAt: "2026-12-07T10:59:30.000Z",
+        completedAt: "2026-12-07T11:00:00.000Z",
+      },
+      {
+        ...SAMPLE_RUNS[0]!,
+        id: "run-telos-latest",
+        datasetId: "ds-telos",
+        label: "Telos Latest",
+        status: "completed",
+        createdAt: "2026-12-07T15:29:00.000Z",
+        startedAt: "2026-12-07T15:29:30.000Z",
+        completedAt: "2026-12-07T15:30:00.000Z",
+      },
+      {
+        ...SAMPLE_RUNS[0]!,
+        id: "run-telos-failed",
+        datasetId: "ds-telos",
+        label: "Telos Failed",
+        status: "failed",
+        createdAt: "2026-12-07T16:00:00.000Z",
+        startedAt: "2026-12-07T16:00:05.000Z",
+        completedAt: undefined,
+      },
+    ];
+    const allRuns = [...SAMPLE_RUNS, ...telosRuns];
+    const customClient = createMockEvalClient({
+      listRuns: vi.fn(async (datasetId?: string) =>
+        datasetId ? allRuns.filter((r) => r.datasetId === datasetId) : [...allRuns],
+      ),
+      getRun: vi.fn(async (runId: string): Promise<EvalRunDetail> => {
+        const run = allRuns.find((r) => r.id === runId) ?? SAMPLE_RUNS[0]!;
+        return {
+          run,
+          results:
+            runId === "run-cand" ? [...SAMPLE_CASE_RESULTS_CAND] : [...SAMPLE_CASE_RESULTS_BASE],
+          reviews: [],
+          concordance: runId === "run-telos-latest" ? telosConcordance : SAMPLE_CONCORDANCE,
+        };
+      }),
+    });
+
+    // Part 1: initialDatasetId="ds-telos" (baselineRunId is null)
+    const view1 = render(() => (
+      <EvalLab client={customClient} initialDatasetId="ds-telos" />
+    ));
+
+    await waitFor(() => {
+      expect(customClient.getRun).toHaveBeenCalledWith("run-telos-latest", expect.anything());
+      expect(screen.getByText("82.0%")).toBeInTheDocument();
+      expect(screen.getByText(/κ 0\.65 · 6 reviewed/)).toBeInTheDocument();
+    });
+    expect(customClient.getRun).not.toHaveBeenCalledWith("run-telos-old", expect.anything());
+    expect(customClient.getRun).not.toHaveBeenCalledWith("run-telos-failed", expect.anything());
+    view1.unmount();
+
+    // Part 2: dataset switch inside EvalLab
+    (customClient.getRun as ReturnType<typeof vi.fn>).mockClear();
+    const view2 = render(() => (
+      <EvalLab client={customClient} initialDatasetId="ds-music" />
+    ));
+
+    await waitFor(() => {
+      expect(screen.getByText("90.0%")).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("tab", { name: /datasets/i }));
+    await waitFor(() => {
+      expect(screen.getByText("Telos Multimodal Suite")).toBeInTheDocument();
+    });
+    await user.click(screen.getByText("Telos Multimodal Suite"));
+    await user.click(screen.getByRole("tab", { name: /overview/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("82.0%")).toBeInTheDocument();
+      expect(screen.getByText(/κ 0\.65 · 6 reviewed/)).toBeInTheDocument();
+    });
+    view2.unmount();
+  });
+
+  it("re-hydrates Concordance after switching through an empty-run dataset and skips auto-hydration for external controllers", async () => {
+    const user = userEvent.setup();
+    const emptyDataset: EvalDataset = {
+      id: "ds-empty",
+      name: "Empty Runs Suite",
+      description: "Dataset with no runs yet",
+      revision: 1,
+      caseCount: 0,
+      tags: ["empty"],
+      baselineRunId: null,
+      createdAt: "2026-12-07T12:00:00.000Z",
+      updatedAt: "2026-12-07T12:00:00.000Z",
+    };
+    const datasets = [...SAMPLE_DATASETS, emptyDataset];
+    const client = createMockEvalClient({
+      listDatasets: vi.fn(async () => [...datasets]),
+      listCases: vi.fn(async (datasetId: string) =>
+        datasetId === "ds-empty"
+          ? []
+          : datasetId === "ds-telos"
+            ? [...SAMPLE_CASES_TELOS]
+            : [...SAMPLE_CASES_MUSIC],
+      ),
+      listRuns: vi.fn(async (datasetId?: string) =>
+        datasetId ? SAMPLE_RUNS.filter((r) => r.datasetId === datasetId) : [...SAMPLE_RUNS],
+      ),
+    });
+
+    const view = render(() => <EvalLab client={client} initialDatasetId="ds-music" />);
+    await waitFor(() => {
+      expect(screen.getByText("90.0%")).toBeInTheDocument();
+    });
+
+    // Switch ds-music -> ds-empty (0 runs) -> ds-music
+    await user.click(screen.getByRole("tab", { name: /datasets/i }));
+    await waitFor(() => {
+      expect(screen.getByText("Empty Runs Suite")).toBeInTheDocument();
+    });
+    await user.click(screen.getByText("Empty Runs Suite"));
+    await waitFor(() => {
+      expect(client.listRuns).toHaveBeenCalledWith("ds-empty", expect.anything());
+    });
+
+    (client.getRun as ReturnType<typeof vi.fn>).mockClear();
+    await user.click(screen.getByText("Music Assistant Guardrails"));
+    await user.click(screen.getByRole("tab", { name: /overview/i }));
+
+    await waitFor(() => {
+      expect(client.getRun).toHaveBeenCalledWith("run-base", expect.anything());
+      expect(screen.getByText("90.0%")).toBeInTheDocument();
+    });
+    view.unmount();
+
+    // External controller must not be auto-hydrated by EvalLab
+    const extClient = createMockEvalClient();
+    let dispose!: () => void;
+    const extLab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client: extClient, initialDatasetId: "ds-music" });
+    });
+    await extLab.refresh();
+
+    const extView = render(() => <EvalLab controller={extLab} />);
+    await waitFor(() => {
+      expect(screen.getByText("No human reviews yet")).toBeInTheDocument();
+    });
+    expect(extClient.getRun).not.toHaveBeenCalled();
+    extView.unmount();
+    dispose();
+  });
 });
 
 describe("Evaluation Lab edge cases & coverage", () => {
