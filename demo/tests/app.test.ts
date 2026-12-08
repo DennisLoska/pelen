@@ -190,7 +190,7 @@ describe("demo tools", () => {
 
     const check = await tools.find((tool) => tool.name === "run_demo_check")!.execute({}, options);
     expect(THEMES.length).toBeGreaterThanOrEqual(13);
-    expect(check).toEqual({ ok: true, themes: THEMES.length, skills: 5 });
+    expect(check).toEqual({ ok: true, themes: THEMES.length, skills: 6 });
   });
 
   it("rejects malformed or oversized search_pelen_docs arguments", () => {

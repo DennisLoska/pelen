@@ -2,20 +2,47 @@ import { describe, expect, it } from "vitest";
 
 describe("public package API", () => {
   it("exports stable entrypoint surfaces", async () => {
-    const [root, ai, themes, chat, chatServer, system, systemServer, rpc, rpcServer, skills] =
-      await Promise.all([
-        import("../dist/index.js"),
-        import("../dist/ai/index.js"),
-        import("../dist/themes/index.js"),
-        import("../dist/chat/index.js"),
-        import("../dist/chat/server/index.js"),
-        import("../dist/system/index.js"),
-        import("../dist/system/server/index.js"),
-        import("../dist/rpc/index.js"),
-        import("../dist/rpc/server/index.js"),
-        import("../dist/skills/index.js"),
-      ]);
-    for (const mod of [root, ai, themes, chat, chatServer, system, systemServer, rpc, rpcServer, skills]) {
+    const [
+      root,
+      ai,
+      themes,
+      chat,
+      chatServer,
+      system,
+      systemServer,
+      evalClient,
+      evalServer,
+      rpc,
+      rpcServer,
+      skills,
+    ] = await Promise.all([
+      import("../dist/index.js"),
+      import("../dist/ai/index.js"),
+      import("../dist/themes/index.js"),
+      import("../dist/chat/index.js"),
+      import("../dist/chat/server/index.js"),
+      import("../dist/system/index.js"),
+      import("../dist/system/server/index.js"),
+      import("../dist/eval/index.js"),
+      import("../dist/eval/server/index.js"),
+      import("../dist/rpc/index.js"),
+      import("../dist/rpc/server/index.js"),
+      import("../dist/skills/index.js"),
+    ]);
+    for (const mod of [
+      root,
+      ai,
+      themes,
+      chat,
+      chatServer,
+      system,
+      systemServer,
+      evalClient,
+      evalServer,
+      rpc,
+      rpcServer,
+      skills,
+    ]) {
       expect(Object.keys(mod).sort()).toMatchSnapshot();
     }
     expect(Object.keys(root).sort()).toEqual(Object.keys(ai).sort());
@@ -138,18 +165,72 @@ describe("public package API", () => {
         "createSystemSSEHandler",
       ]),
     );
+    expect(Object.keys(evalClient)).toEqual(
+      expect.arrayContaining([
+        "safeArtifactUrl",
+        "EVAL_PROTOCOL_HEADER",
+        "EVAL_PROTOCOL_VERSION",
+        "encodeEvalSSE",
+        "createEvalSSEParser",
+        "isEvalEvent",
+        "isEvalArtifact",
+        "isEvalTargetToolCall",
+        "initialEvalRunStreamState",
+        "reduceEvalRun",
+        "wilsonInterval95",
+        "percentile",
+        "computeRunMetrics",
+        "computeConcordance",
+        "compareRuns",
+        "parseEvalDatasetJsonl",
+        "serializeEvalDatasetJsonl",
+        "createEvalClient",
+        "EvalClientError",
+      ]),
+    );
+    expect(Object.keys(evalServer)).toEqual(
+      expect.arrayContaining([
+        "EvalEngineError",
+        "sanitizeEvalError",
+        "memoryEvalStore",
+        "fileEvalStore",
+        "createFunctionTarget",
+        "createHttpTarget",
+        "createPassthroughTarget",
+        "createRouterPromptTarget",
+        "createStructuredTarget",
+        "createJsonlIngestionAdapter",
+        "createRecordMapperAdapter",
+        "DETERMINISTIC_SCORERS",
+        "MEDIA_TECHNICAL_SCORERS",
+        "validateJsonSchema",
+        "createLlmJudgeScorer",
+        "createJudgePanelScorer",
+        "createDefaultScorerRegistry",
+        "createEvalEngine",
+        "createEvalSSEHandler",
+        "createEvalHandler",
+        "createEvalCopilotTools",
+        "createEvalCopilotAgent",
+        "redactEvalSecrets",
+      ]),
+    );
     expect(Object.keys(rpc)).toEqual(
       expect.arrayContaining([
         "createPelenClient",
         "trpcChatTransport",
         "trpcAiSettingsClient",
         "trpcSystemTelemetryClient",
+        "trpcEvalClient",
         "zodStructuredSchema",
         "ChatRequestSchema",
         "ChatEventSchema",
         "MediaPartSchema",
         "AiSettingsSnapshotSchema",
         "SystemSnapshotSchema",
+        "EvalDatasetSchema",
+        "EvalRunSchema",
+        "EvalEventSchema",
         "ThemeIdSchema",
       ]),
     );
@@ -160,6 +241,7 @@ describe("public package API", () => {
         "createChatTrpcRouter",
         "createAiSettingsTrpcRouter",
         "createSystemTrpcRouter",
+        "createEvalTrpcRouter",
         "createPelenFetchHandler",
         "createHonoTrpcRoute",
         "zodChatTool",

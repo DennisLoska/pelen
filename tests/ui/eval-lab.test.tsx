@@ -856,10 +856,11 @@ describe("EvalDatasetWorkspace", () => {
 
     await waitFor(() => {
       expect(client.importJsonl).toHaveBeenCalledWith("ds-musy", jsonlPayload, expect.anything());
+      expect(screen.queryByRole("dialog")).toBeNull();
     });
 
-    // Export JSONL
-    await user.click(screen.getByRole("button", { name: /export jsonl/i }));
+    // Export JSONL (await findByRole so Kobalte's rAF ariaHideOutside cleanup finishes)
+    await user.click(await screen.findByRole("button", { name: /export jsonl/i }));
     await waitFor(() => {
       expect(client.exportJsonl).toHaveBeenCalledWith("ds-musy", expect.anything());
     });
@@ -1998,7 +1999,7 @@ describe("Evaluation Lab edge cases & coverage", () => {
 
     // Missing both client and controller throws
     expect(() => {
-      render(() => <EvalLab />);
+      render(() => <EvalLab />, { container: document.createElement("div") });
     }).toThrow(/requires either a `client` or a `controller` prop/i);
 
     const client = createMockEvalClient({
@@ -2109,13 +2110,17 @@ describe("Evaluation Lab edge cases & coverage", () => {
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
-    await user.click(screen.getByRole("button", { name: /new dataset/i }));
+    // Wait for Kobalte's rAF ariaHideOutside cleanup to restore accessibility on the outer container
+    await user.click(await screen.findByRole("button", { name: /new dataset/i }));
     const reopenedCreateDialog = await screen.findByRole("dialog");
     expect(within(reopenedCreateDialog).queryByRole("alert")).toBeNull();
     await user.click(within(reopenedCreateDialog).getByRole("button", { name: /cancel/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
 
     // Select ds-musy explicitly -> now cases and dialogs are active
-    await user.click(screen.getByText("Musy Assistant Guardrails"));
+    await user.click(await screen.findByRole("button", { name: /musy assistant guardrails/i }));
     await waitFor(() => {
       expect(screen.getByRole("button", { name: /add case/i })).toBeInTheDocument();
     });
@@ -2131,9 +2136,12 @@ describe("Evaluation Lab edge cases & coverage", () => {
       expect(within(addDialog).getByRole("alert")).toHaveTextContent("Failed to save eval case");
     });
     await user.click(within(addDialog).getByRole("button", { name: /cancel/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
 
     // Import JSONL dialog inline alert on failure
-    await user.click(screen.getByRole("button", { name: /import jsonl/i }));
+    await user.click(await screen.findByRole("button", { name: /import jsonl/i }));
     const importDialog = await screen.findByRole("dialog");
     await fireEvent.input(within(importDialog).getByLabelText(/jsonl/i), {
       target: { value: "{bad-jsonl" },
@@ -2143,6 +2151,10 @@ describe("Evaluation Lab edge cases & coverage", () => {
       expect(within(importDialog).getByRole("alert")).toHaveTextContent("Invalid JSONL line 1");
     });
     await user.click(within(importDialog).getByRole("button", { name: /cancel/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    await screen.findByRole("button", { name: /delete case musy-003/i });
 
     // Filter by "vision" tag (only case-3 has it), then delete case-3 -> tagFilter resets to ""
     await chooseSelectOption(user, /tag/i, "vision", "vision");
