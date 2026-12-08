@@ -676,8 +676,14 @@ function createMockEvalClient(overrides: Partial<EvalClient> = {}): EvalClient {
   };
 }
 
+function getVisibleNativeSelects(container: HTMLElement): HTMLSelectElement[] {
+  return Array.from(container.querySelectorAll("select")).filter(
+    (el) => !el.closest('[aria-hidden="true"]'),
+  );
+}
+
 /**
- * Selects an option by label whether the form uses a native `<select>` or Kobalte `<Select role="combobox">`.
+ * Selects an option by label whether the form uses Kobalte `<Select role="combobox">` or a native `<select>`.
  */
 async function chooseSelectOption(
   user: ReturnType<typeof userEvent.setup>,
@@ -685,19 +691,19 @@ async function chooseSelectOption(
   optionLabel: string,
   optionValue: string,
 ): Promise<void> {
-  const byLabel = screen.queryByLabelText(labelPattern);
-  if (byLabel && byLabel.tagName === "SELECT") {
+  const combobox = screen.queryByRole("combobox", { name: labelPattern });
+  if (combobox && combobox.tagName !== "SELECT") {
+    await user.click(combobox);
+    const opt = await screen.findByRole("option", { name: new RegExp(optionLabel, "i") });
+    await user.click(opt);
+    return;
+  }
+  const byLabel = combobox ?? screen.getByLabelText(labelPattern);
+  if (byLabel.tagName === "SELECT") {
     await fireEvent.change(byLabel, { target: { value: optionValue } });
     return;
   }
-  const combobox =
-    byLabel ??
-    screen.getByRole("combobox", {
-      name: labelPattern,
-    });
-  await user.click(combobox);
-  const opt = await screen.findByRole("option", { name: new RegExp(optionLabel, "i") });
-  await user.click(opt);
+  throw new Error(`No combobox or <select> found for ${labelPattern}`);
 }
 
 describe("EvalDatasetWorkspace", () => {
@@ -896,6 +902,57 @@ describe("EvalDatasetWorkspace", () => {
 
     dispose();
   });
+
+  it("uses pelen/ui <Select role='combobox'> with zero visible native <select> for tag and modality filters and supports keyboard selection", async () => {
+    const user = userEvent.setup();
+    const client = createMockEvalClient();
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-music" });
+    });
+
+    await lab.refresh();
+
+    const { container } = render(() => <EvalDatasetWorkspace controller={lab} />);
+
+    expect(getVisibleNativeSelects(container)).toHaveLength(0);
+
+    const tagTrigger = screen.getByRole("combobox", { name: /tag/i });
+    const modalityTrigger = screen.getByRole("combobox", { name: /modality/i });
+    expect(tagTrigger).toHaveTextContent(/All tags/i);
+    expect(modalityTrigger).toHaveTextContent(/All modalities/i);
+
+    // Keyboard selection on tag filter: ArrowDown opens listbox on current option, second ArrowDown moves to first tag, Enter selects it
+    tagTrigger.focus();
+    await user.keyboard("{ArrowDown}");
+    await screen.findByRole("listbox");
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => {
+      expect(tagTrigger).not.toHaveTextContent(/All tags/i);
+    });
+
+    // Reset tag filter back to "All tags" via mouse
+    await user.click(tagTrigger);
+    await user.click(await screen.findByRole("option", { name: /All tags/i }));
+    expect(tagTrigger).toHaveTextContent(/All tags/i);
+
+    // Keyboard selection on modality filter: ArrowDown opens listbox, second ArrowDown moves to first modality, Enter selects it
+    modalityTrigger.focus();
+    await user.keyboard("{ArrowDown}");
+    await screen.findByRole("listbox");
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => {
+      expect(modalityTrigger).not.toHaveTextContent(/All modalities/i);
+    });
+
+    // Reset modality filter back to "All modalities" via mouse
+    await user.click(modalityTrigger);
+    await user.click(await screen.findByRole("option", { name: /All modalities/i }));
+    expect(modalityTrigger).toHaveTextContent(/All modalities/i);
+
+    dispose();
+  });
 });
 
 describe("EvalScorerStudio", () => {
@@ -940,20 +997,22 @@ describe("EvalScorerStudio", () => {
     await user.click(screen.getByRole("button", { name: /new scorer/i }));
 
     // Verify key scorer kinds are available in the kind selector
-    const kindControl = screen.getByLabelText(/kind/i) as HTMLSelectElement;
-    const optionValues = Array.from(kindControl.options).map((o) => o.value);
-    expect(optionValues).toEqual(
-      expect.arrayContaining([
-        "exact_match",
-        "contains",
-        "guardrail_compliance",
-        "image_technical",
-        "audio_technical",
-        "video_transition",
-        "llm_judge",
-        "judge_panel",
-      ]),
-    );
+    const kindControl = screen.getByRole("combobox", { name: /kind/i });
+    await user.click(kindControl);
+    const optionTexts = (await screen.findAllByRole("option")).map((o) => o.textContent ?? "");
+    for (const expectedKind of [
+      "exact_match",
+      "contains",
+      "guardrail_compliance",
+      "image_technical",
+      "audio_technical",
+      "video_transition",
+      "llm_judge",
+      "judge_panel",
+    ]) {
+      expect(optionTexts.some((t) => t.includes(expectedKind))).toBe(true);
+    }
+    await user.keyboard("{Escape}");
 
     // Create a multimodal audio_technical scorer
     await fireEvent.input(screen.getByLabelText(/name/i), {
@@ -1029,6 +1088,34 @@ describe("EvalScorerStudio", () => {
       expect(
         screen.getByText(/Response satisfied all audio LUFS and guardrail criteria\./i),
       ).toBeInTheDocument();
+    });
+
+    dispose();
+  });
+
+  it("uses pelen/ui <Select role='combobox'> with zero visible native <select> for scorer kind and supports keyboard selection", async () => {
+    const user = userEvent.setup();
+    const client = createMockEvalClient();
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client });
+    });
+
+    await lab.refresh();
+
+    const { container } = render(() => <EvalScorerStudio controller={lab} />);
+
+    expect(getVisibleNativeSelects(container)).toHaveLength(0);
+
+    const kindTrigger = screen.getByRole("combobox", { name: /kind/i });
+    const initialText = kindTrigger.textContent;
+    kindTrigger.focus();
+    await user.keyboard("{ArrowDown}");
+    await screen.findByRole("listbox");
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => {
+      expect(kindTrigger.textContent).not.toBe(initialText);
     });
 
     dispose();
@@ -1477,6 +1564,50 @@ describe("EvalCompareView", () => {
 
     dispose();
   });
+
+  it("uses pelen/ui <Select role='combobox'> with zero visible native <select> for baseline/candidate runs and supports keyboard and mouse selection", async () => {
+    const user = userEvent.setup();
+    const client = createMockEvalClient();
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-music" });
+    });
+
+    await lab.refresh();
+
+    const { container } = render(() => <EvalCompareView controller={lab} />);
+
+    expect(getVisibleNativeSelects(container)).toHaveLength(0);
+
+    const baselineTrigger = screen.getByRole("combobox", { name: /baseline run/i });
+    const candidateTrigger = screen.getByRole("combobox", { name: /candidate run/i });
+
+    // Keyboard selection on baseline run: ArrowDown opens listbox on current option, second ArrowDown moves to next run, Enter selects it
+    const initialBaselineId = lab.baselineRunId();
+    baselineTrigger.focus();
+    await user.keyboard("{ArrowDown}");
+    await screen.findByRole("listbox");
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => {
+      expect(lab.baselineRunId()).toBeTruthy();
+      expect(lab.baselineRunId()).not.toBe(initialBaselineId);
+    });
+
+    // Clear baseline run back to "Select baseline run…" via mouse
+    await user.click(baselineTrigger);
+    await user.click(await screen.findByRole("option", { name: /Select baseline run…/i }));
+    expect(baselineTrigger).toHaveTextContent(/Select baseline run…/i);
+    expect(lab.baselineRunId()).toBeUndefined();
+
+    // Mouse selection on candidate run
+    await user.click(candidateTrigger);
+    await user.click(await screen.findByRole("option", { name: /Music Candidate v2/i }));
+    expect(candidateTrigger).toHaveTextContent(/Music Candidate v2/i);
+    expect(lab.candidateRunId()).toBe("run-cand");
+
+    dispose();
+  });
 });
 
 describe("EvalLab", () => {
@@ -1520,8 +1651,8 @@ describe("EvalLab", () => {
     // Compare tab
     await user.click(screen.getByRole("tab", { name: /compare/i }));
     await waitFor(() => {
-      expect(screen.getByLabelText(/baseline/i)).toBeInTheDocument();
-      expect(screen.getByLabelText(/candidate/i)).toBeInTheDocument();
+      expect(screen.getByRole("combobox", { name: /baseline/i })).toBeInTheDocument();
+      expect(screen.getByRole("combobox", { name: /candidate/i })).toBeInTheDocument();
     });
   });
 
@@ -2165,7 +2296,7 @@ describe("Evaluation Lab edge cases & coverage", () => {
     await user.click(screen.getByRole("button", { name: /delete case music-003/i }));
     await waitFor(() => {
       expect(screen.getByText(/Queue three upbeat synthwave tracks/i)).toBeInTheDocument();
-      expect((screen.getByLabelText(/tag/i) as HTMLSelectElement).value).toBe("");
+      expect(screen.getByRole("combobox", { name: /tag/i })).toHaveTextContent(/All tags/i);
     });
 
     dispose();
@@ -2566,6 +2697,7 @@ describe("Evaluation Lab edge cases & coverage", () => {
   });
 
   it("EvalScorerStudio config hints match actual scorer config keys for all corrected kinds (F5)", async () => {
+    const user = userEvent.setup();
     const client = createMockEvalClient();
     let dispose!: () => void;
     const lab = createRoot((d) => {
@@ -2576,7 +2708,7 @@ describe("Evaluation Lab edge cases & coverage", () => {
 
     render(() => <EvalScorerStudio controller={lab} />);
 
-    const kindSelect = screen.getByLabelText(/^kind$/i) as HTMLSelectElement;
+    expect(screen.getByRole("combobox", { name: /^kind$/i })).toBeInTheDocument();
     const expectedSubstrings: Array<[string, string]> = [
       ["json_schema", '"schema"'],
       ["json_field_match", '"fields"'],
@@ -2588,7 +2720,7 @@ describe("Evaluation Lab edge cases & coverage", () => {
     ];
 
     for (const [kind, expectedKey] of expectedSubstrings) {
-      fireEvent.change(kindSelect, { target: { value: kind } });
+      await chooseSelectOption(user, /^kind$/i, kind, kind);
       await waitFor(() => {
         expect(screen.getByText(new RegExp(expectedKey))).toBeInTheDocument();
       });

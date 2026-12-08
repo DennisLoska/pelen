@@ -25,6 +25,7 @@ import { Button } from "../primitives/button.js";
 import { Card, CardContent, CardHeader, CardTitle } from "../primitives/card.js";
 import { EmptyState } from "../primitives/empty-state.js";
 import { Label } from "../primitives/label.js";
+import { Select, type SelectOption } from "../primitives/select.js";
 import type { EvalLabController } from "./create-eval-lab.js";
 import {
   AddEvalCaseDialog,
@@ -42,6 +43,8 @@ export interface EvalDatasetWorkspaceProps {
   class?: string;
 }
 
+const ALL_FILTER_OPTION = "__pelen_all__";
+
 const ALL_MODALITIES: readonly EvalModality[] = [
   "text",
   "image",
@@ -50,6 +53,11 @@ const ALL_MODALITIES: readonly EvalModality[] = [
   "transition",
   "json",
   "trace",
+];
+
+const MODALITY_OPTIONS: SelectOption[] = [
+  { value: ALL_FILTER_OPTION, label: "All modalities" },
+  ...ALL_MODALITIES.map((mod) => ({ value: mod, label: mod })),
 ];
 
 function extractCaseModalities(item: EvalCase): EvalModality[] {
@@ -101,8 +109,6 @@ function triggerJsonlDownload(filename: string, content: string): void {
 /** Dataset catalog, tag/modality/search filtering, sortable case table, JSONL import/export, and AI curation trigger. */
 export function EvalDatasetWorkspace(props: EvalDatasetWorkspaceProps): JSX.Element {
   const searchInputId = createUniqueId();
-  const tagSelectId = createUniqueId();
-  const modalitySelectId = createUniqueId();
 
   const [searchQuery, setSearchQuery] = createSignal("");
   const [tagFilter, setTagFilter] = createSignal("");
@@ -142,6 +148,11 @@ export function EvalDatasetWorkspace(props: EvalDatasetWorkspaceProps): JSX.Elem
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   });
+
+  const tagOptions = createMemo<SelectOption[]>(() => [
+    { value: ALL_FILTER_OPTION, label: "All tags" },
+    ...availableTags().map((tag) => ({ value: tag, label: tag })),
+  ]);
 
   createEffect(() => {
     const currentTag = tagFilter();
@@ -484,51 +495,23 @@ export function EvalDatasetWorkspace(props: EvalDatasetWorkspaceProps): JSX.Elem
                       </div>
                     </div>
 
-                    <div class="flex flex-col gap-1 sm:col-span-3">
-                      <Label for={tagSelectId} class="text-xs text-muted-foreground">
-                        Tag
-                      </Label>
-                      <select
-                        id={tagSelectId}
-                        value={tagFilter()}
-                        onChange={(e) => setTagFilter(e.currentTarget.value)}
-                        class="flex h-9 w-full cursor-pointer rounded-md border border-input bg-background px-2.5 py-1 text-sm text-foreground shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        <option value="" selected={tagFilter() === ""}>
-                          All tags
-                        </option>
-                        <For each={availableTags()}>
-                          {(tag) => (
-                            <option value={tag} selected={tagFilter() === tag}>
-                              {tag}
-                            </option>
-                          )}
-                        </For>
-                      </select>
-                    </div>
+                    <Select
+                      label="Tag"
+                      labelClass="text-xs text-muted-foreground"
+                      options={tagOptions()}
+                      value={tagFilter() || ALL_FILTER_OPTION}
+                      onChange={(next) => setTagFilter(next === ALL_FILTER_OPTION ? "" : next)}
+                      class="gap-1 sm:col-span-3"
+                    />
 
-                    <div class="flex flex-col gap-1 sm:col-span-3">
-                      <Label for={modalitySelectId} class="text-xs text-muted-foreground">
-                        Modality
-                      </Label>
-                      <select
-                        id={modalitySelectId}
-                        value={modalityFilter()}
-                        onChange={(e) => setModalityFilter(e.currentTarget.value)}
-                        class="flex h-9 w-full cursor-pointer rounded-md border border-input bg-background px-2.5 py-1 text-sm text-foreground shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        <option value="" selected={modalityFilter() === ""}>
-                          All modalities
-                        </option>
-                        <For each={ALL_MODALITIES}>
-                          {(mod) => (
-                            <option value={mod} selected={modalityFilter() === mod}>
-                              {mod}
-                            </option>
-                          )}
-                        </For>
-                      </select>
-                    </div>
+                    <Select
+                      label="Modality"
+                      labelClass="text-xs text-muted-foreground"
+                      options={MODALITY_OPTIONS}
+                      value={modalityFilter() || ALL_FILTER_OPTION}
+                      onChange={(next) => setModalityFilter(next === ALL_FILTER_OPTION ? "" : next)}
+                      class="gap-1 sm:col-span-3"
+                    />
                   </div>
 
                   <Show when={exportNotice()}>

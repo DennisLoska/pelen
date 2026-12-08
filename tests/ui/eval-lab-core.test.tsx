@@ -454,8 +454,14 @@ function createMockEvalClient(overrides: Partial<EvalClient> = {}): EvalClient {
   return client;
 }
 
+function getVisibleNativeSelects(container: HTMLElement): HTMLSelectElement[] {
+  return Array.from(container.querySelectorAll("select")).filter(
+    (el) => !el.closest('[aria-hidden="true"]'),
+  );
+}
+
 /**
- * Selects an option by label whether the form uses a native `<select>` or Kobalte `<Select role="combobox">`.
+ * Selects an option by label whether the form uses Kobalte `<Select role="combobox">` or a native `<select>`.
  */
 async function chooseSelectOption(
   user: ReturnType<typeof userEvent.setup>,
@@ -463,19 +469,19 @@ async function chooseSelectOption(
   optionLabel: string,
   optionValue: string,
 ): Promise<void> {
-  const byLabel = screen.queryByLabelText(labelPattern);
-  if (byLabel && byLabel.tagName === "SELECT") {
+  const combobox = screen.queryByRole("combobox", { name: labelPattern });
+  if (combobox && combobox.tagName !== "SELECT") {
+    await user.click(combobox);
+    const opt = await screen.findByRole("option", { name: new RegExp(optionLabel, "i") });
+    await user.click(opt);
+    return;
+  }
+  const byLabel = combobox ?? screen.getByLabelText(labelPattern);
+  if (byLabel.tagName === "SELECT") {
     await fireEvent.change(byLabel, { target: { value: optionValue } });
     return;
   }
-  const combobox =
-    byLabel ??
-    screen.getByRole("combobox", {
-      name: labelPattern,
-    });
-  await user.click(combobox);
-  const opt = await screen.findByRole("option", { name: new RegExp(optionLabel, "i") });
-  await user.click(opt);
+  throw new Error(`No combobox or <select> found for ${labelPattern}`);
 }
 
 describe("createEvalLab", () => {
@@ -1181,6 +1187,48 @@ describe("EvalRunLaunchDialog", () => {
     const submitted = onLaunch.mock.calls[0]?.[0] as EvalStartRunRequest;
     expect(submitted.config?.concurrency).toBeGreaterThanOrEqual(1);
     expect(submitted.config?.concurrency).toBeLessThanOrEqual(16);
+  });
+
+  it("uses pelen/ui <Select role='combobox'> with zero visible native <select> for dataset and target and supports keyboard selection", async () => {
+    const user = userEvent.setup();
+    const onLaunch = vi.fn<(request: EvalStartRunRequest) => Promise<void>>(async () => undefined);
+
+    render(() => (
+      <EvalRunLaunchDialog
+        open={true}
+        onOpenChange={() => undefined}
+        datasets={SAMPLE_DATASETS}
+        targets={SAMPLE_TARGETS}
+        scorers={SAMPLE_SCORERS}
+        defaultDatasetId="ds-music"
+        defaultTargetId="target-v1"
+        onLaunch={onLaunch}
+      />
+    ));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(getVisibleNativeSelects(dialog)).toHaveLength(0);
+
+    const datasetTrigger = screen.getByRole("combobox", { name: /dataset/i });
+    const targetTrigger = screen.getByRole("combobox", { name: /target/i });
+    expect(datasetTrigger).toHaveTextContent("Music Assistant Guardrails");
+    expect(targetTrigger).toHaveTextContent("Music Prompt v1");
+
+    datasetTrigger.focus();
+    await user.keyboard("{ArrowDown}");
+    await screen.findByRole("listbox");
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => {
+      expect(datasetTrigger).toHaveTextContent("Telos Multimodal Suite");
+    });
+
+    targetTrigger.focus();
+    await user.keyboard("{ArrowDown}");
+    await screen.findByRole("listbox");
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => {
+      expect(targetTrigger).toHaveTextContent("Music Prompt v2");
+    });
   });
 });
 
@@ -2732,10 +2780,10 @@ describe("Eval Lab Core edge cases", () => {
     setScorers([SAMPLE_SCORERS[1]!]);
 
     await waitFor(() => {
-      const dsSelect = screen.getByLabelText(/dataset/i) as HTMLSelectElement;
-      const targetSelect = screen.getByLabelText(/target/i) as HTMLSelectElement;
-      expect(dsSelect.value).toBe("ds-telos");
-      expect(targetSelect.value).toBe("target-v2");
+      const dsSelect = screen.getByRole("combobox", { name: /dataset/i });
+      const targetSelect = screen.getByRole("combobox", { name: /target/i });
+      expect(dsSelect).toHaveTextContent("Telos Multimodal Suite");
+      expect(targetSelect).toHaveTextContent("Music Prompt v2");
     });
 
     await fireEvent.input(screen.getByLabelText(/concurrency/i), { target: { value: "invalid" } });

@@ -22,6 +22,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "../primitives/card.js"
 import { EmptyState } from "../primitives/empty-state.js";
 import { Input } from "../primitives/input.js";
 import { Label } from "../primitives/label.js";
+import { Select, type SelectOption } from "../primitives/select.js";
 import { Switch } from "../primitives/switch.js";
 import { Textarea } from "../primitives/textarea.js";
 import type { EvalLabController } from "./create-eval-lab.js";
@@ -62,6 +63,11 @@ const SCORER_KIND_OPTIONS: readonly ScorerKindOption[] = [
   { value: "judge_panel", label: "judge_panel — Multi-Model Judge Panel", hint: 'e.g. {"aggregation":"mean","routes":[{"provider":"openai","model":"gpt-4o-mini"}]}' },
   { value: "custom", label: "custom — Custom Scorer", hint: 'e.g. {"customId":"myCustomScorer"}' },
 ];
+
+const SCORER_KIND_SELECT_OPTIONS: SelectOption[] = SCORER_KIND_OPTIONS.map((opt) => ({
+  value: opt.value,
+  label: opt.label,
+}));
 
 function slugifyScorerId(name: string): string {
   const slug = name
@@ -119,7 +125,6 @@ function parseConfigJson(
 export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
   const nameFieldId = createUniqueId();
   const descriptionFieldId = createUniqueId();
-  const kindFieldId = createUniqueId();
   const weightFieldId = createUniqueId();
   const thresholdFieldId = createUniqueId();
   const configFieldId = createUniqueId();
@@ -464,23 +469,12 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
                   />
                 </div>
 
-                <div class="flex flex-col gap-1.5">
-                  <Label for={kindFieldId}>Kind</Label>
-                  <select
-                    id={kindFieldId}
-                    value={kind()}
-                    onChange={(e) => setKind(e.currentTarget.value as EvalScorerKind)}
-                    class="flex h-9 w-full cursor-pointer rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <For each={SCORER_KIND_OPTIONS}>
-                      {(opt) => (
-                        <option value={opt.value} selected={kind() === opt.value}>
-                          {opt.label}
-                        </option>
-                      )}
-                    </For>
-                  </select>
-                </div>
+                <Select
+                  label="Kind"
+                  options={SCORER_KIND_SELECT_OPTIONS}
+                  value={kind()}
+                  onChange={(next) => setKind(next as EvalScorerKind)}
+                />
               </div>
 
               <div class="flex flex-col gap-1.5">
