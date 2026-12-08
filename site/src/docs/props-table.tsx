@@ -1,6 +1,6 @@
 import { Badge, EmptyState, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "pelen/ui";
 import { For, Show, type JSX } from "solid-js";
-import type { ApiProp } from "../registry/content";
+import type { ApiProp } from "../registry/content.js";
 
 export interface PropsTableProps {
   /** Extracted props from `site/generated/api.json`. */
@@ -34,7 +34,11 @@ export function PropsTable(props: PropsTableProps): JSX.Element {
         <EmptyState
           class="rounded-xl border border-dashed border-border"
           title="No component-specific props"
-          description={`${props.interfaceName} only forwards native attributes. Run \`npm run site:build\` if you expected a table here.`}
+          description={
+            <InlineCode
+              text={`${props.interfaceName} only forwards native attributes. Run \`npm run site:build\` if you expected a table here.`}
+            />
+          }
         />
       }
     >

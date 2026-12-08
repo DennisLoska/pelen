@@ -8,7 +8,7 @@
   a { text-underline-offset: 0.2em; }
 }
 
-.doc-prose { color: var(--foreground); line-height: 1.75; min-width: 0; overflow-wrap: anywhere; }
+.doc-prose { color: var(--foreground); line-height: 1.75; min-width: 0; overflow-wrap: break-word; }
 .doc-prose > :first-child { margin-top: 0; }
 .doc-prose h1, .doc-prose h2, .doc-prose h3, .doc-prose h4 { position: relative; font-weight: 700; letter-spacing: -0.025em; line-height: 1.35; margin: 2rem 0 0.75rem; scroll-margin-top: 5rem; }
 .doc-prose h1 { font-size: 1.875rem; }
@@ -24,7 +24,7 @@
 .doc-prose a:not(.doc-anchor) { color: var(--primary); text-decoration: underline; }
 .doc-prose blockquote { border-left: 3px solid var(--border); padding-left: 1rem; color: var(--muted-foreground); }
 .doc-prose code { font-family: var(--font-mono); font-size: 0.85em; }
-.doc-prose :not(pre) > code { border-radius: 0.25rem; background: var(--muted); padding: 0.15em 0.35em; }
+.doc-prose :not(pre) > code { border-radius: 0.25rem; background: var(--muted); padding: 0.15em 0.35em; overflow-wrap: anywhere; }
 .doc-prose pre { overflow-x: auto; padding: 1rem; line-height: 1.65; white-space: pre; background: var(--syn-bg, var(--surface)); color: var(--syn-fg, var(--foreground)); }
 .syn-plain { color: var(--syn-fg); }
 .syn-comment { color: var(--syn-comment); font-style: italic; }
@@ -47,6 +47,9 @@
 .doc-prose .doc-table { overflow-x: auto; border: 1px solid var(--border); border-radius: 0.75rem; }
 .doc-prose table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
 .doc-prose th, .doc-prose td { padding: 0.65rem 0.85rem; border-bottom: 1px solid var(--border); vertical-align: top; text-align: left; }
-.doc-prose th { background: var(--muted); font-weight: 600; }
+.doc-prose th { background: var(--muted); font-weight: 600; white-space: nowrap; }
 .doc-prose tr:last-child td { border-bottom: 0; }
 .doc-prose hr { border-color: var(--border); margin: 2rem 0; }
+.doc-inline code { font-family: var(--font-mono); font-size: 0.85em; border-radius: 0.25rem; background: var(--muted); padding: 0.15em 0.35em; overflow-wrap: anywhere; }
+h1 .doc-inline code { font-size: 0.8em; font-weight: 600; letter-spacing: -0.01em; }
+.doc-inline a { color: var(--primary); text-decoration: underline; }

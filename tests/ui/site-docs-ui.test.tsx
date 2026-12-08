@@ -6,8 +6,10 @@ import { PELEN_SKILLS } from "../../src/skills/index.js";
 import { computeRunMetrics } from "../../src/eval/index.js";
 import { CodeBlock } from "../../site/src/docs/code-block.js";
 import { CopyMarkdownButton } from "../../site/src/docs/copy-markdown-button.js";
-import { DocProse, renderMarkdown } from "../../site/src/docs/doc-prose.js";
+import { DocPage } from "../../site/src/docs/doc-page.js";
+import { DocProse, renderInlineMarkdown, renderMarkdown } from "../../site/src/docs/doc-prose.js";
 import { InstallTabs } from "../../site/src/docs/install-tabs.js";
+import { PropsTable } from "../../site/src/docs/props-table.js";
 import { ThemeStrip } from "../../site/src/docs/theme-strip.js";
 import { createDemoEvalClient } from "../../site/src/registry/demo-data.js";
 import { DemoEvalLab } from "../../site/src/registry/previews.js";
@@ -321,5 +323,67 @@ describe("DemoEvalLab preview copilot gating", () => {
     const strip = render(() => <ThemeStrip preview={DemoEvalLab} />);
     expect(screen.queryByRole("button", { name: "Open Eval Copilot" })).toBeNull();
     strip.unmount();
+  });
+});
+
+describe("inline Markdown in docs chrome", () => {
+  it("renderInlineMarkdown renders code, emphasis, and allowlisted links without block wrappers and escapes raw HTML", () => {
+    const html = renderInlineMarkdown(
+      "Evaluation Lab (`pelen/eval`) with **bold**, *em*, [AI](ai.md), [bad](ftp://example.com/x) <script>alert(1)</script>",
+    );
+    expect(html).toContain("<code>pelen/eval</code>");
+    expect(html).toContain("<strong>bold</strong>");
+    expect(html).toContain("<em>em</em>");
+    expect(html).toMatch(/<a href="[^"]*\/ai">AI<\/a>/);
+    expect(html).toContain("<span>bad</span>");
+    expect(html).not.toContain("ftp://");
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("&lt;script&gt;");
+    expect(html).not.toMatch(/<p>|<h1/);
+    expect(html).not.toContain("`");
+  });
+
+  it("DocPage renders inline Markdown in the title and summary with exactly one h1", () => {
+    const markdown = [
+      "# Evaluation Lab (`pelen/eval`)",
+      "",
+      "Isomorphic **evaluation** helpers such as `createEvalClient`.",
+      "",
+      "## Usage",
+      "",
+      "Body text.",
+    ].join("\n");
+    const { container } = render(() => <DocPage markdown={markdown} docPath="docs/eval.md" />);
+
+    const h1s = container.querySelectorAll("h1");
+    expect(h1s).toHaveLength(1);
+    const h1 = h1s[0]!;
+    expect(h1.querySelector("code")?.textContent).toBe("pelen/eval");
+    expect(h1.textContent).toBe("Evaluation Lab (pelen/eval)");
+    expect(h1.querySelector(".doc-inline")).not.toBeNull();
+
+    const summary = screen.getByText(/Isomorphic/).closest(".doc-inline") as HTMLElement;
+    expect(summary.querySelector("strong")?.textContent).toBe("evaluation");
+    expect(summary.querySelector("code")?.textContent).toBe("createEvalClient");
+    expect(summary.textContent).not.toMatch(/[`*]/);
+  });
+
+  it("keeps a single h1 when DocPage embeds the EvalLab preview", () => {
+    const { container } = render(() => (
+      <DocPage markdown={"# Evaluation Lab (`pelen/eval`)\n\nSummary."} docPath="docs/eval.md">
+        <DemoEvalLab />
+      </DocPage>
+    ));
+    expect(container.querySelectorAll("h1")).toHaveLength(1);
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Evaluation Lab · Offline Preview" }),
+    ).toBeInTheDocument();
+  });
+
+  it("PropsTable empty state renders the build hint as inline code", () => {
+    const { container } = render(() => <PropsTable props={[]} interfaceName="SeparatorProps" />);
+    expect(screen.getByText("npm run site:build").tagName).toBe("CODE");
+    expect(container.textContent).toContain("SeparatorProps only forwards native attributes.");
+    expect(container.textContent).not.toContain("`");
   });
 });

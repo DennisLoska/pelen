@@ -347,291 +347,293 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
   };
 
   return (
-    <div class={cn("grid grid-cols-1 gap-4 lg:grid-cols-12", props.class)}>
-      {/* Scorer catalog */}
-      <Card class="flex flex-col lg:col-span-4">
-        <CardHeader class="flex flex-row items-center justify-between gap-2 p-4 pb-2">
-          <div class="flex items-center gap-2">
-            <IconSliders size={16} class="text-muted-foreground" />
-            <CardTitle class="text-sm">Scorers</CardTitle>
-          </div>
-          <Button variant="outline" size="sm" onClick={startNewScorer}>
-            <IconPlus size={14} />
-            <span>New scorer</span>
-          </Button>
-        </CardHeader>
-
-        <CardContent class="flex flex-col gap-2 p-4 pt-2">
-          <Show
-            when={props.controller.scorers().length > 0}
-            fallback={
-              <EmptyState
-                title="No scorers configured"
-                description="Create deterministic, multimodal, or LLM judge scorers to evaluate runs."
-                action={
-                  <Button size="sm" onClick={startNewScorer}>
-                    New scorer
-                  </Button>
-                }
-              />
-            }
-          >
-            <For each={props.controller.scorers()}>
-              {(scorer) => {
-                const isSelected = () => !creatingNew() && selectedId() === scorer.id;
-                return (
-                  <button
-                    type="button"
-                    aria-current={isSelected() ? "true" : undefined}
-                    onClick={() => loadScorerIntoForm(scorer)}
-                    class={cn(
-                      "flex w-full cursor-pointer flex-col gap-1.5 rounded-lg border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                      isSelected()
-                        ? "border-primary bg-primary/10 text-foreground"
-                        : "border-border/80 bg-background text-foreground hover:bg-accent/50",
-                    )}
-                  >
-                    <div class="flex items-start justify-between gap-2">
-                      <span class="truncate text-sm font-semibold text-foreground">
-                        {scorer.name}
-                      </span>
-                      <Badge variant={scorer.enabled ? "success" : "secondary"} class="shrink-0 text-[10px]">
-                        {scorer.enabled ? "Enabled" : "Disabled"}
-                      </Badge>
-                    </div>
-
-                    <div class="flex flex-wrap items-center gap-1">
-                      <Badge variant="outline" class="font-mono text-[10px]">
-                        {scorer.kind}
-                      </Badge>
-                      <Badge variant="secondary" class="font-mono text-[10px] tabular-nums">
-                        {`Weight ${scorer.weight}`}
-                      </Badge>
-                      <Badge variant="outline" class="font-mono text-[10px] tabular-nums">
-                        {`Threshold ${scorer.threshold.toFixed(2)}`}
-                      </Badge>
-                      <Show when={scorer.hardFail}>
-                        <Badge variant="destructive" class="text-[10px]">
-                          Hard Fail
-                        </Badge>
-                      </Show>
-                    </div>
-
-                    <Show when={scorer.description}>
-                      <p class="line-clamp-2 text-xs text-muted-foreground">
-                        {scorer.description}
-                      </p>
-                    </Show>
-                  </button>
-                );
-              }}
-            </For>
-          </Show>
-        </CardContent>
-      </Card>
-
-      {/* Scorer editor + live preview */}
-      <div class="flex flex-col gap-4 lg:col-span-8">
-        <Card>
+    <div class={cn("@container", props.class)}>
+      <div data-eval-scorer-grid class="grid grid-cols-1 items-start gap-4 @5xl:grid-cols-12">
+        {/* Scorer catalog */}
+        <Card class="flex flex-col @5xl:col-span-4">
           <CardHeader class="flex flex-row items-center justify-between gap-2 p-4 pb-2">
-            <CardTitle class="text-sm">
-              {creatingNew() ? "Create Scorer" : "Edit Scorer"}
-            </CardTitle>
-            <Show when={!creatingNew() && selectedId()}>
-              <Button
-                variant="ghost"
-                size="sm"
-                loading={deleting()}
-                disabled={deleting()}
-                onClick={() => void handleDelete()}
-                class="text-muted-foreground hover:text-destructive"
-              >
-                <IconTrash size={14} />
-                <span>Delete</span>
-              </Button>
-            </Show>
-          </CardHeader>
-
-          <CardContent class="p-4 pt-2">
-            <form
-              noValidate
-              onSubmit={(e) => void handleSave(e)}
-              class="flex flex-col gap-4"
-            >
-              <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div class="flex flex-col gap-1.5">
-                  <Label for={nameFieldId}>Name</Label>
-                  <Input
-                    id={nameFieldId}
-                    placeholder="e.g. Broadcast Audio Gate"
-                    value={name()}
-                    onInput={(e) => setName(e.currentTarget.value)}
-                  />
-                </div>
-
-                <Select
-                  label="Kind"
-                  options={SCORER_KIND_SELECT_OPTIONS}
-                  value={kind()}
-                  onChange={(next) => setKind(next as EvalScorerKind)}
-                />
-              </div>
-
-              <div class="flex flex-col gap-1.5">
-                <Label for={descriptionFieldId}>Description</Label>
-                <Input
-                  id={descriptionFieldId}
-                  placeholder="Describe what this scorer validates…"
-                  value={description()}
-                  onInput={(e) => setDescription(e.currentTarget.value)}
-                />
-              </div>
-
-              <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div class="flex flex-col gap-1.5">
-                  <Label for={weightFieldId}>Weight</Label>
-                  <Input
-                    id={weightFieldId}
-                    type="number"
-                    min={0}
-                    step="0.1"
-                    value={weightText()}
-                    onInput={(e) => setWeightText(e.currentTarget.value)}
-                    class="font-mono tabular-nums"
-                  />
-                </div>
-
-                <div class="flex flex-col gap-1.5">
-                  <Label for={thresholdFieldId}>Pass threshold (0–1)</Label>
-                  <Input
-                    id={thresholdFieldId}
-                    type="number"
-                    min={0}
-                    max={1}
-                    step="0.05"
-                    value={thresholdText()}
-                    onInput={(e) => setThresholdText(e.currentTarget.value)}
-                    class="font-mono tabular-nums"
-                  />
-                </div>
-              </div>
-
-              <div class="flex flex-wrap items-center gap-6 rounded-lg border border-border bg-muted/30 px-3 py-2.5">
-                <Switch checked={enabled()} onChange={setEnabled} label="Enabled" />
-                <Switch checked={hardFail()} onChange={setHardFail} label="Hard Fail" />
-              </div>
-
-              <div class="flex flex-col gap-1.5">
-                <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
-                  <Label for={configFieldId} class="shrink-0">Config (JSON)</Label>
-                  <span class="min-w-0 break-words [overflow-wrap:anywhere] font-mono text-[11px] text-muted-foreground sm:text-right">
-                    {activeKindMeta().hint}
-                  </span>
-                </div>
-                <Textarea
-                  id={configFieldId}
-                  rows={4}
-                  value={configText()}
-                  onInput={(e) => setConfigText(e.currentTarget.value)}
-                  class="font-mono text-xs"
-                />
-              </div>
-
-              <Show when={formError()}>
-                {(err) => (
-                  <p role="alert" class="text-xs font-medium text-destructive">
-                    {err()}
-                  </p>
-                )}
-              </Show>
-
-              <div class="flex justify-end gap-2">
-                <Button type="submit" loading={saving()}>
-                  Save scorer
-                </Button>
-              </div>
-            </form>
-          </CardContent>
-        </Card>
-
-        {/* Inline Live Preview Sandbox */}
-        <Card>
-          <CardHeader class="flex flex-row items-center justify-between gap-2 p-4 pb-2">
-            <CardTitle class="text-sm">Live Scorer Preview</CardTitle>
-            <Button
-              variant="secondary"
-              size="sm"
-              loading={previewing()}
-              onClick={() => void handlePreview()}
-            >
-              <IconPlay size={14} />
-              <span>Preview scorer</span>
+            <div class="flex items-center gap-2">
+              <IconSliders size={16} class="text-muted-foreground" />
+              <CardTitle class="text-sm">Scorers</CardTitle>
+            </div>
+            <Button variant="outline" size="sm" onClick={startNewScorer}>
+              <IconPlus size={14} />
+              <span>New scorer</span>
             </Button>
           </CardHeader>
 
-          <CardContent class="flex flex-col gap-3 p-4 pt-2">
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div class="flex flex-col gap-1.5">
-                <Label for={previewPromptId}>Sample prompt</Label>
-                <Textarea
-                  id={previewPromptId}
-                  rows={2}
-                  placeholder="Enter a sample prompt…"
-                  value={samplePrompt()}
-                  onInput={(e) => setSamplePrompt(e.currentTarget.value)}
+          <CardContent class="flex max-h-[32rem] flex-col gap-2 overflow-y-auto p-4 pt-2">
+            <Show
+              when={props.controller.scorers().length > 0}
+              fallback={
+                <EmptyState
+                  title="No scorers configured"
+                  description="Create deterministic, multimodal, or LLM judge scorers to evaluate runs."
+                  action={
+                    <Button size="sm" onClick={startNewScorer}>
+                      New scorer
+                    </Button>
+                  }
                 />
-              </div>
-              <div class="flex flex-col gap-1.5">
-                <Label for={previewOutputId}>Sample output</Label>
-                <Textarea
-                  id={previewOutputId}
-                  rows={2}
-                  placeholder="Enter a candidate target output…"
-                  value={sampleOutput()}
-                  onInput={(e) => setSampleOutput(e.currentTarget.value)}
-                />
-              </div>
-            </div>
-
-            <div class="flex flex-col gap-1.5">
-              <Label for={previewExpectedId}>Expected reference (optional)</Label>
-              <Input
-                id={previewExpectedId}
-                placeholder="Optional reference answer for deterministic/judge scorers"
-                value={sampleExpected()}
-                onInput={(e) => setSampleExpected(e.currentTarget.value)}
-              />
-            </div>
-
-            <Show when={previewResult()}>
-              {(preview) => (
-                <div class="flex flex-col gap-2 rounded-lg border border-border bg-muted/30 p-3">
-                  <div class="flex flex-wrap items-center justify-between gap-2">
-                    <div class="flex items-center gap-2">
-                      <Badge variant={preview().result.passed ? "success" : "destructive"}>
-                        {preview().result.passed ? "Pass" : "Fail"}
-                      </Badge>
-                      <span class="font-mono text-sm font-semibold text-foreground tabular-nums">
-                        {`${preview().result.score.toFixed(2)} (${Math.round(preview().result.score * 100)}%)`}
-                      </span>
-                      <Show when={preview().result.hardFail}>
-                        <Badge variant="destructive" class="text-[10px]">
-                          Hard Fail
+              }
+            >
+              <For each={props.controller.scorers()}>
+                {(scorer) => {
+                  const isSelected = () => !creatingNew() && selectedId() === scorer.id;
+                  return (
+                    <button
+                      type="button"
+                      aria-current={isSelected() ? "true" : undefined}
+                      onClick={() => loadScorerIntoForm(scorer)}
+                      class={cn(
+                        "flex w-full cursor-pointer flex-col gap-1.5 rounded-lg border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        isSelected()
+                          ? "border-primary bg-primary/10 text-foreground"
+                          : "border-border/80 bg-background text-foreground hover:bg-accent/50",
+                      )}
+                    >
+                      <div class="flex items-start justify-between gap-2">
+                        <span class="truncate text-sm font-semibold text-foreground">
+                          {scorer.name}
+                        </span>
+                        <Badge variant={scorer.enabled ? "success" : "secondary"} class="shrink-0 text-[10px]">
+                          {scorer.enabled ? "Enabled" : "Disabled"}
                         </Badge>
+                      </div>
+
+                      <div class="flex flex-wrap items-center gap-1">
+                        <Badge variant="outline" class="font-mono text-[10px]">
+                          {scorer.kind}
+                        </Badge>
+                        <Badge variant="secondary" class="font-mono text-[10px] tabular-nums">
+                          {`Weight ${scorer.weight}`}
+                        </Badge>
+                        <Badge variant="outline" class="font-mono text-[10px] tabular-nums">
+                          {`Threshold ${scorer.threshold.toFixed(2)}`}
+                        </Badge>
+                        <Show when={scorer.hardFail}>
+                          <Badge variant="destructive" class="text-[10px]">
+                            Hard Fail
+                          </Badge>
+                        </Show>
+                      </div>
+
+                      <Show when={scorer.description}>
+                        <p class="line-clamp-2 text-xs text-muted-foreground">
+                          {scorer.description}
+                        </p>
                       </Show>
-                    </div>
-                    <span class="font-mono text-xs text-muted-foreground tabular-nums">
-                      {`${Math.round(preview().result.latencyMs)} ms`}
-                    </span>
-                  </div>
-                  <p class="text-xs leading-relaxed text-muted-foreground">
-                    {preview().result.reason}
-                  </p>
-                </div>
-              )}
+                    </button>
+                  );
+                }}
+              </For>
             </Show>
           </CardContent>
         </Card>
+
+        {/* Scorer editor + live preview */}
+        <div class="flex min-w-0 flex-col gap-4 @5xl:col-span-8">
+          <Card>
+            <CardHeader class="flex flex-row items-center justify-between gap-2 p-4 pb-2">
+              <CardTitle class="text-sm">
+                {creatingNew() ? "Create Scorer" : "Edit Scorer"}
+              </CardTitle>
+              <Show when={!creatingNew() && selectedId()}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  loading={deleting()}
+                  disabled={deleting()}
+                  onClick={() => void handleDelete()}
+                  class="text-muted-foreground hover:text-destructive"
+                >
+                  <IconTrash size={14} />
+                  <span>Delete</span>
+                </Button>
+              </Show>
+            </CardHeader>
+
+            <CardContent class="p-4 pt-2">
+              <form
+                noValidate
+                onSubmit={(e) => void handleSave(e)}
+                class="flex flex-col gap-4"
+              >
+                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div class="flex flex-col gap-1.5">
+                    <Label for={nameFieldId}>Name</Label>
+                    <Input
+                      id={nameFieldId}
+                      placeholder="e.g. Broadcast Audio Gate"
+                      value={name()}
+                      onInput={(e) => setName(e.currentTarget.value)}
+                    />
+                  </div>
+
+                  <Select
+                    label="Kind"
+                    options={SCORER_KIND_SELECT_OPTIONS}
+                    value={kind()}
+                    onChange={(next) => setKind(next as EvalScorerKind)}
+                  />
+                </div>
+
+                <div class="flex flex-col gap-1.5">
+                  <Label for={descriptionFieldId}>Description</Label>
+                  <Input
+                    id={descriptionFieldId}
+                    placeholder="Describe what this scorer validates…"
+                    value={description()}
+                    onInput={(e) => setDescription(e.currentTarget.value)}
+                  />
+                </div>
+
+                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div class="flex flex-col gap-1.5">
+                    <Label for={weightFieldId}>Weight</Label>
+                    <Input
+                      id={weightFieldId}
+                      type="number"
+                      min={0}
+                      step="0.1"
+                      value={weightText()}
+                      onInput={(e) => setWeightText(e.currentTarget.value)}
+                      class="font-mono tabular-nums"
+                    />
+                  </div>
+
+                  <div class="flex flex-col gap-1.5">
+                    <Label for={thresholdFieldId}>Pass threshold (0–1)</Label>
+                    <Input
+                      id={thresholdFieldId}
+                      type="number"
+                      min={0}
+                      max={1}
+                      step="0.05"
+                      value={thresholdText()}
+                      onInput={(e) => setThresholdText(e.currentTarget.value)}
+                      class="font-mono tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-6 rounded-lg border border-border bg-muted/30 px-3 py-2.5">
+                  <Switch checked={enabled()} onChange={setEnabled} label="Enabled" />
+                  <Switch checked={hardFail()} onChange={setHardFail} label="Hard Fail" />
+                </div>
+
+                <div class="flex flex-col gap-1.5">
+                  <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+                    <Label for={configFieldId} class="shrink-0">Config (JSON)</Label>
+                    <span class="min-w-0 break-words [overflow-wrap:anywhere] font-mono text-[11px] text-muted-foreground sm:text-right">
+                      {activeKindMeta().hint}
+                    </span>
+                  </div>
+                  <Textarea
+                    id={configFieldId}
+                    rows={4}
+                    value={configText()}
+                    onInput={(e) => setConfigText(e.currentTarget.value)}
+                    class="font-mono text-xs"
+                  />
+                </div>
+
+                <Show when={formError()}>
+                  {(err) => (
+                    <p role="alert" class="text-xs font-medium text-destructive">
+                      {err()}
+                    </p>
+                  )}
+                </Show>
+
+                <div class="flex justify-end gap-2">
+                  <Button type="submit" loading={saving()}>
+                    Save scorer
+                  </Button>
+                </div>
+              </form>
+            </CardContent>
+          </Card>
+
+          {/* Inline Live Preview Sandbox */}
+          <Card>
+            <CardHeader class="flex flex-row items-center justify-between gap-2 p-4 pb-2">
+              <CardTitle class="text-sm">Live Scorer Preview</CardTitle>
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={previewing()}
+                onClick={() => void handlePreview()}
+              >
+                <IconPlay size={14} />
+                <span>Preview scorer</span>
+              </Button>
+            </CardHeader>
+
+            <CardContent class="flex flex-col gap-3 p-4 pt-2">
+              <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div class="flex flex-col gap-1.5">
+                  <Label for={previewPromptId}>Sample prompt</Label>
+                  <Textarea
+                    id={previewPromptId}
+                    rows={2}
+                    placeholder="Enter a sample prompt…"
+                    value={samplePrompt()}
+                    onInput={(e) => setSamplePrompt(e.currentTarget.value)}
+                  />
+                </div>
+                <div class="flex flex-col gap-1.5">
+                  <Label for={previewOutputId}>Sample output</Label>
+                  <Textarea
+                    id={previewOutputId}
+                    rows={2}
+                    placeholder="Enter a candidate target output…"
+                    value={sampleOutput()}
+                    onInput={(e) => setSampleOutput(e.currentTarget.value)}
+                  />
+                </div>
+              </div>
+
+              <div class="flex flex-col gap-1.5">
+                <Label for={previewExpectedId}>Expected reference (optional)</Label>
+                <Input
+                  id={previewExpectedId}
+                  placeholder="Optional reference answer for deterministic/judge scorers"
+                  value={sampleExpected()}
+                  onInput={(e) => setSampleExpected(e.currentTarget.value)}
+                />
+              </div>
+
+              <Show when={previewResult()}>
+                {(preview) => (
+                  <div class="flex flex-col gap-2 rounded-lg border border-border bg-muted/30 p-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <div class="flex items-center gap-2">
+                        <Badge variant={preview().result.passed ? "success" : "destructive"}>
+                          {preview().result.passed ? "Pass" : "Fail"}
+                        </Badge>
+                        <span class="font-mono text-sm font-semibold text-foreground tabular-nums">
+                          {`${preview().result.score.toFixed(2)} (${Math.round(preview().result.score * 100)}%)`}
+                        </span>
+                        <Show when={preview().result.hardFail}>
+                          <Badge variant="destructive" class="text-[10px]">
+                            Hard Fail
+                          </Badge>
+                        </Show>
+                      </div>
+                      <span class="font-mono text-xs text-muted-foreground tabular-nums">
+                        {`${Math.round(preview().result.latencyMs)} ms`}
+                      </span>
+                    </div>
+                    <p class="text-xs leading-relaxed text-muted-foreground">
+                      {preview().result.reason}
+                    </p>
+                  </div>
+                )}
+              </Show>
+            </CardContent>
+          </Card>
+        </div>
       </div>
     </div>
   );

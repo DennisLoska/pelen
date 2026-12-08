@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
 import { createRoot, createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -26,7 +26,7 @@ import type {
   EvalTransitionArtifact,
   EvalVideoArtifact,
 } from "../../src/eval/index.js";
-import { createEvalLab } from "../../src/ui/eval/create-eval-lab.js";
+import { createEvalLab, pickDefaultDatasetId } from "../../src/ui/eval/create-eval-lab.js";
 import { EvalArtifactPreview } from "../../src/ui/eval/eval-artifact-preview.js";
 import { EvalCaseInspector } from "../../src/ui/eval/eval-case-inspector.js";
 import { EvalHumanReviewForm } from "../../src/ui/eval/eval-human-review-form.js";
@@ -781,6 +781,69 @@ describe("createEvalLab", () => {
 
     dispose();
   });
+
+  it("selectRun defaults selectedCaseId to the first non-passed result, keeps a still-valid selection, and falls back to the first result", async () => {
+    const passed: EvalCaseResult = {
+      ...SAMPLE_CASE_RESULT, caseId: "case-pass", externalId: "support-001",
+      status: "passed", score: 1, hardFailed: false,
+    };
+    const errored: EvalCaseResult = {
+      ...SAMPLE_CASE_RESULT, caseId: "case-error", externalId: "support-002",
+      status: "error", score: 0, hardFailed: false, error: "Target timed out",
+    };
+    const failed: EvalCaseResult = { ...SAMPLE_CASE_RESULT, caseId: "case-fail", externalId: "support-003" };
+    const allPassed: EvalCaseResult[] = [passed, { ...passed, caseId: "case-pass-2", externalId: "support-004" }];
+
+    const client = createMockEvalClient({
+      getRun: vi.fn(async (runId: string): Promise<EvalRunDetail> => ({
+        run: SAMPLE_RUNS.find((r) => r.id === runId) ?? SAMPLE_RUNS[0]!,
+        results: runId === "run-cand" ? allPassed : [passed, errored, failed],
+        reviews: [],
+      })),
+    });
+
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client });
+    });
+    await lab.refresh();
+
+    await lab.selectRun("run-base");
+    expect(lab.selectedCaseId()).toBe("case-error");
+
+    lab.setSelectedCaseId("case-fail");
+    await lab.selectRun("run-base");
+    expect(lab.selectedCaseId()).toBe("case-fail");
+
+    await lab.selectRun("run-cand");
+    expect(lab.selectedCaseId()).toBe("case-pass");
+
+    dispose();
+  });
+});
+
+describe("pickDefaultDatasetId", () => {
+  const ds = (id: string): EvalDataset => ({ ...SAMPLE_DATASETS[0]!, id, name: id, baselineRunId: null });
+  const run = (id: string, datasetId: string): EvalRun => ({ ...SAMPLE_RUNS[0]!, id, datasetId });
+
+  it("returns the first dataset in catalog order that has at least one run", () => {
+    const datasets = [ds("ds-billing"), ds("ds-onboarding"), ds("ds-triage")];
+    expect(pickDefaultDatasetId(datasets, [run("r1", "ds-triage")])).toBe("ds-triage");
+  });
+
+  it("breaks ties by catalog order, not run order", () => {
+    const datasets = [ds("ds-billing"), ds("ds-onboarding"), ds("ds-triage")];
+    const runs = [run("r1", "ds-triage"), run("r2", "ds-onboarding")];
+    expect(pickDefaultDatasetId(datasets, runs)).toBe("ds-onboarding");
+  });
+
+  it("falls back to the first dataset with zero or unrelated runs, and undefined for an empty catalog", () => {
+    const datasets = [ds("ds-billing"), ds("ds-onboarding")];
+    expect(pickDefaultDatasetId(datasets, [])).toBe("ds-billing");
+    expect(pickDefaultDatasetId(datasets, [run("r1", "ds-deleted")])).toBe("ds-billing");
+    expect(pickDefaultDatasetId([], [run("r1", "ds-billing")])).toBeUndefined();
+  });
 });
 
 describe("EvalArtifactPreview", () => {
@@ -1030,6 +1093,147 @@ describe("EvalHumanReviewForm", () => {
 });
 
 describe("EvalCaseInspector", () => {
+  type ScorerRow = EvalCaseResult["scorerResults"][number];
+  const scorerRow = (scorerId: string, scorerName: string, passed: boolean, hardFail: boolean): ScorerRow => ({
+    scorerId, scorerName, kind: "guardrail_compliance", score: passed ? 1 : 0,
+    passed, hardFail, reason: `${scorerName} reason`, latencyMs: 12,
+  });
+  const TRIAGE_RESULT: EvalCaseResult = {
+    ...SAMPLE_CASE_RESULT,
+    externalId: "support-triage:refund-001",
+    latencyMs: 12360,
+    output: { text: "Refund issued.", latencyMs: 12360, inputTokens: 1200, outputTokens: 345, costUsd: 0 },
+    scorerResults: [
+      scorerRow("sc-pass-a", "Tone Check", true, false),
+      scorerRow("sc-soft-1", "Policy Citation", false, false),
+      scorerRow("sc-hard", "Refund Policy Gate", false, true),
+      scorerRow("sc-soft-2", "Answer Relevance", false, false),
+      scorerRow("sc-soft-3", "Empathy Rubric", false, false),
+      scorerRow("sc-pass-b", "JSON Schema", true, true),
+    ],
+  };
+
+  it("renders a two-row header with single-line latency, token badge, failed-scorer pills, and a container-query Input/Output grid", () => {
+    const { container } = render(() => (
+      <EvalCaseInspector evalCase={SAMPLE_CASES_MUSIC[0]} result={TRIAGE_RESULT} onDiagnose={() => undefined} />
+    ));
+
+    expect(container.firstElementChild).toHaveClass("@container");
+
+    const header = container.querySelector<HTMLElement>("[data-eval-case-header]");
+    expect(header).not.toBeNull();
+    const heading = within(header!).getByRole("heading", { level: 3 });
+    expect(heading).toHaveTextContent("support-triage:refund-001");
+    expect(heading).toHaveAttribute("title", "support-triage:refund-001");
+    expect(heading).toHaveClass("truncate");
+    expect(within(header!).getByRole("button", { name: /diagnose failure/i })).toHaveClass("shrink-0");
+
+    expect(within(header!).getByText("12.4 s")).toHaveClass("whitespace-nowrap");
+    expect(header!.textContent).not.toContain("12360");
+    expect(within(header!).getByText("1,545 tok")).toBeInTheDocument();
+    expect(header!.textContent).not.toContain("$0");
+
+    // Failure-first: hard fail, then soft fails in original order; 3 pills + overflow.
+    expect(within(header!).getByText("Refund Policy Gate")).toBeInTheDocument();
+    expect(within(header!).getByText("Policy Citation")).toBeInTheDocument();
+    expect(within(header!).getByText("Answer Relevance")).toBeInTheDocument();
+    expect(within(header!).queryByText("Empathy Rubric")).toBeNull();
+    expect(within(header!).getByText("+1")).toBeInTheDocument();
+    expect(within(header!).queryByText("Tone Check")).toBeNull();
+
+    const grid = screen.getByText("Input").closest("div.grid");
+    expect(grid).toHaveClass("grid-cols-1", "@3xl:grid-cols-2");
+    expect(grid).not.toHaveClass("lg:grid-cols-2");
+    for (const card of Array.from(grid!.children)) {
+      expect(card).toHaveClass("min-w-0");
+    }
+  });
+
+  it("shows a cost badge instead of tokens when no token usage is recorded", () => {
+    const { container } = render(() => (
+      <EvalCaseInspector
+        result={{ ...TRIAGE_RESULT, output: { text: "ok", latencyMs: 120, costUsd: 0.05 }, latencyMs: 120 }}
+      />
+    ));
+    const header = container.querySelector<HTMLElement>("[data-eval-case-header]")!;
+    expect(within(header).getByText("$0.050")).toBeInTheDocument();
+    expect(header.textContent).not.toContain("tok");
+    expect(within(header).getByText("120 ms")).toBeInTheDocument();
+  });
+
+  it("sorts Scorer Breakdown failure-first with failed/passed summary badges and compact passed rows", () => {
+    const { container } = render(() => <EvalCaseInspector result={TRIAGE_RESULT} />);
+
+    const rows = Array.from(container.querySelectorAll<HTMLElement>("[data-eval-scorer-row]"));
+    expect(rows.map((row) => row.getAttribute("data-scorer-id"))).toEqual([
+      "sc-hard", "sc-soft-1", "sc-soft-2", "sc-soft-3", "sc-pass-a", "sc-pass-b",
+    ]);
+
+    const breakdownHeader = screen.getByText("Scorer Breakdown").parentElement as HTMLElement;
+    expect(within(breakdownHeader).getByText("4 failed")).toBeInTheDocument();
+    expect(within(breakdownHeader).getByText("2 passed")).toBeInTheDocument();
+
+    expect(rows[0]).toHaveClass("p-3");
+    expect(within(rows[0]!).getByText("Refund Policy Gate reason")).not.toHaveClass("line-clamp-2");
+    expect(rows[4]).toHaveClass("p-2.5");
+    expect(within(rows[4]!).getByText("Tone Check reason")).toHaveClass("line-clamp-2");
+  });
+
+  it("omits the failed summary badge when every scorer passed", () => {
+    render(() => (
+      <EvalCaseInspector
+        result={{ ...TRIAGE_RESULT, status: "passed", hardFailed: false, scorerResults: [scorerRow("sc-a", "Tone Check", true, false)] }}
+      />
+    ));
+    const breakdownHeader = screen.getByText("Scorer Breakdown").parentElement as HTMLElement;
+    expect(within(breakdownHeader).queryByText(/failed/)).toBeNull();
+    expect(within(breakdownHeader).getByText("1 passed")).toBeInTheDocument();
+  });
+
+  it("allows ScorerBreakdownRow metrics/verdict group to shrink and wrap on narrow screens", () => {
+    const { container } = render(() => <EvalCaseInspector result={SAMPLE_CASE_RESULT} />);
+
+    const panelRow = container.querySelector<HTMLElement>(
+      '[data-eval-scorer-row][data-scorer-id="sc-panel"]',
+    );
+    expect(panelRow).not.toBeNull();
+
+    const metricsGroup = within(panelRow!).getByText("Spread 0.30").parentElement as HTMLElement;
+    expect(metricsGroup).toContainElement(within(panelRow!).getByText("Agreement 67%"));
+    expect(metricsGroup).toContainElement(within(panelRow!).getByText("Fail · 0.45"));
+    expect(metricsGroup).toHaveClass("min-w-0", "flex-wrap");
+    expect(metricsGroup).not.toHaveClass("shrink-0");
+  });
+
+  it("constrains failed-scorer and tag badges in the case header with max-w-full, truncation, and title attributes", () => {
+    const longScorerName = "Comprehensive Refund Policy Guardrail Verification Scorer Name";
+    const longTag = "prompt-injection-and-policy-exfiltration-regression-suite-tag";
+
+    const { container } = render(() => (
+      <EvalCaseInspector
+        evalCase={{ ...SAMPLE_CASES_MUSIC[0]!, tags: [longTag] }}
+        result={{
+          ...TRIAGE_RESULT,
+          scorerResults: [scorerRow("sc-long-fail", longScorerName, false, true)],
+        }}
+      />
+    ));
+
+    const header = container.querySelector<HTMLElement>("[data-eval-case-header]");
+    expect(header).not.toBeNull();
+
+    const scorerLabel = within(header!).getByText(longScorerName);
+    const scorerBadge = scorerLabel.parentElement as HTMLElement;
+    expect(scorerLabel).toHaveClass("truncate");
+    expect(scorerBadge).toHaveClass("max-w-full", "overflow-hidden");
+    expect(scorerBadge).toHaveAttribute("title", longScorerName);
+
+    const tagLabel = within(header!).getByText(longTag);
+    const tagBadge = tagLabel.parentElement as HTMLElement;
+    expect(tagLabel).toHaveClass("truncate");
+    expect(tagBadge).toHaveClass("max-w-full", "overflow-hidden");
+    expect(tagBadge).toHaveAttribute("title", longTag);
+  });
   it("displays input, actual output + artifacts, expected reference, scorer breakdown with hard-fail & panel spread badges, embedded review form, and Diagnose failure action", async () => {
     const user = userEvent.setup();
     const onSubmitReview = vi.fn<(input: EvalHumanReviewInput) => Promise<void>>(
@@ -1065,8 +1269,8 @@ describe("EvalCaseInspector", () => {
     ).toBeInTheDocument();
 
     // Per-scorer breakdown, hard-fail badge, and Judge Panel vote spread badge
-    expect(screen.getByText("Guardrail Compliance")).toBeInTheDocument();
-    expect(screen.getByText("Quality Judge Panel")).toBeInTheDocument();
+    expect(screen.getAllByText("Guardrail Compliance")).toHaveLength(2);
+    expect(screen.getAllByText("Quality Judge Panel")).toHaveLength(2);
     expect(screen.getByText(/hard fail/i)).toBeInTheDocument();
     expect(container.textContent).toMatch(/spread/i);
     expect(container.textContent).toMatch(/0\.30|0\.3/);
@@ -1096,9 +1300,142 @@ describe("EvalCaseInspector", () => {
 
     expect(screen.queryByRole("button", { name: /diagnose failure/i })).toBeNull();
   });
+
+  it("resets embedded EvalHumanReviewForm local draft state when result.runId changes for the same caseId", async () => {
+    const user = userEvent.setup();
+    const [result, setResult] = createSignal<EvalCaseResult>({
+      ...SAMPLE_CASE_RESULT,
+      runId: "run-base",
+    });
+
+    render(() => (
+      <EvalCaseInspector
+        evalCase={SAMPLE_CASES_MUSIC[0]}
+        result={result()}
+        onSubmitReview={async () => undefined}
+      />
+    ));
+
+    const verdictGroup = screen.getByRole("group", { name: /human verdict/i });
+    await user.click(within(verdictGroup).getByRole("button", { name: /^fail$/i }));
+    await user.type(screen.getByLabelText(/notes/i), "Draft note on run-base");
+
+    expect(
+      within(verdictGroup).getByRole("button", { name: /^fail$/i }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect((screen.getByLabelText(/notes/i) as HTMLTextAreaElement).value).toBe(
+      "Draft note on run-base",
+    );
+
+    // Synchronously swap result to a different runId with the same caseId and no review
+    setResult({ ...SAMPLE_CASE_RESULT, runId: "run-cand" });
+
+    await waitFor(() => {
+      const nextGroup = screen.getByRole("group", { name: /human verdict/i });
+      expect(within(nextGroup).getByRole("button", { name: /^pass$/i })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      expect(within(nextGroup).getByRole("button", { name: /^fail$/i })).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      );
+      expect((screen.getByLabelText(/notes/i) as HTMLTextAreaElement).value).toBe("");
+    });
+  });
 });
 
 describe("EvalRunLaunchDialog", () => {
+  it("shows a selected-scorer counter with Select all / Clear in a two-column scrollable grid", async () => {
+    const user = userEvent.setup();
+    const onLaunch = vi.fn<(request: EvalStartRunRequest) => Promise<void>>(async () => undefined);
+    const [scorers, setScorers] = createSignal<EvalScorerSpec[]>([...SAMPLE_SCORERS]);
+
+    render(() => (
+      <EvalRunLaunchDialog
+        open={true}
+        onOpenChange={() => undefined}
+        datasets={SAMPLE_DATASETS}
+        targets={SAMPLE_TARGETS}
+        scorers={scorers()}
+        defaultDatasetId="ds-music"
+        onLaunch={onLaunch}
+      />
+    ));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(document.querySelector(".max-w-2xl")).not.toBeNull();
+    expect(document.querySelector(".max-w-xl")).toBeNull();
+    expect(within(dialog).getByText("2 of 3 selected")).toBeInTheDocument();
+    expect(dialog.querySelector("[data-eval-launch-scorers]")).toHaveClass(
+      "grid", "grid-cols-1", "sm:grid-cols-2", "max-h-64", "overflow-y-auto",
+    );
+
+    const selectAll = within(dialog).getByRole("button", { name: "Select all" });
+    const clear = within(dialog).getByRole("button", { name: "Clear" });
+    expect(selectAll).toHaveAttribute("type", "button");
+    expect(clear).toHaveAttribute("type", "button");
+
+    await user.click(selectAll);
+    expect(within(dialog).getByText("3 of 3 selected")).toBeInTheDocument();
+    expect(within(dialog).getByRole("checkbox", { name: /Latency Budget/i })).toBeChecked();
+    expect(onLaunch).not.toHaveBeenCalled();
+
+    await user.click(clear);
+    expect(within(dialog).getByText("0 of 3 selected")).toBeInTheDocument();
+    expect(within(dialog).getByRole("checkbox", { name: /Guardrail Compliance/i })).not.toBeChecked();
+    expect(within(dialog).getByText("Select at least one scorer to launch a run.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: /launch run/i })).toBeDisabled();
+
+    setScorers([...SAMPLE_SCORERS]);
+    await waitFor(() => {
+      expect(within(dialog).getByText("0 of 3 selected")).toBeInTheDocument();
+    });
+
+    await user.click(selectAll);
+    expect(within(dialog).queryByText("Select at least one scorer to launch a run.")).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: /launch run/i }));
+    await waitFor(() => {
+      expect(onLaunch).toHaveBeenCalledTimes(1);
+    });
+    expect((onLaunch.mock.calls[0]?.[0] as EvalStartRunRequest).scorerIds).toEqual([
+      "sc-guardrail", "sc-panel", "sc-latency",
+    ]);
+  });
+
+  it("stacks scorer checkbox and wrapping badges vertically inside each two-column grid item", async () => {
+    render(() => (
+      <EvalRunLaunchDialog
+        open={true}
+        onOpenChange={() => undefined}
+        datasets={SAMPLE_DATASETS}
+        targets={SAMPLE_TARGETS}
+        scorers={SAMPLE_SCORERS}
+        defaultDatasetId="ds-music"
+        onLaunch={() => undefined}
+      />
+    ));
+
+    const dialog = await screen.findByRole("dialog");
+    const grid = dialog.querySelector<HTMLElement>("[data-eval-launch-scorers]")!;
+    expect(grid.children).toHaveLength(SAMPLE_SCORERS.length);
+
+    for (const item of Array.from(grid.children) as HTMLElement[]) {
+      expect(item).toHaveClass("flex", "min-w-0", "flex-col");
+      expect(item).not.toHaveClass("justify-between");
+
+      const checkboxRoot = item.children[0] as HTMLElement;
+      expect(checkboxRoot).toHaveClass("min-w-0");
+
+      const badgeRow = item.children[1] as HTMLElement;
+      expect(badgeRow).toHaveClass("flex", "min-w-0", "flex-wrap");
+      expect(badgeRow).not.toHaveClass("shrink-0");
+    }
+
+    expect(within(grid).getByText("guardrail_compliance")).toBeInTheDocument();
+    expect(within(grid).getByText("Hard fail")).toBeInTheDocument();
+  });
+
   it("lets user pick dataset, target, scorer checkboxes, concurrency (1..16), and run label, submitting payload via onLaunch", async () => {
     const user = userEvent.setup();
     const onLaunch = vi.fn<(request: EvalStartRunRequest) => Promise<void>>(async () => undefined);
@@ -1272,6 +1609,79 @@ describe("EvalRunLaunchDialog", () => {
 });
 
 describe("EvalOverview", () => {
+  it("colors scorer bars semantically against the pass threshold and lists the weakest scorers first", () => {
+    const summary = (scorerId: string, scorerName: string, passRate: number) => ({
+      scorerId, scorerName, kind: "guardrail_compliance" as const,
+      passCount: Math.round(passRate * 20), failCount: 20 - Math.round(passRate * 20),
+      passRate, averageScore: passRate,
+    });
+    const metrics: EvalRunMetrics = {
+      ...SAMPLE_METRICS,
+      byScorer: {
+        "sc-perfect": summary("sc-perfect", "Schema Gate", 1),
+        "sc-weak": summary("sc-weak", "Tone Rubric", 0.4),
+        "sc-edge": summary("sc-edge", "Citation Check", 0.85),
+        "sc-mid": summary("sc-mid", "Latency Budget", 0.7),
+      },
+    };
+    const run: EvalRun = { ...SAMPLE_RUNS[0]!, metrics };
+
+    const { container } = render(() => (
+      <EvalOverview runs={[run]} selectedRun={run} datasets={SAMPLE_DATASETS} />
+    ));
+
+    const chart = container.querySelector('svg[role="img"]')!;
+    expect(chart.querySelectorAll('rect[fill="var(--success)"]')).toHaveLength(2);
+    expect(chart.querySelectorAll('rect[fill="var(--destructive)"]')).toHaveLength(2);
+    expect(chart.querySelectorAll('rect[fill^="var(--chart-"]')).toHaveLength(0);
+
+    const text = container.textContent ?? "";
+    const positions = ["Tone Rubric", "Latency Budget", "Citation Check", "Schema Gate"].map((label) =>
+      text.indexOf(label),
+    );
+    expect(positions.every((index) => index >= 0)).toBe(true);
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+  });
+
+  it("stacks Case Outcomes above a scrollable Recent Runs list inside items-start container-query grids", () => {
+    const { container } = render(() => (
+      <EvalOverview runs={SAMPLE_RUNS} selectedRun={SAMPLE_RUNS[0]} datasets={SAMPLE_DATASETS} />
+    ));
+
+    expect(container.firstElementChild).toHaveClass("@container");
+    expect(container.querySelector("[data-eval-overview-kpis]")).toHaveClass(
+      "grid-cols-1", "@xl:grid-cols-2", "@4xl:grid-cols-4",
+    );
+
+    const grid = container.querySelector<HTMLElement>("[data-eval-overview-grid]")!;
+    expect(grid).toHaveClass("grid-cols-1", "items-start", "@4xl:grid-cols-5");
+    expect(grid.children).toHaveLength(2);
+    expect(grid.children[0]).toHaveClass("@4xl:col-span-3");
+    const side = grid.children[1] as HTMLElement;
+    expect(side).toHaveClass("@4xl:col-span-2", "flex", "flex-col", "gap-4");
+
+    const sideText = side.textContent ?? "";
+    expect(sideText.indexOf("Case Outcomes")).toBeGreaterThanOrEqual(0);
+    expect(sideText.indexOf("Case Outcomes")).toBeLessThan(sideText.indexOf("Recent Runs"));
+    expect(screen.getByText("Music Baseline v1").closest(".overflow-y-auto")).toHaveClass("max-h-[28rem]");
+  });
+
+  it("shows short ids, pass fractions, and <time> stamps in Recent Runs", () => {
+    const RUN_ID = "9b2d5f3a-1c4e-4a6b-8d7f-0e1a2b3c4d5e";
+    const unlabeled: EvalRun = { ...SAMPLE_RUNS[1]!, id: RUN_ID, label: undefined };
+    render(() => (
+      <EvalOverview runs={[SAMPLE_RUNS[0]!, unlabeled]} selectedRun={SAMPLE_RUNS[0]} datasets={SAMPLE_DATASETS} />
+    ));
+
+    const title = screen.getByText("9b2d5f3a");
+    expect(title).toHaveAttribute("title", RUN_ID);
+    const button = title.closest("button") as HTMLElement;
+    expect(button).toHaveClass("flex-col", "sm:flex-row");
+    expect(button).toHaveTextContent("19/20");
+    expect(button.querySelector("time")).toHaveAttribute("datetime", "2026-12-07T12:15:10.000Z");
+    expect(screen.getByText("Music Baseline v1").closest("button")).toHaveTextContent("17/20");
+  });
+
   it("renders pass-rate (with Wilson 95% CI), latency, cost, and concordance MetricCards, scorer BarChart with threshold line, and recent runs list", async () => {
     const user = userEvent.setup();
     const onSelectRun = vi.fn();

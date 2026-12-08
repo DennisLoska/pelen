@@ -1,5 +1,5 @@
 import type { ApiJson, ApiProp, ComponentEntry } from "../../../scripts/lib/site-docs.mjs";
-import componentsData from "../../content/components.json";
+import componentsData from "../../content/components.json" with { type: "json" };
 
 export type { ApiJson, ApiProp, ComponentEntry };
 

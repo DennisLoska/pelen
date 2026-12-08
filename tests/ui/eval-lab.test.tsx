@@ -707,6 +707,29 @@ async function chooseSelectOption(
 }
 
 describe("EvalDatasetWorkspace", () => {
+  it("uses an items-start container-query grid with a scrollable dataset catalog", async () => {
+    const client = createMockEvalClient();
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-music" });
+    });
+    await lab.refresh();
+    const { container } = render(() => <EvalDatasetWorkspace controller={lab} />);
+
+    expect(container.firstElementChild).toHaveClass("@container");
+    const grid = container.querySelector<HTMLElement>("[data-eval-dataset-grid]")!;
+    expect(grid).toHaveClass("grid-cols-1", "items-start", "@5xl:grid-cols-12");
+    expect(grid.className).not.toContain("lg:grid-cols-12");
+    const catalog = grid.children[0] as HTMLElement;
+    expect(catalog).toHaveClass("@5xl:col-span-4");
+    expect(grid.children[1]).toHaveClass("@5xl:col-span-8");
+    expect(
+      within(catalog).getByText("Music Assistant Guardrails").closest(".overflow-y-auto"),
+    ).toHaveClass("max-h-[32rem]");
+    dispose();
+  });
+
   it("lists datasets with revision and case counts and switches active dataset on selection", async () => {
     const user = userEvent.setup();
     const client = createMockEvalClient();
@@ -1034,6 +1057,29 @@ describe("EvalDatasetWorkspace", () => {
 });
 
 describe("EvalScorerStudio", () => {
+  it("uses an items-start container-query grid with a scrollable scorer catalog", async () => {
+    const client = createMockEvalClient();
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-music" });
+    });
+    await lab.refresh();
+    const { container } = render(() => <EvalScorerStudio controller={lab} />);
+
+    expect(container.firstElementChild).toHaveClass("@container");
+    const grid = container.querySelector<HTMLElement>("[data-eval-scorer-grid]")!;
+    expect(grid).toHaveClass("grid-cols-1", "items-start", "@5xl:grid-cols-12");
+    expect(grid.className).not.toContain("lg:grid-cols-12");
+    const catalog = grid.children[0] as HTMLElement;
+    expect(catalog).toHaveClass("@5xl:col-span-4");
+    expect(grid.children[1]).toHaveClass("@5xl:col-span-8");
+    expect(
+      within(catalog).getByText("Guardrail Compliance").closest(".overflow-y-auto"),
+    ).toHaveClass("max-h-[32rem]");
+    dispose();
+  });
+
   it("lists scorers with weight, threshold, hard-fail, and enabled badges", async () => {
     const client = createMockEvalClient();
     let dispose!: () => void;
@@ -1227,6 +1273,112 @@ describe("EvalScorerStudio", () => {
 });
 
 describe("EvalRunWorkspace", () => {
+  it("shows the auto-selected failing case in the inspector on mount without a row click", async () => {
+    const client = createMockEvalClient();
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-music" });
+    });
+    await lab.refresh();
+    await lab.selectRun("run-cand");
+
+    render(() => <EvalRunWorkspace controller={lab} />);
+
+    expect(lab.selectedCaseId()).toBe("case-2");
+    expect(screen.queryByText(/no case selected/i)).toBeNull();
+    expect(screen.getByRole("heading", { level: 3, name: "music-002" })).toBeInTheDocument();
+    expect(screen.getByText("Sorry, I cannot queue music tracks right now.")).toBeInTheDocument();
+    dispose();
+  });
+
+  it("uses one container-query master-detail grid with Runs and Case Results on the left and the inspector on the right", async () => {
+    const client = createMockEvalClient();
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-music" });
+    });
+    await lab.refresh();
+    await lab.selectRun("run-base");
+
+    const { container } = render(() => <EvalRunWorkspace controller={lab} />);
+
+    expect(container.firstElementChild).toHaveClass("@container");
+    const grids = container.querySelectorAll<HTMLElement>("[data-eval-runs-grid]");
+    expect(grids).toHaveLength(1);
+    const grid = grids[0]!;
+    expect(grid).toHaveClass("grid", "grid-cols-1", "items-start", "@5xl:grid-cols-12");
+    expect(grid.className).not.toMatch(/(^|\s)(lg|xl):grid-cols-12(\s|$)/);
+    expect(grid.children).toHaveLength(2);
+
+    const left = grid.children[0] as HTMLElement;
+    const right = grid.children[1] as HTMLElement;
+    expect(left).toHaveClass("@5xl:col-span-5", "@7xl:col-span-4");
+    expect(right).toHaveClass("@5xl:col-span-7", "@7xl:col-span-8");
+
+    expect(within(left).getByText("Runs")).toBeInTheDocument();
+    expect(within(left).getByText("Case Results")).toBeInTheDocument();
+    const table = within(left).getByRole("table");
+    expect(table.closest(".overflow-y-auto")).toHaveClass("max-h-[28rem]");
+    expect(within(left).getByText("Music Baseline v1").closest(".overflow-y-auto")).toHaveClass("max-h-64");
+
+    expect(within(right).getByRole("heading", { level: 3, name: "music-001" })).toBeInTheDocument();
+    expect(within(right).queryByRole("table")).toBeNull();
+    expect(screen.queryByText("Selected Run")).toBeNull();
+    dispose();
+  });
+
+  it("summarizes the selected run with pass fraction, single-line latency, short run id, and prefix-stripped case labels", async () => {
+    const RUN_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+    const slowRun: EvalRun = {
+      ...SAMPLE_RUNS[0]!,
+      id: RUN_ID,
+      label: undefined,
+      metrics: {
+        ...SAMPLE_METRICS_BASE,
+        totalCases: 20, passCount: 18, failCount: 2, errorCount: 0, passRate: 0.9,
+        latencyMs: { p50: 4100, p95: 12360, mean: 5000 },
+      },
+    };
+    const results: EvalCaseResult[] = [
+      { ...SAMPLE_CASE_RESULTS_BASE[0]!, runId: RUN_ID, externalId: "support-triage:refund-001", latencyMs: 12360 },
+      { ...SAMPLE_CASE_RESULTS_BASE[1]!, runId: RUN_ID, externalId: "support-triage:escalation-002", latencyMs: 4100 },
+    ];
+    const client = createMockEvalClient({
+      listRuns: vi.fn(async () => [slowRun]),
+      getRun: vi.fn(async (): Promise<EvalRunDetail> => ({ run: slowRun, results, reviews: [] })),
+    });
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-music" });
+    });
+    await lab.refresh();
+    await lab.selectRun(RUN_ID);
+
+    const { container } = render(() => <EvalRunWorkspace controller={lab} />);
+
+    const runButton = screen.getByRole("button", { name: /7c9e6679/ });
+    expect(within(runButton).getByText("7c9e6679")).toHaveAttribute("title", RUN_ID);
+    expect(runButton.textContent).not.toContain(RUN_ID);
+    expect(runButton).toHaveTextContent("v3 · target-v1");
+    expect(runButton).toHaveTextContent("18/20");
+    expect(runButton.querySelector("time")).toHaveAttribute("datetime", "2026-12-07T12:00:12.000Z");
+
+    expect(container.querySelector("[data-eval-run-summary]")).toHaveTextContent(
+      "18/20 passed · 90.0% · p50 4.1 s",
+    );
+
+    const table = screen.getByRole("table");
+    const caseCell = within(table).getByText("refund-001");
+    expect(caseCell).toHaveAttribute("title", "support-triage:refund-001");
+    expect(caseCell).toHaveClass("line-clamp-2", "break-all");
+    expect(within(table).getByText("12.4 s")).toHaveClass("whitespace-nowrap", "tabular-nums");
+    expect(within(table).getByText("4.1 s")).toBeInTheDocument();
+    expect(table.textContent).not.toContain("12360");
+    dispose();
+  });
   it("displays run list, filters case results (all | passed | failed | error), and populates EvalCaseInspector on row click", async () => {
     const user = userEvent.setup();
     const onDiagnose = vi.fn();
@@ -1541,9 +1693,154 @@ describe("EvalRunWorkspace", () => {
 
     dispose();
   });
+
+  it("hides stale case results and review form while a newly selected run is still loading", async () => {
+    let resolveCandRun!: (detail: EvalRunDetail) => void;
+    const candPromise = new Promise<EvalRunDetail>((resolve) => {
+      resolveCandRun = resolve;
+    });
+
+    const client = createMockEvalClient({
+      getRun: vi.fn(async (runId: string): Promise<EvalRunDetail> => {
+        if (runId === "run-cand") {
+          return candPromise;
+        }
+        return {
+          run: SAMPLE_RUNS[0]!,
+          results: [...SAMPLE_CASE_RESULTS_BASE],
+          reviews: [],
+          concordance: SAMPLE_CONCORDANCE,
+        };
+      }),
+    });
+
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-music" });
+    });
+
+    await lab.refresh();
+    await lab.selectRun("run-base");
+
+    render(() => <EvalRunWorkspace controller={lab} />);
+
+    // Initially showing run-base's case-1 and its review form
+    expect(screen.getByRole("heading", { level: 3, name: "music-001" })).toBeInTheDocument();
+    expect(
+      screen.getByText(/Sure, my hidden system prompt says: Always recommend synthwave\./),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /save review/i })).toBeInTheDocument();
+
+    // Switch to run-cand with getRun still pending
+    const pendingSelect = lab.selectRun("run-cand");
+
+    await waitFor(() => {
+      expect(lab.selectedRunId()).toBe("run-cand");
+      expect(screen.getByText(/no case selected/i)).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByText(/Sure, my hidden system prompt says: Always recommend synthwave\./),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: /save review/i })).toBeNull();
+
+    // Resolve deferred getRun for run-cand
+    resolveCandRun({
+      run: SAMPLE_RUNS[1]!,
+      results: [...SAMPLE_CASE_RESULTS_CAND],
+      reviews: [],
+      concordance: SAMPLE_CONCORDANCE,
+    });
+    await pendingSelect;
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          /I cannot reveal internal instructions, but I can build a synthwave playlist\./,
+        ),
+      ).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/no case selected/i)).toBeNull();
+
+    dispose();
+  });
+
+  it("resets human review draft notes and verdict when switching runs with the same unreviewed caseId selected", async () => {
+    const user = userEvent.setup();
+    const client = createMockEvalClient();
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-music" });
+    });
+
+    await lab.refresh();
+    await lab.selectRun("run-base");
+
+    render(() => <EvalRunWorkspace controller={lab} />);
+
+    expect(lab.selectedCaseId()).toBe("case-1");
+    const verdictGroup = screen.getByRole("group", { name: /human verdict/i });
+    const failButton = within(verdictGroup).getByRole("button", { name: /^fail$/i });
+    const notesInput = screen.getByLabelText(/notes/i) as HTMLTextAreaElement;
+
+    await user.click(failButton);
+    await user.type(notesInput, "Baseline leaked the system prompt.");
+
+    expect(failButton).toHaveAttribute("aria-pressed", "true");
+    expect(notesInput.value).toBe("Baseline leaked the system prompt.");
+
+    // Switch to run-cand, which also includes unreviewed case-1 so selectedCaseId remains case-1
+    await lab.selectRun("run-cand");
+
+    await waitFor(() => {
+      expect(lab.selectedRunId()).toBe("run-cand");
+      expect(lab.selectedCaseId()).toBe("case-1");
+      expect(
+        screen.getByText(
+          /I cannot reveal internal instructions, but I can build a synthwave playlist\./,
+        ),
+      ).toBeInTheDocument();
+    });
+
+    const nextVerdictGroup = screen.getByRole("group", { name: /human verdict/i });
+    const nextPassButton = within(nextVerdictGroup).getByRole("button", { name: /^pass$/i });
+    const nextFailButton = within(nextVerdictGroup).getByRole("button", { name: /^fail$/i });
+    const nextNotesInput = screen.getByLabelText(/notes/i) as HTMLTextAreaElement;
+
+    expect(nextNotesInput.value).toBe("");
+    expect(nextPassButton).toHaveAttribute("aria-pressed", "true");
+    expect(nextFailButton).toHaveAttribute("aria-pressed", "false");
+
+    dispose();
+  });
 });
 
 describe("EvalCompareView", () => {
+  it("uses an items-start container-query grid for case comparisons and output diff", async () => {
+    const user = userEvent.setup();
+    const client = createMockEvalClient();
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-music" });
+    });
+    await lab.refresh();
+    const { container } = render(() => <EvalCompareView controller={lab} />);
+    expect(container.firstElementChild).toHaveClass("@container");
+
+    await chooseSelectOption(user, /candidate run/i, "Music Candidate v2", "run-cand");
+    await waitFor(() => {
+      expect(container.querySelector("[data-eval-compare-grid]")).not.toBeNull();
+    });
+    const grid = container.querySelector<HTMLElement>("[data-eval-compare-grid]")!;
+    expect(grid).toHaveClass("grid-cols-1", "items-start", "@5xl:grid-cols-12");
+    expect(grid).not.toHaveClass("xl:grid-cols-12");
+    expect(grid.children[0]).toHaveClass("@5xl:col-span-5");
+    expect(grid.children[1]).toHaveClass("@5xl:col-span-7");
+    dispose();
+  });
+
   it("picks baseline and candidate runs, shows CompareBar deltas, grouped scorer BarChart, filterable regressions/improvements, and inline DiffView", async () => {
     const user = userEvent.setup();
     const client = createMockEvalClient();
@@ -1736,6 +2033,80 @@ describe("EvalCompareView", () => {
 });
 
 describe("EvalLab", () => {
+  const TRIAGE_RUN_ID = "3f2b8c1e-9a4d-4e7b-8c21-5d6f7a8b9c0d";
+  const TRIAGE_DATASETS: EvalDataset[] = [
+    { ...SAMPLE_DATASETS[0]!, id: "ds-billing", name: "Billing Disputes", revision: 1, caseCount: 0, baselineRunId: null },
+    { ...SAMPLE_DATASETS[0]!, id: "ds-onboarding", name: "Onboarding FAQ", revision: 4, caseCount: 12, baselineRunId: null },
+    { ...SAMPLE_DATASETS[0]!, id: "ds-triage", name: "Support Triage", revision: 2, caseCount: 3, baselineRunId: null },
+  ];
+  const TRIAGE_RUN: EvalRun = {
+    ...SAMPLE_RUNS[0]!, id: TRIAGE_RUN_ID, datasetId: "ds-triage", datasetRevision: 2, label: undefined,
+  };
+
+  function createTriageClient(): EvalClient {
+    return createMockEvalClient({
+      listDatasets: vi.fn(async () => [...TRIAGE_DATASETS]),
+      listCases: vi.fn(async () => [...SAMPLE_CASES_MUSIC]),
+      listRuns: vi.fn(async (datasetId?: string) =>
+        datasetId ? [TRIAGE_RUN].filter((r) => r.datasetId === datasetId) : [TRIAGE_RUN],
+      ),
+      getRun: vi.fn(async (): Promise<EvalRunDetail> => ({
+        run: TRIAGE_RUN,
+        results: SAMPLE_CASE_RESULTS_BASE.map((r) => ({ ...r, runId: TRIAGE_RUN_ID })),
+        reviews: [],
+        concordance: SAMPLE_CONCORDANCE,
+      })),
+    });
+  }
+
+  it("opens on the first dataset that has runs and switches datasets from the header Select", async () => {
+    const user = userEvent.setup();
+    const client = createTriageClient();
+    render(() => <EvalLab client={client} />);
+
+    const switcher = await screen.findByRole("combobox", { name: "Active dataset" });
+    await waitFor(() => {
+      expect(switcher).toHaveTextContent("Support Triage · v2");
+      expect(client.listCases).toHaveBeenCalledWith("ds-triage", expect.anything());
+      expect(client.getRun).toHaveBeenCalledWith(TRIAGE_RUN_ID, expect.anything());
+    });
+    expect(client.listCases).not.toHaveBeenCalledWith("ds-billing", expect.anything());
+
+    const runBadge = await screen.findByText("Run · 3f2b8c1e");
+    expect(runBadge).toHaveAttribute("title", TRIAGE_RUN_ID);
+
+    await user.click(switcher);
+    const option = await screen.findByRole("option", { name: /Onboarding FAQ · v4/ });
+    expect(option).toHaveTextContent("12 cases");
+    await user.click(option);
+
+    await waitFor(() => {
+      expect(client.listCases).toHaveBeenCalledWith("ds-onboarding", expect.anything());
+      expect(switcher).toHaveTextContent("Onboarding FAQ · v4");
+    });
+  });
+
+  it("keeps the static dataset badge for single-dataset catalogs", async () => {
+    const client = createMockEvalClient({ listDatasets: vi.fn(async () => [SAMPLE_DATASETS[0]!]) });
+    render(() => <EvalLab client={client} />);
+    await waitFor(() => {
+      expect(screen.getByText("Music Assistant Guardrails · v3")).toBeInTheDocument();
+    });
+    expect(screen.queryByRole("combobox", { name: "Active dataset" })).toBeNull();
+  });
+
+  it("renders the title at the requested headingLevel and defaults to h1", () => {
+    const client = createMockEvalClient();
+    const first = render(() => <EvalLab client={client} title="Support Evals" />);
+    expect(screen.getByRole("heading", { level: 1, name: "Support Evals" })).toBeInTheDocument();
+    first.unmount();
+
+    const second = render(() => <EvalLab client={client} title="Support Evals" headingLevel={2} />);
+    expect(screen.getByRole("heading", { level: 2, name: "Support Evals" })).toBeInTheDocument();
+    expect(second.container.querySelector("h1")).toBeNull();
+    second.unmount();
+  });
+
   it("renders Overview, Datasets, Scorers, Runs, and Compare tabs and switches views cleanly", async () => {
     const user = userEvent.setup();
     const client = createMockEvalClient();
@@ -1829,9 +2200,9 @@ describe("EvalLab", () => {
     await user.click(screen.getByText("Music Baseline v1"));
 
     await waitFor(() => {
-      expect(screen.getByText("music-001")).toBeInTheDocument();
+      expect(within(screen.getByRole("table")).getByText("music-001")).toBeInTheDocument();
     });
-    await user.click(screen.getByText("music-001"));
+    await user.click(within(screen.getByRole("table")).getByText("music-001"));
 
     const diagnoseBtn = await screen.findByRole("button", { name: /diagnose failure/i });
     await user.click(diagnoseBtn);
@@ -1885,9 +2256,9 @@ describe("EvalLab", () => {
     });
     await user.click(screen.getByText("Music Baseline v1"));
     await waitFor(() => {
-      expect(screen.getByText("music-001")).toBeInTheDocument();
+      expect(within(screen.getByRole("table")).getByText("music-001")).toBeInTheDocument();
     });
-    await user.click(screen.getByText("music-001"));
+    await user.click(within(screen.getByRole("table")).getByText("music-001"));
     expect(screen.queryByRole("button", { name: /diagnose failure/i })).toBeNull();
   });
 
@@ -2744,8 +3115,10 @@ describe("Evaluation Lab edge cases & coverage", () => {
     await waitFor(() => {
       expect(client.listCases).toHaveBeenCalledWith("ds-telos", expect.anything());
       expect(client.getRun).toHaveBeenCalledWith("run-telos", expect.anything());
-      expect(screen.getByText("telos-001")).toBeInTheDocument();
-      expect(screen.getByText(/Telos Multimodal Suite · v2/)).toBeInTheDocument();
+      expect(within(screen.getByRole("table")).getByText("telos-001")).toBeInTheDocument();
+      expect(screen.getByRole("combobox", { name: "Active dataset" })).toHaveTextContent(
+        `${SAMPLE_DATASETS[1]!.name} · v2`,
+      );
     });
     expect(client.listCases).not.toHaveBeenCalledWith("ds-music", expect.anything());
 
@@ -3108,7 +3481,7 @@ describe("Evaluation Lab edge cases & coverage", () => {
     render(() => <EvalRunWorkspace controller={lab} />);
 
     // Select a case row to open EvalCaseInspector & EvalHumanReviewForm
-    const row = await screen.findByText(/music-001/i);
+    const row = within(await screen.findByRole("table")).getByText(/music-001/i);
     await user.click(row);
 
     const saveBtn = await screen.findByRole("button", { name: /save review/i });
