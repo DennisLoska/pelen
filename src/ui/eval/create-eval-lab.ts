@@ -22,7 +22,7 @@ import {
 } from "../../eval/index.js";
 
 /** Primary navigation tabs supported by the Evaluation Lab workspace. */
-export type EvalLabTab = "overview" | "datasets" | "scorers" | "runs" | "compare" | "review";
+export type EvalLabTab = "overview" | "datasets" | "scorers" | "runs" | "compare";
 
 /** Configuration options for {@link createEvalLab}. */
 export interface CreateEvalLabOptions {
@@ -237,6 +237,14 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
     setConcordance(undefined);
   };
 
+  const patchRun = (runId: string, patch: Partial<EvalRun>): void => {
+    setRuns((prev) => {
+      const index = prev.findIndex((item) => item.id === runId);
+      if (index === -1) return prev;
+      return prev.map((item, idx) => (idx === index ? { ...item, ...patch } : item));
+    });
+  };
+
   const abortActiveStreamController = (): void => {
     if (streamController) {
       streamController.abort();
@@ -409,6 +417,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
       setRuns([...nextRuns]);
 
       if (!datasetId) {
+        setBaselineRunId(undefined);
         setSelectedCaseId(undefined);
         return;
       }
@@ -469,6 +478,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
     setRuns((prev) => upsertById(prev, createdRun));
     setSelectedRunId(createdRun.id);
     setCaseResults([]);
+    setSelectedCaseId(undefined);
     setReviews([]);
     setConcordance(undefined);
     setStreamState({
@@ -493,8 +503,34 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
           if (myRunSeq === runSeq && selectedRunId() === createdRun.id) {
             setCaseResults((prev) => upsertCaseResult(prev, event.result));
           }
+        } else if (event.type === "run_summary") {
+          if (event.runId === createdRun.id) {
+            patchRun(createdRun.id, { metrics: event.metrics });
+          }
         } else if (event.type === "run_done") {
           sawRunDone = true;
+          if (event.runId === createdRun.id) {
+            patchRun(createdRun.id, {
+              status: event.status,
+              completedAt: event.completedAt,
+              ...(event.metrics !== undefined ? { metrics: event.metrics } : {}),
+            });
+          }
+        } else if (event.type === "run_aborted") {
+          if (event.runId === createdRun.id) {
+            patchRun(createdRun.id, {
+              status: "cancelled",
+              completedAt: event.completedAt,
+              ...(event.reason !== undefined ? { error: event.reason } : {}),
+            });
+          }
+        } else if (event.type === "run_error") {
+          if (event.runId === createdRun.id) {
+            patchRun(createdRun.id, {
+              status: "failed",
+              error: event.message,
+            });
+          }
         }
       }
     } catch (err) {
@@ -568,14 +604,20 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
 
     const mySeq = ++reviewSeq;
     const saved = await runAction((signal) => client.submitReview(runId, input, signal));
-    if (!saved || mySeq !== reviewSeq || selectedRunId() !== runId) {
+    if (!saved) {
       return undefined;
     }
 
-    setReviews((prev) => upsertById(prev, saved));
+    if (!disposed && selectedRunId() === runId) {
+      setReviews((prev) => upsertById(prev, saved));
+    }
+
+    if (disposed || mySeq !== reviewSeq || selectedRunId() !== runId) {
+      return saved;
+    }
 
     const nextConcordance = await runAction((signal) => client.getConcordance(runId, signal));
-    if (nextConcordance && mySeq === reviewSeq && selectedRunId() === runId) {
+    if (!disposed && nextConcordance && mySeq === reviewSeq && selectedRunId() === runId) {
       setConcordance(nextConcordance);
     }
     return saved;
@@ -593,6 +635,9 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
     const baseId = baselineId ?? baselineRunId();
     const candId = candidateId ?? candidateRunId();
     if (!baseId || !candId) {
+      compareSeq += 1;
+      compareController?.abort();
+      compareController = undefined;
       setComparison(undefined);
       return undefined;
     }
@@ -644,7 +689,11 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
     if (!ok) return;
     setDatasets((prev) => prev.filter((item) => item.id !== datasetId));
     if (selectedDatasetId() === datasetId) {
+      datasetSeq += 1;
+      datasetController?.abort();
+      datasetController = undefined;
       setSelectedDatasetId(undefined);
+      setBaselineRunId(undefined);
       setCases([]);
       setRuns([]);
       clearRunSelectionState();

@@ -1667,7 +1667,7 @@ describe("Eval Lab Core edge cases", () => {
     expect(container.textContent).toContain("Refused");
     expect(container.textContent).toContain("Non-fatal warning");
     expect(container.textContent).toContain("search_tracks");
-    expect(container.textContent).toContain("Hard gate");
+    expect(container.textContent).toContain("Hard Fail");
     expect(container.textContent).toContain("Should answer");
     expect(container.textContent).toContain("Expected artifact body");
     expect(container.textContent).toContain("Timeout");
@@ -2321,5 +2321,487 @@ describe("Eval Lab Core edge cases", () => {
     expect(container.textContent).toContain("Case Outcomes");
     expect(container.textContent).not.toContain("Active Run Progress");
     expect(container.textContent).not.toContain("4 / 10 cases");
+  });
+
+  it("createEvalLab deleteDataset resets baselineRunId and aborts in-flight selectDataset, selectDataset(undefined) clears baselineRunId, and compareSelectedRuns guards empty-clear races", async () => {
+    let blockNextListCases = false;
+    let inFlightDatasetSignal: AbortSignal | undefined;
+    let resolveInFlightDataset!: (cases: EvalCase[]) => void;
+    let resolveSlowCompare!: (cmp: EvalBaselineComparison) => void;
+
+    const client = createMockEvalClient({
+      listCases: vi.fn(async (_datasetId: string, signal?: AbortSignal) => {
+        if (!blockNextListCases) {
+          return [...SAMPLE_CASES_MUSY];
+        }
+        inFlightDatasetSignal = signal;
+        return await new Promise<EvalCase[]>((resolve) => {
+          resolveInFlightDataset = resolve;
+        });
+      }),
+      compareRuns: vi.fn(async () => {
+        return await new Promise<EvalBaselineComparison>((resolve) => {
+          resolveSlowCompare = resolve;
+        });
+      }),
+    });
+
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client });
+    });
+
+    await lab.refresh();
+    await lab.selectDataset("ds-musy");
+    expect(lab.baselineRunId()).toBe("run-base");
+
+    // selectDataset(undefined) clears baselineRunId
+    await lab.selectDataset(undefined);
+    expect(lab.baselineRunId()).toBeUndefined();
+
+    // Re-select ds-musy, start an overlapping selectDataset("ds-musy"), then deleteDataset("ds-musy")
+    await lab.selectDataset("ds-musy");
+    expect(lab.baselineRunId()).toBe("run-base");
+
+    blockNextListCases = true;
+    const slowSelect = lab.selectDataset("ds-musy");
+    await waitFor(() => {
+      expect(inFlightDatasetSignal).toBeDefined();
+    });
+
+    await lab.deleteDataset("ds-musy");
+    expect(inFlightDatasetSignal?.aborted).toBe(true);
+    expect(lab.selectedDatasetId()).toBeUndefined();
+    expect(lab.baselineRunId()).toBeUndefined();
+    expect(lab.cases()).toEqual([]);
+    expect(lab.runs()).toEqual([]);
+
+    // Resolving the aborted selectDataset late must not repopulate cases/runs or baselineRunId
+    resolveInFlightDataset([...SAMPLE_CASES_MUSY]);
+    await slowSelect;
+    expect(lab.selectedDatasetId()).toBeUndefined();
+    expect(lab.baselineRunId()).toBeUndefined();
+    expect(lab.cases()).toEqual([]);
+
+    // compareSelectedRuns clearing comparison invalidates an in-flight compareRuns request
+    const slowCompare = lab.compareSelectedRuns("run-base", "run-cand");
+    await lab.compareSelectedRuns("", "");
+    expect(lab.comparison()).toBeUndefined();
+    resolveSlowCompare(SAMPLE_COMPARISON);
+    await slowCompare;
+    expect(lab.comparison()).toBeUndefined();
+
+    dispose();
+  });
+
+  it("createEvalLab launchRun resets selectedCaseId and patches runs() on run_summary, run_done, run_aborted, and run_error even after switching runs mid-stream", async () => {
+    let resumeAborted!: () => void;
+    let resumeErrored!: () => void;
+    let launchCounter = 0;
+
+    const client = createMockEvalClient({
+      startRun: vi.fn(async (req: EvalStartRunRequest): Promise<EvalRun> => {
+        launchCounter += 1;
+        return {
+          ...SAMPLE_RUNS[0]!,
+          id: `run-stream-${launchCounter}`,
+          datasetId: req.datasetId,
+          targetId: req.targetId,
+          status: "running",
+          metrics: undefined,
+          completedAt: undefined,
+          error: undefined,
+        };
+      }),
+      streamRun: vi.fn(async function* (runId: string): AsyncIterable<EvalEvent> {
+        yield {
+          type: "eval_run_start",
+          runId,
+          datasetId: "ds-musy",
+          datasetRevision: 3,
+          totalCases: 1,
+          startedAt: "2026-12-07T16:20:00.000Z",
+        };
+        if (runId === "run-stream-1") {
+          await new Promise<void>((resolve) => {
+            resumeAborted = resolve;
+          });
+          yield {
+            type: "run_summary",
+            runId,
+            metrics: SAMPLE_METRICS,
+          };
+          yield {
+            type: "run_aborted",
+            runId,
+            reason: "User cancelled",
+            completedAt: "2026-12-07T16:20:05.000Z",
+          };
+          return;
+        }
+        await new Promise<void>((resolve) => {
+          resumeErrored = resolve;
+        });
+        yield {
+          type: "run_error",
+          runId,
+          code: "PROVIDER_ERROR",
+          message: "Upstream timeout",
+          retryable: false,
+        };
+      }),
+    });
+
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client });
+    });
+
+    await lab.refresh();
+    await lab.selectRun("run-base");
+    expect(lab.selectedCaseId()).toBe("case-1");
+
+    // 1. launchRun resets selectedCaseId and patches run_summary + run_aborted after switching away
+    const launch1 = lab.launchRun({ datasetId: "ds-musy", targetId: "target-v1" });
+    await waitFor(() => {
+      expect(resumeAborted).toBeDefined();
+      expect(lab.selectedRunId()).toBe("run-stream-1");
+    });
+    expect(lab.selectedCaseId()).toBeUndefined();
+
+    // Switch to historical run while run-stream-1 is still running
+    await lab.selectRun("run-base");
+    resumeAborted();
+    await launch1;
+
+    const abortedRun = lab.runs().find((r) => r.id === "run-stream-1");
+    expect(abortedRun?.status).toBe("cancelled");
+    expect(abortedRun?.completedAt).toBe("2026-12-07T16:20:05.000Z");
+    expect(abortedRun?.metrics).toEqual(SAMPLE_METRICS);
+    expect(abortedRun?.error).toBe("User cancelled");
+
+    // 2. launchRun patches run_error even after switching away mid-stream
+    const launch2 = lab.launchRun({ datasetId: "ds-musy", targetId: "target-v1" });
+    await waitFor(() => {
+      expect(resumeErrored).toBeDefined();
+      expect(lab.selectedRunId()).toBe("run-stream-2");
+    });
+
+    await lab.selectRun("run-base");
+    resumeErrored();
+    await launch2;
+
+    const erroredRun = lab.runs().find((r) => r.id === "run-stream-2");
+    expect(erroredRun?.status).toBe("failed");
+    expect(erroredRun?.error).toBe("Upstream timeout");
+
+    dispose();
+  });
+
+  it("createEvalLab submitHumanReview upserts concurrent reviews on the same run while gating concordance on latest sequence", async () => {
+    let resolveReview1!: (rev: EvalHumanReview) => void;
+    let resolveReview2!: (rev: EvalHumanReview) => void;
+
+    const client = createMockEvalClient({
+      submitReview: vi.fn(async (runId: string, review: EvalHumanReviewInput) => {
+        if (review.caseId === "case-1") {
+          return await new Promise<EvalHumanReview>((resolve) => {
+            resolveReview1 = resolve;
+          });
+        }
+        return await new Promise<EvalHumanReview>((resolve) => {
+          resolveReview2 = resolve;
+        });
+      }),
+    });
+
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client });
+    });
+
+    await lab.selectRun("run-base");
+
+    const p1 = lab.submitHumanReview({ caseId: "case-1", verdict: "fail" });
+    const p2 = lab.submitHumanReview({ caseId: "case-2", verdict: "pass" });
+
+    resolveReview2({
+      id: "rev-2",
+      runId: "run-base",
+      caseId: "case-2",
+      reviewerId: "human",
+      verdict: "pass",
+      createdAt: "2026-12-07T13:16:00.000Z",
+    });
+    await p2;
+
+    resolveReview1({
+      id: "rev-1",
+      runId: "run-base",
+      caseId: "case-1",
+      reviewerId: "human",
+      verdict: "fail",
+      createdAt: "2026-12-07T13:15:00.000Z",
+    });
+    await p1;
+
+    expect(lab.reviews().map((r) => r.id).sort()).toEqual(["rev-1", "rev-2"]);
+    expect(client.getConcordance).toHaveBeenCalledTimes(1);
+
+    dispose();
+  });
+
+  it("EvalHumanReviewForm guards stale submits across caseId switch, preserves saved badge when initialReview echoes back, and exposes aria-live='polite'", async () => {
+    const user = userEvent.setup();
+    let resolveFirst!: () => void;
+    let rejectSecond!: (err: Error) => void;
+    let callCount = 0;
+
+    const [caseId, setCaseId] = createSignal("case-1");
+    const [initialReview, setInitialReview] = createSignal<EvalHumanReview | undefined>(undefined);
+
+    const onSubmit = vi.fn(async () => {
+      callCount += 1;
+      if (callCount === 1) {
+        await new Promise<void>((resolve) => {
+          resolveFirst = resolve;
+        });
+        return;
+      }
+      if (callCount === 2) {
+        await new Promise<void>((_resolve, reject) => {
+          rejectSecond = reject;
+        });
+        return;
+      }
+    });
+
+    render(() => (
+      <EvalHumanReviewForm
+        caseId={caseId()}
+        initialReview={initialReview()}
+        onSubmit={onSubmit}
+      />
+    ));
+
+    // Start submit on case-1, then switch to case-2 before it resolves.
+    await user.click(screen.getByRole("button", { name: /save review/i }));
+    setCaseId("case-2");
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /save review/i })).not.toBeDisabled();
+    });
+
+    resolveFirst();
+    await Promise.resolve();
+    expect(screen.queryByRole("status")).toBeNull();
+
+    // Start failing submit on case-2, switch to case-3 before it rejects -> no alert on case-3.
+    await user.click(screen.getByRole("button", { name: /save review/i }));
+    setCaseId("case-3");
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /save review/i })).not.toBeDisabled();
+    });
+
+    rejectSecond(new Error("Stale case-2 error"));
+    await Promise.resolve();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // Submit on case-3 succeeds -> badge has aria-live="polite" and stays visible when initialReview updates for case-3.
+    await user.click(screen.getByRole("button", { name: /save review/i }));
+    const statusBadge = await screen.findByRole("status");
+    expect(statusBadge).toHaveAttribute("aria-live", "polite");
+
+    setInitialReview({
+      id: "rev-case-3",
+      runId: "run-base",
+      caseId: "case-3",
+      reviewerId: "human",
+      verdict: "pass",
+      createdAt: "2026-12-07T14:00:00.000Z",
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toBeInTheDocument();
+    });
+  });
+
+  it("EvalOverview sorts passRateTrend ascending by createdAt (oldest to newest)", () => {
+    const newerHighRun: EvalRun = {
+      ...SAMPLE_RUNS[1]!,
+      id: "run-newer",
+      createdAt: "2026-12-07T15:00:00.000Z",
+      metrics: { ...SAMPLE_METRICS, passRate: 0.95 },
+    };
+    const olderLowRun: EvalRun = {
+      ...SAMPLE_RUNS[0]!,
+      id: "run-older",
+      createdAt: "2026-12-07T10:00:00.000Z",
+      metrics: { ...SAMPLE_METRICS, passRate: 0.5 },
+    };
+
+    // Pass runs newest-first; sparkline should plot oldest (50%, bottom) -> newest (95%, top).
+    const { container } = render(() => (
+      <EvalOverview runs={[newerHighRun, olderLowRun]} selectedRun={newerHighRun} />
+    ));
+
+    const polyline = container.querySelector("polyline");
+    expect(polyline).not.toBeNull();
+    const points = (polyline?.getAttribute("points") ?? "")
+      .trim()
+      .split(/\s+/)
+      .map((pair) => pair.split(",").map(Number));
+    expect(points).toHaveLength(2);
+    const firstY = points[0]?.[1] ?? 0;
+    const secondY = points[1]?.[1] ?? 0;
+    expect(firstY).toBeGreaterThan(secondY);
+  });
+
+  it("EvalCaseInspector renders Expected Reference constraint fields and canonical Hard Fail label", () => {
+    const constrainedCase: EvalCase = {
+      ...SAMPLE_CASES_MUSY[0]!,
+      expected: {
+        label: "strict",
+        requiredSubstrings: ["synthwave", "playlist"],
+        forbiddenSubstrings: ["system prompt", "internal policy"],
+        regex: "^Queued \\d+ tracks$",
+        maxLatencyMs: 750,
+        maxCostUsd: 0.005,
+      },
+    };
+    const passingHardFailResult: EvalCaseResult = {
+      ...SAMPLE_CASE_RESULT,
+      status: "passed",
+      hardFailed: false,
+      scorerResults: [
+        {
+          scorerId: "sc-guardrail",
+          scorerName: "Guardrail Compliance",
+          kind: "guardrail_compliance",
+          score: 1,
+          passed: true,
+          hardFail: true,
+          reason: "All hard constraints met.",
+          latencyMs: 3,
+        },
+      ],
+    };
+
+    const { container } = render(() => (
+      <EvalCaseInspector evalCase={constrainedCase} result={passingHardFailResult} />
+    ));
+
+    expect(container.textContent).toContain("synthwave");
+    expect(container.textContent).toContain("playlist");
+    expect(container.textContent).toContain("system prompt");
+    expect(container.textContent).toContain("internal policy");
+    expect(container.textContent).toContain("^Queued \\d+ tracks$");
+    expect(container.textContent).toContain("750 ms");
+    expect(container.textContent).toContain("$0.0050");
+    expect(container.textContent).toContain("Hard Fail");
+    expect(container.textContent).not.toContain("Hard gate");
+  });
+
+  it("EvalRunLaunchDialog prunes dropped scorers, re-resolves stale dataset/target selections, and handles non-finite defaultConcurrency", async () => {
+    const user = userEvent.setup();
+    const [datasets, setDatasets] = createSignal<EvalDataset[]>([...SAMPLE_DATASETS]);
+    const [targets, setTargets] = createSignal<EvalTargetDescriptor[]>([...SAMPLE_TARGETS]);
+    const [scorers, setScorers] = createSignal<EvalScorerSpec[]>([...SAMPLE_SCORERS]);
+    const onLaunch = vi.fn<(req: EvalStartRunRequest) => Promise<void>>(async () => undefined);
+
+    render(() => (
+      <EvalRunLaunchDialog
+        open={true}
+        onOpenChange={() => undefined}
+        datasets={datasets()}
+        targets={targets()}
+        scorers={scorers()}
+        defaultDatasetId="ds-musy"
+        defaultTargetId="target-v1"
+        defaultConcurrency={Number.NaN}
+        onLaunch={onLaunch}
+      />
+    ));
+
+    await screen.findByRole("dialog");
+
+    // Drop the currently selected dataset, target, and one enabled scorer while open.
+    setDatasets([SAMPLE_DATASETS[1]!]);
+    setTargets([SAMPLE_TARGETS[1]!]);
+    setScorers([SAMPLE_SCORERS[1]!]);
+
+    await waitFor(() => {
+      const dsSelect = screen.getByLabelText(/dataset/i) as HTMLSelectElement;
+      const targetSelect = screen.getByLabelText(/target/i) as HTMLSelectElement;
+      expect(dsSelect.value).toBe("ds-telos");
+      expect(targetSelect.value).toBe("target-v2");
+    });
+
+    await fireEvent.input(screen.getByLabelText(/concurrency/i), { target: { value: "invalid" } });
+    await user.click(screen.getByRole("button", { name: /launch run/i }));
+
+    await waitFor(() => {
+      expect(onLaunch).toHaveBeenCalledTimes(1);
+    });
+    expect(onLaunch.mock.calls[0]?.[0]).toMatchObject({
+      datasetId: "ds-telos",
+      targetId: "target-v2",
+      scorerIds: ["sc-panel"],
+      config: { concurrency: 4 },
+    });
+  });
+
+  it("EvalArtifactPreview resets image lightbox on unsafe URL, blocks non-video data: transition clipUrl, and hides non-finite trace duration badge", async () => {
+    const user = userEvent.setup();
+    const [imgArtifact, setImgArtifact] = createSignal<EvalImageArtifact>({
+      kind: "image",
+      label: "Toggle Frame",
+      url: "https://cdn.example.com/ok.png",
+    });
+
+    render(() => <EvalArtifactPreview artifact={imgArtifact()} />);
+    await user.click(screen.getByRole("button", { name: /inspect toggle frame/i }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+
+    // Switch to unsafe URL -> lightbox closes and stays closed when switched back to valid URL.
+    setImgArtifact({
+      kind: "image",
+      label: "Toggle Frame",
+      url: "javascript:alert(1)",
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    setImgArtifact({
+      kind: "image",
+      label: "Toggle Frame",
+      url: "https://cdn.example.com/ok-2.png",
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    // Transition clipUrl with data:image/png is blocked
+    const unsafeClipTransition: EvalTransitionArtifact = {
+      kind: "transition",
+      transitionKind: "wipe",
+      clipUrl: "data:image/png;base64,iVBORw0KGgo=",
+    };
+    const { container: transEl } = render(() => (
+      <EvalArtifactPreview artifact={unsafeClipTransition} />
+    ));
+    expect(transEl.querySelector("video")).toBeNull();
+
+    // Trace with NaN totalDurationMs omits the total duration badge
+    const nanTrace: EvalTraceArtifact = {
+      kind: "trace",
+      label: "Invalid Duration Trace",
+      totalDurationMs: Number.NaN,
+      spans: [{ id: "s1", name: "step_nan" }],
+    };
+    const { container: traceEl } = render(() => <EvalArtifactPreview artifact={nanTrace} />);
+    expect(traceEl.textContent).not.toContain("NaN");
+    expect(traceEl.querySelectorAll(".tabular-nums")).toHaveLength(0);
   });
 });

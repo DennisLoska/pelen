@@ -111,6 +111,14 @@ export function EvalOverview(props: EvalOverviewProps): JSX.Element {
     const focus = focusRun();
     const candidates = props.runs
       .filter((r) => (!focus || r.datasetId === focus.datasetId) && r.metrics !== undefined)
+      .sort((a, b) => {
+        const ta = Date.parse(a.createdAt);
+        const tb = Date.parse(b.createdAt);
+        if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) {
+          return ta - tb;
+        }
+        return a.createdAt.localeCompare(b.createdAt);
+      })
       .map((r) => r.metrics!.passRate * 100)
       .filter((v) => Number.isFinite(v));
     return candidates.length >= 2 ? candidates : undefined;

@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Match, Show, Switch, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Match, Show, Switch, type JSX } from "solid-js";
 import {
   safeArtifactUrl,
   type EvalArtifact,
@@ -48,6 +48,16 @@ function sanitizeAudioUrl(url: string): string | null {
   return safe;
 }
 
+function sanitizeVideoUrl(url: string): string | null {
+  const safe = safeArtifactUrl(url, { allowDataUri: true });
+  if (!safe) return null;
+  const lower = safe.toLowerCase();
+  if (!lower.startsWith("data:") || lower.startsWith("data:video/")) {
+    return safe;
+  }
+  return null;
+}
+
 function formatJsonValue(value: unknown): string {
   try {
     const serialized = JSON.stringify(value, null, 2);
@@ -65,6 +75,11 @@ function formatDurationMs(ms: number | undefined): string | undefined {
 function ImageArtifactBody(props: { artifact: EvalImageArtifact; compact?: boolean }): JSX.Element {
   const [viewerOpen, setViewerOpen] = createSignal(false);
   const safeSrc = createMemo(() => sanitizeImageUrl(props.artifact.url));
+  createEffect(() => {
+    if (safeSrc() === null) {
+      setViewerOpen(false);
+    }
+  });
   const dimensions = createMemo(() => {
     const { width, height } = props.artifact;
     if (
@@ -350,6 +365,9 @@ function TransitionFrame(props: { label: string; frame?: EvalImageArtifact }): J
 }
 
 function TransitionArtifactBody(props: { artifact: EvalTransitionArtifact }): JSX.Element {
+  const safeClipUrl = createMemo(() =>
+    props.artifact.clipUrl ? sanitizeVideoUrl(props.artifact.clipUrl) : null,
+  );
   const continuityChip = createMemo(() => {
     const score = props.artifact.continuityScoreHint;
     if (score === undefined || !Number.isFinite(score)) return undefined;
@@ -394,13 +412,15 @@ function TransitionArtifactBody(props: { artifact: EvalTransitionArtifact }): JS
         </div>
       </Show>
 
-      <Show when={props.artifact.clipUrl}>
+      <Show when={safeClipUrl()}>
         {(clipUrl) => (
           <VideoPlayer
             src={clipUrl()}
             title="Transition clip"
             durationSec={
-              props.artifact.durationMs !== undefined ? props.artifact.durationMs / 1000 : undefined
+              props.artifact.durationMs !== undefined && Number.isFinite(props.artifact.durationMs)
+                ? props.artifact.durationMs / 1000
+                : undefined
             }
           />
         )}
@@ -479,10 +499,12 @@ function TraceArtifactBody(props: { artifact: EvalTraceArtifact }): JSX.Element 
         <span class="text-xs font-semibold text-foreground">
           {props.artifact.label ?? "Execution Trace"}
         </span>
-        <Show when={props.artifact.totalDurationMs !== undefined}>
-          <Badge variant="secondary" class="font-mono tabular-nums">
-            {formatDurationMs(props.artifact.totalDurationMs)}
-          </Badge>
+        <Show when={formatDurationMs(props.artifact.totalDurationMs)}>
+          {(dur) => (
+            <Badge variant="secondary" class="font-mono tabular-nums">
+              {dur()}
+            </Badge>
+          )}
         </Show>
       </div>
 

@@ -82,10 +82,10 @@ function ScorerBreakdownRow(props: { scorer: EvalScorerResult }): JSX.Element {
             {props.scorer.kind}
           </Badge>
           <Show when={isHardFailure()}>
-            <Badge variant="destructive">Hard fail</Badge>
+            <Badge variant="destructive">Hard Fail</Badge>
           </Show>
           <Show when={props.scorer.hardFail && props.scorer.passed}>
-            <Badge variant="secondary">Hard gate</Badge>
+            <Badge variant="secondary">Hard Fail</Badge>
           </Show>
         </div>
 
@@ -420,6 +420,23 @@ export function EvalCaseInspector(props: EvalCaseInspectorProps): JSX.Element {
                         {expected().shouldRefuse ? "Should refuse" : "Should answer"}
                       </Badge>
                     </Show>
+                    <Show
+                      when={
+                        expected().maxLatencyMs !== undefined &&
+                        Number.isFinite(expected().maxLatencyMs)
+                      }
+                    >
+                      <Badge variant="outline" class="font-mono tabular-nums">
+                        {`Max latency: ${Math.round(expected().maxLatencyMs!)} ms`}
+                      </Badge>
+                    </Show>
+                    <Show when={formatCostUsd(expected().maxCostUsd)}>
+                      {(cost) => (
+                        <Badge variant="outline" class="font-mono tabular-nums">
+                          {`Max cost: ${cost()}`}
+                        </Badge>
+                      )}
+                    </Show>
                   </div>
                 </div>
               </CardHeader>
@@ -439,6 +456,61 @@ export function EvalCaseInspector(props: EvalCaseInspectorProps): JSX.Element {
                         Rubric
                       </span>
                       <p class="text-xs leading-relaxed text-muted-foreground">{rubric()}</p>
+                    </div>
+                  )}
+                </Show>
+
+                <Show
+                  when={
+                    expected().requiredSubstrings && expected().requiredSubstrings!.length > 0
+                  }
+                >
+                  <div class="flex flex-col gap-1.5">
+                    <span class="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                      Required substrings
+                    </span>
+                    <div class="flex flex-wrap gap-1.5">
+                      <For each={expected().requiredSubstrings}>
+                        {(substr) => (
+                          <Badge variant="success" class="font-mono text-[11px]">
+                            {substr}
+                          </Badge>
+                        )}
+                      </For>
+                    </div>
+                  </div>
+                </Show>
+
+                <Show
+                  when={
+                    expected().forbiddenSubstrings && expected().forbiddenSubstrings!.length > 0
+                  }
+                >
+                  <div class="flex flex-col gap-1.5">
+                    <span class="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                      Forbidden substrings
+                    </span>
+                    <div class="flex flex-wrap gap-1.5">
+                      <For each={expected().forbiddenSubstrings}>
+                        {(substr) => (
+                          <Badge variant="destructive" class="font-mono text-[11px]">
+                            {substr}
+                          </Badge>
+                        )}
+                      </For>
+                    </div>
+                  </div>
+                </Show>
+
+                <Show when={expected().regex}>
+                  {(pattern) => (
+                    <div class="flex flex-col gap-1">
+                      <span class="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                        Regex
+                      </span>
+                      <code class="w-fit rounded-md border border-border/70 bg-muted/40 px-2.5 py-1 font-mono text-xs text-foreground">
+                        {pattern()}
+                      </code>
                     </div>
                   )}
                 </Show>

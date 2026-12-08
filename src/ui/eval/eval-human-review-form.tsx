@@ -1,4 +1,4 @@
-import { createEffect, createSignal, createUniqueId, on, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, createUniqueId, on, onCleanup, Show, type JSX } from "solid-js";
 import type {
   EvalHumanReview,
   EvalHumanReviewInput,
@@ -82,16 +82,31 @@ export function EvalHumanReviewForm(props: EvalHumanReviewFormProps): JSX.Elemen
   const [saved, setSaved] = createSignal(false);
   const [submitError, setSubmitError] = createSignal<string | undefined>(undefined);
 
+  let submitSeq = 0;
+  let lastCaseId = props.caseId;
+
+  onCleanup(() => {
+    submitSeq += 1;
+  });
+
   createEffect(
     on(
       () => [props.caseId, props.initialReview] as const,
-      ([, existing]) => {
+      ([nextCaseId, existing]) => {
+        const caseChanged = nextCaseId !== lastCaseId;
+        lastCaseId = nextCaseId;
+
         setVerdict(existing?.verdict ?? "pass");
         setScoreText(existing?.score !== undefined ? String(existing.score) : "");
         setTagsText(existing?.defectTags?.join(", ") ?? "");
         setNotes(existing?.notes ?? "");
-        setSaved(false);
         setSubmitError(undefined);
+
+        if (caseChanged) {
+          submitSeq += 1;
+          setSubmitting(false);
+          setSaved(false);
+        }
       },
       { defer: true },
     ),
@@ -110,8 +125,9 @@ export function EvalHumanReviewForm(props: EvalHumanReviewFormProps): JSX.Elemen
     const parsedTags = parseDefectTags(tagsText());
     const trimmedNotes = notes().trim();
 
+    const submittedCaseId = props.caseId;
     const payload: EvalHumanReviewInput = {
-      caseId: props.caseId,
+      caseId: submittedCaseId,
       ...(props.reviewerId ? { reviewerId: props.reviewerId } : {}),
       verdict: verdict(),
       ...(parsedScore !== undefined ? { score: parsedScore } : {}),
@@ -119,21 +135,27 @@ export function EvalHumanReviewForm(props: EvalHumanReviewFormProps): JSX.Elemen
       ...(trimmedNotes.length > 0 ? { notes: trimmedNotes } : {}),
     };
 
+    const mySeq = ++submitSeq;
+
     setSubmitting(true);
     setSubmitError(undefined);
     setSaved(false);
 
     try {
       await props.onSubmit(payload);
+      if (mySeq !== submitSeq || props.caseId !== submittedCaseId) return;
       setSaved(true);
     } catch (err) {
+      if (mySeq !== submitSeq || props.caseId !== submittedCaseId) return;
       setSubmitError(
         err instanceof Error && err.message.trim().length > 0
           ? err.message
           : "Failed to save human review.",
       );
     } finally {
-      setSubmitting(false);
+      if (mySeq === submitSeq) {
+        setSubmitting(false);
+      }
     }
   };
 
@@ -153,6 +175,7 @@ export function EvalHumanReviewForm(props: EvalHumanReviewFormProps): JSX.Elemen
         <Show when={saved()}>
           <span
             role="status"
+            aria-live="polite"
             class="inline-flex items-center gap-1 rounded-md bg-success/15 px-2 py-0.5 text-xs font-medium text-success"
           >
             <IconCheck size={12} />

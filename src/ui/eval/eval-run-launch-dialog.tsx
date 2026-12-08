@@ -58,9 +58,10 @@ const MAX_CONCURRENCY = 16;
 const DEFAULT_CONCURRENCY = 4;
 
 function clampConcurrency(raw: string | number | undefined, fallback = DEFAULT_CONCURRENCY): number {
+  const safeFallback = Number.isFinite(fallback) ? fallback : DEFAULT_CONCURRENCY;
   const num = typeof raw === "number" ? raw : Number.parseInt(String(raw ?? "").trim(), 10);
   if (!Number.isFinite(num)) {
-    return Math.min(MAX_CONCURRENCY, Math.max(MIN_CONCURRENCY, Math.trunc(fallback)));
+    return Math.min(MAX_CONCURRENCY, Math.max(MIN_CONCURRENCY, Math.trunc(safeFallback)));
   }
   return Math.min(MAX_CONCURRENCY, Math.max(MIN_CONCURRENCY, Math.trunc(num)));
 }
@@ -129,15 +130,21 @@ export function EvalRunLaunchDialog(props: EvalRunLaunchDialogProps): JSX.Elemen
       () => [props.datasets, props.targets, props.scorers] as const,
       ([datasets, targets, scorers]) => {
         if (!props.open) return;
-        if (datasetId().length === 0 && datasets.length > 0) {
+        if (datasetId().length === 0 || !datasets.some((d) => d.id === datasetId())) {
           setDatasetId(resolveInitialDataset());
         }
-        if (targetId().length === 0 && targets.length > 0) {
+        if (targetId().length === 0 || !targets.some((t) => t.id === targetId())) {
           setTargetId(resolveInitialTarget());
         }
         if (!initializedForOpen && scorers.length > 0) {
           setSelectedScorerIds(defaultSelectedScorerIds(scorers));
           initializedForOpen = true;
+        } else {
+          const validIds = new Set(scorers.map((s) => s.id));
+          setSelectedScorerIds((prev) => {
+            const next = prev.filter((id) => validIds.has(id));
+            return next.length === prev.length ? prev : next;
+          });
         }
       },
       { defer: true },
@@ -224,7 +231,11 @@ export function EvalRunLaunchDialog(props: EvalRunLaunchDialogProps): JSX.Elemen
                 class="flex h-9 w-full cursor-pointer rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <For each={props.datasets}>
-                  {(ds) => <option value={ds.id}>{ds.name}</option>}
+                  {(ds) => (
+                    <option value={ds.id} selected={datasetId() === ds.id}>
+                      {ds.name}
+                    </option>
+                  )}
                 </For>
               </select>
             </div>
@@ -239,7 +250,11 @@ export function EvalRunLaunchDialog(props: EvalRunLaunchDialogProps): JSX.Elemen
                 class="flex h-9 w-full cursor-pointer rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <For each={props.targets}>
-                  {(target) => <option value={target.id}>{target.name}</option>}
+                  {(target) => (
+                    <option value={target.id} selected={targetId() === target.id}>
+                      {target.name}
+                    </option>
+                  )}
                 </For>
               </select>
             </div>

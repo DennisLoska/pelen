@@ -550,3 +550,9 @@ _Considered_: Eval runtime, evaluation runner, eval service.
 A Fetch-standard `(req: Request) => Promise<Response>` server function (`createEvalHandler` for full REST/SSE endpoints or `createEvalSSEHandler` for standalone run streams) exposing an Eval Engine with authorization, bounded request parsing, and Eval Protocol SSE streaming.
 
 _Considered_: Eval endpoint, eval HTTP controller, eval API handler.
+
+### Eval Lab
+
+The reactive SolidJS evaluation workspace (`<EvalLab>` and its `createEvalLab` state controller in `pelen/ui`) connecting to an Eval Client across Overview, Datasets, Scorers, Runs, and Compare tabs. It coordinates dataset and scorer curation, live Eval Run streaming, multimodal Eval Artifact inspection, Human Review annotation, and Eval Baseline comparison.
+
+_Considered_: Evaluation workbench, eval studio, eval console.
