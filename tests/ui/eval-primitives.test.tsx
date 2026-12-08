@@ -218,6 +218,55 @@ describe("BarChart", () => {
     expect(onBarSelect.mock.calls[0]?.[0]).toMatchObject({ id: "json", label: "JSON Valid" });
     expect(onBarSelect.mock.calls[0]?.[1]).toBe("candidate");
   });
+
+  it("prevents horizontal label clipping, truncates ultra-long labels with title tooltip, and clamps threshold callouts", () => {
+    const moderateLabel = "Music Assistant Envelope JSON Schema";
+    const ultraLongLabel = "Music Assistant Structured Envelope JSON Schema Compliance Validation Gate";
+
+    const { container: highContainer, unmount: unmountHigh } = render(() => (
+      <BarChart
+        title="High Threshold"
+        orientation="horizontal"
+        maxValue={100}
+        thresholdLine={{ value: 90, label: "Threshold 90%" }}
+        data={[
+          { id: "mod", label: moderateLabel, value: 92 },
+          { id: "long", label: ultraLongLabel, value: 74 },
+        ]}
+      />
+    ));
+
+    const svg = highContainer.querySelector('svg[role="img"]');
+    expect(svg).not.toBeNull();
+    expect(svg).toHaveClass("overflow-hidden");
+    expect(svg).not.toHaveClass("overflow-visible");
+
+    const modText = screen.getByText(moderateLabel);
+    expect(modText).toHaveAttribute("text-anchor", "start");
+    expect(Number(modText.getAttribute("x"))).toBeGreaterThanOrEqual(0);
+
+    const truncatedText = Array.from(svg?.querySelectorAll("text") ?? []).find(
+      (el) => el.textContent?.includes("…") && el.querySelector("title")?.textContent === ultraLongLabel,
+    );
+    expect(truncatedText).toBeDefined();
+
+    const highThresholdText = screen.getByText("Threshold 90%");
+    expect(highThresholdText).toHaveAttribute("text-anchor", "end");
+    unmountHigh();
+
+    render(() => (
+      <BarChart
+        title="Low Threshold"
+        orientation="horizontal"
+        maxValue={100}
+        thresholdLine={{ value: 10, label: "Threshold 10%" }}
+        data={[{ id: "mod", label: moderateLabel, value: 50 }]}
+      />
+    ));
+
+    const lowThresholdText = screen.getByText("Threshold 10%");
+    expect(lowThresholdText).toHaveAttribute("text-anchor", "start");
+  });
 });
 
 describe("VideoPlayer", () => {

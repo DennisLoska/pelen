@@ -100,6 +100,48 @@ describe("Select", () => {
     expect(screen.getByRole("combobox")).toHaveTextContent("Beta");
     second.unmount();
   });
+
+  it("supports shrink-0 chevron, labelClass, ariaLabel without visible label, and keyboard selection", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const { unmount } = render(() => (
+      <div>
+        <Select
+          label="Filter tag"
+          labelClass="text-xs text-muted-foreground"
+          options={[
+            { value: "all", label: "All" },
+            { value: "music", label: "Music" },
+          ]}
+          defaultValue="all"
+        />
+        <Select
+          ariaLabel="Dataset filter"
+          placeholder="Choose dataset"
+          onChange={onChange}
+          options={[
+            { value: "music", label: "Music" },
+            { value: "video", label: "Video" },
+          ]}
+        />
+      </div>
+    ));
+
+    const labelEl = screen.getByText("Filter tag");
+    expect(labelEl).toHaveClass("text-xs", "text-muted-foreground");
+
+    const trigger = screen.getByRole("combobox", { name: "Dataset filter" });
+    expect(trigger).toHaveClass("px-3");
+    const chevronWrapper = trigger.querySelector("svg")?.parentElement;
+    expect(chevronWrapper).not.toBeNull();
+    expect(chevronWrapper).toHaveClass("shrink-0");
+
+    trigger.focus();
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(onChange).toHaveBeenCalledWith("music");
+    expect(trigger).toHaveTextContent("Music");
+    unmount();
+  });
 });
 
 describe("Switch and Checkbox", () => {
