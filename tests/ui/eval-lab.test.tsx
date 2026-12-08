@@ -1736,6 +1736,80 @@ describe("EvalCompareView", () => {
 });
 
 describe("EvalLab", () => {
+  const TRIAGE_RUN_ID = "3f2b8c1e-9a4d-4e7b-8c21-5d6f7a8b9c0d";
+  const TRIAGE_DATASETS: EvalDataset[] = [
+    { ...SAMPLE_DATASETS[0]!, id: "ds-billing", name: "Billing Disputes", revision: 1, caseCount: 0, baselineRunId: null },
+    { ...SAMPLE_DATASETS[0]!, id: "ds-onboarding", name: "Onboarding FAQ", revision: 4, caseCount: 12, baselineRunId: null },
+    { ...SAMPLE_DATASETS[0]!, id: "ds-triage", name: "Support Triage", revision: 2, caseCount: 3, baselineRunId: null },
+  ];
+  const TRIAGE_RUN: EvalRun = {
+    ...SAMPLE_RUNS[0]!, id: TRIAGE_RUN_ID, datasetId: "ds-triage", datasetRevision: 2, label: undefined,
+  };
+
+  function createTriageClient(): EvalClient {
+    return createMockEvalClient({
+      listDatasets: vi.fn(async () => [...TRIAGE_DATASETS]),
+      listCases: vi.fn(async () => [...SAMPLE_CASES_MUSIC]),
+      listRuns: vi.fn(async (datasetId?: string) =>
+        datasetId ? [TRIAGE_RUN].filter((r) => r.datasetId === datasetId) : [TRIAGE_RUN],
+      ),
+      getRun: vi.fn(async (): Promise<EvalRunDetail> => ({
+        run: TRIAGE_RUN,
+        results: SAMPLE_CASE_RESULTS_BASE.map((r) => ({ ...r, runId: TRIAGE_RUN_ID })),
+        reviews: [],
+        concordance: SAMPLE_CONCORDANCE,
+      })),
+    });
+  }
+
+  it("opens on the first dataset that has runs and switches datasets from the header Select", async () => {
+    const user = userEvent.setup();
+    const client = createTriageClient();
+    render(() => <EvalLab client={client} />);
+
+    const switcher = await screen.findByRole("combobox", { name: "Active dataset" });
+    await waitFor(() => {
+      expect(switcher).toHaveTextContent("Support Triage · v2");
+      expect(client.listCases).toHaveBeenCalledWith("ds-triage", expect.anything());
+      expect(client.getRun).toHaveBeenCalledWith(TRIAGE_RUN_ID, expect.anything());
+    });
+    expect(client.listCases).not.toHaveBeenCalledWith("ds-billing", expect.anything());
+
+    const runBadge = await screen.findByText("Run · 3f2b8c1e");
+    expect(runBadge).toHaveAttribute("title", TRIAGE_RUN_ID);
+
+    await user.click(switcher);
+    const option = await screen.findByRole("option", { name: /Onboarding FAQ · v4/ });
+    expect(option).toHaveTextContent("12 cases");
+    await user.click(option);
+
+    await waitFor(() => {
+      expect(client.listCases).toHaveBeenCalledWith("ds-onboarding", expect.anything());
+      expect(switcher).toHaveTextContent("Onboarding FAQ · v4");
+    });
+  });
+
+  it("keeps the static dataset badge for single-dataset catalogs", async () => {
+    const client = createMockEvalClient({ listDatasets: vi.fn(async () => [SAMPLE_DATASETS[0]!]) });
+    render(() => <EvalLab client={client} />);
+    await waitFor(() => {
+      expect(screen.getByText("Music Assistant Guardrails · v3")).toBeInTheDocument();
+    });
+    expect(screen.queryByRole("combobox", { name: "Active dataset" })).toBeNull();
+  });
+
+  it("renders the title at the requested headingLevel and defaults to h1", () => {
+    const client = createMockEvalClient();
+    const first = render(() => <EvalLab client={client} title="Support Evals" />);
+    expect(screen.getByRole("heading", { level: 1, name: "Support Evals" })).toBeInTheDocument();
+    first.unmount();
+
+    const second = render(() => <EvalLab client={client} title="Support Evals" headingLevel={2} />);
+    expect(screen.getByRole("heading", { level: 2, name: "Support Evals" })).toBeInTheDocument();
+    expect(second.container.querySelector("h1")).toBeNull();
+    second.unmount();
+  });
+
   it("renders Overview, Datasets, Scorers, Runs, and Compare tabs and switches views cleanly", async () => {
     const user = userEvent.setup();
     const client = createMockEvalClient();
@@ -2745,7 +2819,9 @@ describe("Evaluation Lab edge cases & coverage", () => {
       expect(client.listCases).toHaveBeenCalledWith("ds-telos", expect.anything());
       expect(client.getRun).toHaveBeenCalledWith("run-telos", expect.anything());
       expect(screen.getByText("telos-001")).toBeInTheDocument();
-      expect(screen.getByText(/Telos Multimodal Suite · v2/)).toBeInTheDocument();
+      expect(screen.getByRole("combobox", { name: "Active dataset" })).toHaveTextContent(
+        `${SAMPLE_DATASETS[1]!.name} · v2`,
+      );
     });
     expect(client.listCases).not.toHaveBeenCalledWith("ds-music", expect.anything());
 

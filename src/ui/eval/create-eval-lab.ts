@@ -168,6 +168,15 @@ function mergeCases(existing: readonly EvalCase[], upserted: readonly EvalCase[]
   return Array.from(byId.values());
 }
 
+/** Picks the first dataset in catalog order that has at least one run, else the first dataset. @internal */
+export function pickDefaultDatasetId(
+  datasets: readonly EvalDataset[],
+  runs: readonly EvalRun[],
+): string | undefined {
+  const withRuns = new Set(runs.map((r) => r.datasetId));
+  return datasets.find((d) => withRuns.has(d.id))?.id ?? datasets[0]?.id;
+}
+
 /**
  * Creates a reactive SolidJS controller coordinating Evaluation Lab state,
  * monotonic race guards, SSE streaming via `reduceEvalRun`, and `onCleanup` teardown.
@@ -330,7 +339,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
       setSelectedCaseId((prev) =>
         prev && detail.results.some((r) => r.caseId === prev)
           ? prev
-          : detail.results[0]?.caseId,
+          : (detail.results.find((r) => r.status !== "passed") ?? detail.results[0])?.caseId,
       );
     } catch (err) {
       if (!disposed && expectedRunSeq === runSeq && !isAbortError(err)) {

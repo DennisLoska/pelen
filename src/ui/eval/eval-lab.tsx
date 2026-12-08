@@ -7,6 +7,7 @@ import {
   Show,
   type JSX,
 } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import type { ChatTransport } from "../../chat/index.js";
 import type {
   EvalCaseResult,
@@ -23,14 +24,17 @@ import { IconRefresh, IconSparkles } from "../icons.js";
 import { Alert, AlertDescription } from "../primitives/alert.js";
 import { Badge } from "../primitives/badge.js";
 import { Button } from "../primitives/button.js";
+import { Select, type SelectOption } from "../primitives/select.js";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../primitives/tabs.js";
 import {
   createEvalLab,
+  pickDefaultDatasetId,
   type EvalLabController,
   type EvalLabTab,
 } from "./create-eval-lab.js";
 import { EvalCompareView } from "./eval-compare-view.js";
 import { EvalDatasetWorkspace } from "./eval-dataset-workspace.js";
+import { shortId } from "./eval-format.js";
 import { EvalOverview } from "./eval-overview.js";
 import { EvalRunWorkspace } from "./eval-run-workspace.js";
 import { EvalScorerStudio } from "./eval-scorer-studio.js";
@@ -45,6 +49,8 @@ export interface EvalLabProps {
   copilotTransport?: ChatTransport;
   /** Heading rendered in the Evaluation Lab header. @default "Evaluation Lab" */
   title?: string;
+  /** Semantic heading level for the lab title; use 2 or 3 when embedding under an existing page heading. @default 1 */
+  headingLevel?: 1 | 2 | 3;
   /** Optional description rendered beneath the header title. */
   description?: string;
   /** Initial active tab when creating an internal controller. @default "overview" */
@@ -159,6 +165,16 @@ export function EvalLab(props: EvalLabProps): JSX.Element {
     return controller.runs().find((r) => r.id === id);
   });
 
+  const datasetOptions = createMemo<SelectOption[]>(() =>
+    controller.datasets().map((ds) => ({
+      value: ds.id,
+      label: `${ds.name} · v${ds.revision}`,
+      description: ds.caseCount !== undefined ? `${ds.caseCount} cases` : undefined,
+    })),
+  );
+
+  const headingTag = (): "h1" | "h2" | "h3" => `h${props.headingLevel ?? 1}` as "h1" | "h2" | "h3";
+
   onMount(() => {
     if (!props.controller) {
       void (async () => {
@@ -189,7 +205,9 @@ export function EvalLab(props: EvalLabProps): JSX.Element {
           if (!mounted) return;
           const hydratedRun = controller.runs().find((r) => r.id === initialRunId);
           if (!controller.selectedDatasetId()) {
-            const targetDatasetId = hydratedRun?.datasetId ?? controller.datasets()[0]?.id;
+            const targetDatasetId =
+              hydratedRun?.datasetId ??
+              pickDefaultDatasetId(controller.datasets(), controller.runs());
             if (targetDatasetId) {
               await controller.selectDataset(targetDatasetId);
               if (!mounted) return;
@@ -201,8 +219,11 @@ export function EvalLab(props: EvalLabProps): JSX.Element {
         }
 
         if (!controller.selectedDatasetId() && controller.datasets().length > 0) {
-          await controller.selectDataset(controller.datasets()[0]!.id);
-          if (!mounted) return;
+          const defaultDatasetId = pickDefaultDatasetId(controller.datasets(), controller.runs());
+          if (defaultDatasetId) {
+            await controller.selectDataset(defaultDatasetId);
+            if (!mounted) return;
+          }
         }
 
         if (controller.selectedRunId()) {
@@ -302,20 +323,43 @@ export function EvalLab(props: EvalLabProps): JSX.Element {
       <header class="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
         <div class="flex min-w-0 flex-col gap-1">
           <div class="flex flex-wrap items-center gap-2">
-            <h1 class="truncate text-xl font-semibold tracking-tight text-foreground">
+            <Dynamic
+              component={headingTag()}
+              class="truncate text-xl font-semibold tracking-tight text-foreground"
+            >
               {props.title ?? "Evaluation Lab"}
-            </h1>
-            <Show when={activeDataset()}>
-              {(ds) => (
-                <Badge variant="outline" class="font-mono text-xs">
-                  {`${ds().name} · v${ds().revision}`}
-                </Badge>
-              )}
+            </Dynamic>
+            <Show
+              when={controller.datasets().length > 1}
+              fallback={
+                <Show when={activeDataset()}>
+                  {(ds) => (
+                    <Badge variant="outline" class="font-mono text-xs">
+                      {`${ds().name} · v${ds().revision}`}
+                    </Badge>
+                  )}
+                </Show>
+              }
+            >
+              <Select
+                ariaLabel="Active dataset"
+                class="w-64 max-w-full"
+                options={datasetOptions()}
+                value={controller.selectedDatasetId() ?? ""}
+                placeholder="Select dataset"
+                onChange={(next) => {
+                  if (next !== controller.selectedDatasetId()) void controller.selectDataset(next);
+                }}
+              />
             </Show>
             <Show when={selectedRun()}>
               {(run) => (
-                <Badge variant="secondary" class="font-mono text-xs">
-                  {`Run · ${run().label ?? run().id}`}
+                <Badge
+                  variant="secondary"
+                  class="max-w-full truncate font-mono text-xs"
+                  title={run().id}
+                >
+                  {`Run · ${run().label ?? shortId(run().id)}`}
                 </Badge>
               )}
             </Show>

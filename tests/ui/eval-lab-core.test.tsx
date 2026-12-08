@@ -26,7 +26,7 @@ import type {
   EvalTransitionArtifact,
   EvalVideoArtifact,
 } from "../../src/eval/index.js";
-import { createEvalLab } from "../../src/ui/eval/create-eval-lab.js";
+import { createEvalLab, pickDefaultDatasetId } from "../../src/ui/eval/create-eval-lab.js";
 import { EvalArtifactPreview } from "../../src/ui/eval/eval-artifact-preview.js";
 import { EvalCaseInspector } from "../../src/ui/eval/eval-case-inspector.js";
 import { EvalHumanReviewForm } from "../../src/ui/eval/eval-human-review-form.js";
@@ -780,6 +780,69 @@ describe("createEvalLab", () => {
     expect(lab.comparison()).toEqual(SAMPLE_COMPARISON);
 
     dispose();
+  });
+
+  it("selectRun defaults selectedCaseId to the first non-passed result, keeps a still-valid selection, and falls back to the first result", async () => {
+    const passed: EvalCaseResult = {
+      ...SAMPLE_CASE_RESULT, caseId: "case-pass", externalId: "support-001",
+      status: "passed", score: 1, hardFailed: false,
+    };
+    const errored: EvalCaseResult = {
+      ...SAMPLE_CASE_RESULT, caseId: "case-error", externalId: "support-002",
+      status: "error", score: 0, hardFailed: false, error: "Target timed out",
+    };
+    const failed: EvalCaseResult = { ...SAMPLE_CASE_RESULT, caseId: "case-fail", externalId: "support-003" };
+    const allPassed: EvalCaseResult[] = [passed, { ...passed, caseId: "case-pass-2", externalId: "support-004" }];
+
+    const client = createMockEvalClient({
+      getRun: vi.fn(async (runId: string): Promise<EvalRunDetail> => ({
+        run: SAMPLE_RUNS.find((r) => r.id === runId) ?? SAMPLE_RUNS[0]!,
+        results: runId === "run-cand" ? allPassed : [passed, errored, failed],
+        reviews: [],
+      })),
+    });
+
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client });
+    });
+    await lab.refresh();
+
+    await lab.selectRun("run-base");
+    expect(lab.selectedCaseId()).toBe("case-error");
+
+    lab.setSelectedCaseId("case-fail");
+    await lab.selectRun("run-base");
+    expect(lab.selectedCaseId()).toBe("case-fail");
+
+    await lab.selectRun("run-cand");
+    expect(lab.selectedCaseId()).toBe("case-pass");
+
+    dispose();
+  });
+});
+
+describe("pickDefaultDatasetId", () => {
+  const ds = (id: string): EvalDataset => ({ ...SAMPLE_DATASETS[0]!, id, name: id, baselineRunId: null });
+  const run = (id: string, datasetId: string): EvalRun => ({ ...SAMPLE_RUNS[0]!, id, datasetId });
+
+  it("returns the first dataset in catalog order that has at least one run", () => {
+    const datasets = [ds("ds-billing"), ds("ds-onboarding"), ds("ds-triage")];
+    expect(pickDefaultDatasetId(datasets, [run("r1", "ds-triage")])).toBe("ds-triage");
+  });
+
+  it("breaks ties by catalog order, not run order", () => {
+    const datasets = [ds("ds-billing"), ds("ds-onboarding"), ds("ds-triage")];
+    const runs = [run("r1", "ds-triage"), run("r2", "ds-onboarding")];
+    expect(pickDefaultDatasetId(datasets, runs)).toBe("ds-onboarding");
+  });
+
+  it("falls back to the first dataset with zero or unrelated runs, and undefined for an empty catalog", () => {
+    const datasets = [ds("ds-billing"), ds("ds-onboarding")];
+    expect(pickDefaultDatasetId(datasets, [])).toBe("ds-billing");
+    expect(pickDefaultDatasetId(datasets, [run("r1", "ds-deleted")])).toBe("ds-billing");
+    expect(pickDefaultDatasetId([], [run("r1", "ds-billing")])).toBeUndefined();
   });
 });
 
