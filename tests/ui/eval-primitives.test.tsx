@@ -1,0 +1,731 @@
+import { fireEvent, render, screen } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  BarChart,
+  CompareBar,
+  computeLineDiff,
+  DiffView,
+  MetricCard,
+  ProgressBar,
+  VideoPlayer,
+} from "../../src/ui/index.js";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("MetricCard", () => {
+  it("renders label, value, positive delta badge, subtitle, and inline sparkline SVG when trend is provided", () => {
+    const { container } = render(() => (
+      <MetricCard
+        label="Pass Rate"
+        value="84.2%"
+        delta="+4.2%"
+        deltaTone="positive"
+        subtitle="95% CI: 72%–93%"
+        trend={[72, 76, 80, 84.2]}
+      />
+    ));
+
+    expect(screen.getByText("Pass Rate")).toBeInTheDocument();
+    expect(screen.getByText("84.2%")).toBeInTheDocument();
+    expect(screen.getByText("+4.2%")).toBeInTheDocument();
+    expect(screen.getByText("95% CI: 72%–93%")).toBeInTheDocument();
+
+    const sparklineSvg = container.querySelector("svg");
+    expect(sparklineSvg).not.toBeNull();
+    expect(sparklineSvg?.querySelector("polyline")).not.toBeNull();
+  });
+
+  it("omits sparkline when trend is omitted and applies semantic tones to positive, negative, and neutral deltas", () => {
+    const { container } = render(() => (
+      <div>
+        <MetricCard label="Accuracy" value="91%" delta="+5.0%" deltaTone="positive" />
+        <MetricCard label="Latency" value="420ms" delta="+85ms" deltaTone="negative" />
+        <MetricCard label="Cost" value="$0.12" delta="0.0%" deltaTone="neutral" />
+      </div>
+    ));
+
+    expect(container.querySelector("svg")).toBeNull();
+
+    const positiveBadge = screen.getByText("+5.0%");
+    const negativeBadge = screen.getByText("+85ms");
+    const neutralBadge = screen.getByText("0.0%");
+
+    expect(positiveBadge.className).toMatch(/success/i);
+    expect(negativeBadge.className).toMatch(/destructive/i);
+    expect(neutralBadge.className).not.toMatch(/success|destructive/i);
+  });
+});
+
+describe("ProgressBar", () => {
+  it("renders @kobalte/core/progress with role=progressbar, aria-valuenow, label, and value in single-value mode", () => {
+    render(() => (
+      <ProgressBar value={68} max={100} label="Evaluation progress" showValue />
+    ));
+
+    const bar = screen.getByRole("progressbar");
+    expect(bar).toHaveAttribute("aria-valuenow", "68");
+    expect(bar).toHaveAttribute("aria-valuemax", "100");
+    expect(screen.getByText("Evaluation progress")).toBeInTheDocument();
+    expect(screen.getByText(/68/)).toBeInTheDocument();
+  });
+
+  it("renders proportional stacked segments and accessible summary labels in multi-segment mode", () => {
+    const { container } = render(() => (
+      <ProgressBar
+        label="Case outcomes"
+        segments={[
+          { label: "Passed", value: 60, tone: "success" },
+          { label: "Failed", value: 25, tone: "destructive" },
+          { label: "Warning", value: 10, tone: "warning" },
+          { label: "Skipped", value: 5, tone: "muted" },
+        ]}
+      />
+    ));
+
+    expect(screen.getByText("Case outcomes")).toBeInTheDocument();
+    expect(screen.getByText(/Passed/i)).toBeInTheDocument();
+    expect(screen.getByText(/Failed/i)).toBeInTheDocument();
+    expect(screen.getByText(/Warning/i)).toBeInTheDocument();
+    expect(screen.getByText(/Skipped/i)).toBeInTheDocument();
+
+    const styledSegments = Array.from(container.querySelectorAll<HTMLElement>("[style*='width']"));
+    const widths = styledSegments.map((el) => el.style.width);
+    expect(widths.some((w) => /^60(?:\.0+)?%$/.test(w))).toBe(true);
+    expect(widths.some((w) => /^25(?:\.0+)?%$/.test(w))).toBe(true);
+    expect(widths.some((w) => /^10(?:\.0+)?%$/.test(w))).toBe(true);
+    expect(widths.some((w) => /^5(?:\.0+)?%$/.test(w))).toBe(true);
+
+    const segmentClasses = styledSegments.map((el) => el.className).join(" ");
+    expect(segmentClasses).toMatch(/bg-success/);
+    expect(segmentClasses).toMatch(/bg-destructive/);
+    expect(segmentClasses).toMatch(/bg-warning/);
+    expect(segmentClasses).toMatch(/bg-muted/);
+  });
+
+  it("handles zero-total multi-segment bars without NaN widths", () => {
+    const { container } = render(() => (
+      <ProgressBar
+        label="Empty run"
+        segments={[
+          { label: "Passed", value: 0, tone: "success" },
+          { label: "Failed", value: 0, tone: "destructive" },
+        ]}
+      />
+    ));
+
+    expect(container.innerHTML).not.toContain("NaN");
+  });
+});
+
+describe("BarChart", () => {
+  it("renders horizontal accessible SVG with formatted values, dashed threshold line, and click/Enter selection", async () => {
+    const onBarSelect = vi.fn();
+
+    const { container } = render(() => (
+      <BarChart
+        title="Scorer Pass Rates"
+        orientation="horizontal"
+        maxValue={100}
+        thresholdLine={{ value: 85, label: "85%" }}
+        formatValue={(v) => `${v}%`}
+        onBarSelect={onBarSelect}
+        data={[
+          { id: "accuracy", label: "Accuracy", value: 92 },
+          { id: "safety", label: "Safety", value: 74 },
+        ]}
+      />
+    ));
+
+    const svg = container.querySelector('svg[role="img"]');
+    expect(svg).not.toBeNull();
+    expect(svg?.getAttribute("aria-label")).toMatch(/Scorer Pass Rates/i);
+
+    expect(screen.getByText("Accuracy")).toBeInTheDocument();
+    expect(screen.getByText("Safety")).toBeInTheDocument();
+    expect(screen.getByText("92%")).toBeInTheDocument();
+    expect(screen.getByText("74%")).toBeInTheDocument();
+
+    const thresholdLine = svg?.querySelector("line[stroke-dasharray]");
+    expect(thresholdLine).not.toBeNull();
+    expect(screen.getByText("85%")).toBeInTheDocument();
+
+    const interactiveBars = Array.from(
+      svg?.querySelectorAll<Element>('[role="button"], [tabindex="0"]') ?? [],
+    );
+    expect(interactiveBars.length).toBeGreaterThanOrEqual(2);
+
+    await fireEvent.click(interactiveBars[0]!);
+    expect(onBarSelect).toHaveBeenCalledTimes(1);
+    expect(onBarSelect.mock.calls[0]?.[0]).toMatchObject({
+      id: "accuracy",
+      label: "Accuracy",
+      value: 92,
+    });
+
+    await fireEvent.keyDown(interactiveBars[1]!, { key: "Enter" });
+    expect(onBarSelect).toHaveBeenCalledTimes(2);
+    expect(onBarSelect.mock.calls[1]?.[0]).toMatchObject({
+      id: "safety",
+      label: "Safety",
+      value: 74,
+    });
+  });
+
+  it("renders vertical grouped series colored via --chart-0..7 and reports series key on bar select", async () => {
+    const onBarSelect = vi.fn();
+
+    const { container } = render(() => (
+      <BarChart
+        title="Baseline vs Candidate"
+        orientation="vertical"
+        maxValue={100}
+        formatValue={(v) => `${v}%`}
+        onBarSelect={onBarSelect}
+        series={[
+          { key: "baseline", label: "Baseline" },
+          { key: "candidate", label: "Candidate" },
+        ]}
+        data={[
+          { id: "json", label: "JSON Valid", values: { baseline: 78, candidate: 94 } },
+          { id: "tone", label: "Tone", values: { baseline: 82, candidate: 89 } },
+        ]}
+      />
+    ));
+
+    const svg = container.querySelector('svg[role="img"]');
+    expect(svg).not.toBeNull();
+    expect(svg?.getAttribute("aria-label")).toMatch(/Baseline vs Candidate/i);
+
+    expect(screen.getByText("Baseline")).toBeInTheDocument();
+    expect(screen.getByText("Candidate")).toBeInTheDocument();
+
+    const fills = Array.from(svg?.querySelectorAll("rect") ?? [])
+      .map((rect) => rect.getAttribute("fill") ?? rect.style.fill)
+      .filter(Boolean);
+    expect(fills.some((f) => f.includes("--chart-0"))).toBe(true);
+    expect(fills.some((f) => f.includes("--chart-1"))).toBe(true);
+
+    const interactiveBars = Array.from(
+      svg?.querySelectorAll<Element>('[role="button"], [tabindex="0"]') ?? [],
+    );
+    expect(interactiveBars.length).toBeGreaterThanOrEqual(4);
+
+    await fireEvent.click(interactiveBars[1]!);
+    expect(onBarSelect).toHaveBeenCalledTimes(1);
+    expect(onBarSelect.mock.calls[0]?.[0]).toMatchObject({ id: "json", label: "JSON Valid" });
+    expect(onBarSelect.mock.calls[0]?.[1]).toBe("candidate");
+  });
+});
+
+describe("VideoPlayer", () => {
+  it("rejects javascript: and SVG data URI src values and renders a safe fallback without a video element", () => {
+    const { container: jsContainer } = render(() => (
+      <VideoPlayer src="javascript:alert(1)" title="Unsafe JS" />
+    ));
+    expect(jsContainer.querySelector("video")).toBeNull();
+    expect(jsContainer.textContent).toMatch(/invalid|unsafe|unavailable|blocked/i);
+
+    const { container: svgContainer } = render(() => (
+      <VideoPlayer
+        src="data:image/svg+xml;base64,PHN2Zy8+"
+        title="Unsafe SVG"
+      />
+    ));
+    expect(svgContainer.querySelector("video")).toBeNull();
+    expect(svgContainer.textContent).toMatch(/invalid|unsafe|unavailable|blocked/i);
+  });
+
+  it("strips unsafe poster URLs while preserving valid src and poster attributes", () => {
+    const { container: unsafePoster } = render(() => (
+      <VideoPlayer
+        src="/clips/sample.mp4"
+        poster="javascript:alert(1)"
+        title="Bad Poster"
+      />
+    ));
+    const videoWithBadPoster = unsafePoster.querySelector("video");
+    expect(videoWithBadPoster).not.toBeNull();
+    expect(videoWithBadPoster?.getAttribute("src")).toBe("/clips/sample.mp4");
+    expect(videoWithBadPoster?.getAttribute("poster")).toBeNull();
+
+    const { container: unsafeSvgPoster } = render(() => (
+      <VideoPlayer
+        src="/clips/sample.mp4"
+        poster="data:image/svg+xml;base64,PHN2Zy8+"
+        title="Bad SVG Poster"
+      />
+    ));
+    expect(unsafeSvgPoster.querySelector("video")?.getAttribute("poster")).toBeNull();
+
+    const { container: safeDataVideo } = render(() => (
+      <VideoPlayer
+        src="data:video/webm;base64,GkXf"
+        poster="/clips/poster.png"
+        title="Inline Clip"
+      />
+    ));
+    const videoEl = safeDataVideo.querySelector("video");
+    expect(videoEl?.getAttribute("src")).toBe("data:video/webm;base64,GkXf");
+    expect(videoEl?.getAttribute("poster")).toBe("/clips/poster.png");
+  });
+
+  it("supports play/pause, timeline scrubbing, mute toggle, playback rate (0.5x–2x), and ±1 frame stepping", async () => {
+    const { container } = render(() => (
+      <VideoPlayer src="/clips/sample.mp4" title="Eval Clip" fps={25} />
+    ));
+
+    expect(screen.getByText("Eval Clip")).toBeInTheDocument();
+
+    const video = container.querySelector("video") as HTMLVideoElement | null;
+    expect(video).not.toBeNull();
+    if (!video) return;
+
+    Object.defineProperty(video, "duration", { value: 10, configurable: true });
+    await fireEvent(video, new Event("loadedmetadata"));
+
+    const playSpy = vi.spyOn(video, "play").mockResolvedValue(undefined);
+    const pauseSpy = vi.spyOn(video, "pause").mockImplementation(() => {});
+
+    const playBtn = screen.getByRole("button", { name: /play/i });
+    await fireEvent.click(playBtn);
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    const pauseBtn = screen.getByRole("button", { name: /pause/i });
+    await fireEvent.click(pauseBtn);
+    expect(pauseSpy).toHaveBeenCalledTimes(1);
+
+    const scrubber = container.querySelector('input[type="range"]') as HTMLInputElement | null;
+    expect(scrubber).not.toBeNull();
+    if (scrubber) {
+      await fireEvent.input(scrubber, { target: { value: "4" } });
+      await fireEvent.change(scrubber, { target: { value: "4" } });
+      expect(video.currentTime).toBeCloseTo(4, 3);
+    }
+
+    const muteBtn = screen.getByRole("button", { name: /mute/i });
+    const initiallyMuted = video.muted;
+    await fireEvent.click(muteBtn);
+    expect(video.muted).toBe(!initiallyMuted);
+    const toggleMuteAgain = screen.getByRole("button", { name: /mute|unmute/i });
+    await fireEvent.click(toggleMuteAgain);
+    expect(video.muted).toBe(initiallyMuted);
+
+    const rateSelect = container.querySelector("select") as HTMLSelectElement | null;
+    if (rateSelect) {
+      const optionTexts = Array.from(rateSelect.options).map((opt) => opt.textContent?.trim());
+      expect(optionTexts).toEqual(expect.arrayContaining(["0.5x", "1x", "1.5x", "2x"]));
+      await fireEvent.change(rateSelect, { target: { value: "1.5" } });
+      expect(video.playbackRate).toBe(1.5);
+    } else {
+      const rateBtn = screen.getByRole("button", { name: /rate|speed/i });
+      const seenRates = new Set<string>();
+      for (let i = 0; i < 4; i += 1) {
+        seenRates.add(rateBtn.textContent?.trim() ?? "");
+        await fireEvent.click(rateBtn);
+      }
+      expect(Array.from(seenRates)).toEqual(
+        expect.arrayContaining(["0.5x", "1x", "1.5x", "2x"]),
+      );
+      expect([0.5, 1, 1.5, 2]).toContain(video.playbackRate);
+    }
+
+    const nextFrameBtn = screen.getByRole("button", { name: /\+1\s*frame|next frame/i });
+    const prevFrameBtn = screen.getByRole("button", { name: /-1\s*frame|prev(?:ious)? frame/i });
+
+    const beforeStep = video.currentTime;
+    await fireEvent.click(nextFrameBtn);
+    expect(video.currentTime).toBeCloseTo(beforeStep + 1 / 25, 4);
+
+    await fireEvent.click(prevFrameBtn);
+    expect(video.currentTime).toBeCloseTo(beforeStep, 4);
+  });
+
+  it("defaults fps to 24 and clamps -1 frame at 0", async () => {
+    const { container } = render(() => <VideoPlayer src="/clips/default-fps.mp4" />);
+
+    const video = container.querySelector("video") as HTMLVideoElement | null;
+    expect(video).not.toBeNull();
+    if (!video) return;
+
+    Object.defineProperty(video, "duration", { value: 5, configurable: true });
+    await fireEvent(video, new Event("loadedmetadata"));
+
+    const prevFrameBtn = screen.getByRole("button", { name: /-1\s*frame|prev(?:ious)? frame/i });
+    const nextFrameBtn = screen.getByRole("button", { name: /\+1\s*frame|next frame/i });
+
+    await fireEvent.click(prevFrameBtn);
+    expect(video.currentTime).toBe(0);
+
+    await fireEvent.click(nextFrameBtn);
+    expect(video.currentTime).toBeCloseTo(1 / 24, 4);
+  });
+});
+
+describe("DiffView", () => {
+  it("computes line diff in unified mode with data-diff-kind markers and labels", () => {
+    const { container } = render(() => (
+      <DiffView
+        mode="unified"
+        beforeLabel="Baseline"
+        afterLabel="Candidate"
+        before={"alpha\nold line\nomega"}
+        after={"alpha\nnew line\nomega"}
+      />
+    ));
+
+    expect(screen.getByText("Baseline")).toBeInTheDocument();
+    expect(screen.getByText("Candidate")).toBeInTheDocument();
+
+    const contextLines = Array.from(container.querySelectorAll('[data-diff-kind="context"]'));
+    const delLines = Array.from(container.querySelectorAll('[data-diff-kind="del"]'));
+    const addLines = Array.from(container.querySelectorAll('[data-diff-kind="add"]'));
+
+    expect(contextLines.map((el) => el.textContent)).toEqual(
+      expect.arrayContaining([expect.stringContaining("alpha"), expect.stringContaining("omega")]),
+    );
+    expect(delLines).toHaveLength(1);
+    expect(delLines[0]?.textContent).toContain("old line");
+    expect(addLines).toHaveLength(1);
+    expect(addLines[0]?.textContent).toContain("new line");
+  });
+
+  it("renders side-by-side split mode with data-diff-kind markers", () => {
+    const { container } = render(() => (
+      <DiffView
+        mode="split"
+        beforeLabel="Before"
+        afterLabel="After"
+        before={"same\nremoved"}
+        after={"same\nadded"}
+      />
+    ));
+
+    expect(screen.getByText("Before")).toBeInTheDocument();
+    expect(screen.getByText("After")).toBeInTheDocument();
+
+    const delLine = container.querySelector('[data-diff-kind="del"]');
+    const addLine = container.querySelector('[data-diff-kind="add"]');
+    const contextLines = container.querySelectorAll('[data-diff-kind="context"]');
+
+    expect(delLine?.textContent).toContain("removed");
+    expect(addLine?.textContent).toContain("added");
+    expect(contextLines.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("formats JSON cleanly when format='json'", () => {
+    const { container } = render(() => (
+      <DiffView
+        format="json"
+        before='{"model":"a","score":0.75}'
+        after='{"model":"a","score":0.95}'
+      />
+    ));
+
+    const contextText = Array.from(container.querySelectorAll('[data-diff-kind="context"]'))
+      .map((el) => el.textContent ?? "")
+      .join("\n");
+    const delText = Array.from(container.querySelectorAll('[data-diff-kind="del"]'))
+      .map((el) => el.textContent ?? "")
+      .join("\n");
+    const addText = Array.from(container.querySelectorAll('[data-diff-kind="add"]'))
+      .map((el) => el.textContent ?? "")
+      .join("\n");
+
+    expect(contextText).toContain('"model": "a"');
+    expect(delText).toContain('"score": 0.75');
+    expect(addText).toContain('"score": 0.95');
+  });
+
+  it("renders 'No differences' when before and after are identical", () => {
+    render(() => (
+      <div>
+        <DiffView before={"hello\nworld"} after={"hello\nworld"} />
+        <DiffView
+          format="json"
+          before='{"ok":true,"count":2}'
+          after={'{\n  "ok": true,\n  "count": 2\n}'}
+        />
+      </div>
+    ));
+
+    expect(screen.getAllByText(/No differences/i)).toHaveLength(2);
+  });
+});
+
+describe("CompareBar", () => {
+  it("renders label, signed delta strings (+9.5%, -4.2%, 0.0%), and semantic tones", () => {
+    render(() => (
+      <div>
+        <div data-testid="cmp-positive">
+          <CompareBar label="Pass Rate" delta={0.095} />
+        </div>
+        <div data-testid="cmp-negative">
+          <CompareBar label="Safety Score" delta={-0.042} />
+        </div>
+        <div data-testid="cmp-neutral">
+          <CompareBar label="Format Match" delta={0} />
+        </div>
+      </div>
+    ));
+
+    expect(screen.getByText("Pass Rate")).toBeInTheDocument();
+    expect(screen.getByText("Safety Score")).toBeInTheDocument();
+    expect(screen.getByText("Format Match")).toBeInTheDocument();
+
+    expect(screen.getByText("+9.5%")).toBeInTheDocument();
+    expect(screen.getByText("-4.2%")).toBeInTheDocument();
+    expect(screen.getByText("0.0%")).toBeInTheDocument();
+
+    const positiveBox = screen.getByTestId("cmp-positive");
+    const negativeBox = screen.getByTestId("cmp-negative");
+    const neutralBox = screen.getByTestId("cmp-neutral");
+
+    expect(
+      positiveBox.querySelector('[data-tone="positive"]') !== null ||
+        positiveBox.innerHTML.includes("success"),
+    ).toBe(true);
+    expect(
+      negativeBox.querySelector('[data-tone="negative"]') !== null ||
+        negativeBox.innerHTML.includes("destructive"),
+    ).toBe(true);
+    expect(
+      neutralBox.querySelector('[data-tone="neutral"]') !== null ||
+        (!neutralBox.innerHTML.includes("success") &&
+          !neutralBox.innerHTML.includes("destructive")),
+    ).toBe(true);
+    expect(positiveBox.querySelectorAll("[style*='width']").length).toBeGreaterThanOrEqual(1);
+    expect(negativeBox.querySelectorAll("[style*='width']").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("clamps directional bar width to [-1, 1] when delta exceeds maxAbsDelta", () => {
+    const { container: atBound } = render(() => (
+      <CompareBar label="At Bound" delta={1} maxAbsDelta={1} />
+    ));
+    const { container: overBound } = render(() => (
+      <CompareBar label="Over Bound" delta={2.75} maxAbsDelta={1} />
+    ));
+
+    const boundWidths = Array.from(atBound.querySelectorAll<HTMLElement>("[style*='width']")).map(
+      (el) => el.style.width,
+    );
+    const overWidths = Array.from(overBound.querySelectorAll<HTMLElement>("[style*='width']")).map(
+      (el) => el.style.width,
+    );
+
+    expect(boundWidths.length).toBeGreaterThan(0);
+    expect(overWidths).toEqual(boundWidths);
+    for (const w of overWidths) {
+      const numeric = Number.parseFloat(w);
+      expect(Number.isFinite(numeric)).toBe(true);
+      expect(numeric).toBeLessThanOrEqual(100);
+    }
+  });
+
+  it("respects invertTone so negative delta is positive tone (e.g., latency reduction)", () => {
+    render(() => (
+      <div>
+        <div data-testid="cmp-faster">
+          <CompareBar
+            label="p50 Latency Faster"
+            delta={-120}
+            maxAbsDelta={500}
+            formatDelta={(d) => `${d > 0 ? "+" : ""}${d}ms`}
+            invertTone
+          />
+        </div>
+        <div data-testid="cmp-slower">
+          <CompareBar
+            label="p50 Latency Slower"
+            delta={120}
+            maxAbsDelta={500}
+            formatDelta={(d) => `${d > 0 ? "+" : ""}${d}ms`}
+            invertTone
+          />
+        </div>
+      </div>
+    ));
+
+    expect(screen.getByText("-120ms")).toBeInTheDocument();
+    expect(screen.getByText("+120ms")).toBeInTheDocument();
+
+    const fasterBox = screen.getByTestId("cmp-faster");
+    const slowerBox = screen.getByTestId("cmp-slower");
+
+    expect(
+      fasterBox.querySelector('[data-tone="positive"]') !== null ||
+        fasterBox.innerHTML.includes("success"),
+    ).toBe(true);
+    expect(
+      slowerBox.querySelector('[data-tone="negative"]') !== null ||
+        slowerBox.innerHTML.includes("destructive"),
+    ).toBe(true);
+  });
+});
+
+describe("eval primitives edge cases", () => {
+  it("handles MetricCard flat/non-finite trends, custom trendColor, and negative/neutral tones", () => {
+    const { container } = render(() => (
+      <div>
+        <MetricCard label="Flat" value={42} delta="-2%" deltaTone="negative" trend={[50, 50]} />
+        <MetricCard
+          label="Custom"
+          value="100"
+          delta="0%"
+          deltaTone="neutral"
+          trend={[Number.NaN]}
+          trendColor="var(--chart-3)"
+        />
+      </div>
+    ));
+
+    const polylines = container.querySelectorAll("polyline");
+    expect(polylines).toHaveLength(2);
+    expect(polylines[0]?.getAttribute("stroke")).toBe("var(--destructive)");
+    expect(polylines[1]?.getAttribute("stroke")).toBe("var(--chart-3)");
+  });
+
+  it("handles ProgressBar custom formatValue, tones, small size, and multi-segment showValue", () => {
+    const { container } = render(() => (
+      <div>
+        <ProgressBar
+          value={3}
+          max={5}
+          tone="info"
+          size="sm"
+          showValue
+          formatValue={(v, m) => `${v}/${m}`}
+        />
+        <ProgressBar
+          label="Totals"
+          showValue
+          segments={[
+            { label: "Primary", value: 3 },
+            { label: "Info", value: 2, tone: "info" },
+            { label: "Invalid", value: -5, tone: "muted" },
+          ]}
+        />
+      </div>
+    ));
+
+    expect(screen.getByText("3/5")).toBeInTheDocument();
+    expect(screen.getByText("5")).toBeInTheDocument();
+    expect(container.innerHTML).toContain("bg-info");
+    expect(container.innerHTML).toContain("bg-primary");
+  });
+
+  it("handles BarChart auto maxValue, default formatter, vertical single-series threshold, horizontal grouped series, and Space key", async () => {
+    const onSelect = vi.fn();
+
+    const { container: vert } = render(() => (
+      <BarChart
+        orientation="vertical"
+        height={240}
+        thresholdLine={{ value: 8.5 }}
+        onBarSelect={onSelect}
+        data={[
+          { id: "a", label: "Alpha", value: 10 },
+          { id: "b", label: "Beta", value: 6.25 },
+        ]}
+      />
+    ));
+
+    const vertSvg = vert.querySelector('svg[role="img"]');
+    expect(vertSvg?.getAttribute("aria-label")).toBe("Bar chart");
+    expect(vert.textContent).toContain("10");
+    expect(vert.textContent).toContain("6.3");
+    expect(vertSvg?.querySelector("line[stroke-dasharray]")).not.toBeNull();
+
+    const vertBars = vertSvg?.querySelectorAll('[role="button"]') ?? [];
+    await fireEvent.keyDown(vertBars[0]!, { key: " " });
+    await fireEvent.keyDown(vertBars[0]!, { key: "Escape" });
+    expect(onSelect).toHaveBeenCalledTimes(1);
+
+    const { container: horizGrouped } = render(() => (
+      <BarChart
+        ariaLabel="Grouped horizontal"
+        orientation="horizontal"
+        series={[
+          { key: "base", label: "Base" },
+          { key: "cand", label: "Cand" },
+        ]}
+        data={[{ id: "m1", label: "Metric 1", values: { base: 4, cand: 8 } }]}
+      />
+    ));
+
+    const hgSvg = horizGrouped.querySelector('svg[role="img"]');
+    expect(hgSvg?.getAttribute("aria-label")).toBe("Grouped horizontal");
+    expect(hgSvg?.querySelectorAll('[role="button"]')).toHaveLength(0);
+  });
+
+  it("handles VideoPlayer data URI MIME enforcement, reactive src change, download, durationSec, and play rejection", async () => {
+    const { container: wrongDataSrc } = render(() => (
+      <VideoPlayer src="data:image/png;base64,iVBORw0KGgo=" />
+    ));
+    expect(wrongDataSrc.querySelector("video")).toBeNull();
+
+    const { container: wrongDataPoster } = render(() => (
+      <VideoPlayer
+        src="/clips/v1.mp4"
+        poster="data:video/webm;base64,GkXf"
+        subtitle="Clip subtitle"
+        downloadName="clip.mp4"
+        durationSec={12}
+        fps={0}
+      />
+    ));
+    const v1 = wrongDataPoster.querySelector("video") as HTMLVideoElement;
+    expect(v1.getAttribute("poster")).toBeNull();
+    expect(screen.getByText("Clip subtitle")).toBeInTheDocument();
+    expect(wrongDataPoster.querySelector('a[download="clip.mp4"]')).not.toBeNull();
+
+    vi.spyOn(v1, "play").mockRejectedValue(new Error("blocked"));
+    await fireEvent.click(screen.getByRole("button", { name: /play/i }));
+    await fireEvent(v1, new Event("play"));
+    await fireEvent(v1, new Event("timeupdate"));
+    await fireEvent(v1, new Event("durationchange"));
+    await fireEvent(v1, new Event("ended"));
+
+    const [src, setSrc] = createSignal("/clips/a.mp4");
+    const { container: reactive } = render(() => (
+      <VideoPlayer src={src()} poster="data:image/png;base64,iVBORw0KGgo=" />
+    ));
+    const v2 = reactive.querySelector("video") as HTMLVideoElement;
+    expect(v2.getAttribute("poster")).toBe("data:image/png;base64,iVBORw0KGgo=");
+    vi.spyOn(v2, "pause").mockImplementation(() => {});
+    setSrc("/clips/b.mp4");
+    expect(v2.getAttribute("src")).toBe("/clips/b.mp4");
+    setSrc("javascript:alert(1)");
+    expect(reactive.querySelector("video")).toBeNull();
+  });
+
+  it("handles computeLineDiff edge cases, DiffView invalid JSON / uneven split, and CompareBar NaN", () => {
+    expect(computeLineDiff("", "a\nb").map((l) => l.kind)).toEqual(["add", "add"]);
+    expect(computeLineDiff("a\nb", "").map((l) => l.kind)).toEqual(["del", "del"]);
+
+    const lcs = computeLineDiff("a\nb\nc\nd\ne", "a\nx\nc\ny\nz\ne");
+    expect(lcs.filter((l) => l.kind === "context").map((l) => l.text)).toEqual(["a", "c", "e"]);
+    expect(lcs.filter((l) => l.kind === "del").map((l) => l.text)).toEqual(["b", "d"]);
+    expect(lcs.filter((l) => l.kind === "add").map((l) => l.text)).toEqual(["x", "y", "z"]);
+
+    const hugeBefore = Array.from({ length: 500 }, (_, i) => `old-${i}`).join("\n");
+    const hugeAfter = Array.from({ length: 500 }, (_, i) => `new-${i}`).join("\n");
+    const bounded = computeLineDiff(hugeBefore, hugeAfter);
+    expect(bounded.filter((l) => l.kind === "del")).toHaveLength(500);
+    expect(bounded.filter((l) => l.kind === "add")).toHaveLength(500);
+
+    const { container } = render(() => (
+      <div>
+        <DiffView format="json" before="{invalid" after="{changed" />
+        <DiffView mode="split" before={"keep\ndel1\ndel2"} after={"keep\nadd1"} />
+        <CompareBar label="Invalid" delta={Number.NaN} maxAbsDelta={0} />
+      </div>
+    ));
+
+    expect(container.textContent).toContain("{invalid");
+    expect(container.textContent).toContain("del2");
+    expect(container.textContent).toContain("0.0%");
+  });
+});

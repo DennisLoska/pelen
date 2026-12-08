@@ -87,6 +87,12 @@ export type {
   PopoverProps,
   PopoverTriggerProps,
 } from "./primitives/popover.js";
+export {
+  ProgressBar,
+  type ProgressBarProps,
+  type ProgressSegment,
+  type ProgressTone,
+} from "./primitives/progress-bar.js";
 export { Select, type SelectOption, type SelectProps } from "./primitives/select.js";
 export { Separator, type SeparatorProps } from "./primitives/separator.js";
 export {
@@ -208,6 +214,7 @@ export {
 export { AiSettingsPanel, type AiSettingsPanelProps } from "./ai/ai-settings-panel.js";
 export { CodeBlock, type CodeBlockProps } from "./code/code-block.js";
 export { AudioPlayer, type AudioPlayerProps } from "./media/audio-player.js";
+export { VideoPlayer, type VideoPlayerProps } from "./media/video-player.js";
 export {
   ImageViewer,
   type ImageViewerItem,
@@ -215,6 +222,30 @@ export {
 } from "./media/image-viewer.js";
 export { MediaCard, type MediaCardItem, type MediaCardProps } from "./media/media-card.js";
 export { AssetGrid, type AssetGridProps } from "./media/asset-grid.js";
+export {
+  BarChart,
+  type BarChartItem,
+  type BarChartOrientation,
+  type BarChartProps,
+  type BarChartSeries,
+  type BarChartThreshold,
+} from "./data/bar-chart.js";
+export {
+  CompareBar,
+  computeLineDiff,
+  DiffView,
+  type CompareBarProps,
+  type DiffLine,
+  type DiffLineKind,
+  type DiffViewFormat,
+  type DiffViewMode,
+  type DiffViewProps,
+} from "./data/diff-view.js";
+export {
+  MetricCard,
+  type MetricCardDeltaTone,
+  type MetricCardProps,
+} from "./data/metric-card.js";
 export {
   DataTable,
   type DataTableColumn,
