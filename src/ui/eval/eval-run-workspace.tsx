@@ -126,8 +126,14 @@ export function EvalRunWorkspace(props: EvalRunWorkspaceProps): JSX.Element {
     };
   });
 
+  const runCaseResults = createMemo<readonly EvalCaseResult[]>(() => {
+    const runId = props.controller.selectedRunId();
+    const all = props.controller.caseResults();
+    return runId ? all.filter((item) => item.runId === runId) : all;
+  });
+
   const statusCounts = createMemo(() => {
-    const list = props.controller.caseResults();
+    const list = runCaseResults();
     let passed = 0;
     let failed = 0;
     let error = 0;
@@ -141,7 +147,7 @@ export function EvalRunWorkspace(props: EvalRunWorkspaceProps): JSX.Element {
 
   const filteredResults = createMemo<EvalCaseResult[]>(() => {
     const filter = statusFilter();
-    const all = props.controller.caseResults();
+    const all = runCaseResults();
     if (filter === "all") return [...all];
     return all.filter((item) => item.status === filter);
   });
@@ -149,19 +155,21 @@ export function EvalRunWorkspace(props: EvalRunWorkspaceProps): JSX.Element {
   const selectedResult = createMemo<EvalCaseResult | undefined>(() => {
     const id = props.controller.selectedCaseId();
     if (!id) return undefined;
-    return props.controller.caseResults().find((r) => r.caseId === id);
+    return runCaseResults().find((r) => r.caseId === id);
   });
 
   const selectedCase = createMemo<EvalCase | undefined>(() => {
-    const id = props.controller.selectedCaseId();
-    if (!id) return undefined;
-    return props.controller.cases().find((c) => c.id === id);
+    const res = selectedResult();
+    if (!res) return undefined;
+    return props.controller.cases().find((c) => c.id === res.caseId);
   });
 
   const selectedReview = createMemo<EvalHumanReview | undefined>(() => {
-    const id = props.controller.selectedCaseId();
-    if (!id) return undefined;
-    return props.controller.reviews().find((r) => r.caseId === id);
+    const res = selectedResult();
+    if (!res) return undefined;
+    return props.controller
+      .reviews()
+      .find((r) => r.caseId === res.caseId && r.runId === res.runId);
   });
 
   const handlePinBaseline = async (): Promise<void> => {
@@ -189,7 +197,7 @@ export function EvalRunWorkspace(props: EvalRunWorkspaceProps): JSX.Element {
   };
 
   const displayCaseId = createMemo(() =>
-    stripSharedPrefix(props.controller.caseResults().map((r) => r.externalId ?? r.caseId)),
+    stripSharedPrefix(runCaseResults().map((r) => r.externalId ?? r.caseId)),
   );
 
   const resultColumns: readonly DataTableColumn<EvalCaseResult>[] = [
@@ -399,7 +407,7 @@ export function EvalRunWorkspace(props: EvalRunWorkspaceProps): JSX.Element {
           </Card>
 
           <Show
-            when={selectedRun() || props.controller.caseResults().length > 0}
+            when={selectedRun() || runCaseResults().length > 0}
             fallback={
               <EmptyState
                 title="Select a run"

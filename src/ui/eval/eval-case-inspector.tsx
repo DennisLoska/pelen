@@ -626,11 +626,13 @@ export function EvalCaseInspector(props: EvalCaseInspectorProps): JSX.Element {
         {/* Embedded Human Review Form */}
         <Show when={props.onSubmitReview && resolvedCaseId()}>
           {(caseId) => (
-            <EvalHumanReviewForm
-              caseId={caseId()}
-              initialReview={props.review}
-              onSubmit={props.onSubmitReview!}
-            />
+            <Show when={props.result?.runId || "__no_run__"} keyed>
+              <EvalHumanReviewForm
+                caseId={caseId()}
+                initialReview={props.review}
+                onSubmit={props.onSubmitReview!}
+              />
+            </Show>
           )}
         </Show>
       </div>

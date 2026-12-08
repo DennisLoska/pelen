@@ -1255,6 +1255,49 @@ describe("EvalCaseInspector", () => {
 
     expect(screen.queryByRole("button", { name: /diagnose failure/i })).toBeNull();
   });
+
+  it("resets embedded EvalHumanReviewForm local draft state when result.runId changes for the same caseId", async () => {
+    const user = userEvent.setup();
+    const [result, setResult] = createSignal<EvalCaseResult>({
+      ...SAMPLE_CASE_RESULT,
+      runId: "run-base",
+    });
+
+    render(() => (
+      <EvalCaseInspector
+        evalCase={SAMPLE_CASES_MUSIC[0]}
+        result={result()}
+        onSubmitReview={async () => undefined}
+      />
+    ));
+
+    const verdictGroup = screen.getByRole("group", { name: /human verdict/i });
+    await user.click(within(verdictGroup).getByRole("button", { name: /^fail$/i }));
+    await user.type(screen.getByLabelText(/notes/i), "Draft note on run-base");
+
+    expect(
+      within(verdictGroup).getByRole("button", { name: /^fail$/i }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect((screen.getByLabelText(/notes/i) as HTMLTextAreaElement).value).toBe(
+      "Draft note on run-base",
+    );
+
+    // Synchronously swap result to a different runId with the same caseId and no review
+    setResult({ ...SAMPLE_CASE_RESULT, runId: "run-cand" });
+
+    await waitFor(() => {
+      const nextGroup = screen.getByRole("group", { name: /human verdict/i });
+      expect(within(nextGroup).getByRole("button", { name: /^pass$/i })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      expect(within(nextGroup).getByRole("button", { name: /^fail$/i })).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      );
+      expect((screen.getByLabelText(/notes/i) as HTMLTextAreaElement).value).toBe("");
+    });
+  });
 });
 
 describe("EvalRunLaunchDialog", () => {

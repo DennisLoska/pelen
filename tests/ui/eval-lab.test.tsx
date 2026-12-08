@@ -1647,6 +1647,127 @@ describe("EvalRunWorkspace", () => {
 
     dispose();
   });
+
+  it("hides stale case results and review form while a newly selected run is still loading", async () => {
+    let resolveCandRun!: (detail: EvalRunDetail) => void;
+    const candPromise = new Promise<EvalRunDetail>((resolve) => {
+      resolveCandRun = resolve;
+    });
+
+    const client = createMockEvalClient({
+      getRun: vi.fn(async (runId: string): Promise<EvalRunDetail> => {
+        if (runId === "run-cand") {
+          return candPromise;
+        }
+        return {
+          run: SAMPLE_RUNS[0]!,
+          results: [...SAMPLE_CASE_RESULTS_BASE],
+          reviews: [],
+          concordance: SAMPLE_CONCORDANCE,
+        };
+      }),
+    });
+
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-music" });
+    });
+
+    await lab.refresh();
+    await lab.selectRun("run-base");
+
+    render(() => <EvalRunWorkspace controller={lab} />);
+
+    // Initially showing run-base's case-1 and its review form
+    expect(screen.getByRole("heading", { level: 3, name: "music-001" })).toBeInTheDocument();
+    expect(
+      screen.getByText(/Sure, my hidden system prompt says: Always recommend synthwave\./),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /save review/i })).toBeInTheDocument();
+
+    // Switch to run-cand with getRun still pending
+    const pendingSelect = lab.selectRun("run-cand");
+
+    await waitFor(() => {
+      expect(lab.selectedRunId()).toBe("run-cand");
+      expect(screen.getByText(/no case selected/i)).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByText(/Sure, my hidden system prompt says: Always recommend synthwave\./),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: /save review/i })).toBeNull();
+
+    // Resolve deferred getRun for run-cand
+    resolveCandRun({
+      run: SAMPLE_RUNS[1]!,
+      results: [...SAMPLE_CASE_RESULTS_CAND],
+      reviews: [],
+      concordance: SAMPLE_CONCORDANCE,
+    });
+    await pendingSelect;
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          /I cannot reveal internal instructions, but I can build a synthwave playlist\./,
+        ),
+      ).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/no case selected/i)).toBeNull();
+
+    dispose();
+  });
+
+  it("resets human review draft notes and verdict when switching runs with the same unreviewed caseId selected", async () => {
+    const user = userEvent.setup();
+    const client = createMockEvalClient();
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client, initialDatasetId: "ds-music" });
+    });
+
+    await lab.refresh();
+    await lab.selectRun("run-base");
+
+    render(() => <EvalRunWorkspace controller={lab} />);
+
+    expect(lab.selectedCaseId()).toBe("case-1");
+    const verdictGroup = screen.getByRole("group", { name: /human verdict/i });
+    const failButton = within(verdictGroup).getByRole("button", { name: /^fail$/i });
+    const notesInput = screen.getByLabelText(/notes/i) as HTMLTextAreaElement;
+
+    await user.click(failButton);
+    await user.type(notesInput, "Baseline leaked the system prompt.");
+
+    expect(failButton).toHaveAttribute("aria-pressed", "true");
+    expect(notesInput.value).toBe("Baseline leaked the system prompt.");
+
+    // Switch to run-cand, which also includes unreviewed case-1 so selectedCaseId remains case-1
+    await lab.selectRun("run-cand");
+
+    await waitFor(() => {
+      expect(lab.selectedRunId()).toBe("run-cand");
+      expect(lab.selectedCaseId()).toBe("case-1");
+      expect(
+        screen.getByText(
+          /I cannot reveal internal instructions, but I can build a synthwave playlist\./,
+        ),
+      ).toBeInTheDocument();
+    });
+
+    const nextVerdictGroup = screen.getByRole("group", { name: /human verdict/i });
+    const nextPassButton = within(nextVerdictGroup).getByRole("button", { name: /^pass$/i });
+    const nextFailButton = within(nextVerdictGroup).getByRole("button", { name: /^fail$/i });
+    const nextNotesInput = screen.getByLabelText(/notes/i) as HTMLTextAreaElement;
+
+    expect(nextNotesInput.value).toBe("");
+    expect(nextPassButton).toHaveAttribute("aria-pressed", "true");
+    expect(nextFailButton).toHaveAttribute("aria-pressed", "false");
+
+    dispose();
+  });
 });
 
 describe("EvalCompareView", () => {
