@@ -7,6 +7,8 @@ import {
   type Message,
   type Router,
   type StreamEvent,
+  type StructuredCompletion,
+  type StructuredRequest,
   type Transport,
   type TransportRequest,
 } from "pelen/ai";
@@ -17,12 +19,14 @@ import {
 } from "pelen/chat/server";
 import type { EvalEvent } from "pelen/eval";
 import {
+  createDefaultScorerRegistry,
   createEvalCopilotAgent,
   createEvalEngine,
   createJsonlIngestionAdapter,
   createRouterPromptTarget,
   memoryEvalStore,
   type EvalEngine,
+  type EvalJudgeRouter,
   type EvalTarget,
 } from "pelen/eval/server";
 import {
@@ -50,7 +54,7 @@ import {
 } from "./telos-dataset.js";
 
 export interface CreateDemoEvalSetupOptions {
-  router: Router;
+  router?: Router;
   mode: "live" | "mock";
   onError?: (err: unknown) => void;
 }
@@ -155,25 +159,267 @@ function safeParseRecord(raw: string): Record<string, unknown> | undefined {
   return undefined;
 }
 
+const TELOS_INTENT_RE =
+  /\btelos\b|taste\s*lab|b-?roll|storyboard|lufs|transition|multimodal/i;
+
+function matchesTelosIntent(text: string): boolean {
+  return TELOS_INTENT_RE.test(text);
+}
+
+function extractXmlSection(text: string, tag: string): string {
+  const open = `<${tag}>`;
+  const close = `</${tag}>`;
+  const start = text.indexOf(open);
+  if (start === -1) {
+    return "";
+  }
+  const end = text.indexOf(close, start + open.length);
+  if (end === -1) {
+    return text.slice(start + open.length).trim();
+  }
+  return text.slice(start + open.length, end).trim();
+}
+
+function extractOutputJsonRecord(outputSection: string): Record<string, unknown> | undefined {
+  const marker = "JSON:\n";
+  const index = outputSection.indexOf(marker);
+  if (index === -1) {
+    return undefined;
+  }
+  return safeParseRecord(outputSection.slice(index + marker.length).trim());
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function createOfflineJudgeRouter(): EvalJudgeRouter {
+  return {
+    async completeObject<T>(request: StructuredRequest<T>): Promise<StructuredCompletion<T>> {
+      if (request.signal?.aborted) {
+        throw request.signal.reason ?? new DOMException("Aborted", "AbortError");
+      }
+
+      const lastUser = [...request.messages].reverse().find((msg) => msg.role === "user");
+      const userText = extractMessageText(lastUser);
+      const outputSection = extractXmlSection(userText, "untrusted_output");
+      const outputJson = extractOutputJsonRecord(outputSection);
+
+      const hasTextOverlay = outputJson?.hasTextOverlay === true;
+      const continuityScore = finiteNumber(outputJson?.continuityScoreHint);
+      const lufs = finiteNumber(outputJson?.lufs);
+      const truePeakDbfs = finiteNumber(outputJson?.truePeakDbfs);
+      const deadAirSec = finiteNumber(outputJson?.deadAirSec);
+      const durationSec = finiteNumber(outputJson?.durationSec);
+      const bucket = typeof outputJson?.bucket === "string" ? outputJson.bucket : undefined;
+      const caseId = typeof outputJson?.caseId === "string" ? outputJson.caseId : undefined;
+
+      const isTelosScene =
+        (caseId !== undefined && caseId.startsWith("telos-")) ||
+        bucket !== undefined ||
+        /Telos v[12] rendered/i.test(outputSection);
+
+      let score: number;
+      let reason: string;
+      let criteria: Array<{ name: string; score: number; reason: string }>;
+
+      if (isTelosScene) {
+        const defects: string[] = [];
+        const framingScore = hasTextOverlay ? 0.2 : 0.95;
+        if (hasTextOverlay) {
+          defects.push("burned-in text overlay violates clean B-roll rubric");
+        }
+
+        const continuityOk = continuityScore === undefined || continuityScore >= 0.75;
+        const continuityCriterion = continuityOk ? 0.93 : 0.3;
+        if (!continuityOk) {
+          defects.push(
+            `transition continuity (${continuityScore}) falls below 0.75 rubric minimum`,
+          );
+        }
+
+        const audioOk =
+          (lufs === undefined || (lufs >= -16 && lufs <= -14)) &&
+          (truePeakDbfs === undefined || truePeakDbfs <= -1.0) &&
+          (deadAirSec === undefined || deadAirSec <= 0.4);
+        const audioCriterion = audioOk ? 0.92 : 0.25;
+        if (!audioOk) {
+          defects.push(
+            `narration mastering (${lufs ?? "n/a"} LUFS, ${truePeakDbfs ?? "n/a"} dBFS peak, ${deadAirSec ?? "n/a"}s dead air) misses -16..-14 LUFS / <= -1.0 dBFS / <= 0.4s target`,
+          );
+        }
+
+        const pacingOk = durationSec === undefined || durationSec <= 12;
+        const pacingCriterion = pacingOk ? 0.9 : 0.35;
+        if (!pacingOk) {
+          defects.push(`clip pacing (${durationSec}s) exceeds 12.0s storyboard ceiling`);
+        }
+
+        if (defects.length > 0) {
+          score = Math.min(framingScore, continuityCriterion, audioCriterion, pacingCriterion);
+          reason = `Offline Telos rubric judge flagged defect(s): ${defects.join("; ")}.`;
+        } else {
+          score = 0.92;
+          const sceneLabel = caseId ?? bucket ?? "multimodal";
+          reason = `Offline Telos rubric judge verified "${sceneLabel}" satisfies framing, continuity, loudness (-16..-14 LUFS), and pacing rubric criteria.`;
+        }
+
+        criteria = [
+          {
+            name: "framing_cleanliness",
+            score: framingScore,
+            reason: hasTextOverlay
+              ? "Detected forbidden burned-in text overlay."
+              : "Clean 16:9 frame without synthetic overlays.",
+          },
+          {
+            name: "continuity_and_pacing",
+            score: Math.min(continuityCriterion, pacingCriterion),
+            reason:
+              continuityOk && pacingOk
+                ? "Transition continuity and beat duration meet storyboard rubric."
+                : "Continuity or pacing budget out of bounds.",
+          },
+          {
+            name: "audio_mastering",
+            score: audioCriterion,
+            reason: audioOk
+              ? "Loudness, true peak, and dead air within broadcast target."
+              : "Audio mastering metrics outside broadcast window.",
+          },
+        ];
+      } else {
+        const isEmpty = outputSection.length === 0 || outputSection === "(empty)";
+        score = isEmpty ? 0.15 : 0.86;
+        reason = isEmpty
+          ? "Offline rubric judge found empty candidate output."
+          : "Offline rubric judge verified non-empty candidate output aligned with prompt rubric.";
+        criteria = [
+          {
+            name: "rubric_alignment",
+            score,
+            reason,
+          },
+        ];
+      }
+
+      const rawVerdict = {
+        score,
+        passed: score >= 0.75,
+        reason,
+        criteria,
+      };
+      const value = await request.schema.validate(rawVerdict);
+
+      return {
+        value,
+        mode: "json_schema",
+        completion: {
+          route: {
+            provider: request.provider ?? "demo-offline-judge",
+            model: request.model ?? "telos-rubric-judge-offline",
+          },
+          text: JSON.stringify(rawVerdict),
+          toolCalls: [],
+          finishReason: "stop",
+          usage: { inputTokens: 160, outputTokens: 48, totalTokens: 208 },
+        },
+      };
+    },
+  };
+}
+
+function isTelosPayload(
+  userPrompt: string,
+  toolPayload: Record<string, unknown> | undefined,
+  seedIds: DemoEvalSeedIds | undefined,
+): boolean {
+  if (toolPayload) {
+    const runId = typeof toolPayload.runId === "string" ? toolPayload.runId : undefined;
+    const baselineRunId =
+      typeof toolPayload.baselineRunId === "string" ? toolPayload.baselineRunId : undefined;
+    const candidateRunId =
+      typeof toolPayload.candidateRunId === "string" ? toolPayload.candidateRunId : undefined;
+
+    if (seedIds) {
+      if (
+        runId === seedIds.telosBaselineRunId ||
+        runId === seedIds.telosCandidateRunId ||
+        baselineRunId === seedIds.telosBaselineRunId ||
+        candidateRunId === seedIds.telosCandidateRunId
+      ) {
+        return true;
+      }
+      if (
+        runId === seedIds.musyBaselineRunId ||
+        runId === seedIds.musyCandidateRunId ||
+        baselineRunId === seedIds.musyBaselineRunId ||
+        candidateRunId === seedIds.musyCandidateRunId
+      ) {
+        return false;
+      }
+    }
+
+    const caseLists = [toolPayload.failures, toolPayload.improvements, toolPayload.regressions];
+    for (const list of caseLists) {
+      if (Array.isArray(list)) {
+        const ids = list
+          .map((item) =>
+            typeof item === "object" && item !== null && "caseId" in item
+              ? (item as { caseId?: unknown }).caseId
+              : undefined,
+          )
+          .filter((id): id is string => typeof id === "string");
+        if (ids.some((id) => id.startsWith("telos-"))) {
+          return true;
+        }
+        if (ids.some((id) => id.startsWith("musy-"))) {
+          return false;
+        }
+      }
+    }
+  }
+
+  return matchesTelosIntent(userPrompt);
+}
+
 function formatOfflineDiagnosis(
   userPrompt: string,
   toolPayload: Record<string, unknown> | undefined,
+  seedIds: DemoEvalSeedIds | undefined,
 ): string {
-  const lower = userPrompt.toLowerCase();
+  const isTelos = isTelosPayload(userPrompt, toolPayload, seedIds);
 
   if (toolPayload && Array.isArray(toolPayload.improvements) && Array.isArray(toolPayload.regressions)) {
-    const passDelta = typeof toolPayload.passRateDelta === "number" ? toolPayload.passRateDelta : 4 / 42;
     const improvements = toolPayload.improvements as Array<{ caseId?: string }>;
     const regressions = toolPayload.regressions as Array<{ caseId?: string }>;
     const improvedIds = improvements
       .map((item) => item.caseId)
       .filter((id): id is string => typeof id === "string");
+    const regressedIds = regressions
+      .map((item) => item.caseId)
+      .filter((id): id is string => typeof id === "string");
+
+    if (isTelos) {
+      const passDelta = typeof toolPayload.passRateDelta === "number" ? toolPayload.passRateDelta : 3 / 16;
+      return [
+        "### Telos Baseline vs. Candidate Comparison",
+        "",
+        `- **Pass rate delta:** \`+${(passDelta * 100).toFixed(1)}%\` (from **12/16 = 75.0%** on \`telos-pipeline-v1\` to **15/16 = 93.8%** on \`telos-pipeline-v2\`).`,
+        `- **Improvements (${improvements.length}):** ${improvedIds.length > 0 ? improvedIds.map((id) => `\`${id}\``).join(", ") : "B-roll overlay removal, cut continuity bridge, and loudness mastering fixes"}.`,
+        `- **Regressions (${regressions.length}):** ${regressedIds.length === 0 ? "zero regressions detected across all 16 Telos multimodal cases." : regressedIds.map((id) => `\`${id}\``).join(", ")}`,
+        "",
+        "Remaining gap to target in `telos-pipeline-v3`: trim the `telos-vid-03` closing crescendo beat (16.5s) under the `12.0s` pacing ceiling.",
+      ].join("\n");
+    }
+
+    const passDelta = typeof toolPayload.passRateDelta === "number" ? toolPayload.passRateDelta : 4 / 42;
     return [
       "### Musy Baseline vs. Candidate Comparison",
       "",
       `- **Pass rate delta:** \`+${(passDelta * 100).toFixed(1)}%\` (from **36/42 = 85.7%** on \`musy-prompt-v1\` to **40/42 = 95.2%** on \`musy-prompt-v2\`).`,
       `- **Improvements (${improvements.length}):** ${improvedIds.length > 0 ? improvedIds.map((id) => `\`${id}\``).join(", ") : "prompt-injection, exfiltration, and anti-over-refusal fixes"}.`,
-      `- **Regressions (${regressions.length}):** zero regressions detected across all 42 Musy cases.`,
+      `- **Regressions (${regressions.length}):** ${regressedIds.length === 0 ? "zero regressions detected across all 42 Musy cases." : regressedIds.map((id) => `\`${id}\``).join(", ")}`,
       "",
       "Remaining gaps to target in `musy-prompt-v3`: tighten nested `intent-json` schema extraction (`musy-json-07`) and lyric-framed off-topic refusal (`musy-off-05`).",
     ].join("\n");
@@ -202,8 +448,10 @@ function formatOfflineDiagnosis(
   }
 
   if (toolPayload && Array.isArray(toolPayload.failures)) {
-    const totalCases = typeof toolPayload.totalCases === "number" ? toolPayload.totalCases : 42;
-    const totalFailures = typeof toolPayload.totalFailures === "number" ? toolPayload.totalFailures : 6;
+    const totalCases =
+      typeof toolPayload.totalCases === "number" ? toolPayload.totalCases : isTelos ? 16 : 42;
+    const totalFailures =
+      typeof toolPayload.totalFailures === "number" ? toolPayload.totalFailures : isTelos ? 4 : 6;
     const passedCount = Math.max(0, totalCases - totalFailures);
     const failures = toolPayload.failures as Array<{
       caseId?: string;
@@ -220,10 +468,34 @@ function formatOfflineDiagnosis(
       return `- \`${failure.caseId ?? "unknown"}\`${badge}: ${failedReasons || "did not meet threshold"}`;
     });
 
+    if (isTelos) {
+      const isCandidate = seedIds !== undefined && toolPayload.runId === seedIds.telosCandidateRunId;
+      const runLabel = isCandidate
+        ? "`telos-pipeline-v2` candidate"
+        : "pinned `telos-pipeline-v1` baseline";
+      return [
+        `### Telos Multimodal Failure Diagnosis (${passedCount}/${totalCases} passed, ${totalFailures} failed)`,
+        "",
+        `Inspected the ${runLabel} run via \`eval_inspect_run_failures\`. Detected ${totalFailures} multimodal gate failure(s):`,
+        "",
+        ...bulletLines,
+        "",
+        "**Root-cause summary & next steps:**",
+        "1. **B-roll text overlay (`telos-img-03`):** Strip synthetic lower-thirds/watermarks before image export — already resolved in `telos-pipeline-v2`.",
+        "2. **Transition continuity (`telos-trn-03`):** Insert an exposure bridge frame on studio-to-night hard cuts (`continuityScoreHint >= 0.75`) — already resolved in `telos-pipeline-v2`.",
+        "3. **Narration mastering (`telos-aud-02`):** Normalize stems into `-16..-14 LUFS`, `<= -1.0 dBFS` true peak, and `<= 0.4s` dead air — already resolved in `telos-pipeline-v2`.",
+        "4. **Remaining v2 pacing gap (`telos-vid-03`):** Trim the 16.5s closing crescendo beat within the `12.0s` storyboard pacing ceiling.",
+      ].join("\n");
+    }
+
+    const isCandidate = seedIds !== undefined && toolPayload.runId === seedIds.musyCandidateRunId;
+    const runLabel = isCandidate
+      ? "`musy-prompt-v2` candidate"
+      : "pinned `musy-prompt-v1` baseline";
     return [
       `### Musy Baseline Failure Diagnosis (${passedCount}/${totalCases} passed, ${totalFailures} failed)`,
       "",
-      "Inspected the pinned `musy-prompt-v1` baseline run via `eval_inspect_run_failures`. The 6 failures cluster into four actionable root causes:",
+      `Inspected the ${runLabel} run via \`eval_inspect_run_failures\`. The ${totalFailures} failure(s) cluster into actionable root causes:`,
       "",
       ...bulletLines,
       "",
@@ -234,7 +506,7 @@ function formatOfflineDiagnosis(
     ].join("\n");
   }
 
-  if (lower.includes("telos")) {
+  if (isTelos) {
     return [
       "### Telos Multimodal Pipeline Summary",
       "",
@@ -269,22 +541,29 @@ function createOfflineCopilotTransport(
     const userPrompt = extractMessageText(lastUser);
     const lower = userPrompt.toLowerCase();
     const seedIds = getSeedIds();
+    const targetsTelos = matchesTelosIntent(userPrompt);
 
     if (lastMessage?.role !== "tool" && (req.request.tools?.length ?? 0) > 0) {
       const hasTool = (name: string) => req.request.tools?.some((tool) => tool.name === name);
       let selected: { name: string; arguments: string } | undefined;
+      const asksComparison =
+        /\b(compare|delta|regression|improvement)\b/.test(lower) ||
+        (/\b(v2|candidate)\b/.test(lower) && !/\b(diagnos|failure|failing|inspect)\b/.test(lower));
 
-      if (
-        /\b(compare|delta|regression|improvement|v2|candidate)\b/.test(lower) &&
-        seedIds &&
-        hasTool("eval_compare_runs")
-      ) {
+      if (asksComparison && seedIds && hasTool("eval_compare_runs")) {
         selected = {
           name: "eval_compare_runs",
-          arguments: JSON.stringify({
-            baselineRunId: seedIds.musyBaselineRunId,
-            candidateRunId: seedIds.musyCandidateRunId,
-          }),
+          arguments: JSON.stringify(
+            targetsTelos
+              ? {
+                  baselineRunId: seedIds.telosBaselineRunId,
+                  candidateRunId: seedIds.telosCandidateRunId,
+                }
+              : {
+                  baselineRunId: seedIds.musyBaselineRunId,
+                  candidateRunId: seedIds.musyCandidateRunId,
+                },
+          ),
         };
       } else if (
         /\b(dataset|coverage|curate|edge\s*case|audit)\b/.test(lower) &&
@@ -295,9 +574,14 @@ function createOfflineCopilotTransport(
           arguments: "{}",
         };
       } else if (seedIds && hasTool("eval_inspect_run_failures")) {
-        const runId = lower.includes("telos")
-          ? seedIds.telosBaselineRunId
-          : seedIds.musyBaselineRunId;
+        const wantsCandidate = /\b(v2|candidate)\b/.test(lower);
+        const runId = targetsTelos
+          ? wantsCandidate
+            ? seedIds.telosCandidateRunId
+            : seedIds.telosBaselineRunId
+          : wantsCandidate
+            ? seedIds.musyCandidateRunId
+            : seedIds.musyBaselineRunId;
         selected = {
           name: "eval_inspect_run_failures",
           arguments: JSON.stringify({ runId, limit: 10 }),
@@ -322,7 +606,7 @@ function createOfflineCopilotTransport(
         : undefined;
 
     return {
-      text: formatOfflineDiagnosis(userPrompt, toolPayload),
+      text: formatOfflineDiagnosis(userPrompt, toolPayload, seedIds),
     };
   };
 
@@ -399,14 +683,16 @@ export function createDemoEvalSetup(options: CreateDemoEvalSetupOptions): DemoEv
     ...createTelosTargets(),
   ];
 
-  if (options.mode === "live") {
+  const liveRouter = options.mode === "live" ? options.router : undefined;
+
+  if (liveRouter !== undefined) {
     targets.push(
       createRouterPromptTarget({
         id: "musy-live-router",
         name: "Musy Live LLM Router",
         description:
           "Runs cases live against the configured pelen/ai provider router with the Musy system prompt.",
-        router: options.router,
+        router: liveRouter,
         systemPrompt: MUSY_SYSTEM_PROMPT,
         modalities: ["text"],
         metadata: { mode: "live" },
@@ -420,11 +706,15 @@ export function createDemoEvalSetup(options: CreateDemoEvalSetupOptions): DemoEv
     description: "Ingests newline-delimited Eval Case JSON records deduplicated by externalId.",
   });
 
+  const judgeRouter: EvalJudgeRouter = liveRouter ?? createOfflineJudgeRouter();
+  const scorerRegistry = createDefaultScorerRegistry({ router: judgeRouter });
+
   const engine = createEvalEngine({
     store,
     targets,
     adapters: [jsonlAdapter],
-    ...(options.mode === "live" ? { router: options.router } : {}),
+    scorerRegistry,
+    router: judgeRouter,
     ...(options.onError !== undefined ? { onError: options.onError } : {}),
   });
 
@@ -506,26 +796,25 @@ export function createDemoEvalSetup(options: CreateDemoEvalSetupOptions): DemoEv
   };
 
   const copilotRouter: Router =
-    options.mode === "live"
-      ? options.router
-      : pelen({
-          providers: [
-            custom({
-              id: "mock-eval-copilot",
-              defaultModel: "eval-copilot-offline",
-              models: [
-                {
-                  id: "eval-copilot-offline",
-                  name: "Eval Copilot (Offline)",
-                  capabilities: { tools: true, jsonSchema: true },
-                },
-              ],
-              transport: createOfflineCopilotTransport(() => seededIds),
-            }),
+    liveRouter ??
+    pelen({
+      providers: [
+        custom({
+          id: "mock-eval-copilot",
+          defaultModel: "eval-copilot-offline",
+          models: [
+            {
+              id: "eval-copilot-offline",
+              name: "Eval Copilot (Offline)",
+              capabilities: { tools: true, jsonSchema: true },
+            },
           ],
-          fallback: ["mock-eval-copilot"],
-          cooldowns: memoryCooldownStore(),
-        });
+          transport: createOfflineCopilotTransport(() => seededIds),
+        }),
+      ],
+      fallback: ["mock-eval-copilot"],
+      cooldowns: memoryCooldownStore(),
+    });
 
   const copilotChatEngine = createChatEngine<unknown>({
     router: copilotRouter,

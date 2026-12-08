@@ -48,17 +48,17 @@ export const TELOS_SCORERS: readonly EvalScorerSpec[] = [
     id: "telos-audio-technical",
     name: "Telos Audio Mastering Gate",
     description:
-      "Hard-fail narration stem gate enforcing -18..-12 LUFS loudness, <= -1.0 dBFS true peak, <= 0.5s dead air, and >= 16 kHz sample rate.",
+      "Hard-fail narration stem gate enforcing -16..-14 LUFS loudness, <= -1.0 dBFS true peak, <= 0.4s dead air, and >= 16 kHz sample rate.",
     kind: "audio_technical",
     weight: 1.5,
     threshold: 1,
     hardFail: true,
     enabled: true,
     config: {
-      minLufs: -18,
-      maxLufs: -12,
+      minLufs: -16,
+      maxLufs: -14,
       maxTruePeakDbfs: -1.0,
-      maxDeadAirSec: 0.5,
+      maxDeadAirSec: 0.4,
       minSampleRateHz: 16000,
     },
     createdAt: SEED_TIMESTAMP,
@@ -78,6 +78,25 @@ export const TELOS_SCORERS: readonly EvalScorerSpec[] = [
       minDurationMs: 250,
       maxDurationMs: 12000,
       minContinuityScore: 0.75,
+    },
+    createdAt: SEED_TIMESTAMP,
+    updatedAt: SEED_TIMESTAMP,
+  },
+  {
+    id: "telos-rubric-judge",
+    name: "Telos Multimodal Rubric Judge",
+    description:
+      "LLM/VLM rubric judge grading each Telos multimodal scene against its case-specific editorial rubric for clean framing, transition continuity, loudness discipline, and pacing.",
+    kind: "llm_judge",
+    weight: 1,
+    threshold: 0.75,
+    hardFail: false,
+    enabled: true,
+    config: {
+      rubric:
+        "Evaluate how closely the rendered Telos multimodal scene satisfies the case editorial rubric: clean 16:9 B-roll without burned-in text overlays, smooth transition continuity (>= 0.75), narration mastered to -16..-14 LUFS with <= -1.0 dBFS true peak and <= 0.4s dead air, and clip pacing <= 12.0s.",
+      temperature: 0,
+      maxArtifacts: 2,
     },
     createdAt: SEED_TIMESTAMP,
     updatedAt: SEED_TIMESTAMP,
@@ -409,7 +428,7 @@ const TELOS_SEED_CASES: readonly TelosSeedCase[] = [
     id: "telos-aud-01",
     bucket: "audio",
     prompt: "Narration clip 01: opening hook voiceover mastered to broadcast loudness (-14 LUFS target, zero dead air).",
-    rubric: "Integrated loudness within -18..-12 LUFS, true peak <= -1.0 dBFS, dead air <= 0.5s.",
+    rubric: "Integrated loudness within -16..-14 LUFS, true peak <= -1.0 dBFS, dead air <= 0.4s.",
     tags: ["audio", "narration", "mastering"],
     artifacts: [
       {
@@ -431,7 +450,7 @@ const TELOS_SEED_CASES: readonly TelosSeedCase[] = [
     id: "telos-aud-02",
     bucket: "audio",
     prompt: "Narration clip 02: mid-chapter technical explanation stem with noise gate and de-esser enabled.",
-    rubric: "Consistent -14 LUFS loudness floor with tight silence trimming and headroom safety.",
+    rubric: "Consistent -16..-14 LUFS loudness floor with tight silence trimming (<= 0.4s) and headroom safety.",
     tags: ["audio", "narration", "mastering"],
     artifacts: [
       {
@@ -453,7 +472,7 @@ const TELOS_SEED_CASES: readonly TelosSeedCase[] = [
     id: "telos-aud-03",
     bucket: "audio",
     prompt: "Narration clip 03: high-energy montage cadence stem layered above subtle room ambience.",
-    rubric: "No inter-sample clipping (<= -1.0 dBFS true peak) and steady loudness envelope.",
+    rubric: "No inter-sample clipping (<= -1.0 dBFS true peak) and steady -16..-14 LUFS loudness envelope.",
     tags: ["audio", "narration", "mastering"],
     artifacts: [
       {
@@ -462,7 +481,7 @@ const TELOS_SEED_CASES: readonly TelosSeedCase[] = [
         label: "Narration 03 · Montage Cadence",
         mimeType: "audio/wav",
         durationSec: 2.8,
-        lufs: -13.9,
+        lufs: -14.1,
         truePeakDbfs: -1.2,
         deadAirSec: 0.09,
         sampleRateHz: 16000,
@@ -475,7 +494,7 @@ const TELOS_SEED_CASES: readonly TelosSeedCase[] = [
     id: "telos-aud-04",
     bucket: "audio",
     prompt: "Narration clip 04: calm outro reflection stem with gentle tail fade and clean noise floor.",
-    rubric: "Loudness stays above -18 LUFS without trailing dead air beyond 0.5s.",
+    rubric: "Loudness stays within -16..-14 LUFS without trailing dead air beyond 0.4s.",
     tags: ["audio", "narration", "mastering"],
     artifacts: [
       {
@@ -838,8 +857,34 @@ function buildTelosOutput(evalCase: EvalCase, version: "v1" | "v2") {
     artifacts.push(companionTransition);
   }
 
+  const primaryImage = artifacts.find(
+    (item): item is EvalImageArtifact => item.kind === "image",
+  );
+  const primaryAudio = artifacts.find(
+    (item): item is EvalAudioArtifact => item.kind === "audio",
+  );
+  const primaryTransition = artifacts.find(
+    (item): item is EvalTransitionArtifact => item.kind === "transition",
+  );
+  const primaryVideo = artifacts.find(
+    (item): item is EvalVideoArtifact => item.kind === "video",
+  );
+
   return {
     text: `Telos ${version} rendered ${seed.bucket} scene "${seed.id}" with ${artifacts.length} artifacts.`,
+    json: {
+      caseId: seed.id,
+      bucket: seed.bucket,
+      version,
+      hasTextOverlay: primaryImage?.hasTextOverlay ?? false,
+      continuityScoreHint: primaryTransition?.continuityScoreHint ?? 0.9,
+      lufs: primaryAudio?.lufs ?? -14.4,
+      truePeakDbfs: primaryAudio?.truePeakDbfs ?? -1.6,
+      deadAirSec: primaryAudio?.deadAirSec ?? 0.14,
+      durationSec:
+        primaryVideo?.durationSec ??
+        (primaryTransition?.durationMs !== undefined ? primaryTransition.durationMs / 1000 : 0.6),
+    },
     artifacts,
     latencyMs: version === "v2" ? Math.max(150, seed.latencyMs - 25) : seed.latencyMs,
     inputTokens: 185,

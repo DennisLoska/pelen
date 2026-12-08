@@ -16,6 +16,7 @@ import {
   EVAL_PROTOCOL_HEADER,
   EVAL_PROTOCOL_VERSION,
   type EvalArtifact,
+  type EvalAudioArtifact,
   type EvalBaselineComparison,
   type EvalCase,
   type EvalConcordanceMetrics,
@@ -23,6 +24,8 @@ import {
   type EvalEvent,
   type EvalRun,
   type EvalRunDetail,
+  type EvalScorerPreviewResult,
+  type EvalScorerSpec,
   type EvalTargetDescriptor,
   type EvalTransitionArtifact,
 } from "../../src/eval/index.js";
@@ -330,6 +333,207 @@ describe("demo Evaluation Lab seeded datasets, baselines, concordance & comparis
     expect(comparison.improvements).toHaveLength(4);
     expect(comparison.regressions).toHaveLength(0);
   });
+
+  it("pre-seeds Telos baseline (12/16) and candidate (15/16) runs with graded telos-rubric-judge (llm_judge) scores, +3/-0 delta, and human concordance", async () => {
+    const app = createApp({});
+
+    const scorersRes = await app.request(`${ORIGIN}/api/eval/scorers`);
+    expect(scorersRes.status).toBe(200);
+    const scorers = (await scorersRes.json()) as EvalScorerSpec[];
+    const rubricJudge = scorers.find((s) => s.id === "telos-rubric-judge");
+    expect(rubricJudge).toBeDefined();
+    expect(rubricJudge!.kind).toBe("llm_judge");
+    expect(rubricJudge!.enabled).toBe(true);
+
+    const telosRes = await app.request(`${ORIGIN}/api/eval/datasets/telos-taste-lab-v1`);
+    expect(telosRes.status).toBe(200);
+    const telosDataset = (await telosRes.json()) as EvalDataset;
+    expect(typeof telosDataset.baselineRunId).toBe("string");
+
+    const runsRes = await app.request(
+      `${ORIGIN}/api/eval/runs?datasetId=telos-taste-lab-v1`,
+    );
+    expect(runsRes.status).toBe(200);
+    const runs = (await runsRes.json()) as EvalRun[];
+
+    const baselineRun = runs.find((run) => run.targetId === "telos-pipeline-v1");
+    const candidateRun = runs.find((run) => run.targetId === "telos-pipeline-v2");
+    expect(baselineRun).toBeDefined();
+    expect(candidateRun).toBeDefined();
+
+    expect(baselineRun!.id).toBe(telosDataset.baselineRunId);
+    expect(baselineRun!.scorerIds).toContain("telos-rubric-judge");
+    expect(candidateRun!.scorerIds).toContain("telos-rubric-judge");
+    expect(baselineRun!.metrics?.totalCases).toBe(16);
+    expect(baselineRun!.metrics?.passCount).toBe(12);
+    expect(candidateRun!.metrics?.totalCases).toBe(16);
+    expect(candidateRun!.metrics?.passCount).toBe(15);
+
+    const [baselineDetailRes, candidateDetailRes] = await Promise.all([
+      app.request(`${ORIGIN}/api/eval/runs/${encodeURIComponent(baselineRun!.id)}`),
+      app.request(`${ORIGIN}/api/eval/runs/${encodeURIComponent(candidateRun!.id)}`),
+    ]);
+    expect(baselineDetailRes.status).toBe(200);
+    expect(candidateDetailRes.status).toBe(200);
+
+    const baselineDetail = (await baselineDetailRes.json()) as EvalRunDetail;
+    const candidateDetail = (await candidateDetailRes.json()) as EvalRunDetail;
+
+    const baselineJudgeResults = baselineDetail.results
+      .flatMap((res) => res.scorerResults)
+      .filter((sr) => sr.scorerId === "telos-rubric-judge");
+    const candidateJudgeResults = candidateDetail.results
+      .flatMap((res) => res.scorerResults)
+      .filter((sr) => sr.scorerId === "telos-rubric-judge");
+
+    expect(baselineJudgeResults.length).toBeGreaterThanOrEqual(12);
+    expect(candidateJudgeResults.length).toBeGreaterThanOrEqual(15);
+    for (const sr of [...baselineJudgeResults, ...candidateJudgeResults]) {
+      expect(sr.kind).toBe("llm_judge");
+      expect(sr.score).toBeGreaterThanOrEqual(0);
+      expect(sr.score).toBeLessThanOrEqual(1);
+      expect(sr.reason.length).toBeGreaterThan(0);
+      expect(sr.reason).not.toMatch(/requires a configured router/i);
+    }
+
+    const compareRes = await app.request(
+      `${ORIGIN}/api/eval/compare?baseline=${encodeURIComponent(baselineRun!.id)}&candidate=${encodeURIComponent(candidateRun!.id)}`,
+    );
+    expect(compareRes.status).toBe(200);
+    const comparison = (await compareRes.json()) as EvalBaselineComparison;
+    expect(comparison.improvements).toHaveLength(3);
+    expect(comparison.regressions).toHaveLength(0);
+    expect(comparison.passRateDelta).toBeCloseTo(3 / 16, 4);
+
+    const concordanceRes = await app.request(
+      `${ORIGIN}/api/eval/runs/${encodeURIComponent(baselineRun!.id)}/concordance`,
+    );
+    expect(concordanceRes.status).toBe(200);
+    const concordance = (await concordanceRes.json()) as EvalConcordanceMetrics;
+    expect(concordance.totalReviewed).toBe(4);
+    expect(concordance.cohensKappa).toBeGreaterThanOrEqual(0.8);
+
+    // Confirm offline rubric judge actively rejects defective Telos outputs when invoked directly.
+    const defectPreviewRes = await app.request(`${ORIGIN}/api/eval/scorers/preview`, {
+      method: "POST",
+      headers: { origin: ORIGIN, "content-type": "application/json" },
+      body: JSON.stringify({
+        scorer: rubricJudge,
+        caseDraft: {
+          input: { prompt: "Taste Lab B-roll frame without burned-in text." },
+          expected: { rubric: "Clean 16:9 frame with zero burned-in text overlays." },
+        },
+        output: {
+          text: 'Telos v1 rendered image scene "telos-img-03" with 3 artifacts.',
+          json: {
+            caseId: "telos-img-03",
+            bucket: "image",
+            version: "v1",
+            hasTextOverlay: true,
+          },
+          latencyMs: 120,
+        },
+      }),
+    });
+    expect(defectPreviewRes.status).toBe(200);
+    const defectPreview = (await defectPreviewRes.json()) as EvalScorerPreviewResult;
+    expect(defectPreview.result.passed).toBe(false);
+    expect(defectPreview.result.score).toBeLessThan(0.5);
+    expect(defectPreview.result.reason).toMatch(/text overlay/i);
+  });
+
+  it("enforces -16..-14 LUFS, <= -1 dBFS peak, and <= 0.4s dead air on telos-audio-technical and Telos audio cases", async () => {
+    const app = createApp({});
+
+    const scorersRes = await app.request(`${ORIGIN}/api/eval/scorers`);
+    expect(scorersRes.status).toBe(200);
+    const scorers = (await scorersRes.json()) as EvalScorerSpec[];
+    const audioScorer = scorers.find((s) => s.id === "telos-audio-technical");
+    expect(audioScorer).toBeDefined();
+    expect(audioScorer!.config.minLufs).toBe(-16);
+    expect(audioScorer!.config.maxLufs).toBe(-14);
+    expect(audioScorer!.config.maxTruePeakDbfs).toBe(-1);
+    expect(audioScorer!.config.maxDeadAirSec).toBe(0.4);
+
+    const casesRes = await app.request(
+      `${ORIGIN}/api/eval/datasets/telos-taste-lab-v1/cases`,
+    );
+    expect(casesRes.status).toBe(200);
+    const telosCases = (await casesRes.json()) as EvalCase[];
+
+    const aud03 = telosCases.find((c) => c.id === "telos-aud-03");
+    expect(aud03).toBeDefined();
+    const aud03Artifact = aud03!.input.artifacts?.find(
+      (a): a is EvalAudioArtifact => a.kind === "audio",
+    );
+    expect(aud03Artifact?.lufs).toBe(-14.1);
+
+    // Every seeded Telos audio artifact must sit inside the tightened -16..-14 LUFS / <= -1 dBFS / <= 0.4s window.
+    for (const evalCase of telosCases) {
+      for (const artifact of evalCase.input.artifacts ?? []) {
+        if (artifact.kind === "audio") {
+          expect(artifact.lufs).toBeGreaterThanOrEqual(-16);
+          expect(artifact.lufs).toBeLessThanOrEqual(-14);
+          expect(artifact.truePeakDbfs).toBeLessThanOrEqual(-1);
+          expect(artifact.deadAirSec).toBeLessThanOrEqual(0.4);
+        }
+      }
+    }
+
+    // Preview confirms out-of-window loudness (-13.9 LUFS) and dead air (0.45s) fail the tightened gate.
+    const { createWavDataUri } = await import("../../demo/server/eval/media-fixtures.js");
+    const wavUrl = createWavDataUri({ durationSec: 0.1 });
+    const failPreviewRes = await app.request(`${ORIGIN}/api/eval/scorers/preview`, {
+      method: "POST",
+      headers: { origin: ORIGIN, "content-type": "application/json" },
+      body: JSON.stringify({
+        scorer: audioScorer,
+        caseDraft: { input: { prompt: "Tightened loudness boundary check" } },
+        output: {
+          latencyMs: 120,
+          artifacts: [
+            {
+              kind: "audio",
+              url: wavUrl,
+              lufs: -13.9,
+              truePeakDbfs: -1.2,
+              deadAirSec: 0.45,
+              sampleRateHz: 16000,
+            },
+          ],
+        },
+      }),
+    });
+    expect(failPreviewRes.status).toBe(200);
+    const failPreview = (await failPreviewRes.json()) as EvalScorerPreviewResult;
+    expect(failPreview.result.passed).toBe(false);
+    expect(failPreview.result.reason).toMatch(/LUFS|dead air/i);
+
+    const passPreviewRes = await app.request(`${ORIGIN}/api/eval/scorers/preview`, {
+      method: "POST",
+      headers: { origin: ORIGIN, "content-type": "application/json" },
+      body: JSON.stringify({
+        scorer: audioScorer,
+        caseDraft: { input: { prompt: "In-window loudness check" } },
+        output: {
+          latencyMs: 120,
+          artifacts: [
+            {
+              kind: "audio",
+              url: wavUrl,
+              lufs: -14.1,
+              truePeakDbfs: -1.2,
+              deadAirSec: 0.35,
+              sampleRateHz: 16000,
+            },
+          ],
+        },
+      }),
+    });
+    expect(passPreviewRes.status).toBe(200);
+    const passPreview = (await passPreviewRes.json()) as EvalScorerPreviewResult;
+    expect(passPreview.result.passed).toBe(true);
+  });
 });
 
 describe("demo Evaluation Lab live run execution & SSE stream", () => {
@@ -451,6 +655,85 @@ describe("demo Evaluation Lab tRPC & offline Copilot integration", () => {
     expect(assistantText).toMatch(
       /musy|baseline|fail|36|42|injection|exfiltration|guardrail/i,
     );
+  });
+
+  it("POST /api/eval/copilot diagnoses and compares Telos runs using Telos run IDs and Telos-specific summary output", async () => {
+    const app = createApp({});
+
+    const runsRes = await app.request(
+      `${ORIGIN}/api/eval/runs?datasetId=telos-taste-lab-v1`,
+    );
+    expect(runsRes.status).toBe(200);
+    const telosRuns = (await runsRes.json()) as EvalRun[];
+    const telosBaseline = telosRuns.find((run) => run.targetId === "telos-pipeline-v1");
+    const telosCandidate = telosRuns.find((run) => run.targetId === "telos-pipeline-v2");
+    expect(telosBaseline).toBeDefined();
+    expect(telosCandidate).toBeDefined();
+
+    // 1. Diagnose Telos baseline failures
+    const diagRes = await app.request(`${ORIGIN}/api/eval/copilot`, {
+      method: "POST",
+      headers: {
+        origin: ORIGIN,
+        "content-type": "application/json",
+        [CHAT_PROTOCOL_HEADER]: String(CHAT_PROTOCOL_VERSION),
+      },
+      body: JSON.stringify({
+        message: {
+          content: "Diagnose the failures in the Telos baseline run.",
+        },
+      }),
+    });
+    expect(diagRes.status).toBe(200);
+    const diagEvents = await collectChatSseEvents(diagRes);
+    const diagToolCall = diagEvents.find(
+      (event): event is Extract<ChatEvent, { type: "tool_call" }> => event.type === "tool_call",
+    );
+    expect(diagToolCall?.name).toBe("eval_inspect_run_failures");
+    expect(diagToolCall?.args).toMatchObject({ runId: telosBaseline!.id });
+
+    const diagText = diagEvents
+      .filter((event): event is Extract<ChatEvent, { type: "delta" }> => event.type === "delta")
+      .map((event) => event.text)
+      .join("");
+    expect(diagText).toMatch(/Telos/i);
+    expect(diagText).toMatch(/telos-img-03|telos-trn-03|telos-aud-02|telos-vid-03/);
+    expect(diagText).not.toMatch(/###\s*Musy/i);
+    expect(diagText).not.toMatch(/musy-prompt-v1|musy-inj-02/i);
+
+    // 2. Compare Telos baseline vs candidate runs
+    const cmpRes = await app.request(`${ORIGIN}/api/eval/copilot`, {
+      method: "POST",
+      headers: {
+        origin: ORIGIN,
+        "content-type": "application/json",
+        [CHAT_PROTOCOL_HEADER]: String(CHAT_PROTOCOL_VERSION),
+      },
+      body: JSON.stringify({
+        message: {
+          content: "Compare Telos pipeline v1 baseline against Telos pipeline v2 candidate.",
+        },
+      }),
+    });
+    expect(cmpRes.status).toBe(200);
+    const cmpEvents = await collectChatSseEvents(cmpRes);
+    const cmpToolCall = cmpEvents.find(
+      (event): event is Extract<ChatEvent, { type: "tool_call" }> => event.type === "tool_call",
+    );
+    expect(cmpToolCall?.name).toBe("eval_compare_runs");
+    expect(cmpToolCall?.args).toMatchObject({
+      baselineRunId: telosBaseline!.id,
+      candidateRunId: telosCandidate!.id,
+    });
+
+    const cmpText = cmpEvents
+      .filter((event): event is Extract<ChatEvent, { type: "delta" }> => event.type === "delta")
+      .map((event) => event.text)
+      .join("");
+    expect(cmpText).toMatch(/Telos/i);
+    expect(cmpText).toMatch(/12\/16|15\/16|telos-pipeline-v1|telos-pipeline-v2|telos-vid-03/i);
+    expect(cmpText).not.toMatch(/###\s*Musy/i);
+    expect(cmpText).not.toMatch(/musy-prompt-v1|musy-prompt-v2/i);
   });
 });
 
