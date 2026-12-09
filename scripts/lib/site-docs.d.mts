@@ -44,6 +44,7 @@ export function buildLlmsFull(o: {
 export function renderComponentMarkdown(entry: ComponentEntry, api: ApiJson): string;
 export function escapeTableCell(text: string): string;
 export function codeCell(text: string): string;
+export function routeCanonicalUrl(baseUrl: string, route: string): string;
 export function buildCloudflareHeaders(): string;
 export function buildRobotsTxt(baseUrl: string): string;
 export function buildSitemapXml(baseUrl: string, routes: string[]): string;

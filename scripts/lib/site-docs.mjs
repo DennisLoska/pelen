@@ -135,7 +135,19 @@ export function siteRoutes(components) {
  * @param {string} baseUrl
  */
 function withTrailingSlash(baseUrl) {
-  return baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
+  return `${baseUrl.replace(/\/+$/, "")}/`;
+}
+
+/**
+ * Resolves the canonical URL for a site route against `baseUrl`.
+ * @param {string} baseUrl
+ * @param {string} route
+ * @returns {string}
+ */
+export function routeCanonicalUrl(baseUrl, route) {
+  const origin = withTrailingSlash(baseUrl);
+  const clean = route.replace(/^\/+|\/+$/g, "");
+  return clean === "" ? origin : `${origin}${clean}`;
 }
 
 /**
@@ -342,31 +354,35 @@ export function buildCloudflareHeaders() {
     "  X-Frame-Options: DENY",
     "  Referrer-Policy: strict-origin-when-cross-origin",
     "  Permissions-Policy: camera=(), geolocation=(), microphone=()",
+    "  Cache-Control: public, max-age=0, must-revalidate",
     "",
     "/assets/*",
+    "  ! Cache-Control",
     "  Cache-Control: public, max-age=31536000, immutable",
-    "",
-    "/*.html",
-    "  Cache-Control: public, max-age=0, must-revalidate",
     "",
     "/llms.txt",
     "  Content-Type: text/plain; charset=utf-8",
+    "  ! Cache-Control",
     "  Cache-Control: public, max-age=3600",
     "",
     "/llms-full.txt",
     "  Content-Type: text/plain; charset=utf-8",
+    "  ! Cache-Control",
     "  Cache-Control: public, max-age=3600",
     "",
     "/*.md",
     "  Content-Type: text/markdown; charset=utf-8",
+    "  ! Cache-Control",
     "  Cache-Control: public, max-age=3600",
     "",
     "/robots.txt",
     "  Content-Type: text/plain; charset=utf-8",
+    "  ! Cache-Control",
     "  Cache-Control: public, max-age=3600",
     "",
     "/sitemap.xml",
     "  Content-Type: application/xml; charset=utf-8",
+    "  ! Cache-Control",
     "  Cache-Control: public, max-age=3600",
     "",
   ].join("\n");
@@ -388,12 +404,9 @@ export function buildRobotsTxt(baseUrl) {
  * @returns {string}
  */
 export function buildSitemapXml(baseUrl, routes) {
-  const origin = withTrailingSlash(baseUrl);
-  const entries = routes.map((route) => {
-    const clean = route.replace(/^\/+|\/+$/g, "");
-    const loc = clean === "" ? origin : `${origin}${clean}`;
-    return `  <url><loc>${escapeXml(loc)}</loc></url>`;
-  });
+  const entries = routes.map(
+    (route) => `  <url><loc>${escapeXml(routeCanonicalUrl(baseUrl, route))}</loc></url>`,
+  );
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
@@ -405,8 +418,9 @@ export function buildSitemapXml(baseUrl, routes) {
 
 const CANONICAL_LINK_RE = /<link\b[^>]*\brel=["']canonical["'][^>]*>/gi;
 const OG_URL_META_RE = /<meta\b[^>]*\bproperty=["']og:url["'][^>]*>/gi;
+const ROBOTS_META_RE = /<meta\b[^>]*\bname=["']robots["'][^>]*>/i;
 const ROBOTS_NOINDEX_RE =
-  /<meta\b[^>]*\bname=["']robots["'][^>]*\bcontent=["'][^"']*\bnoindex\b[^"']*["'][^>]*>/i;
+  /<meta\b(?=[^>]*\bname=["']robots["'])(?=[^>]*\bcontent=["'][^"']*\bnoindex\b[^"']*["'])[^>]*>/i;
 
 /**
  * Rewrites canonical / Open Graph URL metadata or marks a route `noindex` in built HTML.
@@ -421,23 +435,49 @@ export function rewriteRouteHtml(html, options = {}) {
       .replace(/[ \t]*<link\b[^>]*\brel=["']canonical["'][^>]*>[ \t]*\r?\n?/gi, "")
       .replace(/[ \t]*<meta\b[^>]*\bproperty=["']og:url["'][^>]*>[ \t]*\r?\n?/gi, "");
     if (!ROBOTS_NOINDEX_RE.test(result)) {
-      result = result.replace(
-        /<\/head>/i,
-        '    <meta name="robots" content="noindex" />\n  </head>',
-      );
+      if (ROBOTS_META_RE.test(result)) {
+        result = result.replace(ROBOTS_META_RE, () => '<meta name="robots" content="noindex" />');
+      } else {
+        result = result.replace(
+          /([ \t]*)<\/head>/i,
+          (_match, indent) => `    <meta name="robots" content="noindex" />\n${indent}</head>`,
+        );
+      }
     }
     return result;
   }
 
   if (options.canonicalUrl) {
     const escaped = escapeHtmlAttr(options.canonicalUrl);
-    result = result
-      .replace(CANONICAL_LINK_RE, (tag) =>
-        tag.replace(/\bhref=["'][^"']*["']/i, () => `href="${escaped}"`),
-      )
-      .replace(OG_URL_META_RE, (tag) =>
-        tag.replace(/\bcontent=["'][^"']*["']/i, () => `content="${escaped}"`),
+    let hasCanonical = false;
+    result = result.replace(CANONICAL_LINK_RE, (tag) => {
+      hasCanonical = true;
+      return /\bhref=["'][^"']*["']/i.test(tag)
+        ? tag.replace(/\bhref=["'][^"']*["']/i, () => `href="${escaped}"`)
+        : tag.replace(/\/?>$/, (end) => ` href="${escaped}"${end.startsWith("/") ? " />" : ">"}`);
+    });
+
+    let hasOgUrl = false;
+    result = result.replace(OG_URL_META_RE, (tag) => {
+      hasOgUrl = true;
+      return /\bcontent=["'][^"']*["']/i.test(tag)
+        ? tag.replace(/\bcontent=["'][^"']*["']/i, () => `content="${escaped}"`)
+        : tag.replace(
+            /\/?>$/,
+            (end) => ` content="${escaped}"${end.startsWith("/") ? " />" : ">"}`,
+          );
+    });
+
+    /** @type {string[]} */
+    const missingTags = [];
+    if (!hasCanonical) missingTags.push(`    <link rel="canonical" href="${escaped}" />`);
+    if (!hasOgUrl) missingTags.push(`    <meta property="og:url" content="${escaped}" />`);
+    if (missingTags.length > 0) {
+      result = result.replace(
+        /([ \t]*)<\/head>/i,
+        (_match, indent) => `${missingTags.join("\n")}\n${indent}</head>`,
       );
+    }
   }
   return result;
 }

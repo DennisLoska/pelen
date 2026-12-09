@@ -1858,9 +1858,58 @@ async function verifySiteBuild() {
     throw new Error("site/dist/index.html must reference https://pelen.dev/");
   }
 
+  const gettingStartedHtml = await readFile(
+    join(repoRoot, "site/dist/getting-started/index.html"),
+    "utf8",
+  );
+  if (
+    !gettingStartedHtml.includes(
+      '<link rel="canonical" href="https://pelen.dev/getting-started" />',
+    ) ||
+    !gettingStartedHtml.includes(
+      '<meta property="og:url" content="https://pelen.dev/getting-started" />',
+    )
+  ) {
+    throw new Error(
+      "site/dist/getting-started/index.html must include route-specific canonical and og:url metadata",
+    );
+  }
+
   const notFoundHtml = await readFile(join(repoRoot, "site/dist/404.html"), "utf8");
-  if (!notFoundHtml.includes("noindex") || notFoundHtml.includes('rel="canonical"')) {
-    throw new Error('site/dist/404.html must include noindex and omit rel="canonical"');
+  if (
+    !notFoundHtml.includes("noindex") ||
+    notFoundHtml.includes('rel="canonical"') ||
+    notFoundHtml.includes('property="og:url"')
+  ) {
+    throw new Error(
+      'site/dist/404.html must include noindex and omit rel="canonical" and property="og:url"',
+    );
+  }
+
+  const headers = await readFile(join(repoRoot, "site/dist/_headers"), "utf8");
+  for (const requiredHeader of [
+    "X-Content-Type-Options: nosniff",
+    "Cache-Control: public, max-age=0, must-revalidate",
+    "! Cache-Control",
+    "Cache-Control: public, max-age=31536000, immutable",
+    "/*.md",
+  ]) {
+    if (!headers.includes(requiredHeader)) {
+      throw new Error(`site/dist/_headers is missing expected rule/header: ${requiredHeader}`);
+    }
+  }
+
+  const robotsTxt = await readFile(join(repoRoot, "site/dist/robots.txt"), "utf8");
+  if (!robotsTxt.includes("Sitemap: https://pelen.dev/sitemap.xml")) {
+    throw new Error("site/dist/robots.txt must reference Sitemap: https://pelen.dev/sitemap.xml");
+  }
+
+  const sitemapXml = await readFile(join(repoRoot, "site/dist/sitemap.xml"), "utf8");
+  if (
+    !sitemapXml.includes("<loc>https://pelen.dev/</loc>") ||
+    !sitemapXml.includes("<loc>https://pelen.dev/getting-started</loc>")
+  ) {
+    throw new Error("site/dist/sitemap.xml must include root and /getting-started <loc> entries");
   }
 
   console.log(`Site build check passed (${expectedSiteFiles.length} expected artifacts verified).`);

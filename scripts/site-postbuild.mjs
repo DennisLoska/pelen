@@ -12,6 +12,7 @@ import {
   buildRobotsTxt,
   buildSitemapXml,
   rewriteRouteHtml,
+  routeCanonicalUrl,
   siteRoutes,
 } from "./lib/site-docs.mjs";
 
@@ -20,16 +21,6 @@ const contentDir = resolve(repoRoot, "site/content");
 const generatedDir = resolve(repoRoot, "site/generated");
 const distDir = resolve(repoRoot, "site/dist");
 const siteUrl = process.env.PELEN_SITE_URL || DEFAULT_SITE_URL;
-
-/**
- * @param {string} baseUrl
- * @param {string} route
- */
-function routeCanonicalUrl(baseUrl, route) {
-  const origin = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
-  const clean = route.replace(/^\/+|\/+$/g, "");
-  return clean === "" ? origin : `${origin}${clean}`;
-}
 
 /**
  * @param {string} from

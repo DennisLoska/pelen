@@ -14,6 +14,7 @@ interface WorkflowDefaults {
 interface WorkflowStep {
   name?: string;
   id?: string;
+  if?: string;
   uses?: string;
   run?: string;
   "working-directory"?: string;
@@ -223,10 +224,25 @@ describe("release and documentation workflows", () => {
       Array.isArray(deployNeeds) ? deployNeeds.includes("build") : deployNeeds === "build",
       "expected deploy job to need build job",
     ).toBe(true);
-    expect(deployJob?.if).toContain("github.event_name != 'pull_request'");
-    expect(deployJob?.if).toContain("github.event.pull_request.head.repo.full_name == github.repository");
+    expect(deployJob?.if).toContain("github.event_name == 'push' && github.ref == 'refs/heads/main'");
+    expect(deployJob?.if).toContain(
+      "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'",
+    );
+    expect(deployJob?.if).toContain(
+      "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository",
+    );
+    expect(deployJob?.if).not.toContain("github.event_name != 'pull_request'");
     expect(deployJob?.permissions?.contents).toBe("read");
     expect(deployJob?.permissions?.deployments).toBe("write");
+
+    expect(typeof deployJob?.environment).toBe("object");
+    const deployEnv =
+      typeof deployJob?.environment === "object" ? deployJob.environment : undefined;
+    expect(deployEnv?.name).toContain("cloudflare-pages-preview");
+    expect(deployEnv?.name).toContain("cloudflare-pages");
+    expect(deployEnv?.url).toBe(
+      "${{ github.event_name != 'pull_request' && 'https://pelen.dev' || steps.deploy.outputs.deployment-url }}",
+    );
 
     const deploySteps = deployJob?.steps ?? [];
     expect(
@@ -245,12 +261,35 @@ describe("release and documentation workflows", () => {
           step.with?.path === "site/dist",
       ),
     );
+    const authIdx = deploySteps.findIndex((step) => step.id === "cloudflare_auth");
     const wranglerIdx = deploySteps.findIndex((step) =>
       Boolean(step.uses?.startsWith("cloudflare/wrangler-action@v4")),
     );
 
-    expect(downloadIdx, "expected actions/download-artifact downloading site-dist into site/dist").toBeGreaterThanOrEqual(0);
-    expect(wranglerIdx, "expected cloudflare/wrangler-action@v4 after download-artifact").toBeGreaterThan(downloadIdx);
+    expect(
+      downloadIdx,
+      "expected actions/download-artifact downloading site-dist into site/dist",
+    ).toBeGreaterThanOrEqual(0);
+    expect(authIdx, "expected cloudflare_auth preflight step after download-artifact").toBeGreaterThan(
+      downloadIdx,
+    );
+    expect(
+      wranglerIdx,
+      "expected cloudflare/wrangler-action@v4 after cloudflare_auth preflight step",
+    ).toBeGreaterThan(authIdx);
+
+    const authStep = deploySteps[authIdx];
+    expect(authStep?.env?.CLOUDFLARE_API_TOKEN).toContain("secrets.CLOUDFLARE_API_TOKEN");
+    expect(authStep?.env?.CLOUDFLARE_ACCOUNT_ID).toContain("secrets.CLOUDFLARE_ACCOUNT_ID");
+    expect(authStep?.env?.EVENT_NAME).toContain("github.event_name");
+    expect(authStep?.run).toContain("configured=true");
+    expect(authStep?.run).toContain("configured=false");
+    expect(authStep?.run).toContain("::notice::");
+    expect(authStep?.run).toContain("::error::");
+    expect(authStep?.run).toContain("pull_request");
+    expect(authStep?.run).toContain("exit 1");
+
+    expect(deploySteps[wranglerIdx]?.if).toBe("steps.cloudflare_auth.outputs.configured == 'true'");
 
     const wranglerWith = deploySteps[wranglerIdx]?.with;
     expect(String(wranglerWith?.apiToken ?? "")).toContain("secrets.CLOUDFLARE_API_TOKEN");

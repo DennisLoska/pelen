@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Marked, type Tokens } from "marked";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as siteDocs from "../../scripts/lib/site-docs.mjs";
 import {
   buildLlmsFull,
@@ -369,6 +369,7 @@ describe("site docs", () => {
     const viteConfig = readFileSync(resolve(repoRoot, "site/vite.config.ts"), "utf8");
     expect(viteConfig).not.toContain("/pelen/");
     expect(viteConfig).toMatch(/PELEN_BASE\s*\?\?\s*["']\/["']/);
+    expect(viteConfig).toContain('.replace(/\\/+$/, "")');
 
     const skillsDoc = readFileSync(resolve(repoRoot, "site/content/skills.md"), "utf8");
     expect(skillsDoc).toContain("https://pelen.dev/skills/pelen-ui.md");
@@ -389,6 +390,55 @@ describe("site docs", () => {
 
     const appSource = readFileSync(resolve(repoRoot, "site/src/app.tsx"), "utf8");
     expect(appSource).toContain("canonicalUrl");
+    expect(appSource).toContain("KNOWN_PATHS");
+    expect(appSource).toContain("KNOWN_PATHS.has(path)");
+    expect(appSource).toContain("/components/${entry.slug}");
+    expect(appSource).toContain('meta[name="robots"]');
+    expect(appSource).toContain("robotsMeta?.remove()");
+    expect(appSource).toContain("canonicalLink?.remove()");
+    expect(appSource).toContain("ogUrl?.remove()");
+    expect(appSource).toContain('"noindex"');
+  });
+
+  it("computes canonicalUrl, stripBase, and assetUrl at root / and with /pelen/ base", async () => {
+    vi.doMock("pelen/ui", () => ({ toast: () => undefined }));
+    try {
+      vi.resetModules();
+      vi.stubEnv("BASE_URL", "/");
+      vi.stubGlobal("__PELEN_SITE_URL__", "https://pelen.dev///");
+      const rootSite = await import("../../site/src/lib/site.js");
+      expect(rootSite.BASE_URL).toBe("/");
+      expect(rootSite.ROUTER_BASE).toBe("");
+      expect(rootSite.SITE_URL).toBe("https://pelen.dev");
+      expect(rootSite.canonicalUrl("/")).toBe("https://pelen.dev/");
+      expect(rootSite.canonicalUrl("/themes")).toBe("https://pelen.dev/themes");
+      expect(rootSite.canonicalUrl("/themes/")).toBe("https://pelen.dev/themes");
+      expect(rootSite.assetUrl("llms.txt")).toBe("/llms.txt");
+      expect(rootSite.assetUrl("/docs/eval.md")).toBe("/docs/eval.md");
+      expect(rootSite.stripBase("/")).toBe("/");
+      expect(rootSite.stripBase("/themes/")).toBe("/themes");
+      expect(rootSite.stripBase("/components/chat-sidebar/")).toBe("/components/chat-sidebar");
+
+      vi.resetModules();
+      vi.stubEnv("BASE_URL", "/pelen/");
+      vi.stubGlobal("__PELEN_SITE_URL__", "https://pelen.dev/");
+      const subpathSite = await import("../../site/src/lib/site.js");
+      expect(subpathSite.BASE_URL).toBe("/pelen/");
+      expect(subpathSite.ROUTER_BASE).toBe("/pelen");
+      expect(subpathSite.canonicalUrl("/")).toBe("https://pelen.dev/");
+      expect(subpathSite.canonicalUrl("/getting-started/")).toBe("https://pelen.dev/getting-started");
+      expect(subpathSite.assetUrl("llms.txt")).toBe("/pelen/llms.txt");
+      expect(subpathSite.assetUrl("/docs/eval.md")).toBe("/pelen/docs/eval.md");
+      expect(subpathSite.stripBase("/pelen")).toBe("/");
+      expect(subpathSite.stripBase("/pelen/")).toBe("/");
+      expect(subpathSite.stripBase("/pelen/themes/")).toBe("/themes");
+      expect(subpathSite.stripBase("/pelen-other")).toBe("/pelen-other");
+    } finally {
+      vi.doUnmock("pelen/ui");
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 
   it("builds Cloudflare Pages _headers, robots.txt, sitemap.xml, and route HTML metadata", () => {
@@ -396,6 +446,7 @@ describe("site docs", () => {
       buildCloudflareHeaders?: () => string;
       buildRobotsTxt?: (baseUrl: string) => string;
       buildSitemapXml?: (baseUrl: string, routes: string[]) => string;
+      routeCanonicalUrl?: (baseUrl: string, route: string) => string;
       rewriteRouteHtml?: (
         html: string,
         options: { canonicalUrl?: string; noindex?: boolean },
@@ -426,21 +477,58 @@ describe("site docs", () => {
     expect(rootHeaders).toContain("X-Frame-Options: DENY");
     expect(rootHeaders).toContain("Referrer-Policy: strict-origin-when-cross-origin");
     expect(rootHeaders.some((h) => h.startsWith("Permissions-Policy:"))).toBe(true);
+    expect(rootHeaders).toContain("Cache-Control: public, max-age=0, must-revalidate");
 
-    expect(blocks.get("/assets/*")).toContain("Cache-Control: public, max-age=31536000, immutable");
-    expect(blocks.get("/*.html")).toContain("Cache-Control: public, max-age=0, must-revalidate");
+    expect(blocks.has("/*.html")).toBe(false);
+    expect(blocks.has("/skills/*")).toBe(false);
+
+    const expectDetachedCacheControl = (path: string, expectedCacheControl: string) => {
+      const block = blocks.get(path) ?? [];
+      const detachIdx = block.indexOf("! Cache-Control");
+      const cacheIdx = block.indexOf(`Cache-Control: ${expectedCacheControl}`);
+      expect(detachIdx, `${path} must detach Cache-Control`).toBeGreaterThanOrEqual(0);
+      expect(
+        cacheIdx,
+        `${path} must set Cache-Control: ${expectedCacheControl} after ! Cache-Control`,
+      ).toBeGreaterThan(detachIdx);
+    };
+
+    expectDetachedCacheControl("/assets/*", "public, max-age=31536000, immutable");
+    expectDetachedCacheControl("/llms.txt", "public, max-age=3600");
+    expectDetachedCacheControl("/llms-full.txt", "public, max-age=3600");
+    expectDetachedCacheControl("/*.md", "public, max-age=3600");
+    expectDetachedCacheControl("/robots.txt", "public, max-age=3600");
+    expectDetachedCacheControl("/sitemap.xml", "public, max-age=3600");
+
     expect(blocks.get("/llms.txt")).toContain("Content-Type: text/plain; charset=utf-8");
     expect(blocks.get("/llms-full.txt")).toContain("Content-Type: text/plain; charset=utf-8");
     expect(blocks.get("/robots.txt")).toContain("Content-Type: text/plain; charset=utf-8");
     expect(blocks.get("/*.md")).toContain("Content-Type: text/markdown; charset=utf-8");
-    expect(blocks.has("/skills/*")).toBe(false);
     expect(blocks.get("/sitemap.xml")).toContain("Content-Type: application/xml; charset=utf-8");
+
+    expect(typeof helpers.routeCanonicalUrl).toBe("function");
+    expect(helpers.routeCanonicalUrl!("https://pelen.dev///", "/")).toBe("https://pelen.dev/");
+    expect(helpers.routeCanonicalUrl!("https://pelen.dev///", "/themes/")).toBe(
+      "https://pelen.dev/themes",
+    );
+
+    const multiSlashLlms = buildLlmsTxt({
+      baseUrl: "https://pelen.dev///",
+      docs: [{ slug: "getting-started", title: "Start", summary: "Install", markdown: "# Start" }],
+      components: [components[0]! as never],
+      skills: [{ name: "pelen-ui", description: "UI", content: "# UI" }],
+    });
+    expect(multiSlashLlms).toContain("https://pelen.dev/llms-full.txt");
+    expect(multiSlashLlms).toContain("https://pelen.dev/docs/getting-started.md");
+    expect(multiSlashLlms).toContain("https://pelen.dev/skills/pelen-ui.md");
+    expect(multiSlashLlms).not.toContain("https://pelen.dev//");
 
     expect(typeof helpers.buildRobotsTxt).toBe("function");
     const robots = helpers.buildRobotsTxt!("https://pelen.dev/");
     expect(robots).toContain("User-agent: *");
     expect(robots).toContain("Allow: /");
     expect(robots).toContain("Sitemap: https://pelen.dev/sitemap.xml");
+    expect(helpers.buildRobotsTxt!("https://pelen.dev///")).toBe(robots);
 
     expect(typeof helpers.buildSitemapXml).toBe("function");
     const sitemap = helpers.buildSitemapXml!("https://pelen.dev/", [
@@ -454,6 +542,13 @@ describe("site docs", () => {
     expect(sitemap).toContain("<loc>https://pelen.dev/getting-started</loc>");
     expect(sitemap).toContain("<loc>https://pelen.dev/components/chat-sidebar</loc>");
     expect(sitemap).toContain("</urlset>");
+    expect(
+      helpers.buildSitemapXml!("https://pelen.dev///", [
+        "/",
+        "/getting-started",
+        "/components/chat-sidebar",
+      ]),
+    ).toBe(sitemap);
 
     expect(typeof helpers.rewriteRouteHtml).toBe("function");
     const sampleHtml = [
@@ -475,5 +570,41 @@ describe("site docs", () => {
     expect(noindexHtml).not.toContain('rel="canonical"');
     expect(noindexHtml).not.toContain('property="og:url"');
     expect(noindexHtml).toContain('<meta name="robots" content="noindex" />');
+
+    const reversedRobotsHtml = [
+      "<!doctype html>",
+      "<html><head>",
+      '<meta content="noindex, nofollow" name="robots" />',
+      "</head><body></body></html>",
+    ].join("\n");
+    const reversedNoindex = helpers.rewriteRouteHtml!(reversedRobotsHtml, { noindex: true });
+    expect(reversedNoindex.match(/name=["']robots["']/gi)).toHaveLength(1);
+
+    const minimalHtml = "<!doctype html>\n<html>\n  <head>\n    <title>Test</title>\n  </head>\n  <body></body>\n</html>";
+    const inserted = helpers.rewriteRouteHtml!(minimalHtml, {
+      canonicalUrl: "https://pelen.dev/eval",
+    });
+    expect(inserted).toContain('<link rel="canonical" href="https://pelen.dev/eval" />');
+    expect(inserted).toContain('<meta property="og:url" content="https://pelen.dev/eval" />');
+    expect(inserted.indexOf('rel="canonical"')).toBeLessThan(inserted.indexOf("</head>"));
+    expect(inserted.indexOf('property="og:url"')).toBeLessThan(inserted.indexOf("</head>"));
+
+    const partialHtml =
+      '<!doctype html>\n<html>\n  <head>\n    <link rel="canonical" href="https://pelen.dev/" />\n  </head>\n  <body></body>\n</html>';
+    const partialRewritten = helpers.rewriteRouteHtml!(partialHtml, {
+      canonicalUrl: "https://pelen.dev/rpc",
+    });
+    expect(partialRewritten.match(/rel="canonical"/g)).toHaveLength(1);
+    expect(partialRewritten).toContain('<link rel="canonical" href="https://pelen.dev/rpc" />');
+    expect(partialRewritten).toContain('<meta property="og:url" content="https://pelen.dev/rpc" />');
+
+    const specialUrl = `https://pelen.dev/search?a=1&b="$&'$1"`;
+    const escapedSpecialUrl = "https://pelen.dev/search?a=1&amp;b=&quot;$&amp;&#39;$1&quot;";
+    const specialRewritten = helpers.rewriteRouteHtml!(sampleHtml, { canonicalUrl: specialUrl });
+    expect(specialRewritten).toContain(`<link rel="canonical" href="${escapedSpecialUrl}" />`);
+    expect(specialRewritten).toContain(`<meta property="og:url" content="${escapedSpecialUrl}" />`);
+    const specialInserted = helpers.rewriteRouteHtml!(minimalHtml, { canonicalUrl: specialUrl });
+    expect(specialInserted).toContain(`<link rel="canonical" href="${escapedSpecialUrl}" />`);
+    expect(specialInserted).toContain(`<meta property="og:url" content="${escapedSpecialUrl}" />`);
   });
 });
