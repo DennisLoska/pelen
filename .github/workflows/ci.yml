@@ -53,7 +53,8 @@ jobs:
 
       - name: Build docs site
         env:
-          PELEN_BASE: /pelen/
+          PELEN_BASE: /
+          PELEN_SITE_URL: https://pelen.dev/
         run: npm run site:build
 
   bun:

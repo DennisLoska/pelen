@@ -20,7 +20,14 @@ import {
   type ShellLink,
 } from "@pelen/kit/ui";
 import { createEffect, type ParentProps } from "solid-js";
-import { GITHUB_URL, PELEN_VERSION, ROUTER_BASE, assetUrl, stripBase } from "./lib/site";
+import {
+  GITHUB_URL,
+  PELEN_VERSION,
+  ROUTER_BASE,
+  assetUrl,
+  canonicalUrl,
+  stripBase,
+} from "./lib/site";
 import { CATEGORIES, components } from "./registry/content";
 import { Agents } from "./routes/agents";
 import { Ai } from "./routes/ai";
@@ -71,14 +78,68 @@ const nav: NavSection[] = [
   })),
 ];
 
+const KNOWN_PATHS = new Set<string>([
+  "/",
+  "/getting-started",
+  "/themes",
+  "/icons",
+  "/ai",
+  "/agents",
+  "/chat",
+  "/system",
+  "/eval",
+  "/rpc",
+  "/components",
+  "/skills",
+  ...components.map((entry) => `/components/${entry.slug}`),
+]);
+
 function Layout(props: ParentProps) {
   const location = useLocation();
   createEffect(() => {
     const path = stripBase(location.pathname);
-    document.title =
-      path === "/"
+    const isKnown = KNOWN_PATHS.has(path);
+    document.title = !isKnown
+      ? "Not found · pelen"
+      : path === "/"
         ? "pelen · full-stack AI kit"
         : path.split("/").filter(Boolean).pop() + " · pelen";
+
+    const canonicalLink = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    const ogUrl = document.head.querySelector<HTMLMetaElement>('meta[property="og:url"]');
+    const robotsMeta = document.head.querySelector<HTMLMetaElement>('meta[name="robots"]');
+
+    if (isKnown) {
+      robotsMeta?.remove();
+      const canonical = canonicalUrl(path);
+      if (canonicalLink) {
+        canonicalLink.href = canonical;
+      } else {
+        const link = document.createElement("link");
+        link.rel = "canonical";
+        link.href = canonical;
+        document.head.append(link);
+      }
+      if (ogUrl) {
+        ogUrl.content = canonical;
+      } else {
+        const meta = document.createElement("meta");
+        meta.setAttribute("property", "og:url");
+        meta.content = canonical;
+        document.head.append(meta);
+      }
+    } else {
+      canonicalLink?.remove();
+      ogUrl?.remove();
+      if (robotsMeta) {
+        robotsMeta.content = "noindex";
+      } else {
+        const meta = document.createElement("meta");
+        meta.name = "robots";
+        meta.content = "noindex";
+        document.head.append(meta);
+      }
+    }
     if (!location.hash) window.scrollTo(0, 0);
   });
   return (

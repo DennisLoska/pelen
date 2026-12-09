@@ -54,11 +54,15 @@ const rawDocsDevServer: Plugin = {
   },
 };
 
+const base = (process.env.PELEN_BASE ?? "/") || "/";
+const siteUrl = (process.env.PELEN_SITE_URL || "https://pelen.dev/").replace(/\/+$/, "") + "/";
+
 export default defineConfig({
   root: siteDir,
-  base: process.env.PELEN_BASE ?? "/pelen/",
+  base,
   define: {
     __PELEN_VERSION__: JSON.stringify(pkg.version),
+    __PELEN_SITE_URL__: JSON.stringify(siteUrl),
   },
   plugins: [solid(), tailwindcss(), prepaint, rawDocsDevServer],
   resolve: {

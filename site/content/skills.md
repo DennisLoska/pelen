@@ -29,8 +29,8 @@ Use `.claude/skills/` for Claude Code or whatever directory your agent reads.
 Every skill is also published as a raw Markdown file, plus a combined bundle:
 
 ```bash
-curl -O https://dennisloska.github.io/pelen/skills/pelen-ui.md
-curl -O https://dennisloska.github.io/pelen/skills/pelen-skills.md
+curl -O https://pelen.dev/skills/pelen-ui.md
+curl -O https://pelen.dev/skills/pelen-skills.md
 ```
 
 ## Programmatic access

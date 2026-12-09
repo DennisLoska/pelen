@@ -1,9 +1,12 @@
 // @ts-check
-// Pure helpers behind the GitHub Pages docs site build:
+// Pure helpers behind the docs site build:
 //   - extractApi: reads public `@pelen/kit/ui` props interfaces via the TypeScript compiler API.
-//   - siteRoutes: lists every SPA route that needs a static `index.html` copy.
+//   - siteRoutes: lists every SPA route that needs a static HTML copy (`index.html` for `/`, `<route>.html` otherwise).
 //   - buildLlmsTxt / buildLlmsFull / renderComponentMarkdown: LLM-friendly Markdown output.
-import { relative, resolve, sep } from "node:path";
+//   - buildCloudflareHeaders / buildRobotsTxt / buildSitemapXml / rewriteRouteHtml: Cloudflare Pages & SEO output.
+//   - routeHtmlFile / writeRouteHtmlFiles: flat `<route>.html` emission for Cloudflare Pages.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, relative, resolve, sep } from "node:path";
 import ts from "typescript";
 
 /** @typedef {import("./site-docs.d.mts").ApiProp} ApiProp */
@@ -134,7 +137,19 @@ export function siteRoutes(components) {
  * @param {string} baseUrl
  */
 function withTrailingSlash(baseUrl) {
-  return baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
+  return `${baseUrl.replace(/\/+$/, "")}/`;
+}
+
+/**
+ * Resolves the canonical URL for a site route against `baseUrl`.
+ * @param {string} baseUrl
+ * @param {string} route
+ * @returns {string}
+ */
+export function routeCanonicalUrl(baseUrl, route) {
+  const origin = withTrailingSlash(baseUrl);
+  const clean = route.replace(/^\/+|\/+$/g, "");
+  return clean === "" ? origin : `${origin}${clean}`;
 }
 
 /**
@@ -302,4 +317,207 @@ export function renderComponentMarkdown(entry, api) {
   }
   lines.push("");
   return lines.join("\n");
+}
+
+/**
+ * Escapes XML special characters for sitemap `<loc>` text nodes.
+ * @param {string} value
+ */
+function escapeXml(value) {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+/**
+ * Escapes HTML special characters for double-quoted attribute values.
+ * @param {string} value
+ */
+function escapeHtmlAttr(value) {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
+ * Builds Cloudflare Pages `_headers` rules for security headers, caching, and content types.
+ * @returns {string}
+ */
+export function buildCloudflareHeaders() {
+  return [
+    "/*",
+    "  X-Content-Type-Options: nosniff",
+    "  X-Frame-Options: DENY",
+    "  Referrer-Policy: strict-origin-when-cross-origin",
+    "  Permissions-Policy: camera=(), geolocation=(), microphone=()",
+    "  Cache-Control: public, max-age=0, must-revalidate",
+    "",
+    "/assets/*",
+    "  ! Cache-Control",
+    "  Cache-Control: public, max-age=31536000, immutable",
+    "",
+    "/llms.txt",
+    "  Content-Type: text/plain; charset=utf-8",
+    "  ! Cache-Control",
+    "  Cache-Control: public, max-age=3600",
+    "",
+    "/llms-full.txt",
+    "  Content-Type: text/plain; charset=utf-8",
+    "  ! Cache-Control",
+    "  Cache-Control: public, max-age=3600",
+    "",
+    "/*.md",
+    "  Content-Type: text/markdown; charset=utf-8",
+    "  ! Cache-Control",
+    "  Cache-Control: public, max-age=3600",
+    "",
+    "/robots.txt",
+    "  Content-Type: text/plain; charset=utf-8",
+    "  ! Cache-Control",
+    "  Cache-Control: public, max-age=3600",
+    "",
+    "/sitemap.xml",
+    "  Content-Type: application/xml; charset=utf-8",
+    "  ! Cache-Control",
+    "  Cache-Control: public, max-age=3600",
+    "",
+  ].join("\n");
+}
+
+/**
+ * Builds `robots.txt` pointing crawlers to the site's `sitemap.xml`.
+ * @param {string} baseUrl
+ * @returns {string}
+ */
+export function buildRobotsTxt(baseUrl) {
+  return `User-agent: *\nAllow: /\n\nSitemap: ${joinUrl(baseUrl, "sitemap.xml")}\n`;
+}
+
+/**
+ * Builds a UTF-8 XML sitemap for all static SPA routes.
+ * @param {string} baseUrl
+ * @param {string[]} routes
+ * @returns {string}
+ */
+export function buildSitemapXml(baseUrl, routes) {
+  const entries = routes.map(
+    (route) => `  <url><loc>${escapeXml(routeCanonicalUrl(baseUrl, route))}</loc></url>`,
+  );
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...entries,
+    "</urlset>",
+    "",
+  ].join("\n");
+}
+
+const CANONICAL_LINK_RE = /<link\b[^>]*\brel=["']canonical["'][^>]*>/gi;
+const OG_URL_META_RE = /<meta\b[^>]*\bproperty=["']og:url["'][^>]*>/gi;
+const ROBOTS_META_RE = /<meta\b[^>]*\bname=["']robots["'][^>]*>/i;
+const ROBOTS_NOINDEX_RE =
+  /<meta\b(?=[^>]*\bname=["']robots["'])(?=[^>]*\bcontent=["'][^"']*\bnoindex\b[^"']*["'])[^>]*>/i;
+
+/**
+ * Rewrites canonical / Open Graph URL metadata or marks a route `noindex` in built HTML.
+ * @param {string} html
+ * @param {{ canonicalUrl?: string; noindex?: boolean }} [options]
+ * @returns {string}
+ */
+export function rewriteRouteHtml(html, options = {}) {
+  let result = html;
+  if (options.noindex) {
+    result = result
+      .replace(/[ \t]*<link\b[^>]*\brel=["']canonical["'][^>]*>[ \t]*\r?\n?/gi, "")
+      .replace(/[ \t]*<meta\b[^>]*\bproperty=["']og:url["'][^>]*>[ \t]*\r?\n?/gi, "");
+    if (!ROBOTS_NOINDEX_RE.test(result)) {
+      if (ROBOTS_META_RE.test(result)) {
+        result = result.replace(ROBOTS_META_RE, () => '<meta name="robots" content="noindex" />');
+      } else {
+        result = result.replace(
+          /([ \t]*)<\/head>/i,
+          (_match, indent) => `    <meta name="robots" content="noindex" />\n${indent}</head>`,
+        );
+      }
+    }
+    return result;
+  }
+
+  if (options.canonicalUrl) {
+    const escaped = escapeHtmlAttr(options.canonicalUrl);
+    let hasCanonical = false;
+    result = result.replace(CANONICAL_LINK_RE, (tag) => {
+      hasCanonical = true;
+      return /\bhref=["'][^"']*["']/i.test(tag)
+        ? tag.replace(/\bhref=["'][^"']*["']/i, () => `href="${escaped}"`)
+        : tag.replace(/\/?>$/, (end) => ` href="${escaped}"${end.startsWith("/") ? " />" : ">"}`);
+    });
+
+    let hasOgUrl = false;
+    result = result.replace(OG_URL_META_RE, (tag) => {
+      hasOgUrl = true;
+      return /\bcontent=["'][^"']*["']/i.test(tag)
+        ? tag.replace(/\bcontent=["'][^"']*["']/i, () => `content="${escaped}"`)
+        : tag.replace(
+            /\/?>$/,
+            (end) => ` content="${escaped}"${end.startsWith("/") ? " />" : ">"}`,
+          );
+    });
+
+    /** @type {string[]} */
+    const missingTags = [];
+    if (!hasCanonical) missingTags.push(`    <link rel="canonical" href="${escaped}" />`);
+    if (!hasOgUrl) missingTags.push(`    <meta property="og:url" content="${escaped}" />`);
+    if (missingTags.length > 0) {
+      result = result.replace(
+        /([ \t]*)<\/head>/i,
+        (_match, indent) => `${missingTags.join("\n")}\n${indent}</head>`,
+      );
+    }
+  }
+  return result;
+}
+
+/**
+ * Maps a site route to its flat Cloudflare Pages HTML file, relative to the dist directory.
+ * Cloudflare Pages serves `<route>.html` at the slashless `/<route>` (matching canonical, og:url, and
+ * sitemap URLs), whereas `<route>/index.html` is only served at `/<route>/` behind a 308 redirect.
+ * @param {string} route
+ * @returns {string}
+ */
+export function routeHtmlFile(route) {
+  const trimmed = route.replace(/^\/+|\/+$/g, "");
+  return trimmed === "" ? "index.html" : `${trimmed}.html`;
+}
+
+/**
+ * Writes `index.html` (root canonical), one flat `<route>.html` copy per non-root route with
+ * route-specific canonical metadata, and a `noindex` `404.html`, all derived from `baseHtml`.
+ * @param {{ distDir: string; baseHtml: string; siteUrl: string; routes: string[] }} options
+ * @returns {string[]} written files relative to `distDir`, in route order followed by `404.html`
+ */
+export function writeRouteHtmlFiles({ distDir, baseHtml, siteUrl, routes }) {
+  /** @type {string[]} */
+  const written = [];
+  /**
+   * @param {string} file
+   * @param {string} html
+   */
+  const write = (file, html) => {
+    const target = resolve(distDir, file);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, html);
+    written.push(file);
+  };
+  for (const route of routes) {
+    write(routeHtmlFile(route), rewriteRouteHtml(baseHtml, { canonicalUrl: routeCanonicalUrl(siteUrl, route) }));
+  }
+  write("404.html", rewriteRouteHtml(baseHtml, { noindex: true }));
+  return written;
 }

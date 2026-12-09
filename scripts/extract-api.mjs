@@ -17,7 +17,7 @@ import {
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const contentDir = resolve(repoRoot, "site/content");
 const generatedDir = resolve(repoRoot, "site/generated");
-const DEFAULT_SITE_URL = "https://dennisloska.github.io/pelen/";
+export const DEFAULT_SITE_URL = "https://pelen.dev/";
 
 /** Fixed docs page order for llms.txt; any other `*.md` file follows alphabetically. */
 const DOC_ORDER = [
@@ -98,7 +98,7 @@ export async function main() {
     process.exit(1);
   }
 
-  const baseUrl = process.env.PELEN_SITE_URL ?? DEFAULT_SITE_URL;
+  const baseUrl = process.env.PELEN_SITE_URL || DEFAULT_SITE_URL;
   const components = readComponents();
   const docs = readDocs();
   const skills = await readSkills();

@@ -1819,17 +1819,23 @@ async function verifySolidConsumer(consumerDir, tarballPath, pkg) {
 async function verifySiteBuild() {
   runNpm(["run", "site:build"], {
     cwd: repoRoot,
-    env: { ...process.env, PELEN_BASE: "/pelen/" },
+    env: { ...process.env, PELEN_BASE: "/", PELEN_SITE_URL: "https://pelen.dev/" },
   });
 
   const expectedSiteFiles = [
+    "site/dist/index.html",
+    "site/dist/_headers",
+    "site/dist/robots.txt",
+    "site/dist/sitemap.xml",
     "site/dist/llms.txt",
     "site/dist/llms-full.txt",
     "site/dist/404.html",
-    "site/dist/getting-started/index.html",
-    "site/dist/eval/index.html",
-    "site/dist/components/chat-sidebar/index.html",
-    "site/dist/components/eval-lab/index.html",
+    "site/dist/getting-started.html",
+    "site/dist/eval.html",
+    "site/dist/components/chat-sidebar.html",
+    "site/dist/components/eval-lab.html",
+    "site/dist/components.html",
+    "site/dist/skills.html",
     ...SKILL_NAMES.map((name) => `site/dist/skills/${name}.md`),
     "site/dist/skills/pelen-skills.md",
   ];
@@ -1840,6 +1846,87 @@ async function verifySiteBuild() {
       throw new Error(`Site build is missing expected output file: ${relPath}`);
     }
   }
+
+  // Cloudflare Pages only serves `<route>/index.html` at `/<route>/` (308 from the slashless URL),
+  // so route copies must be flat `<route>.html` files that match canonical/sitemap URLs.
+  for (const relPath of [
+    "site/dist/getting-started/index.html",
+    "site/dist/components/index.html",
+    "site/dist/components/chat-sidebar/index.html",
+    "site/dist/skills/index.html",
+  ]) {
+    if (existsSync(join(repoRoot, relPath))) {
+      throw new Error(`Site build must not emit directory route copy ${relPath}; use flat <route>.html`);
+    }
+  }
+
+  const llmsTxt = await readFile(join(repoRoot, "site/dist/llms.txt"), "utf8");
+  if (!llmsTxt.includes("https://pelen.dev/")) {
+    throw new Error("site/dist/llms.txt must reference https://pelen.dev/");
+  }
+
+  const indexHtml = await readFile(join(repoRoot, "site/dist/index.html"), "utf8");
+  if (!indexHtml.includes("/assets/") || indexHtml.includes("/pelen/assets/")) {
+    throw new Error("site/dist/index.html must reference /assets/ (not /pelen/assets/)");
+  }
+  if (!indexHtml.includes("https://pelen.dev/")) {
+    throw new Error("site/dist/index.html must reference https://pelen.dev/");
+  }
+
+  const gettingStartedHtml = await readFile(
+    join(repoRoot, "site/dist/getting-started.html"),
+    "utf8",
+  );
+  if (
+    !gettingStartedHtml.includes(
+      '<link rel="canonical" href="https://pelen.dev/getting-started" />',
+    ) ||
+    !gettingStartedHtml.includes(
+      '<meta property="og:url" content="https://pelen.dev/getting-started" />',
+    )
+  ) {
+    throw new Error(
+      "site/dist/getting-started.html must include route-specific canonical and og:url metadata",
+    );
+  }
+
+  const notFoundHtml = await readFile(join(repoRoot, "site/dist/404.html"), "utf8");
+  if (
+    !notFoundHtml.includes("noindex") ||
+    notFoundHtml.includes('rel="canonical"') ||
+    notFoundHtml.includes('property="og:url"')
+  ) {
+    throw new Error(
+      'site/dist/404.html must include noindex and omit rel="canonical" and property="og:url"',
+    );
+  }
+
+  const headers = await readFile(join(repoRoot, "site/dist/_headers"), "utf8");
+  for (const requiredHeader of [
+    "X-Content-Type-Options: nosniff",
+    "Cache-Control: public, max-age=0, must-revalidate",
+    "! Cache-Control",
+    "Cache-Control: public, max-age=31536000, immutable",
+    "/*.md",
+  ]) {
+    if (!headers.includes(requiredHeader)) {
+      throw new Error(`site/dist/_headers is missing expected rule/header: ${requiredHeader}`);
+    }
+  }
+
+  const robotsTxt = await readFile(join(repoRoot, "site/dist/robots.txt"), "utf8");
+  if (!robotsTxt.includes("Sitemap: https://pelen.dev/sitemap.xml")) {
+    throw new Error("site/dist/robots.txt must reference Sitemap: https://pelen.dev/sitemap.xml");
+  }
+
+  const sitemapXml = await readFile(join(repoRoot, "site/dist/sitemap.xml"), "utf8");
+  if (
+    !sitemapXml.includes("<loc>https://pelen.dev/</loc>") ||
+    !sitemapXml.includes("<loc>https://pelen.dev/getting-started</loc>")
+  ) {
+    throw new Error("site/dist/sitemap.xml must include root and /getting-started <loc> entries");
+  }
+
   console.log(`Site build check passed (${expectedSiteFiles.length} expected artifacts verified).`);
 }
 
