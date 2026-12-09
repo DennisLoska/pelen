@@ -128,6 +128,7 @@
     "version": "node scripts/sync-version.mjs && git add src/ai/providers/opencode-go.ts demo/package-lock.json",
     "site:dev": "node scripts/extract-api.mjs && vite site",
     "site:build": "node scripts/extract-api.mjs && vite build site && node scripts/site-postbuild.mjs",
+    "site:deploy": "node scripts/deploy-site.mjs",
     "prepublishOnly": "npm run version:check && npm run typecheck && npm run lint && npm run test && npm run build && npm run verify:package",
     "demo": "npm run build && npm --prefix demo install && npm --prefix demo run dev"
   },

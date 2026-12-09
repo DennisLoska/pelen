@@ -401,7 +401,7 @@ describe("site docs", () => {
   });
 
   it("computes canonicalUrl, stripBase, and assetUrl at root / and with /pelen/ base", async () => {
-    vi.doMock("pelen/ui", () => ({ toast: () => undefined }));
+    vi.doMock("@pelen/kit/ui", () => ({ toast: () => undefined }));
     try {
       vi.resetModules();
       vi.stubEnv("BASE_URL", "/");
@@ -434,7 +434,7 @@ describe("site docs", () => {
       expect(subpathSite.stripBase("/pelen/themes/")).toBe("/themes");
       expect(subpathSite.stripBase("/pelen-other")).toBe("/pelen-other");
     } finally {
-      vi.doUnmock("pelen/ui");
+      vi.doUnmock("@pelen/kit/ui");
       vi.unstubAllEnvs();
       vi.unstubAllGlobals();
       vi.resetModules();
@@ -606,5 +606,30 @@ describe("site docs", () => {
     const specialInserted = helpers.rewriteRouteHtml!(minimalHtml, { canonicalUrl: specialUrl });
     expect(specialInserted).toContain(`<link rel="canonical" href="${escapedSpecialUrl}" />`);
     expect(specialInserted).toContain(`<meta property="og:url" content="${escapedSpecialUrl}" />`);
+  });
+
+  it("keeps KNOWN_PATHS and static <Route> declarations in site/src/app.tsx in parity with siteRoutes(components)", () => {
+    const appSource = readFileSync(resolve(repoRoot, "site/src/app.tsx"), "utf8");
+
+    const knownPathsBlock = appSource.match(/const\s+KNOWN_PATHS\s*=\s*new\s+Set(?:<[^>]+>)?\(\s*\[([\s\S]*?)\]\s*\)/);
+    expect(knownPathsBlock, "expected KNOWN_PATHS Set declaration in site/src/app.tsx").not.toBeNull();
+
+    const knownStaticPaths = Array.from(
+      knownPathsBlock![1]!.matchAll(/["'](\/[^"']*)["']/g),
+      (match) => match[1]!,
+    );
+    expect(knownPathsBlock![1]).toMatch(/\.\.\.components\.map\(\s*\(\s*\w+\s*\)\s*=>\s*`\/components\/\$\{\w+\.slug\}`\s*\)/);
+
+    const routeStaticPaths = Array.from(
+      appSource.matchAll(/<Route\s+path=["'](\/[^"':*]*)["']/g),
+      (match) => match[1]!,
+    );
+    expect(appSource).toMatch(/<Route\s+path=["']\/components\/:slug["']/);
+
+    const componentPaths = components.map((component) => `/components/${component.slug}`);
+    const expectedRoutes = siteRoutes(components as never);
+
+    expect([...knownStaticPaths, ...componentPaths]).toEqual(expectedRoutes);
+    expect([...routeStaticPaths, ...componentPaths]).toEqual(expectedRoutes);
   });
 });

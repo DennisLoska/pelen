@@ -49,9 +49,13 @@ interface WorkflowFile {
   on?: {
     push?: {
       branches?: string[];
+      paths?: string[];
       tags?: string[];
     };
-    pull_request?: unknown;
+    pull_request?: {
+      branches?: string[];
+      paths?: string[];
+    };
     workflow_dispatch?: unknown;
   };
   permissions?: Record<string, string>;
@@ -159,11 +163,25 @@ describe("release and documentation workflows", () => {
     expect(demoBuildIdx, "expected demo build after demo test").toBeGreaterThan(demoTestIdx);
   });
 
-  it("builds and deploys Cloudflare Pages from main and non-fork PRs with least-privilege permissions", () => {
+  it("builds on site-affecting PRs/pushes and deploys Cloudflare Pages strictly from main with zero PR secret access", () => {
     const pages = readWorkflow(".github/workflows/pages.yml");
+    const expectedPaths = [
+      "site/**",
+      "skills/**",
+      "src/**",
+      "scripts/extract-api.mjs",
+      "scripts/site-postbuild.mjs",
+      "scripts/lib/site-docs.*",
+      "scripts/deploy-site.mjs",
+      "package.json",
+      "package-lock.json",
+      ".github/workflows/pages.yml",
+    ];
 
     expect(pages.on?.push?.branches).toEqual(["main"]);
-    expect(pages.on).toHaveProperty("pull_request");
+    expect(pages.on?.push?.paths).toEqual(expectedPaths);
+    expect(pages.on?.pull_request?.branches).toEqual(["main"]);
+    expect(pages.on?.pull_request?.paths).toEqual(expectedPaths);
     expect(pages.on).toHaveProperty("workflow_dispatch");
 
     expect(pages.permissions?.contents).toBe("read");
@@ -171,13 +189,12 @@ describe("release and documentation workflows", () => {
     expect(pages.permissions?.pages).toBeUndefined();
     expect(pages.permissions?.["id-token"]).toBeUndefined();
 
-    expect(pages.concurrency?.group).toContain("cloudflare-pages-");
-    const cancelInProgress = pages.concurrency?.["cancel-in-progress"];
-    expect(
-      (typeof cancelInProgress === "string" && cancelInProgress.includes("pull_request")) ||
-        (cancelInProgress === false && (pages.concurrency?.group ?? "").includes("github.ref")),
-      "expected concurrency cancel-in-progress true only on pull_request or false with per-ref group",
-    ).toBe(true);
+    expect(pages.concurrency?.group).toBe(
+      "cloudflare-pages-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'production' }}",
+    );
+    expect(pages.concurrency?.["cancel-in-progress"]).toBe(
+      "${{ github.event_name == 'pull_request' }}",
+    );
 
     const buildJob = pages.jobs?.build;
     expect(buildJob, "expected a build job").toBeDefined();
@@ -186,6 +203,10 @@ describe("release and documentation workflows", () => {
     expect(buildJob?.permissions?.["id-token"]).toBeUndefined();
 
     const buildSteps = buildJob?.steps ?? [];
+    expect(
+      JSON.stringify(buildSteps),
+      "build job must not reference secrets",
+    ).not.toContain("secrets.");
     const checkoutStep = buildSteps.find((step) => step.uses?.startsWith("actions/checkout"));
     expect(checkoutStep?.with?.["persist-credentials"]).toBe(false);
 
@@ -202,7 +223,8 @@ describe("release and documentation workflows", () => {
         step.uses?.startsWith("actions/upload-artifact") &&
           step.with?.name === "site-dist" &&
           step.with?.path === "site/dist" &&
-          step.with?.["if-no-files-found"] === "error",
+          step.with?.["if-no-files-found"] === "error" &&
+          step.with?.["retention-days"] === 1,
       ),
     );
 
@@ -224,25 +246,17 @@ describe("release and documentation workflows", () => {
       Array.isArray(deployNeeds) ? deployNeeds.includes("build") : deployNeeds === "build",
       "expected deploy job to need build job",
     ).toBe(true);
-    expect(deployJob?.if).toContain("github.event_name == 'push' && github.ref == 'refs/heads/main'");
-    expect(deployJob?.if).toContain(
-      "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'",
+    expect(deployJob?.if).toBe(
+      "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'",
     );
-    expect(deployJob?.if).toContain(
-      "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository",
-    );
-    expect(deployJob?.if).not.toContain("github.event_name != 'pull_request'");
+    expect(deployJob?.if).not.toContain("pull_request");
     expect(deployJob?.permissions?.contents).toBe("read");
     expect(deployJob?.permissions?.deployments).toBe("write");
 
-    expect(typeof deployJob?.environment).toBe("object");
-    const deployEnv =
-      typeof deployJob?.environment === "object" ? deployJob.environment : undefined;
-    expect(deployEnv?.name).toContain("cloudflare-pages-preview");
-    expect(deployEnv?.name).toContain("cloudflare-pages");
-    expect(deployEnv?.url).toBe(
-      "${{ github.event_name != 'pull_request' && 'https://pelen.dev' || steps.deploy.outputs.deployment-url }}",
-    );
+    expect(deployJob?.environment).toEqual({
+      name: "cloudflare-pages",
+      url: "https://pelen.dev",
+    });
 
     const deploySteps = deployJob?.steps ?? [];
     expect(
@@ -281,12 +295,10 @@ describe("release and documentation workflows", () => {
     const authStep = deploySteps[authIdx];
     expect(authStep?.env?.CLOUDFLARE_API_TOKEN).toContain("secrets.CLOUDFLARE_API_TOKEN");
     expect(authStep?.env?.CLOUDFLARE_ACCOUNT_ID).toContain("secrets.CLOUDFLARE_ACCOUNT_ID");
-    expect(authStep?.env?.EVENT_NAME).toContain("github.event_name");
     expect(authStep?.run).toContain("configured=true");
-    expect(authStep?.run).toContain("configured=false");
-    expect(authStep?.run).toContain("::notice::");
-    expect(authStep?.run).toContain("::error::");
-    expect(authStep?.run).toContain("pull_request");
+    expect(authStep?.run).toContain(
+      "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID in the cloudflare-pages environment.",
+    );
     expect(authStep?.run).toContain("exit 1");
 
     expect(deploySteps[wranglerIdx]?.if).toBe("steps.cloudflare_auth.outputs.configured == 'true'");
@@ -297,21 +309,23 @@ describe("release and documentation workflows", () => {
     expect(String(wranglerWith?.gitHubToken ?? "")).toContain("secrets.GITHUB_TOKEN");
 
     const command = String(wranglerWith?.command ?? "");
-    expect(command).toContain("pages deploy site/dist");
-    expect(command).toContain("--project-name=");
-    expect(command).toContain("--commit-hash=${{ github.sha }}");
-    expect(command).toContain("--commit-dirty=true");
-    expect(command).toContain("main");
-    expect(command).toContain("format('pr-{0}', github.event.pull_request.number)");
+    expect(command).toBe(
+      "pages deploy site/dist --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT || 'pelen' }} --branch=main --commit-hash=${{ github.sha }} --commit-dirty=true",
+    );
     expect(command).not.toContain("github.head_ref");
   });
 
-  it("keeps verify-package.mjs completely shell-free and avoids stale-cache --prefer-offline installs", () => {
-    const script = readRepoFile("scripts/verify-package.mjs");
+  it("keeps verify-package.mjs and deploy-site.mjs completely shell-free and avoids stale-cache --prefer-offline installs", () => {
+    const verifyScript = readRepoFile("scripts/verify-package.mjs");
 
-    expect(script).not.toMatch(/\bshell\s*:/);
-    expect(script).not.toContain(".cmd");
-    expect(script).not.toContain("--prefer-offline");
+    expect(verifyScript).not.toMatch(/\bshell\s*:/);
+    expect(verifyScript).not.toContain(".cmd");
+    expect(verifyScript).not.toContain("--prefer-offline");
+
+    const deployScript = readRepoFile("scripts/deploy-site.mjs");
+
+    expect(deployScript).not.toMatch(/\bshell\s*:/);
+    expect(deployScript).not.toContain(".cmd");
   });
 
   it("packages and publishes npm and GitHub release assets with split least-privilege build and publish jobs", () => {
@@ -535,6 +549,7 @@ describe("release and documentation workflows", () => {
       "https://img.shields.io/npm/v/@pelen/kit",
       "https://www.npmjs.com/package/@pelen/kit",
       "THEME_INLINE_SCRIPT",
+      "npm run site:deploy",
       "npm run demo",
       "https://pelen.dev",
       "authorize",

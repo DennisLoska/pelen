@@ -47,4 +47,5 @@
 - `npm run build` — Build `dist/` (`ai`, `themes`, `chat`, `system`, `eval`, `rpc`, `ui`, `skills`)
 - `npm run verify:package` — Pack tarball and verify server-only (Node/Bun), React/plain, and Solid/TW4 consumers
 - `npm run site:build` — Build the Cloudflare Pages docs site for `pelen.dev` (including `llms.txt`, `llms-full.txt`, and skill downloads)
+- `npm run site:deploy` — Build and deploy `site/dist` to Cloudflare Pages via Wrangler CLI (`--dry-run`, `--production`, `--skip-build`)
 - `npm run demo` — Run the local evaluation baseline (`demo/` with its own `demo/package.json`)

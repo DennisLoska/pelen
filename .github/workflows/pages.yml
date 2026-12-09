@@ -4,9 +4,31 @@ on:
   push:
     branches:
       - main
+    paths:
+      - "site/**"
+      - "skills/**"
+      - "src/**"
+      - "scripts/extract-api.mjs"
+      - "scripts/site-postbuild.mjs"
+      - "scripts/lib/site-docs.*"
+      - "scripts/deploy-site.mjs"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/pages.yml"
   pull_request:
     branches:
       - main
+    paths:
+      - "site/**"
+      - "skills/**"
+      - "src/**"
+      - "scripts/extract-api.mjs"
+      - "scripts/site-postbuild.mjs"
+      - "scripts/lib/site-docs.*"
+      - "scripts/deploy-site.mjs"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/pages.yml"
   workflow_dispatch: {}
 
 permissions:
@@ -55,14 +77,14 @@ jobs:
   deploy:
     name: Deploy site
     needs: build
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       deployments: write
     environment:
-      name: ${{ github.event_name == 'pull_request' && 'cloudflare-pages-preview' || 'cloudflare-pages' }}
-      url: ${{ github.event_name != 'pull_request' && 'https://pelen.dev' || steps.deploy.outputs.deployment-url }}
+      name: cloudflare-pages
+      url: https://pelen.dev
     steps:
       - name: Download site artifact
         uses: actions/download-artifact@v4
@@ -75,15 +97,11 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          EVENT_NAME: ${{ github.event_name }}
         run: |
           if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
-          elif [ "$EVENT_NAME" = "pull_request" ]; then
-            echo "::notice::Skipping Cloudflare Pages preview deployment because CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not configured."
-            echo "configured=false" >> "$GITHUB_OUTPUT"
           else
-            echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID for Cloudflare Pages production deployment."
+            echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID in the cloudflare-pages environment."
             exit 1
           fi
 
@@ -95,4 +113,4 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           gitHubToken: ${{ secrets.GITHUB_TOKEN }}
-          command: pages deploy site/dist --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT || 'pelen' }} --branch=${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'main' }} --commit-hash=${{ github.sha }} --commit-dirty=true
+          command: pages deploy site/dist --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT || 'pelen' }} --branch=main --commit-hash=${{ github.sha }} --commit-dirty=true

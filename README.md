@@ -278,6 +278,7 @@ npm run test           # Build + full Vitest suite (node + jsdom/Solid projects)
 npm run build          # Build dist/ (ai, themes, chat, system, eval, rpc, ui, skills)
 npm run verify:package # Pack tarball and verify server-only (Node/Bun), React/plain, Solid/TW4, and site
 npm run site:build     # Build the Cloudflare Pages docs site for pelen.dev (including llms.txt, llms-full.txt, skills)
+npm run site:deploy    # Build and deploy site/dist to Cloudflare Pages via Wrangler CLI (supports --dry-run, --production)
 npm run demo           # Run the local evaluation baseline (demo/ with its own demo/package.json)
 ```
 
