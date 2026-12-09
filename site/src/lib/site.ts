@@ -4,20 +4,32 @@ import { createSignal, onCleanup, type Accessor } from "solid-js";
 declare global {
   /** Package version injected by `site/vite.config.ts`. */
   const __PELEN_VERSION__: string;
+  /** Canonical site origin injected by `site/vite.config.ts`. */
+  const __PELEN_SITE_URL__: string;
 }
 
-/** Vite base URL with a trailing slash, e.g. `/pelen/`. */
+/** Vite base URL with a trailing slash, e.g. `/`. */
 export const BASE_URL: string = import.meta.env.BASE_URL.endsWith("/")
   ? import.meta.env.BASE_URL
   : `${import.meta.env.BASE_URL}/`;
 
-/** Router base without the trailing slash, e.g. `/pelen` (empty string for `/`). */
+/** Router base without the trailing slash (empty string for `/`). */
 export const ROUTER_BASE = BASE_URL.replace(/\/$/, "");
+
+export const SITE_URL = (
+  typeof __PELEN_SITE_URL__ === "string" ? __PELEN_SITE_URL__ : "https://pelen.dev/"
+).replace(/\/+$/, "");
 
 export const PELEN_VERSION = typeof __PELEN_VERSION__ === "string" ? __PELEN_VERSION__ : "0.0.0";
 export const GITHUB_URL = "https://github.com/DennisLoska/pelen";
 
-/** Absolute URL path for a static file published under the site base (`docs/x.md` -> `/pelen/docs/x.md`). */
+/** Canonical absolute URL for a site route (`/` -> `https://pelen.dev/`, `/themes` -> `https://pelen.dev/themes`). */
+export function canonicalUrl(path: string): string {
+  const cleanPath = path.replace(/^\/+|\/+$/g, "");
+  return cleanPath === "" ? `${SITE_URL}/` : `${SITE_URL}/${cleanPath}`;
+}
+
+/** Absolute URL path for a static file published under the site base (`docs/x.md` -> `/docs/x.md`). */
 export function assetUrl(path: string): string {
   return `${BASE_URL}${path.replace(/^\/+/, "")}`;
 }

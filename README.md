@@ -6,7 +6,7 @@
 [![license](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
 [![CI](https://github.com/DennisLoska/pelen/actions/workflows/ci.yml/badge.svg)](https://github.com/DennisLoska/pelen/actions/workflows/ci.yml)
 
-**Documentation:** [https://dennisloska.github.io/pelen/](https://dennisloska.github.io/pelen/) (including `llms.txt`, `llms-full.txt`, and downloadable agent skills)
+**Documentation:** [https://pelen.dev](https://pelen.dev) (including `llms.txt`, `llms-full.txt`, and downloadable agent skills)
 
 ---
 
@@ -245,7 +245,7 @@ console.log(listSkills().map((s) => s.name));
 const uiSkill = getSkill("pelen-ui");
 ```
 
-Downloadable single-file skills and a combined `pelen-skills.md` bundle are also hosted at [https://dennisloska.github.io/pelen/](https://dennisloska.github.io/pelen/).
+Downloadable single-file skills and a combined `pelen-skills.md` bundle are also hosted at [https://pelen.dev](https://pelen.dev).
 
 ---
 
@@ -277,7 +277,7 @@ npm run lint           # ESLint across library, tests, site, and demo
 npm run test           # Build + full Vitest suite (node + jsdom/Solid projects)
 npm run build          # Build dist/ (ai, themes, chat, system, eval, rpc, ui, skills)
 npm run verify:package # Pack tarball and verify server-only (Node/Bun), React/plain, Solid/TW4, and site
-npm run site:build     # Build the GitHub Pages docs site (including llms.txt, llms-full.txt, skills)
+npm run site:build     # Build the Cloudflare Pages docs site for pelen.dev (including llms.txt, llms-full.txt, skills)
 npm run demo           # Run the local evaluation baseline (demo/ with its own demo/package.json)
 ```
 

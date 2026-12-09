@@ -1,16 +1,35 @@
 // @ts-check
-// Post-processes `vite build site` output for GitHub Pages:
+// Post-processes `vite build site` output for Cloudflare Pages (pelen.dev):
 //   - publishes llms.txt / llms-full.txt, raw docs Markdown, and downloadable skills
-//   - copies index.html to every SPA route (clean deep links) and to 404.html (fallback)
+//   - writes route-specific canonical metadata for every SPA route and noindex for 404.html
+//   - emits Cloudflare Pages _headers, robots.txt, and sitemap.xml
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { siteRoutes } from "./lib/site-docs.mjs";
+import { DEFAULT_SITE_URL } from "./extract-api.mjs";
+import {
+  buildCloudflareHeaders,
+  buildRobotsTxt,
+  buildSitemapXml,
+  rewriteRouteHtml,
+  siteRoutes,
+} from "./lib/site-docs.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const contentDir = resolve(repoRoot, "site/content");
 const generatedDir = resolve(repoRoot, "site/generated");
 const distDir = resolve(repoRoot, "site/dist");
+const siteUrl = process.env.PELEN_SITE_URL || DEFAULT_SITE_URL;
+
+/**
+ * @param {string} baseUrl
+ * @param {string} route
+ */
+function routeCanonicalUrl(baseUrl, route) {
+  const origin = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
+  const clean = route.replace(/^\/+|\/+$/g, "");
+  return clean === "" ? origin : `${origin}${clean}`;
+}
 
 /**
  * @param {string} from
@@ -69,16 +88,30 @@ const bundle = [
 ].join("\n");
 writeFileSync(resolve(skillsDir, "pelen-skills.md"), bundle);
 
-// Static route copies so deep links work without server rewrites.
+// Static route copies with route-specific canonical metadata so deep links work without server rewrites.
 const components = JSON.parse(readFileSync(resolve(contentDir, "components.json"), "utf8"));
-const routes = siteRoutes(components).filter((route) => route !== "/");
-for (const route of routes) {
-  copy(indexHtml, resolve(distDir, `.${route}`, "index.html"));
+const allRoutes = siteRoutes(components);
+const baseHtml = readFileSync(indexHtml, "utf8");
+writeFileSync(
+  indexHtml,
+  rewriteRouteHtml(baseHtml, { canonicalUrl: routeCanonicalUrl(siteUrl, "/") }),
+);
+const subRoutes = allRoutes.filter((route) => route !== "/");
+for (const route of subRoutes) {
+  const routeDir = resolve(distDir, `.${route}`);
+  mkdirSync(routeDir, { recursive: true });
+  writeFileSync(
+    resolve(routeDir, "index.html"),
+    rewriteRouteHtml(baseHtml, { canonicalUrl: routeCanonicalUrl(siteUrl, route) }),
+  );
 }
-copy(indexHtml, resolve(distDir, "404.html"));
-// Serve files as-is on GitHub Pages (no Jekyll processing).
-writeFileSync(resolve(distDir, ".nojekyll"), "");
+writeFileSync(resolve(distDir, "404.html"), rewriteRouteHtml(baseHtml, { noindex: true }));
+
+// Cloudflare Pages headers and crawl metadata.
+writeFileSync(resolve(distDir, "_headers"), buildCloudflareHeaders());
+writeFileSync(resolve(distDir, "robots.txt"), buildRobotsTxt(siteUrl));
+writeFileSync(resolve(distDir, "sitemap.xml"), buildSitemapXml(siteUrl, allRoutes));
 
 console.log(
-  `site-postbuild: ${routes.length} route copies, ${PELEN_SKILLS.length} skills, llms.txt + llms-full.txt -> site/dist/`,
+  `site-postbuild: ${subRoutes.length} route copies, ${PELEN_SKILLS.length} skills, _headers, robots.txt, sitemap.xml, llms.txt + llms-full.txt -> site/dist/`,
 );

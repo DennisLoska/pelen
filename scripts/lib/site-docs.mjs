@@ -1,8 +1,9 @@
 // @ts-check
-// Pure helpers behind the GitHub Pages docs site build:
+// Pure helpers behind the docs site build:
 //   - extractApi: reads public `@pelen/kit/ui` props interfaces via the TypeScript compiler API.
 //   - siteRoutes: lists every SPA route that needs a static `index.html` copy.
 //   - buildLlmsTxt / buildLlmsFull / renderComponentMarkdown: LLM-friendly Markdown output.
+//   - buildCloudflareHeaders / buildRobotsTxt / buildSitemapXml / rewriteRouteHtml: Cloudflare Pages & SEO output.
 import { relative, resolve, sep } from "node:path";
 import ts from "typescript";
 
@@ -302,4 +303,141 @@ export function renderComponentMarkdown(entry, api) {
   }
   lines.push("");
   return lines.join("\n");
+}
+
+/**
+ * Escapes XML special characters for sitemap `<loc>` text nodes.
+ * @param {string} value
+ */
+function escapeXml(value) {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+/**
+ * Escapes HTML special characters for double-quoted attribute values.
+ * @param {string} value
+ */
+function escapeHtmlAttr(value) {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
+ * Builds Cloudflare Pages `_headers` rules for security headers, caching, and content types.
+ * @returns {string}
+ */
+export function buildCloudflareHeaders() {
+  return [
+    "/*",
+    "  X-Content-Type-Options: nosniff",
+    "  X-Frame-Options: DENY",
+    "  Referrer-Policy: strict-origin-when-cross-origin",
+    "  Permissions-Policy: camera=(), geolocation=(), microphone=()",
+    "",
+    "/assets/*",
+    "  Cache-Control: public, max-age=31536000, immutable",
+    "",
+    "/*.html",
+    "  Cache-Control: public, max-age=0, must-revalidate",
+    "",
+    "/llms.txt",
+    "  Content-Type: text/plain; charset=utf-8",
+    "  Cache-Control: public, max-age=3600",
+    "",
+    "/llms-full.txt",
+    "  Content-Type: text/plain; charset=utf-8",
+    "  Cache-Control: public, max-age=3600",
+    "",
+    "/*.md",
+    "  Content-Type: text/markdown; charset=utf-8",
+    "  Cache-Control: public, max-age=3600",
+    "",
+    "/robots.txt",
+    "  Content-Type: text/plain; charset=utf-8",
+    "  Cache-Control: public, max-age=3600",
+    "",
+    "/sitemap.xml",
+    "  Content-Type: application/xml; charset=utf-8",
+    "  Cache-Control: public, max-age=3600",
+    "",
+  ].join("\n");
+}
+
+/**
+ * Builds `robots.txt` pointing crawlers to the site's `sitemap.xml`.
+ * @param {string} baseUrl
+ * @returns {string}
+ */
+export function buildRobotsTxt(baseUrl) {
+  return `User-agent: *\nAllow: /\n\nSitemap: ${joinUrl(baseUrl, "sitemap.xml")}\n`;
+}
+
+/**
+ * Builds a UTF-8 XML sitemap for all static SPA routes.
+ * @param {string} baseUrl
+ * @param {string[]} routes
+ * @returns {string}
+ */
+export function buildSitemapXml(baseUrl, routes) {
+  const origin = withTrailingSlash(baseUrl);
+  const entries = routes.map((route) => {
+    const clean = route.replace(/^\/+|\/+$/g, "");
+    const loc = clean === "" ? origin : `${origin}${clean}`;
+    return `  <url><loc>${escapeXml(loc)}</loc></url>`;
+  });
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...entries,
+    "</urlset>",
+    "",
+  ].join("\n");
+}
+
+const CANONICAL_LINK_RE = /<link\b[^>]*\brel=["']canonical["'][^>]*>/gi;
+const OG_URL_META_RE = /<meta\b[^>]*\bproperty=["']og:url["'][^>]*>/gi;
+const ROBOTS_NOINDEX_RE =
+  /<meta\b[^>]*\bname=["']robots["'][^>]*\bcontent=["'][^"']*\bnoindex\b[^"']*["'][^>]*>/i;
+
+/**
+ * Rewrites canonical / Open Graph URL metadata or marks a route `noindex` in built HTML.
+ * @param {string} html
+ * @param {{ canonicalUrl?: string; noindex?: boolean }} [options]
+ * @returns {string}
+ */
+export function rewriteRouteHtml(html, options = {}) {
+  let result = html;
+  if (options.noindex) {
+    result = result
+      .replace(/[ \t]*<link\b[^>]*\brel=["']canonical["'][^>]*>[ \t]*\r?\n?/gi, "")
+      .replace(/[ \t]*<meta\b[^>]*\bproperty=["']og:url["'][^>]*>[ \t]*\r?\n?/gi, "");
+    if (!ROBOTS_NOINDEX_RE.test(result)) {
+      result = result.replace(
+        /<\/head>/i,
+        '    <meta name="robots" content="noindex" />\n  </head>',
+      );
+    }
+    return result;
+  }
+
+  if (options.canonicalUrl) {
+    const escaped = escapeHtmlAttr(options.canonicalUrl);
+    result = result
+      .replace(CANONICAL_LINK_RE, (tag) =>
+        tag.replace(/\bhref=["'][^"']*["']/i, () => `href="${escaped}"`),
+      )
+      .replace(OG_URL_META_RE, (tag) =>
+        tag.replace(/\bcontent=["'][^"']*["']/i, () => `content="${escaped}"`),
+      );
+  }
+  return result;
 }

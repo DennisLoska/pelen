@@ -20,7 +20,14 @@ import {
   type ShellLink,
 } from "@pelen/kit/ui";
 import { createEffect, type ParentProps } from "solid-js";
-import { GITHUB_URL, PELEN_VERSION, ROUTER_BASE, assetUrl, stripBase } from "./lib/site";
+import {
+  GITHUB_URL,
+  PELEN_VERSION,
+  ROUTER_BASE,
+  assetUrl,
+  canonicalUrl,
+  stripBase,
+} from "./lib/site";
 import { CATEGORIES, components } from "./registry/content";
 import { Agents } from "./routes/agents";
 import { Ai } from "./routes/ai";
@@ -79,6 +86,11 @@ function Layout(props: ParentProps) {
       path === "/"
         ? "pelen · full-stack AI kit"
         : path.split("/").filter(Boolean).pop() + " · pelen";
+    const canonical = canonicalUrl(path);
+    const canonicalLink = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (canonicalLink) canonicalLink.href = canonical;
+    const ogUrl = document.head.querySelector<HTMLMetaElement>('meta[property="og:url"]');
+    if (ogUrl) ogUrl.content = canonical;
     if (!location.hash) window.scrollTo(0, 0);
   });
   return (

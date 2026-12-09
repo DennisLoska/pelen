@@ -23,11 +23,12 @@ interface WorkflowStep {
 
 interface WorkflowConcurrency {
   group?: string;
-  "cancel-in-progress"?: boolean;
+  "cancel-in-progress"?: boolean | string;
 }
 
 interface WorkflowJob {
   name?: string;
+  if?: string;
   needs?: string | string[];
   "runs-on"?: string;
   concurrency?: WorkflowConcurrency;
@@ -95,6 +96,13 @@ describe("release and documentation workflows", () => {
       "expected CI workflow not to set workflow-level default working-directory",
     ).toBeUndefined();
 
+    const siteBuildStep = (ci.jobs?.node?.steps ?? []).find(
+      (step) => step.run?.trim() === "npm run site:build",
+    );
+    expect(siteBuildStep, "expected Build docs site step in ci.yml").toBeDefined();
+    expect(siteBuildStep?.env?.PELEN_BASE).not.toBe("/pelen/");
+    expect(siteBuildStep?.env?.PELEN_BASE ?? "/").toBe("/");
+
     const demoJob = ci.jobs?.demo;
     expect(demoJob, "expected a demo job").toBeDefined();
     expect(
@@ -150,33 +158,50 @@ describe("release and documentation workflows", () => {
     expect(demoBuildIdx, "expected demo build after demo test").toBeGreaterThan(demoTestIdx);
   });
 
-  it("builds and deploys GitHub Pages from main with least-privilege permissions", () => {
+  it("builds and deploys Cloudflare Pages from main and non-fork PRs with least-privilege permissions", () => {
     const pages = readWorkflow(".github/workflows/pages.yml");
 
     expect(pages.on?.push?.branches).toEqual(["main"]);
+    expect(pages.on).toHaveProperty("pull_request");
     expect(pages.on).toHaveProperty("workflow_dispatch");
 
     expect(pages.permissions?.contents).toBe("read");
+    expect(pages.permissions?.deployments).toBeUndefined();
     expect(pages.permissions?.pages).toBeUndefined();
     expect(pages.permissions?.["id-token"]).toBeUndefined();
 
+    expect(pages.concurrency?.group).toContain("cloudflare-pages-");
+    const cancelInProgress = pages.concurrency?.["cancel-in-progress"];
+    expect(
+      (typeof cancelInProgress === "string" && cancelInProgress.includes("pull_request")) ||
+        (cancelInProgress === false && (pages.concurrency?.group ?? "").includes("github.ref")),
+      "expected concurrency cancel-in-progress true only on pull_request or false with per-ref group",
+    ).toBe(true);
+
     const buildJob = pages.jobs?.build;
     expect(buildJob, "expected a build job").toBeDefined();
+    expect(buildJob?.permissions?.deployments).not.toBe("write");
     expect(buildJob?.permissions?.pages).toBeUndefined();
     expect(buildJob?.permissions?.["id-token"]).toBeUndefined();
 
     const buildSteps = buildJob?.steps ?? [];
+    const checkoutStep = buildSteps.find((step) => step.uses?.startsWith("actions/checkout"));
+    expect(checkoutStep?.with?.["persist-credentials"]).toBe(false);
+
     const ciIdx = buildSteps.findIndex((step) => step.run?.trim() === "npm ci");
     const buildIdx = buildSteps.findIndex((step) => step.run?.trim() === "npm run build");
     const siteBuildIdx = buildSteps.findIndex(
-      (step) => step.run?.trim() === "npm run site:build" && step.env?.PELEN_BASE === "/pelen/",
-    );
-    const configurePagesIdx = buildSteps.findIndex((step) =>
-      Boolean(step.uses?.startsWith("actions/configure-pages")),
+      (step) =>
+        step.run?.trim() === "npm run site:build" &&
+        step.env?.PELEN_BASE === "/" &&
+        step.env?.PELEN_SITE_URL === "https://pelen.dev/",
     );
     const uploadIdx = buildSteps.findIndex((step) =>
       Boolean(
-        step.uses?.startsWith("actions/upload-pages-artifact") && step.with?.path === "site/dist",
+        step.uses?.startsWith("actions/upload-artifact") &&
+          step.with?.name === "site-dist" &&
+          step.with?.path === "site/dist" &&
+          step.with?.["if-no-files-found"] === "error",
       ),
     );
 
@@ -184,16 +209,12 @@ describe("release and documentation workflows", () => {
     expect(buildIdx, "expected npm run build after npm ci").toBeGreaterThan(ciIdx);
     expect(
       siteBuildIdx,
-      "expected npm run site:build with PELEN_BASE=/pelen/ after npm run build",
+      "expected npm run site:build with PELEN_BASE=/ and PELEN_SITE_URL=https://pelen.dev/ after npm run build",
     ).toBeGreaterThan(buildIdx);
     expect(
-      configurePagesIdx,
-      "expected actions/configure-pages after npm run site:build",
-    ).toBeGreaterThan(siteBuildIdx);
-    expect(
       uploadIdx,
-      "expected actions/upload-pages-artifact with path site/dist after actions/configure-pages",
-    ).toBeGreaterThan(configurePagesIdx);
+      "expected actions/upload-artifact uploading site-dist from site/dist with if-no-files-found=error",
+    ).toBeGreaterThan(siteBuildIdx);
 
     const deployJob = pages.jobs?.deploy;
     expect(deployJob, "expected a deploy job").toBeDefined();
@@ -202,12 +223,48 @@ describe("release and documentation workflows", () => {
       Array.isArray(deployNeeds) ? deployNeeds.includes("build") : deployNeeds === "build",
       "expected deploy job to need build job",
     ).toBe(true);
-    expect(deployJob?.permissions?.pages).toBe("write");
-    expect(deployJob?.permissions?.["id-token"]).toBe("write");
+    expect(deployJob?.if).toContain("github.event_name != 'pull_request'");
+    expect(deployJob?.if).toContain("github.event.pull_request.head.repo.full_name == github.repository");
+    expect(deployJob?.permissions?.contents).toBe("read");
+    expect(deployJob?.permissions?.deployments).toBe("write");
+
+    const deploySteps = deployJob?.steps ?? [];
     expect(
-      (deployJob?.steps ?? []).some((step) => step.uses?.startsWith("actions/deploy-pages")),
-      "expected actions/deploy-pages step",
-    ).toBe(true);
+      deploySteps.some((step) => step.uses?.startsWith("actions/checkout")),
+      "deploy job must not checkout repository",
+    ).toBe(false);
+    expect(
+      deploySteps.some((step) => step.run?.trim() === "npm ci"),
+      "deploy job must not run npm ci",
+    ).toBe(false);
+
+    const downloadIdx = deploySteps.findIndex((step) =>
+      Boolean(
+        step.uses?.startsWith("actions/download-artifact") &&
+          step.with?.name === "site-dist" &&
+          step.with?.path === "site/dist",
+      ),
+    );
+    const wranglerIdx = deploySteps.findIndex((step) =>
+      Boolean(step.uses?.startsWith("cloudflare/wrangler-action@v4")),
+    );
+
+    expect(downloadIdx, "expected actions/download-artifact downloading site-dist into site/dist").toBeGreaterThanOrEqual(0);
+    expect(wranglerIdx, "expected cloudflare/wrangler-action@v4 after download-artifact").toBeGreaterThan(downloadIdx);
+
+    const wranglerWith = deploySteps[wranglerIdx]?.with;
+    expect(String(wranglerWith?.apiToken ?? "")).toContain("secrets.CLOUDFLARE_API_TOKEN");
+    expect(String(wranglerWith?.accountId ?? "")).toContain("secrets.CLOUDFLARE_ACCOUNT_ID");
+    expect(String(wranglerWith?.gitHubToken ?? "")).toContain("secrets.GITHUB_TOKEN");
+
+    const command = String(wranglerWith?.command ?? "");
+    expect(command).toContain("pages deploy site/dist");
+    expect(command).toContain("--project-name=");
+    expect(command).toContain("--commit-hash=${{ github.sha }}");
+    expect(command).toContain("--commit-dirty=true");
+    expect(command).toContain("main");
+    expect(command).toContain("format('pr-{0}', github.event.pull_request.number)");
+    expect(command).not.toContain("github.head_ref");
   });
 
   it("keeps verify-package.mjs completely shell-free and avoids stale-cache --prefer-offline installs", () => {
@@ -440,11 +497,15 @@ describe("release and documentation workflows", () => {
       "https://www.npmjs.com/package/@pelen/kit",
       "THEME_INLINE_SCRIPT",
       "npm run demo",
-      "https://dennisloska.github.io/pelen/",
+      "https://pelen.dev",
       "authorize",
       "createHonoChatRoute(chatOptions)",
       "nodejs_compat",
     ]);
+    expect(readme).not.toContain("dennisloska.github.io");
     expect(readme).not.toMatch(new RegExp(String.fromCharCode(107, 101, 114, 102), "i"));
+
+    const pkg = JSON.parse(readRepoFile("package.json")) as { homepage?: string };
+    expect(pkg.homepage).toBe("https://pelen.dev");
   });
 });

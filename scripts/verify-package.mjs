@@ -1819,10 +1819,14 @@ async function verifySolidConsumer(consumerDir, tarballPath, pkg) {
 async function verifySiteBuild() {
   runNpm(["run", "site:build"], {
     cwd: repoRoot,
-    env: { ...process.env, PELEN_BASE: "/pelen/" },
+    env: { ...process.env, PELEN_BASE: "/", PELEN_SITE_URL: "https://pelen.dev/" },
   });
 
   const expectedSiteFiles = [
+    "site/dist/index.html",
+    "site/dist/_headers",
+    "site/dist/robots.txt",
+    "site/dist/sitemap.xml",
     "site/dist/llms.txt",
     "site/dist/llms-full.txt",
     "site/dist/404.html",
@@ -1840,6 +1844,25 @@ async function verifySiteBuild() {
       throw new Error(`Site build is missing expected output file: ${relPath}`);
     }
   }
+
+  const llmsTxt = await readFile(join(repoRoot, "site/dist/llms.txt"), "utf8");
+  if (!llmsTxt.includes("https://pelen.dev/")) {
+    throw new Error("site/dist/llms.txt must reference https://pelen.dev/");
+  }
+
+  const indexHtml = await readFile(join(repoRoot, "site/dist/index.html"), "utf8");
+  if (!indexHtml.includes("/assets/") || indexHtml.includes("/pelen/assets/")) {
+    throw new Error("site/dist/index.html must reference /assets/ (not /pelen/assets/)");
+  }
+  if (!indexHtml.includes("https://pelen.dev/")) {
+    throw new Error("site/dist/index.html must reference https://pelen.dev/");
+  }
+
+  const notFoundHtml = await readFile(join(repoRoot, "site/dist/404.html"), "utf8");
+  if (!notFoundHtml.includes("noindex") || notFoundHtml.includes('rel="canonical"')) {
+    throw new Error('site/dist/404.html must include noindex and omit rel="canonical"');
+  }
+
   console.log(`Site build check passed (${expectedSiteFiles.length} expected artifacts verified).`);
 }
 
