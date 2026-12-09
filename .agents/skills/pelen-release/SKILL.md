@@ -66,9 +66,21 @@ Releases are **tag-driven and tokenless**. Pushing a `vX.Y.Z` tag that points at
 
 npm only allows a trusted-publisher link on a package that already exists, so the very first version of a **new** package name has to be published by hand. This is how `@pelen/kit@0.1.0` shipped:
 
-1. From a clean checkout of `main` (`git worktree add --detach <dir> origin/main && npm ci`), run `npm publish --access public --auth-type=web`. `prepublishOnly` runs the full verification suite first; the owner approves the browser 2FA prompt.
+1. From a clean checkout of `main`, run the publish from inside that checkout. Every command after `cd <dir>` must run inside `<dir>`, never in a feature-branch checkout:
+
+   ```bash
+   git fetch origin
+   git worktree add --detach <dir> origin/main
+   cd <dir>
+   npm ci
+   npm publish --access public --auth-type=web
+   ```
+
+   Because the commands run inside `<dir>`, `npm ci` installs and `npm publish` publishes `main` exactly as it is on `origin`, not the branch you started from. `prepublishOnly` runs the full verification suite first, then the owner approves the browser 2FA prompt.
 2. Wait until `npm view <pkg> version --prefer-online` shows the version (registry propagation can take a few minutes).
 3. Link the workflow: `npm trust github <pkg> --file release.yml --repo DennisLoska/pelen --allow-publish`.
 4. Push the `v<version>` tag; `release.yml` skips npm (already published) and creates the GitHub Release.
+
+Remove the temporary checkout afterwards with `git worktree remove <dir>`.
 
 All later versions go through "Release a new version" above.
