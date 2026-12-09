@@ -1,14 +1,14 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, extname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Router } from "pelen/ai";
+import type { Router } from "@pelen/kit/ai";
 import {
   CHAT_PROTOCOL_HEADER,
   CHAT_PROTOCOL_VERSION,
   createSSEParser,
   parseChatEvent,
   type ChatEvent,
-} from "pelen/chat";
+} from "@pelen/kit/chat";
 import {
   createEvalSSEParser,
   EVAL_PROTOCOL_HEADER,
@@ -26,7 +26,7 @@ import {
   type EvalScorerSpec,
   type EvalTargetDescriptor,
   type EvalTransitionArtifact,
-} from "pelen/eval";
+} from "@pelen/kit/eval";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../server/app.js";
@@ -1020,11 +1020,13 @@ describe("demo Evaluation Lab public-specifier dogfooding rule", () => {
             reachesIntoSrc,
             `${relative(REPO_ROOT, file)} must not import from src/: "${specifier}"`,
           ).toBe(false);
-        } else if (specifier.startsWith("pelen/")) {
-          const exportKey = `./${specifier.slice("pelen/".length)}`;
+        } else if (specifier === "pelen" || specifier.startsWith("pelen/")) {
+          expect.fail(`${relative(REPO_ROOT, file)} must use scoped @pelen/kit specifier ("${specifier}")`);
+        } else if (specifier.startsWith("@pelen/kit/")) {
+          const exportKey = `./${specifier.slice("@pelen/kit/".length)}`;
           expect(
             publicExports.has(exportKey),
-            `${relative(REPO_ROOT, file)} imports non-public pelen specifier "${specifier}"`,
+            `${relative(REPO_ROOT, file)} imports non-public @pelen/kit specifier "${specifier}"`,
           ).toBe(true);
         }
       }

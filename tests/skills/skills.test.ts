@@ -10,21 +10,21 @@ import { THEME_IDS } from "../../src/themes/index.js";
 const repoRoot = process.cwd();
 const requiredFacts: Record<string, string[]> = {
   pelen: [
-    "pelen/ai",
-    "pelen/themes",
-    "pelen/chat",
-    "pelen/chat/server",
-    "pelen/system",
-    "pelen/system/server",
-    "pelen/eval",
-    "pelen/eval/server",
-    "pelen/rpc",
-    "pelen/rpc/server",
-    "pelen/ui",
-    "pelen/skills",
+    "@pelen/kit/ai",
+    "@pelen/kit/themes",
+    "@pelen/kit/chat",
+    "@pelen/kit/chat/server",
+    "@pelen/kit/system",
+    "@pelen/kit/system/server",
+    "@pelen/kit/eval",
+    "@pelen/kit/eval/server",
+    "@pelen/kit/rpc",
+    "@pelen/kit/rpc/server",
+    "@pelen/kit/ui",
+    "@pelen/kit/skills",
     "pelen-eval",
-    '@import "pelen/themes/tailwind.css"',
-    '@import "pelen/ui/tailwind.css"',
+    '@import "@pelen/kit/themes/tailwind.css"',
+    '@import "@pelen/kit/ui/tailwind.css"',
     "peerDependencies",
   ],
   "pelen-themes": [
@@ -119,8 +119,8 @@ const requiredFacts: Record<string, string[]> = {
     "createEvalLab",
   ],
   "pelen-eval": [
-    "pelen/eval",
-    "pelen/eval/server",
+    "@pelen/kit/eval",
+    "@pelen/kit/eval/server",
     "EvalStore",
     "EvalTarget",
     "EvalIngestionAdapter",
@@ -288,7 +288,7 @@ describe("packaged skills", () => {
     const paths: Record<string, string[]> = {};
     for (const [key, value] of Object.entries(pkgJson.exports)) {
       if (typeof value === "object" && value.types) {
-        const specifier = key === "." ? "pelen" : `pelen/${key.slice(2)}`;
+        const specifier = key === "." ? "@pelen/kit" : `@pelen/kit/${key.slice(2)}`;
         paths[specifier] = [resolve(repoRoot, value.types)];
       }
     }

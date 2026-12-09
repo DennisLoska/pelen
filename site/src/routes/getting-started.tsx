@@ -8,7 +8,7 @@ export function GettingStarted() {
       <h2 class="text-xl font-semibold">Install with your package manager</h2>
       <InstallTabs />
       <h3 class="font-medium">SolidJS UI peer dependencies</h3>
-      <InstallTabs packages="pelen solid-js @kobalte/core clsx tailwind-merge class-variance-authority" />
+      <InstallTabs packages="@pelen/kit solid-js @kobalte/core clsx tailwind-merge class-variance-authority" />
       <InstallTabs packages="tailwindcss @tailwindcss/vite vite-plugin-solid" dev />
     </section>
   </DocPage>;

@@ -19,7 +19,7 @@ import {
   Toaster,
   type NavItem,
   type ShellLink,
-} from "pelen/ui";
+} from "@pelen/kit/ui";
 import { createSignal, Show, type ParentProps } from "solid-js";
 import { ChatProvider, useDemoChat } from "./chat-context.js";
 import { Assets } from "./pages/assets.js";

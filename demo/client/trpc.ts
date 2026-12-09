@@ -3,7 +3,7 @@ import {
   trpcAiSettingsClient,
   trpcChatTransport,
   trpcSystemTelemetryClient,
-} from "pelen/rpc";
+} from "@pelen/kit/rpc";
 import type { DemoPelenRouter } from "../server/app.js";
 
 export const pelenClient = createPelenClient<DemoPelenRouter>({

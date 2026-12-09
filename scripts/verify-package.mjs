@@ -89,7 +89,7 @@ const ALLOWED_STATIC_DIST_FILES = new Set([
   "dist/ui/tailwind.css",
 ]);
 
-// `pelen/ui` ships as one bundle (above); per-module files are declarations only.
+// `@pelen/kit/ui` ships as one bundle (above); per-module files are declarations only.
 const UI_DIST_PREFIX = "ui/";
 const UI_ALLOWED_DIST_EXTENSIONS = [".d.ts.map", ".d.ts"];
 
@@ -97,9 +97,9 @@ const UI_PEER_SPECIFIER = /^(?:solid-js|@kobalte)(?:\/|$)/;
 const RPC_OPTIONAL_PEER_SPECIFIER = /^(?:@trpc|zod)(?:\/|$)/;
 const TRPC_SERVER_SPECIFIER = /^@trpc\/server(?:\/|$)/;
 const RPC_CLIENT_JS_FORBIDDEN_SPECIFIER =
-  /^(?:node:|(?:@trpc\/server|openai|pelen\/ai|pelen\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/;
+  /^(?:node:|(?:@trpc\/server|openai|@pelen\/kit\/ai|@pelen\/kit\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/;
 const RPC_CLIENT_DTS_FORBIDDEN_SPECIFIER =
-  /^(?:node:|(?:openai|pelen\/ai|pelen\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/;
+  /^(?:node:|(?:openai|@pelen\/kit\/ai|@pelen\/kit\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/;
 const RPC_CLIENT_FORBIDDEN_REL = /^(?:ai|chat\/server|system\/server|eval\/server|rpc\/server)(?:\/|$)/;
 
 function extractModuleSpecifierEntries(fileName, content) {
@@ -277,7 +277,7 @@ async function verifyDistBoundaries() {
     if (relativeSpecifiers.length > 0) {
       throw new Error(`${bundle} must not contain relative imports: ${relativeSpecifiers.join(", ")}`);
     }
-    for (const externalEntry of ["pelen/themes", "pelen/chat", "pelen/system", "pelen/eval"]) {
+    for (const externalEntry of ["@pelen/kit/themes", "@pelen/kit/chat", "@pelen/kit/system", "@pelen/kit/eval"]) {
       if (!specifiers.includes(externalEntry)) {
         throw new Error(`${bundle} must externalize "${externalEntry}"`);
       }
@@ -289,7 +289,7 @@ async function verifyDistBoundaries() {
   }
 
   console.log(
-    "Verified dist/ boundaries (AST-checked .js/.jsx/.d.ts: no UI peers outside dist/ui, externalized pelen/themes+chat+system+eval, @trpc/zod confined to dist/rpc, clean dist/rpc client JS+d.ts).",
+    "Verified dist/ boundaries (AST-checked .js/.jsx/.d.ts: no UI peers outside dist/ui, externalized @pelen/kit/themes+chat+system+eval, @trpc/zod confined to dist/rpc, clean dist/rpc client JS+d.ts).",
   );
 }
 
@@ -395,11 +395,11 @@ import {
   PelenError,
   PELEN_VERSION,
   PELEN_USER_AGENT,
-} from "pelen";
+} from "@pelen/kit";
 import {
   pelen as pelenAi,
   PelenError as PelenAiError,
-} from "pelen/ai";
+} from "@pelen/kit/ai";
 import {
   CHAT_PROTOCOL_VERSION,
   encodeSSE,
@@ -408,7 +408,7 @@ import {
   scriptedReply,
   scriptedTransport,
   streamChat,
-} from "pelen/chat";
+} from "@pelen/kit/chat";
 import {
   createAiSettingsService,
   createChatEngine,
@@ -417,18 +417,18 @@ import {
   createSSEResponse,
   memorySessionStore,
   toChatError,
-} from "pelen/chat/server";
-import { formatBytesPerSec, formatGib } from "pelen/system";
+} from "@pelen/kit/chat/server";
+import { formatBytesPerSec, formatGib } from "@pelen/kit/system";
 import {
   createSystemHandler,
   createSystemSSEHandler,
   createSystemSampler,
-} from "pelen/system/server";
+} from "@pelen/kit/system/server";
 import {
   computeRunMetrics,
   safeArtifactUrl,
   wilsonInterval95,
-} from "pelen/eval";
+} from "@pelen/kit/eval";
 import {
   createDefaultScorerRegistry,
   createEvalCopilotAgent,
@@ -436,22 +436,22 @@ import {
   createEvalHandler,
   createFunctionTarget,
   memoryEvalStore,
-} from "pelen/eval/server";
+} from "@pelen/kit/eval/server";
 import {
   createEvalTrpcRouter,
   createPelenFetchHandler,
   createPelenRouter,
   createSystemTrpcRouter,
   zodChatTool,
-} from "pelen/rpc/server";
-import { THEME_INLINE_SCRIPT, THEMES } from "pelen/themes";
-import { PELEN_SKILLS, getSkill, listSkills } from "pelen/skills";
+} from "@pelen/kit/rpc/server";
+import { THEME_INLINE_SCRIPT, THEMES } from "@pelen/kit/themes";
+import { PELEN_SKILLS, getSkill, listSkills } from "@pelen/kit/skills";
 
 if (typeof pelen !== "function") {
   throw new Error("pelen export must be a function");
 }
 if (pelen !== pelenAi || PelenError !== PelenAiError) {
-  throw new Error("Root pelen entry must re-export pelen/ai symbols");
+  throw new Error("Root @pelen/kit entry must re-export @pelen/kit/ai symbols");
 }
 if (!encodeSSE({ type: "aborted" }).endsWith("\\n\\n")) {
   throw new Error("encodeSSE frame must end with double newline");
@@ -475,9 +475,9 @@ if (typeof THEME_INLINE_SCRIPT !== "string" || THEME_INLINE_SCRIPT.length >= 800
   throw new Error(\`THEME_INLINE_SCRIPT must be under 800 chars (got \${THEME_INLINE_SCRIPT.length})\`);
 }
 if (THEMES.length !== 18) {
-  throw new Error(\`pelen/themes must export 18 themes (got \${THEMES.length})\`);
+  throw new Error(\`@pelen/kit/themes must export 18 themes (got \${THEMES.length})\`);
 }
-const themesCss = readFileSync(new URL(import.meta.resolve("pelen/themes/themes.css")), "utf8");
+const themesCss = readFileSync(new URL(import.meta.resolve("@pelen/kit/themes/themes.css")), "utf8");
 for (const theme of THEMES) {
   if (!themesCss.includes(\`[data-theme="\${theme.id}"]\`)) {
     throw new Error(\`dist/themes/themes.css is missing [data-theme="\${theme.id}"]\`);
@@ -489,7 +489,7 @@ if (
   getSkill("pelen-ui")?.name !== "pelen-ui" ||
   getSkill("pelen-eval")?.name !== "pelen-eval"
 ) {
-  throw new Error("Installed package pelen/skills smoke failed");
+  throw new Error("Installed package @pelen/kit/skills smoke failed");
 }
 
 const router = pelen()
@@ -544,7 +544,7 @@ if (PELEN_USER_AGENT !== \`Pelen/\${PELEN_VERSION}\`) {
 }
 
 if (CHAT_PROTOCOL_VERSION !== 1) {
-  throw new Error("Installed package pelen/chat protocol version mismatch");
+  throw new Error("Installed package @pelen/kit/chat protocol version mismatch");
 }
 let chatState = initialChatState();
 const chatTransport = scriptedTransport({ script: scriptedReply("hello", { chunkSize: 5 }), speed: 0 });
@@ -555,7 +555,7 @@ for await (const chatEvent of streamChat(
   chatState = reduceChat(chatState, chatEvent);
 }
 if (chatState.messages.length !== 1 || chatState.status !== "idle") {
-  throw new Error("Installed package pelen/chat stream smoke failed");
+  throw new Error("Installed package @pelen/kit/chat stream smoke failed");
 }
 
 const sessionStore = memorySessionStore();
@@ -596,14 +596,14 @@ if (
   !chatBody.includes('"type":"delta","text":"pelen-ok"') ||
   !chatBody.includes('"type":"done"')
 ) {
-  throw new Error("Installed package pelen/chat/server handler smoke failed");
+  throw new Error("Installed package @pelen/kit/chat/server handler smoke failed");
 }
 if (toChatError(new Error("secret")).code !== "internal") {
-  throw new Error("Installed package pelen/chat/server error map smoke failed");
+  throw new Error("Installed package @pelen/kit/chat/server error map smoke failed");
 }
 
 if (!formatGib(1024 ** 3).includes("1.0") || !formatBytesPerSec(1024 ** 2).includes("MB/s")) {
-  throw new Error("Installed package pelen/system formatters smoke failed");
+  throw new Error("Installed package @pelen/kit/system formatters smoke failed");
 }
 
 const mockSnapshot = {
@@ -634,7 +634,7 @@ const systemHandler = createSystemHandler({ sampler });
 const sysRes = await systemHandler(new Request("http://localhost/api/system"));
 const sysJson = await sysRes.json();
 if (sysRes.status !== 200 || sysJson.cpu?.usagePercent !== 25) {
-  throw new Error("Installed package pelen/system/server handler smoke failed");
+  throw new Error("Installed package @pelen/kit/system/server handler smoke failed");
 }
 const sysSseHandler = createSystemSSEHandler({ sampler, intervalMs: 50, heartbeatMs: 0 });
 const sysAbort = new AbortController();
@@ -643,13 +643,13 @@ const sysSseRes = await sysSseHandler(
 );
 const sysReader = sysSseRes.body?.getReader();
 if (!sysReader) {
-  throw new Error("Installed package pelen/system/server SSE body missing");
+  throw new Error("Installed package @pelen/kit/system/server SSE body missing");
 }
 const firstChunk = await sysReader.read();
 sysAbort.abort();
 await sysReader.cancel();
 if (!new TextDecoder().decode(firstChunk.value).includes('"usagePercent":25')) {
-  throw new Error("Installed package pelen/system/server SSE smoke failed");
+  throw new Error("Installed package @pelen/kit/system/server SSE smoke failed");
 }
 
 const echoTool = zodChatTool({
@@ -687,7 +687,7 @@ const evalHandler = createEvalHandler({ engine: evalEngine, basePath: "/api/eval
 const evalRes = await evalHandler(new Request("http://localhost/api/eval/datasets"));
 const evalJson = await evalRes.json();
 if (evalRes.status !== 200 || !Array.isArray(evalJson) || evalJson.length !== 1) {
-  throw new Error("Installed package pelen/eval/server handler smoke failed");
+  throw new Error("Installed package @pelen/kit/eval/server handler smoke failed");
 }
 if (
   safeArtifactUrl("javascript:alert(1)") !== null ||
@@ -695,7 +695,7 @@ if (
   wilsonInterval95(9, 10).upper <= 0.9 ||
   computeRunMetrics([]).totalCases !== 0
 ) {
-  throw new Error("Installed package pelen/eval helpers smoke failed");
+  throw new Error("Installed package @pelen/kit/eval helpers smoke failed");
 }
 
 const trpcRouter = createPelenRouter({
@@ -713,7 +713,7 @@ if (
   trpcRes.headers.get("cache-control") !== "no-store" ||
   trpcJson?.result?.data?.cpu?.usagePercent !== 25
 ) {
-  throw new Error("Installed package pelen/rpc/server fetch handler smoke failed");
+  throw new Error("Installed package @pelen/kit/rpc/server fetch handler smoke failed");
 }
 const trpcEvalRes = await trpcHandler(new Request("http://localhost/api/trpc/eval.listDatasets"));
 const trpcEvalJson = await trpcEvalRes.json();
@@ -722,7 +722,7 @@ if (
   !Array.isArray(trpcEvalJson?.result?.data) ||
   trpcEvalJson.result.data[0]?.id !== evalDs.id
 ) {
-  throw new Error("Installed package pelen/rpc/server eval router smoke failed");
+  throw new Error("Installed package @pelen/kit/rpc/server eval router smoke failed");
 }
 `;
 
@@ -745,7 +745,7 @@ import {
   pelen,
   PelenError,
   RoutesExhaustedError,
-} from "pelen";
+} from "@pelen/kit";
 import type {
   BudgetPolicy,
   Catalog,
@@ -757,9 +757,9 @@ import type {
   StreamEvent,
   StructuredCompletion,
   UsageLedger,
-} from "pelen";
-import { pelen as pelenFromAi, PelenError as PelenErrorFromAi } from "pelen/ai";
-import type { Router as AiRouter } from "pelen/ai";
+} from "@pelen/kit";
+import { pelen as pelenFromAi, PelenError as PelenErrorFromAi } from "@pelen/kit/ai";
+import type { Router as AiRouter } from "@pelen/kit/ai";
 import {
   CHAT_PROTOCOL_HEADER,
   CHAT_PROTOCOL_VERSION,
@@ -776,7 +776,7 @@ import {
   sseTransport,
   streamChat,
   tokenizeCode,
-} from "pelen/chat";
+} from "@pelen/kit/chat";
 import type {
   AiSettingsSnapshot,
   ChatEvent,
@@ -786,7 +786,7 @@ import type {
   MediaPart,
   SSEMessage,
   UiMessage,
-} from "pelen/chat";
+} from "@pelen/kit/chat";
 import {
   createAiSettingsHandler,
   createAiSettingsService,
@@ -796,23 +796,23 @@ import {
   createHonoChatRoute,
   createSSEResponse,
   memorySessionStore,
-} from "pelen/chat/server";
+} from "@pelen/kit/chat/server";
 import type {
   AiSettingsService,
   ChatEngine,
   ChatSessionStore,
   ChatTool,
   SafeChatError,
-} from "pelen/chat/server";
-import { formatBytesPerSec, formatGib, createTelemetryHistory } from "pelen/system";
-import type { SystemSnapshot } from "pelen/system";
+} from "@pelen/kit/chat/server";
+import { formatBytesPerSec, formatGib, createTelemetryHistory } from "@pelen/kit/system";
+import type { SystemSnapshot } from "@pelen/kit/system";
 import {
   createNativeSystemProbe,
   createSystemHandler,
   createSystemSampler,
   createSystemSSEHandler,
-} from "pelen/system/server";
-import type { SystemProbe, SystemSampler } from "pelen/system/server";
+} from "@pelen/kit/system/server";
+import type { SystemProbe, SystemSampler } from "@pelen/kit/system/server";
 import {
   compareRuns,
   computeConcordance,
@@ -820,8 +820,8 @@ import {
   createEvalClient,
   safeArtifactUrl,
   wilsonInterval95,
-} from "pelen/eval";
-import type { EvalClient, EvalDataset, EvalRun } from "pelen/eval";
+} from "@pelen/kit/eval";
+import type { EvalClient, EvalDataset, EvalRun } from "@pelen/kit/eval";
 import {
   createDefaultScorerRegistry,
   createEvalCopilotAgent,
@@ -830,8 +830,8 @@ import {
   createFunctionTarget,
   fileEvalStore,
   memoryEvalStore,
-} from "pelen/eval/server";
-import type { EvalEngine, EvalStore, EvalTarget } from "pelen/eval/server";
+} from "@pelen/kit/eval/server";
+import type { EvalEngine, EvalStore, EvalTarget } from "@pelen/kit/eval/server";
 import {
   createAiSettingsTrpcRouter,
   createChatTrpcRouter,
@@ -841,17 +841,17 @@ import {
   createPelenRouter,
   createSystemTrpcRouter,
   zodChatTool,
-} from "pelen/rpc/server";
+} from "@pelen/kit/rpc/server";
 import {
   PALETTES,
   SYNTAX_TOKENS,
   THEME_INLINE_SCRIPT,
   THEMES,
   themeInlineScript,
-} from "pelen/themes";
-import type { ThemeGroup, ThemeId, ThemeMeta, ThemePreference, ThemeState } from "pelen/themes";
-import { PELEN_SKILLS, getSkill, listSkills } from "pelen/skills";
-import type { PelenSkill, SkillName } from "pelen/skills";
+} from "@pelen/kit/themes";
+import type { ThemeGroup, ThemeId, ThemeMeta, ThemePreference, ThemeState } from "@pelen/kit/themes";
+import { PELEN_SKILLS, getSkill, listSkills } from "@pelen/kit/skills";
+import type { PelenSkill, SkillName } from "@pelen/kit/skills";
 
 const storeOptions: FileCooldownStoreOptions = { lockTimeoutMs: 1_000 };
 const errorOptions: PelenErrorOptions = { status: 429, retryAfterMs: 1_000 };
@@ -1101,14 +1101,14 @@ void trpcHono;
 `;
 
 const REACT_COMPONENT_SOURCE = `import type { ReactElement } from "react";
-import { safeMediaUrl, tokenizeCode, type ChatEvent } from "pelen/chat";
+import { safeMediaUrl, tokenizeCode, type ChatEvent } from "@pelen/kit/chat";
 import {
   computeRunMetrics,
   createEvalClient,
   safeArtifactUrl,
   wilsonInterval95,
   type EvalClient,
-} from "pelen/eval";
+} from "@pelen/kit/eval";
 import {
   ChatRequestSchema,
   EvalDatasetInputSchema,
@@ -1117,9 +1117,9 @@ import {
   trpcEvalClient,
   type ChatTrpcClientLike,
   type EvalTrpcClientLike,
-} from "pelen/rpc";
-import { formatBytesPerSec, formatGib } from "pelen/system";
-import { PALETTES, THEMES } from "pelen/themes";
+} from "@pelen/kit/rpc";
+import { formatBytesPerSec, formatGib } from "@pelen/kit/system";
+import { PALETTES, THEMES } from "@pelen/kit/themes";
 
 const rpcClient = createPelenClient({ url: "/api/trpc" });
 const chatClient: ChatTrpcClientLike = {
@@ -1166,25 +1166,25 @@ export function ThemeStatus(props: { event?: ChatEvent }): ReactElement {
 }
 `;
 
-const REACT_SMOKE_SOURCE = `import { safeMediaUrl, tokenizeCode } from "pelen/chat";
+const REACT_SMOKE_SOURCE = `import { safeMediaUrl, tokenizeCode } from "@pelen/kit/chat";
 import {
   computeRunMetrics,
   createEvalClient,
   safeArtifactUrl,
   wilsonInterval95,
-} from "pelen/eval";
+} from "@pelen/kit/eval";
 import {
   ChatRequestSchema,
   EvalDatasetInputSchema,
   createPelenClient,
   trpcChatTransport,
   trpcEvalClient,
-} from "pelen/rpc";
-import { formatBytesPerSec, formatGib } from "pelen/system";
-import { PALETTES, THEMES } from "pelen/themes";
+} from "@pelen/kit/rpc";
+import { formatBytesPerSec, formatGib } from "@pelen/kit/system";
+import { PALETTES, THEMES } from "@pelen/kit/themes";
 
 if (THEMES.length !== 18 || !PALETTES.gallery?.colors?.background) {
-  throw new Error("React/plain consumer pelen/themes smoke failed");
+  throw new Error("React/plain consumer @pelen/kit/themes smoke failed");
 }
 const tokens = tokenizeCode("const x = 42;", "ts");
 if (!tokens.some((t) => t.type === "keyword" && t.value === "const")) {
@@ -1194,7 +1194,7 @@ if (safeMediaUrl("javascript:alert(1)") !== null || safeMediaUrl("https://exampl
   throw new Error("React/plain consumer safeMediaUrl smoke failed");
 }
 if (!formatGib(2 * 1024 ** 3).includes("2.0") || !formatBytesPerSec(1024 ** 2).includes("MB/s")) {
-  throw new Error("React/plain consumer pelen/system smoke failed");
+  throw new Error("React/plain consumer @pelen/kit/system smoke failed");
 }
 if (
   safeArtifactUrl("javascript:alert(1)") !== null ||
@@ -1203,7 +1203,7 @@ if (
   computeRunMetrics([]).totalCases !== 0 ||
   typeof createEvalClient({ baseUrl: "/api/eval" }).listDatasets !== "function"
 ) {
-  throw new Error("React/plain consumer pelen/eval smoke failed");
+  throw new Error("React/plain consumer @pelen/kit/eval smoke failed");
 }
 const parsedReq = ChatRequestSchema.safeParse({ message: { content: "hello" } });
 if (!parsedReq.success) {
@@ -1216,14 +1216,14 @@ const client = createPelenClient({ url: "http://localhost/api/trpc" });
 const transport = trpcChatTransport(client);
 const evalRpcClient = trpcEvalClient(client.eval);
 if (typeof transport !== "function" || typeof evalRpcClient.listDatasets !== "function") {
-  throw new Error("React/plain consumer pelen/rpc client smoke failed");
+  throw new Error("React/plain consumer @pelen/kit/rpc client smoke failed");
 }
 `;
 
 const SOLID_APP_SOURCE = `import type { JSX } from "solid-js";
-import { scriptedReply, scriptedTransport, type AiSettingsSnapshot } from "pelen/chat";
-import { createEvalClient, safeArtifactUrl } from "pelen/eval";
-import type { SystemSnapshot } from "pelen/system";
+import { scriptedReply, scriptedTransport, type AiSettingsSnapshot } from "@pelen/kit/chat";
+import { createEvalClient, safeArtifactUrl } from "@pelen/kit/eval";
+import type { SystemSnapshot } from "@pelen/kit/system";
 import {
   AiSettingsPanel,
   AppShell,
@@ -1245,7 +1245,7 @@ import {
   createEvalLab,
   createPelenChat,
   createSystemTelemetry,
-} from "pelen/ui";
+} from "@pelen/kit/ui";
 
 const snapshot: AiSettingsSnapshot = {
   source: "defaults",
@@ -1339,8 +1339,8 @@ if (root) {
 `;
 
 const SOLID_STYLES_SOURCE = `@import "tailwindcss";
-@import "pelen/themes/tailwind.css";
-@import "pelen/ui/tailwind.css";
+@import "@pelen/kit/themes/tailwind.css";
+@import "@pelen/kit/ui/tailwind.css";
 @source "./";
 `;
 
@@ -1366,19 +1366,19 @@ const SOLID_INDEX_HTML_SOURCE = `<!doctype html>
 </html>
 `;
 
-const BARE_SERVER_SMOKE_SOURCE = `import { pelen, custom, memoryCooldownStore } from "pelen";
-import { pelen as pelenAi } from "pelen/ai";
-import { THEMES, THEME_INLINE_SCRIPT } from "pelen/themes";
-import { encodeSSE, initialChatState, reduceChat } from "pelen/chat";
+const BARE_SERVER_SMOKE_SOURCE = `import { pelen, custom, memoryCooldownStore } from "@pelen/kit";
+import { pelen as pelenAi } from "@pelen/kit/ai";
+import { THEMES, THEME_INLINE_SCRIPT } from "@pelen/kit/themes";
+import { encodeSSE, initialChatState, reduceChat } from "@pelen/kit/chat";
 import {
   createAiSettingsService,
   createChatEngine,
   createChatHandler,
   memorySessionStore,
-} from "pelen/chat/server";
-import { formatBytesPerSec, formatGib } from "pelen/system";
-import { createSystemHandler, createSystemSampler } from "pelen/system/server";
-import { computeRunMetrics, safeArtifactUrl, wilsonInterval95 } from "pelen/eval";
+} from "@pelen/kit/chat/server";
+import { formatBytesPerSec, formatGib } from "@pelen/kit/system";
+import { createSystemHandler, createSystemSampler } from "@pelen/kit/system/server";
+import { computeRunMetrics, safeArtifactUrl, wilsonInterval95 } from "@pelen/kit/eval";
 import {
   createDefaultScorerRegistry,
   createEvalCopilotAgent,
@@ -1386,23 +1386,23 @@ import {
   createEvalHandler,
   createFunctionTarget,
   memoryEvalStore,
-} from "pelen/eval/server";
-import { PELEN_SKILLS, getSkill, listSkills } from "pelen/skills";
+} from "@pelen/kit/eval/server";
+import { PELEN_SKILLS, getSkill, listSkills } from "@pelen/kit/skills";
 
 if (pelen !== pelenAi) {
-  throw new Error("Bare consumer: root pelen must match pelen/ai");
+  throw new Error("Bare consumer: root @pelen/kit must match @pelen/kit/ai");
 }
 if (THEMES.length !== 18 || typeof THEME_INLINE_SCRIPT !== "string") {
-  throw new Error("Bare consumer: pelen/themes check failed");
+  throw new Error("Bare consumer: @pelen/kit/themes check failed");
 }
 if (!encodeSSE({ type: "aborted" }).endsWith("\\n\\n")) {
-  throw new Error("Bare consumer: pelen/chat encodeSSE failed");
+  throw new Error("Bare consumer: @pelen/kit/chat encodeSSE failed");
 }
 if (reduceChat(initialChatState(), { type: "reset" }).messages.length !== 0) {
-  throw new Error("Bare consumer: pelen/chat reduceChat failed");
+  throw new Error("Bare consumer: @pelen/kit/chat reduceChat failed");
 }
 if (!formatGib(1024 ** 3).includes("1.0") || !formatBytesPerSec(1024 ** 2).includes("MB/s")) {
-  throw new Error("Bare consumer: pelen/system formatters failed");
+  throw new Error("Bare consumer: @pelen/kit/system formatters failed");
 }
 if (
   PELEN_SKILLS.length !== 6 ||
@@ -1410,7 +1410,7 @@ if (
   getSkill("pelen")?.name !== "pelen" ||
   getSkill("pelen-eval")?.name !== "pelen-eval"
 ) {
-  throw new Error("Bare consumer: pelen/skills check failed");
+  throw new Error("Bare consumer: @pelen/kit/skills check failed");
 }
 
 const router = pelen()
@@ -1500,7 +1500,7 @@ if (
   wilsonInterval95(9, 10).upper <= 0.9 ||
   computeRunMetrics([]).totalCases !== 0
 ) {
-  throw new Error("Bare consumer: pelen/eval helpers failed");
+  throw new Error("Bare consumer: @pelen/kit/eval helpers failed");
 }
 const evalEngine = createEvalEngine({
   store: memoryEvalStore(),
@@ -1525,7 +1525,7 @@ if (
   bareEvalJson[0]?.id !== bareDs.id ||
   bareCopilot.tools.length < 5
 ) {
-  throw new Error("Bare consumer: pelen/eval/server smoke failed");
+  throw new Error("Bare consumer: @pelen/kit/eval/server smoke failed");
 }
 `;
 
@@ -1538,7 +1538,7 @@ async function verifyBareServerConsumer(consumerDir, tarballPath, pkg) {
         private: true,
         type: "module",
         dependencies: {
-          pelen: `file:${tarballPath}`,
+          "@pelen/kit": `file:${tarballPath}`,
         },
       },
       null,
@@ -1547,7 +1547,7 @@ async function verifyBareServerConsumer(consumerDir, tarballPath, pkg) {
     "utf8",
   );
 
-  runNpm(["install", "--no-audit", "--no-fund", "--prefer-offline"], {
+  runNpm(["install", "--no-audit", "--no-fund"], {
     cwd: consumerDir,
   });
 
@@ -1579,7 +1579,7 @@ async function verifyServerConsumer(consumerDir, tarballPath, pkg) {
         private: true,
         type: "module",
         dependencies: {
-          pelen: `file:${tarballPath}`,
+          "@pelen/kit": `file:${tarballPath}`,
           zod: pkg.devDependencies.zod,
           "@trpc/server": pkg.devDependencies["@trpc/server"],
         },
@@ -1594,7 +1594,7 @@ async function verifyServerConsumer(consumerDir, tarballPath, pkg) {
     "utf8",
   );
 
-  runNpm(["install", "--no-audit", "--no-fund", "--prefer-offline"], {
+  runNpm(["install", "--no-audit", "--no-fund"], {
     cwd: consumerDir,
   });
 
@@ -1647,7 +1647,7 @@ async function verifyReactConsumer(consumerDir, tarballPath, pkg) {
         private: true,
         type: "module",
         dependencies: {
-          pelen: `file:${tarballPath}`,
+          "@pelen/kit": `file:${tarballPath}`,
           zod: pkg.devDependencies.zod,
           "@trpc/client": pkg.devDependencies["@trpc/client"],
         },
@@ -1662,7 +1662,7 @@ async function verifyReactConsumer(consumerDir, tarballPath, pkg) {
     "utf8",
   );
 
-  runNpm(["install", "--no-audit", "--no-fund", "--prefer-offline"], {
+  runNpm(["install", "--no-audit", "--no-fund"], {
     cwd: consumerDir,
   });
 
@@ -1696,9 +1696,9 @@ async function verifyReactConsumer(consumerDir, tarballPath, pkg) {
     import { existsSync } from "node:fs";
     import { fileURLToPath } from "node:url";
     for (const specifier of [
-      "pelen/themes/themes.css",
-      "pelen/themes/tailwind.css",
-      "pelen/ui/tailwind.css",
+      "@pelen/kit/themes/themes.css",
+      "@pelen/kit/themes/tailwind.css",
+      "@pelen/kit/ui/tailwind.css",
     ]) {
       const resolved = fileURLToPath(import.meta.resolve(specifier));
       if (!existsSync(resolved)) {
@@ -1721,7 +1721,7 @@ async function verifySolidConsumer(consumerDir, tarballPath, pkg) {
         private: true,
         type: "module",
         dependencies: {
-          pelen: `file:${tarballPath}`,
+          "@pelen/kit": `file:${tarballPath}`,
           "solid-js": pkg.devDependencies["solid-js"],
           "@kobalte/core": pkg.devDependencies["@kobalte/core"],
           clsx: pkg.devDependencies.clsx,
@@ -1742,7 +1742,7 @@ async function verifySolidConsumer(consumerDir, tarballPath, pkg) {
     "utf8",
   );
 
-  runNpm(["install", "--no-audit", "--no-fund", "--prefer-offline"], {
+  runNpm(["install", "--no-audit", "--no-fund"], {
     cwd: consumerDir,
   });
 
@@ -1804,12 +1804,12 @@ async function verifySolidConsumer(consumerDir, tarballPath, pkg) {
 
   const solidResolve = runCommand(
     process.execPath,
-    ["--conditions=solid", "--input-type=module", "-e", "console.log(import.meta.resolve('pelen/ui'))"],
+    ["--conditions=solid", "--input-type=module", "-e", "console.log(import.meta.resolve('@pelen/kit/ui'))"],
     { cwd: consumerDir, capture: true },
   );
   const resolvedUi = solidResolve.stdout.trim();
   if (!resolvedUi.endsWith("/dist/ui/index.jsx")) {
-    throw new Error(`Expected solid condition to resolve pelen/ui to /dist/ui/index.jsx, got: ${resolvedUi}`);
+    throw new Error(`Expected solid condition to resolve @pelen/kit/ui to /dist/ui/index.jsx, got: ${resolvedUi}`);
   }
 
   runConsumerScript(consumerDir, "typescript", "bin/tsc", ["--noEmit", "-p", "tsconfig.json"]);
@@ -1858,7 +1858,7 @@ async function main() {
       );
     }
   }
-  const expectedTarball = `pelen-${pkg.version}.tgz`;
+  const expectedTarball = `pelen-kit-${pkg.version}.tgz`;
   const tempDirs = [];
   const createTempDir = async (prefix) => {
     const dir = await mkdtemp(join(tmpdir(), prefix));

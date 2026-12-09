@@ -1,6 +1,6 @@
 # Themes
 
-`pelen/themes` ships 18 hand-tuned built-in themes (3 core + 10 Omarchy + 5 editorial palettes) as CSS custom properties, a Tailwind v4 bridge, syntax highlighting tokens (`--syn-*`), and a tiny runtime that keeps the document, `localStorage`, and your components in sync. It has zero dependencies and works with SolidJS, React, or plain HTML.
+`@pelen/kit/themes` ships 18 hand-tuned built-in themes (3 core + 10 Omarchy + 5 editorial palettes) as CSS custom properties, a Tailwind v4 bridge, syntax highlighting tokens (`--syn-*`), and a tiny runtime that keeps the document, `localStorage`, and your components in sync. It has zero dependencies and works with SolidJS, React, or plain HTML.
 
 ## Built-in themes
 
@@ -34,12 +34,12 @@ Pick one:
 ```css
 /* Tailwind v4: includes themes.css and maps every token to a utility */
 @import "tailwindcss";
-@import "pelen/themes/tailwind.css";
+@import "@pelen/kit/themes/tailwind.css";
 ```
 
 ```css
 /* Plain CSS, no Tailwind */
-@import "pelen/themes/themes.css";
+@import "@pelen/kit/themes/themes.css";
 ```
 
 Each theme is scoped by `[data-theme="…"]`, so you can nest themes. The docs site uses this to render component previews across all built-in themes side by side.
@@ -63,7 +63,7 @@ Eight categorical series colors, `--chart-0` through `--chart-7`, available as `
 
 ## Syntax Tokens
 
-Every built-in theme also emits 14 syntax-highlighting CSS custom properties (`SYNTAX_TOKENS`) consumed by `pelen/ui`'s `<CodeBlock>` and `<Markdown>` components:
+Every built-in theme also emits 14 syntax-highlighting CSS custom properties (`SYNTAX_TOKENS`) consumed by `@pelen/kit/ui`'s `<CodeBlock>` and `<Markdown>` components:
 
 `--syn-bg`, `--syn-fg`, `--syn-comment`, `--syn-keyword`, `--syn-string`, `--syn-number`, `--syn-function`, `--syn-type`, `--syn-operator`, `--syn-punctuation`, `--syn-tag`, `--syn-attr`, `--syn-diff-add`, `--syn-diff-del`.
 
@@ -74,7 +74,7 @@ Because these tokens live on `[data-theme="…"]`, switching themes immediately 
 Render `THEME_INLINE_SCRIPT` synchronously in `<head>` to apply the saved theme before the first paint:
 
 ```ts
-import { THEME_INLINE_SCRIPT, themeInlineScript } from "pelen/themes";
+import { THEME_INLINE_SCRIPT, themeInlineScript } from "@pelen/kit/themes";
 
 const headTag = `<script>${THEME_INLINE_SCRIPT}</script>`;
 
@@ -91,7 +91,7 @@ Pass the same options to `initTheme()` so the script and the runtime agree.
 ## Runtime API
 
 ```ts
-import { getTheme, initTheme, resolveTheme, setTheme, subscribeTheme } from "pelen/themes";
+import { getTheme, initTheme, resolveTheme, setTheme, subscribeTheme } from "@pelen/kit/themes";
 
 const dispose = initTheme({ storageKey: "pelen-theme", defaultPreference: "system" });
 
@@ -105,7 +105,7 @@ const unsubscribe = subscribeTheme(({ preference, resolved }) => {
 resolveTheme("system", true); // "tokyo-night"
 ```
 
-In SolidJS, `createTheme()` from `pelen/ui` wraps the same runtime with signals, and `<ThemeSwitcher />` gives users a ready-made picker.
+In SolidJS, `createTheme()` from `@pelen/kit/ui` wraps the same runtime with signals, and `<ThemeSwitcher />` gives users a ready-made picker.
 
 ## Metadata
 

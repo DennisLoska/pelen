@@ -1,4 +1,4 @@
-import { createSystemTelemetry, type SystemTelemetryController } from "pelen/ui";
+import { createSystemTelemetry, type SystemTelemetryController } from "@pelen/kit/ui";
 import { createContext, useContext, type ParentProps } from "solid-js";
 import { systemClient } from "./trpc.js";
 

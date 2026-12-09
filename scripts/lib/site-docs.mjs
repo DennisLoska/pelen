@@ -1,6 +1,6 @@
 // @ts-check
 // Pure helpers behind the GitHub Pages docs site build:
-//   - extractApi: reads public `pelen/ui` props interfaces via the TypeScript compiler API.
+//   - extractApi: reads public `@pelen/kit/ui` props interfaces via the TypeScript compiler API.
 //   - siteRoutes: lists every SPA route that needs a static `index.html` copy.
 //   - buildLlmsTxt / buildLlmsFull / renderComponentMarkdown: LLM-friendly Markdown output.
 import { relative, resolve, sep } from "node:path";
@@ -40,7 +40,7 @@ function defaultTagOf(symbol, checker) {
 }
 
 /**
- * Extracts every exported `*Props` interface (or type alias) of a `pelen/ui` entry file,
+ * Extracts every exported `*Props` interface (or type alias) of a `@pelen/kit/ui` entry file,
  * keeping only properties declared under `src/ui/` (inherited DOM/JSX attributes are dropped).
  * @param {string} entryFile
  * @returns {ApiJson}
@@ -162,7 +162,7 @@ export function buildLlmsTxt({ baseUrl, docs, components, skills }) {
   const lines = [
     "# pelen",
     "",
-    "> Opinionated full-stack TypeScript + SolidJS kit for AI-enabled web apps: quota-aware LLM router & agents (`pelen/ai`), 18 themes (`pelen/themes`), streaming chat protocol & server handler (`pelen/chat`, `pelen/chat/server`), hardware telemetry (`pelen/system`, `pelen/system/server`), multimodal AI evaluation (`pelen/eval`, `pelen/eval/server`), optional tRPC + Zod v4 bridge (`pelen/rpc`, `pelen/rpc/server`), SolidJS UI kit & icons (`pelen/ui`), and agent skills (`pelen/skills`).",
+    "> Opinionated full-stack TypeScript + SolidJS kit for AI-enabled web apps: quota-aware LLM router & agents (`@pelen/kit/ai`), 18 themes (`@pelen/kit/themes`), streaming chat protocol & server handler (`@pelen/kit/chat`, `@pelen/kit/chat/server`), hardware telemetry (`@pelen/kit/system`, `@pelen/kit/system/server`), multimodal AI evaluation (`@pelen/kit/eval`, `@pelen/kit/eval/server`), optional tRPC + Zod v4 bridge (`@pelen/kit/rpc`, `@pelen/kit/rpc/server`), SolidJS UI kit & icons (`@pelen/kit/ui`), and agent skills (`@pelen/kit/skills`).",
     "",
     `Every page below is plain Markdown. The complete documentation in one file lives at ${joinUrl(baseUrl, "llms-full.txt")}.`,
     "",
@@ -275,7 +275,7 @@ export function renderComponentMarkdown(entry, api) {
     "",
     entry.description.trim(),
     "",
-    `- Import: \`import { ${entry.export} } from "pelen/ui";\``,
+    `- Import: \`import { ${entry.export} } from "@pelen/kit/ui";\``,
     `- Category: ${entry.category}`,
     `- Props interface: \`${entry.propsInterface}\``,
     "",

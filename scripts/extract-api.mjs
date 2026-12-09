@@ -1,9 +1,9 @@
 // @ts-check
 // Generates the docs site data from the built package and repo content:
-//   site/generated/api.json                      props tables for every `pelen/ui` *Props interface
+//   site/generated/api.json                      props tables for every `@pelen/kit/ui` *Props interface
 //   site/generated/docs/components/<slug>.md     raw Markdown per component page
 //   site/generated/llms.txt, llms-full.txt       LLM-friendly index and full dump
-// Run after `npm run build` (skills come from the built `pelen/skills` Entry Point).
+// Run after `npm run build` (skills come from the built `@pelen/kit/skills` Entry Point).
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -83,8 +83,8 @@ export function readComponents() {
 
 /** @returns {Promise<import("./lib/site-docs.d.mts").SkillDoc[]>} */
 export async function readSkills() {
-  // Self-reference (`pelen/skills`) resolves through package.json `exports` to dist/.
-  const { PELEN_SKILLS } = await import("pelen/skills");
+  // Self-reference (`@pelen/kit/skills`) resolves through package.json `exports` to dist/.
+  const { PELEN_SKILLS } = await import("@pelen/kit/skills");
   return PELEN_SKILLS.map((skill) => ({
     name: skill.name,
     description: skill.description,

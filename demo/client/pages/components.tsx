@@ -6,7 +6,7 @@ import {
   Select, Separator, Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger, Skeleton, Spinner, Switch,
   Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow, Tabs, TabsContent, TabsList, TabsTrigger,
   Textarea, Tooltip, TooltipContent, TooltipTrigger, toast, buttonVariants,
-} from "pelen/ui";
+} from "@pelen/kit/ui";
 import { createSignal, type ParentProps } from "solid-js";
 import { useDemoChat } from "../chat-context.js";
 import { aiSettingsClient } from "../trpc.js";

@@ -68,15 +68,21 @@ describe("site and demo public API dogfooding", () => {
     }
   });
 
-  it("uses only public pelen subpath imports", () => {
+  it("uses only public @pelen/kit subpath imports", () => {
     const packageJson = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8")) as {
       exports: Record<string, unknown>;
     };
     const publicKeys = new Set(Object.keys(packageJson.exports));
 
     for (const file of files) {
-      for (const specifier of importsOf(file).filter((value) => value.startsWith("pelen/"))) {
-        expect(publicKeys, `${relative(repoRoot, file)} -> ${specifier}`).toContain(`./${specifier.slice("pelen/".length)}`);
+      for (const specifier of importsOf(file)) {
+        expect(
+          specifier === "pelen" || specifier.startsWith("pelen/"),
+          `${relative(repoRoot, file)} -> ${specifier} must use @pelen/kit`,
+        ).toBe(false);
+        if (specifier.startsWith("@pelen/kit/")) {
+          expect(publicKeys, `${relative(repoRoot, file)} -> ${specifier}`).toContain(`./${specifier.slice("@pelen/kit/".length)}`);
+        }
       }
     }
   });

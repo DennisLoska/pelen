@@ -26,7 +26,7 @@ describe("pelen/ai public exports", () => {
     expect(pkg.version).toMatch(STRICT_SEMVER_RE);
     expect("0.1.1+build.1").toMatch(STRICT_SEMVER_RE);
     expect("01.2.3").not.toMatch(STRICT_SEMVER_RE);
-    expect(pkg.name).toBe("pelen");
+    expect(pkg.name).toBe("@pelen/kit");
     expect(ai.PELEN_USER_AGENT).toBe(`Pelen/${pkg.version}`);
 
     const route = { provider: "openai", model: "gpt-6-luna" };

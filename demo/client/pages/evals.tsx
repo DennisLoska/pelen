@@ -1,6 +1,6 @@
-import { sseTransport } from "pelen/chat";
-import { trpcEvalClient } from "pelen/rpc";
-import { Badge, EvalLab } from "pelen/ui";
+import { sseTransport } from "@pelen/kit/chat";
+import { trpcEvalClient } from "@pelen/kit/rpc";
+import { Badge, EvalLab } from "@pelen/kit/ui";
 import { pelenClient } from "../trpc.js";
 
 const evalClient = trpcEvalClient(pelenClient.eval);

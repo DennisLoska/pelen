@@ -4,7 +4,7 @@ import { DemoEvalLab } from "../registry/previews";
 
 export function Eval() {
   return (
-    <DocPage markdown={markdown} docPath="docs/eval.md" eyebrow="Entry Point · pelen/eval">
+    <DocPage markdown={markdown} docPath="docs/eval.md" eyebrow="Entry Point · @pelen/kit/eval">
       <DemoEvalLab />
     </DocPage>
   );

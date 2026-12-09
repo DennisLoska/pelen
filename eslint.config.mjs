@@ -34,7 +34,7 @@ export default defineConfig(
           patterns: [
             {
               regex: "^(\\.\\./)+src(/|$)",
-              message: "site/ and demo/ must import public pelen/* specifiers only.",
+              message: "site/ and demo/ must import public @pelen/kit/* specifiers only.",
             },
           ],
         },

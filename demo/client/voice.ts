@@ -1,4 +1,4 @@
-import type { ComposerVoice } from "pelen/ui";
+import type { ComposerVoice } from "@pelen/kit/ui";
 import { createSignal, onCleanup } from "solid-js";
 
 interface SpeechRecognizer {

@@ -1,13 +1,13 @@
 # System Telemetry
 
-`pelen/system` and `pelen/system/server` provide live host hardware telemetry — CPU utilization and per-core load, memory and swap breakdown, NVIDIA/AMD GPU metrics, and per-mount disk throughput — behind clean, Fetch-standard HTTP and SSE handlers with matching SolidJS UI cards.
+`@pelen/kit/system` and `@pelen/kit/system/server` provide live host hardware telemetry — CPU utilization and per-core load, memory and swap breakdown, NVIDIA/AMD GPU metrics, and per-mount disk throughput — behind clean, Fetch-standard HTTP and SSE handlers with matching SolidJS UI cards.
 
 ## Entry Points
 
 | Entry Point | Runs on | Exports |
 | --- | --- | --- |
-| `pelen/system` | Browser and server | `SystemSnapshot`, `SystemTelemetryClient`, `createTelemetryHistory`, `fetchSystemSnapshot`, `sseSystemTelemetryClient`, `formatPercent`, `formatGib`, `formatBytesPerSec`, `formatTempC`. |
-| `pelen/system/server` | Node 22+, Bun | `createNativeSystemProbe`, `createSystemSampler`, `createSystemHandler`, `createSystemSSEHandler`. |
+| `@pelen/kit/system` | Browser and server | `SystemSnapshot`, `SystemTelemetryClient`, `createTelemetryHistory`, `fetchSystemSnapshot`, `sseSystemTelemetryClient`, `formatPercent`, `formatGib`, `formatBytesPerSec`, `formatTempC`. |
+| `@pelen/kit/system/server` | Node 22+, Bun | `createNativeSystemProbe`, `createSystemSampler`, `createSystemHandler`, `createSystemSSEHandler`. |
 
 ## Server setup
 
@@ -19,7 +19,7 @@ import {
   createSystemHandler,
   createSystemSSEHandler,
   createSystemSampler,
-} from "pelen/system/server";
+} from "@pelen/kit/system/server";
 
 const probe = createNativeSystemProbe();
 const sampler = createSystemSampler({
@@ -49,7 +49,7 @@ Both `createSystemHandler` and `createSystemSSEHandler` return Fetch-standard `(
 Consume the SSE stream (or single-shot JSON endpoint) from any browser or server client using `sseSystemTelemetryClient`:
 
 ```ts
-import { sseSystemTelemetryClient } from "pelen/system";
+import { sseSystemTelemetryClient } from "@pelen/kit/system";
 
 const client = sseSystemTelemetryClient("/api/system/stream", {
   snapshotEndpoint: "/api/system",
@@ -61,7 +61,7 @@ console.log(latest.cpu.usagePercent, latest.memory.usedBytes);
 
 ## SolidJS UI components
 
-Wire `createSystemTelemetry` from `pelen/ui` directly into `<SystemStatusStrip>`, `<CpuCard>`, `<RamCard>`, `<GpuCard>`, and `<DiskCard>`:
+Wire `createSystemTelemetry` from `@pelen/kit/ui` directly into `<SystemStatusStrip>`, `<CpuCard>`, `<RamCard>`, `<GpuCard>`, and `<DiskCard>`:
 
 ```tsx
 import {
@@ -71,7 +71,7 @@ import {
   RamCard,
   SystemStatusStrip,
   createSystemTelemetry,
-} from "pelen/ui";
+} from "@pelen/kit/ui";
 
 export function HostMonitor() {
   const telemetry = createSystemTelemetry({
@@ -94,12 +94,12 @@ export function HostMonitor() {
 }
 ```
 
-You can also pass a tRPC-backed client via `trpcSystemTelemetryClient(trpc)` from `pelen/rpc` as `createSystemTelemetry({ client })`.
+You can also pass a tRPC-backed client via `trpcSystemTelemetryClient(trpc)` from `@pelen/kit/rpc` as `createSystemTelemetry({ client })`.
 
 ## `SystemSnapshot` shape
 
 ```ts
-import type { SystemSnapshot } from "pelen/system";
+import type { SystemSnapshot } from "@pelen/kit/system";
 ```
 
 - `timestamp`: Unix epoch milliseconds.

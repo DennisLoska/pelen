@@ -7,7 +7,7 @@ import {
   setTheme,
   subscribeTheme,
   type ThemeGroup,
-} from "pelen/themes";
+} from "@pelen/kit/themes";
 import {
   Badge,
   Button,
@@ -18,7 +18,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "pelen/ui";
+} from "@pelen/kit/ui";
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import markdown from "../../content/themes.md?raw";
 import { DocPage } from "../docs/doc-page";
@@ -44,7 +44,7 @@ const groupCounts = new Map<GroupFilter, number>([
 ]);
 
 const SYNTAX_PREVIEW_CODE = `// Live --syn-* preview: switch any theme above to re-color instantly
-import { defineAgent, pelen, anthropic } from "pelen/ai";
+import { defineAgent, pelen, anthropic } from "@pelen/kit/ai";
 
 interface RouteSummary {
   provider: string;
@@ -102,7 +102,7 @@ export function Themes() {
   });
 
   return (
-    <DocPage markdown={markdown} docPath="docs/themes.md" eyebrow="Entry Point · pelen/themes">
+    <DocPage markdown={markdown} docPath="docs/themes.md" eyebrow="Entry Point · @pelen/kit/themes">
       <section class="grid gap-5">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Filter themes by group">

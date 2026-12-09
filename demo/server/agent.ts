@@ -10,12 +10,12 @@ import {
   toolMediaResult,
   type AgentDefinition,
   type ToolMediaItem,
-} from "pelen/ai";
-import { zodChatTool } from "pelen/rpc/server";
-import { listSkills } from "pelen/skills";
-import { formatGib, formatPercent } from "pelen/system";
-import type { SystemSampler } from "pelen/system/server";
-import { THEMES } from "pelen/themes";
+} from "@pelen/kit/ai";
+import { zodChatTool } from "@pelen/kit/rpc/server";
+import { listSkills } from "@pelen/kit/skills";
+import { formatGib, formatPercent } from "@pelen/kit/system";
+import type { SystemSampler } from "@pelen/kit/system/server";
+import { THEMES } from "@pelen/kit/themes";
 import { z } from "zod";
 import { tools as legacyTools } from "./tools.js";
 

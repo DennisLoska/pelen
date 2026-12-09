@@ -14,7 +14,7 @@ import {
   type Transport,
   type TransportRequest,
   type UsageLedger,
-} from "pelen/ai";
+} from "@pelen/kit/ai";
 import { DEMO_BUDGET, DEMO_PRICING, MOCK_MODELS, MODELS } from "./settings.js";
 
 export interface DetectedProviders {
@@ -67,8 +67,8 @@ function buildMockAnswer(userPrompt: string, toolSummary: string): string {
     toolSummary ? `**Tool output:** ${toolSummary}` : "",
     "",
     "```ts",
-    'import { createPelenClient, trpcChatTransport } from "pelen/rpc";',
-    'import { createPelenChat } from "pelen/ui";',
+    'import { createPelenClient, trpcChatTransport } from "@pelen/kit/rpc";',
+    'import { createPelenChat } from "@pelen/kit/ui";',
     "",
     'const client = createPelenClient({ url: "/api/trpc" });',
     "const chat = createPelenChat({",

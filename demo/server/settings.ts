@@ -1,5 +1,5 @@
-import type { BudgetPolicy, ModelDefinition, ProviderPricingTable } from "pelen/ai";
-import type { AiModelOverride, AiQuickPick } from "pelen/chat";
+import type { BudgetPolicy, ModelDefinition, ProviderPricingTable } from "@pelen/kit/ai";
+import type { AiModelOverride, AiQuickPick } from "@pelen/kit/chat";
 
 export const MODELS = {
   anthropic: [

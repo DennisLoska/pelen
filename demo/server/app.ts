@@ -1,6 +1,6 @@
 import { Hono } from "hono";
-import { PELEN_VERSION } from "pelen/ai";
-import { CHAT_PROTOCOL_HEADER, CHAT_PROTOCOL_VERSION } from "pelen/chat";
+import { PELEN_VERSION } from "@pelen/kit/ai";
+import { CHAT_PROTOCOL_HEADER, CHAT_PROTOCOL_VERSION } from "@pelen/kit/chat";
 import {
   createAiSettingsHandler,
   createAiSettingsService,
@@ -10,11 +10,11 @@ import {
   memorySessionStore,
   type AiSettingsService,
   type ChatEngine,
-} from "pelen/chat/server";
+} from "@pelen/kit/chat/server";
 import {
   createEvalHandler,
   type EvalEngine,
-} from "pelen/eval/server";
+} from "@pelen/kit/eval/server";
 import {
   createAiSettingsTrpcRouter,
   createChatTrpcRouter,
@@ -22,14 +22,14 @@ import {
   createHonoTrpcRoute,
   createPelenRouter,
   createSystemTrpcRouter,
-} from "pelen/rpc/server";
+} from "@pelen/kit/rpc/server";
 import {
   createNativeSystemProbe,
   createSystemHandler,
   createSystemSampler,
   createSystemSSEHandler,
   type SystemSampler,
-} from "pelen/system/server";
+} from "@pelen/kit/system/server";
 import { createDemoAgent } from "./agent.js";
 import { getDemoAsset } from "./demo-assets.js";
 import { createDemoEvalSetup } from "./eval/setup.js";

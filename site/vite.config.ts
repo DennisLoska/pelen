@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
-import { THEME_INLINE_SCRIPT } from "pelen/themes";
+import { THEME_INLINE_SCRIPT } from "@pelen/kit/themes";
 import { defineConfig, type Plugin } from "vite";
 import solid from "vite-plugin-solid";
 
@@ -41,7 +41,7 @@ const rawDocsDevServer: Plugin = {
       else if (doc) body = read(resolve(siteDir, "content", `${doc[1]}.md`));
       else if (path === "llms.txt" || path === "llms-full.txt") body = read(resolve(siteDir, "generated", path));
       else if (skill) {
-        const { PELEN_SKILLS } = await import("pelen/skills");
+        const { PELEN_SKILLS } = await import("@pelen/kit/skills");
         body =
           skill[1] === "pelen-skills"
             ? PELEN_SKILLS.map((s) => s.content.trim()).join("\n\n---\n\n")
@@ -62,13 +62,13 @@ export default defineConfig({
   },
   plugins: [solid(), tailwindcss(), prepaint, rawDocsDevServer],
   resolve: {
-    // Public `pelen/*` specifiers resolve to the built package, never to ../src.
+    // Public `@pelen/kit/*` specifiers resolve to the built package, never to ../src.
     alias: [
-      { find: /^pelen\/ui$/, replacement: `${dist}ui/index.jsx` },
-      { find: /^pelen\/ui\/tailwind\.css$/, replacement: `${dist}ui/tailwind.css` },
-      { find: /^pelen\/themes\/(themes|tailwind)\.css$/, replacement: `${dist}themes/$1.css` },
-      { find: /^pelen\/(ai|themes|chat|system|eval|rpc|skills)$/, replacement: `${dist}$1/index.js` },
-      { find: /^pelen\/(chat|system|eval|rpc)\/server$/, replacement: `${dist}$1/server/index.js` },
+      { find: /^@pelen\/kit\/ui$/, replacement: `${dist}ui/index.jsx` },
+      { find: /^@pelen\/kit\/ui\/tailwind\.css$/, replacement: `${dist}ui/tailwind.css` },
+      { find: /^@pelen\/kit\/themes\/(themes|tailwind)\.css$/, replacement: `${dist}themes/$1.css` },
+      { find: /^@pelen\/kit\/(ai|themes|chat|system|eval|rpc|skills)$/, replacement: `${dist}$1/index.js` },
+      { find: /^@pelen\/kit\/(chat|system|eval|rpc)\/server$/, replacement: `${dist}$1/server/index.js` },
     ],
     dedupe: ["solid-js", "@kobalte/core"],
   },

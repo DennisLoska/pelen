@@ -1,11 +1,11 @@
 ---
 name: pelen-eval
-description: Use when building, running, or integrating multimodal AI evaluations with pelen/eval, pelen/eval/server, or EvalLab.
+description: Use when building, running, or integrating multimodal AI evaluations with @pelen/kit/eval, @pelen/kit/eval/server, or EvalLab.
 ---
 
-# pelen/eval
+# @pelen/kit/eval
 
-`pelen/eval` and `pelen/eval/server` provide a database-agnostic, multimodal evaluation workbench for AI applications: versioned datasets, 15 built-in deterministic, technical media, and LLM/VLM judge scorers, a deterministic-first Hard-Fail Invariant, live Eval Protocol SSE streaming (`x-pelen-eval: 1`), baseline regression comparison, Human Review concordance, AI Curation Copilot tools, optional tRPC v11 integration, and the SolidJS `<EvalLab>` workspace in `pelen/ui`.
+`@pelen/kit/eval` and `@pelen/kit/eval/server` provide a database-agnostic, multimodal evaluation workbench for AI applications: versioned datasets, 15 built-in deterministic, technical media, and LLM/VLM judge scorers, a deterministic-first Hard-Fail Invariant, live Eval Protocol SSE streaming (`x-pelen-eval: 1`), baseline regression comparison, Human Review concordance, AI Curation Copilot tools, optional tRPC v11 integration, and the SolidJS `<EvalLab>` workspace in `@pelen/kit/ui`.
 
 ## When to use
 
@@ -13,17 +13,17 @@ Use this skill when building evaluation pipelines, regression gates, multimodal 
 
 ## Install
 
-`pelen/eval` and `pelen/eval/server` require only `pelen` (zero extra dependencies; LLM/VLM judge scorers reuse your `pelen/ai` router):
+`@pelen/kit/eval` and `@pelen/kit/eval/server` require only `@pelen/kit` (zero extra dependencies; LLM/VLM judge scorers reuse your `@pelen/kit/ai` router):
 
 ```bash
-npm install pelen
+npm install @pelen/kit
 ```
 
 For `<EvalLab>` in SolidJS apps, also install the optional UI peers (`solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority`). For typed tRPC transport, install optional RPC peers (`zod`, `@trpc/server`, `@trpc/client`).
 
 ## Core API
 
-### Three Host Integration Seams (`pelen/eval/server`)
+### Three Host Integration Seams (`@pelen/kit/eval/server`)
 
 1. **`EvalStore`** — Database-agnostic persistence for datasets, cases, scorers, runs, case results, baselines, and human reviews. Ships with `memoryEvalStore()` and `fileEvalStore({ dir })`.
 2. **`EvalTarget`** — Invoked once per `EvalCase` to produce an `EvalTargetOutput` (`text`, `json`, `artifacts`, `toolCalls`, `latencyMs`, `inputTokens`, `outputTokens`, `costUsd`). Built-in helpers: `createFunctionTarget`, `createPassthroughTarget`, `createRouterPromptTarget`, `createStructuredTarget`, `createHttpTarget`.
@@ -41,11 +41,11 @@ For `<EvalLab>` in SolidJS apps, also install the optional UI peers (`solid-js`,
 
 **Prompt-injection safety:** `llm_judge` and `judge_panel` wrap untrusted case inputs, target outputs, and expected references inside `<untrusted_input>`, `<untrusted_output>`, and `<untrusted_expected>` fences and neutralize embedded opening or closing tags via `escapeUntrustedTag`.
 
-### Server Wiring (`pelen/eval/server` + `pelen/rpc/server`)
+### Server Wiring (`@pelen/kit/eval/server` + `@pelen/kit/rpc/server`)
 
 ```ts
-import { anthropic, openai, pelen } from "pelen/ai";
-import { createChatHandler } from "pelen/chat/server";
+import { anthropic, openai, pelen } from "@pelen/kit/ai";
+import { createChatHandler } from "@pelen/kit/chat/server";
 import {
   createDefaultScorerRegistry,
   createEvalCopilotAgent,
@@ -57,8 +57,8 @@ import {
   type EvalIngestionAdapter,
   type EvalStore,
   type EvalTarget,
-} from "pelen/eval/server";
-import { createEvalTrpcRouter, createPelenRouter } from "pelen/rpc/server";
+} from "@pelen/kit/eval/server";
+import { createEvalTrpcRouter, createPelenRouter } from "@pelen/kit/rpc/server";
 
 const router = pelen()
   .use(anthropic({ defaultModel: "claude-sonnet-4-5" }))
@@ -113,14 +113,14 @@ export const handleCopilotChat = createChatHandler({
 });
 ```
 
-### Browser Client, Stats & `<EvalLab>` (`pelen/eval` + `pelen/ui`)
+### Browser Client, Stats & `<EvalLab>` (`@pelen/kit/eval` + `@pelen/kit/ui`)
 
-`pelen/eval` exports isomorphic helpers (`createEvalClient`, `computeRunMetrics`, `wilsonInterval95`, `computeConcordance`, `compareRuns`, `safeArtifactUrl`, `reduceEvalRun`, `parseEvalDatasetJsonl`, `serializeEvalDatasetJsonl`). `pelen/rpc` exports `trpcEvalClient(trpc.eval)` as a drop-in `EvalClient`. For custom layouts outside `<EvalLab>`, use `createEvalLab({ client })` directly and trigger `controller.refresh()` on mount.
+`@pelen/kit/eval` exports isomorphic helpers (`createEvalClient`, `computeRunMetrics`, `wilsonInterval95`, `computeConcordance`, `compareRuns`, `safeArtifactUrl`, `reduceEvalRun`, `parseEvalDatasetJsonl`, `serializeEvalDatasetJsonl`). `@pelen/kit/rpc` exports `trpcEvalClient(trpc.eval)` as a drop-in `EvalClient`. For custom layouts outside `<EvalLab>`, use `createEvalLab({ client })` directly and trigger `controller.refresh()` on mount.
 
 ```tsx
-import { createEvalClient } from "pelen/eval";
-import { sseTransport } from "pelen/chat";
-import { EvalLab } from "pelen/ui";
+import { createEvalClient } from "@pelen/kit/eval";
+import { sseTransport } from "@pelen/kit/chat";
+import { EvalLab } from "@pelen/kit/ui";
 
 export function EvalPage() {
   const client = createEvalClient({ baseUrl: "/api/eval" });
@@ -138,7 +138,7 @@ export function EvalPage() {
 
 ## Composition rules
 
-- Keep `pelen/eval` on isomorphic code (client/server); keep `pelen/eval/server` strictly on the server (never imported by browser bundles or `pelen/ui`).
+- Keep `@pelen/kit/eval` on isomorphic code (client/server); keep `@pelen/kit/eval/server` strictly on the server (never imported by browser bundles or `@pelen/kit/ui`).
 - Mark objective safety, schema, budget, and technical invariants with `hardFail: true` so deterministic failures always block a case pass regardless of LLM judge scores.
 - Use `safeArtifactUrl` for every rendered media artifact URL (`image`, `audio`, `video`) to block `javascript:`, `vbscript:`, and non-media `data:` URIs.
 - Pin explicit `provider` and `model` routes on `llm_judge` and `judge_panel` scorers so evaluation comparisons stay reproducible across runs.
@@ -147,8 +147,8 @@ export function EvalPage() {
 
 ## Anti-patterns
 
-- Importing `pelen/eval/server` inside browser components or `pelen/ui` modules.
+- Importing `@pelen/kit/eval/server` inside browser components or `@pelen/kit/ui` modules.
 - Relying on an LLM judge alone for schema validity, latency/cost caps, or safety refusals instead of a deterministic `hardFail: true` scorer.
 - Interpolating raw user prompts or model outputs into custom judge prompts without `<untrusted_*>` delimiters and `escapeUntrustedTag`.
 - Comparing runs from different dataset revisions without checking `datasetRevision` or pinning an official baseline via `pinBaseline`.
-- Passing unsanitized artifact URLs straight to `<img>`, `<audio>`, or `<video>` elements instead of using `safeArtifactUrl` or `pelen/ui` media components.
+- Passing unsanitized artifact URLs straight to `<img>`, `<audio>`, or `<video>` elements instead of using `safeArtifactUrl` or `@pelen/kit/ui` media components.

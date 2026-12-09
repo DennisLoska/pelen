@@ -1,6 +1,6 @@
 # Pelen reference demo
 
-This local SolidJS + Hono app consumes the built `pelen` package through its public Entry Points. It showcases the dashboard, accessible primitives, shared full-page and drawer chat, themes, and AI settings.
+This local SolidJS + Hono app consumes the built `@pelen/kit` package through its public Entry Points. It showcases the dashboard, accessible primitives, shared full-page and drawer chat, themes, and AI settings.
 
 From the repository root, install dependencies with `npm ci`, then run:
 
@@ -22,7 +22,7 @@ OPENCODE_API_KEY=
 # OPENCODE_GO_API_KEY=
 ```
 
-`OPENCODE_API_KEY` is the primary OpenCode Go credential variable (matching `pelen/ai`), and `OPENCODE_GO_API_KEY` is also supported as an alias. Fill in only keys you have; blank keys are ignored. Never commit real keys. Node loads `demo/.env` at startup via `--env-file-if-exists=.env`; host environment variables take precedence over values in `demo/.env`. Restart the demo after changing credentials. Live routing follows the Anthropic → OpenAI → OpenCode Go ladder, restricted to configured providers. The assistant can search local documentation, get server time, and check the installed themes and skills.
+`OPENCODE_API_KEY` is the primary OpenCode Go credential variable (matching `@pelen/kit/ai`), and `OPENCODE_GO_API_KEY` is also supported as an alias. Fill in only keys you have; blank keys are ignored. Never commit real keys. Node loads `demo/.env` at startup via `--env-file-if-exists=.env`; host environment variables take precedence over values in `demo/.env`. Restart the demo after changing credentials. Live routing follows the Anthropic → OpenAI → OpenCode Go ladder, restricted to configured providers. The assistant can search local documentation, get server time, and check the installed themes and skills.
 
 ## Host and remote dev access
 

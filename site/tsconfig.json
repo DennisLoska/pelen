@@ -16,19 +16,19 @@
     "skipLibCheck": true,
     "noEmit": true,
     "paths": {
-      "pelen": ["../src/index.ts"],
-      "pelen/ai": ["../src/ai/index.ts"],
-      "pelen/themes": ["../src/themes/index.ts"],
-      "pelen/chat": ["../src/chat/index.ts"],
-      "pelen/chat/server": ["../src/chat/server/index.ts"],
-      "pelen/system": ["../src/system/index.ts"],
-      "pelen/system/server": ["../src/system/server/index.ts"],
-      "pelen/eval": ["../src/eval/index.ts"],
-      "pelen/eval/server": ["../src/eval/server/index.ts"],
-      "pelen/rpc": ["../src/rpc/index.ts"],
-      "pelen/rpc/server": ["../src/rpc/server/index.ts"],
-      "pelen/ui": ["../src/ui/index.ts"],
-      "pelen/skills": ["../src/skills/index.ts"]
+      "@pelen/kit": ["../src/index.ts"],
+      "@pelen/kit/ai": ["../src/ai/index.ts"],
+      "@pelen/kit/themes": ["../src/themes/index.ts"],
+      "@pelen/kit/chat": ["../src/chat/index.ts"],
+      "@pelen/kit/chat/server": ["../src/chat/server/index.ts"],
+      "@pelen/kit/system": ["../src/system/index.ts"],
+      "@pelen/kit/system/server": ["../src/system/server/index.ts"],
+      "@pelen/kit/eval": ["../src/eval/index.ts"],
+      "@pelen/kit/eval/server": ["../src/eval/server/index.ts"],
+      "@pelen/kit/rpc": ["../src/rpc/index.ts"],
+      "@pelen/kit/rpc/server": ["../src/rpc/server/index.ts"],
+      "@pelen/kit/ui": ["../src/ui/index.ts"],
+      "@pelen/kit/skills": ["../src/skills/index.ts"]
     }
   },
   "include": ["src", "vite.config.ts"]

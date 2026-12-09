@@ -1,4 +1,4 @@
-// Builds the `pelen/ui` Entry Point as two ESM bundles:
+// Builds the `@pelen/kit/ui` Entry Point as two ESM bundles:
 //   dist/ui/index.jsx  - JSX preserved, consumed via the `solid` export condition
 //                        so the app's own Solid compiler (SSR/hydration aware) runs.
 //   dist/ui/index.js   - DOM-compiled with babel-preset-solid for plain bundlers.
@@ -15,13 +15,13 @@ const srcDir = resolve(repoRoot, "src");
 const uiSrcDir = resolve(srcDir, "ui");
 const outDir = resolve(repoRoot, "dist/ui");
 
-// Sibling Entry Points `pelen/ui` may depend on. They must stay external so the
+// Sibling Entry Points `@pelen/kit/ui` may depend on. They must stay external so the
 // UI shares one theme runtime / chat protocol / system telemetry / eval instance with the consumer app.
 const SELF_ENTRY_POINTS = new Map([
-  [resolve(srcDir, "themes/index"), "pelen/themes"],
-  [resolve(srcDir, "chat/index"), "pelen/chat"],
-  [resolve(srcDir, "system/index"), "pelen/system"],
-  [resolve(srcDir, "eval/index"), "pelen/eval"],
+  [resolve(srcDir, "themes/index"), "@pelen/kit/themes"],
+  [resolve(srcDir, "chat/index"), "@pelen/kit/chat"],
+  [resolve(srcDir, "system/index"), "@pelen/kit/system"],
+  [resolve(srcDir, "eval/index"), "@pelen/kit/eval"],
 ]);
 
 const EXTERNAL = [
@@ -32,10 +32,10 @@ const EXTERNAL = [
   "clsx",
   "tailwind-merge",
   "class-variance-authority",
-  "pelen/themes",
-  "pelen/chat",
-  "pelen/system",
-  "pelen/eval",
+  "@pelen/kit/themes",
+  "@pelen/kit/chat",
+  "@pelen/kit/system",
+  "@pelen/kit/eval",
 ];
 
 /** @type {import("esbuild").Plugin} */

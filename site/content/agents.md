@@ -1,13 +1,13 @@
 # Agents, Tools, Prompts & Budgets
 
-`pelen/ai` includes a zero-extra-dependency agent layer: schema-validated tools (`defineTool`, `toolMediaResult`), safe Markdown prompt templates, 6 built-in input/tool/output guardrails, declarative `defineAgent` bundles, and cost/quota governance (`UsageLedger`, `BudgetPolicy`, `parseRateLimitHeaders`).
+`@pelen/kit/ai` includes a zero-extra-dependency agent layer: schema-validated tools (`defineTool`, `toolMediaResult`), safe Markdown prompt templates, 6 built-in input/tool/output guardrails, declarative `defineAgent` bundles, and cost/quota governance (`UsageLedger`, `BudgetPolicy`, `parseRateLimitHeaders`).
 
 ## Defining validated tools (`defineTool` & `toolMediaResult`)
 
 `defineTool` validates model-supplied arguments before `execute` runs using any Zod-like (`safeParse`) or Standard Schema v1 (`~standard`) validator — or a plain JSON Schema:
 
 ```ts
-import { defineTool, toolMediaResult } from "pelen/ai";
+import { defineTool, toolMediaResult } from "@pelen/kit/ai";
 
 export const renderChart = defineTool({
   name: "render_chart",
@@ -36,7 +36,7 @@ export const renderChart = defineTool({
 
 Returning `toolMediaResult(data, media, summary?)` keeps the LLM tool-result message compact (only `data` is serialized back to the model) while `createChatEngine` validates and streams `media` events straight to the client UI.
 
-If you use Zod v4, `zodChatTool` from `pelen/rpc/server` wraps `defineTool` with automatic Draft-07 JSON Schema generation.
+If you use Zod v4, `zodChatTool` from `@pelen/kit/rpc/server` wraps `defineTool` with automatic Draft-07 JSON Schema generation.
 
 ## Markdown prompt templates
 
@@ -60,7 +60,7 @@ import {
   loadPromptFile,
   parsePromptMarkdown,
   renderPromptTemplate,
-} from "pelen/ai";
+} from "@pelen/kit/ai";
 
 // Parse an inline Markdown prompt:
 const parsed = parsePromptMarkdown("---\nname: helper\n---\nHello {{name}}!");
@@ -73,7 +73,7 @@ const allPrompts = await loadPromptDir("./prompts");
 
 ## Built-in guardrails
 
-`pelen/ai` ships 6 composable guardrails covering input, tool execution, and streaming output:
+`@pelen/kit/ai` ships 6 composable guardrails covering input, tool execution, and streaming output:
 
 | Guardrail | Stage | Behavior |
 | --- | --- | --- |
@@ -99,8 +99,8 @@ import {
   stripThinkTagsGuardrail,
   toolAllowlistGuardrail,
   toolOutputCapGuardrail,
-} from "pelen/ai";
-import { createChatHandler, memorySessionStore } from "pelen/chat/server";
+} from "@pelen/kit/ai";
+import { createChatHandler, memorySessionStore } from "@pelen/kit/chat/server";
 
 export const supportAgent = defineAgent({
   name: "support-agent",
@@ -141,7 +141,7 @@ import {
   parseRateLimitHeaders,
   pelen,
   type BudgetPolicy,
-} from "pelen/ai";
+} from "@pelen/kit/ai";
 
 const usageLedger = memoryUsageLedger();
 const budget: BudgetPolicy = {

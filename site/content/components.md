@@ -1,23 +1,23 @@
 # Components
 
-`pelen/ui` is an accessible SolidJS 1.9 component kit built on `@kobalte/core` and Tailwind v4. Every component uses `pelen/themes` Semantic Tokens, so it looks right across all 18 built-in `pelen/themes` palettes without extra CSS.
+`@pelen/kit/ui` is an accessible SolidJS 1.9 component kit built on `@kobalte/core` and Tailwind v4. Every component uses `@pelen/kit/themes` Semantic Tokens, so it looks right across all 18 built-in `@pelen/kit/themes` palettes without extra CSS.
 
 ## Install
 
 ```bash
-npm install pelen solid-js @kobalte/core clsx tailwind-merge class-variance-authority
+npm install @pelen/kit solid-js @kobalte/core clsx tailwind-merge class-variance-authority
 ```
 
 ```css
 @import "tailwindcss";
-@import "pelen/themes/tailwind.css";
-@import "pelen/ui/tailwind.css";
+@import "@pelen/kit/themes/tailwind.css";
+@import "@pelen/kit/ui/tailwind.css";
 ```
 
 Everything is imported from one specifier:
 
 ```tsx
-import { Button, Card, ChatPanel, AppShell } from "pelen/ui";
+import { Button, Card, ChatPanel, AppShell } from "@pelen/kit/ui";
 ```
 
 ## Categories
@@ -38,8 +38,8 @@ A typical AI app combines the shell, a floating assistant, and the settings pane
 
 ```tsx
 import { createSignal } from "solid-js";
-import { sseTransport } from "pelen/chat";
-import { AiSettingsPanel, AppShell, ChatLauncher, ChatPanel, ChatSidebar, Toaster, createPelenChat } from "pelen/ui";
+import { sseTransport } from "@pelen/kit/chat";
+import { AiSettingsPanel, AppShell, ChatLauncher, ChatPanel, ChatSidebar, Toaster, createPelenChat } from "@pelen/kit/ui";
 
 export function WorkspaceApp() {
   const [open, setOpen] = createSignal(false);
@@ -68,4 +68,4 @@ export function WorkspaceApp() {
 - Mount `<Toaster />` once near the root.
 - Style custom elements with Semantic Token utilities (`bg-card`, `text-muted-foreground`) and merge classes with `cn()`.
 
-Each component page shows a live preview, expandable theme previews across all built-in `pelen/themes` palettes, copyable usage code, and a props table extracted from the TypeScript source.
+Each component page shows a live preview, expandable theme previews across all built-in `@pelen/kit/themes` palettes, copyable usage code, and a props table extracted from the TypeScript source.

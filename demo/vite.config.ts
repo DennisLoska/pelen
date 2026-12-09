@@ -1,6 +1,6 @@
 import devServer from "@hono/vite-dev-server";
 import tailwindcss from "@tailwindcss/vite";
-import { THEME_INLINE_SCRIPT } from "pelen/themes";
+import { THEME_INLINE_SCRIPT } from "@pelen/kit/themes";
 import { defineConfig, type Plugin } from "vite";
 import solid from "vite-plugin-solid";
 

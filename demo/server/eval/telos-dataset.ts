@@ -9,8 +9,8 @@ import type {
   EvalTraceArtifact,
   EvalTransitionArtifact,
   EvalVideoArtifact,
-} from "pelen/eval";
-import { createFunctionTarget, type EvalTarget } from "pelen/eval/server";
+} from "@pelen/kit/eval";
+import { createFunctionTarget, type EvalTarget } from "@pelen/kit/eval/server";
 import {
   createPngDataUri,
   createWavDataUri,

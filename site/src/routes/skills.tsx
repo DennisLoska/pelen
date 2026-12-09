@@ -1,5 +1,5 @@
-import { PELEN_SKILLS } from "pelen/skills";
-import { buttonVariants, Card, CardContent, CardDescription, CardHeader, CardTitle } from "pelen/ui";
+import { PELEN_SKILLS } from "@pelen/kit/skills";
+import { buttonVariants, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@pelen/kit/ui";
 import { For } from "solid-js";
 import markdown from "../../content/skills.md?raw";
 import { DocPage } from "../docs/doc-page";
@@ -8,10 +8,10 @@ import { CodeBlock } from "../docs/code-block";
 import { assetUrl } from "../lib/site";
 
 export function Skills() {
-  return <DocPage markdown={markdown} docPath="docs/skills.md" eyebrow="Entry Point · pelen/skills"
+  return <DocPage markdown={markdown} docPath="docs/skills.md" eyebrow="Entry Point · @pelen/kit/skills"
     actions={<a href={assetUrl("skills/pelen-skills.md")} download="" class={buttonVariants({ variant: "outline", size: "sm" })}>Download all skills</a>}>
     <section class="grid gap-5">
-      <CodeBlock lang="bash" code="cp -r node_modules/pelen/skills/* .agents/skills/" />
+      <CodeBlock lang="bash" code="cp -r node_modules/@pelen/kit/skills/* .agents/skills/" />
       <For each={PELEN_SKILLS}>{skill => <Card>
         <CardHeader><CardTitle class="font-mono">{skill.name}</CardTitle><CardDescription>{skill.description}</CardDescription></CardHeader>
         <CardContent class="grid gap-4">

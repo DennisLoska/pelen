@@ -121,7 +121,7 @@ jobs:
 
       - name: Install packed pelen tarball into demo
         working-directory: demo
-        run: npm install --no-save ../pelen-*.tgz
+        run: npm install --no-save ../pelen-kit-*.tgz
 
       - name: Typecheck demo
         working-directory: demo

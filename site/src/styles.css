@@ -1,6 +1,6 @@
 @import "tailwindcss";
-@import "pelen/themes/tailwind.css";
-@import "pelen/ui/tailwind.css";
+@import "@pelen/kit/themes/tailwind.css";
+@import "@pelen/kit/ui/tailwind.css";
 @source "./";
 
 @layer base {

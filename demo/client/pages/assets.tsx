@@ -17,7 +17,7 @@ import {
   toast,
   type ImageViewerItem,
   type MediaCardItem,
-} from "pelen/ui";
+} from "@pelen/kit/ui";
 import { createSignal, onCleanup, Show } from "solid-js";
 
 const FALLBACK_PNG =
@@ -160,7 +160,7 @@ export function Assets() {
       title: "Telemetry Sparklines",
       caption: "Hardware telemetry visual study generated locally in the browser.",
       downloadName: "pelen-telemetry-study.png",
-      meta: { format: "PNG", pipeline: "pelen/system" },
+      meta: { format: "PNG", pipeline: "@pelen/kit/system" },
     },
     {
       id: "rpc-topology",

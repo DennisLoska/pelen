@@ -1,5 +1,5 @@
 {
-  "name": "pelen",
+  "name": "@pelen/kit",
   "version": "0.1.0",
   "description": "Opinionated full-stack TypeScript + SolidJS kit for AI web apps: quota-aware LLM router, Omarchy themes, streaming chat, and UI.",
   "license": "MIT",

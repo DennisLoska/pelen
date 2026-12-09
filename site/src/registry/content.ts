@@ -3,7 +3,7 @@ import componentsData from "../../content/components.json" with { type: "json" }
 
 export type { ApiJson, ApiProp, ComponentEntry };
 
-/** Every documented `pelen/ui` component, in navigation order. */
+/** Every documented `@pelen/kit/ui` component, in navigation order. */
 export const components = componentsData as ComponentEntry[];
 
 // `site/generated/api.json` is written by `scripts/extract-api.mjs` before `vite` runs and is

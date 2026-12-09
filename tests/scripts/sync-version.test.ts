@@ -37,6 +37,7 @@ function makeTempFixture(
   pkgVersion: string,
   codeVersion: string,
   demoLockVersion?: string,
+  pkgName = "@pelen/kit",
 ): {
   dir: string;
   packageJsonPath: string;
@@ -52,7 +53,7 @@ function makeTempFixture(
   mkdirSync(dirname(targetPath), { recursive: true });
   writeFileSync(
     packageJsonPath,
-    JSON.stringify({ name: "pelen", version: pkgVersion }, null, 2) + "\n",
+    JSON.stringify({ name: pkgName, version: pkgVersion }, null, 2) + "\n",
     "utf8",
   );
   writeFileSync(
@@ -78,10 +79,10 @@ function makeTempFixture(
           packages: {
             "": {
               name: "pelen-demo",
-              dependencies: { pelen: "file:.." },
+              dependencies: { [pkgName]: "file:.." },
             },
             "..": {
-              name: "pelen",
+              name: pkgName,
               version: demoLockVersion,
               license: "MIT",
             },
@@ -357,7 +358,7 @@ describe("scripts/sync-version.mjs", () => {
 
       writeFileSync(
         mismatched.packageJsonPath,
-        JSON.stringify({ name: "pelen", version: "0.3.0" }, null, 2) + "\n",
+        JSON.stringify({ name: "@pelen/kit", version: "0.3.0" }, null, 2) + "\n",
         "utf8",
       );
       const symlinkCheckFail = spawnSync(
@@ -398,5 +399,47 @@ describe("scripts/sync-version.mjs", () => {
       encoding: "utf8",
     });
     expect(repoCheck.status).toBe(0);
+  });
+
+  it("syncs scoped @pelen/kit package metadata in demo/package-lock.json", async () => {
+    const { syncVersion } = await loadSyncVersionModule();
+    const scoped = makeTempFixture("0.2.0", "0.1.0", "0.1.0", "@pelen/kit");
+    try {
+      const checkBefore = syncVersion({
+        packageJsonPath: scoped.packageJsonPath,
+        targetPath: scoped.targetPath,
+        demoLockPath: scoped.demoLockPath,
+        check: true,
+      });
+      expect(checkBefore.inSync).toBe(false);
+      expect(checkBefore.demoLockInSync).toBe(false);
+
+      const writeAfter = syncVersion({
+        packageJsonPath: scoped.packageJsonPath,
+        targetPath: scoped.targetPath,
+        demoLockPath: scoped.demoLockPath,
+        check: false,
+      });
+      expect(writeAfter.inSync).toBe(true);
+      expect(writeAfter.changed).toBe(true);
+      expect(writeAfter.demoLockChanged).toBe(true);
+
+      const lock = JSON.parse(readFileSync(scoped.demoLockPath, "utf8")) as {
+        packages: Record<string, { name?: string; version?: string; dependencies?: Record<string, string> }>;
+      };
+      expect(lock.packages[""]?.dependencies?.["@pelen/kit"]).toBe("file:..");
+      expect(lock.packages[".."]?.name).toBe("@pelen/kit");
+      expect(lock.packages[".."]?.version).toBe("0.2.0");
+    } finally {
+      scoped.cleanup();
+    }
+
+    const repoDemoLock = JSON.parse(
+      readFileSync(resolve(repoRoot, "demo/package-lock.json"), "utf8"),
+    ) as {
+      packages: Record<string, { name?: string; version?: string; dependencies?: Record<string, string> }>;
+    };
+    expect(repoDemoLock.packages[""]?.dependencies?.["@pelen/kit"]).toBe("file:..");
+    expect(repoDemoLock.packages[".."]?.name).toBe("@pelen/kit");
   });
 });

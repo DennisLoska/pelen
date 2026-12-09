@@ -1,4 +1,4 @@
-import { Badge, EmptyState, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "pelen/ui";
+import { Badge, EmptyState, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@pelen/kit/ui";
 import { For, Show, type JSX } from "solid-js";
 import type { ApiProp } from "../registry/content.js";
 
