@@ -59,6 +59,7 @@ function readOptionValue(argv, index, flag) {
  *   project: string;
  *   branch: string | undefined;
  *   production: boolean;
+ *   force: boolean;
  *   skipBuild: boolean;
  *   dryRun: boolean;
  *   help: boolean;
@@ -70,6 +71,7 @@ export function parseDeployArgs(argv, env = process.env) {
   /** @type {string | undefined} */
   let branch;
   let production = false;
+  let force = false;
   let skipBuild = false;
   let dryRun = false;
   let help = false;
@@ -82,6 +84,8 @@ export function parseDeployArgs(argv, env = process.env) {
       help = true;
     } else if (arg === "--production") {
       production = true;
+    } else if (arg === "--force") {
+      force = true;
     } else if (arg === "--skip-build") {
       skipBuild = true;
     } else if (arg === "--dry-run") {
@@ -115,10 +119,94 @@ export function parseDeployArgs(argv, env = process.env) {
     project,
     branch: production ? "main" : branch,
     production,
+    force,
     skipBuild,
     dryRun,
     help,
   };
+}
+
+/**
+ * Git facts used to decide where a deploy may go.
+ * @typedef {{
+ *   currentBranch: string | undefined;
+ *   headSha: string | undefined;
+ *   originMainSha: string | undefined;
+ *   dirty: boolean;
+ * }} DeployGitState
+ */
+
+/**
+ * Lists every reason the working copy is not safe to deploy to production (empty when safe).
+ * Production requires a clean `main` checkout whose HEAD matches the latest known `origin/main`.
+ * @param {DeployGitState} git
+ * @returns {string[]}
+ */
+export function productionDeployProblems(git) {
+  /** @type {string[]} */
+  const problems = [];
+  if (git.currentBranch !== "main") {
+    problems.push(
+      `current branch is ${git.currentBranch ? JSON.stringify(git.currentBranch) : "a detached HEAD"}; production deploys must run from main`,
+    );
+  }
+  if (git.dirty) {
+    problems.push("working tree has uncommitted changes; production deploys require a clean tree");
+  }
+  if (!git.originMainSha) {
+    problems.push("origin/main sha is unknown (fetch failed or no origin remote); cannot confirm HEAD is the latest main");
+  } else if (git.headSha !== git.originMainSha) {
+    problems.push(
+      `HEAD (${git.headSha ? git.headSha.slice(0, 7) : "unknown"}) does not match origin/main (${git.originMainSha.slice(0, 7)}); pull or push main so they are in sync`,
+    );
+  }
+  return problems;
+}
+
+/**
+ * Resolves the Cloudflare Pages deployment target, refusing unsafe combinations.
+ * - Production deploys happen only with `--production` from a clean `main` matching `origin/main`
+ *   (bypassable only with `--force`).
+ * - Without `--production`, `main` is never targeted (explicitly or implicitly); deploys are previews of
+ *   the explicit `--branch`, else the current branch, else `detached-<sha7>` for a detached HEAD.
+ * @param {{ production?: boolean; branch?: string; force?: boolean }} options
+ * @param {DeployGitState} git
+ * @returns {{ branch: string; production: boolean }}
+ */
+export function resolveDeployTarget(options, git) {
+  if (options.production) {
+    const problems = productionDeployProblems(git);
+    if (problems.length > 0 && !options.force) {
+      throw new Error(
+        `Refusing production deploy: ${problems.join("; ")}. Re-run with --force to override (not recommended).`,
+      );
+    }
+    return { branch: "main", production: true };
+  }
+
+  if (options.branch !== undefined) {
+    if (options.branch === "main") {
+      throw new Error(
+        'Refusing to deploy branch "main" without --production; use --production for production deploys.',
+      );
+    }
+    return { branch: options.branch, production: false };
+  }
+
+  if (git.currentBranch === "main") {
+    throw new Error(
+      "Current branch is main; use --production for a production deploy, or --branch <name> for a preview.",
+    );
+  }
+  if (git.currentBranch) {
+    return { branch: git.currentBranch, production: false };
+  }
+  if (git.headSha) {
+    return { branch: `detached-${git.headSha.slice(0, 7)}`, production: false };
+  }
+  throw new Error(
+    "Cannot determine a preview branch: HEAD is detached and its sha is unknown; pass --branch <name>.",
+  );
 }
 
 /**
@@ -234,8 +322,9 @@ function usageText() {
     "",
     "Options:",
     `  --project <name>   Cloudflare Pages project name (default: CLOUDFLARE_PAGES_PROJECT or "${DEFAULT_PAGES_PROJECT}")`,
-    "  --branch <name>    Deployment branch (default: current git branch, or \"main\" if detached)",
-    "  --production       Force branch to \"main\" for a production deployment",
+    "  --branch <name>    Preview branch (default: current git branch, or \"detached-<sha7>\" if detached; never \"main\")",
+    "  --production       Deploy to production (branch \"main\"); requires a clean main checkout matching origin/main",
+    "  --force            With --production, bypass the main/clean/origin-main safety checks (prints a warning)",
     "  --skip-build       Skip `npm run build` and `npm run site:build`",
     "  --dry-run          Print target and Wrangler arguments without uploading",
     "  -h, --help         Show this help message",
@@ -253,6 +342,34 @@ export function main(argv = process.argv.slice(2)) {
     return;
   }
 
+  // Resolve the target before building so unsafe deploys are refused fast.
+  const headSha = readGit(["rev-parse", "HEAD"]) || undefined;
+  const currentBranchRaw = readGit(["rev-parse", "--abbrev-ref", "HEAD"]);
+  const currentBranch = currentBranchRaw && currentBranchRaw !== "HEAD" ? currentBranchRaw : undefined;
+  const statusOutput = readGit(["status", "--porcelain"]);
+  // Treat an unreadable status as dirty so production is never assumed clean.
+  const dirty = statusOutput === undefined || statusOutput.length > 0;
+  if (options.production && readGit(["fetch", "--quiet", "origin", "main"]) === undefined) {
+    console.warn("deploy-site: warning: `git fetch origin main` failed; using the local origin/main ref.");
+  }
+  const originMainSha = readGit(["rev-parse", "--verify", "--quiet", "origin/main"]) || undefined;
+  /** @type {DeployGitState} */
+  const git = { currentBranch, headSha, originMainSha, dirty };
+
+  const target = resolveDeployTarget(options, git);
+  if (target.production && options.force) {
+    const problems = productionDeployProblems(git);
+    if (problems.length > 0) {
+      console.warn(
+        [
+          "deploy-site: WARNING: --force is bypassing production safety checks:",
+          ...problems.map((problem) => `  - ${problem}`),
+          "deploy-site: WARNING: this will publish to production (pelen.dev).",
+        ].join("\n"),
+      );
+    }
+  }
+
   if (!options.skipBuild) {
     const npm = resolveNodeCli("npm");
     runChecked(npm.command, [...npm.prefixArgs, "run", "build"]);
@@ -268,23 +385,19 @@ export function main(argv = process.argv.slice(2)) {
   const distDir = resolve(repoRoot, "site/dist");
   assertDistReady(distDir);
 
-  const commitHash = readGit(["rev-parse", "HEAD"]) || undefined;
-  const gitBranchRaw = readGit(["rev-parse", "--abbrev-ref", "HEAD"]);
-  const gitBranch = gitBranchRaw && gitBranchRaw !== "HEAD" ? gitBranchRaw : "main";
-  const dirtyOutput = readGit(["status", "--porcelain"]);
-  const commitDirty = Boolean(dirtyOutput && dirtyOutput.length > 0);
-  const branch = options.production ? "main" : (options.branch ?? gitBranch);
-
+  const branch = target.branch;
   const wranglerArgs = buildWranglerArgs({
     distDir,
     project: options.project,
     branch,
-    commitHash,
-    commitDirty,
+    commitHash: headSha,
+    commitDirty: dirty,
   });
 
   if (options.dryRun) {
-    console.log(`deploy-site (dry-run): project=${options.project} branch=${branch} distDir=${distDir}`);
+    console.log(
+      `deploy-site (dry-run): project=${options.project} branch=${branch} production=${target.production} distDir=${distDir}`,
+    );
     console.log(`npx ${wranglerArgs.join(" ")}`);
     return;
   }

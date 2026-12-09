@@ -1830,10 +1830,12 @@ async function verifySiteBuild() {
     "site/dist/llms.txt",
     "site/dist/llms-full.txt",
     "site/dist/404.html",
-    "site/dist/getting-started/index.html",
-    "site/dist/eval/index.html",
-    "site/dist/components/chat-sidebar/index.html",
-    "site/dist/components/eval-lab/index.html",
+    "site/dist/getting-started.html",
+    "site/dist/eval.html",
+    "site/dist/components/chat-sidebar.html",
+    "site/dist/components/eval-lab.html",
+    "site/dist/components.html",
+    "site/dist/skills.html",
     ...SKILL_NAMES.map((name) => `site/dist/skills/${name}.md`),
     "site/dist/skills/pelen-skills.md",
   ];
@@ -1842,6 +1844,19 @@ async function verifySiteBuild() {
     const absPath = join(repoRoot, relPath);
     if (!existsSync(absPath)) {
       throw new Error(`Site build is missing expected output file: ${relPath}`);
+    }
+  }
+
+  // Cloudflare Pages only serves `<route>/index.html` at `/<route>/` (308 from the slashless URL),
+  // so route copies must be flat `<route>.html` files that match canonical/sitemap URLs.
+  for (const relPath of [
+    "site/dist/getting-started/index.html",
+    "site/dist/components/index.html",
+    "site/dist/components/chat-sidebar/index.html",
+    "site/dist/skills/index.html",
+  ]) {
+    if (existsSync(join(repoRoot, relPath))) {
+      throw new Error(`Site build must not emit directory route copy ${relPath}; use flat <route>.html`);
     }
   }
 
@@ -1859,7 +1874,7 @@ async function verifySiteBuild() {
   }
 
   const gettingStartedHtml = await readFile(
-    join(repoRoot, "site/dist/getting-started/index.html"),
+    join(repoRoot, "site/dist/getting-started.html"),
     "utf8",
   );
   if (
@@ -1871,7 +1886,7 @@ async function verifySiteBuild() {
     )
   ) {
     throw new Error(
-      "site/dist/getting-started/index.html must include route-specific canonical and og:url metadata",
+      "site/dist/getting-started.html must include route-specific canonical and og:url metadata",
     );
   }
 

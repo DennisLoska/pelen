@@ -20,10 +20,20 @@ interface DeploySiteModule {
     project: string;
     branch: string | undefined;
     production: boolean;
+    force: boolean;
     skipBuild: boolean;
     dryRun: boolean;
     help: boolean;
   };
+  resolveDeployTarget: (
+    options: { production?: boolean; branch?: string; force?: boolean },
+    git: {
+      currentBranch: string | undefined;
+      headSha: string | undefined;
+      originMainSha: string | undefined;
+      dirty: boolean;
+    },
+  ) => { branch: string; production: boolean };
   buildWranglerArgs: (options: {
     distDir: string;
     project: string;
@@ -62,6 +72,7 @@ describe("scripts/deploy-site.mjs", () => {
       project: "pelen",
       branch: undefined,
       production: false,
+      force: false,
       skipBuild: false,
       dryRun: false,
       help: false,
@@ -71,6 +82,7 @@ describe("scripts/deploy-site.mjs", () => {
       project: "pelen-docs",
       branch: undefined,
       production: false,
+      force: false,
       skipBuild: false,
       dryRun: false,
       help: false,
@@ -85,6 +97,7 @@ describe("scripts/deploy-site.mjs", () => {
       project: "my-site-1",
       branch: "feat/preview",
       production: false,
+      force: false,
       skipBuild: true,
       dryRun: true,
       help: false,
@@ -94,6 +107,7 @@ describe("scripts/deploy-site.mjs", () => {
       project: "pelen-2",
       branch: "staging",
       production: false,
+      force: false,
       skipBuild: false,
       dryRun: false,
       help: false,
@@ -103,6 +117,7 @@ describe("scripts/deploy-site.mjs", () => {
       project: "pelen",
       branch: "main",
       production: true,
+      force: false,
       skipBuild: false,
       dryRun: false,
       help: false,
@@ -112,6 +127,7 @@ describe("scripts/deploy-site.mjs", () => {
       project: "pelen",
       branch: "main",
       production: true,
+      force: false,
       skipBuild: false,
       dryRun: false,
       help: false,
@@ -121,10 +137,33 @@ describe("scripts/deploy-site.mjs", () => {
       project: "pelen",
       branch: "main",
       production: true,
+      force: false,
       skipBuild: false,
       dryRun: false,
       help: false,
     });
+
+    expect(parseDeployArgs(["--force"], {})).toEqual({
+      project: "pelen",
+      branch: undefined,
+      production: false,
+      force: true,
+      skipBuild: false,
+      dryRun: false,
+      help: false,
+    });
+
+    expect(parseDeployArgs(["--force", "--production"], {})).toEqual({
+      project: "pelen",
+      branch: "main",
+      production: true,
+      force: true,
+      skipBuild: false,
+      dryRun: false,
+      help: false,
+    });
+
+    expect(parseDeployArgs([], {}).force).toBe(false);
 
     expect(parseDeployArgs(["--help"], {}).help).toBe(true);
     expect(parseDeployArgs(["-h"], {}).help).toBe(true);
@@ -152,9 +191,103 @@ describe("scripts/deploy-site.mjs", () => {
     expect(() => parseDeployArgs(["positional"], {})).toThrow(/unknown|unexpected/i);
   });
 
+  it("resolves a production deploy only from a clean main that matches origin/main", async () => {
+    const { resolveDeployTarget } = await loadDeploySiteModule();
+
+    const headSha = "1".repeat(40);
+    const originMainSha = headSha;
+    const cleanMain = { currentBranch: "main", headSha, originMainSha, dirty: false };
+
+    expect(resolveDeployTarget({ production: true }, cleanMain)).toEqual({
+      branch: "main",
+      production: true,
+    });
+  });
+
+  it("refuses a production deploy from a non-main branch, a dirty tree, or a stale/unknown origin/main", async () => {
+    const { resolveDeployTarget } = await loadDeploySiteModule();
+
+    const headSha = "1".repeat(40);
+    const originMainSha = headSha;
+    const cleanMain = { currentBranch: "main", headSha, originMainSha, dirty: false };
+
+    expect(() =>
+      resolveDeployTarget({ production: true }, { ...cleanMain, currentBranch: "feat/x" }),
+    ).toThrow(/main/i);
+    expect(() =>
+      resolveDeployTarget({ production: true }, { ...cleanMain, dirty: true }),
+    ).toThrow(/dirty|uncommitted|clean|changes/i);
+    expect(() =>
+      resolveDeployTarget({ production: true }, {
+        ...cleanMain,
+        headSha: "2".repeat(40),
+        originMainSha: "3".repeat(40),
+      }),
+    ).toThrow(/origin\/main|origin|head|sha|match|sync|behind|fetch|latest/i);
+    expect(() =>
+      resolveDeployTarget({ production: true }, { ...cleanMain, originMainSha: undefined }),
+    ).toThrow(/origin\/main|origin|sha|unknown|fetch/i);
+
+    for (const unsafeGit of [
+      { ...cleanMain, currentBranch: "feat/x" },
+      { ...cleanMain, dirty: true },
+      { ...cleanMain, headSha: "2".repeat(40), originMainSha: "3".repeat(40) },
+      { ...cleanMain, originMainSha: undefined },
+    ]) {
+      expect(
+        resolveDeployTarget({ production: true, force: true }, unsafeGit),
+        `--force must deploy production anyway from ${JSON.stringify(unsafeGit)}`,
+      ).toEqual({ branch: "main", production: true });
+    }
+  });
+
+  it("never treats main as an implicit production deploy without --production", async () => {
+    const { resolveDeployTarget } = await loadDeploySiteModule();
+
+    const headSha = "1".repeat(40);
+    const cleanMain = { currentBranch: "main", headSha, originMainSha: headSha, dirty: false };
+
+    expect(() => resolveDeployTarget({ branch: "main" }, cleanMain)).toThrow(/--production|production/i);
+    expect(() => resolveDeployTarget({}, cleanMain)).toThrow(/--production|production/i);
+    expect(() =>
+      resolveDeployTarget({ branch: "main" }, { ...cleanMain, currentBranch: "feat/x" }),
+    ).toThrow(/--production|production/i);
+  });
+
+  it("resolves preview deploys from an explicit branch or the current branch", async () => {
+    const { resolveDeployTarget } = await loadDeploySiteModule();
+
+    const headSha = "1".repeat(40);
+    const git = { currentBranch: "feat/y", headSha, originMainSha: "2".repeat(40), dirty: true };
+
+    expect(resolveDeployTarget({ branch: "feat-x" }, git)).toEqual({
+      branch: "feat-x",
+      production: false,
+    });
+    expect(resolveDeployTarget({}, git)).toEqual({ branch: "feat/y", production: false });
+  });
+
+  it("falls back to a detached-<sha> branch when HEAD is detached, and refuses without a sha", async () => {
+    const { resolveDeployTarget } = await loadDeploySiteModule();
+
+    const git = {
+      currentBranch: undefined,
+      headSha: "abcdef1234567",
+      originMainSha: "abcdef1234567",
+      dirty: false,
+    };
+
+    expect(resolveDeployTarget({}, git)).toEqual({
+      branch: "detached-abcdef1",
+      production: false,
+    });
+    expect(() => resolveDeployTarget({}, { ...git, headSha: undefined })).toThrow(
+      /detached|branch|sha|HEAD/i,
+    );
+  });
+
   it("builds shell-free Wrangler CLI arguments with and without commit hash", async () => {
     const { buildWranglerArgs } = await loadDeploySiteModule();
-
     expect(
       buildWranglerArgs({
         distDir: "/tmp/site/dist",

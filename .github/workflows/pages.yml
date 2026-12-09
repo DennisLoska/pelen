@@ -10,9 +10,11 @@ on:
       - "src/**"
       - "scripts/extract-api.mjs"
       - "scripts/site-postbuild.mjs"
+      - "scripts/build-*.mjs"
       - "scripts/lib/site-docs.*"
       - "scripts/deploy-site.mjs"
       - "package.json"
+      - "tsconfig*.json"
       - "package-lock.json"
       - ".github/workflows/pages.yml"
   pull_request:
@@ -24,9 +26,11 @@ on:
       - "src/**"
       - "scripts/extract-api.mjs"
       - "scripts/site-postbuild.mjs"
+      - "scripts/build-*.mjs"
       - "scripts/lib/site-docs.*"
       - "scripts/deploy-site.mjs"
       - "package.json"
+      - "tsconfig*.json"
       - "package-lock.json"
       - ".github/workflows/pages.yml"
   workflow_dispatch: {}

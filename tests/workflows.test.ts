@@ -171,17 +171,20 @@ describe("release and documentation workflows", () => {
       "src/**",
       "scripts/extract-api.mjs",
       "scripts/site-postbuild.mjs",
+      "scripts/build-*.mjs",
       "scripts/lib/site-docs.*",
       "scripts/deploy-site.mjs",
       "package.json",
+      "tsconfig*.json",
       "package-lock.json",
       ".github/workflows/pages.yml",
     ];
+    const sortedPaths = (paths: string[] | undefined) => [...(paths ?? [])].sort();
 
     expect(pages.on?.push?.branches).toEqual(["main"]);
-    expect(pages.on?.push?.paths).toEqual(expectedPaths);
+    expect(sortedPaths(pages.on?.push?.paths)).toEqual(sortedPaths(expectedPaths));
     expect(pages.on?.pull_request?.branches).toEqual(["main"]);
-    expect(pages.on?.pull_request?.paths).toEqual(expectedPaths);
+    expect(sortedPaths(pages.on?.pull_request?.paths)).toEqual(sortedPaths(expectedPaths));
     expect(pages.on).toHaveProperty("workflow_dispatch");
 
     expect(pages.permissions?.contents).toBe("read");

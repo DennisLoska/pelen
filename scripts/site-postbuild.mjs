@@ -1,7 +1,7 @@
 // @ts-check
 // Post-processes `vite build site` output for Cloudflare Pages (pelen.dev):
 //   - publishes llms.txt / llms-full.txt, raw docs Markdown, and downloadable skills
-//   - writes route-specific canonical metadata for every SPA route and noindex for 404.html
+//   - writes flat `<route>.html` copies with route-specific canonical metadata and noindex for 404.html
 //   - emits Cloudflare Pages _headers, robots.txt, and sitemap.xml
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -80,6 +80,9 @@ const bundle = [
 writeFileSync(resolve(skillsDir, "pelen-skills.md"), bundle);
 
 // Static route copies with route-specific canonical metadata so deep links work without server rewrites.
+// Cloudflare Pages serves `<route>.html` at the slashless `/<route>` (matching canonical, og:url, and
+// sitemap URLs), whereas `<route>/index.html` is only served at `/<route>/` behind a 308 redirect.
+// So every non-root route is emitted flat as `site/dist/<route>.html`.
 const components = JSON.parse(readFileSync(resolve(contentDir, "components.json"), "utf8"));
 const allRoutes = siteRoutes(components);
 const baseHtml = readFileSync(indexHtml, "utf8");
@@ -89,10 +92,10 @@ writeFileSync(
 );
 const subRoutes = allRoutes.filter((route) => route !== "/");
 for (const route of subRoutes) {
-  const routeDir = resolve(distDir, `.${route}`);
-  mkdirSync(routeDir, { recursive: true });
+  const routeFile = resolve(distDir, `.${route}.html`);
+  mkdirSync(dirname(routeFile), { recursive: true });
   writeFileSync(
-    resolve(routeDir, "index.html"),
+    routeFile,
     rewriteRouteHtml(baseHtml, { canonicalUrl: routeCanonicalUrl(siteUrl, route) }),
   );
 }
@@ -104,5 +107,5 @@ writeFileSync(resolve(distDir, "robots.txt"), buildRobotsTxt(siteUrl));
 writeFileSync(resolve(distDir, "sitemap.xml"), buildSitemapXml(siteUrl, allRoutes));
 
 console.log(
-  `site-postbuild: ${subRoutes.length} route copies, ${PELEN_SKILLS.length} skills, _headers, robots.txt, sitemap.xml, llms.txt + llms-full.txt -> site/dist/`,
+  `site-postbuild: ${subRoutes.length} flat <route>.html copies, ${PELEN_SKILLS.length} skills, _headers, robots.txt, sitemap.xml, llms.txt + llms-full.txt -> site/dist/`,
 );

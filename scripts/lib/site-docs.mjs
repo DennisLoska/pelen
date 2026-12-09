@@ -1,7 +1,7 @@
 // @ts-check
 // Pure helpers behind the docs site build:
 //   - extractApi: reads public `@pelen/kit/ui` props interfaces via the TypeScript compiler API.
-//   - siteRoutes: lists every SPA route that needs a static `index.html` copy.
+//   - siteRoutes: lists every SPA route that needs a static HTML copy (`index.html` for `/`, `<route>.html` otherwise).
 //   - buildLlmsTxt / buildLlmsFull / renderComponentMarkdown: LLM-friendly Markdown output.
 //   - buildCloudflareHeaders / buildRobotsTxt / buildSitemapXml / rewriteRouteHtml: Cloudflare Pages & SEO output.
 import { relative, resolve, sep } from "node:path";

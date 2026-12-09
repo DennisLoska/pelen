@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Marked, type Tokens } from "marked";
@@ -606,6 +606,84 @@ describe("site docs", () => {
     const specialInserted = helpers.rewriteRouteHtml!(minimalHtml, { canonicalUrl: specialUrl });
     expect(specialInserted).toContain(`<link rel="canonical" href="${escapedSpecialUrl}" />`);
     expect(specialInserted).toContain(`<meta property="og:url" content="${escapedSpecialUrl}" />`);
+  });
+
+  it("emits every route as a flat site/dist/<route>.html file with no <route>/index.html copies", () => {
+    const distDir = resolve(repoRoot, "site/dist");
+    expect(
+      existsSync(resolve(distDir, "index.html")),
+      "site/dist/index.html is missing; run `npm run build && npm run site:build` before this suite",
+    ).toBe(true);
+
+    expect(existsSync(resolve(distDir, "index.html"))).toBe(true);
+
+    const routes = siteRoutes(components as never);
+    const routeFile = (route: string) => (route === "/" ? "index.html" : `${route.slice(1)}.html`);
+
+    for (const route of routes) {
+      const flatFile = routeFile(route);
+      expect(
+        existsSync(resolve(distDir, flatFile)),
+        `Cloudflare Pages serves ${route} only from site/dist/${flatFile}`,
+      ).toBe(true);
+
+      if (route !== "/") {
+        expect(
+          existsSync(resolve(distDir, `.${route}`, "index.html")),
+          `site/dist${route}/index.html must not exist; Cloudflare Pages only serves site/dist${route}.html`,
+        ).toBe(false);
+      }
+    }
+
+    // Route copies must not survive as directories for any non-root route.
+    const leftovers = readdirSync(distDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .filter((name) => existsSync(resolve(distDir, name, "index.html")));
+    expect(leftovers, "route directories with index.html copies must be removed").toEqual([]);
+  });
+
+  it("keeps per-route canonical metadata in the flat route files and noindex in 404.html", () => {
+    const distDir = resolve(repoRoot, "site/dist");
+    expect(
+      existsSync(resolve(distDir, "index.html")),
+      "site/dist/index.html is missing; run `npm run build && npm run site:build` before this suite",
+    ).toBe(true);
+
+    const rootHtml = readFileSync(resolve(distDir, "index.html"), "utf8");
+    expect(rootHtml).toContain('<link rel="canonical" href="https://pelen.dev/" />');
+
+    for (const [file, canonicalUrl] of [
+      ["getting-started.html", "https://pelen.dev/getting-started"],
+      ["components.html", "https://pelen.dev/components"],
+      ["components/chat-sidebar.html", "https://pelen.dev/components/chat-sidebar"],
+    ] as const) {
+      expect(existsSync(resolve(distDir, file)), `site/dist/${file} is missing`).toBe(true);
+      const html = readFileSync(resolve(distDir, file), "utf8");
+      expect(html, `${file} canonical`).toContain(`<link rel="canonical" href="${canonicalUrl}" />`);
+      expect(html, `${file} og:url`).toContain(`<meta property="og:url" content="${canonicalUrl}" />`);
+    }
+
+    const notFoundHtml = readFileSync(resolve(distDir, "404.html"), "utf8");
+    expect(notFoundHtml).toContain("noindex");
+    expect(notFoundHtml).not.toContain('rel="canonical"');
+    expect(notFoundHtml).not.toContain('property="og:url"');
+  });
+
+  it("serves the /skills route from skills.html while keeping skill downloads under site/dist/skills/", () => {
+    const distDir = resolve(repoRoot, "site/dist");
+    expect(
+      existsSync(resolve(distDir, "skills.html")),
+      "expected site/dist/skills.html for the /skills route",
+    ).toBe(true);
+    expect(
+      existsSync(resolve(distDir, "skills/index.html")),
+      "site/dist/skills/index.html route copy must not exist; the /skills directory holds skill downloads only",
+    ).toBe(false);
+
+    const downloads = readdirSync(resolve(distDir, "skills")).filter((name) => name.endsWith(".md"));
+    expect(downloads).toContain("pelen-skills.md");
+    expect(downloads.length).toBeGreaterThanOrEqual(5);
   });
 
   it("keeps KNOWN_PATHS and static <Route> declarations in site/src/app.tsx in parity with siteRoutes(components)", () => {
