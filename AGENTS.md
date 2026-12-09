@@ -39,6 +39,20 @@
 5. **Public-specifier dogfooding.** `site/` (Cloudflare Pages docs at `pelen.dev`) and `demo/` (local evaluation baseline with its own `demo/package.json`) import only public `@pelen/kit/*` specifiers, never `../src/*`.
 6. **Keep `skills/` and `GLOSSARY.md` synchronized.** Whenever public Entry Points, theme tokens, chat events, or UI components change, update `skills/` (so `@pelen/kit/skills` and docs downloads stay accurate) and `GLOSSARY.md`.
 
+## Deploy & Release
+
+Full runbooks live in repo-local maintainer skills (never shipped to consumers; `.claude/skills` symlinks to `.agents/skills`). Load them before deploying or releasing:
+
+- `.agents/skills/pelen-site-deploy/SKILL.md` — `https://pelen.dev` on Cloudflare Pages: automatic deploy, `npm run site:deploy`, infrastructure, token rotation, troubleshooting.
+- `.agents/skills/pelen-release/SKILL.md` — releasing `@pelen/kit`: version bump PR, `vX.Y.Z` tag, npm Trusted Publishing, recovery.
+
+Hard rules:
+
+- **pelen.dev deploys automatically** when site-affecting changes merge to `main` (`.github/workflows/pages.yml`). PRs only build. Use `npm run site:deploy -- --production` solely to recover from a broken CI deploy, from a clean `main` matching `origin/main`.
+- **Releases are tag-driven:** bump the version on a PR (`npm version <patch|minor|major> --no-git-tag-version`), merge, then push a `vX.Y.Z` tag on `main`. `.github/workflows/release.yml` publishes to npm with provenance and creates the GitHub Release.
+- **Never add an `NPM_TOKEN`** or any npm/Cloudflare token to the repo or repo-level CI secrets, and never `npm publish` locally. npm trusts exactly `DennisLoska/pelen` + `release.yml` (do not rename it); Cloudflare secrets live only in the `main`-restricted `cloudflare-pages` GitHub environment.
+- Maintainer skills belong in `.agents/skills/`, never in `skills/` (that folder is the public `@pelen/kit/skills` content shipped to npm and pelen.dev).
+
 ## Key Commands
 
 - `npm run typecheck` — TypeScript check across library and site
