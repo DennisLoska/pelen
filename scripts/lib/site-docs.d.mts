@@ -52,3 +52,10 @@ export function rewriteRouteHtml(
   html: string,
   options?: { canonicalUrl?: string; noindex?: boolean },
 ): string;
+export function routeHtmlFile(route: string): string;
+export function writeRouteHtmlFiles(options: {
+  distDir: string;
+  baseHtml: string;
+  siteUrl: string;
+  routes: string[];
+}): string[];

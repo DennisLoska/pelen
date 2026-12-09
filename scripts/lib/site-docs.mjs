@@ -4,7 +4,9 @@
 //   - siteRoutes: lists every SPA route that needs a static HTML copy (`index.html` for `/`, `<route>.html` otherwise).
 //   - buildLlmsTxt / buildLlmsFull / renderComponentMarkdown: LLM-friendly Markdown output.
 //   - buildCloudflareHeaders / buildRobotsTxt / buildSitemapXml / rewriteRouteHtml: Cloudflare Pages & SEO output.
-import { relative, resolve, sep } from "node:path";
+//   - routeHtmlFile / writeRouteHtmlFiles: flat `<route>.html` emission for Cloudflare Pages.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, relative, resolve, sep } from "node:path";
 import ts from "typescript";
 
 /** @typedef {import("./site-docs.d.mts").ApiProp} ApiProp */
@@ -480,4 +482,42 @@ export function rewriteRouteHtml(html, options = {}) {
     }
   }
   return result;
+}
+
+/**
+ * Maps a site route to its flat Cloudflare Pages HTML file, relative to the dist directory.
+ * Cloudflare Pages serves `<route>.html` at the slashless `/<route>` (matching canonical, og:url, and
+ * sitemap URLs), whereas `<route>/index.html` is only served at `/<route>/` behind a 308 redirect.
+ * @param {string} route
+ * @returns {string}
+ */
+export function routeHtmlFile(route) {
+  const trimmed = route.replace(/^\/+|\/+$/g, "");
+  return trimmed === "" ? "index.html" : `${trimmed}.html`;
+}
+
+/**
+ * Writes `index.html` (root canonical), one flat `<route>.html` copy per non-root route with
+ * route-specific canonical metadata, and a `noindex` `404.html`, all derived from `baseHtml`.
+ * @param {{ distDir: string; baseHtml: string; siteUrl: string; routes: string[] }} options
+ * @returns {string[]} written files relative to `distDir`, in route order followed by `404.html`
+ */
+export function writeRouteHtmlFiles({ distDir, baseHtml, siteUrl, routes }) {
+  /** @type {string[]} */
+  const written = [];
+  /**
+   * @param {string} file
+   * @param {string} html
+   */
+  const write = (file, html) => {
+    const target = resolve(distDir, file);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, html);
+    written.push(file);
+  };
+  for (const route of routes) {
+    write(routeHtmlFile(route), rewriteRouteHtml(baseHtml, { canonicalUrl: routeCanonicalUrl(siteUrl, route) }));
+  }
+  write("404.html", rewriteRouteHtml(baseHtml, { noindex: true }));
+  return written;
 }

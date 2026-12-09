@@ -11,9 +11,8 @@ import {
   buildCloudflareHeaders,
   buildRobotsTxt,
   buildSitemapXml,
-  rewriteRouteHtml,
-  routeCanonicalUrl,
   siteRoutes,
+  writeRouteHtmlFiles,
 } from "./lib/site-docs.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -80,26 +79,16 @@ const bundle = [
 writeFileSync(resolve(skillsDir, "pelen-skills.md"), bundle);
 
 // Static route copies with route-specific canonical metadata so deep links work without server rewrites.
-// Cloudflare Pages serves `<route>.html` at the slashless `/<route>` (matching canonical, og:url, and
-// sitemap URLs), whereas `<route>/index.html` is only served at `/<route>/` behind a 308 redirect.
-// So every non-root route is emitted flat as `site/dist/<route>.html`.
+// Every non-root route is emitted flat as `site/dist/<route>.html` (see `writeRouteHtmlFiles`).
 const components = JSON.parse(readFileSync(resolve(contentDir, "components.json"), "utf8"));
 const allRoutes = siteRoutes(components);
-const baseHtml = readFileSync(indexHtml, "utf8");
-writeFileSync(
-  indexHtml,
-  rewriteRouteHtml(baseHtml, { canonicalUrl: routeCanonicalUrl(siteUrl, "/") }),
-);
-const subRoutes = allRoutes.filter((route) => route !== "/");
-for (const route of subRoutes) {
-  const routeFile = resolve(distDir, `.${route}.html`);
-  mkdirSync(dirname(routeFile), { recursive: true });
-  writeFileSync(
-    routeFile,
-    rewriteRouteHtml(baseHtml, { canonicalUrl: routeCanonicalUrl(siteUrl, route) }),
-  );
-}
-writeFileSync(resolve(distDir, "404.html"), rewriteRouteHtml(baseHtml, { noindex: true }));
+const routeFiles = writeRouteHtmlFiles({
+  distDir,
+  baseHtml: readFileSync(indexHtml, "utf8"),
+  siteUrl,
+  routes: allRoutes,
+});
+const flatRouteCount = routeFiles.filter((file) => file !== "index.html" && file !== "404.html").length;
 
 // Cloudflare Pages headers and crawl metadata.
 writeFileSync(resolve(distDir, "_headers"), buildCloudflareHeaders());
@@ -107,5 +96,5 @@ writeFileSync(resolve(distDir, "robots.txt"), buildRobotsTxt(siteUrl));
 writeFileSync(resolve(distDir, "sitemap.xml"), buildSitemapXml(siteUrl, allRoutes));
 
 console.log(
-  `site-postbuild: ${subRoutes.length} flat <route>.html copies, ${PELEN_SKILLS.length} skills, _headers, robots.txt, sitemap.xml, llms.txt + llms-full.txt -> site/dist/`,
+  `site-postbuild: ${flatRouteCount} flat <route>.html copies, ${PELEN_SKILLS.length} skills, _headers, robots.txt, sitemap.xml, llms.txt + llms-full.txt -> site/dist/`,
 );
