@@ -1,11 +1,11 @@
 ---
 name: pelen-themes
-description: Use when configuring themes, Semantic Tokens, Chart Tokens, Syntax Tokens, elevation and motion tokens, Tailwind v4 utilities, or FOUC-free dark mode with pelen/themes.
+description: Use when configuring themes, Semantic Tokens, Chart Tokens, Syntax Tokens, elevation and motion tokens, Tailwind v4 utilities, or FOUC-free dark mode with @pelen/kit/themes.
 ---
 
-# pelen/themes
+# @pelen/kit/themes
 
-`pelen/themes` provides 18 built-in themes grouped across 3 core palettes (`tokyo-night`, `rose-pine`, `light`), 10 Omarchy palettes (`catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `catppuccin-latte`, `flexoki-light`), and 5 editorial palettes (`gallery`, `white-cube`, `atelier`, `parchment`, `obsidian`), plus Semantic Tokens, Chart Tokens, `--syn-*` Syntax Tokens, elevation/motion tokens, Tailwind v4 `@theme` bindings, and a zero-dependency FOUC-free browser runtime.
+`@pelen/kit/themes` provides 18 built-in themes grouped across 3 core palettes (`tokyo-night`, `rose-pine`, `light`), 10 Omarchy palettes (`catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `catppuccin-latte`, `flexoki-light`), and 5 editorial palettes (`gallery`, `white-cube`, `atelier`, `parchment`, `obsidian`), plus Semantic Tokens, Chart Tokens, `--syn-*` Syntax Tokens, elevation/motion tokens, Tailwind v4 `@theme` bindings, and a zero-dependency FOUC-free browser runtime.
 
 ## When to use
 
@@ -13,11 +13,11 @@ Use this skill when styling an app with `pelen` Semantic Tokens, adding dark/lig
 
 ## Install
 
-`pelen/themes` has zero external runtime dependencies and works with SolidJS, React, vanilla HTML, or any Tailwind v4 setup:
+`@pelen/kit/themes` has zero external runtime dependencies and works with SolidJS, React, vanilla HTML, or any Tailwind v4 setup:
 
 ```bash
-npm install pelen
-# or: bun add pelen | pnpm add pelen | yarn add pelen
+npm install @pelen/kit
+# or: bun add @pelen/kit | pnpm add @pelen/kit | yarn add @pelen/kit
 ```
 
 ## Core API
@@ -26,19 +26,19 @@ Stylesheets (choose one):
 
 ```css
 /* Plain CSS (no Tailwind required) */
-@import "pelen/themes/themes.css";
+@import "@pelen/kit/themes/themes.css";
 ```
 
 ```css
 /* Tailwind v4 (includes themes.css and @theme inline token mappings) */
 @import "tailwindcss";
-@import "pelen/themes/tailwind.css";
+@import "@pelen/kit/themes/tailwind.css";
 ```
 
 Pre-paint `<head>` script to avoid FOUC (place before stylesheets or body):
 
 ```ts
-import { THEME_INLINE_SCRIPT, themeInlineScript } from "pelen/themes";
+import { THEME_INLINE_SCRIPT, themeInlineScript } from "@pelen/kit/themes";
 
 // Default key ("pelen-theme") and "system" fallback (< 800 bytes):
 const defaultHeadTag = `<script>${THEME_INLINE_SCRIPT}</script>`;
@@ -67,7 +67,7 @@ import {
   resolveTheme,
   setTheme,
   subscribeTheme,
-} from "pelen/themes";
+} from "@pelen/kit/themes";
 
 const dispose = initTheme({
   storageKey: "pelen-theme",
@@ -100,13 +100,13 @@ Built-in themes and tokens:
 ## Composition rules
 
 - Emit `THEME_INLINE_SCRIPT` (or `themeInlineScript(opts)`) synchronously in `<head>` with the exact same `storageKey`, `legacyKeys`, and `defaultPreference` passed to `initTheme(...)`.
-- Call `initTheme()` once at browser startup; in SolidJS apps using `pelen/ui`, `createTheme()` wraps the shared `pelen/themes` runtime automatically.
+- Call `initTheme()` once at browser startup; in SolidJS apps using `@pelen/kit/ui`, `createTheme()` wraps the shared `@pelen/kit/themes` runtime automatically.
 - Use Semantic Tokens (`bg-background`, `text-foreground`, `border-border`, `bg-card`, `text-muted-foreground`), `--chart-0`..`--chart-7`, and `--syn-*` so all 18 themes stay high-contrast.
 - Dispose the cleanup returned by `initTheme()` and `subscribeTheme()` when tearing down embedded widgets or tests.
 
 ## Anti-patterns
 
 - Reading `localStorage.getItem("pelen-theme")` manually inside components instead of using `getTheme()` / `subscribeTheme()` or `createTheme()`.
-- Importing both `pelen/themes/themes.css` and `pelen/themes/tailwind.css` redundantly when Tailwind v4 is active (`tailwind.css` already imports `themes.css`).
+- Importing both `@pelen/kit/themes/themes.css` and `@pelen/kit/themes/tailwind.css` redundantly when Tailwind v4 is active (`tailwind.css` already imports `themes.css`).
 - Writing raw Tailwind color scales (`bg-slate-900`, `text-zinc-400`) instead of semantic utilities (`bg-card`, `text-muted-foreground`), which breaks light and editorial palettes (`light`, `white-cube`, `parchment`, `catppuccin-latte`, `flexoki-light`).
 - Mutating `document.documentElement.dataset.theme` directly without calling `setTheme()`, leaving subscribers and `localStorage` out of sync.

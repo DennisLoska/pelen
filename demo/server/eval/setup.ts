@@ -11,17 +11,17 @@ import {
   type StructuredRequest,
   type Transport,
   type TransportRequest,
-} from "pelen/ai";
+} from "@pelen/kit/ai";
 import {
   createChatEngine,
   memorySessionStore,
   type ChatEngine,
-} from "pelen/chat/server";
+} from "@pelen/kit/chat/server";
 import type {
   EvalHumanReviewInput,
   EvalRun,
   EvalStartRunRequest,
-} from "pelen/eval";
+} from "@pelen/kit/eval";
 import {
   createDefaultScorerRegistry,
   createEvalCopilotAgent,
@@ -32,7 +32,7 @@ import {
   type EvalEngine,
   type EvalJudgeRouter,
   type EvalTarget,
-} from "pelen/eval/server";
+} from "@pelen/kit/eval/server";
 import {
   createMusicAssistantTargets,
   MUSIC_ASSISTANT_CASES,
@@ -707,7 +707,7 @@ export function createDemoEvalSetup(options: CreateDemoEvalSetupOptions): DemoEv
         id: "music-live-router",
         name: "Music Assistant Live LLM Router",
         description:
-          "Runs cases live against the configured pelen/ai provider router with the Music Assistant system prompt.",
+          "Runs cases live against the configured @pelen/kit/ai provider router with the Music Assistant system prompt.",
         router: liveRouter,
         systemPrompt: MUSIC_ASSISTANT_SYSTEM_PROMPT,
         modalities: ["text"],

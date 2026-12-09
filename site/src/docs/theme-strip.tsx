@@ -1,5 +1,5 @@
-import { Button, cn } from "pelen/ui";
-import { PALETTES, THEMES, type ThemeId } from "pelen/themes";
+import { Button, cn } from "@pelen/kit/ui";
+import { PALETTES, THEMES, type ThemeId } from "@pelen/kit/themes";
 import {
   createContext,
   createSignal,
@@ -242,7 +242,7 @@ export interface ThemeStripProps {
 /**
  * Renders the same preview side by side across featured themes (Tokyo Night, Rosé Pine, and Light)
  * by default, with a toggle to expand to all registered themes using scoped `data-theme` containers
- * (every `pelen/themes` token is defined per `[data-theme]`).
+ * (every `@pelen/kit/themes` token is defined per `[data-theme]`).
  * Also propagates each tile's theme to any Kobalte portals opened from within the tile
  * (such as `Select`, `ThemeSwitcher`, `AppShell`, `Dialog`, `Sheet`, `Popover`, `DropdownMenu`, `Tooltip`).
  */

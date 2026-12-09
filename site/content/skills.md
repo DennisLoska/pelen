@@ -11,15 +11,15 @@
 | `pelen-ai` | The router builder, provider ladders, cooldown stores, and structured output. |
 | `pelen-chat` | Chat Protocol v1, `createChatHandler`, `ChatSessionStore`, `createAiSettingsHandler`, and transports. |
 | `pelen-ui` | `AppShell`, `ChatLauncher` + `ChatSidebar`, `ChatPanel`, `AiSettingsPanel`, `EvalLab`, and every primitive. |
-| `pelen-eval` | `pelen/eval` & `pelen/eval/server` seams, 15 scorers, Hard-Fail Invariant, Judge Panels, Eval Copilot, and `EvalLab`. |
+| `pelen-eval` | `@pelen/kit/eval` & `@pelen/kit/eval/server` seams, 15 scorers, Hard-Fail Invariant, Judge Panels, Eval Copilot, and `EvalLab`. |
 
 ## Install from the package
 
-The skills are included in the npm package under `node_modules/pelen/skills/`. Copy them into your agent's skills directory:
+The skills are included in the npm package under `node_modules/@pelen/kit/skills/`. Copy them into your agent's skills directory:
 
 ```bash
 mkdir -p .agents/skills
-cp -r node_modules/pelen/skills/* .agents/skills/
+cp -r node_modules/@pelen/kit/skills/* .agents/skills/
 ```
 
 Use `.claude/skills/` for Claude Code or whatever directory your agent reads.
@@ -36,7 +36,7 @@ curl -O https://dennisloska.github.io/pelen/skills/pelen-skills.md
 ## Programmatic access
 
 ```ts
-import { PELEN_SKILLS, getSkill, listSkills } from "pelen/skills";
+import { PELEN_SKILLS, getSkill, listSkills } from "@pelen/kit/skills";
 
 listSkills(); // [{ name, description, path }, ...]
 getSkill("pelen-eval")?.content; // full SKILL.md text

@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadPromptFile, renderPromptTemplate } from "pelen/ai";
+import { loadPromptFile, renderPromptTemplate } from "@pelen/kit/ai";
 import {
   CHAT_PROTOCOL_HEADER,
   CHAT_PROTOCOL_VERSION,
@@ -11,8 +11,8 @@ import {
   type ChatEvent,
   type ChatSessionSummary,
   type UiMessage,
-} from "pelen/chat";
-import type { SystemSnapshot } from "pelen/system";
+} from "@pelen/kit/chat";
+import type { SystemSnapshot } from "@pelen/kit/system";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../server/app.js";
 

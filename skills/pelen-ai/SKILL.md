@@ -1,11 +1,11 @@
 ---
 name: pelen-ai
-description: Use when routing LLM calls across providers with quota cooldowns, usage budgets, typed tools, Markdown prompts, guardrails, agents, or structured outputs with pelen/ai.
+description: Use when routing LLM calls across providers with quota cooldowns, usage budgets, typed tools, Markdown prompts, guardrails, agents, or structured outputs with @pelen/kit/ai.
 ---
 
-# pelen/ai
+# @pelen/kit/ai
 
-`pelen/ai` (also re-exported from the root `pelen` Entry Point) is a quota-aware LLM router supporting OpenAI, Anthropic, OpenCode Go, LM Studio, OpenAI-compatible servers, and custom transports with automatic fallback, retries, cooldown persistence, usage/budget ledgers, rate-limit header parsing, typed tools, Markdown prompt templates, guardrails, and declarative agents.
+`@pelen/kit/ai` (also re-exported from the root `@pelen/kit` Entry Point) is a quota-aware LLM router supporting OpenAI, Anthropic, OpenCode Go, LM Studio, OpenAI-compatible servers, and custom transports with automatic fallback, retries, cooldown persistence, usage/budget ledgers, rate-limit header parsing, typed tools, Markdown prompt templates, guardrails, and declarative agents.
 
 ## When to use
 
@@ -14,11 +14,11 @@ Use this skill when configuring multi-provider LLM routing on Node or Bun server
 ## Install
 
 ```bash
-npm install pelen
-# or: bun add pelen | pnpm add pelen | yarn add pelen
+npm install @pelen/kit
+# or: bun add @pelen/kit | pnpm add @pelen/kit | yarn add @pelen/kit
 ```
 
-`pelen/ai` only depends on `openai` and Node built-ins; it never imports SolidJS, `@trpc/*`, or `zod`.
+`@pelen/kit/ai` only depends on `openai` and Node built-ins; it never imports SolidJS, `@trpc/*`, or `zod`.
 
 ## Core API
 
@@ -38,7 +38,7 @@ import {
   pelen,
   type BudgetPolicy,
   type UsageLedger,
-} from "pelen/ai";
+} from "@pelen/kit/ai";
 
 const ledger: UsageLedger = memoryUsageLedger();
 const budget: BudgetPolicy = {
@@ -69,7 +69,7 @@ import {
   estimateUsageCostUsd,
   evaluateProviderBudget,
   parseRateLimitHeaders,
-} from "pelen/ai";
+} from "@pelen/kit/ai";
 
 const completion = await router.complete({ messages: [{ role: "user", content: "Summarize." }] });
 for await (const event of router.stream({ messages: [{ role: "user", content: "Haiku." }] })) {
@@ -114,7 +114,7 @@ import {
   toolAllowlistGuardrail,
   toolMediaResult,
   toolOutputCapGuardrail,
-} from "pelen/ai";
+} from "@pelen/kit/ai";
 
 const renderChart = defineTool({
   name: "render_chart",
@@ -161,13 +161,13 @@ Cooldown & usage persistence:
 
 - Supply provider credentials via server environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, OpenCode Go env vars).
 - Share one built `Router` instance across requests so cooldowns, usage budgets, and OpenCode Go default sessions stay consistent.
-- Use `defineTool` (or `zodChatTool` from `pelen/rpc/server`) and `defineAgent` to share tools, Markdown prompts, and guardrails directly with `createChatEngine` / `createChatHandler`.
+- Use `defineTool` (or `zodChatTool` from `@pelen/kit/rpc/server`) and `defineAgent` to share tools, Markdown prompts, and guardrails directly with `createChatEngine` / `createChatHandler`.
 - Use `allow` on providers when exposing user-selectable models through `createAiSettingsHandler`.
 - Use `custom({ id, defaultModel, transport })` for deterministic unit tests without network calls.
 
 ## Anti-patterns
 
-- Importing `pelen/ai` in browser bundles or passing API keys through client code.
+- Importing `@pelen/kit/ai` in browser bundles or passing API keys through client code.
 - Creating a fresh `fileCooldownStore()` per request with conflicting lock files or ignoring `PelenError` codes.
 - Pinning a route (`{ provider, model }`) while expecting automatic fallback unless `fallback: true` is explicitly set.
 - Bypassing `renderPromptTemplate` with `eval` or unsanitized string interpolation for user-authored templates.

@@ -204,8 +204,8 @@ function loadDocProseRenderMarkdown(): (markdown: string, options?: { idPrefix?:
 
     const localRequire = (specifier: string): unknown => {
       if (specifier === "marked") return markedModule;
-      if (specifier === "pelen/chat") return pelenChat;
-      if (specifier === "pelen/ui") return uiStub;
+      if (specifier === "@pelen/kit/chat") return pelenChat;
+      if (specifier === "@pelen/kit/ui") return uiStub;
       if (specifier === "solid-js") return solidStub;
       if (specifier === "../lib/site.js" || specifier === "../lib/site") return siteLibStub;
       if (specifier.startsWith(".")) return loadTsModule(resolveLocalModule(filePath, specifier));
@@ -272,13 +272,13 @@ describe("site/ docs overhaul, coverage, and public-specifier dogfooding", () =>
     }
   });
 
-  it("uses tokenizeCode from pelen/chat in doc-prose.tsx and code-block.tsx with --syn-* / token styling", () => {
+  it("uses tokenizeCode from @pelen/kit/chat in doc-prose.tsx and code-block.tsx with --syn-* / token styling", () => {
     for (const relPath of ["docs/doc-prose.tsx", "docs/code-block.tsx"]) {
       const filePath = resolve(siteSrcDir, relPath);
       const source = readFileSync(filePath, "utf8");
-      const chatImports = importsOf(filePath).filter((imp) => imp.specifier === "pelen/chat");
+      const chatImports = importsOf(filePath).filter((imp) => imp.specifier === "@pelen/kit/chat");
       const importsTokenizeCode = chatImports.some((imp) => imp.named.includes("tokenizeCode"));
-      expect(importsTokenizeCode, `site/src/${relPath} must import tokenizeCode from "pelen/chat"`).toBe(true);
+      expect(importsTokenizeCode, `site/src/${relPath} must import tokenizeCode from "@pelen/kit/chat"`).toBe(true);
       expect(
         source,
         `site/src/${relPath} must style syntax tokens using --syn-* or token classes`,
@@ -335,9 +335,13 @@ describe("site/ docs overhaul, coverage, and public-specifier dogfooding", () =>
           const reachesIntoRepoSrc = relToSrc === "" || (!relToSrc.startsWith("..") && !relToSrc.startsWith("/"));
           expect(reachesIntoRepoSrc, `${rel} must not import from repo src (${specifier})`).toBe(false);
         }
-        if (specifier.startsWith("pelen/")) {
-          expect(publicExports, `${rel} uses non-public pelen specifier ${specifier}`).toContain(
-            `./${specifier.slice("pelen/".length)}`,
+        expect(
+          specifier === "pelen" || specifier.startsWith("pelen/"),
+          `${rel} must use scoped @pelen/kit specifier (${specifier})`,
+        ).toBe(false);
+        if (specifier.startsWith("@pelen/kit/")) {
+          expect(publicExports, `${rel} uses non-public @pelen/kit specifier ${specifier}`).toContain(
+            `./${specifier.slice("@pelen/kit/".length)}`,
           );
         }
       }

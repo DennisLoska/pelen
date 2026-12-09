@@ -34,9 +34,9 @@ function buildPaletteSvg(title: string, subtitle: string, accentA: string, accen
   <rect x="96" y="316" width="176" height="168" rx="12" fill="${accentA}" opacity="0.25" stroke="${accentA}" stroke-width="1.5"/>
   <rect x="312" y="316" width="176" height="168" rx="12" fill="${accentB}" opacity="0.25" stroke="${accentB}" stroke-width="1.5"/>
   <rect x="528" y="316" width="176" height="168" rx="12" fill="#38bdf8" opacity="0.18" stroke="#38bdf8" stroke-width="1.5"/>
-  <text x="184" y="406" text-anchor="middle" fill="#e2e8f0" font-family="ui-monospace, monospace" font-size="16" font-weight="600">pelen/ai</text>
-  <text x="400" y="406" text-anchor="middle" fill="#e2e8f0" font-family="ui-monospace, monospace" font-size="16" font-weight="600">pelen/rpc</text>
-  <text x="616" y="406" text-anchor="middle" fill="#e2e8f0" font-family="ui-monospace, monospace" font-size="16" font-weight="600">pelen/ui</text>
+  <text x="184" y="406" text-anchor="middle" fill="#e2e8f0" font-family="ui-monospace, monospace" font-size="16" font-weight="600">@pelen/kit/ai</text>
+  <text x="400" y="406" text-anchor="middle" fill="#e2e8f0" font-family="ui-monospace, monospace" font-size="16" font-weight="600">@pelen/kit/rpc</text>
+  <text x="616" y="406" text-anchor="middle" fill="#e2e8f0" font-family="ui-monospace, monospace" font-size="16" font-weight="600">@pelen/kit/ui</text>
 </svg>`;
 }
 
@@ -109,7 +109,7 @@ const DEMO_ASSETS: Readonly<Record<string, DemoAssetPayload>> = {
     contentType: "image/svg+xml; charset=utf-8",
     body: buildPaletteSvg(
       "Host Telemetry Snapshot",
-      "Real-time CPU, GPU, RAM & Storage streaming via pelen/system",
+      "Real-time CPU, GPU, RAM & Storage streaming via @pelen/kit/system",
       "#9ece6a",
       "#7dcfff",
     ),

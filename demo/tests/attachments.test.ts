@@ -1,5 +1,5 @@
-import type { ChatEvent } from "pelen/chat";
-import { createPelenClient, trpcAiSettingsClient, trpcChatTransport } from "pelen/rpc";
+import type { ChatEvent } from "@pelen/kit/chat";
+import { createPelenClient, trpcAiSettingsClient, trpcChatTransport } from "@pelen/kit/rpc";
 import { createRoot } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAttachments } from "../client/attachments.js";

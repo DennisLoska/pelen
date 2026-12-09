@@ -147,7 +147,7 @@ describe("copy feedback timer lifecycle and disposal guards", () => {
     const restoreClipboard = stubClipboard(vi.fn().mockResolvedValue(undefined));
 
     try {
-      const { unmount } = render(() => <InstallTabs packages="pelen" />);
+      const { unmount } = render(() => <InstallTabs packages="@pelen/kit" />);
       const button = screen.getByRole("button", { name: "Copy install command" });
 
       fireEvent.click(button);

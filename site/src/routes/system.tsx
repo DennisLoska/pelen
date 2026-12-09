@@ -4,7 +4,7 @@ import { DemoSystemTelemetry } from "../registry/previews";
 
 export function System() {
   return (
-    <DocPage markdown={markdown} docPath="docs/system.md" eyebrow="Entry Point · pelen/system">
+    <DocPage markdown={markdown} docPath="docs/system.md" eyebrow="Entry Point · @pelen/kit/system">
       <DemoSystemTelemetry />
     </DocPage>
   );

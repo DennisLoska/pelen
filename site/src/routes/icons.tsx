@@ -9,7 +9,7 @@ import {
   Input,
   type IconCategory,
   type IconMeta,
-} from "pelen/ui";
+} from "@pelen/kit/ui";
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import markdown from "../../content/icons.md?raw";
@@ -40,7 +40,7 @@ const countByCategory = new Map<CategoryFilter, number>([
 
 function IconTile(props: { item: IconMeta; size: number }) {
   const feedback = createCopyFeedback(1500);
-  const snippet = () => `import { ${props.item.name} } from "pelen/ui";`;
+  const snippet = () => `import { ${props.item.name} } from "@pelen/kit/ui";`;
 
   return (
     <button
@@ -87,7 +87,7 @@ export function Icons() {
   });
 
   return (
-    <DocPage markdown={markdown} docPath="docs/icons.md" eyebrow="Entry Point · pelen/ui">
+    <DocPage markdown={markdown} docPath="docs/icons.md" eyebrow="Entry Point · @pelen/kit/ui">
       <section class="grid gap-5">
         <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div class="relative flex-1 max-w-md">

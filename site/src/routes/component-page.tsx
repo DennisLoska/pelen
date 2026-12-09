@@ -1,5 +1,5 @@
 import { A, useParams } from "@solidjs/router";
-import { PageHeader } from "pelen/ui";
+import { PageHeader } from "@pelen/kit/ui";
 import { Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { CodeBlock } from "../docs/code-block";

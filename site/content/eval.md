@@ -1,10 +1,10 @@
-# Evaluation Lab (`pelen/eval`)
+# Evaluation Lab (`@pelen/kit/eval`)
 
-`pelen/eval` and `pelen/eval/server` give your application a database-agnostic, multimodal evaluation workbench: versioned datasets, 15 built-in deterministic, technical media, and LLM/VLM judge scorers, a deterministic-first Hard-Fail Invariant, live Eval Protocol SSE streaming (`x-pelen-eval: 1`), baseline regression comparison, Human Review concordance, AI Curation Copilot tools, optional tRPC v11 integration, and the reactive `<EvalLab>` workspace in `pelen/ui`.
+`@pelen/kit/eval` and `@pelen/kit/eval/server` give your application a database-agnostic, multimodal evaluation workbench: versioned datasets, 15 built-in deterministic, technical media, and LLM/VLM judge scorers, a deterministic-first Hard-Fail Invariant, live Eval Protocol SSE streaming (`x-pelen-eval: 1`), baseline regression comparison, Human Review concordance, AI Curation Copilot tools, optional tRPC v11 integration, and the reactive `<EvalLab>` workspace in `@pelen/kit/ui`.
 
 ## Three host integration seams
 
-Like the rest of `pelen`, evaluation never couples to SQLite, Postgres, Drizzle, or any specific application framework. You plug your app in through three small interfaces from `pelen/eval/server`:
+Like the rest of `pelen`, evaluation never couples to SQLite, Postgres, Drizzle, or any specific application framework. You plug your app in through three small interfaces from `@pelen/kit/eval/server`:
 
 1. **`EvalStore`** — Persists datasets, cases, scorers, runs, case results, pinned baselines, and human reviews. Ships with `memoryEvalStore()` for tests/prototyping and `fileEvalStore({ dir })` for local JSON-on-disk storage.
 2. **`EvalTarget`** — Executed once per `EvalCase` during a run to produce an `EvalTargetOutput` (`text`, `json`, multimodal `artifacts`, `toolCalls`, `latencyMs`, `inputTokens`, `outputTokens`, `costUsd`). Built-in factories: `createFunctionTarget`, `createPassthroughTarget`, `createRouterPromptTarget`, `createStructuredTarget`, and `createHttpTarget`.
@@ -18,7 +18,7 @@ Like the rest of `pelen`, evaluation never couples to SQLite, Postgres, Drizzle,
 | --- | --- | --- |
 | Deterministic (10) | `exact_match`, `contains`, `regex`, `json_schema`, `json_field_match`, `numeric_range`, `label_match`, `guardrail_compliance`, `latency_budget`, `cost_budget` | Fast, repeatable checks on text, JSON, labels, guardrails, latency, and spend |
 | Media technical (3) | `image_technical`, `audio_technical`, `video_transition` | Resolution, aspect ratio, format, loudness/duration, and transition frame/seam invariants |
-| LLM / VLM Judges (2) | `llm_judge`, `judge_panel` | Structured rubric grading on a pinned `pelen/ai` route or a multi-judge panel with mean/median aggregation, spread, and agreement |
+| LLM / VLM Judges (2) | `llm_judge`, `judge_panel` | Structured rubric grading on a pinned `@pelen/kit/ai` route or a multi-judge panel with mean/median aggregation, spread, and agreement |
 
 ### Hard-Fail Invariant
 
@@ -33,7 +33,7 @@ Deterministic and technical scorers execute before LLM/VLM judges. Whenever any 
 Wire `createEvalEngine` once and expose it through `createEvalHandler` (standard Fetch `(req: Request) => Promise<Response>` REST + SSE) or `createEvalTrpcRouter` inside `createPelenRouter`:
 
 ```ts
-import { anthropic, openai, pelen } from "pelen/ai";
+import { anthropic, openai, pelen } from "@pelen/kit/ai";
 import {
   createDefaultScorerRegistry,
   createEvalEngine,
@@ -41,8 +41,8 @@ import {
   createFunctionTarget,
   createRecordMapperAdapter,
   memoryEvalStore,
-} from "pelen/eval/server";
-import { createEvalTrpcRouter, createPelenRouter } from "pelen/rpc/server";
+} from "@pelen/kit/eval/server";
+import { createEvalTrpcRouter, createPelenRouter } from "@pelen/kit/rpc/server";
 
 const router = pelen()
   .use(anthropic({ defaultModel: "claude-sonnet-4-5" }))
@@ -95,11 +95,11 @@ export const appRouter = createPelenRouter({
 
 ## AI Curation Copilot
 
-`createEvalCopilotAgent({ engine, allowPersist })` returns a ready-to-mount `pelen/ai` `AgentDefinition` with 7 `DefinedTool`s (`eval_list_datasets`, `eval_list_cases`, `eval_draft_cases`, `eval_upsert_cases`, `eval_upsert_scorer`, `eval_inspect_run_failures`, `eval_compare_runs`) plus automatic secret redaction (`redactEvalSecrets`). Pass `allowPersist: false` for draft-only suggestions requiring human review before saving.
+`createEvalCopilotAgent({ engine, allowPersist })` returns a ready-to-mount `@pelen/kit/ai` `AgentDefinition` with 7 `DefinedTool`s (`eval_list_datasets`, `eval_list_cases`, `eval_draft_cases`, `eval_upsert_cases`, `eval_upsert_scorer`, `eval_inspect_run_failures`, `eval_compare_runs`) plus automatic secret redaction (`redactEvalSecrets`). Pass `allowPersist: false` for draft-only suggestions requiring human review before saving.
 
 ```ts
-import { createChatHandler } from "pelen/chat/server";
-import { createEvalCopilotAgent } from "pelen/eval/server";
+import { createChatHandler } from "@pelen/kit/chat/server";
+import { createEvalCopilotAgent } from "@pelen/kit/eval/server";
 
 const copilot = createEvalCopilotAgent({
   engine: evalEngine,
@@ -114,12 +114,12 @@ export const handleEvalCopilot = createChatHandler({
 
 ## Isomorphic client, stats & `<EvalLab>`
 
-`pelen/eval` works in any browser or server runtime with zero extra dependencies (`createEvalClient`, `reduceEvalRun`, `computeRunMetrics`, `wilsonInterval95`, `computeConcordance`, `compareRuns`, `safeArtifactUrl`, `parseEvalDatasetJsonl`, `serializeEvalDatasetJsonl`). In SolidJS apps, mount `<EvalLab>` from `pelen/ui` with either `createEvalClient` or `trpcEvalClient(trpc.eval)`:
+`@pelen/kit/eval` works in any browser or server runtime with zero extra dependencies (`createEvalClient`, `reduceEvalRun`, `computeRunMetrics`, `wilsonInterval95`, `computeConcordance`, `compareRuns`, `safeArtifactUrl`, `parseEvalDatasetJsonl`, `serializeEvalDatasetJsonl`). In SolidJS apps, mount `<EvalLab>` from `@pelen/kit/ui` with either `createEvalClient` or `trpcEvalClient(trpc.eval)`:
 
 ```tsx
-import { sseTransport } from "pelen/chat";
-import { createEvalClient } from "pelen/eval";
-import { EvalLab } from "pelen/ui";
+import { sseTransport } from "@pelen/kit/chat";
+import { createEvalClient } from "@pelen/kit/eval";
+import { EvalLab } from "@pelen/kit/ui";
 
 export function EvalsPage() {
   const client = createEvalClient({ baseUrl: "/api/eval" });

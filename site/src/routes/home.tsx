@@ -1,5 +1,5 @@
 import { A } from "@solidjs/router";
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, ThemeSwitcher, buttonVariants } from "pelen/ui";
+import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, ThemeSwitcher, buttonVariants } from "@pelen/kit/ui";
 import { For } from "solid-js";
 import markdown from "../../content/index.md?raw";
 import { InstallTabs } from "../docs/install-tabs";
@@ -9,14 +9,14 @@ import { DemoAiSettings, DemoChatPanel } from "../registry/previews";
 import { GITHUB_URL } from "../lib/site";
 
 const modules = [
-  { name: "pelen/ai", path: "/ai", description: "Quota-aware provider routing, fallback, agents, tools, and budgets." },
-  { name: "pelen/themes", path: "/themes", description: "18 built-in palettes (core, Omarchy, editorial) and syntax tokens." },
-  { name: "pelen/chat", path: "/chat", description: "Streaming chat protocol, syntax highlighter, and Fetch-standard handler." },
-  { name: "pelen/system", path: "/system", description: "Live host CPU, RAM, GPU, and disk telemetry over HTTP and SSE." },
-  { name: "pelen/eval", path: "/eval", description: "Multimodal evaluation datasets, 15 scorers, Hard-Fail gates, and EvalLab." },
-  { name: "pelen/rpc", path: "/rpc", description: "Optional tRPC v11 + Zod v4 router, Fetch/Hono adapters, and typed client." },
-  { name: "pelen/ui", path: "/components", description: "64+ accessible SolidJS components, 68 icons, media, eval, and chat surfaces." },
-  { name: "pelen/skills", path: "/skills", description: "6 packaged agent skills teaching coding agents to build with the kit." },
+  { name: "@pelen/kit/ai", path: "/ai", description: "Quota-aware provider routing, fallback, agents, tools, and budgets." },
+  { name: "@pelen/kit/themes", path: "/themes", description: "18 built-in palettes (core, Omarchy, editorial) and syntax tokens." },
+  { name: "@pelen/kit/chat", path: "/chat", description: "Streaming chat protocol, syntax highlighter, and Fetch-standard handler." },
+  { name: "@pelen/kit/system", path: "/system", description: "Live host CPU, RAM, GPU, and disk telemetry over HTTP and SSE." },
+  { name: "@pelen/kit/eval", path: "/eval", description: "Multimodal evaluation datasets, 15 scorers, Hard-Fail gates, and EvalLab." },
+  { name: "@pelen/kit/rpc", path: "/rpc", description: "Optional tRPC v11 + Zod v4 router, Fetch/Hono adapters, and typed client." },
+  { name: "@pelen/kit/ui", path: "/components", description: "64+ accessible SolidJS components, 68 icons, media, eval, and chat surfaces." },
+  { name: "@pelen/kit/skills", path: "/skills", description: "6 packaged agent skills teaching coding agents to build with the kit." },
 ];
 
 export function Home() {

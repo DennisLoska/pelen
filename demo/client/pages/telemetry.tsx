@@ -12,7 +12,7 @@ import {
   PageHeader,
   RamCard,
   SystemStatusStrip,
-} from "pelen/ui";
+} from "@pelen/kit/ui";
 import { Show } from "solid-js";
 import { useDemoTelemetry } from "../telemetry-context.js";
 
@@ -23,7 +23,7 @@ export function Telemetry() {
     <div class="space-y-6">
       <PageHeader
         title="Telemetry"
-        description="Live host hardware snapshots streamed over tRPC v11 from the shared pelen/system sampler."
+        description="Live host hardware snapshots streamed over tRPC v11 from the shared @pelen/kit/system sampler."
         actions={
           <div class="flex flex-wrap items-center gap-2">
             <Button

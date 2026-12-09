@@ -1,12 +1,12 @@
-import type { SystemSampler } from "pelen/system/server";
+import type { SystemSampler } from "@pelen/kit/system/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const { loadPromptFileMock } = vi.hoisted(() => ({
   loadPromptFileMock: vi.fn(),
 }));
 
-vi.mock("pelen/ai", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("pelen/ai")>();
+vi.mock("@pelen/kit/ai", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@pelen/kit/ai")>();
   return {
     ...actual,
     loadPromptFile: (...args: Parameters<typeof actual.loadPromptFile>) =>
@@ -14,7 +14,7 @@ vi.mock("pelen/ai", async (importOriginal) => {
   };
 });
 
-import { loadPromptFile as realLoadPromptFile } from "pelen/ai";
+import { loadPromptFile as realLoadPromptFile } from "@pelen/kit/ai";
 import { createDemoAgent } from "../server/agent.js";
 
 const stubSampler: SystemSampler = {
@@ -42,7 +42,7 @@ describe("createDemoAgent resolveSystemPrompt", () => {
   });
 
   it("clears cachedPrompt on rejection so subsequent calls retry and cache on success", async () => {
-    const actualAi = await vi.importActual<typeof import("pelen/ai")>("pelen/ai");
+    const actualAi = await vi.importActual<typeof import("@pelen/kit/ai")>("@pelen/kit/ai");
     loadPromptFileMock
       .mockRejectedValueOnce(new Error("EAGAIN transient prompt read failure"))
       .mockImplementation((...args: Parameters<typeof realLoadPromptFile>) =>

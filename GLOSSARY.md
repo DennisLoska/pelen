@@ -126,7 +126,7 @@ _Considered_: Output strategy, schema mode, capability ladder.
 
 ### Entry Point
 
-A public subpath export of the `pelen` package (`pelen`, `pelen/ai`, `pelen/themes`, `pelen/chat`, `pelen/chat/server`, `pelen/system`, `pelen/system/server`, `pelen/eval`, `pelen/eval/server`, `pelen/rpc`, `pelen/rpc/server`, `pelen/ui`, `pelen/skills`).
+A public subpath export of the `@pelen/kit` package (`@pelen/kit`, `@pelen/kit/ai`, `@pelen/kit/themes`, `@pelen/kit/chat`, `@pelen/kit/chat/server`, `@pelen/kit/system`, `@pelen/kit/system/server`, `@pelen/kit/eval`, `@pelen/kit/eval/server`, `@pelen/kit/rpc`, `@pelen/kit/rpc/server`, `@pelen/kit/ui`, `@pelen/kit/skills`).
 
 _Considered_: Module, subpackage.
 
@@ -180,7 +180,7 @@ _Considered_: FOUC script, theme bootstrap.
 
 ### Chat Protocol
 
-The versioned SSE framing (`x-pelen-chat: 1`) and typed Chat Event contract shared between `pelen/chat` clients and `pelen/chat/server`.
+The versioned SSE framing (`x-pelen-chat: 1`) and typed Chat Event contract shared between `@pelen/kit/chat` clients and `@pelen/kit/chat/server`.
 
 _Considered_: Wire format, stream schema.
 
@@ -204,19 +204,19 @@ _Considered_: Chat repository, history store.
 
 ### Router Stream Adapter
 
-The server-side seam (`RouterStreamAdapter`) through which the Tool Loop streams one model turn from a `pelen/ai` Router and receives the assembled text, reasoning, and tool calls.
+The server-side seam (`RouterStreamAdapter`) through which the Tool Loop streams one model turn from a `@pelen/kit/ai` Router and receives the assembled text, reasoning, and tool calls.
 
 _Considered_: Model driver, stream bridge.
 
 ### Chat Engine
 
-The transport-neutral server runtime (`ChatEngine`, created by `createChatEngine`) that manages principal-scoped Chat Sessions, per-session concurrency locks, persistence, and bounded Tool Loop streaming over a `pelen/ai` Router.
+The transport-neutral server runtime (`ChatEngine`, created by `createChatEngine`) that manages principal-scoped Chat Sessions, per-session concurrency locks, persistence, and bounded Tool Loop streaming over a `@pelen/kit/ai` Router.
 
 _Considered_: Chat runtime, turn runner, chat service.
 
 ### Chat Handler
 
-A Fetch-standard `(req: Request) => Promise<Response>` server function that streams Chat Events from a `pelen/ai` Router with a bounded Tool Loop.
+A Fetch-standard `(req: Request) => Promise<Response>` server function that streams Chat Events from a `@pelen/kit/ai` Router with a bounded Tool Loop.
 
 _Considered_: Chat endpoint, chat controller.
 
@@ -276,7 +276,7 @@ _Considered_: Model preset, favorite route.
 
 ### Theme Controller
 
-A SolidJS reactive handle (`ThemeController`, created by `createTheme`) exposing Theme Preference and Resolved Theme signals, a setter, and a `dispose` method backed by the `pelen/themes` runtime.
+A SolidJS reactive handle (`ThemeController`, created by `createTheme`) exposing Theme Preference and Resolved Theme signals, a setter, and a `dispose` method backed by the `@pelen/kit/themes` runtime.
 
 _Considered_: Theme hook, theme store.
 
@@ -288,7 +288,7 @@ _Considered_: Theme picker, theme menu, appearance switcher.
 
 ### UI Primitive
 
-A low-level, accessible SolidJS building block exported from `pelen/ui` (such as `<Button>`, `<Input>`, `<Card>`, or `<Field>`) styled exclusively with Semantic Tokens.
+A low-level, accessible SolidJS building block exported from `@pelen/kit/ui` (such as `<Button>`, `<Input>`, `<Card>`, or `<Field>`) styled exclusively with Semantic Tokens.
 
 _Considered_: Base component, atom.
 
@@ -324,7 +324,7 @@ _Considered_: Audio recorder, mic controller, dictation hook.
 
 ### Agent Skill
 
-A structured Markdown skill document shipped under `skills/` and exported via `pelen/skills` that teaches AI coding agents how to install and compose `pelen`.
+A structured Markdown skill document shipped under `skills/` and exported via `@pelen/kit/skills` that teaches AI coding agents how to install and compose `@pelen/kit`.
 
 _Considered_: Prompt pack, agent guide.
 
@@ -390,7 +390,7 @@ _Considered_: Quota headers, rate-limit telemetry, upstream limits.
 
 ### Defined Tool
 
-A schema-validated, typed server tool (`DefinedTool`, created via `defineTool` in `pelen/ai` or `zodChatTool` in `pelen/rpc/server`) pairing a JSON Schema, runtime input validator, optional `activityLabel`, and `execute` handler that may return plain data or `toolMediaResult` Media Parts.
+A schema-validated, typed server tool (`DefinedTool`, created via `defineTool` in `@pelen/kit/ai` or `zodChatTool` in `@pelen/kit/rpc/server`) pairing a JSON Schema, runtime input validator, optional `activityLabel`, and `execute` handler that may return plain data or `toolMediaResult` Media Parts.
 
 _Considered_: Typed tool, schema tool, agent tool.
 
@@ -420,13 +420,13 @@ _Considered_: Timeline card, pipeline stepper, progress card.
 
 ### Icon Catalog
 
-The curated registry (`ICON_CATALOG`) of built-in geometric SolidJS icons exported from `pelen/ui`, pairing each icon component with its name, category, and search tags. Distinct from the AI model `Catalog`.
+The curated registry (`ICON_CATALOG`) of built-in geometric SolidJS icons exported from `@pelen/kit/ui`, pairing each icon component with its name, category, and search tags. Distinct from the AI model `Catalog`.
 
 _Considered_: Icon registry, icon manifest, glyph list.
 
 ### RPC Router
 
-A typed tRPC v11 procedure router (`PelenRouter`, composed via `createPelenRouter`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, `createSystemTrpcRouter`, and `createEvalTrpcRouter` in `pelen/rpc/server`) that dispatches typed client calls to Pelen services. Distinct from `pelen/ai`'s LLM `Router`.
+A typed tRPC v11 procedure router (`PelenRouter`, composed via `createPelenRouter`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, `createSystemTrpcRouter`, and `createEvalTrpcRouter` in `@pelen/kit/rpc/server`) that dispatches typed client calls to Pelen services. Distinct from `@pelen/kit/ai`'s LLM `Router`.
 
 _Considered_: tRPC router, API router, procedure tree.
 
@@ -459,7 +459,7 @@ _Considered_: Attachment, asset, media item.
 The execution boundary (`EvalTarget`, described by `EvalTargetDescriptor`) invoked once per Eval Case during an Eval Run to produce an `EvalTargetOutput`, decoupling evaluation from specific prompts, routers, HTTP services, or offline fixtures.
 
 _Considered_: Subject, system under test, candidate.
-_Avoid_: Route (reserved for `pelen/ai` provider/model pairs).
+_Avoid_: Route (reserved for `@pelen/kit/ai` provider/model pairs).
 
 ### Eval Ingestion Adapter
 
@@ -517,13 +517,13 @@ _Considered_: Eval repository, eval database, storage backend.
 
 ### Eval Copilot
 
-A reusable `pelen/ai` `AgentDefinition` (`createEvalCopilotAgent`) and `DefinedTool` set (`createEvalCopilotTools`) enabling an embedded chat assistant to draft or persist Eval Cases, author declarative scorers, and diagnose failing Eval Runs.
+A reusable `@pelen/kit/ai` `AgentDefinition` (`createEvalCopilotAgent`) and `DefinedTool` set (`createEvalCopilotTools`) enabling an embedded chat assistant to draft or persist Eval Cases, author declarative scorers, and diagnose failing Eval Runs.
 
 _Considered_: Curation assistant, eval agent.
 
 ### Eval Protocol
 
-The versioned SSE framing (`x-pelen-eval: 1`, `EVAL_PROTOCOL_HEADER` / `EVAL_PROTOCOL_VERSION`) and typed Eval Event contract shared between `pelen/eval` clients and `pelen/eval/server`.
+The versioned SSE framing (`x-pelen-eval: 1`, `EVAL_PROTOCOL_HEADER` / `EVAL_PROTOCOL_VERSION`) and typed Eval Event contract shared between `@pelen/kit/eval` clients and `@pelen/kit/eval/server`.
 
 _Considered_: Eval wire format, run stream schema.
 
@@ -553,6 +553,6 @@ _Considered_: Eval endpoint, eval HTTP controller, eval API handler.
 
 ### Eval Lab
 
-The reactive SolidJS evaluation workspace (`<EvalLab>` and its `createEvalLab` state controller in `pelen/ui`) connecting to an Eval Client across Overview, Datasets, Scorers, Runs, and Compare tabs. It coordinates dataset and scorer curation, live Eval Run streaming, multimodal Eval Artifact inspection, Human Review annotation, and Eval Baseline comparison.
+The reactive SolidJS evaluation workspace (`<EvalLab>` and its `createEvalLab` state controller in `@pelen/kit/ui`) connecting to an Eval Client across Overview, Datasets, Scorers, Runs, and Compare tabs. It coordinates dataset and scorer curation, live Eval Run streaming, multimodal Eval Artifact inspection, Human Review annotation, and Eval Baseline comparison.
 
 _Considered_: Evaluation workbench, eval studio, eval console.

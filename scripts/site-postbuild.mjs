@@ -54,7 +54,7 @@ for (const name of markdownFiles(componentDocsDir)) {
 }
 
 // Downloadable skills plus a combined bundle.
-const { PELEN_SKILLS } = await import("pelen/skills");
+const { PELEN_SKILLS } = await import("@pelen/kit/skills");
 const skillsDir = resolve(distDir, "skills");
 mkdirSync(skillsDir, { recursive: true });
 for (const skill of PELEN_SKILLS) {
@@ -63,7 +63,7 @@ for (const skill of PELEN_SKILLS) {
 const bundle = [
   "# pelen agent skills",
   "",
-  `All ${PELEN_SKILLS.length} pelen agent skills in one file. Split on the \`---\` separators, or copy \`node_modules/pelen/skills/*\` into your agent's skills directory instead.`,
+  `All ${PELEN_SKILLS.length} pelen agent skills in one file. Split on the \`---\` separators, or copy \`node_modules/@pelen/kit/skills/*\` into your agent's skills directory instead.`,
   "",
   ...PELEN_SKILLS.flatMap((skill) => ["---", "", `<!-- skills/${skill.name}/SKILL.md -->`, "", skill.content.trim(), ""]),
 ].join("\n");

@@ -1,4 +1,4 @@
-import { AiSettingsPanel, PageHeader } from "pelen/ui";
+import { AiSettingsPanel, PageHeader } from "@pelen/kit/ui";
 import { aiSettingsClient } from "../trpc.js";
 
 export function Settings() {

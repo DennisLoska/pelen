@@ -1,12 +1,12 @@
 import { A } from "@solidjs/router";
-import { Card, CardDescription, CardHeader, CardTitle, Badge } from "pelen/ui";
+import { Card, CardDescription, CardHeader, CardTitle, Badge } from "@pelen/kit/ui";
 import { For } from "solid-js";
 import markdown from "../../content/components.md?raw";
 import { DocPage } from "../docs/doc-page";
 import { components, CATEGORIES } from "../registry/content";
 
 export function ComponentsIndex() {
-  return <DocPage markdown={markdown} docPath="docs/components.md" eyebrow="Entry Point · pelen/ui">
+  return <DocPage markdown={markdown} docPath="docs/components.md" eyebrow="Entry Point · @pelen/kit/ui">
     <div class="grid gap-8">
       <For each={CATEGORIES}>{category => <section class="grid gap-3">
         <h2 class="text-xl font-semibold">{category.label}</h2>

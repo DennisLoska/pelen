@@ -1,10 +1,10 @@
 # RPC (tRPC v11 + Zod v4)
 
-`pelen/rpc` and `pelen/rpc/server` provide an optional, end-to-end typed tRPC v11 + Zod v4 bridge over Pelen's chat engine, AI settings service, hardware telemetry sampler, and evaluation engine — keeping core `pelen/ai`, `pelen/chat`, `pelen/eval`, and `pelen/ui` completely free of tRPC or Zod dependencies.
+`@pelen/kit/rpc` and `@pelen/kit/rpc/server` provide an optional, end-to-end typed tRPC v11 + Zod v4 bridge over Pelen's chat engine, AI settings service, hardware telemetry sampler, and evaluation engine — keeping core `@pelen/kit/ai`, `@pelen/kit/chat`, `@pelen/kit/eval`, and `@pelen/kit/ui` completely free of tRPC or Zod dependencies.
 
 ## Optional peer dependencies
 
-Install the RPC peers only when your app opts into `pelen/rpc`:
+Install the RPC peers only when your app opts into `@pelen/kit/rpc`:
 
 ```bash
 npm install zod@^4 @trpc/server@^11 @trpc/client@^11
@@ -15,13 +15,13 @@ npm install zod@^4 @trpc/server@^11 @trpc/client@^11
 Build sub-routers around Pelen's transport-agnostic services (`createChatEngine`, `createAiSettingsService`, `createSystemSampler`, `createEvalEngine`), compose them with `createPelenRouter`, and expose them through Fetch or Hono:
 
 ```ts
-import { anthropic, openai, pelen } from "pelen/ai";
+import { anthropic, openai, pelen } from "@pelen/kit/ai";
 import {
   createAiSettingsService,
   createChatEngine,
   memorySessionStore,
-} from "pelen/chat/server";
-import { createEvalEngine, memoryEvalStore } from "pelen/eval/server";
+} from "@pelen/kit/chat/server";
+import { createEvalEngine, memoryEvalStore } from "@pelen/kit/eval/server";
 import {
   createAiSettingsTrpcRouter,
   createChatTrpcRouter,
@@ -30,8 +30,8 @@ import {
   createPelenFetchHandler,
   createPelenRouter,
   createSystemTrpcRouter,
-} from "pelen/rpc/server";
-import { createSystemSampler } from "pelen/system/server";
+} from "@pelen/kit/rpc/server";
+import { createSystemSampler } from "@pelen/kit/system/server";
 
 const router = pelen()
   .use(anthropic({ defaultModel: "claude-sonnet-4-5" }))
@@ -77,14 +77,14 @@ import {
   trpcChatTransport,
   trpcEvalClient,
   trpcSystemTelemetryClient,
-} from "pelen/rpc";
+} from "@pelen/kit/rpc";
 import type { AppRouter } from "../server/router";
 
 export const trpc = createPelenClient<AppRouter>({
   url: "/api/trpc",
 });
 
-// Plug directly into pelen/ui controllers:
+// Plug directly into @pelen/kit/ui controllers:
 export const chatTransport = trpcChatTransport(trpc);
 export const aiSettingsClient = trpcAiSettingsClient(trpc);
 export const systemClient = trpcSystemTelemetryClient(trpc);
@@ -95,13 +95,13 @@ Because `trpcChatTransport`, `trpcAiSettingsClient`, `trpcSystemTelemetryClient`
 
 ## Zod v4 helpers for AI tools & structured output
 
-### `zodChatTool` (`pelen/rpc/server`)
+### `zodChatTool` (`@pelen/kit/rpc/server`)
 
 Creates a `DefinedTool` backed by a Zod v4 schema — generating Draft-07 JSON Schema via `z.toJSONSchema` and validating model-supplied arguments via `safeParse`:
 
 ```ts
 import { z } from "zod";
-import { zodChatTool } from "pelen/rpc/server";
+import { zodChatTool } from "@pelen/kit/rpc/server";
 
 export const lookupTicket = zodChatTool({
   name: "lookup_ticket",
@@ -115,13 +115,13 @@ export const lookupTicket = zodChatTool({
 });
 ```
 
-### `zodStructuredSchema` (`pelen/rpc`)
+### `zodStructuredSchema` (`@pelen/kit/rpc`)
 
-Converts any Zod v4 schema into a `pelen/ai`-compatible `StructuredSchema<T>` for `router.completeObject(...)`:
+Converts any Zod v4 schema into a `@pelen/kit/ai`-compatible `StructuredSchema<T>` for `router.completeObject(...)`:
 
 ```ts
 import { z } from "zod";
-import { zodStructuredSchema } from "pelen/rpc";
+import { zodStructuredSchema } from "@pelen/kit/rpc";
 
 const ReleaseNotes = zodStructuredSchema(
   z.object({
@@ -136,7 +136,7 @@ const ReleaseNotes = zodStructuredSchema(
 
 ## Shared Zod v4 schemas
 
-`pelen/rpc` also exports reusable Zod v4 schemas for every core contract:
+`@pelen/kit/rpc` also exports reusable Zod v4 schemas for every core contract:
 
 - `ChatRequestSchema`, `ChatEventSchema`, `ChatAttachmentRefSchema`, `ChatSessionSummarySchema`, `StoredChatMessageSchema`, `MediaPartSchema`
 - `AiModelOverrideSchema`, `AiSettingsSnapshotSchema`

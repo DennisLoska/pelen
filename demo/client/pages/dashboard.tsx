@@ -1,4 +1,4 @@
-import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader, Skeleton, Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "pelen/ui";
+import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, PageHeader, Skeleton, Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@pelen/kit/ui";
 import { createSignal, For, Show } from "solid-js";
 
 const stats = [

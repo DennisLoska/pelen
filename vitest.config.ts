@@ -38,7 +38,7 @@ export default defineConfig({
           conditions: ["development", "browser"],
           alias: [
             {
-              find: /^pelen\/(themes|chat|system|eval)$/,
+              find: /^@pelen\/kit\/(themes|chat|system|eval)$/,
               replacement: fileURLToPath(new URL("./dist/$1/index.js", import.meta.url)),
             },
           ],

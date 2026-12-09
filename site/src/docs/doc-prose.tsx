@@ -1,6 +1,6 @@
 import { Marked, type Tokens } from "marked";
-import { tokenizeCode } from "pelen/chat";
-import { cn } from "pelen/ui";
+import { tokenizeCode } from "@pelen/kit/chat";
+import { cn } from "@pelen/kit/ui";
 import { createEffect, createMemo, type JSX } from "solid-js";
 import { assetUrl, createCopyFeedback, ROUTER_BASE } from "../lib/site.js";
 

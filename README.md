@@ -1,8 +1,8 @@
 # pelen
 
-> Opinionated full-stack TypeScript + SolidJS kit for AI-enabled web applications: quota-aware LLM routing, accessible themes, streaming chat protocol + server handler, multimodal evaluation (`pelen/eval`), hardware telemetry (`pelen/system`), typed tRPC v11 + Zod v4 RPC (`pelen/rpc`), SolidJS UI primitives, and packaged agent skills.
+> Opinionated full-stack TypeScript + SolidJS kit for AI-enabled web applications: quota-aware LLM routing, accessible themes, streaming chat protocol + server handler, multimodal evaluation (`@pelen/kit/eval`), hardware telemetry (`@pelen/kit/system`), typed tRPC v11 + Zod v4 RPC (`@pelen/kit/rpc`), SolidJS UI primitives, and packaged agent skills.
 
-[![npm version](https://img.shields.io/npm/v/pelen)](https://www.npmjs.com/package/pelen)
+[![npm version](https://img.shields.io/npm/v/@pelen/kit)](https://www.npmjs.com/package/@pelen/kit)
 [![license](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
 [![CI](https://github.com/DennisLoska/pelen/actions/workflows/ci.yml/badge.svg)](https://github.com/DennisLoska/pelen/actions/workflows/ci.yml)
 
@@ -13,22 +13,22 @@
 ## Install
 
 ```bash
-npm install pelen
+npm install @pelen/kit
 ```
 
 ```bash
-bun add pelen
-# or: pnpm add pelen
-# or: yarn add pelen
+bun add @pelen/kit
+# or: pnpm add @pelen/kit
+# or: yarn add @pelen/kit
 ```
 
-If you use the SolidJS + Tailwind v4 UI components (`pelen/ui`), install the optional UI peer dependencies:
+If you use the SolidJS + Tailwind v4 UI components (`@pelen/kit/ui`), install the optional UI peer dependencies:
 
 ```bash
 npm install solid-js @kobalte/core clsx tailwind-merge class-variance-authority
 ```
 
-If you use the tRPC v11 + Zod v4 RPC layer (`pelen/rpc`, `pelen/rpc/server`), install the optional RPC peer dependencies:
+If you use the tRPC v11 + Zod v4 RPC layer (`@pelen/kit/rpc`, `@pelen/kit/rpc/server`), install the optional RPC peer dependencies:
 
 ```bash
 npm install zod@^4 @trpc/server@^11 @trpc/client@^11
@@ -40,25 +40,25 @@ Server-only (Node/Bun), React, and plain CSS consumers do **not** need `solid-js
 
 ## Entry Points
 
-`pelen` publishes 13 TypeScript/ESM Entry Points (plus 3 CSS subpaths):
+`@pelen/kit` publishes 13 TypeScript/ESM Entry Points (plus 3 CSS subpaths):
 
 | Specifier | Purpose | Peer Requirements |
 | --- | --- | --- |
-| `pelen` / `pelen/ai` | Quota-aware LLM router (`pelen()`, `createRouter`, providers, cooldown stores, usage ledgers, tools/prompts/agents, errors) | None (`openai` is the sole hard dependency) |
-| `pelen/themes` | Palette definitions (`THEMES`, `PALETTES`, `--syn-*` syntax tokens), theme runtime (`initTheme`, `setTheme`, `getTheme`), and `THEME_INLINE_SCRIPT` | None |
-| `pelen/themes/themes.css` | Standalone CSS custom properties (semantic, chart, and `--syn-*` syntax tokens) for 18 built-in themes: 3 core (`tokyo-night`, `rose-pine`, `light`), 10 Omarchy (`catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `catppuccin-latte`, `flexoki-light`), and 5 editorial (`gallery`, `white-cube`, `atelier`, `parchment`, `obsidian`) | None |
-| `pelen/themes/tailwind.css` | Tailwind v4 `@theme inline` bridge mapping Semantic Tokens, Chart Tokens, and `--syn-*` syntax tokens | Tailwind CSS v4 |
-| `pelen/chat` | Isomorphic Chat Protocol (`x-pelen-chat: 1`), SSE codec, pure `reduceChat` reducer, `sseTransport`, `scriptedTransport` | None |
-| `pelen/chat/server` | Fetch-standard `createChatHandler`, `createChatSessionsHandler`, `createAiSettingsHandler`, `createSSEResponse`, transport-agnostic `createChatEngine` / `createAiSettingsService`, `memorySessionStore`, `createHonoChatRoute` | None (Node / Bun / Fetch server) |
-| `pelen/system` | Isomorphic system telemetry types, formatters, rolling history (`createTelemetryHistory`), `fetchSystemSnapshot`, `sseSystemTelemetryClient` | None |
-| `pelen/system/server` | Host telemetry probe (`createNativeSystemProbe`), sampler (`createSystemSampler`), and Fetch-standard HTTP/SSE handlers (`createSystemHandler`, `createSystemSSEHandler`) | None (Node / Bun server) |
-| `pelen/eval` | Isomorphic evaluation domain types, artifact URL sanitizer (`safeArtifactUrl`), SSE protocol/parser/encoder, pure `reduceEvalRun` reducer, Wilson CI & concordance statistics, baseline comparison, JSONL codec, and Fetch/SSE `createEvalClient` | None |
-| `pelen/eval/server` | Server-side evaluation stores (`memoryEvalStore`, `fileEvalStore`), deterministic/LLM/VLM/panel scorers, concurrent run engine (`createEvalEngine`), ingestion adapters, Eval Copilot tools, and Fetch-standard HTTP/SSE handlers (`createEvalHandler`, `createEvalSSEHandler`) | None (Node / Bun / Fetch server) |
-| `pelen/rpc` | Isomorphic Zod v4 protocol schemas, typed tRPC client factory (`createPelenClient`), and tRPC adapters (`trpcChatTransport`, `trpcAiSettingsClient`, `trpcSystemTelemetryClient`, `trpcEvalClient`, `zodStructuredSchema`) | `zod@^4`, `@trpc/client@^11` |
-| `pelen/rpc/server` | tRPC v11 router factories (`createPelenTrpc`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, `createSystemTrpcRouter`, `createEvalTrpcRouter`, `createPelenRouter`), `zodChatTool`, Fetch/Hono adapters (`createPelenFetchHandler`, `createHonoTrpcRoute`) | `zod@^4`, `@trpc/server@^11` |
-| `pelen/ui` | SolidJS + `@kobalte/core` UI primitives, icons, media/data/system cards, `<AppShell>`, `<ChatLauncher>`, `<ChatSidebar>`, `<ChatPanel>`, `<AiSettingsPanel>`, `<EvalLab>` | `solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority` |
-| `pelen/ui/tailwind.css` | `@source` directive scanning compiled `pelen/ui` utility classes | Tailwind CSS v4 |
-| `pelen/skills` | Packaged Agent Skills (`PELEN_SKILLS`, `listSkills()`, `getSkill()`) | None |
+| `@pelen/kit` / `@pelen/kit/ai` | Quota-aware LLM router (`pelen()`, `createRouter`, providers, cooldown stores, usage ledgers, tools/prompts/agents, errors) | None (`openai` is the sole hard dependency) |
+| `@pelen/kit/themes` | Palette definitions (`THEMES`, `PALETTES`, `--syn-*` syntax tokens), theme runtime (`initTheme`, `setTheme`, `getTheme`), and `THEME_INLINE_SCRIPT` | None |
+| `@pelen/kit/themes/themes.css` | Standalone CSS custom properties (semantic, chart, and `--syn-*` syntax tokens) for 18 built-in themes: 3 core (`tokyo-night`, `rose-pine`, `light`), 10 Omarchy (`catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `catppuccin-latte`, `flexoki-light`), and 5 editorial (`gallery`, `white-cube`, `atelier`, `parchment`, `obsidian`) | None |
+| `@pelen/kit/themes/tailwind.css` | Tailwind v4 `@theme inline` bridge mapping Semantic Tokens, Chart Tokens, and `--syn-*` syntax tokens | Tailwind CSS v4 |
+| `@pelen/kit/chat` | Isomorphic Chat Protocol (`x-pelen-chat: 1`), SSE codec, pure `reduceChat` reducer, `sseTransport`, `scriptedTransport` | None |
+| `@pelen/kit/chat/server` | Fetch-standard `createChatHandler`, `createChatSessionsHandler`, `createAiSettingsHandler`, `createSSEResponse`, transport-agnostic `createChatEngine` / `createAiSettingsService`, `memorySessionStore`, `createHonoChatRoute` | None (Node / Bun / Fetch server) |
+| `@pelen/kit/system` | Isomorphic system telemetry types, formatters, rolling history (`createTelemetryHistory`), `fetchSystemSnapshot`, `sseSystemTelemetryClient` | None |
+| `@pelen/kit/system/server` | Host telemetry probe (`createNativeSystemProbe`), sampler (`createSystemSampler`), and Fetch-standard HTTP/SSE handlers (`createSystemHandler`, `createSystemSSEHandler`) | None (Node / Bun server) |
+| `@pelen/kit/eval` | Isomorphic evaluation domain types, artifact URL sanitizer (`safeArtifactUrl`), SSE protocol/parser/encoder, pure `reduceEvalRun` reducer, Wilson CI & concordance statistics, baseline comparison, JSONL codec, and Fetch/SSE `createEvalClient` | None |
+| `@pelen/kit/eval/server` | Server-side evaluation stores (`memoryEvalStore`, `fileEvalStore`), deterministic/LLM/VLM/panel scorers, concurrent run engine (`createEvalEngine`), ingestion adapters, Eval Copilot tools, and Fetch-standard HTTP/SSE handlers (`createEvalHandler`, `createEvalSSEHandler`) | None (Node / Bun / Fetch server) |
+| `@pelen/kit/rpc` | Isomorphic Zod v4 protocol schemas, typed tRPC client factory (`createPelenClient`), and tRPC adapters (`trpcChatTransport`, `trpcAiSettingsClient`, `trpcSystemTelemetryClient`, `trpcEvalClient`, `zodStructuredSchema`) | `zod@^4`, `@trpc/client@^11` |
+| `@pelen/kit/rpc/server` | tRPC v11 router factories (`createPelenTrpc`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, `createSystemTrpcRouter`, `createEvalTrpcRouter`, `createPelenRouter`), `zodChatTool`, Fetch/Hono adapters (`createPelenFetchHandler`, `createHonoTrpcRoute`) | `zod@^4`, `@trpc/server@^11` |
+| `@pelen/kit/ui` | SolidJS + `@kobalte/core` UI primitives, icons, media/data/system cards, `<AppShell>`, `<ChatLauncher>`, `<ChatSidebar>`, `<ChatPanel>`, `<AiSettingsPanel>`, `<EvalLab>` | `solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority` |
+| `@pelen/kit/ui/tailwind.css` | `@source` directive scanning compiled `@pelen/kit/ui` utility classes | Tailwind CSS v4 |
+| `@pelen/kit/skills` | Packaged Agent Skills (`PELEN_SKILLS`, `listSkills()`, `getSkill()`) | None |
 
 ---
 
@@ -75,12 +75,12 @@ import {
   openai,
   opencodeGo,
   pelen,
-} from "pelen/ai";
+} from "@pelen/kit/ai";
 import {
   createChatHandler,
   createHonoChatRoute,
   memorySessionStore,
-} from "pelen/chat/server";
+} from "@pelen/kit/chat/server";
 
 const router = pelen()
   .use(opencodeGo({ defaultModel: "gpt-6-luna" }))
@@ -113,16 +113,16 @@ export const handleChat = createChatHandler(chatOptions);
 
 > **Production auth note:** Leaving `authorize` unset is only appropriate for local development. Production deployments **must** supply `authorize` to authenticate callers and isolate chat sessions by principal (using `memorySessionStore({ principal: (ctx) => ctx.userId })` for a single process or a database-backed `ChatSessionStore` for multi-instance deployments).
 
-`createChatHandler` returns a Fetch-standard `(req: Request) => Promise<Response>` for Node.js 22+ and Bun (`Bun.serve`), or pass the same `chatOptions` directly to Hono via `app.post("/api/chat", createHonoChatRoute(chatOptions))`. Edge runtimes such as Cloudflare Workers require Node.js compatibility (`nodejs_compat`, because `pelen/ai` uses Node built-ins) and an in-memory (`memoryCooldownStore()`) or custom `CooldownStore` instead of `fileCooldownStore()`.
+`createChatHandler` returns a Fetch-standard `(req: Request) => Promise<Response>` for Node.js 22+ and Bun (`Bun.serve`), or pass the same `chatOptions` directly to Hono via `app.post("/api/chat", createHonoChatRoute(chatOptions))`. Edge runtimes such as Cloudflare Workers require Node.js compatibility (`nodejs_compat`, because `@pelen/kit/ai` uses Node built-ins) and an in-memory (`memoryCooldownStore()`) or custom `CooldownStore` instead of `fileCooldownStore()`.
 
 ### SolidJS + Tailwind v4
 
-Import Tailwind v4 and the two `pelen` stylesheets in your main CSS file:
+Import Tailwind v4 and the two `@pelen/kit` stylesheets in your main CSS file:
 
 ```css
 @import "tailwindcss";
-@import "pelen/themes/tailwind.css";
-@import "pelen/ui/tailwind.css";
+@import "@pelen/kit/themes/tailwind.css";
+@import "@pelen/kit/ui/tailwind.css";
 @source "./";
 ```
 
@@ -130,14 +130,14 @@ Compose `<AppShell>`, `<ChatLauncher>`, `<ChatSidebar>`, and `<ChatPanel>`:
 
 ```tsx
 import { createSignal } from "solid-js";
-import { sseTransport } from "pelen/chat";
+import { sseTransport } from "@pelen/kit/chat";
 import {
   AppShell,
   ChatLauncher,
   ChatPanel,
   ChatSidebar,
   createPelenChat,
-} from "pelen/ui";
+} from "@pelen/kit/ui";
 
 export function App() {
   const [chatOpen, setChatOpen] = createSignal(false);
@@ -164,12 +164,12 @@ export function App() {
 
 ### React / Plain CSS
 
-Use `pelen/themes` and `pelen/chat` in React or framework-free apps without pulling `solid-js`:
+Use `@pelen/kit/themes` and `@pelen/kit/chat` in React or framework-free apps without pulling `solid-js`:
 
 ```tsx
-import "pelen/themes/themes.css";
+import "@pelen/kit/themes/themes.css";
 import { useEffect } from "react";
-import { initTheme, setTheme, THEMES } from "pelen/themes";
+import { initTheme, setTheme, THEMES } from "@pelen/kit/themes";
 
 export function ThemePicker() {
   useEffect(() => initTheme(), []);
@@ -210,7 +210,7 @@ Every GitHub Release publishes standalone `pelen-themes.css` and versioned `pele
 Prevent a flash of wrong theme on page load by inlining `THEME_INLINE_SCRIPT` (under 800 bytes, zero dependencies) into `<head>` before your stylesheet renders:
 
 ```ts
-import { THEME_INLINE_SCRIPT, themeInlineScript } from "pelen/themes";
+import { THEME_INLINE_SCRIPT, themeInlineScript } from "@pelen/kit/themes";
 
 // Default key ("pelen-theme") and default preference ("system"):
 const html = `<script>${THEME_INLINE_SCRIPT}</script>`;
@@ -227,17 +227,17 @@ const customHtml = `<script>${themeInlineScript({
 
 ## Agent Skills
 
-`pelen` ships six structured Agent Skills (`pelen`, `pelen-themes`, `pelen-ai`, `pelen-chat`, `pelen-ui`, `pelen-eval`) under `skills/` and exports them via `pelen/skills`:
+`pelen` ships six structured Agent Skills (`pelen`, `pelen-themes`, `pelen-ai`, `pelen-chat`, `pelen-ui`, `pelen-eval`) under `skills/` and exports them via `@pelen/kit/skills`:
 
 ```bash
 mkdir -p .agents/skills
-cp -r node_modules/pelen/skills/* .agents/skills/
+cp -r node_modules/@pelen/kit/skills/* .agents/skills/
 ```
 
 Programmatic inspection:
 
 ```ts
-import { getSkill, listSkills } from "pelen/skills";
+import { getSkill, listSkills } from "@pelen/kit/skills";
 
 console.log(listSkills().map((s) => s.name));
 // ["pelen", "pelen-themes", "pelen-ai", "pelen-chat", "pelen-ui", "pelen-eval"]

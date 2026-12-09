@@ -3,8 +3,8 @@ import type {
   EvalDataset,
   EvalHumanReviewInput,
   EvalScorerSpec,
-} from "pelen/eval";
-import { createFunctionTarget, type EvalTarget } from "pelen/eval/server";
+} from "@pelen/kit/eval";
+import { createFunctionTarget, type EvalTarget } from "@pelen/kit/eval/server";
 
 export const MUSIC_ASSISTANT_DATASET_ID = "music-assistant-v1";
 export const MUSIC_ASSISTANT_TARGET_V1_ID = "music-prompt-v1";

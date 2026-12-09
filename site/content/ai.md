@@ -1,11 +1,11 @@
 # AI router
 
-`pelen/ai` (also exported from the root `pelen` Entry Point) is a quota-aware LLM router for Node and Bun. It routes each request along a fallback ladder of providers, puts rate-limited providers into cooldown, retries on the next eligible route, and exposes one API for completions, streaming, and structured output. Its only runtime dependency is `openai`.
+`@pelen/kit/ai` (also exported from the root `@pelen/kit` Entry Point) is a quota-aware LLM router for Node and Bun. It routes each request along a fallback ladder of providers, puts rate-limited providers into cooldown, retries on the next eligible route, and exposes one API for completions, streaming, and structured output. Its only runtime dependency is `openai`.
 
 ## Quickstart
 
 ```ts
-import { anthropic, openai, pelen } from "pelen/ai";
+import { anthropic, openai, pelen } from "@pelen/kit/ai";
 
 const router = pelen()
   .use(openai({ defaultModel: "gpt-4o-mini" }))
@@ -42,7 +42,7 @@ Restrict user-selectable models with each provider's `allow` list. A request for
 - Your own store: implement `{ get, set, list }` against Redis, SQLite, Postgres, or anything else.
 
 ```ts
-import { fileCooldownStore, opencodeGo, openai, pelen } from "pelen/ai";
+import { fileCooldownStore, opencodeGo, openai, pelen } from "@pelen/kit/ai";
 
 const router = pelen()
   .use(opencodeGo({ defaultModel: "glm-5" }))
@@ -90,7 +90,7 @@ const models = await router.listModels(); // allowed models per provider
 const status = await router.status(); // readiness and active cooldowns
 ```
 
-`createAiSettingsHandler` from `pelen/chat/server` turns these into the AI Settings Snapshot consumed by `<AiSettingsPanel>`.
+`createAiSettingsHandler` from `@pelen/kit/chat/server` turns these into the AI Settings Snapshot consumed by `<AiSettingsPanel>`.
 
 ## Declarative config
 

@@ -1,4 +1,4 @@
-import type { ChatSessionSummary, ToolPart, UiMessage } from "pelen/chat";
+import type { ChatSessionSummary, ToolPart, UiMessage } from "@pelen/kit/chat";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 interface Deferred<T> {
@@ -83,7 +83,7 @@ vi.mock("solid-js/web", () => ({
   spread: () => {},
 }));
 
-vi.mock("pelen/ui", () => ({
+vi.mock("@pelen/kit/ui", () => ({
   toast: (...args: unknown[]) => mocks.toastMock(...args),
   createPelenChat: (opts: { onSession?: (id: string) => void }) => {
     mocks.lastOnSession = opts.onSession;
@@ -575,10 +575,10 @@ describe("copyIconImport", () => {
 
     await copyIconImport({ name: "IconSearch" });
 
-    expect(writeText).toHaveBeenCalledWith('import { IconSearch } from "pelen/ui";');
+    expect(writeText).toHaveBeenCalledWith('import { IconSearch } from "@pelen/kit/ui";');
     expect(mocks.toastMock).toHaveBeenCalledWith({
       title: "Copied IconSearch",
-      description: 'import { IconSearch } from "pelen/ui";',
+      description: 'import { IconSearch } from "@pelen/kit/ui";',
       variant: "success",
     });
   });
@@ -590,7 +590,7 @@ describe("copyIconImport", () => {
 
     expect(mocks.toastMock).toHaveBeenCalledWith({
       title: "IconSearch",
-      description: 'import { IconSearch } from "pelen/ui";',
+      description: 'import { IconSearch } from "@pelen/kit/ui";',
       variant: "info",
     });
   });
@@ -603,7 +603,7 @@ describe("copyIconImport", () => {
 
     expect(mocks.toastMock).toHaveBeenCalledWith({
       title: "IconSearch",
-      description: 'import { IconSearch } from "pelen/ui";',
+      description: 'import { IconSearch } from "@pelen/kit/ui";',
       variant: "info",
     });
   });

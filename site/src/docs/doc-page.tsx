@@ -1,4 +1,4 @@
-import { PageHeader } from "pelen/ui";
+import { PageHeader } from "@pelen/kit/ui";
 import { Show, type JSX } from "solid-js";
 import { CopyMarkdownButton } from "./copy-markdown-button.js";
 import { DocProse, InlineMarkdown, splitDoc } from "./doc-prose.js";

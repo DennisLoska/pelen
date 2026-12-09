@@ -117,7 +117,7 @@ describe("release and documentation workflows", () => {
     );
     const demoInstallIdx = demoSteps.findIndex(
       (step) =>
-        step.run?.trim() === "npm install --no-save ../pelen-*.tgz" &&
+        step.run?.trim() === "npm install --no-save ../pelen-kit-*.tgz" &&
         step["working-directory"] === "demo",
     );
     const demoTypecheckIdx = demoSteps.findIndex(
@@ -210,11 +210,12 @@ describe("release and documentation workflows", () => {
     ).toBe(true);
   });
 
-  it("keeps verify-package.mjs completely shell-free", () => {
+  it("keeps verify-package.mjs completely shell-free and avoids stale-cache --prefer-offline installs", () => {
     const script = readRepoFile("scripts/verify-package.mjs");
 
     expect(script).not.toMatch(/\bshell\s*:/);
     expect(script).not.toContain(".cmd");
+    expect(script).not.toContain("--prefer-offline");
   });
 
   it("packages and publishes npm and GitHub release assets with split least-privilege build and publish jobs", () => {
@@ -370,9 +371,10 @@ describe("release and documentation workflows", () => {
     const publishIdx = publishSteps.findIndex((step) =>
       Boolean(
         step.run?.includes("https://registry.npmjs.org") &&
+          step.run?.includes("@pelen/kit") &&
           step.run?.includes("dist-tags.latest") &&
           step.run?.includes("release-") &&
-          step.run?.includes("pelen-") &&
+          step.run?.includes("pelen-kit-") &&
           step.run?.includes(".tgz") &&
           step.run?.includes("--provenance") &&
           step.run?.includes("--access") &&
@@ -389,6 +391,7 @@ describe("release and documentation workflows", () => {
           step.run?.includes("edit") &&
           step.run?.includes("--draft=false") &&
           step.run?.includes("--prerelease") &&
+          step.run?.includes("pelen-kit-") &&
           step.run?.includes("pelen-themes.css") &&
           step.run?.includes("SHA256SUMS"),
       ),
@@ -413,26 +416,28 @@ describe("release and documentation workflows", () => {
     const readme = readRepoFile("README.md");
 
     includesAll(readme, [
-      "pelen/ai",
-      "pelen/themes",
-      "pelen/themes/themes.css",
-      "pelen/themes/tailwind.css",
-      "pelen/chat",
-      "pelen/chat/server",
-      "pelen/system",
-      "pelen/system/server",
-      "pelen/eval",
-      "pelen/eval/server",
-      "pelen/rpc",
-      "pelen/rpc/server",
-      "pelen/ui",
-      "pelen/ui/tailwind.css",
-      "pelen/skills",
+      "@pelen/kit/ai",
+      "@pelen/kit/themes",
+      "@pelen/kit/themes/themes.css",
+      "@pelen/kit/themes/tailwind.css",
+      "@pelen/kit/chat",
+      "@pelen/kit/chat/server",
+      "@pelen/kit/system",
+      "@pelen/kit/system/server",
+      "@pelen/kit/eval",
+      "@pelen/kit/eval/server",
+      "@pelen/kit/rpc",
+      "@pelen/kit/rpc/server",
+      "@pelen/kit/ui",
+      "@pelen/kit/ui/tailwind.css",
+      "@pelen/kit/skills",
       "pelen-eval",
       "createEvalTrpcRouter",
       "<EvalLab>",
-      "npm install pelen",
-      '@import "pelen/themes/tailwind.css"',
+      "npm install @pelen/kit",
+      '@import "@pelen/kit/themes/tailwind.css"',
+      "https://img.shields.io/npm/v/@pelen/kit",
+      "https://www.npmjs.com/package/@pelen/kit",
       "THEME_INLINE_SCRIPT",
       "npm run demo",
       "https://dennisloska.github.io/pelen/",

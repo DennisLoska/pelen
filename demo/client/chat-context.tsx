@@ -1,4 +1,4 @@
-import type { ChatAttachmentRef, ChatSessionSummary, UiMessage } from "pelen/chat";
+import type { ChatAttachmentRef, ChatSessionSummary, UiMessage } from "@pelen/kit/chat";
 import {
   createPelenChat,
   createVoiceRecorder,
@@ -6,7 +6,7 @@ import {
   type ChatPanelProps,
   type ComposerVoice,
   type PelenChat,
-} from "pelen/ui";
+} from "@pelen/kit/ui";
 import { createContext, createEffect, createSignal, on, onCleanup, onMount, useContext, type ParentProps } from "solid-js";
 import { createAttachments } from "./attachments.js";
 import { chatTransport, pelenClient } from "./trpc.js";

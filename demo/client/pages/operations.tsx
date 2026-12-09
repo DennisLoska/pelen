@@ -8,7 +8,7 @@ import {
   type DataTableColumn,
   type SequenceOrientation,
   type SequenceSnapshot,
-} from "pelen/ui";
+} from "@pelen/kit/ui";
 import { createSignal } from "solid-js";
 
 interface OperationRun {

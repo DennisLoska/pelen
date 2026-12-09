@@ -1,5 +1,5 @@
-import type { ChatAttachmentRef } from "pelen/chat";
-import type { ComposerAttachment } from "pelen/ui";
+import type { ChatAttachmentRef } from "@pelen/kit/chat";
+import type { ComposerAttachment } from "@pelen/kit/ui";
 import { createSignal, onCleanup } from "solid-js";
 
 function collectBlobUrls(items: readonly ComposerAttachment[]): string[] {

@@ -9,7 +9,7 @@ import {
   toast,
   type IconCategory,
   type IconMeta,
-} from "pelen/ui";
+} from "@pelen/kit/ui";
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
 
@@ -25,7 +25,7 @@ const CATEGORIES: readonly ("all" | IconCategory)[] = [
 ];
 
 export async function copyIconImport(icon: Pick<IconMeta, "name">): Promise<void> {
-  const snippet = `import { ${icon.name} } from "pelen/ui";`;
+  const snippet = `import { ${icon.name} } from "@pelen/kit/ui";`;
   if (
     typeof navigator !== "undefined"
     && navigator.clipboard
@@ -70,7 +70,7 @@ export function Icons() {
     <div class="space-y-6">
       <PageHeader
         title="Icons"
-        description={`Browse all ${ICON_CATALOG.length} original geometric SVG icons shipped with pelen/ui. Click any tile to copy its import.`}
+        description={`Browse all ${ICON_CATALOG.length} original geometric SVG icons shipped with @pelen/kit/ui. Click any tile to copy its import.`}
         actions={<Badge variant="secondary">{filtered().length} shown</Badge>}
       />
 

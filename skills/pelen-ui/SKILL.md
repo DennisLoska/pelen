@@ -1,29 +1,29 @@
 ---
 name: pelen-ui
-description: Use when building SolidJS interfaces, AppShell layouts, 68 built-in icons, rich chat/media/voice panels, CodeBlock, DataTable, SequenceCard, hardware telemetry cards, or AI settings screens with pelen/ui.
+description: Use when building SolidJS interfaces, AppShell layouts, 68 built-in icons, rich chat/media/voice panels, CodeBlock, DataTable, SequenceCard, hardware telemetry cards, or AI settings screens with @pelen/kit/ui.
 ---
 
-# pelen/ui
+# @pelen/kit/ui
 
-`pelen/ui` is an accessible SolidJS 1.9 + `@kobalte/core` + Tailwind v4 UI kit providing 64+ components: core primitives, 68 geometric icons (`ICON_CATALOG`), `<AppShell>`, rich chat (`<ChatLauncher>`, `<ChatSidebar>`, `<ChatPanel>`, `<ChatComposer>`, `<ChatActivityIndicator>`, `createVoiceRecorder`), media & code (`<CodeBlock>`, `<AudioPlayer>`, `<VideoPlayer>`, `<ImageViewer>`, `<MediaCard>`, `<AssetGrid>`), data & comparison (`<DataTable>`, `<SequenceCard>`, `<MetricCard>`, `<ProgressBar>`, `<BarChart>`, `<DiffView>`, `<CompareBar>`), hardware telemetry cards (`createSystemTelemetry`, `<SystemStatusStrip>`, `<CpuCard>`, `<GpuCard>`, `<RamCard>`, `<DiskCard>`), `<AiSettingsPanel>`, and the `<EvalLab>` evaluation workspace (`createEvalLab`).
+`@pelen/kit/ui` is an accessible SolidJS 1.9 + `@kobalte/core` + Tailwind v4 UI kit providing 64+ components: core primitives, 68 geometric icons (`ICON_CATALOG`), `<AppShell>`, rich chat (`<ChatLauncher>`, `<ChatSidebar>`, `<ChatPanel>`, `<ChatComposer>`, `<ChatActivityIndicator>`, `createVoiceRecorder`), media & code (`<CodeBlock>`, `<AudioPlayer>`, `<VideoPlayer>`, `<ImageViewer>`, `<MediaCard>`, `<AssetGrid>`), data & comparison (`<DataTable>`, `<SequenceCard>`, `<MetricCard>`, `<ProgressBar>`, `<BarChart>`, `<DiffView>`, `<CompareBar>`), hardware telemetry cards (`createSystemTelemetry`, `<SystemStatusStrip>`, `<CpuCard>`, `<GpuCard>`, `<RamCard>`, `<DiskCard>`), `<AiSettingsPanel>`, and the `<EvalLab>` evaluation workspace (`createEvalLab`).
 
 ## When to use
 
-Use this skill when composing SolidJS pages with `pelen/ui`, wiring `createPelenChat` to `sseTransport`, `trpcChatTransport`, or `scriptedTransport`, embedding the floating assistant drawer with voice recording and inline media, displaying syntax-highlighted code, KPI metrics, bar charts, diffs, video players, step sequences, live hardware telemetry from `pelen/system`, or the full `<EvalLab>` workspace from `pelen/eval`.
+Use this skill when composing SolidJS pages with `@pelen/kit/ui`, wiring `createPelenChat` to `sseTransport`, `trpcChatTransport`, or `scriptedTransport`, embedding the floating assistant drawer with voice recording and inline media, displaying syntax-highlighted code, KPI metrics, bar charts, diffs, video players, step sequences, live hardware telemetry from `@pelen/kit/system`, or the full `<EvalLab>` workspace from `@pelen/kit/eval`.
 
 ## Install
 
 ```bash
-npm install pelen solid-js @kobalte/core clsx tailwind-merge class-variance-authority
-# or: bun add pelen solid-js @kobalte/core clsx tailwind-merge class-variance-authority
+npm install @pelen/kit solid-js @kobalte/core clsx tailwind-merge class-variance-authority
+# or: bun add @pelen/kit solid-js @kobalte/core clsx tailwind-merge class-variance-authority
 ```
 
 Import the Tailwind v4 bridges in your app CSS:
 
 ```css
 @import "tailwindcss";
-@import "pelen/themes/tailwind.css";
-@import "pelen/ui/tailwind.css";
+@import "@pelen/kit/themes/tailwind.css";
+@import "@pelen/kit/ui/tailwind.css";
 ```
 
 ## Core API
@@ -41,16 +41,16 @@ Import the Tailwind v4 bridges in your app CSS:
 - Chat & voice: `createPelenChat`, `ChatLauncher`, `ChatSidebar`, `ChatPanel`, `ChatComposer`, `ChatActivityIndicator`, `createVoiceRecorder`, `ChatThread`, `ChatMessage`, `ChatSessionList`, `AttachmentStrip`, `ToolCallPill`, `Markdown` (`safeHref`).
 - Code & media: `CodeBlock` (uses `tokenizeCode` + `--syn-*` tokens + copy button), `AudioPlayer` (playback controls + waveform + seek), `VideoPlayer` (HTML5 video player with `safeArtifactUrl` sanitization, playback rate, scrub bar, and ±1 frame stepping), `ImageViewer` (zoom/pan lightbox), `MediaCard`, `AssetGrid`.
 - Data, metrics & comparison: `DataTable` (sortable, searchable, density toggle, sticky header, mobile card stack), `SequenceCard` (vertical/horizontal step timeline from `SequenceSnapshot`), `MetricCard` (KPI headline with semantic delta badge, subtitle, and inline `Sparkline`), `BarChart` (horizontal/vertical SVG chart with grouped series and dashed threshold line), `DiffView` (unified/split line diff for text or pretty-printed JSON), `CompareBar` (centered diverging delta bar).
-- Hardware telemetry (`pelen/system` + `pelen/ui`): `createSystemTelemetry` (wraps `sseSystemTelemetryClient` or `trpcSystemTelemetryClient`), `SystemStatusStrip` (`"compact"` | `"bar"`), `HardwareCard`, `Sparkline`, `CpuCard`, `GpuCard`, `RamCard`, `DiskCard`.
+- Hardware telemetry (`@pelen/kit/system` + `@pelen/kit/ui`): `createSystemTelemetry` (wraps `sseSystemTelemetryClient` or `trpcSystemTelemetryClient`), `SystemStatusStrip` (`"compact"` | `"bar"`), `HardwareCard`, `Sparkline`, `CpuCard`, `GpuCard`, `RamCard`, `DiskCard`.
 - AI Settings: `AiSettingsPanel` (accepts `endpoint`, `client` / `AiSettingsClient`, or static `snapshot`), `ModelPicker`, `ProviderStatusList`, `createAiSettings`.
-- Evaluation Lab (`pelen/eval` + `pelen/ui`): `createEvalLab` (reactive controller wrapping `EvalClient` from `createEvalClient` or `trpcEvalClient`) and `EvalLab` (5-tab workspace: Overview, Datasets, Scorers, Runs, Compare, plus optional embedded Eval Copilot sidebar via `copilotTransport`).
+- Evaluation Lab (`@pelen/kit/eval` + `@pelen/kit/ui`): `createEvalLab` (reactive controller wrapping `EvalClient` from `createEvalClient` or `trpcEvalClient`) and `EvalLab` (5-tab workspace: Overview, Datasets, Scorers, Runs, Compare, plus optional embedded Eval Copilot sidebar via `copilotTransport`).
 
 ### Full Composition Example
 
 ```tsx
 import { createSignal } from "solid-js";
-import { sseTransport } from "pelen/chat";
-import { sseSystemTelemetryClient } from "pelen/system";
+import { sseTransport } from "@pelen/kit/chat";
+import { sseSystemTelemetryClient } from "@pelen/kit/system";
 import {
   AiSettingsPanel,
   AppShell,
@@ -67,7 +67,7 @@ import {
   createPelenChat,
   createSystemTelemetry,
   createVoiceRecorder,
-} from "pelen/ui";
+} from "@pelen/kit/ui";
 
 export function WorkspaceApp() {
   const [chatOpen, setChatOpen] = createSignal(false);
@@ -147,6 +147,6 @@ export function WorkspaceApp() {
 ## Anti-patterns
 
 - Calling `createPelenChat(...)`, `createVoiceRecorder(...)`, or `createSystemTelemetry(...)` inline inside JSX instead of once in the component body.
-- Importing `pelen/ui` on the server or in React projects without SolidJS optional `peerDependencies`.
-- Hardcoding colors in custom classes instead of using `cn(...)` with `pelen/themes` Semantic Tokens (`bg-card`, `text-foreground`, `border-border`) and `--syn-*` syntax tokens.
+- Importing `@pelen/kit/ui` on the server or in React projects without SolidJS optional `peerDependencies`.
+- Hardcoding colors in custom classes instead of using `cn(...)` with `@pelen/kit/themes` Semantic Tokens (`bg-card`, `text-foreground`, `border-border`) and `--syn-*` syntax tokens.
 - Passing unsanitized HTML or unvalidated media URLs when `<Markdown>` (`safeHref`) and `safeMediaUrl` already sanitize them.

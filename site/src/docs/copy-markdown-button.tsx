@@ -1,4 +1,4 @@
-import { Button, buttonVariants, cn, IconCheck, IconCopy, toast } from "pelen/ui";
+import { Button, buttonVariants, cn, IconCheck, IconCopy, toast } from "@pelen/kit/ui";
 import { createSignal, onCleanup, Show, type JSX } from "solid-js";
 import { assetUrl, createCopyFeedback } from "../lib/site.js";
 

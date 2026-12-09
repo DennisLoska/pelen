@@ -1,20 +1,20 @@
 # pelen
 
-`pelen` is an open-source, opinionated full-stack TypeScript + SolidJS kit for building AI-enabled web apps quickly. One package gives you a quota-aware LLM router with declarative agents and guardrails, 18 built-in core, Omarchy, and editorial themes, a streaming chat protocol with a Fetch-standard server handler, live system telemetry, a multimodal evaluation workbench (`pelen/eval`), an optional tRPC v11 + Zod v4 bridge, an accessible SolidJS UI kit with 68 icons, and agent skills that teach coding agents how to use all of it.
+`pelen` is an open-source, opinionated full-stack TypeScript + SolidJS kit for building AI-enabled web apps quickly. One package gives you a quota-aware LLM router with declarative agents and guardrails, 18 built-in core, Omarchy, and editorial themes, a streaming chat protocol with a Fetch-standard server handler, live system telemetry, a multimodal evaluation workbench (`@pelen/kit/eval`), an optional tRPC v11 + Zod v4 bridge, an accessible SolidJS UI kit with 68 icons, and agent skills that teach coding agents how to use all of it.
 
 ## Entry Points
 
 | Entry Point | Runs on | What you get |
 | --- | --- | --- |
-| `pelen` / `pelen/ai` | Node, Bun | Quota-aware LLM router, fallback ladders, cooldown stores, `defineAgent`, `defineTool`, Markdown prompts, guardrails, and `UsageLedger`. Only runtime dependency: `openai`. |
-| `pelen/themes` | Anywhere | 18 built-in core + Omarchy + editorial themes with `--syn-*` syntax tokens, a Tailwind v4 bridge, and a FOUC-free theme runtime. Zero dependencies. |
-| `pelen/chat` | Browser and server | Chat Protocol v1 (SSE), syntax tokenizer (`tokenizeCode`), media URL validation, pure `reduceChat` reducer, `sseTransport`, and `scriptedTransport`. |
-| `pelen/chat/server` | Node, Bun, any Fetch runtime | `createChatEngine`, `createChatHandler`, `createAiSettingsService`, `createAiSettingsHandler`, `createSSEResponse`, and `memorySessionStore`. |
-| `pelen/system` / `pelen/system/server` | Browser and server | Live CPU, RAM, GPU, and disk telemetry snapshots, native probe, coalescing sampler, and Fetch HTTP/SSE handlers. |
-| `pelen/eval` / `pelen/eval/server` | Browser and server | Multimodal evaluation datasets, 15 deterministic/technical/LLM-judge scorers, Hard-Fail Invariant, live Eval Protocol SSE, baseline comparison, Human Review concordance, and AI Curation Copilot. |
-| `pelen/rpc` / `pelen/rpc/server` | Browser and server | Optional tRPC v11 + Zod v4 router, Fetch/Hono adapters, `zodChatTool`, `zodStructuredSchema`, and drop-in client adapters (including `trpcEvalClient`). |
-| `pelen/ui` | SolidJS browser apps | 64+ accessible components built on `@kobalte/core` and Tailwind v4, 68 icons, code blocks, media gallery, telemetry cards, `ChatSidebar`, `AiSettingsPanel`, and `EvalLab`. |
-| `pelen/skills` | Tooling | Packaged agent skills (`PELEN_SKILLS`, `listSkills`, `getSkill`). |
+| `@pelen/kit` / `@pelen/kit/ai` | Node, Bun | Quota-aware LLM router, fallback ladders, cooldown stores, `defineAgent`, `defineTool`, Markdown prompts, guardrails, and `UsageLedger`. Only runtime dependency: `openai`. |
+| `@pelen/kit/themes` | Anywhere | 18 built-in core + Omarchy + editorial themes with `--syn-*` syntax tokens, a Tailwind v4 bridge, and a FOUC-free theme runtime. Zero dependencies. |
+| `@pelen/kit/chat` | Browser and server | Chat Protocol v1 (SSE), syntax tokenizer (`tokenizeCode`), media URL validation, pure `reduceChat` reducer, `sseTransport`, and `scriptedTransport`. |
+| `@pelen/kit/chat/server` | Node, Bun, any Fetch runtime | `createChatEngine`, `createChatHandler`, `createAiSettingsService`, `createAiSettingsHandler`, `createSSEResponse`, and `memorySessionStore`. |
+| `@pelen/kit/system` / `@pelen/kit/system/server` | Browser and server | Live CPU, RAM, GPU, and disk telemetry snapshots, native probe, coalescing sampler, and Fetch HTTP/SSE handlers. |
+| `@pelen/kit/eval` / `@pelen/kit/eval/server` | Browser and server | Multimodal evaluation datasets, 15 deterministic/technical/LLM-judge scorers, Hard-Fail Invariant, live Eval Protocol SSE, baseline comparison, Human Review concordance, and AI Curation Copilot. |
+| `@pelen/kit/rpc` / `@pelen/kit/rpc/server` | Browser and server | Optional tRPC v11 + Zod v4 router, Fetch/Hono adapters, `zodChatTool`, `zodStructuredSchema`, and drop-in client adapters (including `trpcEvalClient`). |
+| `@pelen/kit/ui` | SolidJS browser apps | 64+ accessible components built on `@kobalte/core` and Tailwind v4, 68 icons, code blocks, media gallery, telemetry cards, `ChatSidebar`, `AiSettingsPanel`, and `EvalLab`. |
+| `@pelen/kit/skills` | Tooling | Packaged agent skills (`PELEN_SKILLS`, `listSkills`, `getSkill`). |
 
 ## Design principles
 
@@ -34,5 +34,5 @@
 - [System telemetry](system.md): host CPU, GPU, RAM, and disk probes and cards.
 - [Evaluation Lab](eval.md): datasets, 15 scorers, Hard-Fail Invariant, live SSE runs, and `<EvalLab>`.
 - [RPC](rpc.md): optional tRPC v11 + Zod v4 server and client bridge.
-- [Components](components.md): every `pelen/ui` component with live previews.
+- [Components](components.md): every `@pelen/kit/ui` component with live previews.
 - [Skills](skills.md): agent skills for Claude Code, Codex, OpenCode, and others.

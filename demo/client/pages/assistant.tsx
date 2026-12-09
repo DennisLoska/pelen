@@ -1,5 +1,5 @@
-import type { ToolPart, UiMessage } from "pelen/chat";
-import { ChatActivityIndicator, ChatPanel, ChatSessionList, PageHeader } from "pelen/ui";
+import type { ToolPart, UiMessage } from "@pelen/kit/chat";
+import { ChatActivityIndicator, ChatPanel, ChatSessionList, PageHeader } from "@pelen/kit/ui";
 import { createMemo, createSignal, Show } from "solid-js";
 import { useDemoChat } from "../chat-context.js";
 

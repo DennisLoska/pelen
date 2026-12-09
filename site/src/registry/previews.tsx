@@ -108,8 +108,8 @@ import {
   type DataTableColumn,
   type ShellLink,
   type ToastOptions,
-} from "pelen/ui";
-import { PALETTES } from "pelen/themes";
+} from "@pelen/kit/ui";
+import { PALETTES } from "@pelen/kit/themes";
 import {
   createSignal,
   createUniqueId,
@@ -245,8 +245,8 @@ function InstallTabs() {
         <TabsTrigger value="npm">npm</TabsTrigger>
         <TabsTrigger value="bun">bun</TabsTrigger>
       </TabsList>
-      <TabsContent value="npm">npm install pelen</TabsContent>
-      <TabsContent value="bun">bun add pelen</TabsContent>
+      <TabsContent value="npm">npm install @pelen/kit</TabsContent>
+      <TabsContent value="bun">bun add @pelen/kit</TabsContent>
     </Tabs>
   );
 }
@@ -546,7 +546,7 @@ function Providers() {
   return <ProviderStatusList ladder={demoSnapshot.ladder} providers={demoSnapshot.providers} onRefresh={() => { showToast({ title: "Status refreshed" }); }} />;
 }
 
-const SAMPLE_CODE = `import { anthropic, openai, pelen } from "pelen/ai";
+const SAMPLE_CODE = `import { anthropic, openai, pelen } from "@pelen/kit/ai";
 
 export const router = pelen()
   .use(anthropic({ defaultModel: "claude-sonnet-4-5" }))

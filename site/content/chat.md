@@ -1,6 +1,6 @@
 # Chat
 
-`pelen/chat` defines Chat Protocol v1: a small, typed Server-Sent Events protocol for streaming assistant replies, plus a pure reducer and client transports. It is isomorphic and has zero dependencies. `pelen/chat/server` implements the protocol on the server with Fetch-standard handlers wired to `pelen/ai`.
+`@pelen/kit/chat` defines Chat Protocol v1: a small, typed Server-Sent Events protocol for streaming assistant replies, plus a pure reducer and client transports. It is isomorphic and has zero dependencies. `@pelen/kit/chat/server` implements the protocol on the server with Fetch-standard handlers wired to `@pelen/kit/ai`.
 
 ## Chat Protocol v1
 
@@ -21,11 +21,11 @@ Requests are `POST`ed as JSON (`{ sessionId?, message: { content, attachments? }
 
 ## Server: `createChatHandler`
 
-`createChatHandler` and `createAiSettingsHandler` return Fetch-standard `(req: Request) => Promise<Response>` handlers (for Node 22+ via Hono or any Fetch adapter, Bun, and Next.js route handlers), whereas `createSSEResponse` returns a Fetch `Response` directly, streaming SSE events via a `ReadableStream`. Because `pelen/chat/server` integrates with `pelen/ai`—which relies on Node.js built-ins such as `node:crypto` and `node:fs`—`pelen/chat/server` targets Node 22+ and Bun; edge and Workers runtimes require Node.js compatibility enabled (for example, `nodejs_compat`) together with `memoryCooldownStore` or a custom `CooldownStore` instead of `fileCooldownStore`.
+`createChatHandler` and `createAiSettingsHandler` return Fetch-standard `(req: Request) => Promise<Response>` handlers (for Node 22+ via Hono or any Fetch adapter, Bun, and Next.js route handlers), whereas `createSSEResponse` returns a Fetch `Response` directly, streaming SSE events via a `ReadableStream`. Because `@pelen/kit/chat/server` integrates with `@pelen/kit/ai`—which relies on Node.js built-ins such as `node:crypto` and `node:fs`—`@pelen/kit/chat/server` targets Node 22+ and Bun; edge and Workers runtimes require Node.js compatibility enabled (for example, `nodejs_compat`) together with `memoryCooldownStore` or a custom `CooldownStore` instead of `fileCooldownStore`.
 
 ```ts
-import { openai, pelen } from "pelen/ai";
-import { createChatHandler, createHonoChatRoute, memorySessionStore, type ChatTool } from "pelen/chat/server";
+import { openai, pelen } from "@pelen/kit/ai";
+import { createChatHandler, createHonoChatRoute, memorySessionStore, type ChatTool } from "@pelen/kit/chat/server";
 
 const router = pelen().use(openai({ defaultModel: "gpt-4o-mini" })).build();
 
@@ -66,7 +66,7 @@ What you get for free:
 - Sanitized errors: upstream provider bodies never reach the client (`toChatError`, `SAFE_CHAT_ERROR_MESSAGES`, or your own `mapError`).
 - `route: (ctx) => …` to apply a saved AI Settings override to each turn.
 
-Need the same turn lifecycle outside HTTP/SSE (for example inside `pelen/rpc/server` or a custom WebSocket/worker layer)? Call `createChatEngine(options)` directly. It exposes `streamTurn(ctx, request, signal?)`, `listSessions(ctx)`, `getSession(ctx, id)`, and `deleteSession(ctx, id)` with optional `agent?: AgentDefinition<Ctx>` support and typed `ChatEngineError` codes.
+Need the same turn lifecycle outside HTTP/SSE (for example inside `@pelen/kit/rpc/server` or a custom WebSocket/worker layer)? Call `createChatEngine(options)` directly. It exposes `streamTurn(ctx, request, signal?)`, `listSessions(ctx)`, `getSession(ctx, id)`, and `deleteSession(ctx, id)` with optional `agent?: AgentDefinition<Ctx>` support and typed `ChatEngineError` codes.
 
 ## Session storage
 
@@ -90,10 +90,10 @@ To expose session history over HTTP without wiring routes by hand, use `createCh
 
 ## AI Settings endpoint
 
-`createAiSettingsHandler` serves the AI Settings Snapshot (`GET`), saves a Model Override (`PUT`), and resets to Deployment Defaults (`DELETE`). `<AiSettingsPanel endpoint="/api/ai/settings" />` talks to it directly. For non-HTTP callers (such as `pelen/rpc/server`), `createAiSettingsService({ router, getOverride?, setOverride?, quickPicks?, defaults? })` provides the transport-agnostic `get(ctx)`, `setOverride(ctx, override)`, and `resetOverride(ctx)` methods.
+`createAiSettingsHandler` serves the AI Settings Snapshot (`GET`), saves a Model Override (`PUT`), and resets to Deployment Defaults (`DELETE`). `<AiSettingsPanel endpoint="/api/ai/settings" />` talks to it directly. For non-HTTP callers (such as `@pelen/kit/rpc/server`), `createAiSettingsService({ router, getOverride?, setOverride?, quickPicks?, defaults? })` provides the transport-agnostic `get(ctx)`, `setOverride(ctx, override)`, and `resetOverride(ctx)` methods.
 
 ```ts
-import { createAiSettingsHandler } from "pelen/chat/server";
+import { createAiSettingsHandler } from "@pelen/kit/chat/server";
 
 export const handleAiSettings = createAiSettingsHandler({
   router,
@@ -112,7 +112,7 @@ export const handleAiSettings = createAiSettingsHandler({
 Build your own SSE endpoint with heartbeats and disconnect handling:
 
 ```ts
-import { createSSEResponse } from "pelen/chat/server";
+import { createSSEResponse } from "@pelen/kit/chat/server";
 
 export function GET(request: Request) {
   return createSSEResponse({
@@ -130,7 +130,7 @@ export function GET(request: Request) {
 A Chat Transport is a function `(request, signal) => AsyncIterable<ChatEvent>`.
 
 ```ts
-import { scriptedReply, scriptedTransport, sseTransport } from "pelen/chat";
+import { scriptedReply, scriptedTransport, sseTransport } from "@pelen/kit/chat";
 
 // Production: POSTs to your createChatHandler endpoint.
 const live = sseTransport({ url: "/api/chat" });
@@ -145,10 +145,10 @@ Every live chat preview on this site runs on `scriptedTransport`.
 
 ## Reducer
 
-`reduceChat(state, event)` is a pure function that turns Chat Events into `UiMessage[]`. Use it from any framework; SolidJS apps get it wrapped by `createPelenChat` from `pelen/ui`.
+`reduceChat(state, event)` is a pure function that turns Chat Events into `UiMessage[]`. Use it from any framework; SolidJS apps get it wrapped by `createPelenChat` from `@pelen/kit/ui`.
 
 ```ts
-import { initialChatState, reduceChat, streamChat } from "pelen/chat";
+import { initialChatState, reduceChat, streamChat } from "@pelen/kit/chat";
 
 let state = initialChatState();
 for await (const event of streamChat({ message: { content: "Hi" } }, { transport: live, signal: new AbortController().signal })) {
@@ -159,8 +159,8 @@ for await (const event of streamChat({ message: { content: "Hi" } }, { transport
 ## SolidJS
 
 ```tsx
-import { sseTransport } from "pelen/chat";
-import { ChatPanel, createPelenChat } from "pelen/ui";
+import { sseTransport } from "@pelen/kit/chat";
+import { ChatPanel, createPelenChat } from "@pelen/kit/ui";
 
 export function Assistant() {
   const chat = createPelenChat({ transport: sseTransport({ url: "/api/chat" }) });

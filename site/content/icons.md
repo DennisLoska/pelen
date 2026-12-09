@@ -1,13 +1,13 @@
 # Icons
 
-`pelen/ui` ships 68 original geometric inline SVG icons (`IconMenu`, `IconSparkles`, `IconCpu`, `IconCode`, and more) on a crisp 24×24 grid with zero external icon dependencies.
+`@pelen/kit/ui` ships 68 original geometric inline SVG icons (`IconMenu`, `IconSparkles`, `IconCpu`, `IconCode`, and more) on a crisp 24×24 grid with zero external icon dependencies.
 
 ## Usage
 
-Every icon is exported directly from `pelen/ui` and accepts `size`, `strokeWidth`, and standard `<svg>` props:
+Every icon is exported directly from `@pelen/kit/ui` and accepts `size`, `strokeWidth`, and standard `<svg>` props:
 
 ```tsx
-import { Button, IconButton, IconCopy, IconSparkles } from "pelen/ui";
+import { Button, IconButton, IconCopy, IconSparkles } from "@pelen/kit/ui";
 
 export function Actions() {
   return (
@@ -29,7 +29,7 @@ export function Actions() {
 Import `ICON_CATALOG` to build icon pickers, command palettes, or custom galleries:
 
 ```ts
-import { ICON_CATALOG, type IconCategory, type IconMeta } from "pelen/ui";
+import { ICON_CATALOG, type IconCategory, type IconMeta } from "@pelen/kit/ui";
 
 const hardwareIcons = ICON_CATALOG.filter((item) => item.category === "hardware");
 ```

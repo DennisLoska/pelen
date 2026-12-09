@@ -1,5 +1,5 @@
-import { tokenizeCode, type SyntaxTokenType } from "pelen/chat";
-import { cn, IconButton, IconCheck, IconCopy } from "pelen/ui";
+import { tokenizeCode, type SyntaxTokenType } from "@pelen/kit/chat";
+import { cn, IconButton, IconCheck, IconCopy } from "@pelen/kit/ui";
 import { createMemo, For, Show, type JSX } from "solid-js";
 import { createCopyFeedback } from "../lib/site.js";
 

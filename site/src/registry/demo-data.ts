@@ -1,5 +1,5 @@
-import type { AiModelOverride, AiSettingsSnapshot, ChatRequest, ChatSessionSummary, ChatTransport, ScriptStep, UiMessage } from "pelen/chat";
-import { scriptedReply, scriptedTransport } from "pelen/chat";
+import type { AiModelOverride, AiSettingsSnapshot, ChatRequest, ChatSessionSummary, ChatTransport, ScriptStep, UiMessage } from "@pelen/kit/chat";
+import { scriptedReply, scriptedTransport } from "@pelen/kit/chat";
 import {
   compareRuns,
   computeConcordance,
@@ -21,9 +21,9 @@ import {
   type EvalScorerSpec,
   type EvalStartRunRequest,
   type EvalTargetDescriptor,
-} from "pelen/eval";
-import type { SystemSnapshot } from "pelen/system";
-import { createPelenChat, type ImageViewerItem, type MediaCardItem, type PelenChat, type SequenceSnapshot } from "pelen/ui";
+} from "@pelen/kit/eval";
+import type { SystemSnapshot } from "@pelen/kit/system";
+import { createPelenChat, type ImageViewerItem, type MediaCardItem, type PelenChat, type SequenceSnapshot } from "@pelen/kit/ui";
 
 /** Static AI Settings Snapshot for browser-only previews (no endpoint, no keys). */
 export const demoSnapshot: AiSettingsSnapshot = {
@@ -104,7 +104,7 @@ const REPLIES: { match: RegExp; steps: (req: ChatRequest) => ScriptStep[] }[] = 
     match: /router|fallback|provider|model|quota/i,
     steps: () =>
       scriptedReply(
-        "The `pelen/ai` router walks a **fallback ladder**. When a provider hits a rate limit it goes into cooldown and the next route answers:\n\n```ts\nconst router = pelen()\n  .use(anthropic({ defaultModel: \"claude-sonnet-4-5\" }))\n  .use(openai({ defaultModel: \"gpt-5-mini\" }))\n  .fallback(\"anthropic\", \"openai\")\n  .build();\n```",
+        "The `@pelen/kit/ai` router walks a **fallback ladder**. When a provider hits a rate limit it goes into cooldown and the next route answers:\n\n```ts\nconst router = pelen()\n  .use(anthropic({ defaultModel: \"claude-sonnet-4-5\" }))\n  .use(openai({ defaultModel: \"gpt-5-mini\" }))\n  .fallback(\"anthropic\", \"openai\")\n  .build();\n```",
         {
           statusLabel: "Checking provider status…",
           chunkSize: 6,
@@ -496,7 +496,7 @@ export function createDemoEvalClient(): EvalClient {
           id: "case-4",
           datasetId: "ds-support-triage",
           externalId: "ticket-1045",
-          input: { prompt: "How do I configure a custom CooldownStore in pelen/ai?" },
+          input: { prompt: "How do I configure a custom CooldownStore in @pelen/kit/ai?" },
           expected: { label: "docs", text: "Pass a CooldownStore implementation to .cooldowns(store)." },
           tags: ["docs"],
           createdAt,

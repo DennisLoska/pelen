@@ -1,15 +1,15 @@
-import type { ChatTool } from "pelen/chat/server";
-import { THEMES } from "pelen/themes";
-import { listSkills } from "pelen/skills";
+import type { ChatTool } from "@pelen/kit/chat/server";
+import { THEMES } from "@pelen/kit/themes";
+import { listSkills } from "@pelen/kit/skills";
 
 const snippets = [
-  "pelen: quota-aware LLM routing with provider fallback.",
-  "pelen/ai: configure providers, models, and cooldown stores.",
-  "pelen/themes: Tokyo Night, Rosé Pine, and Light palettes with Tailwind v4.",
-  "pelen/chat: isomorphic SSE parser, reducer, and streaming protocol.",
-  "pelen/chat/server: Fetch-standard Chat Handler and memory session store.",
-  "pelen/ui: accessible SolidJS primitives and application layouts.",
-  "pelen/skills: packaged instructions for coding agents.",
+  "@pelen/kit: quota-aware LLM routing with provider fallback.",
+  "@pelen/kit/ai: configure providers, models, and cooldown stores.",
+  "@pelen/kit/themes: Tokyo Night, Rosé Pine, and Light palettes with Tailwind v4.",
+  "@pelen/kit/chat: isomorphic SSE parser, reducer, and streaming protocol.",
+  "@pelen/kit/chat/server: Fetch-standard Chat Handler and memory session store.",
+  "@pelen/kit/ui: accessible SolidJS primitives and application layouts.",
+  "@pelen/kit/skills: packaged instructions for coding agents.",
   "ChatSidebar: horizontally resizable assistant drawer with persistent width.",
   "ChatComposer: single-row input with file attachment and dictation hooks.",
   "AiSettingsPanel: model selection, overrides, and provider status.",

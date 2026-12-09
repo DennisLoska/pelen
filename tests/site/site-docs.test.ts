@@ -73,7 +73,7 @@ describe("site docs", () => {
       expect(["primitives", "media", "layout", "chat", "ai", "system", "eval"]).toContain(component.category);
       expect(component.description.trim()).not.toBe("");
       expect(component.usage.trim()).not.toBe("");
-      expect(component.usage).toMatch(/from\s+["']pelen\/ui["']/);
+      expect(component.usage).toMatch(/from\s+["']@pelen\/kit\/ui["']/);
       expect(component.propsInterface).toBeTruthy();
     }
   });
@@ -103,7 +103,7 @@ describe("site docs", () => {
     });
 
     expect(output).toMatch(/^# pelen\n\n> /);
-    expect(output).toContain("pelen/eval");
+    expect(output).toContain("@pelen/kit/eval");
     expect(output).toContain("## Docs");
     expect(output).toContain("https://dennisloska.github.io/pelen/docs/getting-started.md");
     expect(output).toContain("https://dennisloska.github.io/pelen/docs/eval.md");
@@ -149,8 +149,8 @@ describe("site docs", () => {
       })),
     });
 
-    expect(output).toContain("pelen/eval");
-    expect(output).toContain("pelen/eval/server");
+    expect(output).toContain("@pelen/kit/eval");
+    expect(output).toContain("@pelen/kit/eval/server");
     expect(output).toContain("https://dennisloska.github.io/pelen/docs/eval.md");
     expect(output).toContain("https://dennisloska.github.io/pelen/skills/pelen-eval.md");
     expect(output).toContain("pelen-eval");
@@ -352,11 +352,11 @@ describe("site docs", () => {
     const siteTsconfig = JSON.parse(readFileSync(resolve(repoRoot, "site/tsconfig.json"), "utf8")) as {
       compilerOptions: { paths: Record<string, string[]> };
     };
-    expect(siteTsconfig.compilerOptions.paths["pelen/eval"]).toEqual(["../src/eval/index.ts"]);
-    expect(siteTsconfig.compilerOptions.paths["pelen/eval/server"]).toEqual(["../src/eval/server/index.ts"]);
+    expect(siteTsconfig.compilerOptions.paths["@pelen/kit/eval"]).toEqual(["../src/eval/index.ts"]);
+    expect(siteTsconfig.compilerOptions.paths["@pelen/kit/eval/server"]).toEqual(["../src/eval/server/index.ts"]);
 
     const viteConfig = readFileSync(resolve(repoRoot, "site/vite.config.ts"), "utf8");
-    expect(viteConfig).toMatch(/find:\s*\/\^pelen\\\/\([^)]*\beval\b[^)]*\)\$\//);
-    expect(viteConfig).toMatch(/find:\s*\/\^pelen\\\/\([^)]*\beval\b[^)]*\)\\\/server\$\//);
+    expect(viteConfig).toMatch(/find:\s*\/\^@pelen\\\/kit\\\/\([^)]*\beval\b[^)]*\)\$\//);
+    expect(viteConfig).toMatch(/find:\s*\/\^@pelen\\\/kit\\\/\([^)]*\beval\b[^)]*\)\\\/server\$\//);
   });
 });

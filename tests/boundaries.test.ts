@@ -152,7 +152,7 @@ const internalAllowed: Record<Area, Area[]> = {
 };
 
 const FORBIDDEN_RPC_CLIENT_SPECIFIER =
-  /^(?:node:|(?:@trpc\/server|openai|pelen\/ai|pelen\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/;
+  /^(?:node:|(?:@trpc\/server|openai|@pelen\/kit\/ai|@pelen\/kit\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/;
 
 describe("module boundaries", () => {
   it("keeps source imports within the allowed dependency matrix", () => {
@@ -247,10 +247,10 @@ describe("module boundaries", () => {
 
   it("keeps UI entrypoint imports externalized", () => {
     const ui = readFileSync(resolve(root, "dist/ui/index.js"), "utf8");
-    expect(ui).toMatch(/from\s*["']pelen\/themes["']/);
-    expect(ui).toMatch(/from\s*["']pelen\/chat["']/);
-    expect(ui).toMatch(/from\s*["']pelen\/system["']/);
-    expect(ui).toMatch(/from\s*["']pelen\/eval["']/);
+    expect(ui).toMatch(/from\s*["']@pelen\/kit\/themes["']/);
+    expect(ui).toMatch(/from\s*["']@pelen\/kit\/chat["']/);
+    expect(ui).toMatch(/from\s*["']@pelen\/kit\/system["']/);
+    expect(ui).toMatch(/from\s*["']@pelen\/kit\/eval["']/);
     expect(ui).not.toContain('localStorage.getItem("pelen-theme")');
   });
 
@@ -301,11 +301,11 @@ describe("module boundaries", () => {
       "@trpc/server/adapters/fetch",
       "openai",
       "openai/resources",
-      "pelen/ai",
-      "pelen/chat/server",
-      "pelen/system/server",
-      "pelen/eval/server",
-      "pelen/rpc/server",
+      "@pelen/kit/ai",
+      "@pelen/kit/chat/server",
+      "@pelen/kit/system/server",
+      "@pelen/kit/eval/server",
+      "@pelen/kit/rpc/server",
     ]) {
       expect(forbidden, `${forbidden} should be forbidden`).toMatch(FORBIDDEN_RPC_CLIENT_SPECIFIER);
     }
@@ -315,10 +315,10 @@ describe("module boundaries", () => {
       "zod/v4",
       "@trpc/client",
       "@trpc/client/links/httpBatchLink",
-      "pelen/chat",
-      "pelen/system",
-      "pelen/eval",
-      "pelen/themes",
+      "@pelen/kit/chat",
+      "@pelen/kit/system",
+      "@pelen/kit/eval",
+      "@pelen/kit/themes",
     ]) {
       expect(allowed, `${allowed} should be allowed`).not.toMatch(FORBIDDEN_RPC_CLIENT_SPECIFIER);
     }

@@ -1,4 +1,4 @@
-import { toast, type ToastOptions } from "pelen/ui";
+import { toast, type ToastOptions } from "@pelen/kit/ui";
 import { createSignal, onCleanup, type Accessor } from "solid-js";
 
 declare global {

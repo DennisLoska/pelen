@@ -1,11 +1,11 @@
 ---
 name: pelen-chat
-description: Use when implementing streaming SSE or tRPC chat endpoints, MediaPart events, code highlighting, session stores, AI settings services, or client chat transports with pelen/chat, pelen/chat/server, and pelen/rpc.
+description: Use when implementing streaming SSE or tRPC chat endpoints, MediaPart events, code highlighting, session stores, AI settings services, or client chat transports with @pelen/kit/chat, @pelen/kit/chat/server, and @pelen/kit/rpc.
 ---
 
-# pelen/chat & pelen/chat/server
+# @pelen/kit/chat & @pelen/kit/chat/server
 
-`pelen/chat` defines the isomorphic Chat Protocol (SSE framing, 10 typed Chat Events including `media` / `MediaPart`, pure state reducer, zero-dependency syntax tokenizer `tokenizeCode`, `safeMediaUrl`, and client transports). `pelen/chat/server` provides `createChatEngine`, `createChatHandler`, `createChatSessionsHandler`, `createAiSettingsService`, `createAiSettingsHandler`, and Hono adapters wired to `pelen/ai`. `pelen/rpc` + `pelen/rpc/server` layer optional typed tRPC v11 + Zod v4 routers over the same services.
+`@pelen/kit/chat` defines the isomorphic Chat Protocol (SSE framing, 10 typed Chat Events including `media` / `MediaPart`, pure state reducer, zero-dependency syntax tokenizer `tokenizeCode`, `safeMediaUrl`, and client transports). `@pelen/kit/chat/server` provides `createChatEngine`, `createChatHandler`, `createChatSessionsHandler`, `createAiSettingsService`, `createAiSettingsHandler`, and Hono adapters wired to `@pelen/kit/ai`. `@pelen/kit/rpc` + `@pelen/kit/rpc/server` layer optional typed tRPC v11 + Zod v4 routers over the same services.
 
 ## When to use
 
@@ -14,16 +14,16 @@ Use this skill when building `/api/chat`, `/api/chat/sessions`, `/api/ai-setting
 ## Install
 
 ```bash
-npm install pelen
-# optional for pelen/rpc and pelen/rpc/server:
+npm install @pelen/kit
+# optional for @pelen/kit/rpc and @pelen/kit/rpc/server:
 npm install zod @trpc/client @trpc/server
 ```
 
-`pelen/chat` is isomorphic with zero dependencies. `pelen/chat/server` runs on Node or Bun with zero UI or RPC dependencies.
+`@pelen/kit/chat` is isomorphic with zero dependencies. `@pelen/kit/chat/server` runs on Node or Bun with zero UI or RPC dependencies.
 
 ## Core API
 
-### Chat Protocol (`pelen/chat`)
+### Chat Protocol (`@pelen/kit/chat`)
 
 Header: `x-pelen-chat: 1` (`CHAT_PROTOCOL_HEADER`, `CHAT_PROTOCOL_VERSION`).
 
@@ -51,7 +51,7 @@ import {
   sseTransport,
   streamChat,
   tokenizeCode,
-} from "pelen/chat";
+} from "@pelen/kit/chat";
 
 const live = sseTransport({ url: "/api/chat" });
 const demo = scriptedTransport({
@@ -69,12 +69,12 @@ for await (const event of streamChat({ message: { content: "Hi" } }, { transport
 }
 ```
 
-### Transport-Neutral Services & Server Handlers (`pelen/chat/server`)
+### Transport-Neutral Services & Server Handlers (`@pelen/kit/chat/server`)
 
-`createChatEngine` and `createAiSettingsService` power both Fetch/Hono routes and `pelen/rpc/server`:
+`createChatEngine` and `createAiSettingsService` power both Fetch/Hono routes and `@pelen/kit/rpc/server`:
 
 ```ts
-import { openai, pelen } from "pelen/ai";
+import { openai, pelen } from "@pelen/kit/ai";
 import {
   createAiSettingsHandler,
   createAiSettingsService,
@@ -85,7 +85,7 @@ import {
   memorySessionStore,
   type ChatSessionStore,
   type ChatTool,
-} from "pelen/chat/server";
+} from "@pelen/kit/chat/server";
 
 interface AuthPrincipal {
   userId: string;
@@ -153,16 +153,16 @@ export const handleAiSettings = createAiSettingsHandler<AuthPrincipal>({
 });
 ```
 
-### Optional tRPC v11 Layer (`pelen/rpc` & `pelen/rpc/server`)
+### Optional tRPC v11 Layer (`@pelen/kit/rpc` & `@pelen/kit/rpc/server`)
 
-- Server (`pelen/rpc/server`): `createPelenRouter({ chat, aiSettings, system })`, `createChatTrpcRouter({ engine })`, `createAiSettingsTrpcRouter({ service })`, `createSystemTrpcRouter({ sampler })`, `createPelenFetchHandler`, `createHonoTrpcRoute`, `zodChatTool`.
-- Client (`pelen/rpc`): `createPelenClient({ url: "/api/trpc" })`, `trpcChatTransport(client)`, `trpcAiSettingsClient(client)`, `trpcSystemTelemetryClient(client)`, `zodStructuredSchema`, and Zod v4 schemas (`ChatRequestSchema`, `ChatEventSchema`, `MediaPartSchema`, `AiSettingsSnapshotSchema`, `SystemSnapshotSchema`).
+- Server (`@pelen/kit/rpc/server`): `createPelenRouter({ chat, aiSettings, system })`, `createChatTrpcRouter({ engine })`, `createAiSettingsTrpcRouter({ service })`, `createSystemTrpcRouter({ sampler })`, `createPelenFetchHandler`, `createHonoTrpcRoute`, `zodChatTool`.
+- Client (`@pelen/kit/rpc`): `createPelenClient({ url: "/api/trpc" })`, `trpcChatTransport(client)`, `trpcAiSettingsClient(client)`, `trpcSystemTelemetryClient(client)`, `zodStructuredSchema`, and Zod v4 schemas (`ChatRequestSchema`, `ChatEventSchema`, `MediaPartSchema`, `AiSettingsSnapshotSchema`, `SystemSnapshotSchema`).
 
 ## Composition rules
 
 - Verify caller identity inside `authorize` using a signed session cookie or verified bearer token; never trust unverified client-supplied headers like `x-user-id`.
 - Implement `ChatSessionStore<Ctx>` (`create`, `load`, `append`, `truncate`, `list`, `delete`, plus optional `principal`) to back sessions with your database while scoping every read/write to the authorized principal.
-- Use `createChatEngine` and `createAiSettingsService` when sharing logic across Fetch handlers and `pelen/rpc/server` tRPC routers.
+- Use `createChatEngine` and `createAiSettingsService` when sharing logic across Fetch handlers and `@pelen/kit/rpc/server` tRPC routers.
 - Pass `agent` (from `defineAgent`) or `tools` (from `defineTool` / `zodChatTool`) into `createChatEngine` / `createChatHandler` to enable guardrails and `toolMediaResult` `media` event emission.
 - Use `onError` for server-side observability; client responses are sanitized via `toChatError` / `SAFE_CHAT_ERROR_MESSAGES`.
 - Pass `route: (ctx) => getOverride(ctx)` to connect saved AI Settings overrides to chat turns, and read snapshot `effectiveStatus` for the active or pinned route's quota scope.
@@ -171,7 +171,7 @@ export const handleAiSettings = createAiSettingsHandler<AuthPrincipal>({
 ## Anti-patterns
 
 - Trusting unverified client headers like `x-user-id` in `authorize` instead of verifying a signed session cookie or token.
-- Importing `pelen/chat/server` or `pelen/rpc/server` in browser bundles; browsers should only import `pelen/chat` or `pelen/rpc`.
+- Importing `@pelen/kit/chat/server` or `@pelen/kit/rpc/server` in browser bundles; browsers should only import `@pelen/kit/chat` or `@pelen/kit/rpc`.
 - Sharing `memorySessionStore()` without a `principal` resolver when `authorize` returns per-request objects.
 - Returning raw stack traces or upstream provider error bodies inside `mapError` or tool `summarize` outputs.
 - Skipping `safeMediaUrl` when rendering user- or tool-supplied media URLs, or skipping `AbortSignal` propagation in `streamChat` and `ChatTool.execute`.

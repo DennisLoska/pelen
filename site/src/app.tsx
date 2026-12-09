@@ -18,7 +18,7 @@ import {
   Toaster,
   type NavSection,
   type ShellLink,
-} from "pelen/ui";
+} from "@pelen/kit/ui";
 import { createEffect, type ParentProps } from "solid-js";
 import { GITHUB_URL, PELEN_VERSION, ROUTER_BASE, assetUrl, stripBase } from "./lib/site";
 import { CATEGORIES, components } from "./registry/content";
