@@ -62,6 +62,7 @@ Hard rules:
 - `npm run test` — Build + full Vitest suite (`node` + `jsdom`/Solid projects)
 - `npm run build` — Build `dist/` (`ai`, `themes`, `chat`, `system`, `eval`, `rpc`, `ui`, `skills`)
 - `npm run verify:package` — Pack tarball and verify server-only (Node/Bun), React/plain, and Solid/TW4 consumers
+- `npm run test:runtimes` — Build, then run the `@pelen/kit/testing` conformance cases under `bun test` and `deno test --no-check --no-prompt` (zero Deno permissions: the kit must stay hermetic; needs Bun and Deno 2 locally; CI job `testing-runtimes`)
 - `npm run site:build` — Build the Cloudflare Pages docs site for `pelen.dev` (including `llms.txt`, `llms-full.txt`, and skill downloads)
 - `npm run site:deploy` — Build and deploy `site/dist` to Cloudflare Pages via Wrangler CLI. Defaults to a preview of the current branch (`--branch`, `--dry-run`, `--skip-build`; never `main` implicitly); `--production` requires a clean `main` matching `origin/main` (`--force` bypasses with a warning)
 - `npm run demo` — Run the local evaluation baseline (`demo/` with its own `demo/package.json`)

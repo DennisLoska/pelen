@@ -94,6 +94,33 @@ jobs:
       - name: Verify publishable package (Node + Bun)
         run: npm run verify:package -- --bun
 
+  testing-runtimes:
+    name: Testing kit (Bun + Deno)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Setup Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run @pelen/kit/testing conformance on Bun and Deno
+        run: npm run test:runtimes
+
   demo:
     name: Demo
     runs-on: ubuntu-latest
