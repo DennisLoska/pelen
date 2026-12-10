@@ -257,7 +257,7 @@ export interface RouterConfig {
    * Time source for cooldowns, status filtering, usage timestamps and retry backoff.
    *
    * An external `cooldowns` store decides liveness with its own time source, so it must share
-   * this clock (for example `memoryCooldownStore({ now: clock.now })`). `fileCooldownStore`
+   * this clock (for example `memoryCooldownStore({ now: () => clock.now() })`). `fileCooldownStore`
    * always uses wall time (`Date.now()`); combining it with a non-wall clock makes persisted
    * cooldowns inconsistent with the Router's view.
    * @default the system clock (`Date.now()` and `setTimeout`)
@@ -280,7 +280,7 @@ export interface RouterBuilder {
    * Sets the Router's time source (see `RouterConfig.clock`).
    *
    * A store passed to `.cooldowns()` must share the same time source (for example
-   * `memoryCooldownStore({ now: clock.now })`); `fileCooldownStore` always uses wall time
+   * `memoryCooldownStore({ now: () => clock.now() })`); `fileCooldownStore` always uses wall time
    * (`Date.now()`), so pairing it with a non-wall clock makes persisted cooldowns inconsistent.
    * @param clock - Time source for cooldowns, status filtering, usage timestamps and retry backoff.
    * @returns The same builder, for chaining.

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { createRouter, custom, memoryCooldownStore, pelen, PelenError } from "../../../src/ai/index.js";
-import type { Clock, CooldownStore, UsageLedger, UsageRecord } from "../../../src/ai/index.js";
+import type { Clock, Cooldown, CooldownStore, RouterEvent, UsageLedger, UsageRecord } from "../../../src/ai/index.js";
 import { createRuntimeProvider } from "../../../src/ai/providers/index.js";
 import { buildStatus, routeCooldowns } from "../../../src/ai/status.js";
 import { fakeTransport } from "../helpers/fake-transport.js";
@@ -193,6 +193,35 @@ describe("Router clock seam", () => {
     const cooldowns = status.providers.flatMap((entry) => entry.cooldowns);
     expect(cooldowns).not.toContain(undefined);
     expect(cooldowns.every((entry) => typeof entry.until === "number")).toBe(true);
+  });
+
+  it("skips malformed external cooldown entries in status() and reports one list store error", async () => {
+    const clock = manualClock();
+    const valid = { key: "primary", provider: "primary", until: START + 5_000, reason: "rate_limited" as const };
+    const events: RouterEvent[] = [];
+    const boundary: CooldownStore = {
+      async get() {
+        return undefined;
+      },
+      async set() {
+        return undefined;
+      },
+      async list() {
+        return [undefined, null, valid] as unknown as Cooldown[];
+      },
+    };
+    const router = createRouter({
+      providers: [custom({ id: "primary", defaultModel: "m", transport: fakeTransport({}) })],
+      cooldowns: boundary,
+      clock,
+      hooks: { onEvent: (event) => events.push(event) },
+    });
+
+    const status = await router.status();
+    expect(status.providers.flatMap((entry) => entry.cooldowns)).toEqual([valid]);
+    expect(events.filter((event) => event.type === "cooldown-store-error")).toEqual([
+      { type: "cooldown-store-error", operation: "list" },
+    ]);
   });
 
   it.each([

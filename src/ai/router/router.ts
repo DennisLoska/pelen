@@ -74,6 +74,10 @@ function longer(a: Cooldown | undefined, b: Cooldown | undefined, now: number): 
   return active(b, now) && b.until > a.until ? b : a;
 }
 
+function wellFormed(entry: unknown): entry is Cooldown {
+  return typeof entry === "object" && entry !== null && typeof (entry as { key?: unknown }).key === "string";
+}
+
 function protectedStore(external: CooldownStore, emit: (event: RouterEvent) => void, clock: Clock): CooldownStore {
   const local = memoryCooldownStore({ now: () => clock.now() });
   return {
@@ -88,7 +92,11 @@ function protectedStore(external: CooldownStore, emit: (event: RouterEvent) => v
     },
     async list() {
       let stored: readonly Cooldown[] = [];
-      try { stored = [...await external.list()]; } catch { emit({ type: "cooldown-store-error", operation: "list" }); }
+      try {
+        const listed: readonly unknown[] = [...await external.list()];
+        stored = listed.filter(wellFormed);
+        if (stored.length !== listed.length) emit({ type: "cooldown-store-error", operation: "list" });
+      } catch { emit({ type: "cooldown-store-error", operation: "list" }); }
       const remembered = await local.list();
       const now = clock.now();
       const entries = new Map<string, Cooldown>();
