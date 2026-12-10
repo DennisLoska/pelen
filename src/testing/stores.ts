@@ -245,6 +245,15 @@ export type RecordingEvalStore = EvalStore & {
  * Wraps an `EvalStore` in a recording Proxy. `inner` is required (typically `memoryEvalStore()` from
  * `@pelen/kit/eval/server`) so this Entry Point never loads the eval store helpers.
  *
+ * Every string-keyed method call is recorded in `calls`, then runs bound to `inner`. The proxy behaves
+ * like `inner` for reflection: spread, `Object.keys`, property descriptors and `instanceof` see the
+ * inner store (and its prototype). Methods can be overridden by assignment, `Object.defineProperty`, or
+ * `vi.spyOn(store, "method")`; overrides live on the proxy only (never on `inner`, so frozen stores work)
+ * and win over the inner method. Calls to an overridden method are still recorded, then the override runs
+ * with the proxy as `this`. `delete store.method` removes the override and restores the inner method.
+ * Property descriptors expose the inner method bound to `inner` but unrecorded, so a spy's call-through
+ * is recorded once. The proxy cannot be frozen or made non-extensible.
+ *
  * @param inner - The store that handles calls.
  * @returns The recording store.
  * @throws {TypeError} When `inner` is missing.
@@ -266,21 +275,120 @@ export function recordingEvalStore(inner: EvalStore): RecordingEvalStore {
   const resetCalls = (): void => {
     calls.length = 0;
   };
+  const isOwnApi = (property: string | symbol): boolean => property === "calls" || property === "resetCalls";
+  // Overrides assigned, defined or spied on the proxy. Kept off both `inner` and the facade.
+  const overrides = new Map<string | symbol, PropertyDescriptor>();
+  // Wrapper cache so repeated reads return the same function (`store.m === store.m`).
+  const wrappers = new Map<string, WeakMap<AnyFunction, AnyFunction>>();
+  const wrap = (kind: "recorded" | "override" | "bound", property: string, target: AnyFunction): AnyFunction => {
+    const key = `${kind}:${property}`;
+    let cache = wrappers.get(key);
+    if (cache === undefined) {
+      cache = new WeakMap();
+      wrappers.set(key, cache);
+    }
+    let wrapper = cache.get(target);
+    if (wrapper === undefined) {
+      // A function Proxy keeps `name`, `length` and mock state (`vi.fn` / `vi.spyOn`) readable.
+      wrapper = new Proxy(target, {
+        apply(fn, thisArg, args: unknown[]) {
+          if (kind !== "bound") calls.push(Object.freeze({ method: property as keyof EvalStore, args: Object.freeze([...args]) }));
+          return Reflect.apply(fn, kind === "override" ? thisArg : inner, args);
+        },
+      });
+      cache.set(target, wrapper);
+    }
+    return wrapper;
+  };
+  const innerDescriptor = (property: string | symbol): PropertyDescriptor | undefined => {
+    const descriptor = Reflect.getOwnPropertyDescriptor(inner, property);
+    if (descriptor === undefined) return undefined;
+    // Always configurable: the facade lacks the property, so reporting non-configurable breaks invariants.
+    const exposed: PropertyDescriptor = { ...descriptor, configurable: true };
+    if (typeof property === "string" && typeof descriptor.value === "function") {
+      exposed.value = wrap("bound", property, descriptor.value as AnyFunction);
+    }
+    return exposed;
+  };
+  const ownApiDescriptor = (property: string | symbol): PropertyDescriptor => ({
+    value: property === "calls" ? Object.freeze([...calls]) : resetCalls,
+    writable: false,
+    enumerable: false,
+    configurable: true,
+  });
   // Proxy an empty facade rather than `inner`: a frozen `inner` would make every wrapped method
-  // violate the `get` invariant for non-configurable, read-only properties.
+  // violate the `get` invariant for non-configurable, read-only properties. The facade stays empty
+  // and extensible, so every trap below may report `inner`-derived configurable properties.
   return new Proxy({} as RecordingEvalStore, {
-    get(_facade, property) {
+    get(_facade, property, receiver) {
       if (property === "calls") return Object.freeze([...calls]);
       if (property === "resetCalls") return resetCalls;
+      const override = overrides.get(property);
+      if (override !== undefined) {
+        const value: unknown = override.get !== undefined ? Reflect.apply(override.get, receiver, []) : override.value;
+        if (typeof value !== "function" || typeof property !== "string") return value;
+        return wrap("override", property, value as AnyFunction);
+      }
       const value: unknown = Reflect.get(inner, property, inner);
       if (typeof value !== "function" || typeof property !== "string") return value;
-      return (...args: unknown[]) => {
-        calls.push(Object.freeze({ method: property as keyof EvalStore, args: Object.freeze([...args]) }));
-        return Reflect.apply(value, inner, args);
-      };
+      return wrap("recorded", property, value as AnyFunction);
+    },
+    set(_facade, property, value: unknown, receiver) {
+      if (isOwnApi(property)) return false;
+      const override = overrides.get(property);
+      if (override?.set !== undefined) {
+        Reflect.apply(override.set, receiver, [value]);
+        return true;
+      }
+      if (override !== undefined && (override.get !== undefined || override.writable !== true)) return false;
+      const enumerable = override?.enumerable ?? Reflect.getOwnPropertyDescriptor(inner, property)?.enumerable ?? true;
+      overrides.set(property, { value, writable: true, enumerable, configurable: true });
+      return true;
+    },
+    defineProperty(_facade, property, attributes) {
+      // Non-configurable definitions would have to land on the facade to satisfy Proxy invariants.
+      if (isOwnApi(property) || attributes.configurable === false) return false;
+      const base = overrides.get(property) ?? innerDescriptor(property) ?? {};
+      const isAccessor = "get" in attributes || "set" in attributes;
+      const next: PropertyDescriptor = isAccessor
+        ? {
+            get: "get" in attributes ? attributes.get : "get" in base ? base.get : undefined,
+            set: "set" in attributes ? attributes.set : "set" in base ? base.set : undefined,
+          }
+        : {
+            value: "value" in attributes ? attributes.value : "get" in base ? undefined : base.value,
+            writable: attributes.writable ?? ("get" in base ? false : (base.writable ?? false)),
+          };
+      next.enumerable = attributes.enumerable ?? base.enumerable ?? false;
+      next.configurable = true;
+      overrides.set(property, next);
+      return true;
+    },
+    deleteProperty(_facade, property) {
+      if (isOwnApi(property)) return false;
+      overrides.delete(property);
+      return true;
     },
     has(_facade, property) {
-      return property === "calls" || property === "resetCalls" || Reflect.has(inner, property);
+      return isOwnApi(property) || overrides.has(property) || Reflect.has(inner, property);
+    },
+    ownKeys() {
+      return [...new Set<string | symbol>([...Reflect.ownKeys(inner), ...overrides.keys(), "calls", "resetCalls"])];
+    },
+    getOwnPropertyDescriptor(_facade, property) {
+      if (isOwnApi(property)) return ownApiDescriptor(property);
+      const override = overrides.get(property);
+      if (override !== undefined) return { ...override };
+      return innerDescriptor(property);
+    },
+    getPrototypeOf() {
+      return Reflect.getPrototypeOf(inner);
+    },
+    preventExtensions() {
+      // A non-extensible facade would require `ownKeys` to match its (empty) keys exactly.
+      return false;
     },
   });
 }
+
+type AnyFunction = (...args: unknown[]) => unknown;

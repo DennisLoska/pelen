@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createRouter } from "../../src/ai/router/router.js";
 import type { CompletionRequest, Cooldown } from "../../src/ai/types.js";
 import { memoryEvalStore } from "../../src/eval/server/stores/memory.js";
+import type { EvalStore } from "../../src/eval/server/stores/types.js";
 import { TEST_EPOCH_MS, testClock } from "../../src/testing/clock.js";
 import { fail, reply } from "../../src/testing/outcomes.js";
 import { scriptedProvider } from "../../src/testing/provider.js";
@@ -141,5 +142,82 @@ describe("recordingEvalStore", () => {
     await expect(store.listDatasets()).resolves.toEqual([]);
     expect(store.calls).toEqual([{ method: "listDatasets", args: [] }]);
     expect("listDatasets" in store).toBe(true);
+  });
+
+  it("exposes the inner methods to spread and Object.keys as recorded methods", async () => {
+    const inner = memoryEvalStore();
+    const store = recordingEvalStore(inner);
+    expect(Object.keys(store).sort()).toEqual(Object.keys(inner).sort());
+    const copy = { ...store };
+    expect(Object.keys(copy).sort()).toEqual(Object.keys(inner).sort());
+    await copy.listDatasets();
+    expect(store.calls).toEqual([{ method: "listDatasets", args: [] }]);
+    expect(Object.getOwnPropertyNames(store)).toEqual(expect.arrayContaining(["calls", "resetCalls"]));
+    expect(store.listDatasets).toBe(store.listDatasets);
+  });
+
+  it("uses an assigned override, records its calls, and restores the inner method on delete", async () => {
+    const store = recordingEvalStore(memoryEvalStore());
+    const fakeRun = { id: "run-1" } as unknown as Awaited<ReturnType<EvalStore["getRun"]>>;
+    store.getRun = async () => fakeRun;
+    await expect(store.getRun("run-1")).resolves.toBe(fakeRun);
+    expect(store.calls).toEqual([{ method: "getRun", args: ["run-1"] }]);
+
+    delete (store as Partial<EvalStore>).getRun;
+    await expect(store.getRun("run-1")).resolves.toBeNull();
+    expect(store.calls).toHaveLength(2);
+  });
+
+  it("uses vi.spyOn mocks and restores the inner method afterwards", async () => {
+    const store = recordingEvalStore(memoryEvalStore());
+    const dataset = { id: "d-1" } as unknown as Awaited<ReturnType<EvalStore["listDatasets"]>>[number];
+    const spy = vi.spyOn(store, "listDatasets").mockResolvedValue([dataset]);
+    await expect(store.listDatasets()).resolves.toEqual([dataset]);
+    expect(spy).toHaveBeenCalledOnce();
+    expect(store.listDatasets).toHaveBeenCalledOnce();
+    expect(store.calls).toEqual([{ method: "listDatasets", args: [] }]);
+
+    spy.mockRestore();
+    await expect(store.listDatasets()).resolves.toEqual([]);
+    expect(store.calls).toHaveLength(2);
+  });
+
+  it("does not record a spy's call-through twice", async () => {
+    const store = recordingEvalStore(memoryEvalStore());
+    const spy = vi.spyOn(store, "listDatasets");
+    await expect(store.listDatasets()).resolves.toEqual([]);
+    expect(spy).toHaveBeenCalledOnce();
+    expect(store.calls).toEqual([{ method: "listDatasets", args: [] }]);
+  });
+
+  it("keeps instanceof and this-bound methods for class-based stores", async () => {
+    const memory = memoryEvalStore();
+    class ClassStore {
+      readonly #inner = memory;
+      listDatasets(): ReturnType<EvalStore["listDatasets"]> {
+        return this.#inner.listDatasets();
+      }
+    }
+    const classStore = recordingEvalStore(new ClassStore() as unknown as EvalStore);
+    expect(classStore).toBeInstanceOf(ClassStore);
+    await expect(classStore.listDatasets()).resolves.toEqual([]);
+    expect(classStore.calls).toEqual([{ method: "listDatasets", args: [] }]);
+  });
+
+  it("accepts overrides on a frozen inner store without touching it", async () => {
+    const inner = Object.freeze({ ...memoryEvalStore() });
+    const store = recordingEvalStore(inner);
+    expect(Object.keys({ ...store }).sort()).toEqual(Object.keys(inner).sort());
+    expect(() => {
+      store.getRun = async () => null;
+    }).not.toThrow();
+    const spy = vi.spyOn(store, "listDatasets").mockResolvedValue([]);
+    await store.listDatasets();
+    await store.getRun("x");
+    expect(spy).toHaveBeenCalledOnce();
+    expect(store.calls.map((call) => call.method)).toEqual(["listDatasets", "getRun"]);
+    expect(Object.isFrozen(inner)).toBe(true);
+    expect(inner.getRun).not.toBe(store.getRun);
+    spy.mockRestore();
   });
 });
