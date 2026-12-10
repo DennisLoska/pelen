@@ -28,7 +28,6 @@ Fluent builder (`pelen()`) or declarative config (`createRouter()`):
 import {
   PelenError,
   anthropic,
-  fileCooldownStore,
   lmstudio,
   memoryCooldownStore,
   memoryUsageLedger,
@@ -39,6 +38,7 @@ import {
   type BudgetPolicy,
   type UsageLedger,
 } from "@pelen/kit/ai";
+import { fileCooldownStore, openCodeAuthFile } from "@pelen/kit/ai/fs";
 
 const ledger: UsageLedger = memoryUsageLedger();
 const budget: BudgetPolicy = {
@@ -48,7 +48,7 @@ const budget: BudgetPolicy = {
 };
 
 const router = pelen()
-  .use(opencodeGo({ defaultModel: "glm-5" }))
+  .use(opencodeGo({ defaultModel: "glm-5", credentialSource: openCodeAuthFile() }))
   .use(openai({ defaultModel: "gpt-4o-mini" }))
   .use(anthropic({ defaultModel: "claude-3-5-sonnet-latest" }))
   .use(lmstudio({ defaultModel: "local-model" }))
@@ -101,8 +101,6 @@ import {
   blockedPatternsGuardrail,
   defineAgent,
   defineTool,
-  loadPromptDir,
-  loadPromptFile,
   maxLengthGuardrail,
   parsePromptMarkdown,
   piiRedactGuardrail,
@@ -115,6 +113,7 @@ import {
   toolMediaResult,
   toolOutputCapGuardrail,
 } from "@pelen/kit/ai";
+import { loadPromptDir, loadPromptFile } from "@pelen/kit/ai/fs";
 
 const renderChart = defineTool({
   name: "render_chart",
@@ -152,10 +151,10 @@ const analystAgent = defineAgent({
 ```
 
 Cooldown & usage persistence:
-- `memoryCooldownStore()` / `fileCooldownStore({ path?, lockTimeoutMs? })` — atomic lock-guarded JSON defaulting to `<cacheRoot>/pelen/cooldowns.json` (`$XDG_CACHE_HOME` or `~/.cache`). Implement `CooldownStore` (`get`, `set`, `list`) for DB-backed persistence.
+- `memoryCooldownStore()` (`@pelen/kit/ai`) / `fileCooldownStore({ path?, lockTimeoutMs? })` (`@pelen/kit/ai/fs`, Node/Bun/Deno) — atomic lock-guarded JSON defaulting to `<cacheRoot>/pelen/cooldowns.json` (`$XDG_CACHE_HOME` or `~/.cache`). Implement `CooldownStore` (`get`, `set`, `list`) for DB-backed persistence.
 - `memoryUsageLedger()` / custom `UsageLedger` (`record`, `summary`) + `BudgetPolicy` (`providerCapsUsd`, `totalCapUsd`, `mode: "warn" | "enforce"`) + `DEFAULT_MODEL_PRICING`, `estimateUsageCostUsd`, `evaluateProviderBudget`.
 - Error classes: `PelenError` (`.code`, `.route`, `.status`, `.retryAfterMs`, `.toJSON()`), `ModelNotAllowedError`, `RoutesExhaustedError`.
-- Helper exports: `isDefinedTool`, `isToolMediaResult`, `loadPromptFile`, `loadPromptDir`, `runInputGuardrails`, `runOutputGuardrails`, `runToolGuardrails`.
+- Helper exports: `isDefinedTool`, `isToolMediaResult`, `runInputGuardrails`, `runOutputGuardrails`, `runToolGuardrails`; `loadPromptFile`/`loadPromptDir` live in `@pelen/kit/ai/fs`.
 
 ## Composition rules
 

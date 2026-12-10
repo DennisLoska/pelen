@@ -9,6 +9,7 @@ import {
 } from "../../src/ai/config.js";
 import type { NormalizedRouterConfig } from "../../src/ai/config.js";
 import { PelenError } from "../../src/ai/errors.js";
+import { createRouter, opencodeGo } from "../../src/ai/index.js";
 import type {
   Cooldown,
   CooldownStore,
@@ -423,5 +424,28 @@ describe("snapshotConfig", () => {
     expect(provider.transport).toBe(testTransport);
     expect(snapshot.cooldowns).toBe(store);
     expect(snapshot.hooks).toBe(hooks);
+  });
+});
+
+describe("removed OpenCode Go authFile", () => {
+  it("rejects authFile at router construction with a value-free migration hint", () => {
+    const legacy = {
+      ...opencodeGo({ defaultModel: "deepseek-v4.1-flash" }),
+      authFile: "/tmp/secret-auth.json",
+    } as unknown as ProviderConfig;
+    const error = (() => {
+      try {
+        createRouter({ providers: [legacy] });
+      } catch (caught) {
+        return caught;
+      }
+      return undefined;
+    })() as PelenError;
+    expect(error).toBeInstanceOf(PelenError);
+    expect(error.code).toBe("configuration");
+    expect(error.message).toContain(
+      'credentialSource: openCodeAuthFile({ path }) from "@pelen/kit/ai/fs"',
+    );
+    expect(error.message).not.toContain("/tmp/secret-auth.json");
   });
 });

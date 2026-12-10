@@ -524,6 +524,7 @@ describe("security and redaction regressions", () => {
     await writeFile(authFile, JSON.stringify({ "opencode-go": { key: CANARIES.opencodeKey } }), "utf8");
 
     const distEntryUrl = pathToFileURL(resolve(process.cwd(), "dist/index.js")).href;
+    const distAiFsUrl = pathToFileURL(resolve(process.cwd(), "dist/ai/fs/index.js")).href;
 
     const script = `
       import fs from "node:fs";
@@ -572,11 +573,12 @@ describe("security and redaction regressions", () => {
       module.syncBuiltinESMExports();
 
       const sdk = await import(${JSON.stringify(distEntryUrl)});
+      const fsKit = await import(${JSON.stringify(distAiFsUrl)});
 
       const r1 = sdk.createRouter({
-        cooldowns: sdk.fileCooldownStore({ path: ${JSON.stringify(cooldownPath)} }),
+        cooldowns: fsKit.fileCooldownStore({ path: ${JSON.stringify(cooldownPath)} }),
         providers: [
-          sdk.opencodeGo({ defaultModel: "deepseek-v4.1-flash", authFile: ${JSON.stringify(authFile)} }),
+          sdk.opencodeGo({ defaultModel: "deepseek-v4.1-flash", credentialSource: fsKit.openCodeAuthFile({ path: ${JSON.stringify(authFile)} }) }),
           sdk.openai({ defaultModel: "gpt-6-luna" }),
           sdk.anthropic({ defaultModel: "claude-haiku-5-5" }),
           sdk.lmstudio({ defaultModel: "local-model" }),
@@ -585,7 +587,7 @@ describe("security and redaction regressions", () => {
       });
 
       const r2 = sdk.pelen()
-        .use(sdk.opencodeGo({ defaultModel: "deepseek-v4.1-flash", authFile: ${JSON.stringify(authFile)} }))
+        .use(sdk.opencodeGo({ defaultModel: "deepseek-v4.1-flash", credentialSource: fsKit.openCodeAuthFile({ path: ${JSON.stringify(authFile)} }) }))
         .use(sdk.openai({ defaultModel: "gpt-6-luna" }))
         .use(sdk.anthropic({ defaultModel: "claude-haiku-5-5" }))
         .build();

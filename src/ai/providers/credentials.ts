@@ -1,10 +1,6 @@
-import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
-
 import { providerId } from "../config.js";
 import { envAccessDenied, readEnv, type EnvSource } from "../env.js";
-import type { OpenCodeGoConfig, ProviderConfig } from "../types.js";
+import type { ProviderConfig } from "../types.js";
 
 const LOCAL_PLACEHOLDER_KEY = "local";
 
@@ -14,49 +10,6 @@ function nonEmpty(value: unknown): string | undefined {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function resolveHomeDir(): string {
-  const fromEnv =
-    process.platform === "win32"
-      ? process.env.USERPROFILE?.trim() || process.env.HOME?.trim()
-      : process.env.HOME?.trim() || process.env.USERPROFILE?.trim();
-  return fromEnv || homedir();
-}
-
-async function readOpenCodeGoAuthKey(config: OpenCodeGoConfig): Promise<string | undefined> {
-  const authPath =
-    nonEmpty(config.authFile) ??
-    join(resolveHomeDir(), ".local", "share", "opencode", "auth.json");
-
-  let raw: string;
-  try {
-    raw = await readFile(authPath, "utf8");
-  } catch {
-    return undefined;
-  }
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw) as unknown;
-  } catch {
-    return undefined;
-  }
-
-  if (!isRecord(parsed) || !Object.hasOwn(parsed, "opencode-go")) {
-    return undefined;
-  }
-
-  const entry = parsed["opencode-go"];
-  if (!isRecord(entry) || !Object.hasOwn(entry, "key")) {
-    return undefined;
-  }
-
-  return nonEmpty(entry.key);
 }
 
 /** Environment variables read for keyed providers. */
@@ -121,17 +74,12 @@ export async function resolveCredential(
 
     case "opencode-go":
     case "openai":
-    case "anthropic": {
-      const resolved =
+    case "anthropic":
+      return (
         nonEmpty(config.apiKey) ??
         readEnv(CREDENTIAL_ENV_VARS[config.kind], env) ??
-        (await fromCredentialSource(config, env));
-      if (resolved !== undefined || config.kind !== "opencode-go") {
-        return resolved;
-      }
-      // Legacy auth.json fallback; moves to `@pelen/kit/ai/fs` (T5).
-      return readOpenCodeGoAuthKey(config);
-    }
+        (await fromCredentialSource(config, env))
+      );
   }
 }
 

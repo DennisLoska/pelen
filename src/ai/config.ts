@@ -350,6 +350,9 @@ function normalizePolicy(partial?: Partial<RoutingPolicy>): RoutingPolicy {
   return policy;
 }
 
+const AUTH_FILE_MIGRATION_HINT =
+  'OpenCodeGoConfig.authFile was removed; use credentialSource: openCodeAuthFile({ path }) from "@pelen/kit/ai/fs"';
+
 export function normalizeConfig(config: RouterConfig): NormalizedRouterConfig {
   const snapshot = snapshotConfig(config);
 
@@ -371,6 +374,11 @@ export function normalizeConfig(config: RouterConfig): NormalizedRouterConfig {
       throw new PelenError("configuration");
     }
     seenIds.add(id);
+
+    // Removed in 0.x: the core never reads files. The hint is static and never echoes the path.
+    if (provider.kind === "opencode-go" && (provider as { authFile?: unknown }).authFile !== undefined) {
+      throw new PelenError("configuration", { hint: AUTH_FILE_MIGRATION_HINT });
+    }
 
     if (typeof provider.defaultModel !== "string" || provider.defaultModel.trim().length === 0) {
       throw new PelenError("configuration");

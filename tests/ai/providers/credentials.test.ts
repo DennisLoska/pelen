@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PelenError } from "../../../src/ai/errors.js";
+import { openCodeAuthFile } from "../../../src/ai/fs/index.js";
 import {
   anthropic,
   createRuntimeProvider,
@@ -164,7 +165,11 @@ describe("resolveCredential", () => {
       const authFile = await writeAuthJson({ "opencode-go": { key: "file-key" } });
 
       const credential = await resolveCredential(
-        opencodeGo({ defaultModel: "deepseek-v4.1-flash", apiKey: "explicit-key", authFile }),
+        opencodeGo({
+          defaultModel: "deepseek-v4.1-flash",
+          apiKey: "explicit-key",
+          credentialSource: openCodeAuthFile({ path: authFile }),
+        }),
       );
 
       expect(credential).toBe("explicit-key");
@@ -175,7 +180,10 @@ describe("resolveCredential", () => {
       const authFile = await writeAuthJson({ "opencode-go": { key: "file-key" } });
 
       const credential = await resolveCredential(
-        opencodeGo({ defaultModel: "deepseek-v4.1-flash", authFile }),
+        opencodeGo({
+          defaultModel: "deepseek-v4.1-flash",
+          credentialSource: openCodeAuthFile({ path: authFile }),
+        }),
       );
 
       expect(credential).toBe("env-key");
@@ -189,7 +197,10 @@ describe("resolveCredential", () => {
       });
 
       const credential = await resolveCredential(
-        opencodeGo({ defaultModel: "deepseek-v4.1-flash", authFile }),
+        opencodeGo({
+          defaultModel: "deepseek-v4.1-flash",
+          credentialSource: openCodeAuthFile({ path: authFile }),
+        }),
       );
 
       expect(credential).toBe("go-key");
@@ -202,7 +213,10 @@ describe("resolveCredential", () => {
       });
 
       const credential = await resolveCredential(
-        opencodeGo({ defaultModel: "deepseek-v4.1-flash", authFile }),
+        opencodeGo({
+          defaultModel: "deepseek-v4.1-flash",
+          credentialSource: openCodeAuthFile({ path: authFile }),
+        }),
       );
 
       expect(credential).toBeUndefined();
@@ -213,7 +227,12 @@ describe("resolveCredential", () => {
       const authFile = join(directory, "does-not-exist.json");
 
       await expect(
-        resolveCredential(opencodeGo({ defaultModel: "deepseek-v4.1-flash", authFile })),
+        resolveCredential(
+          opencodeGo({
+            defaultModel: "deepseek-v4.1-flash",
+            credentialSource: openCodeAuthFile({ path: authFile }),
+          }),
+        ),
       ).resolves.toBeUndefined();
     });
 
@@ -221,7 +240,12 @@ describe("resolveCredential", () => {
       const authFile = await writeRawAuthFile("this is not json");
 
       await expect(
-        resolveCredential(opencodeGo({ defaultModel: "deepseek-v4.1-flash", authFile })),
+        resolveCredential(
+          opencodeGo({
+            defaultModel: "deepseek-v4.1-flash",
+            credentialSource: openCodeAuthFile({ path: authFile }),
+          }),
+        ),
       ).resolves.toBeUndefined();
     });
 
@@ -229,7 +253,12 @@ describe("resolveCredential", () => {
       const authFile = await writeAuthJson({ "opencode-go": { type: "oauth" } });
 
       await expect(
-        resolveCredential(opencodeGo({ defaultModel: "deepseek-v4.1-flash", authFile })),
+        resolveCredential(
+          opencodeGo({
+            defaultModel: "deepseek-v4.1-flash",
+            credentialSource: openCodeAuthFile({ path: authFile }),
+          }),
+        ),
       ).resolves.toBeUndefined();
     });
 
@@ -245,10 +274,47 @@ describe("resolveCredential", () => {
 
       await withEnv({ HOME: home, USERPROFILE: home }, async () => {
         const credential = await resolveCredential(
-          opencodeGo({ defaultModel: "deepseek-v4.1-flash" }),
+          opencodeGo({
+            defaultModel: "deepseek-v4.1-flash",
+            credentialSource: openCodeAuthFile(),
+          }),
         );
         expect(credential).toBe("home-key");
       });
+    });
+
+    it("core never reads auth.json without a Credential Source", async () => {
+      const home = await makeDirectory();
+      await mkdir(join(home, ".local", "share", "opencode"), { recursive: true });
+      await writeFile(
+        join(home, ".local", "share", "opencode", "auth.json"),
+        JSON.stringify({ "opencode-go": { key: "home-key" } }),
+        "utf8",
+      );
+      await withEnv({ HOME: home, USERPROFILE: home, OPENCODE_API_KEY: undefined }, async () => {
+        await expect(
+          resolveCredential(opencodeGo({ defaultModel: "deepseek-v4.1-flash" })),
+        ).resolves.toBeUndefined();
+        await expect(
+          resolveCredential(
+            opencodeGo({
+              defaultModel: "deepseek-v4.1-flash",
+              credentialSource: openCodeAuthFile(),
+            }),
+          ),
+        ).resolves.toBe("home-key");
+      });
+    });
+
+    it("adds the openCodeAuthFile migration hint for OpenCode Go", async () => {
+      const runtime = createRuntimeProvider(opencodeGo({ defaultModel: "deepseek-v4.1-flash" }), {
+        env: {},
+      });
+      const error = (await runtime
+        .transportFor({ provider: "opencode-go", model: "deepseek-v4.1-flash" })
+        .catch((caught: unknown) => caught)) as PelenError;
+      expect(error.code).toBe("auth");
+      expect(error.message).toContain('credentialSource: openCodeAuthFile() from "@pelen/kit/ai/fs"');
     });
   });
 
@@ -368,7 +434,10 @@ describe("resolveCredential", () => {
   describe("laziness", () => {
     it("reads the auth file at operation time, not at construction time", async () => {
       const authFile = await writeAuthJson({ "opencode-go": { key: "first-key" } });
-      const config = opencodeGo({ defaultModel: "deepseek-v4.1-flash", authFile });
+      const config = opencodeGo({
+        defaultModel: "deepseek-v4.1-flash",
+        credentialSource: openCodeAuthFile({ path: authFile }),
+      });
 
       await writeFile(authFile, JSON.stringify({ "opencode-go": { key: "second-key" } }), "utf8");
 

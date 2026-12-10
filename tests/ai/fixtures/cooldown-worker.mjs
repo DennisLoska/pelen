@@ -7,7 +7,7 @@ if (!storePath || !jsonCooldown) {
   throw new Error("usage: cooldown-worker.mjs <storePath> <jsonCooldown>");
 }
 
-const { fileCooldownStore } = await import("../../../dist/ai/cooldowns/file.js");
+const { fileCooldownStore } = await import("../../../dist/ai/fs/cooldowns/file.js");
 const store = fileCooldownStore({ path: storePath, lockTimeoutMs: 5_000 });
 
 await store.set(JSON.parse(jsonCooldown));

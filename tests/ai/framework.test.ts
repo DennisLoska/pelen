@@ -7,8 +7,6 @@ import {
   defineAgent,
   defineTool,
   isToolMediaResult,
-  loadPromptDir,
-  loadPromptFile,
   maxLengthGuardrail,
   parsePromptMarkdown,
   piiRedactGuardrail,
@@ -21,6 +19,7 @@ import {
   toolMediaResult,
   toolOutputCapGuardrail,
 } from "../../src/ai/index.js";
+import { loadPromptDir, loadPromptFile } from "../../src/ai/fs/index.js";
 
 const tempDirs: string[] = [];
 

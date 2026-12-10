@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import * as root from "../../src/index.js";
 import * as ai from "../../src/ai/index.js";
+import * as aiFs from "../../src/ai/fs/index.js";
 
 const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as {
   name: string;
@@ -66,7 +67,7 @@ describe("pelen/ai public exports", () => {
         "utf8",
       );
 
-      const store = ai.fileCooldownStore();
+      const store = aiFs.fileCooldownStore();
       expect(await store.list()).toEqual([]);
       expect(await store.get("openai:gpt-5")).toBeUndefined();
 

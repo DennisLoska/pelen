@@ -106,6 +106,7 @@ const NONE = (): boolean => false;
 const PEERS_ALLOWED: Record<string, (name: string, typeOnly: boolean) => boolean> = {
   "index.ts": NONE,
   ai: (name) => name === "openai" || name.startsWith("openai/"),
+  "ai/fs": NONE,
   themes: NONE,
   chat: NONE,
   "chat/server": NONE,
@@ -127,6 +128,7 @@ const PEERS_ALLOWED: Record<string, (name: string, typeOnly: boolean) => boolean
 const INTERNAL_ALLOWED: Record<string, readonly string[]> = {
   "index.ts": ["ai"],
   ai: ["ai"],
+  "ai/fs": ["ai", "ai/fs"],
   themes: ["themes"],
   chat: ["chat"],
   "chat/server": ["chat", "chat/server", "ai"],
@@ -153,23 +155,6 @@ const violationKey = (violation: Violation): string => `${violation.file} ${viol
  * T3–T8 delete their lines; T9 deletes the ledger.
  */
 const KNOWN_VIOLATIONS: readonly string[] = [
-  "src/ai/cooldowns/file.ts builtin node:crypto", // T5
-  "src/ai/cooldowns/file.ts builtin node:fs/promises", // T5
-  "src/ai/cooldowns/file.ts builtin node:os", // T5
-  "src/ai/cooldowns/file.ts builtin node:path", // T5
-  "src/ai/cooldowns/file.ts global process", // T5
-  "src/ai/cooldowns/lock.ts builtin node:crypto", // T5
-  "src/ai/cooldowns/lock.ts builtin node:fs", // T5
-  "src/ai/cooldowns/lock.ts builtin node:fs/promises", // T5
-  "src/ai/cooldowns/lock.ts builtin node:path", // T5
-  "src/ai/cooldowns/lock.ts builtin node:perf_hooks", // T5
-  "src/ai/cooldowns/lock.ts global process", // T5
-  "src/ai/prompts/loaders.ts builtin node:fs/promises", // T5
-  "src/ai/prompts/loaders.ts builtin node:path", // T5
-  "src/ai/providers/credentials.ts builtin node:fs/promises", // T5
-  "src/ai/providers/credentials.ts builtin node:os", // T5
-  "src/ai/providers/credentials.ts builtin node:path", // T5
-  "src/ai/providers/credentials.ts global process", // T5
   "src/eval/server/engine.ts builtin node:crypto", // T6
   "src/eval/server/http.ts global Buffer", // T6
   "src/eval/server/stores/file.ts builtin node:crypto", // T7

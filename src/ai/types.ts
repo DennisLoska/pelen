@@ -197,7 +197,12 @@ export interface SharedProviderConfig {
 export interface OpenCodeGoConfig extends SharedProviderConfig {
   kind: "opencode-go";
   apiKey?: string;
-  authFile?: string;
+  /**
+   * @deprecated Removed: the core never reads files. Use
+   * `credentialSource: openCodeAuthFile({ path })` from `@pelen/kit/ai/fs`.
+   * Passing it throws a `PelenError("configuration")` at router construction.
+   */
+  authFile?: never;
   openaiBaseURL?: string;
   anthropicBaseURL?: string;
   session?: string;

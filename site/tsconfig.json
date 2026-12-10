@@ -18,6 +18,7 @@
     "paths": {
       "@pelen/kit": ["../src/index.ts"],
       "@pelen/kit/ai": ["../src/ai/index.ts"],
+      "@pelen/kit/ai/fs": ["../src/ai/fs/index.ts"],
       "@pelen/kit/themes": ["../src/themes/index.ts"],
       "@pelen/kit/chat": ["../src/chat/index.ts"],
       "@pelen/kit/chat/server": ["../src/chat/server/index.ts"],

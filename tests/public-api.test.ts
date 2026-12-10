@@ -62,7 +62,6 @@ describe("public package API", () => {
         "custom",
         "openaiCompatible",
         "lmstudio",
-        "fileCooldownStore",
         "memoryCooldownStore",
         "memoryUsageLedger",
         "DEFAULT_MODEL_PRICING",
@@ -76,8 +75,6 @@ describe("public package API", () => {
         "defineAgent",
         "parsePromptMarkdown",
         "renderPromptTemplate",
-        "loadPromptFile",
-        "loadPromptDir",
         "maxLengthGuardrail",
         "piiRedactGuardrail",
         "stripThinkTagsGuardrail",
@@ -249,5 +246,19 @@ describe("public package API", () => {
       ]),
     );
     expect(Object.keys(skills)).toEqual(expect.arrayContaining(["PELEN_SKILLS", "listSkills", "getSkill"]));
+  });
+
+  it("exports Host Entry Point surfaces", async () => {
+    const [ai, aiFs] = await Promise.all([
+      import("../dist/ai/index.js"),
+      import("../dist/ai/fs/index.js"),
+    ]);
+    expect(Object.keys(aiFs).sort()).toEqual([
+      "fileCooldownStore",
+      "loadPromptDir",
+      "loadPromptFile",
+      "openCodeAuthFile",
+    ]);
+    for (const moved of Object.keys(aiFs)) expect(Object.keys(ai)).not.toContain(moved);
   });
 });

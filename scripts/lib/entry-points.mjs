@@ -9,6 +9,7 @@
 export const ENTRY_POINTS = Object.freeze([
   { specifier: ".", srcDir: "index.ts", runtime: "web" },
   { specifier: "./ai", srcDir: "ai", runtime: "web" },
+  { specifier: "./ai/fs", srcDir: "ai/fs", runtime: "host", capabilities: ["fs"] },
   { specifier: "./themes", srcDir: "themes", runtime: "web" },
   { specifier: "./chat", srcDir: "chat", runtime: "web" },
   { specifier: "./chat/server", srcDir: "chat/server", runtime: "web" },

@@ -23,6 +23,10 @@ const REQUIRED_FILES = [
   "dist/ai/index.d.ts",
   "dist/ai/index.js.map",
   "dist/ai/index.d.ts.map",
+  "dist/ai/fs/index.js",
+  "dist/ai/fs/index.d.ts",
+  "dist/ai/fs/index.js.map",
+  "dist/ai/fs/index.d.ts.map",
   "dist/themes/index.js",
   "dist/themes/index.d.ts",
   "dist/themes/themes.css",
@@ -733,7 +737,6 @@ import {
   custom,
   defineAgent,
   defineTool,
-  fileCooldownStore,
   lmstudio,
   memoryCooldownStore,
   memoryUsageLedger,
@@ -750,7 +753,6 @@ import type {
   BudgetPolicy,
   Catalog,
   Completion,
-  FileCooldownStoreOptions,
   PelenErrorOptions,
   Router,
   RouterStatus,
@@ -759,7 +761,9 @@ import type {
   UsageLedger,
 } from "@pelen/kit";
 import { pelen as pelenFromAi, PelenError as PelenErrorFromAi } from "@pelen/kit/ai";
-import type { Router as AiRouter } from "@pelen/kit/ai";
+import type { CredentialSource, Router as AiRouter } from "@pelen/kit/ai";
+import { fileCooldownStore, openCodeAuthFile } from "@pelen/kit/ai/fs";
+import type { FileCooldownStoreOptions } from "@pelen/kit/ai/fs";
 import {
   CHAT_PROTOCOL_HEADER,
   CHAT_PROTOCOL_VERSION,
@@ -854,6 +858,8 @@ import { PELEN_SKILLS, getSkill, listSkills } from "@pelen/kit/skills";
 import type { PelenSkill, SkillName } from "@pelen/kit/skills";
 
 const storeOptions: FileCooldownStoreOptions = { lockTimeoutMs: 1_000 };
+const goCredential: CredentialSource = openCodeAuthFile({ path: "/tmp/pelen-auth.json" });
+void goCredential;
 const errorOptions: PelenErrorOptions = { status: 429, retryAfterMs: 1_000 };
 const err: PelenError = new PelenError("rate_limited", errorOptions);
 const denied: ModelNotAllowedError = new ModelNotAllowedError({ provider: "openai", model: "x" });

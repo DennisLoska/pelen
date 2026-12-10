@@ -62,6 +62,10 @@
       "types": "./dist/ai/index.d.ts",
       "import": "./dist/ai/index.js"
     },
+    "./ai/fs": {
+      "types": "./dist/ai/fs/index.d.ts",
+      "import": "./dist/ai/fs/index.js"
+    },
     "./themes": {
       "types": "./dist/themes/index.d.ts",
       "import": "./dist/themes/index.js"
