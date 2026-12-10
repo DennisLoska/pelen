@@ -34,14 +34,20 @@
     "zod",
     "telemetry",
     "agents",
-    "skills"
+    "skills",
+    "bun",
+    "deno",
+    "cloudflare-workers",
+    "edge"
   ],
   "type": "module",
   "sideEffects": [
     "*.css"
   ],
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=22.13.0",
+    "bun": ">=1.2.0",
+    "deno": ">=2.1.0"
   },
   "files": [
     "dist",
