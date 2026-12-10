@@ -161,6 +161,12 @@ const router = pelen()
   .use(openai({ defaultModel: "gpt-6-luna" }))
   .fallback("anthropic", "openai")
   .usage(usageLedger)
+  // Default pricing only covers older models. Supply your contracted rates (USD per million
+  // tokens) so the ledger estimates real spend and the enforce caps can block.
+  .pricing({
+    "claude-sonnet-5-5": { inputPerMillionUsd: 3, outputPerMillionUsd: 15, cachedInputPerMillionUsd: 0.3 },
+    "gpt-6-luna": { inputPerMillionUsd: 0.4, outputPerMillionUsd: 1.6 },
+  })
   .budget(budget)
   .build();
 

@@ -77,12 +77,14 @@ export default defineConfig({
 
 Then start the theme runtime once in your client entry:
 
-```tsx no-check: imports the host app's own ./app module
+```tsx
 // src/main.tsx
 import { initTheme } from "@pelen/kit/themes";
 import { render } from "solid-js/web";
-import { App } from "./app";
 import "./styles.css";
+
+// Your root component, e.g. `import { App } from "./app";` (see "Your first screen" below).
+declare function App(): import("solid-js").JSX.Element;
 
 initTheme();
 render(() => <App />, document.getElementById("root")!);
