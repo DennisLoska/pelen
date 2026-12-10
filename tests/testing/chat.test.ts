@@ -1,0 +1,70 @@
+import { describe, expect, it } from "vitest";
+
+import { encodeSSE, SSE_HEARTBEAT } from "../../src/chat/sse.js";
+import { expectRoutes } from "../../src/testing/assert.js";
+import { readChatEvents, runChatTurn } from "../../src/testing/chat.js";
+import { fail, reply } from "../../src/testing/outcomes.js";
+import { scriptedProvider } from "../../src/testing/provider.js";
+import { createTestRouter } from "../../src/testing/rig.js";
+import { testSessionStore } from "../../src/testing/stores.js";
+
+describe("readChatEvents", () => {
+  it("parses chat events, dropping heartbeats and malformed frames", async () => {
+    const body =
+      SSE_HEARTBEAT + encodeSSE({ type: "delta", text: "Hel" }) + encodeSSE({ type: "delta", text: "lo" }) + "data: not json\n\n";
+    const events = await readChatEvents(new Response(body, { headers: { "content-type": "text/event-stream" } }));
+    expect(events).toEqual([
+      { type: "delta", text: "Hel" },
+      { type: "delta", text: "lo" },
+    ]);
+    await expect(readChatEvents(new Response(null))).resolves.toEqual([]);
+  });
+});
+
+describe("runChatTurn", () => {
+  it("streams a fallback turn through the real chat handler", async () => {
+    const t = createTestRouter({
+      providers: [scriptedProvider("openai", [fail.rateLimited()]), scriptedProvider("anthropic", [reply.text("Hello", { chunkSize: 2 })])],
+    });
+    const turn = await runChatTurn({ router: t.router, store: testSessionStore() }, { message: { content: "hi" } });
+    expect(turn.status).toBe(200);
+    expect(turn.text).toBe("Hello");
+    expect(turn.sessionId).toBe("session-1");
+    expect(turn.done).toMatchObject({ type: "done", finishReason: "stop" });
+    expect(turn.done?.route).toMatchObject({ provider: "anthropic" });
+    expect(turn.error).toBeUndefined();
+    expect(turn.events.filter((event) => event.type === "delta").map((event) => (event as { text: string }).text)).toEqual(["He", "ll", "o"]);
+    expectRoutes(t.trace.last()).toHaveFailedWith("openai", "rate_limited").toHaveSucceededOn("anthropic");
+    t.verify();
+  });
+
+  it("reports a committed stream cut as a client-safe error event", async () => {
+    const t = createTestRouter({ providers: [scriptedProvider("openai", [fail.streamCut("Hel")]), scriptedProvider("anthropic")] });
+    const turn = await runChatTurn({ router: t.router }, { message: { content: "hi" } });
+    expect(turn.text).toBe("Hel");
+    expect(turn.error).toMatchObject({ type: "error", code: "unavailable" });
+    expect(turn.done).toBeUndefined();
+    t.verify();
+  });
+
+  it("posts JSON to the default URL and skips SSE parsing for non-stream responses", async () => {
+    let seen: Request | undefined;
+    const turn = await runChatTurn(
+      async (req) => {
+        seen = req;
+        return new Response(JSON.stringify({ error: { code: "unauthorized" } }), {
+          status: 401,
+          headers: { "content-type": "application/json" },
+        });
+      },
+      { message: { content: "hi" } },
+      { headers: { authorization: "Bearer test" } },
+    );
+    expect(turn).toMatchObject({ status: 401, events: [], text: "", reasoning: "" });
+    expect(seen?.method).toBe("POST");
+    expect(seen?.url).toBe("http://pelen.test/chat");
+    expect(seen?.headers.get("content-type")).toBe("application/json");
+    expect(seen?.headers.get("authorization")).toBe("Bearer test");
+    await expect(seen?.json()).resolves.toEqual({ message: { content: "hi" } });
+  });
+});

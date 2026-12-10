@@ -75,3 +75,7 @@ export type {
 } from "./eval.js";
 
 // Section: Test Router and chat (Task 5)
+export { createTestRouter } from "./rig.js";
+export type { TestRouter, TestRouterOptions } from "./rig.js";
+export { readChatEvents, runChatTurn } from "./chat.js";
+export type { ChatTurnInit, ChatTurnResult } from "./chat.js";
