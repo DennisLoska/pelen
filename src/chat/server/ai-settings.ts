@@ -30,7 +30,7 @@ export interface CreateAiSettingsHandlerOptions<Ctx = undefined> {
   /**
    * Model route used when no Model Override is stored.
    *
-   * @default undefined (the first allowed catalog model of the first ready provider in ladder order)
+   * @default undefined (the effective route falls back to the defaultModel of the first Ladder provider that is configured, not cooling down, and has that model allowed in the catalog)
    */
   defaults?: AiModelOverride;
   /**
@@ -41,10 +41,11 @@ export interface CreateAiSettingsHandlerOptions<Ctx = undefined> {
   now?: () => Date;
   /**
    * Receives the original (unsanitized) error for server-side logging. `AiSettingsError`
-   * validation rejections (unknown or disallowed models) are not reported. Errors thrown by
-   * `authorize` (reported with an `undefined` ctx), `GET` and `DELETE` failures, request
-   * body-read failures (answered with 400) and other `PUT` failures are reported. Throws from
-   * `onError` itself are swallowed.
+   * validation rejections (unknown or disallowed models), malformed JSON bodies (answered with
+   * 400) and oversized bodies (answered with 413) are not reported. Errors thrown by
+   * `authorize` (reported with an `undefined` ctx), `GET` and `DELETE` failures, request body
+   * stream read failures (answered with 400) and other unexpected `PUT` failures are reported.
+   * Throws from `onError` itself are swallowed.
    *
    * @default undefined
    */
