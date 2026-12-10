@@ -1,0 +1,66 @@
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  ENTRY_POINTS,
+  distEntryFile,
+  entryPointForSourcePath,
+  publicSpecifier,
+} from "../../scripts/lib/entry-points.mjs";
+
+const root = resolve(import.meta.dirname, "../..");
+const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")) as {
+  exports: Record<string, string | { types?: string; import?: string }>;
+};
+const codeExportKeys = Object.keys(pkg.exports).filter(
+  (key) => key !== "./package.json" && !key.endsWith(".css"),
+);
+
+describe("Entry Point Manifest", () => {
+  it("lists exactly the package.json code exports", () => {
+    expect(ENTRY_POINTS.map((entry) => entry.specifier).sort()).toEqual([...codeExportKeys].sort());
+  });
+
+  it("points every srcDir at existing source with an index", () => {
+    for (const entry of ENTRY_POINTS) {
+      const path = resolve(root, "src", entry.srcDir);
+      expect(existsSync(path), entry.srcDir).toBe(true);
+      if (statSync(path).isDirectory()) {
+        expect(existsSync(resolve(path, "index.ts")) || existsSync(resolve(path, "index.tsx")), entry.srcDir).toBe(true);
+      }
+    }
+  });
+
+  it("maps every entry to the dist files package.json exports", () => {
+    for (const entry of ENTRY_POINTS) {
+      const target = pkg.exports[entry.specifier];
+      expect(typeof target, entry.specifier).toBe("object");
+      expect((target as { import?: string }).import).toBe(`./${distEntryFile(entry, "js")}`);
+      expect((target as { types?: string }).types).toBe(`./${distEntryFile(entry, "dts")}`);
+    }
+  });
+
+  it("nests host entries under a web parent and names their capabilities", () => {
+    for (const entry of ENTRY_POINTS.filter((candidate) => candidate.runtime === "host")) {
+      expect(entry.capabilities?.length ?? 0, entry.specifier).toBeGreaterThan(0);
+      const parent = entryPointForSourcePath(entry.srcDir.split("/").slice(0, -1).join("/") + "/index.ts");
+      expect(parent?.runtime, entry.specifier).toBe("web");
+    }
+    for (const entry of ENTRY_POINTS.filter((candidate) => candidate.runtime === "web")) {
+      expect(entry.capabilities, entry.specifier).toBeUndefined();
+    }
+  });
+
+  it("resolves source paths to the longest srcDir prefix", () => {
+    expect(entryPointForSourcePath("index.ts")?.specifier).toBe(".");
+    expect(entryPointForSourcePath("chat/server/chat-engine.ts")?.specifier).toBe("./chat/server");
+    expect(entryPointForSourcePath("chat/reducer.ts")?.specifier).toBe("./chat");
+    expect(entryPointForSourcePath("ai\\router\\router.ts")?.specifier).toBe("./ai");
+    expect(entryPointForSourcePath("chatty/x.ts")).toBeUndefined();
+  });
+
+  it("derives public specifiers", () => {
+    expect(ENTRY_POINTS.map(publicSpecifier)).toContain("@pelen/kit");
+    expect(ENTRY_POINTS.map(publicSpecifier)).toContain("@pelen/kit/chat/server");
+  });
+});
