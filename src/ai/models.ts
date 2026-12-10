@@ -302,11 +302,14 @@ function deepFreeze<T>(value: T): T {
  */
 export const KNOWN_MODELS: KnownModelsTable = deepFreeze({ openai: OPENAI, anthropic: ANTHROPIC, "opencode-go": OPENCODE_GO });
 
-const PROVIDERS: readonly KnownModelProvider[] = Object.freeze(["openai", "anthropic", "opencode-go"]);
+/** Provider kinds in KNOWN_MODELS key order; derived so a new provider table can never be skipped. */
+const PROVIDERS: readonly KnownModelProvider[] = Object.freeze(Object.keys(KNOWN_MODELS) as KnownModelProvider[]);
 
 /**
  * Per-provider patterns that recognise model-ID-shaped strings (non-global RegExps; clone with
  * the `g` flag before using `matchAll`). `docs:check` uses them to find model IDs in docs.
+ * Every match ends on a word character, so sentence punctuation is never captured
+ * (`"Use gpt-6-luna."` matches `gpt-6-luna`).
  *
  * @example
  * ```ts
@@ -316,11 +319,11 @@ const PROVIDERS: readonly KnownModelProvider[] = Object.freeze(["openai", "anthr
  * ```
  */
 export const KNOWN_MODEL_PATTERNS: Readonly<Record<KnownModelProvider, readonly RegExp[]>> = Object.freeze({
-  openai: Object.freeze([/\bgpt-\d[\w.-]*/, /\bo[134](?:-mini|-pro)?\b/]),
-  anthropic: Object.freeze([/\bclaude-(?:opus|sonnet|haiku|fable|mythos|\d)[\w.-]*/]),
+  openai: Object.freeze([/\bgpt-\d(?:[\w.-]*\w)?/, /\bo[134](?:-mini|-pro)?\b/]),
+  anthropic: Object.freeze([/\bclaude-(?:opus|sonnet|haiku|fable|mythos|\d)(?:[\w.-]*\w)?/]),
   "opencode-go": Object.freeze([
-    /\bglm-\d[\w.-]*/, /\bdeepseek-[\w.-]+/, /\bkimi-[\w.-]+/, /\bhy\d+-[\w.-]+/,
-    /\bqwen\d[\w.-]*/, /\bminimax-m\d[\w.-]*/, /\bmimo-v\d[\w.-]*/,
+    /\bglm-\d(?:[\w.-]*\w)?/, /\bdeepseek-[\w.-]*\w/, /\bkimi-[\w.-]*\w/, /\bhy\d+-[\w.-]*\w/,
+    /\bqwen\d(?:[\w.-]*\w)?/, /\bminimax-m\d(?:[\w.-]*\w)?/, /\bmimo-v\d(?:[\w.-]*\w)?/,
   ]),
 });
 
