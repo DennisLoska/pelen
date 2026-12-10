@@ -68,17 +68,18 @@ Compatibility re-exports are impossible without re-tainting the core (static re-
 ### 3. Env seam (`src/ai/env.ts`, public via `@pelen/kit/ai`)
 
 ```ts
-export type EnvSource = Readonly<Record<string, unknown>> | ((name: string) => string | undefined);
+export type EnvSource = object | ((name: string) => string | undefined); // object: records, interface-typed Workers bindings, or `.get(name)` objects (Map, Deno.env)
 export function readEnv(name: string, source?: EnvSource): string | undefined;
 export type CredentialSource = (context: CredentialSourceContext) => string | undefined | Promise<string | undefined>;
 export interface CredentialSourceContext { provider: string; kind: ProviderConfig["kind"]; env: EnvSource | undefined }
 ```
 
 - `readEnv` returns trimmed non-empty strings only, ignores non-string record values (Workers KV/D1 bindings), never throws, and never caches (rotated secrets are seen).
+- The record arm is typed `object` (not an index-signature record) so interface-typed Workers `Env` bindings type-check; objects without a string property for `name` but with a `get` function (a `Map`, `Deno.env`) are read via `get(name)`. Missing-key hints surface through Router errors (pinned routes and transport failures keep `hint`).
 - With an explicit `source`, only that source is read. Without one, detection order is `globalThis.Deno?.env?.get(name)` (try/catch; `NotCapable`/`PermissionDenied` → `undefined`, remembered for diagnostics), then `globalThis.process?.env?.[name]` (Node, Bun, Vercel Edge, Workers with compat), then `globalThis.Bun?.env?.[name]`.
 - Accessed through `globalThis` with local structural types; `src/ai/env.ts` is the only web file allowed to reference `process`/`Deno`/`Bun`.
 - Internal helper `withProcessEnvMasked(name, fn)` replaces the inline `process.env.OPENAI_CUSTOM_HEADERS` juggling in `openai-chat.ts` (restore in `finally`).
-- Plumbing: `RouterConfig.env?: EnvSource` (+ builder `.env(source)` if the builder pattern exists for other config), `SharedProviderConfig.env?: EnvSource` (overrides the router's), `SharedProviderConfig.credentialSource?: CredentialSource`; `resolveCredential(config, options?: { env?: EnvSource })` stays public.
+- Plumbing: `RouterConfig.env?: EnvSource` (+ builder `.env(source)` if the builder pattern exists for other config), `SharedProviderConfig.env?: EnvSource` (overrides the router's), `SharedProviderConfig.credentialSource?: CredentialSource`; `resolveCredential(config, options?: { env?: EnvSource })` is internal (`@internal`; it was never exported from `@pelen/kit/ai`).
 - Credential order for keyed providers: explicit `apiKey` → `readEnv(<VAR>, env)` → `credentialSource?.(context)`. Core never reads files: OpenCode Go users on Node/Bun/Deno opt in with `opencodeGo({ credentialSource: openCodeAuthFile() })`.
 - Missing key keeps today's behavior (availability `false`; transport creation throws `PelenError` kind `auth`, so ADR-0002 classification is unchanged) but the error message lists the checked sources by name only (never values), including a Deno `--allow-env=<VAR>` hint when access was denied and, for OpenCode Go, the `openCodeAuthFile()` migration hint. The message is never forwarded to chat clients (existing `toChatError` sanitization).
 
