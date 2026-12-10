@@ -52,6 +52,30 @@ describe("Runtimes docs matrix", () => {
     }
   });
 
+  it("catches Node request failures so one bad request cannot crash the server", () => {
+    const node = block("### Node");
+    const body = node.slice(node.indexOf("createServer(async"));
+    expect(body).toMatch(/try \{[\s\S]*for await \(const chunk of req[\s\S]*handleChat\([\s\S]*\} catch/);
+    for (const needle of ["if (!res.headersSent) res.writeHead(500", "else res.destroy()"]) expect(body, needle).toContain(needle);
+  });
+
+  it("keeps Bun's idle timeout above the chat SSE heartbeat", () => {
+    const bun = block("### Bun");
+    const idle = Number(bun.match(/idleTimeout: (\d+)/)?.[1]);
+    expect(idle * 1000).toBeGreaterThan(15_000);
+    expect(doc).toContain("`heartbeatMs`, default `15000`");
+  });
+
+  it("builds the Workers router and handler once per env at module scope", () => {
+    const worker = block("### Cloudflare Workers");
+    const moduleScope = worker.slice(0, worker.indexOf("export default"));
+    const fetchBody = worker.slice(worker.indexOf("export default"));
+    for (const needle of ["memoryCooldownStore()", "new WeakMap<object, ChatHandler>()", "handlers.get(env)", "handlers.set(env", "cooldowns,"]) {
+      expect(moduleScope, needle).toContain(needle);
+    }
+    expect(fetchBody).not.toMatch(/createChatHandler\(|pelen\(/);
+  });
+
   it("scopes the auth hint to pinned requests and documents Deno sampler permissions", () => {
     expect(doc).toContain("routes_exhausted");
     expect(doc).not.toContain("the auth error's `hint` names the `--allow-env=` flag");

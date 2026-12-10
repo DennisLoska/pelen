@@ -3056,27 +3056,33 @@ createServer(async (req, res) => {
   res.on("close", () => {
     if (!res.writableFinished) abort.abort(); // client left: cancel the model call
   });
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req as AsyncIterable<Buffer>) {
-    size += chunk.length;
-    if (size > MAX_BODY_BYTES) {
-      res.writeHead(413, { connection: "close" }).end();
-      return; // leaving the loop stops reading the body
+  try {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of req as AsyncIterable<Buffer>) {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        res.writeHead(413, { connection: "close" }).end();
+        return; // leaving the loop stops reading the body
+      }
+      chunks.push(chunk);
     }
-    chunks.push(chunk);
+    const response = await handleChat(
+      new Request(`http://localhost${req.url}`, {
+        method: req.method,
+        headers: req.headers as Record<string, string>,
+        body: req.method === "POST" ? Buffer.concat(chunks) : undefined,
+        signal: abort.signal,
+      }),
+    );
+    res.writeHead(response.status, Object.fromEntries(response.headers));
+    for await (const chunk of response.body ?? []) res.write(chunk);
+    res.end();
+  } catch {
+    // A dropped upload or a method Fetch rejects (such as TRACE) must not crash the process.
+    if (!res.headersSent) res.writeHead(500, { connection: "close" }).end();
+    else res.destroy();
   }
-  const response = await handleChat(
-    new Request(`http://localhost${req.url}`, {
-      method: req.method,
-      headers: req.headers as Record<string, string>,
-      body: req.method === "POST" ? Buffer.concat(chunks) : undefined,
-      signal: abort.signal,
-    }),
-  );
-  res.writeHead(response.status, Object.fromEntries(response.headers));
-  for await (const chunk of response.body ?? []) res.write(chunk);
-  res.end();
 }).listen(3000);
 ```
 
@@ -3087,8 +3093,10 @@ import { openai, pelen } from "@pelen/kit/ai";
 import { createChatHandler, memorySessionStore } from "@pelen/kit/chat/server";
 
 const handleChat = createChatHandler({ router: pelen().use(openai({ defaultModel: "gpt-4o-mini" })).build(), store: memorySessionStore() });
-Bun.serve({ port: 3000, fetch: handleChat });
+Bun.serve({ port: 3000, idleTimeout: 30, fetch: handleChat });
 ```
+
+Bun closes a connection after `idleTimeout` seconds without traffic (default 10), while the chat stream sends a heartbeat every 15 seconds (`createChatHandler`'s `heartbeatMs`, default `15000`), so keep `idleTimeout` above the heartbeat interval or lower `heartbeatMs` below it.
 
 ### Deno
 

@@ -1,6 +1,6 @@
 # Runtimes
 
-`@pelen/kit` runs on Node 22+, Bun 1.2+, Deno 2.1+, Cloudflare Workers and Vercel Edge. Every `web` Entry Point uses only Web-standard APIs; three Host Entry Points add filesystem, OS and subprocess features on Node, Bun and Deno.
+`@pelen/kit` runs on Node 22.13+, Bun 1.2+, Deno 2.1+, Cloudflare Workers and Vercel Edge. Every `web` Entry Point uses only Web-standard APIs; three Host Entry Points add filesystem, OS and subprocess features on Node, Bun and Deno.
 
 The `web` Entry Points form the Web-standard Core: they use only `fetch`, Web Streams, `crypto.randomUUID`, `AbortSignal`, `TextEncoder` and `URL`, so the same import works on every Runtime. A Host Entry Point needs one or more Host Capabilities (`fs`, `os`, `child_process`) and runs only where the host provides them. The Entry Point Manifest records each classification, and the matrix below is checked against it.
 
@@ -26,6 +26,8 @@ The `web` Entry Points form the Web-standard Core: they use only `fetch`, Web St
 | `@pelen/kit/skills` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
 
 Workers means Cloudflare Workers with no compatibility flags. Never import a Host Entry Point from an edge bundle.
+
+`@pelen/kit/ui` is a browser library of SolidJS client components: its ✓ marks mean its code is Web-standard, not that server code can import it.
 
 ## Environment and credentials
 
@@ -72,27 +74,33 @@ createServer(async (req, res) => {
   res.on("close", () => {
     if (!res.writableFinished) abort.abort(); // client left: cancel the model call
   });
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req as AsyncIterable<Buffer>) {
-    size += chunk.length;
-    if (size > MAX_BODY_BYTES) {
-      res.writeHead(413, { connection: "close" }).end();
-      return; // leaving the loop stops reading the body
+  try {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of req as AsyncIterable<Buffer>) {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        res.writeHead(413, { connection: "close" }).end();
+        return; // leaving the loop stops reading the body
+      }
+      chunks.push(chunk);
     }
-    chunks.push(chunk);
+    const response = await handleChat(
+      new Request(`http://localhost${req.url}`, {
+        method: req.method,
+        headers: req.headers as Record<string, string>,
+        body: req.method === "POST" ? Buffer.concat(chunks) : undefined,
+        signal: abort.signal,
+      }),
+    );
+    res.writeHead(response.status, Object.fromEntries(response.headers));
+    for await (const chunk of response.body ?? []) res.write(chunk);
+    res.end();
+  } catch {
+    // A dropped upload or a method Fetch rejects (such as TRACE) must not crash the process.
+    if (!res.headersSent) res.writeHead(500, { connection: "close" }).end();
+    else res.destroy();
   }
-  const response = await handleChat(
-    new Request(`http://localhost${req.url}`, {
-      method: req.method,
-      headers: req.headers as Record<string, string>,
-      body: req.method === "POST" ? Buffer.concat(chunks) : undefined,
-      signal: abort.signal,
-    }),
-  );
-  res.writeHead(response.status, Object.fromEntries(response.headers));
-  for await (const chunk of response.body ?? []) res.write(chunk);
-  res.end();
 }).listen(3000);
 ```
 
@@ -103,8 +111,10 @@ import { openai, pelen } from "@pelen/kit/ai";
 import { createChatHandler, memorySessionStore } from "@pelen/kit/chat/server";
 
 const handleChat = createChatHandler({ router: pelen().use(openai({ defaultModel: "gpt-4o-mini" })).build(), store: memorySessionStore() });
-Bun.serve({ port: 3000, fetch: handleChat });
+Bun.serve({ port: 3000, idleTimeout: 30, fetch: handleChat });
 ```
+
+Bun closes a connection after `idleTimeout` seconds without traffic (default 10), while the chat stream sends a heartbeat every 15 seconds (`createChatHandler`'s `heartbeatMs`, default `15000`), so keep `idleTimeout` above the heartbeat interval or lower `heartbeatMs` below it.
 
 ### Deno
 
@@ -116,26 +126,37 @@ const handleChat = createChatHandler({ router: pelen().use(openai({ defaultModel
 Deno.serve({ port: 3000 }, handleChat);
 ```
 
-Run with `deno run --allow-net --allow-env=OPENAI_API_KEY server.ts`. Without env permission, keys read as missing: a pinned request fails with an `auth` error whose `hint` names `--allow-env=OPENAI_API_KEY`, while an unpinned one, such as this handler's default route, fails with `routes_exhausted` and no `hint`.
+Run with `deno run --allow-net --allow-env=OPENAI_API_KEY server.ts`. Without env permission, keys read as missing: a pinned request fails with an `auth` error whose `hint` names `--allow-env=OPENAI_API_KEY`, while an unpinned one, such as this handler's default route, fails with `routes_exhausted` and no `hint`. Either way the chat client only sees `{"type":"error","code":"unavailable"}`; pass `onError` to `createChatHandler` to log the cause on the server.
 
 ### Cloudflare Workers
 
 ```ts
-import { openai, pelen } from "@pelen/kit/ai";
-import { createChatHandler, memorySessionStore } from "@pelen/kit/chat/server";
+import { memoryCooldownStore, openai, pelen } from "@pelen/kit/ai";
+import { createChatHandler, memorySessionStore, type ChatHandler } from "@pelen/kit/chat/server";
 
-// Module scope, so follow-up turns served by this isolate find their session.
+// Module scope: turns served by this isolate share sessions, the per-session turn lock and cooldowns.
 const store = memorySessionStore();
+const cooldowns = memoryCooldownStore();
+const handlers = new WeakMap<object, ChatHandler>();
+
+function chatHandler(env: Record<string, unknown>): ChatHandler {
+  let handleChat = handlers.get(env);
+  if (handleChat === undefined) {
+    const router = pelen({ env, cooldowns, providers: [openai({ defaultModel: "gpt-4o-mini" })] });
+    handleChat = createChatHandler({ router, store });
+    handlers.set(env, handleChat);
+  }
+  return handleChat;
+}
 
 export default {
   fetch(request: Request, env: Record<string, unknown>): Promise<Response> {
-    const router = pelen({ env, providers: [openai({ defaultModel: "gpt-4o-mini" })] });
-    return createChatHandler({ router, store })(request);
+    return chatHandler(env)(request);
   },
 };
 ```
 
-The session store must outlive a single request: a store created inside `fetch` is empty on the next turn, which then fails with `404 Chat session not found`. Memory is not shared across isolates and is lost when one is evicted, so production Workers need a durable `ChatSessionStore` (for example on KV, D1 or a Durable Object). No compatibility flags are required. Set the key with `wrangler secret put OPENAI_API_KEY`; it arrives on the `env` bindings object. Use `memoryCooldownStore()` or a KV/D1-backed `CooldownStore`.
+The session store must outlive a single request: a store created inside `fetch` is empty on the next turn, which then fails with `404 Chat session not found`. Memory is not shared across isolates and is lost when one is evicted, so production Workers need a durable `ChatSessionStore` (for example on KV, D1 or a Durable Object). No compatibility flags are required. Set the key with `wrangler secret put OPENAI_API_KEY`; it arrives on the `env` bindings object. Build the router and handler once per `env`, not per request: a handler built inside `fetch` has its own per-session turn lock, so a concurrent turn on the same session is no longer rejected with `409`, and a router built there starts with empty cooldowns. Create `memoryCooldownStore()` at module scope and pass it as `cooldowns`, or pass a KV/D1-backed `CooldownStore`.
 
 ### Vercel Edge
 
@@ -147,6 +168,8 @@ export const runtime = "edge";
 const handleChat = createChatHandler({ router: pelen().use(openai({ defaultModel: "gpt-4o-mini" })).build(), store: memorySessionStore() });
 export const POST = (request: Request) => handleChat(request);
 ```
+
+Edge isolates do not share memory and are recycled between requests, so `memorySessionStore()` only suits a demo: production deployments need a durable `ChatSessionStore`, as on Workers.
 
 ## Host features (Node, Bun, Deno)
 
