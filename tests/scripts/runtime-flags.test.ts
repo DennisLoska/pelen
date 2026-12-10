@@ -1,0 +1,40 @@
+import { describe, expect, it } from "vitest";
+import { parseRuntimeFlags, resolveRuntimeSelection } from "../../scripts/lib/runtime-flags.mjs";
+
+const available = (names: string[]) => (runtime: string) => runtime === "edge" || names.includes(runtime);
+
+describe("parseRuntimeFlags", () => {
+  it("defaults to every available runtime", () => {
+    expect(parseRuntimeFlags([])).toEqual({ runtimes: undefined, requireRuntimes: false, runtimeOnly: false });
+  });
+  it("parses lists, requirement and runtime-only", () => {
+    expect(parseRuntimeFlags(["--runtimes=deno,edge", "--require-runtimes", "--runtime-only"])).toEqual({
+      runtimes: ["deno", "edge"], requireRuntimes: true, runtimeOnly: true,
+    });
+  });
+  it("keeps --bun as an alias for --runtimes=bun --require-runtimes", () => {
+    expect(parseRuntimeFlags(["--bun"])).toEqual({ runtimes: ["bun"], requireRuntimes: true, runtimeOnly: false });
+  });
+  it("rejects unknown runtimes, empty lists and unknown flags", () => {
+    expect(() => parseRuntimeFlags(["--runtimes=workerd"])).toThrow('Unknown runtime "workerd"');
+    expect(() => parseRuntimeFlags(["--runtimes="])).toThrow("--runtimes= needs at least one of bun, deno, edge");
+    expect(() => parseRuntimeFlags(["--fast"])).toThrow("Unknown verify-package flag: --fast");
+  });
+});
+
+describe("resolveRuntimeSelection", () => {
+  it("selects available runtimes by default and skips missing ones", () => {
+    expect(resolveRuntimeSelection(parseRuntimeFlags([]), available(["bun"]))).toEqual({ selected: ["bun", "edge"], skipped: [], runtimeOnly: false });
+    expect(resolveRuntimeSelection(parseRuntimeFlags(["--runtimes=deno"]), available([]))).toEqual({ selected: [], skipped: ["deno"], runtimeOnly: false });
+  });
+  it("fails when a required runtime binary is missing", () => {
+    expect(() => resolveRuntimeSelection(parseRuntimeFlags(["--runtimes=deno", "--require-runtimes"]), available([]))).toThrow(
+      "deno runtime required by --require-runtimes but its binary was not found",
+    );
+  });
+  it("refuses --runtime-only with nothing selected", () => {
+    expect(() => resolveRuntimeSelection(parseRuntimeFlags(["--runtimes=bun", "--runtime-only"]), available([]))).toThrow(
+      "--runtime-only selected no runtime to verify",
+    );
+  });
+});

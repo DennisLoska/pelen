@@ -4,7 +4,12 @@ import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { ENTRY_POINTS, entryPointForSourcePath, type EntryPointSpec } from "../scripts/lib/entry-points.mjs";
+import {
+  ENTRY_POINTS,
+  entryPointForSourcePath,
+  hostImportGuard,
+  type EntryPointSpec,
+} from "../scripts/lib/entry-points.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const srcRoot = resolve(root, "src");
@@ -144,8 +149,17 @@ const INTERNAL_ALLOWED: Record<string, readonly string[]> = {
   skills: ["skills"],
 };
 
-const FORBIDDEN_RPC_CLIENT_SPECIFIER =
-  /^(?:node:|(?:@trpc\/server|openai|@pelen\/kit\/ai|@pelen\/kit\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/;
+const HOST_IMPORT_GUARD = hostImportGuard();
+const unionPattern = (...patterns: RegExp[]): RegExp =>
+  new RegExp(patterns.map((pattern) => `(?:${pattern.source})`).join("|"));
+const FORBIDDEN_RPC_CLIENT_SPECIFIER = unionPattern(
+  /^(?:node:|(?:@trpc\/server|openai|@pelen\/kit\/ai|@pelen\/kit\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/,
+  HOST_IMPORT_GUARD.specifier,
+);
+const FORBIDDEN_RPC_CLIENT_REL = unionPattern(
+  /^(?:ai|rpc\/server|chat\/server|system\/server|eval\/server)(?:\/|$)/,
+  HOST_IMPORT_GUARD.relative,
+);
 
 type ViolationKind = "builtin" | "global" | "reference";
 interface Violation { readonly file: string; readonly kind: ViolationKind; readonly name: string }
@@ -488,6 +502,26 @@ describe("module boundaries", () => {
     expect(ui).not.toContain('localStorage.getItem("pelen-theme")');
   });
 
+  it("unions the RPC-client guards with Host Entry Points without dropping */server, ai or node:", () => {
+    for (const specifier of [
+      "@pelen/kit/chat/server",
+      "@pelen/kit/rpc/server/x",
+      "@pelen/kit/ai",
+      "node:fs",
+      "@pelen/kit/system/native",
+      "@pelen/kit/eval/fs/x",
+    ]) {
+      expect(specifier).toMatch(FORBIDDEN_RPC_CLIENT_SPECIFIER);
+    }
+    for (const rel of ["chat/server/index.js", "rpc/server/x.js", "ai/index.js", "system/native/index.js", "eval/fs/index.js"]) {
+      expect(rel).toMatch(FORBIDDEN_RPC_CLIENT_REL);
+    }
+    for (const allowed of ["@pelen/kit/chat", "@pelen/kit/system", "@pelen/kit/eval", "@pelen/kit/themes"]) {
+      expect(allowed).not.toMatch(FORBIDDEN_RPC_CLIENT_SPECIFIER);
+    }
+    expect("system/index.js").not.toMatch(FORBIDDEN_RPC_CLIENT_REL);
+  });
+
   it("keeps dist/rpc client free of server/ai/node/openai imports and keeps @trpc/zod confined to dist/rpc", () => {
     const distRoot = resolve(root, "dist");
     const allDistFiles = collect(distRoot, [".js", ".d.ts"]);
@@ -508,9 +542,7 @@ describe("module boundaries", () => {
               "\\",
               "/",
             );
-            expect(targetRel, `${rel} -> ${specifier}`).not.toMatch(
-              /^(?:ai|rpc\/server|chat\/server|system\/server|eval\/server)(?:\/|$)/,
-            );
+            expect(targetRel, `${rel} -> ${specifier}`).not.toMatch(FORBIDDEN_RPC_CLIENT_REL);
           }
         }
       }

@@ -1,14 +1,18 @@
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { builtinModules } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
+import { ENTRY_POINTS, distEntryFile, hostImportGuard } from "./lib/entry-points.mjs";
+import { resolveExportTarget, walkImportGraph } from "./lib/import-graph.mjs";
+import { parseRuntimeFlags, resolveRuntimeSelection } from "./lib/runtime-flags.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, "..");
-const runBunRequired = process.argv.includes("--bun");
+const runtimeFlags = parseRuntimeFlags(process.argv.slice(2));
 
 const SKILL_NAMES = ["pelen", "pelen-themes", "pelen-ai", "pelen-chat", "pelen-ui", "pelen-eval"];
 const SKILL_FILES = SKILL_NAMES.map((name) => `skills/${name}/SKILL.md`);
@@ -108,11 +112,22 @@ const UI_ALLOWED_DIST_EXTENSIONS = [".d.ts.map", ".d.ts"];
 const UI_PEER_SPECIFIER = /^(?:solid-js|@kobalte)(?:\/|$)/;
 const RPC_OPTIONAL_PEER_SPECIFIER = /^(?:@trpc|zod)(?:\/|$)/;
 const TRPC_SERVER_SPECIFIER = /^@trpc\/server(?:\/|$)/;
-const RPC_CLIENT_JS_FORBIDDEN_SPECIFIER =
-  /^(?:node:|(?:@trpc\/server|openai|@pelen\/kit\/ai|@pelen\/kit\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/;
-const RPC_CLIENT_DTS_FORBIDDEN_SPECIFIER =
-  /^(?:node:|(?:openai|@pelen\/kit\/ai|@pelen\/kit\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/;
-const RPC_CLIENT_FORBIDDEN_REL = /^(?:ai|chat\/server|system\/server|eval\/server|rpc\/server)(?:\/|$)/;
+// The RPC client must not reach `*/server`, `ai`, `node:*` or any Host Entry Point (derived from the manifest).
+const HOST_IMPORT_GUARD = hostImportGuard();
+const unionPattern = (...patterns) =>
+  new RegExp(patterns.map((pattern) => `(?:${pattern.source})`).join("|"));
+const RPC_CLIENT_JS_FORBIDDEN_SPECIFIER = unionPattern(
+  /^(?:node:|(?:@trpc\/server|openai|@pelen\/kit\/ai|@pelen\/kit\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/,
+  HOST_IMPORT_GUARD.specifier,
+);
+const RPC_CLIENT_DTS_FORBIDDEN_SPECIFIER = unionPattern(
+  /^(?:node:|(?:openai|@pelen\/kit\/ai|@pelen\/kit\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/,
+  HOST_IMPORT_GUARD.specifier,
+);
+const RPC_CLIENT_FORBIDDEN_REL = unionPattern(
+  /^(?:ai|chat\/server|system\/server|eval\/server|rpc\/server)(?:\/|$)/,
+  HOST_IMPORT_GUARD.relative,
+);
 
 function extractModuleSpecifierEntries(fileName, content) {
   const source = ts.createSourceFile(fileName, content, ts.ScriptTarget.Latest, true);
@@ -303,6 +318,56 @@ async function verifyDistBoundaries() {
   console.log(
     "Verified dist/ boundaries (AST-checked .js/.jsx/.d.ts: no UI peers outside dist/ui, externalized @pelen/kit/themes+chat+system+eval, @trpc/zod confined to dist/rpc, clean dist/rpc client JS+d.ts).",
   );
+
+  await verifyWebDistGraphs();
+}
+
+/**
+ * Walks every `web` Entry Point's dist JS and .d.ts import graph (following
+ * relative imports and `@pelen/kit/*` self-references) and fails on Node
+ * built-ins, runtime-prefixed specifiers, unresolved or unreadable imports,
+ * and `/// <reference types="node" />`.
+ */
+async function verifyWebDistGraphs() {
+  const pkg = JSON.parse(await readFile(join(repoRoot, "package.json"), "utf8"));
+  const stopPackages = [
+    ...Object.keys(pkg.dependencies ?? {}),
+    ...Object.keys(pkg.peerDependencies ?? {}),
+  ];
+  const webEntries = ENTRY_POINTS.filter((candidate) => candidate.runtime === "web");
+  const graphOffenders = [];
+  for (const entry of webEntries) {
+    for (const mode of ["js", "dts"]) {
+      const conditions = mode === "dts" ? ["types"] : ["import", "default"];
+      const result = walkImportGraph({
+        entries: [pathToFileURL(join(repoRoot, distEntryFile(entry, mode))).href],
+        readText: (url) => readFileSync(fileURLToPath(url), "utf8"),
+        resolveBare: (specifier) => {
+          if (specifier !== pkg.name && !specifier.startsWith(`${pkg.name}/`)) return undefined;
+          const subpath = specifier === pkg.name ? "." : `./${specifier.slice(pkg.name.length + 1)}`;
+          const target = resolveExportTarget(pkg.exports, subpath, conditions);
+          return target === undefined ? undefined : pathToFileURL(join(repoRoot, target)).href;
+        },
+        builtins: builtinModules,
+        stopPackages,
+        dts: mode === "dts",
+      });
+      for (const violation of result.violations) {
+        const from = violation.from.startsWith("file:")
+          ? relative(repoRoot, fileURLToPath(violation.from)).replace(/\\/g, "/")
+          : violation.from;
+        graphOffenders.push(
+          `${entry.specifier} (${mode}): ${from} -> ${violation.specifier} [${violation.reason}]`,
+        );
+      }
+    }
+  }
+  if (graphOffenders.length > 0) {
+    throw new Error(`web Entry Points reach host built-ins:\n${graphOffenders.join("\n")}`);
+  }
+  console.log(
+    `Verified dist import graphs of ${webEntries.length} web Entry Points (JS + d.ts): no node:/built-in imports or node type references.`,
+  );
 }
 
 function isForbiddenPath(filePath) {
@@ -383,8 +448,8 @@ function parsePackOutput(stdout) {
   return entries[0];
 }
 
-function hasBun() {
-  const probe = spawnSync("bun", ["--version"], {
+function hasBinary(name) {
+  const probe = spawnSync(name, ["--version"], {
     stdio: "ignore",
   });
   return !probe.error && probe.status === 0;
@@ -1571,7 +1636,7 @@ if (
 }
 `;
 
-async function verifyBareServerConsumer(consumerDir, tarballPath, pkg) {
+async function verifyBareServerConsumer(consumerDir, tarballPath, pkg, selection) {
   await writeFile(
     join(consumerDir, "package.json"),
     `${JSON.stringify(
@@ -1604,15 +1669,13 @@ async function verifyBareServerConsumer(consumerDir, tarballPath, pkg) {
   runCommand(process.execPath, ["bare-smoke.mjs"], { cwd: consumerDir });
   console.log("Bare pelen-only consumer: zero optional peers installed and Node ESM smoke passed.");
 
-  if (hasBun()) {
+  if (selection.selected.includes("bun")) {
     runCommand("bun", ["bare-smoke.mjs"], { cwd: consumerDir });
     console.log("Bare pelen-only consumer: Bun ESM smoke passed.");
-  } else if (runBunRequired) {
-    throw new Error("bun not found, required by --bun");
   }
 }
 
-async function verifyServerConsumer(consumerDir, tarballPath, pkg) {
+async function verifyServerConsumer(consumerDir, tarballPath, pkg, selection) {
   await writeFile(
     join(consumerDir, "package.json"),
     `${JSON.stringify(
@@ -1652,13 +1715,9 @@ async function verifyServerConsumer(consumerDir, tarballPath, pkg) {
   runCommand(process.execPath, ["smoke.mjs"], { cwd: consumerDir });
   console.log("Server-only consumer: Node ESM smoke test passed.");
 
-  if (hasBun()) {
+  if (selection.selected.includes("bun")) {
     runCommand("bun", ["smoke.mjs"], { cwd: consumerDir });
     console.log("Server-only consumer: Bun ESM smoke test passed.");
-  } else if (runBunRequired) {
-    throw new Error("bun not found, required by --bun");
-  } else {
-    console.log("bun not found, skipping Bun smoke");
   }
 
   runConsumerScript(consumerDir, "typescript", "bin/tsc", [
@@ -1972,6 +2031,13 @@ async function verifySiteBuild() {
   console.log(`Site build check passed (${expectedSiteFiles.length} expected artifacts verified).`);
 }
 
+/**
+ * Dedicated tarball consumer per selected Runtime, keyed by `RuntimeName`
+ * (`(consumerDir, tarballPath, pkg) => Promise<void>`); filled by the Bun,
+ * Deno and edge consumer tasks.
+ */
+const RUNTIME_CONSUMERS = {};
+
 async function main() {
   const pkg = JSON.parse(await readFile(join(repoRoot, "package.json"), "utf8"));
   const depNames = Object.keys(pkg.dependencies ?? {});
@@ -1994,6 +2060,18 @@ async function main() {
     tempDirs.push(dir);
     return dir;
   };
+
+  const selection = resolveRuntimeSelection(
+    runtimeFlags,
+    (runtime) => runtime === "edge" || hasBinary(runtime),
+  );
+  console.log(
+    `Runtime consumers: ${selection.selected.join(", ") || "none"}${
+      selection.skipped.length > 0
+        ? ` (skipped, binary missing: ${selection.skipped.join(", ")})`
+        : ""
+    }`,
+  );
 
   try {
     await verifyDistBoundaries();
@@ -2047,19 +2125,30 @@ async function main() {
       `Verified tarball ${packInfo.filename} (${packedPaths.length} files, ${packInfo.size} bytes).`,
     );
 
-    const bareDir = await createTempDir("pelen-verify-bare-");
-    await verifyBareServerConsumer(bareDir, tarballPath, pkg);
+    if (!selection.runtimeOnly) {
+      const bareDir = await createTempDir("pelen-verify-bare-");
+      await verifyBareServerConsumer(bareDir, tarballPath, pkg, selection);
 
-    const serverDir = await createTempDir("pelen-verify-server-");
-    await verifyServerConsumer(serverDir, tarballPath, pkg);
+      const serverDir = await createTempDir("pelen-verify-server-");
+      await verifyServerConsumer(serverDir, tarballPath, pkg, selection);
 
-    const reactDir = await createTempDir("pelen-verify-react-");
-    await verifyReactConsumer(reactDir, tarballPath, pkg);
+      const reactDir = await createTempDir("pelen-verify-react-");
+      await verifyReactConsumer(reactDir, tarballPath, pkg);
 
-    const solidDir = await createTempDir("pelen-verify-solid-");
-    await verifySolidConsumer(solidDir, tarballPath, pkg);
+      const solidDir = await createTempDir("pelen-verify-solid-");
+      await verifySolidConsumer(solidDir, tarballPath, pkg);
 
-    await verifySiteBuild();
+      await verifySiteBuild();
+    }
+
+    for (const runtime of selection.selected) {
+      const verify = RUNTIME_CONSUMERS[runtime];
+      if (verify === undefined) {
+        console.log(`${runtime} consumer not implemented yet`);
+        continue;
+      }
+      await verify(await createTempDir(`pelen-verify-${runtime}-`), tarballPath, pkg);
+    }
   } finally {
     await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
   }

@@ -5,6 +5,7 @@ import {
   ENTRY_POINTS,
   distEntryFile,
   entryPointForSourcePath,
+  hostImportGuard,
   publicSpecifier,
 } from "../../scripts/lib/entry-points.mjs";
 
@@ -62,6 +63,26 @@ describe("Entry Point Manifest", () => {
   it("derives public specifiers", () => {
     expect(ENTRY_POINTS.map(publicSpecifier)).toContain("@pelen/kit");
     expect(ENTRY_POINTS.map(publicSpecifier)).toContain("@pelen/kit/chat/server");
+  });
+
+  it("guards every host Entry Point by public specifier and src-relative dist path", () => {
+    const guard = hostImportGuard();
+    for (const host of ENTRY_POINTS.filter((candidate) => candidate.runtime === "host")) {
+      const specifier = publicSpecifier(host);
+      expect(guard.specifier.test(specifier), specifier).toBe(true);
+      expect(guard.specifier.test(`${specifier}/nested`), `${specifier}/nested`).toBe(true);
+      expect(guard.relative.test(`${host.srcDir}/index.js`), host.srcDir).toBe(true);
+    }
+    for (const specifier of ["@pelen/kit/system/native", "@pelen/kit/ai/fs", "@pelen/kit/eval/fs"]) {
+      expect(guard.specifier.test(specifier), specifier).toBe(true);
+    }
+    for (const rel of ["system/native/index.js", "ai/fs/index.js", "eval/fs/index.js"]) {
+      expect(guard.relative.test(rel), rel).toBe(true);
+    }
+    for (const specifier of ["@pelen/kit/system", "@pelen/kit/chat/server", "@pelen/kit/ai"]) {
+      expect(guard.specifier.test(specifier), specifier).toBe(false);
+    }
+    expect(guard.relative.test("system/index.js")).toBe(false);
   });
 
   it("type-checks every web srcDir except ui with types: [] and excludes host srcDirs", () => {

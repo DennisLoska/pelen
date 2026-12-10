@@ -47,3 +47,17 @@ export function distEntryFile(entry, kind = "js") {
   const stem = entry.srcDir === "index.ts" ? "dist/index" : `dist/${entry.srcDir}/index`;
   return kind === "dts" ? `${stem}.d.ts` : `${stem}.js`;
 }
+
+/** @param {string} text */
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+
+/** @returns {import("./entry-points.d.mts").HostImportGuard} */
+export function hostImportGuard() {
+  const hosts = ENTRY_POINTS.filter((entry) => entry.runtime === "host");
+  const specifiers = hosts.map((entry) => escapeRegExp(publicSpecifier(entry))).join("|");
+  const relatives = hosts.map((entry) => escapeRegExp(entry.srcDir)).join("|");
+  return {
+    specifier: new RegExp(`^(?:${specifiers})(?:\\/|$)`),
+    relative: new RegExp(`^(?:${relatives})(?:\\/|$)`),
+  };
+}
