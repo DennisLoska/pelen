@@ -27,7 +27,8 @@ interface AiSettingsFeatureCommonOptions {
    */
   quickPicks?: readonly AiQuickPick[];
   /**
-   * The pinned route used when no Model Override is set (also pinned on router-mode chat).
+   * The route AI Settings reports as the default when no Model Override is set. Never pinned on
+   * chat turns: without an explicit Model Override chat keeps the Router's fallback ladder.
    * @default undefined (the Router's own fallback ladder decides)
    */
   defaults?: AiModelOverride;
@@ -88,8 +89,9 @@ export type AiSettingsFeatureOptions<Ctx = undefined> =
  * Creates the AI settings Pelen Feature for the `settings` slot of `createPelenServer`. It mounts
  * `GET {basePath}/ai/settings` (snapshot), `PUT` (set the Model Override; JSON body up to 16 KiB,
  * declared and streamed) and `DELETE` (reset it). When the chat feature runs in router mode without
- * its own `route`, chat turns use the principal's Model Override (or `defaults` when none is set) as
- * their pinned route.
+ * its own `route` and resolves to the **same Router instance** as this feature, chat turns use the
+ * principal's explicit Model Override as their pinned route; with no override set (`defaults` are
+ * never pinned) or with a different chat Router, chat keeps the Router's fallback ladder.
  *
  * **Warning:** without `getOverride`/`setOverride` the override lives in one process-wide in-memory
  * slot shared by every user and request (single-tenant, lost on restart). For multi-user apps pass
@@ -178,7 +180,9 @@ export function aiSettingsFeature<Ctx = undefined>(
           },
         ],
         features: ["settings"],
-        settings: { getOverride: async (ctx) => (await getOverride(ctx as Ctx)) ?? opts.defaults ?? null },
+        // Share only the explicit Model Override: pinning `defaults` on chat would disable the
+        // Router's fallback ladder for every principal that never picked a model.
+        settings: { router, getOverride: async (ctx) => (await getOverride(ctx as Ctx)) ?? null },
       };
     },
   };

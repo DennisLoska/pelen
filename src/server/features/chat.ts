@@ -43,7 +43,10 @@ interface ChatFeatureCommonOptions {
 interface ChatFeatureEngineOptions<Ctx> extends ChatFeatureCommonOptions {
   /** The Chat Engine (from `createChatEngine`) serving chat turns and sessions. */
   engine: ChatEngine<Ctx>;
-  /** Not used in engine mode. */
+  /**
+   * Not used in engine mode.
+   * @default undefined
+   */
   router?: undefined;
 }
 
@@ -52,7 +55,10 @@ interface ChatFeatureEngineOptions<Ctx> extends ChatFeatureCommonOptions {
  * `createChatEngine` accepts except `router` and `onError`, which come from the feature/server).
  */
 type ChatFeatureRouterOptions<Ctx> = ChatFeatureCommonOptions & {
-  /** Not used in router mode. */
+  /**
+   * Not used in router mode.
+   * @default undefined
+   */
   engine?: undefined;
   /**
    * The Router for this feature; falls back to `createPelenServer({ router })`.
@@ -92,8 +98,11 @@ function positiveInteger(value: unknown, name: string): void {
  * Two modes:
  * - **Router mode** (default): the feature builds a Chat Engine from the options and the feature's or
  *   the server's `router`. Engine errors go to the server `onError` with `feature: "chat"`. When the
- *   AI settings feature is mounted and neither `route` nor `agent.route` is set, the route
- *   **defaults to the settings Model Override** (the pinned route a user picks in AI Settings).
+ *   AI settings feature is mounted on the **same Router instance**, and neither `route` nor
+ *   `agent.route` is set, chat pins the principal's explicit settings Model Override (the route a
+ *   user picks in AI Settings); with no override (settings `defaults` are never pinned) the Router's
+ *   fallback ladder decides. If chat and settings use different Routers there is no auto-pin: pass
+ *   your own `route` to pin.
  * - **Engine mode** (`{ engine }`): reuses your Chat Engine (for example one shared with tRPC). Its
  *   own `onError` keeps engine-internal errors; the server `onError` gets handler errors.
  *
@@ -148,8 +157,13 @@ export function chatFeature<Ctx = undefined>(
       throw new TypeError("chatFeature() needs a router: pass createPelenServer({ router }) or chatFeature({ router }).");
     }
     const settings = env.settings;
+    // Auto-pin only an explicit Model Override chosen against this same Router: an override for
+    // another Router's catalog could name a provider this Router does not have.
     const pinned =
-      route === undefined && engineOptions.agent?.route === undefined && settings !== undefined
+      route === undefined &&
+      engineOptions.agent?.route === undefined &&
+      settings !== undefined &&
+      settings.router === router
         ? async (ctx: Ctx) => (await settings.getOverride(ctx)) ?? undefined
         : route;
     return createChatEngine<Ctx>({

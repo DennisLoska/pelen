@@ -63,8 +63,12 @@ export interface MountEnv {
   ctxOf: (req: Request) => unknown;
   /** Reports an error to the server `onError` (throws swallowed). */
   report: (err: unknown, info: PelenErrorInfo<unknown>) => void;
-  /** Set by the settings feature (mounted first) so chat can pin the Model Override. */
-  settings?: { getOverride: (ctx: unknown) => MaybePromise<AiModelOverride | null> };
+  /**
+   * Set by the settings feature (mounted first) so chat can pin the Model Override: the Router the
+   * settings describe (chat only pins when it uses the same Router instance) and a reader for the
+   * principal's explicit Model Override (`null` when none; never the settings `defaults`).
+   */
+  settings?: { router: Router; getOverride: (ctx: unknown) => MaybePromise<AiModelOverride | null> };
 }
 
 /**

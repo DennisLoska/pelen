@@ -49,7 +49,9 @@ describe("feature factory validation", () => {
     expect((await pelen(new Request(url("/api/ai/settings")))).status).toBe(200);
   });
 
-  it("pins the settings defaults on router-mode chat when no override is set", async () => {
+  // Pinning `defaults` would disable the Router's fallback ladder for every principal that never
+  // picked a model, so chat pins only an explicit Model Override.
+  it("never pins the settings defaults on router-mode chat when no override is set", async () => {
     const { adapter, calls } = fakeAdapter([{ text: "ok", reasoning: "", toolCalls: [], finish: "stop" }]);
     const defaults = { provider: "offline", model: "offline-1" };
     const pelen = createPelenServer({
@@ -58,7 +60,7 @@ describe("feature factory validation", () => {
       chat: chatFeature({ streamAdapter: adapter }),
     });
     await (await pelen(chatPost())).text();
-    expect(calls[0]!.route).toEqual(defaults);
+    expect(calls[0]!.route).toBeUndefined();
   });
 
   it("mounts under a root Base Path", async () => {

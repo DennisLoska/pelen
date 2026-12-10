@@ -69,7 +69,7 @@ describe("feature mounting", () => {
       }),
       settings: mountFeature("settings", () => {
         order.push("settings");
-        return { routes: [], features: ["settings"], settings: { getOverride } };
+        return { routes: [], features: ["settings"], settings: { router: fakeRouter, getOverride } };
       }),
     });
     expect(order).toEqual(["settings", "chat"]);
