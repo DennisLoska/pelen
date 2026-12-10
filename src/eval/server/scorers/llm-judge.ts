@@ -16,6 +16,7 @@ import {
   type EvalScorerSpec,
   type EvalTargetOutput,
 } from "../../index.js";
+import type { ModelId } from "../../../ai/models.js";
 import { EvalEngineError } from "../errors.js";
 import { buildResult, clampUnit, isRecord, resolveThreshold } from "./helpers.js";
 import type { EvalJudgeRouter, EvalScorerContext, EvalScorerFn } from "./types.js";
@@ -43,7 +44,8 @@ export interface JudgeVerdict {
 
 export interface JudgeRouteConfig {
   provider?: string;
-  model?: string;
+  /** Judge model. Completes current Known Model IDs; any string is accepted. */
+  model?: ModelId;
 }
 
 export interface CreateLlmJudgeScorerOptions {
