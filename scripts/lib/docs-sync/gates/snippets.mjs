@@ -5,36 +5,74 @@ import { getDocsProgram } from "../api-model.mjs";
 import { DocsConfigError } from "../errors.mjs";
 
 /**
- * A `@ts-nocheck` / `@ts-ignore` / `@ts-expect-error` directive comment (it would hide drift from the
- * Snippet Check). Matches every form TypeScript honors: line comments (`// @ts-ignore`), block and
- * JSDoc comments (`/* @ts-nocheck`, `/** @ts-ignore`) and block continuation lines (` * @ts-ignore`).
+ * A `@ts-nocheck` / `@ts-ignore` / `@ts-expect-error` directive (it would hide drift from the Snippet
+ * Check), tested against each line of a comment that TypeScript's parser found: the directive must
+ * open the line, after optional comment markers (`//`, `/*`, `*`) and whitespace. That covers line,
+ * block and JSDoc comments, ` * ` continuation lines and bare continuation lines (a block comment
+ * whose next line starts with `@ts-ignore`). Text in strings, template literals and mid-sentence
+ * comments is not a directive.
  */
-const SUPPRESSION = /(?:\/\/+|\/\*+|^\s*\*+)\s*(@ts-(?:nocheck|ignore|expect-error))\b/g;
+const SUPPRESSION = /^\s*(?:\/\/+|\/\*+|\*+)?\s*(@ts-(?:nocheck|ignore|expect-error))\b/;
+
+/**
+ * Every comment range in `sf`, found as leading and trailing trivia of each token the parser produced.
+ * @param {ts.SourceFile} sf
+ * @returns {ts.CommentRange[]}
+ */
+function commentRanges(sf) {
+  const text = sf.getFullText();
+  /** @type {Map<number, ts.CommentRange>} */ const byPos = new Map();
+  /** @param {ts.CommentRange[] | undefined} ranges */
+  const add = (ranges) => {
+    for (const r of ranges ?? []) byPos.set(r.pos, r);
+  };
+  /** @param {ts.Node} node */
+  const visit = (node) => {
+    // JSDoc nodes sit inside a comment that the enclosing token's trivia already covers.
+    if (node.kind >= ts.SyntaxKind.FirstJSDocNode && node.kind <= ts.SyntaxKind.LastJSDocNode) return;
+    add(ts.getLeadingCommentRanges(text, node.pos));
+    add(ts.getTrailingCommentRanges(text, node.end));
+    for (const child of node.getChildren(sf)) visit(child);
+  };
+  visit(sf);
+  return [...byPos.values()].sort((a, b) => a.pos - b.pos);
+}
 
 /**
  * `SNIPPET_SUPPRESSED` errors for TypeScript suppression comments inside checked snippets.
  * @param {import("../index.d.mts").SnippetChain} chain
+ * @param {ts.SourceFile} sf
  * @returns {import("../index.d.mts").DocsFinding[]}
  */
-function suppressions(chain) {
+function suppressions(chain, sf) {
   /** @type {import("../index.d.mts").DocsFinding[]} */ const out = [];
-  for (const { snippet } of chain.segments) {
-    snippet.code.split("\n").forEach((text, i) => {
-      for (const m of text.matchAll(SUPPRESSION)) {
+  const text = sf.getFullText();
+  for (const range of commentRanges(sf)) {
+    let lineStart = range.pos;
+    for (const commentLine of text.slice(range.pos, range.end).split("\n")) {
+      const m = SUPPRESSION.exec(commentLine);
+      if (m?.[1]) {
+        const directive = m[1];
+        const { line, character } = sf.getLineAndCharacterOfPosition(lineStart + m[0].length - directive.length);
+        const seg =
+          chain.segments.find((s) => line >= s.startLine && line < s.startLine + s.lineCount) ??
+          /** @type {import("../index.d.mts").SnippetSegment} */ (chain.segments[chain.segments.length - 1]);
+        const { snippet } = seg;
         out.push({
           gate: "snippets",
           severity: "error",
           code: "SNIPPET_SUPPRESSED",
           file: snippet.docPath,
-          line: snippet.line + (snippet.standalone ? 0 : i),
-          ...(snippet.standalone ? {} : { column: (m.index ?? 0) + 1 + snippet.indent }),
-          message: `\`${m[1]}\` in a checked snippet hides type errors from the Snippet Check.`,
+          line: snippet.line + (snippet.standalone ? 0 : line - seg.startLine),
+          ...(snippet.standalone ? {} : { column: character + 1 + snippet.indent }),
+          message: `\`${directive}\` in a checked snippet hides type errors from the Snippet Check.`,
           fix: snippet.standalone
-            ? `remove \`${m[1]}\` from the components.json usage and fix the usage so it compiles against the public API.`
-            : `remove \`${m[1]}\` and fix the snippet, or mark the fence \`${chain.lang} no-check: <reason>\` if it is intentionally partial.`,
+            ? `remove \`${directive}\` from the components.json usage and fix the usage so it compiles against the public API.`
+            : `remove \`${directive}\` and fix the snippet, or mark the fence \`${chain.lang} no-check: <reason>\` if it is intentionally partial.`,
         });
       }
-    });
+      lineStart += commentLine.length + 1;
+    }
   }
   return out;
 }
@@ -54,7 +92,7 @@ export const snippetsGate = {
     for (const chain of chains) {
       const sf = program.getSourceFile(resolve(ctx.repoRoot, chain.fileName));
       if (!sf) throw new DocsConfigError(`snippet program lost ${chain.fileName}`);
-      findings.push(...suppressions(chain));
+      findings.push(...suppressions(chain, sf));
       for (const d of [...program.getSyntacticDiagnostics(sf), ...program.getSemanticDiagnostics(sf)]) findings.push(toFinding(chain, sf, d));
     }
     return findings;

@@ -79,7 +79,7 @@ export const DOCS_SYNC_CONFIG = Object.freeze({
     },
     {
       id: "themes",
-      pattern: /\b(\d+) (?:built-in )?themes\b/gi,
+      pattern: /\b(\d+) (?:built-in )?(?:themes|palettes)\b/gi,
       mode: "exact",
       required: true,
       describe: "THEME_IDS.length in @pelen/kit/themes",
@@ -103,13 +103,16 @@ export const DOCS_SYNC_CONFIG = Object.freeze({
     },
     {
       id: "ui-components",
-      pattern: /\b(\d+)\+ (?:UI |accessible )?components\b/gi,
+      pattern: /\b(\d+)\+ (?:UI |accessible )?(?:SolidJS )?components\b/gi,
       mode: "atLeast",
       required: true,
       describe: "the number of site/content/components.json entries",
       value: async (ctx) => /** @type {unknown[]} */ (JSON.parse(ctx.fs.read("site/content/components.json"))).length,
     },
   ],
+  // Published text outside the Docs Corpus: the pelen.dev home page cards, the site's meta
+  // description, and the llms.txt header that site-docs.mjs writes.
+  claimFiles: ["site/src/routes/home.tsx", "site/index.html", "scripts/lib/site-docs.mjs"],
   exports: { enforceTypes: false },
   coverage: [
     {

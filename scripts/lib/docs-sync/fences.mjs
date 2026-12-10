@@ -97,17 +97,21 @@ const FIXES = Object.freeze({
 /** Repeated-letter typos of a checked language (`tsss`, `tsxx`, `jss`, ...), matched lowercase. */
 const REPEATED_LETTER_TYPO = /^(?:t+s+|j+s+)x*$/;
 
+/** Long language ids of the checked languages (VS Code's `typescriptreact`/`javascriptreact` included), matched lowercase. */
+const LONG_NAMES = new Set(["typescript", "javascript", "typescriptreact", "javascriptreact"]);
+
 /**
  * A fence language that looks like TypeScript/JavaScript but is not exactly a checked language:
- * `typescript`/`javascript` in any case, case variants of `ts`/`tsx`/`js`/`jsx` (`TS`, `Tsx`), those
- * names with a comma or brace suffix (`ts,ignore`, `tsx{1,3}`), and repeated-letter typos (`tsss`, `jss`).
+ * `typescript`/`javascript`/`typescriptreact`/`javascriptreact` in any case, case variants of
+ * `ts`/`tsx`/`js`/`jsx` (`TS`, `Tsx`), those names with a comma, brace, colon or hyphen suffix
+ * (`ts,ignore`, `tsx{1,3}`, `ts:app.ts`, `ts-nocheck`), and repeated-letter typos (`tsss`, `jss`).
  * Real languages that merely share a prefix (`tsv`, `tsql`, `jsp`, `jsdoc`, `json`, ...) are not lookalikes.
  * @param {string} lang
  */
 const isCheckedLookalike = (lang) => {
   if (CHECKED_LANGS.has(lang)) return false;
-  const name = (lang.split(/[,{]/)[0] ?? "").toLowerCase();
-  return name === "typescript" || name === "javascript" || CHECKED_LANGS.has(name) || REPEATED_LETTER_TYPO.test(name);
+  const name = (lang.split(/[,{:-]/)[0] ?? "").toLowerCase();
+  return LONG_NAMES.has(name) || CHECKED_LANGS.has(name) || REPEATED_LETTER_TYPO.test(name);
 };
 
 /**

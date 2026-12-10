@@ -68,7 +68,8 @@ export function baselineLine(lines, anchor, name) {
 
 /**
  * Docs Drift Gate `exports-documented` (ratchet): every public value export is mentioned in the
- * documentation or listed in the shrink-only Docs Baseline; type-only exports produce notices until
+ * documentation or listed in the Docs Baseline (the tool only prunes it; additions are deliberate hand
+ * edits justified in the PR); type-only exports produce notices until
  * `config.exports.enforceTypes` is on (#83). Baselined names that are now documented or no longer
  * exported are `BASELINE_STALE`.
  * @type {import("../index.d.mts").Gate}
