@@ -34,4 +34,27 @@ describe("Runtimes docs matrix", () => {
     }
     expect(doc).not.toContain("nodejs_compat");
   });
+
+  const block = (heading: string): string => doc.slice(doc.indexOf(heading)).match(/```ts\n([\s\S]*?)```/)![1]!;
+
+  it("keeps the Workers session store at module scope so follow-up turns find their session", () => {
+    const worker = block("### Cloudflare Workers");
+    const handlerBody = worker.slice(worker.indexOf("export default"));
+    expect(worker.slice(0, worker.indexOf("export default"))).toContain("memorySessionStore()");
+    expect(handlerBody).not.toContain("memorySessionStore(");
+    expect(doc).toContain("durable `ChatSessionStore`");
+  });
+
+  it("caps the Node request body and forwards client disconnects as an abort signal", () => {
+    const node = block("### Node");
+    for (const needle of ["MAX_BODY_BYTES = 1_000_000", "writeHead(413", "new AbortController()", "signal: abort.signal"]) {
+      expect(node, needle).toContain(needle);
+    }
+  });
+
+  it("scopes the auth hint to pinned requests and documents Deno sampler permissions", () => {
+    expect(doc).toContain("routes_exhausted");
+    expect(doc).not.toContain("the auth error's `hint` names the `--allow-env=` flag");
+    for (const flag of ["`--allow-sys`", "`--allow-run --allow-env`", "`--allow-all`"]) expect(doc, flag).toContain(flag);
+  });
 });

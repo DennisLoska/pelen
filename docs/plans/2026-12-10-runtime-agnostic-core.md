@@ -3044,19 +3044,34 @@ import { createServer } from "node:http";
 import { openai, pelen } from "@pelen/kit/ai";
 import { createChatHandler, memorySessionStore } from "@pelen/kit/chat/server";
 
+const MAX_BODY_BYTES = 1_000_000; // createChatHandler's default limits.maxBodyBytes
+
 const handleChat = createChatHandler({
   router: pelen().use(openai({ defaultModel: "gpt-4o-mini" })).build(),
   store: memorySessionStore(),
 });
 
 createServer(async (req, res) => {
-  const chunks: Uint8Array[] = [];
-  for await (const chunk of req) chunks.push(chunk as Uint8Array);
+  const abort = new AbortController();
+  res.on("close", () => {
+    if (!res.writableFinished) abort.abort(); // client left: cancel the model call
+  });
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req as AsyncIterable<Buffer>) {
+    size += chunk.length;
+    if (size > MAX_BODY_BYTES) {
+      res.writeHead(413, { connection: "close" }).end();
+      return; // leaving the loop stops reading the body
+    }
+    chunks.push(chunk);
+  }
   const response = await handleChat(
     new Request(`http://localhost${req.url}`, {
       method: req.method,
       headers: req.headers as Record<string, string>,
-      body: req.method === "POST" ? new Blob(chunks) : undefined,
+      body: req.method === "POST" ? Buffer.concat(chunks) : undefined,
+      signal: abort.signal,
     }),
   );
   res.writeHead(response.status, Object.fromEntries(response.headers));
@@ -3085,7 +3100,7 @@ const handleChat = createChatHandler({ router: pelen().use(openai({ defaultModel
 Deno.serve({ port: 3000 }, handleChat);
 ```
 
-Run with `deno run --allow-net --allow-env=OPENAI_API_KEY server.ts`. Without env permission, keys read as missing and the auth error names the `--allow-env=` flag.
+Run with `deno run --allow-net --allow-env=OPENAI_API_KEY server.ts`. Without env permission, keys read as missing: a pinned request fails with an `auth` error whose `hint` names `--allow-env=OPENAI_API_KEY`, while an unpinned one, such as this handler's default route, fails with `routes_exhausted` and no `hint`.
 
 ### Cloudflare Workers
 
@@ -3093,15 +3108,18 @@ Run with `deno run --allow-net --allow-env=OPENAI_API_KEY server.ts`. Without en
 import { openai, pelen } from "@pelen/kit/ai";
 import { createChatHandler, memorySessionStore } from "@pelen/kit/chat/server";
 
+// Module scope, so follow-up turns served by this isolate find their session.
+const store = memorySessionStore();
+
 export default {
   fetch(request: Request, env: Record<string, unknown>): Promise<Response> {
     const router = pelen({ env, providers: [openai({ defaultModel: "gpt-4o-mini" })] });
-    return createChatHandler({ router, store: memorySessionStore() })(request);
+    return createChatHandler({ router, store })(request);
   },
 };
 ```
 
-No compatibility flags are required. Use `memoryCooldownStore()` or a KV/D1-backed `CooldownStore`.
+The session store must outlive a single request: a store created inside `fetch` is empty on the next turn, which then fails with `404 Chat session not found`. Memory is not shared across isolates and is lost when one is evicted, so production Workers need a durable `ChatSessionStore` (for example on KV, D1 or a Durable Object). No compatibility flags are required. Use `memoryCooldownStore()` or a KV/D1-backed `CooldownStore`.
 
 ### Vercel Edge
 

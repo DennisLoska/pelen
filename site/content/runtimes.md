@@ -47,7 +47,7 @@ const fromVault: CredentialSource = async ({ env }) => readEnv("VAULT_OPENAI_KEY
 const router = pelen().use(openai({ defaultModel: "gpt-4o-mini", credentialSource: fromVault })).build();
 ```
 
-When no key is found, the auth error carries a `PelenError.hint` naming what was checked, without ever including secret values.
+When no key is found, a pinned request (one that names a `provider` or `model`, or sets `fallback: false`) fails with an `auth` `PelenError` whose `hint` names what was checked, without ever including secret values. An unpinned request skips the unconfigured provider and, once no route is left, fails with a `RoutesExhaustedError` (`code: "routes_exhausted"`, no `hint`) whose `attempts` record the route as skipped with reason `"unconfigured"`.
 
 ## Servers
 
@@ -60,19 +60,34 @@ import { createServer } from "node:http";
 import { openai, pelen } from "@pelen/kit/ai";
 import { createChatHandler, memorySessionStore } from "@pelen/kit/chat/server";
 
+const MAX_BODY_BYTES = 1_000_000; // createChatHandler's default limits.maxBodyBytes
+
 const handleChat = createChatHandler({
   router: pelen().use(openai({ defaultModel: "gpt-4o-mini" })).build(),
   store: memorySessionStore(),
 });
 
 createServer(async (req, res) => {
+  const abort = new AbortController();
+  res.on("close", () => {
+    if (!res.writableFinished) abort.abort(); // client left: cancel the model call
+  });
   const chunks: Buffer[] = [];
-  for await (const chunk of req) chunks.push(chunk as Buffer);
+  let size = 0;
+  for await (const chunk of req as AsyncIterable<Buffer>) {
+    size += chunk.length;
+    if (size > MAX_BODY_BYTES) {
+      res.writeHead(413, { connection: "close" }).end();
+      return; // leaving the loop stops reading the body
+    }
+    chunks.push(chunk);
+  }
   const response = await handleChat(
     new Request(`http://localhost${req.url}`, {
       method: req.method,
       headers: req.headers as Record<string, string>,
       body: req.method === "POST" ? Buffer.concat(chunks) : undefined,
+      signal: abort.signal,
     }),
   );
   res.writeHead(response.status, Object.fromEntries(response.headers));
@@ -101,7 +116,7 @@ const handleChat = createChatHandler({ router: pelen().use(openai({ defaultModel
 Deno.serve({ port: 3000 }, handleChat);
 ```
 
-Run with `deno run --allow-net --allow-env=OPENAI_API_KEY server.ts`. Without env permission, keys read as missing and the auth error's `hint` names the `--allow-env=` flag.
+Run with `deno run --allow-net --allow-env=OPENAI_API_KEY server.ts`. Without env permission, keys read as missing: a pinned request fails with an `auth` error whose `hint` names `--allow-env=OPENAI_API_KEY`, while an unpinned one, such as this handler's default route, fails with `routes_exhausted` and no `hint`.
 
 ### Cloudflare Workers
 
@@ -109,15 +124,18 @@ Run with `deno run --allow-net --allow-env=OPENAI_API_KEY server.ts`. Without en
 import { openai, pelen } from "@pelen/kit/ai";
 import { createChatHandler, memorySessionStore } from "@pelen/kit/chat/server";
 
+// Module scope, so follow-up turns served by this isolate find their session.
+const store = memorySessionStore();
+
 export default {
   fetch(request: Request, env: Record<string, unknown>): Promise<Response> {
     const router = pelen({ env, providers: [openai({ defaultModel: "gpt-4o-mini" })] });
-    return createChatHandler({ router, store: memorySessionStore() })(request);
+    return createChatHandler({ router, store })(request);
   },
 };
 ```
 
-No compatibility flags are required. Set the key with `wrangler secret put OPENAI_API_KEY`; it arrives on the `env` bindings object. Use `memoryCooldownStore()` or a KV/D1-backed `CooldownStore`.
+The session store must outlive a single request: a store created inside `fetch` is empty on the next turn, which then fails with `404 Chat session not found`. Memory is not shared across isolates and is lost when one is evicted, so production Workers need a durable `ChatSessionStore` (for example on KV, D1 or a Durable Object). No compatibility flags are required. Set the key with `wrangler secret put OPENAI_API_KEY`; it arrives on the `env` bindings object. Use `memoryCooldownStore()` or a KV/D1-backed `CooldownStore`.
 
 ### Vercel Edge
 
@@ -150,7 +168,11 @@ const router = pelen()
 const handleSystem = createSystemHandler({ sampler: createNativeSystemSampler() });
 ```
 
-On Deno, Host Entry Points need the matching permissions, for example `--allow-read --allow-write --allow-env` for `fileCooldownStore()` and `--allow-read --allow-env=HOME,USERPROFILE` for the default `openCodeAuthFile()` path.
+On Deno, Host Entry Points need the matching permissions, for example `--allow-read --allow-write --allow-env` for `fileCooldownStore()` and `--allow-read --allow-env=HOME,USERPROFILE` for the default `openCodeAuthFile()` path. The native sampler needs:
+
+- `--allow-sys` always: without it, `sample()` rejects with `NotCapable` on `cpus`.
+- `--allow-run --allow-env` for metrics read from subprocesses: GPUs (`nvidia-smi`, `rocm-smi`) on every platform, and on macOS also memory, swap and disks (`sysctl`, `vm_stat`, `iostat`, `df`). Without them those probes are skipped: `gpus` and macOS `disks` are empty and macOS memory falls back to `node:os` figures.
+- `--allow-all` for the full Linux reader: current Deno releases allow reading `/proc` and `/sys` only under `--allow-all`, so with narrower flags Linux falls back to `node:os` CPU and memory figures, without disks, swap, cache or temperatures.
 
 `createSystemSampler()` in `@pelen/kit/system/server` is Web-standard and requires an explicit `probe`; on edge Runtimes, pass your own `SystemProbe`.
 
