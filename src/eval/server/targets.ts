@@ -24,6 +24,7 @@ import {
   type EvalTargetOutput,
   type EvalTargetToolCall,
 } from "../index.js";
+import { readTextCapped } from "./body.js";
 import { EvalEngineError } from "./errors.js";
 
 export interface EvalTargetContext {
@@ -322,61 +323,18 @@ function mapUpstreamHttpError(status: number): EvalEngineError {
   });
 }
 
-async function readResponseTextBounded(response: Response, maxBytes: number): Promise<string> {
-  const contentLengthHeader = response.headers?.get("content-length") ?? null;
-  if (contentLengthHeader !== null) {
-    const declaredBytes = Number(contentLengthHeader);
-    if (Number.isFinite(declaredBytes) && declaredBytes > maxBytes) {
-      await response.body?.cancel().catch(() => {});
-      throw new EvalEngineError({
+function readResponseTextBounded(response: Response, maxBytes: number): Promise<string> {
+  return readTextCapped(
+    response,
+    maxBytes,
+    () =>
+      new EvalEngineError({
         code: "payload_too_large",
         status: 413,
         message: `Target HTTP response exceeds maximum allowed size of ${maxBytes} bytes.`,
         retryable: false,
-      });
-    }
-  }
-
-  if (response.body && typeof response.body.getReader === "function") {
-    const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let totalBytes = 0;
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) {
-          break;
-        }
-        if (value) {
-          totalBytes += value.byteLength;
-          if (totalBytes > maxBytes) {
-            await reader.cancel().catch(() => {});
-            throw new EvalEngineError({
-              code: "payload_too_large",
-              status: 413,
-              message: `Target HTTP response exceeds maximum allowed size of ${maxBytes} bytes.`,
-              retryable: false,
-            });
-          }
-          chunks.push(value);
-        }
-      }
-    } finally {
-      reader.releaseLock();
-    }
-    return Buffer.concat(chunks, totalBytes).toString("utf8");
-  }
-
-  const text = await response.text();
-  if (Buffer.byteLength(text, "utf8") > maxBytes) {
-    throw new EvalEngineError({
-      code: "payload_too_large",
-      status: 413,
-      message: `Target HTTP response exceeds maximum allowed size of ${maxBytes} bytes.`,
-      retryable: false,
-    });
-  }
-  return text;
+      }),
+  );
 }
 
 /**

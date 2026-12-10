@@ -155,15 +155,11 @@ const violationKey = (violation: Violation): string => `${violation.file} ${viol
  * T3–T8 delete their lines; T9 deletes the ledger.
  */
 const KNOWN_VIOLATIONS: readonly string[] = [
-  "src/eval/server/engine.ts builtin node:crypto", // T6
-  "src/eval/server/http.ts global Buffer", // T6
   "src/eval/server/stores/file.ts builtin node:crypto", // T7
   "src/eval/server/stores/file.ts builtin node:fs/promises", // T7
   "src/eval/server/stores/file.ts builtin node:path", // T7
   "src/eval/server/stores/file.ts global Buffer", // T7
   "src/eval/server/stores/file.ts global process", // T7
-  "src/eval/server/stores/helpers.ts builtin node:crypto", // T6
-  "src/eval/server/targets.ts global Buffer", // T6
   "src/system/server/gpu.ts builtin node:child_process", // T8
   "src/system/server/linux.ts builtin node:fs/promises", // T8
   "src/system/server/linux.ts builtin node:os", // T8

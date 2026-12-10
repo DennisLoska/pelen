@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-
 import type { EvalCase, EvalCaseDraft, EvalModality } from "../../index.js";
 import type { EvalCaseListFilter } from "./types.js";
 
@@ -109,7 +107,7 @@ export function mergeUpsertedCases(
       existing = byId.get(draft.id);
     }
 
-    const id = existing?.id ?? draft.id ?? randomUUID();
+    const id = existing?.id ?? draft.id ?? globalThis.crypto.randomUUID();
     const externalId = draft.externalId ?? existing?.externalId;
     const nextCase: EvalCase = {
       id,
