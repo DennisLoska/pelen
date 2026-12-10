@@ -140,6 +140,41 @@ export interface RouterHooks {
   onEvent?(event: RouterEvent): void;
 }
 
+/**
+ * Time source for the Router.
+ *
+ * The Router reads `now()` for cooldown expiry (`Cooldown.until`), cooldown liveness, protected
+ * local cooldown memory, `router.status()` cooldown filtering and usage timestamps, and awaits
+ * `sleep()` (when present) for retry backoff. Deadlines and timeouts stay on real monotonic time.
+ *
+ * @example
+ * ```ts
+ * let current = Date.UTC(2026, 0, 1);
+ * const clock: Clock = {
+ *   now: () => current,
+ *   async sleep(ms) {
+ *     current += ms;
+ *   },
+ * };
+ * const router = createRouter({ providers, clock });
+ * ```
+ */
+export interface Clock {
+  /**
+   * Current wall-clock time.
+   * @returns Unix epoch milliseconds.
+   */
+  now(): number;
+  /**
+   * Resolves after `ms` milliseconds, or as soon as `signal` aborts (it never rejects on abort).
+   * Used only for retry backoff; when omitted the Router waits with `setTimeout`.
+   * @param ms - Backoff delay in milliseconds (always greater than zero).
+   * @param signal - Aborts when the request deadline expires or the caller cancels.
+   * @returns A promise that resolves once the delay elapsed or `signal` aborted.
+   */
+  sleep?(ms: number, signal: AbortSignal): Promise<void>;
+}
+
 export interface RoutingPolicy {
   fallbackOn: readonly ErrorCode[];
   cooldownOn: readonly ErrorCode[];
@@ -218,6 +253,11 @@ export interface RouterConfig {
   timeoutMs?: number;
   headers?: HeadersInit;
   hooks?: RouterHooks;
+  /**
+   * Time source for cooldowns, status filtering, usage timestamps and retry backoff.
+   * @default the system clock (`Date.now()` and `setTimeout`)
+   */
+  clock?: Clock;
 }
 
 export interface RouterBuilder {
@@ -231,6 +271,24 @@ export interface RouterBuilder {
   timeout(ms: number): RouterBuilder;
   headers(headers: HeadersInit): RouterBuilder;
   hooks(hooks: RouterHooks): RouterBuilder;
+  /**
+   * Sets the Router's time source (see `RouterConfig.clock`).
+   * @param clock - Time source for cooldowns, status filtering, usage timestamps and retry backoff.
+   * @returns The same builder, for chaining.
+   * @throws {PelenError} `configuration` from `build()` when `clock.now` is not a function or
+   * `clock.sleep` is present but not a function.
+   * @example
+   * ```ts
+   * let current = Date.UTC(2026, 0, 1);
+   * const now = (): number => current;
+   * const router = pelen()
+   *   .use(custom({ id: "local", defaultModel: "m", transport }))
+   *   .cooldowns(memoryCooldownStore({ now }))
+   *   .clock({ now })
+   *   .build();
+   * ```
+   */
+  clock(clock: Clock): RouterBuilder;
   build(): Router;
 }
 

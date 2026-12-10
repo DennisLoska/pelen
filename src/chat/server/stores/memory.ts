@@ -13,6 +13,11 @@ export interface MemorySessionStoreOptions<Ctx> {
   idFactory?: () => string;
   /** Maximum sessions kept per principal; least recently updated sessions are evicted. Default 100. */
   maxSessions?: number;
+  /**
+   * Time source for `updatedAt`, in Unix epoch milliseconds.
+   * @default Date.now
+   */
+  now?: () => number;
 }
 
 interface MemorySession {
@@ -83,12 +88,25 @@ function title(messages: readonly StoredChatMessage[]): string {
   return text.length > TITLE_MAX_CHARS ? `${text.slice(0, TITLE_MAX_CHARS - 1)}…` : text;
 }
 
-/** In-memory, principal-scoped Chat Session Store with per-principal LRU eviction. */
+/**
+ * In-memory, principal-scoped Chat Session Store with per-principal LRU eviction.
+ * @param opts - Principal mapping, id factory, eviction limit and time source.
+ * @returns A new in-memory Chat Session Store.
+ * @example
+ * ```ts
+ * let current = Date.UTC(2026, 0, 1);
+ * const sessions = memorySessionStore<{ userId: string }>({
+ *   principal: (ctx) => ctx.userId,
+ *   now: () => current,
+ * });
+ * ```
+ */
 export function memorySessionStore<Ctx = undefined>(
   opts: MemorySessionStoreOptions<Ctx> = {},
 ): ChatSessionStore<Ctx> {
   const principalOf: (ctx: Ctx) => PrincipalKey = opts.principal ?? defaultPrincipal;
   const newId = opts.idFactory ?? defaultId;
+  const now = opts.now ?? Date.now;
   const maxSessions = Math.max(1, Math.floor(opts.maxSessions ?? DEFAULT_MAX_SESSIONS));
   const principals = new Map<PrincipalKey, Map<string, MemorySession>>();
   const deleteListeners = new Set<MemorySessionDeleteListener>();
@@ -118,7 +136,7 @@ export function memorySessionStore<Ctx = undefined>(
     evictIfNeeded(sessions, maxSessions - 1);
     sessions.set(id, {
       messages: [],
-      updatedAt: Date.now(),
+      updatedAt: now(),
       pins: 0,
       ...(init?.title !== undefined ? { title: init.title } : {}),
     });
@@ -130,7 +148,7 @@ export function memorySessionStore<Ctx = undefined>(
   }
 
   function touch(sessions: Map<string, MemorySession>, id: string, session: MemorySession): void {
-    session.updatedAt = Date.now();
+    session.updatedAt = now();
     sessions.delete(id);
     sessions.set(id, session);
   }
