@@ -29,6 +29,18 @@ export type {
 } from "./provider.js";
 
 // Section: Attempt Trace and assertions (Task 3)
+export { attemptRecorder, collectStream, traceRouter } from "./trace.js";
+export type {
+  AttemptRecord,
+  AttemptRecorder,
+  AttemptRecorderOptions,
+  CallTrace,
+  CollectedStream,
+  SkipReason,
+  TracedMethod,
+} from "./trace.js";
+export { expectRoutes, formatTrace } from "./assert.js";
+export type { CooldownExpectation, NegatedRouteAssertions, RouteAssertions, RouteMatcher, TraceSource } from "./assert.js";
 
 // Section: Seam fakes (Task 4)
 
