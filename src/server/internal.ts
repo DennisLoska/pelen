@@ -19,6 +19,9 @@ export const MOUNT: unique symbol = Symbol("pelen.server.mount");
 /** @internal Marks a Custom Route (`chatRoute`) that requires the chat protocol header gate. */
 export const CHAT_PROTOCOL_GATE: unique symbol = Symbol("pelen.server.chatProtocolGate");
 
+/** @internal The media types of a JSON-only body gate, shared by every feature. */
+export const JSON_ONLY: readonly string[] = Object.freeze(["application/json"]);
+
 /**
  * A route contributed by a Pelen Feature, before the composer compiles its pattern.
  *

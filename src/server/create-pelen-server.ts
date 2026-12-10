@@ -221,28 +221,22 @@ function manifestPath(basePath: string, pattern: string): string {
  *
  * @example
  * ```ts
- * import { createPelenServer, type PelenRoute } from "@pelen/kit/server";
+ * // server.ts: one Pelen Server, any runtime.
+ * import { anthropic, pelen as createRouter } from "@pelen/kit/ai";
+ * import { aiSettingsFeature, chatFeature, createPelenServer } from "@pelen/kit/server";
  *
- * type User = { userId: string };
- *
- * const whoami: PelenRoute<User> = {
- *   method: "GET",
- *   path: "/whoami",
- *   handler: (_req, { ctx }) => Response.json({ userId: ctx?.userId }),
- * };
- *
- * export const pelen = createPelenServer<User>({
- *   authorize: (req) => {
- *     const userId = req.headers.get("x-user-id");
- *     return userId === null ? null : { userId };
- *   },
- *   onError: (err, info) => console.error(`[pelen:${info.feature}]`, err),
- *   routes: [whoami],
+ * // ANTHROPIC_API_KEY is read from the server environment at request time.
+ * export const pelen = createPelenServer({
+ *   router: createRouter({ providers: [anthropic({ defaultModel: "claude-sonnet-5-5" })] }),
+ *   chat: chatFeature(),
+ *   settings: aiSettingsFeature(),
  * });
  *
- * // Bun: Bun.serve({ port: 3000, fetch: pelen });
+ * export default pelen; // Bun, Cloudflare Workers
+ * // Bun:  Bun.serve({ port: 3000, fetch: pelen });
  * // Deno: Deno.serve({ port: 3000 }, pelen.fetch);
  * // Node: serve({ fetch: pelen.fetch, port: 3000 }) from "@hono/node-server"
+ * // Hono: app.all("/api/*", (c) => pelen(c.req.raw));
  * ```
  */
 export function createPelenServer<Ctx = undefined>(options?: PelenServerOptions<Ctx>): PelenServer {
