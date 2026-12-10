@@ -525,25 +525,10 @@ describe("release and documentation workflows", () => {
     ).toBeGreaterThan(publishIdx);
   });
 
-  it("documents every public entry point and the pelen setup path", () => {
+  it("documents the pelen setup path (Entry Points are checked by docs:check)", () => {
     const readme = readRepoFile("README.md");
 
     includesAll(readme, [
-      "@pelen/kit/ai",
-      "@pelen/kit/themes",
-      "@pelen/kit/themes/themes.css",
-      "@pelen/kit/themes/tailwind.css",
-      "@pelen/kit/chat",
-      "@pelen/kit/chat/server",
-      "@pelen/kit/system",
-      "@pelen/kit/system/server",
-      "@pelen/kit/eval",
-      "@pelen/kit/eval/server",
-      "@pelen/kit/rpc",
-      "@pelen/kit/rpc/server",
-      "@pelen/kit/ui",
-      "@pelen/kit/ui/tailwind.css",
-      "@pelen/kit/skills",
       "pelen-eval",
       "createEvalTrpcRouter",
       "<EvalLab>",
