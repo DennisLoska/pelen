@@ -4,6 +4,7 @@ import { PelenAssertionError } from "./errors.js";
 import {
   cooldownDurations,
   isSyntheticTrace,
+  overlappingCalls,
   syntheticTrace,
   traceOf,
   type AttemptRecord,
@@ -68,7 +69,8 @@ export interface NegatedRouteAssertions {
    * @param providerOrKey - Provider id or quota-scope key.
    * @param expected - Optional reason and exact duration. @default undefined (any cooldown)
    * @returns The positive assertions.
-   * @throws {PelenAssertionError} When a matching cooldown exists.
+   * @throws {PelenAssertionError} When a matching cooldown exists, or the trace was built from an
+   * attempt list or untraced `RoutesExhaustedError` (those carry no cooldowns).
    */
   toHaveSetCooldown(providerOrKey: string, expected?: CooldownExpectation): RouteAssertions;
 }
@@ -124,18 +126,27 @@ export interface RouteAssertions {
    * @param providerOrKey - Provider id or quota-scope key.
    * @param expected - Optional reason and exact duration.
    * @returns These assertions.
-   * @throws {PelenAssertionError} When no matching cooldown exists.
+   * @throws {PelenAssertionError} When no matching cooldown exists, or the trace was built from an
+   * attempt list or untraced `RoutesExhaustedError` (those carry no cooldowns).
    */
   toHaveSetCooldown(providerOrKey: string, expected?: CooldownExpectation): RouteAssertions;
   /**
    * Asserts the call failed with `routes_exhausted`.
    * @returns These assertions.
-   * @throws {PelenAssertionError} Otherwise.
+   * @throws {PelenAssertionError} Otherwise, or when the source was a plain attempt array (it carries no call outcome).
    */
   toHaveExhaustedRoutes(): RouteAssertions;
 }
 
 const NO_TRACE = "no attempt trace recorded for this value; use createTestRouter() or traceRouter()";
+
+/** Where a resolved trace came from. */
+type TraceOrigin = "recorded" | "exhausted-error" | "attempt-list";
+
+interface ResolvedTrace {
+  readonly trace: CallTrace;
+  readonly origin: TraceOrigin;
+}
 
 interface ParsedMatcher {
   readonly provider: string;
@@ -214,29 +225,76 @@ export function formatTrace(trace: CallTrace): string {
   return lines.join("\n");
 }
 
-function resolveTrace(source: TraceSource): CallTrace {
-  const trace =
-    traceOf(source) ??
-    (source instanceof RoutesExhaustedError
-      ? syntheticTrace(source.attempts)
-      : Array.isArray(source)
-        ? syntheticTrace(source as readonly AttemptRecord[])
-        : undefined);
-  if (trace === undefined) {
+function lookupTrace(source: TraceSource): ResolvedTrace | undefined {
+  const recorded = traceOf(source);
+  if (recorded !== undefined) {
+    if (!isSyntheticTrace(recorded)) return { trace: recorded, origin: "recorded" };
+    return { trace: recorded, origin: recorded.error?.code === "routes_exhausted" ? "exhausted-error" : "attempt-list" };
+  }
+  if (source instanceof RoutesExhaustedError) {
+    const trace = syntheticTrace(source.attempts);
+    return trace === undefined ? undefined : { trace, origin: "exhausted-error" };
+  }
+  if (Array.isArray(source)) {
+    if (source.length === 0) {
+      throw new PelenAssertionError({
+        message:
+          "expectRoutes received an empty attempt list, so every matcher would pass or fail vacuously. " +
+          "Assert on the traced call's result instead, or check the list's length first.",
+        operator: "expectRoutes",
+        actual: source,
+        expected: "a non-empty attempt list",
+      });
+    }
+    const trace = syntheticTrace(source as readonly AttemptRecord[], { exhausted: false });
+    return trace === undefined ? undefined : { trace, origin: "attempt-list" };
+  }
+  return undefined;
+}
+
+function concurrencyMessage(trace: CallTrace): string {
+  const overlaps = overlappingCalls(trace);
+  const open = overlaps.filter((call) => call.status === "pending");
+  const label = (call: { readonly id: number; readonly method: string }): string => `#${call.id} ${call.method}`;
+  const listed = overlaps.map((call) => (call.status === "pending" ? `${label(call)} [still open]` : label(call)));
+  return (
+    `call #${trace.id} ${trace.method} overlapped other router calls${listed.length > 0 ? ` (${listed.join(", ")})` : ""}, ` +
+    "so its attempts cannot be attributed. " +
+    (open.length > 0
+      ? `A traced call stays open until it settles: drain ${open.map(label).join(", ")} (e.g. with collectStream) ` +
+        "or call return() on its iterator before starting the next call. "
+      : "") +
+    "Await router calls sequentially, or assert on scriptedProvider(...).calls or RoutesExhaustedError.attempts instead."
+  );
+}
+
+function resolveTrace(source: TraceSource): ResolvedTrace {
+  const resolved = lookupTrace(source);
+  if (resolved === undefined) {
     throw new PelenAssertionError({ message: NO_TRACE, operator: "expectRoutes", actual: source, expected: "a value returned or thrown by a traced Router" });
   }
+  const { trace } = resolved;
   if (trace.concurrent) {
     throw new PelenAssertionError({
-      message:
-        `call #${trace.id} ${trace.method} overlapped other router calls, so its attempts cannot be attributed. ` +
-        "Await router calls sequentially, or assert on scriptedProvider(...).calls or RoutesExhaustedError.attempts instead.",
+      message: concurrencyMessage(trace),
       operator: "expectRoutes",
       actual: "concurrent",
       expected: "sequential",
       trace,
     });
   }
-  return trace;
+  if (trace.status === "pending") {
+    throw new PelenAssertionError({
+      message:
+        `call #${trace.id} ${trace.method} is still pending, so its attempts are incomplete. ` +
+        "Consume the stream (e.g. collectStream) or await the call before asserting.",
+      operator: "expectRoutes",
+      actual: "pending",
+      expected: "a settled call",
+      trace,
+    });
+  }
+  return resolved;
 }
 
 /**
@@ -245,7 +303,8 @@ function resolveTrace(source: TraceSource): CallTrace {
  *
  * @param source - What to inspect (see {@link TraceSource}).
  * @returns Chainable route assertions.
- * @throws {PelenAssertionError} When no trace is known for `source`, or the call overlapped others.
+ * @throws {PelenAssertionError} When no trace is known for `source`, `source` is an empty attempt
+ * array, the call overlapped others, or the call is still pending (an unconsumed stream).
  * @example
  * ```ts
  * import { createTestRouter, expectRoutes, fail, reply, scriptedProvider } from "@pelen/kit/testing";
@@ -260,7 +319,7 @@ function resolveTrace(source: TraceSource): CallTrace {
  * ```
  */
 export function expectRoutes(source: TraceSource): RouteAssertions {
-  const trace = resolveTrace(source);
+  const { trace, origin } = resolveTrace(source);
   const reached = (): AttemptRecord[] => trace.attempts.filter((attempt) => attempt.outcome !== "skipped");
 
   const assert = (name: string, negated: boolean, check: Check): void => {
@@ -340,7 +399,18 @@ export function expectRoutes(source: TraceSource): RouteAssertions {
       actualText: success === undefined ? `no successful attempt (${trace.status})` : `success on ${routeLabel(success.route)}`,
     };
   };
-  const setCooldown = (providerOrKey: string, expected: CooldownExpectation = {}): Check => {
+  const unsupported = (operator: string, message: string, expected: unknown): never => {
+    throw new PelenAssertionError({ message: `${operator} failed: ${message}\n\n${formatTrace(trace)}`, operator, expected, actual: origin, trace });
+  };
+  const setCooldown = (providerOrKey: string, expected: CooldownExpectation = {}, negated = false): Check => {
+    if (origin !== "recorded") {
+      unsupported(
+        negated ? "not.toHaveSetCooldown" : "toHaveSetCooldown",
+        `${origin === "attempt-list" ? "an attempt list" : "a RoutesExhaustedError from an untraced Router"} carries no cooldowns; ` +
+          "build the Router with traceRouter() or createTestRouter() to assert on cooldowns",
+        { providerOrKey, ...expected },
+      );
+    }
     const durations = cooldownDurations(trace);
     const entries = trace.cooldowns.map((cooldown, index) => ({ cooldown, ms: durations[index] }));
     const actual = entries.map(({ cooldown, ms }) => `${cooldown.key} ${cooldown.reason} ${ms ?? "?"}ms`);
@@ -361,6 +431,13 @@ export function expectRoutes(source: TraceSource): RouteAssertions {
     };
   };
   const exhausted = (): Check => {
+    if (origin === "attempt-list") {
+      unsupported(
+        "toHaveExhaustedRoutes",
+        "an attempt list carries no call outcome; pass the thrown RoutesExhaustedError (or a traced call's result) instead",
+        "routes_exhausted",
+      );
+    }
     const actualText =
       trace.status === "succeeded" ? "call succeeded" : trace.status === "pending" ? "call pending" : `failed with ${trace.error?.code ?? "internal"}`;
     return {
@@ -390,7 +467,7 @@ export function expectRoutes(source: TraceSource): RouteAssertions {
       return positive;
     },
     toHaveSetCooldown(providerOrKey, expected) {
-      assert("toHaveSetCooldown", true, setCooldown(providerOrKey, expected));
+      assert("toHaveSetCooldown", true, setCooldown(providerOrKey, expected, true));
       return positive;
     },
   };

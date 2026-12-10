@@ -1,4 +1,4 @@
-import { PelenError } from "../ai/errors.js";
+import { PelenError, RoutesExhaustedError } from "../ai/errors.js";
 import type {
   AttemptFailure,
   CatalogOptions,
@@ -110,6 +110,7 @@ interface TraceState {
   status: CallTrace["status"];
   error?: { readonly code: ErrorCode };
   concurrent: boolean;
+  readonly overlaps: Set<TraceState>;
   pending?: { readonly route: Route; readonly attempt: number };
   view?: CallTrace;
 }
@@ -182,6 +183,7 @@ function newState(id: number, method: TracedMethod, startedAt: number, synthetic
     events: [],
     status: "pending",
     concurrent: false,
+    overlaps: new Set(),
   };
 }
 
@@ -228,7 +230,10 @@ function open(internals: RecorderInternals, method: TracedMethod): TraceState {
 function enter(internals: RecorderInternals, state: TraceState): void {
   internals.inFlight.add(state);
   if (internals.inFlight.size > 1) {
-    for (const entry of internals.inFlight) entry.concurrent = true;
+    for (const entry of internals.inFlight) {
+      entry.concurrent = true;
+      for (const other of internals.inFlight) if (other !== entry) entry.overlaps.add(other);
+    }
   }
 }
 
@@ -293,6 +298,31 @@ export function isSyntheticTrace(trace: CallTrace): boolean {
   return states.get(trace)?.synthetic ?? false;
 }
 
+/** A traced call that overlapped another, as reported by {@link overlappingCalls}. */
+export interface OverlappingCall {
+  /** Call id. */
+  readonly id: number;
+  /** Router method. */
+  readonly method: TracedMethod;
+  /** Current status; `pending` means the call (typically an undrained stream) is still open. */
+  readonly status: CallTrace["status"];
+}
+
+/**
+ * The calls that were in flight at the same time as `trace` (internal).
+ * @param trace - Call Trace.
+ * @returns Overlapping calls ordered by id; empty for synthetic or sequential traces.
+ */
+export function overlappingCalls(trace: CallTrace): readonly OverlappingCall[] {
+  const state = states.get(trace);
+  if (state === undefined) return [];
+  return Object.freeze(
+    [...state.overlaps]
+      .sort((a, b) => a.id - b.id)
+      .map((other) => Object.freeze({ id: other.id, method: other.method, status: other.status })),
+  );
+}
+
 /**
  * Cooldown durations (`until` minus the recorder time when the cooldown was set), parallel to `trace.cooldowns` (internal).
  * @param trace - Call Trace.
@@ -316,13 +346,27 @@ function isRoute(value: unknown): value is Route {
   );
 }
 
+/** Options for {@link syntheticTrace}. */
+export interface SyntheticTraceOptions {
+  /**
+   * Whether the list came from a `RoutesExhaustedError`, so a list without a success means the call
+   * failed with `routes_exhausted`. A plain array carries no call outcome, so its failure has no error code.
+   * @default true
+   */
+  readonly exhausted?: boolean;
+}
+
 /**
  * Builds a trace from `RoutesExhaustedError.attempts` or an `AttemptRecord` array (internal).
  * Failed entries without an attempt number are numbered sequentially.
  * @param entries - Attempt list.
+ * @param options - Whether the list is a `RoutesExhaustedError`'s attempts.
  * @returns A synthetic trace, or `undefined` when an entry is malformed.
  */
-export function syntheticTrace(entries: readonly (AttemptRecord | AttemptFailure)[]): CallTrace | undefined {
+export function syntheticTrace(
+  entries: readonly (AttemptRecord | AttemptFailure)[],
+  options: SyntheticTraceOptions = {},
+): CallTrace | undefined {
   const state = newState(0, "complete", 0, true);
   let counter = 0;
   for (const entry of entries as readonly unknown[]) {
@@ -344,7 +388,7 @@ export function syntheticTrace(entries: readonly (AttemptRecord | AttemptFailure
     state.status = "succeeded";
   } else {
     state.status = "failed";
-    state.error = Object.freeze({ code: "routes_exhausted" });
+    if (options.exhausted ?? true) state.error = Object.freeze({ code: "routes_exhausted" });
   }
   return viewOf(state);
 }
@@ -421,8 +465,30 @@ export function attemptRecorder(options: AttemptRecorderOptions = {}): AttemptRe
 
 /** Options for {@link instrumentRouter}. */
 export interface InstrumentOptions {
-  /** Script violations source; the first violation not present when the call started replaces the masked `internal` error it throws. @default undefined */
+  /**
+   * Script violations source. When a call throws an error the Router masked (an `internal`
+   * `PelenError`, or `routes_exhausted` with a failed `internal` attempt), the first violation that
+   * is new since the call started, not yet surfaced, and raised on one of those masked routes
+   * replaces the thrown error. Other errors are rethrown unchanged.
+   * @default undefined
+   */
   readonly violations?: () => readonly PelenScriptError[];
+}
+
+function sameRoute(a: Route, b: Route): boolean {
+  return a.provider === b.provider && a.model === b.model;
+}
+
+/** Routes whose failure the Router masked as `internal` in `error`, or `[]` when `error` is not masked. */
+function maskedRoutes(error: unknown, state: TraceState): readonly Route[] {
+  if (error instanceof RoutesExhaustedError) {
+    return error.attempts.flatMap((attempt) => (attempt.outcome === "failed" && attempt.code === "internal" ? [attempt.route] : []));
+  }
+  if (error instanceof PelenError && error.code === "internal") {
+    if (error.route !== undefined) return [error.route];
+    return state.attempts.flatMap((attempt) => (attempt.outcome === "failed" && attempt.code === "internal" ? [attempt.route] : []));
+  }
+  return [];
 }
 
 /**
@@ -435,14 +501,27 @@ export interface InstrumentOptions {
  */
 export function instrumentRouter(router: Router, recorder: AttemptRecorder, options: InstrumentOptions = {}): Router {
   const internals = internalsOf(recorder);
+  const surfaced = new WeakSet<PelenScriptError>();
   const snapshotViolations = (): ReadonlySet<PelenScriptError> => new Set(options.violations?.() ?? []);
-  const surface = (error: unknown, before: ReadonlySet<PelenScriptError>): unknown =>
-    options.violations?.().find((violation) => !before.has(violation)) ?? error;
+  const surface = (error: unknown, before: ReadonlySet<PelenScriptError>, state: TraceState): unknown => {
+    if (options.violations === undefined) return error;
+    const routes = maskedRoutes(error, state);
+    if (routes.length === 0) return error;
+    const violation = options.violations().find(
+      (candidate) =>
+        !before.has(candidate) &&
+        !surfaced.has(candidate) &&
+        routes.some((route) => (candidate.route !== undefined ? sameRoute(candidate.route, route) : candidate.providerId === route.provider)),
+    );
+    if (violation === undefined) return error;
+    surfaced.add(violation);
+    return violation;
+  };
   const rejectWith = (state: TraceState, error: unknown, before: ReadonlySet<PelenScriptError>): unknown => {
     failWith(internals, state, error);
     const view = viewOf(state);
     registerTrace(error, view);
-    const thrown = surface(error, before);
+    const thrown = surface(error, before, state);
     registerTrace(thrown, view);
     return thrown;
   };
@@ -487,9 +566,14 @@ export function instrumentRouter(router: Router, recorder: AttemptRecorder, opti
             }
           },
           async return(value?: unknown) {
-            if (state.status === "pending") failWith(internals, state, new PelenError("aborted"));
-            const result = await iterator.return?.(value);
-            return result ?? { done: true as const, value };
+            // Let the Router finish first (a pending next() settles before return() runs) so its
+            // remaining events stay attributed to this call; only then mark an unfinished call aborted.
+            try {
+              const result = await iterator.return?.(value);
+              return result ?? { done: true as const, value };
+            } finally {
+              if (state.status === "pending") failWith(internals, state, new PelenError("aborted"));
+            }
           },
         };
       },

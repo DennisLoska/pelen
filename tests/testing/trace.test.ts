@@ -1,17 +1,19 @@
 import { describe, expect, it } from "vitest";
 
-import { RoutesExhaustedError } from "../../src/ai/errors.js";
+import { PelenError, RoutesExhaustedError } from "../../src/ai/errors.js";
 import { createRouter } from "../../src/ai/router/router.js";
-import type { CompletionRequest, ProviderConfig, StructuredSchema } from "../../src/ai/types.js";
+import type { CompletionRequest, ProviderConfig, RoutingPolicy, StructuredSchema } from "../../src/ai/types.js";
 import { TEST_EPOCH_MS, testClock } from "../../src/testing/clock.js";
-import { PelenAssertionError } from "../../src/testing/errors.js";
+import { PelenAssertionError, PelenScriptError } from "../../src/testing/errors.js";
 import { fail, reply } from "../../src/testing/outcomes.js";
 import { scriptedProvider } from "../../src/testing/provider.js";
 import {
   attemptRecorder,
   collectStream,
   cooldownDurations,
+  instrumentRouter,
   isCallTrace,
+  overlappingCalls,
   syntheticTrace,
   traceOf,
   traceRouter,
@@ -143,6 +145,33 @@ describe("attemptRecorder + traceRouter", () => {
     expect(() => stream[Symbol.asyncIterator]()).toThrow(TypeError);
   });
 
+  it("keeps a return() queued behind a pending next() attributed until the Router finishes", async () => {
+    const primary = scriptedProvider("primary", [fail.hang()]);
+    const { recorder, router } = setup(primary);
+    const controller = new AbortController();
+    const stream = router.stream({ ...ask, signal: controller.signal });
+    const iterator = stream[Symbol.asyncIterator]();
+    const next = iterator.next().catch((error: unknown) => error);
+    const returned = iterator.return!();
+    while (primary.calls.length === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(traceOf(stream)?.status).toBe("pending");
+    controller.abort();
+    expect(await next).toMatchObject({ code: "aborted" });
+    await returned;
+    expect(traceOf(stream)).toMatchObject({ status: "failed", error: { code: "aborted" }, concurrent: false });
+    expect(traceOf(stream)?.attempts).toEqual([{ route: primaryRoute, outcome: "failed", code: "aborted", attempt: 1 }]);
+    expect(recorder.unattributed).toEqual([]);
+  });
+
+  it("names a stream left open by manual next() as the overlapping call", async () => {
+    const { router } = setup(scriptedProvider("primary", [reply.stream(["a", "b"]), reply.text("later")]));
+    const stream = router.stream(ask);
+    await stream[Symbol.asyncIterator]().next();
+    const completion = await router.complete(ask);
+    expect(overlappingCalls(traceOf(completion)!)).toEqual([{ id: 1, method: "stream", status: "pending" }]);
+    expect(overlappingCalls(traceOf(stream)!)).toEqual([{ id: 2, method: "complete", status: "succeeded" }]);
+  });
+
   it("marks overlapping calls concurrent and keeps their events unattributed", async () => {
     const { recorder, router } = setup(
       scriptedProvider("primary", [fail.rateLimited(), fail.rateLimited()]),
@@ -180,6 +209,96 @@ describe("attemptRecorder + traceRouter", () => {
     recorder.clear();
     expect(recorder.unattributed).toEqual([]);
     expect(() => traceRouter(raw, {} as never)).toThrow(TypeError);
+  });
+
+  it("keeps production semantics when a user hook throws or rejects, and still records", async () => {
+    const recorder = attemptRecorder({
+      hooks: {
+        onEvent: (event) => {
+          if (event.type === "attempt-start") throw new Error("hook exploded");
+          return Promise.reject(new Error("async hook exploded"));
+        },
+        onFallback: () => {
+          throw new Error("fallback hook exploded");
+        },
+      },
+    });
+    const router = traceRouter(
+      createRouter({ providers: [scriptedProvider("primary", [fail.timeout()]), scriptedProvider("backup", [reply.text("ok")])], hooks: recorder.hooks }),
+      recorder,
+    );
+    const completion = await router.complete(ask);
+    expect(completion.text).toBe("ok");
+    expect(traceOf(completion)).toMatchObject({ status: "succeeded", concurrent: false });
+    expect(traceOf(completion)?.attempts).toEqual([
+      { route: primaryRoute, outcome: "failed", code: "timeout", attempt: 1 },
+      { route: backupRoute, outcome: "succeeded", attempt: 2 },
+    ]);
+    expect(traceOf(completion)?.fallbacks).toEqual([{ from: primaryRoute, to: backupRoute, reason: "timeout" }]);
+  });
+});
+
+describe("instrumentRouter violation surfacing", () => {
+  const otherRoute = { provider: "other", model: "test-model" };
+
+  function strict(
+    providers: ProviderConfig[],
+    violations: () => readonly PelenScriptError[],
+    policy?: Partial<RoutingPolicy>,
+  ) {
+    const recorder = attemptRecorder();
+    const base = createRouter({ providers, hooks: recorder.hooks, ...(policy !== undefined ? { policy } : {}) });
+    return instrumentRouter(base, recorder, { violations });
+  }
+
+  it("replaces a masked internal error only with a new violation on the failed route", async () => {
+    const primary = scriptedProvider("primary", []);
+    const foreign = new PelenScriptError("foreign", { providerId: "other", route: otherRoute });
+    let reads = 0;
+    const router = strict([primary], () => (++reads > 1 ? [foreign, ...primary.violations] : [...primary.violations]));
+    const error = await router.complete(ask).catch((caught: unknown) => caught);
+    expect(error).toBe(primary.violations[0]);
+    expect(traceOf(error)).toMatchObject({ status: "failed", error: { code: "internal" } });
+  });
+
+  it("keeps a masked error when the only new violation belongs to another route", async () => {
+    const foreign = new PelenScriptError("foreign", { providerId: "other", route: otherRoute });
+    let reads = 0;
+    const router = strict([scriptedProvider("primary", [])], () => (++reads > 1 ? [foreign] : []));
+    const error = await router.complete(ask).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(PelenError);
+    expect(error).toMatchObject({ code: "internal" });
+  });
+
+  it("never replaces an unmasked error, even when a new violation exists", async () => {
+    const foreign = new PelenScriptError("foreign", { providerId: "primary", route: primaryRoute });
+    let reads = 0;
+    const router = strict([scriptedProvider("primary", [fail.rateLimited()])], () => (++reads > 1 ? [foreign] : []));
+    const error = await router.complete(ask).catch((caught: unknown) => caught);
+    expect(error).not.toBe(foreign);
+    expect(error).toBeInstanceOf(PelenError);
+  });
+
+  it("resurfaces a violation behind routes_exhausted only when an internal attempt hit its route", async () => {
+    const primary = scriptedProvider("primary", []);
+    const router = strict([primary, scriptedProvider("backup", [reply.text("unused")])], () => primary.violations, {
+      fallbackOn: ["internal"],
+      maxAttempts: 1,
+    });
+    const error = await router.complete(ask).catch((caught: unknown) => caught);
+    expect(error).toBe(primary.violations[0]);
+    expect(traceOf(error)).toMatchObject({ error: { code: "routes_exhausted" } });
+    expect(traceOf(error)?.attempts).toEqual([{ route: primaryRoute, outcome: "failed", code: "internal", attempt: 1 }]);
+
+    const timeout = scriptedProvider("primary", [fail.timeout()]);
+    const foreign = new PelenScriptError("foreign", { providerId: "primary", route: primaryRoute });
+    let reads = 0;
+    const unmasked = strict([timeout, scriptedProvider("backup", [reply.text("unused")])], () => (++reads > 1 ? [foreign] : []), {
+      fallbackOn: ["internal", "timeout"],
+      maxAttempts: 1,
+    });
+    const exhausted = await unmasked.complete(ask).catch((caught: unknown) => caught);
+    expect(exhausted).toBeInstanceOf(RoutesExhaustedError);
   });
 });
 
