@@ -104,6 +104,22 @@ describe("Known Models", () => {
     }
   });
 
+  it("has patterns that never capture trailing sentence punctuation", () => {
+    const patterns = Object.values(KNOWN_MODEL_PATTERNS).flat();
+    const firstMatch = (text: string) =>
+      patterns.map((p) => p.exec(text)).filter((m) => m !== null).sort((a, b) => a.index - b.index || b[0].length - a[0].length)[0]?.[0];
+    expect(firstMatch("Use gpt-6-luna.")).toBe("gpt-6-luna");
+    expect(firstMatch("Use `gpt-4o-mini`.")).toBe("gpt-4o-mini");
+    expect(firstMatch("gpt-6.2-sol, then")).toBe("gpt-6.2-sol");
+    expect(firstMatch("pick claude-sonnet-5-5-")).toBe("claude-sonnet-5-5");
+    expect(firstMatch("try glm-5.4... or not")).toBe("glm-5.4");
+    expect(firstMatch("(deepseek-v4.1-flash).")).toBe("deepseek-v4.1-flash");
+  });
+
+  it("covers every provider table in lookups", () => {
+    expect(new Set(listKnownModels().map((model) => model.provider))).toEqual(new Set(Object.keys(KNOWN_MODELS)));
+  });
+
   it("names only Known Models in DEFAULT_MODEL_PRICING", () => {
     for (const key of Object.keys(DEFAULT_MODEL_PRICING)) {
       expect(findKnownModels(key).length, `pricing key ${key} is not in KNOWN_MODELS`).toBeGreaterThan(0);

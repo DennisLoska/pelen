@@ -1,0 +1,71 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { KNOWN_MODEL_PATTERNS, findKnownModels, listKnownModels } from "../../src/ai/models.js";
+import { findingsOf, fixtureContext, md, pick } from "./helpers.js";
+
+const registry = { patterns: Object.values(KNOWN_MODEL_PATTERNS).flat(), find: findKnownModels, list: () => listKnownModels() };
+const modelIds = { exclude: ["src/ai/models.ts", "docs/adr/**", "tests/**"], tablePath: "src/ai/models.ts", registry: async () => registry };
+const scan = (files: Record<string, string>, now = new Date("2026-12-10T00:00:00Z")) =>
+  findingsOf("model-ids", fixtureContext(files, { now, config: { modelIds } }));
+
+describe("model-ids gate", () => {
+  it("flags a deprecated ID in prose with its replacement", async () => {
+    const out = await scan({ "docs/a.md": md(["# AI", "", "Use gpt-4o-mini for cheap calls."]) });
+    expect(out.map(pick)).toEqual([{ gate: "model-ids", severity: "error", code: "MODEL_DEPRECATED", file: "docs/a.md", line: 3, column: 5 }]);
+    expect(out[0]!.message).toBe("`gpt-4o-mini` is a deprecated openai model in KNOWN_MODELS.");
+    expect(out[0]!.fix).toBe("replace with `gpt-6-luna` (src/ai/models.ts lists current IDs).");
+  });
+
+  it("flags a retired ID inside a JSON string", async () => {
+    const json = JSON.stringify([{ slug: "x", usage: 'route({ model: "claude-3-5-sonnet-latest" })' }], null, 2);
+    const out = await scan({ "docs/components.json": json });
+    expect(out.map((f) => [f.code, f.file, f.line])).toEqual([["MODEL_RETIRED", "docs/components.json", 4]]);
+    expect(out[0]!.fix).toContain("`claude-sonnet-5-5`");
+  });
+
+  it("reports unknown model-shaped IDs with a family suggestion", async () => {
+    const out = await scan({ "docs/a.md": md(["Try gpt-9-x today."]) });
+    expect(out.map((f) => [f.code, f.line, f.column])).toEqual([["MODEL_UNKNOWN", 1, 5]]);
+    expect(out[0]!.fix).toBe("add it to KNOWN_MODELS in src/ai/models.ts (with its lifecycle) or use `gpt-6.2-sol`.");
+    expect((await scan({ "docs/a.md": md(["claude-3-7-sonnet-20250219"]) }))[0]!.fix).toContain("`claude-sonnet-5-5`");
+  });
+
+  it("accepts current, proxied, prefixed and custom IDs", async () => {
+    expect(
+      await scan({
+        "docs/a.md": md([
+          "Serve qwen via vLLM, or opencode-go/glm-5.4, or gpt-6-luna.",
+          "opencodeGo can route claude-sonnet-5-5 too; local-model and claude-code are not model IDs.",
+        ]),
+      }),
+    ).toEqual([]);
+  });
+
+  it("honours reasoned ignore markers and rejects reasonless ones", async () => {
+    expect(await scan({ "docs/a.md": md(["<!-- docs-check-ignore model-ids: migration guide names the old ID gpt-4o -->", "Replace gpt-4o-mini with gpt-6-luna."]) })).toEqual([]);
+    const out = await scan({ "docs/a.md": md(["<!-- docs-check-ignore model-ids -->", "Replace gpt-4o-mini."]) });
+    expect(out.map((f) => [f.code, f.line])).toEqual([["IGNORE_WITHOUT_REASON", 1], ["MODEL_DEPRECATED", 2]]);
+  });
+
+  it("scans source strings, honours code ignore markers, and skips excluded files", async () => {
+    const hint = `const hint = 'e.g. {"model":"gpt-4o-mini"}';`;
+    expect((await scan({ "src/ui/x.tsx": `${hint}\n` })).map((f) => [f.code, f.file, f.line])).toEqual([["MODEL_DEPRECATED", "src/ui/x.tsx", 1]]);
+    expect(await scan({ "src/ui/x.tsx": `// docs-check-ignore model-ids: fixture\n${hint}\n` })).toEqual([]);
+    expect(await scan({ "src/ai/models.ts": '"gpt-4o": {}\n' })).toEqual([]);
+  });
+
+  it("reports every ID on a line with its own column", async () => {
+    const out = await scan({ "docs/a.md": md(["gpt-4o and o3-mini"]) });
+    expect(out.map((f) => [f.code, f.column])).toEqual([["MODEL_DEPRECATED", 1], ["MODEL_DEPRECATED", 12]]);
+  });
+
+  it("flags deprecated entries whose retiresOn has passed (KNOWN_MODELS_STALE)", async () => {
+    const table = readFileSync("src/ai/models.ts", "utf8");
+    const expectedLine = table.split("\n").findIndex((l) => /^\s*"claude-opus-4-5"\s*:\s*\{/.test(l)) + 1;
+    const out = await scan({ "src/ai/models.ts": table }, new Date("2027-01-22T00:00:00Z"));
+    expect(out.map(pick)).toEqual([{ gate: "model-ids", severity: "error", code: "KNOWN_MODELS_STALE", file: "src/ai/models.ts", line: expectedLine, column: undefined }]);
+    expect(out[0]!.subject).toBe("anthropic/claude-opus-4-5");
+    expect(out[0]!.fix).toContain('lifecycle: "retired"');
+    expect(await scan({ "src/ai/models.ts": table }, new Date("2027-01-21T00:00:00Z"))).toEqual([]);
+  });
+});
