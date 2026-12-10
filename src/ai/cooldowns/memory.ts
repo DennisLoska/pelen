@@ -5,7 +5,7 @@ export interface MemoryCooldownStoreOptions {
   /**
    * Time source in Unix epoch milliseconds used to decide whether a cooldown is still live.
    * Pass the Router's `Clock.now` (or a Test Clock) to keep store and Router in agreement.
-   * @default Date.now
+   * @default () => Date.now() (read on every call, so fake timers installed later still apply)
    */
   readonly now?: () => number;
 }
@@ -40,7 +40,7 @@ export function memoryCooldownStore(options: MemoryCooldownStoreOptions = {}): C
   if (options.now !== undefined && typeof options.now !== "function") {
     throw new TypeError("memoryCooldownStore: options.now must be a function returning epoch milliseconds");
   }
-  const now = options.now ?? Date.now;
+  const now = options.now ?? ((): number => Date.now());
   const entries = new Map<string, Cooldown>();
 
   return {

@@ -57,7 +57,7 @@ export interface CallTrace {
 export interface AttemptRecorderOptions {
   /** User hooks to chain; they receive every event after the recorder. @default undefined */
   readonly hooks?: RouterHooks;
-  /** Time source for `startedAt` and cooldown durations; pass the Test Clock's `now`. @default Date.now */
+  /** Time source for `startedAt` and cooldown durations; pass the Test Clock's `now`. @default () => Date.now() */
   readonly now?: () => number;
 }
 
@@ -413,7 +413,7 @@ export function syntheticTrace(
 export function attemptRecorder(options: AttemptRecorderOptions = {}): AttemptRecorder {
   const user = options.hooks;
   const internals: RecorderInternals = {
-    now: options.now ?? Date.now,
+    now: options.now ?? ((): number => Date.now()),
     calls: [],
     unattributed: [],
     inFlight: new Set(),

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PelenError, RoutesExhaustedError } from "../../src/ai/errors.js";
 import { createRouter } from "../../src/ai/router/router.js";
@@ -340,5 +340,22 @@ describe("synthetic traces and the registry", () => {
     expect(syntheticTrace([{ nope: true }] as never)).toBeUndefined();
     expect(traceOf({})).toBeUndefined();
     expect(traceOf("text")).toBeUndefined();
+  });
+});
+
+describe("attemptRecorder default clock", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("reads Date.now on every use so a clock patched after construction applies", async () => {
+    const recorder = attemptRecorder();
+    const router = traceRouter(createRouter({ providers: [scriptedProvider("primary", [reply.text("ok")])], hooks: recorder.hooks }), recorder);
+    const patched = Date.UTC(2040, 0, 1);
+    vi.spyOn(Date, "now").mockReturnValue(patched);
+
+    await router.complete(ask);
+
+    expect(recorder.last()?.startedAt).toBe(patched);
   });
 });

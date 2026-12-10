@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as cooldownFactories from "../../../src/ai/cooldowns/index.js";
 import { fileCooldownStore } from "../../../src/ai/cooldowns/file.js";
@@ -124,5 +124,23 @@ describe("cooldowns index", () => {
   it("re-exports both store factories", () => {
     expect(cooldownFactories.memoryCooldownStore).toBe(memoryCooldownStore);
     expect(cooldownFactories.fileCooldownStore).toBe(fileCooldownStore);
+  });
+});
+
+describe("memoryCooldownStore default clock", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("reads Date.now on every use so a clock patched after construction applies", async () => {
+    const store = memoryCooldownStore();
+    const patched = Date.UTC(2000, 0, 1);
+    vi.spyOn(Date, "now").mockReturnValue(patched);
+    const entry = cooldown("subscription", patched + 60_000);
+
+    await store.set(entry);
+
+    await expect(store.get("subscription")).resolves.toEqual(entry);
+    await expect(store.list()).resolves.toEqual([entry]);
   });
 });

@@ -116,4 +116,4 @@ When you pass handler options, the handler is cached per options object. For a m
 
 ## Runners
 
-The kit imports no test framework. Use it with Vitest or Jest (`test`/`it`), `bun:test`, or `Deno.test` (Deno 2 resolves `@pelen/kit` from `node_modules`; pass `sanitizeOps: false` when a case uses `fail.hang()`).
+The kit imports no test framework. Use it with Vitest or Jest (`test`/`it`), `bun:test`, or `Deno.test` (Deno 2 resolves `@pelen/kit` from `node_modules`).

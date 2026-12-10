@@ -15,7 +15,7 @@ export interface MemorySessionStoreOptions<Ctx> {
   maxSessions?: number;
   /**
    * Time source for `updatedAt`, in Unix epoch milliseconds.
-   * @default Date.now
+   * @default () => Date.now() (read on every call, so fake timers installed later still apply)
    */
   now?: () => number;
 }
@@ -106,7 +106,7 @@ export function memorySessionStore<Ctx = undefined>(
 ): ChatSessionStore<Ctx> {
   const principalOf: (ctx: Ctx) => PrincipalKey = opts.principal ?? defaultPrincipal;
   const newId = opts.idFactory ?? defaultId;
-  const now = opts.now ?? Date.now;
+  const now = opts.now ?? ((): number => Date.now());
   const maxSessions = Math.max(1, Math.floor(opts.maxSessions ?? DEFAULT_MAX_SESSIONS));
   const principals = new Map<PrincipalKey, Map<string, MemorySession>>();
   const deleteListeners = new Set<MemorySessionDeleteListener>();
