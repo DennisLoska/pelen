@@ -1,6 +1,5 @@
 // @ts-check
 import { marked } from "marked";
-import { DocsConfigError } from "./errors.mjs";
 
 /** Fence languages the snippets gate type-checks. */
 export const CHECKED_LANGS = new Set(["ts", "tsx", "js", "jsx"]);
@@ -88,18 +87,118 @@ export function markedFenceKeys(text) {
 /** Number of fenced code blocks marked finds. @param {string} text */
 export const countMarkedFences = (text) => markedFenceKeys(text).length;
 
-/**
- * Parses a fence info string into checking directives (implemented in T3).
- * @type {(info: string) => import("./index.d.mts").FenceInfo}
- */
-export function parseFenceInfo() {
-  throw new DocsConfigError("snippet chains are implemented in T3");
-}
+const FIXES = Object.freeze({
+  FENCE_NO_CHECK_REASON: "write why the fence cannot compile after the colon, e.g. `ts no-check: <reason>`.",
+  FENCE_UNKNOWN_ATTR: "use only `continue` or `no-check: <reason>` after the language (spelling matters: `no-check`, not `nocheck`).",
+  FENCE_CONTINUE_INVALID: "remove `continue` (the fence then compiles on its own) or place it directly after a checked fence of the same language.",
+});
 
 /**
- * Groups checked snippets into virtual modules (implemented in T3).
- * @type {(docs: readonly import("./index.d.mts").CorpusDocument[]) => { chains: import("./index.d.mts").SnippetChain[]; findings: import("./index.d.mts").DocsFinding[] }}
+ * Parses a fence info string into Fence Directives (`continue`, `no-check: <reason>`).
+ * Only checked languages (ts, tsx, js, jsx) carry directives; other languages never report problems.
+ * @param {string} info
+ * @returns {import("./index.d.mts").FenceInfo}
  */
-export function buildSnippetChains() {
-  throw new DocsConfigError("snippet chains are implemented in T3");
+export function parseFenceInfo(info) {
+  const trimmed = info.trim();
+  const lang = trimmed.split(/\s+/)[0] ?? "";
+  /** @type {import("./index.d.mts").FenceInfo} */
+  const result = { lang, checked: CHECKED_LANGS.has(lang), continue: false, noCheck: undefined, problems: [] };
+  if (!result.checked) return result;
+  let rest = trimmed.slice(lang.length).trim();
+  while (rest) {
+    if (/^no-check(?::|\s|$)/.test(rest)) {
+      const reason = rest.startsWith("no-check:") ? rest.slice("no-check:".length).trim() : "";
+      if (reason) result.noCheck = reason;
+      else result.problems.push({ code: "FENCE_NO_CHECK_REASON", message: `\`${trimmed}\` has no reason: write \`${lang} no-check: <reason>\`.` });
+      break;
+    }
+    const token = /^\S+/.exec(rest)?.[0] ?? rest;
+    if (token === "continue" && !result.continue) result.continue = true;
+    else result.problems.push({ code: "FENCE_UNKNOWN_ATTR", message: `Unknown Fence Directive "${token}" in \`${trimmed}\`.` });
+    rest = rest.slice(token.length).trim();
+  }
+  return result;
+}
+
+/** @typedef {import("./index.d.mts").SnippetChain} SnippetChain */
+/** @typedef {import("./index.d.mts").Snippet} Snippet */
+
+/** @param {Snippet} snippet */
+const segmentLines = (snippet) => (snippet.code === "" ? 0 : snippet.code.split("\n").length - 1);
+
+/**
+ * Joins checked snippets into Snippet Chains (virtual modules). Each checked fence is its own
+ * module unless it carries `continue`, which appends it to the previous checked fence of the same
+ * language; components.json usages (standalone) are always their own module.
+ * @param {readonly import("./index.d.mts").CorpusDocument[]} docs
+ * @returns {{ chains: SnippetChain[]; findings: import("./index.d.mts").DocsFinding[] }}
+ */
+export function buildSnippetChains(docs) {
+  /** @type {SnippetChain[]} */ const chains = [];
+  /** @type {import("./index.d.mts").DocsFinding[]} */ const findings = [];
+  /** @type {Set<string>} */ const fileNames = new Set();
+  /** @param {SnippetChain["docPath"]} docPath @param {string} label @param {SnippetChain["lang"]} lang @param {Snippet} snippet */
+  const newChain = (docPath, label, lang, snippet) => {
+    let fileName = `.docs-check/${docPath}/${label}.${lang}`;
+    // Duplicate components.json slugs must not overwrite each other's virtual module.
+    if (fileNames.has(fileName)) fileName = `.docs-check/${docPath}/${label}-${snippet.line}.${lang}`;
+    fileNames.add(fileName);
+    /** @type {SnippetChain} */
+    const chain = { docPath, lang, fileName, segments: [{ snippet, startLine: 0, lineCount: segmentLines(snippet) }], source: "" };
+    chains.push(chain);
+    return chain;
+  };
+  /** @param {string} file @param {number} line @param {keyof typeof FIXES} code @param {string} message */
+  const finding = (file, line, code, message) =>
+    findings.push({ gate: "snippets", severity: "error", code, file, line, message, fix: FIXES[code] });
+
+  for (const doc of docs) {
+    if (!doc.flags.snippets) continue;
+    /** @type {{ chain?: SnippetChain; lang: string; noCheck: boolean } | undefined} */
+    let prev;
+    for (const snippet of doc.snippets()) {
+      if (snippet.standalone) {
+        if (CHECKED_LANGS.has(snippet.lang)) {
+          const lang = /** @type {SnippetChain["lang"]} */ (snippet.lang);
+          newChain(doc.path, snippet.label ?? String(snippet.line), lang, snippet);
+        }
+        continue;
+      }
+      const info = parseFenceInfo(snippet.info);
+      if (!info.checked) continue;
+      const lang = /** @type {SnippetChain["lang"]} */ (info.lang);
+      if (info.problems.length > 0) {
+        for (const p of info.problems) finding(doc.path, snippet.fenceLine, p.code, p.message);
+        prev = { lang, noCheck: true };
+        continue;
+      }
+      if (info.noCheck !== undefined) {
+        prev = { lang, noCheck: true };
+        continue;
+      }
+      if (info.continue) {
+        const reason = !prev
+          ? "it is the first checked fence in the document"
+          : prev.noCheck || !prev.chain
+            ? "the previous checked fence is not compiled (no-check or invalid directive)"
+            : prev.lang !== lang
+              ? `the previous checked fence is \`${prev.lang}\`, not \`${lang}\``
+              : undefined;
+        if (reason || !prev?.chain) {
+          finding(doc.path, snippet.fenceLine, "FENCE_CONTINUE_INVALID", `\`continue\` is invalid here: ${reason}.`);
+          prev = { lang, noCheck: true };
+          continue;
+        }
+        const { segments } = prev.chain;
+        const last = segments[segments.length - 1];
+        const startLine = last ? last.startLine + last.lineCount : 0;
+        segments.push({ snippet, startLine, lineCount: segmentLines(snippet) });
+        continue;
+      }
+      prev = { chain: newChain(doc.path, String(snippet.fenceLine), lang, snippet), lang, noCheck: false };
+    }
+  }
+  for (const chain of chains) chain.source = chain.segments.map((s) => s.snippet.code).join("");
+  return { chains, findings };
 }

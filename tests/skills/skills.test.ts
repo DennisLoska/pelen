@@ -2,7 +2,6 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { PELEN_SKILLS, getSkill, listSkills } from "../../src/skills/index.js";
 import { THEME_IDS } from "../../src/themes/index.js";
@@ -280,109 +279,6 @@ describe("packaged skills", () => {
     expect(evalSkill).toContain("<untrusted_expected>");
     expect(evalSkill).not.toContain("<untrusted_artifact>");
   });
-
-  it("typechecks every fenced ts/tsx snippet across all skills against built public types", () => {
-    const pkgJson = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8")) as {
-      exports: Record<string, string | { types?: string }>;
-    };
-    const paths: Record<string, string[]> = {};
-    for (const [key, value] of Object.entries(pkgJson.exports)) {
-      if (typeof value === "object" && value.types) {
-        const specifier = key === "." ? "@pelen/kit" : `@pelen/kit/${key.slice(2)}`;
-        paths[specifier] = [resolve(repoRoot, value.types)];
-      }
-    }
-
-    const virtualFiles = new Map<string, string>();
-    const roots: string[] = [];
-
-    for (const skill of PELEN_SKILLS) {
-      const md = readFileSync(resolve(repoRoot, skill.path), "utf8");
-      const byLang = new Map<"ts" | "tsx", { imports: string[]; bodies: string[] }>();
-      const fenceRe = /```(ts|tsx)\n([\s\S]*?)```/g;
-      for (const match of md.matchAll(fenceRe)) {
-        const lang = match[1] as "ts" | "tsx";
-        const raw = match[2] ?? "";
-        const entry = byLang.get(lang) ?? { imports: [], bodies: [] };
-        const snippetSf = ts.createSourceFile(
-          `snippet.${lang}`,
-          raw,
-          ts.ScriptTarget.ES2023,
-          true,
-          lang === "tsx" ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-        );
-        for (const stmt of snippetSf.statements) {
-          const text = raw.slice(stmt.getStart(snippetSf), stmt.getEnd());
-          if (ts.isImportDeclaration(stmt)) {
-            entry.imports.push(text);
-          } else {
-            entry.bodies.push(text);
-          }
-        }
-        byLang.set(lang, entry);
-      }
-
-      for (const [lang, { imports, bodies }] of byLang) {
-        const fileName = resolve(repoRoot, `__skill_check_${skill.name}.${lang}`);
-        const source = [...imports, "", ...bodies, "", "export {};"].join("\n");
-        virtualFiles.set(fileName, source);
-        roots.push(fileName);
-      }
-    }
-
-    expect(roots.length).toBeGreaterThan(0);
-
-    const compilerOptions: ts.CompilerOptions = {
-      target: ts.ScriptTarget.ES2023,
-      module: ts.ModuleKind.ESNext,
-      moduleResolution: ts.ModuleResolutionKind.Bundler,
-      lib: ["lib.es2023.d.ts", "lib.dom.d.ts"],
-      types: ["node"],
-      jsx: ts.JsxEmit.Preserve,
-      jsxImportSource: "solid-js",
-      strict: true,
-      noEmit: true,
-      skipLibCheck: true,
-      paths,
-    };
-
-    const host = ts.createCompilerHost(compilerOptions);
-    const origGetSourceFile = host.getSourceFile.bind(host);
-    const origFileExists = host.fileExists.bind(host);
-    const origReadFile = host.readFile.bind(host);
-    host.getSourceFile = (fileName, languageVersion, onError) => {
-      const content = virtualFiles.get(resolve(fileName));
-      if (content !== undefined) {
-        return ts.createSourceFile(fileName, content, languageVersion, true);
-      }
-      return origGetSourceFile(fileName, languageVersion, onError);
-    };
-    host.fileExists = (fileName) => virtualFiles.has(resolve(fileName)) || origFileExists(fileName);
-    host.readFile = (fileName) => virtualFiles.get(resolve(fileName)) ?? origReadFile(fileName);
-
-    const program = ts.createProgram(roots, compilerOptions, host);
-    const diagnostics: ts.Diagnostic[] = [
-      ...program.getOptionsDiagnostics(),
-      ...program.getGlobalDiagnostics(),
-    ];
-    for (const root of roots) {
-      const sf = program.getSourceFile(root);
-      expect(sf, root).toBeDefined();
-      diagnostics.push(...ts.getPreEmitDiagnostics(program, sf!));
-    }
-
-    const errors = diagnostics.map((diag) => {
-      const msg = ts.flattenDiagnosticMessageText(diag.messageText, " ");
-      const fileLabel = diag.file ? diag.file.fileName : "<global>";
-      const loc =
-        diag.file && diag.start !== undefined
-          ? `:${diag.file.getLineAndCharacterOfPosition(diag.start).line + 1}`
-          : "";
-      return `${fileLabel}${loc} TS${diag.code}: ${msg}`;
-    });
-
-    expect(errors).toEqual([]);
-  }, 30_000);
 
   it("looks up a skill by name", () => {
     expect(getSkill("pelen-ui")?.name).toBe("pelen-ui");
