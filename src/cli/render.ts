@@ -45,6 +45,9 @@ export const RUNTIME_SCRIPTS: Readonly<Record<Runtime, Readonly<Record<string, s
   },
 };
 
+/** Matches a tarball file name (`.tgz`, `.tar.gz`, `.tar`), case-insensitively. */
+const TARBALL_SPEC = /\.(tgz|tar\.gz|tar)$/i;
+
 /** Matches a URL-like spec (`https:`, `git+ssh:`, `npm:`, `github:` ...); excludes one-letter Windows drives. */
 const PROTOCOL_SPEC = /^[a-z][a-z0-9+.-]+:/i;
 
@@ -57,7 +60,7 @@ const PROTOCOL_SPEC = /^[a-z][a-z0-9+.-]+:/i;
  * @param cwd - Directory relative paths are resolved against (the CLI working directory).
  * @param ownVersion - The running `@pelen/kit` version.
  * @returns `^<ownVersion>` when `spec` is `undefined`, an absolute `file:` spec for paths and
- *   `.tgz` files, otherwise `spec` unchanged.
+ *   tarballs (`.tgz`, `.tar.gz`, `.tar`), otherwise `spec` unchanged.
  *
  * @example
  * ```ts
@@ -74,7 +77,7 @@ export function normalizeKitSpec(spec: string | undefined, cwd: string, ownVersi
   }
   if (spec.startsWith(".") || isAbsolute(spec)) return `file:${resolve(cwd, spec)}`;
   if (PROTOCOL_SPEC.test(spec)) return spec;
-  if (spec.endsWith(".tgz")) return `file:${resolve(cwd, spec)}`;
+  if (TARBALL_SPEC.test(spec)) return `file:${resolve(cwd, spec)}`;
   return spec;
 }
 

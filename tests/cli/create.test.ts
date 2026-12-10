@@ -107,6 +107,21 @@ describe("pelen create", () => {
     expect(bad.err.join("\n")).toContain("npm install");
   });
 
+  it("lets --pm win over npm_config_user_agent", async () => {
+    const d = deps({ env: { npm_config_user_agent: "pnpm/9.0.0 npm/? node/v24" } });
+    expect(await runCli(["create", "f", "--pm", "bun"], d)).toBe(0);
+    expect(d.spawn).toHaveBeenCalledWith("bun", ["install"], { cwd: join(work, "f") });
+    expect(d.spawn).not.toHaveBeenCalledWith("pnpm", expect.anything(), expect.anything());
+  });
+
+  it.each<[string, CliDeps["globals"], Record<string, string>]>([
+    ["Bun", { Bun: {} }, { start: "bun server/main.ts", test: "bun tests/smoke.ts" }],
+    ["Deno", { Deno: {} }, { start: "deno run -A --env-file server/main.ts", test: "deno run -A tests/smoke.ts" }],
+  ])("detects the %s runtime from globals when --runtime is omitted", async (_name, globals, scripts) => {
+    expect(await runCli(["create", "g", "--no-install"], deps({ globals }))).toBe(0);
+    expect(JSON.parse(await readFile(join(work, "g", "package.json"), "utf8")).scripts).toMatchObject(scripts);
+  });
+
   it.each<[string, number]>([
     ["MyApp", 1],
     ["node_modules", 1],

@@ -40,6 +40,10 @@ describe("normalizeKitSpec", () => {
     ["file:/abs/kit.tgz", "file:/abs/kit.tgz"],
     ["/abs/kit.tgz", "file:/abs/kit.tgz"],
     ["kit.tgz", `file:${resolve("/work/app", "kit.tgz")}`],
+    ["pelen-kit.tar.gz", `file:${resolve("/work/app", "pelen-kit.tar.gz")}`],
+    ["pelen-kit.tar", `file:${resolve("/work/app", "pelen-kit.tar")}`],
+    ["Pelen-Kit.TGZ", `file:${resolve("/work/app", "Pelen-Kit.TGZ")}`],
+    ["https://example.com/kit.tar.gz", "https://example.com/kit.tar.gz"],
     ["https://example.com/kit.tgz", "https://example.com/kit.tgz"],
     ["^0.2.0", "^0.2.0"],
   ])("%j", (spec, expected) => {
