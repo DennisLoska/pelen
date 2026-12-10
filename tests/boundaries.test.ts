@@ -187,7 +187,20 @@ const isNodeOnlySymbol = (symbol: ts.Symbol | undefined): boolean => {
     declarations.every((declaration) => toPosix(declaration.getSourceFile().fileName).includes(NODE_TYPES_DIR));
 };
 
-const isGlobalThisReceiver = (node: ts.Node): boolean => ts.isIdentifier(node) && node.text === "globalThis";
+const skipParens = (node: ts.Node): ts.Node => (ts.isParenthesizedExpression(node) ? skipParens(node.expression) : node);
+/** `globalThis` or `(globalThis)`; a shadowed `globalThis` still matches, but its members resolve locally. */
+const isGlobalThisReceiver = (node: ts.Node): boolean => {
+  const receiver = skipParens(node);
+  return ts.isIdentifier(receiver) && receiver.text === "globalThis";
+};
+/** The `globalThis` expression an object binding pattern destructures (`const { process } = globalThis`), if any. */
+const globalThisDestructuringSource = (element: ts.BindingElement): ts.Expression | undefined => {
+  const pattern = element.parent;
+  if (!ts.isObjectBindingPattern(pattern)) return undefined;
+  const owner = pattern.parent;
+  const initializer = ts.isVariableDeclaration(owner) || ts.isParameter(owner) ? owner.initializer : undefined;
+  return initializer !== undefined && isGlobalThisReceiver(initializer) ? initializer : undefined;
+};
 
 const symbolForIdentifier = (checker: ts.TypeChecker, node: ts.Identifier): ts.Symbol | undefined => {
   const parent = node.parent;
@@ -198,6 +211,11 @@ const symbolForIdentifier = (checker: ts.TypeChecker, node: ts.Identifier): ts.S
   }
   if (ts.isQualifiedName(parent) && parent.right === node) {
     return isGlobalThisReceiver(parent.left) ? checker.getSymbolAtLocation(node) : undefined;
+  }
+  // `const { process } = globalThis`: the shorthand binding resolves to the local, so resolve the destructured member.
+  if (ts.isBindingElement(parent) && parent.name === node && parent.propertyName === undefined) {
+    const source = globalThisDestructuringSource(parent);
+    if (source !== undefined) return checker.getPropertyOfType(checker.getTypeAtLocation(source), node.text);
   }
   if (ts.isJsxAttribute(parent)) return undefined;
   // Import/export specifiers (including the aliased `propertyName`) are imports, governed by the import rules.
@@ -230,6 +248,12 @@ const scanNodeGlobals = (program: ts.Program, fileNames: readonly string[]): Map
     const found = new Set<string>();
     const visit = (node: ts.Node): void => {
       if (ts.isIdentifier(node) && isNodeOnlySymbol(symbolForIdentifier(checker, node))) found.add(node.text);
+      // `globalThis["process"]`: a string-literal member is not an identifier, so resolve it explicitly.
+      if (
+        ts.isElementAccessExpression(node) && isGlobalThisReceiver(node.expression) &&
+        ts.isStringLiteralLike(node.argumentExpression) &&
+        isNodeOnlySymbol(checker.getSymbolAtLocation(node.argumentExpression))
+      ) found.add(node.argumentExpression.text);
       ts.forEachChild(node, visit);
     };
     visit(sourceFile);
@@ -266,6 +290,12 @@ const scanVirtual = (sources: Record<string, string>): Record<string, string[]> 
   );
 };
 
+/** One web file's Node-usage violations: the env.ts exemption covers runtime globals only, never a Node types reference. */
+const nodeUsageViolations = (file: string, { globals, references }: NodeUsage): Violation[] => [
+  ...references.map((name): Violation => ({ file, kind: "reference", name })),
+  ...(NODE_GLOBAL_EXEMPT.has(file) ? [] : globals.map((name): Violation => ({ file, kind: "global", name }))),
+];
+
 const collectViolations = (): Violation[] => {
   const webFiles = files.filter(isWebFile);
   const violations = new Map<string, Violation>();
@@ -275,12 +305,8 @@ const collectViolations = (): Violation[] => {
       if (isBuiltinSpecifier(specifier)) add({ file: toPosix(relative(root, file)), kind: "builtin", name: specifier });
     }
   }
-  for (const [file, { globals, references }] of scanNodeGlobals(ts.createProgram(webFiles, SCANNER_OPTIONS), webFiles)) {
-    const rel = toPosix(relative(root, file));
-    // The env.ts exemption covers runtime globals only; a Node types reference is never allowed.
-    for (const name of references) add({ file: rel, kind: "reference", name });
-    if (NODE_GLOBAL_EXEMPT.has(rel)) continue;
-    for (const name of globals) add({ file: rel, kind: "global", name });
+  for (const [file, usage] of scanNodeGlobals(ts.createProgram(webFiles, SCANNER_OPTIONS), webFiles)) {
+    for (const violation of nodeUsageViolations(toPosix(relative(root, file)), usage)) add(violation);
   }
   return [...violations.values()].sort((a, b) => violationKey(a).localeCompare(violationKey(b)));
 };
@@ -395,8 +421,47 @@ describe("module boundaries", () => {
           "export const c = globalThis.setTimeout(() => {}, 1);",
           "export const d = globalThis.crypto.randomUUID();",
         ].join("\n"),
+        // Type position: `typeof globalThis.Buffer` is a qualified name, not a property access.
+        "typeMembers.ts": [
+          "export type E = typeof globalThis.Buffer;",
+          "export type W = typeof globalThis.setTimeout;",
+        ].join("\n"),
       }),
-    ).toEqual({ "members.ts": ["Buffer", "process"] });
+    ).toEqual({ "members.ts": ["Buffer", "process"], "typeMembers.ts": ["Buffer"] });
+  });
+
+  it("flags equivalent globalThis member forms and still ignores Web globals and a local globalThis", () => {
+    // Each form lives in its own file so dropping any single detection branch turns this red.
+    expect(
+      scanVirtual({
+        "element.ts": [
+          'export const a = globalThis["process"].env.X;',
+          "export const b = globalThis[`process`];",
+          'export const c = globalThis["setTimeout"](() => {}, 1);',
+          'export const d = globalThis["crypto"].randomUUID();',
+        ].join("\n"),
+        "parens.ts": [
+          "export const a = (globalThis).process.env.X;",
+          "export const b = ((globalThis)).setTimeout(() => {}, 1);",
+          "export const c = (globalThis).crypto.randomUUID();",
+        ].join("\n"),
+        "destructured.ts": [
+          "const { process, setTimeout, crypto } = globalThis;",
+          "export const a = [process.env.X, setTimeout, crypto];",
+        ].join("\n"),
+        "localGlobalThis.ts": [
+          "const globalThis = { process: { env: {} as Record<string, string> }, Buffer: 1 };",
+          'export const a = globalThis["process"].env.X;',
+          "export const b = (globalThis).Buffer;",
+          "const { process } = globalThis;",
+          "export const c = [process.env.X, globalThis.process];",
+          "export function f(globalThis: { Buffer: string }): string {",
+          "  const { Buffer } = globalThis;",
+          '  return Buffer + globalThis["Buffer"];',
+          "}",
+        ].join("\n"),
+      }),
+    ).toEqual({ "element.ts": ["process"], "parens.ts": ["process"], "destructured.ts": ["process"], "localGlobalThis.ts": [] });
   });
 
   it("flags a triple-slash types=node reference in a web file", () => {
@@ -411,9 +476,23 @@ describe("module boundaries", () => {
     ).toEqual({ "refs.ts": ["node"], "safe.ts": [] });
   });
 
-  it("keeps src/ai/env.ts exempt from the Node global scan", () => {
-    expect(collectViolations().filter((violation) => violation.file === "src/ai/env.ts")).toEqual([]);
-  }, 120_000);
+  it("reports a Node types reference in any web file, including the env.ts global exemption", () => {
+    const usage = { globals: [], references: ["node"] };
+    expect(nodeUsageViolations("src/chat/index.ts", usage)).toEqual([
+      { file: "src/chat/index.ts", kind: "reference", name: "node" },
+    ]);
+    expect(nodeUsageViolations("src/ai/env.ts", usage)).toEqual([
+      { file: "src/ai/env.ts", kind: "reference", name: "node" },
+    ]);
+  });
+
+  it("exempts only src/ai/env.ts from Node global violations", () => {
+    const usage = { globals: ["process"], references: [] };
+    expect(nodeUsageViolations("src/ai/env.ts", usage)).toEqual([]);
+    expect(nodeUsageViolations("src/ai/router.ts", usage)).toEqual([
+      { file: "src/ai/router.ts", kind: "global", name: "process" },
+    ]);
+  });
 
   it("forbids Node built-ins and Node globals in web Entry Points", () => {
     expect(collectViolations().map(violationKey), "web-area Node usage: use Web APIs or a Host Entry Point").toEqual([]);
