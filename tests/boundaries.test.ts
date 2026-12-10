@@ -1,10 +1,14 @@
 import { readFileSync, readdirSync } from "node:fs";
+import { builtinModules } from "node:module";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { ENTRY_POINTS, entryPointForSourcePath, type EntryPointSpec } from "../scripts/lib/entry-points.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const srcRoot = resolve(root, "src");
+const toPosix = (path: string): string => path.replaceAll("\\", "/");
 const collect = (dir: string, extensions: readonly string[] = [".ts", ".tsx"]): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = resolve(dir, entry.name);
@@ -14,30 +18,26 @@ const collect = (dir: string, extensions: readonly string[] = [".ts", ".tsx"]): 
         ? [path]
         : [];
   });
-const files = collect(resolve(root, "src"));
-type Area =
-  | "ai"
-  | "themes"
-  | "chat"
-  | "chat/server"
-  | "system"
-  | "system/server"
-  | "eval"
-  | "eval/server"
-  | "rpc"
-  | "rpc/server"
-  | "ui"
-  | "skills"
-  | "root";
-const areaOf = (path: string): Area => {
-  const rel = relative(resolve(root, "src"), path).replaceAll("\\", "/");
-  if (rel === "index.ts") return "root";
-  if (rel.startsWith("chat/server/")) return "chat/server";
-  if (rel.startsWith("system/server/")) return "system/server";
-  if (rel.startsWith("eval/server/")) return "eval/server";
-  if (rel.startsWith("rpc/server/")) return "rpc/server";
-  return rel.split("/")[0] as Area;
+const files = collect(srcRoot);
+
+const entryOf = (path: string): EntryPointSpec => {
+  const entry = entryPointForSourcePath(toPosix(relative(srcRoot, path)));
+  if (entry === undefined) throw new Error(`No Entry Point owns ${toPosix(relative(root, path))}`);
+  return entry;
 };
+const areaOf = (path: string): string => entryOf(path).srcDir;
+const runtimeOfArea = (area: string) => ENTRY_POINTS.find((entry) => entry.srcDir === area)!.runtime;
+const isWebFile = (path: string): boolean => entryOf(path).runtime === "web";
+
+const BUILTIN_SPECIFIERS = new Set(
+  builtinModules.flatMap((name) => {
+    const bare = name.replace(/^node:/, "");
+    return [bare, `node:${bare}`];
+  }),
+);
+const isBuiltinSpecifier = (specifier: string): boolean =>
+  specifier.startsWith("node:") || BUILTIN_SPECIFIERS.has(specifier);
+
 interface ImportDetail {
   specifier: string;
   typeOnly: boolean;
@@ -95,37 +95,37 @@ const importsOfSource = (fileName: string, content: string): string[] =>
 const importsOf = (path: string): string[] => importsOfSource(path, readFileSync(path, "utf8"));
 const importDetailsOf = (path: string): ImportDetail[] =>
   importDetailsOfSource(path, readFileSync(path, "utf8"));
-const resolveInternal = (from: string, specifier: string): Area | undefined => {
+
+const resolveInternal = (from: string, specifier: string): string | undefined => {
   if (!specifier.startsWith(".")) return undefined;
   const target = resolve(dirname(from), specifier.replace(/\.js$/, ".ts").replace(/\.jsx$/, ".tsx"));
   return areaOf(target);
 };
-const bareAllowed: Record<Area, (name: string, typeOnly: boolean) => boolean> = {
-  ai: (name) => name === "openai" || name.startsWith("openai/") || name.startsWith("node:"),
-  themes: () => false,
-  chat: () => false,
-  "chat/server": (name) => name.startsWith("node:"),
-  system: () => false,
-  "system/server": (name) => name.startsWith("node:"),
-  eval: () => false,
-  "eval/server": (name) => name.startsWith("node:"),
+
+const NONE = (): boolean => false;
+const PEERS_ALLOWED: Record<string, (name: string, typeOnly: boolean) => boolean> = {
+  "index.ts": NONE,
+  ai: (name) => name === "openai" || name.startsWith("openai/"),
+  themes: NONE,
+  chat: NONE,
+  "chat/server": NONE,
+  system: NONE,
+  "system/server": NONE,
+  eval: NONE,
+  "eval/server": NONE,
   rpc: (name, typeOnly) =>
-    name === "zod" ||
-    name.startsWith("zod/") ||
-    name === "@trpc/client" ||
-    name.startsWith("@trpc/client/") ||
+    name === "zod" || name.startsWith("zod/") || name === "@trpc/client" || name.startsWith("@trpc/client/") ||
     (typeOnly && name === "@trpc/server"),
   "rpc/server": (name) =>
-    name === "zod" ||
-    name.startsWith("zod/") ||
-    name === "@trpc/server" ||
-    name.startsWith("@trpc/server/") ||
-    name.startsWith("node:"),
-  ui: (name) => ["solid-js", "solid-js/web", "solid-js/store", "@kobalte/core", "clsx", "tailwind-merge", "class-variance-authority"].some((allowed) => name === allowed || (allowed === "@kobalte/core" && name.startsWith(`${allowed}/`))),
-  skills: (name) => name.startsWith("node:"),
-  root: () => false,
+    name === "zod" || name.startsWith("zod/") || name === "@trpc/server" || name.startsWith("@trpc/server/"),
+  ui: (name) =>
+    ["solid-js", "solid-js/web", "solid-js/store", "@kobalte/core", "clsx", "tailwind-merge", "class-variance-authority"].some(
+      (allowed) => name === allowed || (allowed === "@kobalte/core" && name.startsWith(`${allowed}/`)),
+    ),
+  skills: NONE,
 };
-const internalAllowed: Record<Area, Area[]> = {
+const INTERNAL_ALLOWED: Record<string, readonly string[]> = {
+  "index.ts": ["ai"],
   ai: ["ai"],
   themes: ["themes"],
   chat: ["chat"],
@@ -135,41 +135,241 @@ const internalAllowed: Record<Area, Area[]> = {
   eval: ["eval"],
   "eval/server": ["eval", "eval/server", "ai"],
   rpc: ["rpc", "chat", "system", "eval", "themes"],
-  "rpc/server": [
-    "rpc",
-    "rpc/server",
-    "chat",
-    "chat/server",
-    "ai",
-    "system",
-    "system/server",
-    "eval",
-    "eval/server",
-  ],
+  "rpc/server": ["rpc", "rpc/server", "chat", "chat/server", "ai", "system", "system/server", "eval", "eval/server"],
   ui: ["ui", "themes", "chat", "system", "eval"],
   skills: ["skills"],
-  root: ["ai"],
 };
 
 const FORBIDDEN_RPC_CLIENT_SPECIFIER =
   /^(?:node:|(?:@trpc\/server|openai|@pelen\/kit\/ai|@pelen\/kit\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/;
 
+type ViolationKind = "builtin" | "global";
+interface Violation { readonly file: string; readonly kind: ViolationKind; readonly name: string }
+const violationKey = (violation: Violation): string => `${violation.file} ${violation.kind} ${violation.name}`;
+
+/**
+ * Shrinking ledger of known web-area Node usage. Every entry must still be
+ * detected (stale entries fail) and every detection must be listed. Tasks
+ * T3–T8 delete their lines; T9 deletes the ledger.
+ */
+const KNOWN_VIOLATIONS: readonly string[] = [
+  "src/ai/cooldowns/file.ts builtin node:crypto", // T5
+  "src/ai/cooldowns/file.ts builtin node:fs/promises", // T5
+  "src/ai/cooldowns/file.ts builtin node:os", // T5
+  "src/ai/cooldowns/file.ts builtin node:path", // T5
+  "src/ai/cooldowns/file.ts global process", // T5
+  "src/ai/cooldowns/lock.ts builtin node:crypto", // T5
+  "src/ai/cooldowns/lock.ts builtin node:fs", // T5
+  "src/ai/cooldowns/lock.ts builtin node:fs/promises", // T5
+  "src/ai/cooldowns/lock.ts builtin node:path", // T5
+  "src/ai/cooldowns/lock.ts builtin node:perf_hooks", // T5
+  "src/ai/cooldowns/lock.ts global process", // T5
+  "src/ai/prompts/loaders.ts builtin node:fs/promises", // T5
+  "src/ai/prompts/loaders.ts builtin node:path", // T5
+  "src/ai/providers/credentials.ts builtin node:fs/promises", // T5
+  "src/ai/providers/credentials.ts builtin node:os", // T5
+  "src/ai/providers/credentials.ts builtin node:path", // T5
+  "src/ai/providers/credentials.ts global process", // T5
+  "src/ai/router/router.ts builtin node:crypto", // T4
+  "src/ai/transports/openai-chat.ts global process", // T3
+  "src/eval/server/engine.ts builtin node:crypto", // T6
+  "src/eval/server/http.ts global Buffer", // T6
+  "src/eval/server/stores/file.ts builtin node:crypto", // T7
+  "src/eval/server/stores/file.ts builtin node:fs/promises", // T7
+  "src/eval/server/stores/file.ts builtin node:path", // T7
+  "src/eval/server/stores/file.ts global Buffer", // T7
+  "src/eval/server/stores/file.ts global process", // T7
+  "src/eval/server/stores/helpers.ts builtin node:crypto", // T6
+  "src/eval/server/targets.ts global Buffer", // T6
+  "src/system/server/gpu.ts builtin node:child_process", // T8
+  "src/system/server/linux.ts builtin node:fs/promises", // T8
+  "src/system/server/linux.ts builtin node:os", // T8
+  "src/system/server/macos.ts builtin node:os", // T8
+  "src/system/server/os-utils.ts builtin node:os", // T8
+  "src/system/server/probe.ts builtin node:os", // T8
+  "src/system/server/probe.ts global process", // T8
+];
+
+/** Only file allowed to touch runtime env globals (it uses structural `globalThis` types). */
+const NODE_GLOBAL_EXEMPT = new Set(["src/ai/env.ts"]);
+const NODE_TYPES_DIR = "/node_modules/@types/node/";
+const SCANNER_OPTIONS: ts.CompilerOptions = {
+  target: ts.ScriptTarget.ES2022,
+  module: ts.ModuleKind.NodeNext,
+  moduleResolution: ts.ModuleResolutionKind.NodeNext,
+  lib: ["lib.es2022.d.ts", "lib.dom.d.ts", "lib.dom.iterable.d.ts"],
+  types: ["node"],
+  strict: true,
+  noEmit: true,
+  skipLibCheck: true,
+  jsx: ts.JsxEmit.Preserve,
+  jsxImportSource: "solid-js",
+};
+
+const isNodeOnlySymbol = (symbol: ts.Symbol | undefined): boolean => {
+  const declarations = symbol?.declarations ?? [];
+  return declarations.length > 0 &&
+    declarations.every((declaration) => toPosix(declaration.getSourceFile().fileName).includes(NODE_TYPES_DIR));
+};
+
+const symbolForIdentifier = (checker: ts.TypeChecker, node: ts.Identifier): ts.Symbol | undefined => {
+  const parent = node.parent;
+  if (ts.isPropertyAccessExpression(parent) && parent.name === node) return undefined;
+  if (ts.isQualifiedName(parent) && parent.right === node) return undefined;
+  if (ts.isJsxAttribute(parent)) return undefined;
+  // Import/export specifiers (including the aliased `propertyName`) are imports, governed by the import rules.
+  if (ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent)) return undefined;
+  if (
+    (ts.isPropertyAssignment(parent) || ts.isPropertyDeclaration(parent) || ts.isPropertySignature(parent) ||
+      ts.isMethodDeclaration(parent) || ts.isMethodSignature(parent) || ts.isGetAccessorDeclaration(parent) ||
+      ts.isSetAccessorDeclaration(parent) || ts.isEnumMember(parent)) &&
+    parent.name === node
+  ) return undefined;
+  if (ts.isShorthandPropertyAssignment(parent) && parent.name === node) {
+    return checker.getShorthandAssignmentValueSymbol(parent);
+  }
+  return checker.getSymbolAtLocation(node);
+};
+
+/** Identifiers whose declarations all live in @types/node (none in lib.*.d.ts). Aliases are not resolved: imports are governed by the import rules. */
+const scanNodeGlobals = (program: ts.Program, fileNames: readonly string[]): Map<string, string[]> => {
+  const checker = program.getTypeChecker();
+  const result = new Map<string, string[]>();
+  for (const fileName of fileNames) {
+    const sourceFile = program.getSourceFile(fileName);
+    if (sourceFile === undefined) throw new Error(`Missing source file ${fileName}`);
+    const found = new Set<string>();
+    const visit = (node: ts.Node): void => {
+      if (ts.isIdentifier(node) && isNodeOnlySymbol(symbolForIdentifier(checker, node))) found.add(node.text);
+      ts.forEachChild(node, visit);
+    };
+    visit(sourceFile);
+    result.set(fileName, [...found].sort());
+  }
+  return result;
+};
+
+const scanVirtual = (sources: Record<string, string>): Record<string, string[]> => {
+  const names = Object.keys(sources);
+  const fileNames = names.map((name) => resolve(root, "__boundary_fixture__", name));
+  const virtual = new Map(fileNames.map((fileName, index) => [fileName, sources[names[index]!]!]));
+  const host = ts.createCompilerHost(SCANNER_OPTIONS);
+  const getSourceFile = host.getSourceFile.bind(host);
+  const fileExists = host.fileExists.bind(host);
+  const readFile = host.readFile.bind(host);
+  host.getSourceFile = (fileName, languageVersion, onError) => {
+    const content = virtual.get(resolve(fileName));
+    return content !== undefined
+      ? ts.createSourceFile(fileName, content, languageVersion, true)
+      : getSourceFile(fileName, languageVersion, onError);
+  };
+  host.fileExists = (fileName) => virtual.has(resolve(fileName)) || fileExists(fileName);
+  host.readFile = (fileName) => virtual.get(resolve(fileName)) ?? readFile(fileName);
+  const scanned = scanNodeGlobals(ts.createProgram(fileNames, SCANNER_OPTIONS, host), fileNames);
+  return Object.fromEntries(names.map((name, index) => [name, scanned.get(fileNames[index]!) ?? []]));
+};
+
+const collectViolations = (): Violation[] => {
+  const webFiles = files.filter(isWebFile);
+  const violations = new Map<string, Violation>();
+  const add = (violation: Violation): void => void violations.set(violationKey(violation), violation);
+  for (const file of webFiles) {
+    for (const { specifier } of importDetailsOf(file)) {
+      if (isBuiltinSpecifier(specifier)) add({ file: toPosix(relative(root, file)), kind: "builtin", name: specifier });
+    }
+  }
+  for (const [file, names] of scanNodeGlobals(ts.createProgram(webFiles, SCANNER_OPTIONS), webFiles)) {
+    const rel = toPosix(relative(root, file));
+    if (NODE_GLOBAL_EXEMPT.has(rel)) continue;
+    for (const name of names) add({ file: rel, kind: "global", name });
+  }
+  return [...violations.values()].sort((a, b) => violationKey(a).localeCompare(violationKey(b)));
+};
+
 describe("module boundaries", () => {
+  it("covers every manifest area in the dependency matrix", () => {
+    const areas = ENTRY_POINTS.map((entry) => entry.srcDir).sort();
+    expect(Object.keys(PEERS_ALLOWED).sort()).toEqual(areas);
+    expect(Object.keys(INTERNAL_ALLOWED).sort()).toEqual(areas);
+  });
+
   it("keeps source imports within the allowed dependency matrix", () => {
     for (const file of files) {
       const area = areaOf(file);
       for (const { specifier, typeOnly } of importDetailsOf(file)) {
+        const label = `${toPosix(relative(root, file))} -> ${specifier}`;
         const target = resolveInternal(file, specifier);
-        if (target) {
-          expect(internalAllowed[area], `${relative(root, file)} -> ${specifier}`).toContain(target);
-          if (area === "ui" && (target === "themes" || target === "chat" || target === "system" || target === "eval")) expect(specifier).toMatch(/\/(?:themes|chat|system|eval)\/index\.js$/);
-          if (area === "root") expect(specifier).toBe("./ai/index.js");
+        if (target !== undefined) {
+          expect(INTERNAL_ALLOWED[area], label).toContain(target);
+          if (runtimeOfArea(area) === "web") expect(runtimeOfArea(target), `${label} (web must not import host)`).toBe("web");
+          if (area === "ui" && ["themes", "chat", "system", "eval"].includes(target)) {
+            expect(specifier).toMatch(/\/(?:themes|chat|system|eval)\/index\.js$/);
+          }
+          if (area === "index.ts") expect(specifier).toBe("./ai/index.js");
+        } else if (isBuiltinSpecifier(specifier)) {
+          continue; // host areas may; web areas are checked by the ledger test below
         } else {
-          expect(bareAllowed[area](specifier, typeOnly), `${relative(root, file)} -> ${specifier}`).toBe(true);
+          expect(PEERS_ALLOWED[area]!(specifier, typeOnly), label).toBe(true);
         }
       }
     }
   });
+
+  it("classifies node: and bare built-in specifiers", () => {
+    for (const builtin of ["node:fs", "fs", "fs/promises", "node:test", "crypto", "perf_hooks"]) {
+      expect(isBuiltinSpecifier(builtin), builtin).toBe(true);
+    }
+    for (const notBuiltin of ["openai", "zod", "@trpc/server", "./fs.js", "fsx"]) {
+      expect(isBuiltinSpecifier(notBuiltin), notBuiltin).toBe(false);
+    }
+  });
+
+  it("detects Node-only globals, ignores Web/shared globals and respects shadowing", () => {
+    expect(
+      scanVirtual({
+        "uses.ts": [
+          "export const a = process.env.X;",
+          "export const b = Buffer.byteLength('x');",
+          "export const c = typeof setImmediate;",
+          "export type T = NodeJS.Timeout;",
+          "export const d = typeof __dirname;",
+        ].join("\n"),
+        "web.ts": [
+          "export const a = globalThis.crypto.randomUUID();",
+          "export const b = setTimeout(() => {}, 1);",
+          "export const c = new TextEncoder().encode('x');",
+          "export const d = performance.now();",
+          "export const e = structuredClone({ a: 1 });",
+          "export const f = { process: 1 }.process;",
+        ].join("\n"),
+        "shadow.ts": [
+          "const process = { env: {} as Record<string, string> };",
+          "export const a = process.env.X;",
+          "export function f(Buffer: string): string { return Buffer; }",
+        ].join("\n"),
+        "aliased.ts": [
+          "import { readFile as fsReadFile } from 'node:fs/promises';",
+          "import { execFile } from 'node:child_process';",
+          "export { setImmediate as later } from 'node:timers';",
+          "export const a = [fsReadFile, execFile];",
+          "export const b = Buffer.from('x');",
+          "export const c = process.env.X;",
+        ].join("\n"),
+      }),
+    ).toEqual({
+      "uses.ts": ["Buffer", "NodeJS", "__dirname", "process", "setImmediate"],
+      "web.ts": [],
+      "shadow.ts": [],
+      "aliased.ts": ["Buffer", "process"],
+    });
+  });
+
+  it("forbids Node built-ins and Node globals in web Entry Points except the shrinking ledger", () => {
+    const detected = collectViolations().map(violationKey);
+    const known = [...KNOWN_VIOLATIONS].sort();
+    expect(detected.filter((key) => !known.includes(key)), "new web-area Node usage: use Web APIs or a Host Entry Point").toEqual([]);
+    expect(known.filter((key) => !detected.includes(key)), "stale KNOWN_VIOLATIONS entries: delete them").toEqual([]);
+  }, 120_000);
 
   it("keeps server and skills bundles free of UI peer imports", () => {
     const distRoot = resolve(root, "dist");
