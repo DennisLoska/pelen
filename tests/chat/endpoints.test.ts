@@ -74,4 +74,35 @@ describe("sseTransport defaults", () => {
   it("throws TypeError at creation for an invalid apiBase", () => {
     expect(() => sseTransport({ apiBase: "/api?x" })).toThrow(TypeError);
   });
+
+  it("reads options.url per request so later mutations and getters are honoured", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => okResponse());
+    const opts: { url?: string; fetch: typeof globalThis.fetch } = { url: "/first", fetch };
+    const transport = sseTransport(opts);
+    await drain(transport);
+    opts.url = "/second";
+    await drain(transport);
+
+    let current = "/getter-a";
+    const getterTransport = sseTransport({
+      fetch,
+      get url() {
+        return current;
+      },
+    });
+    await drain(getterTransport);
+    current = "/getter-b";
+    await drain(getterTransport);
+
+    expect(fetch.mock.calls.map((call) => call[0])).toEqual([
+      "/first",
+      "/second",
+      "/getter-a",
+      "/getter-b",
+    ]);
+  });
+
+  it("validates apiBase at creation even when url is resolved per request", () => {
+    expect(() => sseTransport({ apiBase: "/api#frag" })).toThrow(TypeError);
+  });
 });

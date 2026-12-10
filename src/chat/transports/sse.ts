@@ -148,7 +148,11 @@ function isAbortError(err: unknown): boolean {
  * ```
  */
 export function sseTransport(options: SSETransportOptions = {}): ChatTransport {
-  const url = options.url ?? chatEndpoints(options.apiBase).chat;
+  // Validate `apiBase` at creation when `url` is omitted, but read `options.url` per request so
+  // getters and later mutations are honoured.
+  const fallbackUrl = options.url === undefined ? chatEndpoints(options.apiBase).chat : undefined;
+  const resolveUrl = (): string =>
+    options.url ?? fallbackUrl ?? chatEndpoints(options.apiBase).chat;
   const protocolVersion = String(CHAT_PROTOCOL_VERSION);
 
   return async function* (req: ChatRequest, signal: AbortSignal): AsyncIterable<ChatEvent> {
@@ -172,7 +176,7 @@ export function sseTransport(options: SSETransportOptions = {}): ChatTransport {
       headers.set("accept", "text/event-stream");
       headers.set(CHAT_PROTOCOL_HEADER, protocolVersion);
 
-      response = await fetchFn(url, {
+      response = await fetchFn(resolveUrl(), {
         method: "POST",
         headers,
         body: JSON.stringify(req),

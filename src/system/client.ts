@@ -2,10 +2,34 @@ import type { SystemSnapshot, SystemTelemetryClient } from "./types.js";
 
 import { systemEndpoints } from "./endpoints.js";
 
+/** Options for {@link sseSystemTelemetryClient}. */
 export interface SseSystemTelemetryClientOptions {
+  /**
+   * Extra request headers sent with the stream request and with one-shot `snapshotEndpoint`
+   * requests. The stream request sets `accept: text/event-stream` unless provided here.
+   *
+   * @default undefined
+   */
   headers?: HeadersInit;
+  /**
+   * Fetch `credentials` mode for every request. Omitted from the request when unset, so the
+   * Fetch default (`"same-origin"`) applies.
+   *
+   * @default undefined
+   */
   credentials?: RequestCredentials;
+  /**
+   * Fetch implementation used for every request.
+   *
+   * @default globalThis.fetch
+   */
   fetch?: typeof globalThis.fetch;
+  /**
+   * System Snapshot URL for one-shot `snapshot()` calls. When unset, `snapshot()` opens the
+   * stream endpoint and resolves with its first System Snapshot.
+   *
+   * @default undefined
+   */
   snapshotEndpoint?: string;
 }
 
