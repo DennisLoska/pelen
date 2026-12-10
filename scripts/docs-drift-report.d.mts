@@ -16,4 +16,6 @@ export function runDriftReport(options: {
   env?: Record<string, string | undefined>;
   gh?: (args: readonly string[]) => Promise<{ code: number; stdout: string; stderr: string }>;
   readFile?: (path: string) => string;
+  /** Run-log sink (default `console.log`): one line per run, naming the action and, for a skip, its issue and reason. */
+  log?: (line: string) => void;
 }): Promise<{ plan: DriftPlan; exitCode: number }>;

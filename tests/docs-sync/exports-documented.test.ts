@@ -10,7 +10,11 @@ import {
 } from "../../scripts/lib/docs-sync/index.mjs";
 import { FIXTURE_CORPUS, findingsOf, fixtureContext, md, pick } from "./helpers.js";
 
-const api = (exports: PublicExport[]): ApiModel => ({ exports: async () => exports, unionLiterals: async () => [] });
+const api = (exports: PublicExport[]): ApiModel => ({
+  exports: async () => exports,
+  exportsOf: async (specifier) => exports.filter((e) => e.specifier === specifier),
+  unionLiterals: async () => [],
+});
 const E = (name: string, kind: "value" | "type" = "value"): PublicExport => ({ specifier: "@pelen/kit/fake", name, kind, file: "src/fake/index.ts", line: 1 });
 const BASELINE_PATH = DOCS_SYNC_CONFIG.baselinePath;
 const BASELINE = `${JSON.stringify({ version: 1, "exports-documented": { "@pelen/kit/fake": ["baselinedFn", "goneFn"] }, "ui-components": [] }, null, 2)}\n`;

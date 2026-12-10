@@ -54,6 +54,18 @@ describe("site-live gate", () => {
     expect((await live([503])).out.map((f) => [f.severity, f.code])).toEqual([["warning", "SITE_UNREACHABLE"]]);
   });
 
+  it("says \"on retry\" unless both attempts were 404/410, and recovers or warns on the retry (A6)", async () => {
+    expect((await live([404, "# pelen\nA\n"])).out).toEqual([]);
+    const flaky = await live([404, 503]);
+    expect(flaky.out.map((f) => [f.severity, f.code])).toEqual([["warning", "SITE_UNREACHABLE"]]);
+    const gone = await live(["# pelen\nOLD\n", 404]);
+    expect(gone.out.map((f) => [f.severity, f.code])).toEqual([["error", "SITE_STALE"]]);
+    expect(gone.out[0]!.message).toContain("on retry");
+    expect(gone.out[0]!.message).not.toContain("two fetches");
+    const both = await live([404, 404]);
+    expect(both.out[0]!.message).toContain("on two fetches");
+  });
+
   it("reports a throwing artifact generator as one GENERATED_FAILED error (H4)", async () => {
     const throwing: GeneratorConfig[] = [
       {
@@ -61,7 +73,7 @@ describe("site-live gate", () => {
         kind: "deterministic",
         outDir: "site/generated",
         generate: async () => {
-          throw new Error("extract-api failed: props interfaces not exported");
+          throw new Error(`extract-api failed: props interfaces not exported ${"x".repeat(2_000)}`);
         },
       },
     ];
@@ -74,6 +86,8 @@ describe("site-live gate", () => {
     await expect(findingsOf("site-live", ctx)).resolves.toEqual([
       expect.objectContaining({ gate: "site-live", severity: "error", code: "GENERATED_FAILED", file: "site/generated" }),
     ]);
+    const [failed] = await findingsOf("site-live", ctx);
+    expect(failed!.message.length).toBeLessThan(600);
   });
 
   it("passes an abort signal to fetch and treats 404/410 as SITE_STALE after the retry (H5)", async () => {
@@ -100,6 +114,7 @@ describe("site-live gate", () => {
       expect(sleeps).toEqual([30_000]);
       expect(signals).toHaveLength(2);
       for (const signal of signals) expect(signal).toBeInstanceOf(AbortSignal);
+      expect(signals[0]).not.toBe(signals[1]);
     }
   });
 });

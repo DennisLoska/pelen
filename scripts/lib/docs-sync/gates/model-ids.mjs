@@ -57,10 +57,11 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /**
  * 0-based `[start, end)` line range of one provider's block in the Known Models table: either a
  * `const OPENCODE_GO … = {` declaration or an `"opencode-go": {` key, closed by the first `}` at the
- * same indentation. Falls back to the whole table when no block is found.
+ * same indentation. `undefined` when no block matches (an ID can sit under several providers, so a
+ * whole-table search could point at the wrong one).
  * @param {readonly string[]} lines
  * @param {string} provider
- * @returns {[number, number]}
+ * @returns {[number, number] | undefined}
  */
 function providerBlock(lines, provider) {
   const constName = provider.toUpperCase().replace(/-/g, "_");
@@ -76,7 +77,7 @@ function providerBlock(lines, provider) {
     const end = lines.findIndex((l, i) => i > start && close.test(l));
     return [start, end < 0 ? lines.length : end + 1];
   }
-  return [0, lines.length];
+  return undefined;
 }
 
 /**
@@ -113,8 +114,9 @@ export const modelIdsGate = {
     for (const k of registry.list()) {
       if (k.lifecycle !== "deprecated" || !k.retiresOn || k.retiresOn > today) continue;
       const re = new RegExp(`^\\s*(?:"${escapeRe(k.id)}"|'${escapeRe(k.id)}')\\s*:\\s*\\{`);
-      const [start, end] = providerBlock(tableLines, k.provider);
-      const idx = tableLines.slice(start, end).findIndex((l) => re.test(l));
+      const block = providerBlock(tableLines, k.provider);
+      const [start, end] = block ?? [0, 0];
+      const idx = block ? tableLines.slice(start, end).findIndex((l) => re.test(l)) : -1;
       const entry = `KNOWN_MODELS.${k.provider}["${k.id}"]`;
       findings.push({
         gate: "model-ids",

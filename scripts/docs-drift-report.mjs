@@ -29,12 +29,13 @@ const plain = (s) => s.replace(/</g, "&lt;").replace(/@(?=[\w-])/g, "@\u200B");
 
 /**
  * One table cell: pipes escaped, newlines as `<br>`, and outside code spans HTML and mentions neutralized
- * (code spans stay verbatim, since GitHub renders them literally).
+ * (code spans stay verbatim, since GitHub renders them literally). Backticks pair across newlines, as
+ * they do in the rendered cell once newlines become `<br>`.
  * @param {string} s
  */
 const cell = (s) =>
   s
-    .split(/(`[^`\r\n]*`)/)
+    .split(/(`[^`]*`)/)
     .map((part, i) => (i % 2 === 1 ? part : plain(part)))
     .join("")
     .replace(/\|/g, "\\|")
@@ -88,13 +89,14 @@ export function renderDriftBody(report, runUrl) {
     `<!-- docs-drift:fingerprint=${report.fingerprint} -->`,
     "",
   ];
-  // Trim whole rows (never the final string) so the fingerprint marker survives and the body fits.
+  // Drop whole rows (never trim the final string) so the fingerprint marker survives and the body fits;
+  // an oversized row is skipped, not a stop, so one huge finding cannot empty the table.
   const NOTE_RESERVE = 200;
   let size = [...head, ...tail].join("\n").length + NOTE_RESERVE;
   /** @type {string[]} */ const shown = [];
   for (const f of rows.slice(0, MAX_ROWS)) {
     const row = `| ${f.severity} | ${f.gate} | \`${f.file}${f.line ? `:${f.line}` : ""}\` | ${cell(f.message)} | ${cell(f.fix)} |`;
-    if (size + row.length + 1 > MAX_BODY) break;
+    if (size + row.length + 1 > MAX_BODY) continue;
     shown.push(row);
     size += row.length + 1;
   }
@@ -115,8 +117,11 @@ export function renderDriftBody(report, runUrl) {
  */
 export function planDriftIssueAction({ report, openIssues, runUrl }) {
   const oldest = [...openIssues].sort((a, b) => a.number - b.number);
+  /** @param {DriftIssue} i */
+  const hasMarker = (i) => new RegExp(MARKER.source).test(i.body ?? "");
   if (report && report.ok) {
-    const issue = oldest[0];
+    // Prefer the issue this reporter created; fall back to the oldest open docs-drift issue.
+    const issue = oldest.find(hasMarker) ?? oldest[0];
     if (!issue) return { action: "none" };
     // A green run that could not reach pelen.dev has not shown the live site is in sync.
     if (report.findings.some((f) => f.code === "SITE_UNREACHABLE")) {
@@ -125,7 +130,7 @@ export function planDriftIssueAction({ report, openIssues, runUrl }) {
     return { action: "close", issue: issue.number, body: `Docs drift resolved by ${runUrl}.` };
   }
   // Only adopt an issue this reporter created (its body carries a fingerprint marker).
-  const issue = oldest.find((i) => new RegExp(MARKER.source).test(i.body ?? ""));
+  const issue = oldest.find(hasMarker);
   const fingerprint = report ? report.fingerprint : CRASHED_FINGERPRINT;
   const body = renderDriftBody(report, runUrl);
   if (!issue) return { action: "create", title: DRIFT_TITLE, body };
@@ -171,6 +176,7 @@ function loadReport(reportPath, readFile) {
  *   env?: Record<string, string | undefined>;
  *   gh?: (args: readonly string[]) => Promise<GhResult>;
  *   readFile?: (path: string) => string;
+ *   log?: (line: string) => void;
  * }} options
  * @returns {Promise<{ plan: DriftPlan; exitCode: number }>}
  */
@@ -179,6 +185,7 @@ export async function runDriftReport({
   env = process.env,
   gh = execGh,
   readFile = (p) => readFileSync(p, "utf8"),
+  log = (line) => console.log(line),
 }) {
   const report = loadReport(reportPath, readFile);
   const runUrl = `${env.GITHUB_SERVER_URL ?? "https://github.com"}/${env.GITHUB_REPOSITORY ?? "DennisLoska/pelen"}/actions/runs/${env.GITHUB_RUN_ID ?? "local"}`;
@@ -199,6 +206,8 @@ export async function runDriftReport({
   ]);
   const openIssues = /** @type {DriftIssue[]} */ (JSON.parse(list.stdout || "[]"));
   const plan = planDriftIssueAction({ report, openIssues, runUrl });
+  // A skip names its issue and reason so a stuck-open issue is visible in the run log.
+  log(`docs-drift-report: ${plan.action}${plan.action === "skip" ? ` #${plan.issue} (${plan.reason})` : ""}`);
   if (plan.action === "create") await must(["issue", "create", "--title", plan.title, "--label", DRIFT_LABEL, "--body", plan.body]);
   if (plan.action === "comment") await must(["issue", "comment", String(plan.issue), "--body", plan.body]);
   if (plan.action === "close") {
@@ -209,7 +218,6 @@ export async function runDriftReport({
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const { plan, exitCode } = await runDriftReport({ reportPath: process.argv[2] ?? "docs-check.json" });
-  console.log(`docs-drift-report: ${plan.action}`);
+  const { exitCode } = await runDriftReport({ reportPath: process.argv[2] ?? "docs-check.json" });
   process.exitCode = exitCode;
 }

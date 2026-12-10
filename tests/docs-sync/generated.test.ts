@@ -37,6 +37,8 @@ describe("generated gate", () => {
     const out = await run([broken]);
     expect(out.map((f) => [f.code, f.file])).toEqual([["GENERATED_FAILED", "out"]]);
     expect(out[0]!.message).toContain("XProps");
+    const huge: GeneratorConfig = { ...broken, generate: async () => { throw new Error(`boom ${"x".repeat(2_000)}`); } };
+    expect((await run([huge]))[0]!.message.length).toBeLessThan(600);
   });
 
   it("generateSiteArtifacts is deterministic and writes nothing", async () => {
