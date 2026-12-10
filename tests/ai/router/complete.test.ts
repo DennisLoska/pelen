@@ -285,13 +285,15 @@ describe("router.complete", () => {
   it("does not fall back when an explicitly pinned provider is cooling down", async () => {
     const primary = fakeTransport();
     const secondary = fakeTransport({ completions: [{ text: "unused" }] });
-    const cooldowns = memoryCooldownStore();
-    await cooldowns.set({
-      key: "primary", provider: "primary", until: Date.now() + 60_000, reason: "rate_limited",
+    const clock = testClock();
+    const cooldowns = inspectableCooldownStore({
+      now: clock.now,
+      seed: [{ key: "primary", provider: "primary", until: TEST_EPOCH_MS + 60_000, reason: "rate_limited" }],
     });
     const router = createRouter({
       providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
       cooldowns,
+      clock,
     });
     const error = await capture(router.complete({ ...REQUEST, provider: "primary" }));
     expect(error).toBeInstanceOf(RoutesExhaustedError);
