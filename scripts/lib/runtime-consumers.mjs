@@ -25,6 +25,8 @@ export const EDGE_RUN_DEADLINE_MS = 60_000;
 export const BUN_CONSUMER_TIMEOUT_MS = 120_000;
 /** Deadline for each Deno consumer child process (one per Env Source mode); killed (SIGKILL) when exceeded. */
 export const DENO_CONSUMER_TIMEOUT_MS = 120_000;
+/** Deadline for the `deno check` of the Deno consumer; killed (SIGKILL) when exceeded. */
+export const DENO_CHECK_TIMEOUT_MS = 120_000;
 /** Deadline for a Runtime consumer's dependency install (`npm install` / `bun install`); killed (SIGKILL) when exceeded. */
 export const CONSUMER_INSTALL_TIMEOUT_MS = 300_000;
 /** The only globals the edge vm context exposes (Web-standard, Workers-like). */
@@ -333,8 +335,9 @@ export async function verifyEdgeConsumer(consumerDir, tarballPath, pkg, { repoRo
  * by the same deadline (`vm` timeout), so a synchronous infinite loop fails
  * too; a throw in a sandbox timer callback or an unhandled rejection/uncaught
  * exception while the run is in flight fails the run instead of crashing the
- * host. Every failure is reported as `Edge <label>: …`; sandbox timers and the
- * temporary host listeners are removed afterwards.
+ * host. Every failure (including one creating the sandbox) is reported as
+ * `Edge <label>: …`; sandbox timers and the temporary host listeners are
+ * removed afterwards. `createContext` is injectable for tests.
  *
  * @returns The smoke response body.
  */
@@ -342,12 +345,12 @@ export async function runEdgeWorker(
   source,
   label,
   expectedSpecifiers,
-  { deadlineMs = EDGE_RUN_DEADLINE_MS, processEvents = process } = {},
+  { deadlineMs = EDGE_RUN_DEADLINE_MS, processEvents = process, createContext = createWebGlobalsContext } = {},
 ) {
   const prefix = `Edge ${label}`;
   const timedOut = `${prefix}: timed out`;
   const trap = trapHostFailures({ target: processEvents });
-  const sandbox = createWebGlobalsContext({ onTimerError: trap.fail });
+  let sandbox;
   const run = async () => {
     try {
       new vm.Script(source, { filename: `edge-worker.${label}.js` }).runInContext(sandbox.context, { timeout: deadlineMs });
@@ -375,11 +378,12 @@ export async function runEdgeWorker(
     return smoke.text;
   };
   try {
+    sandbox = createContext({ onTimerError: trap.fail });
     return await withDeadline(() => Promise.race([run(), trap.failed]), deadlineMs, timedOut);
   } catch (error) {
     throw prefixError(prefix, error);
   } finally {
-    sandbox.dispose();
+    sandbox?.dispose();
     trap.dispose();
   }
 }
@@ -444,13 +448,17 @@ export const DENO_BASE_FLAGS = [
 
 /**
  * Deno Runtime consumer: installs the packed tarball with npm, resolves it
- * from `node_modules` (`deno.json` `nodeModulesDir: "manual"`) and runs
- * `deno-consumer.ts` twice under `DENO_BASE_FLAGS`: `--mode=explicit-env` with
- * `--deny-env` (import-graph walk of every web Entry Point, canary must be
- * caught, `readEnv` sees nothing, explicit Env Source round-trip through
- * `Deno.serve`, shared smoke checks), then `--mode=detected-env` with only
- * `--allow-env=OPENAI_API_KEY` (`readEnv` detects the canary key from
- * `Deno.env`). Every failure is reported as `Deno consumer: …`.
+ * from `node_modules` (`deno.json` `nodeModulesDir: "manual"`), type-checks
+ * `deno-consumer.ts` with `deno check` (Deno's own types; the consumer imports
+ * `npm:@pelen/kit/*` and no `node:*`, so no `@types/node` is installed), then
+ * runs it twice under `DENO_BASE_FLAGS` with `OPENAI_API_KEY` set to the
+ * canary key in the child environment: `--mode=explicit-env` with `--deny-env`
+ * (import-graph walk of every web Entry Point from its `npm:` specifier,
+ * canary must be caught, `readEnv` sees nothing although the key is set,
+ * explicit Env Source round-trip through `Deno.serve`, shared smoke checks),
+ * then `--mode=detected-env` with only `--allow-env=OPENAI_API_KEY` (`readEnv`
+ * detects the canary key from `Deno.env`). Every failure is reported as
+ * `Deno consumer: …`.
  */
 export async function verifyDenoConsumer(consumerDir, tarballPath, pkg, { repoRoot, runNpm, runCommand }) {
   try {
@@ -458,17 +466,24 @@ export async function verifyDenoConsumer(consumerDir, tarballPath, pkg, { repoRo
     runNpm(["install", "--no-audit", "--no-fund"], { cwd: consumerDir, timeoutMs: CONSUMER_INSTALL_TIMEOUT_MS });
     await writeFile(join(consumerDir, "deno.json"), `${JSON.stringify({ nodeModulesDir: "manual" }, null, 2)}\n`, "utf8");
     await copyConsumerFiles(repoRoot, consumerDir, ["deno-consumer.ts"]);
+    // Types `walkImportGraph` (its JSDoc imports `./import-graph.d.mts`) for `deno check`.
+    await cp(join(repoRoot, "scripts/lib/import-graph.d.mts"), join(consumerDir, "import-graph.d.mts"));
     await writeFile(join(consumerDir, "entries.json"), JSON.stringify(webConsumerSpecifiers()), "utf8");
-    const parentEnv = { ...process.env, DENO_NO_UPDATE_CHECK: "1" };
-    delete parentEnv.OPENAI_API_KEY;
+    // The key is present in both runs, so only `--deny-env` hides it in explicit-env mode.
+    const env = { ...process.env, DENO_NO_UPDATE_CHECK: "1", OPENAI_API_KEY: CANARY_KEY };
+    runCommand("deno", ["check", "--no-remote", "deno-consumer.ts"], {
+      cwd: consumerDir,
+      env,
+      timeoutMs: DENO_CHECK_TIMEOUT_MS,
+    });
     runCommand("deno", [...DENO_BASE_FLAGS, "--deny-env", "deno-consumer.ts", "--mode=explicit-env"], {
       cwd: consumerDir,
-      env: parentEnv,
+      env,
       timeoutMs: DENO_CONSUMER_TIMEOUT_MS,
     });
     runCommand("deno", [...DENO_BASE_FLAGS, "--allow-env=OPENAI_API_KEY", "deno-consumer.ts", "--mode=detected-env"], {
       cwd: consumerDir,
-      env: { ...parentEnv, OPENAI_API_KEY: CANARY_KEY },
+      env,
       timeoutMs: DENO_CONSUMER_TIMEOUT_MS,
     });
   } catch (error) {

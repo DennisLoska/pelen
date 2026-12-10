@@ -1,8 +1,14 @@
 import { EventEmitter } from "node:events";
+import { access, mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import vm from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CONSUMER_STOP_PACKAGES,
+  DENO_BASE_FLAGS,
+  DENO_CHECK_TIMEOUT_MS,
+  DENO_CONSUMER_TIMEOUT_MS,
   EDGE_CONDITION_SETS,
   NODE_ONLY_GLOBALS,
   createSandboxTimers,
@@ -10,6 +16,7 @@ import {
   prefixError,
   runEdgeWorker,
   trapHostFailures,
+  verifyDenoConsumer,
   withDeadline,
 } from "../../scripts/lib/runtime-consumers.mjs";
 import { CONSUMER_STOP_PACKAGES as COPIED_STOP_PACKAGES } from "../../scripts/consumers/smoke-protocol.mjs";
@@ -175,6 +182,62 @@ describe("runEdgeWorker", () => {
       "Edge empty: bundle has no default fetch export",
     );
     expect(listenerCount(events)).toBe(0);
+  });
+  it("removes its host listeners and prefixes the error when creating the sandbox throws", async () => {
+    const events = new EventEmitter();
+    const createContext = () => {
+      throw new Error("Edge vm context leaks process");
+    };
+    await expect(runEdgeWorker(hanging, "ctx", [], { processEvents: events, createContext })).rejects.toThrow(
+      "Edge ctx: Edge vm context leaks process",
+    );
+    expect(listenerCount(events)).toBe(0);
+  });
+});
+
+describe("deno-consumer.ts", () => {
+  it("imports @pelen/kit through npm: specifiers only and has no static node:* import", async () => {
+    const source = await readFile("scripts/consumers/deno-consumer.ts", "utf8");
+    const specifiers = [...source.matchAll(/^import\s[^;]*?\sfrom\s"([^"]+)";/gms)].map((match) => match[1] ?? "");
+    expect(specifiers.filter((specifier) => specifier.includes("@pelen/kit"))).toEqual([
+      "npm:@pelen/kit/ai",
+      "npm:@pelen/kit/chat/server",
+    ]);
+    expect(specifiers.filter((specifier) => specifier.startsWith("node:"))).toEqual([]);
+    expect(specifiers.length).toBeGreaterThan(2);
+  });
+});
+
+describe("verifyDenoConsumer", () => {
+  it("type-checks the consumer, then hides a present OPENAI_API_KEY with --deny-env and detects it with --allow-env", async () => {
+    const consumerDir = await mkdtemp(join(tmpdir(), "pelen-deno-consumer-test-"));
+    try {
+      const calls: { command: string; args: readonly string[]; env?: NodeJS.ProcessEnv; timeoutMs?: number }[] = [];
+      const runCommand = (command: string, args: readonly string[], options: { env?: NodeJS.ProcessEnv; timeoutMs?: number } = {}) => {
+        calls.push({ command, args, env: options.env, timeoutMs: options.timeoutMs });
+        return { stdout: "" };
+      };
+      const runNpm = vi.fn();
+      const pkg = { devDependencies: { zod: "^4.0.0", "@trpc/server": "^11.0.0", "@trpc/client": "^11.0.0" } };
+      await verifyDenoConsumer(consumerDir, "/tmp/pelen-kit.tgz", pkg, { repoRoot: process.cwd(), runNpm, runCommand });
+
+      expect(runNpm).toHaveBeenCalledTimes(1);
+      await access(join(consumerDir, "import-graph.d.mts"));
+      expect(calls.map(({ command, args }) => [command, ...args])).toEqual([
+        ["deno", "check", "--no-remote", "deno-consumer.ts"],
+        ["deno", ...DENO_BASE_FLAGS, "--deny-env", "deno-consumer.ts", "--mode=explicit-env"],
+        ["deno", ...DENO_BASE_FLAGS, "--allow-env=OPENAI_API_KEY", "deno-consumer.ts", "--mode=detected-env"],
+      ]);
+      expect(calls.map(({ timeoutMs }) => timeoutMs)).toEqual([
+        DENO_CHECK_TIMEOUT_MS,
+        DENO_CONSUMER_TIMEOUT_MS,
+        DENO_CONSUMER_TIMEOUT_MS,
+      ]);
+      // The canary key is set for every run, so only --deny-env can hide it in explicit-env mode.
+      for (const { env } of calls.slice(1)) expect(env?.OPENAI_API_KEY).toBe("sk-test-canary-runtime-smoke");
+    } finally {
+      await rm(consumerDir, { recursive: true, force: true });
+    }
   });
 });
 

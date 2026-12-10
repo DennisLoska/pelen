@@ -1,23 +1,26 @@
-// Deno Runtime consumer: run by `deno run` inside a consumer that installed
-// the packed tarball with npm (`deno.json` sets `nodeModulesDir: "manual"`, so
-// `@pelen/kit/*` resolves from `node_modules`). `verify-package.mjs` runs it
-// twice with write/run/ffi/sys denied and network limited to 127.0.0.1:
+// Deno Runtime consumer: imports `@pelen/kit` the way Deno users do, through
+// `npm:` specifiers, inside a consumer that installed the packed tarball with
+// npm (`deno.json` sets `nodeModulesDir: "manual"`, so `npm:@pelen/kit/*`
+// resolves offline from `node_modules` to the same modules as the bare
+// specifiers the shared harness files use). It uses Deno's own APIs and types
+// only (no static `node:*` import), so `deno check` needs no `@types/node`.
+// `verify-package.mjs` type-checks it, then runs it twice with write/run/ffi/sys
+// denied and network limited to 127.0.0.1:
 //
-// - `--mode=explicit-env` under `--deny-env`: walks every web Entry Point's
-//   import graph (no built-ins may be reachable), proves the walk catches the
-//   Node-leak canary, proves `readEnv` sees no environment, then serves the
-//   smoke chat handler with an explicit Env Source through `Deno.serve` and
-//   runs the shared Web-standard smoke checks.
+// - `--mode=explicit-env` under `--deny-env` (with `OPENAI_API_KEY` set in the
+//   parent environment): walks every web Entry Point's import graph from its
+//   `npm:` specifier (no built-ins may be reachable), proves the walk catches
+//   the Node-leak canary, proves `readEnv` sees no environment, then serves
+//   the chat handler with an explicit Env Source through `Deno.serve` and runs
+//   the shared Web-standard smoke checks.
 // - `--mode=detected-env` under `--allow-env=OPENAI_API_KEY`: proves `readEnv`
 //   detects the key from `Deno.env`, then serves the chat handler with no
 //   explicit Env Source (the router reads the key itself).
-import { readFileSync } from "node:fs";
-import { builtinModules } from "node:module";
-import { fileURLToPath } from "node:url";
-import { readEnv } from "@pelen/kit/ai";
+import { readEnv } from "npm:@pelen/kit/ai";
+import { createChatHandler, memorySessionStore } from "npm:@pelen/kit/chat/server";
 import { CANARY_KEY } from "./canary.mjs";
 import { resolveExportTarget, walkImportGraph } from "./import-graph.mjs";
-import { assertChatResponse, chatRequestInit, createSmokeChatHandler, runRuntimeSmoke } from "./runtime-smoke.mjs";
+import { assertChatResponse, chatRequestInit, createSmokeRouter, runRuntimeSmoke } from "./runtime-smoke.mjs";
 import { CONSUMER_STOP_PACKAGES } from "./smoke-protocol.mjs";
 
 if (typeof Deno === "undefined") throw new Error("Deno consumer: must run under deno");
@@ -29,10 +32,22 @@ if (!MODES.includes(modeArg as Mode)) throw new Error(`Deno consumer: expected -
 const mode = modeArg as Mode;
 const label = `deno ${mode}`;
 
+const NPM_PREFIX = "npm:";
+const readText = (url: string) => Deno.readTextFileSync(new URL(url));
 const pkgUrl = new URL("./node_modules/@pelen/kit/package.json", import.meta.url);
-const pkg = JSON.parse(readFileSync(pkgUrl, "utf8"));
+const pkg = JSON.parse(readText(pkgUrl.href));
 
-/** Resolves a public `@pelen/kit` specifier to a file: URL (Deno first, then the package `exports`). */
+/**
+ * Bare built-in names for the walker, from `node:module` at runtime. The
+ * specifier is a variable so `deno check` does not pull in `@types/node`.
+ */
+const nodeModuleSpecifier: string = "node:module";
+const { builtinModules } = (await import(nodeModuleSpecifier)) as { builtinModules: readonly string[] };
+
+/**
+ * Resolves a public `@pelen/kit` specifier, bare or `npm:`, to a file: URL
+ * (Deno first, then the package `exports`).
+ */
 function resolveEntry(specifier: string): string | undefined {
   try {
     const viaRuntime = import.meta.resolve(specifier);
@@ -40,16 +55,23 @@ function resolveEntry(specifier: string): string | undefined {
   } catch {
     // fall back to the package exports below
   }
-  const subpath = specifier === "@pelen/kit" ? "." : `./${specifier.slice("@pelen/kit/".length)}`;
+  const bare = specifier.startsWith(NPM_PREFIX) ? specifier.slice(NPM_PREFIX.length) : specifier;
+  const subpath = bare === "@pelen/kit" ? "." : `./${bare.slice("@pelen/kit/".length)}`;
   const target = resolveExportTarget(pkg.exports, subpath, ["deno", "import", "default"]);
   return target === undefined ? undefined : new URL(target, pkgUrl).href;
 }
 
+const isKitSpecifier = (specifier: string) =>
+  specifier === "@pelen/kit" ||
+  specifier.startsWith("@pelen/kit/") ||
+  specifier === `${NPM_PREFIX}@pelen/kit` ||
+  specifier.startsWith(`${NPM_PREFIX}@pelen/kit/`);
+
 const walk = (entries: string[]) =>
   walkImportGraph({
     entries,
-    readText: (url: string) => readFileSync(fileURLToPath(url), "utf8"),
-    resolveBare: (specifier: string) => (specifier.startsWith("@pelen/kit") ? resolveEntry(specifier) : undefined),
+    readText,
+    resolveBare: (specifier: string) => (isKitSpecifier(specifier) ? resolveEntry(specifier) : undefined),
     builtins: builtinModules,
     stopPackages: CONSUMER_STOP_PACKAGES,
   });
@@ -57,40 +79,42 @@ const walk = (entries: string[]) =>
 let summary = "";
 if (mode === "explicit-env") {
   /** Public web Entry Point specifiers, written by `verify-package.mjs` from the Entry Point Manifest. */
-  const specifiers: unknown = JSON.parse(readFileSync(new URL("./entries.json", import.meta.url), "utf8"));
+  const specifiers: unknown = JSON.parse(readText(new URL("./entries.json", import.meta.url).href));
   if (!Array.isArray(specifiers) || specifiers.length === 0) {
     throw new Error("Deno consumer: entries.json lists no Entry Points");
   }
   const graph = walk(
     specifiers.map((specifier: string) => {
-      const url = resolveEntry(specifier);
-      if (url === undefined) throw new Error(`Deno consumer: cannot resolve ${specifier}`);
-      return url;
+      const viaNpm = resolveEntry(`${NPM_PREFIX}${specifier}`);
+      if (viaNpm === undefined) throw new Error(`Deno consumer: cannot resolve ${NPM_PREFIX}${specifier}`);
+      const viaBare = resolveEntry(specifier);
+      if (viaBare !== viaNpm) {
+        throw new Error(`Deno consumer: ${NPM_PREFIX}${specifier} resolved to ${viaNpm}, but ${specifier} to ${viaBare}`);
+      }
+      return viaNpm;
     }),
   );
   if (graph.violations.length > 0) {
     throw new Error(
       `Deno consumer: web Entry Points reach built-ins:\n${graph.violations
-        .map((violation: { from: string; specifier: string; reason: string }) =>
-          `${violation.from} -> ${violation.specifier} [${violation.reason}]`,
-        )
+        .map((violation) => `${violation.from} -> ${violation.specifier} [${violation.reason}]`)
         .join("\n")}`,
     );
   }
   const canary = walk([new URL("./canary/index.js", import.meta.url).href]);
-  if (!canary.violations.some((violation: { specifier: string }) => violation.specifier === "node:fs")) {
+  if (!canary.violations.some((violation) => violation.specifier === "node:fs")) {
     throw new Error("Deno consumer: canary leak not detected");
   }
   if (readEnv("OPENAI_API_KEY") !== undefined) {
     throw new Error(`${label}: --deny-env should hide OPENAI_API_KEY from readEnv`);
   }
-  summary = `${specifiers.length} web Entry Points, ${graph.files.length} modules leak-free; `;
+  summary = `${specifiers.length} web Entry Points (npm: specifiers), ${graph.files.length} modules leak-free; `;
 } else if (readEnv("OPENAI_API_KEY") !== CANARY_KEY) {
   throw new Error(`${label}: readEnv did not see OPENAI_API_KEY`);
 }
 
 const env = mode === "explicit-env" ? { OPENAI_API_KEY: CANARY_KEY } : undefined;
-const handler = createSmokeChatHandler({ env });
+const handler = createChatHandler({ router: createSmokeRouter({ env }), store: memorySessionStore(), heartbeatMs: 0 });
 const server = Deno.serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, (request: Request) => handler(request));
 try {
   const { port } = server.addr as Deno.NetAddr;

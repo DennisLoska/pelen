@@ -47,6 +47,16 @@ export declare const BUN_CONSUMER_TIMEOUT_MS: number;
 export declare const DENO_CONSUMER_TIMEOUT_MS: number;
 
 /**
+ * Deadline (ms) for the `deno check` of the Deno consumer; it is killed (SIGKILL) when exceeded.
+ *
+ * @example
+ * ```ts
+ * runCommand("deno", ["check", "--no-remote", "deno-consumer.ts"], { timeoutMs: DENO_CHECK_TIMEOUT_MS });
+ * ```
+ */
+export declare const DENO_CHECK_TIMEOUT_MS: number;
+
+/**
  * Deadline (ms) for a Runtime consumer's dependency install (`npm install` / `bun install`); killed (SIGKILL) when exceeded.
  *
  * @example
@@ -344,6 +354,8 @@ export interface RunEdgeWorkerOptions {
   readonly deadlineMs?: number;
   /** Where unhandled rejections / uncaught exceptions are trapped during the run. @default process */
   readonly processEvents?: HostFailureEvents;
+  /** Creates the sandbox; a throw is reported as `Edge <label>: …` after the listeners are removed. @default createWebGlobalsContext */
+  readonly createContext?: (options: WebGlobalsContextOptions) => WebGlobalsContext;
 }
 
 /**
@@ -356,7 +368,7 @@ export interface RunEdgeWorkerOptions {
  * @param source - The bundle's JavaScript.
  * @param label - Condition-set label, e.g. `workerd`.
  * @param expectedSpecifiers - Web Entry Points the worker must load (its smoke reports the count).
- * @param options - Deadline and host event source.
+ * @param options - Deadline, host event source and sandbox factory.
  * @returns The smoke response body.
  * @throws {Error} `Edge <label>: …` on any failure, including `Edge <label>: timed out`.
  * @example
@@ -418,17 +430,19 @@ export declare function verifyBunConsumer(
 export declare const DENO_BASE_FLAGS: readonly string[];
 
 /**
- * Deno Runtime consumer: `npm install` of the tarball, `deno.json` with `nodeModulesDir: "manual"`, then
- * `deno-consumer.ts` twice: `--mode=explicit-env` under `--deny-env` (import-graph walk, canary, `readEnv` sees
- * nothing, explicit Env Source `Deno.serve` round-trip, shared smoke checks) and `--mode=detected-env` under
- * `--allow-env=OPENAI_API_KEY` (`readEnv` detects the key; the router reads it itself).
+ * Deno Runtime consumer: `npm install` of the tarball, `deno.json` with `nodeModulesDir: "manual"`, `deno check` of
+ * `deno-consumer.ts` (Deno's own types; it imports `npm:@pelen/kit/*` and no `node:*`), then `deno-consumer.ts`
+ * twice with `OPENAI_API_KEY` set in the child environment: `--mode=explicit-env` under `--deny-env` (import-graph
+ * walk from `npm:` specifiers, canary, `readEnv` sees nothing although the key is set, explicit Env Source
+ * `Deno.serve` round-trip, shared smoke checks) and `--mode=detected-env` under `--allow-env=OPENAI_API_KEY`
+ * (`readEnv` detects the key; the router reads it itself).
  *
  * @param consumerDir - The consumer's temporary directory.
  * @param tarballPath - Absolute path of the packed tarball.
  * @param pkg - The repository `package.json`.
  * @param deps - Host integration from `verify-package.mjs`.
  * @returns Resolves when both modes passed.
- * @throws {Error} `Deno consumer: …` on any failure, including install or run timeouts.
+ * @throws {Error} `Deno consumer: …` on any failure, including type errors and install, check or run timeouts.
  * @example
  * ```ts
  * await verifyDenoConsumer(dir, tarballPath, pkg, { repoRoot, runNpm, runCommand });
