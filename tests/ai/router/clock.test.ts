@@ -169,6 +169,114 @@ describe("Router clock seam", () => {
     expect((await cooldowns.list())[0]?.until).toBe(START + 1_000);
   });
 
+  it("reads the clock once when merging cooldown lists so status() never sees undefined entries", async () => {
+    let current = START;
+    const clock: Clock = { now: () => current++ };
+    const boundary: CooldownStore = {
+      async get() {
+        return undefined;
+      },
+      async set() {
+        return undefined;
+      },
+      async list() {
+        return [{ key: "primary", provider: "primary", until: current + 1, reason: "rate_limited" as const }];
+      },
+    };
+    const router = createRouter({
+      providers: [custom({ id: "primary", defaultModel: "m", transport: fakeTransport({}) })],
+      cooldowns: boundary,
+      clock,
+    });
+
+    const status = await router.status();
+    const cooldowns = status.providers.flatMap((entry) => entry.cooldowns);
+    expect(cooldowns).not.toContain(undefined);
+    expect(cooldowns.every((entry) => typeof entry.until === "number")).toBe(true);
+  });
+
+  it.each([
+    [
+      "empty",
+      {
+        async get() {
+          return undefined;
+        },
+        async set() {
+          return undefined;
+        },
+        async list() {
+          return [];
+        },
+      },
+    ],
+    [
+      "throwing",
+      {
+        async get(): Promise<undefined> {
+          throw new Error("get down");
+        },
+        async set(): Promise<void> {
+          throw new Error("set down");
+        },
+        async list(): Promise<[]> {
+          throw new Error("list down");
+        },
+      },
+    ],
+  ] as Array<[string, CooldownStore]>)(
+    "expires protected local cooldown memory on the injected clock when the external store is %s",
+    async (_label, external) => {
+      const clock = manualClock();
+      const primary = fakeTransport({
+        completions: [{ error: new PelenError("rate_limited", { retryAfterMs: 1_000 }) }, { text: "primary-back" }],
+      });
+      const secondary = fakeTransport({ completions: [{ text: "s1" }, { text: "s2" }] });
+      const router = createRouter({
+        providers: [
+          custom({ id: "primary", defaultModel: "m", transport: primary }),
+          custom({ id: "secondary", defaultModel: "m", transport: secondary }),
+        ],
+        cooldowns: external,
+        clock,
+      });
+
+      expect((await router.complete(REQUEST)).text).toBe("s1");
+      clock.advance(999);
+      expect((await router.complete(REQUEST)).text).toBe("s2");
+      expect(primary.completionRequests).toHaveLength(1);
+      clock.advance(1);
+      expect((await router.complete(REQUEST)).text).toBe("primary-back");
+      expect(primary.completionRequests).toHaveLength(2);
+    },
+  );
+
+  it("rejects with aborted when the caller aborts during a clock.sleep that ignores the signal", async () => {
+    let sleeping!: () => void;
+    const asleep = new Promise<void>((resolve) => {
+      sleeping = resolve;
+    });
+    const clock: Clock = {
+      now: () => START,
+      sleep() {
+        sleeping();
+        return new Promise<void>(() => undefined);
+      },
+    };
+    const router = createRouter({
+      providers: [custom({ id: "p", defaultModel: "m", transport: fakeTransport({ completions: [{ error: new PelenError("timeout") }, { text: "never" }] }) })],
+      clock,
+      policy: { retry: { maxRetries: 1, baseDelayMs: 100, maxDelayMs: 1_000 } },
+    });
+    const controller = new AbortController();
+
+    const pending = router.complete({ ...REQUEST, signal: controller.signal });
+    await asleep;
+    controller.abort();
+    await expect(pending).rejects.toBeInstanceOf(PelenError);
+    await expect(pending).rejects.toMatchObject({ code: "aborted" });
+  });
+
   it.each([
     ["missing now", {}],
     ["non-function now", { now: 5 }],

@@ -87,13 +87,15 @@ function protectedStore(external: CooldownStore, emit: (event: RouterEvent) => v
       try { await external.set(entry); } catch { emit({ type: "cooldown-store-error", operation: "set" }); }
     },
     async list() {
+      let stored: readonly Cooldown[] = [];
+      try { stored = [...await external.list()]; } catch { emit({ type: "cooldown-store-error", operation: "list" }); }
+      const remembered = await local.list();
+      const now = clock.now();
       const entries = new Map<string, Cooldown>();
-      try {
-        for (const entry of await external.list()) {
-          if (active(entry, clock.now())) entries.set(entry.key, longer(entries.get(entry.key), entry, clock.now())!);
-        }
-      } catch { emit({ type: "cooldown-store-error", operation: "list" }); }
-      for (const entry of await local.list()) entries.set(entry.key, longer(entries.get(entry.key), entry, clock.now())!);
+      for (const entry of [...stored, ...remembered]) {
+        const merged = longer(entries.get(entry.key), entry, now);
+        if (merged !== undefined) entries.set(entry.key, merged);
+      }
       return [...entries.values()];
     },
   };
