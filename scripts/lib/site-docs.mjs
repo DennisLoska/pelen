@@ -178,7 +178,7 @@ export function buildLlmsTxt({ baseUrl, docs, components, skills }) {
   const lines = [
     "# pelen",
     "",
-    "> Opinionated full-stack TypeScript + SolidJS kit for AI-enabled web apps: quota-aware LLM router & agents (`@pelen/kit/ai`), 18 themes (`@pelen/kit/themes`), streaming chat protocol & server handler (`@pelen/kit/chat`, `@pelen/kit/chat/server`), hardware telemetry (`@pelen/kit/system`, `@pelen/kit/system/server`), multimodal AI evaluation (`@pelen/kit/eval`, `@pelen/kit/eval/server`), optional tRPC + Zod v4 bridge (`@pelen/kit/rpc`, `@pelen/kit/rpc/server`), SolidJS UI kit & icons (`@pelen/kit/ui`), and agent skills (`@pelen/kit/skills`).",
+    "> Opinionated full-stack TypeScript + SolidJS kit for AI-enabled web apps: quota-aware LLM router & agents (`@pelen/kit/ai`), 18 themes (`@pelen/kit/themes`), streaming chat protocol & server handler (`@pelen/kit/chat`, `@pelen/kit/chat/server`), hardware telemetry (`@pelen/kit/system`, `@pelen/kit/system/server`), multimodal AI evaluation (`@pelen/kit/eval`, `@pelen/kit/eval/server`), optional tRPC + Zod v4 bridge (`@pelen/kit/rpc`, `@pelen/kit/rpc/server`), SolidJS UI kit & icons (`@pelen/kit/ui`), agent skills (`@pelen/kit/skills`), and a framework-free test kit (`@pelen/kit/testing`).",
     "",
     `Every page below is plain Markdown. The complete documentation in one file lives at ${joinUrl(baseUrl, "llms-full.txt")}.`,
     "",

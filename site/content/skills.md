@@ -12,6 +12,7 @@
 | `pelen-chat` | Chat Protocol v1, `createChatHandler`, `ChatSessionStore`, `createAiSettingsHandler`, and transports. |
 | `pelen-ui` | `AppShell`, `ChatLauncher` + `ChatSidebar`, `ChatPanel`, `AiSettingsPanel`, `EvalLab`, and every primitive. |
 | `pelen-eval` | `@pelen/kit/eval` & `@pelen/kit/eval/server` seams, 15 scorers, Hard-Fail Invariant, Judge Panels, Eval Copilot, and `EvalLab`. |
+| `pelen-testing` | `@pelen/kit/testing`: Test Clock, Scripted Providers with `reply.*`/`fail.*`, `createTestRouter`, `expectRoutes`, seam fakes, and `runChatTurn`. |
 
 ## Install from the package
 

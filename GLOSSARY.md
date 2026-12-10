@@ -132,7 +132,7 @@ _Considered_: Output strategy, schema mode, capability ladder.
 
 ### Entry Point
 
-A public subpath export of the `@pelen/kit` package (`@pelen/kit`, `@pelen/kit/ai`, `@pelen/kit/themes`, `@pelen/kit/chat`, `@pelen/kit/chat/server`, `@pelen/kit/system`, `@pelen/kit/system/server`, `@pelen/kit/eval`, `@pelen/kit/eval/server`, `@pelen/kit/rpc`, `@pelen/kit/rpc/server`, `@pelen/kit/ui`, `@pelen/kit/skills`).
+A public subpath export of the `@pelen/kit` package (`@pelen/kit`, `@pelen/kit/ai`, `@pelen/kit/themes`, `@pelen/kit/chat`, `@pelen/kit/chat/server`, `@pelen/kit/system`, `@pelen/kit/system/server`, `@pelen/kit/eval`, `@pelen/kit/eval/server`, `@pelen/kit/rpc`, `@pelen/kit/rpc/server`, `@pelen/kit/ui`, `@pelen/kit/skills`, `@pelen/kit/testing`).
 
 _Considered_: Module, subpackage.
 
@@ -252,7 +252,7 @@ _Considered_: Test utils, mocks package, test harness.
 
 ### Test Clock
 
-A forward-only, manually advanced Clock (`testClock()`, starting at `TEST_EPOCH_MS`) that records retry backoff sleeps.
+A forward-only Clock (`testClock()`, starting at `TEST_EPOCH_MS`) that moves on `advance()`/`set()` and, by default, auto-advances on each `sleep(ms)` (retry backoff included); `autoAdvance: false` keeps sleeps pending until time is advanced. It records every sleep delay.
 
 _Considered_: Fake timers, mock clock.
 

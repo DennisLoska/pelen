@@ -34,7 +34,7 @@
    - `src/rpc/server` imports only `rpc`, `chat`, `chat/server`, `ai`, `system`, `system/server`, `eval`, `eval/server`, optional RPC server peers (`zod`, `@trpc/server`), and `node:*` (never `ui`).
    - `src/ui` imports only `themes`, `chat` (client), `system` (client), `eval` (client), and UI optional peers (`solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority`); never `ai`, `rpc`, or `*/server`.
    - `src/skills` imports only `node:*`.
-   - `src/testing` value-imports only leaf modules of `ai`, `chat` and `chat/server` (type-only imports from `system`, `system/server`, `eval`, `eval/server`); never `src/ai/index.ts`, `rpc`, `ui`, `themes`, `skills`, `node:*` or external packages. Its transitive `node:*` closure is pinned to the #87 allowlist.
+   - `src/testing` uses relative imports only (never `node:*` or external packages) into `testing`, `ai`, `chat`, `chat/server`, `system`, `system/server`, `eval` and `eval/server` (never `rpc`, `ui`, `themes` or `skills`); it never imports `src/index.ts` or `src/ai/index.ts`, and imports from `system/server` and `eval/server` are type-only. Its transitive runtime `node:*` closure must stay within the #87 allowlist.
    - Server-only and React consumers MUST never pull `solid-js` or `@kobalte/core`; non-RPC bundles never pull `@trpc/*` or `zod`.
 3. **Database-agnostic seams.** Never couple `pelen` to SQLite, Postgres, Drizzle, or any ORM. Persistence and host integration sit behind clean interfaces (`CooldownStore`, `ChatSessionStore`, `UsageLedger`, `SystemProbe`, `EvalStore`, and AI override callbacks) with in-memory/file/native defaults.
 4. **Zero secret leaks.** API keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, OpenCode Go credentials) are read strictly from environment variables on the server at runtime. Never commit keys, never embed keys in `site/` or `demo/` client bundles, and never forward raw provider error bodies to chat clients.
@@ -60,7 +60,7 @@ Hard rules:
 - `npm run typecheck` — TypeScript check across library and site
 - `npm run lint` — ESLint across library, tests, site, and demo
 - `npm run test` — Build + full Vitest suite (`node` + `jsdom`/Solid projects)
-- `npm run build` — Build `dist/` (`ai`, `themes`, `chat`, `system`, `eval`, `rpc`, `ui`, `skills`)
+- `npm run build` — Build `dist/` (`ai`, `themes`, `chat`, `system`, `eval`, `rpc`, `ui`, `skills`, `testing`)
 - `npm run verify:package` — Pack tarball and verify server-only (Node/Bun), React/plain, and Solid/TW4 consumers
 - `npm run test:runtimes` — Build, then run the `@pelen/kit/testing` conformance cases under `bun test` and `deno test --no-check --no-prompt` (zero Deno permissions: the kit must stay hermetic; needs Bun and Deno 2 locally; CI job `testing-runtimes`)
 - `npm run site:build` — Build the Cloudflare Pages docs site for `pelen.dev` (including `llms.txt`, `llms-full.txt`, and skill downloads)

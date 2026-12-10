@@ -24,7 +24,7 @@ A small, framework-agnostic `@pelen/kit/testing` Entry Point that makes every pe
 - When `fallback` is omitted, the ladder is provider order.
 - `custom()` providers are always configured, so `unconfigured` skips are not scriptable; `fail.auth()` covers credential failures.
 - Deadlines (`deadline.ts`) stay on real monotonic time; timeouts are tested with `fail.timeout()` (instant) or `fail.hang()` + a small real `timeoutMs`.
-- `router.ts:1` (`node:crypto`) and `eval/server/stores/helpers.ts:1` (`node:crypto`) are #87's to fix; the kit allowlists the router edge transitively and never value-imports the eval memory store.
+- `router.ts:1` (`node:crypto`) and `eval/server/stores/helpers.ts:1` (`node:crypto`) are #87's to fix; the kit allowlists the router edge and the three transitive `src/ai/providers/credentials.ts` edges (`node:fs/promises`, `node:os`, `node:path`) and never value-imports the eval memory store.
 - `npm run test` stays Vitest-only; non-Vitest runners run via `npm run test:runtimes` locally and in a dedicated CI job.
 
 ## Design
@@ -242,7 +242,7 @@ Outcome failures are `PelenError`s. Script misuse is `PelenScriptError` (recorde
 
 - Vitest: `tests/testing/*.test.ts` covering clock, outcomes (both modes), provider (committed vs pre-commit cut, exhaustion, strict), trace (sequential, concurrent detection, stream, completeObject downgrade, RoutesExhaustedError), assertions (message snapshots), stores, chat, eval, system, rig, and the core clock seam (cooldown expiry, status filtering, usage timestamp, retry sleep, builder `.clock()`, configuration errors).
 - Runtime conformance: `tests/runtimes/conformance.ts` (not a `*.test.ts`) exports `cases` and imports only `../../dist/testing/index.js`. Runners: `tests/testing/conformance.test.ts` (Vitest), `tests/runtimes/bun.runtime.test.mjs` (`bun:test`), `tests/runtimes/deno.runtime.test.mjs` (`Deno.test`). `npm run test:runtimes` builds and runs bun + deno. CI: a separate `testing-runtimes` job (setup-bun, setup-deno) so #87's matrix can absorb it later.
-- Boundaries: `testing` area; no bare imports; allowed internal areas `testing, ai, chat, chat/server, system, system/server, eval, eval/server`; forbid `ai/index.js`, value imports of `system/server`/`eval/server` barrels and `eval/server/stores/memory.js`; a transitive-closure test from `src/testing/index.ts` asserting no `node:*` beyond the allowlist `{ src/ai/router/router.ts -> node:crypto }` (TODO #87: empty).
+- Boundaries: `testing` area; no bare imports; allowed internal areas `testing, ai, chat, chat/server, system, system/server, eval, eval/server`; forbid `ai/index.js`, value imports of `system/server`/`eval/server` barrels and `eval/server/stores/memory.js`; a transitive-closure test from `src/testing/index.ts` asserting its `node:*` edges are a subset of the allowlist `{ src/ai/providers/credentials.ts -> node:fs/promises, src/ai/providers/credentials.ts -> node:os, src/ai/providers/credentials.ts -> node:path, src/ai/router/router.ts -> node:crypto }` (subset, not equality, so #87 can drop edges without touching the test; TODO #87: empty).
 - TSDoc examples: every `@example` in `src/testing/**` compiles (test extracts fences and typechecks them).
 - Docs drift: the docs ladder snippet lives in a runnable test and `site/content/testing.md` must contain it verbatim.
 
@@ -290,7 +290,7 @@ test("falls down the ladder, then recovers when the cooldown expires", async () 
 
 ## Risks
 
-- #87 rebase overlap (`router.ts`, boundaries, CI, AGENTS.md, public-api snapshot): router hunks avoid the `randomUUID` lines; boundary additions are new keys/blocks; CI is a separate job; the `node:crypto` allowlist entry is the hand-off.
+- #87 rebase overlap (`router.ts`, boundaries, CI, AGENTS.md, public-api snapshot): router hunks avoid the `randomUUID` lines; boundary additions are new keys/blocks; CI is a separate job; the four-edge `node:*` allowlist (`router.ts -> node:crypto` plus the three `credentials.ts` edges) is the hand-off.
 - Hook-based traces are exact only for non-overlapping calls; overlap is detected and reported, never mis-attributed.
 - Deno resolution of `openai` from `node_modules` through `dist/testing` -> router: may need `--allow-env`/`--allow-read`/`nodeModulesDir`; fallback is bun-only with Deno tracked in #87.
 - Coverage thresholds (lines 90 / branches 85) must hold with ~1,500 new lines.
