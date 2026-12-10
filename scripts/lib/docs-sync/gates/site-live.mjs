@@ -1,7 +1,7 @@
 // @ts-check
 import { URL } from "node:url";
 import { DocsConfigError } from "../errors.mjs";
-import { firstDifference, getGeneratedArtifacts, trunc } from "./generated.mjs";
+import { GENERATED_FAILED_FIX, firstDifference, getGeneratedArtifacts, trunc } from "./generated.mjs";
 
 /** @typedef {import("../index.d.mts").DocsFinding} DocsFinding */
 /** @typedef {import("../index.d.mts").DocsSyncContext} DocsSyncContext */
@@ -9,18 +9,21 @@ import { firstDifference, getGeneratedArtifacts, trunc } from "./generated.mjs";
 const STALE_FIX = "pelen.dev is behind main: re-run the Pages workflow (workflow_dispatch); see `.agents/skills/pelen-site-deploy`.";
 const UNREACHABLE_FIX = "retry later; if pelen.dev stays unreachable, check the Cloudflare Pages project (see .agents/skills/pelen-site-deploy).";
 
+const FETCH_TIMEOUT_MS = 30_000;
+
 /**
- * Fetches one live file with a cache-busting query.
+ * Fetches one live file with a cache-busting query and a 30 s timeout.
  * @param {DocsSyncContext} ctx
  * @param {NonNullable<DocsSyncContext["fetch"]>} fetcher
  * @param {URL} url
  * @param {1 | 2} attempt
- * @returns {Promise<{ body: string } | { error: string }>}
+ * @returns {Promise<{ body: string } | { error: string; gone?: true }>} `gone` for HTTP 404/410.
  */
 async function fetchLive(ctx, fetcher, url, attempt) {
   url.searchParams.set("docs-drift", `${ctx.now.getTime()}-${attempt}`);
   try {
-    const res = await fetcher(url.href, { headers: { "cache-control": "no-cache" } });
+    const res = await fetcher(url.href, { headers: { "cache-control": "no-cache" }, signal: globalThis.AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    if (res.status === 404 || res.status === 410) return { error: `HTTP ${res.status}`, gone: true };
     if (!res.ok) return { error: `HTTP ${res.status}` };
     return { body: await res.text() };
   } catch (error) {
@@ -31,7 +34,8 @@ async function fetchLive(ctx, fetcher, url, attempt) {
 /**
  * Docs Drift Gate `site-live` (opt-in via `--live`): the published pelen.dev artifacts must match
  * what main generates. Two cache-busted fetches `retryDelayMs` apart must both differ before it
- * reports `SITE_STALE`; network and HTTP failures are `SITE_UNREACHABLE` warnings.
+ * reports `SITE_STALE` (as does HTTP 404/410 on both fetches); network failures, timeouts and other
+ * HTTP errors are `SITE_UNREACHABLE` warnings. A throwing generator is one `GENERATED_FAILED` error.
  * @type {import("../index.d.mts").Gate}
  */
 export const siteLiveGate = {
@@ -45,7 +49,22 @@ export const siteLiveGate = {
     }
     const fetcher = ctx.fetch;
     if (!fetcher) throw new DocsConfigError("site-live: no fetch available");
-    const artifacts = await getGeneratedArtifacts(ctx, gen);
+    /** @type {ReadonlyMap<string, string>} */ let artifacts;
+    try {
+      artifacts = await getGeneratedArtifacts(ctx, gen);
+    } catch (error) {
+      return [
+        {
+          gate: "site-live",
+          severity: "error",
+          code: "GENERATED_FAILED",
+          file: gen.outDir,
+          subject: gen.id,
+          message: `${gen.id}: generator threw: ${error instanceof Error ? error.message : String(error)}`,
+          fix: GENERATED_FAILED_FIX,
+        },
+      ];
+    }
 
     /** @type {DocsFinding[]} */ const findings = [];
     for (const file of cfg.files) {
@@ -67,15 +86,27 @@ export const siteLiveGate = {
         });
 
       let res = await fetchLive(ctx, fetcher, url, 1);
-      if ("error" in res) {
+      if ("error" in res && !res.gone) {
         unreachable(res.error);
         continue;
       }
-      if (res.body === expected) continue;
+      if ("body" in res && res.body === expected) continue;
       await ctx.sleep(cfg.retryDelayMs);
       res = await fetchLive(ctx, fetcher, url, 2);
       if ("error" in res) {
-        unreachable(res.error);
+        if (!res.gone) {
+          unreachable(res.error);
+          continue;
+        }
+        findings.push({
+          gate: "site-live",
+          severity: "error",
+          code: "SITE_STALE",
+          file: `${gen.outDir}/${file}`,
+          subject: file,
+          message: `${where} returned ${res.error} on two fetches, but main generates it.`,
+          fix: STALE_FIX,
+        });
         continue;
       }
       if (res.body === expected) continue;

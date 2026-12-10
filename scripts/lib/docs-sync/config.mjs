@@ -2,6 +2,7 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { componentsJson, markdown, source } from "./corpus.mjs";
+import { DocsConfigError } from "./errors.mjs";
 import { countArrayLiteral, entryPointsFromExports } from "./values.mjs";
 
 /** @typedef {import("./index.d.mts").DocsSyncContext} Ctx */
@@ -9,6 +10,21 @@ import { countArrayLiteral, entryPointsFromExports } from "./values.mjs";
 
 /** @param {Ctx} ctx @returns {Promise<ThemeModule>} */
 const themes = async (ctx) => /** @type {ThemeModule} */ (/** @type {unknown} */ (await ctx.importDist("themes")));
+
+/**
+ * A non-empty token list exported by `@pelen/kit/themes`; a missing or empty list is a configuration
+ * failure, not "nothing to cover".
+ * @param {Ctx} ctx
+ * @param {string} key
+ * @returns {Promise<readonly string[]>}
+ */
+const tokenList = async (ctx, key) => {
+  const list = (await themes(ctx))[key];
+  if (!Array.isArray(list) || list.length === 0) {
+    throw new DocsConfigError(`coverage: @pelen/kit/themes exports no ${key} (missing or empty). Run \`npm run build\` first.`);
+  }
+  return list;
+};
 
 const THEME_TARGETS = [{ file: "skills/pelen-themes/SKILL.md" }, { file: "site/content/themes.md" }];
 
@@ -114,14 +130,14 @@ export const DOCS_SYNC_CONFIG = Object.freeze({
       id: "semantic-tokens",
       label: "Semantic Token",
       match: "token",
-      items: async (ctx) => ((await themes(ctx)).SEMANTIC_TOKENS ?? []).map((t) => `--${t}`),
+      items: async (ctx) => (await tokenList(ctx, "SEMANTIC_TOKENS")).map((t) => `--${t}`),
       targets: THEME_TARGETS,
     },
     {
       id: "syntax-tokens",
       label: "Syntax Token",
       match: "token",
-      items: async (ctx) => ((await themes(ctx)).SYNTAX_TOKENS ?? []).map((t) => `--syn-${t}`),
+      items: async (ctx) => (await tokenList(ctx, "SYNTAX_TOKENS")).map((t) => `--syn-${t}`),
       targets: THEME_TARGETS,
     },
     {
@@ -129,7 +145,7 @@ export const DOCS_SYNC_CONFIG = Object.freeze({
       label: "Chart token",
       match: "token",
       range: true,
-      items: async (ctx) => ((await themes(ctx)).CHART_TOKENS ?? []).map((t) => `--${t}`),
+      items: async (ctx) => (await tokenList(ctx, "CHART_TOKENS")).map((t) => `--${t}`),
       targets: THEME_TARGETS,
     },
   ],

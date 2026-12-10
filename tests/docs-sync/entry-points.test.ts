@@ -56,4 +56,15 @@ describe("entry-points gate", () => {
     expect((await check({ "GLOSSARY.md": md(["# Glossary"]) })).map((f) => [f.code, f.file])).toEqual([["ENTRY_POINT_SITE_MISSING", "GLOSSARY.md"]]);
     expect(await check({ "docs/a.md": md(["<!-- docs-check-ignore entry-points: historical changelog -->", "`@pelen/kit/old`"]) })).toEqual([]);
   });
+
+  it("ignores @pelen/kit matches inside node_modules paths (H3)", async () => {
+    expect(
+      await check({
+        "docs/a.md": md([
+          "Installed at node_modules/@pelen/kit/old/index.js on disk.",
+          "Vendored copy: node_modules/@pelen/kit/dist/llms.txt",
+        ]),
+      }),
+    ).toEqual([]);
+  });
 });

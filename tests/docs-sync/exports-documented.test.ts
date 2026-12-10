@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DOCS_SYNC_CONFIG,
+  DocsConfigError,
   createApiModel,
   markdown,
   type ApiModel,
@@ -85,5 +86,19 @@ describe("api model", { timeout: 30_000 }, () => {
   it("reads union discriminants", async () => {
     const model = createApiModel(fixtureContext(files, { packageJson }));
     expect(await model.unionLiterals("@pelen/kit/ai", "ChatEvent", "type")).toEqual(["session", "delta", "done"]);
+  });
+
+  it("expands literal-union discriminants and rejects members without one (H7)", async () => {
+    const unionFiles = {
+      "__fixtures__/dist/index.d.ts": 'export * from "./ai/index.js";\n',
+      "__fixtures__/dist/ai/index.d.ts": [
+        'export type Signal = { type: "ping" | "pong" } | { type: "close"; code: number };',
+        'export type Broken = { type: "ok" } | { kind: "nope" };',
+        "",
+      ].join("\n"),
+    };
+    const model = createApiModel(fixtureContext(unionFiles, { packageJson }));
+    expect(await model.unionLiterals("@pelen/kit/ai", "Signal", "type")).toEqual(["ping", "pong", "close"]);
+    await expect(model.unionLiterals("@pelen/kit/ai", "Broken", "type")).rejects.toThrow(DocsConfigError);
   });
 });

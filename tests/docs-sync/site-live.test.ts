@@ -53,4 +53,53 @@ describe("site-live gate", () => {
     expect((await live([new Error("getaddrinfo ENOTFOUND")])).out.map((f) => [f.severity, f.code])).toEqual([["warning", "SITE_UNREACHABLE"]]);
     expect((await live([503])).out.map((f) => [f.severity, f.code])).toEqual([["warning", "SITE_UNREACHABLE"]]);
   });
+
+  it("reports a throwing artifact generator as one GENERATED_FAILED error (H4)", async () => {
+    const throwing: GeneratorConfig[] = [
+      {
+        id: "site-artifacts",
+        kind: "deterministic",
+        outDir: "site/generated",
+        generate: async () => {
+          throw new Error("extract-api failed: props interfaces not exported");
+        },
+      },
+    ];
+    const ctx = fixtureContext({}, {
+      now: new Date("2026-12-14T06:17:00Z"),
+      fetch: fakeFetch(["# pelen\nA\n"]).fn,
+      sleep: async () => {},
+      config: { generators: throwing, siteLive },
+    });
+    await expect(findingsOf("site-live", ctx)).resolves.toEqual([
+      expect.objectContaining({ gate: "site-live", severity: "error", code: "GENERATED_FAILED", file: "site/generated" }),
+    ]);
+  });
+
+  it("passes an abort signal to fetch and treats 404/410 as SITE_STALE after the retry (H5)", async () => {
+    const attempt = async (status: number) => {
+      const signals: (AbortSignal | null | undefined)[] = [];
+      const fetcher = (async (_input: string | URL | Request, init?: RequestInit) => {
+        signals.push(init?.signal);
+        return new Response("", { status });
+      }) as typeof fetch;
+      const sleeps: number[] = [];
+      const out = await findingsOf("site-live", fixtureContext({}, {
+        now: new Date("2026-12-14T06:17:00Z"),
+        fetch: fetcher,
+        sleep: async (ms) => {
+          sleeps.push(ms);
+        },
+        config: { generators, siteLive },
+      }));
+      return { out, sleeps, signals };
+    };
+    for (const status of [404, 410]) {
+      const { out, sleeps, signals } = await attempt(status);
+      expect(out.map((f) => [f.severity, f.code])).toEqual([["error", "SITE_STALE"]]);
+      expect(sleeps).toEqual([30_000]);
+      expect(signals).toHaveLength(2);
+      for (const signal of signals) expect(signal).toBeInstanceOf(AbortSignal);
+    }
+  });
 });

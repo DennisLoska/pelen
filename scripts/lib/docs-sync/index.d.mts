@@ -86,7 +86,13 @@ export interface PublicExport { specifier: string; name: string; kind: "value" |
 export interface ApiModel {
   /** Every public export, deduplicated by declaration (the root Entry Point is processed last). */
   exports(): Promise<readonly PublicExport[]>;
-  /** String-literal values of `property` across the members of union `typeName` exported by `specifier`. */
+  /** Every public export of one Entry Point, not deduplicated against other Entry Points (re-exports included). */
+  exportsOf?(specifier: string): Promise<readonly PublicExport[]>;
+  /**
+   * String-literal values of `property` across the members of union `typeName` exported by `specifier`
+   * (literal-union discriminants expand to each literal). Rejects with DocsConfigError when a member has
+   * no string-literal discriminant.
+   */
   unionLiterals(specifier: string, typeName: string, property: string): Promise<readonly string[]>;
 }
 

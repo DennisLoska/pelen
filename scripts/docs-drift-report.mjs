@@ -1,7 +1,8 @@
 // @ts-check
 // Docs Drift Report: turns a `docs:check --json` report into one deduplicated
 // `docs-drift` GitHub issue (create, comment on fingerprint change, skip when
-// unchanged, close when green). Shell-free: every gh call is an execFile argv.
+// unchanged, close when green unless pelen.dev was unreachable). Shell-free:
+// every gh call is an execFile argv.
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -18,7 +19,26 @@ const CRASHED_FINGERPRINT = "docs-check-crashed";
 const MARKER = /<!-- docs-drift:fingerprint=([\w-]+) -->/g;
 const MAX_ROWS = 100;
 const MAX_BODY = 60_000;
-const cell = (/** @type {string} */ s) => s.replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
+
+/**
+ * Markdown-escapes plain (non-code) text for an issue comment: `<` cannot open HTML, and `@name`
+ * cannot mention anyone (a zero-width space follows the `@`).
+ * @param {string} s
+ */
+const plain = (s) => s.replace(/</g, "&lt;").replace(/@(?=[\w-])/g, "@\u200B");
+
+/**
+ * One table cell: pipes escaped, newlines as `<br>`, and outside code spans HTML and mentions neutralized
+ * (code spans stay verbatim, since GitHub renders them literally).
+ * @param {string} s
+ */
+const cell = (s) =>
+  s
+    .split(/(`[^`\r\n]*`)/)
+    .map((part, i) => (i % 2 === 1 ? part : plain(part)))
+    .join("")
+    .replace(/\|/g, "\\|")
+    .replace(/\r?\n/g, "<br>");
 
 /**
  * Last fingerprint marker across the issue body and its comments, in order.
@@ -53,24 +73,39 @@ export function renderDriftBody(report, runUrl) {
   const rows = report.findings
     .filter((f) => f.severity !== "notice")
     .sort((a, b) => (a.severity === b.severity ? 0 : a.severity === "error" ? -1 : 1));
-  const shown = rows.slice(0, MAX_ROWS);
-  return [
+  const head = [
     "## Docs drift on `main`",
     "",
     `\`npm run docs:check\` found ${report.summary.errors} error(s) and ${report.summary.warnings} warning(s) in the [scheduled run](${runUrl}).`,
     "",
     "| Severity | Gate | Location | Problem | Fix |",
     "| --- | --- | --- | --- | --- |",
-    ...shown.map(
-      (f) => `| ${f.severity} | ${f.gate} | \`${f.file}${f.line ? `:${f.line}` : ""}\` | ${cell(f.message)} | ${cell(f.fix)} |`,
-    ),
-    ...(rows.length > MAX_ROWS ? ["", `_…and ${rows.length - MAX_ROWS} more findings; see the run log._`] : []),
+  ];
+  const tail = [
     "",
     "Reproduce locally: `npm run build && npm run docs:check` (add `--live` to compare pelen.dev).",
     "",
     `<!-- docs-drift:fingerprint=${report.fingerprint} -->`,
     "",
-  ].join("\n");
+  ];
+  // Trim whole rows (never the final string) so the fingerprint marker survives and the body fits.
+  const NOTE_RESERVE = 200;
+  let size = [...head, ...tail].join("\n").length + NOTE_RESERVE;
+  /** @type {string[]} */ const shown = [];
+  for (const f of rows.slice(0, MAX_ROWS)) {
+    const row = `| ${f.severity} | ${f.gate} | \`${f.file}${f.line ? `:${f.line}` : ""}\` | ${cell(f.message)} | ${cell(f.fix)} |`;
+    if (size + row.length + 1 > MAX_BODY) break;
+    shown.push(row);
+    size += row.length + 1;
+  }
+  const rest = rows.length - shown.length;
+  /** @type {string[]} */ const note = [];
+  if (shown.length < Math.min(rows.length, MAX_ROWS)) {
+    note.push("", `_…${rest} more findings omitted to fit the issue size limit; see the run log._`);
+  } else if (rest > 0) {
+    note.push("", `_…and ${rest} more findings; see the run log._`);
+  }
+  return [...head, ...shown, ...note, ...tail].join("\n");
 }
 
 /**
@@ -79,12 +114,20 @@ export function renderDriftBody(report, runUrl) {
  * @returns {DriftPlan}
  */
 export function planDriftIssueAction({ report, openIssues, runUrl }) {
-  const issue = [...openIssues].sort((a, b) => a.number - b.number)[0];
+  const oldest = [...openIssues].sort((a, b) => a.number - b.number);
   if (report && report.ok) {
-    return issue ? { action: "close", issue: issue.number, body: `Docs drift resolved by ${runUrl}.` } : { action: "none" };
+    const issue = oldest[0];
+    if (!issue) return { action: "none" };
+    // A green run that could not reach pelen.dev has not shown the live site is in sync.
+    if (report.findings.some((f) => f.code === "SITE_UNREACHABLE")) {
+      return { action: "skip", issue: issue.number, reason: "pelen.dev was unreachable; not closing until a live check passes" };
+    }
+    return { action: "close", issue: issue.number, body: `Docs drift resolved by ${runUrl}.` };
   }
+  // Only adopt an issue this reporter created (its body carries a fingerprint marker).
+  const issue = oldest.find((i) => new RegExp(MARKER.source).test(i.body ?? ""));
   const fingerprint = report ? report.fingerprint : CRASHED_FINGERPRINT;
-  const body = renderDriftBody(report, runUrl).slice(0, MAX_BODY);
+  const body = renderDriftBody(report, runUrl);
   if (!issue) return { action: "create", title: DRIFT_TITLE, body };
   if (lastFingerprint(issue) === fingerprint) {
     return { action: "skip", issue: issue.number, reason: "same fingerprint as the last report" };

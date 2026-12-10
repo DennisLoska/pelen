@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DOCS_SYNC_CONFIG, markdown, type ClaimConfig } from "../../scripts/lib/docs-sync/index.mjs";
+import { DOCS_SYNC_CONFIG, DocsConfigError, markdown, type ClaimConfig } from "../../scripts/lib/docs-sync/index.mjs";
 import { findingsOf, fixtureContext, md, pick } from "./helpers.js";
 
 const ts13 = Object.fromEntries(
@@ -70,5 +70,18 @@ describe("claims gate", () => {
   it("does not evaluate a claim's value unless some text matches", async () => {
     const throwing: ClaimConfig = { id: "x", pattern: /\b(\d+) zebras\b/g, mode: "exact", required: false, describe: "x", value: async () => { throw new Error("evaluated"); } };
     expect(await check({ "README.md": WORDING }, [throwing])).toEqual([]);
+  });
+});
+
+describe("DOCS_SYNC_CONFIG theme token coverage", () => {
+  const rule = (id: string) => DOCS_SYNC_CONFIG.coverage.find((r) => r.id === id)!;
+  const items = (id: string, themes: Record<string, readonly string[]>) =>
+    rule(id).items(fixtureContext({}, { imports: { themes } }));
+
+  it("throws DocsConfigError for a missing or empty theme token list instead of coercing it (H6)", async () => {
+    await expect(items("semantic-tokens", {})).rejects.toThrow(DocsConfigError);
+    await expect(items("semantic-tokens", { SEMANTIC_TOKENS: [] })).rejects.toThrow(DocsConfigError);
+    await expect(items("syntax-tokens", { SYNTAX_TOKENS: [] })).rejects.toThrow(DocsConfigError);
+    await expect(items("chart-tokens", { CHART_TOKENS: [] })).rejects.toThrow(DocsConfigError);
   });
 });

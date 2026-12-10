@@ -55,6 +55,31 @@ function suggest(id, registry) {
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
+ * 0-based `[start, end)` line range of one provider's block in the Known Models table: either a
+ * `const OPENCODE_GO … = {` declaration or an `"opencode-go": {` key, closed by the first `}` at the
+ * same indentation. Falls back to the whole table when no block is found.
+ * @param {readonly string[]} lines
+ * @param {string} provider
+ * @returns {[number, number]}
+ */
+function providerBlock(lines, provider) {
+  const constName = provider.toUpperCase().replace(/-/g, "_");
+  const starts = [
+    new RegExp(`^(\\s*)(?:export\\s+)?const\\s+${escapeRe(constName)}\\b[^=]*=\\s*\\{`),
+    new RegExp(`^(\\s*)(?:"${escapeRe(provider)}"|'${escapeRe(provider)}'|${escapeRe(provider)})\\s*:\\s*\\{`),
+  ];
+  for (const re of starts) {
+    const start = lines.findIndex((l) => re.test(l));
+    if (start < 0) continue;
+    const indent = re.exec(/** @type {string} */ (lines[start]))?.[1] ?? "";
+    const close = new RegExp(`^${indent}\\}`);
+    const end = lines.findIndex((l, i) => i > start && close.test(l));
+    return [start, end < 0 ? lines.length : end + 1];
+  }
+  return [0, lines.length];
+}
+
+/**
  * Docs Drift Gate `model-ids`: flags deprecated, retired and unknown model IDs in the Docs Corpus
  * (scan patterns come only from the injected Known Models registry), and Known Models entries that
  * are still `deprecated` after their `retiresOn` date (`KNOWN_MODELS_STALE`).
@@ -87,16 +112,18 @@ export const modelIdsGate = {
     const tableLines = ctx.fs.exists(tablePath) ? ctx.fs.read(tablePath).split(/\r?\n/) : [];
     for (const k of registry.list()) {
       if (k.lifecycle !== "deprecated" || !k.retiresOn || k.retiresOn > today) continue;
-      const re = new RegExp(`^\\s*"${escapeRe(k.id)}"\\s*:\\s*\\{`);
-      const idx = tableLines.findIndex((l) => re.test(l));
+      const re = new RegExp(`^\\s*(?:"${escapeRe(k.id)}"|'${escapeRe(k.id)}')\\s*:\\s*\\{`);
+      const [start, end] = providerBlock(tableLines, k.provider);
+      const idx = tableLines.slice(start, end).findIndex((l) => re.test(l));
+      const entry = `KNOWN_MODELS.${k.provider}["${k.id}"]`;
       findings.push({
         gate: "model-ids",
         severity: "error",
         code: "KNOWN_MODELS_STALE",
         file: tablePath,
-        ...(idx >= 0 ? { line: idx + 1 } : {}),
-        message: `KNOWN_MODELS.${k.provider}["${k.id}"] is still "deprecated" but its retiresOn date ${k.retiresOn} has passed (today is ${today}).`,
-        fix: `set lifecycle: "retired" for "${k.id}" in ${tablePath} (keep replacement \`${k.replacement}\`) and update docs that still mention it.`,
+        ...(idx >= 0 ? { line: start + idx + 1 } : {}),
+        message: `${entry} is still "deprecated" but its retiresOn date ${k.retiresOn} has passed.`,
+        fix: `set lifecycle: "retired" for ${entry} (provider ${k.provider}) in ${tablePath} (keep replacement \`${k.replacement}\`) and update docs that still mention it.`,
         subject: `${k.provider}/${k.id}`,
       });
     }

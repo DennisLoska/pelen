@@ -49,6 +49,60 @@ describe("planDriftIssueAction", () => {
     expect(body.match(/^\| error \|/gm)).toHaveLength(100);
     expect(body).toContain("…and 50 more findings; see the run log.");
   });
+
+  it("trims table rows, not the final string, so the fingerprint marker survives and the body fits (H10)", () => {
+    const long = Array.from({ length: 40 }, (_, i) =>
+      err({ line: i + 1, message: "m".repeat(2_000), fix: "f".repeat(2_000) }),
+    );
+    const body = renderDriftBody(report(long), RUN);
+    expect(body.length).toBeLessThanOrEqual(60_000);
+    expect(body).toContain(`<!-- docs-drift:fingerprint=${"a".repeat(64)} -->`);
+    expect(body).toMatch(/more findings omitted/);
+  });
+
+  it("does not close an open issue when the only findings are SITE_UNREACHABLE warnings (H11)", () => {
+    const warn = report([
+      err({
+        gate: "site-live",
+        severity: "warning",
+        code: "SITE_UNREACHABLE",
+        message: "Could not fetch https://pelen.dev/llms.txt: HTTP 503.",
+      }),
+    ]);
+    expect(warn.ok).toBe(true);
+    const open = [issue(7, `<!-- docs-drift:fingerprint=${"b".repeat(64)} -->`)];
+    const plan = planDriftIssueAction({ report: warn, openIssues: open, runUrl: RUN });
+    expect(["comment", "skip"]).toContain(plan.action);
+  });
+
+  it("escapes HTML and neutralizes mentions in table cells outside code spans (H12)", () => {
+    const plan = planDriftIssueAction({
+      report: report([
+        err({
+          message: "Ping @octocat and check <script> but keep `@pelen/kit/ui` and `<App />`",
+          fix: "ask @team in <b>docs</b>",
+        }),
+      ]),
+      openIssues: [],
+      runUrl: RUN,
+    }) as { body: string };
+    const row = plan.body.split("\n").find((line) => line.startsWith("| error |"))!;
+    expect(row).toContain("&lt;script>");
+    expect(row).not.toContain("<script>");
+    expect(row).toContain("`@pelen/kit/ui`");
+    expect(row).toContain("`<App />`");
+    expect(row).toMatch(/@\u200Boctocat|`@octocat`/);
+    expect(row).not.toContain("<b>docs</b>");
+  });
+
+  it("only adopts an open issue whose body carries the fingerprint marker (H13)", () => {
+    const plan = planDriftIssueAction({
+      report: report([err()]),
+      openIssues: [issue(7, "A docs-drift issue without any fingerprint marker.")],
+      runUrl: RUN,
+    });
+    expect(plan).toMatchObject({ action: "create", title: "Docs drift detected" });
+  });
 });
 
 describe("runDriftReport", () => {
@@ -81,5 +135,54 @@ describe("runDriftReport", () => {
   it("throws with gh stderr when a gh call fails", async () => {
     const gh = async () => ({ code: 1, stdout: "", stderr: "HTTP 403: Resource not accessible" });
     await expect(runDriftReport({ reportPath: "r.json", env, gh, readFile: () => "{}" })).rejects.toThrow(/HTTP 403/);
+  });
+
+  it("comments the new body on the issue carrying the last fingerprint (H15)", async () => {
+    const calls: string[][] = [];
+    const gh = async (args: readonly string[]) => {
+      calls.push([...args]);
+      return {
+        code: 0,
+        stdout: args[0] === "issue" && args[1] === "list" ? JSON.stringify([issue(7, `<!-- docs-drift:fingerprint=${"b".repeat(64)} -->`)]) : "",
+        stderr: "",
+      };
+    };
+    const result = await runDriftReport({ reportPath: "r.json", env, gh, readFile: () => JSON.stringify(report([err()])) });
+    expect(calls.map((c) => c.slice(0, 2))).toEqual([["label", "create"], ["issue", "list"], ["issue", "comment"]]);
+    expect(calls[2]!.slice(0, 4)).toEqual(["issue", "comment", "7", "--body"]);
+    expect(calls[2]![4]).toContain(`<!-- docs-drift:fingerprint=${"a".repeat(64)} -->`);
+    expect(result.exitCode).toBe(1);
+  });
+
+  it("skips a same-fingerprint report without a write call and exits 1 on errors (H15)", async () => {
+    const calls: string[][] = [];
+    const gh = async (args: readonly string[]) => {
+      calls.push([...args]);
+      return {
+        code: 0,
+        stdout: args[0] === "issue" && args[1] === "list" ? JSON.stringify([issue(7, `<!-- docs-drift:fingerprint=${"a".repeat(64)} -->`)]) : "",
+        stderr: "",
+      };
+    };
+    const result = await runDriftReport({ reportPath: "r.json", env, gh, readFile: () => JSON.stringify(report([err()])) });
+    expect(calls.map((c) => c.slice(0, 2))).toEqual([["label", "create"], ["issue", "list"]]);
+    expect(result).toMatchObject({ plan: { action: "skip" }, exitCode: 1 });
+  });
+
+  it.each([
+    ["missing", (): string => { throw new Error("ENOENT: no such file or directory"); }],
+    ["empty", (): string => ""],
+    ["bad JSON", (): string => "{"],
+    ["wrong version", (): string => JSON.stringify({ version: 2, ok: true })],
+  ] as const)("files a crashed issue when the report is %s (H15)", async (_label, readFile) => {
+    const calls: string[][] = [];
+    const gh = async (args: readonly string[]) => {
+      calls.push([...args]);
+      return { code: 0, stdout: args[0] === "issue" && args[1] === "list" ? "[]" : "", stderr: "" };
+    };
+    const result = await runDriftReport({ reportPath: "r.json", env, gh, readFile });
+    expect(result.plan).toMatchObject({ action: "create" });
+    const create = calls.find((c) => c[0] === "issue" && c[1] === "create")!;
+    expect(create[create.indexOf("--body") + 1]).toContain("<!-- docs-drift:fingerprint=docs-check-crashed -->");
   });
 });

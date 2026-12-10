@@ -68,4 +68,45 @@ describe("model-ids gate", () => {
     expect(out[0]!.fix).toContain('lifecycle: "retired"');
     expect(await scan({ "src/ai/models.ts": table }, new Date("2027-01-21T00:00:00Z"))).toEqual([]);
   });
+
+  it("locates a stale entry in its own provider block and names that provider in the fix (H1)", async () => {
+    const table = [
+      "export const KNOWN_MODELS = {",
+      "  openai: {",
+      '    "gpt-6-luna": { lifecycle: "current", label: "GPT-6 Luna" },',
+      "  },",
+      '  "opencode-go": {',
+      '    "gpt-6-luna": { lifecycle: "deprecated", label: "GPT-6 Luna (via OpenCode Go)", retiresOn: "2026-01-01" },',
+      "  },",
+      "};",
+      "",
+    ].join("\n");
+    const stale = { provider: "opencode-go", id: "gpt-6-luna", lifecycle: "deprecated" as const, replacement: "glm-5.4", retiresOn: "2026-01-01" };
+    const out = await findingsOf(
+      "model-ids",
+      fixtureContext(
+        { "src/ai/models.ts": table },
+        {
+          now: new Date("2027-02-01T00:00:00Z"),
+          config: {
+            modelIds: {
+              exclude: ["src/ai/models.ts", "tests/**"],
+              tablePath: "src/ai/models.ts",
+              registry: async () => ({ patterns: [], find: () => [], list: () => [stale] }),
+            },
+          },
+        },
+      ),
+    );
+    expect(out.map((f) => [f.code, f.line])).toEqual([["KNOWN_MODELS_STALE", 6]]);
+    expect(out[0]!.fix).toContain("opencode-go");
+  });
+
+  it("keeps the KNOWN_MODELS_STALE message date-free so fingerprints are stable (H2)", async () => {
+    const table = readFileSync("src/ai/models.ts", "utf8");
+    const feb1 = await scan({ "src/ai/models.ts": table }, new Date("2027-02-01T00:00:00Z"));
+    const feb8 = await scan({ "src/ai/models.ts": table }, new Date("2027-02-08T00:00:00Z"));
+    expect(feb1.map((f) => f.message)).toEqual(feb8.map((f) => f.message));
+    expect(feb1[0]!.message).not.toContain("today is");
+  });
 });

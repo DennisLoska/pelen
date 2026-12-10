@@ -76,3 +76,34 @@ describe("coverage gate", () => {
     expect(out[2]!.subject).toBe("ui-skill:Card");
   });
 });
+
+describe("coverage gate UI specifier exports", { timeout: 30_000 }, () => {
+  it("uses undeduped per-specifier ui exports so a cross-Entry-Point re-export is not a false COMPONENT_EXPORT_MISSING (H8)", async () => {
+    const files = {
+      "__fixtures__/dist/chat/index.d.ts": "export declare function useThing(): void;\n",
+      "__fixtures__/dist/ui/index.d.ts": [
+        'export * from "../chat/index.js";',
+        "export declare function Widget(): void;",
+        "export type WidgetProps = { a: string };",
+        "",
+      ].join("\n"),
+      "docs/components.json": JSON.stringify(
+        [{ slug: "use-thing", name: "useThing", export: "useThing", category: "primitives", description: "d", usage: "useThing()" }],
+        null,
+        2,
+      ),
+      "skills/pelen-ui/SKILL.md": md(["Use `useThing`."]),
+    };
+    const packageJson = {
+      exports: {
+        "./chat": { types: "./__fixtures__/dist/chat/index.d.ts" },
+        "./ui": { types: "./__fixtures__/dist/ui/index.d.ts" },
+      },
+    };
+    const out = await findingsOf(
+      "coverage",
+      fixtureContext(files, { packageJson, config: { coverage: [], uiComponents } }),
+    );
+    expect(out.map((f) => [f.code, f.subject])).toEqual([["UI_COMPONENT_UNLISTED", "ui-components::Widget"]]);
+  });
+});
