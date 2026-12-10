@@ -89,7 +89,9 @@ async function checkRule(ctx, rule) {
 async function checkUiComponents(ctx) {
   const { specifier, componentsJson, skill } = ctx.config.uiComponents;
   const { baselinePath } = ctx.config;
-  const uiExports = (await (await ctx.api()).exports()).filter((e) => e.specifier === specifier);
+  const api = await ctx.api();
+  // Undeduplicated: a name @pelen/kit/ui re-exports from another Entry Point still counts for ui.
+  const uiExports = api.exportsOf ? await api.exportsOf(specifier) : (await api.exports()).filter((e) => e.specifier === specifier);
   const exportedNames = new Set(uiExports.map((e) => e.name));
   const components = new Set(uiExports.filter((e) => e.kind === "value" && exportedNames.has(`${e.name}Props`)).map((e) => e.name));
   const text = ctx.fs.exists(componentsJson) ? ctx.fs.read(componentsJson) : "[]";

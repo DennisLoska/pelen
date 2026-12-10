@@ -621,3 +621,11 @@ it("runs a weekly docs drift check on main that files a deduplicated issue with 
   expect(report?.env).toEqual({ GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" });
   expect(steps.indexOf(report!)).toBeGreaterThan(steps.indexOf(check!));
 });
+
+it("reports docs drift even when build or site:build fails (H14)", () => {
+  const wf = readWorkflow(".github/workflows/docs-drift.yml");
+  const report = (wf.jobs?.drift?.steps ?? []).find(
+    (s) => s.run?.trim() === "node scripts/docs-drift-report.mjs docs-check.json",
+  );
+  expect(report?.if).toBe("${{ !cancelled() }}");
+});

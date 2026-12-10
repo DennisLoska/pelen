@@ -104,6 +104,8 @@ const requiredFacts: Record<string, string[]> = {
     "createEvalLab",
   ],
   "pelen-eval": [
+    "@pelen/kit/eval",
+    "@pelen/kit/eval/server",
     "EvalStore",
     "EvalTarget",
     "EvalIngestionAdapter",

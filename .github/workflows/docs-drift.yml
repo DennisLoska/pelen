@@ -49,6 +49,8 @@ jobs:
         run: node scripts/docs-check.mjs --json --live > docs-check.json
 
       - name: Report docs drift
+        # Also after a failed build/site:build: a missing docs-check.json files a "crashed" issue.
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

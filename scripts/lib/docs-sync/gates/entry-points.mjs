@@ -11,7 +11,8 @@ const SPECIFIER = /@pelen\/kit((?:\/[\w.-]+)*)(\/\*)?/g;
 /**
  * Docs Drift Gate `entry-points`: every configured Entry Point site (file + heading) lists every
  * Entry Point derived from `package.json#exports`, and no Docs Corpus document mentions a
- * `@pelen/kit/...` specifier that is not published (glob mentions such as `@pelen/kit/x/*` are ignored).
+ * `@pelen/kit/...` specifier that is not published (glob mentions such as `@pelen/kit/x/*` and
+ * filesystem paths such as `node_modules/@pelen/kit/...` are ignored).
  * @type {import("../index.d.mts").Gate}
  */
 export const entryPointsGate = {
@@ -69,8 +70,9 @@ export const entryPointsGate = {
       for (let i = 0; i < lines.length; i++) {
         const line = i + 1;
         if (ignored.has(line)) continue;
-        for (const m of (lines[i] ?? "").matchAll(SPECIFIER)) {
-          if (m[2]) continue;
+        const text = lines[i] ?? "";
+        for (const m of text.matchAll(SPECIFIER)) {
+          if (m[2] || text.slice(0, m.index).endsWith("node_modules/")) continue;
           const spec = `@pelen/kit${(m[1] ?? "").replace(/\.+$/, "")}`;
           if (known.has(spec)) continue;
           findings.push({

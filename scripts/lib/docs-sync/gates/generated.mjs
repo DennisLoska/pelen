@@ -34,6 +34,9 @@ export function firstDifference(a, b) {
   return undefined;
 }
 
+/** Fix text for `GENERATED_FAILED` (a deterministic generator threw). */
+export const GENERATED_FAILED_FIX = "run `npm run site:build` locally to see the full error and fix the source it names.";
+
 /** @param {string} s @param {number} [n] */
 export const trunc = (s, n = 80) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
@@ -76,7 +79,7 @@ export const generatedGate = {
           code: "GENERATED_FAILED",
           file: g.outDir,
           message: `${g.id}: generator threw: ${error instanceof Error ? error.message : String(error)}`,
-          fix: "run `npm run site:build` locally to see the full error and fix the source it names.",
+          fix: GENERATED_FAILED_FIX,
         });
         continue;
       }
