@@ -9,6 +9,12 @@ describe("createSystemSampler probe requirement", () => {
       'createSystemSampler requires a probe. On Node/Bun/Deno use createNativeSystemSampler() from "@pelen/kit/system/native"; on edge runtimes pass a custom SystemProbe.',
     );
   });
+
+  it("throws a TypeError for a null probe or a probe without sample()", () => {
+    expect(() => createSystemSampler({ probe: null } as never)).toThrow(TypeError);
+    expect(() => createSystemSampler({ probe: {} } as never)).toThrow(TypeError);
+    expect(() => createSystemSampler({ probe: { sample: "nope" } } as never)).toThrow(TypeError);
+  });
 });
 
 describe("@pelen/kit/system/native", () => {
@@ -17,6 +23,12 @@ describe("@pelen/kit/system/native", () => {
     const snapshot = await sampler.sample();
     expect(snapshot.platform).toBe("win32");
     expect(snapshot.memory.totalBytes).toBeGreaterThan(0);
+  });
+
+  it("forwards sampler options such as includeHostname to the sampler", async () => {
+    const sampler = createNativeSystemSampler({ minIntervalMs: 0, enableGpu: false, includeHostname: true, deps: { platform: "win32" } });
+    const snapshot = await sampler.sample();
+    expect(typeof snapshot.hostname).toBe("string");
   });
 
   it("still exports createNativeSystemProbe", async () => {

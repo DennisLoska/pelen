@@ -160,11 +160,111 @@ describe("hardening", () => {
       entries: [`${base}index.d.ts`], readText: reader(files), resolveBare: () => undefined, builtins: builtinModules, stopPackages: [], dts: true,
     });
     expect(result.files).toEqual([`${base}index.d.ts`, `${base}a.d.mts`, `${base}b.d.cts`]);
-    expect(result.violations).toEqual([{ from: `${base}gone.d.ts`, specifier: `${base}gone.d.ts`, reason: "unreadable" }]);
+    expect(result.violations).toEqual([{ from: `${base}index.d.ts`, specifier: "./gone.js", reason: "unreadable" }]);
   });
 
   it("matches type-only and namespace re-exports in declarations", () => {
     const source = ['import type { A } from "./a.js";', 'export type * from "./b.js";', 'export type { C } from "node:fs";'].join("\n");
     expect(extractModuleSpecifiers(source)).toEqual(["./a.js", "./b.js", "node:fs"]);
+  });
+});
+
+describe("extraction hardening", () => {
+  it("ignores closing braces inside comments within import/export braces", () => {
+    const source = [
+      'import { a /* } */, b } from "./a.js";',
+      "export {",
+      "  c, // }",
+      "  /* } from \"./decoy.js\" */",
+      "  d,",
+      '} from "./b.js";',
+      'import e, { f /* } */ } from "./c.js";',
+    ].join("\n");
+    expect(extractModuleSpecifiers(source)).toEqual(["./a.js", "./b.js", "./c.js"]);
+  });
+
+  it.each([
+    ["specifier on a following line", 'const m = import(\n  "node:fs"\n);'],
+    ["leading block comment", 'const m = import(/* @vite-ignore */ "node:fs");'],
+    ["trailing block comment", 'const m = import("node:fs" /* why */);'],
+    ["import attributes", 'const m = import("node:fs", { with: { type: "json" } });'],
+    ["multiline import attributes", 'const m = import(\n  "node:fs",\n  { with: { type: "json" } }\n);'],
+    ["substitution-free template literal", "const m = import(`node:fs`);"],
+    ["single quotes", "const m = import('node:fs');"],
+  ])("extracts dynamic import with %s", (_name, source) => {
+    expect(extractModuleSpecifiers(source)).toEqual(["node:fs"]);
+  });
+
+  it("ignores template literals with substitutions and commented dynamic imports", () => {
+    const source = [
+      "const a = import(`node:${name}`);",
+      "const b = import(`./${dir}/x.js`);",
+      "/**",
+      " * const c = await import(",
+      ' *   "node:fs"',
+      " * );",
+      " */",
+      '// const d = import(\n"node:os");',
+    ].join("\n");
+    expect(extractModuleSpecifiers(source)).toEqual([]);
+  });
+
+  it("reports dynamic import forms in dts mode", () => {
+    const files = {
+      [`${base}index.d.ts`]: [
+        'export type A = import(\n  "node:fs"\n).Stats;',
+        'export type B = import(/* c */ "node:os").CpuInfo;',
+        'export type C = import("node:path", { with: { "resolution-mode": "import" } }).ParsedPath;',
+        "export type D = import(`node:url`).URL;",
+      ].join("\n"),
+    };
+    const result = walkImportGraph({
+      entries: [`${base}index.d.ts`], readText: reader(files), resolveBare: () => undefined, builtins: builtinModules, stopPackages: [], dts: true,
+    });
+    expect(result.violations.map((violation) => violation.specifier)).toEqual(["node:fs", "node:os", "node:path", "node:url"]);
+    expect(result.violations.every((violation) => violation.from === `${base}index.d.ts` && violation.reason === "builtin")).toBe(true);
+  });
+});
+
+describe("violation provenance", () => {
+  it("reports unreadable relative imports with their importer and original specifier", () => {
+    const files = { [`${base}index.js`]: 'import { a } from "./lib/a.js";\nexport * from "./gone.js";', [`${base}lib/a.js`]: 'import "../missing.js";' };
+    const result = walkImportGraph({
+      entries: [`${base}index.js`, `${base}entry-gone.js`], readText: reader(files), resolveBare: () => undefined, builtins: builtinModules, stopPackages: [],
+    });
+    expect(result.violations).toEqual([
+      { from: `${base}entry-gone.js`, specifier: `${base}entry-gone.js`, reason: "unreadable" },
+      { from: `${base}index.js`, specifier: "./gone.js", reason: "unreadable" },
+      { from: `${base}lib/a.js`, specifier: "../missing.js", reason: "unreadable" },
+    ]);
+  });
+
+  it("reports unreadable resolved bare specifiers with their importer", () => {
+    const files = { [`${base}index.js`]: 'import "@pelen/kit/themes";' };
+    const result = walkImportGraph({
+      entries: [`${base}index.js`], readText: reader(files), resolveBare: () => `${base}themes/index.js`, builtins: builtinModules, stopPackages: [],
+    });
+    expect(result.violations).toEqual([{ from: `${base}index.js`, specifier: "@pelen/kit/themes", reason: "unreadable" }]);
+  });
+
+  it("reports a throwing resolveBare as unresolved and keeps walking", () => {
+    const files = {
+      [`${base}index.js`]: 'import "left-pad";\nimport "./a.js";',
+      [`${base}a.js`]: 'import "node:fs";',
+    };
+    const result = walkImportGraph({
+      entries: [`${base}index.js`],
+      readText: reader(files),
+      resolveBare: (specifier: string) => {
+        throw new Error(`Cannot find module '${specifier}'`);
+      },
+      builtins: builtinModules,
+      stopPackages: [],
+    });
+    expect(result.files).toEqual([`${base}index.js`, `${base}a.js`]);
+    expect(result.violations).toEqual([
+      { from: `${base}index.js`, specifier: "left-pad", reason: "unresolved" },
+      { from: `${base}a.js`, specifier: "node:fs", reason: "builtin" },
+    ]);
   });
 });

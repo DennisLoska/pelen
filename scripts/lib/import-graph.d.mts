@@ -3,9 +3,9 @@ export interface ImportViolation { readonly from: string; readonly specifier: st
 export interface WalkImportGraphOptions {
   /** Absolute URLs (e.g. `file:///…/dist/ai/index.js`) to start from. */
   readonly entries: readonly string[];
-  /** Reads a file by absolute URL; throwing reports an `unreadable` violation. */
+  /** Reads a file by absolute URL; throwing reports an `unreadable` violation from the importing file with its original specifier (entries report their own URL). */
   readonly readText: (url: string) => string;
-  /** Resolves a bare specifier (e.g. a `@pelen/kit/*` self-reference) to an absolute URL, or `undefined` (reported as `unresolved`). */
+  /** Resolves a bare specifier (e.g. a `@pelen/kit/*` self-reference) to an absolute URL, or `undefined`; returning `undefined` or throwing (e.g. a wrapped `import.meta.resolve`) is reported as `unresolved`. */
   readonly resolveBare: (specifier: string, fromUrl: string) => string | undefined;
   /** Bare built-in names, e.g. `builtinModules` from `node:module`; matched exactly (`node:`-only entries never match bare names). */
   readonly builtins: readonly string[];
