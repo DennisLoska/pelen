@@ -91,7 +91,7 @@ describe("createAiSettingsHandler", () => {
     for (const model of ["missing", "gpt-denied"]) {
       const response = await handler(request("PUT", JSON.stringify({ provider: "openai", model })));
       expect(response.status).toBe(400);
-      expect(await response.json()).toEqual({ error: { code: "bad_request", message: "Unknown or disallowed model." } });
+      expect(await response.json()).toEqual({ error: { code: "bad_request", message: "Unknown or disallowed model.", retryable: false } });
     }
     expect(setOverride).not.toHaveBeenCalled();
   });
@@ -102,7 +102,7 @@ describe("createAiSettingsHandler", () => {
     for (const body of ["{", JSON.stringify({ provider: "openai" }), JSON.stringify({ provider: 3, model: "gpt-x" }), JSON.stringify({ provider: "openai", model: null })]) {
       const response = await handler(request("PUT", body));
       expect(response.status).toBe(400);
-      expect(await response.json()).toEqual({ error: { code: "bad_request", message: "Invalid AI settings request." } });
+      expect(await response.json()).toEqual({ error: { code: "bad_request", message: "Invalid AI settings request.", retryable: false } });
     }
     expect(setOverride).not.toHaveBeenCalled();
   });
@@ -166,7 +166,7 @@ describe("createAiSettingsHandler", () => {
     ]) {
       const res = await handler(request("PUT", payload));
       expect(res.status).toBe(400);
-      expect(await res.json()).toEqual({ error: { code: "bad_request", message: "Invalid AI settings request." } });
+      expect(await res.json()).toEqual({ error: { code: "bad_request", message: "Invalid AI settings request.", retryable: false } });
     }
 
     let cancelled = false;
@@ -346,6 +346,60 @@ describe("createAiSettingsHandler", () => {
     expect(headerRes.status).toBe(413);
     expect(headerCancelCalled).toBe(true);
     expect(setOverride).not.toHaveBeenCalled();
+  });
+
+  it("adds retryable to every error body and reports internal errors via onError with ctx", async () => {
+    const errors: Array<[unknown, unknown]> = [];
+    const handler = createAiSettingsHandler<{ userId: string }>({
+      router: makeRouter(),
+      authorize: () => ({ userId: "u1" }),
+      getOverride: () => { throw new Error("store down sk-test-SECRET"); },
+      setOverride: () => {},
+      onError: (err, ctx) => errors.push([err, ctx]),
+    });
+    const response = await handler(request("GET"));
+    expect(response.status).toBe(500);
+    const text = await response.text();
+    expect(text).not.toContain("SECRET");
+    expect(JSON.parse(text)).toEqual({ error: { code: "internal", message: "Something went wrong. Please try again.", retryable: false } });
+    expect(errors).toHaveLength(1);
+    expect(errors[0]![1]).toEqual({ userId: "u1" });
+  });
+
+  it("reports authorize throws to onError with an undefined ctx", async () => {
+    const errors: unknown[] = [];
+    const handler = createAiSettingsHandler({
+      router: makeRouter(),
+      authorize: () => { throw new Error("boom"); },
+      getOverride: () => null,
+      setOverride: () => {},
+      onError: (e) => errors.push(e),
+    });
+    expect((await handler(request("GET"))).status).toBe(500);
+    expect(errors).toHaveLength(1);
+  });
+
+  it("does not report client validation errors (AiSettingsError) to onError", async () => {
+    const onError = vi.fn();
+    const handler = createAiSettingsHandler({ router: makeRouter(), getOverride: () => null, setOverride: () => {}, onError });
+    const response = await handler(request("PUT", JSON.stringify({ provider: "nope", model: "nope" })));
+    expect(response.status).toBe(400);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("enforces the 16 KiB cap on streamed bodies without Content-Length", async () => {
+    const big = new TextEncoder().encode(JSON.stringify({ provider: "x", model: "y".repeat(20_000) }));
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(big.slice(0, 10_000));
+        controller.enqueue(big.slice(10_000));
+        controller.close();
+      },
+    });
+    const handler = createAiSettingsHandler({ router: makeRouter(), getOverride: () => null, setOverride: () => {} });
+    const response = await handler(new Request("http://local/ai-settings", { method: "PUT", body, duplex: "half" } as RequestInit));
+    expect(response.status).toBe(413);
+    expect(await response.json()).toEqual({ error: { code: "bad_request", message: "Request body is too large.", retryable: false } });
   });
 });
 

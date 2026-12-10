@@ -453,4 +453,19 @@ describe("pelen/system/server HTTP and SSE handlers", () => {
     await new Promise((resolve) => setTimeout(resolve, 120));
     expect(sampleMock.mock.calls.length).toBe(callsAtTeardown);
   });
+
+  it("includes retryable in system error bodies", async () => {
+    const handler = createSystemHandler({
+      sampler: { sample: async () => { throw new Error("probe sk-test-SECRET"); } },
+    });
+    const res = await handler(new Request("http://x/api/system"));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: { code: "internal", message: "Internal server error.", retryable: false } });
+
+    const denied = await createSystemHandler({
+      sampler: { sample: async () => { throw new Error(); } },
+      authorize: () => null,
+    })(new Request("http://x/"));
+    expect(await denied.json()).toEqual({ error: { code: "unauthorized", message: "Unauthorized.", retryable: false } });
+  });
 });

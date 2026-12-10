@@ -13,13 +13,25 @@ type MaybePromise<T> = T | Promise<T>;
 
 export interface CreateAiSettingsHandlerOptions<Ctx = undefined> {
   router: Router;
-  /** Resolves the request context; return `null` to reject with 401. Defaults to `undefined` ctx. */
+  /**
+   * Resolves the request context; return `null` to reject with 401.
+   *
+   * @default undefined (every request is authorized with an `undefined` ctx)
+   */
   authorize?: (req: Request) => MaybePromise<Ctx | null>;
   getOverride: (ctx: Ctx) => MaybePromise<AiModelOverride | null>;
   setOverride: (ctx: Ctx, override: AiModelOverride | null) => MaybePromise<void>;
   quickPicks?: readonly AiQuickPick[];
   defaults?: AiModelOverride;
   now?: () => Date;
+  /**
+   * Receives the original (unsanitized) error for server-side logging. Client validation errors
+   * (`AiSettingsError`, 4xx responses) are not reported. A throw from `authorize` is reported
+   * with an `undefined` ctx. Throws from `onError` itself are swallowed.
+   *
+   * @default undefined
+   */
+  onError?: (err: unknown, ctx: Ctx) => void;
 }
 
 export type AiSettingsHandler = (req: Request) => Promise<Response>;
@@ -49,7 +61,7 @@ function jsonError(
   message: string,
   headers?: HeadersInit,
 ): Response {
-  return jsonResponse(status, { error: { code, message } }, headers);
+  return jsonResponse(status, { error: { code, message, retryable: false } }, headers);
 }
 
 async function readBody(req: Request, maxBytes: number): Promise<string | typeof TOO_LARGE> {
@@ -105,6 +117,9 @@ async function readBody(req: Request, maxBytes: number): Promise<string | typeof
 /**
  * Creates a Fetch-standard AI Settings handler supporting `GET`, `PUT`, and `DELETE` over
  * caller-provided `getOverride` / `setOverride` callbacks.
+ *
+ * Error bodies are always sanitized `{ error: { code, message, retryable: false } }`; internal
+ * failures are reported to `onError` with the original error.
  */
 export function createAiSettingsHandler<Ctx = undefined>(
   opts: CreateAiSettingsHandlerOptions<Ctx>,
@@ -117,6 +132,14 @@ export function createAiSettingsHandler<Ctx = undefined>(
     ...(opts.defaults !== undefined ? { defaults: opts.defaults } : {}),
     ...(opts.now !== undefined ? { now: opts.now } : {}),
   });
+
+  const report = (err: unknown, ctx: Ctx): void => {
+    try {
+      opts.onError?.(err, ctx);
+    } catch {
+      // Logging errors must never break the response.
+    }
+  };
 
   return async (req) => {
     const method = req.method;
@@ -131,7 +154,8 @@ export function createAiSettingsHandler<Ctx = undefined>(
       let authorized: Ctx | null;
       try {
         authorized = await opts.authorize(req);
-      } catch {
+      } catch (err) {
+        report(err, undefined as Ctx);
         return jsonError(500, "internal", ERROR_MESSAGES.internal);
       }
       if (authorized === null) {
@@ -146,7 +170,8 @@ export function createAiSettingsHandler<Ctx = undefined>(
       try {
         const snapshot = await service.get(ctx);
         return jsonResponse(200, snapshot);
-      } catch {
+      } catch (err) {
+        report(err, ctx);
         return jsonError(500, "internal", ERROR_MESSAGES.internal);
       }
     }
@@ -155,7 +180,8 @@ export function createAiSettingsHandler<Ctx = undefined>(
       try {
         const snapshot = await service.resetOverride(ctx);
         return jsonResponse(200, snapshot);
-      } catch {
+      } catch (err) {
+        report(err, ctx);
         return jsonError(500, "internal", ERROR_MESSAGES.internal);
       }
     }
@@ -163,7 +189,8 @@ export function createAiSettingsHandler<Ctx = undefined>(
     let raw: string | typeof TOO_LARGE;
     try {
       raw = await readBody(req, MAX_BODY_BYTES);
-    } catch {
+    } catch (err) {
+      report(err, ctx);
       return jsonError(400, "bad_request", ERROR_MESSAGES.invalidRequest);
     }
     if (raw === TOO_LARGE) {
@@ -184,6 +211,7 @@ export function createAiSettingsHandler<Ctx = undefined>(
       if (err instanceof AiSettingsError) {
         return jsonError(err.status, "bad_request", err.message);
       }
+      report(err, ctx);
       return jsonError(500, "internal", ERROR_MESSAGES.internal);
     }
   };
