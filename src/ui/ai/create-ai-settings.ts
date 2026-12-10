@@ -35,7 +35,7 @@ export type CreateAiSettingsOptions =
        * API Base whose AI Settings endpoint (`chatEndpoints(apiBase).aiSettings`) is used.
        * @default The nearest `PelenApiProvider` apiBase, else `"/api"`
        */
-      apiBase: string;
+      apiBase?: string;
       /** Custom `fetch` implementation. @default globalThis.fetch */
       fetch?: typeof fetch;
       /** Not used in API Base mode. */
@@ -97,8 +97,10 @@ export function getAiSettingsInternalActions(
  * Creates a reactive controller for a Fetch-standard AI Settings endpoint (`GET` / `PUT` / `DELETE`).
  * Cleans up in-flight requests on reactive disposal and never exposes raw response text on errors.
  *
- * The target resolves once at creation: `client`, else `endpoint`, else the AI Settings
- * endpoint of `apiBase`, the nearest `PelenApiProvider` (Pelen API Context) or `"/api"`.
+ * The target is read on every request: `opts.client`, else `opts.endpoint`, else the AI Settings
+ * endpoint of `apiBase`, the nearest `PelenApiProvider` (Pelen API Context) or `"/api"`. Only that
+ * API Base fallback resolves once at creation (the context is only readable there), so getter-backed
+ * `client`/`endpoint` options (e.g. a tenant switch) take effect on the next request.
  * The controller never fetches on creation; it requests only on `refresh()`, `save()` or `reset()`.
  *
  * @param opts - {@link CreateAiSettingsOptions}; omit to use the Pelen API Context or `"/api"`.
@@ -113,9 +115,11 @@ export function getAiSettingsInternalActions(
  * ```
  */
 export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsController {
-  const client = opts?.client;
-  const endpoint =
-    opts?.endpoint ?? chatEndpoints(opts?.apiBase ?? usePelenApi()?.apiBase).aiSettings;
+  // Only the API Base fallback needs the Pelen API Context, which is readable at creation only.
+  // `client` and `endpoint` are read per request, as before API Base defaults existed.
+  const fallbackEndpoint = chatEndpoints(opts?.apiBase ?? usePelenApi()?.apiBase).aiSettings;
+  const currentClient = (): AiSettingsClient | undefined => opts?.client;
+  const currentEndpoint = (): string => opts?.endpoint ?? fallbackEndpoint;
   const [snapshot, setSnapshot] = createSignal<AiSettingsSnapshot | undefined>(undefined);
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal(false);
@@ -179,13 +183,14 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
 
     try {
       let data: unknown;
+      const client = currentClient();
       if (client) {
         data = await client.get(controller.signal);
         if (!isCurrentRefresh()) {
           return false;
         }
       } else {
-        const response = await fetchImpl(endpoint, {
+        const response = await fetchImpl(currentEndpoint(), {
           method: "GET",
           headers: { accept: "application/json" },
           signal: controller.signal,
@@ -246,6 +251,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
 
     try {
       let data: unknown;
+      const client = currentClient();
       if (client) {
         data =
           action.kind === "save"
@@ -267,7 +273,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
         if (body !== undefined) {
           headers["content-type"] = "application/json";
         }
-        const response = await fetchImpl(endpoint, {
+        const response = await fetchImpl(currentEndpoint(), {
           method,
           headers,
           ...(body !== undefined ? { body } : {}),

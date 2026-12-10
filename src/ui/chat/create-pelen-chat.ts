@@ -108,7 +108,8 @@ function defaultIdFactory(): string {
  *
  * Without a `transport`, it streams over `sseTransport` to the API Base from
  * `opts.apiBase`, else the nearest `PelenApiProvider` (Pelen API Context), else `"/api"`.
- * The context is read once at creation.
+ * The context and API Base are read once at creation; `opts.transport` is read on every
+ * `send()`/`retry()`, so a getter-backed transport can switch between runs.
  *
  * @param opts - {@link CreatePelenChatOptions}.
  * @default {}
@@ -130,8 +131,16 @@ function defaultIdFactory(): string {
  * ```
  */
 export function createPelenChat(opts: CreatePelenChatOptions = {}): PelenChat {
-  const transport =
-    opts.transport ?? sseTransport({ apiBase: opts.apiBase ?? usePelenApi()?.apiBase ?? "/api" });
+  // Only the default transport needs the Pelen API Context, which is readable at creation only.
+  // `opts.transport` itself is read per run, as before API Base defaults existed.
+  const fallbackApiBase = opts.apiBase ?? usePelenApi()?.apiBase ?? "/api";
+  let fallbackTransport: ChatTransport | undefined;
+  const defaultTransport = (): ChatTransport =>
+    (fallbackTransport ??= sseTransport({ apiBase: fallbackApiBase }));
+  if (opts.transport === undefined) {
+    // Validate the API Base eagerly so a bad base throws at creation, not on first send.
+    defaultTransport();
+  }
   const idFactory = opts.idFactory ?? defaultIdFactory;
   const [state, setState] = createStore<ChatState>(
     initialChatState({
@@ -180,6 +189,7 @@ export function createPelenChat(opts: CreatePelenChatOptions = {}): PelenChat {
     const controller = new AbortController();
     active = controller;
     const { signal } = controller;
+    const transport = opts.transport ?? defaultTransport();
     const iterator = streamChat(req, { transport, signal })[Symbol.asyncIterator]();
 
     // Resolves with the next event, or `null` once aborted, so stop()/reset()/

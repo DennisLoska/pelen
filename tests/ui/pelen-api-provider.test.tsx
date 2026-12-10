@@ -1,5 +1,7 @@
 import { render, waitFor } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AiSettingsClient, ChatEvent, ChatTransport } from "../../src/chat/index.js";
 import {
   AiSettingsPanel,
   PelenApiProvider,
@@ -10,7 +12,7 @@ import {
   usePelenApi,
 } from "../../src/ui/index.js";
 
-const fetchSpy = vi.fn<(input: RequestInfo | URL) => Promise<Response>>(
+const fetchSpy = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
   async () => new Response("{}", { status: 500 }),
 );
 
@@ -192,5 +194,184 @@ describe("Pelen API Context", () => {
         </PelenApiProvider>
       )),
     ).toThrow(TypeError);
+  });
+
+  it("lets an explicit apiBase beat the provider for every consumer", async () => {
+    vi.stubGlobal("fetch", fetchSpy);
+    let send!: (text: string) => Promise<void>;
+    let settings!: ReturnType<typeof createAiSettings>;
+    const Probe = () => {
+      send = createPelenChat({ apiBase: "/e1" }).send;
+      settings = createAiSettings({ apiBase: "/e2" });
+      createSystemTelemetry({ apiBase: "/e4" });
+      return null;
+    };
+    render(() => (
+      <PelenApiProvider apiBase="/p">
+        <Probe />
+        <AiSettingsPanel apiBase="/e3" />
+      </PelenApiProvider>
+    ));
+    await send("hi");
+    await settings.refresh();
+    await waitFor(() => {
+      expect(fetchedUrls()).toEqual(
+        expect.arrayContaining(["/e1/chat", "/e2/ai/settings", "/e3/ai/settings", "/e4/system/stream"]),
+      );
+    });
+    expect(fetchedUrls().filter((url) => url.startsWith("/p/"))).toEqual([]);
+  });
+
+  it("lets createPelenChat apiBase stream outside a provider", async () => {
+    vi.stubGlobal("fetch", fetchSpy);
+    let send!: (text: string) => Promise<void>;
+    render(() => {
+      send = createPelenChat({ apiBase: "/solo" }).send;
+      return null;
+    });
+    await send("hi");
+    expect(fetchedUrls()).toEqual(["/solo/chat"]);
+  });
+
+  it("throws TypeError at creation for an invalid createPelenChat apiBase", () => {
+    expect(() =>
+      render(() => {
+        createPelenChat({ apiBase: "/a?x" });
+        return null;
+      }),
+    ).toThrow(TypeError);
+  });
+
+  it("switches AiSettingsPanel's source when its apiBase prop changes", async () => {
+    vi.stubGlobal("fetch", fetchSpy);
+    const [base, setBase] = createSignal("/a");
+    render(() => <AiSettingsPanel apiBase={base()} />);
+    await waitFor(() => {
+      expect(fetchedUrls()).toContain("/a/ai/settings");
+    });
+    setBase("/b");
+    await waitFor(() => {
+      expect(fetchedUrls()).toContain("/b/ai/settings");
+    });
+  });
+});
+
+describe("per-request targets (nothing existing changes meaning)", () => {
+  const done = async function* (): AsyncIterable<ChatEvent> {
+    yield { type: "done", finishReason: "stop" };
+  };
+
+  it("reads a getter createPelenChat transport on every send", async () => {
+    vi.stubGlobal("fetch", fetchSpy);
+    const first = vi.fn<ChatTransport>(done);
+    const second = vi.fn<ChatTransport>(done);
+    let current: ChatTransport = first;
+    const opts = {
+      get transport(): ChatTransport {
+        return current;
+      },
+    };
+    let send!: (text: string) => Promise<void>;
+    render(() => (
+      <PelenApiProvider apiBase="/p">
+        {(() => {
+          send = createPelenChat(opts).send;
+          return null;
+        })()}
+      </PelenApiProvider>
+    ));
+    await send("one");
+    current = second;
+    await send("two");
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the default transport when a getter transport becomes undefined", async () => {
+    vi.stubGlobal("fetch", fetchSpy);
+    const explicit = vi.fn<ChatTransport>(done);
+    let current: ChatTransport | undefined = explicit;
+    const opts = {
+      get transport(): ChatTransport | undefined {
+        return current;
+      },
+    };
+    let send!: (text: string) => Promise<void>;
+    render(() => (
+      <PelenApiProvider apiBase="/p">
+        {(() => {
+          send = createPelenChat(opts).send;
+          return null;
+        })()}
+      </PelenApiProvider>
+    ));
+    await send("one");
+    current = undefined;
+    await send("two");
+    expect(explicit).toHaveBeenCalledTimes(1);
+    expect(fetchedUrls()).toEqual(["/p/chat"]);
+  });
+
+  it("reads a getter createAiSettings endpoint on every request (tenant switch)", async () => {
+    vi.stubGlobal("fetch", fetchSpy);
+    let tenant = "a";
+    const controller = createAiSettings({
+      get endpoint(): string {
+        return `/t/${tenant}/settings`;
+      },
+    });
+    await controller.refresh();
+    tenant = "b";
+    await controller.save({ provider: "openai", model: "m" });
+    expect(fetchSpy.mock.calls.map((call) => [String(call[0]), call[1]?.method])).toEqual([
+      ["/t/a/settings", "GET"],
+      ["/t/b/settings", "PUT"],
+    ]);
+  });
+
+  it("reads a getter createAiSettings client on every request", async () => {
+    vi.stubGlobal("fetch", fetchSpy);
+    const fakeClient = (): AiSettingsClient => ({
+      get: vi.fn(async () => Promise.reject(new Error("offline"))),
+      save: vi.fn(async () => Promise.reject(new Error("offline"))),
+      reset: vi.fn(async () => Promise.reject(new Error("offline"))),
+    });
+    const first = fakeClient();
+    const second = fakeClient();
+    let current = first;
+    const controller = createAiSettings({
+      get client(): AiSettingsClient {
+        return current;
+      },
+    });
+    await controller.refresh();
+    current = second;
+    await controller.reset();
+    expect(first.get).toHaveBeenCalledTimes(1);
+    expect(first.reset).not.toHaveBeenCalled();
+    expect(second.reset).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("type-checks createAiSettings option variants", () => {
+    // Compile-time only: never invoked.
+    const typeChecks = (client: AiSettingsClient, maybeBase: string | undefined): void => {
+      createAiSettings();
+      createAiSettings({});
+      createAiSettings({ fetch: globalThis.fetch });
+      createAiSettings({ apiBase: maybeBase });
+      createAiSettings({ apiBase: "/api", fetch: globalThis.fetch });
+      createAiSettings({ endpoint: "/x" });
+      createAiSettings({ client });
+      createAiSettings({ client, endpoint: "/x" });
+      // @ts-expect-error -- endpoint and apiBase are mutually exclusive
+      createAiSettings({ endpoint: "/x", apiBase: "/api" });
+      // @ts-expect-error -- client and apiBase are mutually exclusive
+      createAiSettings({ client, apiBase: "/api" });
+      // @ts-expect-error -- apiBase must be a string
+      createAiSettings({ apiBase: 1 });
+    };
+    expect(typeof typeChecks).toBe("function");
   });
 });
