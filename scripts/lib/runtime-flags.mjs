@@ -65,3 +65,17 @@ export function resolveRuntimeSelection(flags, isAvailable) {
   if (flags.runtimeOnly && selected.length === 0) throw new Error("--runtime-only selected no runtime to verify");
   return { selected, skipped, runtimeOnly: flags.runtimeOnly };
 }
+
+/**
+ * @param {RuntimeName} runtime
+ * @param {boolean} hasConsumer
+ * @param {RuntimeFlags} flags
+ * @returns {"run" | "unimplemented"}
+ */
+export function checkRuntimeConsumer(runtime, hasConsumer, flags) {
+  if (hasConsumer) return "run";
+  if (flags.requireRuntimes) {
+    throw new Error(`${runtime} runtime required by --require-runtimes but its consumer is not implemented yet`);
+  }
+  return "unimplemented";
+}

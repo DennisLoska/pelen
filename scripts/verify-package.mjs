@@ -3,13 +3,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { builtinModules } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { delimiter, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import vm from "node:vm";
 import ts from "typescript";
-import { ENTRY_POINTS, distEntryFile, hostImportGuard } from "./lib/entry-points.mjs";
+import { ENTRY_POINTS, distEntryFile, hostImportGuard, publicSpecifier } from "./lib/entry-points.mjs";
 import { resolveExportTarget, walkImportGraph } from "./lib/import-graph.mjs";
-import { parseRuntimeFlags, resolveRuntimeSelection } from "./lib/runtime-flags.mjs";
+import { checkRuntimeConsumer, parseRuntimeFlags, resolveRuntimeSelection } from "./lib/runtime-flags.mjs";
 import { CANARY_KEY } from "./consumers/canary.mjs";
 
 /* global Request -- Web-standard global (Node >= 18) used by the edge consumer */
@@ -2084,6 +2084,15 @@ function createWebGlobalsContext() {
   return context;
 }
 
+/**
+ * Public specifiers of every web Entry Point a Runtime consumer imports, from
+ * the Entry Point Manifest: all `web` rows except `./ui` (SolidJS/Kobalte
+ * peers, verified by the Solid consumer).
+ */
+function webConsumerSpecifiers() {
+  return ENTRY_POINTS.filter((entry) => entry.runtime === "web" && entry.srcDir !== "ui").map(publicSpecifier);
+}
+
 /** Writes a Runtime consumer `package.json` depending on the tarball and the optional RPC peers. */
 async function writeRuntimeConsumerPackage(consumerDir, tarballPath, pkg, name) {
   const dependencies = { "@pelen/kit": `file:${tarballPath}` };
@@ -2117,6 +2126,21 @@ async function verifyEdgeConsumer(consumerDir, tarballPath, pkg) {
   await writeRuntimeConsumerPackage(consumerDir, tarballPath, pkg, "pelen-edge-consumer");
   runNpm(["install", "--no-audit", "--no-fund"], { cwd: consumerDir });
   await copyConsumerFiles(consumerDir, ["canary.mjs", "runtime-smoke.mjs", "edge-worker.mjs"]);
+  const expectedSpecifiers = webConsumerSpecifiers();
+  const workerSpecifiers = new Set(
+    extractModuleSpecifiers("edge-worker.mjs", await readFile(join(consumerDir, "edge-worker.mjs"), "utf8")).filter(
+      (specifier) => specifier === "@pelen/kit" || specifier.startsWith("@pelen/kit/"),
+    ),
+  );
+  const missingSpecifiers = expectedSpecifiers.filter((specifier) => !workerSpecifiers.has(specifier));
+  const extraSpecifiers = [...workerSpecifiers].filter((specifier) => !expectedSpecifiers.includes(specifier));
+  if (missingSpecifiers.length > 0 || extraSpecifiers.length > 0) {
+    throw new Error(
+      `Edge worker must import exactly the manifest's web Entry Points except ./ui (missing: ${
+        missingSpecifiers.join(", ") || "none"
+      }; unexpected: ${extraSpecifiers.join(", ") || "none"})`,
+    );
+  }
   const esbuild = await import("esbuild");
   const bundle = (entry, conditions) =>
     esbuild.build({
@@ -2171,6 +2195,12 @@ async function verifyEdgeConsumer(consumerDir, tarballPath, pkg) {
     if (smoke.status !== 200 || !smokeText.includes('"ok":true') || smokeText.includes(CANARY_KEY)) {
       throw new Error(`Edge ${label}: smoke failed (${smoke.status}) ${smokeText.slice(0, 200)}`);
     }
+    const { modules } = JSON.parse(smokeText);
+    if (modules !== expectedSpecifiers.length) {
+      throw new Error(
+        `Edge ${label}: worker loaded ${modules} non-empty Entry Points, expected ${expectedSpecifiers.length} (${expectedSpecifiers.join(", ")})`,
+      );
+    }
     const chatResponse = await worker.fetch(
       new Request("https://edge.test/api/chat", {
         method: "POST",
@@ -2189,6 +2219,45 @@ async function verifyEdgeConsumer(consumerDir, tarballPath, pkg) {
   }
 }
 RUNTIME_CONSUMERS.edge = verifyEdgeConsumer;
+
+/** Absolute path of the `bun` binary (resolved by Bun itself, so PATH stubs cannot shadow it). */
+function resolveBunPath() {
+  const result = runCommand("bun", ["-e", "console.log(process.execPath)"], { capture: true });
+  const bunPath = result.stdout.trim();
+  if (bunPath === "") throw new Error("Bun consumer: could not resolve the bun executable path");
+  return bunPath;
+}
+
+/**
+ * Bun-only Runtime consumer: installs the packed tarball with `bun install`
+ * and runs `bun-consumer.mjs` under Bun with a `node` stub first on PATH that
+ * exits 97, so any accidental Node use fails the run. The consumer walks every
+ * web Entry Point's import graph (canary must be caught), round-trips the
+ * smoke chat handler through `Bun.serve` on an ephemeral 127.0.0.1 port and
+ * runs the shared Web-standard smoke checks.
+ */
+async function verifyBunConsumer(consumerDir, tarballPath, pkg) {
+  await writeRuntimeConsumerPackage(consumerDir, tarballPath, pkg, "pelen-bun-consumer");
+  const bunPath = resolveBunPath();
+  let env = process.env;
+  if (process.platform === "win32") {
+    console.log("Bun consumer: skipping the failing node stub on win32 (CI runs Linux).");
+  } else {
+    const stubDir = join(consumerDir, ".node-stub");
+    await mkdir(stubDir, { recursive: true });
+    await writeFile(
+      join(stubDir, "node"),
+      "#!/bin/sh\necho 'node must not run in the Bun-only consumer' >&2\nexit 97\n",
+      { mode: 0o755 },
+    );
+    env = { ...process.env, PATH: `${stubDir}${delimiter}${process.env.PATH ?? ""}` };
+  }
+  runCommand(bunPath, ["install", "--no-progress"], { cwd: consumerDir, env });
+  await copyConsumerFiles(consumerDir, ["canary.mjs", "runtime-smoke.mjs", "bun-consumer.mjs"]);
+  await writeFile(join(consumerDir, "entries.json"), JSON.stringify(webConsumerSpecifiers()), "utf8");
+  runCommand(bunPath, ["bun-consumer.mjs"], { cwd: consumerDir, env });
+}
+RUNTIME_CONSUMERS.bun = verifyBunConsumer;
 
 async function main() {
   const pkg = JSON.parse(await readFile(join(repoRoot, "package.json"), "utf8"));
@@ -2295,7 +2364,9 @@ async function main() {
 
     for (const runtime of selection.selected) {
       const verify = RUNTIME_CONSUMERS[runtime];
-      if (verify === undefined) {
+      // A missing consumer may only be reported (deno until its consumer lands);
+      // under --require-runtimes it fails instead of passing silently.
+      if (checkRuntimeConsumer(runtime, verify !== undefined, runtimeFlags) === "unimplemented") {
         console.log(`${runtime} consumer not implemented yet`);
         continue;
       }
