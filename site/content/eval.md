@@ -6,7 +6,7 @@
 
 Like the rest of `pelen`, evaluation never couples to SQLite, Postgres, Drizzle, or any specific application framework. You plug your app in through three small interfaces from `@pelen/kit/eval/server`:
 
-1. **`EvalStore`** — Persists datasets, cases, scorers, runs, case results, pinned baselines, and human reviews. Ships with `memoryEvalStore()` for tests/prototyping and `fileEvalStore({ dir })` for local JSON-on-disk storage.
+1. **`EvalStore`** — Persists datasets, cases, scorers, runs, case results, pinned baselines, and human reviews. Ships with `memoryEvalStore()` for tests/prototyping and `fileEvalStore({ dir })` from `@pelen/kit/eval/fs` for local JSON-on-disk storage (Node, Bun, Deno).
 2. **`EvalTarget`** — Executed once per `EvalCase` during a run to produce an `EvalTargetOutput` (`text`, `json`, multimodal `artifacts`, `toolCalls`, `latencyMs`, `inputTokens`, `outputTokens`, `costUsd`). Built-in factories: `createFunctionTarget`, `createPassthroughTarget`, `createRouterPromptTarget`, `createStructuredTarget`, and `createHttpTarget`.
 3. **`EvalIngestionAdapter`** — Maps records from your database, production logs, or JSONL files into canonical `EvalIngestionItem` cases keyed by `externalId` for idempotent re-sync. Built-in factories: `createJsonlIngestionAdapter` and `createRecordMapperAdapter`.
 

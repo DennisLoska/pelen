@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted. **Amended by ADR-0014:** `fileCooldownStore` lives in the Host Entry Point `@pelen/kit/ai/fs` (Node, Bun, Deno); the Web-standard Core (`@pelen/kit/ai`) ships only `memoryCooldownStore`.
 
 ## Context
 

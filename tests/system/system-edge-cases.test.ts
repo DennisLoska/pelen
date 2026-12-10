@@ -8,21 +8,23 @@ import {
   type SystemSnapshot,
 } from "../../src/system/index.js";
 import {
-  createNativeSystemProbe,
   createSystemHandler,
   createSystemSSEHandler,
   createSystemSampler,
-  type ExecFileLike,
   type SystemProbe,
 } from "../../src/system/server/index.js";
-import { probeGpus } from "../../src/system/server/gpu.js";
-import { parseLinuxMounts } from "../../src/system/server/linux.js";
+import {
+  createNativeSystemProbe,
+  type ExecFileLike,
+} from "../../src/system/native/index.js";
+import { probeGpus } from "../../src/system/native/gpu.js";
+import { parseLinuxMounts } from "../../src/system/native/linux.js";
 import {
   parseMacOsDf,
   parseMacOsIostat,
   parseMacOsSysctl,
   parseMacOsVmStat,
-} from "../../src/system/server/macos.js";
+} from "../../src/system/native/macos.js";
 
 const encoder = new TextEncoder();
 

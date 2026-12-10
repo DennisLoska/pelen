@@ -1,9 +1,14 @@
 import { readdir, readFile, realpath } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, resolve } from "node:path";
-import { parsePromptMarkdown, type PromptTemplate } from "./frontmatter.js";
+import { parsePromptMarkdown, type PromptTemplate } from "../prompts/frontmatter.js";
 
+/** Options for {@link loadPromptFile}. */
 export interface LoadPromptFileOptions {
-  /** Directory boundary that the resolved file and symlink target must stay inside. */
+  /**
+   * Directory boundary that the resolved file and symlink target must stay inside.
+   *
+   * @default undefined (no boundary; the path is resolved against the working directory)
+   */
   baseDir?: string;
 }
 
@@ -15,6 +20,21 @@ function isOutsideBoundary(base: string, target: string): boolean {
 /**
  * Loads and parses a Markdown prompt file from disk. When `baseDir` is provided, rejects lexical
  * path traversal (`../`) and escaping symlinks via `realpath` canonicalization.
+ * Node, Bun and Deno (`--allow-read`).
+ *
+ * @param filePath - Prompt file path, resolved against `baseDir` when set.
+ * @param opts - Optional `baseDir` boundary.
+ * @returns The parsed PromptTemplate with its canonical `sourcePath`.
+ * @throws Error when the path or a symlink escapes `baseDir`, or when the file
+ *   cannot be resolved or read.
+ * @example
+ * ```ts
+ * import { renderPromptTemplate } from "@pelen/kit/ai";
+ * import { loadPromptFile } from "@pelen/kit/ai/fs";
+ *
+ * const template = await loadPromptFile("system.md", { baseDir: "./prompts" });
+ * const system = renderPromptTemplate(template.body, { product: "pelen" });
+ * ```
  */
 export async function loadPromptFile(
   filePath: string,
@@ -47,6 +67,19 @@ export async function loadPromptFile(
 /**
  * Loads all `.md` prompt templates directly inside `dirPath`, keyed by frontmatter `meta.name`
  * (or filename stem). Escaping symlinks inside the directory are rejected.
+ * Node, Bun and Deno (`--allow-read`).
+ *
+ * @param dirPath - Directory containing the prompt files (not recursive).
+ * @returns Templates keyed by `meta.name`, else the filename stem.
+ * @throws Error when the directory cannot be read or a symlinked prompt
+ *   escapes the directory.
+ * @example
+ * ```ts
+ * import { loadPromptDir } from "@pelen/kit/ai/fs";
+ *
+ * const prompts = await loadPromptDir("./prompts");
+ * const system = prompts.get("system");
+ * ```
  */
 export async function loadPromptDir(dirPath: string): Promise<Map<string, PromptTemplate>> {
   const realDir = await realpath(resolve(dirPath));

@@ -19,6 +19,7 @@ import {
   RoutesExhaustedError,
 } from "../../src/ai/index.js";
 import type { FallbackEvent, RouterEvent, StreamEvent } from "../../src/ai/index.js";
+import { currentRuntime, runtimeChildEnv, scriptRunnerArgs } from "../helpers/runtime.js";
 import { createRecordingFetch, sseData } from "./helpers/fetch.js";
 
 const execFileAsync = promisify(execFile);
@@ -516,14 +517,25 @@ describe("security and redaction regressions", () => {
     recording.assertExhausted();
   });
 
-  it("performs zero credential file reads and zero HTTP calls on cold import and Router construction", async () => {
+  it("performs zero credential file reads and zero HTTP calls on cold import and Router construction", async (ctx) => {
     const tempDir = await mkdtemp(join(tmpdir(), "pelen-cold-import-"));
     tempDirs.push(tempDir);
     const authFile = join(tempDir, "auth.json");
     const cooldownPath = join(tempDir, "cooldowns.json");
     await writeFile(authFile, JSON.stringify({ "opencode-go": { key: CANARIES.opencodeKey } }), "utf8");
+    // Positive control: a sentinel read through a named `node:fs/promises` import, the same binding
+    // style `dist/ai/fs/*` uses. If the child's interceptors miss it, they would miss a credential read too.
+    const sentinelFile = join(tempDir, "sentinel.txt");
+    const sentinelReaderPath = join(tempDir, "sentinel-reader.mjs");
+    await writeFile(sentinelFile, "sentinel", "utf8");
+    await writeFile(
+      sentinelReaderPath,
+      `import { readFile } from "node:fs/promises";\nexport const readSentinel = (path) => readFile(path, "utf8");\n`,
+      "utf8",
+    );
 
     const distEntryUrl = pathToFileURL(resolve(process.cwd(), "dist/index.js")).href;
+    const distAiFsUrl = pathToFileURL(resolve(process.cwd(), "dist/ai/fs/index.js")).href;
 
     const script = `
       import fs from "node:fs";
@@ -534,25 +546,30 @@ describe("security and redaction regressions", () => {
 
       const fsReads = [];
       const httpCalls = [];
+      // Record path reads only: a numeric fd read always follows an open() that was already recorded.
+      const record = (kind, target) => {
+        if (typeof target === "number") return;
+        fsReads.push([kind, String(target)]);
+      };
 
       const origFspReadFile = fsp.readFile;
       fsp.readFile = async (...args) => {
-        fsReads.push(["fsp.readFile", String(args[0])]);
+        record("fsp.readFile", args[0]);
         return origFspReadFile(...args);
       };
       const origFspOpen = fsp.open;
       fsp.open = async (...args) => {
-        fsReads.push(["fsp.open", String(args[0])]);
+        record("fsp.open", args[0]);
         return origFspOpen(...args);
       };
       const origReadFileSync = fs.readFileSync;
       fs.readFileSync = (...args) => {
-        fsReads.push(["fs.readFileSync", String(args[0])]);
+        record("fs.readFileSync", args[0]);
         return origReadFileSync(...args);
       };
       const origOpenSync = fs.openSync;
       fs.openSync = (...args) => {
-        fsReads.push(["fs.openSync", String(args[0])]);
+        record("fs.openSync", args[0]);
         return origOpenSync(...args);
       };
 
@@ -569,14 +586,20 @@ describe("security and redaction regressions", () => {
         throw new Error("unexpected https.request");
       };
 
-      module.syncBuiltinESMExports();
+      module.syncBuiltinESMExports?.();
+
+      const sentinelFile = ${JSON.stringify(sentinelFile)};
+      const { readSentinel } = await import(${JSON.stringify(pathToFileURL(sentinelReaderPath).href)});
+      await readSentinel(sentinelFile);
+      const readControlIntercepted = fsReads.some(([, p]) => p === sentinelFile);
 
       const sdk = await import(${JSON.stringify(distEntryUrl)});
+      const fsKit = await import(${JSON.stringify(distAiFsUrl)});
 
       const r1 = sdk.createRouter({
-        cooldowns: sdk.fileCooldownStore({ path: ${JSON.stringify(cooldownPath)} }),
+        cooldowns: fsKit.fileCooldownStore({ path: ${JSON.stringify(cooldownPath)} }),
         providers: [
-          sdk.opencodeGo({ defaultModel: "deepseek-v4.1-flash", authFile: ${JSON.stringify(authFile)} }),
+          sdk.opencodeGo({ defaultModel: "deepseek-v4.1-flash", credentialSource: fsKit.openCodeAuthFile({ path: ${JSON.stringify(authFile)} }) }),
           sdk.openai({ defaultModel: "gpt-6-luna" }),
           sdk.anthropic({ defaultModel: "claude-haiku-5-5" }),
           sdk.lmstudio({ defaultModel: "local-model" }),
@@ -585,7 +608,7 @@ describe("security and redaction regressions", () => {
       });
 
       const r2 = sdk.pelen()
-        .use(sdk.opencodeGo({ defaultModel: "deepseek-v4.1-flash", authFile: ${JSON.stringify(authFile)} }))
+        .use(sdk.opencodeGo({ defaultModel: "deepseek-v4.1-flash", credentialSource: fsKit.openCodeAuthFile({ path: ${JSON.stringify(authFile)} }) }))
         .use(sdk.openai({ defaultModel: "gpt-6-luna" }))
         .use(sdk.anthropic({ defaultModel: "claude-haiku-5-5" }))
         .build();
@@ -596,7 +619,13 @@ describe("security and redaction regressions", () => {
       const packageJsonPath = ${JSON.stringify(resolve(process.cwd(), "package.json"))};
       const nonModuleReads = fsReads.filter(([, p]) => {
         const normalized = p.startsWith("file://") ? new URL(p).pathname : p;
-        if (normalized.startsWith(distRoot) || normalized.startsWith(nodeModulesRoot) || normalized === packageJsonPath) {
+        if (
+          normalized.startsWith(distRoot) ||
+          normalized.startsWith(nodeModulesRoot) ||
+          normalized === packageJsonPath ||
+          normalized === sentinelFile ||
+          normalized === ${JSON.stringify(sentinelReaderPath)}
+        ) {
           return false;
         }
         return true;
@@ -604,29 +633,41 @@ describe("security and redaction regressions", () => {
 
       console.log(JSON.stringify({
         hasRouters: typeof r1.complete === "function" && typeof r2.complete === "function",
+        readControlIntercepted,
         nonModuleReads,
         httpCalls,
       }));
     `;
 
-    const { stdout } = await execFileAsync(process.execPath, ["--input-type=module", "-e", script], {
-      env: {
-        PATH: process.env.PATH ?? "",
-        HOME: tempDir,
-      },
-      timeout: 15_000,
+    const scriptPath = join(tempDir, "cold-import.mjs");
+    await writeFile(scriptPath, script, "utf8");
+    const runtime = currentRuntime();
+    const { command, args } = scriptRunnerArgs(scriptPath, runtime);
+    const { stdout } = await execFileAsync(command, args, {
+      cwd: process.cwd(),
+      env: { PATH: process.env.PATH ?? "", HOME: tempDir, ...runtimeChildEnv(runtime) },
+      timeout: 30_000,
     });
 
     const parsed = JSON.parse(stdout.trim()) as {
       hasRouters: boolean;
+      readControlIntercepted: boolean;
       nonModuleReads: unknown[];
       httpCalls: unknown[];
     };
 
     expect(parsed.hasRouters).toBe(true);
-    expect(parsed.nonModuleReads).toEqual([]);
     expect(parsed.httpCalls).toEqual([]);
-  });
+    // Node is the authoritative zero-credential-read check: syncBuiltinESMExports rebinds named
+    // ESM imports there, so the control must be intercepted and the read assertion is never vacuous.
+    if (runtime === "node") expect(parsed.readControlIntercepted).toBe(true);
+    // Bun/Deno do not rebind named `node:fs` imports after patching, so a missed control read proves
+    // nothing off Node; any read that is still recorded is a violation on every Runtime.
+    if (!parsed.readControlIntercepted) {
+      await ctx.annotate(`zero-credential-read control unobserved on ${runtime}: fs interceptors cannot observe named imports`);
+    }
+    expect(parsed.nonModuleReads).toEqual([]);
+  }, 40_000);
 
   it("honors custom fetch for every built-in provider HTTP operation (complete, stream, listModels, probe)", async () => {
     const globalFetchSpy = vi

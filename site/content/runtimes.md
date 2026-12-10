@@ -1,0 +1,225 @@
+# Runtimes
+
+`@pelen/kit` runs on Node 22.13+, Bun 1.2+, Deno 2.1+, Cloudflare Workers and Vercel Edge. Every `web` Entry Point uses only Web-standard APIs; three Host Entry Points add filesystem, OS and subprocess features on Node, Bun and Deno.
+
+The `web` Entry Points form the Web-standard Core: they use only `fetch`, Web Streams, `crypto.randomUUID`, `AbortSignal`, `TextEncoder` and `URL`, so the same import works on every Runtime. A Host Entry Point needs one or more Host Capabilities (`fs`, `os`, `child_process`) and runs only where the host provides them. The Entry Point Manifest records each classification, and the matrix below is checked against it.
+
+## Runtime matrix
+
+| Entry Point | Kind | Needs | Node | Bun | Deno | Workers | Vercel Edge |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `@pelen/kit` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/ai` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/ai/fs` | host | `fs` | ✓ | ✓ | ✓ | — | — |
+| `@pelen/kit/themes` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/chat` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/chat/server` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/system` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/system/server` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/system/native` | host | `os`, `fs`, `child_process` | ✓ | ✓ | ✓ | — | — |
+| `@pelen/kit/eval` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/eval/server` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/eval/fs` | host | `fs` | ✓ | ✓ | ✓ | — | — |
+| `@pelen/kit/rpc` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/rpc/server` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/ui` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/skills` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+Workers means Cloudflare Workers with no compatibility flags. Never import a Host Entry Point from an edge bundle.
+
+`@pelen/kit/ui` is a browser library of SolidJS client components: its ✓ marks mean its code is Web-standard, not that server code can import it.
+
+## Environment and credentials
+
+Provider keys resolve as explicit `apiKey`, then the Env Source, then an optional Credential Source. Without an explicit `env`, pelen reads `Deno.env`, then `process.env`, then `Bun.env`. Pass `env` explicitly where there is no process environment (Cloudflare Workers bindings): `pelen({ env, providers })` or `pelen().env(env)`.
+
+An Env Source is any of:
+
+- an object read by name: `process.env`, `Bun.env`, or a Workers `env` bindings object;
+- an object with `.get(name)`: `Deno.env` or a `Map`;
+- a lookup function: `(name) => Deno.env.get(name)`.
+
+A Credential Source is a lazy `credentialSource` hook on a provider, called at request time after `apiKey` and the Env Source, so rotated secrets are picked up:
+
+```ts
+import { openai, pelen, readEnv, type CredentialSource } from "@pelen/kit/ai";
+
+const fromVault: CredentialSource = async ({ env }) => readEnv("VAULT_OPENAI_KEY", env);
+
+const router = pelen().use(openai({ defaultModel: "gpt-4o-mini", credentialSource: fromVault })).build();
+```
+
+When no key is found, a pinned request (one that names a `provider` or `model`, or sets `fallback: false`) fails with an `auth` `PelenError` whose `hint` names what was checked, without ever including secret values. An unpinned request skips the unconfigured provider and, once no route is left, fails with a `RoutesExhaustedError` (`code: "routes_exhausted"`, no `hint`) whose `attempts` record the route as skipped with reason `"unconfigured"`.
+
+## Servers
+
+Each server reads `OPENAI_API_KEY` from its Runtime's environment; never hard-code keys.
+
+### Node
+
+```ts
+import { createServer } from "node:http";
+import { openai, pelen } from "@pelen/kit/ai";
+import { createChatHandler, memorySessionStore } from "@pelen/kit/chat/server";
+
+const MAX_BODY_BYTES = 1_000_000; // createChatHandler's default limits.maxBodyBytes
+
+const handleChat = createChatHandler({
+  router: pelen().use(openai({ defaultModel: "gpt-4o-mini" })).build(),
+  store: memorySessionStore(),
+});
+
+createServer(async (req, res) => {
+  const abort = new AbortController();
+  res.on("close", () => {
+    if (!res.writableFinished) abort.abort(); // client left: cancel the model call
+  });
+  try {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of req as AsyncIterable<Buffer>) {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        res.writeHead(413, { connection: "close" }).end();
+        return; // leaving the loop stops reading the body
+      }
+      chunks.push(chunk);
+    }
+    const response = await handleChat(
+      new Request(`http://localhost${req.url}`, {
+        method: req.method,
+        headers: req.headers as Record<string, string>,
+        body: req.method === "POST" ? Buffer.concat(chunks) : undefined,
+        signal: abort.signal,
+      }),
+    );
+    res.writeHead(response.status, Object.fromEntries(response.headers));
+    for await (const chunk of response.body ?? []) res.write(chunk);
+    res.end();
+  } catch {
+    // A dropped upload or a method Fetch rejects (such as TRACE) must not crash the process.
+    if (!res.headersSent) res.writeHead(500, { connection: "close" }).end();
+    else res.destroy();
+  }
+}).listen(3000);
+```
+
+### Bun
+
+```ts
+import { openai, pelen } from "@pelen/kit/ai";
+import { createChatHandler, memorySessionStore } from "@pelen/kit/chat/server";
+
+const handleChat = createChatHandler({ router: pelen().use(openai({ defaultModel: "gpt-4o-mini" })).build(), store: memorySessionStore() });
+Bun.serve({ port: 3000, idleTimeout: 30, fetch: handleChat });
+```
+
+Bun closes a connection after `idleTimeout` seconds without traffic (default 10), while the chat stream sends a heartbeat every 15 seconds (`createChatHandler`'s `heartbeatMs`, default `15000`), so keep `idleTimeout` above the heartbeat interval or lower `heartbeatMs` below it.
+
+### Deno
+
+```ts
+import { openai, pelen } from "npm:@pelen/kit/ai";
+import { createChatHandler, memorySessionStore } from "npm:@pelen/kit/chat/server";
+
+const handleChat = createChatHandler({ router: pelen().use(openai({ defaultModel: "gpt-4o-mini" })).build(), store: memorySessionStore() });
+Deno.serve({ port: 3000 }, handleChat);
+```
+
+Run with `deno run --allow-net --allow-env=OPENAI_API_KEY server.ts`. Without env permission, keys read as missing: a pinned request fails with an `auth` error whose `hint` names `--allow-env=OPENAI_API_KEY`, while an unpinned one, such as this handler's default route, fails with `routes_exhausted` and no `hint`. Either way the chat client only sees `{"type":"error","code":"unavailable"}`; pass `onError` to `createChatHandler` to log the cause on the server.
+
+### Cloudflare Workers
+
+```ts
+import { memoryCooldownStore, openai, pelen, readEnv } from "@pelen/kit/ai";
+import { createChatHandler, memorySessionStore, type ChatHandler, type ChatSessionStore } from "@pelen/kit/chat/server";
+
+// Module scope: turns served by this isolate share sessions, the per-session turn lock and cooldowns.
+const store: ChatSessionStore<string> = memorySessionStore();
+const cooldowns = memoryCooldownStore();
+const handlers = new WeakMap<object, ChatHandler>();
+
+// Without `authorize`, anyone who finds the URL can spend your API key. Minimal shared-secret
+// bearer check (`wrangler secret put CHAT_TOKEN`); verify per-user sessions or tokens in real apps.
+function bearerAuth(env: Record<string, unknown>): (req: Request) => string | null {
+  const token = readEnv("CHAT_TOKEN", env);
+  return (req) => (token && req.headers.get("authorization") === `Bearer ${token}` ? "chat-client" : null);
+}
+
+function chatHandler(env: Record<string, unknown>): ChatHandler {
+  let handleChat = handlers.get(env);
+  if (handleChat === undefined) {
+    const router = pelen({ env, cooldowns, providers: [openai({ defaultModel: "gpt-4o-mini" })] });
+    handleChat = createChatHandler({ router, store, authorize: bearerAuth(env) });
+    handlers.set(env, handleChat);
+  }
+  return handleChat;
+}
+
+export default {
+  fetch(request: Request, env: Record<string, unknown>): Promise<Response> {
+    return chatHandler(env)(request);
+  },
+};
+```
+
+The session store must outlive a single request: a store created inside `fetch` is empty on the next turn, which then fails with `404 Chat session not found`. Memory is not shared across isolates and is lost when one is evicted, so production Workers need a durable `ChatSessionStore` (for example on KV, D1 or a Durable Object). No compatibility flags are required. Set the key with `wrangler secret put OPENAI_API_KEY`; it arrives on the `env` bindings object. `authorize` rejects requests without the `CHAT_TOKEN` bearer with `401`; every caller holding that token shares one session principal, so return a per-user principal from your real auth instead when users must not see each other's sessions. Build the router and handler once per `env`, not per request: a handler built inside `fetch` has its own per-session turn lock, so a concurrent turn on the same session is no longer rejected with `409`, and a router built there starts with empty cooldowns. Create `memoryCooldownStore()` at module scope and pass it as `cooldowns`, or pass a KV/D1-backed `CooldownStore`.
+
+### Vercel Edge
+
+```ts
+import { openai, pelen } from "@pelen/kit/ai";
+import { createChatHandler, memorySessionStore } from "@pelen/kit/chat/server";
+
+export const runtime = "edge";
+const handleChat = createChatHandler({ router: pelen().use(openai({ defaultModel: "gpt-4o-mini" })).build(), store: memorySessionStore() });
+export const POST = (request: Request) => handleChat(request);
+```
+
+Edge isolates do not share memory and are recycled between requests, so `memorySessionStore()` only suits a demo: production deployments need a durable `ChatSessionStore`, as on Workers.
+
+## Host features (Node, Bun, Deno)
+
+- `@pelen/kit/ai/fs`: `fileCooldownStore()`, `loadPromptFile()`, `loadPromptDir()`, and `openCodeAuthFile()` (pass it to `opencodeGo()` as `credentialSource: openCodeAuthFile()`).
+- `@pelen/kit/eval/fs`: `fileEvalStore({ dir })`.
+- `@pelen/kit/system/native`: `createNativeSystemProbe()` and `createNativeSystemSampler()`.
+
+```ts
+import { opencodeGo, pelen } from "@pelen/kit/ai";
+import { fileCooldownStore, openCodeAuthFile } from "@pelen/kit/ai/fs";
+import { createSystemHandler } from "@pelen/kit/system/server";
+import { createNativeSystemSampler } from "@pelen/kit/system/native";
+
+const router = pelen()
+  .use(opencodeGo({ defaultModel: "glm-5", credentialSource: openCodeAuthFile() }))
+  .cooldowns(fileCooldownStore())
+  .build();
+
+const handleSystem = createSystemHandler({ sampler: createNativeSystemSampler() });
+```
+
+On Deno, Host Entry Points need the matching permissions, for example `--allow-read --allow-write --allow-env` for `fileCooldownStore()` and `--allow-read --allow-env=HOME,USERPROFILE` for the default `openCodeAuthFile()` path. The native sampler needs:
+
+- `--allow-sys` always: without it, `sample()` rejects with `NotCapable` on `cpus`.
+- `--allow-run --allow-env` for metrics read from subprocesses: GPUs (`nvidia-smi`, `rocm-smi`) on every platform, and on macOS also memory, swap and disks (`sysctl`, `vm_stat`, `iostat`, `df`). Without them those probes are skipped: `gpus` and macOS `disks` are empty and macOS memory falls back to `node:os` figures.
+- `--allow-all` for the full Linux reader: current Deno releases allow reading `/proc` and `/sys` only under `--allow-all`, so with narrower flags Linux falls back to `node:os` CPU and memory figures, without disks, swap, cache or temperatures.
+
+`createSystemSampler()` in `@pelen/kit/system/server` is Web-standard and requires an explicit `probe`; on edge Runtimes, pass your own `SystemProbe`.
+
+## How support is verified
+
+- A boundary test walks every `web` Entry Point's imports, driven by the Entry Point Manifest, and fails on any host built-in or Node-only global.
+- `npm run verify:package` packs the tarball and installs it into consumers on Node, Bun-only, Deno (`npm:` specifiers with `Deno.serve`) and an edge bundle built without Node built-ins.
+
+## Migrating from 0.1
+
+Every moved export, including types, is listed below; the [CHANGELOG](https://github.com/DennisLoska/pelen/blob/main/CHANGELOG.md) has the full release notes.
+
+| Before | After |
+| --- | --- |
+| `fileCooldownStore`, type `FileCooldownStoreOptions` from `@pelen/kit/ai` | same names from `@pelen/kit/ai/fs` |
+| `loadPromptFile`, `loadPromptDir`, type `LoadPromptFileOptions` from `@pelen/kit/ai` | same names from `@pelen/kit/ai/fs` |
+| `opencodeGo({ authFile })` or the implicit `~/.local/share/opencode/auth.json` lookup | `opencodeGo({ credentialSource: openCodeAuthFile({ path }) })`; `openCodeAuthFile` and type `OpenCodeAuthFileOptions` (new) from `@pelen/kit/ai/fs` |
+| `fileEvalStore`, type `FileEvalStoreOptions` from `@pelen/kit/eval/server` | same names from `@pelen/kit/eval/fs` |
+| `createNativeSystemProbe`, types `NativeSystemProbeDeps`, `ExecFileLike`, `ExecFileOptions`, `ExecFileResult`, `StatFsResult` from `@pelen/kit/system/server` | same names from `@pelen/kit/system/native` |
+| `createSystemSampler()` without a `probe` | `createNativeSystemSampler()` (options type `CreateNativeSystemSamplerOptions`, new) from `@pelen/kit/system/native`, or `createSystemSampler({ probe })` |

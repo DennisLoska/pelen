@@ -9,7 +9,7 @@ description: Use when routing LLM calls across providers with quota cooldowns, u
 
 ## When to use
 
-Use this skill when configuring multi-provider LLM routing on Node or Bun servers, tracking token/spend budgets (`UsageLedger`, `BudgetPolicy`), defining schema-validated tools (`defineTool`) or agents (`defineAgent`), loading Markdown prompt templates, enforcing input/output/tool guardrails, or requesting validated structured JSON outputs.
+Use this skill when configuring multi-provider LLM routing on Node, Bun, Deno, Cloudflare Workers or Vercel Edge servers, tracking token/spend budgets (`UsageLedger`, `BudgetPolicy`), defining schema-validated tools (`defineTool`) or agents (`defineAgent`), loading Markdown prompt templates, enforcing input/output/tool guardrails, or requesting validated structured JSON outputs.
 
 ## Install
 
@@ -18,7 +18,7 @@ npm install @pelen/kit
 # or: bun add @pelen/kit | pnpm add @pelen/kit | yarn add @pelen/kit
 ```
 
-`@pelen/kit/ai` only depends on `openai` and Node built-ins; it never imports SolidJS, `@trpc/*`, or `zod`.
+`@pelen/kit/ai` depends only on `openai` and Web-standard APIs; host features (`fileCooldownStore`, `loadPromptFile`, `loadPromptDir`, `openCodeAuthFile`) live in the Host Entry Point `@pelen/kit/ai/fs` (Node, Bun, Deno). It never imports SolidJS, `@trpc/*`, or `zod`.
 
 ## Core API
 
@@ -28,7 +28,6 @@ Fluent builder (`pelen()`) or declarative config (`createRouter()`):
 import {
   PelenError,
   anthropic,
-  fileCooldownStore,
   lmstudio,
   memoryCooldownStore,
   memoryUsageLedger,
@@ -39,6 +38,7 @@ import {
   type BudgetPolicy,
   type UsageLedger,
 } from "@pelen/kit/ai";
+import { fileCooldownStore, openCodeAuthFile } from "@pelen/kit/ai/fs";
 
 const ledger: UsageLedger = memoryUsageLedger();
 const budget: BudgetPolicy = {
@@ -48,7 +48,7 @@ const budget: BudgetPolicy = {
 };
 
 const router = pelen()
-  .use(opencodeGo({ defaultModel: "glm-5" }))
+  .use(opencodeGo({ defaultModel: "glm-5", credentialSource: openCodeAuthFile() }))
   .use(openai({ defaultModel: "gpt-4o-mini" }))
   .use(anthropic({ defaultModel: "claude-3-5-sonnet-latest" }))
   .use(lmstudio({ defaultModel: "local-model" }))
@@ -101,8 +101,6 @@ import {
   blockedPatternsGuardrail,
   defineAgent,
   defineTool,
-  loadPromptDir,
-  loadPromptFile,
   maxLengthGuardrail,
   parsePromptMarkdown,
   piiRedactGuardrail,
@@ -115,6 +113,7 @@ import {
   toolMediaResult,
   toolOutputCapGuardrail,
 } from "@pelen/kit/ai";
+import { loadPromptDir, loadPromptFile } from "@pelen/kit/ai/fs";
 
 const renderChart = defineTool({
   name: "render_chart",
@@ -152,14 +151,16 @@ const analystAgent = defineAgent({
 ```
 
 Cooldown & usage persistence:
-- `memoryCooldownStore()` / `fileCooldownStore({ path?, lockTimeoutMs? })` — atomic lock-guarded JSON defaulting to `<cacheRoot>/pelen/cooldowns.json` (`$XDG_CACHE_HOME` or `~/.cache`). Implement `CooldownStore` (`get`, `set`, `list`) for DB-backed persistence.
+- `memoryCooldownStore()` (`@pelen/kit/ai`) / `fileCooldownStore({ path?, lockTimeoutMs? })` (`@pelen/kit/ai/fs`, Node/Bun/Deno) — atomic lock-guarded JSON defaulting to `<cacheRoot>/pelen/cooldowns.json` (`$XDG_CACHE_HOME` or `~/.cache`). Implement `CooldownStore` (`get`, `set`, `list`) for DB-backed persistence.
 - `memoryUsageLedger()` / custom `UsageLedger` (`record`, `summary`) + `BudgetPolicy` (`providerCapsUsd`, `totalCapUsd`, `mode: "warn" | "enforce"`) + `DEFAULT_MODEL_PRICING`, `estimateUsageCostUsd`, `evaluateProviderBudget`.
-- Error classes: `PelenError` (`.code`, `.route`, `.status`, `.retryAfterMs`, `.toJSON()`), `ModelNotAllowedError`, `RoutesExhaustedError`.
-- Helper exports: `isDefinedTool`, `isToolMediaResult`, `loadPromptFile`, `loadPromptDir`, `runInputGuardrails`, `runOutputGuardrails`, `runToolGuardrails`.
+- Error classes: `PelenError` (`.code`, `.route`, `.status`, `.retryAfterMs`, `.hint`, `.toJSON()`; `hint` names the checked key sources, never values), `ModelNotAllowedError`, `RoutesExhaustedError`.
+- Helper exports: `isDefinedTool`, `isToolMediaResult`, `runInputGuardrails`, `runOutputGuardrails`, `runToolGuardrails`; `loadPromptFile`/`loadPromptDir` live in `@pelen/kit/ai/fs`.
 
 ## Composition rules
 
-- Supply provider credentials via server environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, OpenCode Go env vars).
+- Supply keys via the runtime environment or an explicit Env Source: keys resolve as `apiKey`, then the Env Source (`pelen({ env, providers })`, `pelen().env(env)` or provider `env`; default `Deno.env`, then `process.env`, then `Bun.env`), then `credentialSource`. An Env Source is a record (`process.env`, Workers bindings), an object with `.get(name)` (`Deno.env`, `Map`) or a function; read one with `readEnv(name, env)`.
+- Add `credentialSource` (a lazy `CredentialSource`, e.g. `openCodeAuthFile()` from `@pelen/kit/ai/fs`) for file-based or rotated keys; `opencodeGo({ authFile })` was removed.
+- On Cloudflare Workers pass bindings: create `const cooldowns = memoryCooldownStore()` at module scope and build the router once per `env` (cache it in a module-scope `WeakMap<object, Router>` keyed by `env`) with `pelen({ env, cooldowns, providers })`, never per request inside `fetch` (each request would start with empty cooldowns); never import `@pelen/kit/ai/fs` in edge bundles.
 - Share one built `Router` instance across requests so cooldowns, usage budgets, and OpenCode Go default sessions stay consistent.
 - Use `defineTool` (or `zodChatTool` from `@pelen/kit/rpc/server`) and `defineAgent` to share tools, Markdown prompts, and guardrails directly with `createChatEngine` / `createChatHandler`.
 - Use `allow` on providers when exposing user-selectable models through `createAiSettingsHandler`.

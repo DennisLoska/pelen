@@ -1,23 +1,5 @@
 import type { SystemSnapshot } from "../index.js";
 
-export interface ExecFileOptions {
-  shell: false;
-  timeout: number;
-  maxBuffer: number;
-  signal?: AbortSignal;
-}
-
-export interface ExecFileResult {
-  stdout: string;
-  stderr: string;
-}
-
-export type ExecFileLike = (
-  file: string,
-  args: readonly string[],
-  options: ExecFileOptions,
-) => Promise<ExecFileResult>;
-
 export interface SystemProbeOptions {
   /** Include the host's OS hostname in the snapshot. Defaults to `false`. */
   includeHostname?: boolean;
@@ -34,15 +16,38 @@ export interface SystemSampler {
   sample(signal?: AbortSignal): Promise<SystemSnapshot>;
 }
 
+/**
+ * Options for {@link createSystemSampler}: the System Probe to sample plus rate-limit,
+ * snapshot-content and clock settings applied to every probe invocation.
+ */
 export interface CreateSystemSamplerOptions {
-  probe?: SystemProbe;
-  /** Minimum interval in milliseconds between live probe executions. Default `1000`. */
+  /**
+   * System Probe to sample. Required (`createSystemSampler` throws a `TypeError` without it):
+   * on Node/Bun/Deno use `createNativeSystemSampler()` from `@pelen/kit/system/native`
+   * (which supplies the native probe), or pass a custom `SystemProbe` on edge runtimes.
+   */
+  probe: SystemProbe;
+  /**
+   * Minimum interval in milliseconds between live probe executions; callers inside the
+   * window receive the cached snapshot. Non-finite values fall back to the default and
+   * negative values clamp to `0`.
+   * @default 1000
+   */
   minIntervalMs?: number;
-  /** Include OS hostname in snapshots. Default `false`. */
+  /**
+   * Include the host's OS hostname in snapshots.
+   * @default false
+   */
   includeHostname?: boolean;
-  /** Enable GPU probing. Default `true`. */
+  /**
+   * Enable GPU probing (forwarded to the probe as `enableGpu`).
+   * @default true
+   */
   enableGpu?: boolean;
-  /** Clock seam for deterministic testing. Default `Date.now`. */
+  /**
+   * Millisecond clock seam used for cache expiry (deterministic testing).
+   * @default `Date.now`
+   */
   now?: () => number;
 }
 
@@ -65,20 +70,4 @@ export interface CreateSystemSSEHandlerOptions {
   heartbeatMs?: number;
   authorize?: SystemAuthorizeFn;
   onError?: (err: unknown) => void;
-}
-
-export interface StatFsResult {
-  bsize: number;
-  blocks: number;
-  bfree: number;
-  bavail: number;
-}
-
-export interface NativeSystemProbeDeps {
-  platform?: string;
-  execFile?: ExecFileLike;
-  now?: () => number;
-  readFile?: (path: string) => Promise<string>;
-  readdir?: (path: string) => Promise<string[]>;
-  statfs?: (path: string) => Promise<StatFsResult>;
 }

@@ -1,10 +1,19 @@
 import { readFileSync, readdirSync } from "node:fs";
+import { builtinModules } from "node:module";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import {
+  ENTRY_POINTS,
+  entryPointForSourcePath,
+  hostImportGuard,
+  type EntryPointSpec,
+} from "../scripts/lib/entry-points.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const srcRoot = resolve(root, "src");
+const toPosix = (path: string): string => path.replaceAll("\\", "/");
 const collect = (dir: string, extensions: readonly string[] = [".ts", ".tsx"]): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = resolve(dir, entry.name);
@@ -14,30 +23,24 @@ const collect = (dir: string, extensions: readonly string[] = [".ts", ".tsx"]): 
         ? [path]
         : [];
   });
-const files = collect(resolve(root, "src"));
-type Area =
-  | "ai"
-  | "themes"
-  | "chat"
-  | "chat/server"
-  | "system"
-  | "system/server"
-  | "eval"
-  | "eval/server"
-  | "rpc"
-  | "rpc/server"
-  | "ui"
-  | "skills"
-  | "root";
-const areaOf = (path: string): Area => {
-  const rel = relative(resolve(root, "src"), path).replaceAll("\\", "/");
-  if (rel === "index.ts") return "root";
-  if (rel.startsWith("chat/server/")) return "chat/server";
-  if (rel.startsWith("system/server/")) return "system/server";
-  if (rel.startsWith("eval/server/")) return "eval/server";
-  if (rel.startsWith("rpc/server/")) return "rpc/server";
-  return rel.split("/")[0] as Area;
+const files = collect(srcRoot);
+
+const entryOf = (path: string): EntryPointSpec => {
+  const entry = entryPointForSourcePath(toPosix(relative(srcRoot, path)));
+  if (entry === undefined) throw new Error(`No Entry Point owns ${toPosix(relative(root, path))}`);
+  return entry;
 };
+const areaOf = (path: string): string => entryOf(path).srcDir;
+const runtimeOfArea = (area: string) => ENTRY_POINTS.find((entry) => entry.srcDir === area)!.runtime;
+const isWebFile = (path: string): boolean => entryOf(path).runtime === "web";
+
+/** Prefix-only built-ins (`node:sqlite`, `node:test`) stay prefix-only: bare `sqlite`/`test` are npm packages. Mirrors scripts/lib/import-graph.mjs. */
+const BUILTIN_SPECIFIERS = new Set(
+  builtinModules.flatMap((name) => (name.startsWith("node:") ? [name] : [name, `node:${name}`])),
+);
+const isBuiltinSpecifier = (specifier: string): boolean =>
+  specifier.startsWith("node:") || BUILTIN_SPECIFIERS.has(specifier);
+
 interface ImportDetail {
   specifier: string;
   typeOnly: boolean;
@@ -95,81 +98,467 @@ const importsOfSource = (fileName: string, content: string): string[] =>
 const importsOf = (path: string): string[] => importsOfSource(path, readFileSync(path, "utf8"));
 const importDetailsOf = (path: string): ImportDetail[] =>
   importDetailsOfSource(path, readFileSync(path, "utf8"));
-const resolveInternal = (from: string, specifier: string): Area | undefined => {
+
+const resolveInternal = (from: string, specifier: string): string | undefined => {
   if (!specifier.startsWith(".")) return undefined;
   const target = resolve(dirname(from), specifier.replace(/\.js$/, ".ts").replace(/\.jsx$/, ".tsx"));
   return areaOf(target);
 };
-const bareAllowed: Record<Area, (name: string, typeOnly: boolean) => boolean> = {
-  ai: (name) => name === "openai" || name.startsWith("openai/") || name.startsWith("node:"),
-  themes: () => false,
-  chat: () => false,
-  "chat/server": (name) => name.startsWith("node:"),
-  system: () => false,
-  "system/server": (name) => name.startsWith("node:"),
-  eval: () => false,
-  "eval/server": (name) => name.startsWith("node:"),
+
+const NONE = (): boolean => false;
+const PEERS_ALLOWED: Record<string, (name: string, typeOnly: boolean) => boolean> = {
+  "index.ts": NONE,
+  ai: (name) => name === "openai" || name.startsWith("openai/"),
+  "ai/fs": NONE,
+  themes: NONE,
+  chat: NONE,
+  "chat/server": NONE,
+  system: NONE,
+  "system/server": NONE,
+  "system/native": NONE,
+  eval: NONE,
+  "eval/server": NONE,
+  "eval/fs": NONE,
   rpc: (name, typeOnly) =>
-    name === "zod" ||
-    name.startsWith("zod/") ||
-    name === "@trpc/client" ||
-    name.startsWith("@trpc/client/") ||
+    name === "zod" || name.startsWith("zod/") || name === "@trpc/client" || name.startsWith("@trpc/client/") ||
     (typeOnly && name === "@trpc/server"),
   "rpc/server": (name) =>
-    name === "zod" ||
-    name.startsWith("zod/") ||
-    name === "@trpc/server" ||
-    name.startsWith("@trpc/server/") ||
-    name.startsWith("node:"),
-  ui: (name) => ["solid-js", "solid-js/web", "solid-js/store", "@kobalte/core", "clsx", "tailwind-merge", "class-variance-authority"].some((allowed) => name === allowed || (allowed === "@kobalte/core" && name.startsWith(`${allowed}/`))),
-  skills: (name) => name.startsWith("node:"),
-  root: () => false,
+    name === "zod" || name.startsWith("zod/") || name === "@trpc/server" || name.startsWith("@trpc/server/"),
+  ui: (name) =>
+    ["solid-js", "solid-js/web", "solid-js/store", "@kobalte/core", "clsx", "tailwind-merge", "class-variance-authority"].some(
+      (allowed) => name === allowed || (allowed === "@kobalte/core" && name.startsWith(`${allowed}/`)),
+    ),
+  skills: NONE,
 };
-const internalAllowed: Record<Area, Area[]> = {
+const INTERNAL_ALLOWED: Record<string, readonly string[]> = {
+  "index.ts": ["ai"],
   ai: ["ai"],
+  "ai/fs": ["ai", "ai/fs"],
   themes: ["themes"],
   chat: ["chat"],
   "chat/server": ["chat", "chat/server", "ai"],
   system: ["system"],
   "system/server": ["system", "system/server"],
+  "system/native": ["system", "system/server", "system/native"],
   eval: ["eval"],
   "eval/server": ["eval", "eval/server", "ai"],
+  "eval/fs": ["eval", "eval/server", "eval/fs"],
   rpc: ["rpc", "chat", "system", "eval", "themes"],
-  "rpc/server": [
-    "rpc",
-    "rpc/server",
-    "chat",
-    "chat/server",
-    "ai",
-    "system",
-    "system/server",
-    "eval",
-    "eval/server",
-  ],
+  "rpc/server": ["rpc", "rpc/server", "chat", "chat/server", "ai", "system", "system/server", "eval", "eval/server"],
   ui: ["ui", "themes", "chat", "system", "eval"],
   skills: ["skills"],
-  root: ["ai"],
 };
 
-const FORBIDDEN_RPC_CLIENT_SPECIFIER =
-  /^(?:node:|(?:@trpc\/server|openai|@pelen\/kit\/ai|@pelen\/kit\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/;
+const HOST_IMPORT_GUARD = hostImportGuard();
+const unionPattern = (...patterns: RegExp[]): RegExp =>
+  new RegExp(patterns.map((pattern) => `(?:${pattern.source})`).join("|"));
+const FORBIDDEN_RPC_CLIENT_SPECIFIER = unionPattern(
+  /^(?:node:|(?:@trpc\/server|openai|@pelen\/kit\/ai|@pelen\/kit\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/,
+  HOST_IMPORT_GUARD.specifier,
+);
+const FORBIDDEN_RPC_CLIENT_REL = unionPattern(
+  /^(?:ai|rpc\/server|chat\/server|system\/server|eval\/server)(?:\/|$)/,
+  HOST_IMPORT_GUARD.relative,
+);
+
+type ViolationKind = "builtin" | "global" | "reference";
+interface Violation { readonly file: string; readonly kind: ViolationKind; readonly name: string }
+const violationKey = (violation: Violation): string => `${violation.file} ${violation.kind} ${violation.name}`;
+
+/** Only file allowed to touch runtime env globals (it uses structural `globalThis` types). */
+const NODE_GLOBAL_EXEMPT = new Set(["src/ai/env.ts"]);
+const NODE_TYPES_DIR = "/node_modules/@types/node/";
+const SCANNER_OPTIONS: ts.CompilerOptions = {
+  target: ts.ScriptTarget.ES2022,
+  module: ts.ModuleKind.NodeNext,
+  moduleResolution: ts.ModuleResolutionKind.NodeNext,
+  lib: ["lib.es2022.d.ts", "lib.dom.d.ts", "lib.dom.iterable.d.ts"],
+  types: ["node"],
+  strict: true,
+  noEmit: true,
+  skipLibCheck: true,
+  jsx: ts.JsxEmit.Preserve,
+  jsxImportSource: "solid-js",
+};
+
+const isNodeOnlySymbol = (symbol: ts.Symbol | undefined): boolean => {
+  const declarations = symbol?.declarations ?? [];
+  return declarations.length > 0 &&
+    declarations.every((declaration) => toPosix(declaration.getSourceFile().fileName).includes(NODE_TYPES_DIR));
+};
+
+/**
+ * The `globalThis` identifier a receiver expression reaches through parentheses, `as`, `satisfies`,
+ * `<T>x` type assertions and non-null `!` (in any nesting), e.g. `(globalThis as any)` or `globalThis!`.
+ * A shadowed `globalThis` still matches, but its members resolve against the local declaration's type.
+ * Known limit: aliases (`const g = globalThis; g.process`, `window.process`, `self.process`) are not
+ * tracked; they need data-flow analysis this syntactic scan deliberately avoids.
+ */
+const globalThisReceiver = (node: ts.Node): ts.Identifier | undefined => {
+  let receiver = node;
+  while (
+    ts.isParenthesizedExpression(receiver) || ts.isAsExpression(receiver) || ts.isSatisfiesExpression(receiver) ||
+    ts.isTypeAssertionExpression(receiver) || ts.isNonNullExpression(receiver)
+  ) receiver = receiver.expression;
+  return ts.isIdentifier(receiver) && receiver.text === "globalThis" ? receiver : undefined;
+};
+/**
+ * The member `name` of the (unwrapped) `globalThis` identifier's own type. Resolving by name is required
+ * because `getSymbolAtLocation` on `(globalThis as X).name` returns the cast type's property, not the global.
+ */
+const globalThisMember = (checker: ts.TypeChecker, receiver: ts.Identifier, name: string): ts.Symbol | undefined =>
+  checker.getPropertyOfType(checker.getTypeAtLocation(receiver), name);
+/** The `globalThis` identifier an object binding pattern destructures (`const { process } = globalThis as any`), if any. */
+const globalThisDestructuringSource = (element: ts.BindingElement): ts.Identifier | undefined => {
+  const pattern = element.parent;
+  if (!ts.isObjectBindingPattern(pattern)) return undefined;
+  const owner = pattern.parent;
+  const initializer = ts.isVariableDeclaration(owner) || ts.isParameter(owner) ? owner.initializer : undefined;
+  return initializer === undefined ? undefined : globalThisReceiver(initializer);
+};
+
+const symbolForIdentifier = (checker: ts.TypeChecker, node: ts.Identifier): ts.Symbol | undefined => {
+  const parent = node.parent;
+  // `globalThis.process` / `(globalThis as any).process` / `globalThis!.process`: resolve the member by name
+  // against the unwrapped `globalThis`. A shadowed `globalThis` resolves locally, so it is never Node-only.
+  if (ts.isPropertyAccessExpression(parent) && parent.name === node) {
+    const receiver = globalThisReceiver(parent.expression);
+    return receiver === undefined ? undefined : globalThisMember(checker, receiver, node.text);
+  }
+  // `typeof globalThis.Buffer`: an entity name, so no casts can appear in the receiver.
+  if (ts.isQualifiedName(parent) && parent.right === node) {
+    return ts.isIdentifier(parent.left) && parent.left.text === "globalThis" ? checker.getSymbolAtLocation(node) : undefined;
+  }
+  // `const { process } = globalThis` / `const { process: p } = globalThis as any`: the shorthand binding resolves
+  // to the local and a cast hides the member, so resolve the destructured member by name.
+  if (
+    ts.isBindingElement(parent) &&
+    (parent.propertyName === node || (parent.propertyName === undefined && parent.name === node))
+  ) {
+    const source = globalThisDestructuringSource(parent);
+    if (source !== undefined) return globalThisMember(checker, source, node.text);
+  }
+  if (ts.isJsxAttribute(parent)) return undefined;
+  // Import/export specifiers (including the aliased `propertyName`) are imports, governed by the import rules.
+  if (ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent)) return undefined;
+  if (
+    (ts.isPropertyAssignment(parent) || ts.isPropertyDeclaration(parent) || ts.isPropertySignature(parent) ||
+      ts.isMethodDeclaration(parent) || ts.isMethodSignature(parent) || ts.isGetAccessorDeclaration(parent) ||
+      ts.isSetAccessorDeclaration(parent) || ts.isEnumMember(parent)) &&
+    parent.name === node
+  ) return undefined;
+  if (ts.isShorthandPropertyAssignment(parent) && parent.name === node) {
+    return checker.getShorthandAssignmentValueSymbol(parent);
+  }
+  return checker.getSymbolAtLocation(node);
+};
+
+interface NodeUsage { readonly globals: string[]; readonly references: string[] }
+
+/**
+ * Identifiers (including `globalThis.<name>` members) whose declarations all live in @types/node
+ * (none in lib.*.d.ts), plus `/// <reference types="node" />` directives. Aliases are not
+ * resolved: imports are governed by the import rules.
+ */
+const scanNodeGlobals = (program: ts.Program, fileNames: readonly string[]): Map<string, NodeUsage> => {
+  const checker = program.getTypeChecker();
+  const result = new Map<string, NodeUsage>();
+  for (const fileName of fileNames) {
+    const sourceFile = program.getSourceFile(fileName);
+    if (sourceFile === undefined) throw new Error(`Missing source file ${fileName}`);
+    const found = new Set<string>();
+    const visit = (node: ts.Node): void => {
+      if (ts.isIdentifier(node) && isNodeOnlySymbol(symbolForIdentifier(checker, node))) found.add(node.text);
+      // `globalThis["process"]` / `(globalThis as any)["process"]`: a string-literal member is not an identifier.
+      if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
+        const receiver = globalThisReceiver(node.expression);
+        const member = node.argumentExpression.text;
+        if (receiver !== undefined && isNodeOnlySymbol(globalThisMember(checker, receiver, member))) found.add(member);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sourceFile);
+    const references = sourceFile.typeReferenceDirectives
+      .map((directive) => directive.fileName)
+      .filter((name) => name === "node" || name.startsWith("node/"));
+    result.set(fileName, { globals: [...found].sort(), references: [...new Set(references)].sort() });
+  }
+  return result;
+};
+
+const scanVirtual = (sources: Record<string, string>): Record<string, string[]> => {
+  const names = Object.keys(sources);
+  const fileNames = names.map((name) => resolve(root, "__boundary_fixture__", name));
+  const virtual = new Map(fileNames.map((fileName, index) => [fileName, sources[names[index]!]!]));
+  const host = ts.createCompilerHost(SCANNER_OPTIONS);
+  const getSourceFile = host.getSourceFile.bind(host);
+  const fileExists = host.fileExists.bind(host);
+  const readFile = host.readFile.bind(host);
+  host.getSourceFile = (fileName, languageVersion, onError) => {
+    const content = virtual.get(resolve(fileName));
+    return content !== undefined
+      ? ts.createSourceFile(fileName, content, languageVersion, true)
+      : getSourceFile(fileName, languageVersion, onError);
+  };
+  host.fileExists = (fileName) => virtual.has(resolve(fileName)) || fileExists(fileName);
+  host.readFile = (fileName) => virtual.get(resolve(fileName)) ?? readFile(fileName);
+  const scanned = scanNodeGlobals(ts.createProgram(fileNames, SCANNER_OPTIONS, host), fileNames);
+  return Object.fromEntries(
+    names.map((name, index) => {
+      const usage = scanned.get(fileNames[index]!);
+      return [name, usage === undefined ? [] : [...usage.globals, ...usage.references].sort()];
+    }),
+  );
+};
+
+/** One web file's Node-usage violations: the env.ts exemption covers runtime globals only, never a Node types reference. */
+const nodeUsageViolations = (file: string, { globals, references }: NodeUsage): Violation[] => [
+  ...references.map((name): Violation => ({ file, kind: "reference", name })),
+  ...(NODE_GLOBAL_EXEMPT.has(file) ? [] : globals.map((name): Violation => ({ file, kind: "global", name }))),
+];
+
+const collectViolations = (): Violation[] => {
+  const webFiles = files.filter(isWebFile);
+  const violations = new Map<string, Violation>();
+  const add = (violation: Violation): void => void violations.set(violationKey(violation), violation);
+  for (const file of webFiles) {
+    for (const { specifier } of importDetailsOf(file)) {
+      if (isBuiltinSpecifier(specifier)) add({ file: toPosix(relative(root, file)), kind: "builtin", name: specifier });
+    }
+  }
+  for (const [file, usage] of scanNodeGlobals(ts.createProgram(webFiles, SCANNER_OPTIONS), webFiles)) {
+    for (const violation of nodeUsageViolations(toPosix(relative(root, file)), usage)) add(violation);
+  }
+  return [...violations.values()].sort((a, b) => violationKey(a).localeCompare(violationKey(b)));
+};
 
 describe("module boundaries", () => {
+  it("covers every manifest area in the dependency matrix", () => {
+    const areas = ENTRY_POINTS.map((entry) => entry.srcDir).sort();
+    expect(Object.keys(PEERS_ALLOWED).sort()).toEqual(areas);
+    expect(Object.keys(INTERNAL_ALLOWED).sort()).toEqual(areas);
+  });
+
   it("keeps source imports within the allowed dependency matrix", () => {
     for (const file of files) {
       const area = areaOf(file);
       for (const { specifier, typeOnly } of importDetailsOf(file)) {
+        const label = `${toPosix(relative(root, file))} -> ${specifier}`;
         const target = resolveInternal(file, specifier);
-        if (target) {
-          expect(internalAllowed[area], `${relative(root, file)} -> ${specifier}`).toContain(target);
-          if (area === "ui" && (target === "themes" || target === "chat" || target === "system" || target === "eval")) expect(specifier).toMatch(/\/(?:themes|chat|system|eval)\/index\.js$/);
-          if (area === "root") expect(specifier).toBe("./ai/index.js");
+        if (target !== undefined) {
+          expect(INTERNAL_ALLOWED[area], label).toContain(target);
+          if (runtimeOfArea(area) === "web") expect(runtimeOfArea(target), `${label} (web must not import host)`).toBe("web");
+          if (area === "ui" && ["themes", "chat", "system", "eval"].includes(target)) {
+            expect(specifier).toMatch(/\/(?:themes|chat|system|eval)\/index\.js$/);
+          }
+          if (area === "index.ts") expect(specifier).toBe("./ai/index.js");
+        } else if (isBuiltinSpecifier(specifier)) {
+          continue; // host areas may; web areas are checked by the strict Node-usage test below
         } else {
-          expect(bareAllowed[area](specifier, typeOnly), `${relative(root, file)} -> ${specifier}`).toBe(true);
+          expect(PEERS_ALLOWED[area]!(specifier, typeOnly), label).toBe(true);
         }
       }
     }
   });
+
+  it("classifies node: and bare built-in specifiers", () => {
+    for (const builtin of [
+      "node:fs",
+      "fs",
+      "fs/promises",
+      "node:test",
+      "crypto",
+      "perf_hooks",
+      // Prefix-only built-ins: `builtinModules` lists these as `node:<name>`;
+      // the bare name can never be imported, so it must not classify as a built-in.
+      "node:sqlite",
+      "node:sea",
+    ]) {
+      expect(isBuiltinSpecifier(builtin), builtin).toBe(true);
+    }
+    for (const notBuiltin of [
+      "openai",
+      "zod",
+      "@trpc/server",
+      "./fs.js",
+      "fsx",
+      "sqlite",
+      "test",
+      "sea",
+    ]) {
+      expect(isBuiltinSpecifier(notBuiltin), notBuiltin).toBe(false);
+    }
+  });
+
+  it("detects Node-only globals, ignores Web/shared globals and respects shadowing", () => {
+    expect(
+      scanVirtual({
+        "uses.ts": [
+          "export const a = process.env.X;",
+          "export const b = Buffer.byteLength('x');",
+          "export const c = typeof setImmediate;",
+          "export type T = NodeJS.Timeout;",
+          "export const d = typeof __dirname;",
+        ].join("\n"),
+        "web.ts": [
+          "export const a = globalThis.crypto.randomUUID();",
+          "export const b = setTimeout(() => {}, 1);",
+          "export const c = new TextEncoder().encode('x');",
+          "export const d = performance.now();",
+          "export const e = structuredClone({ a: 1 });",
+          "export const f = { process: 1 }.process;",
+        ].join("\n"),
+        "shadow.ts": [
+          "const process = { env: {} as Record<string, string> };",
+          "export const a = process.env.X;",
+          "export function f(Buffer: string): string { return Buffer; }",
+        ].join("\n"),
+        "aliased.ts": [
+          "import { readFile as fsReadFile } from 'node:fs/promises';",
+          "import { execFile } from 'node:child_process';",
+          "export { setImmediate as later } from 'node:timers';",
+          "export const a = [fsReadFile, execFile];",
+          "export const b = Buffer.from('x');",
+          "export const c = process.env.X;",
+        ].join("\n"),
+      }),
+    ).toEqual({
+      "uses.ts": ["Buffer", "NodeJS", "__dirname", "process", "setImmediate"],
+      "web.ts": [],
+      "shadow.ts": [],
+      "aliased.ts": ["Buffer", "process"],
+    });
+  });
+
+  it("flags Node-only globals reached through globalThis and ignores Web globals", () => {
+    // `globalThis.<node global>` is a property access, not an identifier, so the
+    // identifier scan must resolve the member symbol. Web globals shared with DOM
+    // (setTimeout, crypto) must stay allowed.
+    expect(
+      scanVirtual({
+        "members.ts": [
+          "export const a = globalThis.process.env.X;",
+          'export const b = globalThis.Buffer.from("x");',
+          "export const c = globalThis.setTimeout(() => {}, 1);",
+          "export const d = globalThis.crypto.randomUUID();",
+        ].join("\n"),
+        // Type position: `typeof globalThis.Buffer` is a qualified name, not a property access.
+        "typeMembers.ts": [
+          "export type E = typeof globalThis.Buffer;",
+          "export type W = typeof globalThis.setTimeout;",
+        ].join("\n"),
+      }),
+    ).toEqual({ "members.ts": ["Buffer", "process"], "typeMembers.ts": ["Buffer"] });
+  });
+
+  it("flags equivalent globalThis member forms and still ignores Web globals and a local globalThis", () => {
+    // Each form lives in its own file so dropping any single detection branch turns this red.
+    expect(
+      scanVirtual({
+        "element.ts": [
+          'export const a = globalThis["process"].env.X;',
+          "export const b = globalThis[`process`];",
+          'export const c = globalThis["setTimeout"](() => {}, 1);',
+          'export const d = globalThis["crypto"].randomUUID();',
+        ].join("\n"),
+        "parens.ts": [
+          "export const a = (globalThis).process.env.X;",
+          "export const b = ((globalThis)).setTimeout(() => {}, 1);",
+          "export const c = (globalThis).crypto.randomUUID();",
+        ].join("\n"),
+        "destructured.ts": [
+          "const { process, setTimeout, crypto } = globalThis;",
+          "export const a = [process.env.X, setTimeout, crypto];",
+        ].join("\n"),
+        "localGlobalThis.ts": [
+          "const globalThis = { process: { env: {} as Record<string, string> }, Buffer: 1 };",
+          'export const a = globalThis["process"].env.X;',
+          "export const b = (globalThis).Buffer;",
+          "const { process } = globalThis;",
+          "export const c = [process.env.X, globalThis.process];",
+          "export function f(globalThis: { Buffer: string }): string {",
+          "  const { Buffer } = globalThis;",
+          '  return Buffer + globalThis["Buffer"];',
+          "}",
+        ].join("\n"),
+      }),
+    ).toEqual({ "element.ts": ["process"], "parens.ts": ["process"], "destructured.ts": ["process"], "localGlobalThis.ts": [] });
+  });
+
+  it("sees through casts and non-null assertions on globalThis", () => {
+    // `getSymbolAtLocation` on `(globalThis as X).process` resolves against the cast type, so each
+    // form must be resolved by name against the unwrapped `globalThis`. One form per file.
+    expect(
+      scanVirtual({
+        "asAny.ts": "export const a = (globalThis as any).process.env.X;",
+        "asStructural.ts": "export const a = (globalThis as { process?: unknown }).process;",
+        "angle.ts": "export const a = (<any>globalThis).process;",
+        "satisfies.ts": "export const a = (globalThis satisfies object).process;",
+        "nonNull.ts": "export const a = globalThis!.process;",
+        "nested.ts": "export const a = ((globalThis as unknown as any)!).process;",
+        "elementCast.ts": 'export const a = (globalThis as any)["process"];',
+        "destructuredCast.ts": "export const { process: p } = globalThis as any;\nconst { Buffer } = globalThis as any;\nexport const b = Buffer;",
+        "webCasts.ts": [
+          "export const a = (globalThis as any).crypto;",
+          "export const b = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;",
+          "export const c = (<any>globalThis).setTimeout;",
+          'export const d = (globalThis as any)["fetch"];',
+          "export const e = globalThis!.crypto;",
+        ].join("\n"),
+        "localCast.ts": [
+          "const globalThis = { process: { env: {} as Record<string, string> } };",
+          "export const a = (globalThis as any).process;",
+          'export const b = (globalThis as { process: unknown })["process"];',
+          "export const c = globalThis!.process;",
+        ].join("\n"),
+      }),
+    ).toEqual({
+      "asAny.ts": ["process"],
+      "asStructural.ts": ["process"],
+      "angle.ts": ["process"],
+      "satisfies.ts": ["process"],
+      "nonNull.ts": ["process"],
+      "nested.ts": ["process"],
+      "elementCast.ts": ["process"],
+      "destructuredCast.ts": ["Buffer", "process"],
+      "webCasts.ts": [],
+      "localCast.ts": [],
+    });
+  });
+
+  it("flags a triple-slash types=node reference in a web file", () => {
+    // A `/// <reference types="node" />` directive pulls Node types into a web
+    // file without any identifier or import, so the fixture scan must surface it
+    // as a violation named `node`; a `lib` reference must not.
+    expect(
+      scanVirtual({
+        "refs.ts": ['/// <reference types="node" />', "export const a = 1;"].join("\n"),
+        "safe.ts": ['/// <reference lib="dom" />', "export const a = 1;"].join("\n"),
+      }),
+    ).toEqual({ "refs.ts": ["node"], "safe.ts": [] });
+  });
+
+  it("reports a Node types reference in any web file, including the env.ts global exemption", () => {
+    const usage = { globals: [], references: ["node"] };
+    expect(nodeUsageViolations("src/chat/index.ts", usage)).toEqual([
+      { file: "src/chat/index.ts", kind: "reference", name: "node" },
+    ]);
+    expect(nodeUsageViolations("src/ai/env.ts", usage)).toEqual([
+      { file: "src/ai/env.ts", kind: "reference", name: "node" },
+    ]);
+  });
+
+  it("exempts only src/ai/env.ts from Node global violations", () => {
+    const usage = { globals: ["process"], references: [] };
+    expect(nodeUsageViolations("src/ai/env.ts", usage)).toEqual([]);
+    expect(nodeUsageViolations("src/ai/router.ts", usage)).toEqual([
+      { file: "src/ai/router.ts", kind: "global", name: "process" },
+    ]);
+  });
+
+  it("forbids Node built-ins and Node globals in web Entry Points", () => {
+    expect(collectViolations().map(violationKey), "web-area Node usage: use Web APIs or a Host Entry Point").toEqual([]);
+  }, 120_000);
 
   it("keeps server and skills bundles free of UI peer imports", () => {
     const distRoot = resolve(root, "dist");
@@ -254,6 +643,26 @@ describe("module boundaries", () => {
     expect(ui).not.toContain('localStorage.getItem("pelen-theme")');
   });
 
+  it("unions the RPC-client guards with Host Entry Points without dropping */server, ai or node:", () => {
+    for (const specifier of [
+      "@pelen/kit/chat/server",
+      "@pelen/kit/rpc/server/x",
+      "@pelen/kit/ai",
+      "node:fs",
+      "@pelen/kit/system/native",
+      "@pelen/kit/eval/fs/x",
+    ]) {
+      expect(specifier).toMatch(FORBIDDEN_RPC_CLIENT_SPECIFIER);
+    }
+    for (const rel of ["chat/server/index.js", "rpc/server/x.js", "ai/index.js", "system/native/index.js", "eval/fs/index.js"]) {
+      expect(rel).toMatch(FORBIDDEN_RPC_CLIENT_REL);
+    }
+    for (const allowed of ["@pelen/kit/chat", "@pelen/kit/system", "@pelen/kit/eval", "@pelen/kit/themes"]) {
+      expect(allowed).not.toMatch(FORBIDDEN_RPC_CLIENT_SPECIFIER);
+    }
+    expect("system/index.js").not.toMatch(FORBIDDEN_RPC_CLIENT_REL);
+  });
+
   it("keeps dist/rpc client free of server/ai/node/openai imports and keeps @trpc/zod confined to dist/rpc", () => {
     const distRoot = resolve(root, "dist");
     const allDistFiles = collect(distRoot, [".js", ".d.ts"]);
@@ -274,9 +683,7 @@ describe("module boundaries", () => {
               "\\",
               "/",
             );
-            expect(targetRel, `${rel} -> ${specifier}`).not.toMatch(
-              /^(?:ai|rpc\/server|chat\/server|system\/server|eval\/server)(?:\/|$)/,
-            );
+            expect(targetRel, `${rel} -> ${specifier}`).not.toMatch(FORBIDDEN_RPC_CLIENT_REL);
           }
         }
       }

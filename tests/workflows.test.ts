@@ -87,14 +87,23 @@ describe("release and documentation workflows", () => {
       "npm run build",
       "npm run build:check-themes",
       "npm run test:coverage",
-      "npm run verify:package",
+      "npm run verify:package -- --runtimes=edge --require-runtimes",
       "npm run site:build",
       "npm pack --dry-run",
       "bun --bun run test:bun",
+      "npm run verify:package -- --runtimes=bun --require-runtimes",
+      "npm run test:deno",
+      "npm run verify:package -- --runtimes=deno --require-runtimes --runtime-only",
     ]) {
       expect(allRuns, `expected CI workflow to run ${JSON.stringify(command)}`).toContain(command);
     }
     expect(ci.jobs?.node?.strategy?.matrix?.["node-version"]).toEqual([22, 24]);
+    expect(
+      (ci.jobs?.node?.steps ?? []).some(
+        (step) => step.run?.trim() === "npm run verify:package -- --runtimes=edge --require-runtimes",
+      ),
+      "expected the node job to run the edge Runtime consumer check",
+    ).toBe(true);
 
     expect(
       ci.defaults?.run?.["working-directory"],
@@ -161,6 +170,33 @@ describe("release and documentation workflows", () => {
       demoTypecheckIdx,
     );
     expect(demoBuildIdx, "expected demo build after demo test").toBeGreaterThan(demoTestIdx);
+
+    const denoSteps = ci.jobs?.deno?.steps ?? [];
+    const setupDenoIdx = denoSteps.findIndex((step) => Boolean(step.uses?.startsWith("denoland/setup-deno@v2")));
+    expect(setupDenoIdx, "expected denoland/setup-deno@v2 in the deno job").toBeGreaterThanOrEqual(0);
+    expect(denoSteps[setupDenoIdx]?.with?.["deno-version"]).toBe("v2.x");
+    const denoCiIdx = denoSteps.findIndex((step) => step.run?.trim() === "npm ci");
+    const denoBuildIdx = denoSteps.findIndex((step) => step.run?.trim() === "npm run build");
+    const denoTestIdx = denoSteps.findIndex((step) => step.run?.trim() === "npm run test:deno");
+    const denoVerifyIdx = denoSteps.findIndex(
+      (step) => step.run?.trim() === "npm run verify:package -- --runtimes=deno --require-runtimes --runtime-only",
+    );
+    expect(denoSteps.some((step) => step.uses?.startsWith("actions/setup-node"))).toBe(true);
+    expect(denoCiIdx, "expected npm ci in the deno job").toBeGreaterThanOrEqual(0);
+    expect(denoBuildIdx).toBeGreaterThan(denoCiIdx);
+    expect(denoTestIdx).toBeGreaterThan(denoBuildIdx);
+    expect(denoVerifyIdx).toBeGreaterThan(denoTestIdx);
+    expect(setupDenoIdx, "expected Deno to be set up before the Deno suite runs").toBeLessThan(denoTestIdx);
+    expect(
+      (ci.jobs?.bun?.steps ?? []).some(
+        (step) => step.run?.trim() === "npm run verify:package -- --runtimes=bun --require-runtimes",
+      ),
+      "expected the Bun job to run the Bun consumer check without --runtime-only",
+    ).toBe(true);
+    expect(
+      (ci.jobs?.bun?.steps ?? []).some((step) => step.run?.includes("--runtime-only")),
+      "expected the Bun job to keep the bare and server Bun smokes (no --runtime-only)",
+    ).toBe(false);
   });
 
   it("builds on site-affecting PRs/pushes and deploys Cloudflare Pages strictly from main with zero PR secret access", () => {
@@ -363,6 +399,9 @@ describe("release and documentation workflows", () => {
     const setupBunIdx = buildSteps.findIndex((step) =>
       Boolean(step.uses?.startsWith("oven-sh/setup-bun")),
     );
+    const setupDenoIdx = buildSteps.findIndex((step) =>
+      Boolean(step.uses?.startsWith("denoland/setup-deno@v2")),
+    );
     const ciIdx = buildSteps.findIndex((step) => step.run?.trim() === "npm ci");
     const tagIdx = buildSteps.findIndex((step) =>
       Boolean(
@@ -388,8 +427,9 @@ describe("release and documentation workflows", () => {
     const bunTestIdx = buildSteps.findIndex(
       (step) => step.run?.trim() === "bun --bun run test:bun",
     );
+    const denoTestIdx = buildSteps.findIndex((step) => step.run?.trim() === "npm run test:deno");
     const verifyIdx = buildSteps.findIndex(
-      (step) => step.run?.trim() === "npm run verify:package -- --bun",
+      (step) => step.run?.trim() === "npm run verify:package -- --runtimes=bun,deno,edge --require-runtimes",
     );
     const packIdx = buildSteps.findIndex((step) => step.run?.trim() === "npm pack");
     const assetsIdx = buildSteps.findIndex((step) =>
@@ -409,7 +449,11 @@ describe("release and documentation workflows", () => {
     );
 
     expect(setupBunIdx, "expected oven-sh/setup-bun in build job").toBeGreaterThanOrEqual(0);
-    expect(ciIdx, "expected npm ci in build job").toBeGreaterThan(setupBunIdx);
+    expect(setupDenoIdx, "expected denoland/setup-deno@v2 in build job").toBeGreaterThan(
+      setupBunIdx,
+    );
+    expect(buildSteps[setupDenoIdx]?.with?.["deno-version"], "expected release build to pin Deno v2.x").toBe("v2.x");
+    expect(ciIdx, "expected npm ci in build job").toBeGreaterThan(setupDenoIdx);
     expect(
       tagIdx,
       "expected tag/version check with safe prerelease allowlist after npm ci",
@@ -420,10 +464,11 @@ describe("release and documentation workflows", () => {
     expect(themesIdx, "expected npm run build:check-themes after build").toBeGreaterThan(buildIdx);
     expect(testIdx, "expected npm run test after theme check").toBeGreaterThan(themesIdx);
     expect(bunTestIdx, "expected bun --bun run test:bun after npm run test").toBeGreaterThan(testIdx);
+    expect(denoTestIdx, "expected npm run test:deno after bun tests").toBeGreaterThan(bunTestIdx);
     expect(
       verifyIdx,
-      "expected npm run verify:package -- --bun after bun tests",
-    ).toBeGreaterThan(bunTestIdx);
+      "expected npm run verify:package -- --runtimes=bun,deno,edge --require-runtimes after Deno tests",
+    ).toBeGreaterThan(denoTestIdx);
     expect(packIdx, "expected npm pack after verify:package").toBeGreaterThan(verifyIdx);
     expect(
       assetsIdx,
@@ -535,10 +580,13 @@ describe("release and documentation workflows", () => {
       "@pelen/kit/themes/tailwind.css",
       "@pelen/kit/chat",
       "@pelen/kit/chat/server",
+      "@pelen/kit/ai/fs",
       "@pelen/kit/system",
       "@pelen/kit/system/server",
+      "@pelen/kit/system/native",
       "@pelen/kit/eval",
       "@pelen/kit/eval/server",
+      "@pelen/kit/eval/fs",
       "@pelen/kit/rpc",
       "@pelen/kit/rpc/server",
       "@pelen/kit/ui",
@@ -557,12 +605,27 @@ describe("release and documentation workflows", () => {
       "https://pelen.dev",
       "authorize",
       "createHonoChatRoute(chatOptions)",
-      "nodejs_compat",
+      "https://pelen.dev/runtimes",
+      "CHANGELOG.md",
     ]);
+    expect(readme).not.toContain("nodejs_compat");
+    expect(readme).toContain("16 TypeScript/ESM Entry Points");
     expect(readme).not.toContain("dennisloska.github.io");
     expect(readme).not.toMatch(new RegExp(String.fromCharCode(107, 101, 114, 102), "i"));
 
     const pkg = JSON.parse(readRepoFile("package.json")) as { homepage?: string };
     expect(pkg.homepage).toBe("https://pelen.dev");
+  });
+
+  it("declares Node, Bun and Deno engines and runtime keywords", () => {
+    const pkg = JSON.parse(readRepoFile("package.json")) as {
+      engines?: Record<string, string>;
+      keywords?: string[];
+    };
+
+    expect(pkg.engines).toEqual({ node: ">=22.13.0", bun: ">=1.2.0", deno: ">=2.1.0" });
+    expect(pkg.keywords).toEqual(
+      expect.arrayContaining(["bun", "deno", "cloudflare-workers", "edge"]),
+    );
   });
 });

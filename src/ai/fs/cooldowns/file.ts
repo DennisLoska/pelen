@@ -1,13 +1,25 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, open, readFile, rename, unlink, type FileHandle } from "node:fs/promises";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-import type { Cooldown, CooldownStore } from "../types.js";
+import type { Cooldown, CooldownStore } from "../../types.js";
+import { resolveHomeDir } from "../home.js";
 import { withFileLock } from "./lock.js";
 
+/** Options for {@link fileCooldownStore}. */
 export interface FileCooldownStoreOptions {
+  /**
+   * JSON file holding the cooldown snapshot. Its directory is created on the
+   * first write; the file is written atomically with mode `0600`.
+   *
+   * @default `$XDG_CACHE_HOME/pelen/cooldowns.json`, else `<home>/.cache/pelen/cooldowns.json`
+   */
   path?: string;
+  /**
+   * Maximum time in milliseconds to wait for the cross-process write lock.
+   *
+   * @default 2000
+   */
   lockTimeoutMs?: number;
 }
 
@@ -29,14 +41,6 @@ function getErrorCode(error: unknown): string | undefined {
     return typeof code === "string" ? code : undefined;
   }
   return undefined;
-}
-
-function resolveHomeDir(): string {
-  const fromEnv =
-    process.platform === "win32"
-      ? process.env.USERPROFILE?.trim() || process.env.HOME?.trim()
-      : process.env.HOME?.trim() || process.env.USERPROFILE?.trim();
-  return fromEnv || homedir();
 }
 
 function resolveCacheRoot(): string {
@@ -151,6 +155,28 @@ async function writeSnapshotAtomic(filePath: string, snapshot: CooldownSnapshot)
   }
 }
 
+/**
+ * File-backed {@link CooldownStore} shared by every process on the host.
+ * Reads tolerate a missing or corrupt file (treated as empty); writes take a
+ * cross-process lock, merge with the active cooldowns on disk (the later
+ * `until` wins) and replace the file atomically. Node, Bun and Deno
+ * (`--allow-read --allow-write --allow-env`).
+ *
+ * @param options - Optional snapshot `path` and `lockTimeoutMs`.
+ * @returns A CooldownStore persisting to the snapshot file.
+ * @throws When `set` cannot acquire the lock within `lockTimeoutMs`, or the
+ *   filesystem rejects the read/write (anything other than a missing file).
+ * @example
+ * ```ts
+ * import { opencodeGo, pelen } from "@pelen/kit/ai";
+ * import { fileCooldownStore } from "@pelen/kit/ai/fs";
+ *
+ * const router = pelen()
+ *   .use(opencodeGo({ defaultModel: "glm-5" }))
+ *   .cooldowns(fileCooldownStore({ path: "/var/cache/my-app/cooldowns.json" }))
+ *   .build();
+ * ```
+ */
 export function fileCooldownStore(options?: FileCooldownStoreOptions): CooldownStore {
   const filePath = options?.path ?? resolveDefaultCooldownPath();
   const lockTimeoutMs = options?.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS;

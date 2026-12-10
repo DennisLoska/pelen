@@ -1,3 +1,4 @@
+import type { EnvSource } from "./env.js";
 import { PelenError } from "./errors.js";
 import type {
   CooldownStore,
@@ -52,6 +53,7 @@ export interface NormalizedRouterConfig {
   readonly pricing?: ProviderPricingTable;
   readonly budget?: BudgetPolicy;
   readonly hooks?: RouterHooks;
+  readonly env?: EnvSource;
 }
 
 function wildcardToRegExp(pattern: string): RegExp {
@@ -282,6 +284,10 @@ export function snapshotConfig(config: RouterConfig): RouterConfig {
   if (config.hooks !== undefined) {
     snapshot.hooks = config.hooks;
   }
+  if (config.env !== undefined) {
+    // Kept by reference so rotated bindings (Workers `env`) are seen.
+    snapshot.env = config.env;
+  }
 
   return snapshot;
 }
@@ -344,6 +350,9 @@ function normalizePolicy(partial?: Partial<RoutingPolicy>): RoutingPolicy {
   return policy;
 }
 
+const AUTH_FILE_MIGRATION_HINT =
+  'OpenCodeGoConfig.authFile was removed; use credentialSource: openCodeAuthFile({ path }) from "@pelen/kit/ai/fs"';
+
 export function normalizeConfig(config: RouterConfig): NormalizedRouterConfig {
   const snapshot = snapshotConfig(config);
 
@@ -365,6 +374,11 @@ export function normalizeConfig(config: RouterConfig): NormalizedRouterConfig {
       throw new PelenError("configuration");
     }
     seenIds.add(id);
+
+    // Removed in 0.x: the core never reads files. The hint is static and never echoes the path.
+    if (provider.kind === "opencode-go" && (provider as { authFile?: unknown }).authFile !== undefined) {
+      throw new PelenError("configuration", { hint: AUTH_FILE_MIGRATION_HINT });
+    }
 
     if (typeof provider.defaultModel !== "string" || provider.defaultModel.trim().length === 0) {
       throw new PelenError("configuration");
@@ -449,6 +463,7 @@ export function normalizeConfig(config: RouterConfig): NormalizedRouterConfig {
     ...(snapshot.pricing !== undefined ? { pricing: snapshot.pricing } : {}),
     ...(snapshot.budget !== undefined ? { budget: snapshot.budget } : {}),
     ...(snapshot.hooks !== undefined ? { hooks: snapshot.hooks } : {}),
+    ...(snapshot.env !== undefined ? { env: snapshot.env } : {}),
   };
 
   return normalized;

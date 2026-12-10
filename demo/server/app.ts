@@ -23,10 +23,9 @@ import {
   createPelenRouter,
   createSystemTrpcRouter,
 } from "@pelen/kit/rpc/server";
+import { createNativeSystemSampler } from "@pelen/kit/system/native";
 import {
-  createNativeSystemProbe,
   createSystemHandler,
-  createSystemSampler,
   createSystemSSEHandler,
   type SystemSampler,
 } from "@pelen/kit/system/server";
@@ -155,7 +154,7 @@ export function createApp(env: Record<string, string | undefined>): Hono {
   const app = new Hono();
   const detected = detectProviders(env);
   const store = memorySessionStore<undefined>();
-  const sampler = createSystemSampler({ probe: createNativeSystemProbe(), minIntervalMs: 1_000 });
+  const sampler = createNativeSystemSampler({ minIntervalMs: 1_000 });
   const agent = createDemoAgent({ liveMode: detected.mode === "live", sampler });
   const { getOverride, setOverride } = createOverrideStore();
   const quickPicks = detected.mode === "live"

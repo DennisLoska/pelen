@@ -55,12 +55,8 @@ Follow these rules:
 ```
 
 ```ts
-import {
-  loadPromptDir,
-  loadPromptFile,
-  parsePromptMarkdown,
-  renderPromptTemplate,
-} from "@pelen/kit/ai";
+import { parsePromptMarkdown, renderPromptTemplate } from "@pelen/kit/ai";
+import { loadPromptDir, loadPromptFile } from "@pelen/kit/ai/fs"; // Node, Bun, Deno
 
 // Parse an inline Markdown prompt:
 const parsed = parsePromptMarkdown("---\nname: helper\n---\nHello {{name}}!");

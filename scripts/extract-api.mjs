@@ -23,6 +23,7 @@ export const DEFAULT_SITE_URL = "https://pelen.dev/";
 const DOC_ORDER = [
   "index",
   "getting-started",
+  "runtimes",
   "themes",
   "icons",
   "ai",

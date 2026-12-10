@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { PelenError } from "../../../src/ai/errors.js";
+import { openCodeAuthFile } from "../../../src/ai/fs/index.js";
 import { opencodeGo, resolveOpenCodeProtocol } from "../../../src/ai/providers/opencode-go.js";
 import {
   anthropic,
@@ -314,7 +315,10 @@ describe("opencode go runtime transport", () => {
 
     try {
       const runtime = createRuntimeProvider(
-        opencodeGo({ defaultModel: "deepseek-v4.1-flash", authFile }),
+        opencodeGo({
+          defaultModel: "deepseek-v4.1-flash",
+          credentialSource: openCodeAuthFile({ path: authFile }),
+        }),
       );
 
       const outcome = await runtime

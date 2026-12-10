@@ -11,17 +11,21 @@ const repoRoot = process.cwd();
 const requiredFacts: Record<string, string[]> = {
   pelen: [
     "@pelen/kit/ai",
+    "@pelen/kit/ai/fs",
     "@pelen/kit/themes",
     "@pelen/kit/chat",
     "@pelen/kit/chat/server",
     "@pelen/kit/system",
     "@pelen/kit/system/server",
+    "@pelen/kit/system/native",
     "@pelen/kit/eval",
     "@pelen/kit/eval/server",
+    "@pelen/kit/eval/fs",
     "@pelen/kit/rpc",
     "@pelen/kit/rpc/server",
     "@pelen/kit/ui",
     "@pelen/kit/skills",
+    "16 Entry Points",
     "pelen-eval",
     '@import "@pelen/kit/themes/tailwind.css"',
     '@import "@pelen/kit/ui/tailwind.css"',
@@ -38,6 +42,10 @@ const requiredFacts: Record<string, string[]> = {
   "pelen-ai": [
     "pelen(",
     "PelenError",
+    "readEnv",
+    "credentialSource",
+    "openCodeAuthFile",
+    "@pelen/kit/ai/fs",
     "fileCooldownStore",
     "cooldowns.json",
     "defineTool",
@@ -46,6 +54,7 @@ const requiredFacts: Record<string, string[]> = {
     "BudgetPolicy",
   ],
   "pelen-chat": [
+    "Cloudflare Workers",
     "session",
     "status",
     "delta",
@@ -121,6 +130,7 @@ const requiredFacts: Record<string, string[]> = {
   "pelen-eval": [
     "@pelen/kit/eval",
     "@pelen/kit/eval/server",
+    "@pelen/kit/eval/fs",
     "EvalStore",
     "EvalTarget",
     "EvalIngestionAdapter",

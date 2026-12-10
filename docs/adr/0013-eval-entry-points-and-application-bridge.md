@@ -2,7 +2,7 @@
 
 `pelen` exposes evaluation through two dedicated subpath Entry Points (`pelen/eval` and `pelen/eval/server`) and decouples host applications behind three narrow seams (`EvalTarget`, `EvalIngestionAdapter`, and `EvalStore`), while wiring its AI Curation Copilot through `pelen/ai` (`defineTool` and `defineAgent`) rather than importing `pelen/chat/server`.
 
-**Status:** accepted
+**Status:** accepted. **Amended by ADR-0014:** `fileEvalStore` lives in the Host Entry Point `@pelen/kit/eval/fs` (Node, Bun, Deno); `pelen/eval/server` is Web-standard and imports only `eval` and `ai` (no `node:*`).
 
 **Considered Options:**
 - **Embed evaluation inside `pelen/chat/server` with ORM storage plugins:** Rejected because non-chat multimodal pipelines (image recipes, storyboard transitions, audio/video audits, standalone classifiers) must not depend on chat sessions, and `pelen` must remain database-agnostic with `openai` as its sole hard runtime dependency.

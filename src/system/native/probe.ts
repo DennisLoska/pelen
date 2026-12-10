@@ -15,7 +15,8 @@ import {
   throwIfAborted,
   type OsCpuTicks,
 } from "./os-utils.js";
-import type { NativeSystemProbeDeps, SystemProbe, SystemProbeOptions } from "./types.js";
+import type { SystemProbe, SystemProbeOptions } from "../server/types.js";
+import type { NativeSystemProbeDeps } from "./types.js";
 
 function sampleNodeOs(prevTicks: OsCpuTicks[] | undefined): {
   cpu: CpuTelemetry;
@@ -59,8 +60,26 @@ function sampleNodeOs(prevTicks: OsCpuTicks[] | undefined): {
 }
 
 /**
- * Creates a native OS + GPU System Probe dispatching by platform (`linux`, `darwin`,
- * or `node:os` fallback). Omits `hostname` unless `includeHostname: true` is passed.
+ * Creates a native OS + GPU System Probe dispatching by platform (`linux` reads
+ * `/proc` and `statfs`, `darwin` runs `sysctl`/`vm_stat`/`iostat`/`df`, anything
+ * else falls back to `node:os`). GPUs are probed via `nvidia-smi` / `rocm-smi`
+ * with `shell: false`. Omits `hostname` unless `includeHostname: true` is passed.
+ *
+ * Host Entry Point only (Node, Bun, Deno): it needs the `os`, `fs` and
+ * `child_process` Host Capabilities. On edge runtimes implement `SystemProbe`.
+ *
+ * @param deps - Optional dependency overrides (platform, `execFile`, clock, file readers).
+ *   Defaults to the real `process.platform`, `node:child_process`, `Date.now` and `node:fs/promises`.
+ * @returns A stateful System Probe; CPU usage is computed from deltas between samples.
+ * @example
+ * ```ts
+ * import { createSystemSampler } from "@pelen/kit/system/server";
+ * import { createNativeSystemProbe } from "@pelen/kit/system/native";
+ *
+ * const sampler = createSystemSampler({ probe: createNativeSystemProbe(), minIntervalMs: 1_000 });
+ * const snapshot = await sampler.sample();
+ * console.log(snapshot.cpu.usagePercent);
+ * ```
  */
 export function createNativeSystemProbe(deps?: NativeSystemProbeDeps): SystemProbe {
   const platform = deps?.platform ?? process.platform;

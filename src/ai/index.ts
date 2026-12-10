@@ -11,8 +11,7 @@ export function pelen(config?: RouterConfig): RouterBuilder | Router {
 export { createRouter };
 export { opencodeGo, openai, anthropic, openaiCompatible, lmstudio, custom } from "./providers/index.js";
 export { PELEN_VERSION, PELEN_USER_AGENT } from "./providers/opencode-go.js";
-export { memoryCooldownStore, fileCooldownStore } from "./cooldowns/index.js";
-export type { FileCooldownStoreOptions } from "./cooldowns/index.js";
+export { memoryCooldownStore } from "./cooldowns/index.js";
 export { parseRateLimitHeaders } from "./transports/rate-limits.js";
 export type { ProviderRateLimits, RateLimitHeadersInput } from "./transports/rate-limits.js";
 export {
@@ -36,6 +35,8 @@ export type {
 } from "./usage/index.js";
 export { PelenError, ModelNotAllowedError, RoutesExhaustedError } from "./errors.js";
 export type { PelenErrorOptions } from "./errors.js";
+export { readEnv } from "./env.js";
+export type { CredentialSource, CredentialSourceContext, EnvSource } from "./env.js";
 export {
   defineTool,
   isDefinedTool,
@@ -55,13 +56,10 @@ export type {
   ZodLikeSchema,
 } from "./tools/index.js";
 export {
-  loadPromptDir,
-  loadPromptFile,
   parsePromptMarkdown,
   renderPromptTemplate,
 } from "./prompts/index.js";
 export type {
-  LoadPromptFileOptions,
   ParsedPromptMarkdown,
   PromptFrontmatterValue,
   PromptMeta,

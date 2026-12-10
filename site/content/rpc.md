@@ -31,7 +31,7 @@ import {
   createPelenRouter,
   createSystemTrpcRouter,
 } from "@pelen/kit/rpc/server";
-import { createSystemSampler } from "@pelen/kit/system/server";
+import { createNativeSystemSampler } from "@pelen/kit/system/native";
 
 const router = pelen()
   .use(anthropic({ defaultModel: "claude-sonnet-4-5" }))
@@ -41,7 +41,7 @@ const router = pelen()
 
 const chatEngine = createChatEngine({ router, store: memorySessionStore() });
 const aiSettingsService = createAiSettingsService({ router });
-const systemSampler = createSystemSampler();
+const systemSampler = createNativeSystemSampler();
 const evalEngine = createEvalEngine({ store: memoryEvalStore(), router });
 
 export const appRouter = createPelenRouter({

@@ -1,14 +1,19 @@
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { builtinModules } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
+import { ENTRY_POINTS, distEntryFile, hostImportGuard } from "./lib/entry-points.mjs";
+import { resolveExportTarget, walkImportGraph } from "./lib/import-graph.mjs";
+import { parseRuntimeFlags, resolveRuntimeSelection } from "./lib/runtime-flags.mjs";
+import { verifyBunConsumer, verifyDenoConsumer, verifyEdgeConsumer } from "./lib/runtime-consumers.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, "..");
-const runBunRequired = process.argv.includes("--bun");
+const runtimeFlags = parseRuntimeFlags(process.argv.slice(2));
 
 const SKILL_NAMES = ["pelen", "pelen-themes", "pelen-ai", "pelen-chat", "pelen-ui", "pelen-eval"];
 const SKILL_FILES = SKILL_NAMES.map((name) => `skills/${name}/SKILL.md`);
@@ -23,6 +28,10 @@ const REQUIRED_FILES = [
   "dist/ai/index.d.ts",
   "dist/ai/index.js.map",
   "dist/ai/index.d.ts.map",
+  "dist/ai/fs/index.js",
+  "dist/ai/fs/index.d.ts",
+  "dist/ai/fs/index.js.map",
+  "dist/ai/fs/index.d.ts.map",
   "dist/themes/index.js",
   "dist/themes/index.d.ts",
   "dist/themes/themes.css",
@@ -39,6 +48,10 @@ const REQUIRED_FILES = [
   "dist/system/server/index.d.ts",
   "dist/system/server/index.js.map",
   "dist/system/server/index.d.ts.map",
+  "dist/system/native/index.js",
+  "dist/system/native/index.d.ts",
+  "dist/system/native/index.js.map",
+  "dist/system/native/index.d.ts.map",
   "dist/eval/index.js",
   "dist/eval/index.d.ts",
   "dist/eval/index.js.map",
@@ -47,6 +60,10 @@ const REQUIRED_FILES = [
   "dist/eval/server/index.d.ts",
   "dist/eval/server/index.js.map",
   "dist/eval/server/index.d.ts.map",
+  "dist/eval/fs/index.js",
+  "dist/eval/fs/index.d.ts",
+  "dist/eval/fs/index.js.map",
+  "dist/eval/fs/index.d.ts.map",
   "dist/rpc/index.js",
   "dist/rpc/index.d.ts",
   "dist/rpc/index.js.map",
@@ -96,11 +113,22 @@ const UI_ALLOWED_DIST_EXTENSIONS = [".d.ts.map", ".d.ts"];
 const UI_PEER_SPECIFIER = /^(?:solid-js|@kobalte)(?:\/|$)/;
 const RPC_OPTIONAL_PEER_SPECIFIER = /^(?:@trpc|zod)(?:\/|$)/;
 const TRPC_SERVER_SPECIFIER = /^@trpc\/server(?:\/|$)/;
-const RPC_CLIENT_JS_FORBIDDEN_SPECIFIER =
-  /^(?:node:|(?:@trpc\/server|openai|@pelen\/kit\/ai|@pelen\/kit\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/;
-const RPC_CLIENT_DTS_FORBIDDEN_SPECIFIER =
-  /^(?:node:|(?:openai|@pelen\/kit\/ai|@pelen\/kit\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/;
-const RPC_CLIENT_FORBIDDEN_REL = /^(?:ai|chat\/server|system\/server|eval\/server|rpc\/server)(?:\/|$)/;
+// The RPC client must not reach `*/server`, `ai`, `node:*` or any Host Entry Point (derived from the manifest).
+const HOST_IMPORT_GUARD = hostImportGuard();
+const unionPattern = (...patterns) =>
+  new RegExp(patterns.map((pattern) => `(?:${pattern.source})`).join("|"));
+const RPC_CLIENT_JS_FORBIDDEN_SPECIFIER = unionPattern(
+  /^(?:node:|(?:@trpc\/server|openai|@pelen\/kit\/ai|@pelen\/kit\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/,
+  HOST_IMPORT_GUARD.specifier,
+);
+const RPC_CLIENT_DTS_FORBIDDEN_SPECIFIER = unionPattern(
+  /^(?:node:|(?:openai|@pelen\/kit\/ai|@pelen\/kit\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/,
+  HOST_IMPORT_GUARD.specifier,
+);
+const RPC_CLIENT_FORBIDDEN_REL = unionPattern(
+  /^(?:ai|chat\/server|system\/server|eval\/server|rpc\/server)(?:\/|$)/,
+  HOST_IMPORT_GUARD.relative,
+);
 
 function extractModuleSpecifierEntries(fileName, content) {
   const source = ts.createSourceFile(fileName, content, ts.ScriptTarget.Latest, true);
@@ -291,6 +319,56 @@ async function verifyDistBoundaries() {
   console.log(
     "Verified dist/ boundaries (AST-checked .js/.jsx/.d.ts: no UI peers outside dist/ui, externalized @pelen/kit/themes+chat+system+eval, @trpc/zod confined to dist/rpc, clean dist/rpc client JS+d.ts).",
   );
+
+  await verifyWebDistGraphs();
+}
+
+/**
+ * Walks every `web` Entry Point's dist JS and .d.ts import graph (following
+ * relative imports and `@pelen/kit/*` self-references) and fails on Node
+ * built-ins, runtime-prefixed specifiers, unresolved or unreadable imports,
+ * and `/// <reference types="node" />`.
+ */
+async function verifyWebDistGraphs() {
+  const pkg = JSON.parse(await readFile(join(repoRoot, "package.json"), "utf8"));
+  const stopPackages = [
+    ...Object.keys(pkg.dependencies ?? {}),
+    ...Object.keys(pkg.peerDependencies ?? {}),
+  ];
+  const webEntries = ENTRY_POINTS.filter((candidate) => candidate.runtime === "web");
+  const graphOffenders = [];
+  for (const entry of webEntries) {
+    for (const mode of ["js", "dts"]) {
+      const conditions = mode === "dts" ? ["types"] : ["import", "default"];
+      const result = walkImportGraph({
+        entries: [pathToFileURL(join(repoRoot, distEntryFile(entry, mode))).href],
+        readText: (url) => readFileSync(fileURLToPath(url), "utf8"),
+        resolveBare: (specifier) => {
+          if (specifier !== pkg.name && !specifier.startsWith(`${pkg.name}/`)) return undefined;
+          const subpath = specifier === pkg.name ? "." : `./${specifier.slice(pkg.name.length + 1)}`;
+          const target = resolveExportTarget(pkg.exports, subpath, conditions);
+          return target === undefined ? undefined : pathToFileURL(join(repoRoot, target)).href;
+        },
+        builtins: builtinModules,
+        stopPackages,
+        dts: mode === "dts",
+      });
+      for (const violation of result.violations) {
+        const from = violation.from.startsWith("file:")
+          ? relative(repoRoot, fileURLToPath(violation.from)).replace(/\\/g, "/")
+          : violation.from;
+        graphOffenders.push(
+          `${entry.specifier} (${mode}): ${from} -> ${violation.specifier} [${violation.reason}]`,
+        );
+      }
+    }
+  }
+  if (graphOffenders.length > 0) {
+    throw new Error(`web Entry Points reach host built-ins:\n${graphOffenders.join("\n")}`);
+  }
+  console.log(
+    `Verified dist import graphs of ${webEntries.length} web Entry Points (JS + d.ts): no node:/built-in imports or node type references.`,
+  );
 }
 
 function isForbiddenPath(filePath) {
@@ -316,8 +394,12 @@ function runCommand(command, args, options = {}) {
     env: options.env ?? process.env,
     encoding: "utf8",
     stdio: options.capture ? ["ignore", "pipe", "pipe"] : "inherit",
+    ...(options.timeoutMs !== undefined ? { timeout: options.timeoutMs, killSignal: "SIGKILL" } : {}),
   });
 
+  if (result.error?.code === "ETIMEDOUT") {
+    throw new Error(`Command timed out after ${options.timeoutMs} ms: ${command} ${args.join(" ")}`);
+  }
   if (result.error) {
     throw new Error(`Failed to execute ${command} ${args.join(" ")}: ${result.error.message}`);
   }
@@ -371,8 +453,8 @@ function parsePackOutput(stdout) {
   return entries[0];
 }
 
-function hasBun() {
-  const probe = spawnSync("bun", ["--version"], {
+function hasBinary(name) {
+  const probe = spawnSync(name, ["--version"], {
     stdio: "ignore",
   });
   return !probe.error && probe.status === 0;
@@ -424,6 +506,7 @@ import {
   createSystemSSEHandler,
   createSystemSampler,
 } from "@pelen/kit/system/server";
+import { createNativeSystemSampler } from "@pelen/kit/system/native";
 import {
   computeRunMetrics,
   safeArtifactUrl,
@@ -651,6 +734,23 @@ await sysReader.cancel();
 if (!new TextDecoder().decode(firstChunk.value).includes('"usagePercent":25')) {
   throw new Error("Installed package @pelen/kit/system/server SSE smoke failed");
 }
+let probelessThrew = false;
+try {
+  createSystemSampler({});
+} catch (err) {
+  probelessThrew = err instanceof TypeError && String(err.message).includes("@pelen/kit/system/native");
+}
+if (!probelessThrew) {
+  throw new Error("Installed package createSystemSampler must require a probe");
+}
+const nativeSnapshot = await createNativeSystemSampler({
+  minIntervalMs: 0,
+  enableGpu: false,
+  deps: { platform: "win32" },
+}).sample();
+if (nativeSnapshot.platform !== "win32" || !(nativeSnapshot.memory.totalBytes > 0)) {
+  throw new Error("Installed package @pelen/kit/system/native sampler smoke failed");
+}
 
 const echoTool = zodChatTool({
   name: "echo",
@@ -733,7 +833,6 @@ import {
   custom,
   defineAgent,
   defineTool,
-  fileCooldownStore,
   lmstudio,
   memoryCooldownStore,
   memoryUsageLedger,
@@ -750,7 +849,6 @@ import type {
   BudgetPolicy,
   Catalog,
   Completion,
-  FileCooldownStoreOptions,
   PelenErrorOptions,
   Router,
   RouterStatus,
@@ -759,7 +857,9 @@ import type {
   UsageLedger,
 } from "@pelen/kit";
 import { pelen as pelenFromAi, PelenError as PelenErrorFromAi } from "@pelen/kit/ai";
-import type { Router as AiRouter } from "@pelen/kit/ai";
+import type { CredentialSource, Router as AiRouter } from "@pelen/kit/ai";
+import { fileCooldownStore, openCodeAuthFile } from "@pelen/kit/ai/fs";
+import type { FileCooldownStoreOptions } from "@pelen/kit/ai/fs";
 import {
   CHAT_PROTOCOL_HEADER,
   CHAT_PROTOCOL_VERSION,
@@ -807,12 +907,13 @@ import type {
 import { formatBytesPerSec, formatGib, createTelemetryHistory } from "@pelen/kit/system";
 import type { SystemSnapshot } from "@pelen/kit/system";
 import {
-  createNativeSystemProbe,
   createSystemHandler,
   createSystemSampler,
   createSystemSSEHandler,
 } from "@pelen/kit/system/server";
 import type { SystemProbe, SystemSampler } from "@pelen/kit/system/server";
+import { createNativeSystemProbe, createNativeSystemSampler } from "@pelen/kit/system/native";
+import type { CreateNativeSystemSamplerOptions, NativeSystemProbeDeps } from "@pelen/kit/system/native";
 import {
   compareRuns,
   computeConcordance,
@@ -828,10 +929,11 @@ import {
   createEvalEngine,
   createEvalHandler,
   createFunctionTarget,
-  fileEvalStore,
   memoryEvalStore,
 } from "@pelen/kit/eval/server";
 import type { EvalEngine, EvalStore, EvalTarget } from "@pelen/kit/eval/server";
+import { fileEvalStore } from "@pelen/kit/eval/fs";
+import type { FileEvalStoreOptions } from "@pelen/kit/eval/fs";
 import {
   createAiSettingsTrpcRouter,
   createChatTrpcRouter,
@@ -854,6 +956,8 @@ import { PELEN_SKILLS, getSkill, listSkills } from "@pelen/kit/skills";
 import type { PelenSkill, SkillName } from "@pelen/kit/skills";
 
 const storeOptions: FileCooldownStoreOptions = { lockTimeoutMs: 1_000 };
+const goCredential: CredentialSource = openCodeAuthFile({ path: "/tmp/pelen-auth.json" });
+void goCredential;
 const errorOptions: PelenErrorOptions = { status: 429, retryAfterMs: 1_000 };
 const err: PelenError = new PelenError("rate_limited", errorOptions);
 const denied: ModelNotAllowedError = new ModelNotAllowedError({ provider: "openai", model: "x" });
@@ -1005,8 +1109,15 @@ const sseResp: Response = createSSEResponse({
 const honoRoute = createHonoChatRoute({ router });
 const safeErr: SafeChatError = { code: "internal", message: "x", retryable: false };
 
-const nativeProbe: SystemProbe = createNativeSystemProbe();
+const nativeDeps: NativeSystemProbeDeps = { platform: "linux" };
+const nativeProbe: SystemProbe = createNativeSystemProbe(nativeDeps);
 const sampler: SystemSampler = createSystemSampler({ probe: nativeProbe });
+const nativeSamplerOptions: CreateNativeSystemSamplerOptions = { minIntervalMs: 1_000 };
+const nativeSampler: SystemSampler = createNativeSystemSampler(nativeSamplerOptions);
+void nativeSampler;
+// @ts-expect-error createSystemSampler requires a probe (#87).
+const probelessSampler: SystemSampler = createSystemSampler({ minIntervalMs: 1_000 });
+void probelessSampler;
 const systemHandler: (req: Request) => Promise<Response> = createSystemHandler({ sampler });
 const systemSseHandler: (req: Request) => Promise<Response> = createSystemSSEHandler({ sampler });
 const history = createTelemetryHistory(30);
@@ -1014,7 +1125,8 @@ const sysSnapCheck = (s: SystemSnapshot): string =>
   \`\${formatGib(s.memory.usedBytes)} \${formatBytesPerSec(1024)}\`;
 
 const evalStoreTyped: EvalStore = memoryEvalStore();
-const evalFileStore: EvalStore = fileEvalStore({ dir: "/tmp/pelen-eval-typecheck" });
+const evalFileStoreOptions: FileEvalStoreOptions = { dir: "/tmp/pelen-eval-typecheck" };
+const evalFileStore: EvalStore = fileEvalStore(evalFileStoreOptions);
 const evalTargetTyped: EvalTarget = createFunctionTarget({
   id: "typed-target",
   name: "Typed Target",
@@ -1529,7 +1641,7 @@ if (
 }
 `;
 
-async function verifyBareServerConsumer(consumerDir, tarballPath, pkg) {
+async function verifyBareServerConsumer(consumerDir, tarballPath, pkg, selection) {
   await writeFile(
     join(consumerDir, "package.json"),
     `${JSON.stringify(
@@ -1562,15 +1674,13 @@ async function verifyBareServerConsumer(consumerDir, tarballPath, pkg) {
   runCommand(process.execPath, ["bare-smoke.mjs"], { cwd: consumerDir });
   console.log("Bare pelen-only consumer: zero optional peers installed and Node ESM smoke passed.");
 
-  if (hasBun()) {
+  if (selection.selected.includes("bun")) {
     runCommand("bun", ["bare-smoke.mjs"], { cwd: consumerDir });
     console.log("Bare pelen-only consumer: Bun ESM smoke passed.");
-  } else if (runBunRequired) {
-    throw new Error("bun not found, required by --bun");
   }
 }
 
-async function verifyServerConsumer(consumerDir, tarballPath, pkg) {
+async function verifyServerConsumer(consumerDir, tarballPath, pkg, selection) {
   await writeFile(
     join(consumerDir, "package.json"),
     `${JSON.stringify(
@@ -1610,13 +1720,9 @@ async function verifyServerConsumer(consumerDir, tarballPath, pkg) {
   runCommand(process.execPath, ["smoke.mjs"], { cwd: consumerDir });
   console.log("Server-only consumer: Node ESM smoke test passed.");
 
-  if (hasBun()) {
+  if (selection.selected.includes("bun")) {
     runCommand("bun", ["smoke.mjs"], { cwd: consumerDir });
     console.log("Server-only consumer: Bun ESM smoke test passed.");
-  } else if (runBunRequired) {
-    throw new Error("bun not found, required by --bun");
-  } else {
-    console.log("bun not found, skipping Bun smoke");
   }
 
   runConsumerScript(consumerDir, "typescript", "bin/tsc", [
@@ -1930,6 +2036,19 @@ async function verifySiteBuild() {
   console.log(`Site build check passed (${expectedSiteFiles.length} expected artifacts verified).`);
 }
 
+/** Host integration the Runtime consumers in `./lib/runtime-consumers.mjs` need. */
+const runtimeConsumerDeps = { repoRoot, runNpm, runCommand, extractModuleSpecifiers };
+
+/**
+ * Dedicated tarball consumer per Runtime, keyed by `RuntimeName` (one entry
+ * for every name in `RUNTIMES`): `(consumerDir, tarballPath, pkg) => Promise<void>`.
+ */
+const RUNTIME_CONSUMERS = {
+  edge: (consumerDir, tarballPath, pkg) => verifyEdgeConsumer(consumerDir, tarballPath, pkg, runtimeConsumerDeps),
+  bun: (consumerDir, tarballPath, pkg) => verifyBunConsumer(consumerDir, tarballPath, pkg, runtimeConsumerDeps),
+  deno: (consumerDir, tarballPath, pkg) => verifyDenoConsumer(consumerDir, tarballPath, pkg, runtimeConsumerDeps),
+};
+
 async function main() {
   const pkg = JSON.parse(await readFile(join(repoRoot, "package.json"), "utf8"));
   const depNames = Object.keys(pkg.dependencies ?? {});
@@ -1952,6 +2071,18 @@ async function main() {
     tempDirs.push(dir);
     return dir;
   };
+
+  const selection = resolveRuntimeSelection(
+    runtimeFlags,
+    (runtime) => runtime === "edge" || hasBinary(runtime),
+  );
+  console.log(
+    `Runtime consumers: ${selection.selected.join(", ") || "none"}${
+      selection.skipped.length > 0
+        ? ` (skipped, binary missing: ${selection.skipped.join(", ")})`
+        : ""
+    }`,
+  );
 
   try {
     await verifyDistBoundaries();
@@ -2005,19 +2136,27 @@ async function main() {
       `Verified tarball ${packInfo.filename} (${packedPaths.length} files, ${packInfo.size} bytes).`,
     );
 
-    const bareDir = await createTempDir("pelen-verify-bare-");
-    await verifyBareServerConsumer(bareDir, tarballPath, pkg);
+    if (!selection.runtimeOnly) {
+      const bareDir = await createTempDir("pelen-verify-bare-");
+      await verifyBareServerConsumer(bareDir, tarballPath, pkg, selection);
 
-    const serverDir = await createTempDir("pelen-verify-server-");
-    await verifyServerConsumer(serverDir, tarballPath, pkg);
+      const serverDir = await createTempDir("pelen-verify-server-");
+      await verifyServerConsumer(serverDir, tarballPath, pkg, selection);
 
-    const reactDir = await createTempDir("pelen-verify-react-");
-    await verifyReactConsumer(reactDir, tarballPath, pkg);
+      const reactDir = await createTempDir("pelen-verify-react-");
+      await verifyReactConsumer(reactDir, tarballPath, pkg);
 
-    const solidDir = await createTempDir("pelen-verify-solid-");
-    await verifySolidConsumer(solidDir, tarballPath, pkg);
+      const solidDir = await createTempDir("pelen-verify-solid-");
+      await verifySolidConsumer(solidDir, tarballPath, pkg);
 
-    await verifySiteBuild();
+      await verifySiteBuild();
+    }
+
+    for (const runtime of selection.selected) {
+      const verify = RUNTIME_CONSUMERS[runtime];
+      if (verify === undefined) throw new Error(`No Runtime consumer registered for ${runtime}`);
+      await verify(await createTempDir(`pelen-verify-${runtime}-`), tarballPath, pkg);
+    }
   } finally {
     await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
   }

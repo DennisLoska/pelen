@@ -17,8 +17,8 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { fileCooldownStore } from "../../../src/ai/cooldowns/file.js";
-import { withFileLock } from "../../../src/ai/cooldowns/lock.js";
+import { fileCooldownStore } from "../../../src/ai/fs/cooldowns/file.js";
+import { withFileLock } from "../../../src/ai/fs/cooldowns/lock.js";
 import type { Cooldown } from "../../../src/ai/types.js";
 
 interface CooldownSnapshot {

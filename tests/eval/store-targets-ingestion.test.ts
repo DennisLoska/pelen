@@ -34,7 +34,7 @@ import {
   createRecordMapperAdapter,
   type EvalIngestionItem,
 } from "../../src/eval/server/ingestion.js";
-import { fileEvalStore } from "../../src/eval/server/stores/file.js";
+import { fileEvalStore } from "../../src/eval/fs/index.js";
 import { memoryEvalStore } from "../../src/eval/server/stores/memory.js";
 import type { EvalStore } from "../../src/eval/server/stores/types.js";
 import {

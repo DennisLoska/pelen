@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import * as cooldownFactories from "../../../src/ai/cooldowns/index.js";
-import { fileCooldownStore } from "../../../src/ai/cooldowns/file.js";
+import * as aiFs from "../../../src/ai/fs/index.js";
 import { memoryCooldownStore } from "../../../src/ai/cooldowns/memory.js";
 import type { Cooldown } from "../../../src/ai/types.js";
 
@@ -125,8 +125,9 @@ describe("memoryCooldownStore", () => {
 });
 
 describe("cooldowns index", () => {
-  it("re-exports both store factories", () => {
+  it("re-exports only the memory store; the file store lives in @pelen/kit/ai/fs", () => {
     expect(cooldownFactories.memoryCooldownStore).toBe(memoryCooldownStore);
-    expect(cooldownFactories.fileCooldownStore).toBe(fileCooldownStore);
+    expect(Object.keys(cooldownFactories)).toEqual(["memoryCooldownStore"]);
+    expect(typeof aiFs.fileCooldownStore).toBe("function");
   });
 });

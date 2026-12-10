@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { createBuilder } from "../../src/ai/builder.js";
+import { createRouter, openai, pelen } from "../../src/ai/index.js";
 import type {
   Cooldown,
   CooldownStore,
@@ -14,6 +15,7 @@ import type {
   StreamEvent,
   Transport,
 } from "../../src/ai/types.js";
+import { createRecordingFetch } from "./helpers/fetch.js";
 
 async function* emptyStream(): AsyncGenerator<StreamEvent> {
   yield* [] as StreamEvent[];
@@ -276,5 +278,33 @@ describe("createBuilder", () => {
     } finally {
       globalFetch.mockRestore();
     }
+  });
+});
+
+const COMPLETION = {
+  id: "chatcmpl-env", object: "chat.completion", created: 0, model: "gpt-test",
+  choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "ok" } }],
+  usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+};
+
+describe("Env Source plumbing", () => {
+  it("passes .env() through to provider credential resolution", async () => {
+    const recording = createRecordingFetch([{ json: COMPLETION }]);
+    const router = pelen()
+      .use(openai({ defaultModel: "gpt-test", fetch: recording.fetch }))
+      .env({ OPENAI_API_KEY: "sk-test-builder-env" })
+      .build();
+    await router.complete({ messages: [{ role: "user", content: "hi" }] });
+    expect(recording.requests[0]?.headers.authorization).toBe("Bearer sk-test-builder-env");
+  });
+
+  it("accepts a lookup function on RouterConfig.env", async () => {
+    const recording = createRecordingFetch([{ json: COMPLETION }]);
+    const router = createRouter({
+      providers: [openai({ defaultModel: "gpt-test", fetch: recording.fetch })],
+      env: (name) => (name === "OPENAI_API_KEY" ? "sk-test-fn-env" : undefined),
+    });
+    await router.complete({ messages: [{ role: "user", content: "hi" }] });
+    expect(recording.requests[0]?.headers.authorization).toBe("Bearer sk-test-fn-env");
   });
 });
