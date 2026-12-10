@@ -147,4 +147,51 @@ describe("scriptedProvider", () => {
     await expect(createRouter({ providers: [provider], policy: { fallbackOn: [] } }).complete(ask)).rejects.toMatchObject({ code: "timeout" });
     expect(provider.calls[0]).toMatchObject({ aborted: true, settled: true });
   });
+
+  describe("stream calls the consumer never pulled", () => {
+    const transportRequest = (signal: AbortSignal) => ({
+      route: { provider: "p", model: "test-model" },
+      request: ask,
+      signal,
+      headers: {},
+    });
+
+    it("settles as aborted when the Router stream aborts between stream() and its first next()", async () => {
+      const controller = new AbortController();
+      const provider = scriptedProvider("p", () => {
+        controller.abort();
+        return fail.hang();
+      });
+      const router = createRouter({ providers: [provider], policy: { fallbackOn: [] } });
+      await expect(drain(router.stream({ ...ask, signal: controller.signal }))).rejects.toBeDefined();
+      expect(provider.calls[0]).toMatchObject({ aborted: true, settled: true });
+    });
+
+    it("settles when the attempt signal aborts before the first next()", () => {
+      const provider = scriptedProvider("p", [fail.hang()]);
+      const controller = new AbortController();
+      provider.transport.stream(transportRequest(controller.signal));
+      expect(provider.calls[0]?.settled).toBe(false);
+      controller.abort();
+      expect(provider.calls[0]).toMatchObject({ aborted: true, settled: true });
+    });
+
+    it("settles without abort when return() is called before the first next()", async () => {
+      const provider = scriptedProvider("p", [reply.text("x")]);
+      const iterator = provider.transport.stream(transportRequest(new AbortController().signal))[Symbol.asyncIterator]();
+      await expect(iterator.return?.()).resolves.toMatchObject({ done: true });
+      expect(provider.calls[0]).toMatchObject({ aborted: false, settled: true });
+    });
+
+    it("still settles a pulled stream only when it finishes", async () => {
+      const provider = scriptedProvider("p", [reply.text("x")]);
+      const controller = new AbortController();
+      const iterator = provider.transport.stream(transportRequest(controller.signal))[Symbol.asyncIterator]();
+      await expect(iterator.next()).resolves.toMatchObject({ value: { type: "start" } });
+      controller.abort();
+      expect(provider.calls[0]?.settled).toBe(false);
+      await iterator.return?.();
+      expect(provider.calls[0]).toMatchObject({ aborted: true, settled: true });
+    });
+  });
 });

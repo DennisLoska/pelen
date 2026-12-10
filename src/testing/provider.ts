@@ -308,14 +308,45 @@ export function scriptedProvider(id: ProviderId, script: Script = [], options: S
     },
     stream(request) {
       const started = begin("stream", request);
-      return (async function* (): AsyncGenerator<StreamEvent> {
+      const { signal } = request;
+      // An async generator runs nothing (not even its `finally`) until the first next(), and return()
+      // on an unstarted generator skips the body entirely. The Router never pulls when the attempt
+      // signal aborts between stream() and its first next(), so settle an unpulled call on abort or
+      // return() here instead of relying on the generator body.
+      let pulled = false;
+      const settleUnpulled = (): void => {
+        signal.removeEventListener("abort", settleUnpulled);
+        if (!pulled) started.settle();
+      };
+      if (signal.aborted) started.settle();
+      else signal.addEventListener("abort", settleUnpulled, { once: true });
+      const generator = (async function* (): AsyncGenerator<StreamEvent> {
         try {
           if ("violation" in started) throw started.violation;
           yield* renderStream(started.outcome, request);
         } finally {
+          signal.removeEventListener("abort", settleUnpulled);
           started.settle();
         }
       })();
+      const iterator: AsyncIterableIterator<StreamEvent> = {
+        next() {
+          pulled = true;
+          return generator.next();
+        },
+        return(value?: unknown) {
+          settleUnpulled();
+          return generator.return(value as undefined);
+        },
+        throw(error?: unknown) {
+          settleUnpulled();
+          return generator.throw(error);
+        },
+        [Symbol.asyncIterator]() {
+          return iterator;
+        },
+      };
+      return iterator;
     },
     async listModels() {
       return definitions.length > 0 ? definitions.map((entry) => ({ ...entry })) : [{ id: defaultModel }];

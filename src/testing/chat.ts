@@ -45,7 +45,9 @@ export interface ChatTurnInit {
   /** Extra headers; `content-type: application/json` is added when absent. @default {} */
   readonly headers?: HeadersInit;
   /**
-   * Abort signal for the request. When it aborts, `runChatTurn` yields one macrotask before resolving so
+   * Abort signal for the request. When it aborts, `runChatTurn` cancels the SSE response body (as a
+   * `fetch` client does, so the abort reaches the Chat Handler even if the runtime stopped forwarding it to
+   * `Request.signal`) and yields one macrotask before resolving so
    * the server-side turn (router stream, Scripted Provider call, trace) settles and `t.verify()` can run
    * immediately. A turn still blocked on something only the test can release (for example a Test Clock
    * created with `autoAdvance: false`) needs that release before `verify()`. @default undefined
@@ -93,6 +95,16 @@ export interface ChatTurnResult {
  * ```
  */
 export async function readChatEvents(response: Response): Promise<ChatEvent[]> {
+  return collectChatEvents(response);
+}
+
+/**
+ * Reads Chat Events like {@link readChatEvents}, cancelling the body when `signal` aborts (as a `fetch`
+ * client does) so the abort reaches the server through the stream itself. Never rely on the server-side
+ * `Request.signal` alone: undici stops forwarding `init.signal` to it once the `Request` object has been
+ * garbage-collected, which left aborted turns open forever.
+ */
+async function collectChatEvents(response: Response, signal?: AbortSignal): Promise<ChatEvent[]> {
   const events: ChatEvent[] = [];
   if (response.body === null) return events;
   const parser = createSSEParser();
@@ -103,10 +115,19 @@ export async function readChatEvents(response: Response): Promise<ChatEvent[]> {
     }
   };
   const reader = response.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    collect(parser.push(value));
+  const cancel = (): void => {
+    reader.cancel(signal?.reason).catch(() => {});
+  };
+  if (signal?.aborted === true) cancel();
+  else signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      collect(parser.push(value));
+    }
+  } finally {
+    signal?.removeEventListener("abort", cancel);
   }
   collect(parser.flush());
   return events;
@@ -163,7 +184,7 @@ export async function runChatTurn<Ctx = undefined>(
       }),
     );
     const streamed = response.headers.get("content-type")?.startsWith("text/event-stream") ?? false;
-    events = streamed ? await readChatEvents(response) : [];
+    events = streamed ? await collectChatEvents(response, init.signal) : [];
   } finally {
     if (init.signal?.aborted === true) await flushMacrotask();
   }

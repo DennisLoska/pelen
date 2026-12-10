@@ -1,3 +1,6 @@
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
+
 import { describe, expect, it, vi } from "vitest";
 
 import { createChatHandler } from "../../src/chat/server/handler.js";
@@ -8,6 +11,21 @@ import { fail, reply } from "../../src/testing/outcomes.js";
 import { scriptedProvider } from "../../src/testing/provider.js";
 import { createTestRouter } from "../../src/testing/rig.js";
 import { testSessionStore } from "../../src/testing/stores.js";
+
+setFlagsFromString("--expose-gc");
+/** Forces a full garbage collection (the flaky CI abort hang was GC-dependent). */
+const collectGarbage = runInNewContext("gc") as () => void;
+
+/** Fails fast instead of hitting the 5s test timeout when a turn never settles. */
+function within<T>(promise: Promise<T>, ms = 2_000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise,
+    new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(`did not settle within ${ms}ms`)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
 
 describe("readChatEvents", () => {
   it("parses chat events, dropping heartbeats and malformed frames", async () => {
@@ -111,6 +129,41 @@ describe("runChatTurn", () => {
     expect(turn.status).toBe(200);
     expect(turn.done).toBeUndefined();
     expect(t.provider("openai").calls[0]?.aborted).toBe(true);
+    t.verify();
+  });
+
+  it("settles an aborted turn even when the Request was garbage-collected before the abort", async () => {
+    // Undici's Request keeps its own signal following init.signal only while the Request object is
+    // alive (WeakRef); once the handler returned the Response nothing referenced it, so a GC before
+    // abort() left the server-side turn (fail.hang) and the SSE body open forever.
+    const t = createTestRouter({ providers: [scriptedProvider("openai", [fail.hang()])] });
+    const controller = new AbortController();
+    const pending = runChatTurn({ router: t.router }, { message: { content: "hi" } }, { signal: controller.signal });
+    await vi.waitFor(() => expect(t.provider("openai").calls).toHaveLength(1));
+    collectGarbage();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    collectGarbage();
+    controller.abort();
+    const turn = await within(pending);
+    expect(turn.status).toBe(200);
+    expect(turn.done).toBeUndefined();
+    expect(t.provider("openai").calls[0]?.aborted).toBe(true);
+    t.verify();
+  });
+
+  it("settles a scripted stream call aborted before the Router pulls its first event", async () => {
+    const controller = new AbortController();
+    const t = createTestRouter({
+      providers: [
+        scriptedProvider("openai", () => {
+          controller.abort();
+          return fail.hang();
+        }),
+      ],
+    });
+    const turn = await within(runChatTurn({ router: t.router }, { message: { content: "hi" } }, { signal: controller.signal }));
+    expect(turn.done).toBeUndefined();
+    expect(t.provider("openai").calls[0]).toMatchObject({ aborted: true, settled: true });
     t.verify();
   });
 
