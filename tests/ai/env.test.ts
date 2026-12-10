@@ -93,6 +93,22 @@ describe("readEnv with .get(name) sources", () => {
     expect(readEnv("PELEN_GET_DENIED", denied)).toBeUndefined();
   });
 
+  it("swallows an async get() (for example a KV namespace) without an unhandled rejection", async () => {
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      const kvLike = { get: (): Promise<string> => Promise.reject(new Error("kv")) };
+      expect(readEnv("PELEN_ASYNC_GET", kvLike as never)).toBeUndefined();
+      const lookup = (): Promise<string> => Promise.reject(new Error("lookup"));
+      expect(readEnv("PELEN_ASYNC_LOOKUP", lookup as never)).toBeUndefined();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+  });
+
   it("prefers a string property over get(), as for Workers bindings", () => {
     const env = {
       OPENAI_API_KEY: " sk-test-binding ",

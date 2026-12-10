@@ -90,10 +90,30 @@ function normalize(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+/**
+ * Normalizes a lookup-function or `.get(name)` result. An async result (for
+ * example a Workers KV namespace passed as `env`) is not a string: its
+ * rejection is swallowed so `readEnv` never surfaces an unhandled rejection.
+ */
+function normalizeResult(value: unknown): string | undefined {
+  if (value !== null && (typeof value === "object" || typeof value === "function")) {
+    try {
+      const then = (value as { readonly then?: unknown }).then;
+      if (typeof then === "function") {
+        (then as (onFulfilled: undefined, onRejected: () => void) => unknown).call(value, undefined, () => {});
+      }
+    } catch {
+      // A throwing `then` getter or call is still "no value".
+    }
+    return undefined;
+  }
+  return normalize(value);
+}
+
 function readFromSource(name: string, source: EnvSource): string | undefined {
   try {
     if (typeof source === "function") {
-      return normalize((source as (name: string) => string | undefined)(name));
+      return normalizeResult((source as (name: string) => unknown)(name));
     }
     // Prototype members (`constructor`, `toString`) are functions, so they are never values.
     const property = (source as Readonly<Record<string, unknown>>)[name];
@@ -102,7 +122,7 @@ function readFromSource(name: string, source: EnvSource): string | undefined {
     // Workers binding always wins.
     const get = (source as { readonly get?: unknown }).get;
     if (typeof get === "function") {
-      return normalize((get as (name: string) => unknown).call(source, name));
+      return normalizeResult((get as (name: string) => unknown).call(source, name));
     }
     return undefined;
   } catch {

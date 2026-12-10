@@ -40,6 +40,18 @@ describe("readTextCapped", () => {
     expect(pulls).toBeLessThanOrEqual(4);
   });
 
+  it("cancels and unlocks the stream when the running total overflows", async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) { controller.enqueue(new Uint8Array(4)); },
+      cancel() { cancelled = true; },
+    });
+    const request = new Request("http://x/", { method: "POST", body, duplex: "half" } as RequestInit);
+    await expect(readTextCapped(request, 10, overflow)).rejects.toThrow("too large");
+    expect(cancelled).toBe(true);
+    expect(request.body?.locked).toBe(false);
+  });
+
   it("falls back to text() for body-less sources and caps by UTF-8 bytes", async () => {
     const fake = { headers: new Headers(), body: null, text: async () => "éé" } as unknown as Response;
     await expect(readTextCapped(fake, 4, overflow)).resolves.toBe("éé");
