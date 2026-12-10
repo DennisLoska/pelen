@@ -1,8 +1,9 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname as dirnameOf, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { matchesAnyGlob } from "../scripts/lib/docs-sync/index.mjs";
 
 interface WorkflowDefaults {
   run?: {
@@ -20,6 +21,7 @@ interface WorkflowStep {
   "working-directory"?: string;
   env?: Record<string, string>;
   with?: Record<string, unknown>;
+  "continue-on-error"?: boolean;
 }
 
 interface WorkflowConcurrency {
@@ -57,6 +59,7 @@ interface WorkflowFile {
       paths?: string[];
     };
     workflow_dispatch?: unknown;
+    schedule?: { cron?: string }[];
   };
   permissions?: Record<string, string>;
   defaults?: WorkflowDefaults;
@@ -172,7 +175,7 @@ describe("release and documentation workflows", () => {
       "scripts/extract-api.mjs",
       "scripts/site-postbuild.mjs",
       "scripts/build-*.mjs",
-      "scripts/lib/site-docs.*",
+      "scripts/lib/**",
       "scripts/deploy-site.mjs",
       "package.json",
       "tsconfig*.json",
@@ -550,4 +553,71 @@ describe("release and documentation workflows", () => {
     const pkg = JSON.parse(readRepoFile("package.json")) as { homepage?: string };
     expect(pkg.homepage).toBe("https://pelen.dev");
   });
+});
+
+const toRepoPath = (abs: string) => relative(repoRoot, abs).split("\\").join("/");
+function collectSiteBuildInputs(): string[] {
+  const pkg = JSON.parse(readRepoFile("package.json")) as { scripts: Record<string, string> };
+  const commands = `${pkg.scripts.build} && ${pkg.scripts["site:build"]}`;
+  const inputs = new Set<string>(["site/vite.config.ts", "src/index.ts", "skills/pelen/SKILL.md", "package.json", "package-lock.json"]);
+  for (const m of commands.matchAll(/-p ([\w./-]+\.json)/g)) inputs.add(m[1]!);
+  const queue = [...commands.matchAll(/node (scripts\/[\w./-]+\.mjs)/g)].map((m) => m[1]!);
+  const seen = new Set<string>();
+  while (queue.length > 0) {
+    const file = queue.shift()!;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    inputs.add(file);
+    for (const m of readRepoFile(file).matchAll(/(?:from\s+|import\s*\(\s*|import\s+)["'](\.{1,2}\/[^"']+)["']/g)) {
+      const target = toRepoPath(resolve(repoRoot, dirnameOf(file), m[1]!));
+      if (target.startsWith("dist/") || !existsSync(resolve(repoRoot, target))) continue;
+      if (target.endsWith(".mjs")) queue.push(target);
+      else inputs.add(target);
+    }
+  }
+  for (const m of readRepoFile("site/vite.config.ts").matchAll(/new URL\(\s*["'](\.\.\/[^"']+)["']/g)) {
+    const target = toRepoPath(resolve(repoRoot, "site", m[1]!)).replace(/\/$/, "");
+    if (target !== "dist" && !target.startsWith("dist/")) inputs.add(target);
+  }
+  return [...inputs].sort();
+}
+const uncovered = (inputs: string[], globs: string[]) => inputs.filter((input) => !matchesAnyGlob(input, globs));
+
+it("pages.yml paths cover every input of `npm run build` and `npm run site:build`", () => {
+  const pages = readWorkflow(".github/workflows/pages.yml");
+  const inputs = collectSiteBuildInputs();
+  expect(inputs).toEqual(expect.arrayContaining(["scripts/extract-api.mjs", "scripts/lib/site-docs.mjs", "scripts/site-postbuild.mjs", "tsconfig.build.json"]));
+  for (const trigger of [pages.on?.push?.paths, pages.on?.pull_request?.paths]) {
+    expect(uncovered(inputs, trigger ?? []), "add these to pages.yml paths (push and pull_request) and to the expected list above").toEqual([]);
+  }
+  // Seeded drift: dropping scripts/lib/** must be caught.
+  expect(uncovered(inputs, (pages.on?.push?.paths ?? []).filter((p) => p !== "scripts/lib/**"))).toContain("scripts/lib/site-docs.mjs");
+});
+
+it("runs a weekly docs drift check on main that files a deduplicated issue with only the GitHub token", () => {
+  const raw = readRepoFile(".github/workflows/docs-drift.yml");
+  const wf = readWorkflow(".github/workflows/docs-drift.yml");
+  expect(wf.on?.schedule).toEqual([{ cron: "17 6 * * 1" }]);
+  expect(wf.on).toHaveProperty("workflow_dispatch");
+  expect(wf.on?.push).toBeUndefined();
+  expect(wf.on?.pull_request).toBeUndefined();
+  expect(wf.permissions).toEqual({ contents: "read", issues: "write" });
+  expect(wf.concurrency).toEqual({ group: "docs-drift", "cancel-in-progress": false });
+  expect(raw).not.toMatch(/secrets\./);
+  const job = wf.jobs?.drift;
+  expect(job?.if).toBe("github.repository == 'DennisLoska/pelen'");
+  const steps = job?.steps ?? [];
+  const checkout = steps.find((s) => s.uses?.startsWith("actions/checkout@"));
+  expect(checkout?.with).toMatchObject({ ref: "main", "persist-credentials": false });
+  const runs = steps.map((s) => s.run?.trim() ?? "");
+  const idx = (cmd: string) => runs.indexOf(cmd);
+  expect(idx("npm ci")).toBeGreaterThanOrEqual(0);
+  expect(idx("npm run build")).toBeGreaterThan(idx("npm ci"));
+  expect(idx("npm run site:build")).toBeGreaterThan(idx("npm run build"));
+  const check = steps.find((s) => s.id === "check");
+  expect(check?.run?.trim()).toBe("node scripts/docs-check.mjs --json --live > docs-check.json");
+  expect(check?.["continue-on-error"]).toBe(true);
+  const report = steps.find((s) => s.run?.trim() === "node scripts/docs-drift-report.mjs docs-check.json");
+  expect(report?.env).toEqual({ GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" });
+  expect(steps.indexOf(report!)).toBeGreaterThan(steps.indexOf(check!));
 });
