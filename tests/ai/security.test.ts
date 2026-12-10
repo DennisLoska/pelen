@@ -19,6 +19,7 @@ import {
   RoutesExhaustedError,
 } from "../../src/ai/index.js";
 import type { FallbackEvent, RouterEvent, StreamEvent } from "../../src/ai/index.js";
+import { currentRuntime, runtimeChildEnv, scriptRunnerArgs } from "../helpers/runtime.js";
 import { createRecordingFetch, sseData } from "./helpers/fetch.js";
 
 const execFileAsync = promisify(execFile);
@@ -570,7 +571,7 @@ describe("security and redaction regressions", () => {
         throw new Error("unexpected https.request");
       };
 
-      module.syncBuiltinESMExports();
+      module.syncBuiltinESMExports?.();
 
       const sdk = await import(${JSON.stringify(distEntryUrl)});
       const fsKit = await import(${JSON.stringify(distAiFsUrl)});
@@ -611,12 +612,14 @@ describe("security and redaction regressions", () => {
       }));
     `;
 
-    const { stdout } = await execFileAsync(process.execPath, ["--input-type=module", "-e", script], {
-      env: {
-        PATH: process.env.PATH ?? "",
-        HOME: tempDir,
-      },
-      timeout: 15_000,
+    const scriptPath = join(tempDir, "cold-import.mjs");
+    await writeFile(scriptPath, script, "utf8");
+    const runtime = currentRuntime();
+    const { command, args } = scriptRunnerArgs(scriptPath, runtime);
+    const { stdout } = await execFileAsync(command, args, {
+      cwd: process.cwd(),
+      env: { PATH: process.env.PATH ?? "", HOME: tempDir, ...runtimeChildEnv(runtime) },
+      timeout: 30_000,
     });
 
     const parsed = JSON.parse(stdout.trim()) as {

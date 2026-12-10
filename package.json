@@ -129,6 +129,7 @@
     "lint": "eslint .",
     "test": "npm run build && vitest run",
     "test:bun": "npm run build && vitest run --project node",
+    "test:deno": "npm run build && deno run -A npm:vitest run --project node",
     "test:watch": "npm run build && vitest",
     "test:coverage": "npm run build && vitest run --coverage",
     "clean": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\"",
