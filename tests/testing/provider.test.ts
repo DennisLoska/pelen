@@ -50,6 +50,28 @@ describe("scriptedProvider", () => {
     provider.assertConsumed();
   });
 
+  it("falls back to a frozen shallow copy when the request cannot be structured-cloned", async () => {
+    const provider = scriptedProvider("p", [reply.text("ok")]);
+    const controller = new AbortController();
+    const tools = [{ name: "lookup", inputSchema: { type: "object", resolve: () => "not cloneable" } }];
+    expect(() => structuredClone(tools)).toThrow();
+    await createRouter({ providers: [provider] }).complete({ ...ask, tools, signal: controller.signal });
+
+    const [call] = provider.calls;
+    expect(call?.cloned).toBe(false);
+    expect(call?.request).not.toHaveProperty("signal");
+    expect(Object.isFrozen(call?.request)).toBe(true);
+    expect(call?.request.messages).toEqual(ask.messages);
+    expect(call?.request.tools).toBe(tools);
+    provider.assertConsumed();
+  });
+
+  it("rejects duplicate scripted model ids", () => {
+    expect(() =>
+      scriptedProvider("p", [], { models: [scriptedModel("fast", [reply.text("a")]), scriptedModel("fast", [reply.text("b")])] }),
+    ).toThrow(new TypeError('scriptedProvider("p"): models contains duplicate model id "fast"; merge its outcomes into one scriptedModel'));
+  });
+
   it("throws on exhaustion, records the violation, and the Router masks it as internal", async () => {
     const provider = scriptedProvider("p", [reply.text("only")]);
     const router = createRouter({ providers: [provider] });

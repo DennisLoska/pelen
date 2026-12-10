@@ -200,7 +200,8 @@ export function scriptedModel(model: string, script: Script, definition: Partial
  * @param script - Outcome queue or per-call function. @default []
  * @param options - Default model, per-model queues, exhaustion policy and shared provider options.
  * @returns The Scripted Provider.
- * @throws {TypeError} When `id` is empty, the script holds non-outcomes, or `whenExhausted` is unknown.
+ * @throws {TypeError} When `id` is empty, the script holds non-outcomes, `whenExhausted` is unknown, or
+ * `models` repeats a model id.
  * @example
  * ```ts
  * import { createRouter } from "@pelen/kit";
@@ -218,6 +219,13 @@ export function scriptedProvider(id: ProviderId, script: Script = [], options: S
   const { defaultModel: defaultModelOption, models = [], whenExhausted = "throw", ...shared } = options;
   if (whenExhausted !== "throw" && whenExhausted !== "repeat-last") {
     throw new TypeError(`scriptedProvider("${id}"): whenExhausted must be "throw" or "repeat-last"`);
+  }
+  const seenModels = new Set<string>();
+  for (const entry of models) {
+    if (seenModels.has(entry.model)) {
+      throw new TypeError(`scriptedProvider("${id}"): models contains duplicate model id "${entry.model}"; merge its outcomes into one scriptedModel`);
+    }
+    seenModels.add(entry.model);
   }
   const defaultModel = defaultModelOption ?? models[0]?.model ?? DEFAULT_MODEL;
   const providerQueue = new OutcomeQueue(script);
