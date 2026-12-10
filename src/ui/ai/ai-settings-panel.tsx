@@ -13,6 +13,7 @@ import type {
   AiSettingsClient,
   AiSettingsSnapshot,
 } from "../../chat/index.js";
+import { usePelenApi } from "../api/pelen-api.js";
 import { cn } from "../cn.js";
 import { IconAlert } from "../icons.js";
 import { Alert, AlertDescription, AlertTitle } from "../primitives/alert.js";
@@ -44,7 +45,13 @@ export interface AiSettingsPanelProps {
   client?: AiSettingsClient;
   /** AI Settings endpoint URL used when `snapshot` and `client` are omitted. */
   endpoint?: string;
-  /** Custom `fetch` implementation passed to {@link createAiSettings} in endpoint mode. */
+  /**
+   * API Base whose AI Settings endpoint is fetched when `snapshot`, `client` and `endpoint` are omitted.
+   * Without it (and outside a `PelenApiProvider`) the panel renders without fetching.
+   * @default The nearest `PelenApiProvider` apiBase, else none (no fetch)
+   */
+  apiBase?: string;
+  /** Custom `fetch` implementation passed to {@link createAiSettings} in endpoint/API Base mode. */
   fetch?: typeof fetch;
   /** Called when the user saves a Model Override (after the request in client/endpoint mode). */
   onSaveOverride?: (o: AiModelOverride) => void | Promise<void>;
@@ -58,9 +65,27 @@ export interface AiSettingsPanelProps {
 
 /**
  * Lothendil-inspired AI Settings panel displaying the Active AI Model, a {@link ModelPicker},
- * and a {@link ProviderStatusList}. Supports controlled `snapshot` mode and self-managed `endpoint` mode.
+ * and a {@link ProviderStatusList}. Supports controlled `snapshot` mode and self-managed
+ * `client`, `endpoint` or API Base mode. The target precedence is `snapshot` > `client` >
+ * `endpoint` > `apiBase` > the nearest `PelenApiProvider` (Pelen API Context); with none of
+ * them the panel stays inert and never fetches.
+ *
+ * @param props - {@link AiSettingsPanelProps}.
+ * @returns The AI Settings panel element.
+ * @example
+ * ```tsx
+ * import { AiSettingsPanel, PelenApiProvider } from "@pelen/kit/ui";
+ *
+ * // The panel fetches "/api/ai/settings" from the Pelen API Context.
+ * const Settings = () => (
+ *   <PelenApiProvider apiBase="/api">
+ *     <AiSettingsPanel />
+ *   </PelenApiProvider>
+ * );
+ * ```
  */
 export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
+  const api = usePelenApi();
   const [controlledSaving, setControlledSaving] = createSignal(false);
   const [controlledRefreshing, setControlledRefreshing] = createSignal(false);
   const [controlledError, setControlledError] = createSignal<AiSettingsErrorKind | null>(null);
@@ -82,16 +107,21 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
         return ctrl;
       });
     }
+    const fetchFn = props.fetch;
+    const fetchOpt = fetchFn !== undefined ? { fetch: fetchFn } : {};
     const endpoint = props.endpoint;
-    if (endpoint === undefined) {
+    const apiBase = props.apiBase ?? api?.apiBase;
+    const target =
+      endpoint !== undefined
+        ? { endpoint, ...fetchOpt }
+        : apiBase !== undefined
+          ? { apiBase, ...fetchOpt }
+          : undefined;
+    if (target === undefined) {
       return undefined;
     }
-    const fetchFn = props.fetch;
     return untrack(() => {
-      const ctrl = createAiSettings({
-        endpoint,
-        ...(fetchFn !== undefined ? { fetch: fetchFn } : {}),
-      });
+      const ctrl = createAiSettings(target);
       void ctrl.refresh();
       return ctrl;
     });

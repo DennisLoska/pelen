@@ -146,6 +146,7 @@ exports[`UI public API > exports the documented component and helper surface 1`]
   "MobileTopbar",
   "ModelPicker",
   "PageHeader",
+  "PelenApiProvider",
   "Popover",
   "PopoverContent",
   "PopoverTrigger",
@@ -201,7 +202,9 @@ exports[`UI public API > exports the documented component and helper surface 1`]
   "formatCooldownTime",
   "formatElapsed",
   "isNavItemActive",
+  "pelenEndpoints",
   "safeHref",
   "toast",
+  "usePelenApi",
 ]
 `;

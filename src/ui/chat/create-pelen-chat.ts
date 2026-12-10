@@ -4,6 +4,7 @@ import {
   initialChatState,
   messageText,
   reduceChat,
+  sseTransport,
   streamChat,
   type ChatAction,
   type ChatAttachmentRef,
@@ -14,11 +15,21 @@ import {
   type ChatTransport,
   type UiMessage,
 } from "../../chat/index.js";
+import { usePelenApi } from "../api/pelen-api.js";
 
 /** Options for {@link createPelenChat}. */
 export interface CreatePelenChatOptions {
-  /** Chat Transport used to stream assistant replies (e.g. `sseTransport` or `scriptedTransport`). */
-  transport: ChatTransport;
+  /**
+   * Chat Transport used to stream assistant replies (e.g. `sseTransport` or `scriptedTransport`).
+   * Takes precedence over `apiBase` and the Pelen API Context.
+   * @default sseTransport({ apiBase })
+   */
+  transport?: ChatTransport;
+  /**
+   * API Base for the default `sseTransport` (ignored when `transport` is given).
+   * @default The nearest `PelenApiProvider` apiBase, else `"/api"`
+   */
+  apiBase?: string;
   /** Chat Session to continue; adopted from the first `session` event when omitted. */
   sessionId?: string;
   /** Messages to seed the conversation with. */
@@ -94,8 +105,33 @@ function defaultIdFactory(): string {
  * Creates a reactive chat controller backed by a Solid store and the pure
  * `reduceChat` reducer from `pelen/chat`. Must be called inside a reactive
  * owner (component or `createRoot`) for disposal to abort in-flight streams.
+ *
+ * Without a `transport`, it streams over `sseTransport` to the API Base from
+ * `opts.apiBase`, else the nearest `PelenApiProvider` (Pelen API Context), else `"/api"`.
+ * The context is read once at creation.
+ *
+ * @param opts - {@link CreatePelenChatOptions}.
+ * @default {}
+ * @returns The reactive {@link PelenChat} controller.
+ * @throws {TypeError} When the resolved API Base contains `?` or `#` (default transport only).
+ * @example
+ * ```tsx
+ * import { createPelenChat, PelenApiProvider } from "@pelen/kit/ui";
+ *
+ * const Chat = () => {
+ *   const chat = createPelenChat(); // POSTs to "/v1/chat" below the provider
+ *   return <button onClick={() => void chat.send("Hello")}>Send</button>;
+ * };
+ * const App = () => (
+ *   <PelenApiProvider apiBase="/v1">
+ *     <Chat />
+ *   </PelenApiProvider>
+ * );
+ * ```
  */
-export function createPelenChat(opts: CreatePelenChatOptions): PelenChat {
+export function createPelenChat(opts: CreatePelenChatOptions = {}): PelenChat {
+  const transport =
+    opts.transport ?? sseTransport({ apiBase: opts.apiBase ?? usePelenApi()?.apiBase ?? "/api" });
   const idFactory = opts.idFactory ?? defaultIdFactory;
   const [state, setState] = createStore<ChatState>(
     initialChatState({
@@ -144,7 +180,7 @@ export function createPelenChat(opts: CreatePelenChatOptions): PelenChat {
     const controller = new AbortController();
     active = controller;
     const { signal } = controller;
-    const iterator = streamChat(req, { transport: opts.transport, signal })[Symbol.asyncIterator]();
+    const iterator = streamChat(req, { transport, signal })[Symbol.asyncIterator]();
 
     // Resolves with the next event, or `null` once aborted, so stop()/reset()/
     // disposal settle `send()` promptly even when a transport ignores the

@@ -1,4 +1,12 @@
 export { cn, type ClassValue } from "./cn.js";
+export {
+  PelenApiProvider,
+  pelenEndpoints,
+  usePelenApi,
+  type PelenApiContextValue,
+  type PelenApiProviderProps,
+  type PelenEndpoints,
+} from "./api/pelen-api.js";
 export * from "./icons.js";
 export { createTheme, type ThemeController } from "./theme/create-theme.js";
 export {
