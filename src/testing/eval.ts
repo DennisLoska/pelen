@@ -1,7 +1,7 @@
 import { PelenError } from "../ai/errors.js";
 import { cancellable, checkDeadline, requestDeadline } from "../ai/router/deadline.js";
 import type { Deadline } from "../ai/router/deadline.js";
-import { extractJson } from "../ai/structured/json.js";
+import { MODES, validateOutput } from "../ai/structured/structured.js";
 import type { Completion, CompletionRequest, Route, StructuredCompletion, StructuredMode, StructuredRequest } from "../ai/types.js";
 import type { EvalJudgeRouter, EvalScorerContext, EvalScorerFn } from "../eval/server/scorers/types.js";
 import type { EvalScorerResult } from "../eval/types.js";
@@ -150,36 +150,10 @@ export interface ScriptedJudge extends EvalJudgeRouter {
   readonly remaining: number;
 }
 
-const MODES: readonly StructuredMode[] = ["json_schema", "json_object", "prompt"];
-
 /** A Router `Deadline` with no time limit: it follows only the caller's signal and arms no timer. */
 function signalDeadline(signal: AbortSignal | undefined): Deadline {
   const followed = signal ?? new AbortController().signal;
   return { signal: followed, remainingMs: () => (followed.aborted ? 0 : Infinity), dispose: () => undefined };
-}
-
-/** Mirrors the Router's structured-output validation, re-checking the deadline around every step. */
-async function validateOutput<T>(schema: StructuredRequest<T>["schema"], text: string, route: Route, deadline: Deadline, callerSignal?: AbortSignal): Promise<T> {
-  checkDeadline(deadline, callerSignal, route);
-  let parsed: unknown;
-  try {
-    parsed = extractJson(text);
-  } catch {
-    checkDeadline(deadline, callerSignal, route);
-    throw new PelenError("invalid_output", { route });
-  }
-  checkDeadline(deadline, callerSignal, route);
-  try {
-    const value = await cancellable(async () => {
-      checkDeadline(deadline, callerSignal, route);
-      return await schema.validate(parsed);
-    }, deadline.signal);
-    checkDeadline(deadline, callerSignal, route);
-    return value;
-  } catch {
-    checkDeadline(deadline, callerSignal, route);
-    throw new PelenError("invalid_output", { route });
-  }
 }
 
 /**
