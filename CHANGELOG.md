@@ -10,12 +10,12 @@ All notable changes to `@pelen/kit` are documented here. Releases are published 
 
 | Before | After |
 | --- | --- |
-| `fileCooldownStore` from `@pelen/kit/ai` | `fileCooldownStore` from `@pelen/kit/ai/fs` |
-| `loadPromptFile`, `loadPromptDir` from `@pelen/kit/ai` | same names from `@pelen/kit/ai/fs` |
-| `opencodeGo({ authFile })` or the implicit `~/.local/share/opencode/auth.json` lookup | `opencodeGo({ credentialSource: openCodeAuthFile({ path }) })`, `openCodeAuthFile` from `@pelen/kit/ai/fs` |
-| `fileEvalStore` from `@pelen/kit/eval/server` | `fileEvalStore` from `@pelen/kit/eval/fs` |
-| `createNativeSystemProbe` (and native probe types) from `@pelen/kit/system/server` | same names from `@pelen/kit/system/native` |
-| `createSystemSampler()` without a `probe` | `createNativeSystemSampler()` from `@pelen/kit/system/native`, or `createSystemSampler({ probe })` |
+| `fileCooldownStore`, type `FileCooldownStoreOptions` from `@pelen/kit/ai` | same names from `@pelen/kit/ai/fs` |
+| `loadPromptFile`, `loadPromptDir`, type `LoadPromptFileOptions` from `@pelen/kit/ai` | same names from `@pelen/kit/ai/fs` |
+| `opencodeGo({ authFile })` or the implicit `~/.local/share/opencode/auth.json` lookup | `opencodeGo({ credentialSource: openCodeAuthFile({ path }) })`; `openCodeAuthFile` and type `OpenCodeAuthFileOptions` (new) from `@pelen/kit/ai/fs` |
+| `fileEvalStore`, type `FileEvalStoreOptions` from `@pelen/kit/eval/server` | same names from `@pelen/kit/eval/fs` |
+| `createNativeSystemProbe`, types `NativeSystemProbeDeps`, `ExecFileLike`, `ExecFileOptions`, `ExecFileResult`, `StatFsResult` from `@pelen/kit/system/server` | same names from `@pelen/kit/system/native` |
+| `createSystemSampler()` without a `probe` | `createNativeSystemSampler()` (options type `CreateNativeSystemSamplerOptions`, new) from `@pelen/kit/system/native`, or `createSystemSampler({ probe })` |
 
 - The core never reads files implicitly: OpenCode Go's `auth.json` fallback is now opt-in via `credentialSource: openCodeAuthFile()`. Passing `authFile` is a type error (`never`) and is rejected at runtime with a migration message.
 - `createSystemSampler` in `@pelen/kit/system/server` requires an explicit `probe`.
@@ -27,7 +27,7 @@ All notable changes to `@pelen/kit` are documented here. Releases are published 
 - Env Source: `readEnv(name, env)`, the `EnvSource` type, `RouterConfig.env`, `pelen().env(env)` and per-provider `env`. An Env Source is a record (`process.env`, `Bun.env`, Workers bindings), an object with `.get(name)` (`Deno.env`, a `Map`) or a lookup function. Without one, pelen reads `Deno.env`, then `process.env`, then `Bun.env`.
 - Credential Source: lazy per-provider `credentialSource` (`CredentialSource`, `CredentialSourceContext`), consulted at request time after `apiKey` and the Env Source; `openCodeAuthFile()` in `@pelen/kit/ai/fs`.
 - `PelenError.hint`: missing-key `auth` errors name the checked sources (never secret values), such as `--allow-env=OPENAI_API_KEY` on Deno.
-- `createNativeSystemSampler` in `@pelen/kit/system/native`.
+- `createNativeSystemSampler` and `CreateNativeSystemSamplerOptions` in `@pelen/kit/system/native`.
 - Runtimes docs page at https://pelen.dev/runtimes with a manifest-checked runtime matrix and per-Runtime server examples.
 
 ### Runtime support

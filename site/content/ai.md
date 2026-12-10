@@ -25,17 +25,27 @@ Credentials are read from the server environment (`OPENAI_API_KEY`, `ANTHROPIC_A
 Each provider resolves its key from an explicit `apiKey`, then the Env Source, then an optional Credential Source. Without an explicit `env`, pelen reads `Deno.env`, then `process.env`, then `Bun.env`. An Env Source is a record (`process.env`, `Bun.env`, Workers bindings), an object with `.get(name)` (`Deno.env`, a `Map`), or a lookup function. Where there is no process environment, such as Cloudflare Workers, pass the bindings explicitly:
 
 ```ts
-import { openai, pelen, readEnv } from "@pelen/kit/ai";
+import { memoryCooldownStore, openai, pelen, readEnv, type Router } from "@pelen/kit/ai";
+
+// Module scope: requests served by this isolate share one router and its cooldowns.
+const cooldowns = memoryCooldownStore();
+const routers = new WeakMap<object, Router>();
 
 export default {
   async fetch(request: Request, env: Record<string, unknown>): Promise<Response> {
     if (readEnv("OPENAI_API_KEY", env) === undefined) return new Response("Not configured", { status: 503 });
-    const router = pelen({ env, providers: [openai({ defaultModel: "gpt-4o-mini" })] });
+    let router = routers.get(env);
+    if (router === undefined) {
+      router = pelen({ env, cooldowns, providers: [openai({ defaultModel: "gpt-4o-mini" })] });
+      routers.set(env, router);
+    }
     const completion = await router.complete({ messages: [{ role: "user", content: await request.text() }] });
     return Response.json({ text: completion.text });
   },
 };
 ```
+
+Build the router once per `env`, not per request: a router built inside `fetch` starts with an empty in-memory cooldown store, so a rate-limited provider is retried on the next request. Memory is per isolate; pass a KV- or D1-backed `CooldownStore` to share cooldowns across isolates.
 
 A Credential Source is a lazy `credentialSource` hook called at request time when neither `apiKey` nor the Env Source supplies a key. On Node, Bun and Deno, read OpenCode's `auth.json` with `openCodeAuthFile()` from `@pelen/kit/ai/fs`:
 
