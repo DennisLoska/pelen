@@ -19,7 +19,7 @@ npm install @pelen/kit
 npm install zod @trpc/client @trpc/server
 ```
 
-`@pelen/kit/chat` is isomorphic with zero dependencies. `@pelen/kit/chat/server` runs on Node or Bun with zero UI or RPC dependencies.
+`@pelen/kit/chat` is isomorphic with zero dependencies. `@pelen/kit/chat/server` runs on Node, Bun, Deno, Cloudflare Workers and Vercel Edge with zero UI or RPC dependencies (Web-standard APIs only; no `nodejs_compat` flag). Serve handlers with `Bun.serve({ idleTimeout: 30, fetch: handleChat })` (Bun's 10 s default idle timeout is shorter than the 15 s chat heartbeat), `Deno.serve(handleChat)`, or a Workers `fetch` export; on Workers build the router with `pelen({ env, providers })` once per `env`, not per request.
 
 ## Core API
 
@@ -167,6 +167,7 @@ export const handleAiSettings = createAiSettingsHandler<AuthPrincipal>({
 - Use `onError` for server-side observability; client responses are sanitized via `toChatError` / `SAFE_CHAT_ERROR_MESSAGES`.
 - Pass `route: (ctx) => getOverride(ctx)` to connect saved AI Settings overrides to chat turns, and read snapshot `effectiveStatus` for the active or pinned route's quota scope.
 - Keep `maxToolSteps` bounded so tool loops terminate cleanly with `finishReason: "tool_limit"`.
+- On Cloudflare Workers / Vercel Edge, keep `memorySessionStore()` at module scope for demos and use a durable `ChatSessionStore` (KV, D1, Durable Objects) in production; never import Host Entry Points (`@pelen/kit/ai/fs`) there.
 
 ## Anti-patterns
 

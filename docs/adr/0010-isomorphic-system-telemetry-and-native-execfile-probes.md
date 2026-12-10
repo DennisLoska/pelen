@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted. **Amended by ADR-0014:** the native probe lives in the Host Entry Point `@pelen/kit/system/native` (with `createNativeSystemSampler`); `@pelen/kit/system/server` is Web-standard and `createSystemSampler` requires an explicit `probe`.
 
 ## Context
 

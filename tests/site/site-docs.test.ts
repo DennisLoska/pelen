@@ -268,15 +268,16 @@ describe("site docs", () => {
     }
   });
 
-  it("accurately describes Fetch-standard handlers and Node runtime requirements in chat docs", () => {
+  it("accurately describes Fetch-standard handlers and runtime support in chat docs", () => {
     const chatDoc = readFileSync(resolve(repoRoot, "site/content/chat.md"), "utf8");
     expect(chatDoc).toContain("Request");
     expect(chatDoc).toContain("Response");
     expect(chatDoc).toContain("ReadableStream");
     expect(chatDoc).toContain("Node 22+");
-    expect(chatDoc).toContain("nodejs_compat");
+    expect(chatDoc).not.toContain("nodejs_compat");
     expect(chatDoc).toContain("CooldownStore");
-    expect(chatDoc).toContain("fileCooldownStore");
+    expect(chatDoc).toContain("@pelen/kit/ai/fs");
+    expect(chatDoc).toContain("/runtimes");
     expect(chatDoc).toMatch(
       /`createChatHandler` and `createAiSettingsHandler` return Fetch-standard `\((?:req|request): Request\) => Promise<Response>`/,
     );

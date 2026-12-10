@@ -23,7 +23,7 @@ For `<EvalLab>` in SolidJS apps, also install the optional UI peers (`solid-js`,
 
 ## Core API
 
-### Three Host Integration Seams (`@pelen/kit/eval/server`)
+### Three Host Integration Seams (`@pelen/kit/eval/server`, any Runtime)
 
 1. **`EvalStore`** — Database-agnostic persistence for datasets, cases, scorers, runs, case results, baselines, and human reviews. Ships with `memoryEvalStore()` and `fileEvalStore({ dir })` from `@pelen/kit/eval/fs` (Node, Bun, Deno).
 2. **`EvalTarget`** — Invoked once per `EvalCase` to produce an `EvalTargetOutput` (`text`, `json`, `artifacts`, `toolCalls`, `latencyMs`, `inputTokens`, `outputTokens`, `costUsd`). Built-in helpers: `createFunctionTarget`, `createPassthroughTarget`, `createRouterPromptTarget`, `createStructuredTarget`, `createHttpTarget`.

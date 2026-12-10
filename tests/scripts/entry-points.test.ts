@@ -102,4 +102,19 @@ describe("Entry Point Manifest", () => {
       expect(config.exclude, host.srcDir).toContain(`src/${host.srcDir}/**`);
     }
   });
+
+  it("keeps AGENTS.md and CHANGELOG.md in sync with the manifest", () => {
+    const agents = readFileSync(resolve(root, "AGENTS.md"), "utf8");
+    expect(agents).toContain("16 Entry Points");
+    for (const entry of ENTRY_POINTS) {
+      expect(agents, publicSpecifier(entry)).toContain(publicSpecifier(entry));
+    }
+
+    const changelog = readFileSync(resolve(root, "CHANGELOG.md"), "utf8");
+    expect(changelog).toContain("## Unreleased");
+    expect(changelog).toContain("@pelen/kit/ai/fs");
+    expect(changelog).toContain("@pelen/kit/eval/fs");
+    expect(changelog).toContain("@pelen/kit/system/native");
+    expect(changelog).toContain("openCodeAuthFile");
+  });
 });

@@ -168,7 +168,7 @@ _Considered_: Entry registry, export map metadata.
 
 ### Env Source
 
-A record or lookup function the Router and providers read environment variables from (`process.env`, `Bun.env`, `(name) => Deno.env.get(name)`, Cloudflare Workers `env` bindings); when omitted, the runtime's environment is detected.
+A record, an object with a `.get(name)` method, or a lookup function the Router and providers read environment variables from (`process.env`, `Bun.env`, Cloudflare Workers `env` bindings, `Deno.env`, a `Map`, or `(name) => Deno.env.get(name)`); when omitted, the runtime's environment is detected (`Deno.env`, then `process.env`, then `Bun.env`).
 
 _Considered_: Env provider, config source, secrets map.
 

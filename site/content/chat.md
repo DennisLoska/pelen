@@ -21,7 +21,7 @@ Requests are `POST`ed as JSON (`{ sessionId?, message: { content, attachments? }
 
 ## Server: `createChatHandler`
 
-`createChatHandler` and `createAiSettingsHandler` return Fetch-standard `(req: Request) => Promise<Response>` handlers (for Node 22+ via Hono or any Fetch adapter, Bun, and Next.js route handlers), whereas `createSSEResponse` returns a Fetch `Response` directly, streaming SSE events via a `ReadableStream`. Because `@pelen/kit/chat/server` integrates with `@pelen/kit/ai`—which relies on Node.js built-ins such as `node:crypto` and `node:fs`—`@pelen/kit/chat/server` targets Node 22+ and Bun; edge and Workers runtimes require Node.js compatibility enabled (for example, `nodejs_compat`) together with `memoryCooldownStore` or a custom `CooldownStore` instead of `fileCooldownStore`.
+`createChatHandler` and `createAiSettingsHandler` return Fetch-standard `(req: Request) => Promise<Response>` handlers, whereas `createSSEResponse` returns a Fetch `Response` directly, streaming SSE events via a `ReadableStream`. They run on every supported Runtime (Node 22+ via Hono or any Fetch adapter, Bun, Deno, Cloudflare Workers, Vercel Edge and Next.js route handlers; see [Runtimes](/runtimes)) with no compatibility flags. Persist cooldowns with `memoryCooldownStore` or a custom `CooldownStore`; the file-backed `fileCooldownStore` comes from the Host Entry Point `@pelen/kit/ai/fs` on Node, Bun and Deno. On Bun, pass `idleTimeout: 30` to `Bun.serve` so its 10-second default does not cut the stream between 15-second heartbeats.
 
 ```ts
 import { openai, pelen } from "@pelen/kit/ai";

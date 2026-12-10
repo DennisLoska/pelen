@@ -535,10 +535,13 @@ describe("release and documentation workflows", () => {
       "@pelen/kit/themes/tailwind.css",
       "@pelen/kit/chat",
       "@pelen/kit/chat/server",
+      "@pelen/kit/ai/fs",
       "@pelen/kit/system",
       "@pelen/kit/system/server",
+      "@pelen/kit/system/native",
       "@pelen/kit/eval",
       "@pelen/kit/eval/server",
+      "@pelen/kit/eval/fs",
       "@pelen/kit/rpc",
       "@pelen/kit/rpc/server",
       "@pelen/kit/ui",
@@ -557,8 +560,11 @@ describe("release and documentation workflows", () => {
       "https://pelen.dev",
       "authorize",
       "createHonoChatRoute(chatOptions)",
-      "nodejs_compat",
+      "https://pelen.dev/runtimes",
+      "CHANGELOG.md",
     ]);
+    expect(readme).not.toContain("nodejs_compat");
+    expect(readme).toContain("16 TypeScript/ESM Entry Points");
     expect(readme).not.toContain("dennisloska.github.io");
     expect(readme).not.toMatch(new RegExp(String.fromCharCode(107, 101, 114, 102), "i"));
 

@@ -1,6 +1,6 @@
 # AI router
 
-`@pelen/kit/ai` (also exported from the root `@pelen/kit` Entry Point) is a quota-aware LLM router for Node and Bun. It routes each request along a fallback ladder of providers, puts rate-limited providers into cooldown, retries on the next eligible route, and exposes one API for completions, streaming, and structured output. Its only runtime dependency is `openai`.
+`@pelen/kit/ai` (also exported from the root `@pelen/kit` Entry Point) is a quota-aware LLM router for every Runtime (Node, Bun, Deno, Cloudflare Workers, Vercel Edge). It routes each request along a fallback ladder of providers, puts rate-limited providers into cooldown, retries on the next eligible route, and exposes one API for completions, streaming, and structured output. Its only runtime dependency is `openai`, and it uses only Web-standard APIs; filesystem features live in the Host Entry Point `@pelen/kit/ai/fs` (Node, Bun, Deno).
 
 ## Quickstart
 
@@ -20,6 +20,36 @@ const completion = await router.complete({
 
 Credentials are read from the server environment (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, and the OpenCode Go variables). Build one router and share it across requests so cooldown state stays consistent.
 
+## Environment
+
+Each provider resolves its key from an explicit `apiKey`, then the Env Source, then an optional Credential Source. Without an explicit `env`, pelen reads `Deno.env`, then `process.env`, then `Bun.env`. An Env Source is a record (`process.env`, `Bun.env`, Workers bindings), an object with `.get(name)` (`Deno.env`, a `Map`), or a lookup function. Where there is no process environment, such as Cloudflare Workers, pass the bindings explicitly:
+
+```ts
+import { openai, pelen, readEnv } from "@pelen/kit/ai";
+
+export default {
+  async fetch(request: Request, env: Record<string, unknown>): Promise<Response> {
+    if (readEnv("OPENAI_API_KEY", env) === undefined) return new Response("Not configured", { status: 503 });
+    const router = pelen({ env, providers: [openai({ defaultModel: "gpt-4o-mini" })] });
+    const completion = await router.complete({ messages: [{ role: "user", content: await request.text() }] });
+    return Response.json({ text: completion.text });
+  },
+};
+```
+
+A Credential Source is a lazy `credentialSource` hook called at request time when neither `apiKey` nor the Env Source supplies a key. On Node, Bun and Deno, read OpenCode's `auth.json` with `openCodeAuthFile()` from `@pelen/kit/ai/fs`:
+
+```ts
+import { opencodeGo, pelen } from "@pelen/kit/ai";
+import { openCodeAuthFile } from "@pelen/kit/ai/fs";
+
+const router = pelen()
+  .use(opencodeGo({ defaultModel: "glm-5", credentialSource: openCodeAuthFile() }))
+  .build();
+```
+
+When a pinned request finds no key, it fails with an `auth` `PelenError` whose `hint` names the sources it checked, never their values. See [Runtimes](/runtimes) for per-Runtime servers and Deno permissions.
+
 ## Providers
 
 | Factory | Provider |
@@ -38,14 +68,15 @@ Restrict user-selectable models with each provider's `allow` list. A request for
 `.fallback(...)` sets the ladder order. When a provider returns a rate limit or quota error, the router records a cooldown and moves to the next route. Cooldowns live in a `CooldownStore`:
 
 - `memoryCooldownStore()`: in-process, for serverless functions and tests.
-- `fileCooldownStore({ path?, lockTimeoutMs? })`: an atomic, lock-guarded JSON file under `$XDG_CACHE_HOME/pelen/cooldowns.json` (or `~/.cache/pelen/cooldowns.json`).
+- `fileCooldownStore({ path?, lockTimeoutMs? })` (from `@pelen/kit/ai/fs`, Node/Bun/Deno): an atomic, lock-guarded JSON file under `$XDG_CACHE_HOME/pelen/cooldowns.json` (or `~/.cache/pelen/cooldowns.json`).
 - Your own store: implement `{ get, set, list }` against Redis, SQLite, Postgres, or anything else.
 
 ```ts
-import { fileCooldownStore, opencodeGo, openai, pelen } from "@pelen/kit/ai";
+import { opencodeGo, openai, pelen } from "@pelen/kit/ai";
+import { fileCooldownStore, openCodeAuthFile } from "@pelen/kit/ai/fs";
 
 const router = pelen()
-  .use(opencodeGo({ defaultModel: "glm-5" }))
+  .use(opencodeGo({ defaultModel: "glm-5", credentialSource: openCodeAuthFile() }))
   .use(openai({ defaultModel: "gpt-4o-mini" }))
   .fallback("opencode-go", "openai")
   .cooldowns(fileCooldownStore())

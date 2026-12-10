@@ -4,7 +4,7 @@ Install `@pelen/kit`, add the stylesheets, and render your first themed componen
 
 ## Install
 
-`@pelen/kit` ships as a single package. Server-only and non-Solid apps need nothing else: `openai` is the only runtime dependency.
+`@pelen/kit` ships as a single package. Server-only and non-Solid apps need nothing else: `openai` is the only runtime dependency. Runs on Node 22+, Bun, Deno, Cloudflare Workers and Vercel Edge ([Runtimes](/runtimes)).
 
 ```bash
 npm install @pelen/kit
@@ -112,9 +112,9 @@ export function App() {
 }
 ```
 
-## Server only (Node or Bun)
+## Server only (Node, Bun, Deno, Workers)
 
-The router and chat server never import SolidJS, so they work in any backend:
+The router and chat server never import SolidJS and use only Web-standard APIs, so they work in any backend:
 
 ```ts
 import { anthropic, openai, pelen } from "@pelen/kit/ai";
@@ -129,7 +129,7 @@ const router = pelen()
 export const handleChat = createChatHandler({ router, store: memorySessionStore() });
 ```
 
-Keys come from `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` in the server environment. Never ship them to the browser.
+Keys come from `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` in the server environment (on Cloudflare Workers, pass bindings with `pelen({ env, providers })`). Never ship them to the browser. Serve it with `Bun.serve({ idleTimeout: 30, fetch: handleChat })` (keep Bun's idle timeout above the 15-second chat heartbeat), `Deno.serve(handleChat)`, or a Workers `fetch` export; see [Runtimes](/runtimes).
 
 ## React, plain CSS, or server-rendered HTML
 

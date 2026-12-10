@@ -11,7 +11,7 @@
 ## Features
 
 - **LLM router** (`@pelen/kit/ai`): fallback ladders across OpenAI, Anthropic, and OpenCode Go with quota-aware cooldowns, usage ledgers, tools, prompt templates, and agents.
-- **Streaming chat** (`@pelen/kit/chat`, `@pelen/kit/chat/server`): an SSE chat protocol, a pure reducer for clients, and a Fetch-standard handler for Node.js, Bun, and Hono.
+- **Streaming chat** (`@pelen/kit/chat`, `@pelen/kit/chat/server`): an SSE chat protocol, a pure reducer for clients, and a Fetch-standard handler for every Runtime (Node, Bun, Deno, Cloudflare Workers, Vercel Edge) plus Hono.
 - **Themes** (`@pelen/kit/themes`): 18 palettes as plain CSS custom properties, a Tailwind v4 bridge, and a flash-free theme runtime. Works without any JavaScript framework.
 - **SolidJS UI** (`@pelen/kit/ui`): accessible Kobalte-based primitives, `<AppShell>`, a floating chat launcher with a resizable sidebar, AI Settings, and `<EvalLab>`.
 - **Evaluation** (`@pelen/kit/eval`): datasets, deterministic and LLM/VLM scorers, a concurrent run engine, confidence intervals, and baseline comparison.
@@ -20,6 +20,8 @@
 - **Agent skills** (`@pelen/kit/skills`): skills that teach coding agents to install and compose pelen correctly.
 
 `openai` is the only hard dependency. UI and RPC peers are optional, so server-only, React, and plain-CSS apps never pull in SolidJS, tRPC, or Zod. See [Entry Points](#entry-points) for the full list of subpaths.
+
+Every Entry Point except the three Host Entry Points runs on Node, Bun, Deno, Cloudflare Workers and Vercel Edge; see [Runtimes](https://pelen.dev/runtimes). Upgrading from 0.1? See [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -47,24 +49,19 @@ If you use the tRPC v11 + Zod v4 RPC layer (`@pelen/kit/rpc`, `@pelen/kit/rpc/se
 npm install zod@^4 @trpc/server@^11 @trpc/client@^11
 ```
 
-Server-only (Node/Bun), React, and plain CSS consumers do **not** need `solid-js` or `@kobalte/core`, and non-RPC consumers do **not** need `zod` or `@trpc/*`.
+Server-only (Node, Bun, Deno, Workers, Vercel Edge), React, and plain CSS consumers do **not** need `solid-js` or `@kobalte/core`, and non-RPC consumers do **not** need `zod` or `@trpc/*`.
 
 ---
 
 ## Quick Start
 
-### Server-Only (Node.js / Bun)
+### Server-Only (Node.js / Bun / Deno)
 
 Compose providers with a fallback Ladder and expose a Fetch-standard streaming chat endpoint:
 
 ```ts
-import {
-  anthropic,
-  fileCooldownStore,
-  openai,
-  opencodeGo,
-  pelen,
-} from "@pelen/kit/ai";
+import { anthropic, openai, opencodeGo, pelen } from "@pelen/kit/ai";
+import { fileCooldownStore, openCodeAuthFile } from "@pelen/kit/ai/fs";
 import {
   createChatHandler,
   createHonoChatRoute,
@@ -72,7 +69,7 @@ import {
 } from "@pelen/kit/chat/server";
 
 const router = pelen()
-  .use(opencodeGo({ defaultModel: "gpt-6-luna" }))
+  .use(opencodeGo({ defaultModel: "gpt-6-luna", credentialSource: openCodeAuthFile() }))
   .use(openai({ defaultModel: "gpt-6.2-sol" }))
   .use(anthropic({ defaultModel: "claude-sonnet-5-5" }))
   .fallback("opencode-go", "openai", "anthropic")
@@ -102,7 +99,37 @@ export const handleChat = createChatHandler(chatOptions);
 
 > **Production auth note:** Leaving `authorize` unset is only appropriate for local development. Production deployments **must** supply `authorize` to authenticate callers and isolate chat sessions by principal (using `memorySessionStore({ principal: (ctx) => ctx.userId })` for a single process or a database-backed `ChatSessionStore` for multi-instance deployments).
 
-`createChatHandler` returns a Fetch-standard `(req: Request) => Promise<Response>` for Node.js 22+ and Bun (`Bun.serve`), or pass the same `chatOptions` directly to Hono via `app.post("/api/chat", createHonoChatRoute(chatOptions))`. Edge runtimes such as Cloudflare Workers require Node.js compatibility (`nodejs_compat`, because `@pelen/kit/ai` uses Node built-ins) and an in-memory (`memoryCooldownStore()`) or custom `CooldownStore` instead of `fileCooldownStore()`.
+`createChatHandler` returns a Fetch-standard `(req: Request) => Promise<Response>` for Node.js 22+, Bun (`Bun.serve({ idleTimeout: 30, fetch: handleChat })`: keep `idleTimeout` above the 15 s chat heartbeat, Bun's default is 10 s), Deno (`Deno.serve(handleChat)`), Cloudflare Workers and Vercel Edge, or pass the same `chatOptions` directly to Hono via `app.post("/api/chat", createHonoChatRoute(chatOptions))`. `fileCooldownStore()` and `openCodeAuthFile()` come from the Host Entry Point `@pelen/kit/ai/fs` (Node, Bun, Deno).
+
+### Runtimes
+
+Every `web` Entry Point uses only Web-standard APIs (`fetch`, Web Streams, `crypto.randomUUID`), so the same imports run on Node, Bun, Deno, Cloudflare Workers and Vercel Edge. Filesystem, OS and subprocess features live in three Host Entry Points (`@pelen/kit/ai/fs`, `@pelen/kit/eval/fs`, `@pelen/kit/system/native`) for Node, Bun and Deno; never import them from edge bundles.
+
+On Cloudflare Workers, pass bindings with `pelen({ env, providers })` and use `memoryCooldownStore()` or a custom `CooldownStore`; `fileCooldownStore()` lives in `@pelen/kit/ai/fs` for Node, Bun and Deno:
+
+```ts
+import { memoryCooldownStore, openai, pelen } from "@pelen/kit/ai";
+import { createChatHandler, memorySessionStore, type ChatHandler } from "@pelen/kit/chat/server";
+
+// Module scope: build once per `env`, not per request (production needs a durable ChatSessionStore).
+const store = memorySessionStore();
+const cooldowns = memoryCooldownStore();
+const handlers = new WeakMap<object, ChatHandler>();
+
+export default {
+  fetch(request: Request, env: Record<string, unknown>): Promise<Response> {
+    let handleChat = handlers.get(env);
+    if (handleChat === undefined) {
+      const router = pelen({ env, cooldowns, providers: [openai({ defaultModel: "gpt-6.2-sol" })] });
+      handleChat = createChatHandler({ router, store });
+      handlers.set(env, handleChat);
+    }
+    return handleChat(request);
+  },
+};
+```
+
+Keys resolve from an explicit `apiKey`, then the Env Source (`env`, or `Deno.env` / `process.env` / `Bun.env`), then an optional `credentialSource`. See [Runtimes](https://pelen.dev/runtimes) for the runtime matrix, Deno permissions, per-Runtime servers and the 0.1 migration table.
 
 ### SolidJS + Tailwind v4
 
@@ -240,20 +267,23 @@ Downloadable single-file skills and a combined `pelen-skills.md` bundle are also
 
 ## Entry Points
 
-`@pelen/kit` publishes 13 TypeScript/ESM Entry Points (plus 3 CSS subpaths):
+`@pelen/kit` publishes 16 TypeScript/ESM Entry Points (plus 3 CSS subpaths). 13 are `web` (every Runtime); the 3 Host Entry Points need Node, Bun or Deno:
 
 | Specifier | Purpose | Peer Requirements |
 | --- | --- | --- |
-| `@pelen/kit` / `@pelen/kit/ai` | Quota-aware LLM router (`pelen()`, `createRouter`, providers, cooldown stores, usage ledgers, tools/prompts/agents, errors) | None (`openai` is the sole hard dependency) |
+| `@pelen/kit` / `@pelen/kit/ai` | Quota-aware LLM router (`pelen()`, `createRouter`, providers, `memoryCooldownStore`, usage ledgers, tools/prompts/agents, errors, `readEnv` / Env Source / Credential Source) | None (`openai` is the sole hard dependency) |
+| `@pelen/kit/ai/fs` | Host (Node/Bun/Deno, `fs`): `fileCooldownStore`, `loadPromptFile`, `loadPromptDir`, `openCodeAuthFile` | None |
 | `@pelen/kit/themes` | Palette definitions (`THEMES`, `PALETTES`, `--syn-*` syntax tokens), theme runtime (`initTheme`, `setTheme`, `getTheme`), and `THEME_INLINE_SCRIPT` | None |
 | `@pelen/kit/themes/themes.css` | Standalone CSS custom properties (semantic, chart, and `--syn-*` syntax tokens) for 18 built-in themes: 3 core (`tokyo-night`, `rose-pine`, `light`), 10 Omarchy (`catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `catppuccin-latte`, `flexoki-light`), and 5 editorial (`gallery`, `white-cube`, `atelier`, `parchment`, `obsidian`) | None |
 | `@pelen/kit/themes/tailwind.css` | Tailwind v4 `@theme inline` bridge mapping Semantic Tokens, Chart Tokens, and `--syn-*` syntax tokens | Tailwind CSS v4 |
 | `@pelen/kit/chat` | Isomorphic Chat Protocol (`x-pelen-chat: 1`), SSE codec, pure `reduceChat` reducer, `sseTransport`, `scriptedTransport` | None |
-| `@pelen/kit/chat/server` | Fetch-standard `createChatHandler`, `createChatSessionsHandler`, `createAiSettingsHandler`, `createSSEResponse`, transport-agnostic `createChatEngine` / `createAiSettingsService`, `memorySessionStore`, `createHonoChatRoute` | None (Node / Bun / Fetch server) |
+| `@pelen/kit/chat/server` | Fetch-standard `createChatHandler`, `createChatSessionsHandler`, `createAiSettingsHandler`, `createSSEResponse`, transport-agnostic `createChatEngine` / `createAiSettingsService`, `memorySessionStore`, `createHonoChatRoute` | None (any Runtime) |
 | `@pelen/kit/system` | Isomorphic system telemetry types, formatters, rolling history (`createTelemetryHistory`), `fetchSystemSnapshot`, `sseSystemTelemetryClient` | None |
-| `@pelen/kit/system/server` | Host telemetry probe (`createNativeSystemProbe`), sampler (`createSystemSampler`), and Fetch-standard HTTP/SSE handlers (`createSystemHandler`, `createSystemSSEHandler`) | None (Node / Bun server) |
+| `@pelen/kit/system/server` | Probe-driven sampler (`createSystemSampler({ probe })`) and Fetch-standard HTTP/SSE handlers (`createSystemHandler`, `createSystemSSEHandler`) | None (any Runtime) |
+| `@pelen/kit/system/native` | Host (Node/Bun/Deno, `os`/`fs`/`child_process`): `createNativeSystemProbe`, `createNativeSystemSampler` | None |
 | `@pelen/kit/eval` | Isomorphic evaluation domain types, artifact URL sanitizer (`safeArtifactUrl`), SSE protocol/parser/encoder, pure `reduceEvalRun` reducer, Wilson CI & concordance statistics, baseline comparison, JSONL codec, and Fetch/SSE `createEvalClient` | None |
-| `@pelen/kit/eval/server` | Server-side evaluation stores (`memoryEvalStore`, `fileEvalStore`), deterministic/LLM/VLM/panel scorers, concurrent run engine (`createEvalEngine`), ingestion adapters, Eval Copilot tools, and Fetch-standard HTTP/SSE handlers (`createEvalHandler`, `createEvalSSEHandler`) | None (Node / Bun / Fetch server) |
+| `@pelen/kit/eval/server` | Server-side evaluation store (`memoryEvalStore`), deterministic/LLM/VLM/panel scorers, concurrent run engine (`createEvalEngine`), ingestion adapters, Eval Copilot tools, and Fetch-standard HTTP/SSE handlers (`createEvalHandler`, `createEvalSSEHandler`) | None (any Runtime) |
+| `@pelen/kit/eval/fs` | Host (Node/Bun/Deno, `fs`): `fileEvalStore` | None |
 | `@pelen/kit/rpc` | Isomorphic Zod v4 protocol schemas, typed tRPC client factory (`createPelenClient`), and tRPC adapters (`trpcChatTransport`, `trpcAiSettingsClient`, `trpcSystemTelemetryClient`, `trpcEvalClient`, `zodStructuredSchema`) | `zod@^4`, `@trpc/client@^11` |
 | `@pelen/kit/rpc/server` | tRPC v11 router factories (`createPelenTrpc`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, `createSystemTrpcRouter`, `createEvalTrpcRouter`, `createPelenRouter`), `zodChatTool`, Fetch/Hono adapters (`createPelenFetchHandler`, `createHonoTrpcRoute`) | `zod@^4`, `@trpc/server@^11` |
 | `@pelen/kit/ui` | SolidJS + `@kobalte/core` UI primitives, icons, media/data/system cards, `<AppShell>`, `<ChatLauncher>`, `<ChatSidebar>`, `<ChatPanel>`, `<AiSettingsPanel>`, `<EvalLab>` | `solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority` |
@@ -282,14 +312,16 @@ With no API keys set, the demo starts cleanly in deterministic **mock mode** so 
 
 ## Development
 
-Requirements: Node.js `>= 22.13.0` (and optionally Bun for Bun runtime checks).
+Requirements: Node.js `>= 22.13.0` (and optionally Bun and Deno for Runtime checks).
 
 ```bash
 npm run typecheck      # TypeScript check across library and site
 npm run lint           # ESLint across library, tests, site, and demo
 npm run test           # Build + full Vitest suite (node + jsdom/Solid projects)
-npm run build          # Build dist/ (ai, themes, chat, system, eval, rpc, ui, skills)
-npm run verify:package # Pack tarball and verify server-only (Node/Bun), React/plain, Solid/TW4, and site
+npm run test:deno      # Build + node Vitest project under Deno (bun --bun run test:bun for Bun)
+npm run build          # Build dist/ (ai, ai/fs, themes, chat, system, system/native, eval, eval/fs, rpc, ui, skills)
+npm run verify:package # Pack tarball and verify server-only (Node/Bun), React/plain, Solid/TW4, site, and Runtime consumers
+                       # (Bun-only, Deno, edge; --runtimes=bun,deno,edge, --require-runtimes, --runtime-only, --bun)
 npm run site:build     # Build the Cloudflare Pages docs site for pelen.dev (including llms.txt, llms-full.txt, skills)
 npm run site:deploy    # Build and deploy site/dist to Cloudflare Pages via Wrangler CLI: preview of the current branch by default
                        # (--branch, --dry-run, --skip-build); --production only from a clean main matching origin/main (--force overrides)
