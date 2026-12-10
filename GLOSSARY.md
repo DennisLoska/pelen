@@ -84,7 +84,7 @@ The stable OpenCode Go client identifier. An explicit request Session overrides 
 
 ### CooldownStore
 
-A persistence boundary for reading, recording, and listing active cooldowns across requests or processes.
+A persistence boundary for reading, recording, and listing active cooldowns across requests or processes. `memoryCooldownStore` ships in the Web-standard Core; the file-backed `fileCooldownStore` ships in the `@pelen/kit/ai/fs` Host Entry Point.
 
 _Considered_: Cooldown cache, state backend, cooldown repository.
 
@@ -126,7 +126,7 @@ _Considered_: Output strategy, schema mode, capability ladder.
 
 ### Entry Point
 
-A public subpath export of the `@pelen/kit` package (`@pelen/kit`, `@pelen/kit/ai`, `@pelen/kit/themes`, `@pelen/kit/chat`, `@pelen/kit/chat/server`, `@pelen/kit/system`, `@pelen/kit/system/server`, `@pelen/kit/eval`, `@pelen/kit/eval/server`, `@pelen/kit/rpc`, `@pelen/kit/rpc/server`, `@pelen/kit/ui`, `@pelen/kit/skills`).
+A public subpath export of the `@pelen/kit` package (`@pelen/kit`, `@pelen/kit/ai`, `@pelen/kit/ai/fs`, `@pelen/kit/themes`, `@pelen/kit/chat`, `@pelen/kit/chat/server`, `@pelen/kit/system`, `@pelen/kit/system/server`, `@pelen/kit/system/native`, `@pelen/kit/eval`, `@pelen/kit/eval/server`, `@pelen/kit/eval/fs`, `@pelen/kit/rpc`, `@pelen/kit/rpc/server`, `@pelen/kit/ui`, `@pelen/kit/skills`), classified as `web` or `host` by the Entry Point Manifest.
 
 _Considered_: Module, subpackage.
 
@@ -135,6 +135,48 @@ _Considered_: Module, subpackage.
 A peer dependency marked optional in `peerDependenciesMeta` so consumers only install it when importing the Entry Points that require it.
 
 _Considered_: Extra, optional dependency.
+
+### Runtime
+
+A JavaScript host that `@pelen/kit` supports: Node, Bun, Deno, Cloudflare Workers (without `nodejs_compat`) or Vercel Edge.
+
+_Considered_: Platform, environment, engine.
+
+### Web-standard Core
+
+The `web` Entry Points, which use only Web-standard APIs (`fetch`, Web Streams, `crypto.randomUUID`, `AbortSignal`, `TextEncoder`, `URL`) and run on every Runtime.
+
+_Considered_: Isomorphic core, universal core, edge-safe core.
+
+### Host Entry Point
+
+A capability-named `host` Entry Point (`@pelen/kit/ai/fs`, `@pelen/kit/eval/fs`, `@pelen/kit/system/native`) that needs host built-ins and runs on Node, Bun and Deno, never on edge Runtimes.
+
+_Considered_: Node entry point, platform adapter, native subpath.
+
+### Host Capability
+
+The host built-in a Host Entry Point requires (`fs`, `os`, `child_process`), recorded in the Entry Point Manifest and shown in the Runtimes docs.
+
+_Considered_: Host feature, runtime permission.
+
+### Entry Point Manifest
+
+`scripts/lib/entry-points.mjs`, the single source of truth that classifies every Entry Point as `web` or `host` and drives the boundary test, package verification and the Runtimes matrix.
+
+_Considered_: Entry registry, export map metadata.
+
+### Env Source
+
+A record or lookup function the Router and providers read environment variables from (`process.env`, `Bun.env`, `(name) => Deno.env.get(name)`, Cloudflare Workers `env` bindings); when omitted, the runtime's environment is detected.
+
+_Considered_: Env provider, config source, secrets map.
+
+### Credential Source
+
+A lazy resolver consulted for a provider key after the explicit `apiKey` and the Env Source, such as `openCodeAuthFile()` from `@pelen/kit/ai/fs`.
+
+_Considered_: Key resolver, secret provider, auth source.
 
 ### Theme
 
