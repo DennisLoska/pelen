@@ -369,3 +369,18 @@ describe("parseRetryAfter", () => {
     expect(JSON.stringify(err.toJSON())).not.toContain("hidden");
   });
 });
+
+describe("PelenError hint", () => {
+  it("appends the hint to the fixed message and exposes it", () => {
+    const error = new PelenError("auth", { hint: "Checked apiKey." });
+    expect(error.message).toBe("Provider authentication failed. Checked apiKey.");
+    expect(error.hint).toBe("Checked apiKey.");
+    expect(error.toJSON()).toMatchObject({ message: "Provider authentication failed. Checked apiKey.", code: "auth" });
+  });
+
+  it("keeps the fixed message without a hint", () => {
+    const error = new PelenError("auth");
+    expect(error.message).toBe("Provider authentication failed");
+    expect(error.hint).toBeUndefined();
+  });
+});

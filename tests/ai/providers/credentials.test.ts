@@ -490,3 +490,59 @@ describe("resolveCredential", () => {
     });
   });
 });
+
+describe("Env Source and Credential Source order", () => {
+  it("prefers apiKey, then the Env Source, then the Credential Source", async () => {
+    const source = vi.fn(async () => "from-source");
+    await expect(
+      resolveCredential(openai({ defaultModel: "m", apiKey: "explicit", credentialSource: source }), { env: { OPENAI_API_KEY: "from-env" } }),
+    ).resolves.toBe("explicit");
+    await expect(
+      resolveCredential(openai({ defaultModel: "m", credentialSource: source }), { env: { OPENAI_API_KEY: "from-env" } }),
+    ).resolves.toBe("from-env");
+    await expect(resolveCredential(openai({ defaultModel: "m", credentialSource: source }), { env: {} })).resolves.toBe("from-source");
+    expect(source).toHaveBeenCalledTimes(1);
+    expect(source).toHaveBeenCalledWith({ provider: "openai", kind: "openai", env: {} });
+  });
+
+  it("lets a provider env override the router env and never falls back to process.env", async () => {
+    process.env.ANTHROPIC_API_KEY = "process-key";
+    await expect(
+      resolveCredential(anthropic({ defaultModel: "m", env: { ANTHROPIC_API_KEY: "provider-env" } }), { env: { ANTHROPIC_API_KEY: "router-env" } }),
+    ).resolves.toBe("provider-env");
+    await expect(resolveCredential(anthropic({ defaultModel: "m" }), { env: {} })).resolves.toBeUndefined();
+    await expect(resolveCredential(anthropic({ defaultModel: "m" }))).resolves.toBe("process-key");
+  });
+
+  it("treats a throwing or blank Credential Source as missing", async () => {
+    await expect(
+      resolveCredential(openai({ defaultModel: "m", credentialSource: () => { throw new Error("vault down sk-test-leak"); } }), { env: {} }),
+    ).resolves.toBeUndefined();
+    await expect(resolveCredential(openai({ defaultModel: "m", credentialSource: () => "  " }), { env: {} })).resolves.toBeUndefined();
+  });
+
+  it("consults the Credential Source for openai-compatible before the local placeholder", async () => {
+    await expect(
+      resolveCredential(openaiCompatible({ id: "c", baseURL: "http://127.0.0.1:1/v1", defaultModel: "m", credentialSource: () => "sk-test-compat" })),
+    ).resolves.toBe("sk-test-compat");
+  });
+
+  it("describes missing credentials by source name only", async () => {
+    const runtime = createRuntimeProvider(openai({ defaultModel: "m" }), { env: { OPENAI_API_KEY: " " } });
+    const error = await runtime.transportFor({ provider: "openai", model: "m" }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(PelenError);
+    expect((error as PelenError).code).toBe("auth");
+    expect((error as PelenError).message).toBe(
+      "Provider authentication failed. Checked apiKey, the explicit Env Source (OPENAI_API_KEY) and no credentialSource is configured.",
+    );
+    expect((error as PelenError).hint).toBe(
+      "Checked apiKey, the explicit Env Source (OPENAI_API_KEY) and no credentialSource is configured.",
+    );
+  });
+
+  it("uses the router env for isConfigured", async () => {
+    const runtime = createRuntimeProvider(anthropic({ defaultModel: "m" }), { env: { ANTHROPIC_API_KEY: "sk-test-router" } });
+    delete process.env.ANTHROPIC_API_KEY;
+    await expect(runtime.isConfigured()).resolves.toBe(true);
+  });
+});

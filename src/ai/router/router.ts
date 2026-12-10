@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-
 import { matchesModel, mergeHeaders, normalizeConfig } from "../config.js";
 import type { NormalizedRouterConfig, NormalizedProviderConfig } from "../config.js";
 import { memoryCooldownStore } from "../cooldowns/memory.js";
@@ -349,7 +347,7 @@ export function createRouter(input: RouterConfig): Router {
   // One opaque OpenCode Go default session for this Router's lifetime, shared by
   // every Go registration; never regenerated on retry, fallback, error or call.
   const goDefaults = config.providers.some(provider => provider.kind === "opencode-go")
-    ? { defaultSession: randomUUID() }
+    ? { defaultSession: globalThis.crypto.randomUUID() }
     : undefined;
   const rateLimitsByProvider = new Map<ProviderId, ProviderRateLimits>();
   const providers = config.providers.map(provider => createRuntimeProvider({
@@ -357,6 +355,7 @@ export function createRouter(input: RouterConfig): Router {
     headers: mergeHeaders(config.headers, provider.headers),
   }, {
     ...(provider.kind === "opencode-go" ? goDefaults : {}),
+    ...(config.env !== undefined ? { env: config.env } : {}),
     onRateLimits: (limits) => {
       rateLimitsByProvider.set(provider.id, limits);
     },

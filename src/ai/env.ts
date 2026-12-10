@@ -22,7 +22,19 @@ import type { ProviderConfig } from "./types.js";
  */
 export type EnvSource = Readonly<Record<string, unknown>> | ((name: string) => string | undefined);
 
-/** Context passed to a {@link CredentialSource}. */
+/**
+ * Context passed to a {@link CredentialSource}.
+ *
+ * @example
+ * ```ts
+ * import { readEnv, type CredentialSourceContext } from "@pelen/kit/ai";
+ *
+ * function vaultKeyFor({ provider, kind, env }: CredentialSourceContext): string | undefined {
+ *   if (kind === "custom") return undefined;
+ *   return readEnv(`VAULT_${provider.toUpperCase().replaceAll("-", "_")}_KEY`, env);
+ * }
+ * ```
+ */
 export interface CredentialSourceContext {
   /** Provider id, for example `"openai"` or a custom `id`. */
   readonly provider: string;

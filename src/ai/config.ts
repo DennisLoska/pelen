@@ -1,3 +1,4 @@
+import type { EnvSource } from "./env.js";
 import { PelenError } from "./errors.js";
 import type {
   CooldownStore,
@@ -52,6 +53,7 @@ export interface NormalizedRouterConfig {
   readonly pricing?: ProviderPricingTable;
   readonly budget?: BudgetPolicy;
   readonly hooks?: RouterHooks;
+  readonly env?: EnvSource;
 }
 
 function wildcardToRegExp(pattern: string): RegExp {
@@ -282,6 +284,10 @@ export function snapshotConfig(config: RouterConfig): RouterConfig {
   if (config.hooks !== undefined) {
     snapshot.hooks = config.hooks;
   }
+  if (config.env !== undefined) {
+    // Kept by reference so rotated bindings (Workers `env`) are seen.
+    snapshot.env = config.env;
+  }
 
   return snapshot;
 }
@@ -449,6 +455,7 @@ export function normalizeConfig(config: RouterConfig): NormalizedRouterConfig {
     ...(snapshot.pricing !== undefined ? { pricing: snapshot.pricing } : {}),
     ...(snapshot.budget !== undefined ? { budget: snapshot.budget } : {}),
     ...(snapshot.hooks !== undefined ? { hooks: snapshot.hooks } : {}),
+    ...(snapshot.env !== undefined ? { env: snapshot.env } : {}),
   };
 
   return normalized;
