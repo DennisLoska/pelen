@@ -76,12 +76,23 @@ const REQUIRED_FILES = [
   "dist/ui/index.js",
   "dist/ui/index.d.ts",
   "dist/ui/tailwind.css",
+  "dist/server/index.js",
+  "dist/server/index.d.ts",
+  "dist/server/index.js.map",
+  "dist/server/index.d.ts.map",
+  "dist/server/create-pelen-server.js",
+  "dist/server/features/chat.js",
+  "dist/server/features/settings.js",
+  "dist/server/features/system.js",
+  "dist/server/features/eval.js",
   "dist/skills/index.js",
   "dist/skills/index.d.ts",
   "dist/testing/index.js",
   "dist/testing/index.d.ts",
   "dist/testing/index.js.map",
   "dist/testing/index.d.ts.map",
+  "dist/cli/index.js",
+  "dist/cli/template.js",
   ...SKILL_FILES,
   "README.md",
   "LICENSE",
@@ -93,6 +104,7 @@ const FORBIDDEN_PREFIXES = [
   "tests/",
   "docs/",
   "scripts/",
+  "templates/",
   "coverage/",
   ".github/",
   ".git/",
@@ -133,6 +145,8 @@ const RPC_CLIENT_FORBIDDEN_REL = unionPattern(
   /^(?:ai|chat\/server|system\/server|eval\/server|rpc\/server)(?:\/|$)/,
   HOST_IMPORT_GUARD.relative,
 );
+// dist/server (Pelen Server) is runtime-agnostic: leaf modules only, never an area barrel, rpc or ui.
+const SERVER_FORBIDDEN_REL = /^(?:(?:ai|chat|system|eval)(?:\/server)?\/index\.js|rpc\/.*|ui\/.*)$/;
 
 function extractModuleSpecifierEntries(fileName, content) {
   const source = ts.createSourceFile(fileName, content, ts.ScriptTarget.Latest, true);
@@ -246,11 +260,26 @@ async function verifyDistBoundaries() {
   const rpcClientOffenders = [];
   const testingOffenders = [];
   let testingFiles = 0;
+  const serverOffenders = [];
 
   for (const file of await collectDistCodeFiles(distDir)) {
     const rel = relative(distDir, file).replace(/\\/g, "/");
     const content = await readFile(file, "utf8");
     const entries = extractModuleSpecifierEntries(file, content);
+
+    if (rel.startsWith("server/")) {
+      const isJs = rel.endsWith(".js");
+      for (const { specifier } of entries) {
+        if (specifier.startsWith(".")) {
+          const targetRel = relative(distDir, resolve(dirname(file), specifier)).replace(/\\/g, "/");
+          if (SERVER_FORBIDDEN_REL.test(targetRel)) {
+            serverOffenders.push(`dist/${rel} -> ${specifier}`);
+          }
+        } else if (specifier.startsWith("node:") || isJs) {
+          serverOffenders.push(`dist/${rel} -> ${specifier}`);
+        }
+      }
+    }
 
     if (!rel.startsWith("ui/")) {
       for (const { specifier } of entries) {
@@ -329,6 +358,11 @@ async function verifyDistBoundaries() {
       `dist/testing must import only relative leaf modules (no bare/node:* specifiers, ui/rpc/themes/skills, ai/index or server runtime code): ${testingOffenders.join(", ")}`,
     );
   }
+  if (serverOffenders.length > 0) {
+    throw new Error(
+      `dist/server must import only relative leaf modules (no node:, bare, area barrel, rpc or ui specifiers): ${serverOffenders.join(", ")}`,
+    );
+  }
 
   for (const bundle of ["dist/ui/index.jsx", "dist/ui/index.js"]) {
     const source = await readFile(join(repoRoot, bundle), "utf8");
@@ -349,7 +383,7 @@ async function verifyDistBoundaries() {
   }
 
   console.log(
-    "Verified dist/ boundaries (AST-checked .js/.jsx/.d.ts: no UI peers outside dist/ui, externalized @pelen/kit/themes+chat+system+eval, @trpc/zod confined to dist/rpc, clean dist/rpc client JS+d.ts).",
+    "Verified dist/ boundaries (AST-checked .js/.jsx/.d.ts: no UI peers outside dist/ui, externalized @pelen/kit/themes+chat+system+eval, @trpc/zod confined to dist/rpc, clean dist/rpc client JS+d.ts, runtime-agnostic dist/server).",
   );
 
   await verifyWebDistGraphs();
@@ -401,6 +435,19 @@ async function verifyWebDistGraphs() {
   console.log(
     `Verified dist import graphs of ${webEntries.length} web Entry Points (JS + d.ts): no node:/built-in imports or node type references.`,
   );
+}
+
+async function verifyBin(pkg) {
+  if (pkg.bin?.pelen !== "./dist/cli/index.js") {
+    throw new Error(
+      `Expected package.json bin.pelen to be "./dist/cli/index.js", received ${JSON.stringify(pkg.bin)}`,
+    );
+  }
+  const entry = await readFile(join(repoRoot, "dist/cli/index.js"), "utf8");
+  if (!entry.startsWith("#!/usr/bin/env node\n")) {
+    throw new Error('dist/cli/index.js must start with "#!/usr/bin/env node\\n"');
+  }
+  console.log("Verified pelen bin: package.json bin.pelen -> ./dist/cli/index.js with a node shebang.");
 }
 
 function isForbiddenPath(filePath) {
@@ -883,7 +930,91 @@ if (testingKit.TEST_EPOCH_MS !== 1767225600000) {
 }
 `;
 
+// Pelen Server composer smoke over a real socket (port 0): Node via a node:http adapter, Bun via Bun.serve.
+const PELEN_SERVER_SMOKE_SOURCE = `import { createServer } from "node:http";
+import { Readable } from "node:stream";
+import { custom, memoryCooldownStore, pelen } from "@pelen/kit/ai";
+import { chatFeature, createPelenServer } from "@pelen/kit/server";
+
+// Offline transport, as in the Starter App (templates/app/server/router.ts): zero secrets, zero network.
+const transport = {
+  async complete(req) {
+    return { route: req.route, text: "offline reply", toolCalls: [], finishReason: "stop" };
+  },
+  async *stream(req) {
+    yield { type: "start", route: req.route };
+    yield { type: "text-delta", text: "offline reply" };
+    yield { type: "finish", route: req.route, reason: "stop" };
+  },
+};
+const offline = custom({
+  id: "offline",
+  defaultModel: "offline",
+  models: [{ id: "offline", name: "Offline" }],
+  transport,
+});
+const router = pelen({ providers: [offline], fallback: ["offline"], cooldowns: memoryCooldownStore() });
+const handler = createPelenServer({ router, chat: chatFeature() });
+
+async function listen() {
+  if (globalThis.Bun) {
+    const server = globalThis.Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: handler });
+    return { origin: \`http://127.0.0.1:\${server.port}\`, close: async () => server.stop(true) };
+  }
+  const server = createServer(async (req, res) => {
+    try {
+      const headers = new Headers();
+      for (let i = 0; i < req.rawHeaders.length; i += 2) headers.append(req.rawHeaders[i], req.rawHeaders[i + 1]);
+      const method = req.method ?? "GET";
+      const body = method === "GET" || method === "HEAD" ? undefined : Readable.toWeb(req);
+      const response = await handler(
+        new Request(\`http://\${req.headers.host}\${req.url}\`, { method, headers, body, duplex: "half" }),
+      );
+      res.writeHead(response.status, [...response.headers].flat());
+      if (response.body) for await (const chunk of response.body) res.write(chunk);
+      res.end();
+    } catch {
+      res.statusCode = 500;
+      res.end();
+    }
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  return {
+    origin: \`http://127.0.0.1:\${server.address().port}\`,
+    close: () => new Promise((done) => (server.closeAllConnections(), server.close(done))),
+  };
+}
+
+const { origin, close } = await listen();
+try {
+  const health = await fetch(\`\${origin}/api/health\`);
+  const healthJson = await health.json();
+  if (health.status !== 200 || healthJson?.status !== "ok") {
+    throw new Error(\`Pelen Server health smoke failed: \${health.status} \${JSON.stringify(healthJson)}\`);
+  }
+  const chatInit = (extra = {}) => ({
+    method: "POST",
+    headers: { "content-type": "application/json", "x-pelen-chat": "1", ...extra },
+    body: JSON.stringify({ message: { content: "hello" } }),
+  });
+  const chat = await fetch(\`\${origin}/api/chat\`, chatInit());
+  const frames = await chat.text();
+  if (chat.status !== 200 || !frames.includes('"type":"done"')) {
+    throw new Error(\`Pelen Server chat smoke failed: \${chat.status} \${frames.slice(0, 200)}\`);
+  }
+  const cross = await fetch(\`\${origin}/api/chat\`, chatInit({ origin: "https://evil.example" }));
+  await cross.body?.cancel();
+  if (cross.status !== 403) {
+    throw new Error(\`Pelen Server Origin Guard smoke failed: expected 403, received \${cross.status}\`);
+  }
+} finally {
+  await close();
+}
+console.log("pelen-server smoke: ok");
+`;
+
 const SERVER_TYPECHECK_SOURCE = `import { z } from "zod";
+import { createPelenServer, chatFeature, aiSettingsFeature, type PelenServer } from "@pelen/kit/server";
 import {
   anthropic,
   createRouter,
@@ -1286,6 +1417,15 @@ const typedScripted: ScriptedProvider = typedTestRouter.provider("openai");
 const typedTrace: CallTrace = expectRoutes([]).trace;
 void typedScripted;
 void typedTrace;
+
+declare const composerRouter: import("@pelen/kit/ai").Router;
+const composed: PelenServer = createPelenServer({
+  chat: chatFeature({ router: composerRouter }),
+  settings: aiSettingsFeature({ router: composerRouter }),
+});
+// @ts-expect-error authorize required
+createPelenServer<{ id: string }>({});
+void composed;
 `;
 
 const REACT_COMPONENT_SOURCE = `import type { ReactElement } from "react";
@@ -1804,12 +1944,18 @@ async function verifyServerConsumer(consumerDir, tarballPath, pkg, selection) {
   await writeFile(join(consumerDir, "smoke.mjs"), SERVER_SMOKE_SOURCE, "utf8");
   await writeFile(join(consumerDir, "index.ts"), SERVER_TYPECHECK_SOURCE, "utf8");
 
+  await writeFile(join(consumerDir, "pelen-server.mjs"), PELEN_SERVER_SMOKE_SOURCE, "utf8");
+
   runCommand(process.execPath, ["smoke.mjs"], { cwd: consumerDir });
   console.log("Server-only consumer: Node ESM smoke test passed.");
+  runCommand(process.execPath, ["pelen-server.mjs"], { cwd: consumerDir });
+  console.log("Server-only consumer: Pelen Server composer smoke (node:http, port 0) passed.");
 
   if (selection.selected.includes("bun")) {
     runCommand("bun", ["smoke.mjs"], { cwd: consumerDir });
     console.log("Server-only consumer: Bun ESM smoke test passed.");
+    runCommand("bun", ["pelen-server.mjs"], { cwd: consumerDir });
+    console.log("Server-only consumer: Pelen Server composer smoke (Bun.serve, port 0) passed.");
   }
 
   runConsumerScript(consumerDir, "typescript", "bin/tsc", [
@@ -1829,6 +1975,106 @@ async function verifyServerConsumer(consumerDir, tarballPath, pkg, selection) {
     "index.ts",
   ]);
   console.log("Server-only consumer: strict TypeScript check (--skipLibCheck false) passed.");
+}
+
+// Markers of the eval/system features; a chat-only Pelen Server bundle must not contain them.
+const SERVER_ELIMINATED_MARKERS = [
+  "createEvalHandler",
+  "createSystemSSEHandler",
+  "createSystemHandler",
+  "import.jsonl",
+];
+// Positive control: the Origin Guard is always bundled.
+const SERVER_BUNDLED_MARKER = "sec-fetch-site";
+
+async function verifyServerBundleElimination(consumerDir) {
+  await writeFile(
+    join(consumerDir, "entry.mjs"),
+    `import { createPelenServer, chatFeature } from "@pelen/kit/server";\nexport default createPelenServer({ chat: chatFeature({ router: {} }) });\n`,
+    "utf8",
+  );
+  const { build } = await import("vite");
+  // Vite's build sets process.env.NODE_ENV=production; later `npm install` runs would then skip devDependencies.
+  const envBefore = { ...process.env };
+  try {
+    await build({
+      root: consumerDir,
+      configFile: false,
+      logLevel: "error",
+      ssr: { noExternal: true },
+      build: {
+        ssr: "entry.mjs",
+        outDir: "out",
+        minify: false,
+        rollupOptions: { external: ["openai"] },
+      },
+    });
+  } finally {
+    for (const key of Object.keys(process.env)) {
+      if (!(key in envBefore)) delete process.env[key];
+    }
+    Object.assign(process.env, envBefore);
+  }
+  const outDir = join(consumerDir, "out");
+  const outFiles = (await readdir(outDir)).filter((name) => /\.[cm]?js$/.test(name));
+  if (outFiles.length === 0) {
+    throw new Error(`Pelen Server bundle-elimination build wrote no JS to ${outDir}`);
+  }
+  const bundle = (
+    await Promise.all(outFiles.map((name) => readFile(join(outDir, name), "utf8")))
+  ).join("\n");
+  if (!bundle.includes(SERVER_BUNDLED_MARKER)) {
+    throw new Error(
+      `Pelen Server bundle is missing "${SERVER_BUNDLED_MARKER}" (Origin Guard): the bundle check is not inspecting @pelen/kit/server`,
+    );
+  }
+  const leaked = SERVER_ELIMINATED_MARKERS.filter((marker) => bundle.includes(marker));
+  if (leaked.length > 0) {
+    throw new Error(
+      `A chat-only Pelen Server bundle still contains eval/system code: ${leaked.join(", ")}`,
+    );
+  }
+  console.log(
+    "Server-only consumer: chat-only Pelen Server bundle tree-shakes eval/system features (Origin Guard kept).",
+  );
+}
+
+async function verifyBinCreate(tarballPath, createTempDir, pkg) {
+  const binDir = await createTempDir("pelen-verify-bin-");
+  await writeFile(
+    join(binDir, "package.json"),
+    `${JSON.stringify({ name: "pelen-bin-consumer", private: true, type: "module" }, null, 2)}\n`,
+    "utf8",
+  );
+  const kitSpec = `file:${tarballPath}`;
+  runNpm(["install", "--no-audit", "--no-fund", kitSpec], { cwd: binDir });
+
+  const bin = join(binDir, "node_modules", "@pelen", "kit", "dist", "cli", "index.js");
+  if (process.platform !== "win32" && !existsSync(join(binDir, "node_modules", ".bin", "pelen"))) {
+    throw new Error("npm did not link node_modules/.bin/pelen from the installed tarball");
+  }
+  const version = runCommand(process.execPath, [bin, "--version"], { cwd: binDir, capture: true });
+  if (version.stdout.trim() !== pkg.version) {
+    throw new Error(`pelen --version printed ${JSON.stringify(version.stdout.trim())}, expected ${pkg.version}`);
+  }
+
+  runCommand(process.execPath, [bin, "create", "app", "--no-install", "--kit", kitSpec], {
+    cwd: binDir,
+    capture: true,
+  });
+  const appDir = join(binDir, "app");
+  for (const file of ["package.json", ".gitignore", "server/app.ts", "src/app.tsx"]) {
+    if (!existsSync(join(appDir, file))) {
+      throw new Error(`pelen create did not write app/${file}`);
+    }
+  }
+  const appPkg = JSON.parse(await readFile(join(appDir, "package.json"), "utf8"));
+  if (appPkg.dependencies?.["@pelen/kit"] !== kitSpec) {
+    throw new Error(
+      `pelen create wrote dependencies["@pelen/kit"] = ${JSON.stringify(appPkg.dependencies?.["@pelen/kit"])}, expected ${kitSpec}`,
+    );
+  }
+  console.log(`pelen bin from the tarball: --version ${pkg.version} and create (--no-install) passed.`);
 }
 
 async function verifyReactConsumer(consumerDir, tarballPath, pkg) {
@@ -2173,6 +2419,7 @@ async function main() {
   );
 
   try {
+    await verifyBin(pkg);
     await verifyDistBoundaries();
 
     const packDir = await createTempDir("pelen-verify-pack-");
@@ -2230,6 +2477,8 @@ async function main() {
 
       const serverDir = await createTempDir("pelen-verify-server-");
       await verifyServerConsumer(serverDir, tarballPath, pkg, selection);
+      await verifyServerBundleElimination(serverDir);
+      await verifyBinCreate(tarballPath, createTempDir, pkg);
 
       const reactDir = await createTempDir("pelen-verify-react-");
       await verifyReactConsumer(reactDir, tarballPath, pkg);
