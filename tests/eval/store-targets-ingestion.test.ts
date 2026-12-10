@@ -45,6 +45,7 @@ import {
   createStructuredTarget,
   type EvalTargetContext,
 } from "../../src/eval/server/targets.js";
+import { reply, scriptedJudge } from "../../src/testing/index.js";
 
 function makeDataset(overrides: Partial<EvalDataset> = {}): EvalDataset {
   const now = "2026-12-07T12:00:00.000Z";
@@ -1395,27 +1396,17 @@ describe("pelen/eval/server targets", () => {
       },
     };
 
-    const completeObjectMock = vi.fn(
-      async <T,>(request: StructuredRequest<T>): Promise<StructuredCompletion<T>> => {
-        const raw = { intent: "play_playlist", confidence: 0.94 };
-        const validated = await request.schema.validate(raw);
-        return {
-          value: validated,
-          mode: "json_schema",
-          completion: {
-            route: { provider: "openai", model: "gpt-4o-mini" },
-            text: JSON.stringify(validated),
-            toolCalls: [],
-            finishReason: "stop",
-            usage: { inputTokens: 800, outputTokens: 120, totalTokens: 920 },
-          },
-        };
+    let captured: StructuredRequest<unknown> | undefined;
+    const router = scriptedJudge(
+      (request) => {
+        captured = request;
+        return reply.object(
+          { intent: "play_playlist", confidence: 0.94 },
+          { usage: { inputTokens: 800, outputTokens: 120, totalTokens: 920 } },
+        );
       },
+      { route: { provider: "openai", model: "gpt-4o-mini" } },
     );
-
-    const router: Pick<Router, "completeObject"> = {
-      completeObject: completeObjectMock as Router["completeObject"],
-    };
 
     const target = createStructuredTarget({
       id: "music-intent",
@@ -1441,13 +1432,16 @@ describe("pelen/eval/server targets", () => {
       makeTargetContext(),
     );
 
-    expect(completeObjectMock).toHaveBeenCalledTimes(1);
-    const req = completeObjectMock.mock.calls[0]![0];
-    expect(req.provider).toBe("openai");
-    expect(req.model).toBe("gpt-4o-mini");
-    expect(req.schema.name).toBe("IntentResult");
+    expect(router.calls).toHaveLength(1);
+    expect(router.calls[0]).toMatchObject({
+      route: { provider: "openai", model: "gpt-4o-mini" },
+      schemaName: "IntentResult",
+      outcome: "reply.object",
+    });
+    expect(router.calls[0]?.request).toMatchObject({ provider: "openai", model: "gpt-4o-mini" });
+    expect(captured?.schema.name).toBe("IntentResult");
     // Ensure invalid input is rejected by the bridged StandardSchemaV1 validator.
-    await expect(Promise.resolve().then(() => req.schema.validate({ bad: true }))).rejects.toThrow();
+    await expect(Promise.resolve().then(() => captured!.schema.validate({ bad: true }))).rejects.toThrow();
 
     expect(output.json).toEqual({ intent: "play_playlist", confidence: 0.94 });
     expect(output.text).toBe(JSON.stringify({ intent: "play_playlist", confidence: 0.94 }));
