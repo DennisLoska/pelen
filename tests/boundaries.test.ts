@@ -146,6 +146,17 @@ const INTERNAL_ALLOWED: Record<string, readonly string[]> = {
   cli: ["cli"],
 };
 
+// src/server imports only leaf modules: never another area's `index.ts` barrel (client or server),
+// never host-specific probe/file-store modules.
+const SERVER_HOST_SPECIFIC = /^(?:system\/server\/(?:probe|linux|macos|gpu|os-utils)|eval\/server\/stores\/file|ai\/cooldowns\/file)\.ts$/;
+const isServerForbiddenTarget = (from: string, specifier: string): boolean => {
+  if (!specifier.startsWith(".")) return false;
+  const target = resolve(dirname(from), specifier.replace(/\.js$/, ".ts"));
+  const rel = relative(resolve(root, "src"), target).replaceAll("\\", "/");
+  if (areaOf(target) === "server") return false;
+  return rel === "index.ts" || rel.endsWith("/index.ts") || SERVER_HOST_SPECIFIC.test(rel);
+};
+
 const HOST_IMPORT_GUARD = hostImportGuard();
 const unionPattern = (...patterns: RegExp[]): RegExp =>
   new RegExp(patterns.map((pattern) => `(?:${pattern.source})`).join("|"));
@@ -587,11 +598,54 @@ describe("module boundaries", { timeout: 60_000 }, () => {
     expect(collectViolations().map(violationKey), "web-area Node usage: use Web APIs or a Host Entry Point").toEqual([]);
   }, 120_000);
 
-  it("forbids src/server from importing */server/index.js barrels", () => {
-    for (const file of files.filter((f) => areaOf(f) === "server")) {
+  it("keeps src/server on leaf modules: no area barrels, no host-specific modules", () => {
+    const serverFiles = files.filter((f) => areaOf(f) === "server");
+    let checkedCrossArea = 0;
+    expect(serverFiles.length).toBeGreaterThan(0);
+    for (const file of serverFiles) {
       for (const { specifier } of importDetailsOf(file)) {
-        expect(specifier, `${relative(root, file)} -> ${specifier}`).not.toMatch(/(?:^|\/)(?:chat|system|eval|rpc)\/server\/index\.js$/);
+        const label = `${relative(root, file)} -> ${specifier}`;
+        expect(isServerForbiddenTarget(file, specifier), label).toBe(false);
+        const target = resolveInternal(file, specifier);
+        if (target !== undefined && target !== "server") checkedCrossArea += 1;
       }
+    }
+    expect(checkedCrossArea).toBeGreaterThan(0);
+  });
+
+  it("flags barrels and host-specific targets in the src/server rule", () => {
+    const from = resolve(root, "src/server/features/sample.ts");
+    for (const bad of [
+      "../../chat/index.js",
+      "../../chat/server/index.js",
+      "../../ai/index.js",
+      "../../system/index.js",
+      "../../system/server/index.js",
+      "../../eval/index.js",
+      "../../eval/server/index.js",
+      "../../rpc/index.js",
+      "../../themes/index.js",
+      "../../system/server/probe.js",
+      "../../system/server/linux.js",
+      "../../system/server/macos.js",
+      "../../system/server/gpu.js",
+      "../../system/server/os-utils.js",
+      "../../eval/server/stores/file.js",
+      "../../ai/cooldowns/file.js",
+    ]) {
+      expect(isServerForbiddenTarget(from, bad), bad).toBe(true);
+    }
+    for (const ok of [
+      "../types.js",
+      "../index.js",
+      "../../chat/protocol.js",
+      "../../chat/server/handler.js",
+      "../../system/server/http.js",
+      "../../eval/server/http.js",
+      "../../eval/server/engine.js",
+      "../../ai/types.js",
+    ]) {
+      expect(isServerForbiddenTarget(from, ok), ok).toBe(false);
     }
   });
 

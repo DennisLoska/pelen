@@ -34,7 +34,7 @@
    - `src/system/server` imports only `system` (never `ai`, `chat`, `eval`, `rpc`, or `ui`).
    - `src/eval` (client) is isomorphic: zero external, `ai`, or Node-only imports.
    - `src/eval/server` imports only `eval` and `ai` (never `chat`, `system`, `rpc`, or `ui`).
-   - `src/server` imports only leaf modules of `chat`, `chat/server`, `ai`, `system`, `system/server`, `eval`, `eval/server` (never `*/server/index.js` barrels, host-specific probe/file-store modules, `rpc`, `ui`, or any `node:*`).
+   - `src/server` imports only leaf modules of `chat`, `chat/server`, `ai`, `system`, `system/server`, `eval`, `eval/server` (never any area `index.js` barrel, host-specific probe/file-store modules, `rpc`, `ui`, or any `node:*`); `tests/server/runtime-agnostic.test.ts` additionally walks the built `dist/server` JS and `.d.ts` closures.
    - `src/rpc` (client) imports only `chat` (client), `system` (client), `eval` (client), `themes`, and optional RPC client peers (`zod`, `@trpc/client`, type-only `@trpc/server`); zero `ai`, server, or Node-only runtime imports.
    - `src/rpc/server` imports only `rpc`, `chat`, `chat/server`, `ai`, `system`, `system/server`, `eval`, `eval/server`, and optional RPC server peers (`zod`, `@trpc/server`) (never `ui` or a Host Entry Point).
    - `src/ui` imports only `themes`, `chat` (client), `system` (client), `eval` (client), and UI optional peers (`solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority`); never `ai`, `rpc`, or `*/server`.
