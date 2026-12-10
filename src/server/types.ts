@@ -39,9 +39,15 @@ export type PelenHttpMethod = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELET
  * `Response` to send it as-is (with `cache-control: no-store` added). Any other throw is reported to
  * `onError` with `feature: "server"` and answered with a sanitized 500.
  *
+ * Only `null` and a `Response` reject. Returning `undefined` **authorizes** the request with
+ * `ctx: undefined`, so never return a lookup result unchecked: `sessions.get(token)` yields
+ * `undefined` for an unknown token, which would let the request through. Map a missing principal to
+ * `null` explicitly (`return sessions.get(token) ?? null;`).
+ *
  * @typeParam Ctx - The principal type.
  * @param req - The original incoming request.
- * @returns The principal, `null`, or a `Response` (or a promise of one of these).
+ * @returns The principal (`undefined` also authorizes), `null` (401), or a `Response` (or a promise
+ *   of one of these).
  *
  * @example
  * ```ts
@@ -335,10 +341,11 @@ interface PelenServerBaseOptions<Ctx> {
   router?: Router;
   /**
    * Receives raw (unsanitized) errors from every feature and the pipeline, for server-side logging
-   * only. Throws are swallowed.
+   * only. Called with the options object as `this`. Sync throws and rejections of an async
+   * callback are swallowed.
    * @default no-op
    */
-  onError?: (err: unknown, info: PelenErrorInfo<Ctx>) => void;
+  onError?: (err: unknown, info: PelenErrorInfo<Ctx>) => void | Promise<void>;
   /**
    * Origin Guard for unsafe methods; `false` disables it (token-auth-only APIs).
    * @default {}
@@ -399,7 +406,20 @@ interface PelenServerBaseOptions<Ctx> {
  * ```
  */
 export type PelenServerOptions<Ctx = undefined> = PelenServerBaseOptions<Ctx> &
-  (undefined extends Ctx ? { authorize?: PelenAuthorize<Ctx> } : { authorize: PelenAuthorize<Ctx> });
+  (undefined extends Ctx
+    ? {
+        /**
+         * Resolves the principal once per non-public request; see {@link PelenAuthorize}. Optional
+         * only because `Ctx` admits `undefined`: the default authorizes every request with
+         * `ctx: undefined` (an open server).
+         * @default () => undefined
+         */
+        authorize?: PelenAuthorize<Ctx>;
+      }
+    : {
+        /** Resolves the principal once per non-public request; see {@link PelenAuthorize}. Required. */
+        authorize: PelenAuthorize<Ctx>;
+      });
 
 /**
  * A Pelen Server: one Fetch-standard handler that serves every mounted feature and Custom Route.

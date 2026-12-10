@@ -156,7 +156,8 @@ function customRoute<Ctx>(route: PelenRoute<Ctx>, index: number): CompiledRoute 
     ...(types !== undefined ? { contentTypes: () => types } : {}),
     chatProtocol: (route as unknown as Record<symbol, unknown>)[CHAT_PROTOCOL_GATE] === true,
     maxBodyBytes,
-    handler: async (req, rc) => handler(req, rc as PelenRouteContext<Ctx>),
+    // Called with the route as `this`, so class- or object-method handlers keep their receiver.
+    handler: async (req, rc) => handler.call(route, req, rc as PelenRouteContext<Ctx>),
     compiled,
     public: route.public === true,
     manifestFeature: "route",
@@ -261,7 +262,12 @@ export function createPelenServer<Ctx = undefined>(options?: PelenServerOptions<
   const onError = opts.onError;
   const report = (err: unknown, info: PelenErrorInfo<Ctx>): void => {
     try {
-      onError?.(err, info);
+      // Called with the options object as `this`; an async logger's rejection is swallowed like a
+      // sync throw, so a failing logger never surfaces as an unhandled rejection.
+      const result: unknown = onError?.call(opts, err, info);
+      if (typeof (result as PromiseLike<unknown> | null | undefined)?.then === "function") {
+        (result as PromiseLike<unknown>).then(undefined, () => undefined);
+      }
     } catch {
       // A failing logger must never break the response.
     }
@@ -305,7 +311,8 @@ export function createPelenServer<Ctx = undefined>(options?: PelenServerOptions<
     });
     table.push(
       healthRoute("/health", async (req): Promise<PelenHealthPayload> => ({
-        ...(details !== undefined ? await details(req) : {}),
+        // Called with the health options as `this`, so an object-method `details` keeps its receiver.
+        ...(details !== undefined ? await details.call(health, req) : {}),
         status: "ok",
         version: PELEN_VERSION,
         features,

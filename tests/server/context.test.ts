@@ -8,7 +8,7 @@ describe("request state", () => {
     setRequestState(req, state);
     expect(requestState(req)).toBe(state);
     // A clone or a new Request with the same URL is a different identity.
-    expect(() => requestState(req.clone())).toThrow("pelen: request was not authorized by createPelenServer");
+    expect(() => requestState(req.clone())).toThrow("pelen: request was not dispatched by createPelenServer");
     expect(() => requestState(new Request("http://x/api/chat", { method: "POST" }))).toThrow(Error);
   });
 

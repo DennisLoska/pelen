@@ -53,7 +53,10 @@ export interface MountEnv {
   router: Router | undefined;
   /** SSE heartbeat interval in milliseconds. */
   heartbeatMs: number;
-  /** Reads the principal recorded for an authorized request; throws if the request was not authorized. */
+  /**
+   * Reads the principal from the request state recorded by the composer for every dispatched route
+   * (`ctx` is `undefined` on public routes); throws if the request was not dispatched by the composer.
+   */
   ctxOf: (req: Request) => unknown;
   /** Reports an error to the server `onError` (throws swallowed). */
   report: (err: unknown, info: PelenErrorInfo<unknown>) => void;

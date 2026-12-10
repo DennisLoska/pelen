@@ -10,7 +10,9 @@
 import type { PelenErrorInfo } from "./types.js";
 
 /**
- * Per-request state written by `createPelenServer` after `authorize` succeeds.
+ * Per-request state recorded by the composer for every dispatched route (after `authorize` on
+ * protected routes; `ctx` is `undefined` on public routes). Its presence is not proof of
+ * authorization.
  *
  * @internal
  */
@@ -26,11 +28,11 @@ export interface RequestState {
 const states = new WeakMap<Request, RequestState>();
 
 /**
- * Records the state for an authorized request.
+ * Records the state for a request the composer is about to dispatch to a route handler.
  *
  * @internal
  * @param req - The original request object passed to the Pelen Server.
- * @param state - The authorized request state.
+ * @param state - The request state (`ctx` is `undefined` on public routes).
  */
 export function setRequestState(req: Request, state: RequestState): void {
   states.set(req, state);
@@ -41,12 +43,13 @@ export function setRequestState(req: Request, state: RequestState): void {
  *
  * @internal
  * @param req - The original request object passed to the Pelen Server.
- * @returns The authorized request state.
- * @throws {Error} When the request did not pass through `createPelenServer`'s authorize step
- *   (a programming error, surfaced as a 500).
+ * @returns The request state recorded by the composer for every dispatched route; `ctx` is
+ *   `undefined` on public routes.
+ * @throws {Error} When the request was not dispatched by `createPelenServer` (a programming error,
+ *   surfaced as a 500).
  */
 export function requestState(req: Request): RequestState {
   const state = states.get(req);
-  if (state === undefined) throw new Error("pelen: request was not authorized by createPelenServer");
+  if (state === undefined) throw new Error("pelen: request was not dispatched by createPelenServer");
   return state;
 }

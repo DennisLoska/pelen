@@ -4,7 +4,7 @@
  *
  * @module
  */
-import type { ChatEngine } from "../chat/server/chat-engine.js";
+import { chatEngineControls, type ChatEngine } from "../chat/server/chat-engine.js";
 import { createChatHandler } from "../chat/server/handler.js";
 import { CHAT_PROTOCOL_HEADER, CHAT_PROTOCOL_VERSION } from "../chat/protocol.js";
 import { requestState } from "./context.js";
@@ -51,6 +51,7 @@ export interface ChatRouteOptions<Ctx = undefined> {
  * @typeParam Ctx - The principal type resolved by the Pelen Server's `authorize`.
  * @param options - Path, Chat Engine and body cap.
  * @returns A {@link PelenRoute} to list in `createPelenServer({ routes })`.
+ * @throws {TypeError} When `engine` is missing or was not created by `createChatEngine()`.
  * @throws {TypeError} (at `createPelenServer`) When `path` is not a valid route pattern or
  *   `maxBodyBytes` is not a positive integer.
  *
@@ -72,6 +73,9 @@ export interface ChatRouteOptions<Ctx = undefined> {
 export function chatRoute<Ctx = undefined>(options: ChatRouteOptions<Ctx>): PelenRoute<Ctx> {
   const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_CHAT_ROUTE_MAX_BODY_BYTES;
   const engine = options.engine;
+  if (chatEngineControls(engine) === undefined) {
+    throw new TypeError("chatRoute({ engine }) requires an engine created by createChatEngine().");
+  }
   const route: PelenRoute<Ctx> = {
     method: "POST",
     path: options.path,
