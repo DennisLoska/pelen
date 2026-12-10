@@ -10,22 +10,6 @@ import { countArrayLiteral, entryPointsFromExports } from "./values.mjs";
 /** @param {Ctx} ctx @returns {Promise<ThemeModule>} */
 const themes = async (ctx) => /** @type {ThemeModule} */ (/** @type {unknown} */ (await ctx.importDist("themes")));
 
-const TOKENS_MODULE = "dist/themes/tokens.js";
-/**
- * Theme token lists. `@pelen/kit/themes` does not re-export src/themes/tokens.ts, so the built
- * tokens module is used when the Entry Point lacks them (memory contexts without the file get []).
- * @param {Ctx} ctx
- * @param {"SEMANTIC_TOKENS" | "SYNTAX_TOKENS" | "CHART_TOKENS"} name
- * @returns {Promise<readonly string[]>}
- */
-async function themeTokens(ctx, name) {
-  const fromEntry = (await themes(ctx))[name];
-  if (fromEntry) return fromEntry;
-  if (!ctx.fs.exists(TOKENS_MODULE)) return [];
-  const mod = /** @type {ThemeModule} */ (await import(pathToFileURL(resolve(ctx.repoRoot, TOKENS_MODULE)).href));
-  return mod[name] ?? [];
-}
-
 const THEME_TARGETS = [{ file: "skills/pelen-themes/SKILL.md" }, { file: "site/content/themes.md" }];
 
 /** Default Docs Drift Gate configuration: data plus lazy value functions. @type {import("./index.d.mts").DocsSyncConfig} */
@@ -124,20 +108,20 @@ export const DOCS_SYNC_CONFIG = Object.freeze({
       label: "Theme",
       match: "quoted",
       items: async (ctx) => (await themes(ctx)).THEME_IDS ?? [],
-      targets: [...THEME_TARGETS, { file: "README.md", line: "@pelen/kit/themes/themes.css" }, { file: "GLOSSARY.md" }],
+      targets: [...THEME_TARGETS, { file: "README.md", line: "| `@pelen/kit/themes/themes.css` |" }, { file: "GLOSSARY.md" }],
     },
     {
       id: "semantic-tokens",
       label: "Semantic Token",
       match: "token",
-      items: async (ctx) => (await themeTokens(ctx, "SEMANTIC_TOKENS")).map((t) => `--${t}`),
+      items: async (ctx) => ((await themes(ctx)).SEMANTIC_TOKENS ?? []).map((t) => `--${t}`),
       targets: THEME_TARGETS,
     },
     {
       id: "syntax-tokens",
       label: "Syntax Token",
       match: "token",
-      items: async (ctx) => (await themeTokens(ctx, "SYNTAX_TOKENS")).map((t) => `--syn-${t}`),
+      items: async (ctx) => ((await themes(ctx)).SYNTAX_TOKENS ?? []).map((t) => `--syn-${t}`),
       targets: THEME_TARGETS,
     },
     {
@@ -145,7 +129,7 @@ export const DOCS_SYNC_CONFIG = Object.freeze({
       label: "Chart token",
       match: "token",
       range: true,
-      items: async (ctx) => (await themeTokens(ctx, "CHART_TOKENS")).map((t) => `--${t}`),
+      items: async (ctx) => ((await themes(ctx)).CHART_TOKENS ?? []).map((t) => `--${t}`),
       targets: THEME_TARGETS,
     },
   ],

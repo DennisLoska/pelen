@@ -5,17 +5,113 @@ import { DocsConfigError } from "./errors.mjs";
 import { buildSnippetChains } from "./fences.mjs";
 import { entryPointsFromExports } from "./values.mjs";
 
+/** @typedef {import("./index.d.mts").DocsSyncContext} DocsSyncContext */
+/** @typedef {import("./index.d.mts").PublicExport} PublicExport */
+
 /**
- * Public API model over the built `dist` types (implemented in T6).
- * @type {(ctx: import("./index.d.mts").DocsSyncContext) => import("./index.d.mts").ApiModel}
+ * Source barrel for an Entry Point `types` path: `./dist/x/index.d.ts` → `src/x/index.ts` (or `.tsx`);
+ * a types path outside `./dist/` is its own barrel.
+ * @param {DocsSyncContext} ctx
+ * @param {string} types
  */
-export function createApiModel() {
+function barrelOf(ctx, types) {
+  const rel = types.replace(/^\.\//, "");
+  if (!rel.startsWith("dist/")) return rel;
+  const tsPath = `src/${rel.slice("dist/".length).replace(/\.d\.ts$/, ".ts")}`;
+  if (ctx.fs.exists(tsPath)) return tsPath;
+  const tsx = tsPath.replace(/\.ts$/, ".tsx");
+  return ctx.fs.exists(tsx) ? tsx : tsPath;
+}
+
+/** @param {string} s */
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Whether an export symbol is exported type-only (`export type { X }` / `export type * from`).
+ * @param {ts.Symbol} sym
+ */
+function isTypeOnlyExport(sym) {
+  return (sym.declarations ?? []).some(
+    (d) => (ts.isExportSpecifier(d) && (d.isTypeOnly || d.parent.parent.isTypeOnly)) || (ts.isExportDeclaration(d) && d.isTypeOnly),
+  );
+}
+
+/**
+ * Resolved module symbols per Entry Point specifier (root last), built over the shared Docs Program.
+ * @param {DocsSyncContext} ctx
+ */
+function apiModules(ctx) {
+  return ctx.cache("api-modules", async () => {
+    const { program, entryTypes } = await getDocsProgram(ctx);
+    const checker = program.getTypeChecker();
+    const root = ctx.packageJson.name ?? "@pelen/kit";
+    const entries = entryPointsFromExports(ctx.packageJson.exports, root).ts;
+    const ordered = [...entries.filter((e) => e.specifier !== root), ...entries.filter((e) => e.specifier === root)];
+    /** @type {{ specifier: string; sf: ts.SourceFile; moduleSymbol: ts.Symbol; barrel: string }[]} */
+    const modules = [];
+    for (const ep of ordered) {
+      const abs = entryTypes.get(ep.specifier);
+      const sf = abs ? program.getSourceFile(abs) : undefined;
+      if (!sf) {
+        throw new DocsConfigError(`${ep.specifier}: ${ep.types?.replace(/^\.\//, "")} is missing. Run \`npm run build\` first.`);
+      }
+      const moduleSymbol = checker.getSymbolAtLocation(sf);
+      if (!moduleSymbol) continue;
+      modules.push({ specifier: ep.specifier, sf, moduleSymbol, barrel: barrelOf(ctx, /** @type {string} */ (ep.types)) });
+    }
+    return { checker, modules };
+  });
+}
+
+/**
+ * Public API model over the built `dist` types of every TypeScript Entry Point, reusing the shared
+ * Docs Program (`getDocsProgram`). Exports are deduplicated by declaration, so the root Entry Point
+ * re-exporting `ai` attributes each name to the specific Entry Point.
+ * @param {DocsSyncContext} ctx
+ * @returns {import("./index.d.mts").ApiModel}
+ */
+export function createApiModel(ctx) {
   return {
-    async exports() {
-      throw new DocsConfigError("api-model exports() is implemented in T6");
+    exports() {
+      return ctx.cache("api-exports", async () => {
+        const { checker, modules } = await apiModules(ctx);
+        /** @type {Set<string>} */ const seen = new Set();
+        /** @type {PublicExport[]} */ const out = [];
+        for (const { specifier, moduleSymbol, barrel } of modules) {
+          const barrelLines = ctx.fs.exists(barrel) ? ctx.fs.read(barrel).split(/\r?\n/) : [];
+          for (const sym of checker.getExportsOfModule(moduleSymbol)) {
+            const target = sym.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(sym) : sym;
+            const decl = target.declarations?.[0];
+            const key = decl ? `${decl.getSourceFile().fileName}:${decl.pos}:${sym.name}` : `${specifier}:${sym.name}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const kind = target.flags & ts.SymbolFlags.Value && !isTypeOnlyExport(sym) ? "value" : "type";
+            const re = new RegExp(`\\b${escapeRe(sym.name)}\\b`);
+            const idx = barrelLines.findIndex((l) => re.test(l));
+            /** @type {PublicExport} */ const e = { specifier, name: sym.name, kind, file: barrel };
+            if (idx >= 0) e.line = idx + 1;
+            out.push(e);
+          }
+        }
+        return Object.freeze(out);
+      });
     },
-    async unionLiterals() {
-      throw new DocsConfigError("api-model unionLiterals() is implemented in T6");
+    async unionLiterals(specifier, typeName, prop) {
+      const { checker, modules } = await apiModules(ctx);
+      const mod = modules.find((m) => m.specifier === specifier);
+      if (!mod) throw new DocsConfigError(`unionLiterals: Entry Point ${specifier} not found in package.json#exports`);
+      const sym = checker.getExportsOfModule(mod.moduleSymbol).find((s) => s.name === typeName);
+      if (!sym) throw new DocsConfigError(`unionLiterals: ${specifier} does not export ${typeName}`);
+      const target = sym.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(sym) : sym;
+      const type = checker.getDeclaredTypeOfSymbol(target);
+      /** @type {string[]} */ const values = [];
+      for (const member of type.isUnion() ? type.types : [type]) {
+        const p = checker.getPropertyOfType(member, prop);
+        if (!p) continue;
+        const t = checker.getTypeOfSymbolAtLocation(p, mod.sf);
+        if (t.isStringLiteral()) values.push(t.value);
+      }
+      return values;
     },
   };
 }
