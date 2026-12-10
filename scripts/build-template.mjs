@@ -22,10 +22,14 @@ const PINNED_RANGES = { "@hono/node-server": "^1.19.0" };
 // Content that must never ship in the Starter App: real-looking keys, client-exposed key env vars,
 // and Vite `define` (which inlines values into the browser bundle).
 const FORBIDDEN_CONTENT = [
-  { re: /sk-[A-Za-z0-9-]{8,}/, why: "an API key" },
+  { re: /\bsk-[A-Za-z0-9-]{8,}/, why: "an API key" },
   { re: /VITE_[A-Z_]*KEY/, why: "a VITE_-prefixed key (would reach the browser)" },
   { re: /\bdefine\s*:/, why: "a Vite `define` (would inline values into the browser bundle)" },
 ];
+// Paths that must never be embedded: installed dependencies, build/tool output and VCS data (any depth).
+const REJECTED_DIRS = new Set(["node_modules", "dist", ".vite", "coverage", ".git"]);
+// Env files may hold real keys; only the key-less `.env.example` ships.
+const isSecretEnvFile = (name) => (name === ".env" || name.startsWith(".env.")) && name !== ".env.example";
 
 function fail(message) {
   console.error(`build-template: ${message}`);
@@ -53,18 +57,32 @@ export function expectedRange(name, rootPkg, demoPkg) {
   return range;
 }
 
-/** Recursively reads the template as `{ path, content }` entries with sorted relative POSIX paths. */
+/**
+ * Recursively reads the template as `{ path, content }` entries with sorted relative POSIX paths. Throws on
+ * non-regular files, binary or CR content, `.env`/`.env.*` files other than `.env.example`, and
+ * `node_modules`/`dist`/`.vite`/`coverage`/`.git` directories.
+ */
 export function collectTemplateFiles(dir = TEMPLATE_DIR) {
   const files = [];
   const walk = (current) => {
     for (const entry of readdirSync(current, { withFileTypes: true })) {
       const abs = resolve(current, entry.name);
+      const rel = relative(dir, abs);
+      const path = rel.split(sep).join("/");
       if (entry.isDirectory()) {
+        if (REJECTED_DIRS.has(entry.name)) {
+          throw new Error(
+            `templates/app/${path}: dependencies, build output or VCS data must not be in the template; delete it`,
+          );
+        }
         walk(abs);
         continue;
       }
-      const rel = relative(dir, abs);
-      const path = rel.split(sep).join("/");
+      if (isSecretEnvFile(entry.name)) {
+        throw new Error(
+          `templates/app/${path}: env file must not be in the template (it may hold keys); only .env.example ships`,
+        );
+      }
       if (!entry.isFile()) {
         throw new Error(`templates/app/${path}: only regular files are allowed`);
       }
@@ -74,6 +92,9 @@ export function collectTemplateFiles(dir = TEMPLATE_DIR) {
       const content = readFileSync(abs, "utf8");
       if (content.includes("\u0000")) {
         throw new Error(`templates/app/${path}: binary files are not allowed`);
+      }
+      if (content.includes("\r")) {
+        throw new Error(`templates/app/${path}: must use LF line endings`);
       }
       files.push({ path, content });
     }
