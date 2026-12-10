@@ -19,9 +19,11 @@ const MODULES = [root, ai, themes, chat, chatServer, system, systemServer, evalC
 
 export default {
   async fetch(request, env) {
-    const { pathname } = new URL(request.url);
+    const { pathname, searchParams } = new URL(request.url);
     if (pathname === "/smoke") {
-      const { checks } = await runRuntimeSmoke({ label: "edge", env });
+      const label = searchParams.get("label");
+      if (label === null) return new Response("missing ?label=", { status: 400 });
+      const { checks } = await runRuntimeSmoke({ label, env });
       return Response.json({ ok: true, checks, modules: MODULES.filter((mod) => Object.keys(mod).length > 0).length });
     }
     if (pathname === "/api/chat") return createSmokeChatHandler({ env })(request);

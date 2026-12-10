@@ -7,8 +7,10 @@ import { createChatHandler, memorySessionStore } from "@pelen/kit/chat/server";
 import { createEvalEngine, createEvalHandler, memoryEvalStore } from "@pelen/kit/eval/server";
 import { createSystemHandler, createSystemSampler } from "@pelen/kit/system/server";
 import { CANARY_KEY } from "./canary.mjs";
+import { SMOKE_TEXT, assertChatResponse, chatRequestInit } from "./smoke-protocol.mjs";
 
-const SMOKE_TEXT = "smoke-ok";
+export { assertChatResponse, chatRequestInit } from "./smoke-protocol.mjs";
+
 const chunk = (delta, finishReason) =>
   `data: ${JSON.stringify({ id: "chatcmpl-smoke", object: "chat.completion.chunk", created: 0, model: "gpt-smoke", choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
 const STREAM_BODY = `${chunk({ role: "assistant", content: SMOKE_TEXT }, null)}${chunk({}, "stop")}data: [DONE]\n\n`;
@@ -50,24 +52,6 @@ export function createSmokeRouter({ env } = {}) {
 /** Fetch-standard chat handler over the smoke router and an in-memory session store. */
 export function createSmokeChatHandler(options = {}) {
   return createChatHandler({ router: createSmokeRouter(options), store: memorySessionStore(), heartbeatMs: 0 });
-}
-
-/** `RequestInit` for a minimal chat POST. */
-export function chatRequestInit() {
-  return {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ message: { content: "hi" } }),
-  };
-}
-
-/** Asserts a chat SSE response carries the smoke text and never the canary key. */
-export async function assertChatResponse(response, label) {
-  const body = await response.text();
-  if (response.status !== 200 || !body.includes(`"text":"${SMOKE_TEXT}"`)) {
-    throw new Error(`${label}: chat SSE round-trip failed (status ${response.status})`);
-  }
-  if (body.includes(CANARY_KEY)) throw new Error(`${label}: canary key leaked into a chat response`);
 }
 
 const SNAPSHOT = {

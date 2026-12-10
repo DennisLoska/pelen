@@ -394,8 +394,12 @@ function runCommand(command, args, options = {}) {
     env: options.env ?? process.env,
     encoding: "utf8",
     stdio: options.capture ? ["ignore", "pipe", "pipe"] : "inherit",
+    ...(options.timeoutMs !== undefined ? { timeout: options.timeoutMs, killSignal: "SIGKILL" } : {}),
   });
 
+  if (result.error?.code === "ETIMEDOUT") {
+    throw new Error(`Command timed out after ${options.timeoutMs} ms: ${command} ${args.join(" ")}`);
+  }
   if (result.error) {
     throw new Error(`Failed to execute ${command} ${args.join(" ")}: ${result.error.message}`);
   }

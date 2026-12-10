@@ -3,11 +3,12 @@
 // registers these in `RUNTIME_CONSUMERS`; host integration (`runNpm`,
 // `runCommand`, `repoRoot`, the TypeScript specifier extractor) is passed in
 // explicitly so this module stays free of verify-package state.
-/* global Request -- Web-standard global (Node >= 18) used by the edge consumer */
+/* global Request, URL, setTimeout, clearTimeout, setInterval, clearInterval -- Web-standard globals (Node >= 18) */
 import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import vm from "node:vm";
 import { CANARY_KEY } from "../consumers/canary.mjs";
+import { assertChatResponse, chatRequestInit } from "../consumers/smoke-protocol.mjs";
 import { ENTRY_POINTS, publicSpecifier } from "./entry-points.mjs";
 
 /**
@@ -15,17 +16,33 @@ import { ENTRY_POINTS, publicSpecifier } from "./entry-points.mjs";
  * and Vercel Edge (`edge-light`). Each bundle must resolve with no built-ins.
  */
 export const EDGE_CONDITION_SETS = [
-  ["workerd", ["workerd", "worker", "browser", "import", "default"]],
-  ["edge-light", ["edge-light", "browser", "import", "default"]],
+  ["workerd", ["workerd", "worker", "browser"]],
+  ["edge-light", ["edge-light", "browser"]],
 ];
+/** Deadline for one edge condition set's run (script evaluation, smoke and chat round-trips). */
+export const EDGE_RUN_DEADLINE_MS = 60_000;
+/** Deadline for the Bun consumer child process; `spawnSync` kills it (SIGKILL) when exceeded. */
+export const BUN_CONSUMER_TIMEOUT_MS = 120_000;
 /** The only globals the edge vm context exposes (Web-standard, Workers-like). */
 export const WEB_GLOBAL_NAMES = [
   "Request", "Response", "Headers", "ReadableStream", "WritableStream", "TransformStream", "TextEncoder", "TextDecoder",
   "TextEncoderStream", "TextDecoderStream", "URL", "URLSearchParams", "AbortController", "AbortSignal", "Blob", "FormData",
-  "File", "Event", "EventTarget", "DOMException", "crypto", "console", "setTimeout", "clearTimeout", "setInterval",
-  "clearInterval", "queueMicrotask", "structuredClone", "atob", "btoa", "performance",
-  // Same-realm typed arrays so Web streams/encoders and bundled code agree on instanceof checks.
-  "ArrayBuffer", "Uint8Array", "DataView",
+  "File", "Event", "EventTarget", "DOMException", "crypto", "console", "queueMicrotask", "structuredClone", "atob",
+  "btoa", "performance",
+  // Host-realm binary types so Web streams/encoders and bundled code agree on instanceof checks
+  // (`new Uint32Array(1).buffer instanceof ArrayBuffer` must hold for every view).
+  "ArrayBuffer", "DataView", "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array",
+  "Uint32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array",
+];
+/**
+ * Context intrinsics whose `instanceof` also accepts host-realm instances: host
+ * Web APIs (`Response.json()`, `DOMException`, a thrown `new Request("nope")`)
+ * build their results from the host realm's intrinsics. Typed arrays need no
+ * bridge because they are host globals (`WEB_GLOBAL_NAMES`).
+ */
+const REALM_BRIDGED_INTRINSICS = [
+  "Object", "Array", "Function", "Promise", "Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError",
+  "EvalError", "URIError", "AggregateError",
 ];
 /** Node-only globals that must be absent from the edge vm context. */
 export const NODE_ONLY_GLOBALS = ["process", "Buffer", "require", "global", "setImmediate", "module", "__dirname"];
@@ -33,23 +50,115 @@ export const NODE_ONLY_GLOBALS = ["process", "Buffer", "require", "global", "set
 export const CONSUMER_STOP_PACKAGES = ["openai", "zod", "@trpc/server", "@trpc/client"];
 
 /**
- * Creates a `node:vm` context exposing only `WEB_GLOBAL_NAMES` plus a `fetch`
- * that throws (the smoke must never touch the network).
+ * Runs `work` against a ref'd timer (it keeps the event loop alive, so a
+ * never-settling promise still fails instead of exiting the process early).
+ * The timer is cleared however `work` settles.
+ */
+export async function withDeadline(work, ms, message) {
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  try {
+    return await Promise.race([Promise.resolve().then(work), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Wraps `error` as `${prefix}: ${message}` (once) with the original as `cause`. */
+export function prefixError(prefix, error) {
+  const message = String(error?.message ?? error);
+  return new Error(message.startsWith(`${prefix}: `) ? message : `${prefix}: ${message}`, { cause: error });
+}
+
+/**
+ * Edge-style timers over the host's: `setTimeout`/`setInterval` return numeric
+ * ids (so Node-only `.unref()` throws, as on Workers), `clearTimeout` and
+ * `clearInterval` accept any id, and `dispose()` clears every pending timer.
+ */
+export function createSandboxTimers() {
+  const host = { setTimeout, setInterval, clearTimeout, clearInterval };
+  const handles = new Map();
+  let nextId = 0;
+  const schedule = (repeat) => (callback, delay, ...args) => {
+    if (typeof callback !== "function") throw new TypeError("edge sandbox timers take a function callback");
+    const id = ++nextId;
+    const run = () => {
+      if (!repeat) handles.delete(id);
+      callback(...args);
+    };
+    handles.set(id, repeat ? host.setInterval(run, delay) : host.setTimeout(run, delay));
+    return id;
+  };
+  const clear = (id) => {
+    const handle = handles.get(Number(id));
+    if (handle === undefined) return;
+    handles.delete(Number(id));
+    host.clearTimeout(handle);
+  };
+  return {
+    setTimeout: schedule(false),
+    setInterval: schedule(true),
+    clearTimeout: clear,
+    clearInterval: clear,
+    dispose() {
+      for (const handle of handles.values()) host.clearTimeout(handle);
+      handles.clear();
+    },
+  };
+}
+
+/**
+ * Creates a `node:vm` context exposing only `WEB_GLOBAL_NAMES`, edge-style
+ * numeric timers and a `fetch` that throws (the smoke must never touch the
+ * network); `eval`/`new Function` and WebAssembly compilation are disabled.
+ * `instanceof` on `REALM_BRIDGED_INTRINSICS` also accepts host-realm
+ * instances; the bridge applies only to the intrinsic itself (`this ===
+ * ctor`), so subclasses keep ordinary semantics. Prototype-identity checks
+ * (`Object.getPrototypeOf(x) === Object.prototype`, `x.constructor ===
+ * Array`) on host-made values are not bridged, so the sandbox validates the
+ * happy paths of code relying on them.
  *
+ * @returns The context and a `dispose()` clearing timers the sandbox left pending.
  * @throws {Error} When any `NODE_ONLY_GLOBALS` name is reachable in the context.
  */
 export function createWebGlobalsContext() {
+  const timers = createSandboxTimers();
   const sandbox = Object.fromEntries(WEB_GLOBAL_NAMES.map((name) => [name, globalThis[name]]));
-  sandbox.fetch = async () => {
-    throw new Error("edge smoke: unexpected network fetch");
-  };
-  const context = vm.createContext(sandbox);
+  Object.assign(sandbox, {
+    setTimeout: timers.setTimeout,
+    setInterval: timers.setInterval,
+    clearTimeout: timers.clearTimeout,
+    clearInterval: timers.clearInterval,
+    fetch: async () => {
+      throw new Error("edge smoke: unexpected network fetch");
+    },
+  });
+  const context = vm.createContext(sandbox, { codeGeneration: { strings: false, wasm: false } });
+  const bridge = vm.runInContext(
+    `(function bridgeRealms(pairs) {
+      const ordinary = Function.prototype[Symbol.hasInstance];
+      for (const [name, host] of pairs) {
+        const ctor = globalThis[name];
+        Object.defineProperty(ctor, Symbol.hasInstance, {
+          configurable: true,
+          value: function hasInstance(value) {
+            return ordinary.call(this, value) || (this === ctor && ordinary.call(host, value));
+          },
+        });
+      }
+    })`,
+    context,
+  );
+  bridge(REALM_BRIDGED_INTRINSICS.map((name) => [name, globalThis[name]]));
   for (const name of NODE_ONLY_GLOBALS) {
     if (vm.runInContext(`typeof ${name}`, context) !== "undefined") {
+      timers.dispose();
       throw new Error(`Edge vm context leaks ${name}`);
     }
   }
-  return context;
+  return { context, dispose: timers.dispose };
 }
 
 /**
@@ -77,9 +186,15 @@ export async function writeRuntimeConsumerPackage(consumerDir, tarballPath, pkg,
   );
 }
 
-/** Copies consumer harness files, the import-graph walker and the Node-leak canary package. */
+/** Harness files every Runtime consumer gets from `scripts/consumers` (canary key, smoke protocol, shared smoke). */
+export const SHARED_CONSUMER_FILES = ["canary.mjs", "smoke-protocol.mjs", "runtime-smoke.mjs"];
+
+/**
+ * Copies `SHARED_CONSUMER_FILES` plus the Runtime's own harness `names` from
+ * `scripts/consumers`, the import-graph walker and the Node-leak canary package.
+ */
 export async function copyConsumerFiles(repoRoot, consumerDir, names) {
-  for (const name of names) await cp(join(repoRoot, "scripts/consumers", name), join(consumerDir, name));
+  for (const name of [...SHARED_CONSUMER_FILES, ...names]) await cp(join(repoRoot, "scripts/consumers", name), join(consumerDir, name));
   await cp(join(repoRoot, "scripts/lib/import-graph.mjs"), join(consumerDir, "import-graph.mjs"));
   await cp(join(repoRoot, "tests/fixtures/node-leak"), join(consumerDir, "canary"), { recursive: true });
 }
@@ -93,7 +208,7 @@ export async function copyConsumerFiles(repoRoot, consumerDir, names) {
 export async function verifyEdgeConsumer(consumerDir, tarballPath, pkg, { repoRoot, runNpm, extractModuleSpecifiers }) {
   await writeRuntimeConsumerPackage(consumerDir, tarballPath, pkg, "pelen-edge-consumer");
   runNpm(["install", "--no-audit", "--no-fund"], { cwd: consumerDir });
-  await copyConsumerFiles(repoRoot, consumerDir, ["canary.mjs", "runtime-smoke.mjs", "edge-worker.mjs"]);
+  await copyConsumerFiles(repoRoot, consumerDir, ["edge-worker.mjs"]);
   const expectedSpecifiers = webConsumerSpecifiers();
   const workerSpecifiers = new Set(
     extractModuleSpecifiers("edge-worker.mjs", await readFile(join(consumerDir, "edge-worker.mjs"), "utf8")).filter(
@@ -132,15 +247,19 @@ export async function verifyEdgeConsumer(consumerDir, tarballPath, pkg, { repoRo
     canaryError = String(error?.message ?? error);
   }
   if (!canaryError.includes('Could not resolve "node:fs"')) {
-    throw new Error("Edge canary: esbuild bundled a node:fs import under platform neutral");
+    throw new Error(
+      `Edge canary: expected Could not resolve "node:fs" under platform neutral, got: ${canaryError || "build succeeded"}`,
+    );
   }
 
-  const leakContext = createWebGlobalsContext();
+  const leak = createWebGlobalsContext();
   let leakThrew = false;
   try {
-    vm.runInContext("process.env", leakContext);
+    vm.runInContext("process.env", leak.context);
   } catch {
     leakThrew = true;
+  } finally {
+    leak.dispose();
   }
   if (!leakThrew) throw new Error("Edge canary: vm context exposed process");
 
@@ -153,37 +272,64 @@ export async function verifyEdgeConsumer(consumerDir, tarballPath, pkg, { repoRo
         cause: error,
       });
     }
-    const context = createWebGlobalsContext();
-    new vm.Script(result.outputFiles[0].text, { filename: `edge-worker.${label}.js` }).runInContext(context);
-    const worker = context.__pelenWorker?.default;
-    if (typeof worker?.fetch !== "function") throw new Error(`Edge ${label}: bundle has no default fetch export`);
-    const env = { OPENAI_API_KEY: CANARY_KEY };
-    const smoke = await worker.fetch(new Request("https://edge.test/smoke"), env);
-    const smokeText = await smoke.text();
-    if (smoke.status !== 200 || !smokeText.includes('"ok":true') || smokeText.includes(CANARY_KEY)) {
-      throw new Error(`Edge ${label}: smoke failed (${smoke.status}) ${smokeText.slice(0, 200)}`);
-    }
-    const { modules } = JSON.parse(smokeText);
-    if (modules !== expectedSpecifiers.length) {
-      throw new Error(
-        `Edge ${label}: worker loaded ${modules} non-empty Entry Points, expected ${expectedSpecifiers.length} (${expectedSpecifiers.join(", ")})`,
-      );
-    }
-    const chatResponse = await worker.fetch(
-      new Request("https://edge.test/api/chat", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ message: { content: "hi" } }),
-      }),
-      env,
-    );
-    const chatText = await chatResponse.text();
-    if (chatResponse.status !== 200 || !chatText.includes('"text":"smoke-ok"') || chatText.includes(CANARY_KEY)) {
-      throw new Error(`Edge ${label}: chat round-trip failed (${chatResponse.status})`);
-    }
+    const smokeText = await runEdgeWorker(result.outputFiles[0].text, label, expectedSpecifiers);
     console.log(
       `Edge consumer (${label}): neutral bundle resolved with no built-ins and ran in a Web-globals-only vm context (${smokeText}).`,
     );
+  }
+}
+
+/**
+ * Evaluates one edge bundle in a fresh Web-globals-only context and runs the
+ * smoke and chat round-trips under `EDGE_RUN_DEADLINE_MS`; every failure is
+ * reported as `Edge <label>: …`, and sandbox timers are cleared afterwards.
+ *
+ * @returns The smoke response body.
+ */
+async function runEdgeWorker(source, label, expectedSpecifiers) {
+  const prefix = `Edge ${label}`;
+  const step = async (work) => {
+    try {
+      return await work();
+    } catch (error) {
+      throw prefixError(prefix, error);
+    }
+  };
+  const sandbox = createWebGlobalsContext();
+  try {
+    return await withDeadline(
+      async () => {
+        const worker = await step(() => {
+          new vm.Script(source, { filename: `edge-worker.${label}.js` }).runInContext(sandbox.context);
+          return sandbox.context.__pelenWorker?.default;
+        });
+        if (typeof worker?.fetch !== "function") throw new Error(`${prefix}: bundle has no default fetch export`);
+        const env = { OPENAI_API_KEY: CANARY_KEY };
+        const smokeUrl = new URL("https://edge.test/smoke");
+        smokeUrl.searchParams.set("label", prefix);
+        const smoke = await step(async () => {
+          const response = await worker.fetch(new Request(smokeUrl), env);
+          return { status: response.status, text: await response.text() };
+        });
+        if (smoke.status !== 200 || !smoke.text.includes('"ok":true') || smoke.text.includes(CANARY_KEY)) {
+          throw new Error(`${prefix}: smoke failed (${smoke.status}) ${smoke.text.slice(0, 200)}`);
+        }
+        const { modules } = JSON.parse(smoke.text);
+        if (modules !== expectedSpecifiers.length) {
+          throw new Error(
+            `${prefix}: worker loaded ${modules} non-empty Entry Points, expected ${expectedSpecifiers.length} (${expectedSpecifiers.join(", ")})`,
+          );
+        }
+        await step(async () =>
+          assertChatResponse(await worker.fetch(new Request("https://edge.test/api/chat", chatRequestInit()), env), prefix),
+        );
+        return smoke.text;
+      },
+      EDGE_RUN_DEADLINE_MS,
+      `${prefix}: timed out`,
+    );
+  } finally {
+    sandbox.dispose();
   }
 }
 
@@ -220,7 +366,11 @@ export async function verifyBunConsumer(consumerDir, tarballPath, pkg, { repoRoo
     env = { ...process.env, PATH: `${stubDir}${delimiter}${process.env.PATH ?? ""}` };
   }
   runCommand(bunPath, ["install", "--no-progress"], { cwd: consumerDir, env });
-  await copyConsumerFiles(repoRoot, consumerDir, ["canary.mjs", "runtime-smoke.mjs", "bun-consumer.mjs"]);
+  await copyConsumerFiles(repoRoot, consumerDir, ["bun-consumer.mjs"]);
   await writeFile(join(consumerDir, "entries.json"), JSON.stringify(webConsumerSpecifiers()), "utf8");
-  runCommand(bunPath, ["bun-consumer.mjs"], { cwd: consumerDir, env });
+  try {
+    runCommand(bunPath, ["bun-consumer.mjs"], { cwd: consumerDir, env, timeoutMs: BUN_CONSUMER_TIMEOUT_MS });
+  } catch (error) {
+    throw prefixError("Bun consumer", error);
+  }
 }
