@@ -107,4 +107,39 @@ describe("scriptedJudge", () => {
     const judge = scriptedJudge((request, index) => ({ score: index, messages: request.messages.length }));
     await expect(judge.completeObject(judgeRequest)).resolves.toMatchObject({ value: { score: 0, messages: 1 } });
   });
+
+  it("allocates distinct call indexes to concurrent calls", async () => {
+    const judge = scriptedJudge(async (_request, index) => {
+      await new Promise((resolve) => setTimeout(resolve, 3 - index));
+      return { score: index };
+    });
+    const results = await Promise.all([judge.completeObject(judgeRequest), judge.completeObject(judgeRequest), judge.completeObject(judgeRequest)]);
+    expect(results.map((result) => result.value.score)).toEqual([0, 1, 2]);
+    expect(judge.calls.map((call) => call.index)).toEqual([0, 1, 2]);
+    expect(judge.calls.map((call) => call.outcome)).toEqual(["value", "value", "value"]);
+    expect(Object.isFrozen(judge.calls[0])).toBe(true);
+  });
+
+  it("records calls whose script rejects and moves on to the next index", async () => {
+    const judge = scriptedJudge((_request, index) => {
+      if (index === 0) return Promise.reject(new Error("script broke"));
+      return { score: index };
+    });
+    await expect(judge.completeObject(judgeRequest)).rejects.toThrow("script broke");
+    await expect(judge.completeObject(judgeRequest)).resolves.toMatchObject({ value: { score: 1 } });
+    expect(judge.calls.map((call) => [call.index, call.outcome])).toEqual([
+      [0, "error"],
+      [1, "value"],
+    ]);
+  });
+
+  it("records calls that find the array script exhausted", async () => {
+    const judge = scriptedJudge([{ score: 1 }], { whenExhausted: "throw" });
+    await judge.completeObject(judgeRequest);
+    await expect(judge.completeObject(judgeRequest)).rejects.toBeInstanceOf(PelenScriptError);
+    expect(judge.calls.map((call) => [call.index, call.outcome])).toEqual([
+      [0, "value"],
+      [1, "error"],
+    ]);
+  });
 });

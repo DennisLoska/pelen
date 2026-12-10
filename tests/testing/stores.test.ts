@@ -135,4 +135,11 @@ describe("recordingEvalStore", () => {
     expect(store.calls).toEqual([]);
     expect(() => recordingEvalStore(undefined as never)).toThrow(TypeError);
   });
+
+  it("wraps frozen stores without tripping Proxy invariants", async () => {
+    const store = recordingEvalStore(Object.freeze({ ...memoryEvalStore() }));
+    await expect(store.listDatasets()).resolves.toEqual([]);
+    expect(store.calls).toEqual([{ method: "listDatasets", args: [] }]);
+    expect("listDatasets" in store).toBe(true);
+  });
 });

@@ -106,7 +106,10 @@ export interface JudgeCall {
   readonly request: Readonly<Omit<CompletionRequest, "signal">>;
   /** `request.schema.name`. */
   readonly schemaName: string;
-  /** Script Outcome kind, or `"value"` for plain values. */
+  /**
+   * Script Outcome kind, `"value"` for plain values, `"pending"` while a script function is still
+   * resolving, or `"error"` when the script threw, rejected or ran dry.
+   */
   readonly outcome: string;
 }
 
@@ -148,31 +151,40 @@ export function scriptedJudge(script: JudgeScript, options: ScriptedJudgeOptions
   const fallbackRoute: Route = options.route ?? { provider: "scripted-judge", model: "test-judge" };
   const queue = typeof script === "function" ? [] : [...script];
   const state: { last?: unknown } = {};
-  const calls: JudgeCall[] = [];
+  // Entries stay mutable internally so a reserved slot can be filled in once its script settles.
+  const calls: { -readonly [K in keyof JudgeCall]: JudgeCall[K] }[] = [];
   const judge = {
-    get calls() {
-      return Object.freeze([...calls]);
+    get calls(): readonly JudgeCall[] {
+      return Object.freeze(calls.map((call) => Object.freeze({ ...call })));
     },
     get remaining() {
       return queue.length;
     },
     async completeObject<T>(request: StructuredRequest<T>): Promise<StructuredCompletion<T>> {
+      // Reserve the index and the `calls` slot synchronously, before any await, so concurrent
+      // calls (e.g. a judge panel's Promise.all) each get their own index.
       const index = calls.length;
       const route: Route = { provider: request.provider ?? fallbackRoute.provider, model: request.model ?? fallbackRoute.model };
       const { schema, signal, ...rest } = request;
-      const entry: unknown =
-        typeof script === "function"
-          ? await script(request as StructuredRequest<unknown>, index)
-          : takeEntry(queue, state, whenExhausted, "scriptedJudge", index);
-      calls.push(
-        Object.freeze({
-          index,
-          route: Object.freeze({ ...route }),
-          request: Object.freeze({ ...rest }),
-          schemaName: schema.name,
-          outcome: isScriptOutcome(entry) ? entry.kind : "value",
-        }),
-      );
+      const call = {
+        index,
+        route: Object.freeze({ ...route }),
+        request: Object.freeze({ ...rest }),
+        schemaName: schema.name,
+        outcome: "pending",
+      };
+      calls.push(call);
+      let entry: unknown;
+      try {
+        entry =
+          typeof script === "function"
+            ? await script(request as StructuredRequest<unknown>, index)
+            : takeEntry(queue, state, whenExhausted, "scriptedJudge", index);
+      } catch (error) {
+        call.outcome = "error";
+        throw error;
+      }
+      call.outcome = isScriptOutcome(entry) ? entry.kind : "value";
       const completion: Completion = isScriptOutcome(entry)
         ? await renderComplete(entry, {
             route,

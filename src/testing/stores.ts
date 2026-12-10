@@ -266,16 +266,21 @@ export function recordingEvalStore(inner: EvalStore): RecordingEvalStore {
   const resetCalls = (): void => {
     calls.length = 0;
   };
-  return new Proxy(inner, {
-    get(target, property) {
+  // Proxy an empty facade rather than `inner`: a frozen `inner` would make every wrapped method
+  // violate the `get` invariant for non-configurable, read-only properties.
+  return new Proxy({} as RecordingEvalStore, {
+    get(_facade, property) {
       if (property === "calls") return Object.freeze([...calls]);
       if (property === "resetCalls") return resetCalls;
-      const value: unknown = Reflect.get(target, property, target);
+      const value: unknown = Reflect.get(inner, property, inner);
       if (typeof value !== "function" || typeof property !== "string") return value;
       return (...args: unknown[]) => {
         calls.push(Object.freeze({ method: property as keyof EvalStore, args: Object.freeze([...args]) }));
-        return Reflect.apply(value, target, args);
+        return Reflect.apply(value, inner, args);
       };
     },
-  }) as RecordingEvalStore;
+    has(_facade, property) {
+      return property === "calls" || property === "resetCalls" || Reflect.has(inner, property);
+    },
+  });
 }
