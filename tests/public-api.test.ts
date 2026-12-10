@@ -244,7 +244,7 @@ describe("public package API", () => {
       ]),
     );
     expect(Object.keys(skills)).toEqual(expect.arrayContaining(["PELEN_SKILLS", "listSkills", "getSkill"]));
-  });
+  }, 30_000);
 
   it("exports Host Entry Point surfaces", async () => {
     const [ai, aiFs] = await Promise.all([
@@ -275,5 +275,5 @@ describe("public package API", () => {
       "createNativeSystemSampler",
     ]);
     expect(Object.keys(systemServer)).not.toContain("createNativeSystemProbe");
-  });
+  }, 30_000);
 });

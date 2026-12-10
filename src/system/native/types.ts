@@ -2,15 +2,24 @@ import type { CreateSystemSamplerOptions } from "../server/types.js";
 
 /** Options passed to the injected `execFile` seam (never spawns a shell). */
 export interface ExecFileOptions {
+  /** Always `false`: the command is executed directly, never through a shell. */
   shell: false;
+  /** Maximum run time in milliseconds before the child is killed (native probe passes `1500`). */
   timeout: number;
+  /** Maximum bytes captured on stdout or stderr before the child is killed (native probe passes `524288`). */
   maxBuffer: number;
+  /**
+   * Abort signal that kills the child process when aborted.
+   * @default undefined
+   */
   signal?: AbortSignal;
 }
 
 /** Captured output of an `execFile` invocation. */
 export interface ExecFileResult {
+  /** Standard output decoded as UTF-8. */
   stdout: string;
+  /** Standard error decoded as UTF-8. */
   stderr: string;
 }
 
@@ -23,9 +32,13 @@ export type ExecFileLike = (
 
 /** Subset of `node:fs` `statfs` results the Linux probe reads. */
 export interface StatFsResult {
+  /** Filesystem block size in bytes (multiplier for the block counts below). */
   bsize: number;
+  /** Total data blocks on the filesystem (`blocks * bsize` = total bytes). */
   blocks: number;
+  /** Free blocks, including those reserved for root (`(blocks - bfree) * bsize` = used bytes). */
   bfree: number;
+  /** Free blocks available to unprivileged users (`bavail * bsize` = available bytes). */
   bavail: number;
 }
 
