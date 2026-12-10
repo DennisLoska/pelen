@@ -26,6 +26,25 @@ export default defineConfig(
     },
   },
   {
+    files: ["scripts/consumers/**/*.{mjs,ts}"],
+    languageOptions: {
+      globals: {
+        Bun: "readonly",
+        Deno: "readonly",
+        fetch: "readonly",
+        Request: "readonly",
+        Response: "readonly",
+        Headers: "readonly",
+        URL: "readonly",
+        ReadableStream: "readonly",
+        TextEncoder: "readonly",
+        TextDecoder: "readonly",
+        console: "readonly",
+        process: "readonly",
+      },
+    },
+  },
+  {
     files: ["site/**/*.{ts,tsx}", "demo/**/*.{ts,tsx}"],
     rules: {
       "no-restricted-imports": [
