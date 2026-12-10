@@ -228,13 +228,13 @@ function open(internals: RecorderInternals, method: TracedMethod): TraceState {
 }
 
 function enter(internals: RecorderInternals, state: TraceState): void {
-  internals.inFlight.add(state);
-  if (internals.inFlight.size > 1) {
-    for (const entry of internals.inFlight) {
-      entry.concurrent = true;
-      for (const other of internals.inFlight) if (other !== entry) entry.overlaps.add(other);
-    }
+  // Link only the entering call against those already in flight: each pair is linked exactly once.
+  for (const other of internals.inFlight) {
+    other.concurrent = state.concurrent = true;
+    other.overlaps.add(state);
+    state.overlaps.add(other);
   }
+  internals.inFlight.add(state);
 }
 
 function succeed(internals: RecorderInternals, state: TraceState): void {
@@ -475,8 +475,19 @@ export interface InstrumentOptions {
   readonly violations?: () => readonly PelenScriptError[];
 }
 
+/** The route as the Router's errors expose it (URL-like ids sanitized), so raw and reported routes compare equal. */
+function reported(route: Route): Route {
+  return new PelenError("internal", { route }).route ?? route;
+}
+
 function sameRoute(a: Route, b: Route): boolean {
-  return a.provider === b.provider && a.model === b.model;
+  const left = reported(a);
+  const right = reported(b);
+  return left.provider === right.provider && left.model === right.model;
+}
+
+function sameProvider(providerId: string, route: Route): boolean {
+  return reported({ provider: providerId, model: "" }).provider === reported(route).provider;
 }
 
 /** Routes whose failure the Router masked as `internal` in `error`, or `[]` when `error` is not masked. */
@@ -511,7 +522,7 @@ export function instrumentRouter(router: Router, recorder: AttemptRecorder, opti
       (candidate) =>
         !before.has(candidate) &&
         !surfaced.has(candidate) &&
-        routes.some((route) => (candidate.route !== undefined ? sameRoute(candidate.route, route) : candidate.providerId === route.provider)),
+        routes.some((route) => (candidate.route !== undefined ? sameRoute(candidate.route, route) : sameProvider(candidate.providerId, route))),
     );
     if (violation === undefined) return error;
     surfaced.add(violation);

@@ -183,6 +183,19 @@ describe("attemptRecorder + traceRouter", () => {
     expect(recorder.unattributed.length).toBeGreaterThan(0);
   });
 
+  it("links overlapping calls in linear time per call so large fan-outs stay fast", async () => {
+    const count = 1_000;
+    const { router } = setup(scriptedProvider("primary", [reply.text("ok")], { whenExhausted: "repeat-last" }));
+    const started = performance.now();
+    const results = await Promise.all(Array.from({ length: count }, () => router.complete(ask)));
+    const elapsed = performance.now() - started;
+    expect(results).toHaveLength(count);
+    expect(results.every((completion) => traceOf(completion)?.status === "succeeded")).toBe(true);
+    expect(traceOf(results[0])?.concurrent).toBe(true);
+    expect(overlappingCalls(traceOf(results[0])!)).toHaveLength(count - 1);
+    expect(elapsed).toBeLessThan(2_000);
+  });
+
   it("chains user hooks, collects untraced events, and supports last()/clear()", async () => {
     const seen: string[] = [];
     const fallbacks: unknown[] = [];
@@ -299,6 +312,14 @@ describe("instrumentRouter violation surfacing", () => {
     });
     const exhausted = await unmasked.complete(ask).catch((caught: unknown) => caught);
     expect(exhausted).toBeInstanceOf(RoutesExhaustedError);
+  });
+
+  it("matches violations on URL-like model ids against the Router's sanitized error route", async () => {
+    const primary = scriptedProvider("primary", [], { defaultModel: "hf://org/model" });
+    const router = strict([primary], () => primary.violations);
+    const error = await router.complete(ask).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(PelenScriptError);
+    expect(error).toBe(primary.violations[0]);
   });
 });
 

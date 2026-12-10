@@ -254,11 +254,13 @@ function lookupTrace(source: TraceSource): ResolvedTrace | undefined {
 
 function concurrencyMessage(trace: CallTrace): string {
   const overlaps = overlappingCalls(trace);
-  const open = overlaps.filter((call) => call.status === "pending");
   const label = (call: { readonly id: number; readonly method: string }): string => `#${call.id} ${call.method}`;
-  const listed = overlaps.map((call) => (call.status === "pending" ? `${label(call)} [still open]` : label(call)));
+  const tagged = (call: { readonly id: number; readonly method: string; readonly status: string }): string =>
+    call.status === "pending" ? `${label(call)} [still open]` : label(call);
+  const open = [trace, ...overlaps].filter((call) => call.status === "pending");
+  const listed = overlaps.map(tagged);
   return (
-    `call #${trace.id} ${trace.method} overlapped other router calls${listed.length > 0 ? ` (${listed.join(", ")})` : ""}, ` +
+    `call ${tagged(trace)} overlapped other router calls${listed.length > 0 ? ` (${listed.join(", ")})` : ""}, ` +
     "so its attempts cannot be attributed. " +
     (open.length > 0
       ? `A traced call stays open until it settles: drain ${open.map(label).join(", ")} (e.g. with collectStream) ` +

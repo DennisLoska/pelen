@@ -143,6 +143,19 @@ describe("expectRoutes", () => {
     );
   });
 
+  it("names the asserted stream itself as still open when it overlapped a later call", async () => {
+    const router = setup(scriptedProvider("primary", [reply.stream(["a", "b"]), reply.text("later")]));
+    const stream = router.stream(ask);
+    await stream[Symbol.asyncIterator]().next();
+    await router.complete(ask);
+    expect(failure(() => expectRoutes(stream)).message).toBe(
+      "call #1 stream [still open] overlapped other router calls (#2 complete), so its attempts cannot be attributed. " +
+        "A traced call stays open until it settles: drain #1 stream (e.g. with collectStream) or call return() on its iterator " +
+        "before starting the next call. Await router calls sequentially, or assert on scriptedProvider(...).calls or " +
+        "RoutesExhaustedError.attempts instead.",
+    );
+  });
+
   it("refuses pending traces so negated matchers cannot pass vacuously", () => {
     const router = setup(scriptedProvider("primary", [reply.text("never read")]));
     const stream = router.stream(ask);
