@@ -1,4 +1,6 @@
 import { PelenError } from "../ai/errors.js";
+import { cancellable, checkDeadline, requestDeadline } from "../ai/router/deadline.js";
+import type { Deadline } from "../ai/router/deadline.js";
 import { extractJson } from "../ai/structured/json.js";
 import type { Completion, CompletionRequest, Route, StructuredCompletion, StructuredMode, StructuredRequest } from "../ai/types.js";
 import type { EvalJudgeRouter, EvalScorerContext, EvalScorerFn } from "../eval/server/scorers/types.js";
@@ -148,30 +150,36 @@ export interface ScriptedJudge extends EvalJudgeRouter {
   readonly remaining: number;
 }
 
-/** Mirrors the Router's request deadline on real time: caller abort first, then `timeoutMs`. */
-function judgeDeadline(route: Route, timeoutMs: number | undefined, callerSignal: AbortSignal | undefined): { signal: AbortSignal; dispose(): void } {
-  const controller = new AbortController();
-  const onAbort = (): void => controller.abort(new PelenError("aborted", { route }));
-  const timer = timeoutMs === undefined ? undefined : setTimeout(() => controller.abort(new PelenError("timeout", { route })), timeoutMs);
-  callerSignal?.addEventListener("abort", onAbort, { once: true });
-  return {
-    signal: controller.signal,
-    dispose() {
-      clearTimeout(timer);
-      callerSignal?.removeEventListener("abort", onAbort);
-    },
-  };
+const MODES: readonly StructuredMode[] = ["json_schema", "json_object", "prompt"];
+
+/** A Router `Deadline` with no time limit: it follows only the caller's signal and arms no timer. */
+function signalDeadline(signal: AbortSignal | undefined): Deadline {
+  const followed = signal ?? new AbortController().signal;
+  return { signal: followed, remainingMs: () => (followed.aborted ? 0 : Infinity), dispose: () => undefined };
 }
 
-/** Settles with `operation()`, or rejects with the abort reason as soon as `signal` aborts. */
-function raceAbort<T>(operation: () => Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = (): void => reject(signal.reason);
-    signal.addEventListener("abort", onAbort, { once: true });
-    operation()
-      .then(resolve, reject)
-      .finally(() => signal.removeEventListener("abort", onAbort));
-  });
+/** Mirrors the Router's structured-output validation, re-checking the deadline around every step. */
+async function validateOutput<T>(schema: StructuredRequest<T>["schema"], text: string, route: Route, deadline: Deadline, callerSignal?: AbortSignal): Promise<T> {
+  checkDeadline(deadline, callerSignal, route);
+  let parsed: unknown;
+  try {
+    parsed = extractJson(text);
+  } catch {
+    checkDeadline(deadline, callerSignal, route);
+    throw new PelenError("invalid_output", { route });
+  }
+  checkDeadline(deadline, callerSignal, route);
+  try {
+    const value = await cancellable(async () => {
+      checkDeadline(deadline, callerSignal, route);
+      return await schema.validate(parsed);
+    }, deadline.signal);
+    checkDeadline(deadline, callerSignal, route);
+    return value;
+  } catch {
+    checkDeadline(deadline, callerSignal, route);
+    throw new PelenError("invalid_output", { route });
+  }
 }
 
 /**
@@ -184,8 +192,10 @@ function raceAbort<T>(operation: () => Promise<T>, signal: AbortSignal): Promise
  * `PelenError("aborted", { route })` without consuming an entry; aborting while the call is pending
  * (for example on `fail.hang()` or a slow script function) rejects with that same error; and a set
  * `request.timeoutMs` (real time, not the Test Clock) rejects a still-pending call with
- * `PelenError("timeout", { route })`. An invalid `timeoutMs` (not finite or `<= 0`) rejects with
- * `PelenError("invalid_request")`. Without a signal or `timeoutMs`, `fail.hang()` never settles.
+ * `PelenError("timeout", { route })`, using the Router's own request deadline (so huge values are
+ * clamped, and a call that timed out never records a late answer). An invalid `timeoutMs` (not finite
+ * or `<= 0`) or `modes` (empty or unknown) rejects with `PelenError("invalid_request")` without
+ * consuming an entry. Without a signal or `timeoutMs`, `fail.hang()` never settles.
  * An `Error` entry (or one returned by a script function) is thrown as is.
  *
  * @param script - Plain values, `reply.*`/`fail.*` outcomes, `Error`s, or a function.
@@ -229,47 +239,38 @@ export function scriptedJudge(script: JudgeScript, options: ScriptedJudgeOptions
         outcome: "pending",
       };
       calls.push(call);
-      const { timeoutMs } = request;
-      if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs <= 0)) {
+      let deadline: Deadline;
+      try {
+        // Same order and checks as the Router: `modes`, then `timeoutMs` (via its own `requestDeadline`).
+        const { modes, timeoutMs } = request;
+        if (modes !== undefined && (!modes.length || modes.some((mode) => !MODES.includes(mode)))) throw new PelenError("invalid_request");
+        deadline = timeoutMs === undefined ? signalDeadline(signal) : requestDeadline(timeoutMs, signal);
+      } catch (error) {
         call.outcome = "error";
-        throw new PelenError("invalid_request");
+        throw error;
       }
-      if (signal?.aborted) {
-        call.outcome = "error";
-        throw new PelenError("aborted", { route });
-      }
-      const deadline = judgeDeadline(route, timeoutMs, signal);
-      const answer = async (): Promise<StructuredCompletion<T>> => {
+      try {
+        // An already-aborted signal rejects before an entry is consumed.
+        checkDeadline(deadline, signal, route);
+        // Array entries are taken synchronously; a script function is raced against the deadline.
         const entry =
           typeof script === "function"
-            ? await script(request as StructuredRequest<unknown>, index)
+            ? await cancellable(async () => await script(request as StructuredRequest<unknown>, index), deadline.signal)
             : takeEntry(queue, state, whenExhausted, "scriptedJudge", index);
+        // If the deadline fired, `cancellable` already rejected the call: a late answer is never recorded.
+        checkDeadline(deadline, signal, route);
         if (entry instanceof Error) throw entry;
         call.outcome = isScriptOutcome(entry) ? entry.kind : "value";
         const completion: Completion = isScriptOutcome(entry)
-          ? await renderComplete(entry, { route, request: rest, signal: deadline.signal, headers: {} })
+          ? await cancellable(() => renderComplete(entry, { route, request: rest, signal: deadline.signal, headers: {} }), deadline.signal)
           : { route, text: JSON.stringify(entry) ?? "", toolCalls: [], finishReason: "stop" };
-        let parsed: unknown;
-        try {
-          parsed = extractJson(completion.text);
-        } catch {
-          throw new PelenError("invalid_output", { route });
-        }
-        let value: T;
-        try {
-          value = await schema.validate(parsed);
-        } catch {
-          throw new PelenError("invalid_output", { route });
-        }
+        const value = await validateOutput(schema, completion.text, route, deadline, signal);
         const mode: StructuredMode = request.modes?.[0] ?? "json_schema";
         return { value, mode, completion };
-      };
-      try {
-        return await raceAbort(answer, deadline.signal);
       } catch (error) {
         if (call.outcome === "pending") call.outcome = "error";
-        if (signal?.aborted) throw new PelenError("aborted", { route });
-        if (deadline.signal.aborted) throw new PelenError("timeout", { route });
+        // Caller abort wins over timeout; both carry the route, like the Router's `failure()`.
+        checkDeadline(deadline, signal, route);
         throw error;
       } finally {
         deadline.dispose();

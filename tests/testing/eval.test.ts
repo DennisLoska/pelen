@@ -198,6 +198,45 @@ describe("scriptedJudge", () => {
     await expect(judge.completeObject({ ...judgeRequest, timeoutMs: 1_000 })).resolves.toMatchObject({ value: { score: 0.5 } });
   });
 
+  it("clamps a huge timeoutMs like the Router instead of timing out at once", async () => {
+    const slowSchema: StructuredSchema<{ score: number }> = {
+      ...verdictSchema,
+      async validate(value) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return verdictSchema.validate(value);
+      },
+    };
+    for (const timeoutMs of [2_147_483_648, Number.MAX_SAFE_INTEGER]) {
+      const judge = scriptedJudge([{ score: 0.5 }]);
+      await expect(judge.completeObject({ ...judgeRequest, schema: slowSchema, timeoutMs })).resolves.toMatchObject({ value: { score: 0.5 } });
+    }
+  });
+
+  it("stops a timed-out call: a late script answer never records an outcome or runs validate", async () => {
+    let validated = 0;
+    const countingSchema: StructuredSchema<{ score: number }> = {
+      ...verdictSchema,
+      validate(value) {
+        validated += 1;
+        return verdictSchema.validate(value);
+      },
+    };
+    const judge = scriptedJudge(() => new Promise((resolve) => setTimeout(() => resolve({ score: 1 }), 30)));
+    await expect(judge.completeObject({ ...judgeRequest, schema: countingSchema, timeoutMs: 5 })).rejects.toMatchObject({ code: "timeout" });
+    expect(judge.calls.map((call) => call.outcome)).toEqual(["error"]);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(judge.calls.map((call) => call.outcome)).toEqual(["error"]);
+    expect(validated).toBe(0);
+  });
+
+  it("rejects invalid modes with invalid_request like the Router, without consuming an entry", async () => {
+    const judge = scriptedJudge([{ score: 1 }]);
+    await expect(judge.completeObject({ ...judgeRequest, modes: [] })).rejects.toMatchObject({ code: "invalid_request" });
+    await expect(judge.completeObject({ ...judgeRequest, modes: ["xml" as never] })).rejects.toMatchObject({ code: "invalid_request" });
+    expect(judge.remaining).toBe(1);
+    expect(judge.calls.map((call) => call.outcome)).toEqual(["error", "error"]);
+  });
+
   it("throws Error entries and rejects undefined entries at construction", async () => {
     const boom = new Error("judge offline");
     const judge = scriptedJudge([boom, { score: 1 }]);
