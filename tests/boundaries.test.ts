@@ -326,4 +326,48 @@ describe("module boundaries", () => {
       expect(allowed, `${allowed} should be allowed`).not.toMatch(FORBIDDEN_RPC_CLIENT_SPECIFIER);
     }
   });
+
+  it("keeps @pelen/kit/testing on leaf modules only", () => {
+    const testingFiles = files.filter((file) => areaOf(file) === "testing");
+    expect(testingFiles.length).toBeGreaterThan(0);
+    for (const file of testingFiles) {
+      const rel = relative(root, file).replaceAll("\\", "/");
+      for (const { specifier, typeOnly } of importDetailsOf(file)) {
+        expect(specifier, `${rel} -> ${specifier}`).toMatch(/^\./);
+        const target = relative(resolve(root, "src"), resolve(dirname(file), specifier)).replaceAll("\\", "/");
+        expect(target, `${rel} -> ${specifier}`).not.toMatch(/^(?:ai\/)?index\.js$/);
+        if (!typeOnly) {
+          expect(target, `${rel} -> ${specifier}`).not.toMatch(/^(?:system|eval)\/server\//);
+        }
+      }
+    }
+  });
+
+  it("pins the @pelen/kit/testing runtime closure to the #87 node:* allowlist", () => {
+    // TODO(#87): these edges disappear once router ids and provider credentials stop importing node:*; then shrink this list to [].
+    const allowlist = [
+      "src/ai/providers/credentials.ts -> node:fs/promises",
+      "src/ai/providers/credentials.ts -> node:os",
+      "src/ai/providers/credentials.ts -> node:path",
+      "src/ai/router/router.ts -> node:crypto",
+    ];
+    const seen = new Set<string>();
+    const edges = new Set<string>();
+    const walk = (file: string): void => {
+      if (seen.has(file)) return;
+      seen.add(file);
+      for (const { specifier, typeOnly } of importDetailsOf(file)) {
+        if (typeOnly) continue;
+        if (specifier.startsWith(".")) {
+          walk(resolve(dirname(file), specifier.replace(/\.js$/, ".ts")));
+        } else if (specifier.startsWith("node:")) {
+          edges.add(`${relative(root, file).replaceAll("\\", "/")} -> ${specifier}`);
+        }
+      }
+    };
+    walk(resolve(root, "src/testing/index.ts"));
+    expect(seen.size).toBeGreaterThan(10);
+    // Subset, not equality: #87 may remove edges without touching this test; new node:* edges always fail.
+    expect([...edges].filter((edge) => !allowlist.includes(edge)).sort()).toEqual([]);
+  });
 });

@@ -326,3 +326,33 @@ exports[`public package API > exports stable entrypoint surfaces 12`] = `
   "listSkills",
 ]
 `;
+
+exports[`public package API > exports stable entrypoint surfaces 13`] = `
+[
+  "PelenAssertionError",
+  "PelenScriptError",
+  "TEST_EPOCH_MS",
+  "attemptRecorder",
+  "collectStream",
+  "createTestRouter",
+  "expectRoutes",
+  "fail",
+  "formatTrace",
+  "inspectableCooldownStore",
+  "readChatEvents",
+  "recordingEvalStore",
+  "recordingUsageLedger",
+  "reply",
+  "runChatTurn",
+  "scriptedJudge",
+  "scriptedModel",
+  "scriptedProvider",
+  "scriptedScorer",
+  "scriptedSystemProbe",
+  "sequentialIds",
+  "systemSnapshot",
+  "testClock",
+  "testSessionStore",
+  "traceRouter",
+]
+`;

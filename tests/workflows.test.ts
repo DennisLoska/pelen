@@ -544,6 +544,7 @@ describe("release and documentation workflows", () => {
       "@pelen/kit/ui",
       "@pelen/kit/ui/tailwind.css",
       "@pelen/kit/skills",
+      "@pelen/kit/testing",
       "pelen-eval",
       "createEvalTrpcRouter",
       "<EvalLab>",

@@ -6,7 +6,7 @@
 
 ## Core Architectural Rules
 
-1. **Single package, strict subpath boundaries.** Root `package.json` publishes `@pelen/kit` with 13 Entry Points (`openai` is the sole hard runtime dependency; RPC and UI peers are optional `peerDependencies`):
+1. **Single package, strict subpath boundaries.** Root `package.json` publishes `@pelen/kit` with 14 Entry Points (`openai` is the sole hard runtime dependency; RPC and UI peers are optional `peerDependencies`):
    - `@pelen/kit` and `@pelen/kit/ai` — quota-aware LLM router, usage ledgers, tools, prompt templates, and agent definitions (only hard runtime dependency is `openai`).
    - `@pelen/kit/themes` — zero-dependency CSS custom properties for 18 built-in palettes (3 core + 10 Omarchy + 5 editorial) plus `--syn-*` syntax tokens, Tailwind v4 bridge (`@pelen/kit/themes/themes.css`, `@pelen/kit/themes/tailwind.css`), and FOUC-free theme runtime.
    - `@pelen/kit/chat` — isomorphic chat SSE protocol, parser/encoder, pure `reduceChat` reducer, `sseTransport`, `scriptedTransport`.
@@ -19,6 +19,7 @@
    - `@pelen/kit/rpc/server` — tRPC v11 router factories (`createPelenTrpc`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, `createSystemTrpcRouter`, `createEvalTrpcRouter`, `createPelenRouter`), `zodChatTool`, and Fetch/Hono adapters (`zod` and `@trpc/server` are optional `peerDependencies`).
    - `@pelen/kit/ui` — SolidJS 1.9 + `@kobalte/core` + Tailwind v4 UI kit (`solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority` are optional `peerDependencies`).
    - `@pelen/kit/skills` — packaged agent skills (`skills/`) teaching coding agents how to install and compose `@pelen/kit` correctly.
+   - `@pelen/kit/testing` — framework-free test kit (Test Clock, Scripted Providers with `reply.*`/`fail.*` Script Outcomes, Attempt Trace + `expectRoutes`, seam fakes, `createTestRouter`, `runChatTurn`) that drives the real Router on Node, Bun and Deno; no peers.
 2. **Import-direction invariants** (enforced by `tests/boundaries.test.ts`):
    - `src/index.ts` re-exports only `./ai/index.js`.
    - `src/ai` imports only `openai` and `node:*`; never imports `themes`, `chat`, `system`, `eval`, `rpc`, `ui`, or `skills`.
@@ -33,6 +34,7 @@
    - `src/rpc/server` imports only `rpc`, `chat`, `chat/server`, `ai`, `system`, `system/server`, `eval`, `eval/server`, optional RPC server peers (`zod`, `@trpc/server`), and `node:*` (never `ui`).
    - `src/ui` imports only `themes`, `chat` (client), `system` (client), `eval` (client), and UI optional peers (`solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority`); never `ai`, `rpc`, or `*/server`.
    - `src/skills` imports only `node:*`.
+   - `src/testing` value-imports only leaf modules of `ai`, `chat` and `chat/server` (type-only imports from `system`, `system/server`, `eval`, `eval/server`); never `src/ai/index.ts`, `rpc`, `ui`, `themes`, `skills`, `node:*` or external packages. Its transitive `node:*` closure is pinned to the #87 allowlist.
    - Server-only and React consumers MUST never pull `solid-js` or `@kobalte/core`; non-RPC bundles never pull `@trpc/*` or `zod`.
 3. **Database-agnostic seams.** Never couple `pelen` to SQLite, Postgres, Drizzle, or any ORM. Persistence and host integration sit behind clean interfaces (`CooldownStore`, `ChatSessionStore`, `UsageLedger`, `SystemProbe`, `EvalStore`, and AI override callbacks) with in-memory/file/native defaults.
 4. **Zero secret leaks.** API keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, OpenCode Go credentials) are read strictly from environment variables on the server at runtime. Never commit keys, never embed keys in `site/` or `demo/` client bundles, and never forward raw provider error bodies to chat clients.

@@ -18,6 +18,7 @@
 - **System telemetry** (`@pelen/kit/system`): CPU, memory, and GPU probes with HTTP/SSE handlers and dashboard cards.
 - **Typed RPC** (`@pelen/kit/rpc`): optional tRPC v11 + Zod v4 routers and a typed client.
 - **Agent skills** (`@pelen/kit/skills`): skills that teach coding agents to install and compose pelen correctly.
+- **Testing kit** (`@pelen/kit/testing`): scripted providers, a fake clock, seam fakes, and framework-free route assertions that exercise the real router under Vitest, Jest, `bun:test`, or `Deno.test`.
 
 `openai` is the only hard dependency. UI and RPC peers are optional, so server-only, React, and plain-CSS apps never pull in SolidJS, tRPC, or Zod. See [Entry Points](#entry-points) for the full list of subpaths.
 
@@ -240,7 +241,7 @@ Downloadable single-file skills and a combined `pelen-skills.md` bundle are also
 
 ## Entry Points
 
-`@pelen/kit` publishes 13 TypeScript/ESM Entry Points (plus 3 CSS subpaths):
+`@pelen/kit` publishes 14 TypeScript/ESM Entry Points (plus 3 CSS subpaths):
 
 | Specifier | Purpose | Peer Requirements |
 | --- | --- | --- |
@@ -259,6 +260,7 @@ Downloadable single-file skills and a combined `pelen-skills.md` bundle are also
 | `@pelen/kit/ui` | SolidJS + `@kobalte/core` UI primitives, icons, media/data/system cards, `<AppShell>`, `<ChatLauncher>`, `<ChatSidebar>`, `<ChatPanel>`, `<AiSettingsPanel>`, `<EvalLab>` | `solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority` |
 | `@pelen/kit/ui/tailwind.css` | `@source` directive scanning compiled `@pelen/kit/ui` utility classes | Tailwind CSS v4 |
 | `@pelen/kit/skills` | Packaged Agent Skills (`PELEN_SKILLS`, `listSkills()`, `getSkill()`) | None |
+| `@pelen/kit/testing` | Framework-free test kit: `testClock`, `scriptedProvider` + `reply.*`/`fail.*`, `createTestRouter`, `expectRoutes`, seam fakes (`inspectableCooldownStore`, `recordingUsageLedger`, `testSessionStore`, `scriptedSystemProbe`, `scriptedJudge`, `scriptedScorer`), `runChatTurn` | None (Node / Bun / Deno; any test runner) |
 
 ---
 

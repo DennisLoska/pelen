@@ -15,6 +15,7 @@ describe("public package API", () => {
       rpc,
       rpcServer,
       skills,
+      testing,
     ] = await Promise.all([
       import("../dist/index.js"),
       import("../dist/ai/index.js"),
@@ -28,6 +29,7 @@ describe("public package API", () => {
       import("../dist/rpc/index.js"),
       import("../dist/rpc/server/index.js"),
       import("../dist/skills/index.js"),
+      import("../dist/testing/index.js"),
     ]);
     for (const mod of [
       root,
@@ -42,6 +44,7 @@ describe("public package API", () => {
       rpc,
       rpcServer,
       skills,
+      testing,
     ]) {
       expect(Object.keys(mod).sort()).toMatchSnapshot();
     }
@@ -248,5 +251,32 @@ describe("public package API", () => {
       ]),
     );
     expect(Object.keys(skills)).toEqual(expect.arrayContaining(["PELEN_SKILLS", "listSkills", "getSkill"]));
+    expect(Object.keys(testing).sort()).toEqual([
+      "PelenAssertionError",
+      "PelenScriptError",
+      "TEST_EPOCH_MS",
+      "attemptRecorder",
+      "collectStream",
+      "createTestRouter",
+      "expectRoutes",
+      "fail",
+      "formatTrace",
+      "inspectableCooldownStore",
+      "readChatEvents",
+      "recordingEvalStore",
+      "recordingUsageLedger",
+      "reply",
+      "runChatTurn",
+      "scriptedJudge",
+      "scriptedModel",
+      "scriptedProvider",
+      "scriptedScorer",
+      "scriptedSystemProbe",
+      "sequentialIds",
+      "systemSnapshot",
+      "testClock",
+      "testSessionStore",
+      "traceRouter",
+    ]);
   });
 });
