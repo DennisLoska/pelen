@@ -123,28 +123,99 @@ describe("testSessionStore and sequentialIds", () => {
   });
 });
 
+const EVAL_STORE_ARGS = {
+  listDatasets: [],
+  getDataset: ["d-1"],
+  saveDataset: [{ id: "d-1" }],
+  deleteDataset: ["d-1"],
+  listCases: ["d-1", { limit: 1 }],
+  getCase: ["d-1", "c-1"],
+  upsertCases: ["d-1", []],
+  deleteCase: ["d-1", "c-1"],
+  listScorers: [],
+  getScorer: ["s-1"],
+  saveScorer: [{ id: "s-1" }],
+  deleteScorer: ["s-1"],
+  listRuns: ["d-1"],
+  getRun: ["r-1"],
+  saveRun: [{ id: "r-1" }],
+  deleteRun: ["r-1"],
+  listCaseResults: ["r-1"],
+  saveCaseResult: [{ id: "cr-1" }],
+  listHumanReviews: ["r-1"],
+  saveHumanReview: [{ id: "h-1" }],
+} as const satisfies Record<keyof EvalStore, readonly unknown[]>;
+const EVAL_STORE_METHOD_NAMES = Object.keys(EVAL_STORE_ARGS) as (keyof EvalStore)[];
+
+/** A class-based store with #private state whose methods only work with the instance as `this`. */
+class ClassStore {
+  readonly #inner = memoryEvalStore();
+  static {
+    for (const method of EVAL_STORE_METHOD_NAMES) {
+      Object.defineProperty(ClassStore.prototype, method, {
+        configurable: true,
+        writable: true,
+        value(this: ClassStore, ...args: unknown[]): unknown {
+          return (this.#inner[method] as (...a: unknown[]) => unknown)(...args);
+        },
+      });
+    }
+  }
+  /** Calls another method through `this`; only the outer call should be recorded. */
+  async getDataset(datasetId: string): ReturnType<EvalStore["getDataset"]> {
+    const datasets = await (this as unknown as EvalStore).listDatasets();
+    return datasets.find((dataset) => dataset.id === datasetId) ?? null;
+  }
+}
+
 describe("recordingEvalStore", () => {
-  it("records every method call on the wrapped store and passes results through", async () => {
-    const store = recordingEvalStore(memoryEvalStore());
-    await store.listDatasets();
-    await expect(store.getRun("missing")).resolves.toBeNull();
-    expect(store.calls).toEqual([
-      { method: "listDatasets", args: [] },
-      { method: "getRun", args: ["missing"] },
-    ]);
+  it("records every EvalStore method with its arguments and forwards to inner as this", async () => {
+    const seenThis: unknown[] = [];
+    const inner = Object.fromEntries(
+      EVAL_STORE_METHOD_NAMES.map((method) => [
+        method,
+        vi.fn(function (this: unknown) {
+          seenThis.push(this);
+          return Promise.resolve(method);
+        }),
+      ]),
+    ) as unknown as EvalStore;
+    const store = recordingEvalStore(inner);
+    for (const method of EVAL_STORE_METHOD_NAMES) {
+      const args = EVAL_STORE_ARGS[method];
+      await expect((store[method] as (...a: unknown[]) => Promise<unknown>)(...args)).resolves.toBe(method);
+      expect(inner[method]).toHaveBeenCalledWith(...args);
+    }
+    expect(store.calls).toEqual(EVAL_STORE_METHOD_NAMES.map((method) => ({ method, args: EVAL_STORE_ARGS[method] })));
+    expect(seenThis.every((self) => self === inner)).toBe(true);
+    expect(Object.isFrozen(store.calls)).toBe(true);
     store.resetCalls();
     expect(store.calls).toEqual([]);
-    expect(() => recordingEvalStore(undefined as never)).toThrow(TypeError);
   });
 
-  it("wraps frozen stores without tripping Proxy invariants", async () => {
+  it("copies recorded arguments and throws TypeError for a missing or incomplete inner store", async () => {
+    const store = recordingEvalStore(memoryEvalStore());
+    const args: unknown[] = ["missing"];
+    await (store.getRun as (...a: unknown[]) => Promise<unknown>)(...args);
+    args.push("later");
+    expect(store.calls).toEqual([{ method: "getRun", args: ["missing"] }]);
+
+    expect(() => recordingEvalStore(undefined as never)).toThrow(TypeError);
+    const incomplete: Partial<EvalStore> = { ...memoryEvalStore() };
+    delete incomplete.saveHumanReview;
+    expect(() => recordingEvalStore(incomplete as unknown as EvalStore)).toThrow(
+      new TypeError("recordingEvalStore: inner store is missing method saveHumanReview()"),
+    );
+  });
+
+  it("wraps frozen stores", async () => {
     const store = recordingEvalStore(Object.freeze({ ...memoryEvalStore() }));
     await expect(store.listDatasets()).resolves.toEqual([]);
     expect(store.calls).toEqual([{ method: "listDatasets", args: [] }]);
     expect("listDatasets" in store).toBe(true);
   });
 
-  it("exposes the inner methods to spread and Object.keys as recorded methods", async () => {
+  it("exposes the recorded methods to spread and Object.keys", async () => {
     const inner = memoryEvalStore();
     const store = recordingEvalStore(inner);
     expect(Object.keys(store).sort()).toEqual(Object.keys(inner).sort());
@@ -156,33 +227,33 @@ describe("recordingEvalStore", () => {
     expect(store.listDatasets).toBe(store.listDatasets);
   });
 
-  it("uses an assigned override, records its calls, and restores the inner method on delete", async () => {
+  it("uses an assigned override without recording it, and records once per call after a manual restore", async () => {
     const store = recordingEvalStore(memoryEvalStore());
     const fakeRun = { id: "run-1" } as unknown as Awaited<ReturnType<EvalStore["getRun"]>>;
+    const original = store.getRun;
     store.getRun = async () => fakeRun;
     await expect(store.getRun("run-1")).resolves.toBe(fakeRun);
-    expect(store.calls).toEqual([{ method: "getRun", args: ["run-1"] }]);
+    expect(store.calls).toEqual([]);
 
-    delete (store as Partial<EvalStore>).getRun;
+    store.getRun = original;
     await expect(store.getRun("run-1")).resolves.toBeNull();
-    expect(store.calls).toHaveLength(2);
+    expect(store.calls).toEqual([{ method: "getRun", args: ["run-1"] }]);
   });
 
-  it("uses vi.spyOn mocks and restores the inner method afterwards", async () => {
+  it("uses vi.spyOn mocks (recorded by the spy, not calls) and records again after mockRestore", async () => {
     const store = recordingEvalStore(memoryEvalStore());
     const dataset = { id: "d-1" } as unknown as Awaited<ReturnType<EvalStore["listDatasets"]>>[number];
     const spy = vi.spyOn(store, "listDatasets").mockResolvedValue([dataset]);
     await expect(store.listDatasets()).resolves.toEqual([dataset]);
     expect(spy).toHaveBeenCalledOnce();
-    expect(store.listDatasets).toHaveBeenCalledOnce();
-    expect(store.calls).toEqual([{ method: "listDatasets", args: [] }]);
+    expect(store.calls).toEqual([]);
 
     spy.mockRestore();
     await expect(store.listDatasets()).resolves.toEqual([]);
-    expect(store.calls).toHaveLength(2);
+    expect(store.calls).toEqual([{ method: "listDatasets", args: [] }]);
   });
 
-  it("does not record a spy's call-through twice", async () => {
+  it("records a spy's call-through once", async () => {
     const store = recordingEvalStore(memoryEvalStore());
     const spy = vi.spyOn(store, "listDatasets");
     await expect(store.listDatasets()).resolves.toEqual([]);
@@ -190,32 +261,33 @@ describe("recordingEvalStore", () => {
     expect(store.calls).toEqual([{ method: "listDatasets", args: [] }]);
   });
 
-  it("keeps instanceof and this-bound methods for class-based stores", async () => {
-    const memory = memoryEvalStore();
-    class ClassStore {
-      readonly #inner = memory;
-      listDatasets(): ReturnType<EvalStore["listDatasets"]> {
-        return this.#inner.listDatasets();
-      }
-    }
+  it("keeps instanceof, #private access and spy call-through for class-based stores", async () => {
     const classStore = recordingEvalStore(new ClassStore() as unknown as EvalStore);
     expect(classStore).toBeInstanceOf(ClassStore);
     await expect(classStore.listDatasets()).resolves.toEqual([]);
-    expect(classStore.calls).toEqual([{ method: "listDatasets", args: [] }]);
+    const spy = vi.spyOn(classStore, "listRuns");
+    await expect(classStore.listRuns()).resolves.toEqual([]);
+    expect(spy).toHaveBeenCalledOnce();
+    await expect(classStore.getDataset("d-1")).resolves.toBeNull();
+    expect(classStore.calls).toEqual([
+      { method: "listDatasets", args: [] },
+      { method: "listRuns", args: [] },
+      { method: "getDataset", args: ["d-1"] },
+    ]);
   });
 
   it("accepts overrides on a frozen inner store without touching it", async () => {
     const inner = Object.freeze({ ...memoryEvalStore() });
     const store = recordingEvalStore(inner);
-    expect(Object.keys({ ...store }).sort()).toEqual(Object.keys(inner).sort());
     expect(() => {
       store.getRun = async () => null;
     }).not.toThrow();
     const spy = vi.spyOn(store, "listDatasets").mockResolvedValue([]);
     await store.listDatasets();
     await store.getRun("x");
+    await store.listRuns();
     expect(spy).toHaveBeenCalledOnce();
-    expect(store.calls.map((call) => call.method)).toEqual(["listDatasets", "getRun"]);
+    expect(store.calls).toEqual([{ method: "listRuns", args: [] }]);
     expect(Object.isFrozen(inner)).toBe(true);
     expect(inner.getRun).not.toBe(store.getRun);
     spy.mockRestore();

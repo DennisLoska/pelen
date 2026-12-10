@@ -212,7 +212,7 @@ export function testClock(options?: { start?: number; autoAdvance?: boolean }): 
 | `ChatSessionStore` | `testSessionStore({ now?, principal?, maxSessions? })`: the real `memorySessionStore` with `now` and `idFactory: sequentialIds("session")` (not a wrapper; keeps the engine's pinning WeakMap identity) | `memorySessionStore` |
 | ids | `sequentialIds(prefix)` -> `prefix-1`, `prefix-2`, ... | new |
 | `SystemProbe` | `scriptedSystemProbe(snapshots | fn, { whenExhausted = "repeat-last" })` with `calls`; `systemSnapshot(overrides?)` fixture (`timestamp: TEST_EPOCH_MS`) | types only |
-| `EvalStore` | `recordingEvalStore(inner)`: Proxy recording `calls: { method, args }[]`; `inner` required (typically `memoryEvalStore()` from `@pelen/kit/eval/server`) until #87 removes `node:crypto` from eval store helpers | user store |
+| `EvalStore` | `recordingEvalStore(inner)`: plain object with one recording method per `EvalStore` method (`calls: { method, args }[]`, `resetCalls()`; stubs replaced by assignment or `vi.spyOn` mocks are not recorded); `inner` required (typically `memoryEvalStore()` from `@pelen/kit/eval/server`) until #87 removes `node:crypto` from eval store helpers | user store |
 | `EvalScorerFn` | `scriptedScorer(results | fn, { whenExhausted = "repeat-last" })`: number -> result with that score, `Error` -> throws; records `calls` | new |
 | `EvalJudgeRouter` | `scriptedJudge(outcomes)`: `Pick<Router, "completeObject">` + `calls`; values validated through `request.schema.validate` (ADR 0003), failures raise `PelenError("invalid_output")`; accepts plain values, `reply.object`, `reply.invalidJson`, `fail.*` | new |
 
