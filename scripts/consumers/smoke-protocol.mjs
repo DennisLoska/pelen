@@ -3,6 +3,12 @@
 // specifier, so the host can load it straight from the repository.
 import { CANARY_KEY } from "./canary.mjs";
 
+/**
+ * Packages a Runtime consumer installs besides the tarball (`openai` plus the
+ * optional RPC peers); import-graph walks stop at them instead of descending.
+ */
+export const CONSUMER_STOP_PACKAGES = Object.freeze(["openai", "zod", "@trpc/server", "@trpc/client"]);
+
 /** Assistant text the canned OpenAI endpoint streams back. */
 export const SMOKE_TEXT = "smoke-ok";
 

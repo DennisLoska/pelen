@@ -1,13 +1,21 @@
+import { EventEmitter } from "node:events";
 import vm from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  CONSUMER_STOP_PACKAGES,
   EDGE_CONDITION_SETS,
   NODE_ONLY_GLOBALS,
   createSandboxTimers,
   createWebGlobalsContext,
   prefixError,
+  runEdgeWorker,
+  trapHostFailures,
   withDeadline,
 } from "../../scripts/lib/runtime-consumers.mjs";
+import { CONSUMER_STOP_PACKAGES as COPIED_STOP_PACKAGES } from "../../scripts/consumers/smoke-protocol.mjs";
+
+const listenerCount = (events: EventEmitter) =>
+  events.listenerCount("unhandledRejection") + events.listenerCount("uncaughtException");
 
 afterEach(() => {
   vi.useRealTimers();
@@ -47,7 +55,9 @@ describe("prefixError", () => {
     expect(error.cause).toBe(cause);
   });
   it("does not double-prefix and stringifies non-errors", () => {
-    expect(prefixError("Edge workerd", new Error("Edge workerd: smoke failed")).message).toBe("Edge workerd: smoke failed");
+    const prefixed = new Error("Edge workerd: smoke failed");
+    expect(prefixError("Edge workerd", prefixed)).toBe(prefixed);
+    expect(prefixError("Edge workerd", "Edge workerd: plain").message).toBe("Edge workerd: plain");
     expect(prefixError("Edge workerd", "plain").message).toBe("Edge workerd: plain");
   });
 });
@@ -83,6 +93,95 @@ describe("createSandboxTimers", () => {
     expect(seen).toEqual([1, 2]);
     expect(() => timers.setTimeout("alert(1)" as unknown as () => void, 0)).toThrow(TypeError);
     expect(() => timers.clearTimeout(undefined)).not.toThrow();
+  });
+});
+
+describe("createSandboxTimers onError", () => {
+  it("routes a throwing callback to onError and keeps other timers running", () => {
+    vi.useFakeTimers();
+    const errors: unknown[] = [];
+    const timers = createSandboxTimers({ onError: (error) => errors.push(error) });
+    const calls: string[] = [];
+    timers.setTimeout(() => {
+      throw new Error("boom");
+    }, 0);
+    timers.setTimeout(() => calls.push("after"), 0);
+    expect(() => vi.advanceTimersByTime(0)).not.toThrow();
+    expect(errors).toEqual([new Error("boom")]);
+    expect(calls).toEqual(["after"]);
+    timers.dispose();
+  });
+});
+
+describe("trapHostFailures", () => {
+  it("rejects failed with the first unhandled rejection or uncaught exception, then ignores the rest", async () => {
+    const events = new EventEmitter();
+    const trap = trapHostFailures({ target: events });
+    expect(listenerCount(events)).toBe(2);
+    events.emit("unhandledRejection", new Error("first"));
+    events.emit("uncaughtException", new Error("second"));
+    trap.fail(new Error("third"));
+    await expect(trap.failed).rejects.toThrow("first");
+    trap.dispose();
+    expect(listenerCount(events)).toBe(0);
+  });
+  it("wraps non-Error failures and reports direct failures", async () => {
+    const trap = trapHostFailures({ target: new EventEmitter() });
+    trap.fail("plain");
+    await expect(trap.failed).rejects.toThrow("non-Error failure: plain");
+    trap.dispose();
+  });
+  it("defaults to process and removes its listeners on dispose", () => {
+    const before = listenerCount(process as unknown as EventEmitter);
+    const trap = trapHostFailures();
+    expect(listenerCount(process as unknown as EventEmitter)).toBe(before + 2);
+    trap.dispose();
+    expect(listenerCount(process as unknown as EventEmitter)).toBe(before);
+  });
+});
+
+describe("runEdgeWorker", () => {
+  const hanging = "var __pelenWorker = { default: { fetch: () => new Promise(() => {}) } };";
+
+  it("interrupts a synchronous infinite loop in bundle evaluation as a prefixed timeout", async () => {
+    const events = new EventEmitter();
+    await expect(runEdgeWorker("while (true) {}", "loop", [], { deadlineMs: 50, processEvents: events })).rejects.toThrow(
+      "Edge loop: timed out",
+    );
+    expect(listenerCount(events)).toBe(0);
+  });
+  it("fails a run whose sandbox timer callback throws, with the prefix, instead of crashing the host", async () => {
+    const events = new EventEmitter();
+    const source = `setTimeout(() => { throw new Error("timer boom"); }, 0); ${hanging}`;
+    await expect(runEdgeWorker(source, "timer", [], { deadlineMs: 5_000, processEvents: events })).rejects.toThrow(
+      "Edge timer: timer boom",
+    );
+    expect(listenerCount(events)).toBe(0);
+  });
+  it("fails a run on an unhandled rejection observed while it is in flight", async () => {
+    const events = new EventEmitter();
+    const pending = runEdgeWorker(hanging, "reject", [], { deadlineMs: 5_000, processEvents: events });
+    await vi.waitFor(() => expect(listenerCount(events)).toBe(2));
+    events.emit("unhandledRejection", new Error("async boom"));
+    await expect(pending).rejects.toThrow("Edge reject: async boom");
+    expect(listenerCount(events)).toBe(0);
+  });
+  it("times out a never-settling run and reports a missing fetch export", async () => {
+    const events = new EventEmitter();
+    await expect(runEdgeWorker(hanging, "hang", [], { deadlineMs: 50, processEvents: events })).rejects.toThrow(
+      "Edge hang: timed out",
+    );
+    await expect(runEdgeWorker("var x = 1;", "empty", [], { processEvents: events })).rejects.toThrow(
+      "Edge empty: bundle has no default fetch export",
+    );
+    expect(listenerCount(events)).toBe(0);
+  });
+});
+
+describe("CONSUMER_STOP_PACKAGES", () => {
+  it("is the single list copied into every consumer", () => {
+    expect(CONSUMER_STOP_PACKAGES).toBe(COPIED_STOP_PACKAGES);
+    expect(CONSUMER_STOP_PACKAGES).toEqual(["openai", "zod", "@trpc/server", "@trpc/client"]);
   });
 });
 

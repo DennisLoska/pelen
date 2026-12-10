@@ -10,10 +10,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { CANARY_KEY } from "./canary.mjs";
 import { walkImportGraph } from "./import-graph.mjs";
 import { assertChatResponse, chatRequestInit, createSmokeChatHandler, runRuntimeSmoke } from "./runtime-smoke.mjs";
+import { CONSUMER_STOP_PACKAGES } from "./smoke-protocol.mjs";
 
 if (typeof Bun === "undefined") throw new Error("Bun consumer: must run under bun");
 
-const STOP = ["openai", "zod", "@trpc/server", "@trpc/client"];
 /** Public web Entry Point specifiers, written by `verify-package.mjs` from the Entry Point Manifest. */
 const entries = JSON.parse(readFileSync(new URL("./entries.json", import.meta.url), "utf8"));
 if (!Array.isArray(entries) || entries.length === 0) throw new Error("Bun consumer: entries.json lists no Entry Points");
@@ -29,7 +29,7 @@ const walk = (entryUrls) =>
     readText: (url) => readFileSync(fileURLToPath(url), "utf8"),
     resolveBare: (specifier) => (specifier.startsWith("@pelen/kit") ? resolveUrl(specifier) : undefined),
     builtins: builtinModules,
-    stopPackages: STOP,
+    stopPackages: CONSUMER_STOP_PACKAGES,
   });
 
 const graph = walk(entries.map(resolveUrl));
