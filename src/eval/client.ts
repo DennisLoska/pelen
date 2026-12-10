@@ -3,6 +3,7 @@ import {
   EVAL_PROTOCOL_HEADER,
   EVAL_PROTOCOL_VERSION,
 } from "./protocol.js";
+import { evalEndpoints } from "./endpoints.js";
 import type {
   EvalBaselineComparison,
   EvalCase,
@@ -28,10 +29,38 @@ export type EvalHeadersOption =
   | HeadersInit
   | (() => HeadersInit | Promise<HeadersInit>);
 
+/** Options for {@link createEvalClient}. */
 export interface CreateEvalClientOptions {
-  baseUrl: string;
+  /**
+   * Eval root URL (e.g. `"/api/eval"`). Wins over `apiBase` when both are given;
+   * trailing slashes are ignored.
+   *
+   * @default evalEndpoints(apiBase).base
+   */
+  baseUrl?: string;
+  /**
+   * API Base the eval root is derived from when `baseUrl` is omitted.
+   *
+   * @default "/api"
+   */
+  apiBase?: string;
+  /**
+   * Fetch implementation used for every request.
+   *
+   * @default globalThis.fetch
+   */
   fetch?: typeof globalThis.fetch;
+  /**
+   * Extra request headers, or a (possibly async) function resolving them per request.
+   *
+   * @default undefined
+   */
   headers?: EvalHeadersOption;
+  /**
+   * `RequestInit.credentials` applied to every request.
+   *
+   * @default undefined (the fetch default)
+   */
   credentials?: RequestCredentials;
 }
 
@@ -111,9 +140,22 @@ async function parseErrorResponse(response: Response): Promise<EvalClientError> 
 
 /**
  * Creates a Fetch-based `EvalClient` communicating with a `pelen/eval/server` HTTP/SSE endpoint.
+ *
+ * @param options - Endpoint, fetch, headers and credentials overrides.
+ * @default {}
+ * @returns An `EvalClient` rooted at `options.baseUrl`, or at `evalEndpoints(options.apiBase).base`
+ *   (`"/api/eval"` by default).
+ * @throws {TypeError} At creation, when `baseUrl` is omitted and `apiBase` contains `?` or `#`.
+ * @example
+ * ```ts
+ * import { createEvalClient } from "@pelen/kit/eval";
+ *
+ * const client = createEvalClient(); // requests go to "/api/eval/*"
+ * const datasets = await client.listDatasets();
+ * ```
  */
-export function createEvalClient(options: CreateEvalClientOptions): EvalClient {
-  const baseUrl = options.baseUrl.replace(/\/+$/, "");
+export function createEvalClient(options: CreateEvalClientOptions = {}): EvalClient {
+  const baseUrl = (options.baseUrl ?? evalEndpoints(options.apiBase).base).replace(/\/+$/, "");
   const getFetch = (): FetchFn => options.fetch ?? defaultFetch;
 
   async function requestJson<T>(

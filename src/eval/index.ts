@@ -89,3 +89,5 @@ export {
   type CreateEvalClientOptions,
   type EvalHeadersOption,
 } from "./client.js";
+
+export { evalEndpoints, type EvalEndpoints } from "./endpoints.js";

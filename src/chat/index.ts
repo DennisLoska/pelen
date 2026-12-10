@@ -1,5 +1,6 @@
 export * from "./protocol.js";
 export * from "./media-url.js";
+export * from "./endpoints.js";
 export * from "./highlight/index.js";
 export * from "./sse.js";
 export * from "./reducer.js";

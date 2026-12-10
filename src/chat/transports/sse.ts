@@ -6,11 +6,35 @@ import {
   type ChatRequest,
   type ChatTransport,
 } from "../protocol.js";
+import { chatEndpoints } from "../endpoints.js";
 import { createSSEParser, parseChatEvent } from "../sse.js";
 
+/** Options for {@link sseTransport}. */
 export interface SSETransportOptions {
-  url: string;
+  /**
+   * Chat Handler URL. Wins over `apiBase` when both are given.
+   *
+   * @default chatEndpoints(apiBase).chat
+   */
+  url?: string;
+  /**
+   * API Base the Chat Handler URL is derived from when `url` is omitted.
+   *
+   * @default "/api"
+   */
+  apiBase?: string;
+  /**
+   * Extra request headers, or a (possibly async) function resolving them per request.
+   * `content-type`, `accept` and the chat protocol header are always set by the transport.
+   *
+   * @default undefined
+   */
   headers?: HeadersInit | (() => HeadersInit | Promise<HeadersInit>);
+  /**
+   * Fetch implementation used for every request.
+   *
+   * @default globalThis.fetch
+   */
   fetch?: typeof globalThis.fetch;
 }
 
@@ -104,7 +128,27 @@ function isAbortError(err: unknown): boolean {
   );
 }
 
-export function sseTransport(options: SSETransportOptions): ChatTransport {
+/**
+ * Creates a `ChatTransport` that POSTs each `ChatRequest` to a Chat Handler and
+ * streams the SSE response back as `ChatEvent`s. HTTP failures, protocol
+ * mismatches and dropped connections become sanitized `error` events; aborts
+ * become `aborted` events.
+ *
+ * @param options - Endpoint, headers and fetch overrides.
+ * @default {}
+ * @returns A `ChatTransport` posting to `options.url`, or to `chatEndpoints(options.apiBase).chat`
+ *   (`"/api/chat"` by default).
+ * @throws {TypeError} At creation, when `url` is omitted and `apiBase` contains `?` or `#`.
+ * @example
+ * ```ts
+ * import { sseTransport } from "@pelen/kit/chat";
+ *
+ * const transport = sseTransport(); // posts to "/api/chat"
+ * const custom = sseTransport({ apiBase: "/v1", headers: { "x-app": "demo" } }); // "/v1/chat"
+ * ```
+ */
+export function sseTransport(options: SSETransportOptions = {}): ChatTransport {
+  const url = options.url ?? chatEndpoints(options.apiBase).chat;
   const protocolVersion = String(CHAT_PROTOCOL_VERSION);
 
   return async function* (req: ChatRequest, signal: AbortSignal): AsyncIterable<ChatEvent> {
@@ -128,7 +172,7 @@ export function sseTransport(options: SSETransportOptions): ChatTransport {
       headers.set("accept", "text/event-stream");
       headers.set(CHAT_PROTOCOL_HEADER, protocolVersion);
 
-      response = await fetchFn(options.url, {
+      response = await fetchFn(url, {
         method: "POST",
         headers,
         body: JSON.stringify(req),

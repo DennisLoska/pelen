@@ -127,6 +127,7 @@ describe("public package API", () => {
         "tokenizeCode",
         "MAX_HIGHLIGHT_CHARS",
         "safeMediaUrl",
+        "chatEndpoints",
       ]),
     );
     expect(Object.keys(chatServer)).toEqual(
@@ -156,6 +157,7 @@ describe("public package API", () => {
         "createTelemetryHistory",
         "fetchSystemSnapshot",
         "sseSystemTelemetryClient",
+        "systemEndpoints",
       ]),
     );
     expect(Object.keys(systemServer)).toEqual(
@@ -186,6 +188,7 @@ describe("public package API", () => {
         "serializeEvalDatasetJsonl",
         "createEvalClient",
         "EvalClientError",
+        "evalEndpoints",
       ]),
     );
     expect(Object.keys(evalServer)).toEqual(
