@@ -120,9 +120,11 @@ export async function readChatEvents(response: Response): Promise<ChatEvent[]> {
  * same options object again reuses the same handler and therefore the same default session store, so a
  * follow-up turn with `sessionId: turn.sessionId` finds its session. A new options object (even an equal
  * one) builds a new handler with an empty default store; pass an explicit `store` to share sessions
- * across option objects.
+ * across option objects. Do not mutate the options object after the first call: the cached handler
+ * keeps the configuration it was built with, so pass a new options object to change it.
  *
- * @param handler - A Fetch-standard handler, or options for `createChatHandler` (handler cached per object).
+ * @param handler - A Fetch-standard handler, or options for `createChatHandler` (handler cached per object;
+ * never mutate it after the first call).
  * @param request - The chat request body.
  * @param init - URL, headers and abort signal. @default {}
  * @returns The frozen turn result.

@@ -22,8 +22,11 @@ export interface TestClock extends Required<Clock> {
   /**
    * Records `ms` in `sleeps`, then advances (auto mode) or waits for the clock to reach the wake time.
    * Settles early, without moving time, when `signal` aborts.
-   * @param ms - Delay in milliseconds; negative or non-finite values reject with `RangeError`.
+   * @param ms - Delay in milliseconds.
    * @param signal - Optional abort signal.
+   * @returns A promise that resolves once the clock reaches the wake time or `signal` aborts. A negative
+   * or non-finite `ms` returns a promise rejected with `RangeError` (it never throws synchronously,
+   * unlike `advance()` and `set()`).
    */
   readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
   /**

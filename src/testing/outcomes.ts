@@ -269,13 +269,14 @@ export interface FailBuilders {
    * `PelenError("rate_limited")`; falls back and sets a cooldown of `retryAfterMs` (else the policy default).
    * @param options - Retry-After hint and status.
    * @returns A failure outcome.
-   * @throws {RangeError} When `retryAfterMs` is negative or not finite.
+   * @throws {RangeError} When `retryAfterMs` is negative or not finite, or `status` is not an integer.
    */
   rateLimited(options?: RateLimitedOptions): ScriptOutcome;
   /**
    * `PelenError("provider_unavailable")` (status 503 by default); falls back and cools down.
    * @param options - Status.
    * @returns A failure outcome.
+   * @throws {RangeError} When `status` is not an integer.
    */
   unavailable(options?: FailStatusOptions): ScriptOutcome;
   /**
@@ -287,12 +288,14 @@ export interface FailBuilders {
    * `PelenError("auth")` (status 401 by default); never falls back under the default policy.
    * @param options - Status.
    * @returns A failure outcome.
+   * @throws {RangeError} When `status` is not an integer.
    */
   auth(options?: FailStatusOptions): ScriptOutcome;
   /**
    * `PelenError("policy")` (status 400 by default); never falls back under the default policy.
    * @param options - Status.
    * @returns A failure outcome.
+   * @throws {RangeError} When `status` is not an integer.
    */
   policy(options?: FailStatusOptions): ScriptOutcome;
   /**
