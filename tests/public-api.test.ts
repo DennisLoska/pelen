@@ -278,5 +278,5 @@ describe("public package API", () => {
       "testSessionStore",
       "traceRouter",
     ]);
-  });
+  }, 30_000); // cold parallel import of every dist Entry Point
 });
