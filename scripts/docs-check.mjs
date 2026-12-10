@@ -1,4 +1,5 @@
 // @ts-check
+import { realpathSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -90,6 +91,17 @@ export async function main(argv, io = {}) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+/** Whether this module is the process entry script, also when invoked through a symlink. */
+function isEntryScript() {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return import.meta.url === pathToFileURL(realpathSync(entry)).href;
+  } catch {
+    return import.meta.url === pathToFileURL(resolve(entry)).href;
+  }
+}
+
+if (isEntryScript()) {
   process.exitCode = await main(process.argv.slice(2));
 }

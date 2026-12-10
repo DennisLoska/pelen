@@ -60,6 +60,21 @@ describe("scanFences", () => {
       { info: "md", fenceLine: 14, line: 15, endLine: 16, indent: 0, code: "```ts\n" },
     ]);
   });
+
+  it("keeps `>` at the start of body lines of a fence not opened in a blockquote", () => {
+    const text = md(["```tsx", "<Foo", "  bar", "  >", "> echo hi", ">", "```"]);
+    expect(scanFences(text)).toEqual([
+      { info: "tsx", fenceLine: 1, line: 2, endLine: 7, indent: 0, code: "<Foo\n  bar\n  >\n> echo hi\n>\n" },
+    ]);
+  });
+
+  it("strips only the opening fence's blockquote depth from body lines", () => {
+    const text = md(["> ```sh", "> > echo hi", "> plain", "> ```", "", "> > ```js", "> > let c;", "> > ```"]);
+    expect(scanFences(text)).toEqual([
+      { info: "sh", fenceLine: 1, line: 2, endLine: 4, indent: 2, code: "> echo hi\nplain\n" },
+      { info: "js", fenceLine: 6, line: 7, endLine: 8, indent: 4, code: "let c;\n" },
+    ]);
+  });
 });
 
 describe("corpus providers", () => {
@@ -70,6 +85,20 @@ describe("corpus providers", () => {
     expect(doc!.snippets()).toEqual([
       { docPath: "docs/a.md", lang: "tsx", info: "tsx no-check: demo", code: "<A />\n", line: 4, fenceLine: 3, indent: 0, standalone: false },
     ]);
+  });
+
+  it("loads fences whose body lines start with `>` without a parsing mismatch", async () => {
+    const ctx = fixtureContext({ "docs/gt.md": md(["# GT", "", "```tsx", "<Foo", "  bar", "  >", "> echo hi", "```"]) });
+    const [doc] = await ctx.corpus();
+    expect(doc!.snippets().map((s) => s.code)).toEqual(["<Foo\n  bar\n  >\n> echo hi\n"]);
+  });
+
+  it("loads fences with trailing blank lines and blank-only fences", async () => {
+    const ctx = fixtureContext({
+      "docs/blank.md": md(["```ts", "const a = 1;", "", "```", "", "```ts", "", "```", "", "```ts", "", "", "```"]),
+    });
+    const [doc] = await ctx.corpus();
+    expect(doc!.snippets().map((s) => s.code)).toEqual(["const a = 1;\n\n", "\n", "\n\n"]);
   });
 
   it("rejects a fence opened on a list-marker line (scanner and marked disagree)", async () => {
