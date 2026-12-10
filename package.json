@@ -123,6 +123,7 @@
     "build": "npm run clean && node scripts/build-skills.mjs --check && tsc -p tsconfig.build.json && node scripts/build-themes.mjs && node scripts/build-ui.mjs && tsc -p tsconfig.ui.json",
     "skills:write": "node scripts/build-skills.mjs --write",
     "build:check-themes": "node scripts/build-themes.mjs --check",
+    "docs:check": "node scripts/docs-check.mjs",
     "verify:package": "npm run build && node scripts/verify-package.mjs",
     "version:check": "node scripts/sync-version.mjs --check",
     "version": "node scripts/sync-version.mjs && git add src/ai/providers/opencode-go.ts demo/package-lock.json",
