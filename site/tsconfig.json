@@ -26,6 +26,7 @@
       "@pelen/kit/system/server": ["../src/system/server/index.ts"],
       "@pelen/kit/eval": ["../src/eval/index.ts"],
       "@pelen/kit/eval/server": ["../src/eval/server/index.ts"],
+      "@pelen/kit/eval/fs": ["../src/eval/fs/index.ts"],
       "@pelen/kit/rpc": ["../src/rpc/index.ts"],
       "@pelen/kit/rpc/server": ["../src/rpc/server/index.ts"],
       "@pelen/kit/ui": ["../src/ui/index.ts"],

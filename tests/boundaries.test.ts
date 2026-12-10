@@ -114,6 +114,7 @@ const PEERS_ALLOWED: Record<string, (name: string, typeOnly: boolean) => boolean
   "system/server": NONE,
   eval: NONE,
   "eval/server": NONE,
+  "eval/fs": NONE,
   rpc: (name, typeOnly) =>
     name === "zod" || name.startsWith("zod/") || name === "@trpc/client" || name.startsWith("@trpc/client/") ||
     (typeOnly && name === "@trpc/server"),
@@ -136,6 +137,7 @@ const INTERNAL_ALLOWED: Record<string, readonly string[]> = {
   "system/server": ["system", "system/server"],
   eval: ["eval"],
   "eval/server": ["eval", "eval/server", "ai"],
+  "eval/fs": ["eval", "eval/server", "eval/fs"],
   rpc: ["rpc", "chat", "system", "eval", "themes"],
   "rpc/server": ["rpc", "rpc/server", "chat", "chat/server", "ai", "system", "system/server", "eval", "eval/server"],
   ui: ["ui", "themes", "chat", "system", "eval"],
@@ -155,11 +157,6 @@ const violationKey = (violation: Violation): string => `${violation.file} ${viol
  * T3–T8 delete their lines; T9 deletes the ledger.
  */
 const KNOWN_VIOLATIONS: readonly string[] = [
-  "src/eval/server/stores/file.ts builtin node:crypto", // T7
-  "src/eval/server/stores/file.ts builtin node:fs/promises", // T7
-  "src/eval/server/stores/file.ts builtin node:path", // T7
-  "src/eval/server/stores/file.ts global Buffer", // T7
-  "src/eval/server/stores/file.ts global process", // T7
   "src/system/server/gpu.ts builtin node:child_process", // T8
   "src/system/server/linux.ts builtin node:fs/promises", // T8
   "src/system/server/linux.ts builtin node:os", // T8

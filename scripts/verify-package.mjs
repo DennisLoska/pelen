@@ -51,6 +51,10 @@ const REQUIRED_FILES = [
   "dist/eval/server/index.d.ts",
   "dist/eval/server/index.js.map",
   "dist/eval/server/index.d.ts.map",
+  "dist/eval/fs/index.js",
+  "dist/eval/fs/index.d.ts",
+  "dist/eval/fs/index.js.map",
+  "dist/eval/fs/index.d.ts.map",
   "dist/rpc/index.js",
   "dist/rpc/index.d.ts",
   "dist/rpc/index.js.map",
@@ -832,10 +836,11 @@ import {
   createEvalEngine,
   createEvalHandler,
   createFunctionTarget,
-  fileEvalStore,
   memoryEvalStore,
 } from "@pelen/kit/eval/server";
 import type { EvalEngine, EvalStore, EvalTarget } from "@pelen/kit/eval/server";
+import { fileEvalStore } from "@pelen/kit/eval/fs";
+import type { FileEvalStoreOptions } from "@pelen/kit/eval/fs";
 import {
   createAiSettingsTrpcRouter,
   createChatTrpcRouter,
@@ -1020,7 +1025,8 @@ const sysSnapCheck = (s: SystemSnapshot): string =>
   \`\${formatGib(s.memory.usedBytes)} \${formatBytesPerSec(1024)}\`;
 
 const evalStoreTyped: EvalStore = memoryEvalStore();
-const evalFileStore: EvalStore = fileEvalStore({ dir: "/tmp/pelen-eval-typecheck" });
+const evalFileStoreOptions: FileEvalStoreOptions = { dir: "/tmp/pelen-eval-typecheck" };
+const evalFileStore: EvalStore = fileEvalStore(evalFileStoreOptions);
 const evalTargetTyped: EvalTarget = createFunctionTarget({
   id: "typed-target",
   name: "Typed Target",

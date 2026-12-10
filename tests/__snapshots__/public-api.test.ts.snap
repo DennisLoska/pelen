@@ -218,7 +218,6 @@ exports[`public package API > exports stable entrypoint surfaces 9`] = `
   "createRouterPromptTarget",
   "createStructuredTarget",
   "escapeUntrustedTag",
-  "fileEvalStore",
   "memoryEvalStore",
   "redactEvalSecrets",
   "sanitizeEvalError",

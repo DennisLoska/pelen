@@ -191,7 +191,6 @@ describe("public package API", () => {
         "EvalEngineError",
         "sanitizeEvalError",
         "memoryEvalStore",
-        "fileEvalStore",
         "createFunctionTarget",
         "createHttpTarget",
         "createPassthroughTarget",
@@ -260,5 +259,12 @@ describe("public package API", () => {
       "openCodeAuthFile",
     ]);
     for (const moved of Object.keys(aiFs)) expect(Object.keys(ai)).not.toContain(moved);
+
+    const [evalServer, evalFs] = await Promise.all([
+      import("../dist/eval/server/index.js"),
+      import("../dist/eval/fs/index.js"),
+    ]);
+    expect(Object.keys(evalFs).sort()).toEqual(["fileEvalStore"]);
+    expect(Object.keys(evalServer)).not.toContain("fileEvalStore");
   });
 });
