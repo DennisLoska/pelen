@@ -4,8 +4,12 @@ import ts from "typescript";
 import { getDocsProgram } from "../api-model.mjs";
 import { DocsConfigError } from "../errors.mjs";
 
-/** A `@ts-nocheck` / `@ts-ignore` directive comment (it would hide drift from the Snippet Check). */
-const SUPPRESSION = /(?:\/\/|\/\*)\s*(@ts-(?:nocheck|ignore))\b/g;
+/**
+ * A `@ts-nocheck` / `@ts-ignore` / `@ts-expect-error` directive comment (it would hide drift from the
+ * Snippet Check). Matches every form TypeScript honors: line comments (`// @ts-ignore`), block and
+ * JSDoc comments (`/* @ts-nocheck`, `/** @ts-ignore`) and block continuation lines (` * @ts-ignore`).
+ */
+const SUPPRESSION = /(?:\/\/+|\/\*+|^\s*\*+)\s*(@ts-(?:nocheck|ignore|expect-error))\b/g;
 
 /**
  * `SNIPPET_SUPPRESSED` errors for TypeScript suppression comments inside checked snippets.
@@ -25,7 +29,9 @@ function suppressions(chain) {
           line: snippet.line + (snippet.standalone ? 0 : i),
           ...(snippet.standalone ? {} : { column: (m.index ?? 0) + 1 + snippet.indent }),
           message: `\`${m[1]}\` in a checked snippet hides type errors from the Snippet Check.`,
-          fix: `remove \`${m[1]}\` and fix the snippet, or mark the fence \`${chain.lang} no-check: <reason>\` if it is intentionally partial.`,
+          fix: snippet.standalone
+            ? `remove \`${m[1]}\` from the components.json usage and fix the usage so it compiles against the public API.`
+            : `remove \`${m[1]}\` and fix the snippet, or mark the fence \`${chain.lang} no-check: <reason>\` if it is intentionally partial.`,
         });
       }
     });
@@ -36,7 +42,7 @@ function suppressions(chain) {
 /**
  * Docs Drift Gate `snippets` (Snippet Check): type-checks every ts/tsx/js/jsx fence and every
  * components.json usage against the built public types, mapping diagnostics to doc lines.
- * `@ts-nocheck` / `@ts-ignore` in a checked snippet is a `SNIPPET_SUPPRESSED` error.
+ * `@ts-nocheck` / `@ts-ignore` / `@ts-expect-error` in a checked snippet is a `SNIPPET_SUPPRESSED` error.
  * @type {import("../index.d.mts").Gate}
  */
 export const snippetsGate = {

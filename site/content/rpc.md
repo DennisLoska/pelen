@@ -79,8 +79,8 @@ import {
   trpcSystemTelemetryClient,
 } from "@pelen/kit/rpc";
 
-// In your client module, import the type exported above:
-// import type { AppRouter } from "../server/router";
+// In your client module, import the router type: import type { AppRouter } from "../server/router";
+// (This page's docs check compiles both blocks as one module, so AppRouter is already in scope here.)
 
 export const trpc = createPelenClient<AppRouter>({
   url: "/api/trpc",

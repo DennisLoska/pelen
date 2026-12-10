@@ -56,6 +56,13 @@ const router = pelen()
   .fallback("opencode-go", "openai", "anthropic", "lmstudio")
   .cooldowns(fileCooldownStore())
   .usage(ledger)
+  // Default pricing only covers older models. Supply your contracted rates (USD per million
+  // tokens) so the ledger estimates real spend and the enforce caps can block.
+  .pricing({
+    "glm-5.4": { inputPerMillionUsd: 0.6, outputPerMillionUsd: 2.2 },
+    "gpt-6-luna": { inputPerMillionUsd: 0.4, outputPerMillionUsd: 1.6 },
+    "claude-sonnet-5-5": { inputPerMillionUsd: 3, outputPerMillionUsd: 15, cachedInputPerMillionUsd: 0.3 },
+  })
   .budget(budget)
   .timeout(30_000)
   .build();

@@ -101,6 +101,38 @@ describe("snippets gate", { timeout: 30_000 }, () => {
     ).toEqual([]);
   });
 
+  it.each([
+    ["// @ts-expect-error"],
+    ["/** @ts-ignore */"],
+    ["/* @ts-nocheck */"],
+    ["/* @ts-expect-error */"],
+    ["/**\n * @ts-ignore */"],
+    ["/*\n * @ts-expect-error\n */"],
+  ])("flags the suppression comment form %j in a checked fence", async (comment) => {
+    const out = await snippets({ "docs/a.md": md(["```ts", ...comment.split("\n"), 'const n: number = "x";', "```"]) });
+    expect(out.map((f) => f.code)).toContain("SNIPPET_SUPPRESSED");
+  });
+
+  it("does not flag suppression comment forms inside a reasoned no-check fence", async () => {
+    expect(
+      await snippets({
+        "docs/a.md": md(["```ts no-check: intentionally partial", "// @ts-expect-error", "/** @ts-ignore */", " * @ts-ignore */", "export {};", "```"]),
+      }),
+    ).toEqual([]);
+  });
+
+  it("tells components.json usages to remove the directive, not to add a fence directive", async () => {
+    const json = JSON.stringify(
+      [{ slug: "sup", name: "Sup", export: "Sup", category: "primitives", description: "d", usage: '// @ts-ignore\nimport { route } from "@pelen/kit/fake";\nroute("openai", "m");', propsInterface: "SupProps" }],
+      null,
+      2,
+    );
+    const out = (await snippets({ "docs/components.json": json })).filter((f) => f.code === "SNIPPET_SUPPRESSED");
+    expect(out).toHaveLength(1);
+    expect(out[0]!.fix).toMatch(/remove/i);
+    expect(out[0]!.fix).not.toMatch(/no-check|fence/i);
+  });
+
   it("ignores other languages and resolves CSS side-effect imports", async () => {
     expect(
       await snippets({
@@ -131,6 +163,21 @@ describe("parseFenceInfo / buildSnippetChains", () => {
       ).toContain("FENCE_UNKNOWN_ATTR");
     }
     for (const info of ["ts", "tsx", "js", "jsx", "bash", "python", "sh"]) {
+      expect(parseFenceInfo(info).problems, `expected parseFenceInfo(${JSON.stringify(info)}) to stay clean`).toEqual([]);
+    }
+  });
+
+  it("reports case variants, brace/comma suffixes and repeated-letter typos as lookalikes", () => {
+    for (const info of ["Tsx", "JSX", "Js", "JavaScript", "TYPESCRIPT", "tsx{1,3}", "ts{2}", "js,ignore", "tsxx", "jss", "jsxx"]) {
+      expect(
+        parseFenceInfo(info).problems.map((p) => p.code),
+        `expected parseFenceInfo(${JSON.stringify(info)}) to report a problem`,
+      ).toContain("FENCE_UNKNOWN_ATTR");
+    }
+  });
+
+  it("keeps real languages that merely start with ts/js clean", () => {
+    for (const info of ["tsv", "tsql", "jsp", "jsdoc", "jsh", "tsconfig", "jsonnet", "TSV"]) {
       expect(parseFenceInfo(info).problems, `expected parseFenceInfo(${JSON.stringify(info)}) to stay clean`).toEqual([]);
     }
   });

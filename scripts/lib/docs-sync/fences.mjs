@@ -94,13 +94,21 @@ const FIXES = Object.freeze({
   FENCE_CONTINUE_INVALID: "remove `continue` (the fence then compiles on its own) or place it directly after a checked fence of the same language.",
 });
 
+/** Repeated-letter typos of a checked language (`tsss`, `tsxx`, `jss`, ...), matched lowercase. */
+const REPEATED_LETTER_TYPO = /^(?:t+s+|j+s+)x*$/;
+
 /**
- * A fence language that looks like TypeScript/JavaScript but is not exactly a checked language
- * (`TS`, `typescript`, `tsx,ignore`, `tsss`, ...); JSON variants (`json`, `jsonc`, `json5`, `jsonl`) are not lookalikes.
+ * A fence language that looks like TypeScript/JavaScript but is not exactly a checked language:
+ * `typescript`/`javascript` in any case, case variants of `ts`/`tsx`/`js`/`jsx` (`TS`, `Tsx`), those
+ * names with a comma or brace suffix (`ts,ignore`, `tsx{1,3}`), and repeated-letter typos (`tsss`, `jss`).
+ * Real languages that merely share a prefix (`tsv`, `tsql`, `jsp`, `jsdoc`, `json`, ...) are not lookalikes.
  * @param {string} lang
  */
-const isCheckedLookalike = (lang) =>
-  !CHECKED_LANGS.has(lang) && /^(?:ts|js|typescript|javascript)/i.test(lang) && !/^json/i.test(lang);
+const isCheckedLookalike = (lang) => {
+  if (CHECKED_LANGS.has(lang)) return false;
+  const name = (lang.split(/[,{]/)[0] ?? "").toLowerCase();
+  return name === "typescript" || name === "javascript" || CHECKED_LANGS.has(name) || REPEATED_LETTER_TYPO.test(name);
+};
 
 /**
  * Parses a fence info string into Fence Directives (`continue`, `no-check: <reason>`).
