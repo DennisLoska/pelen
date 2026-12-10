@@ -6,7 +6,8 @@ export type SkillName =
   | "pelen-ai"
   | "pelen-chat"
   | "pelen-ui"
-  | "pelen-eval";
+  | "pelen-eval"
+  | "pelen-testing";
 
 export interface PelenSkill {
   name: SkillName;

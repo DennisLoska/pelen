@@ -66,6 +66,12 @@ The bounded time budget governing the full lifetime of a generation request or a
 
 _Considered_: Timeout window, time limit, TTL.
 
+### Clock
+
+The Router's injectable time source (`RouterConfig.clock`: `now()` plus an optional `sleep()` for retry backoff). It drives cooldown expiry, status cooldown filtering, usage timestamps and retry backoff; Deadlines stay on real monotonic time.
+
+_Considered_: Time provider, scheduler, timer.
+
 ### Cooldown
 
 A bounded time interval during which a provider or quota scope is temporarily skipped for automatic selection.
@@ -234,9 +240,69 @@ _Considered_: Stream adapter, chat client.
 
 ### Scripted Transport
 
-A deterministic, server-free Chat Transport that replays timed Chat Events for testing and interactive docs previews.
+A deterministic, server-free Chat Transport that replays timed Chat Events for testing and interactive docs previews. For Router-level tests use a Scripted Provider from the Testing Kit instead.
 
 _Considered_: Mock transport, fake stream.
+
+### Testing Kit
+
+The `@pelen/kit/testing` Entry Point: framework-free fakes and assertions that make every pelen seam deterministic while exercising the real Router on any runtime and test runner.
+
+_Considered_: Test utils, mocks package, test harness.
+
+### Test Clock
+
+A forward-only, manually advanced Clock (`testClock()`, starting at `TEST_EPOCH_MS`) that records retry backoff sleeps.
+
+_Considered_: Fake timers, mock clock.
+
+### Script Outcome
+
+A frozen, branded description of how one scripted attempt resolves, built with `reply.*` (successes) or `fail.*` (failures that throw real `PelenError`s).
+
+_Considered_: Fixture response, canned reply.
+
+### Stream Cut
+
+A stream that fails after emitting output. Any emitted event commits the stream, so the Router records the failure and rethrows instead of falling back.
+
+_Considered_: Mid-stream failure, partial stream.
+
+### Scripted Provider
+
+A real `custom()` provider config whose Transport replays Script Outcomes in order and records every call. A Script violation is misuse of its script (a queue that ran dry under `whenExhausted: "throw"`, or a script function that threw): the provider records it as a `PelenScriptError` in `violations`, the Test Router resurfaces it when the Router masked the resulting failure as `internal`, and `verify()` reports it otherwise.
+
+_Considered_: Mock provider, fake transport.
+
+### Scripted Model
+
+A per-model Script Outcome queue on a Scripted Provider that also feeds the provider's `models` catalog. Model ids are unique per provider.
+
+_Considered_: Model fixture.
+
+### Attempt Trace
+
+The per-call record of attempts, skips, cooldowns and fallbacks, reconstructed from Router events and registered against the call's results for `expectRoutes`. One trace is a Call Trace (`CallTrace`): `pending` until the call settles, and flagged `concurrent` when it overlapped another call.
+
+_Considered_: Call log, route history.
+
+### Attempt Recorder
+
+The `RouterHooks` consumer (`attemptRecorder()`) that builds Attempt Traces and flags calls that overlap.
+
+_Considered_: Event recorder, spy hooks.
+
+### Route Matcher
+
+How a route assertion names a route: `"provider"` (any model), `"provider/model"` (split at the first `/`) or a `Route` object.
+
+_Considered_: Route pattern, route selector.
+
+### Test Router
+
+`createTestRouter()`: the real Router wired to a Test Clock, an inspectable cooldown store, a recording usage ledger and an Attempt Recorder, with strict Script violation surfacing and `verify()`.
+
+_Considered_: Router mock, test harness.
 
 ### Tool Loop
 

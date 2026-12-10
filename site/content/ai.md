@@ -55,6 +55,8 @@ const router = pelen()
 
 Pinning a route (`{ provider, model }`) disables fallback unless you also pass `fallback: true`. When every route fails or is cooling down, the router throws `RoutesExhaustedError`.
 
+To test a ladder like this without network calls or real waiting, use scripted providers and the Test Clock from the [Testing kit](/testing).
+
 ## Streaming
 
 ```ts

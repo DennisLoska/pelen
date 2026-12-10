@@ -217,7 +217,7 @@ const customHtml = `<script>${themeInlineScript({
 
 ## Agent Skills
 
-`pelen` ships six structured Agent Skills (`pelen`, `pelen-themes`, `pelen-ai`, `pelen-chat`, `pelen-ui`, `pelen-eval`) under `skills/` and exports them via `@pelen/kit/skills`:
+`pelen` ships seven structured Agent Skills (`pelen`, `pelen-themes`, `pelen-ai`, `pelen-chat`, `pelen-ui`, `pelen-eval`, `pelen-testing`) under `skills/` and exports them via `@pelen/kit/skills`:
 
 ```bash
 mkdir -p .agents/skills
@@ -230,7 +230,7 @@ Programmatic inspection:
 import { getSkill, listSkills } from "@pelen/kit/skills";
 
 console.log(listSkills().map((s) => s.name));
-// ["pelen", "pelen-themes", "pelen-ai", "pelen-chat", "pelen-ui", "pelen-eval"]
+// ["pelen", "pelen-themes", "pelen-ai", "pelen-chat", "pelen-ui", "pelen-eval", "pelen-testing"]
 
 const uiSkill = getSkill("pelen-ui");
 ```

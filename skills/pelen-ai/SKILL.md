@@ -163,7 +163,7 @@ Cooldown & usage persistence:
 - Share one built `Router` instance across requests so cooldowns, usage budgets, and OpenCode Go default sessions stay consistent.
 - Use `defineTool` (or `zodChatTool` from `@pelen/kit/rpc/server`) and `defineAgent` to share tools, Markdown prompts, and guardrails directly with `createChatEngine` / `createChatHandler`.
 - Use `allow` on providers when exposing user-selectable models through `createAiSettingsHandler`.
-- Use `custom({ id, defaultModel, transport })` for deterministic unit tests without network calls.
+- Test ladders, cooldowns and retries with `@pelen/kit/testing` (`createTestRouter`, `scriptedProvider`, `testClock`, `expectRoutes`; see the `pelen-testing` skill) instead of hand-written transports.
 
 ## Anti-patterns
 

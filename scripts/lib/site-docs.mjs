@@ -126,6 +126,7 @@ export function siteRoutes(components) {
     "/system",
     "/eval",
     "/rpc",
+    "/testing",
     "/components",
     "/skills",
     ...components.map((component) => `/components/${component.slug}`),

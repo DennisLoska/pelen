@@ -10,7 +10,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, "..");
 const runBunRequired = process.argv.includes("--bun");
 
-const SKILL_NAMES = ["pelen", "pelen-themes", "pelen-ai", "pelen-chat", "pelen-ui", "pelen-eval"];
+const SKILL_NAMES = ["pelen", "pelen-themes", "pelen-ai", "pelen-chat", "pelen-ui", "pelen-eval", "pelen-testing"];
 const SKILL_FILES = SKILL_NAMES.map((name) => `skills/${name}/SKILL.md`);
 const ALLOWED_SKILL_FILES = new Set(SKILL_FILES);
 
@@ -516,10 +516,11 @@ for (const theme of THEMES) {
   }
 }
 if (
-  PELEN_SKILLS.length !== 6 ||
-  listSkills().length !== 6 ||
+  PELEN_SKILLS.length !== 7 ||
+  listSkills().length !== 7 ||
   getSkill("pelen-ui")?.name !== "pelen-ui" ||
-  getSkill("pelen-eval")?.name !== "pelen-eval"
+  getSkill("pelen-eval")?.name !== "pelen-eval" ||
+  getSkill("pelen-testing")?.name !== "pelen-testing"
 ) {
   throw new Error("Installed package @pelen/kit/skills smoke failed");
 }
@@ -1480,10 +1481,11 @@ if (!formatGib(1024 ** 3).includes("1.0") || !formatBytesPerSec(1024 ** 2).inclu
   throw new Error("Bare consumer: @pelen/kit/system formatters failed");
 }
 if (
-  PELEN_SKILLS.length !== 6 ||
-  listSkills().length !== 6 ||
+  PELEN_SKILLS.length !== 7 ||
+  listSkills().length !== 7 ||
   getSkill("pelen")?.name !== "pelen" ||
-  getSkill("pelen-eval")?.name !== "pelen-eval"
+  getSkill("pelen-eval")?.name !== "pelen-eval" ||
+  getSkill("pelen-testing")?.name !== "pelen-testing"
 ) {
   throw new Error("Bare consumer: @pelen/kit/skills check failed");
 }
@@ -1917,6 +1919,7 @@ async function verifySiteBuild() {
     "site/dist/404.html",
     "site/dist/getting-started.html",
     "site/dist/eval.html",
+    "site/dist/testing.html",
     "site/dist/components/chat-sidebar.html",
     "site/dist/components/eval-lab.html",
     "site/dist/components.html",
