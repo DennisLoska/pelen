@@ -57,6 +57,59 @@ describe("readEnv", () => {
   });
 });
 
+describe("readEnv with .get(name) sources", () => {
+  it("reads a Map through get()", () => {
+    const env = new Map([["OPENAI_API_KEY", " sk-test-map "], ["BLANK", "  "]]);
+    expect(readEnv("OPENAI_API_KEY", env)).toBe("sk-test-map");
+    expect(readEnv("BLANK", env)).toBeUndefined();
+    expect(readEnv("MISSING", env)).toBeUndefined();
+    expect(readEnv("size", env)).toBeUndefined();
+  });
+
+  it("reads a Deno.env-like object through get()", () => {
+    const denoEnv = {
+      get(name: string): string | undefined {
+        return name === "OPENAI_API_KEY" ? "sk-test-deno" : undefined;
+      },
+      toObject(): Record<string, string> {
+        return {};
+      },
+    };
+    expect(readEnv("OPENAI_API_KEY", denoEnv)).toBe("sk-test-deno");
+    expect(readEnv("OTHER", denoEnv)).toBeUndefined();
+  });
+
+  it("ignores non-string get() results", () => {
+    const env = { get: (): unknown => 42 };
+    expect(readEnv("ANY", env)).toBeUndefined();
+  });
+
+  it("returns undefined when get() throws (for example Deno permission denied)", () => {
+    const denied = {
+      get(): string | undefined {
+        throw Object.assign(new Error("Requires env access"), { name: "NotCapable" });
+      },
+    };
+    expect(readEnv("PELEN_GET_DENIED", denied)).toBeUndefined();
+  });
+
+  it("prefers a string property over get(), as for Workers bindings", () => {
+    const env = {
+      OPENAI_API_KEY: " sk-test-binding ",
+      get: (): string => "sk-test-from-get",
+    };
+    expect(readEnv("OPENAI_API_KEY", env)).toBe("sk-test-binding");
+    expect(readEnv("OTHER", env)).toBe("sk-test-from-get");
+  });
+
+  it("lets the Router resolve keys from a Map Env Source", async () => {
+    const env = new Map([["OPENAI_API_KEY", "sk-test-map"]]);
+    const router = ai.createRouter({ env, providers: [ai.openai({ defaultModel: "gpt-test" })] });
+    const status = await router.status();
+    expect(status.providers.find((entry) => entry.provider === "openai")?.configured).toBe(true);
+  });
+});
+
 describe("EnvSource typing", () => {
   // Cloudflare Workers bindings are typed by an interface without an index signature.
   interface WorkerEnv {

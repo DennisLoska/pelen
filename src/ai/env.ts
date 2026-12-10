@@ -5,9 +5,12 @@ import type { ProviderConfig } from "./types.js";
  *
  * Either an object whose properties are read by name (`process.env`,
  * `Bun.env`, a Cloudflare Workers `env` bindings object, including one typed
- * by an `interface Env { ... }` without an index signature) or a lookup
- * function (`(name) => Deno.env.get(name)`). Non-string property values (for
- * example a Workers KV binding) are ignored. When no Env
+ * by an `interface Env { ... }` without an index signature), an object with
+ * a `.get(name)` method (a `Map`, `Deno.env`), or a lookup function
+ * (`(name) => Deno.env.get(name)`). A string property wins; `.get(name)` is
+ * consulted only when the property is not a string. Non-string values (for
+ * example a Workers KV binding) are ignored, and a throwing `.get(name)` (for
+ * example Deno permission denied) counts as missing. When no Env
  * Source is given, the Runtime's environment is detected: `Deno.env`, then
  * `process.env`, then `Bun.env`.
  *
@@ -16,9 +19,11 @@ import type { ProviderConfig } from "./types.js";
  * import { readEnv, type EnvSource } from "@pelen/kit/ai";
  *
  * const fromRecord: EnvSource = { OPENAI_API_KEY: "sk-test-example" };
+ * const fromMap: EnvSource = new Map([["OPENAI_API_KEY", "sk-test-example"]]);
  * const fromLookup: EnvSource = (name) => (name === "OPENAI_API_KEY" ? "sk-test-example" : undefined);
  *
  * readEnv("OPENAI_API_KEY", fromRecord); // "sk-test-example"
+ * readEnv("OPENAI_API_KEY", fromMap); // "sk-test-example"
  * readEnv("OPENAI_API_KEY", fromLookup); // "sk-test-example"
  * ```
  */
@@ -90,9 +95,18 @@ function readFromSource(name: string, source: EnvSource): string | undefined {
     if (typeof source === "function") {
       return normalize((source as (name: string) => string | undefined)(name));
     }
-    // Prototype members (`constructor`, `toString`) are functions, so normalize() drops them.
-    return normalize((source as Readonly<Record<string, unknown>>)[name]);
+    // Prototype members (`constructor`, `toString`) are functions, so they are never values.
+    const property = (source as Readonly<Record<string, unknown>>)[name];
+    if (typeof property === "string") return normalize(property);
+    // `.get(name)` sources (a `Map`, `Deno.env`); a string property such as a
+    // Workers binding always wins.
+    const get = (source as { readonly get?: unknown }).get;
+    if (typeof get === "function") {
+      return normalize((get as (name: string) => unknown).call(source, name));
+    }
+    return undefined;
   } catch {
+    // A throwing getter or `.get(name)` (for example Deno permission denied) is "no value".
     return undefined;
   }
 }
@@ -137,11 +151,12 @@ export function detectEnvIn(globals: object, name: string): string | undefined {
  *
  * @param name - Variable name, for example `"OPENAI_API_KEY"`.
  * @param source - Explicit Env Source. When given, it is authoritative and only
- *   this source is read. When omitted, `Deno.env`, then `process.env`, then
- *   `Bun.env` are tried.
+ *   this source is read: its string property `name`, else its `.get(name)`
+ *   (a `Map`, `Deno.env`), or the lookup function. When omitted, `Deno.env`,
+ *   then `process.env`, then `Bun.env` are tried.
  * @returns The trimmed value, or `undefined` when missing, blank, not a string
  *   (for example a Workers KV binding) or not readable (Deno permission denied,
- *   a throwing lookup function).
+ *   a throwing `.get(name)` or lookup function).
  * @example
  * ```ts
  * import { readEnv } from "@pelen/kit/ai";

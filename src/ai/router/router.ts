@@ -8,6 +8,7 @@ import {
   ModelNotAllowedError,
   RoutesExhaustedError,
 } from "../errors.js";
+import { describeMissingCredential } from "../providers/credentials.js";
 import { createRuntimeProvider } from "../providers/index.js";
 import type { RuntimeProvider } from "../providers/index.js";
 import { buildCatalog } from "../catalog.js";
@@ -163,7 +164,13 @@ class RequestRun {
       const runtime = this.runtimes.get(route.provider)!;
       if (!await this.bounded(() => runtime.isConfigured())) {
         this.skip(route, "unconfigured");
-        if (this.selection.pinned) throw new PelenError("auth", { route });
+        if (this.selection.pinned) {
+          const env = this.config.env;
+          throw new PelenError("auth", {
+            route,
+            hint: describeMissingCredential(runtime.config, env !== undefined ? { env } : undefined),
+          });
+        }
         continue;
       }
       const key = provider.quotaScope?.(route) ?? route.provider;
@@ -187,7 +194,7 @@ class RequestRun {
       : deadline.remainingMs() <= 0 || this.deadline.remainingMs() <= 0
         ? new PelenError("timeout", { route })
         : error instanceof PelenError
-          ? new PelenError(error.code, { route, status: error.status, retryAfterMs: error.retryAfterMs })
+          ? new PelenError(error.code, { route, status: error.status, retryAfterMs: error.retryAfterMs, hint: error.hint })
           : new PelenError("internal", { route });
     if (normalized.code === "unsupported_capability" && isNonResponseFormatCapabilityError(error)) {
       markNonResponseFormatCapabilityError(normalized);
