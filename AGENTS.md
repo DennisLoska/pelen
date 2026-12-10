@@ -6,7 +6,7 @@
 
 ## Core Architectural Rules
 
-1. **Single package, strict subpath boundaries.** Root `package.json` publishes `@pelen/kit` with 17 Entry Points listed in the Entry Point Manifest (`scripts/lib/entry-points.mjs`): 14 `web` Entry Points (Web-standard Core; run on every Runtime: Node, Bun, Deno, Cloudflare Workers, Vercel Edge) and 3 Host Entry Points (`host`; Node, Bun and Deno only). `openai` is the sole hard runtime dependency; RPC and UI peers are optional `peerDependencies`:
+1. **Single package, strict subpath boundaries.** Root `package.json` publishes `@pelen/kit` with 18 Entry Points listed in the Entry Point Manifest (`scripts/lib/entry-points.mjs`): 15 `web` Entry Points (Web-standard Core; run on every Runtime: Node, Bun, Deno, Cloudflare Workers, Vercel Edge) and 3 Host Entry Points (`host`; Node, Bun and Deno only). `openai` is the sole hard runtime dependency; RPC and UI peers are optional `peerDependencies`:
    - `@pelen/kit` and `@pelen/kit/ai` — quota-aware LLM router, usage ledgers, tools, prompt templates, and agent definitions, Env Source / Credential Source resolution (`readEnv`, `pelen({ env })`, provider `credentialSource`) (only hard runtime dependency is `openai`).
    - `@pelen/kit/ai/fs` — Host Entry Point (Host Capability `fs`): `fileCooldownStore`, `loadPromptFile` / `loadPromptDir`, and the `openCodeAuthFile` Credential Source.
    - `@pelen/kit/themes` — zero-dependency CSS custom properties for 18 built-in palettes (3 core + 10 Omarchy + 5 editorial) plus `--syn-*` syntax tokens, Tailwind v4 bridge (`@pelen/kit/themes/themes.css`, `@pelen/kit/themes/tailwind.css`), and FOUC-free theme runtime.
@@ -18,6 +18,7 @@
    - `@pelen/kit/eval` — isomorphic evaluation domain types, artifact URL sanitizer, SSE protocol/parser/encoder, pure `reduceEvalRun` reducer, Wilson CI & concordance statistics, baseline comparison, JSONL codec, and Fetch/SSE `createEvalClient`.
    - `@pelen/kit/eval/server` — server-side evaluation stores, deterministic/LLM/VLM/panel scorers, concurrent run engine, ingestion adapters, Eval Copilot tools, and Fetch-standard HTTP/SSE handler wired to `@pelen/kit/ai`.
    - `@pelen/kit/eval/fs` — Host Entry Point (Host Capability `fs`): JSON-on-disk `fileEvalStore`.
+   - `@pelen/kit/server` — runtime-agnostic `createPelenServer` composer (Pelen Server) with `chatFeature`, `aiSettingsFeature`, `systemFeature`, `evalFeature` and `chatRoute`: one `authorize`, one `onError`, uniform `{ error: { code, message, retryable } }` bodies, built-in Origin Guard, health/version endpoints, Custom Routes.
    - `@pelen/kit/rpc` — isomorphic Zod v4 protocol schemas, typed tRPC client factory (`createPelenClient`), and tRPC adapters (`zod` and `@trpc/client` are optional `peerDependencies`, plus type-only `@trpc/server`).
    - `@pelen/kit/rpc/server` — tRPC v11 router factories (`createPelenTrpc`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, `createSystemTrpcRouter`, `createEvalTrpcRouter`, `createPelenRouter`), `zodChatTool`, and Fetch/Hono adapters (`zod` and `@trpc/server` are optional `peerDependencies`).
    - `@pelen/kit/ui` — SolidJS 1.9 + `@kobalte/core` + Tailwind v4 UI kit (`solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority` are optional `peerDependencies`).
@@ -33,6 +34,7 @@
    - `src/system/server` imports only `system` (never `ai`, `chat`, `eval`, `rpc`, or `ui`).
    - `src/eval` (client) is isomorphic: zero external, `ai`, or Node-only imports.
    - `src/eval/server` imports only `eval` and `ai` (never `chat`, `system`, `rpc`, or `ui`).
+   - `src/server` imports only leaf modules of `chat`, `chat/server`, `ai`, `system`, `system/server`, `eval`, `eval/server` (never `*/server/index.js` barrels, host-specific probe/file-store modules, `rpc`, `ui`, or any `node:*`).
    - `src/rpc` (client) imports only `chat` (client), `system` (client), `eval` (client), `themes`, and optional RPC client peers (`zod`, `@trpc/client`, type-only `@trpc/server`); zero `ai`, server, or Node-only runtime imports.
    - `src/rpc/server` imports only `rpc`, `chat`, `chat/server`, `ai`, `system`, `system/server`, `eval`, `eval/server`, and optional RPC server peers (`zod`, `@trpc/server`) (never `ui` or a Host Entry Point).
    - `src/ui` imports only `themes`, `chat` (client), `system` (client), `eval` (client), and UI optional peers (`solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority`); never `ai`, `rpc`, or `*/server`.
@@ -40,7 +42,8 @@
    - Host Entry Points: `src/ai/fs` imports only `ai` and `node:*`; `src/eval/fs` imports only `eval`, `eval/server`, and `node:*`; `src/system/native` imports only `system`, `system/server`, and `node:*`.
    - Web Entry Points (every manifest row with `runtime: "web"`) never import `node:*` or bare built-ins (including type-only imports), never reference Node globals (`process`, `Buffer`, `__dirname`, `NodeJS`, …), and never import a Host Entry Point. `src/ai/env.ts` is the sole Node-global exemption (structural `globalThis` env reads). `tests/boundaries.test.ts` and the `npm run verify:package` runtime consumers (Bun-only, Deno, edge `vm` with Web globals only) enforce this.
    - `src/testing` uses relative imports only (never `node:*` or external packages) into `testing`, `ai`, `chat`, `chat/server`, `system`, `system/server`, `eval` and `eval/server` (never `rpc`, `ui`, `themes` or `skills`); it never imports `src/index.ts` or `src/ai/index.ts`, and imports from `system/server` and `eval/server` are type-only. Its transitive runtime imports must be free of Node built-ins.
-   - Server-only and React consumers MUST never pull `solid-js` or `@kobalte/core`; non-RPC bundles never pull `@trpc/*` or `zod`.
+   - `src/cli` (the non-Entry-Point Scaffold CLI behind the `pelen` bin) imports only `node:*` and `src/cli`.
+   - Server-only (including `src/server`) and React consumers MUST never pull `solid-js` or `@kobalte/core`; non-RPC bundles never pull `@trpc/*` or `zod`.
 3. **Database-agnostic seams.** Never couple `pelen` to SQLite, Postgres, Drizzle, or any ORM. Persistence and host integration sit behind clean interfaces (`CooldownStore`, `ChatSessionStore`, `UsageLedger`, `SystemProbe`, `EvalStore`, and AI override callbacks) with in-memory/file/native defaults.
 4. **Zero secret leaks.** API keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, OpenCode Go credentials) are resolved server-side at runtime from an explicit `apiKey`, an Env Source (`process.env`, `Bun.env`, `Deno.env`, or Workers `env` bindings), or a Credential Source (e.g. `openCodeAuthFile()` from `@pelen/kit/ai/fs`). Never commit keys, never embed keys in `site/` or `demo/` client bundles, and never forward raw provider error bodies to chat clients.
 5. **Public-specifier dogfooding.** `site/` (Cloudflare Pages docs at `pelen.dev`) and `demo/` (local evaluation baseline with its own `demo/package.json`) import only public `@pelen/kit/*` specifiers, never `../src/*`.
@@ -66,7 +69,8 @@ Hard rules:
 - `npm run typecheck` — TypeScript check across library and site
 - `npm run lint` — ESLint across library, tests, site, and demo
 - `npm run test` — Build + full Vitest suite (`node` + `jsdom`/Solid projects)
-- `npm run build` — Build `dist/` (`ai`, `ai/fs`, `themes`, `chat`, `system`, `system/native`, `eval`, `eval/fs`, `rpc`, `ui`, `skills`, `testing`)
+- `npm run build` — Build `dist/` (`ai`, `ai/fs`, `themes`, `chat`, `system`, `system/native`, `eval`, `eval/fs`, `server`, `rpc`, `ui`, `skills`, `testing`, `cli`)
+- `npm run template:write` — Regenerate `src/cli/template.ts` (and sync template dependency ranges) from `templates/app/`
 - `npm run test:bun` / `npm run test:deno` — Build + Node-project Vitest suite under Bun (`bun --bun run test:bun`) or Deno
 - `npm run verify:package` — Pack tarball and verify server-only (Node/Bun), React/plain, and Solid/TW4 consumers, plus Runtime consumers (Bun-only, Deno, edge) when their binaries exist. Flags (after `--`): `--runtimes=bun,deno,edge` selects Runtimes, `--require-runtimes` fails instead of skipping a missing Runtime, `--runtime-only` skips the standard consumers, `--bun` is shorthand for `--runtimes=bun --require-runtimes`
 - `npm run build:testing` — Build the Testing Kit and its dependencies

@@ -365,3 +365,14 @@ exports[`public package API > exports stable entrypoint surfaces 13`] = `
   "traceRouter",
 ]
 `;
+
+exports[`public package API > exports stable entrypoint surfaces 14`] = `
+[
+  "aiSettingsFeature",
+  "chatFeature",
+  "chatRoute",
+  "createPelenServer",
+  "evalFeature",
+  "systemFeature",
+]
+`;

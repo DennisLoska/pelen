@@ -16,6 +16,7 @@ describe("public package API", () => {
       rpcServer,
       skills,
       testing,
+      server,
     ] = await Promise.all([
       import("../dist/index.js"),
       import("../dist/ai/index.js"),
@@ -30,6 +31,7 @@ describe("public package API", () => {
       import("../dist/rpc/server/index.js"),
       import("../dist/skills/index.js"),
       import("../dist/testing/index.js"),
+      import("../dist/server/index.js"),
     ]);
     for (const mod of [
       root,
@@ -45,6 +47,7 @@ describe("public package API", () => {
       rpcServer,
       skills,
       testing,
+      server,
     ]) {
       expect(Object.keys(mod).sort()).toMatchSnapshot();
     }
@@ -276,6 +279,14 @@ describe("public package API", () => {
       "testClock",
       "testSessionStore",
       "traceRouter",
+    ]);
+    expect(Object.keys(server).sort()).toEqual([
+      "aiSettingsFeature",
+      "chatFeature",
+      "chatRoute",
+      "createPelenServer",
+      "evalFeature",
+      "systemFeature",
     ]);
   }, 30_000); // cold parallel import of every dist Entry Point
 
