@@ -4,6 +4,12 @@
  * Patterns are matched against the path relative to the Base Path. Supported segments: literals,
  * `:name` params (non-empty, percent-decoded) and a trailing `*` rest segment.
  *
+ * Matching is segment-wise on percent-decoded values: every request segment is decoded on its own
+ * before it is compared with a literal or captured as a param, so `/%64atasets` matches the literal
+ * `datasets`. A request path with an empty segment (`//`, a trailing `/`) or a segment that decodes
+ * to `/`, `\`, `.` or `..` never matches any pattern, so encoded or empty segments cannot be used to
+ * skip a more specific route and fall through to a wildcard.
+ *
  * @module
  */
 
@@ -11,12 +17,29 @@ const PARAM_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const BASE_PATH_FORBIDDEN_RE = /[?#\s]/;
 
 /**
+ * Whether `path` is already in the canonical form `URL.pathname` produces, i.e. a request pathname
+ * could ever equal it. Rejects non-ASCII (`/café`), dot segments (`/a/../b`), backslashes (`/a\b`)
+ * and characters the URL parser percent-encodes. `:name` and `*` tokens survive unchanged.
+ */
+function isCanonicalPathname(path: string): boolean {
+  try {
+    return new URL(`http://pelen.invalid${path}`).pathname === path;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Normalizes the Pelen Server `basePath` option.
  *
- * @param input - The configured Base Path; must start with `/` and contain no `?`, `#` or whitespace.
+ * @param input - The configured Base Path; must start with `/`, contain no `?`, `#`, whitespace or
+ *   empty inner segment, and already be in canonical `URL.pathname` form (percent-encode non-ASCII
+ *   yourself: `"/caf%C3%A9"`, not `"/café"`).
  *   @default "/api"
  * @returns The Base Path without trailing slashes; `"/"` becomes `""` (mounted at the root).
- * @throws {TypeError} When `input` is not a string starting with `/`, or contains `?`, `#` or whitespace.
+ * @throws {TypeError} When `input` is not a string starting with `/`, contains `?`, `#`, whitespace or
+ *   an empty inner segment (`"/a//b"`), or is not a canonical pathname (`"/café"`, `"/a/../b"`,
+ *   `"/a\\b"`), so no request could ever match it.
  *
  * @example
  * ```ts
@@ -34,7 +57,13 @@ export function normalizeBasePath(input?: string): string {
   }
   let end = input.length;
   while (end > 0 && input.charCodeAt(end - 1) === 47 /* "/" */) end -= 1;
-  return input.slice(0, end);
+  const normalized = input.slice(0, end);
+  if (normalized.includes("//") || !isCanonicalPathname(input)) {
+    throw new TypeError(
+      `Invalid basePath ${JSON.stringify(input)}: expected a canonical URL pathname without empty segments (percent-encode non-ASCII characters; no ".", ".." or backslash segments).`,
+    );
+  }
+  return normalized;
 }
 
 /**
@@ -75,9 +104,15 @@ export interface CompiledPattern {
   /**
    * Matches a path relative to the Base Path.
    *
+   * Each request segment is percent-decoded on its own; literals are compared with the decoded value.
+   * The returned params are decoded, **untrusted client input**: validate them before using them as
+   * identifiers, and never pass them to a filesystem or shell. A decoded param never contains `/` or
+   * `\` and is never `.` or `..`.
+   *
    * @param relative - A path returned by {@link relativePath} (starts with `/`).
-   * @returns Decoded params (`"*"` holds the decoded rest, joined by `/`), or `null` on no match or
-   *   when a segment cannot be percent-decoded.
+   * @returns Decoded params (`"*"` holds the decoded rest segments, joined by `/`), or `null` on no
+   *   match, when the path has an empty segment (`//` or a trailing `/`; the root `"/"` itself is
+   *   fine), or when a segment cannot be percent-decoded or decodes to `/`, `\`, `.` or `..`.
    */
   match(relative: string): Record<string, string> | null;
 }
@@ -89,25 +124,37 @@ function invalidPattern(pattern: unknown, reason: string): TypeError {
   return new TypeError(`Invalid route pattern ${JSON.stringify(pattern)}: ${reason}.`);
 }
 
-function safeDecode(segment: string): string | null {
+/**
+ * Percent-decodes one path segment. Returns `null` for malformed encoding and for any value that
+ * could change the path structure once decoded: an embedded `/` or `\` (`%2F`, `%5C`) or a dot
+ * segment (`.`, `..`).
+ */
+function decodeSegment(segment: string): string | null {
+  let decoded: string;
   try {
-    return decodeURIComponent(segment);
+    decoded = decodeURIComponent(segment);
   } catch {
     return null;
   }
+  if (decoded.includes("/") || decoded.includes("\\") || decoded === "." || decoded === "..") return null;
+  return decoded;
 }
 
 /**
  * Compiles and validates a route pattern for the Pelen Server router (feature routes and Custom
  * Routes).
  *
- * A pattern starts with `/` and has no `?`, `#` or empty segment (`"/"` alone is the root pattern).
- * Each segment is a literal (no `:` or `*`), a `:name` param (`[A-Za-z_][A-Za-z0-9_]*`, unique within
- * the pattern), or `*` (only as the last segment, matching zero or more remaining segments).
+ * A pattern starts with `/`, has no `?`, `#` or empty segment (`"/"` alone is the root pattern) and is
+ * already in canonical `URL.pathname` form (no non-ASCII, dot segments or backslashes; percent-encode
+ * yourself). Each segment is a literal (no `:` or `*`, compared percent-decoded), a `:name` param
+ * (`[A-Za-z_][A-Za-z0-9_]*`, unique within the pattern), or `*` (only as the last segment, matching
+ * zero or more remaining non-empty segments).
  *
  * @param pattern - The route pattern, e.g. `"/chat/sessions/:id"` or `"/eval/*"`.
  * @returns The compiled pattern with its conflict key and matcher.
- * @throws {TypeError} When the pattern is invalid.
+ * @throws {TypeError} When the pattern is invalid, including a pattern that no request pathname could
+ *   ever equal (`"/café"`, `"/a/../b"`, `"/a\\b"`) or a literal whose decoded value is malformed or
+ *   contains `/`, `\`, `:` or `*`.
  *
  * @example
  * ```ts
@@ -118,6 +165,9 @@ function safeDecode(segment: string): string | null {
 export function compilePattern(pattern: string): CompiledPattern {
   if (typeof pattern !== "string" || !pattern.startsWith("/")) throw invalidPattern(pattern, 'must start with "/"');
   if (/[?#]/.test(pattern)) throw invalidPattern(pattern, 'must not contain "?" or "#"');
+  if (!isCanonicalPathname(pattern)) {
+    throw invalidPattern(pattern, 'must be a canonical URL pathname (percent-encode non-ASCII; no ".", ".." or backslash segments)');
+  }
   const raw = pattern === "/" ? [] : pattern.slice(1).split("/");
   const names = new Set<string>();
   const segments: Segment[] = raw.map((part, index) => {
@@ -136,7 +186,12 @@ export function compilePattern(pattern: string): CompiledPattern {
     if (part.includes(":") || part.includes("*")) {
       throw invalidPattern(pattern, `literal segment ${JSON.stringify(part)} must not contain ":" or "*"`);
     }
-    return { kind: "literal", value: part };
+    // Literals are compared with decoded request segments, so decode them once here.
+    const value = decodeSegment(part);
+    if (value === null || value.includes(":") || value.includes("*")) {
+      throw invalidPattern(pattern, `literal segment ${JSON.stringify(part)} must decode to a plain segment`);
+    }
+    return { kind: "literal", value };
   });
   const hasRest = segments.at(-1)?.kind === "rest";
   // "*" is validated to be last, so dropping it leaves exactly the fixed prefix.
@@ -145,8 +200,17 @@ export function compilePattern(pattern: string): CompiledPattern {
 
   const match = (relative: string): Record<string, string> | null => {
     if (!relative.startsWith("/")) return null;
-    const parts = relative === "/" ? [] : relative.slice(1).split("/");
-    if (hasRest ? parts.length < fixed.length : parts.length !== fixed.length) return null;
+    const encoded = relative === "/" ? [] : relative.slice(1).split("/");
+    if (hasRest ? encoded.length < fixed.length : encoded.length !== fixed.length) return null;
+    // Decode every segment up front: an empty, malformed or structure-changing segment anywhere
+    // (fixed part or rest) is no match, so it cannot skip a shadowing route and reach a wildcard.
+    const parts: string[] = [];
+    for (const part of encoded) {
+      if (part === "") return null;
+      const decoded = decodeSegment(part);
+      if (decoded === null) return null;
+      parts.push(decoded);
+    }
     // Object.fromEntries defines own data properties, so a param named "__proto__" stays a plain value.
     const entries: [string, string][] = [];
     for (let i = 0; i < fixed.length; i += 1) {
@@ -156,20 +220,9 @@ export function compilePattern(pattern: string): CompiledPattern {
         if (part !== segment.value) return null;
         continue;
       }
-      if (part === "") return null;
-      const decoded = safeDecode(part);
-      if (decoded === null) return null;
-      entries.push([segment.name, decoded]);
+      entries.push([segment.name, part]);
     }
-    if (hasRest) {
-      const rest: string[] = [];
-      for (const part of parts.slice(fixed.length)) {
-        const decoded = safeDecode(part);
-        if (decoded === null) return null;
-        rest.push(decoded);
-      }
-      entries.push(["*", rest.join("/")]);
-    }
+    if (hasRest) entries.push(["*", parts.slice(fixed.length).join("/")]);
     return Object.fromEntries(entries);
   };
 

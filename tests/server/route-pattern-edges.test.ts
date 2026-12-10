@@ -38,6 +38,63 @@ describe("route pattern edge cases", () => {
   });
 
   it("decodes multiple params independently", () => {
-    expect(compilePattern("/d/:dataset/r/:run").match("/d/a%2Fb/r/c%3Fd")).toEqual({ dataset: "a/b", run: "c?d" });
+    expect(compilePattern("/d/:dataset/r/:run").match("/d/a%20b/r/c%3Fd")).toEqual({ dataset: "a b", run: "c?d" });
+  });
+});
+
+describe("route pattern hardening (encoded and empty segments)", () => {
+  it("never lets a decoded param or rest segment contain a path separator or dot segment", () => {
+    const files = compilePattern("/files/*");
+    expect(files.match("/files/..%2F..%2Fetc%2Fpasswd")).toBeNull();
+    expect(files.match("/files/a%5Cb")).toBeNull();
+    expect(files.match("/files/a/%2E%2E/b")).toBeNull();
+    expect(files.match("/files/%2e")).toBeNull();
+    const item = compilePattern("/items/:id");
+    for (const seg of ["a%2Fb", "a%2fb", "a%5Cb", "%2E%2E", ".", "..", "%E0%A4%A"]) {
+      expect(item.match(`/items/${seg}`), seg).toBeNull();
+    }
+    expect(item.match("/items/a.b")).toEqual({ id: "a.b" });
+    expect(files.match("/files/a/b%20c")).toEqual({ "*": "a/b c" });
+  });
+
+  it("compares literals against decoded request segments", () => {
+    const del = compilePattern("/eval/datasets/:id");
+    expect(del.match("/eval/%64atasets/x")).toEqual({ id: "x" });
+    expect(del.match("/%65val/datasets/x")).toEqual({ id: "x" });
+    expect(compilePattern("/caf%C3%A9").match("/caf%c3%a9")).toEqual({});
+  });
+
+  it("rejects an empty segment anywhere, including inside a * rest", () => {
+    const del = compilePattern("/eval/datasets/:id");
+    const rest = compilePattern("/eval/*");
+    for (const path of ["/eval//datasets/x", "/eval/datasets/x/", "/eval/", "/eval/runs//r1", "/eval/runs/"]) {
+      expect(del.match(path), path).toBeNull();
+      expect(rest.match(path), path).toBeNull();
+    }
+    expect(compilePattern("/").match("/")).toEqual({});
+    expect(compilePattern("/*").match("/")).toEqual({ "*": "" });
+    expect(compilePattern("/*").match("//")).toBeNull();
+  });
+
+  it.each(["/café", "/a/../b", "/a/./b", "/a\\b", "/ápi", "/a/%2e%2e/b", "/a^b", "/a%2Fb", "/a%5Cb", "/a%zz", "/a%3Ab", "/a%2A"])(
+    "rejects pattern %j that no request pathname could match",
+    (p) => {
+      expect(() => compilePattern(p)).toThrow(TypeError);
+    },
+  );
+
+  it("accepts :name and * tokens and percent-encoded literals under the canonical-path check", () => {
+    expect(() => compilePattern("/a/:id/b/*")).not.toThrow();
+    expect(compilePattern("/caf%C3%A9").key).toBe("/café");
+    expect(compilePattern("/%64atasets").key).toBe(compilePattern("/datasets").key);
+  });
+
+  it.each(["/café", "/a/../b", "/a\\b", "/ápi", "/a//b", "/a/./b"])("rejects basePath %j", (p) => {
+    expect(() => normalizeBasePath(p)).toThrow(TypeError);
+  });
+
+  it("still accepts canonical base paths, including encoded ones", () => {
+    expect(normalizeBasePath("/caf%C3%A9/")).toBe("/caf%C3%A9");
+    expect(normalizeBasePath("/api//")).toBe("/api");
   });
 });

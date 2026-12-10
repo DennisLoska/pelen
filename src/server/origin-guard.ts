@@ -133,6 +133,12 @@ export type OriginGuard = (req: Request) => boolean;
  * `X-Forwarded-Host` is never trusted; list the browser origin in `allowedOrigins` when a proxy
  * rewrites `Host`.
  *
+ * DNS rebinding is **not** covered: a page served from an attacker domain that later resolves to
+ * your server is same-origin with every request it sends (`Origin`, `Host` and the request URL all
+ * name the attacker domain), so the Origin Guard lets it through. Rely on `authorize` (credentials a
+ * rebound page cannot obtain) and, for local dev servers, on Vite's `server.allowedHosts` host check.
+ * An `allowedHosts` option for the Pelen Server is a planned follow-up.
+ *
  * @param options - `false` disables the guard; otherwise extra exact `allowedOrigins`. @default {}
  * @returns A predicate returning `true` when the request is allowed.
  * @throws {TypeError} When an `allowedOrigins` entry is not an exact http(s) origin.
