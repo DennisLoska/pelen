@@ -9,6 +9,7 @@ import {
   IconLink,
   IconMessage,
   IconShield,
+  IconServer,
   IconSliders,
   IconSparkles,
   IconSun,
@@ -40,6 +41,7 @@ import { Home } from "./routes/home";
 import { Icons } from "./routes/icons";
 import { NotFound } from "./routes/not-found";
 import { Rpc } from "./routes/rpc";
+import { Runtimes } from "./routes/runtimes";
 import { Skills } from "./routes/skills";
 import { System } from "./routes/system";
 import { Themes } from "./routes/themes";
@@ -51,6 +53,7 @@ const nav: NavSection[] = [
     items: [
       { href: "/", label: "Overview", icon: IconSparkles, match: "exact" },
       { href: "/getting-started", label: "Getting started", icon: IconTerminal },
+      { href: "/runtimes", label: "Runtimes", icon: IconServer },
       { href: "/themes", label: "Themes", icon: IconSun },
       { href: "/icons", label: "Icons", icon: IconImage },
       { href: "/ai", label: "AI router", icon: IconSliders },
@@ -81,6 +84,7 @@ const nav: NavSection[] = [
 const KNOWN_PATHS = new Set<string>([
   "/",
   "/getting-started",
+  "/runtimes",
   "/themes",
   "/icons",
   "/ai",
@@ -183,6 +187,7 @@ export function App() {
     <Router base={ROUTER_BASE} root={Layout}>
       <Route path="/" component={Home} />
       <Route path="/getting-started" component={GettingStarted} />
+      <Route path="/runtimes" component={Runtimes} />
       <Route path="/themes" component={Themes} />
       <Route path="/icons" component={Icons} />
       <Route path="/ai" component={Ai} />
