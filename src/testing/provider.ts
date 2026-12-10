@@ -83,15 +83,20 @@ export interface ScriptedProvider extends CustomProviderConfig {
 }
 
 const DEFAULT_MODEL = "test-model";
-const scriptedProviders = new WeakSet<object>();
+/** Scripted Providers keyed by their Transport, which survives spread copies such as `{ ...provider, timeoutMs }`. */
+const scriptedProviders = new WeakMap<object, ScriptedProvider>();
 
 /**
- * Whether `value` was created by {@link scriptedProvider} (internal).
- * @param value - Any value.
- * @returns `true` for Scripted Providers.
+ * Resolves a provider config to the {@link scriptedProvider} that owns its Transport (internal).
+ * Spread copies (`{ ...scriptedProvider("openai"), timeoutMs: 5 }`) keep the original Transport, so they
+ * resolve to the original Scripted Provider whose `calls`, `remaining` and `violations` stay live.
+ * @param value - Any value, typically a `ProviderConfig`.
+ * @returns The owning Scripted Provider, or `undefined` when `value` carries no scripted Transport.
  */
-export function isScriptedProvider(value: unknown): value is ScriptedProvider {
-  return typeof value === "object" && value !== null && scriptedProviders.has(value);
+export function scriptedProviderOf(value: unknown): ScriptedProvider | undefined {
+  if (typeof value !== "object" || value === null || !("transport" in value)) return undefined;
+  const transport: unknown = value.transport;
+  return typeof transport === "object" && transport !== null ? scriptedProviders.get(transport) : undefined;
 }
 
 function validateScript(script: Script, owner: string): void {
@@ -353,6 +358,6 @@ export function scriptedProvider(id: ProviderId, script: Script = [], options: S
       });
     },
   };
-  scriptedProviders.add(provider);
+  scriptedProviders.set(transport, provider);
   return provider;
 }

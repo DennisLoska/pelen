@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import { createChatHandler } from "../../src/chat/server/handler.js";
 import { encodeSSE, SSE_HEARTBEAT } from "../../src/chat/sse.js";
 import { expectRoutes } from "../../src/testing/assert.js";
 import { readChatEvents, runChatTurn } from "../../src/testing/chat.js";
@@ -66,5 +67,84 @@ describe("runChatTurn", () => {
     expect(seen?.headers.get("content-type")).toBe("application/json");
     expect(seen?.headers.get("authorization")).toBe("Bearer test");
     await expect(seen?.json()).resolves.toEqual({ message: { content: "hi" } });
+  });
+
+  it("keeps the default session store across turns that reuse the same options object", async () => {
+    const t = createTestRouter({ providers: [scriptedProvider("openai", [reply.text("one"), reply.text("two")])] });
+    const options = { router: t.router };
+    const first = await runChatTurn(options, { message: { content: "hi" } });
+    expect(first.status).toBe(200);
+    expect(first.sessionId).toBeDefined();
+    const second = await runChatTurn(options, { sessionId: first.sessionId, message: { content: "again" } });
+    expect(second.status).toBe(200);
+    expect(second.text).toBe("two");
+    expect(second.sessionId).toBe(first.sessionId);
+    expect(t.provider("openai").calls[1]?.request.messages.map((message) => message.content)).toEqual(["hi", "one", "again"]);
+    t.verify();
+  });
+
+  it("aggregates reasoning text and honours init.url", async () => {
+    const t = createTestRouter({ providers: [scriptedProvider("openai", [reply.text("answer", { reasoning: "thinking" })])] });
+    let url: string | undefined;
+    const handler = createChatHandler({ router: t.router });
+    const turn = await runChatTurn(
+      async (req) => {
+        url = req.url;
+        return handler(req);
+      },
+      { message: { content: "hi" } },
+      { url: "http://example.test/api/chat" },
+    );
+    expect(url).toBe("http://example.test/api/chat");
+    expect(turn.reasoning).toBe("thinking");
+    expect(turn.text).toBe("answer");
+    t.verify();
+  });
+
+  it("settles the server-side turn before resolving when init.signal aborts mid-stream", async () => {
+    const t = createTestRouter({ providers: [scriptedProvider("openai", [fail.hang()])] });
+    const controller = new AbortController();
+    const pending = runChatTurn({ router: t.router }, { message: { content: "hi" } }, { signal: controller.signal });
+    await vi.waitFor(() => expect(t.provider("openai").calls).toHaveLength(1));
+    controller.abort();
+    const turn = await pending;
+    expect(turn.status).toBe(200);
+    expect(turn.done).toBeUndefined();
+    expect(t.provider("openai").calls[0]?.aborted).toBe(true);
+    t.verify();
+  });
+
+  it("settles an aborted turn under fake timers", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = createTestRouter({ providers: [scriptedProvider("openai", [fail.hang()])] });
+      const controller = new AbortController();
+      const pending = runChatTurn({ router: t.router }, { message: { content: "hi" } }, { signal: controller.signal });
+      await vi.waitFor(() => expect(t.provider("openai").calls).toHaveLength(1));
+      controller.abort();
+      await pending;
+      t.verify();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("readChatEvents framing", () => {
+  it("reassembles frames split byte by byte, including multibyte text and CRLF line endings", async () => {
+    const wire = ": ping\r\n\r\n" + encodeSSE({ type: "delta", text: "héllo 👋" }).replaceAll("\n", "\r\n") + encodeSSE({ type: "reasoning", text: "ü" });
+    const bytes = new TextEncoder().encode(wire);
+    let offset = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (offset >= bytes.length) controller.close();
+        else controller.enqueue(bytes.slice(offset, ++offset));
+      },
+    });
+    const events = await readChatEvents(new Response(body, { headers: { "content-type": "text/event-stream" } }));
+    expect(events).toEqual([
+      { type: "delta", text: "héllo 👋" },
+      { type: "reasoning", text: "ü" },
+    ]);
   });
 });

@@ -4,13 +4,52 @@ import { createSSEParser, parseChatEvent, type SSEMessage } from "../chat/sse.js
 
 const DEFAULT_CHAT_URL = "http://pelen.test/chat";
 
+type FetchHandler = (req: Request) => Promise<Response>;
+
+/** Chat Handlers built by {@link runChatTurn}, one per options object, so multi-turn tests share the default session store. */
+const handlers = new WeakMap<object, FetchHandler>();
+
+function handlerFor<Ctx>(options: CreateChatHandlerOptions<Ctx>): FetchHandler {
+  let handler = handlers.get(options);
+  if (handler === undefined) {
+    handler = createChatHandler<Ctx>(options);
+    handlers.set(options, handler);
+  }
+  return handler;
+}
+
+/**
+ * Yields one macrotask so a server-side turn cancelled by an abort can settle its promise chain
+ * (router stream, scripted Transport, trace). Uses `MessageChannel` when available so fake timers do
+ * not stall it.
+ */
+function flushMacrotask(): Promise<void> {
+  if (typeof MessageChannel === "function") {
+    return new Promise((resolve) => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => {
+        channel.port1.close();
+        resolve();
+      };
+      channel.port2.postMessage(undefined);
+      channel.port2.close();
+    });
+  }
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 /** Request options for {@link runChatTurn}. */
 export interface ChatTurnInit {
   /** Request URL. @default "http://pelen.test/chat" */
   readonly url?: string;
   /** Extra headers; `content-type: application/json` is added when absent. @default {} */
   readonly headers?: HeadersInit;
-  /** Abort signal for the request. @default undefined */
+  /**
+   * Abort signal for the request. When it aborts, `runChatTurn` yields one macrotask before resolving so
+   * the server-side turn (router stream, Scripted Provider call, trace) settles and `t.verify()` can run
+   * immediately. A turn still blocked on something only the test can release (for example a Test Clock
+   * created with `autoAdvance: false`) needs that release before `verify()`. @default undefined
+   */
   readonly signal?: AbortSignal;
 }
 
@@ -77,38 +116,55 @@ export async function readChatEvents(response: Response): Promise<ChatEvent[]> {
  * POSTs one chat request to a Chat Handler (or to `createChatHandler(options)`) and collects the
  * client-visible result, so fallbacks and Stream Cuts can be asserted end to end and fed into `reduceChat`.
  *
- * @param handler - A Fetch-standard handler, or options for `createChatHandler`.
+ * When `handler` is an options object, the Chat Handler built from it is cached per object: passing the
+ * same options object again reuses the same handler and therefore the same default session store, so a
+ * follow-up turn with `sessionId: turn.sessionId` finds its session. A new options object (even an equal
+ * one) builds a new handler with an empty default store; pass an explicit `store` to share sessions
+ * across option objects.
+ *
+ * @param handler - A Fetch-standard handler, or options for `createChatHandler` (handler cached per object).
  * @param request - The chat request body.
  * @param init - URL, headers and abort signal. @default {}
  * @returns The frozen turn result.
- * @throws {PelenError} With code `configuration` when `handler` is invalid `createChatHandler` options.
+ * @throws {TypeError | RangeError} When `createChatHandler` rejects `handler` options (for example a foreign
+ * `engine` or a negative `maxToolSteps`).
  * @example
  * ```ts
- * import { createTestRouter, fail, reply, runChatTurn, scriptedProvider, testSessionStore } from "@pelen/kit/testing";
+ * import { createTestRouter, fail, reply, runChatTurn, scriptedProvider } from "@pelen/kit/testing";
  *
- * const t = createTestRouter({ providers: [scriptedProvider("openai", [fail.unavailable()]), scriptedProvider("anthropic", [reply.text("Hello")])] });
- * const turn = await runChatTurn({ router: t.router, store: testSessionStore() }, { message: { content: "hi" } });
- * console.log(turn.status, turn.text, turn.sessionId); // 200 "Hello" "session-1"
+ * const t = createTestRouter({
+ *   providers: [scriptedProvider("openai", [fail.unavailable()]), scriptedProvider("anthropic", [reply.text("Hello"), reply.text("Again")])],
+ * });
+ * const options = { router: t.router };
+ * const turn = await runChatTurn(options, { message: { content: "hi" } });
+ * const next = await runChatTurn(options, { sessionId: turn.sessionId, message: { content: "more" } });
+ * console.log(turn.status, turn.text, next.text); // 200 "Hello" "Again"
  * ```
  */
 export async function runChatTurn<Ctx = undefined>(
-  handler: ((req: Request) => Promise<Response>) | CreateChatHandlerOptions<Ctx>,
+  handler: FetchHandler | CreateChatHandlerOptions<Ctx>,
   request: ChatRequest,
   init: ChatTurnInit = {},
 ): Promise<ChatTurnResult> {
-  const handle = typeof handler === "function" ? handler : createChatHandler<Ctx>(handler);
+  const handle = typeof handler === "function" ? handler : handlerFor<Ctx>(handler);
   const headers = new Headers(init.headers);
   if (!headers.has("content-type")) headers.set("content-type", "application/json");
-  const response = await handle(
-    new Request(init.url ?? DEFAULT_CHAT_URL, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(request),
-      ...(init.signal !== undefined ? { signal: init.signal } : {}),
-    }),
-  );
-  const streamed = response.headers.get("content-type")?.startsWith("text/event-stream") ?? false;
-  const events = streamed ? await readChatEvents(response) : [];
+  let response: Response;
+  let events: ChatEvent[];
+  try {
+    response = await handle(
+      new Request(init.url ?? DEFAULT_CHAT_URL, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(request),
+        ...(init.signal !== undefined ? { signal: init.signal } : {}),
+      }),
+    );
+    const streamed = response.headers.get("content-type")?.startsWith("text/event-stream") ?? false;
+    events = streamed ? await readChatEvents(response) : [];
+  } finally {
+    if (init.signal?.aborted === true) await flushMacrotask();
+  }
   let text = "";
   let reasoning = "";
   let sessionId: string | undefined;

@@ -103,4 +103,44 @@ describe("createTestRouter", () => {
       "call #1 stream is still pending; await it (or drain its stream) before verify()",
     );
   });
+
+  it("verify() reports a scripted call that never settled", () => {
+    const t = createTestRouter({ providers: [scriptedProvider("openai", [reply.text("a")])] });
+    const transport = t.provider("openai").transport;
+    void transport.stream({ route: { provider: "openai", model: "test-model" }, request: ask, signal: new AbortController().signal, headers: {} });
+    let caught: unknown;
+    try {
+      t.verify();
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(PelenAssertionError);
+    expect((caught as PelenAssertionError).message).toBe(
+      'scripted provider "openai" call #1 (stream) has not settled; drain or abort it before verify()',
+    );
+  });
+
+  it("unmasks script violations on stream() in strict mode", async () => {
+    const t = createTestRouter({ providers: [scriptedProvider("openai", [])] });
+    let caught: unknown;
+    try {
+      for await (const event of t.router.stream(ask)) void event;
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(PelenScriptError);
+    expect(() => t.verify()).toThrow(PelenScriptError);
+  });
+
+  it("tracks spread copies of a Scripted Provider through their transport", async () => {
+    const original = scriptedProvider("openai", [reply.text("a"), reply.text("b")]);
+    const t = createTestRouter({ providers: [{ ...original, timeoutMs: 5_000 }] });
+    await t.router.complete(ask);
+    expect(t.provider("openai")).toBe(original);
+    expect(t.provider("openai").calls).toHaveLength(1);
+    expect(() => t.verify()).toThrow('scripted provider "openai" has 1 unconsumed outcome(s): reply.text');
+
+    const empty = createTestRouter({ providers: [{ ...scriptedProvider("openai", []) }] });
+    await expect(empty.router.complete(ask)).rejects.toBeInstanceOf(PelenScriptError);
+  });
 });

@@ -2,7 +2,7 @@ import { createRouter } from "../ai/router/router.js";
 import type { ProviderConfig, ProviderId, Router, RouterConfig } from "../ai/types.js";
 import { testClock, type TestClock } from "./clock.js";
 import { PelenAssertionError, PelenScriptError } from "./errors.js";
-import { isScriptedProvider, type ScriptedProvider } from "./provider.js";
+import { scriptedProviderOf, type ScriptedProvider } from "./provider.js";
 import { inspectableCooldownStore, recordingUsageLedger, type InspectableCooldownStore, type RecordingUsageLedger } from "./stores.js";
 import { attemptRecorder, instrumentRouter, type AttemptRecorder } from "./trace.js";
 
@@ -12,11 +12,26 @@ import { attemptRecorder, instrumentRouter, type AttemptRecorder } from "./trace
  * production default.
  */
 export interface TestRouterOptions extends Omit<RouterConfig, "providers" | "clock" | "cooldowns" | "usage"> {
-  /** Providers in ladder order; Scripted Providers are tracked by `provider()` and `verify()`. */
+  /**
+   * Providers in ladder order. Scripted Providers (including spread copies such as
+   * `{ ...scriptedProvider("openai"), timeoutMs: 5 }`, identified by their Transport) are tracked by
+   * `provider()`, `verify()` and `strict`.
+   */
   readonly providers: readonly ProviderConfig[];
-  /** Test Clock driving cooldowns, status, usage timestamps and retry backoff. @default testClock() */
+  /**
+   * Test Clock driving cooldowns, status, usage timestamps and retry backoff. A caller-supplied
+   * `cooldowns` store must be built on this same clock (see `cooldowns`). @default testClock()
+   */
   readonly clock?: TestClock;
-  /** Cooldown store. @default inspectableCooldownStore({ now: clock.now }) */
+  /**
+   * Cooldown store. Build a caller-supplied store on the rig clock, otherwise `active()` and expiry use
+   * `Date.now` while the Router uses the Test Clock:
+   * ```ts
+   * const clock = testClock();
+   * const t = createTestRouter({ providers, clock, cooldowns: inspectableCooldownStore({ now: clock.now }) });
+   * ```
+   * @default inspectableCooldownStore({ now: clock.now })
+   */
   readonly cooldowns?: InspectableCooldownStore;
   /** Usage ledger. @default recordingUsageLedger() */
   readonly usage?: RecordingUsageLedger;
@@ -41,7 +56,7 @@ export interface TestRouter {
   /** The Attempt Recorder (`trace.last()`, `trace.calls`). */
   readonly trace: AttemptRecorder;
   /**
-   * Returns the Scripted Provider registered under `id`.
+   * Returns the Scripted Provider registered under `id` (the original, even when a spread copy was passed).
    * @param id - Provider id.
    * @returns The Scripted Provider.
    * @throws {PelenScriptError} When no Scripted Provider has that id.
@@ -81,7 +96,12 @@ export function createTestRouter(options: TestRouterOptions): TestRouter {
   const cooldowns = cooldownOption ?? inspectableCooldownStore({ now: clock.now });
   const usage = usageOption ?? recordingUsageLedger();
   const trace = attemptRecorder({ now: clock.now, ...(hooks !== undefined ? { hooks } : {}) });
-  const scripted = providers.filter(isScriptedProvider);
+  const scriptedById = new Map<ProviderId, ScriptedProvider>();
+  for (const config of providers) {
+    const owner = scriptedProviderOf(config);
+    if (owner !== undefined) scriptedById.set(config.id ?? owner.id, owner);
+  }
+  const scripted = [...new Set(scriptedById.values())];
   const violations = (): readonly PelenScriptError[] => scripted.flatMap((provider) => provider.violations);
   const base = createRouter({ ...config, providers, clock, cooldowns, usage, hooks: trace.hooks });
   const router = instrumentRouter(base, trace, strict ? { violations } : {});
@@ -93,10 +113,10 @@ export function createTestRouter(options: TestRouterOptions): TestRouter {
     usage,
     trace,
     provider(id) {
-      const found = scripted.find((provider) => provider.id === id);
+      const found = scriptedById.get(id);
       if (found === undefined) {
         throw new PelenScriptError(
-          `createTestRouter has no scripted provider "${id}" (scripted providers: ${scripted.map((provider) => provider.id).join(", ") || "none"})`,
+          `createTestRouter has no scripted provider "${id}" (scripted providers: ${[...scriptedById.keys()].join(", ") || "none"})`,
           { providerId: id },
         );
       }
