@@ -78,7 +78,7 @@ export const generatedGate = {
           severity: "error",
           code: "GENERATED_FAILED",
           file: g.outDir,
-          message: `${g.id}: generator threw: ${error instanceof Error ? error.message : String(error)}`,
+          message: `${g.id}: generator threw: ${trunc(error instanceof Error ? error.message : String(error), 500)}`,
           fix: GENERATED_FAILED_FIX,
         });
         continue;

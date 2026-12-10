@@ -95,6 +95,34 @@ describe("planDriftIssueAction", () => {
     expect(row).not.toContain("<b>docs</b>");
   });
 
+  it("pairs code-span backticks across newlines so text between spans is escaped (A1)", () => {
+    const body = renderDriftBody(report([err({ message: "a `x\ny` @octocat <img> `z`", fix: "f" })]), RUN);
+    const row = body.split("\n").find((line) => line.startsWith("| error |"))!;
+    expect(row).toContain("@\u200Boctocat");
+    expect(row).toContain("&lt;img>");
+    expect(row).not.toContain("<img>");
+    expect(row).toContain("`x<br>y`");
+    expect(row).toContain("`z`");
+  });
+
+  it("skips an oversized row instead of emptying the rest of the table (A3)", () => {
+    const body = renderDriftBody(
+      report([err({ line: 1, message: "m".repeat(70_000) }), err({ line: 2 }), err({ line: 3 })]),
+      RUN,
+    );
+    expect(body.length).toBeLessThanOrEqual(60_000);
+    expect(body).toContain("`site/content/ai.md:2`");
+    expect(body).toContain("`site/content/ai.md:3`");
+    expect(body).not.toContain("`site/content/ai.md:1`");
+    expect(body).toContain("…1 more findings omitted");
+  });
+
+  it("closes the oldest marked issue when green, falling back to the oldest open issue (A2)", () => {
+    const marked = `<!-- docs-drift:fingerprint=${"b".repeat(64)} -->`;
+    expect(planDriftIssueAction({ report: report([]), openIssues: [issue(9, marked), issue(3, "unmarked")], runUrl: RUN })).toMatchObject({ action: "close", issue: 9 });
+    expect(planDriftIssueAction({ report: report([]), openIssues: [issue(7, "x")], runUrl: RUN })).toMatchObject({ action: "close", issue: 7 });
+  });
+
   it("only adopts an open issue whose body carries the fingerprint marker (H13)", () => {
     const plan = planDriftIssueAction({
       report: report([err()]),
@@ -167,6 +195,21 @@ describe("runDriftReport", () => {
     const result = await runDriftReport({ reportPath: "r.json", env, gh, readFile: () => JSON.stringify(report([err()])) });
     expect(calls.map((c) => c.slice(0, 2))).toEqual([["label", "create"], ["issue", "list"]]);
     expect(result).toMatchObject({ plan: { action: "skip" }, exitCode: 1 });
+  });
+
+  it("logs the action and the skip reason so a stuck-open issue is visible in the run log (A4)", async () => {
+    const lines: string[] = [];
+    const gh = async (args: readonly string[]) => ({
+      code: 0,
+      stdout: args[0] === "issue" && args[1] === "list" ? JSON.stringify([issue(7, `<!-- docs-drift:fingerprint=${"a".repeat(64)} -->`)]) : "",
+      stderr: "",
+    });
+    await runDriftReport({ reportPath: "r.json", env, gh, readFile: () => JSON.stringify(report([err()])), log: (line) => lines.push(line) });
+    expect(lines).toEqual(["docs-drift-report: skip #7 (same fingerprint as the last report)"]);
+    const created: string[] = [];
+    const empty = async (args: readonly string[]) => ({ code: 0, stdout: args[1] === "list" ? "[]" : "", stderr: "" });
+    await runDriftReport({ reportPath: "r.json", env, gh: empty, readFile: () => JSON.stringify(report([err()])), log: (line) => created.push(line) });
+    expect(created).toEqual(["docs-drift-report: create"]);
   });
 
   it.each([

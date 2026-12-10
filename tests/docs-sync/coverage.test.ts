@@ -11,7 +11,11 @@ const UI_EXPORTS = ui([
 const FANCY = ui([["Fancy", "value"], ["FancyProps", "type"]]);
 const entry = (slug: string, exp: string) => ({ slug, name: exp, export: exp, category: "primitives", description: "d", usage: `<${exp} />`, propsInterface: `${exp}Props` });
 const COMPONENTS = JSON.stringify([entry("button", "Button"), entry("card", "Card")], null, 2);
-const api = (exports: PublicExport[] = UI_EXPORTS): ApiModel => ({ exports: async () => exports, unionLiterals: async () => [] });
+const api = (exports: PublicExport[] = UI_EXPORTS): ApiModel => ({
+  exports: async () => exports,
+  exportsOf: async (specifier) => exports.filter((e) => e.specifier === specifier),
+  unionLiterals: async () => [],
+});
 const uiComponents = { specifier: "@pelen/kit/ui", componentsJson: "docs/components.json", skill: "skills/pelen-ui/SKILL.md" };
 const baseFiles = {
   "docs/components.json": COMPONENTS,

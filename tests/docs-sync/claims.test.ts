@@ -16,7 +16,7 @@ const check = (files: Record<string, string>, claims: readonly ClaimConfig[] = D
       {
         packageJson: { exports: EXPORTS },
         imports: { themes: { THEME_IDS: Array.from({ length: 18 }, (_, i) => `t${i}`) } },
-        api: { exports: async () => [], unionLiterals: async () => ["session", "delta"] },
+        api: { exports: async () => [], exportsOf: async () => [], unionLiterals: async () => ["session", "delta"] },
         config: { claims, corpus },
         ...extra,
       },
@@ -83,5 +83,7 @@ describe("DOCS_SYNC_CONFIG theme token coverage", () => {
     await expect(items("semantic-tokens", { SEMANTIC_TOKENS: [] })).rejects.toThrow(DocsConfigError);
     await expect(items("syntax-tokens", { SYNTAX_TOKENS: [] })).rejects.toThrow(DocsConfigError);
     await expect(items("chart-tokens", { CHART_TOKENS: [] })).rejects.toThrow(DocsConfigError);
+    await expect(items("theme-ids", {})).rejects.toThrow(DocsConfigError);
+    await expect(items("theme-ids", { THEME_IDS: [] })).rejects.toThrow(DocsConfigError);
   });
 });

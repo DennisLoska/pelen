@@ -21,7 +21,7 @@ const themes = async (ctx) => /** @type {ThemeModule} */ (/** @type {unknown} */
 const tokenList = async (ctx, key) => {
   const list = (await themes(ctx))[key];
   if (!Array.isArray(list) || list.length === 0) {
-    throw new DocsConfigError(`coverage: @pelen/kit/themes exports no ${key} (missing or empty). Run \`npm run build\` first.`);
+    throw new DocsConfigError(`docs-sync: @pelen/kit/themes exports no ${key} (missing or empty). Run \`npm run build\` first.`);
   }
   return list;
 };
@@ -83,7 +83,7 @@ export const DOCS_SYNC_CONFIG = Object.freeze({
       mode: "exact",
       required: true,
       describe: "THEME_IDS.length in @pelen/kit/themes",
-      value: async (ctx) => (await themes(ctx)).THEME_IDS?.length ?? 0,
+      value: async (ctx) => (await tokenList(ctx, "THEME_IDS")).length,
     },
     {
       id: "icons",
@@ -123,7 +123,7 @@ export const DOCS_SYNC_CONFIG = Object.freeze({
       id: "theme-ids",
       label: "Theme",
       match: "quoted",
-      items: async (ctx) => (await themes(ctx)).THEME_IDS ?? [],
+      items: async (ctx) => tokenList(ctx, "THEME_IDS"),
       targets: [...THEME_TARGETS, { file: "README.md", line: "| `@pelen/kit/themes/themes.css` |" }, { file: "GLOSSARY.md" }],
     },
     {

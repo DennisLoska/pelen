@@ -60,7 +60,7 @@ export const siteLiveGate = {
           code: "GENERATED_FAILED",
           file: gen.outDir,
           subject: gen.id,
-          message: `${gen.id}: generator threw: ${error instanceof Error ? error.message : String(error)}`,
+          message: `${gen.id}: generator threw: ${trunc(error instanceof Error ? error.message : String(error), 500)}`,
           fix: GENERATED_FAILED_FIX,
         },
       ];
@@ -91,6 +91,7 @@ export const siteLiveGate = {
         continue;
       }
       if ("body" in res && res.body === expected) continue;
+      const firstGone = "error" in res;
       await ctx.sleep(cfg.retryDelayMs);
       res = await fetchLive(ctx, fetcher, url, 2);
       if ("error" in res) {
@@ -104,7 +105,7 @@ export const siteLiveGate = {
           code: "SITE_STALE",
           file: `${gen.outDir}/${file}`,
           subject: file,
-          message: `${where} returned ${res.error} on two fetches, but main generates it.`,
+          message: `${where} returned ${res.error} ${firstGone ? "on two fetches" : "on retry"}, but main generates it.`,
           fix: STALE_FIX,
         });
         continue;

@@ -102,6 +102,41 @@ describe("model-ids gate", () => {
     expect(out[0]!.fix).toContain("opencode-go");
   });
 
+  it("locates a duplicate ID in its own const provider block, and omits the line when no block matches (A5)", async () => {
+    const table = [
+      "const OPENAI: OpenAIKnownModels = {",
+      '  "gpt-6-luna": { lifecycle: "current", label: "GPT-6 Luna" },',
+      "};",
+      "",
+      "const OPENCODE_GO: OpenCodeGoKnownModels = {",
+      '  "gpt-6-luna": { lifecycle: "deprecated", label: "GPT-6 Luna (via OpenCode Go)", retiresOn: "2026-01-01" },',
+      "};",
+      "",
+    ].join("\n");
+    const stale = (provider: string) => ({ provider, id: "gpt-6-luna", lifecycle: "deprecated" as const, replacement: "glm-5.4", retiresOn: "2026-01-01" });
+    const run = (provider: string) =>
+      findingsOf(
+        "model-ids",
+        fixtureContext(
+          { "src/ai/models.ts": table },
+          {
+            now: new Date("2027-02-01T00:00:00Z"),
+            config: {
+              modelIds: {
+                exclude: ["src/ai/models.ts"],
+                tablePath: "src/ai/models.ts",
+                registry: async () => ({ patterns: [], find: () => [], list: () => [stale(provider)] }),
+              },
+            },
+          },
+        ),
+      );
+    expect((await run("opencode-go")).map((f) => [f.code, f.line])).toEqual([["KNOWN_MODELS_STALE", 6]]);
+    const orphan = await run("anthropic");
+    expect(orphan.map((f) => f.code)).toEqual(["KNOWN_MODELS_STALE"]);
+    expect(orphan[0]!.line).toBeUndefined();
+  });
+
   it("keeps the KNOWN_MODELS_STALE message date-free so fingerprints are stable (H2)", async () => {
     const table = readFileSync("src/ai/models.ts", "utf8");
     const feb1 = await scan({ "src/ai/models.ts": table }, new Date("2027-02-01T00:00:00Z"));
