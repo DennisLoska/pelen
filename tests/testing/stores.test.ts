@@ -70,6 +70,30 @@ describe("inspectableCooldownStore", () => {
     await expect(cooldowns.get("x")).rejects.toThrow("inspectableCooldownStore: injected get() failure");
     expect(() => inspectableCooldownStore({ now: 5 as never })).toThrow(TypeError);
   });
+
+  it("injects list() failures while active() still reads the store", async () => {
+    const live: Cooldown = { key: "openai", provider: "openai", until: Date.now() + 60_000, reason: "rate_limited" };
+    const cooldowns = inspectableCooldownStore({ seed: [live], failOn: { list: true } });
+    await expect(cooldowns.list()).rejects.toThrow("inspectableCooldownStore: injected list() failure");
+    await expect(cooldowns.active()).resolves.toEqual([live]);
+    cooldowns.failOn.list = false;
+    await expect(cooldowns.list()).resolves.toEqual([live]);
+  });
+
+  it("clear() drops seeded and written cooldowns that are still live", async () => {
+    const clock = testClock();
+    const seeded: Cooldown = { key: "primary", provider: "primary", until: TEST_EPOCH_MS + 60_000, reason: "provider_unavailable" };
+    const written: Cooldown = { key: "backup", provider: "backup", until: TEST_EPOCH_MS + 60_000, reason: "rate_limited" };
+    const cooldowns = inspectableCooldownStore({ now: clock.now, seed: [seeded] });
+    await cooldowns.set(written);
+    await expect(cooldowns.active()).resolves.toHaveLength(2);
+    cooldowns.clear();
+    expect(clock.now()).toBeLessThan(seeded.until);
+    await expect(cooldowns.active()).resolves.toEqual([]);
+    await expect(cooldowns.get("primary")).resolves.toBeUndefined();
+    await expect(cooldowns.get("backup")).resolves.toBeUndefined();
+    expect(cooldowns.writes).toEqual([]);
+  });
 });
 
 describe("recordingUsageLedger", () => {
@@ -113,6 +137,20 @@ describe("testSessionStore and sequentialIds", () => {
     const scoped = testSessionStore<{ user: string }>({ principal: (ctx) => ctx.user, idPrefix: "chat" });
     await expect(scoped.create({ user: "a" })).resolves.toEqual({ id: "chat-1" });
     await expect(scoped.list({ user: "b" })).resolves.toEqual([]);
+  });
+
+  it("passes now and maxSessions through to the memory session store", async () => {
+    const clock = testClock();
+    const store = testSessionStore({ now: clock.now, maxSessions: 2 });
+    await store.create(undefined);
+    clock.advance(1_000);
+    await store.create(undefined);
+    clock.advance(1_000);
+    await store.create(undefined);
+    const sessions = await store.list(undefined);
+    expect(sessions.map((session) => session.id).sort()).toEqual(["session-2", "session-3"]);
+    expect(sessions.map((session) => session.updatedAt).sort()).toEqual([TEST_EPOCH_MS + 1_000, TEST_EPOCH_MS + 2_000]);
+    await expect(store.load(undefined, "session-1")).resolves.toBeNull();
   });
 
   it("generates prefixed, 1-based ids", () => {

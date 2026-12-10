@@ -69,6 +69,24 @@ describe("scriptedScorer", () => {
     await expect(byCase(context())).resolves.toMatchObject({ score: 1, passed: true });
     expect(() => scriptedScorer([Number.NaN])).toThrow(RangeError);
   });
+
+  it("keeps computed defaults for partial keys explicitly set to undefined", async () => {
+    const scorer = scriptedScorer([{ score: 0.9, passed: undefined, reason: undefined }]);
+    await expect(scorer(context())).resolves.toEqual({
+      scorerId: "tone",
+      scorerName: "Tone",
+      kind: "llm_judge",
+      score: 0.9,
+      passed: true,
+      hardFail: false,
+      reason: "Scripted score.",
+      latencyMs: 0,
+    });
+  });
+
+  it("rejects undefined script entries at construction", () => {
+    expect(() => scriptedScorer([1, undefined as never])).toThrow(new TypeError("scriptedScorer: script entry #2 is undefined; script a value, an outcome or an Error instead"));
+  });
 });
 
 describe("scriptedJudge", () => {
@@ -131,6 +149,64 @@ describe("scriptedJudge", () => {
       [0, "error"],
       [1, "value"],
     ]);
+  });
+
+  it("unwraps a fenced JSON answer like the Router's extractJson", async () => {
+    const judge = scriptedJudge([reply.text('```json\n{"score":0.6}\n```'), reply.text("```json\n{\"score\":1}")]);
+    await expect(judge.completeObject(judgeRequest)).resolves.toMatchObject({ value: { score: 0.6 } });
+    await expect(judge.completeObject(judgeRequest)).rejects.toMatchObject({ code: "invalid_output" });
+  });
+
+  it("rejects an already-aborted request with aborted and keeps the entry", async () => {
+    const judge = scriptedJudge([{ score: 1 }], { route: { provider: "openai", model: "judge" } });
+    const controller = new AbortController();
+    controller.abort();
+    const error = await judge.completeObject({ ...judgeRequest, signal: controller.signal }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(PelenError);
+    expect(error).toMatchObject({ code: "aborted", route: { provider: "openai", model: "judge" } });
+    expect(judge.remaining).toBe(1);
+    expect(judge.calls.map((call) => call.outcome)).toEqual(["error"]);
+  });
+
+  it("maps an abort of a pending fail.hang() to aborted instead of a raw AbortError", async () => {
+    const judge = scriptedJudge([fail.hang()]);
+    const controller = new AbortController();
+    const pending = judge.completeObject({ ...judgeRequest, signal: controller.signal }).catch((caught: unknown) => caught);
+    controller.abort();
+    const error = await pending;
+    expect(error).toBeInstanceOf(PelenError);
+    expect(error).toMatchObject({ code: "aborted", route: { provider: "scripted-judge", model: "test-judge" } });
+    expect(judge.calls.map((call) => call.outcome)).toEqual(["fail.hang"]);
+  });
+
+  it("settles a hang with timeout after request.timeoutMs of real time", async () => {
+    const judge = scriptedJudge([fail.hang()]);
+    const started = performance.now();
+    const error = await judge.completeObject({ ...judgeRequest, timeoutMs: 20 }).catch((caught: unknown) => caught);
+    expect(performance.now() - started).toBeGreaterThanOrEqual(15);
+    expect(error).toBeInstanceOf(PelenError);
+    expect(error).toMatchObject({ code: "timeout", route: { provider: "scripted-judge", model: "test-judge" } });
+
+    const slow = scriptedJudge(() => new Promise(() => undefined));
+    await expect(slow.completeObject({ ...judgeRequest, timeoutMs: 20 })).rejects.toMatchObject({ code: "timeout" });
+    expect(slow.calls.map((call) => call.outcome)).toEqual(["error"]);
+    await expect(judge.completeObject({ ...judgeRequest, timeoutMs: 0 })).rejects.toMatchObject({ code: "invalid_request" });
+  });
+
+  it("answers within timeoutMs normally", async () => {
+    const judge = scriptedJudge([{ score: 0.5 }]);
+    await expect(judge.completeObject({ ...judgeRequest, timeoutMs: 1_000 })).resolves.toMatchObject({ value: { score: 0.5 } });
+  });
+
+  it("throws Error entries and rejects undefined entries at construction", async () => {
+    const boom = new Error("judge offline");
+    const judge = scriptedJudge([boom, { score: 1 }]);
+    await expect(judge.completeObject(judgeRequest)).rejects.toBe(boom);
+    await expect(judge.completeObject(judgeRequest)).resolves.toMatchObject({ value: { score: 1 } });
+    expect(judge.calls.map((call) => call.outcome)).toEqual(["error", "value"]);
+    const byFunction = scriptedJudge(() => boom);
+    await expect(byFunction.completeObject(judgeRequest)).rejects.toBe(boom);
+    expect(() => scriptedJudge([{ score: 1 }, undefined])).toThrow(new TypeError("scriptedJudge: script entry #2 is undefined; script a value, an outcome or an Error instead"));
   });
 
   it("records calls that find the array script exhausted", async () => {

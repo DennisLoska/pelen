@@ -277,6 +277,12 @@ const EVAL_STORE_METHODS = Object.keys({
  * stubbed calls are recorded by your spy, not by `calls`. A spy that calls through (`vi.spyOn` without
  * a mock) and a restored original are recorded once per call.
  *
+ * Only the 20 `EvalStore` methods are forwarded (bound to `inner`). Any other member a class-based
+ * `inner` inherits (helpers, getters, extra methods) is reachable through the shared prototype but is
+ * not forwarded: it runs with the wrapper as `this`, so it neither sees `inner`'s own fields nor
+ * `#private` state (accessing `#private` state throws), and the member itself is not recorded in
+ * `calls`. Call such members on `inner` directly.
+ *
  * @param inner - The store that handles calls.
  * @returns The recording store; `calls` and `resetCalls` are non-enumerable.
  * @throws {TypeError} When `inner` is missing or lacks an `EvalStore` method.
