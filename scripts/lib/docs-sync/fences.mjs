@@ -8,11 +8,21 @@ export const CHECKED_LANGS = new Set(["ts", "tsx", "js", "jsx"]);
 const OPEN = /^( *)(`{3,}|~{3,})(.*)$/;
 const CLOSE = /^ *(`{3,}|~{3,})\s*$/;
 
-/** @param {string} line */
-function stripQuote(line) {
-  const m = /^((?: {0,3}> ?)*)/.exec(line);
-  const prefix = m ? (m[1] ?? "") : "";
-  return { rest: line.slice(prefix.length), prefixLen: prefix.length };
+const QUOTE_LEVEL = /^ {0,3}> ?/;
+
+/**
+ * Strips up to `max` blockquote levels (`>` markers) from the start of `line`.
+ * @param {string} line
+ * @param {number} [max]
+ */
+function stripQuote(line, max = Infinity) {
+  let rest = line;
+  let depth = 0;
+  for (let m = QUOTE_LEVEL.exec(rest); m && depth < max; m = QUOTE_LEVEL.exec(rest)) {
+    rest = rest.slice(m[0].length);
+    depth++;
+  }
+  return { rest, prefixLen: line.length - rest.length, depth };
 }
 
 /**
@@ -23,7 +33,7 @@ function stripQuote(line) {
 export function scanFences(text) {
   const lines = text.split(/\r?\n/);
   /** @type {import("./index.d.mts").FenceBlock[]} */ const blocks = [];
-  /** @type {{ start: number; indent: number; quote: number; char: string; len: number; info: string; body: string[] } | null} */
+  /** @type {{ start: number; indent: number; quote: number; depth: number; char: string; len: number; info: string; body: string[] } | null} */
   let open = null;
   /** @param {NonNullable<typeof open>} o @param {number} endIdx */
   const finish = (o, endIdx) => ({
@@ -35,13 +45,13 @@ export function scanFences(text) {
     code: o.body.length ? `${o.body.join("\n")}\n` : "",
   });
   for (let i = 0; i < lines.length; i++) {
-    const { rest, prefixLen } = stripQuote(lines[i] ?? "");
+    const { rest, prefixLen, depth } = stripQuote(lines[i] ?? "", open ? open.depth : Infinity);
     if (!open) {
       const m = OPEN.exec(rest);
       if (!m) continue;
       const [, ws = "", fence = "", infoRaw = ""] = m;
       if (fence[0] === "`" && infoRaw.includes("`")) continue;
-      open = { start: i, indent: ws.length, quote: prefixLen, char: fence[0] ?? "`", len: fence.length, info: infoRaw.trim(), body: [] };
+      open = { start: i, indent: ws.length, quote: prefixLen, depth, char: fence[0] ?? "`", len: fence.length, info: infoRaw.trim(), body: [] };
       continue;
     }
     const close = CLOSE.exec(rest);

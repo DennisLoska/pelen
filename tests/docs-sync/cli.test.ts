@@ -1,6 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { main } from "../../scripts/docs-check.mjs";
 import {
@@ -164,5 +166,18 @@ describe("docs:check CLI", () => {
     expect(hold.ctx!.fs.read(baselinePath)).toBe(
       `${JSON.stringify({ version: 1, "exports-documented": { "@pelen/kit/ai": ["bar"] }, "ui-components": [] }, null, 2)}\n`,
     );
+  });
+
+  it("runs main when invoked through a symlinked script path", () => {
+    const dir = mkdtempSync(join(tmpdir(), "docs-check-link-"));
+    try {
+      const link = join(dir, "docs-check.mjs");
+      symlinkSync(fileURLToPath(new URL("../../scripts/docs-check.mjs", import.meta.url)), link);
+      const r = spawnSync(process.execPath, [link, "--bogus"], { encoding: "utf8" });
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain("docs:check:");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

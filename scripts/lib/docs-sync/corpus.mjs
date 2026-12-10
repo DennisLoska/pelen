@@ -16,8 +16,11 @@ import { markedFenceKeys, scanFences } from "./fences.mjs";
  */
 function markdownSnippets(path, text) {
   const blocks = scanFences(text);
-  const ours = blocks.map((b) => `${b.info}\u0000${b.code.replace(/\n$/, "")}`);
-  const theirs = markedFenceKeys(text);
+  // Trailing newlines differ between the scanner and marked (blank lines before a closing fence),
+  // so compare with all of them trimmed; each snippet's `code` keeps its exact body.
+  const trim = (/** @type {string} */ key) => key.replace(/\n+$/, "");
+  const ours = blocks.map((b) => trim(`${b.info}\u0000${b.code}`));
+  const theirs = markedFenceKeys(text).map(trim);
   const n = Math.max(ours.length, theirs.length);
   for (let i = 0; i < n; i++) {
     if (ours[i] !== theirs[i]) {
