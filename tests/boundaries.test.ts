@@ -48,28 +48,17 @@ const importDetailsOfSource = (fileName: string, content: string): ImportDetail[
   const imports: ImportDetail[] = [];
   const visit = (node: ts.Node) => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-      const clause = node.importClause;
-      const allNamedTypeOnly =
-        clause !== undefined &&
-        clause.name === undefined &&
-        clause.namedBindings !== undefined &&
-        ts.isNamedImports(clause.namedBindings) &&
-        clause.namedBindings.elements.length > 0 &&
-        clause.namedBindings.elements.every((el) => el.isTypeOnly);
+      // Only a whole-declaration `import type` is erased; inline `{ type X }` still emits `import {} from` under verbatimModuleSyntax.
       imports.push({
         specifier: node.moduleSpecifier.text,
-        typeOnly: Boolean(clause?.isTypeOnly) || allNamedTypeOnly,
+        typeOnly: Boolean(node.importClause?.isTypeOnly),
       });
     }
     if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
-      const allNamedTypeOnly =
-        node.exportClause !== undefined &&
-        ts.isNamedExports(node.exportClause) &&
-        node.exportClause.elements.length > 0 &&
-        node.exportClause.elements.every((el) => el.isTypeOnly);
+      // Only a whole-declaration `export type` is erased; inline `{ type X }` re-exports stay value edges.
       imports.push({
         specifier: node.moduleSpecifier.text,
-        typeOnly: Boolean(node.isTypeOnly) || allNamedTypeOnly,
+        typeOnly: node.isTypeOnly,
       });
     }
     if (
@@ -245,6 +234,38 @@ describe("module boundaries", () => {
       "@kobalte/core/dialog",
       "./chat/index.js",
       "solid-js",
+    ]);
+  });
+
+  it("counts only whole-declaration import/export type as type-only edges", () => {
+    // verbatimModuleSyntax keeps `import { type X } from "m"` as `import {} from "m"`, so inline type modifiers stay value edges.
+    const sample = [
+      'import type { A } from "./whole-import-type.js";',
+      'import type Default from "./whole-import-type-default.js";',
+      'import { type B } from "./inline-type-only.js";',
+      'import { type C, d } from "./mixed-import.js";',
+      'import { e } from "./value-import.js";',
+      'import "./side-effect.js";',
+      'export type { F } from "./whole-export-type.js";',
+      'export { type G } from "./inline-export-type-only.js";',
+      'export { type H, i } from "./mixed-export.js";',
+      'export * from "./star-export.js";',
+      'type J = import("./import-type-node.js").J;',
+      'const lazy = () => import("./dynamic.js");',
+    ].join("\n");
+    expect(importDetailsOfSource("sample.ts", sample)).toEqual([
+      { specifier: "./whole-import-type.js", typeOnly: true },
+      { specifier: "./whole-import-type-default.js", typeOnly: true },
+      { specifier: "./inline-type-only.js", typeOnly: false },
+      { specifier: "./mixed-import.js", typeOnly: false },
+      { specifier: "./value-import.js", typeOnly: false },
+      { specifier: "./side-effect.js", typeOnly: false },
+      { specifier: "./whole-export-type.js", typeOnly: true },
+      { specifier: "./inline-export-type-only.js", typeOnly: false },
+      { specifier: "./mixed-export.js", typeOnly: false },
+      { specifier: "./star-export.js", typeOnly: false },
+      { specifier: "./import-type-node.js", typeOnly: true },
+      { specifier: "./dynamic.js", typeOnly: false },
     ]);
   });
 
