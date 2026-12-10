@@ -1,5 +1,6 @@
 import { PelenError } from "./errors.js";
 import type {
+  Clock,
   CooldownStore,
   ModelDefinition,
   ModelMatcher,
@@ -33,6 +34,9 @@ export const DEFAULT_ROUTING_POLICY: RoutingPolicy = {
   },
 };
 
+/** The default Router time source: wall-clock `Date.now()`; retry backoff falls back to `setTimeout`. */
+export const SYSTEM_CLOCK: Clock = Object.freeze({ now: (): number => Date.now() });
+
 export type NormalizedProviderConfig<T extends ProviderConfig = ProviderConfig> =
   T extends ProviderConfig
     ? Omit<T, "id" | "headers"> & {
@@ -52,6 +56,7 @@ export interface NormalizedRouterConfig {
   readonly pricing?: ProviderPricingTable;
   readonly budget?: BudgetPolicy;
   readonly hooks?: RouterHooks;
+  readonly clock: Clock;
 }
 
 function wildcardToRegExp(pattern: string): RegExp {
@@ -282,6 +287,9 @@ export function snapshotConfig(config: RouterConfig): RouterConfig {
   if (config.hooks !== undefined) {
     snapshot.hooks = config.hooks;
   }
+  if (config.clock !== undefined) {
+    snapshot.clock = config.clock;
+  }
 
   return snapshot;
 }
@@ -438,12 +446,23 @@ export function normalizeConfig(config: RouterConfig): NormalizedRouterConfig {
     }
   }
 
+  const clock = snapshot.clock === undefined ? SYSTEM_CLOCK : snapshot.clock;
+  if (
+    typeof clock !== "object" ||
+    clock === null ||
+    typeof clock.now !== "function" ||
+    (clock.sleep !== undefined && typeof clock.sleep !== "function")
+  ) {
+    throw new PelenError("configuration");
+  }
+
   const normalized: NormalizedRouterConfig = {
     providers: normalizedProviders,
     ladder,
     policy,
     timeoutMs,
     headers: mergeHeaders(snapshot.headers),
+    clock,
     ...(snapshot.cooldowns !== undefined ? { cooldowns: snapshot.cooldowns } : {}),
     ...(snapshot.usage !== undefined ? { usage: snapshot.usage } : {}),
     ...(snapshot.pricing !== undefined ? { pricing: snapshot.pricing } : {}),

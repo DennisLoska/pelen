@@ -26,6 +26,14 @@ export default defineConfig(
     },
   },
   {
+    files: ["tests/runtimes/**/*.mjs"],
+    languageOptions: {
+      globals: {
+        Deno: "readonly",
+      },
+    },
+  },
+  {
     files: ["site/**/*.{ts,tsx}", "demo/**/*.{ts,tsx}"],
     rules: {
       "no-restricted-imports": [

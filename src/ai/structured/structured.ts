@@ -12,7 +12,17 @@ import type {
   StructuredSchema,
 } from "../types.js";
 
-const MODES: readonly StructuredMode[] = ["json_schema", "json_object", "prompt"];
+/**
+ * Every structured-output mode the Router accepts, in its default fallback order
+ * (`json_schema` → `json_object` → `prompt`). Internal: shared with `@pelen/kit/testing`, not part
+ * of the public `@pelen/kit/ai` surface.
+ *
+ * @example
+ * ```ts
+ * const valid = request.modes?.every((mode) => MODES.includes(mode)) ?? true;
+ * ```
+ */
+export const MODES: readonly StructuredMode[] = ["json_schema", "json_object", "prompt"];
 export type StructuredCapabilityMemo = Map<string, Set<StructuredMode>>;
 export type StructuredRouteExecutor<T> = (
   execute: (
@@ -22,7 +32,27 @@ export type StructuredRouteExecutor<T> = (
   ) => Promise<StructuredCompletion<T>>,
 ) => Promise<StructuredCompletion<T>>;
 
-async function validateOutput<T>(
+/**
+ * Validates one structured-output completion like the Router does: extracts JSON from `text`
+ * (trimmed; a single ` ```json ` fence is unwrapped), then runs `schema.validate` cancellably,
+ * re-checking the deadline and caller signal around every step. Internal: shared with
+ * `@pelen/kit/testing`, not part of the public `@pelen/kit/ai` surface.
+ *
+ * @param schema - The caller's schema; its `validate` result becomes the returned value.
+ * @param text - Raw completion text to parse.
+ * @param route - Route reported on any resulting error.
+ * @param deadline - The Router deadline governing this attempt.
+ * @param callerSignal - Optional caller abort signal, checked alongside the deadline.
+ * @returns The value returned by `schema.validate`.
+ * @throws {PelenError} `invalid_output` when the text is not JSON or `schema.validate` rejects;
+ *   the deadline's timeout/abort error when the deadline expires or `callerSignal` aborts.
+ *
+ * @example
+ * ```ts
+ * const value = await validateOutput(schema, completion.text, completion.route, deadline, signal);
+ * ```
+ */
+export async function validateOutput<T>(
   schema: StructuredSchema<T>,
   text: string,
   route: Route,

@@ -163,6 +163,23 @@ describe("release and documentation workflows", () => {
     expect(demoBuildIdx, "expected demo build after demo test").toBeGreaterThan(demoTestIdx);
   });
 
+  it("runs the @pelen/kit/testing conformance cases on Bun and Deno in a dedicated CI job", () => {
+    const job = readWorkflow(".github/workflows/ci.yml").jobs?.["testing-runtimes"];
+    expect(job, "expected a testing-runtimes job in ci.yml").toBeDefined();
+    const steps = job?.steps ?? [];
+    expect(steps.map((step) => step.uses)).toEqual(
+      expect.arrayContaining(["actions/checkout@v4", "actions/setup-node@v4", "oven-sh/setup-bun@v2", "denoland/setup-deno@v2"]),
+    );
+    expect(steps.find((step) => step.uses === "denoland/setup-deno@v2")?.with?.["deno-version"]).toBe("v2.x");
+    const runs = steps.map((step) => step.run?.trim() ?? "");
+    expect(runs).toContain("npm ci");
+    expect(runs.indexOf("npm run test:runtimes")).toBeGreaterThan(runs.indexOf("npm ci"));
+    const pkg = JSON.parse(readRepoFile("package.json")) as { scripts?: Record<string, string> };
+    expect(pkg.scripts?.["test:runtimes"]).toBe(
+      "npm run build && bun test ./tests/runtimes/bun.runtime.test.mjs && deno test --no-check --no-prompt tests/runtimes/deno.runtime.test.mjs",
+    );
+  });
+
   it("builds on site-affecting PRs/pushes and deploys Cloudflare Pages strictly from main with zero PR secret access", () => {
     const pages = readWorkflow(".github/workflows/pages.yml");
     const expectedPaths = [
@@ -544,6 +561,7 @@ describe("release and documentation workflows", () => {
       "@pelen/kit/ui",
       "@pelen/kit/ui/tailwind.css",
       "@pelen/kit/skills",
+      "@pelen/kit/testing",
       "pelen-eval",
       "createEvalTrpcRouter",
       "<EvalLab>",

@@ -6,7 +6,7 @@
 
 ## Core Architectural Rules
 
-1. **Single package, strict subpath boundaries.** Root `package.json` publishes `@pelen/kit` with 13 Entry Points (`openai` is the sole hard runtime dependency; RPC and UI peers are optional `peerDependencies`):
+1. **Single package, strict subpath boundaries.** Root `package.json` publishes `@pelen/kit` with 14 Entry Points (`openai` is the sole hard runtime dependency; RPC and UI peers are optional `peerDependencies`):
    - `@pelen/kit` and `@pelen/kit/ai` — quota-aware LLM router, usage ledgers, tools, prompt templates, and agent definitions (only hard runtime dependency is `openai`).
    - `@pelen/kit/themes` — zero-dependency CSS custom properties for 18 built-in palettes (3 core + 10 Omarchy + 5 editorial) plus `--syn-*` syntax tokens, Tailwind v4 bridge (`@pelen/kit/themes/themes.css`, `@pelen/kit/themes/tailwind.css`), and FOUC-free theme runtime.
    - `@pelen/kit/chat` — isomorphic chat SSE protocol, parser/encoder, pure `reduceChat` reducer, `sseTransport`, `scriptedTransport`.
@@ -19,6 +19,7 @@
    - `@pelen/kit/rpc/server` — tRPC v11 router factories (`createPelenTrpc`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, `createSystemTrpcRouter`, `createEvalTrpcRouter`, `createPelenRouter`), `zodChatTool`, and Fetch/Hono adapters (`zod` and `@trpc/server` are optional `peerDependencies`).
    - `@pelen/kit/ui` — SolidJS 1.9 + `@kobalte/core` + Tailwind v4 UI kit (`solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority` are optional `peerDependencies`).
    - `@pelen/kit/skills` — packaged agent skills (`skills/`) teaching coding agents how to install and compose `@pelen/kit` correctly.
+   - `@pelen/kit/testing` — framework-free test kit (Test Clock, Scripted Providers with `reply.*`/`fail.*` Script Outcomes, Attempt Trace + `expectRoutes`, seam fakes, `createTestRouter`, `runChatTurn`) that drives the real Router on Node, Bun and Deno; no peers.
 2. **Import-direction invariants** (enforced by `tests/boundaries.test.ts`):
    - `src/index.ts` re-exports only `./ai/index.js`.
    - `src/ai` imports only `openai` and `node:*`; never imports `themes`, `chat`, `system`, `eval`, `rpc`, `ui`, or `skills`.
@@ -33,6 +34,7 @@
    - `src/rpc/server` imports only `rpc`, `chat`, `chat/server`, `ai`, `system`, `system/server`, `eval`, `eval/server`, optional RPC server peers (`zod`, `@trpc/server`), and `node:*` (never `ui`).
    - `src/ui` imports only `themes`, `chat` (client), `system` (client), `eval` (client), and UI optional peers (`solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority`); never `ai`, `rpc`, or `*/server`.
    - `src/skills` imports only `node:*`.
+   - `src/testing` uses relative imports only (never `node:*` or external packages) into `testing`, `ai`, `chat`, `chat/server`, `system`, `system/server`, `eval` and `eval/server` (never `rpc`, `ui`, `themes` or `skills`); it never imports `src/index.ts` or `src/ai/index.ts`, and imports from `system/server` and `eval/server` are type-only. Its transitive runtime `node:*` closure must stay within the #87 allowlist.
    - Server-only and React consumers MUST never pull `solid-js` or `@kobalte/core`; non-RPC bundles never pull `@trpc/*` or `zod`.
 3. **Database-agnostic seams.** Never couple `pelen` to SQLite, Postgres, Drizzle, or any ORM. Persistence and host integration sit behind clean interfaces (`CooldownStore`, `ChatSessionStore`, `UsageLedger`, `SystemProbe`, `EvalStore`, and AI override callbacks) with in-memory/file/native defaults.
 4. **Zero secret leaks.** API keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, OpenCode Go credentials) are read strictly from environment variables on the server at runtime. Never commit keys, never embed keys in `site/` or `demo/` client bundles, and never forward raw provider error bodies to chat clients.
@@ -58,8 +60,9 @@ Hard rules:
 - `npm run typecheck` — TypeScript check across library and site
 - `npm run lint` — ESLint across library, tests, site, and demo
 - `npm run test` — Build + full Vitest suite (`node` + `jsdom`/Solid projects)
-- `npm run build` — Build `dist/` (`ai`, `themes`, `chat`, `system`, `eval`, `rpc`, `ui`, `skills`)
+- `npm run build` — Build `dist/` (`ai`, `themes`, `chat`, `system`, `eval`, `rpc`, `ui`, `skills`, `testing`)
 - `npm run verify:package` — Pack tarball and verify server-only (Node/Bun), React/plain, and Solid/TW4 consumers
+- `npm run test:runtimes` — Build, then run the `@pelen/kit/testing` conformance cases under `bun test` and `deno test --no-check --no-prompt` (zero Deno permissions: the kit must stay hermetic; needs Bun and Deno 2 locally; CI job `testing-runtimes`)
 - `npm run site:build` — Build the Cloudflare Pages docs site for `pelen.dev` (including `llms.txt`, `llms-full.txt`, and skill downloads)
 - `npm run site:deploy` — Build and deploy `site/dist` to Cloudflare Pages via Wrangler CLI. Defaults to a preview of the current branch (`--branch`, `--dry-run`, `--skip-build`; never `main` implicitly); `--production` requires a clean `main` matching `origin/main` (`--force` bypasses with a warning)
 - `npm run demo` — Run the local evaluation baseline (`demo/` with its own `demo/package.json`)

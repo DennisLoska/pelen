@@ -3,6 +3,7 @@ import {
   AppShell,
   Badge,
   IconBot,
+  IconCheck,
   IconCode,
   IconCpu,
   IconImage,
@@ -42,6 +43,7 @@ import { NotFound } from "./routes/not-found";
 import { Rpc } from "./routes/rpc";
 import { Skills } from "./routes/skills";
 import { System } from "./routes/system";
+import { Testing } from "./routes/testing";
 import { Themes } from "./routes/themes";
 
 const Link: ShellLink = (props) => <A {...props} />;
@@ -59,6 +61,7 @@ const nav: NavSection[] = [
       { href: "/system", label: "System telemetry", icon: IconCpu },
       { href: "/eval", label: "Evaluation Lab", icon: IconShield },
       { href: "/rpc", label: "RPC (tRPC + Zod)", icon: IconLink },
+      { href: "/testing", label: "Testing kit", icon: IconCheck },
       { href: "/skills", label: "Agent skills", icon: IconWrench },
     ],
   },
@@ -89,6 +92,7 @@ const KNOWN_PATHS = new Set<string>([
   "/system",
   "/eval",
   "/rpc",
+  "/testing",
   "/components",
   "/skills",
   ...components.map((entry) => `/components/${entry.slug}`),
@@ -191,6 +195,7 @@ export function App() {
       <Route path="/system" component={System} />
       <Route path="/eval" component={Eval} />
       <Route path="/rpc" component={Rpc} />
+      <Route path="/testing" component={Testing} />
       <Route path="/components" component={ComponentsIndex} />
       <Route path="/components/:slug" component={ComponentPage} />
       <Route path="/skills" component={Skills} />

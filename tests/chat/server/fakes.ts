@@ -1,7 +1,5 @@
 import type { Router } from "../../../src/ai/types.js";
 import type { ChatModelTurn, RouterStreamAdapter, RouterStreamInput } from "../../../src/chat/server/router-adapter.js";
-import { createSSEParser, parseChatEvent } from "../../../src/chat/sse.js";
-import type { ChatEvent } from "../../../src/chat/protocol.js";
 
 export const fakeRouter = {} as unknown as Router;
 
@@ -21,14 +19,4 @@ export function fakeAdapter(turns: ChatModelTurn[] | ((i: number) => ChatModelTu
   return { adapter, calls };
 }
 
-export async function readSSE(res: Response): Promise<ChatEvent[]> {
-  const parser = createSSEParser();
-  const reader = res.body!.getReader();
-  const events: ChatEvent[] = [];
-  const consume = (chunk: Uint8Array) => {
-    for (const frame of parser.push(chunk)) { const event = parseChatEvent(frame.data); if (event) events.push(event); }
-  };
-  while (true) { const result = await reader.read(); if (result.done) break; consume(result.value); }
-  for (const frame of parser.flush()) { const event = parseChatEvent(frame.data); if (event) events.push(event); }
-  return events;
-}
+export { readChatEvents as readSSE } from "../../../src/testing/chat.js";

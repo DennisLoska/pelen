@@ -10,6 +10,11 @@ export interface BuildStatusTelemetry {
   readonly budget?: BudgetPolicy;
   readonly exposeEmptyUsage?: boolean;
   readonly rateLimits?: ReadonlyMap<ProviderId, ProviderRateLimits>;
+  /**
+   * Time source for cooldown filtering, in Unix epoch milliseconds.
+   * @default Date.now
+   */
+  readonly now?: () => number;
 }
 
 // Internal route-scope metadata, kept off the serializable public RouterStatus.
@@ -82,7 +87,7 @@ export async function buildStatus(
           attempt.dispose();
         }
       }
-      const now = Date.now();
+      const now = telemetry?.now?.() ?? Date.now();
       const scopeKey = provider.config.quotaScope?.({ provider: provider.id, model: provider.config.defaultModel }) ?? provider.id;
       const matched = new Map(
         active
@@ -120,7 +125,7 @@ export async function buildStatus(
     const status: RouterStatus = ladder !== undefined
       ? { providers: statuses, ladder: [...ladder] }
       : { providers: statuses };
-    const now = Date.now();
+    const now = telemetry?.now?.() ?? Date.now();
     routeCooldownResolver.set(status, (entry, model) => {
       const provider = providers.find(candidate => candidate.id === entry.provider);
       const scope = provider?.config.quotaScope?.({ provider: entry.provider, model }) ?? entry.provider;

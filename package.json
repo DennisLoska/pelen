@@ -110,6 +110,10 @@
       "types": "./dist/skills/index.d.ts",
       "import": "./dist/skills/index.js"
     },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "import": "./dist/testing/index.js"
+    },
     "./package.json": "./package.json"
   },
   "scripts": {
@@ -119,6 +123,7 @@
     "test:bun": "npm run build && vitest run --project node",
     "test:watch": "npm run build && vitest",
     "test:coverage": "npm run build && vitest run --coverage",
+    "test:runtimes": "npm run build && bun test ./tests/runtimes/bun.runtime.test.mjs && deno test --no-check --no-prompt tests/runtimes/deno.runtime.test.mjs",
     "clean": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\"",
     "build": "npm run clean && node scripts/build-skills.mjs --check && tsc -p tsconfig.build.json && node scripts/build-themes.mjs && node scripts/build-ui.mjs && tsc -p tsconfig.ui.json",
     "skills:write": "node scripts/build-skills.mjs --write",

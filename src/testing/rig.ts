@@ -1,0 +1,152 @@
+import { createRouter } from "../ai/router/router.js";
+import type { ProviderConfig, ProviderId, Router, RouterConfig } from "../ai/types.js";
+import { testClock, type TestClock } from "./clock.js";
+import { PelenAssertionError, PelenScriptError } from "./errors.js";
+import { scriptedProviderOf, type ScriptedProvider } from "./provider.js";
+import { inspectableCooldownStore, recordingUsageLedger, type InspectableCooldownStore, type RecordingUsageLedger } from "./stores.js";
+import { attemptRecorder, instrumentRouter, type AttemptRecorder } from "./trace.js";
+
+/**
+ * Options for {@link createTestRouter}: a `RouterConfig` whose time, cooldown and usage seams default to
+ * inspectable fakes. Every other `RouterConfig` field (policy, timeouts, ladder order, hooks) keeps its
+ * production default.
+ */
+export interface TestRouterOptions extends Omit<RouterConfig, "providers" | "clock" | "cooldowns" | "usage"> {
+  /**
+   * Providers in ladder order. Scripted Providers (including spread copies such as
+   * `{ ...scriptedProvider("openai"), timeoutMs: 5 }`, identified by their Transport) are tracked by
+   * `provider()`, `verify()` and `strict`.
+   */
+  readonly providers: readonly ProviderConfig[];
+  /**
+   * Test Clock driving cooldowns, status, usage timestamps and retry backoff. A caller-supplied
+   * `cooldowns` store must be built on this same clock (see `cooldowns`). @default testClock()
+   */
+  readonly clock?: TestClock;
+  /**
+   * Cooldown store. Build a caller-supplied store on the rig clock, otherwise `active()` and expiry use
+   * `Date.now` while the Router uses the Test Clock:
+   * ```ts
+   * const clock = testClock();
+   * const t = createTestRouter({ providers, clock, cooldowns: inspectableCooldownStore({ now: clock.now }) });
+   * ```
+   * @default inspectableCooldownStore({ now: clock.now })
+   */
+  readonly cooldowns?: InspectableCooldownStore;
+  /** Usage ledger. @default recordingUsageLedger() */
+  readonly usage?: RecordingUsageLedger;
+  /**
+   * Rethrow a script's `PelenScriptError` instead of the Router's masked `internal` error when a call fails
+   * because of a script violation. Violations on calls that still succeed (for example after a fallback)
+   * are reported by `verify()`. @default true
+   */
+  readonly strict?: boolean;
+}
+
+/** A Test Router: a real Router plus every fake it is wired to. */
+export interface TestRouter {
+  /** The traced Router (real routing, fallback, cooldown and retry logic). */
+  readonly router: Router;
+  /** The Test Clock. */
+  readonly clock: TestClock;
+  /** The cooldown store. */
+  readonly cooldowns: InspectableCooldownStore;
+  /** The usage ledger. */
+  readonly usage: RecordingUsageLedger;
+  /** The Attempt Recorder (`trace.last()`, `trace.calls`). */
+  readonly trace: AttemptRecorder;
+  /**
+   * Returns the Scripted Provider registered under `id` (the original, even when a spread copy was passed).
+   * @param id - Provider id.
+   * @returns The Scripted Provider.
+   * @throws {PelenScriptError} When no Scripted Provider has that id.
+   */
+  provider(id: ProviderId): ScriptedProvider;
+  /**
+   * Asserts the test left nothing behind: no script violation, no pending traced call, no unsettled
+   * scripted call, and every queued outcome consumed.
+   * @throws {PelenScriptError} The first recorded script violation.
+   * @throws {PelenAssertionError} For pending calls, unsettled calls or unconsumed outcomes.
+   */
+  verify(): void;
+}
+
+/**
+ * Creates a Test Router: the real `createRouter()` wired to a Test Clock, an inspectable cooldown
+ * store, a recording usage ledger and an Attempt Recorder, with results registered for `expectRoutes`.
+ * Production defaults (policy, timeouts, ladder order) are kept; `strict` is the one deliberate difference.
+ *
+ * @param options - Router configuration plus optional fakes.
+ * @returns The Test Router.
+ * @throws {PelenError} With code `configuration` for invalid Router configuration.
+ * @example
+ * ```ts
+ * import { createTestRouter, expectRoutes, fail, reply, scriptedProvider } from "@pelen/kit/testing";
+ *
+ * const t = createTestRouter({
+ *   providers: [scriptedProvider("openai", [fail.rateLimited({ retryAfterMs: 30_000 })]), scriptedProvider("anthropic", [reply.text("ok")])],
+ * });
+ * expectRoutes(await t.router.complete({ messages: [{ role: "user", content: "hi" }] })).toHaveSucceededOn("anthropic");
+ * t.clock.advance(30_000);
+ * t.verify();
+ * ```
+ */
+export function createTestRouter(options: TestRouterOptions): TestRouter {
+  const { providers, clock = testClock(), cooldowns: cooldownOption, usage: usageOption, strict = true, hooks, ...config } = options;
+  const cooldowns = cooldownOption ?? inspectableCooldownStore({ now: clock.now });
+  const usage = usageOption ?? recordingUsageLedger();
+  const trace = attemptRecorder({ now: clock.now, ...(hooks !== undefined ? { hooks } : {}) });
+  const scriptedById = new Map<ProviderId, ScriptedProvider>();
+  for (const config of providers) {
+    const owner = scriptedProviderOf(config);
+    if (owner !== undefined) scriptedById.set(config.id ?? owner.id, owner);
+  }
+  const scripted = [...new Set(scriptedById.values())];
+  const violations = (): readonly PelenScriptError[] => scripted.flatMap((provider) => provider.violations);
+  const base = createRouter({ ...config, providers, clock, cooldowns, usage, hooks: trace.hooks });
+  const router = instrumentRouter(base, trace, strict ? { violations } : {});
+
+  return {
+    router,
+    clock,
+    cooldowns,
+    usage,
+    trace,
+    provider(id) {
+      const found = scriptedById.get(id);
+      if (found === undefined) {
+        throw new PelenScriptError(
+          `createTestRouter has no scripted provider "${id}" (scripted providers: ${[...scriptedById.keys()].join(", ") || "none"})`,
+          { providerId: id },
+        );
+      }
+      return found;
+    },
+    verify() {
+      const violation = violations()[0];
+      if (violation !== undefined) throw violation;
+      const pending = trace.calls.find((call) => call.status === "pending");
+      if (pending !== undefined) {
+        throw new PelenAssertionError({
+          message: `call #${pending.id} ${pending.method} is still pending; await it (or drain its stream) before verify()`,
+          operator: "verify",
+          actual: "pending",
+          expected: "settled",
+          trace: pending,
+        });
+      }
+      for (const provider of scripted) {
+        const unsettled = provider.calls.find((call) => !call.settled);
+        if (unsettled !== undefined) {
+          throw new PelenAssertionError({
+            message: `scripted provider "${provider.id}" call #${unsettled.index + 1} (${unsettled.method}) has not settled; drain or abort it before verify()`,
+            operator: "verify",
+            actual: "unsettled",
+            expected: "settled",
+          });
+        }
+      }
+      for (const provider of scripted) provider.assertConsumed();
+    },
+  };
+}

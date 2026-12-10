@@ -17,6 +17,16 @@ import type {
 } from "../../../src/ai/types.js";
 import { createRecordingFetch } from "../helpers/fetch.js";
 import { fakeTransport } from "../helpers/fake-transport.js";
+import {
+  TEST_EPOCH_MS,
+  createTestRouter,
+  expectRoutes,
+  fail,
+  inspectableCooldownStore,
+  reply,
+  scriptedProvider,
+  testClock,
+} from "../../../src/testing/index.js";
 
 const REQUEST = { messages: [{ role: "user" as const, content: "hello" }] };
 
@@ -142,95 +152,76 @@ describe("router.complete", () => {
   });
 
   it("skips a provider with an active cooldown", async () => {
-    const primary = fakeTransport({ completions: [{ text: "unused" }] });
-    const secondary = fakeTransport({ completions: [{ text: "secondary-ok" }] });
-    const cooldowns = memoryCooldownStore();
-    await cooldowns.set({
-      key: "primary",
-      provider: "primary",
-      until: Date.now() + 60_000,
-      reason: "rate_limited",
+    const clock = testClock();
+    const t = createTestRouter({
+      clock,
+      cooldowns: inspectableCooldownStore({
+        now: clock.now,
+        seed: [{ key: "primary", provider: "primary", until: TEST_EPOCH_MS + 60_000, reason: "rate_limited" }],
+      }),
+      providers: [scriptedProvider("primary", [reply.text("unused")]), scriptedProvider("secondary", [reply.text("secondary-ok")])],
     });
 
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-      cooldowns,
-    });
-
-    const completion = await router.complete(REQUEST);
+    const completion = await t.router.complete(REQUEST);
 
     expect(completion.route.provider).toBe("secondary");
-    expect(primary.completionRequests).toHaveLength(0);
+    expectRoutes(completion).toHaveSkipped("primary", "cooldown").toHaveAttempted(["secondary"]);
+    expect(t.provider("primary").calls).toHaveLength(0);
+    expect(t.provider("primary").remaining).toBe(1);
   });
 
   it("records a rate-limit cooldown honoring retryAfterMs and falls back", async () => {
-    const primary = fakeTransport({
-      completions: [{ error: new PelenError("rate_limited", { retryAfterMs: 5_000 }) }],
-    });
-    const secondary = fakeTransport({ completions: [{ text: "secondary-ok" }, { text: "secondary-ok" }] });
-    const cooldowns = memoryCooldownStore();
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-      cooldowns,
+    const t = createTestRouter({
+      providers: [
+        scriptedProvider("primary", [fail.rateLimited({ retryAfterMs: 5_000 })]),
+        scriptedProvider("secondary", [reply.text("secondary-ok"), reply.text("secondary-ok")]),
+      ],
     });
 
-    const before = Date.now();
-    const completion = await router.complete(REQUEST);
+    const completion = await t.router.complete(REQUEST);
 
     expect(completion.route.provider).toBe("secondary");
-    const entries = await cooldowns.list();
-    expect(entries).toHaveLength(1);
-    expect(entries[0]?.provider).toBe("primary");
-    expect(entries[0]?.reason).toBe("rate_limited");
-    expect(entries[0]!.until).toBeGreaterThanOrEqual(before + 5_000);
-    expect(entries[0]!.until).toBeLessThanOrEqual(Date.now() + 5_000);
+    expectRoutes(completion)
+      .toHaveFailedWith("primary", "rate_limited")
+      .toHaveSetCooldown("primary", { reason: "rate_limited", forMs: 5_000 });
+    await expect(t.cooldowns.active()).resolves.toEqual([
+      { key: "primary", provider: "primary", until: TEST_EPOCH_MS + 5_000, reason: "rate_limited" },
+    ]);
 
-    await router.complete(REQUEST);
-    expect(primary.completionRequests).toHaveLength(1);
-    expect(secondary.completionRequests).toHaveLength(2);
+    expectRoutes(await t.router.complete(REQUEST)).toHaveSkipped("primary", "cooldown").toHaveSucceededOn("secondary");
+    expect(t.provider("primary").calls).toHaveLength(1);
+    expect(t.provider("secondary").calls).toHaveLength(2);
+    t.verify();
   });
 
   it("clamps provider retry hints to maxCooldownMs", async () => {
-    const primary = fakeTransport({
-      completions: [{ error: new PelenError("rate_limited", { retryAfterMs: 86_400_000 }) }],
-    });
-    const secondary = fakeTransport({ completions: [{ text: "secondary-ok" }] });
-    const cooldowns = memoryCooldownStore();
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-      cooldowns,
+    const t = createTestRouter({
+      providers: [
+        scriptedProvider("primary", [fail.rateLimited({ retryAfterMs: 86_400_000 })]),
+        scriptedProvider("secondary", [reply.text("secondary-ok")]),
+      ],
       policy: { maxCooldownMs: 1_000 },
     });
 
-    const before = Date.now();
-    await router.complete(REQUEST);
-    const after = Date.now();
-
-    const entries = await cooldowns.list();
-    expect(entries[0]!.until).toBeGreaterThanOrEqual(before + 1_000);
-    expect(entries[0]!.until).toBeLessThanOrEqual(after + 1_000);
+    expectRoutes(await t.router.complete(REQUEST)).toHaveSetCooldown("primary", { reason: "rate_limited", forMs: 1_000 });
+    expect(t.cooldowns.writes.map((entry) => entry.until)).toEqual([TEST_EPOCH_MS + 1_000]);
+    t.verify();
   });
 
   it("uses the default cooldown for provider_unavailable and falls back", async () => {
-    const primary = fakeTransport({
-      completions: [{ error: new PelenError("provider_unavailable") }],
-    });
-    const secondary = fakeTransport({ completions: [{ text: "secondary-ok" }] });
-    const cooldowns = memoryCooldownStore();
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-      cooldowns,
+    const t = createTestRouter({
+      providers: [scriptedProvider("primary", [fail.unavailable()]), scriptedProvider("secondary", [reply.text("secondary-ok")])],
       policy: { defaultCooldownMs: 2_000 },
     });
 
-    const before = Date.now();
-    const completion = await router.complete(REQUEST);
+    const completion = await t.router.complete(REQUEST);
 
     expect(completion.route.provider).toBe("secondary");
-    const entries = await cooldowns.list();
-    expect(entries[0]?.reason).toBe("provider_unavailable");
-    expect(entries[0]!.until - before).toBeGreaterThanOrEqual(2_000);
-    expect(entries[0]!.until - before).toBeLessThanOrEqual(2_100);
+    expectRoutes(completion).toHaveSetCooldown("primary", { reason: "provider_unavailable", forMs: 2_000 });
+    expect(t.cooldowns.writes).toEqual([
+      { key: "primary", provider: "primary", until: TEST_EPOCH_MS + 2_000, reason: "provider_unavailable" },
+    ]);
+    t.verify();
   });
 
   it("falls back on a timeout while the global deadline has remaining budget", async () => {
@@ -294,13 +285,15 @@ describe("router.complete", () => {
   it("does not fall back when an explicitly pinned provider is cooling down", async () => {
     const primary = fakeTransport();
     const secondary = fakeTransport({ completions: [{ text: "unused" }] });
-    const cooldowns = memoryCooldownStore();
-    await cooldowns.set({
-      key: "primary", provider: "primary", until: Date.now() + 60_000, reason: "rate_limited",
+    const clock = testClock();
+    const cooldowns = inspectableCooldownStore({
+      now: clock.now,
+      seed: [{ key: "primary", provider: "primary", until: TEST_EPOCH_MS + 60_000, reason: "rate_limited" }],
     });
     const router = createRouter({
       providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
       cooldowns,
+      clock,
     });
     const error = await capture(router.complete({ ...REQUEST, provider: "primary" }));
     expect(error).toBeInstanceOf(RoutesExhaustedError);
@@ -377,25 +370,22 @@ describe("router.complete", () => {
   });
 
   it("retries retryable failures up to the configured retry budget", async () => {
-    const primary = fakeTransport({
-      completions: [
-        { error: new PelenError("timeout") },
-        { error: new PelenError("timeout") },
-        { text: "retry-ok" },
+    const t = createTestRouter({
+      providers: [
+        scriptedProvider("primary", [fail.timeout(), fail.timeout(), reply.text("retry-ok")]),
+        scriptedProvider("secondary", [reply.text("unused")]),
       ],
-    });
-    const secondary = fakeTransport({ completions: [{ text: "unused" }] });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
       policy: { retry: { maxRetries: 2, baseDelayMs: 1, maxDelayMs: 2 } },
     });
 
-    const completion = await router.complete(REQUEST);
+    const completion = await t.router.complete(REQUEST);
 
     expect(completion.route.provider).toBe("primary");
     expect(completion.text).toBe("retry-ok");
-    expect(primary.completionRequests).toHaveLength(3);
-    expect(secondary.completionRequests).toHaveLength(0);
+    expectRoutes(completion).toHaveAttempted(["primary"]).toHaveAttemptedTimes("primary", 3).toHaveSucceededOn("primary");
+    expect(t.provider("primary").calls).toHaveLength(3);
+    expect(t.clock.sleeps).toEqual([1, 2]);
+    expect(t.provider("secondary").calls).toHaveLength(0);
   });
 
   it("never retries a quota-limited route while its cooldown is active", async () => {

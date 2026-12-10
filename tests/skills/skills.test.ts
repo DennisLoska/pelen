@@ -22,7 +22,10 @@ const requiredFacts: Record<string, string[]> = {
     "@pelen/kit/rpc/server",
     "@pelen/kit/ui",
     "@pelen/kit/skills",
+    "@pelen/kit/testing",
+    "14 Entry Points",
     "pelen-eval",
+    "pelen-testing",
     '@import "@pelen/kit/themes/tailwind.css"',
     '@import "@pelen/kit/ui/tailwind.css"',
     "peerDependencies",
@@ -133,6 +136,20 @@ const requiredFacts: Record<string, string[]> = {
     "untrusted_",
     "judge_panel",
   ],
+  "pelen-testing": [
+    "@pelen/kit/testing",
+    "createTestRouter",
+    "scriptedProvider",
+    "reply.",
+    "fail.",
+    "streamCut",
+    "testClock",
+    "expectRoutes",
+    "PelenScriptError",
+    "runChatTurn",
+    "scriptedJudge",
+    "verify()",
+  ],
 };
 
 const REQUIRED_GLOSSARY_TERMS = [
@@ -170,6 +187,17 @@ const REQUIRED_GLOSSARY_TERMS = [
   "Eval Engine",
   "Eval Handler",
   "Eval Lab",
+  "Clock",
+  "Testing Kit",
+  "Test Clock",
+  "Scripted Provider",
+  "Scripted Model",
+  "Script Outcome",
+  "Stream Cut",
+  "Attempt Trace",
+  "Attempt Recorder",
+  "Test Router",
+  "Route Matcher",
 ] as const;
 
 describe("packaged skills", () => {
@@ -181,6 +209,7 @@ describe("packaged skills", () => {
       "pelen-chat",
       "pelen-ui",
       "pelen-eval",
+      "pelen-testing",
     ]);
   });
 
@@ -220,6 +249,7 @@ describe("packaged skills", () => {
       "pelen-chat",
       "pelen-ui",
       "pelen-eval",
+      "pelen-testing",
     ]);
     for (const skill of distSkills.PELEN_SKILLS) {
       const diskContent = readFileSync(resolve(repoRoot, skill.path), "utf8");
@@ -262,6 +292,20 @@ describe("packaged skills", () => {
       glossary.indexOf("### RPC Fetch Handler"),
     );
     expect(rpcRouterSection).toContain("`PelenRouter`");
+  });
+
+  it("defines the Testing Kit vocabulary inside its glossary entries", () => {
+    const glossary = readFileSync(resolve(repoRoot, "GLOSSARY.md"), "utf8");
+    const section = (heading: string): string => {
+      const start = glossary.indexOf(`### ${heading}\n`);
+      expect(start, `GLOSSARY.md missing "### ${heading}"`).toBeGreaterThanOrEqual(0);
+      const next = glossary.indexOf("\n### ", start + 4);
+      return glossary.slice(start, next === -1 ? undefined : next);
+    };
+    expect(section("Attempt Trace")).toContain("Call Trace");
+    expect(section("Scripted Provider")).toMatch(/Script violation/);
+    expect(section("Scripted Transport")).toContain("Scripted Provider");
+    expect(section("Clock")).toContain("RouterConfig.clock");
   });
 
   it("documents exact protocol event shapes and UI prop requirements in prose", () => {

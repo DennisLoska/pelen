@@ -31,6 +31,7 @@ const DOC_ORDER = [
   "system",
   "eval",
   "rpc",
+  "testing",
   "components",
   "skills",
 ];

@@ -1,10 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import type {
-  Router,
-  StructuredCompletion,
-  StructuredRequest,
-} from "../../src/ai/index.js";
 import type {
   EvalAudioArtifact,
   EvalCase,
@@ -24,6 +19,7 @@ import {
 } from "../../src/eval/server/scorers/media.js";
 import { createDefaultScorerRegistry } from "../../src/eval/server/scorers/registry.js";
 import type { EvalScorerContext, EvalScorerFn } from "../../src/eval/server/scorers/types.js";
+import { scriptedJudge, type ScriptedJudge } from "../../src/testing/index.js";
 
 const TINY_PNG_DATA_URI =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -85,27 +81,10 @@ function makeCtx(
   };
 }
 
-function makeMockRouter(): Pick<Router, "completeObject"> {
-  const completeObject = vi.fn(
-    async <T,>(request: StructuredRequest<T>): Promise<StructuredCompletion<T>> => ({
-      value: {
-        score: 0.9,
-        passed: true,
-        reason: "Mock judge approval",
-      } as T,
-      mode: "json_schema",
-      completion: {
-        route: {
-          provider: request.provider ?? "openai",
-          model: request.model ?? "gpt-4o-mini",
-        },
-        text: JSON.stringify({ score: 0.9, passed: true, reason: "Mock judge approval" }),
-        toolCalls: [],
-        finishReason: "stop",
-      },
-    }),
-  );
-  return { completeObject: completeObject as Router["completeObject"] };
+function makeMockRouter(): ScriptedJudge {
+  return scriptedJudge(() => ({ score: 0.9, passed: true, reason: "Mock judge approval" }), {
+    route: { provider: "openai", model: "gpt-4o-mini" },
+  });
 }
 
 async function runScorer(

@@ -28,6 +28,7 @@ type Area =
   | "rpc/server"
   | "ui"
   | "skills"
+  | "testing"
   | "root";
 const areaOf = (path: string): Area => {
   const rel = relative(resolve(root, "src"), path).replaceAll("\\", "/");
@@ -47,28 +48,17 @@ const importDetailsOfSource = (fileName: string, content: string): ImportDetail[
   const imports: ImportDetail[] = [];
   const visit = (node: ts.Node) => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-      const clause = node.importClause;
-      const allNamedTypeOnly =
-        clause !== undefined &&
-        clause.name === undefined &&
-        clause.namedBindings !== undefined &&
-        ts.isNamedImports(clause.namedBindings) &&
-        clause.namedBindings.elements.length > 0 &&
-        clause.namedBindings.elements.every((el) => el.isTypeOnly);
+      // Only a whole-declaration `import type` is erased; inline `{ type X }` still emits `import {} from` under verbatimModuleSyntax.
       imports.push({
         specifier: node.moduleSpecifier.text,
-        typeOnly: Boolean(clause?.isTypeOnly) || allNamedTypeOnly,
+        typeOnly: Boolean(node.importClause?.isTypeOnly),
       });
     }
     if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
-      const allNamedTypeOnly =
-        node.exportClause !== undefined &&
-        ts.isNamedExports(node.exportClause) &&
-        node.exportClause.elements.length > 0 &&
-        node.exportClause.elements.every((el) => el.isTypeOnly);
+      // Only a whole-declaration `export type` is erased; inline `{ type X }` re-exports stay value edges.
       imports.push({
         specifier: node.moduleSpecifier.text,
-        typeOnly: Boolean(node.isTypeOnly) || allNamedTypeOnly,
+        typeOnly: node.isTypeOnly,
       });
     }
     if (
@@ -123,6 +113,7 @@ const bareAllowed: Record<Area, (name: string, typeOnly: boolean) => boolean> = 
     name.startsWith("node:"),
   ui: (name) => ["solid-js", "solid-js/web", "solid-js/store", "@kobalte/core", "clsx", "tailwind-merge", "class-variance-authority"].some((allowed) => name === allowed || (allowed === "@kobalte/core" && name.startsWith(`${allowed}/`))),
   skills: (name) => name.startsWith("node:"),
+  testing: () => false,
   root: () => false,
 };
 const internalAllowed: Record<Area, Area[]> = {
@@ -148,6 +139,7 @@ const internalAllowed: Record<Area, Area[]> = {
   ],
   ui: ["ui", "themes", "chat", "system", "eval"],
   skills: ["skills"],
+  testing: ["testing", "ai", "chat", "chat/server", "system", "system/server", "eval", "eval/server"],
   root: ["ai"],
 };
 
@@ -245,6 +237,38 @@ describe("module boundaries", () => {
     ]);
   });
 
+  it("counts only whole-declaration import/export type as type-only edges", () => {
+    // verbatimModuleSyntax keeps `import { type X } from "m"` as `import {} from "m"`, so inline type modifiers stay value edges.
+    const sample = [
+      'import type { A } from "./whole-import-type.js";',
+      'import type Default from "./whole-import-type-default.js";',
+      'import { type B } from "./inline-type-only.js";',
+      'import { type C, d } from "./mixed-import.js";',
+      'import { e } from "./value-import.js";',
+      'import "./side-effect.js";',
+      'export type { F } from "./whole-export-type.js";',
+      'export { type G } from "./inline-export-type-only.js";',
+      'export { type H, i } from "./mixed-export.js";',
+      'export * from "./star-export.js";',
+      'type J = import("./import-type-node.js").J;',
+      'const lazy = () => import("./dynamic.js");',
+    ].join("\n");
+    expect(importDetailsOfSource("sample.ts", sample)).toEqual([
+      { specifier: "./whole-import-type.js", typeOnly: true },
+      { specifier: "./whole-import-type-default.js", typeOnly: true },
+      { specifier: "./inline-type-only.js", typeOnly: false },
+      { specifier: "./mixed-import.js", typeOnly: false },
+      { specifier: "./value-import.js", typeOnly: false },
+      { specifier: "./side-effect.js", typeOnly: false },
+      { specifier: "./whole-export-type.js", typeOnly: true },
+      { specifier: "./inline-export-type-only.js", typeOnly: false },
+      { specifier: "./mixed-export.js", typeOnly: false },
+      { specifier: "./star-export.js", typeOnly: false },
+      { specifier: "./import-type-node.js", typeOnly: true },
+      { specifier: "./dynamic.js", typeOnly: false },
+    ]);
+  });
+
   it("keeps UI entrypoint imports externalized", () => {
     const ui = readFileSync(resolve(root, "dist/ui/index.js"), "utf8");
     expect(ui).toMatch(/from\s*["']@pelen\/kit\/themes["']/);
@@ -322,5 +346,49 @@ describe("module boundaries", () => {
     ]) {
       expect(allowed, `${allowed} should be allowed`).not.toMatch(FORBIDDEN_RPC_CLIENT_SPECIFIER);
     }
+  });
+
+  it("keeps @pelen/kit/testing on leaf modules only", () => {
+    const testingFiles = files.filter((file) => areaOf(file) === "testing");
+    expect(testingFiles.length).toBeGreaterThan(0);
+    for (const file of testingFiles) {
+      const rel = relative(root, file).replaceAll("\\", "/");
+      for (const { specifier, typeOnly } of importDetailsOf(file)) {
+        expect(specifier, `${rel} -> ${specifier}`).toMatch(/^\./);
+        const target = relative(resolve(root, "src"), resolve(dirname(file), specifier)).replaceAll("\\", "/");
+        expect(target, `${rel} -> ${specifier}`).not.toMatch(/^(?:ai\/)?index\.js$/);
+        if (!typeOnly) {
+          expect(target, `${rel} -> ${specifier}`).not.toMatch(/^(?:system|eval)\/server\//);
+        }
+      }
+    }
+  });
+
+  it("pins the @pelen/kit/testing runtime closure to the #87 node:* allowlist", () => {
+    // TODO(#87): these edges disappear once router ids and provider credentials stop importing node:*; then shrink this list to [].
+    const allowlist = [
+      "src/ai/providers/credentials.ts -> node:fs/promises",
+      "src/ai/providers/credentials.ts -> node:os",
+      "src/ai/providers/credentials.ts -> node:path",
+      "src/ai/router/router.ts -> node:crypto",
+    ];
+    const seen = new Set<string>();
+    const edges = new Set<string>();
+    const walk = (file: string): void => {
+      if (seen.has(file)) return;
+      seen.add(file);
+      for (const { specifier, typeOnly } of importDetailsOf(file)) {
+        if (typeOnly) continue;
+        if (specifier.startsWith(".")) {
+          walk(resolve(dirname(file), specifier.replace(/\.js$/, ".ts")));
+        } else if (specifier.startsWith("node:")) {
+          edges.add(`${relative(root, file).replaceAll("\\", "/")} -> ${specifier}`);
+        }
+      }
+    };
+    walk(resolve(root, "src/testing/index.ts"));
+    expect(seen.size).toBeGreaterThan(10);
+    // Subset, not equality: #87 may remove edges without touching this test; new node:* edges always fail.
+    expect([...edges].filter((edge) => !allowlist.includes(edge)).sort()).toEqual([]);
   });
 });

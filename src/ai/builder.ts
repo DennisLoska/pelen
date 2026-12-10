@@ -1,5 +1,6 @@
 import { snapshotConfig } from "./config.js";
 import type {
+  Clock,
   CooldownStore,
   ProviderConfig,
   ProviderId,
@@ -22,6 +23,7 @@ export function createBuilder(create: (config: RouterConfig) => Router): RouterB
   let timeoutMs: number | undefined;
   let sharedHeaders: HeadersInit | undefined;
   let routerHooks: RouterHooks | undefined;
+  let routerClock: Clock | undefined;
 
   const builder: RouterBuilder = {
     use(provider: ProviderConfig): RouterBuilder {
@@ -94,6 +96,11 @@ export function createBuilder(create: (config: RouterConfig) => Router): RouterB
       return builder;
     },
 
+    clock(clock: Clock): RouterBuilder {
+      routerClock = clock;
+      return builder;
+    },
+
     build(): Router {
       const draft: RouterConfig = {
         providers,
@@ -125,6 +132,9 @@ export function createBuilder(create: (config: RouterConfig) => Router): RouterB
       }
       if (routerHooks !== undefined) {
         draft.hooks = routerHooks;
+      }
+      if (routerClock !== undefined) {
+        draft.clock = routerClock;
       }
 
       return create(snapshotConfig(draft));

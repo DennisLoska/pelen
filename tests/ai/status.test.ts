@@ -10,6 +10,7 @@ import {
 import type { Route, Transport } from "../../src/ai/types.js";
 import { fakeTransport } from "./helpers/fake-transport.js";
 import { createRecordingFetch } from "./helpers/fetch.js";
+import { TEST_EPOCH_MS, inspectableCooldownStore, testClock } from "../../src/testing/index.js";
 
 const CREDENTIAL_ENV_KEYS = [
   "ANTHROPIC_API_KEY",
@@ -67,12 +68,10 @@ describe("router.status", () => {
       throw new Error("status must not perform network requests offline");
     });
     const alpha = fakeTransport({ supportsProbe: true, probes: ["ready"] });
-    const cooldowns = memoryCooldownStore();
-    await cooldowns.set({
-      key: "alpha",
-      provider: "alpha",
-      until: Date.now() + 60_000,
-      reason: "rate_limited",
+    const clock = testClock();
+    const cooldowns = inspectableCooldownStore({
+      now: clock.now,
+      seed: [{ key: "alpha", provider: "alpha", until: TEST_EPOCH_MS + 60_000, reason: "rate_limited" }],
     });
     const router = createRouter({
       providers: [
@@ -80,6 +79,7 @@ describe("router.status", () => {
         openai({ id: "cloud", defaultModel: "gpt-test", fetch: fetchSpy }),
       ],
       cooldowns,
+      clock,
     });
 
     const status = await router.status();
@@ -91,8 +91,9 @@ describe("router.status", () => {
       defaultModel: "alpha-default",
       health: "unknown",
     });
-    expect(alphaStatus?.cooldowns).toHaveLength(1);
-    expect(alphaStatus?.cooldowns[0]?.provider).toBe("alpha");
+    expect(alphaStatus?.cooldowns).toEqual([
+      { key: "alpha", provider: "alpha", until: TEST_EPOCH_MS + 60_000, reason: "rate_limited" },
+    ]);
 
     const cloudStatus = status.providers.find((entry) => entry.provider === "cloud");
     expect(cloudStatus).toMatchObject({
@@ -107,6 +108,10 @@ describe("router.status", () => {
     expect(alpha.completionRequests).toHaveLength(0);
     expect(alpha.streamRequests).toHaveLength(0);
     expect(fetchSpy).not.toHaveBeenCalled();
+
+    clock.advance(60_000);
+    const expired = await router.status();
+    expect(expired.providers.find((entry) => entry.provider === "alpha")?.cooldowns).toEqual([]);
   });
 
   it("probes only configured providers that implement probe", async () => {

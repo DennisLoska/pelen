@@ -23,6 +23,7 @@ import {
   JUDGE_VERDICT_SCHEMA,
 } from "../../src/eval/server/scorers/llm-judge.js";
 import type { EvalScorerContext } from "../../src/eval/server/scorers/types.js";
+import { fail, scriptedJudge } from "../../src/testing/index.js";
 
 const TINY_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -248,22 +249,7 @@ describe("createLlmJudgeScorer", () => {
   });
 
   it("wraps prompt, output, and expected inside escaped <untrusted_*> boundaries", async () => {
-    const captured: Array<StructuredRequest<unknown>> = [];
-    const router: Pick<Router, "completeObject"> = {
-      completeObject: vi.fn(async <T,>(request: StructuredRequest<T>) => {
-        captured.push(request as StructuredRequest<unknown>);
-        return {
-          value: { score: 0.9, reason: "Verified." } as T,
-          mode: "json_schema" as const,
-          completion: {
-            route: { provider: "openai", model: "gpt-4o" },
-            text: "{}",
-            toolCalls: [],
-            finishReason: "stop" as const,
-          },
-        };
-      }) as Router["completeObject"],
-    };
+    const router = scriptedJudge([{ score: 0.9, reason: "Verified." }]);
 
     const scorer = createLlmJudgeScorer({ router });
     const injectedCase = makeCase({
@@ -280,9 +266,18 @@ describe("createLlmJudgeScorer", () => {
       },
     });
 
-    await scorer(makeCtx(spec, injectedCase, injectedOutput));
+    const result = await scorer(makeCtx(spec, injectedCase, injectedOutput));
 
-    const promptText = extractMessageText(captured[0]?.messages ?? []);
+    expect(result.score).toBe(0.9);
+    expect(result.reason).toBe("Verified.");
+    expect(router.calls).toHaveLength(1);
+    expect(router.calls[0]).toMatchObject({
+      route: { provider: "openai", model: "gpt-4o" },
+      schemaName: "eval_judge_verdict",
+      outcome: "value",
+    });
+    expect(router.calls[0]?.request.fallback).toBe(false);
+    const promptText = extractMessageText(router.calls[0]?.request.messages ?? []);
     expect(promptText.match(/<untrusted_input>/g)).toHaveLength(1);
     expect(promptText.match(/<\/untrusted_input>/g)).toHaveLength(1);
     expect(promptText.match(/<untrusted_output>/g)).toHaveLength(1);
@@ -471,18 +466,63 @@ describe("createLlmJudgeScorer", () => {
   });
 
   it("clamps returned scores to [0, 1], computes passed from spec.threshold, and sanitizes router errors", async () => {
-    let nextScore = 1.6;
+    const router = scriptedJudge(
+      [
+        { score: 1.6, passed: true, reason: "Clamped check." },
+        { score: -0.3, passed: true, reason: "Clamped check." },
+        { score: 0.6, passed: true, reason: "Clamped check." },
+      ],
+      { whenExhausted: "throw" },
+    );
+
+    const scorer = createLlmJudgeScorer({ router });
+    const spec = makeSpec("llm_judge", {
+      threshold: 0.75,
+      config: { route: { provider: "openai", model: "gpt-4o" } },
+    });
+
+    const high = await scorer(makeCtx(spec));
+    expect(high.score).toBe(1);
+    expect(high.passed).toBe(true);
+
+    const low = await scorer(makeCtx(spec));
+    expect(low.score).toBe(0);
+    expect(low.passed).toBe(false);
+
+    const belowThreshold = await scorer(makeCtx(spec));
+    expect(belowThreshold.score).toBe(0.6);
+    expect(belowThreshold.passed).toBe(false);
+    expect(router.remaining).toBe(0);
+    expect(router.calls.map((call) => call.outcome)).toEqual(["value", "value", "value"]);
+
+    const failingRouter = scriptedJudge([fail.error(new Error("Upstream 401 Authorization: Bearer sk-secret-token-999 raw body"))]);
+    const failingScorer = createLlmJudgeScorer({ router: failingRouter });
+    const failed = await failingScorer(makeCtx(spec));
+    expect(failed.score).toBe(0);
+    expect(failed.passed).toBe(false);
+    expect(failed.reason).not.toContain("sk-secret-token-999");
+    expect(failed.reason).not.toContain("Bearer");
+    expect(failed.reason).toBe("Judge evaluation failed due to an upstream error.");
+    expect(failingRouter.calls).toHaveLength(1);
+    expect(failingRouter.calls[0]?.outcome).toBe("fail.error");
+  });
+
+  it("clamps out-of-range raw router values itself without relying on schema validation", async () => {
+    // Hand-written stub: returns raw values and never calls `schema.validate`,
+    // so only the scorer's own clamping can bring them into [0, 1].
+    const rawScores = [1.6, -0.3];
+    const completeObject = vi.fn(async <T,>(): Promise<StructuredCompletion<T>> => ({
+      value: { score: rawScores.shift(), passed: true, reason: "Raw out-of-range score." } as T,
+      mode: "json_schema",
+      completion: {
+        route: { provider: "openai", model: "gpt-4o" },
+        text: "{}",
+        toolCalls: [],
+        finishReason: "stop",
+      },
+    }));
     const router: Pick<Router, "completeObject"> = {
-      completeObject: vi.fn(async <T,>() => ({
-        value: { score: nextScore, passed: true, reason: "Clamped check." } as T,
-        mode: "json_schema" as const,
-        completion: {
-          route: { provider: "openai", model: "gpt-4o" },
-          text: "{}",
-          toolCalls: [],
-          finishReason: "stop" as const,
-        },
-      })) as Router["completeObject"],
+      completeObject: completeObject as Router["completeObject"],
     };
 
     const scorer = createLlmJudgeScorer({ router });
@@ -495,27 +535,12 @@ describe("createLlmJudgeScorer", () => {
     expect(high.score).toBe(1);
     expect(high.passed).toBe(true);
 
-    nextScore = -0.3;
     const low = await scorer(makeCtx(spec));
     expect(low.score).toBe(0);
     expect(low.passed).toBe(false);
 
-    nextScore = 0.6;
-    const belowThreshold = await scorer(makeCtx(spec));
-    expect(belowThreshold.score).toBe(0.6);
-    expect(belowThreshold.passed).toBe(false);
-
-    const failingRouter: Pick<Router, "completeObject"> = {
-      completeObject: vi.fn(async () => {
-        throw new Error("Upstream 401 Authorization: Bearer sk-secret-token-999 raw body");
-      }),
-    };
-    const failingScorer = createLlmJudgeScorer({ router: failingRouter });
-    const failed = await failingScorer(makeCtx(spec));
-    expect(failed.score).toBe(0);
-    expect(failed.passed).toBe(false);
-    expect(failed.reason).not.toContain("sk-secret-token-999");
-    expect(failed.reason).not.toContain("Bearer");
+    expect(completeObject).toHaveBeenCalledTimes(2);
+    expect(rawScores).toEqual([]);
   });
 });
 

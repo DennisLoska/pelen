@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as cooldownFactories from "../../../src/ai/cooldowns/index.js";
 import { fileCooldownStore } from "../../../src/ai/cooldowns/file.js";
 import { memoryCooldownStore } from "../../../src/ai/cooldowns/memory.js";
 import type { Cooldown } from "../../../src/ai/types.js";
+import { testClock } from "../../../src/testing/clock.js";
 
 function cooldown(key: string, until: number, reason: Cooldown["reason"] = "rate_limited"): Cooldown {
   return { key, provider: "opencode-go", until, reason };
@@ -98,29 +99,24 @@ describe("memoryCooldownStore", () => {
     await expect(store.get("key")).resolves.toEqual(original);
   });
 
-  it("prunes previously stored entries once their expiry passes", async () => {
-    vi.useFakeTimers();
-    try {
-      vi.setSystemTime(new Date("2026-12-04T10:00:00.000Z"));
-      const store = memoryCooldownStore();
-      const now = Date.now();
+  it("prunes previously stored entries once their expiry passes on the injected clock", async () => {
+    const clock = testClock({ start: Date.parse("2026-12-04T10:00:00.000Z") });
+    const store = memoryCooldownStore({ now: clock.now });
+    const now = clock.now();
 
-      await store.set(cooldown("for-get", now + 1_000));
-      await store.set(cooldown("for-list", now + 1_000));
-      await store.set(cooldown("for-set", now + 1_000));
-      await store.set(cooldown("long-lived", now + 60_000));
+    await store.set(cooldown("for-get", now + 1_000));
+    await store.set(cooldown("for-list", now + 1_000));
+    await store.set(cooldown("for-set", now + 1_000));
+    await store.set(cooldown("long-lived", now + 60_000));
 
-      vi.advanceTimersByTime(2_000);
+    clock.advance(2_000);
 
-      await expect(store.get("for-get")).resolves.toBeUndefined();
-      await expect(store.list()).resolves.toEqual([cooldown("long-lived", now + 60_000)]);
+    await expect(store.get("for-get")).resolves.toBeUndefined();
+    await expect(store.list()).resolves.toEqual([cooldown("long-lived", now + 60_000)]);
 
-      const renewed = cooldown("for-set", Date.now() + 5_000, "timeout");
-      await store.set(renewed);
-      await expect(store.get("for-set")).resolves.toEqual(renewed);
-    } finally {
-      vi.useRealTimers();
-    }
+    const renewed = cooldown("for-set", clock.now() + 5_000, "timeout");
+    await store.set(renewed);
+    await expect(store.get("for-set")).resolves.toEqual(renewed);
   });
 });
 
@@ -128,5 +124,23 @@ describe("cooldowns index", () => {
   it("re-exports both store factories", () => {
     expect(cooldownFactories.memoryCooldownStore).toBe(memoryCooldownStore);
     expect(cooldownFactories.fileCooldownStore).toBe(fileCooldownStore);
+  });
+});
+
+describe("memoryCooldownStore default clock", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("reads Date.now on every use so a clock patched after construction applies", async () => {
+    const store = memoryCooldownStore();
+    const patched = Date.UTC(2000, 0, 1);
+    vi.spyOn(Date, "now").mockReturnValue(patched);
+    const entry = cooldown("subscription", patched + 60_000);
+
+    await store.set(entry);
+
+    await expect(store.get("subscription")).resolves.toEqual(entry);
+    await expect(store.list()).resolves.toEqual([entry]);
   });
 });

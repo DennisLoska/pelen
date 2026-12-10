@@ -5,7 +5,6 @@ import {
   createRouter,
   custom,
   PelenError,
-  memoryCooldownStore,
   ModelNotAllowedError,
   openai,
   RoutesExhaustedError,
@@ -13,6 +12,17 @@ import {
 import type { ModelMatcher, RouterEvent, StreamEvent, Transport } from "../../../src/ai/types.js";
 import { fakeTransport } from "../helpers/fake-transport.js";
 import { createRecordingFetch, sseData } from "../helpers/fetch.js";
+import {
+  TEST_EPOCH_MS,
+  collectStream,
+  createTestRouter,
+  expectRoutes,
+  fail,
+  inspectableCooldownStore,
+  reply,
+  scriptedProvider,
+  testClock,
+} from "../../../src/testing/index.js";
 
 const REQUEST = { messages: [{ role: "user" as const, content: "hello" }] };
 
@@ -88,38 +98,30 @@ afterEach(() => {
 
 describe("router.stream", () => {
   it("falls back on rate_limited before the first caller-visible event", async () => {
-    const primary = fakeTransport({
-      streamScripts: [{ error: new PelenError("rate_limited") }],
-    });
-    const secondary = fakeTransport({
-      streamScripts: [
-        [
-          { type: "start" },
-          { type: "text-delta", text: "hello" },
-          { type: "finish", reason: "stop" },
-        ],
+    const t = createTestRouter({
+      providers: [
+        scriptedProvider("primary", [fail.rateLimited()], { defaultModel: "primary-default" }),
+        scriptedProvider("secondary", [reply.text("hello")], { defaultModel: "secondary-default" }),
       ],
     });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-    });
 
-    const events = await collect(router.stream(REQUEST));
+    const collected = await collectStream(t.router.stream(REQUEST));
 
-    expect(events.map((event) => event.type)).toEqual(["start", "text-delta", "finish"]);
-    expect(events[0]).toEqual({
-      type: "start",
-      route: { provider: "secondary", model: "secondary-default" },
-    });
-    expect(events[2]).toEqual({
+    expect(collected.events.map((event) => event.type)).toEqual(["start", "text-delta", "finish"]);
+    expect(collected.events[0]).toEqual({ type: "start", route: { provider: "secondary", model: "secondary-default" } });
+    expect(collected.events[2]).toEqual({
       type: "finish",
       route: { provider: "secondary", model: "secondary-default" },
       reason: "stop",
     });
-    expect(events.filter((event) => event.type === "start")).toHaveLength(1);
-    expect(events.filter((event) => event.type === "finish")).toHaveLength(1);
-    expect(primary.streamRequests).toHaveLength(1);
-    expect(secondary.streamRequests).toHaveLength(1);
+    expect(collected.error).toBeUndefined();
+    expectRoutes(collected)
+      .toHaveAttempted(["primary", "secondary"])
+      .toHaveFailedWith("primary/primary-default", "rate_limited")
+      .toHaveSucceededOn("secondary/secondary-default");
+    expect(t.provider("primary").calls.map((call) => call.method)).toEqual(["stream"]);
+    expect(t.provider("secondary").calls.map((call) => call.method)).toEqual(["stream"]);
+    t.verify();
   });
 
   it("falls back on provider_unavailable before the first caller-visible event", async () => {
@@ -173,6 +175,25 @@ describe("router.stream", () => {
     expect(secondary.streamRequests).toHaveLength(0);
   });
 
+  it("records a committed Stream Cut with a cooldown and never falls back", async () => {
+    const t = createTestRouter({ providers: [scriptedProvider("primary", [fail.streamCut("partial")]), scriptedProvider("secondary")] });
+
+    const collected = await collectStream(t.router.stream(REQUEST));
+
+    expect(collected.events).toEqual([
+      { type: "start", route: { provider: "primary", model: "test-model" } },
+      { type: "text-delta", text: "partial" },
+    ]);
+    expect(collected.error).toBeInstanceOf(PelenError);
+    expect((collected.error as PelenError).code).toBe("provider_unavailable");
+    expectRoutes(collected)
+      .toHaveFailedWith("primary", "provider_unavailable")
+      .toHaveSetCooldown("primary", { reason: "provider_unavailable", forMs: 60_000 })
+      .toHaveAttempted(["primary"]);
+    expect(t.provider("secondary").calls).toHaveLength(0);
+    t.verify();
+  });
+
   it("aborts the active transport signal and closes its iterator when the consumer breaks", async () => {
     const transport = fakeTransport({
       streamScripts: [
@@ -212,33 +233,30 @@ describe("router.stream", () => {
     expect(transport.streamRequests).toHaveLength(0);
   });
 
-  it("skips a provider with an active cooldown", async () => {
-    const primary = fakeTransport({
-      streamScripts: [[{ type: "start" }, { type: "finish" }]],
-    });
-    const secondary = fakeTransport({
-      streamScripts: [[{ type: "start" }, { type: "finish" }]],
-    });
-    const cooldowns = memoryCooldownStore();
-    await cooldowns.set({
-      key: "primary",
-      provider: "primary",
-      until: Date.now() + 60_000,
-      reason: "rate_limited",
-    });
-    const router = createRouter({
-      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
-      cooldowns,
+  it("skips a provider with an active cooldown until it expires", async () => {
+    const clock = testClock();
+    const t = createTestRouter({
+      clock,
+      cooldowns: inspectableCooldownStore({
+        now: clock.now,
+        seed: [{ key: "primary", provider: "primary", until: TEST_EPOCH_MS + 60_000, reason: "rate_limited" }],
+      }),
+      providers: [
+        scriptedProvider("primary", [reply.text("primary-ok")]),
+        scriptedProvider("secondary", [reply.text("secondary-ok")], { defaultModel: "secondary-default" }),
+      ],
     });
 
-    const events = await collect(router.stream(REQUEST));
+    const collected = await collectStream(t.router.stream(REQUEST));
 
-    expect(events[0]).toEqual({
-      type: "start",
-      route: { provider: "secondary", model: "secondary-default" },
-    });
-    expect(primary.streamRequests).toHaveLength(0);
-    expect(secondary.streamRequests).toHaveLength(1);
+    expect(collected.events[0]).toEqual({ type: "start", route: { provider: "secondary", model: "secondary-default" } });
+    expectRoutes(collected).toHaveSkipped("primary", "cooldown").toHaveSucceededOn("secondary");
+    expect(t.provider("primary").calls).toHaveLength(0);
+    expect(t.provider("secondary").calls).toHaveLength(1);
+
+    clock.advance(60_000);
+    expectRoutes(await collectStream(t.router.stream(REQUEST))).toHaveSucceededOn("primary");
+    t.verify();
   });
 
   it("honors maxAttempts across pre-output fallbacks", async () => {

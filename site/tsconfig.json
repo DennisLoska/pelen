@@ -28,7 +28,8 @@
       "@pelen/kit/rpc": ["../src/rpc/index.ts"],
       "@pelen/kit/rpc/server": ["../src/rpc/server/index.ts"],
       "@pelen/kit/ui": ["../src/ui/index.ts"],
-      "@pelen/kit/skills": ["../src/skills/index.ts"]
+      "@pelen/kit/skills": ["../src/skills/index.ts"],
+      "@pelen/kit/testing": ["../src/testing/index.ts"]
     }
   },
   "include": ["src", "vite.config.ts"]

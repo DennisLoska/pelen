@@ -143,6 +143,8 @@ const demo = scriptedTransport({
 
 Every live chat preview on this site runs on `scriptedTransport`.
 
+To drive `createChatHandler` end to end against a real router with scripted providers, use `runChatTurn` from the [Testing kit](/testing).
+
 ## Reducer
 
 `reduceChat(state, event)` is a pure function that turns Chat Events into `UiMessage[]`. Use it from any framework; SolidJS apps get it wrapped by `createPelenChat` from `@pelen/kit/ui`.

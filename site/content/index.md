@@ -15,6 +15,7 @@
 | `@pelen/kit/rpc` / `@pelen/kit/rpc/server` | Browser and server | Optional tRPC v11 + Zod v4 router, Fetch/Hono adapters, `zodChatTool`, `zodStructuredSchema`, and drop-in client adapters (including `trpcEvalClient`). |
 | `@pelen/kit/ui` | SolidJS browser apps | 64+ accessible components built on `@kobalte/core` and Tailwind v4, 68 icons, code blocks, media gallery, telemetry cards, `ChatSidebar`, `AiSettingsPanel`, and `EvalLab`. |
 | `@pelen/kit/skills` | Tooling | Packaged agent skills (`PELEN_SKILLS`, `listSkills`, `getSkill`). |
+| `@pelen/kit/testing` | Node, Bun, Deno (any test runner) | Framework-free test kit: Test Clock, Scripted Providers (`reply.*`/`fail.*`), `createTestRouter`, `expectRoutes`, seam fakes, and `runChatTurn`. No peer dependencies. |
 
 ## Design principles
 
@@ -35,4 +36,5 @@
 - [Evaluation Lab](eval.md): datasets, 15 scorers, Hard-Fail Invariant, live SSE runs, and `<EvalLab>`.
 - [RPC](rpc.md): optional tRPC v11 + Zod v4 server and client bridge.
 - [Components](components.md): every `@pelen/kit/ui` component with live previews.
+- [Testing kit](testing.md): Scripted Providers, the Test Clock, seam fakes, and route assertions against the real router.
 - [Skills](skills.md): agent skills for Claude Code, Codex, OpenCode, and others.

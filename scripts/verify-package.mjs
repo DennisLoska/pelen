@@ -10,7 +10,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, "..");
 const runBunRequired = process.argv.includes("--bun");
 
-const SKILL_NAMES = ["pelen", "pelen-themes", "pelen-ai", "pelen-chat", "pelen-ui", "pelen-eval"];
+const SKILL_NAMES = ["pelen", "pelen-themes", "pelen-ai", "pelen-chat", "pelen-ui", "pelen-eval", "pelen-testing"];
 const SKILL_FILES = SKILL_NAMES.map((name) => `skills/${name}/SKILL.md`);
 const ALLOWED_SKILL_FILES = new Set(SKILL_FILES);
 
@@ -61,6 +61,10 @@ const REQUIRED_FILES = [
   "dist/ui/tailwind.css",
   "dist/skills/index.js",
   "dist/skills/index.d.ts",
+  "dist/testing/index.js",
+  "dist/testing/index.d.ts",
+  "dist/testing/index.js.map",
+  "dist/testing/index.d.ts.map",
   ...SKILL_FILES,
   "README.md",
   "LICENSE",
@@ -212,6 +216,8 @@ async function verifyDistBoundaries() {
   const uiPeerOffenders = [];
   const rpcPeerOffenders = [];
   const rpcClientOffenders = [];
+  const testingOffenders = [];
+  let testingFiles = 0;
 
   for (const file of await collectDistCodeFiles(distDir)) {
     const rel = relative(distDir, file).replace(/\\/g, "/");
@@ -254,6 +260,24 @@ async function verifyDistBoundaries() {
         }
       }
     }
+
+    if (rel.startsWith("testing/")) {
+      testingFiles += 1;
+      for (const { specifier } of entries) {
+        if (!specifier.startsWith(".")) {
+          testingOffenders.push(`dist/${rel} -> ${specifier}`);
+          continue;
+        }
+        const targetRel = relative(distDir, resolve(dirname(file), specifier)).replace(/\\/g, "/");
+        if (
+          /^(?:ui|rpc|themes|skills)\//.test(targetRel) ||
+          /^(?:ai\/)?index\.(?:js|d\.ts)$/.test(targetRel) ||
+          (rel.endsWith(".js") && /^(?:system|eval)\/server\//.test(targetRel))
+        ) {
+          testingOffenders.push(`dist/${rel} -> ${specifier}`);
+        }
+      }
+    }
   }
 
   if (uiPeerOffenders.length > 0) {
@@ -267,6 +291,14 @@ async function verifyDistBoundaries() {
   if (rpcClientOffenders.length > 0) {
     throw new Error(
       `dist/rpc client files contain forbidden server/node/openai imports: ${rpcClientOffenders.join(", ")}`,
+    );
+  }
+  if (testingFiles === 0) {
+    throw new Error("dist/testing is missing; @pelen/kit/testing was not built");
+  }
+  if (testingOffenders.length > 0) {
+    throw new Error(
+      `dist/testing must import only relative leaf modules (no bare/node:* specifiers, ui/rpc/themes/skills, ai/index or server runtime code): ${testingOffenders.join(", ")}`,
     );
   }
 
@@ -484,10 +516,11 @@ for (const theme of THEMES) {
   }
 }
 if (
-  PELEN_SKILLS.length !== 6 ||
-  listSkills().length !== 6 ||
+  PELEN_SKILLS.length !== 7 ||
+  listSkills().length !== 7 ||
   getSkill("pelen-ui")?.name !== "pelen-ui" ||
-  getSkill("pelen-eval")?.name !== "pelen-eval"
+  getSkill("pelen-eval")?.name !== "pelen-eval" ||
+  getSkill("pelen-testing")?.name !== "pelen-testing"
 ) {
   throw new Error("Installed package @pelen/kit/skills smoke failed");
 }
@@ -723,6 +756,30 @@ if (
   trpcEvalJson.result.data[0]?.id !== evalDs.id
 ) {
   throw new Error("Installed package @pelen/kit/rpc/server eval router smoke failed");
+}
+const testingKit = await import("@pelen/kit/testing");
+const testingKitAsk = { messages: [{ role: "user", content: "hi" }] };
+const testingKitRig = testingKit.createTestRouter({
+  providers: [
+    testingKit.scriptedProvider("opencode-go", [testingKit.fail.rateLimited({ retryAfterMs: 30000 }), testingKit.reply.text("go is back")]),
+    testingKit.scriptedProvider("openai", [testingKit.fail.unavailable()]),
+    testingKit.scriptedProvider("anthropic", [testingKit.reply.text("claude"), testingKit.reply.text("claude again")]),
+  ],
+});
+testingKit
+  .expectRoutes(await testingKitRig.router.complete(testingKitAsk))
+  .toHaveAttempted(["opencode-go", "openai", "anthropic"])
+  .toHaveSucceededOn("anthropic");
+testingKitRig.clock.advance(29999);
+testingKit
+  .expectRoutes(await testingKitRig.router.complete(testingKitAsk))
+  .toHaveSkipped("opencode-go", "cooldown")
+  .toHaveSucceededOn("anthropic");
+testingKitRig.clock.advance(1);
+testingKit.expectRoutes(await testingKitRig.router.complete(testingKitAsk)).toHaveSucceededOn("opencode-go");
+testingKitRig.verify();
+if (testingKit.TEST_EPOCH_MS !== 1767225600000) {
+  throw new Error("Installed package @pelen/kit/testing smoke failed");
 }
 `;
 
@@ -1098,6 +1155,25 @@ void sysSnapCheck;
 void zTool;
 void trpcFetch;
 void trpcHono;
+import {
+  createTestRouter,
+  expectRoutes,
+  fail as testingFail,
+  reply as testingReply,
+  scriptedProvider,
+  testClock,
+  type CallTrace,
+  type ScriptedProvider,
+  type TestRouter,
+} from "@pelen/kit/testing";
+const typedTestRouter: TestRouter = createTestRouter({
+  clock: testClock(),
+  providers: [scriptedProvider("openai", [testingFail.rateLimited(), testingReply.text("ok")])],
+});
+const typedScripted: ScriptedProvider = typedTestRouter.provider("openai");
+const typedTrace: CallTrace = expectRoutes([]).trace;
+void typedScripted;
+void typedTrace;
 `;
 
 const REACT_COMPONENT_SOURCE = `import type { ReactElement } from "react";
@@ -1405,10 +1481,11 @@ if (!formatGib(1024 ** 3).includes("1.0") || !formatBytesPerSec(1024 ** 2).inclu
   throw new Error("Bare consumer: @pelen/kit/system formatters failed");
 }
 if (
-  PELEN_SKILLS.length !== 6 ||
-  listSkills().length !== 6 ||
+  PELEN_SKILLS.length !== 7 ||
+  listSkills().length !== 7 ||
   getSkill("pelen")?.name !== "pelen" ||
-  getSkill("pelen-eval")?.name !== "pelen-eval"
+  getSkill("pelen-eval")?.name !== "pelen-eval" ||
+  getSkill("pelen-testing")?.name !== "pelen-testing"
 ) {
   throw new Error("Bare consumer: @pelen/kit/skills check failed");
 }
@@ -1526,6 +1603,16 @@ if (
   bareCopilot.tools.length < 5
 ) {
   throw new Error("Bare consumer: @pelen/kit/eval/server smoke failed");
+}
+const bareTesting = await import("@pelen/kit/testing");
+const bareTestRig = bareTesting.createTestRouter({
+  providers: [bareTesting.scriptedProvider("p", [bareTesting.fail.timeout()]), bareTesting.scriptedProvider("q", [bareTesting.reply.text("ok")])],
+});
+const bareTestCompletion = await bareTestRig.router.complete({ messages: [{ role: "user", content: "hi" }] });
+bareTesting.expectRoutes(bareTestCompletion).toHaveFailedWith("p", "timeout").toHaveSucceededOn("q");
+bareTestRig.verify();
+if (bareTestCompletion.text !== "ok") {
+  throw new Error("Bare consumer: @pelen/kit/testing smoke failed");
 }
 `;
 
@@ -1832,6 +1919,7 @@ async function verifySiteBuild() {
     "site/dist/404.html",
     "site/dist/getting-started.html",
     "site/dist/eval.html",
+    "site/dist/testing.html",
     "site/dist/components/chat-sidebar.html",
     "site/dist/components/eval-lab.html",
     "site/dist/components.html",

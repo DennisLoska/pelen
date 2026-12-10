@@ -5,7 +5,6 @@ import {
   createSystemHandler,
   createSystemSSEHandler,
   createSystemSampler,
-  type SystemProbe,
 } from "../../src/system/server/index.js";
 import {
   parseNvidiaSmiCsv,
@@ -17,6 +16,8 @@ import {
   parseLinuxMeminfo,
   parseLinuxProcStat,
 } from "../../src/system/server/linux.js";
+import { testClock } from "../../src/testing/clock.js";
+import { scriptedSystemProbe, systemSnapshot } from "../../src/testing/system.js";
 
 function makeSnapshot(timestamp: number, usagePercent = 25): SystemSnapshot {
   return {
@@ -248,14 +249,14 @@ describe("pelen/system/server parsers", () => {
 
 describe("pelen/system/server GPU probe, native probe privacy, and sampler", () => {
   it("enforces shell: false, 1500ms timeout, 512KB maxBuffer, and 60s ENOENT negative cache", async () => {
-    let nowMs = 1_000_000;
+    const clock = testClock({ start: 1_000_000 });
     const execFileMock = vi
       .fn()
       .mockRejectedValue(Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" }));
 
     const nativeProbe = createNativeSystemProbe({
       execFile: execFileMock as never,
-      now: () => nowMs,
+      now: clock.now,
     });
 
     const first = await nativeProbe.sample({ enableGpu: true, includeHostname: false });
@@ -275,12 +276,12 @@ describe("pelen/system/server GPU probe, native probe privacy, and sampler", () 
     }
 
     // Within 60s negative cache window: should not re-invoke ENOENT binaries
-    nowMs += 30_000;
+    clock.advance(30_000);
     await nativeProbe.sample({ enableGpu: true, includeHostname: false });
     expect(execFileMock.mock.calls.length).toBe(callsAfterFirst);
 
     // After 60s TTL expires: should re-probe
-    nowMs += 31_000;
+    clock.advance(31_000);
     await nativeProbe.sample({ enableGpu: true, includeHostname: false });
     expect(execFileMock.mock.calls.length).toBeGreaterThan(callsAfterFirst);
   });
@@ -325,41 +326,36 @@ describe("pelen/system/server GPU probe, native probe privacy, and sampler", () 
   });
 
   it("coalesces concurrent sampler calls, caches within minIntervalMs, and preserves includeHostname: false default", async () => {
-    let nowMs = 50_000;
-    let calls = 0;
-    const probe: SystemProbe = {
-      sample: vi.fn(async () => {
-        calls += 1;
-        await Promise.resolve();
-        return makeSnapshot(nowMs, calls * 10);
-      }),
-    };
+    const clock = testClock({ start: 50_000 });
+    const probe = scriptedSystemProbe((call) =>
+      systemSnapshot({ timestamp: clock.now(), cpu: { usagePercent: (call.index + 1) * 10 } }),
+    );
 
     const sampler = createSystemSampler({
       probe,
       minIntervalMs: 1000,
-      now: () => nowMs,
+      now: clock.now,
     });
 
     // Concurrent calls coalesce to a single probe execution
     const [a, b] = await Promise.all([sampler.sample(), sampler.sample()]);
-    expect(calls).toBe(1);
+    expect(probe.calls).toEqual([{ index: 0, options: { includeHostname: false, enableGpu: true } }]);
     expect(a.timestamp).toBe(b.timestamp);
-    expect(probe.sample).toHaveBeenCalledWith(
-      expect.objectContaining({ includeHostname: false, enableGpu: true }),
-    );
+    expect(a.timestamp).toBe(50_000);
+    expect(a.cpu.usagePercent).toBe(10);
 
     // Within minIntervalMs window -> serves cached snapshot
-    nowMs += 500;
+    clock.advance(500);
     const cached = await sampler.sample();
-    expect(calls).toBe(1);
+    expect(probe.calls).toHaveLength(1);
     expect(cached.timestamp).toBe(a.timestamp);
 
     // Past minIntervalMs window -> invokes probe again
-    nowMs += 600;
+    clock.advance(600);
     const fresh = await sampler.sample();
-    expect(calls).toBe(2);
-    expect(fresh.timestamp).toBe(nowMs);
+    expect(probe.calls).toHaveLength(2);
+    expect(fresh.timestamp).toBe(clock.now());
+    expect(fresh.cpu.usagePercent).toBe(20);
   });
 });
 

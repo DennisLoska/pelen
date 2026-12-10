@@ -84,7 +84,7 @@ describe("site docs", () => {
 
   it("generates fixed docs routes followed by every component route", () => {
     expect(siteRoutes(components as never)).toEqual([
-      "/", "/getting-started", "/themes", "/icons", "/ai", "/agents", "/chat", "/system", "/eval", "/rpc",
+      "/", "/getting-started", "/themes", "/icons", "/ai", "/agents", "/chat", "/system", "/eval", "/rpc", "/testing",
       "/components", "/skills",
       ...components.map((component) => `/components/${component.slug}`),
     ]);
@@ -138,6 +138,7 @@ describe("site docs", () => {
       "system",
       "eval",
       "rpc",
+      "testing",
       "components",
       "skills",
     ]);

@@ -18,7 +18,7 @@ import { completeStructured } from "../structured/structured.js";
 import type { StructuredCapabilityMemo } from "../structured/structured.js";
 import type { ProviderRateLimits } from "../transports/rate-limits.js";
 import type {
-  AttemptFailure, Completion, CompletionRequest, Cooldown, CooldownStore, ErrorCode, FallbackEvent,
+  AttemptFailure, Clock, Completion, CompletionRequest, Cooldown, CooldownStore, ErrorCode, FallbackEvent,
   ProviderId, RequestOptions, Route, Router, RouterConfig, RouterEvent, RouterHooks, StreamEvent,
   Transport, TransportRequest, Usage,
 } from "../types.js";
@@ -65,35 +65,45 @@ function cooldownReason(code: ErrorCode): code is Cooldown["reason"] {
   return code === "rate_limited" || code === "provider_unavailable" || code === "timeout";
 }
 
-function active(entry: Cooldown | undefined): entry is Cooldown {
-  return entry !== undefined && Number.isFinite(entry.until) && entry.until > Date.now();
+function active(entry: Cooldown | undefined, now: number): entry is Cooldown {
+  return entry !== undefined && Number.isFinite(entry.until) && entry.until > now;
 }
 
-function longer(a: Cooldown | undefined, b: Cooldown | undefined): Cooldown | undefined {
-  if (!active(a)) return active(b) ? b : undefined;
-  return active(b) && b.until > a.until ? b : a;
+function longer(a: Cooldown | undefined, b: Cooldown | undefined, now: number): Cooldown | undefined {
+  if (!active(a, now)) return active(b, now) ? b : undefined;
+  return active(b, now) && b.until > a.until ? b : a;
 }
 
-function protectedStore(external: CooldownStore, emit: (event: RouterEvent) => void): CooldownStore {
-  const local = memoryCooldownStore();
+function wellFormed(entry: unknown): entry is Cooldown {
+  return typeof entry === "object" && entry !== null && typeof (entry as { key?: unknown }).key === "string";
+}
+
+function protectedStore(external: CooldownStore, emit: (event: RouterEvent) => void, clock: Clock): CooldownStore {
+  const local = memoryCooldownStore({ now: () => clock.now() });
   return {
     async get(key) {
       let stored: Cooldown | undefined;
       try { stored = await external.get(key); } catch { emit({ type: "cooldown-store-error", operation: "get" }); }
-      return longer(await local.get(key), stored);
+      return longer(await local.get(key), stored, clock.now());
     },
     async set(entry) {
       await local.set(entry);
       try { await external.set(entry); } catch { emit({ type: "cooldown-store-error", operation: "set" }); }
     },
     async list() {
-      const entries = new Map<string, Cooldown>();
+      let stored: readonly Cooldown[] = [];
       try {
-        for (const entry of await external.list()) {
-          if (active(entry)) entries.set(entry.key, longer(entries.get(entry.key), entry)!);
-        }
+        const listed: readonly unknown[] = [...await external.list()];
+        stored = listed.filter(wellFormed);
+        if (stored.length !== listed.length) emit({ type: "cooldown-store-error", operation: "list" });
       } catch { emit({ type: "cooldown-store-error", operation: "list" }); }
-      for (const entry of await local.list()) entries.set(entry.key, longer(entries.get(entry.key), entry)!);
+      const remembered = await local.list();
+      const now = clock.now();
+      const entries = new Map<string, Cooldown>();
+      for (const entry of [...stored, ...remembered]) {
+        const merged = longer(entries.get(entry.key), entry, now);
+        if (merged !== undefined) entries.set(entry.key, merged);
+      }
       return [...entries.values()];
     },
   };
@@ -202,7 +212,7 @@ class RequestRun {
       const duration = Math.min(hint !== undefined && Number.isFinite(hint) && hint >= 0 ? hint : this.config.policy.defaultCooldownMs,
         this.config.policy.maxCooldownMs);
       if (duration > 0) {
-        const cooldown: Cooldown = { key, provider: route.provider, until: Date.now() + duration, reason: normalized.code };
+        const cooldown: Cooldown = { key, provider: route.provider, until: this.config.clock.now() + duration, reason: normalized.code };
         await this.bounded(() => this.cooldowns.set(cooldown));
         this.emit({ type: "cooldown-set", cooldown: safeCooldown(cooldown) });
       }
@@ -227,7 +237,8 @@ class RequestRun {
     const delay = Math.min(policy.retry.baseDelayMs * 2 ** retries, policy.retry.maxDelayMs, this.deadline.remainingMs());
     if (delay > 0) {
       const signal = this.deadline.signal;
-      await this.bounded(() => new Promise<void>(resolve => {
+      const clock = this.config.clock;
+      await this.bounded(() => clock.sleep !== undefined ? clock.sleep(delay, signal) : new Promise<void>(resolve => {
         const done = (): void => {
           clearTimeout(timer);
           signal.removeEventListener("abort", done);
@@ -368,7 +379,7 @@ export function createRouter(input: RouterConfig): Router {
     notify(hooks, (target, payload) => target.onFallback?.(payload), event);
     emit({ type: "fallback", event });
   };
-  const cooldowns = protectedStore(config.cooldowns ?? memoryCooldownStore(), emit);
+  const cooldowns = protectedStore(config.cooldowns ?? memoryCooldownStore({ now: () => config.clock.now() }), emit, config.clock);
   const usageLedger: UsageLedger = config.usage ?? memoryUsageLedger();
   const exposeEmptyUsage = config.usage !== undefined || config.budget !== undefined;
   const effectivePricing: ProviderPricingTable =
@@ -433,7 +444,7 @@ export function createRouter(input: RouterConfig): Router {
         outputTokens,
         ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
         estimatedCostUsd,
-        timestamp: Date.now(),
+        timestamp: config.clock.now(),
       });
     } catch {
       // Usage ledger failures must never disrupt completions or streams.
@@ -505,6 +516,7 @@ export function createRouter(input: RouterConfig): Router {
           ...(config.budget !== undefined ? { budget: config.budget } : {}),
           exposeEmptyUsage,
           rateLimits: rateLimitsByProvider,
+          now: () => config.clock.now(),
         },
       );
     },
