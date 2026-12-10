@@ -58,27 +58,3 @@ export declare function resolveRuntimeSelection(
   flags: RuntimeFlags,
   isAvailable: (runtime: RuntimeName) => boolean,
 ): RuntimeSelection;
-
-/**
- * Decides what `verify-package` does with a selected Runtime: run its consumer,
- * or (only when the Runtime is not required) report it as not implemented yet.
- * A selected Runtime under `--require-runtimes` (explicit or implied by `--bun`)
- * must have a consumer, so a missing one can never pass silently.
- *
- * @param runtime - A Runtime from {@link RuntimeSelection.selected}.
- * @param hasConsumer - Whether `verify-package` registered a consumer for `runtime`.
- * @param flags - Output of {@link parseRuntimeFlags}.
- * @returns `"run"` when the consumer exists; `"unimplemented"` when it is missing and not required.
- * @throws {Error} When the consumer is missing and `--require-runtimes` is set.
- * @example
- * ```ts
- * import { checkRuntimeConsumer, parseRuntimeFlags } from "./runtime-flags.mjs";
- * checkRuntimeConsumer("deno", false, parseRuntimeFlags([])); // => "unimplemented"
- * checkRuntimeConsumer("bun", true, parseRuntimeFlags(["--bun"])); // => "run"
- * ```
- */
-export declare function checkRuntimeConsumer(
-  runtime: RuntimeName,
-  hasConsumer: boolean,
-  flags: RuntimeFlags,
-): "run" | "unimplemented";

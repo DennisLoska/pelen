@@ -8,8 +8,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 import { ENTRY_POINTS, distEntryFile, hostImportGuard } from "./lib/entry-points.mjs";
 import { resolveExportTarget, walkImportGraph } from "./lib/import-graph.mjs";
-import { checkRuntimeConsumer, parseRuntimeFlags, resolveRuntimeSelection } from "./lib/runtime-flags.mjs";
-import { verifyBunConsumer, verifyEdgeConsumer } from "./lib/runtime-consumers.mjs";
+import { parseRuntimeFlags, resolveRuntimeSelection } from "./lib/runtime-flags.mjs";
+import { verifyBunConsumer, verifyDenoConsumer, verifyEdgeConsumer } from "./lib/runtime-consumers.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, "..");
@@ -2040,13 +2040,13 @@ async function verifySiteBuild() {
 const runtimeConsumerDeps = { repoRoot, runNpm, runCommand, extractModuleSpecifiers };
 
 /**
- * Dedicated tarball consumer per selected Runtime, keyed by `RuntimeName`
- * (`(consumerDir, tarballPath, pkg) => Promise<void>`); filled by the Bun,
- * Deno and edge consumer tasks.
+ * Dedicated tarball consumer per Runtime, keyed by `RuntimeName` (one entry
+ * for every name in `RUNTIMES`): `(consumerDir, tarballPath, pkg) => Promise<void>`.
  */
 const RUNTIME_CONSUMERS = {
   edge: (consumerDir, tarballPath, pkg) => verifyEdgeConsumer(consumerDir, tarballPath, pkg, runtimeConsumerDeps),
   bun: (consumerDir, tarballPath, pkg) => verifyBunConsumer(consumerDir, tarballPath, pkg, runtimeConsumerDeps),
+  deno: (consumerDir, tarballPath, pkg) => verifyDenoConsumer(consumerDir, tarballPath, pkg, runtimeConsumerDeps),
 };
 
 async function main() {
@@ -2154,12 +2154,7 @@ async function main() {
 
     for (const runtime of selection.selected) {
       const verify = RUNTIME_CONSUMERS[runtime];
-      // A missing consumer may only be reported (deno until its consumer lands);
-      // under --require-runtimes it fails instead of passing silently.
-      if (checkRuntimeConsumer(runtime, verify !== undefined, runtimeFlags) === "unimplemented") {
-        console.log(`${runtime} consumer not implemented yet`);
-        continue;
-      }
+      if (verify === undefined) throw new Error(`No Runtime consumer registered for ${runtime}`);
       await verify(await createTempDir(`pelen-verify-${runtime}-`), tarballPath, pkg);
     }
   } finally {

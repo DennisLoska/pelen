@@ -1,5 +1,5 @@
 // Runtime consumers for `verify-package.mjs`: dedicated tarball consumers per
-// Runtime (edge, Bun; Deno next). `verify-package.mjs` owns orchestration and
+// Runtime (edge, Bun, Deno). `verify-package.mjs` owns orchestration and
 // registers these in `RUNTIME_CONSUMERS`; host integration (`runNpm`,
 // `runCommand`, `repoRoot`, the TypeScript specifier extractor) is passed in
 // explicitly so this module stays free of verify-package state.
@@ -23,6 +23,8 @@ export const EDGE_CONDITION_SETS = [
 export const EDGE_RUN_DEADLINE_MS = 60_000;
 /** Deadline for the Bun consumer child process; `spawnSync` kills it (SIGKILL) when exceeded. */
 export const BUN_CONSUMER_TIMEOUT_MS = 120_000;
+/** Deadline for each Deno consumer child process (one per Env Source mode); killed (SIGKILL) when exceeded. */
+export const DENO_CONSUMER_TIMEOUT_MS = 120_000;
 /** Deadline for a Runtime consumer's dependency install (`npm install` / `bun install`); killed (SIGKILL) when exceeded. */
 export const CONSUMER_INSTALL_TIMEOUT_MS = 300_000;
 /** The only globals the edge vm context exposes (Web-standard, Workers-like). */
@@ -421,5 +423,55 @@ export async function verifyBunConsumer(consumerDir, tarballPath, pkg, { repoRoo
     runCommand(bunPath, ["bun-consumer.mjs"], { cwd: consumerDir, env, timeoutMs: BUN_CONSUMER_TIMEOUT_MS });
   } catch (error) {
     throw prefixError("Bun consumer", error);
+  }
+}
+
+/**
+ * Permission flags shared by both Deno consumer runs: network limited to
+ * 127.0.0.1 (the `Deno.serve` round-trip), reads allowed (`node_modules`,
+ * harness files), writes, subprocesses, FFI and system info denied.
+ */
+export const DENO_BASE_FLAGS = [
+  "run",
+  "--no-prompt",
+  "--allow-net=127.0.0.1",
+  "--allow-read",
+  "--deny-write",
+  "--deny-run",
+  "--deny-ffi",
+  "--deny-sys",
+];
+
+/**
+ * Deno Runtime consumer: installs the packed tarball with npm, resolves it
+ * from `node_modules` (`deno.json` `nodeModulesDir: "manual"`) and runs
+ * `deno-consumer.ts` twice under `DENO_BASE_FLAGS`: `--mode=explicit-env` with
+ * `--deny-env` (import-graph walk of every web Entry Point, canary must be
+ * caught, `readEnv` sees nothing, explicit Env Source round-trip through
+ * `Deno.serve`, shared smoke checks), then `--mode=detected-env` with only
+ * `--allow-env=OPENAI_API_KEY` (`readEnv` detects the canary key from
+ * `Deno.env`). Every failure is reported as `Deno consumer: …`.
+ */
+export async function verifyDenoConsumer(consumerDir, tarballPath, pkg, { repoRoot, runNpm, runCommand }) {
+  try {
+    await writeRuntimeConsumerPackage(consumerDir, tarballPath, pkg, "pelen-deno-consumer");
+    runNpm(["install", "--no-audit", "--no-fund"], { cwd: consumerDir, timeoutMs: CONSUMER_INSTALL_TIMEOUT_MS });
+    await writeFile(join(consumerDir, "deno.json"), `${JSON.stringify({ nodeModulesDir: "manual" }, null, 2)}\n`, "utf8");
+    await copyConsumerFiles(repoRoot, consumerDir, ["deno-consumer.ts"]);
+    await writeFile(join(consumerDir, "entries.json"), JSON.stringify(webConsumerSpecifiers()), "utf8");
+    const parentEnv = { ...process.env, DENO_NO_UPDATE_CHECK: "1" };
+    delete parentEnv.OPENAI_API_KEY;
+    runCommand("deno", [...DENO_BASE_FLAGS, "--deny-env", "deno-consumer.ts", "--mode=explicit-env"], {
+      cwd: consumerDir,
+      env: parentEnv,
+      timeoutMs: DENO_CONSUMER_TIMEOUT_MS,
+    });
+    runCommand("deno", [...DENO_BASE_FLAGS, "--allow-env=OPENAI_API_KEY", "deno-consumer.ts", "--mode=detected-env"], {
+      cwd: consumerDir,
+      env: { ...parentEnv, OPENAI_API_KEY: CANARY_KEY },
+      timeoutMs: DENO_CONSUMER_TIMEOUT_MS,
+    });
+  } catch (error) {
+    throw prefixError("Deno consumer", error);
   }
 }

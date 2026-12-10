@@ -37,6 +37,16 @@ export declare const EDGE_RUN_DEADLINE_MS: number;
 export declare const BUN_CONSUMER_TIMEOUT_MS: number;
 
 /**
+ * Deadline (ms) for each Deno consumer child process (one per Env Source mode); it is killed (SIGKILL) when exceeded.
+ *
+ * @example
+ * ```ts
+ * runCommand("deno", [...DENO_BASE_FLAGS, "--deny-env", "deno-consumer.ts"], { timeoutMs: DENO_CONSUMER_TIMEOUT_MS });
+ * ```
+ */
+export declare const DENO_CONSUMER_TIMEOUT_MS: number;
+
+/**
  * Deadline (ms) for a Runtime consumer's dependency install (`npm install` / `bun install`); killed (SIGKILL) when exceeded.
  *
  * @example
@@ -396,3 +406,37 @@ export declare function verifyBunConsumer(
   deps: Pick<RuntimeConsumerDeps, "repoRoot" | "runCommand">,
 ): Promise<void>;
 
+/**
+ * `deno run` permission flags shared by both Deno consumer runs: network limited to 127.0.0.1, reads allowed,
+ * writes, subprocesses, FFI and system info denied (env permissions are added per mode).
+ *
+ * @example
+ * ```ts
+ * runCommand("deno", [...DENO_BASE_FLAGS, "--allow-env=OPENAI_API_KEY", "deno-consumer.ts", "--mode=detected-env"]);
+ * ```
+ */
+export declare const DENO_BASE_FLAGS: readonly string[];
+
+/**
+ * Deno Runtime consumer: `npm install` of the tarball, `deno.json` with `nodeModulesDir: "manual"`, then
+ * `deno-consumer.ts` twice: `--mode=explicit-env` under `--deny-env` (import-graph walk, canary, `readEnv` sees
+ * nothing, explicit Env Source `Deno.serve` round-trip, shared smoke checks) and `--mode=detected-env` under
+ * `--allow-env=OPENAI_API_KEY` (`readEnv` detects the key; the router reads it itself).
+ *
+ * @param consumerDir - The consumer's temporary directory.
+ * @param tarballPath - Absolute path of the packed tarball.
+ * @param pkg - The repository `package.json`.
+ * @param deps - Host integration from `verify-package.mjs`.
+ * @returns Resolves when both modes passed.
+ * @throws {Error} `Deno consumer: …` on any failure, including install or run timeouts.
+ * @example
+ * ```ts
+ * await verifyDenoConsumer(dir, tarballPath, pkg, { repoRoot, runNpm, runCommand });
+ * ```
+ */
+export declare function verifyDenoConsumer(
+  consumerDir: string,
+  tarballPath: string,
+  pkg: ConsumerPackageJson,
+  deps: Pick<RuntimeConsumerDeps, "repoRoot" | "runNpm" | "runCommand">,
+): Promise<void>;

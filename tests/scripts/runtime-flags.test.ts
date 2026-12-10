@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkRuntimeConsumer, parseRuntimeFlags, resolveRuntimeSelection } from "../../scripts/lib/runtime-flags.mjs";
+import { parseRuntimeFlags, resolveRuntimeSelection } from "../../scripts/lib/runtime-flags.mjs";
 
 const available = (names: string[]) => (runtime: string) => runtime === "edge" || names.includes(runtime);
 
@@ -45,21 +45,5 @@ describe("resolveRuntimeSelection", () => {
     expect(() => resolveRuntimeSelection(parseRuntimeFlags(["--runtimes=bun", "--runtime-only"]), available([]))).toThrow(
       "--runtime-only selected no runtime to verify",
     );
-  });
-});
-
-describe("checkRuntimeConsumer", () => {
-  it("runs a registered consumer", () => {
-    expect(checkRuntimeConsumer("bun", true, parseRuntimeFlags(["--bun"]))).toBe("run");
-    expect(checkRuntimeConsumer("edge", true, parseRuntimeFlags([]))).toBe("run");
-  });
-  it("reports a missing consumer as not implemented only when the runtime is not required", () => {
-    expect(checkRuntimeConsumer("deno", false, parseRuntimeFlags([]))).toBe("unimplemented");
-    expect(checkRuntimeConsumer("deno", false, parseRuntimeFlags(["--runtimes=deno", "--runtime-only"]))).toBe("unimplemented");
-  });
-  it("fails a required runtime whose consumer is missing instead of passing silently", () => {
-    const message = "deno runtime required by --require-runtimes but its consumer is not implemented yet";
-    expect(() => checkRuntimeConsumer("deno", false, parseRuntimeFlags(["--runtimes=deno", "--require-runtimes"]))).toThrow(message);
-    expect(() => checkRuntimeConsumer("deno", false, parseRuntimeFlags(["--require-runtimes"]))).toThrow(message);
   });
 });
