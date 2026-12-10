@@ -661,14 +661,13 @@ describe("security and redaction regressions", () => {
     // Node is the authoritative zero-credential-read check: syncBuiltinESMExports rebinds named
     // ESM imports there, so the control must be intercepted and the read assertion is never vacuous.
     if (runtime === "node") expect(parsed.readControlIntercepted).toBe(true);
-    if (parsed.readControlIntercepted) {
-      expect(parsed.nonModuleReads).toEqual([]);
-    } else {
-      // Bun/Deno do not rebind named `node:fs` imports after patching, so an unrecorded read proves
-      // nothing here; the read assertion is skipped for this Runtime (fetch trap above still runs).
-      await ctx.annotate(`zero-credential-read check skipped on ${runtime}: fs interceptors cannot observe named imports`);
+    // Bun/Deno do not rebind named `node:fs` imports after patching, so a missed control read proves
+    // nothing off Node; any read that is still recorded is a violation on every Runtime.
+    if (!parsed.readControlIntercepted) {
+      await ctx.annotate(`zero-credential-read control unobserved on ${runtime}: fs interceptors cannot observe named imports`);
     }
-  });
+    expect(parsed.nonModuleReads).toEqual([]);
+  }, 40_000);
 
   it("honors custom fetch for every built-in provider HTTP operation (complete, stream, listModels, probe)", async () => {
     const globalFetchSpy = vi
