@@ -55,6 +55,7 @@ describe("public package API", () => {
         "RoutesExhaustedError",
         "PELEN_VERSION",
         "PELEN_USER_AGENT",
+        "readEnv",
         "anthropic",
         "openai",
         "opencodeGo",

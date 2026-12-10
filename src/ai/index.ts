@@ -36,6 +36,8 @@ export type {
 } from "./usage/index.js";
 export { PelenError, ModelNotAllowedError, RoutesExhaustedError } from "./errors.js";
 export type { PelenErrorOptions } from "./errors.js";
+export { readEnv } from "./env.js";
+export type { CredentialSource, CredentialSourceContext, EnvSource } from "./env.js";
 export {
   defineTool,
   isDefinedTool,

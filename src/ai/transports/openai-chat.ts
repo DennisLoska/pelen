@@ -29,6 +29,7 @@ import {
   PelenError,
   markNonResponseFormatCapabilityError,
 } from "../errors.js";
+import { withProcessEnvMasked } from "../env.js";
 import { createToolCallAssembler } from "../streams/assemble-tools.js";
 import { createReasoningFilter } from "../streams/reasoning.js";
 import type {
@@ -604,33 +605,8 @@ class IsolatedOpenAI extends OpenAI {
 }
 
 function createIsolatedOpenAIClient(options: ClientOptions, apiKey: string): OpenAI {
-  const env = typeof process !== "undefined" ? process.env : undefined;
-  const previousCustomHeaders =
-    env !== undefined && Object.hasOwn(env, "OPENAI_CUSTOM_HEADERS")
-      ? env.OPENAI_CUSTOM_HEADERS
-      : undefined;
-  let masked = false;
-
-  if (env !== undefined && previousCustomHeaders !== undefined) {
-    try {
-      delete env.OPENAI_CUSTOM_HEADERS;
-      masked = true;
-    } catch {
-      // Fall through to IsolatedOpenAI's _options.defaultHeaders reset on restricted env objects.
-    }
-  }
-
-  try {
-    return new IsolatedOpenAI(options, apiKey);
-  } finally {
-    if (masked && env !== undefined) {
-      try {
-        env.OPENAI_CUSTOM_HEADERS = previousCustomHeaders;
-      } catch {
-        // Ignore restore errors on restricted env objects.
-      }
-    }
-  }
+  // IsolatedOpenAI also resets _options.defaultHeaders when masking is impossible.
+  return withProcessEnvMasked("OPENAI_CUSTOM_HEADERS", () => new IsolatedOpenAI(options, apiKey));
 }
 
 export class OpenAIChatTransport implements Transport {

@@ -171,7 +171,6 @@ const KNOWN_VIOLATIONS: readonly string[] = [
   "src/ai/providers/credentials.ts builtin node:path", // T5
   "src/ai/providers/credentials.ts global process", // T5
   "src/ai/router/router.ts builtin node:crypto", // T4
-  "src/ai/transports/openai-chat.ts global process", // T3
   "src/eval/server/engine.ts builtin node:crypto", // T6
   "src/eval/server/http.ts global Buffer", // T6
   "src/eval/server/stores/file.ts builtin node:crypto", // T7
