@@ -155,6 +155,18 @@ const REQUIRED_GLOSSARY_TERMS = [
   "Eval Engine",
   "Eval Handler",
   "Eval Lab",
+  "Known Model",
+  "Model Lifecycle",
+  "Current Model ID",
+  "Docs Corpus",
+  "Docs Drift Gate",
+  "Docs Finding",
+  "Snippet Check",
+  "Snippet Chain",
+  "Fence Directive",
+  "Docs Claim",
+  "Docs Baseline",
+  "Docs Drift Report",
 ] as const;
 
 describe("packaged skills", () => {
@@ -378,5 +390,19 @@ describe("packaged skills", () => {
     for (const [label, content] of invalidCases) {
       expect(() => parseAndValidateSkill("pelen", "skills/pelen/SKILL.md", content), label).toThrow();
     }
+  });
+
+  it("records docs/code sync in AGENTS.md and ADR 0014", () => {
+    const agents = readFileSync(resolve(repoRoot, "AGENTS.md"), "utf8");
+    expect(agents).toContain("npm run docs:check");
+    expect(agents).toMatch(/enforced by `npm run docs:check` \(ADR 0014\)/);
+    expect(agents).toMatch(/^7\. \*\*Known Model IDs in docs\.\*\*/m);
+    const adr = readFileSync(resolve(repoRoot, "docs/adr/0014-docs-code-sync-gates-and-known-models.md"), "utf8");
+    expect(adr).toMatch(/^# ADR-0014: /m);
+    expect(adr).toContain("**Status:** accepted");
+    const glossary = readFileSync(resolve(repoRoot, "GLOSSARY.md"), "utf8");
+    const catalog = glossary.slice(glossary.indexOf("### Catalog"), glossary.indexOf("\n### ", glossary.indexOf("### Catalog") + 5));
+    expect(catalog).toContain("Registry");
+    expect(catalog).toContain("Known Model");
   });
 });

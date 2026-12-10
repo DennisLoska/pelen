@@ -14,7 +14,7 @@ _Considered_: Vendor, backend, endpoint.
 
 ### Model
 
-A provider-addressable language model identified by its model ID.
+A provider-addressable language model identified by its model ID. See Known Model for the static lifecycle table pelen ships for documented model IDs.
 
 _Considered_: Engine, deployment.
 
@@ -108,9 +108,27 @@ _Considered_: Feature flag, model trait.
 
 ### Catalog
 
-A collection of known models with their provider identity, allowlist eligibility, and optional capabilities.
+A collection of known models with their provider identity, allowlist eligibility, and optional capabilities. Distinct from Known Models, the static lifecycle table shipped in `KNOWN_MODELS`.
 
 _Considered_: Registry, inventory.
+
+### Known Model
+
+A provider model ID that pelen ships static lifecycle metadata for in `KNOWN_MODELS` (`@pelen/kit/ai`).
+
+_Considered_: Model Registry, model list.
+
+### Model Lifecycle
+
+A Known Model's status: `current`, `deprecated` (still served, with a replacement and possibly `retiresOn`), or `retired`.
+
+_Considered_: Model status.
+
+### Current Model ID
+
+A Known Model ID whose Model Lifecycle is `current`; the only IDs editors suggest through `ModelId<P>`.
+
+_Considered_: Recommended model, latest model.
 
 ### Structured Output
 
@@ -556,3 +574,57 @@ _Considered_: Eval endpoint, eval HTTP controller, eval API handler.
 The reactive SolidJS evaluation workspace (`<EvalLab>` and its `createEvalLab` state controller in `@pelen/kit/ui`) connecting to an Eval Client across Overview, Datasets, Scorers, Runs, and Compare tabs. It coordinates dataset and scorer curation, live Eval Run streaming, multimodal Eval Artifact inspection, Human Review annotation, and Eval Baseline comparison.
 
 _Considered_: Evaluation workbench, eval studio, eval console.
+
+### Docs Corpus
+
+Every document `npm run docs:check` reads, loaded by pluggable corpus providers (site pages, `components.json`, skills, README, GLOSSARY, AGENTS, code strings, generated references).
+
+_Considered_: Docs set.
+
+### Docs Drift Gate
+
+One pure check in `npm run docs:check` (snippets, model-ids, entry-points, claims, exports-documented, coverage, generated, site-live) that returns Docs Findings.
+
+_Considered_: Docs check, lint rule.
+
+### Docs Finding
+
+A Docs Drift Gate result with severity, code, `file:line`, message, and a concrete fix.
+
+_Considered_: Violation, error.
+
+### Snippet Check
+
+Type-checking every ts/tsx/js/jsx fence and `components.json` usage against the built public types.
+
+_Considered_: Doctest, twoslash.
+
+### Snippet Chain
+
+A fence plus the `continue` fences that follow it, compiled as one module.
+
+_Considered_: Page module, merged snippets.
+
+### Fence Directive
+
+An info-string attribute after the fence language (`continue`, `no-check: <reason>`) that controls Snippet Check.
+
+_Considered_: Fence attribute, meta string.
+
+### Docs Claim
+
+A numeric statement in prose (such as a count of Entry Points) that is checked against a value derived from code.
+
+_Considered_: Doc assertion.
+
+### Docs Baseline
+
+The shrink-only list of known documentation debt (undocumented exports, unlisted UI components) in `scripts/lib/docs-sync/baseline.json`.
+
+_Considered_: Allowlist, ignore list.
+
+### Docs Drift Report
+
+The weekly drift workflow's deduplicated `docs-drift` issue for drift found on `main` or on the live pelen.dev.
+
+_Considered_: Drift ticket.

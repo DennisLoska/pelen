@@ -37,7 +37,8 @@
 3. **Database-agnostic seams.** Never couple `pelen` to SQLite, Postgres, Drizzle, or any ORM. Persistence and host integration sit behind clean interfaces (`CooldownStore`, `ChatSessionStore`, `UsageLedger`, `SystemProbe`, `EvalStore`, and AI override callbacks) with in-memory/file/native defaults.
 4. **Zero secret leaks.** API keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, OpenCode Go credentials) are read strictly from environment variables on the server at runtime. Never commit keys, never embed keys in `site/` or `demo/` client bundles, and never forward raw provider error bodies to chat clients.
 5. **Public-specifier dogfooding.** `site/` (Cloudflare Pages docs at `pelen.dev`) and `demo/` (local evaluation baseline with its own `demo/package.json`) import only public `@pelen/kit/*` specifiers, never `../src/*`.
-6. **Keep `skills/` and `GLOSSARY.md` synchronized.** Whenever public Entry Points, theme tokens, chat events, or UI components change, update `skills/` (so `@pelen/kit/skills` and docs downloads stay accurate) and `GLOSSARY.md`.
+6. **Keep `skills/` and `GLOSSARY.md` synchronized.** Whenever public Entry Points, theme tokens, chat events, or UI components change, update `skills/` (so `@pelen/kit/skills` and docs downloads stay accurate) and `GLOSSARY.md`. This is enforced by `npm run docs:check` (ADR 0014): new Entry Points, Chat Events, theme tokens and UI components fail CI until `skills/`, the site and `GLOSSARY.md` cover them.
+7. **Known Model IDs in docs.** Model IDs in `site/`, `skills/`, `README.md`, `src/ui` strings and `demo/` must be current `KNOWN_MODELS` IDs (`src/ai/models.ts`); update a lifecycle there when a vendor deprecates or retires a model, and every doc snippet must type-check or carry `no-check: <reason>`.
 
 ## Deploy & Release
 
@@ -63,3 +64,4 @@ Hard rules:
 - `npm run site:build` — Build the Cloudflare Pages docs site for `pelen.dev` (including `llms.txt`, `llms-full.txt`, and skill downloads)
 - `npm run site:deploy` — Build and deploy `site/dist` to Cloudflare Pages via Wrangler CLI. Defaults to a preview of the current branch (`--branch`, `--dry-run`, `--skip-build`; never `main` implicitly); `--production` requires a clean `main` matching `origin/main` (`--force` bypasses with a warning)
 - `npm run demo` — Run the local evaluation baseline (`demo/` with its own `demo/package.json`)
+- `npm run docs:check`: Docs↔code sync gates (snippets, model IDs, Entry Points, numeric claims, exported-API docs, rule-6 coverage, generated artifacts); run `npm run build` first. `--live` also compares pelen.dev, `--prune-baseline` shrinks the Docs Baseline (ADR 0014)
