@@ -12,9 +12,14 @@ import { scriptedProvider } from "../../src/testing/provider.js";
 import { createTestRouter } from "../../src/testing/rig.js";
 import { testSessionStore } from "../../src/testing/stores.js";
 
-setFlagsFromString("--expose-gc");
-/** Forces a full garbage collection (the flaky CI abort hang was GC-dependent). */
-const collectGarbage = runInNewContext("gc") as () => void;
+/** Forces a full garbage collection (the flaky CI abort hang was GC-dependent); Bun has no V8 `gc`, so use `Bun.gc`. */
+const bun = (globalThis as { Bun?: { gc(force: boolean): void } }).Bun;
+const collectGarbage: () => void = bun
+  ? () => bun.gc(true)
+  : (() => {
+      setFlagsFromString("--expose-gc");
+      return runInNewContext("gc") as () => void;
+    })();
 
 /** Fails fast instead of hitting the 5s test timeout when a turn never settles. */
 function within<T>(promise: Promise<T>, ms = 2_000): Promise<T> {
