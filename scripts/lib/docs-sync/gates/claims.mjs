@@ -7,7 +7,8 @@ import { collectIgnores } from "../ignores.mjs";
  * Docs Drift Gate `claims`: numeric Docs Claims in prose (e.g. "13 Entry Points", "64+ components")
  * must equal (`exact`) or not exceed (`atLeast`) a value derived from code. A claim's value is
  * computed lazily, only when some text matches its pattern; a `required` claim whose pattern
- * matches nothing is reported as dead.
+ * matches nothing is reported as dead. Besides the prose of the Docs Corpus, the gate reads the
+ * configured claim files (`claimFiles`) as plain text; a missing claim file is an error.
  * @type {import("../index.d.mts").Gate}
  */
 export const claimsGate = {
@@ -18,6 +19,23 @@ export const claimsGate = {
     const docs = [];
     for (const doc of await ctx.corpus()) {
       if (doc.kind === "source") continue;
+      const { ignored, findings: ignoreFindings } = collectIgnores(doc, "claims");
+      findings.push(...ignoreFindings);
+      docs.push({ doc, ignored, lines: doc.text.split(/\r?\n/) });
+    }
+    for (const path of ctx.config.claimFiles) {
+      if (!ctx.fs.exists(path)) {
+        findings.push({
+          gate: "claims",
+          severity: "error",
+          code: "CLAIM_FILE_MISSING",
+          file: path,
+          message: `The claim file ${path} does not exist, so its numeric claims are not checked.`,
+          fix: "restore the file, or update claimFiles in scripts/lib/docs-sync/config.mjs.",
+        });
+        continue;
+      }
+      const doc = { path, kind: /** @type {const} */ ("source"), text: ctx.fs.read(path) };
       const { ignored, findings: ignoreFindings } = collectIgnores(doc, "claims");
       findings.push(...ignoreFindings);
       docs.push({ doc, ignored, lines: doc.text.split(/\r?\n/) });

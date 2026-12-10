@@ -113,6 +113,23 @@ describe("snippets gate", { timeout: 30_000 }, () => {
     expect(out.map((f) => f.code)).toContain("SNIPPET_SUPPRESSED");
   });
 
+  it.each([
+    ["/*\n@ts-ignore */", 3],
+    ["/*\n@ts-expect-error */", 3],
+    ["/*\n  @ts-nocheck\n*/", 3],
+    ["const a = 1; /* @ts-ignore */", 2],
+  ])("flags a suppression on a bare block-comment line %j", async (comment, line) => {
+    const out = await snippets({ "docs/a.md": md(["```ts", ...comment.split("\n"), 'const n: number = "x";', "```"]) });
+    expect(out.filter((f) => f.code === "SNIPPET_SUPPRESSED").map((f) => f.line)).toEqual([line]);
+  });
+
+  it("does not flag suppression text in strings or mid-sentence comments", async () => {
+    const out = await snippets({
+      "docs/a.md": md(["```ts", 'export const tip = "// @ts-ignore hides errors";', "export const t = `/* @ts-nocheck */`;", "// never write @ts-ignore here", "```"]),
+    });
+    expect(out).toEqual([]);
+  });
+
   it("does not flag suppression comment forms inside a reasoned no-check fence", async () => {
     expect(
       await snippets({
@@ -173,6 +190,26 @@ describe("parseFenceInfo / buildSnippetChains", () => {
         parseFenceInfo(info).problems.map((p) => p.code),
         `expected parseFenceInfo(${JSON.stringify(info)}) to report a problem`,
       ).toContain("FENCE_UNKNOWN_ATTR");
+    }
+  });
+
+  it("reports React language ids, colon suffixes and hyphenated ts-/js- info strings as lookalikes", () => {
+    for (const info of [
+      "typescriptreact",
+      "javascriptreact",
+      "TypeScriptReact",
+      "ts:app.ts",
+      "tsx:title=x",
+      "js:index.js",
+      "ts-nocheck",
+      "ts-ignore",
+      "tsx-ignore",
+      "js-nocheck",
+    ]) {
+      expect(
+        parseFenceInfo(info).problems.map((p) => p.code),
+        `expected parseFenceInfo(${JSON.stringify(info)}) to report a problem`,
+      ).toEqual(["FENCE_UNKNOWN_ATTR"]);
     }
   });
 

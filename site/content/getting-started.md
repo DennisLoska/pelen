@@ -83,7 +83,7 @@ import { initTheme } from "@pelen/kit/themes";
 import { render } from "solid-js/web";
 import "./styles.css";
 
-// Your root component, e.g. `import { App } from "./app";` (see "Your first screen" below).
+// Replace this declare with: import { App } from "./app"; (see "Your first screen" below).
 declare function App(): import("solid-js").JSX.Element;
 
 initTheme();

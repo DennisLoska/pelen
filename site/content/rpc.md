@@ -70,6 +70,7 @@ export const handleTrpc = createPelenFetchHandler({
 
 `createPelenClient` automatically splits traffic between `httpBatchStreamLink` (for streaming procedures such as `chat.send`, `system.stream`, and `eval.stream`) and `httpBatchLink` (for standard queries and mutations):
 
+<!-- `ts continue`: docs:check compiles this block together with the server block above, so AppRouter is in scope without the import. -->
 ```ts continue
 import {
   createPelenClient,
@@ -80,7 +81,6 @@ import {
 } from "@pelen/kit/rpc";
 
 // In your client module, import the router type: import type { AppRouter } from "../server/router";
-// (This page's docs check compiles both blocks as one module, so AppRouter is already in scope here.)
 
 export const trpc = createPelenClient<AppRouter>({
   url: "/api/trpc",

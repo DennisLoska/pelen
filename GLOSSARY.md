@@ -619,7 +619,7 @@ _Considered_: Doc assertion.
 
 ### Docs Baseline
 
-The shrink-only list of known documentation debt (undocumented exports, unlisted UI components) in `scripts/lib/docs-sync/baseline.json`.
+The list of known documentation debt (undocumented exports, unlisted UI components) in `scripts/lib/docs-sync/baseline.json`. The tool only prunes it (`--prune-baseline`); additions are deliberate hand edits justified in the PR.
 
 _Considered_: Allowlist, ignore list.
 

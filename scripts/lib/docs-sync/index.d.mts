@@ -96,7 +96,7 @@ export interface ApiModel {
   unionLiterals(specifier: string, typeName: string, property: string): Promise<readonly string[]>;
 }
 
-/** Shrink-only Docs Baseline of known, accepted gaps. */
+/** Docs Baseline of known, accepted gaps. The tool only prunes it; additions are deliberate hand edits justified in the PR. */
 export interface DocsBaseline { version: 1; "exports-documented": Record<string, string[]>; "ui-components": string[]; }
 
 /** Structural view of a Known Model entry. */
@@ -156,6 +156,8 @@ export interface DocsSyncConfig {
   modelIds: { exclude: readonly string[]; tablePath: string; registry(ctx: DocsSyncContext): Promise<KnownModelsRegistry> };
   entryPointSites: readonly EntryPointSite[];
   claims: readonly ClaimConfig[];
+  /** Repo files outside the Docs Corpus whose text the claims gate also checks (site source, HTML, generator scripts); each must exist. */
+  claimFiles: readonly string[];
   exports: { enforceTypes: boolean };
   coverage: readonly CoverageRule[];
   uiComponents: { specifier: string; componentsJson: string; skill: string };

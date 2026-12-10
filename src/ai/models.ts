@@ -342,6 +342,7 @@ const BY_KEY = new Map<string, KnownModel>(ALL.map((model) => [`${model.provider
  * @param provider - Provider kind, e.g. `"openai"`. Unknown providers return `undefined`.
  * @param id - Model ID, optionally prefixed with `"<provider>/"`.
  * @returns The entry with `provider` and `id`, or `undefined` when pelen does not know the ID.
+ * @throws Never: unknown providers and IDs return `undefined`.
  * @example
  * ```ts
  * import { getKnownModel } from "@pelen/kit/ai";
@@ -361,6 +362,7 @@ export function getKnownModel(provider: string, id: string): KnownModel | undefi
  *
  * @param id - Model ID, optionally prefixed with a Known Model provider.
  * @returns Matching entries in provider order (`openai`, `anthropic`, `opencode-go`); empty when unknown.
+ * @throws Never: an unknown ID returns an empty array.
  * @example
  * ```ts
  * import { findKnownModels } from "@pelen/kit/ai";
@@ -380,6 +382,7 @@ export function findKnownModels(id: string): readonly KnownModel[] {
  * @param provider - Provider kind.
  * @param id - Model ID to test.
  * @returns `true` when the ID is listed for `provider` with `lifecycle: "current"`; narrows `id`.
+ * @throws Never: unknown providers and IDs return `false`.
  * @example
  * ```ts
  * import { isCurrentModelId } from "@pelen/kit/ai";
@@ -394,10 +397,11 @@ export function isCurrentModelId<P extends KnownModelProvider>(provider: P, id: 
 /**
  * Lists Known Models in table order, optionally filtered.
  *
- * @param filter - Optional filter.
+ * @param filter - Optional filter; omit it (default `{}`) to list every Known Model.
  * @param filter.provider - Only this provider's table. Default: all providers.
  * @param filter.lifecycle - One lifecycle or a list of lifecycles. Default: every lifecycle.
  * @returns A frozen array of entries.
+ * @throws Never: a filter that matches nothing returns an empty array.
  * @example
  * ```ts
  * import { listKnownModels } from "@pelen/kit/ai";
@@ -406,7 +410,12 @@ export function isCurrentModelId<P extends KnownModelProvider>(provider: P, id: 
  * ```
  */
 export function listKnownModels(
-  filter: { provider?: KnownModelProvider; lifecycle?: ModelLifecycle | readonly ModelLifecycle[] } = {},
+  filter: {
+    /** Only this provider's table. @default undefined (all providers) */
+    provider?: KnownModelProvider;
+    /** One lifecycle or a list of lifecycles. @default undefined (every lifecycle) */
+    lifecycle?: ModelLifecycle | readonly ModelLifecycle[];
+  } = {},
 ): readonly KnownModel[] {
   const lifecycles = filter.lifecycle === undefined ? undefined : typeof filter.lifecycle === "string" ? [filter.lifecycle] : filter.lifecycle;
   return Object.freeze(

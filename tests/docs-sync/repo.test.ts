@@ -16,9 +16,13 @@ const DEFAULT_GATE_IDS = [
   "generated",
 ];
 
+// Pinned so Known Model lifecycle dates (e.g. a retiresOn) cannot turn unrelated PRs red. The
+// `npm run docs:check` CI step keeps the real clock: a stale Known Models table should fail there.
+const NOW = new Date("2026-12-10T00:00:00Z");
+
 describe("docs:check on the real repository", () => {
   it("passes every default Docs Drift Gate", async () => {
-    const report = await runDocsCheck(createRepoContext(process.cwd()));
+    const report = await runDocsCheck(createRepoContext(process.cwd(), { now: NOW }));
     expect(report.gates.map((gate) => gate.id)).toEqual(DEFAULT_GATE_IDS);
     expect(report.gates.filter((gate) => gate.errors > 0).map((gate) => gate.id), formatText(report)).toEqual([]);
     expect(report.summary.errors, formatText(report)).toBe(0);
@@ -26,7 +30,7 @@ describe("docs:check on the real repository", () => {
   }, 60_000);
 
   it("builds Snippet Chains from every documented source", async () => {
-    const ctx = createRepoContext(process.cwd());
+    const ctx = createRepoContext(process.cwd(), { now: NOW });
     const { chains } = buildSnippetChains(await ctx.corpus());
     const from = (predicate: (docPath: string) => boolean) =>
       chains.filter((chain) => predicate(chain.docPath)).length;

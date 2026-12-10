@@ -17,7 +17,7 @@ const check = (files: Record<string, string>, claims: readonly ClaimConfig[] = D
         packageJson: { exports: EXPORTS },
         imports: { themes: { THEME_IDS: Array.from({ length: 18 }, (_, i) => `t${i}`) } },
         api: { exports: async () => [], exportsOf: async () => [], unionLiterals: async () => ["session", "delta"] },
-        config: { claims, corpus },
+        config: { claims, corpus, claimFiles: [] },
         ...extra,
       },
     ),
@@ -65,6 +65,42 @@ describe("claims gate", () => {
     expect(out.map(pick)).toEqual([{ gate: "claims", severity: "error", code: "CLAIM_PATTERN_DEAD", file: "scripts/lib/docs-sync/config.mjs", line: undefined, column: undefined }]);
     expect(out[0]!.message).toContain('Claim "unicorns"');
     expect(await check({ "README.md": WORDING }, [{ ...dead, required: false }])).toEqual([]);
+  });
+
+  it("counts palettes as themes and accepts \"N+ accessible SolidJS components\"", async () => {
+    const text = `${WORDING}All 18 palettes, 18 built-in palettes. 64+ accessible SolidJS components.\n`;
+    expect(await check({ "README.md": text })).toEqual([]);
+    const out = await check({ "README.md": text.replace("18 built-in palettes", "17 built-in palettes").replace("64+ accessible SolidJS", "65+ accessible SolidJS") });
+    expect(out.map((f) => [f.code, f.line, f.fix])).toEqual([
+      ["CLAIM_MISMATCH", 4, "change the number to 18."],
+      ["CLAIM_MISMATCH", 4, "lower the number to at most 64 or add the missing entries."],
+    ]);
+  });
+
+  it("checks claims in claim files outside the Docs Corpus (site source, HTML, generator scripts)", async () => {
+    const files = {
+      "README.md": WORDING,
+      "site/src/routes/home.tsx": 'const d = "19 built-in palettes (core, Omarchy, editorial)"; const u = "64+ accessible SolidJS components, 3 icons";\n',
+      "site/index.html": '<meta name="description" content="pelen: 17 built-in themes, streaming chat." />\n',
+      "scripts/lib/site-docs.mjs": '  "> kit: router, 20 themes (`@pelen/kit/themes`), chat.",\n',
+    };
+    const claimFiles = ["site/src/routes/home.tsx", "site/index.html", "scripts/lib/site-docs.mjs"];
+    const out = await check(files, DOCS_SYNC_CONFIG.claims, { config: { claims: DOCS_SYNC_CONFIG.claims, corpus, claimFiles } });
+    expect(out.map((f) => [f.code, f.file, f.line, f.fix])).toEqual([
+      ["CLAIM_MISMATCH", "scripts/lib/site-docs.mjs", 1, "change the number to 18."],
+      ["CLAIM_MISMATCH", "site/index.html", 1, "change the number to 18."],
+      ["CLAIM_MISMATCH", "site/src/routes/home.tsx", 1, "change the number to 18."],
+      ["CLAIM_MISMATCH", "site/src/routes/home.tsx", 1, "change the number to 2."],
+    ]);
+  });
+
+  it("reports a missing claim file instead of skipping it", async () => {
+    const out = await check({ "README.md": WORDING }, DOCS_SYNC_CONFIG.claims, { config: { claims: DOCS_SYNC_CONFIG.claims, corpus, claimFiles: ["site/index.html"] } });
+    expect(out.map(pick)).toEqual([{ gate: "claims", severity: "error", code: "CLAIM_FILE_MISSING", file: "site/index.html", line: undefined, column: undefined }]);
+  });
+
+  it("checks the published site's hard-coded claims by default", () => {
+    expect(DOCS_SYNC_CONFIG.claimFiles).toEqual(["site/src/routes/home.tsx", "site/index.html", "scripts/lib/site-docs.mjs"]);
   });
 
   it("does not evaluate a claim's value unless some text matches", async () => {
