@@ -56,7 +56,10 @@ describe("chat handler end to end with @pelen/kit/testing", () => {
     const state = replay(turn.events);
     expect(state.status).toBe("error");
     expect(state.error?.code).toBe("unavailable");
-    expectRoutes(t.trace.last()).toHaveFailedWith("openai", "provider_unavailable").not.toHaveAttempted(["openai", "anthropic"]);
+    expectRoutes(t.trace.last())
+      .toHaveFailedWith("openai", "provider_unavailable")
+      .toHaveAttempted(["openai"])
+      .toHaveAttemptedTimes("openai", 1);
     t.verify();
   });
 
