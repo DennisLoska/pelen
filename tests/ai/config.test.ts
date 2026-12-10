@@ -10,8 +10,6 @@ import {
 import type { NormalizedRouterConfig } from "../../src/ai/config.js";
 import { PelenError } from "../../src/ai/errors.js";
 import type {
-  Cooldown,
-  CooldownStore,
   ModelDefinition,
   ModelMatcher,
   ProviderConfig,
@@ -20,6 +18,7 @@ import type {
   StreamEvent,
   Transport,
 } from "../../src/ai/types.js";
+import { inspectableCooldownStore } from "../../src/testing/stores.js";
 
 async function* emptyStream(): AsyncGenerator<StreamEvent> {
   yield* [] as StreamEvent[];
@@ -34,21 +33,6 @@ const testTransport: Transport = {
   }),
   stream: () => emptyStream(),
 };
-
-function createStore(): CooldownStore {
-  const entries = new Map<string, Cooldown>();
-  return {
-    async get(key) {
-      return entries.get(key);
-    },
-    async set(cooldown) {
-      entries.set(cooldown.key, cooldown);
-    },
-    async list() {
-      return [...entries.values()];
-    },
-  };
-}
 
 const openaiProvider: ProviderConfig = {
   kind: "openai",
@@ -256,7 +240,7 @@ describe("normalizeConfig", () => {
   });
 
   it("merges a partial policy over the defaults and preserves explicit settings", () => {
-    const store = createStore();
+    const store = inspectableCooldownStore();
     const hooks: RouterHooks = { onEvent: () => undefined };
 
     const normalized = normalizeConfig({
@@ -362,7 +346,7 @@ describe("normalizeConfig", () => {
 
 describe("snapshotConfig", () => {
   it("snapshots containers without cloning caller-owned capabilities", () => {
-    const store = createStore();
+    const store = inspectableCooldownStore();
     const hooks: RouterHooks = { onEvent: () => undefined };
     const fetchFn: typeof globalThis.fetch = async () => {
       throw new Error("fetch must not be called during snapshotting");
