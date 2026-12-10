@@ -28,6 +28,7 @@ type Area =
   | "rpc/server"
   | "ui"
   | "skills"
+  | "testing"
   | "root";
 const areaOf = (path: string): Area => {
   const rel = relative(resolve(root, "src"), path).replaceAll("\\", "/");
@@ -123,6 +124,7 @@ const bareAllowed: Record<Area, (name: string, typeOnly: boolean) => boolean> = 
     name.startsWith("node:"),
   ui: (name) => ["solid-js", "solid-js/web", "solid-js/store", "@kobalte/core", "clsx", "tailwind-merge", "class-variance-authority"].some((allowed) => name === allowed || (allowed === "@kobalte/core" && name.startsWith(`${allowed}/`))),
   skills: (name) => name.startsWith("node:"),
+  testing: () => false,
   root: () => false,
 };
 const internalAllowed: Record<Area, Area[]> = {
@@ -148,6 +150,7 @@ const internalAllowed: Record<Area, Area[]> = {
   ],
   ui: ["ui", "themes", "chat", "system", "eval"],
   skills: ["skills"],
+  testing: ["testing", "ai", "chat", "chat/server", "system", "system/server", "eval", "eval/server"],
   root: ["ai"],
 };
 
