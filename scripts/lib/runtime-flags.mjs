@@ -51,7 +51,7 @@ export function parseRuntimeFlags(argv) {
  * @returns {RuntimeSelection}
  */
 export function resolveRuntimeSelection(flags, isAvailable) {
-  const requested = flags.runtimes ?? RUNTIMES.filter((runtime) => isAvailable(runtime));
+  const requested = flags.runtimes ?? RUNTIMES;
   /** @type {RuntimeName[]} */
   const selected = [];
   /** @type {RuntimeName[]} */

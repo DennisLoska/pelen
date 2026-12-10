@@ -3,9 +3,9 @@ export type RuntimeName = "bun" | "deno" | "edge";
 
 /** Parsed `verify-package` runtime flags. */
 export interface RuntimeFlags {
-  /** Runtimes named by `--runtimes=` / `--bun`, sorted; `undefined` selects every available Runtime. @default undefined */
+  /** Runtimes named by `--runtimes=` / `--bun`, sorted; `undefined` requests every Runtime (missing binaries are skipped, or fail under `--require-runtimes`). @default undefined */
   readonly runtimes: RuntimeName[] | undefined;
-  /** `--require-runtimes` (implied by `--bun`): a missing Runtime binary fails instead of being skipped. @default false */
+  /** `--require-runtimes` (implied by `--bun`): a missing binary for any requested Runtime (every Runtime when `--runtimes=` is absent) fails instead of being skipped. @default false */
   readonly requireRuntimes: boolean;
   /** `--runtime-only`: skip the Node bare/server/React/Solid/site consumers and verify only selected Runtimes. @default false */
   readonly runtimeOnly: boolean;
@@ -46,12 +46,12 @@ export declare function parseRuntimeFlags(argv: readonly string[]): RuntimeFlags
  * @param flags - Output of {@link parseRuntimeFlags}.
  * @param isAvailable - Reports whether a Runtime can run here (e.g. its binary answers `--version`; `edge` is always available).
  * @returns The selected and skipped Runtimes.
- * @throws {Error} When `--require-runtimes` names a missing Runtime, or `--runtime-only` selects nothing.
+ * @throws {Error} When `--require-runtimes` is set and a requested Runtime is missing, or `--runtime-only` selects nothing.
  * @example
  * ```ts
  * import { parseRuntimeFlags, resolveRuntimeSelection } from "./runtime-flags.mjs";
  * resolveRuntimeSelection(parseRuntimeFlags([]), (runtime) => runtime === "edge");
- * // => { selected: ["edge"], skipped: [], runtimeOnly: false }
+ * // => { selected: ["edge"], skipped: ["bun", "deno"], runtimeOnly: false }
  * ```
  */
 export declare function resolveRuntimeSelection(

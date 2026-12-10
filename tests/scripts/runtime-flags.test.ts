@@ -24,13 +24,22 @@ describe("parseRuntimeFlags", () => {
 
 describe("resolveRuntimeSelection", () => {
   it("selects available runtimes by default and skips missing ones", () => {
-    expect(resolveRuntimeSelection(parseRuntimeFlags([]), available(["bun"]))).toEqual({ selected: ["bun", "edge"], skipped: [], runtimeOnly: false });
+    expect(resolveRuntimeSelection(parseRuntimeFlags([]), available(["bun"]))).toEqual({ selected: ["bun", "edge"], skipped: ["deno"], runtimeOnly: false });
+    expect(resolveRuntimeSelection(parseRuntimeFlags([]), available([]))).toEqual({ selected: ["edge"], skipped: ["bun", "deno"], runtimeOnly: false });
     expect(resolveRuntimeSelection(parseRuntimeFlags(["--runtimes=deno"]), available([]))).toEqual({ selected: [], skipped: ["deno"], runtimeOnly: false });
   });
   it("fails when a required runtime binary is missing", () => {
     expect(() => resolveRuntimeSelection(parseRuntimeFlags(["--runtimes=deno", "--require-runtimes"]), available([]))).toThrow(
       "deno runtime required by --require-runtimes but its binary was not found",
     );
+  });
+  it("fails --require-runtimes without --runtimes= when any default runtime is missing", () => {
+    expect(() => resolveRuntimeSelection(parseRuntimeFlags(["--require-runtimes"]), available(["bun"]))).toThrow(
+      "deno runtime required by --require-runtimes but its binary was not found",
+    );
+    expect(resolveRuntimeSelection(parseRuntimeFlags(["--require-runtimes"]), available(["bun", "deno"]))).toEqual({
+      selected: ["bun", "deno", "edge"], skipped: [], runtimeOnly: false,
+    });
   });
   it("refuses --runtime-only with nothing selected", () => {
     expect(() => resolveRuntimeSelection(parseRuntimeFlags(["--runtimes=bun", "--runtime-only"]), available([]))).toThrow(
