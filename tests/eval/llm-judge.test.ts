@@ -506,6 +506,42 @@ describe("createLlmJudgeScorer", () => {
     expect(failingRouter.calls).toHaveLength(1);
     expect(failingRouter.calls[0]?.outcome).toBe("fail.error");
   });
+
+  it("clamps out-of-range raw router values itself without relying on schema validation", async () => {
+    // Hand-written stub: returns raw values and never calls `schema.validate`,
+    // so only the scorer's own clamping can bring them into [0, 1].
+    const rawScores = [1.6, -0.3];
+    const completeObject = vi.fn(async <T,>(): Promise<StructuredCompletion<T>> => ({
+      value: { score: rawScores.shift(), passed: true, reason: "Raw out-of-range score." } as T,
+      mode: "json_schema",
+      completion: {
+        route: { provider: "openai", model: "gpt-4o" },
+        text: "{}",
+        toolCalls: [],
+        finishReason: "stop",
+      },
+    }));
+    const router: Pick<Router, "completeObject"> = {
+      completeObject: completeObject as Router["completeObject"],
+    };
+
+    const scorer = createLlmJudgeScorer({ router });
+    const spec = makeSpec("llm_judge", {
+      threshold: 0.75,
+      config: { route: { provider: "openai", model: "gpt-4o" } },
+    });
+
+    const high = await scorer(makeCtx(spec));
+    expect(high.score).toBe(1);
+    expect(high.passed).toBe(true);
+
+    const low = await scorer(makeCtx(spec));
+    expect(low.score).toBe(0);
+    expect(low.passed).toBe(false);
+
+    expect(completeObject).toHaveBeenCalledTimes(2);
+    expect(rawScores).toEqual([]);
+  });
 });
 
 describe("createJudgePanelScorer", () => {

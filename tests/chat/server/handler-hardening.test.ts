@@ -372,6 +372,7 @@ describe("createChatHandler already-aborted requests", () => {
       { sessionId: id, regenerate: true, message: { content: "" } },
     ]) {
       const res = await h(post(body, { signal: aborted.signal }));
+      expect(res.body).not.toBeNull();
       const events = await readSSE(res);
       expect(events.some((e) => e.type === "session")).toBe(false);
     }
