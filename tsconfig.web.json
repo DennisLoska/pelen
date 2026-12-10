@@ -1,0 +1,24 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": [],
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": [
+    "src/index.ts",
+    "src/ai/**/*.ts",
+    "src/themes/**/*.ts",
+    "src/chat/**/*.ts",
+    "src/chat/server/**/*.ts",
+    "src/system/**/*.ts",
+    "src/system/server/**/*.ts",
+    "src/eval/**/*.ts",
+    "src/eval/server/**/*.ts",
+    "src/rpc/**/*.ts",
+    "src/rpc/server/**/*.ts",
+    "src/skills/**/*.ts"
+  ],
+  "exclude": ["src/ai/fs/**", "src/eval/fs/**", "src/system/native/**", "src/ui/**", "dist", "node_modules"]
+}

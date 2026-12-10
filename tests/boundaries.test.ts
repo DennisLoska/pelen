@@ -29,11 +29,9 @@ const areaOf = (path: string): string => entryOf(path).srcDir;
 const runtimeOfArea = (area: string) => ENTRY_POINTS.find((entry) => entry.srcDir === area)!.runtime;
 const isWebFile = (path: string): boolean => entryOf(path).runtime === "web";
 
+/** Prefix-only built-ins (`node:sqlite`, `node:test`) stay prefix-only: bare `sqlite`/`test` are npm packages. Mirrors scripts/lib/import-graph.mjs. */
 const BUILTIN_SPECIFIERS = new Set(
-  builtinModules.flatMap((name) => {
-    const bare = name.replace(/^node:/, "");
-    return [bare, `node:${bare}`];
-  }),
+  builtinModules.flatMap((name) => (name.startsWith("node:") ? [name] : [name, `node:${name}`])),
 );
 const isBuiltinSpecifier = (specifier: string): boolean =>
   specifier.startsWith("node:") || BUILTIN_SPECIFIERS.has(specifier);
@@ -149,16 +147,9 @@ const INTERNAL_ALLOWED: Record<string, readonly string[]> = {
 const FORBIDDEN_RPC_CLIENT_SPECIFIER =
   /^(?:node:|(?:@trpc\/server|openai|@pelen\/kit\/ai|@pelen\/kit\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/;
 
-type ViolationKind = "builtin" | "global";
+type ViolationKind = "builtin" | "global" | "reference";
 interface Violation { readonly file: string; readonly kind: ViolationKind; readonly name: string }
 const violationKey = (violation: Violation): string => `${violation.file} ${violation.kind} ${violation.name}`;
-
-/**
- * Shrinking ledger of known web-area Node usage. Every entry must still be
- * detected (stale entries fail) and every detection must be listed. Tasks
- * T3–T8 delete their lines; T9 deletes the ledger.
- */
-const KNOWN_VIOLATIONS: readonly string[] = [];
 
 /** Only file allowed to touch runtime env globals (it uses structural `globalThis` types). */
 const NODE_GLOBAL_EXEMPT = new Set(["src/ai/env.ts"]);
@@ -182,10 +173,18 @@ const isNodeOnlySymbol = (symbol: ts.Symbol | undefined): boolean => {
     declarations.every((declaration) => toPosix(declaration.getSourceFile().fileName).includes(NODE_TYPES_DIR));
 };
 
+const isGlobalThisReceiver = (node: ts.Node): boolean => ts.isIdentifier(node) && node.text === "globalThis";
+
 const symbolForIdentifier = (checker: ts.TypeChecker, node: ts.Identifier): ts.Symbol | undefined => {
   const parent = node.parent;
-  if (ts.isPropertyAccessExpression(parent) && parent.name === node) return undefined;
-  if (ts.isQualifiedName(parent) && parent.right === node) return undefined;
+  // `globalThis.process` / `typeof globalThis.Buffer`: resolve the member against the global scope.
+  // A shadowed `globalThis` resolves to its local declaration, so it is never Node-only.
+  if (ts.isPropertyAccessExpression(parent) && parent.name === node) {
+    return isGlobalThisReceiver(parent.expression) ? checker.getSymbolAtLocation(node) : undefined;
+  }
+  if (ts.isQualifiedName(parent) && parent.right === node) {
+    return isGlobalThisReceiver(parent.left) ? checker.getSymbolAtLocation(node) : undefined;
+  }
   if (ts.isJsxAttribute(parent)) return undefined;
   // Import/export specifiers (including the aliased `propertyName`) are imports, governed by the import rules.
   if (ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent)) return undefined;
@@ -201,10 +200,16 @@ const symbolForIdentifier = (checker: ts.TypeChecker, node: ts.Identifier): ts.S
   return checker.getSymbolAtLocation(node);
 };
 
-/** Identifiers whose declarations all live in @types/node (none in lib.*.d.ts). Aliases are not resolved: imports are governed by the import rules. */
-const scanNodeGlobals = (program: ts.Program, fileNames: readonly string[]): Map<string, string[]> => {
+interface NodeUsage { readonly globals: string[]; readonly references: string[] }
+
+/**
+ * Identifiers (including `globalThis.<name>` members) whose declarations all live in @types/node
+ * (none in lib.*.d.ts), plus `/// <reference types="node" />` directives. Aliases are not
+ * resolved: imports are governed by the import rules.
+ */
+const scanNodeGlobals = (program: ts.Program, fileNames: readonly string[]): Map<string, NodeUsage> => {
   const checker = program.getTypeChecker();
-  const result = new Map<string, string[]>();
+  const result = new Map<string, NodeUsage>();
   for (const fileName of fileNames) {
     const sourceFile = program.getSourceFile(fileName);
     if (sourceFile === undefined) throw new Error(`Missing source file ${fileName}`);
@@ -214,7 +219,10 @@ const scanNodeGlobals = (program: ts.Program, fileNames: readonly string[]): Map
       ts.forEachChild(node, visit);
     };
     visit(sourceFile);
-    result.set(fileName, [...found].sort());
+    const references = sourceFile.typeReferenceDirectives
+      .map((directive) => directive.fileName)
+      .filter((name) => name === "node" || name.startsWith("node/"));
+    result.set(fileName, { globals: [...found].sort(), references: [...new Set(references)].sort() });
   }
   return result;
 };
@@ -236,7 +244,12 @@ const scanVirtual = (sources: Record<string, string>): Record<string, string[]> 
   host.fileExists = (fileName) => virtual.has(resolve(fileName)) || fileExists(fileName);
   host.readFile = (fileName) => virtual.get(resolve(fileName)) ?? readFile(fileName);
   const scanned = scanNodeGlobals(ts.createProgram(fileNames, SCANNER_OPTIONS, host), fileNames);
-  return Object.fromEntries(names.map((name, index) => [name, scanned.get(fileNames[index]!) ?? []]));
+  return Object.fromEntries(
+    names.map((name, index) => {
+      const usage = scanned.get(fileNames[index]!);
+      return [name, usage === undefined ? [] : [...usage.globals, ...usage.references].sort()];
+    }),
+  );
 };
 
 const collectViolations = (): Violation[] => {
@@ -248,10 +261,12 @@ const collectViolations = (): Violation[] => {
       if (isBuiltinSpecifier(specifier)) add({ file: toPosix(relative(root, file)), kind: "builtin", name: specifier });
     }
   }
-  for (const [file, names] of scanNodeGlobals(ts.createProgram(webFiles, SCANNER_OPTIONS), webFiles)) {
+  for (const [file, { globals, references }] of scanNodeGlobals(ts.createProgram(webFiles, SCANNER_OPTIONS), webFiles)) {
     const rel = toPosix(relative(root, file));
+    // The env.ts exemption covers runtime globals only; a Node types reference is never allowed.
+    for (const name of references) add({ file: rel, kind: "reference", name });
     if (NODE_GLOBAL_EXEMPT.has(rel)) continue;
-    for (const name of names) add({ file: rel, kind: "global", name });
+    for (const name of globals) add({ file: rel, kind: "global", name });
   }
   return [...violations.values()].sort((a, b) => violationKey(a).localeCompare(violationKey(b)));
 };
@@ -277,7 +292,7 @@ describe("module boundaries", () => {
           }
           if (area === "index.ts") expect(specifier).toBe("./ai/index.js");
         } else if (isBuiltinSpecifier(specifier)) {
-          continue; // host areas may; web areas are checked by the ledger test below
+          continue; // host areas may; web areas are checked by the strict Node-usage test below
         } else {
           expect(PEERS_ALLOWED[area]!(specifier, typeOnly), label).toBe(true);
         }
@@ -286,10 +301,30 @@ describe("module boundaries", () => {
   });
 
   it("classifies node: and bare built-in specifiers", () => {
-    for (const builtin of ["node:fs", "fs", "fs/promises", "node:test", "crypto", "perf_hooks"]) {
+    for (const builtin of [
+      "node:fs",
+      "fs",
+      "fs/promises",
+      "node:test",
+      "crypto",
+      "perf_hooks",
+      // Prefix-only built-ins: `builtinModules` lists these as `node:<name>`;
+      // the bare name can never be imported, so it must not classify as a built-in.
+      "node:sqlite",
+      "node:sea",
+    ]) {
       expect(isBuiltinSpecifier(builtin), builtin).toBe(true);
     }
-    for (const notBuiltin of ["openai", "zod", "@trpc/server", "./fs.js", "fsx"]) {
+    for (const notBuiltin of [
+      "openai",
+      "zod",
+      "@trpc/server",
+      "./fs.js",
+      "fsx",
+      "sqlite",
+      "test",
+      "sea",
+    ]) {
       expect(isBuiltinSpecifier(notBuiltin), notBuiltin).toBe(false);
     }
   });
@@ -334,11 +369,40 @@ describe("module boundaries", () => {
     });
   });
 
-  it("forbids Node built-ins and Node globals in web Entry Points except the shrinking ledger", () => {
-    const detected = collectViolations().map(violationKey);
-    const known = [...KNOWN_VIOLATIONS].sort();
-    expect(detected.filter((key) => !known.includes(key)), "new web-area Node usage: use Web APIs or a Host Entry Point").toEqual([]);
-    expect(known.filter((key) => !detected.includes(key)), "stale KNOWN_VIOLATIONS entries: delete them").toEqual([]);
+  it("flags Node-only globals reached through globalThis and ignores Web globals", () => {
+    // `globalThis.<node global>` is a property access, not an identifier, so the
+    // identifier scan must resolve the member symbol. Web globals shared with DOM
+    // (setTimeout, crypto) must stay allowed.
+    expect(
+      scanVirtual({
+        "members.ts": [
+          "export const a = globalThis.process.env.X;",
+          'export const b = globalThis.Buffer.from("x");',
+          "export const c = globalThis.setTimeout(() => {}, 1);",
+          "export const d = globalThis.crypto.randomUUID();",
+        ].join("\n"),
+      }),
+    ).toEqual({ "members.ts": ["Buffer", "process"] });
+  });
+
+  it("flags a triple-slash types=node reference in a web file", () => {
+    // A `/// <reference types="node" />` directive pulls Node types into a web
+    // file without any identifier or import, so the fixture scan must surface it
+    // as a violation named `node`; a `lib` reference must not.
+    expect(
+      scanVirtual({
+        "refs.ts": ['/// <reference types="node" />', "export const a = 1;"].join("\n"),
+        "safe.ts": ['/// <reference lib="dom" />', "export const a = 1;"].join("\n"),
+      }),
+    ).toEqual({ "refs.ts": ["node"], "safe.ts": [] });
+  });
+
+  it("keeps src/ai/env.ts exempt from the Node global scan", () => {
+    expect(collectViolations().filter((violation) => violation.file === "src/ai/env.ts")).toEqual([]);
+  }, 120_000);
+
+  it("forbids Node built-ins and Node globals in web Entry Points", () => {
+    expect(collectViolations().map(violationKey), "web-area Node usage: use Web APIs or a Host Entry Point").toEqual([]);
   }, 120_000);
 
   it("keeps server and skills bundles free of UI peer imports", () => {

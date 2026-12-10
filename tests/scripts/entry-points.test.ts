@@ -63,4 +63,22 @@ describe("Entry Point Manifest", () => {
     expect(ENTRY_POINTS.map(publicSpecifier)).toContain("@pelen/kit");
     expect(ENTRY_POINTS.map(publicSpecifier)).toContain("@pelen/kit/chat/server");
   });
+
+  it("type-checks every web srcDir except ui with types: [] and excludes host srcDirs", () => {
+    const config = JSON.parse(readFileSync(resolve(root, "tsconfig.web.json"), "utf8")) as {
+      compilerOptions: { types: string[]; lib: string[] };
+      include: string[];
+      exclude: string[];
+    };
+    expect(config.compilerOptions.types).toEqual([]);
+    expect(config.compilerOptions.lib).toEqual(expect.arrayContaining(["ES2022", "DOM", "DOM.Iterable"]));
+    const expectedInclude = ENTRY_POINTS.filter((entry) => entry.runtime === "web" && entry.srcDir !== "ui").map((entry) =>
+      entry.srcDir === "index.ts" ? "src/index.ts" : `src/${entry.srcDir}/**/*.ts`,
+    );
+    expect([...config.include].sort()).toEqual(expectedInclude.sort());
+    expect(config.exclude).toContain("src/ui/**");
+    for (const host of ENTRY_POINTS.filter((entry) => entry.runtime === "host")) {
+      expect(config.exclude, host.srcDir).toContain(`src/${host.srcDir}/**`);
+    }
+  });
 });
