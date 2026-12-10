@@ -43,6 +43,10 @@ const REQUIRED_FILES = [
   "dist/system/server/index.d.ts",
   "dist/system/server/index.js.map",
   "dist/system/server/index.d.ts.map",
+  "dist/system/native/index.js",
+  "dist/system/native/index.d.ts",
+  "dist/system/native/index.js.map",
+  "dist/system/native/index.d.ts.map",
   "dist/eval/index.js",
   "dist/eval/index.d.ts",
   "dist/eval/index.js.map",
@@ -432,6 +436,7 @@ import {
   createSystemSSEHandler,
   createSystemSampler,
 } from "@pelen/kit/system/server";
+import { createNativeSystemSampler } from "@pelen/kit/system/native";
 import {
   computeRunMetrics,
   safeArtifactUrl,
@@ -659,6 +664,23 @@ await sysReader.cancel();
 if (!new TextDecoder().decode(firstChunk.value).includes('"usagePercent":25')) {
   throw new Error("Installed package @pelen/kit/system/server SSE smoke failed");
 }
+let probelessThrew = false;
+try {
+  createSystemSampler({});
+} catch (err) {
+  probelessThrew = err instanceof TypeError && String(err.message).includes("@pelen/kit/system/native");
+}
+if (!probelessThrew) {
+  throw new Error("Installed package createSystemSampler must require a probe");
+}
+const nativeSnapshot = await createNativeSystemSampler({
+  minIntervalMs: 0,
+  enableGpu: false,
+  deps: { platform: "win32" },
+}).sample();
+if (nativeSnapshot.platform !== "win32" || !(nativeSnapshot.memory.totalBytes > 0)) {
+  throw new Error("Installed package @pelen/kit/system/native sampler smoke failed");
+}
 
 const echoTool = zodChatTool({
   name: "echo",
@@ -815,12 +837,13 @@ import type {
 import { formatBytesPerSec, formatGib, createTelemetryHistory } from "@pelen/kit/system";
 import type { SystemSnapshot } from "@pelen/kit/system";
 import {
-  createNativeSystemProbe,
   createSystemHandler,
   createSystemSampler,
   createSystemSSEHandler,
 } from "@pelen/kit/system/server";
 import type { SystemProbe, SystemSampler } from "@pelen/kit/system/server";
+import { createNativeSystemProbe, createNativeSystemSampler } from "@pelen/kit/system/native";
+import type { CreateNativeSystemSamplerOptions, NativeSystemProbeDeps } from "@pelen/kit/system/native";
 import {
   compareRuns,
   computeConcordance,
@@ -1016,8 +1039,15 @@ const sseResp: Response = createSSEResponse({
 const honoRoute = createHonoChatRoute({ router });
 const safeErr: SafeChatError = { code: "internal", message: "x", retryable: false };
 
-const nativeProbe: SystemProbe = createNativeSystemProbe();
+const nativeDeps: NativeSystemProbeDeps = { platform: "linux" };
+const nativeProbe: SystemProbe = createNativeSystemProbe(nativeDeps);
 const sampler: SystemSampler = createSystemSampler({ probe: nativeProbe });
+const nativeSamplerOptions: CreateNativeSystemSamplerOptions = { minIntervalMs: 1_000 };
+const nativeSampler: SystemSampler = createNativeSystemSampler(nativeSamplerOptions);
+void nativeSampler;
+// @ts-expect-error createSystemSampler requires a probe (#87).
+const probelessSampler: SystemSampler = createSystemSampler({ minIntervalMs: 1_000 });
+void probelessSampler;
 const systemHandler: (req: Request) => Promise<Response> = createSystemHandler({ sampler });
 const systemSseHandler: (req: Request) => Promise<Response> = createSystemSSEHandler({ sampler });
 const history = createTelemetryHistory(30);

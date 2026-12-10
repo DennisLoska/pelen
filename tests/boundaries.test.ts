@@ -112,6 +112,7 @@ const PEERS_ALLOWED: Record<string, (name: string, typeOnly: boolean) => boolean
   "chat/server": NONE,
   system: NONE,
   "system/server": NONE,
+  "system/native": NONE,
   eval: NONE,
   "eval/server": NONE,
   "eval/fs": NONE,
@@ -135,6 +136,7 @@ const INTERNAL_ALLOWED: Record<string, readonly string[]> = {
   "chat/server": ["chat", "chat/server", "ai"],
   system: ["system"],
   "system/server": ["system", "system/server"],
+  "system/native": ["system", "system/server", "system/native"],
   eval: ["eval"],
   "eval/server": ["eval", "eval/server", "ai"],
   "eval/fs": ["eval", "eval/server", "eval/fs"],
@@ -156,15 +158,7 @@ const violationKey = (violation: Violation): string => `${violation.file} ${viol
  * detected (stale entries fail) and every detection must be listed. Tasks
  * T3–T8 delete their lines; T9 deletes the ledger.
  */
-const KNOWN_VIOLATIONS: readonly string[] = [
-  "src/system/server/gpu.ts builtin node:child_process", // T8
-  "src/system/server/linux.ts builtin node:fs/promises", // T8
-  "src/system/server/linux.ts builtin node:os", // T8
-  "src/system/server/macos.ts builtin node:os", // T8
-  "src/system/server/os-utils.ts builtin node:os", // T8
-  "src/system/server/probe.ts builtin node:os", // T8
-  "src/system/server/probe.ts global process", // T8
-];
+const KNOWN_VIOLATIONS: readonly string[] = [];
 
 /** Only file allowed to touch runtime env globals (it uses structural `globalThis` types). */
 const NODE_GLOBAL_EXEMPT = new Set(["src/ai/env.ts"]);

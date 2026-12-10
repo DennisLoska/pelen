@@ -88,6 +88,10 @@
       "types": "./dist/system/server/index.d.ts",
       "import": "./dist/system/server/index.js"
     },
+    "./system/native": {
+      "types": "./dist/system/native/index.d.ts",
+      "import": "./dist/system/native/index.js"
+    },
     "./eval": {
       "types": "./dist/eval/index.d.ts",
       "import": "./dist/eval/index.js"

@@ -1,23 +1,5 @@
 import type { SystemSnapshot } from "../index.js";
 
-export interface ExecFileOptions {
-  shell: false;
-  timeout: number;
-  maxBuffer: number;
-  signal?: AbortSignal;
-}
-
-export interface ExecFileResult {
-  stdout: string;
-  stderr: string;
-}
-
-export type ExecFileLike = (
-  file: string,
-  args: readonly string[],
-  options: ExecFileOptions,
-) => Promise<ExecFileResult>;
-
 export interface SystemProbeOptions {
   /** Include the host's OS hostname in the snapshot. Defaults to `false`. */
   includeHostname?: boolean;
@@ -35,7 +17,11 @@ export interface SystemSampler {
 }
 
 export interface CreateSystemSamplerOptions {
-  probe?: SystemProbe;
+  /**
+   * System Probe to sample. Required: use `createNativeSystemProbe()` from
+   * `@pelen/kit/system/native` on Node/Bun/Deno, or pass a custom probe on edge runtimes.
+   */
+  probe: SystemProbe;
   /** Minimum interval in milliseconds between live probe executions. Default `1000`. */
   minIntervalMs?: number;
   /** Include OS hostname in snapshots. Default `false`. */
@@ -65,20 +51,4 @@ export interface CreateSystemSSEHandlerOptions {
   heartbeatMs?: number;
   authorize?: SystemAuthorizeFn;
   onError?: (err: unknown) => void;
-}
-
-export interface StatFsResult {
-  bsize: number;
-  blocks: number;
-  bfree: number;
-  bavail: number;
-}
-
-export interface NativeSystemProbeDeps {
-  platform?: string;
-  execFile?: ExecFileLike;
-  now?: () => number;
-  readFile?: (path: string) => Promise<string>;
-  readdir?: (path: string) => Promise<string[]>;
-  statfs?: (path: string) => Promise<StatFsResult>;
 }

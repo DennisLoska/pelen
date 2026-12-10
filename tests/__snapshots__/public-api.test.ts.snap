@@ -165,7 +165,6 @@ exports[`public package API > exports stable entrypoint surfaces 6`] = `
 
 exports[`public package API > exports stable entrypoint surfaces 7`] = `
 [
-  "createNativeSystemProbe",
   "createSystemHandler",
   "createSystemSSEHandler",
   "createSystemSampler",

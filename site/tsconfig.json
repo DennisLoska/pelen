@@ -24,6 +24,7 @@
       "@pelen/kit/chat/server": ["../src/chat/server/index.ts"],
       "@pelen/kit/system": ["../src/system/index.ts"],
       "@pelen/kit/system/server": ["../src/system/server/index.ts"],
+      "@pelen/kit/system/native": ["../src/system/native/index.ts"],
       "@pelen/kit/eval": ["../src/eval/index.ts"],
       "@pelen/kit/eval/server": ["../src/eval/server/index.ts"],
       "@pelen/kit/eval/fs": ["../src/eval/fs/index.ts"],

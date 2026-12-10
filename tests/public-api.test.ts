@@ -157,7 +157,6 @@ describe("public package API", () => {
     );
     expect(Object.keys(systemServer)).toEqual(
       expect.arrayContaining([
-        "createNativeSystemProbe",
         "createSystemSampler",
         "createSystemHandler",
         "createSystemSSEHandler",
@@ -266,5 +265,15 @@ describe("public package API", () => {
     ]);
     expect(Object.keys(evalFs).sort()).toEqual(["fileEvalStore"]);
     expect(Object.keys(evalServer)).not.toContain("fileEvalStore");
+
+    const [systemServer, systemNative] = await Promise.all([
+      import("../dist/system/server/index.js"),
+      import("../dist/system/native/index.js"),
+    ]);
+    expect(Object.keys(systemNative).sort()).toEqual([
+      "createNativeSystemProbe",
+      "createNativeSystemSampler",
+    ]);
+    expect(Object.keys(systemServer)).not.toContain("createNativeSystemProbe");
   });
 });
