@@ -658,6 +658,7 @@ describe("module boundaries", { timeout: 60_000 }, () => {
     let checkedDtsFiles = 0;
     let checkedSkillsJsFiles = 0;
     let checkedSkillsDtsFiles = 0;
+    let checkedCliJsFiles = 0;
 
     for (const file of distFiles) {
       const rel = relative(distRoot, file).replaceAll("\\", "/");
@@ -666,9 +667,12 @@ describe("module boundaries", { timeout: 60_000 }, () => {
       if (isJs) checkedJsFiles += 1;
       if (isDts) checkedDtsFiles += 1;
 
-      if (rel.startsWith("skills/")) {
-        if (isJs) checkedSkillsJsFiles += 1;
-        if (isDts) checkedSkillsDtsFiles += 1;
+      // skills/ and cli/ embed docs and Starter App sources that mention UI peers as text, so
+      // they are checked by import specifier instead of by content.
+      if (rel.startsWith("skills/") || rel.startsWith("cli/")) {
+        if (rel.startsWith("skills/") && isJs) checkedSkillsJsFiles += 1;
+        if (rel.startsWith("skills/") && isDts) checkedSkillsDtsFiles += 1;
+        if (rel.startsWith("cli/") && isJs) checkedCliJsFiles += 1;
         for (const specifier of importsOf(file)) {
           expect(specifier, `${rel} -> ${specifier}`).not.toMatch(/^(?:solid-js|@kobalte)(?:\/|$)/);
         }
@@ -682,6 +686,7 @@ describe("module boundaries", { timeout: 60_000 }, () => {
     expect(checkedDtsFiles).toBeGreaterThan(0);
     expect(checkedSkillsJsFiles).toBeGreaterThan(0);
     expect(checkedSkillsDtsFiles).toBeGreaterThan(0);
+    expect(checkedCliJsFiles).toBeGreaterThan(0);
   });
 
   it("extracts import type nodes and external module references", () => {

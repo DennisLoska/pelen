@@ -3,6 +3,8 @@ dist/
 coverage/
 .env
 .env.*
+# Starter App template (no secrets; compiled into src/cli/template.ts)
+!templates/app/.env.example
 *.tsbuildinfo
 .DS_Store
 *.tgz
