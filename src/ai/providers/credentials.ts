@@ -66,7 +66,7 @@ export const CREDENTIAL_ENV_VARS = {
   anthropic: "ANTHROPIC_API_KEY",
 } as const;
 
-/** Options for {@link resolveCredential}. */
+/** @internal Options for {@link resolveCredential}. */
 export interface ResolveCredentialOptions {
   /**
    * Router-level Env Source; the provider's own `env` wins when both are set.
@@ -101,14 +101,7 @@ async function fromCredentialSource(
  * @param config - Provider registration.
  * @param options - Router-level Env Source.
  * @returns The trimmed key, or `undefined` when none resolved. Never throws.
- * @example
- * ```ts
- * import { openai, resolveCredential } from "@pelen/kit/ai";
- *
- * const key = await resolveCredential(openai({ defaultModel: "gpt-5.1-mini" }), {
- *   env: { OPENAI_API_KEY: "sk-test-example" },
- * });
- * ```
+ * @internal Not part of the public `@pelen/kit/ai` API.
  */
 export async function resolveCredential(
   config: ProviderConfig,

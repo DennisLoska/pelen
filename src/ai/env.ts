@@ -3,9 +3,11 @@ import type { ProviderConfig } from "./types.js";
 /**
  * Env Source: where the Router and providers read environment variables from.
  *
- * Either a record (`process.env`, `Bun.env`, Cloudflare Workers `env`
- * bindings) or a lookup function (`(name) => Deno.env.get(name)`). Non-string
- * record values (for example a Workers KV binding) are ignored. When no Env
+ * Either an object whose properties are read by name (`process.env`,
+ * `Bun.env`, a Cloudflare Workers `env` bindings object, including one typed
+ * by an `interface Env { ... }` without an index signature) or a lookup
+ * function (`(name) => Deno.env.get(name)`). Non-string property values (for
+ * example a Workers KV binding) are ignored. When no Env
  * Source is given, the Runtime's environment is detected: `Deno.env`, then
  * `process.env`, then `Bun.env`.
  *
@@ -20,7 +22,7 @@ import type { ProviderConfig } from "./types.js";
  * readEnv("OPENAI_API_KEY", fromLookup); // "sk-test-example"
  * ```
  */
-export type EnvSource = Readonly<Record<string, unknown>> | ((name: string) => string | undefined);
+export type EnvSource = object | ((name: string) => string | undefined);
 
 /**
  * Context passed to a {@link CredentialSource}.
@@ -85,9 +87,11 @@ function normalize(value: unknown): string | undefined {
 
 function readFromSource(name: string, source: EnvSource): string | undefined {
   try {
-    if (typeof source === "function") return normalize(source(name));
+    if (typeof source === "function") {
+      return normalize((source as (name: string) => string | undefined)(name));
+    }
     // Prototype members (`constructor`, `toString`) are functions, so normalize() drops them.
-    return normalize(source[name]);
+    return normalize((source as Readonly<Record<string, unknown>>)[name]);
   } catch {
     return undefined;
   }
@@ -142,8 +146,12 @@ export function detectEnvIn(globals: object, name: string): string | undefined {
  * ```ts
  * import { readEnv } from "@pelen/kit/ai";
  *
+ * interface Env {
+ *   OPENAI_API_KEY?: string;
+ * }
+ *
  * export default {
- *   fetch(_request: Request, env: Record<string, unknown>): Response {
+ *   fetch(_request: Request, env: Env): Response {
  *     const key = readEnv("OPENAI_API_KEY", env);
  *     return new Response(key === undefined ? "missing" : "configured");
  *   },

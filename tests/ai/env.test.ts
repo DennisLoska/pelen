@@ -1,5 +1,11 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { detectEnvIn, envAccessDenied, readEnv, withProcessEnvMasked } from "../../src/ai/env.js";
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
+import {
+  detectEnvIn,
+  envAccessDenied,
+  readEnv,
+  withProcessEnvMasked,
+  type EnvSource,
+} from "../../src/ai/env.js";
 import * as ai from "../../src/ai/index.js";
 
 afterEach(() => {
@@ -51,6 +57,45 @@ describe("readEnv", () => {
   });
 });
 
+describe("EnvSource typing", () => {
+  // Cloudflare Workers bindings are typed by an interface without an index signature.
+  interface WorkerEnv {
+    OPENAI_API_KEY: string;
+    KV: { get(key: string): unknown };
+  }
+  const workerEnv: WorkerEnv = { OPENAI_API_KEY: " sk-test-worker ", KV: { get: () => null } };
+
+  it("accepts interface-typed binding objects in readEnv", () => {
+    expectTypeOf<WorkerEnv>().toExtend<EnvSource>();
+    expect(readEnv("OPENAI_API_KEY", workerEnv)).toBe("sk-test-worker");
+    expect(readEnv("KV", workerEnv)).toBeUndefined();
+  });
+
+  it("accepts interface-typed binding objects in the Router and provider factories", () => {
+    const provider = ai.openai({ defaultModel: "gpt-5.1-mini", env: workerEnv });
+    const config: ai.RouterConfig = { env: workerEnv, providers: [provider] };
+    expect(ai.createRouter(config)).toBeDefined();
+    expect(ai.pelen().env(workerEnv)).toBeDefined();
+    expect(provider.env).toBe(workerEnv);
+  });
+
+  it("still accepts process.env and lookup functions", () => {
+    expectTypeOf(process.env).toExtend<EnvSource>();
+    const lookup: EnvSource = (name) => {
+      expectTypeOf(name).toEqualTypeOf<string>();
+      return name === "A" ? "a" : undefined;
+    };
+    expect(readEnv("A", lookup)).toBe("a");
+  });
+
+  it("rejects non-object sources at the type level", () => {
+    // @ts-expect-error -- a number is not an Env Source.
+    expect(readEnv("A", 42)).toBeUndefined();
+    // @ts-expect-error -- a string is not an Env Source.
+    expect(readEnv("A", "A=1")).toBeUndefined();
+  });
+});
+
 describe("runtime env detection", () => {
   it("prefers Deno.env, then process.env, then Bun.env", () => {
     const globals = {
@@ -96,5 +141,35 @@ describe("withProcessEnvMasked", () => {
     delete process.env.PELEN_MASK_ABSENT;
     expect(withProcessEnvMasked("PELEN_MASK_ABSENT", () => 42)).toBe(42);
     expect(Object.hasOwn(process.env, "PELEN_MASK_ABSENT")).toBe(false);
+  });
+
+  it("still runs fn when process.env is a restricted object that throws on access", () => {
+    const proc = globalThis.process;
+    const original = proc.env;
+    const denied = (): never => {
+      throw new Error("NotCapable: requires env access");
+    };
+    const restricted = new Proxy({} as NodeJS.ProcessEnv, {
+      get: denied,
+      has: denied,
+      getOwnPropertyDescriptor: denied,
+      deleteProperty: denied,
+      set: denied,
+      ownKeys: denied,
+    });
+    proc.env = restricted;
+    try {
+      expect(proc.env).toBe(restricted);
+      let ran = false;
+      const result = withProcessEnvMasked("PELEN_MASK_DENIED", () => {
+        ran = true;
+        return "value";
+      });
+      expect(ran).toBe(true);
+      expect(result).toBe("value");
+    } finally {
+      proc.env = original;
+    }
+    expect(process.env).toBe(original);
   });
 });
