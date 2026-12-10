@@ -111,7 +111,7 @@ export const exportsDocumentedGate = {
         code: "EXPORT_UNDOCUMENTED",
         ...at,
         message: `\`${name}\` (${kind} export of ${specifier}) is not mentioned in any documentation (site pages, skills, README, GLOSSARY, components.json).`,
-        fix: `document \`${name}\` where readers of ${specifier} look (inline code or a snippet in site/content or skills/), or add it to ${baselinePath} → exports-documented["${specifier}"] with a reason in the PR description.`,
+        fix: `document \`${name}\` where readers of ${specifier} look (inline code or a snippet in site/content or skills/), or add it to ${baselinePath} → exports-documented["${specifier}"] by hand and justify it in the PR description.`,
         subject: `exports-documented:${specifier}:${name}`,
       });
     }

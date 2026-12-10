@@ -110,7 +110,7 @@ async function checkUiComponents(ctx) {
       code: "UI_COMPONENT_UNLISTED",
       file: componentsJson,
       message: `\`${n}\` is exported from ${specifier} with \`${n}Props\` but has no components.json entry.`,
-      fix: `add a components.json entry for ${n} (slug, name, export, category, description, usage, propsInterface) so pelen.dev documents it, or, if it is a subpart, add "${n}" to ${baselinePath} → ui-components.`,
+      fix: `add a components.json entry for ${n} (slug, name, export, category, description, usage, propsInterface) so pelen.dev documents it, or, if it is a subpart, add "${n}" to ${baselinePath} → ui-components by hand and justify it in the PR description.`,
       subject: `ui-components::${n}`,
     });
   }
