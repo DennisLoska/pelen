@@ -187,35 +187,56 @@ const isNodeOnlySymbol = (symbol: ts.Symbol | undefined): boolean => {
     declarations.every((declaration) => toPosix(declaration.getSourceFile().fileName).includes(NODE_TYPES_DIR));
 };
 
-const skipParens = (node: ts.Node): ts.Node => (ts.isParenthesizedExpression(node) ? skipParens(node.expression) : node);
-/** `globalThis` or `(globalThis)`; a shadowed `globalThis` still matches, but its members resolve locally. */
-const isGlobalThisReceiver = (node: ts.Node): boolean => {
-  const receiver = skipParens(node);
-  return ts.isIdentifier(receiver) && receiver.text === "globalThis";
+/**
+ * The `globalThis` identifier a receiver expression reaches through parentheses, `as`, `satisfies`,
+ * `<T>x` type assertions and non-null `!` (in any nesting), e.g. `(globalThis as any)` or `globalThis!`.
+ * A shadowed `globalThis` still matches, but its members resolve against the local declaration's type.
+ * Known limit: aliases (`const g = globalThis; g.process`, `window.process`, `self.process`) are not
+ * tracked; they need data-flow analysis this syntactic scan deliberately avoids.
+ */
+const globalThisReceiver = (node: ts.Node): ts.Identifier | undefined => {
+  let receiver = node;
+  while (
+    ts.isParenthesizedExpression(receiver) || ts.isAsExpression(receiver) || ts.isSatisfiesExpression(receiver) ||
+    ts.isTypeAssertionExpression(receiver) || ts.isNonNullExpression(receiver)
+  ) receiver = receiver.expression;
+  return ts.isIdentifier(receiver) && receiver.text === "globalThis" ? receiver : undefined;
 };
-/** The `globalThis` expression an object binding pattern destructures (`const { process } = globalThis`), if any. */
-const globalThisDestructuringSource = (element: ts.BindingElement): ts.Expression | undefined => {
+/**
+ * The member `name` of the (unwrapped) `globalThis` identifier's own type. Resolving by name is required
+ * because `getSymbolAtLocation` on `(globalThis as X).name` returns the cast type's property, not the global.
+ */
+const globalThisMember = (checker: ts.TypeChecker, receiver: ts.Identifier, name: string): ts.Symbol | undefined =>
+  checker.getPropertyOfType(checker.getTypeAtLocation(receiver), name);
+/** The `globalThis` identifier an object binding pattern destructures (`const { process } = globalThis as any`), if any. */
+const globalThisDestructuringSource = (element: ts.BindingElement): ts.Identifier | undefined => {
   const pattern = element.parent;
   if (!ts.isObjectBindingPattern(pattern)) return undefined;
   const owner = pattern.parent;
   const initializer = ts.isVariableDeclaration(owner) || ts.isParameter(owner) ? owner.initializer : undefined;
-  return initializer !== undefined && isGlobalThisReceiver(initializer) ? initializer : undefined;
+  return initializer === undefined ? undefined : globalThisReceiver(initializer);
 };
 
 const symbolForIdentifier = (checker: ts.TypeChecker, node: ts.Identifier): ts.Symbol | undefined => {
   const parent = node.parent;
-  // `globalThis.process` / `typeof globalThis.Buffer`: resolve the member against the global scope.
-  // A shadowed `globalThis` resolves to its local declaration, so it is never Node-only.
+  // `globalThis.process` / `(globalThis as any).process` / `globalThis!.process`: resolve the member by name
+  // against the unwrapped `globalThis`. A shadowed `globalThis` resolves locally, so it is never Node-only.
   if (ts.isPropertyAccessExpression(parent) && parent.name === node) {
-    return isGlobalThisReceiver(parent.expression) ? checker.getSymbolAtLocation(node) : undefined;
+    const receiver = globalThisReceiver(parent.expression);
+    return receiver === undefined ? undefined : globalThisMember(checker, receiver, node.text);
   }
+  // `typeof globalThis.Buffer`: an entity name, so no casts can appear in the receiver.
   if (ts.isQualifiedName(parent) && parent.right === node) {
-    return isGlobalThisReceiver(parent.left) ? checker.getSymbolAtLocation(node) : undefined;
+    return ts.isIdentifier(parent.left) && parent.left.text === "globalThis" ? checker.getSymbolAtLocation(node) : undefined;
   }
-  // `const { process } = globalThis`: the shorthand binding resolves to the local, so resolve the destructured member.
-  if (ts.isBindingElement(parent) && parent.name === node && parent.propertyName === undefined) {
+  // `const { process } = globalThis` / `const { process: p } = globalThis as any`: the shorthand binding resolves
+  // to the local and a cast hides the member, so resolve the destructured member by name.
+  if (
+    ts.isBindingElement(parent) &&
+    (parent.propertyName === node || (parent.propertyName === undefined && parent.name === node))
+  ) {
     const source = globalThisDestructuringSource(parent);
-    if (source !== undefined) return checker.getPropertyOfType(checker.getTypeAtLocation(source), node.text);
+    if (source !== undefined) return globalThisMember(checker, source, node.text);
   }
   if (ts.isJsxAttribute(parent)) return undefined;
   // Import/export specifiers (including the aliased `propertyName`) are imports, governed by the import rules.
@@ -248,12 +269,12 @@ const scanNodeGlobals = (program: ts.Program, fileNames: readonly string[]): Map
     const found = new Set<string>();
     const visit = (node: ts.Node): void => {
       if (ts.isIdentifier(node) && isNodeOnlySymbol(symbolForIdentifier(checker, node))) found.add(node.text);
-      // `globalThis["process"]`: a string-literal member is not an identifier, so resolve it explicitly.
-      if (
-        ts.isElementAccessExpression(node) && isGlobalThisReceiver(node.expression) &&
-        ts.isStringLiteralLike(node.argumentExpression) &&
-        isNodeOnlySymbol(checker.getSymbolAtLocation(node.argumentExpression))
-      ) found.add(node.argumentExpression.text);
+      // `globalThis["process"]` / `(globalThis as any)["process"]`: a string-literal member is not an identifier.
+      if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
+        const receiver = globalThisReceiver(node.expression);
+        const member = node.argumentExpression.text;
+        if (receiver !== undefined && isNodeOnlySymbol(globalThisMember(checker, receiver, member))) found.add(member);
+      }
       ts.forEachChild(node, visit);
     };
     visit(sourceFile);
@@ -462,6 +483,47 @@ describe("module boundaries", () => {
         ].join("\n"),
       }),
     ).toEqual({ "element.ts": ["process"], "parens.ts": ["process"], "destructured.ts": ["process"], "localGlobalThis.ts": [] });
+  });
+
+  it("sees through casts and non-null assertions on globalThis", () => {
+    // `getSymbolAtLocation` on `(globalThis as X).process` resolves against the cast type, so each
+    // form must be resolved by name against the unwrapped `globalThis`. One form per file.
+    expect(
+      scanVirtual({
+        "asAny.ts": "export const a = (globalThis as any).process.env.X;",
+        "asStructural.ts": "export const a = (globalThis as { process?: unknown }).process;",
+        "angle.ts": "export const a = (<any>globalThis).process;",
+        "satisfies.ts": "export const a = (globalThis satisfies object).process;",
+        "nonNull.ts": "export const a = globalThis!.process;",
+        "nested.ts": "export const a = ((globalThis as unknown as any)!).process;",
+        "elementCast.ts": 'export const a = (globalThis as any)["process"];',
+        "destructuredCast.ts": "export const { process: p } = globalThis as any;\nconst { Buffer } = globalThis as any;\nexport const b = Buffer;",
+        "webCasts.ts": [
+          "export const a = (globalThis as any).crypto;",
+          "export const b = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;",
+          "export const c = (<any>globalThis).setTimeout;",
+          'export const d = (globalThis as any)["fetch"];',
+          "export const e = globalThis!.crypto;",
+        ].join("\n"),
+        "localCast.ts": [
+          "const globalThis = { process: { env: {} as Record<string, string> } };",
+          "export const a = (globalThis as any).process;",
+          'export const b = (globalThis as { process: unknown })["process"];',
+          "export const c = globalThis!.process;",
+        ].join("\n"),
+      }),
+    ).toEqual({
+      "asAny.ts": ["process"],
+      "asStructural.ts": ["process"],
+      "angle.ts": ["process"],
+      "satisfies.ts": ["process"],
+      "nonNull.ts": ["process"],
+      "nested.ts": ["process"],
+      "elementCast.ts": ["process"],
+      "destructuredCast.ts": ["Buffer", "process"],
+      "webCasts.ts": [],
+      "localCast.ts": [],
+    });
   });
 
   it("flags a triple-slash types=node reference in a web file", () => {
