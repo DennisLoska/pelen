@@ -84,8 +84,8 @@ import { anthropic, openai, pelen } from "@pelen/kit/ai";
 import { createChatHandler, memorySessionStore } from "@pelen/kit/chat/server";
 
 const router = pelen()
-  .use(openai({ defaultModel: "gpt-4o-mini" }))
-  .use(anthropic({ defaultModel: "claude-3-5-sonnet-latest" }))
+  .use(openai({ defaultModel: "gpt-6-luna" }))
+  .use(anthropic({ defaultModel: "claude-sonnet-5-5" }))
   .fallback("openai", "anthropic")
   .build();
 
@@ -111,6 +111,7 @@ export function Assistant() {
 - Keep persistence behind `CooldownStore`, `UsageLedger`, `ChatSessionStore`, `SystemProbe`, `EvalStore`, and AI settings override callbacks so your database stays decoupled.
 - Load `THEME_INLINE_SCRIPT` in `<head>` and import `@pelen/kit/themes/tailwind.css` before `@pelen/kit/ui/tailwind.css`.
 - Store provider API keys strictly in server environment variables; never expose secrets to browser bundles.
+- Contributing to pelen itself: run `npm run build && npm run docs:check` so snippets, model IDs, Entry Point lists and skills stay in sync with the code.
 
 ## Anti-patterns
 

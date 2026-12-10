@@ -338,7 +338,7 @@
     "export": "ChatPanel",
     "category": "chat",
     "description": "Complete chat surface wiring a createPelenChat controller to a ChatThread and ChatComposer, with header, notice, empty state, and suggestions.",
-    "usage": "import { createPelenChat, ChatPanel } from \"@pelen/kit/ui\";\nimport { scriptedReply, scriptedTransport, sseTransport } from \"@pelen/kit/chat\";\n\n// Use sseTransport({ url: \"/api/chat\" }) in production; scriptedTransport needs no backend.\nconst transport = import.meta.env.DEV\n  ? scriptedTransport({ script: (req) => scriptedReply(`You said: ${req.message.content}`) })\n  : sseTransport({ url: \"/api/chat\" });\n\nexport function Assistant() {\n  const chat = createPelenChat({ transport });\n  return <ChatPanel chat={chat} title=\"Assistant\" suggestions={[\"What can you do?\"]} class=\"h-[480px]\" />;\n}",
+    "usage": "import { createPelenChat, ChatPanel } from \"@pelen/kit/ui\";\nimport { sseTransport } from \"@pelen/kit/chat\";\n\n// Demos and tests can swap in scriptedTransport({ script }) from @pelen/kit/chat, which needs no backend.\nconst transport = sseTransport({ url: \"/api/chat\" });\n\nexport function Assistant() {\n  const chat = createPelenChat({ transport });\n  return <ChatPanel chat={chat} title=\"Assistant\" suggestions={[\"What can you do?\"]} class=\"h-[480px]\" />;\n}",
     "propsInterface": "ChatPanelProps"
   },
   {
@@ -374,7 +374,7 @@
     "export": "ModelPicker",
     "category": "ai",
     "description": "Quick Picks grid with capability badges plus a searchable model catalog, with Save Override and Reset to Defaults actions.",
-    "usage": "import { ModelPicker } from \"@pelen/kit/ui\";\n\nexport function Picker() {\n  return (\n    <ModelPicker\n      source=\"defaults\"\n      current={null}\n      quickPicks={[{ id: \"fast\", label: \"Fast\", provider: \"openai\", model: \"gpt-5-mini\", capabilities: [\"tools\"] }]}\n      catalog={[{ provider: \"openai\", model: \"gpt-5-mini\", capabilities: [\"tools\", \"json\"] }]}\n      onSave={(override) => console.log(\"save\", override)}\n      onReset={() => console.log(\"reset\")}\n    />\n  );\n}",
+    "usage": "import { ModelPicker } from \"@pelen/kit/ui\";\n\nexport function Picker() {\n  return (\n    <ModelPicker\n      source=\"defaults\"\n      current={null}\n      quickPicks={[{ id: \"fast\", label: \"Fast\", provider: \"openai\", model: \"gpt-6-luna\", capabilities: [\"tools\"] }]}\n      catalog={[{ provider: \"openai\", model: \"gpt-6-luna\", capabilities: [\"tools\", \"json\"] }]}\n      onSave={(override) => console.log(\"save\", override)}\n      onReset={() => console.log(\"reset\")}\n    />\n  );\n}",
     "propsInterface": "ModelPickerProps"
   },
   {
@@ -392,7 +392,7 @@
     "export": "CodeBlock",
     "category": "primitives",
     "description": "Syntax-highlighted code block powered by @pelen/kit/chat tokenizeCode and --syn-* theme tokens, with optional line numbers, filename header, and copy button.",
-    "usage": "import { CodeBlock } from \"@pelen/kit/ui\";\n\nexport function Snippet() {\n  return (\n    <CodeBlock\n      language=\"ts\"\n      filename=\"router.ts\"\n      showLineNumbers\n      code={`import { anthropic, pelen } from \"@pelen/kit/ai\";\\nexport const router = pelen().use(anthropic({ defaultModel: \"claude-sonnet-4-5\" })).build();`}\n    />\n  );\n}",
+    "usage": "import { CodeBlock } from \"@pelen/kit/ui\";\n\nexport function Snippet() {\n  return (\n    <CodeBlock\n      language=\"ts\"\n      filename=\"router.ts\"\n      showLineNumbers\n      code={`import { anthropic, pelen } from \"@pelen/kit/ai\";\\nexport const router = pelen().use(anthropic({ defaultModel: \"claude-sonnet-5-5\" })).build();`}\n    />\n  );\n}",
     "propsInterface": "CodeBlockProps"
   },
   {
@@ -401,7 +401,7 @@
     "export": "DataTable",
     "category": "primitives",
     "description": "Responsive, sortable, searchable data table built on Table primitives with density toggle, sticky header, skeleton loading, and mobile card stacking.",
-    "usage": "import { DataTable, type DataTableColumn } from \"@pelen/kit/ui\";\n\ninterface ModelRow { id: string; provider: string; latencyMs: number }\n\nconst columns: DataTableColumn<ModelRow>[] = [\n  { key: \"id\", header: \"Model\", sortable: true },\n  { key: \"provider\", header: \"Provider\", sortable: true },\n  { key: \"latencyMs\", header: \"Latency\", align: \"right\", sortable: true, cell: (r) => `${r.latencyMs} ms` },\n];\n\nexport function ModelsTable() {\n  return (\n    <DataTable\n      rows={[{ id: \"claude-sonnet-4-5\", provider: \"anthropic\", latencyMs: 420 }]}\n      columns={columns}\n      getRowId={(row) => row.id}\n      searchable\n      densityToggle\n    />\n  );\n}",
+    "usage": "import { DataTable, type DataTableColumn } from \"@pelen/kit/ui\";\n\ninterface ModelRow { id: string; provider: string; latencyMs: number }\n\nconst columns: DataTableColumn<ModelRow>[] = [\n  { key: \"id\", header: \"Model\", sortable: true },\n  { key: \"provider\", header: \"Provider\", sortable: true },\n  { key: \"latencyMs\", header: \"Latency\", align: \"right\", sortable: true, cell: (r) => `${r.latencyMs} ms` },\n];\n\nexport function ModelsTable() {\n  return (\n    <DataTable\n      rows={[{ id: \"claude-sonnet-5-5\", provider: \"anthropic\", latencyMs: 420 }]}\n      columns={columns}\n      getRowId={(row) => row.id}\n      searchable\n      densityToggle\n    />\n  );\n}",
     "propsInterface": "DataTableProps"
   },
   {

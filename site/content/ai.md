@@ -8,8 +8,8 @@
 import { anthropic, openai, pelen } from "@pelen/kit/ai";
 
 const router = pelen()
-  .use(openai({ defaultModel: "gpt-4o-mini" }))
-  .use(anthropic({ defaultModel: "claude-3-5-sonnet-latest" }))
+  .use(openai({ defaultModel: "gpt-6-luna" }))
+  .use(anthropic({ defaultModel: "claude-sonnet-5-5" }))
   .fallback("openai", "anthropic")
   .build();
 
@@ -33,6 +33,31 @@ Credentials are read from the server environment (`OPENAI_API_KEY`, `ANTHROPIC_A
 
 Restrict user-selectable models with each provider's `allow` list. A request for a blocked model throws `ModelNotAllowedError`.
 
+## Model IDs
+
+`@pelen/kit/ai` ships **Known Models**: `KNOWN_MODELS`, a static lifecycle table for the OpenAI, Anthropic and OpenCode Go model IDs pelen documents. Every entry is `current`, `deprecated` (still served, with a `replacement` and possibly a `retiresOn` date) or `retired`.
+
+`openai()`, `anthropic()` and `opencodeGo()` type `defaultModel` as `ModelId<"openai">`, `ModelId<"anthropic">` and `ModelId<"opencode-go">`; `router.complete({ model })` and judge routes accept `ModelId`. Editors autocomplete only `CurrentModelId` values, but any string still compiles, so fine-tunes, self-hosted and brand-new IDs keep working. `openaiCompatible()` and `custom()` stay plain `string`.
+
+```ts
+import { findKnownModels, getKnownModel, isCurrentModelId, KNOWN_MODEL_PATTERNS, listKnownModels, openai } from "@pelen/kit/ai";
+
+const provider = openai({ defaultModel: "gpt-6.2-sol" });
+
+const info = getKnownModel("anthropic", "claude-sonnet-5-5");
+console.log(info?.lifecycle); // "current"
+
+if (!isCurrentModelId("openai", provider.defaultModel)) {
+  console.warn(`${provider.defaultModel} is not current; see getKnownModel(...).replacement`);
+}
+
+const glmFamily = findKnownModels("glm-5.4").map((model) => model.provider); // ["opencode-go"]
+const looksLikeModelId = KNOWN_MODEL_PATTERNS.openai.some((pattern) => pattern.test("gpt-6-luna"));
+const currentOpenCode = listKnownModels({ provider: "opencode-go", lifecycle: "current" }).map((model) => model.id);
+```
+
+Vendors change lifecycles over time. pelen's own docs are kept on current IDs by `npm run docs:check` (contributors), and a weekly job flags deprecated entries whose `retiresOn` date has passed.
+
 ## Fallback ladders and cooldowns
 
 `.fallback(...)` sets the ladder order. When a provider returns a rate limit or quota error, the router records a cooldown and moves to the next route. Cooldowns live in a `CooldownStore`:
@@ -45,8 +70,8 @@ Restrict user-selectable models with each provider's `allow` list. A request for
 import { fileCooldownStore, opencodeGo, openai, pelen } from "@pelen/kit/ai";
 
 const router = pelen()
-  .use(opencodeGo({ defaultModel: "glm-5" }))
-  .use(openai({ defaultModel: "gpt-4o-mini" }))
+  .use(opencodeGo({ defaultModel: "glm-5.4" }))
+  .use(openai({ defaultModel: "gpt-6-luna" }))
   .fallback("opencode-go", "openai")
   .cooldowns(fileCooldownStore())
   .timeout(30_000)
@@ -57,7 +82,7 @@ Pinning a route (`{ provider, model }`) disables fallback unless you also pass `
 
 ## Streaming
 
-```ts
+```ts continue
 for await (const event of router.stream({
   messages: [{ role: "user", content: "Stream a haiku." }],
 })) {
@@ -67,7 +92,7 @@ for await (const event of router.stream({
 
 ## Structured output
 
-```ts
+```ts continue
 const result = await router.completeObject({
   messages: [{ role: "user", content: "Return { ok: true }" }],
   schema: {
@@ -85,7 +110,7 @@ const result = await router.completeObject({
 
 ## Catalog and status
 
-```ts
+```ts continue
 const models = await router.listModels(); // allowed models per provider
 const status = await router.status(); // readiness and active cooldowns
 ```

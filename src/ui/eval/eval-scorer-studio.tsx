@@ -59,8 +59,8 @@ const SCORER_KIND_OPTIONS: readonly ScorerKindOption[] = [
   { value: "image_technical", label: "image_technical — Image Technical Gate", hint: 'e.g. {"minWidth":1024,"forbidTextOverlay":true}' },
   { value: "audio_technical", label: "audio_technical — Audio Loudness & Peak", hint: 'e.g. {"minLufs":-16,"maxLufs":-14,"maxTruePeakDbfs":-1}' },
   { value: "video_transition", label: "video_transition — Video Transition Continuity", hint: 'e.g. {"minContinuityScore":0.8,"maxDurationMs":1500}' },
-  { value: "llm_judge", label: "llm_judge — Single LLM/VLM Judge", hint: 'e.g. {"rubric":"Score helpfulness and accuracy","model":"gpt-4o-mini"}' },
-  { value: "judge_panel", label: "judge_panel — Multi-Model Judge Panel", hint: 'e.g. {"aggregation":"mean","routes":[{"provider":"openai","model":"gpt-4o-mini"}]}' },
+  { value: "llm_judge", label: "llm_judge — Single LLM/VLM Judge", hint: 'e.g. {"rubric":"Score helpfulness and accuracy","model":"gpt-6-luna"}' },
+  { value: "judge_panel", label: "judge_panel — Multi-Model Judge Panel", hint: 'e.g. {"aggregation":"mean","routes":[{"provider":"openai","model":"gpt-6-luna"}]}' },
   { value: "custom", label: "custom — Custom Scorer", hint: 'e.g. {"customId":"myCustomScorer"}' },
 ];
 

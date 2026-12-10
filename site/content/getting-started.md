@@ -77,7 +77,7 @@ export default defineConfig({
 
 Then start the theme runtime once in your client entry:
 
-```tsx
+```tsx no-check: imports the host app's own ./app module
 // src/main.tsx
 import { initTheme } from "@pelen/kit/themes";
 import { render } from "solid-js/web";
@@ -121,8 +121,8 @@ import { anthropic, openai, pelen } from "@pelen/kit/ai";
 import { createChatHandler, memorySessionStore } from "@pelen/kit/chat/server";
 
 const router = pelen()
-  .use(openai({ defaultModel: "gpt-4o-mini" }))
-  .use(anthropic({ defaultModel: "claude-3-5-sonnet-latest" }))
+  .use(openai({ defaultModel: "gpt-6-luna" }))
+  .use(anthropic({ defaultModel: "claude-sonnet-5-5" }))
   .fallback("openai", "anthropic")
   .build();
 

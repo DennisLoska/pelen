@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { KNOWN_MODEL_PATTERNS, findKnownModels, listKnownModels } from "../../src/ai/models.js";
+import { createMemoryContext } from "../../scripts/lib/docs-sync/index.mjs";
 import { findingsOf, fixtureContext, md, pick } from "./helpers.js";
 
 const registry = { patterns: Object.values(KNOWN_MODEL_PATTERNS).flat(), find: findKnownModels, list: () => listKnownModels() };
@@ -52,6 +53,19 @@ describe("model-ids gate", () => {
     expect((await scan({ "src/ui/x.tsx": `${hint}\n` })).map((f) => [f.code, f.file, f.line])).toEqual([["MODEL_DEPRECATED", "src/ui/x.tsx", 1]]);
     expect(await scan({ "src/ui/x.tsx": `// docs-check-ignore model-ids: fixture\n${hint}\n` })).toEqual([]);
     expect(await scan({ "src/ai/models.ts": '"gpt-4o": {}\n' })).toEqual([]);
+  });
+
+  it("scans the docs site's own TypeScript sources for deprecated IDs (C4)", async () => {
+    const out = await findingsOf(
+      "model-ids",
+      createMemoryContext({
+        files: { "site/src/registry/demo.ts": 'export const demo = { model: "glm-5" };\n' },
+        now: new Date("2026-12-10T00:00:00Z"),
+        config: { modelIds },
+      }),
+    );
+    expect(out.map((f) => [f.code, f.file, f.line])).toEqual([["MODEL_DEPRECATED", "site/src/registry/demo.ts", 1]]);
+    expect(out[0]!.fix).toContain("`glm-5.4`");
   });
 
   it("reports every ID on a line with its own column", async () => {

@@ -2,14 +2,8 @@
   "version": 1,
   "exports-documented": {
     "@pelen/kit/ai": [
-      "KNOWN_MODELS",
-      "KNOWN_MODEL_PATTERNS",
       "PELEN_USER_AGENT",
-      "PELEN_VERSION",
-      "findKnownModels",
-      "getKnownModel",
-      "isCurrentModelId",
-      "listKnownModels"
+      "PELEN_VERSION"
     ],
     "@pelen/kit/chat": [
       "CHAT_ERROR_CODES",

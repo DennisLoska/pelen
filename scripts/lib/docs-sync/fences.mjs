@@ -89,13 +89,23 @@ export const countMarkedFences = (text) => markedFenceKeys(text).length;
 
 const FIXES = Object.freeze({
   FENCE_NO_CHECK_REASON: "write why the fence cannot compile after the colon, e.g. `ts no-check: <reason>`.",
-  FENCE_UNKNOWN_ATTR: "use only `continue` or `no-check: <reason>` after the language (spelling matters: `no-check`, not `nocheck`).",
+  FENCE_UNKNOWN_ATTR:
+    "write the language exactly as `ts`, `tsx`, `js` or `jsx`, followed only by `continue` or `no-check: <reason>` (spelling matters: `no-check`, not `nocheck`).",
   FENCE_CONTINUE_INVALID: "remove `continue` (the fence then compiles on its own) or place it directly after a checked fence of the same language.",
 });
 
 /**
+ * A fence language that looks like TypeScript/JavaScript but is not exactly a checked language
+ * (`TS`, `typescript`, `tsx,ignore`, `tsss`, ...); JSON variants (`json`, `jsonc`, `json5`, `jsonl`) are not lookalikes.
+ * @param {string} lang
+ */
+const isCheckedLookalike = (lang) =>
+  !CHECKED_LANGS.has(lang) && /^(?:ts|js|typescript|javascript)/i.test(lang) && !/^json/i.test(lang);
+
+/**
  * Parses a fence info string into Fence Directives (`continue`, `no-check: <reason>`).
- * Only checked languages (ts, tsx, js, jsx) carry directives; other languages never report problems.
+ * Only checked languages (ts, tsx, js, jsx) carry directives. A lookalike of a checked language is
+ * reported as FENCE_UNKNOWN_ATTR rather than silently skipped; other languages never report problems.
  * @param {string} info
  * @returns {import("./index.d.mts").FenceInfo}
  */
@@ -104,7 +114,15 @@ export function parseFenceInfo(info) {
   const lang = trimmed.split(/\s+/)[0] ?? "";
   /** @type {import("./index.d.mts").FenceInfo} */
   const result = { lang, checked: CHECKED_LANGS.has(lang), continue: false, noCheck: undefined, problems: [] };
-  if (!result.checked) return result;
+  if (!result.checked) {
+    if (isCheckedLookalike(lang)) {
+      result.problems.push({
+        code: "FENCE_UNKNOWN_ATTR",
+        message: `Fence language "${lang}" in \`${trimmed}\` looks like a checked language but is not \`ts\`, \`tsx\`, \`js\` or \`jsx\`, so the fence is never type-checked.`,
+      });
+    }
+    return result;
+  }
   let rest = trimmed.slice(lang.length).trim();
   while (rest) {
     if (/^no-check(?::|\s|$)/.test(rest)) {
@@ -166,7 +184,13 @@ export function buildSnippetChains(docs) {
         continue;
       }
       const info = parseFenceInfo(snippet.info);
-      if (!info.checked) continue;
+      if (!info.checked) {
+        if (info.problems.length > 0) {
+          for (const p of info.problems) finding(doc.path, snippet.fenceLine, p.code, p.message);
+          prev = { lang: info.lang, noCheck: true };
+        }
+        continue;
+      }
       const lang = /** @type {SnippetChain["lang"]} */ (info.lang);
       if (info.problems.length > 0) {
         for (const p of info.problems) finding(doc.path, snippet.fenceLine, p.code, p.message);

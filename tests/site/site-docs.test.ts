@@ -306,14 +306,14 @@ describe("site docs", () => {
     expect(iconsDoc).toContain('aria-hidden="true"');
 
     const themesRoute = readFileSync(resolve(repoRoot, "site/src/routes/themes.tsx"), "utf8");
-    expect(themesRoute).toContain('anthropic({ defaultModel: "claude-sonnet-4-5" })');
+    expect(themesRoute).toContain('anthropic({ defaultModel: "claude-sonnet-5-5" })');
     expect(themesRoute).toContain("router.complete(");
     expect(themesRoute).not.toContain("router.chat(");
     expect(themesRoute).toContain("res.route.provider");
     expect(themesRoute).not.toContain("res.provider");
 
     const codeBlockDoc = components.find((component) => component.slug === "code-block")!;
-    expect(codeBlockDoc.usage).toContain('anthropic({ defaultModel: "claude-sonnet-4-5" })');
+    expect(codeBlockDoc.usage).toContain('anthropic({ defaultModel: "claude-sonnet-5-5" })');
     for (const component of components) {
       expect(component.usage, `${component.slug} must not call anthropic() without defaultModel`).not.toContain("anthropic()");
     }

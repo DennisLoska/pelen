@@ -89,6 +89,7 @@ describe("release and documentation workflows", () => {
       "npm run lint",
       "npm run build",
       "npm run build:check-themes",
+      "npm run docs:check -- --format github",
       "npm run test:coverage",
       "npm run verify:package",
       "npm run site:build",
@@ -98,6 +99,16 @@ describe("release and documentation workflows", () => {
       expect(allRuns, `expected CI workflow to run ${JSON.stringify(command)}`).toContain(command);
     }
     expect(ci.jobs?.node?.strategy?.matrix?.["node-version"]).toEqual([22, 24]);
+
+    const nodeSteps = ci.jobs?.node?.steps ?? [];
+    const docsCommand = "npm run docs:check -- --format github";
+    const docsStep = nodeSteps.find((step) => step.run?.trim() === docsCommand);
+    expect(docsStep, "expected a Check docs/code sync step in ci.yml").toBeDefined();
+    expect(docsStep?.name).toBe("Check docs/code sync");
+    expect(docsStep?.if).toBe("matrix.node-version == 24");
+    const runIdx = (cmd: string) => nodeSteps.findIndex((step) => step.run?.trim() === cmd);
+    expect(runIdx(docsCommand)).toBeGreaterThan(runIdx("npm run build:check-themes"));
+    expect(runIdx(docsCommand)).toBeLessThan(runIdx("npm run test:coverage"));
 
     expect(
       ci.defaults?.run?.["working-directory"],

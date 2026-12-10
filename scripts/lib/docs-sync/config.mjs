@@ -37,7 +37,7 @@ export const DOCS_SYNC_CONFIG = Object.freeze({
     markdown({ id: "readme", globs: ["README.md"], snippets: true, documents: true, published: "npm" }),
     markdown({ id: "glossary", globs: ["GLOSSARY.md"], snippets: false, documents: true, published: false }),
     markdown({ id: "agents", globs: ["AGENTS.md"], snippets: false, documents: false, published: false }),
-    source({ id: "code-strings", globs: ["src/ui/**/*.tsx", "demo/**/*.{ts,tsx}"] }),
+    source({ id: "code-strings", globs: ["src/ui/**/*.tsx", "demo/**/*.{ts,tsx}", "site/src/**/*.{ts,tsx}"] }),
   ],
   baselinePath: "scripts/lib/docs-sync/baseline.json",
   modelIds: {

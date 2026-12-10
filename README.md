@@ -71,6 +71,9 @@ import {
   memorySessionStore,
 } from "@pelen/kit/chat/server";
 
+// Host-provided: verify your signed session cookie or bearer token.
+declare function verifySessionUserId(request: Request): Promise<string | undefined>;
+
 const router = pelen()
   .use(opencodeGo({ defaultModel: "gpt-6-luna" }))
   .use(openai({ defaultModel: "gpt-6.2-sol" }))
@@ -155,7 +158,7 @@ export function App() {
 
 Use `@pelen/kit/themes` and `@pelen/kit/chat` in React or framework-free apps without pulling `solid-js`:
 
-```tsx
+```tsx no-check: React example; the docs type-check compiles tsx against Solid JSX without React types
 import "@pelen/kit/themes/themes.css";
 import { useEffect } from "react";
 import { initTheme, setTheme, THEMES } from "@pelen/kit/themes";
@@ -294,7 +297,10 @@ npm run site:build     # Build the Cloudflare Pages docs site for pelen.dev (inc
 npm run site:deploy    # Build and deploy site/dist to Cloudflare Pages via Wrangler CLI: preview of the current branch by default
                        # (--branch, --dry-run, --skip-build); --production only from a clean main matching origin/main (--force overrides)
 npm run demo           # Run the local evaluation baseline (demo/ with its own demo/package.json)
+npm run docs:check     # Check README, site pages and skills against the built package (run npm run build first)
 ```
+
+**Docs stay in sync.** Every TypeScript snippet in this README, the pelen.dev pages and the packaged skills is type-checked against the built package, and model IDs, Entry Point lists and documented counts are checked against the code. `docs:check` runs in CI and weekly against pelen.dev (see ADR 0014).
 
 
 ### Deploying and releasing (maintainers)
