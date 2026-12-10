@@ -23,7 +23,7 @@
 
 - **Strict boundaries.** Server code never pulls `solid-js` or `@kobalte/core`; the UI never imports the router. Every Entry Point is a public subpath export. Web Entry Points use only Web-standard APIs and run on Node, Bun, Deno, Cloudflare Workers and Vercel Edge; filesystem, OS and subprocess features live in three Host Entry Points ([Runtimes](/runtimes)).
 - **Bring your own database.** Persistence sits behind small interfaces (`CooldownStore`, `UsageLedger`, `ChatSessionStore`, `EvalStore`, AI Settings override callbacks) with in-memory and file defaults.
-- **No secret leaks.** API keys are read from server environment variables only, and raw provider errors are never forwarded to chat or eval clients.
+- **No secret leaks.** API keys are resolved on the server from an explicit `apiKey`, an Env Source (`process.env`, `Bun.env`, `Deno.env` or Workers `env` bindings) or a Credential Source such as `openCodeAuthFile()`. Keys are never embedded in client bundles, and raw provider errors are never forwarded to chat or eval clients.
 - **Themeable by default.** Every component uses Semantic Tokens such as `bg-card` and `text-muted-foreground`, so all 18 built-in themes work without extra CSS.
 
 ## Where to go next

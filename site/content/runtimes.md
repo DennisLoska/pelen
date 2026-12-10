@@ -131,19 +131,26 @@ Run with `deno run --allow-net --allow-env=OPENAI_API_KEY server.ts`. Without en
 ### Cloudflare Workers
 
 ```ts
-import { memoryCooldownStore, openai, pelen } from "@pelen/kit/ai";
-import { createChatHandler, memorySessionStore, type ChatHandler } from "@pelen/kit/chat/server";
+import { memoryCooldownStore, openai, pelen, readEnv } from "@pelen/kit/ai";
+import { createChatHandler, memorySessionStore, type ChatHandler, type ChatSessionStore } from "@pelen/kit/chat/server";
 
 // Module scope: turns served by this isolate share sessions, the per-session turn lock and cooldowns.
-const store = memorySessionStore();
+const store: ChatSessionStore<string> = memorySessionStore();
 const cooldowns = memoryCooldownStore();
 const handlers = new WeakMap<object, ChatHandler>();
+
+// Without `authorize`, anyone who finds the URL can spend your API key. Minimal shared-secret
+// bearer check (`wrangler secret put CHAT_TOKEN`); verify per-user sessions or tokens in real apps.
+function bearerAuth(env: Record<string, unknown>): (req: Request) => string | null {
+  const token = readEnv("CHAT_TOKEN", env);
+  return (req) => (token && req.headers.get("authorization") === `Bearer ${token}` ? "chat-client" : null);
+}
 
 function chatHandler(env: Record<string, unknown>): ChatHandler {
   let handleChat = handlers.get(env);
   if (handleChat === undefined) {
     const router = pelen({ env, cooldowns, providers: [openai({ defaultModel: "gpt-4o-mini" })] });
-    handleChat = createChatHandler({ router, store });
+    handleChat = createChatHandler({ router, store, authorize: bearerAuth(env) });
     handlers.set(env, handleChat);
   }
   return handleChat;
@@ -156,7 +163,7 @@ export default {
 };
 ```
 
-The session store must outlive a single request: a store created inside `fetch` is empty on the next turn, which then fails with `404 Chat session not found`. Memory is not shared across isolates and is lost when one is evicted, so production Workers need a durable `ChatSessionStore` (for example on KV, D1 or a Durable Object). No compatibility flags are required. Set the key with `wrangler secret put OPENAI_API_KEY`; it arrives on the `env` bindings object. Build the router and handler once per `env`, not per request: a handler built inside `fetch` has its own per-session turn lock, so a concurrent turn on the same session is no longer rejected with `409`, and a router built there starts with empty cooldowns. Create `memoryCooldownStore()` at module scope and pass it as `cooldowns`, or pass a KV/D1-backed `CooldownStore`.
+The session store must outlive a single request: a store created inside `fetch` is empty on the next turn, which then fails with `404 Chat session not found`. Memory is not shared across isolates and is lost when one is evicted, so production Workers need a durable `ChatSessionStore` (for example on KV, D1 or a Durable Object). No compatibility flags are required. Set the key with `wrangler secret put OPENAI_API_KEY`; it arrives on the `env` bindings object. `authorize` rejects requests without the `CHAT_TOKEN` bearer with `401`; every caller holding that token shares one session principal, so return a per-user principal from your real auth instead when users must not see each other's sessions. Build the router and handler once per `env`, not per request: a handler built inside `fetch` has its own per-session turn lock, so a concurrent turn on the same session is no longer rejected with `409`, and a router built there starts with empty cooldowns. Create `memoryCooldownStore()` at module scope and pass it as `cooldowns`, or pass a KV/D1-backed `CooldownStore`.
 
 ### Vercel Edge
 
@@ -206,11 +213,13 @@ On Deno, Host Entry Points need the matching permissions, for example `--allow-r
 
 ## Migrating from 0.1
 
+Every moved export, including types, is listed below; the [CHANGELOG](https://github.com/DennisLoska/pelen/blob/main/CHANGELOG.md) has the full release notes.
+
 | Before | After |
 | --- | --- |
-| `fileCooldownStore` from `@pelen/kit/ai` | `fileCooldownStore` from `@pelen/kit/ai/fs` |
-| `loadPromptFile`, `loadPromptDir` from `@pelen/kit/ai` | same names from `@pelen/kit/ai/fs` |
-| `opencodeGo({ authFile })` or implicit `~/.local/share/opencode/auth.json` | `opencodeGo({ credentialSource: openCodeAuthFile({ path }) })` |
-| `fileEvalStore` from `@pelen/kit/eval/server` | `fileEvalStore` from `@pelen/kit/eval/fs` |
-| `createNativeSystemProbe` from `@pelen/kit/system/server` | `createNativeSystemProbe` from `@pelen/kit/system/native` |
-| `createSystemSampler()` without a probe | `createNativeSystemSampler()` from `@pelen/kit/system/native`, or `createSystemSampler({ probe })` |
+| `fileCooldownStore`, type `FileCooldownStoreOptions` from `@pelen/kit/ai` | same names from `@pelen/kit/ai/fs` |
+| `loadPromptFile`, `loadPromptDir`, type `LoadPromptFileOptions` from `@pelen/kit/ai` | same names from `@pelen/kit/ai/fs` |
+| `opencodeGo({ authFile })` or the implicit `~/.local/share/opencode/auth.json` lookup | `opencodeGo({ credentialSource: openCodeAuthFile({ path }) })`; `openCodeAuthFile` and type `OpenCodeAuthFileOptions` (new) from `@pelen/kit/ai/fs` |
+| `fileEvalStore`, type `FileEvalStoreOptions` from `@pelen/kit/eval/server` | same names from `@pelen/kit/eval/fs` |
+| `createNativeSystemProbe`, types `NativeSystemProbeDeps`, `ExecFileLike`, `ExecFileOptions`, `ExecFileResult`, `StatFsResult` from `@pelen/kit/system/server` | same names from `@pelen/kit/system/native` |
+| `createSystemSampler()` without a `probe` | `createNativeSystemSampler()` (options type `CreateNativeSystemSamplerOptions`, new) from `@pelen/kit/system/native`, or `createSystemSampler({ probe })` |

@@ -34,6 +34,11 @@ const routers = new WeakMap<object, Router>();
 export default {
   async fetch(request: Request, env: Record<string, unknown>): Promise<Response> {
     if (readEnv("OPENAI_API_KEY", env) === undefined) return new Response("Not configured", { status: 503 });
+    // Without an auth check, anyone who finds the URL can spend your API key (`wrangler secret put API_TOKEN`).
+    const token = readEnv("API_TOKEN", env);
+    if (!token || request.headers.get("authorization") !== `Bearer ${token}`) {
+      return new Response("Unauthorized", { status: 401 });
+    }
     let router = routers.get(env);
     if (router === undefined) {
       router = pelen({ env, cooldowns, providers: [openai({ defaultModel: "gpt-4o-mini" })] });

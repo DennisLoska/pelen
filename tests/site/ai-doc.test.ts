@@ -20,9 +20,32 @@ describe("AI router docs: Cloudflare Workers", () => {
     expect(handlerBody).not.toContain("memoryCooldownStore(");
   });
 
+  it("rejects unauthenticated requests with a secret read from env before spending the API key", () => {
+    expect(handlerBody).toContain('readEnv("API_TOKEN", env)');
+    expect(handlerBody).toContain("status: 401");
+    expect(handlerBody.indexOf("status: 401")).toBeLessThan(handlerBody.indexOf("router.complete("));
+  });
+
   it("teaches the same pattern in the pelen-ai skill", () => {
     expect(skill).toContain("const cooldowns = memoryCooldownStore()");
     expect(skill).toContain("once per `env`");
     expect(skill).not.toContain("cooldowns: memoryCooldownStore()");
+  });
+});
+
+describe("Key resolution wording", () => {
+  const sources = {
+    "site/content/index.md": readFileSync(resolve(root, "site/content/index.md"), "utf8"),
+    "AGENTS.md": readFileSync(resolve(root, "AGENTS.md"), "utf8"),
+    "skills/pelen/SKILL.md": readFileSync(resolve(root, "skills/pelen/SKILL.md"), "utf8"),
+  };
+
+  it("describes apiKey, Env Source and Credential Source instead of environment variables only", () => {
+    for (const [file, text] of Object.entries(sources)) {
+      expect(text, file).not.toMatch(/environment variables only|strictly (from|in) (server )?environment variables/i);
+      for (const needle of ["`apiKey`", "Env Source", "Credential Source", "openCodeAuthFile()"]) {
+        expect(text, `${file} should mention ${needle}`).toContain(needle);
+      }
+    }
   });
 });

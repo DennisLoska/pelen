@@ -98,6 +98,8 @@ describe("maintainer agent skills", () => {
         "npm trust",
         "git push origin v",
         "NPM_TOKEN",
+        "npm run test:deno",
+        "verify:package -- --runtimes=bun,deno,edge --require-runtimes",
       ]) {
         expect(
           release,

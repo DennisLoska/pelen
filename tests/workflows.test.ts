@@ -98,6 +98,12 @@ describe("release and documentation workflows", () => {
       expect(allRuns, `expected CI workflow to run ${JSON.stringify(command)}`).toContain(command);
     }
     expect(ci.jobs?.node?.strategy?.matrix?.["node-version"]).toEqual([22, 24]);
+    expect(
+      (ci.jobs?.node?.steps ?? []).some(
+        (step) => step.run?.trim() === "npm run verify:package -- --runtimes=edge --require-runtimes",
+      ),
+      "expected the node job to run the edge Runtime consumer check",
+    ).toBe(true);
 
     expect(
       ci.defaults?.run?.["working-directory"],
@@ -166,8 +172,9 @@ describe("release and documentation workflows", () => {
     expect(demoBuildIdx, "expected demo build after demo test").toBeGreaterThan(demoTestIdx);
 
     const denoSteps = ci.jobs?.deno?.steps ?? [];
-    const setupDenoStep = denoSteps.find((step) => step.uses?.startsWith("denoland/setup-deno@v2"));
-    expect(setupDenoStep?.with?.["deno-version"]).toBe("v2.x");
+    const setupDenoIdx = denoSteps.findIndex((step) => Boolean(step.uses?.startsWith("denoland/setup-deno@v2")));
+    expect(setupDenoIdx, "expected denoland/setup-deno@v2 in the deno job").toBeGreaterThanOrEqual(0);
+    expect(denoSteps[setupDenoIdx]?.with?.["deno-version"]).toBe("v2.x");
     const denoCiIdx = denoSteps.findIndex((step) => step.run?.trim() === "npm ci");
     const denoBuildIdx = denoSteps.findIndex((step) => step.run?.trim() === "npm run build");
     const denoTestIdx = denoSteps.findIndex((step) => step.run?.trim() === "npm run test:deno");
@@ -175,9 +182,11 @@ describe("release and documentation workflows", () => {
       (step) => step.run?.trim() === "npm run verify:package -- --runtimes=deno --require-runtimes --runtime-only",
     );
     expect(denoSteps.some((step) => step.uses?.startsWith("actions/setup-node"))).toBe(true);
+    expect(denoCiIdx, "expected npm ci in the deno job").toBeGreaterThanOrEqual(0);
     expect(denoBuildIdx).toBeGreaterThan(denoCiIdx);
     expect(denoTestIdx).toBeGreaterThan(denoBuildIdx);
     expect(denoVerifyIdx).toBeGreaterThan(denoTestIdx);
+    expect(setupDenoIdx, "expected Deno to be set up before the Deno suite runs").toBeLessThan(denoTestIdx);
     expect(
       (ci.jobs?.bun?.steps ?? []).some(
         (step) => step.run?.trim() === "npm run verify:package -- --runtimes=bun --require-runtimes",
@@ -443,6 +452,7 @@ describe("release and documentation workflows", () => {
     expect(setupDenoIdx, "expected denoland/setup-deno@v2 in build job").toBeGreaterThan(
       setupBunIdx,
     );
+    expect(buildSteps[setupDenoIdx]?.with?.["deno-version"], "expected release build to pin Deno v2.x").toBe("v2.x");
     expect(ciIdx, "expected npm ci in build job").toBeGreaterThan(setupDenoIdx);
     expect(
       tagIdx,

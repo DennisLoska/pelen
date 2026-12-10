@@ -108,20 +108,27 @@ Every `web` Entry Point uses only Web-standard APIs (`fetch`, Web Streams, `cryp
 On Cloudflare Workers, pass bindings with `pelen({ env, providers })` and use `memoryCooldownStore()` or a custom `CooldownStore`; `fileCooldownStore()` lives in `@pelen/kit/ai/fs` for Node, Bun and Deno:
 
 ```ts
-import { memoryCooldownStore, openai, pelen } from "@pelen/kit/ai";
-import { createChatHandler, memorySessionStore, type ChatHandler } from "@pelen/kit/chat/server";
+import { memoryCooldownStore, openai, pelen, readEnv } from "@pelen/kit/ai";
+import { createChatHandler, memorySessionStore, type ChatHandler, type ChatSessionStore } from "@pelen/kit/chat/server";
 
 // Module scope: build once per `env`, not per request (production needs a durable ChatSessionStore).
-const store = memorySessionStore();
+const store: ChatSessionStore<string> = memorySessionStore();
 const cooldowns = memoryCooldownStore();
 const handlers = new WeakMap<object, ChatHandler>();
+
+// Without `authorize`, anyone who finds the URL can spend your API key. Minimal shared-secret
+// bearer check (`wrangler secret put CHAT_TOKEN`); verify per-user sessions or tokens in real apps.
+function bearerAuth(env: Record<string, unknown>): (req: Request) => string | null {
+  const token = readEnv("CHAT_TOKEN", env);
+  return (req) => (token && req.headers.get("authorization") === `Bearer ${token}` ? "chat-client" : null);
+}
 
 export default {
   fetch(request: Request, env: Record<string, unknown>): Promise<Response> {
     let handleChat = handlers.get(env);
     if (handleChat === undefined) {
       const router = pelen({ env, cooldowns, providers: [openai({ defaultModel: "gpt-6.2-sol" })] });
-      handleChat = createChatHandler({ router, store });
+      handleChat = createChatHandler({ router, store, authorize: bearerAuth(env) });
       handlers.set(env, handleChat);
     }
     return handleChat(request);

@@ -35,6 +35,20 @@ describe("Runtimes docs matrix", () => {
     expect(doc).not.toContain("nodejs_compat");
   });
 
+  it("lists every CHANGELOG migration row and links the CHANGELOG", () => {
+    const changelog = readFileSync(resolve(import.meta.dirname, "../../CHANGELOG.md"), "utf8");
+    const migrationRows = (text: string): string[] => {
+      const start = text.indexOf("| Before | After |");
+      expect(start, "expected a Before/After migration table").toBeGreaterThanOrEqual(0);
+      const lines = text.slice(start).split("\n");
+      return lines.slice(2, lines.findIndex((line) => !line.startsWith("|"))).filter((line) => line.length > 0);
+    };
+    const expected = migrationRows(changelog.slice(changelog.indexOf("### Breaking changes")));
+    expect(expected.length).toBeGreaterThan(0);
+    expect(migrationRows(doc.slice(doc.indexOf("## Migrating from 0.1")))).toEqual(expected);
+    expect(doc).toContain("https://github.com/DennisLoska/pelen/blob/main/CHANGELOG.md");
+  });
+
   const block = (heading: string): string => doc.slice(doc.indexOf(heading)).match(/```ts\n([\s\S]*?)```/)![1]!;
 
   it("keeps the Workers session store at module scope so follow-up turns find their session", () => {
@@ -43,6 +57,16 @@ describe("Runtimes docs matrix", () => {
     expect(worker.slice(0, worker.indexOf("export default"))).toContain("memorySessionStore()");
     expect(handlerBody).not.toContain("memorySessionStore(");
     expect(doc).toContain("durable `ChatSessionStore`");
+  });
+
+  it("authorizes Workers chat requests with a secret read from env in the docs and README", () => {
+    const readme = readFileSync(resolve(import.meta.dirname, "../../README.md"), "utf8");
+    const readmeWorker = readme.slice(readme.indexOf("On Cloudflare Workers, pass bindings")).match(/```ts\n([\s\S]*?)```/)![1]!;
+    for (const [name, worker] of [["runtimes.md", block("### Cloudflare Workers")], ["README.md", readmeWorker]] as const) {
+      expect(worker, name).toMatch(/createChatHandler\(\{[^}]*\bauthorize\b/);
+      expect(worker, name).toContain('readEnv("CHAT_TOKEN", env)');
+      expect(worker, name).toContain("anyone who finds the URL can spend your API key");
+    }
   });
 
   it("caps the Node request body and forwards client disconnects as an abort signal", () => {
