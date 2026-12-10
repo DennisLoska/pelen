@@ -345,7 +345,7 @@ interface PelenServerBaseOptions<Ctx> {
    * callback are swallowed.
    * @default no-op
    */
-  onError?: (err: unknown, info: PelenErrorInfo<Ctx>) => void | Promise<void>;
+  onError?: (err: unknown, info: PelenErrorInfo<Ctx>) => void;
   /**
    * Origin Guard for unsafe methods; `false` disables it (token-auth-only APIs).
    * @default {}
