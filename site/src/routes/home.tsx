@@ -16,7 +16,8 @@ const modules = [
   { name: "@pelen/kit/eval", path: "/eval", description: "Multimodal evaluation datasets, 15 scorers, Hard-Fail gates, and EvalLab." },
   { name: "@pelen/kit/rpc", path: "/rpc", description: "Optional tRPC v11 + Zod v4 router, Fetch/Hono adapters, and typed client." },
   { name: "@pelen/kit/ui", path: "/components", description: "64+ accessible SolidJS components, 68 icons, media, eval, and chat surfaces." },
-  { name: "@pelen/kit/skills", path: "/skills", description: "6 packaged agent skills teaching coding agents to build with the kit." },
+  { name: "@pelen/kit/skills", path: "/skills", description: "7 packaged agent skills teaching coding agents to build with the kit." },
+  { name: "@pelen/kit/testing", path: "/testing", description: "Framework-free test kit: Test Clock, Scripted Providers, attempt traces, and seam fakes for Node, Bun, and Deno." },
 ];
 
 export function Home() {

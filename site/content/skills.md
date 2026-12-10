@@ -41,7 +41,7 @@ import { PELEN_SKILLS, getSkill, listSkills } from "@pelen/kit/skills";
 
 listSkills(); // [{ name, description, path }, ...]
 getSkill("pelen-eval")?.content; // full SKILL.md text
-PELEN_SKILLS.length; // 6
+PELEN_SKILLS.length; // 7
 ```
 
 ## For LLMs
