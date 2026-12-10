@@ -91,6 +91,16 @@ describe("snippets gate", { timeout: 30_000 }, () => {
     expect(out.map(pick)).toEqual([{ gate: "snippets", severity: "error", code: "TS2322", file: "docs/a.md", line: 6, column: 10 }]);
   });
 
+  it("flags TypeScript suppression comments in checked fences unless the fence is no-check", async () => {
+    const nocheck = await snippets({ "docs/a.md": md(["```ts", "// @ts-nocheck", 'const n: number = "x";', "```"]) });
+    expect(nocheck.map((f) => [f.severity, f.code, f.file])).toEqual([["error", "SNIPPET_SUPPRESSED", "docs/a.md"]]);
+    const ignore = await snippets({ "docs/a.md": md(["```ts", "// @ts-ignore", 'const n: number = "x";', "```"]) });
+    expect(ignore.map((f) => [f.severity, f.code, f.file])).toEqual([["error", "SNIPPET_SUPPRESSED", "docs/a.md"]]);
+    expect(
+      await snippets({ "docs/a.md": md(["```ts no-check: intentionally partial", "// @ts-nocheck", "export const partial: unknown = {};", "```"]) }),
+    ).toEqual([]);
+  });
+
   it("ignores other languages and resolves CSS side-effect imports", async () => {
     expect(
       await snippets({
@@ -111,6 +121,28 @@ describe("parseFenceInfo / buildSnippetChains", () => {
     ["bash -x", { lang: "bash", checked: false, problems: [] }],
   ] as const)("parses %j", (info, expected) => {
     expect(parseFenceInfo(info)).toMatchObject(expected);
+  });
+
+  it("reports checked-language lookalikes instead of silently skipping them", () => {
+    for (const info of ["TS", "typescript", "tsx,ignore", "ts,ignore", "tsss"]) {
+      expect(
+        parseFenceInfo(info).problems.map((p) => p.code),
+        `expected parseFenceInfo(${JSON.stringify(info)}) to report a problem`,
+      ).toContain("FENCE_UNKNOWN_ATTR");
+    }
+    for (const info of ["ts", "tsx", "js", "jsx", "bash", "python", "sh"]) {
+      expect(parseFenceInfo(info).problems, `expected parseFenceInfo(${JSON.stringify(info)}) to stay clean`).toEqual([]);
+    }
+  });
+
+  it("keeps JSON fences clean and reports a lookalike fence from buildSnippetChains (C3)", async () => {
+    for (const info of ["json", "jsonc", "json5", "jsonl", "JSON"]) {
+      expect(parseFenceInfo(info).problems, `expected parseFenceInfo(${JSON.stringify(info)}) to stay clean`).toEqual([]);
+    }
+    const ctx = ctxFor({ "docs/a.md": md(["```typescript", 'const n: number = "x";', "```", "```json", "{}", "```"]) });
+    const { chains, findings } = buildSnippetChains(await ctx.corpus());
+    expect(chains).toEqual([]);
+    expect(findings.map((f) => [f.code, f.file, f.line])).toEqual([["FENCE_UNKNOWN_ATTR", "docs/a.md", 1]]);
   });
 
   it("builds chains with virtual file names and segment tables", async () => {

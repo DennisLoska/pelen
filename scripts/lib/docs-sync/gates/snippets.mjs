@@ -4,9 +4,39 @@ import ts from "typescript";
 import { getDocsProgram } from "../api-model.mjs";
 import { DocsConfigError } from "../errors.mjs";
 
+/** A `@ts-nocheck` / `@ts-ignore` directive comment (it would hide drift from the Snippet Check). */
+const SUPPRESSION = /(?:\/\/|\/\*)\s*(@ts-(?:nocheck|ignore))\b/g;
+
+/**
+ * `SNIPPET_SUPPRESSED` errors for TypeScript suppression comments inside checked snippets.
+ * @param {import("../index.d.mts").SnippetChain} chain
+ * @returns {import("../index.d.mts").DocsFinding[]}
+ */
+function suppressions(chain) {
+  /** @type {import("../index.d.mts").DocsFinding[]} */ const out = [];
+  for (const { snippet } of chain.segments) {
+    snippet.code.split("\n").forEach((text, i) => {
+      for (const m of text.matchAll(SUPPRESSION)) {
+        out.push({
+          gate: "snippets",
+          severity: "error",
+          code: "SNIPPET_SUPPRESSED",
+          file: snippet.docPath,
+          line: snippet.line + (snippet.standalone ? 0 : i),
+          ...(snippet.standalone ? {} : { column: (m.index ?? 0) + 1 + snippet.indent }),
+          message: `\`${m[1]}\` in a checked snippet hides type errors from the Snippet Check.`,
+          fix: `remove \`${m[1]}\` and fix the snippet, or mark the fence \`${chain.lang} no-check: <reason>\` if it is intentionally partial.`,
+        });
+      }
+    });
+  }
+  return out;
+}
+
 /**
  * Docs Drift Gate `snippets` (Snippet Check): type-checks every ts/tsx/js/jsx fence and every
  * components.json usage against the built public types, mapping diagnostics to doc lines.
+ * `@ts-nocheck` / `@ts-ignore` in a checked snippet is a `SNIPPET_SUPPRESSED` error.
  * @type {import("../index.d.mts").Gate}
  */
 export const snippetsGate = {
@@ -18,6 +48,7 @@ export const snippetsGate = {
     for (const chain of chains) {
       const sf = program.getSourceFile(resolve(ctx.repoRoot, chain.fileName));
       if (!sf) throw new DocsConfigError(`snippet program lost ${chain.fileName}`);
+      findings.push(...suppressions(chain));
       for (const d of [...program.getSyntacticDiagnostics(sf), ...program.getSemanticDiagnostics(sf)]) findings.push(toFinding(chain, sf, d));
     }
     return findings;

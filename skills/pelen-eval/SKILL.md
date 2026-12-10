@@ -61,8 +61,8 @@ import {
 import { createEvalTrpcRouter, createPelenRouter } from "@pelen/kit/rpc/server";
 
 const router = pelen()
-  .use(anthropic({ defaultModel: "claude-sonnet-4-5" }))
-  .use(openai({ defaultModel: "gpt-5-mini" }))
+  .use(anthropic({ defaultModel: "claude-sonnet-5-5" }))
+  .use(openai({ defaultModel: "gpt-6-luna" }))
   .fallback("anthropic", "openai")
   .build();
 

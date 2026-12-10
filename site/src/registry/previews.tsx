@@ -549,8 +549,8 @@ function Providers() {
 const SAMPLE_CODE = `import { anthropic, openai, pelen } from "@pelen/kit/ai";
 
 export const router = pelen()
-  .use(anthropic({ defaultModel: "claude-sonnet-4-5" }))
-  .use(openai({ defaultModel: "gpt-5-mini" }))
+  .use(anthropic({ defaultModel: "claude-sonnet-5-5" }))
+  .use(openai({ defaultModel: "gpt-6-luna" }))
   .fallback("anthropic", "openai")
   .build();`;
 
@@ -575,9 +575,10 @@ interface RouteRow {
 }
 
 const DEMO_TABLE_ROWS: RouteRow[] = [
-  { id: "r1", provider: "Anthropic", model: "claude-sonnet-4-5", latencyMs: 410, status: "ready" },
-  { id: "r2", provider: "OpenAI", model: "gpt-5-mini", latencyMs: 280, status: "cooldown" },
-  { id: "r3", provider: "OpenCode Go", model: "glm-5", latencyMs: 350, status: "ready" },
+  { id: "r1", provider: "Anthropic", model: "claude-sonnet-5-5", latencyMs: 410, status: "ready" },
+  { id: "r2", provider: "OpenAI", model: "gpt-6-luna", latencyMs: 280, status: "cooldown" },
+  { id: "r3", provider: "OpenCode Go", model: "glm-5.4", latencyMs: 350, status: "ready" },
+  // docs-check-ignore model-ids: LM Studio serves a user-chosen local model; its ID is custom, not a Known Model
   { id: "r4", provider: "LM Studio", model: "qwen3-14b", latencyMs: 195, status: "ready" },
 ];
 
@@ -873,7 +874,7 @@ const DEMO_DIFF_BEFORE = JSON.stringify(
 );
 
 const DEMO_DIFF_AFTER = JSON.stringify(
-  { label: "refusal", confidence: 0.96, refusal: true, route: "anthropic/claude-sonnet-4-5" },
+  { label: "refusal", confidence: 0.96, refusal: true, route: "anthropic/claude-sonnet-5-5" },
   null,
   2,
 );

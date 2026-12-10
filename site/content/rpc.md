@@ -34,8 +34,8 @@ import {
 import { createSystemSampler } from "@pelen/kit/system/server";
 
 const router = pelen()
-  .use(anthropic({ defaultModel: "claude-sonnet-4-5" }))
-  .use(openai({ defaultModel: "gpt-5-mini" }))
+  .use(anthropic({ defaultModel: "claude-sonnet-5-5" }))
+  .use(openai({ defaultModel: "gpt-6-luna" }))
   .fallback("anthropic", "openai")
   .build();
 
@@ -70,7 +70,7 @@ export const handleTrpc = createPelenFetchHandler({
 
 `createPelenClient` automatically splits traffic between `httpBatchStreamLink` (for streaming procedures such as `chat.send`, `system.stream`, and `eval.stream`) and `httpBatchLink` (for standard queries and mutations):
 
-```ts
+```ts continue
 import {
   createPelenClient,
   trpcAiSettingsClient,
@@ -78,7 +78,9 @@ import {
   trpcEvalClient,
   trpcSystemTelemetryClient,
 } from "@pelen/kit/rpc";
-import type { AppRouter } from "../server/router";
+
+// In your client module, import the type exported above:
+// import type { AppRouter } from "../server/router";
 
 export const trpc = createPelenClient<AppRouter>({
   url: "/api/trpc",
