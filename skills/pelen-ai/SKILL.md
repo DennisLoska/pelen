@@ -48,14 +48,21 @@ const budget: BudgetPolicy = {
 };
 
 const router = pelen()
-  .use(opencodeGo({ defaultModel: "glm-5" }))
-  .use(openai({ defaultModel: "gpt-4o-mini" }))
-  .use(anthropic({ defaultModel: "claude-3-5-sonnet-latest" }))
+  .use(opencodeGo({ defaultModel: "glm-5.4" }))
+  .use(openai({ defaultModel: "gpt-6-luna" }))
+  .use(anthropic({ defaultModel: "claude-sonnet-5-5" }))
   .use(lmstudio({ defaultModel: "local-model" }))
   .use(openaiCompatible({ id: "vllm", baseURL: "http://127.0.0.1:8000/v1", defaultModel: "qwen" }))
   .fallback("opencode-go", "openai", "anthropic", "lmstudio")
   .cooldowns(fileCooldownStore())
   .usage(ledger)
+  // Default pricing only covers older models. Supply your contracted rates (USD per million
+  // tokens) so the ledger estimates real spend and the enforce caps can block.
+  .pricing({
+    "glm-5.4": { inputPerMillionUsd: 0.6, outputPerMillionUsd: 2.2 },
+    "gpt-6-luna": { inputPerMillionUsd: 0.4, outputPerMillionUsd: 1.6 },
+    "claude-sonnet-5-5": { inputPerMillionUsd: 3, outputPerMillionUsd: 15, cachedInputPerMillionUsd: 0.3 },
+  })
   .budget(budget)
   .timeout(30_000)
   .build();
@@ -63,13 +70,16 @@ const router = pelen()
 
 Completions, streaming, structured output, catalog, status, and usage/rate-limit helpers:
 
-```ts
+```ts continue
 import {
   DEFAULT_MODEL_PRICING,
   estimateUsageCostUsd,
   evaluateProviderBudget,
   parseRateLimitHeaders,
+  type ModelPricing,
 } from "@pelen/kit/ai";
+
+declare const yourContractPricing: ModelPricing; // your negotiated per-million-token rates
 
 const completion = await router.complete({ messages: [{ role: "user", content: "Summarize." }] });
 for await (const event of router.stream({ messages: [{ role: "user", content: "Haiku." }] })) {
@@ -89,7 +99,7 @@ const structured = await router.completeObject({
   },
 });
 const status = await router.status(); // includes observed rateLimits and usage budget status
-const cost = estimateUsageCostUsd("gpt-4o-mini", 1_000, 500, DEFAULT_MODEL_PRICING);
+const cost = estimateUsageCostUsd("gpt-6-luna", 1_000, 500, { ...DEFAULT_MODEL_PRICING, "gpt-6-luna": yourContractPricing });
 const budgetCheck = evaluateProviderBudget(budget, "openai", cost, cost);
 const rateLimits = parseRateLimitHeaders(new Headers());
 ```
@@ -156,6 +166,7 @@ Cooldown & usage persistence:
 - `memoryUsageLedger()` / custom `UsageLedger` (`record`, `summary`) + `BudgetPolicy` (`providerCapsUsd`, `totalCapUsd`, `mode: "warn" | "enforce"`) + `DEFAULT_MODEL_PRICING`, `estimateUsageCostUsd`, `evaluateProviderBudget`.
 - Error classes: `PelenError` (`.code`, `.route`, `.status`, `.retryAfterMs`, `.toJSON()`), `ModelNotAllowedError`, `RoutesExhaustedError`.
 - Helper exports: `isDefinedTool`, `isToolMediaResult`, `loadPromptFile`, `loadPromptDir`, `runInputGuardrails`, `runOutputGuardrails`, `runToolGuardrails`.
+- Known Models: `KNOWN_MODELS`, `getKnownModel`, `findKnownModels`, `isCurrentModelId`, `listKnownModels`, `KNOWN_MODEL_PATTERNS`; `ModelId<P>` completes only current IDs while any string compiles.
 
 ## Composition rules
 
@@ -164,6 +175,7 @@ Cooldown & usage persistence:
 - Use `defineTool` (or `zodChatTool` from `@pelen/kit/rpc/server`) and `defineAgent` to share tools, Markdown prompts, and guardrails directly with `createChatEngine` / `createChatHandler`.
 - Use `allow` on providers when exposing user-selectable models through `createAiSettingsHandler`.
 - Use `custom({ id, defaultModel, transport })` for deterministic unit tests without network calls.
+- Prefer current model IDs; check `getKnownModel(provider, id)?.lifecycle` and use its `replacement` when it is not `"current"`.
 
 ## Anti-patterns
 

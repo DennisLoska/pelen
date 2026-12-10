@@ -54,7 +54,7 @@ Follow these rules:
 {{/each}}{{/if}}
 ```
 
-```ts
+```ts continue
 import {
   loadPromptDir,
   loadPromptFile,
@@ -90,7 +90,7 @@ You can also invoke guardrails standalone via `runInputGuardrails`, `runOutputGu
 
 Bundle a system prompt (string, `PromptTemplate`, or async resolver), tools, guardrails, optional route pinning, and `maxToolSteps` into a reusable `AgentDefinition`:
 
-```ts
+```ts continue
 import {
   blockedPatternsGuardrail,
   defineAgent,
@@ -101,6 +101,9 @@ import {
   toolOutputCapGuardrail,
 } from "@pelen/kit/ai";
 import { createChatHandler, memorySessionStore } from "@pelen/kit/chat/server";
+
+// Host-provided: the router built in your server setup.
+declare const router: import("@pelen/kit/ai").Router;
 
 export const supportAgent = defineAgent({
   name: "support-agent",
@@ -143,6 +146,9 @@ import {
   type BudgetPolicy,
 } from "@pelen/kit/ai";
 
+// Host-provided: the upstream provider's HTTP response.
+declare const response: Response;
+
 const usageLedger = memoryUsageLedger();
 const budget: BudgetPolicy = {
   providerCapsUsd: { openai: 5.0, anthropic: 10.0 },
@@ -151,10 +157,16 @@ const budget: BudgetPolicy = {
 };
 
 const router = pelen()
-  .use(anthropic({ defaultModel: "claude-sonnet-4-5" }))
-  .use(openai({ defaultModel: "gpt-5-mini" }))
+  .use(anthropic({ defaultModel: "claude-sonnet-5-5" }))
+  .use(openai({ defaultModel: "gpt-6-luna" }))
   .fallback("anthropic", "openai")
   .usage(usageLedger)
+  // Default pricing only covers older models. Supply your contracted rates (USD per million
+  // tokens) so the ledger estimates real spend and the enforce caps can block.
+  .pricing({
+    "claude-sonnet-5-5": { inputPerMillionUsd: 3, outputPerMillionUsd: 15, cachedInputPerMillionUsd: 0.3 },
+    "gpt-6-luna": { inputPerMillionUsd: 0.4, outputPerMillionUsd: 1.6 },
+  })
   .budget(budget)
   .build();
 

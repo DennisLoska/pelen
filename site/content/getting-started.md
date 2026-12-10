@@ -81,8 +81,10 @@ Then start the theme runtime once in your client entry:
 // src/main.tsx
 import { initTheme } from "@pelen/kit/themes";
 import { render } from "solid-js/web";
-import { App } from "./app";
 import "./styles.css";
+
+// Replace this declare with: import { App } from "./app"; (see "Your first screen" below).
+declare function App(): import("solid-js").JSX.Element;
 
 initTheme();
 render(() => <App />, document.getElementById("root")!);
@@ -121,8 +123,8 @@ import { anthropic, openai, pelen } from "@pelen/kit/ai";
 import { createChatHandler, memorySessionStore } from "@pelen/kit/chat/server";
 
 const router = pelen()
-  .use(openai({ defaultModel: "gpt-4o-mini" }))
-  .use(anthropic({ defaultModel: "claude-3-5-sonnet-latest" }))
+  .use(openai({ defaultModel: "gpt-6-luna" }))
+  .use(anthropic({ defaultModel: "claude-sonnet-5-5" }))
   .fallback("openai", "anthropic")
   .build();
 

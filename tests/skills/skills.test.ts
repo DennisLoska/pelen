@@ -2,33 +2,18 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { PELEN_SKILLS, getSkill, listSkills } from "../../src/skills/index.js";
-import { THEME_IDS } from "../../src/themes/index.js";
 
 const repoRoot = process.cwd();
 const requiredFacts: Record<string, string[]> = {
   pelen: [
-    "@pelen/kit/ai",
-    "@pelen/kit/themes",
-    "@pelen/kit/chat",
-    "@pelen/kit/chat/server",
-    "@pelen/kit/system",
-    "@pelen/kit/system/server",
-    "@pelen/kit/eval",
-    "@pelen/kit/eval/server",
-    "@pelen/kit/rpc",
-    "@pelen/kit/rpc/server",
-    "@pelen/kit/ui",
-    "@pelen/kit/skills",
     "pelen-eval",
     '@import "@pelen/kit/themes/tailwind.css"',
     '@import "@pelen/kit/ui/tailwind.css"',
     "peerDependencies",
   ],
   "pelen-themes": [
-    ...THEME_IDS,
     "--chart-0",
     "--syn-",
     "THEME_INLINE_SCRIPT",
@@ -170,6 +155,18 @@ const REQUIRED_GLOSSARY_TERMS = [
   "Eval Engine",
   "Eval Handler",
   "Eval Lab",
+  "Known Model",
+  "Model Lifecycle",
+  "Current Model ID",
+  "Docs Corpus",
+  "Docs Drift Gate",
+  "Docs Finding",
+  "Snippet Check",
+  "Snippet Chain",
+  "Fence Directive",
+  "Docs Claim",
+  "Docs Baseline",
+  "Docs Drift Report",
 ] as const;
 
 describe("packaged skills", () => {
@@ -232,15 +229,12 @@ describe("packaged skills", () => {
     }
   });
 
-  it("keeps GLOSSARY.md synchronized with all 18 themes and canonical domain terms", () => {
+  it("keeps GLOSSARY.md synchronized with canonical domain terms", () => {
     const glossary = readFileSync(resolve(repoRoot, "GLOSSARY.md"), "utf8");
     for (const term of REQUIRED_GLOSSARY_TERMS) {
       expect(glossary, `GLOSSARY.md missing heading "### ${term}"`).toMatch(
         new RegExp(`^### ${term}$`, "m"),
       );
-    }
-    for (const themeId of THEME_IDS) {
-      expect(glossary, `GLOSSARY.md missing theme "${themeId}"`).toContain(`\`${themeId}\``);
     }
     expect(glossary, "GLOSSARY.md has stale 13 built-in count").not.toMatch(/\b13\s+built-in\b/i);
 
@@ -280,109 +274,6 @@ describe("packaged skills", () => {
     expect(evalSkill).toContain("<untrusted_expected>");
     expect(evalSkill).not.toContain("<untrusted_artifact>");
   });
-
-  it("typechecks every fenced ts/tsx snippet across all skills against built public types", () => {
-    const pkgJson = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8")) as {
-      exports: Record<string, string | { types?: string }>;
-    };
-    const paths: Record<string, string[]> = {};
-    for (const [key, value] of Object.entries(pkgJson.exports)) {
-      if (typeof value === "object" && value.types) {
-        const specifier = key === "." ? "@pelen/kit" : `@pelen/kit/${key.slice(2)}`;
-        paths[specifier] = [resolve(repoRoot, value.types)];
-      }
-    }
-
-    const virtualFiles = new Map<string, string>();
-    const roots: string[] = [];
-
-    for (const skill of PELEN_SKILLS) {
-      const md = readFileSync(resolve(repoRoot, skill.path), "utf8");
-      const byLang = new Map<"ts" | "tsx", { imports: string[]; bodies: string[] }>();
-      const fenceRe = /```(ts|tsx)\n([\s\S]*?)```/g;
-      for (const match of md.matchAll(fenceRe)) {
-        const lang = match[1] as "ts" | "tsx";
-        const raw = match[2] ?? "";
-        const entry = byLang.get(lang) ?? { imports: [], bodies: [] };
-        const snippetSf = ts.createSourceFile(
-          `snippet.${lang}`,
-          raw,
-          ts.ScriptTarget.ES2023,
-          true,
-          lang === "tsx" ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-        );
-        for (const stmt of snippetSf.statements) {
-          const text = raw.slice(stmt.getStart(snippetSf), stmt.getEnd());
-          if (ts.isImportDeclaration(stmt)) {
-            entry.imports.push(text);
-          } else {
-            entry.bodies.push(text);
-          }
-        }
-        byLang.set(lang, entry);
-      }
-
-      for (const [lang, { imports, bodies }] of byLang) {
-        const fileName = resolve(repoRoot, `__skill_check_${skill.name}.${lang}`);
-        const source = [...imports, "", ...bodies, "", "export {};"].join("\n");
-        virtualFiles.set(fileName, source);
-        roots.push(fileName);
-      }
-    }
-
-    expect(roots.length).toBeGreaterThan(0);
-
-    const compilerOptions: ts.CompilerOptions = {
-      target: ts.ScriptTarget.ES2023,
-      module: ts.ModuleKind.ESNext,
-      moduleResolution: ts.ModuleResolutionKind.Bundler,
-      lib: ["lib.es2023.d.ts", "lib.dom.d.ts"],
-      types: ["node"],
-      jsx: ts.JsxEmit.Preserve,
-      jsxImportSource: "solid-js",
-      strict: true,
-      noEmit: true,
-      skipLibCheck: true,
-      paths,
-    };
-
-    const host = ts.createCompilerHost(compilerOptions);
-    const origGetSourceFile = host.getSourceFile.bind(host);
-    const origFileExists = host.fileExists.bind(host);
-    const origReadFile = host.readFile.bind(host);
-    host.getSourceFile = (fileName, languageVersion, onError) => {
-      const content = virtualFiles.get(resolve(fileName));
-      if (content !== undefined) {
-        return ts.createSourceFile(fileName, content, languageVersion, true);
-      }
-      return origGetSourceFile(fileName, languageVersion, onError);
-    };
-    host.fileExists = (fileName) => virtualFiles.has(resolve(fileName)) || origFileExists(fileName);
-    host.readFile = (fileName) => virtualFiles.get(resolve(fileName)) ?? origReadFile(fileName);
-
-    const program = ts.createProgram(roots, compilerOptions, host);
-    const diagnostics: ts.Diagnostic[] = [
-      ...program.getOptionsDiagnostics(),
-      ...program.getGlobalDiagnostics(),
-    ];
-    for (const root of roots) {
-      const sf = program.getSourceFile(root);
-      expect(sf, root).toBeDefined();
-      diagnostics.push(...ts.getPreEmitDiagnostics(program, sf!));
-    }
-
-    const errors = diagnostics.map((diag) => {
-      const msg = ts.flattenDiagnosticMessageText(diag.messageText, " ");
-      const fileLabel = diag.file ? diag.file.fileName : "<global>";
-      const loc =
-        diag.file && diag.start !== undefined
-          ? `:${diag.file.getLineAndCharacterOfPosition(diag.start).line + 1}`
-          : "";
-      return `${fileLabel}${loc} TS${diag.code}: ${msg}`;
-    });
-
-    expect(errors).toEqual([]);
-  }, 30_000);
 
   it("looks up a skill by name", () => {
     expect(getSkill("pelen-ui")?.name).toBe("pelen-ui");
@@ -499,5 +390,19 @@ describe("packaged skills", () => {
     for (const [label, content] of invalidCases) {
       expect(() => parseAndValidateSkill("pelen", "skills/pelen/SKILL.md", content), label).toThrow();
     }
+  });
+
+  it("records docs/code sync in AGENTS.md and ADR 0014", () => {
+    const agents = readFileSync(resolve(repoRoot, "AGENTS.md"), "utf8");
+    expect(agents).toContain("npm run docs:check");
+    expect(agents).toMatch(/enforced by `npm run docs:check` \(ADR 0014\)/);
+    expect(agents).toMatch(/^7\. \*\*Known Model IDs in docs\.\*\*/m);
+    const adr = readFileSync(resolve(repoRoot, "docs/adr/0014-docs-code-sync-gates-and-known-models.md"), "utf8");
+    expect(adr).toMatch(/^# ADR-0014: /m);
+    expect(adr).toContain("**Status:** accepted");
+    const glossary = readFileSync(resolve(repoRoot, "GLOSSARY.md"), "utf8");
+    const catalog = glossary.slice(glossary.indexOf("### Catalog"), glossary.indexOf("\n### ", glossary.indexOf("### Catalog") + 5));
+    expect(catalog).toContain("Registry");
+    expect(catalog).toContain("Known Model");
   });
 });

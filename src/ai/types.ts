@@ -1,3 +1,4 @@
+import type { ModelId } from "./models.js";
 import type { ProviderRateLimits } from "./transports/rate-limits.js";
 import type {
   BudgetPolicy,
@@ -166,6 +167,8 @@ export interface SharedProviderConfig {
 
 export interface OpenCodeGoConfig extends SharedProviderConfig {
   kind: "opencode-go";
+  /** Model used when a request names none. Completes current OpenCode Go Known Model IDs; any string is accepted. */
+  defaultModel: ModelId<"opencode-go">;
   apiKey?: string;
   authFile?: string;
   openaiBaseURL?: string;
@@ -177,12 +180,16 @@ export interface OpenCodeGoConfig extends SharedProviderConfig {
 
 export interface OpenAIConfig extends SharedProviderConfig {
   kind: "openai";
+  /** Model used when a request names none. Completes current OpenAI Known Model IDs; any string is accepted. */
+  defaultModel: ModelId<"openai">;
   apiKey?: string;
   baseURL?: string;
 }
 
 export interface AnthropicConfig extends SharedProviderConfig {
   kind: "anthropic";
+  /** Model used when a request names none. Completes current Anthropic Known Model IDs; any string is accepted. */
+  defaultModel: ModelId<"anthropic">;
   apiKey?: string;
   baseURL?: string;
   anthropicVersion?: string;
@@ -236,7 +243,8 @@ export interface RouterBuilder {
 
 export interface RequestOptions {
   provider?: ProviderId;
-  model?: string;
+  /** Model to request. Completes every current Known Model ID; any string (custom providers, fine-tunes) is accepted. */
+  model?: ModelId;
   fallback?: boolean;
   signal?: AbortSignal;
   timeoutMs?: number;

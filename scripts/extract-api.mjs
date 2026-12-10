@@ -92,6 +92,31 @@ export async function readSkills() {
   }));
 }
 
+/**
+ * Builds every site/generated artifact in memory, without touching the filesystem.
+ * @param {{ baseUrl?: string, loadSkills?: () => Promise<readonly { name: string; description: string; content: string }[]> }} [options]
+ * @returns {Promise<Map<string, string>>} relative path (under site/generated/) → file content
+ */
+export async function generateSiteArtifacts({ baseUrl = DEFAULT_SITE_URL, loadSkills } = {}) {
+  const components = readComponents();
+  const docs = readDocs();
+  const skills = loadSkills
+    ? (await loadSkills()).map((skill) => ({ name: skill.name, description: skill.description, content: skill.content }))
+    : await readSkills();
+  const api = extractApi(resolve(repoRoot, "src/ui/index.ts"));
+  const missing = components.filter((component) => !api[component.propsInterface]);
+  if (missing.length > 0) {
+    throw new Error(`props interfaces not exported from src/ui/index.ts: ${missing.map((c) => c.propsInterface).join(", ")}`);
+  }
+  /** @type {Map<string, string>} */
+  const files = new Map();
+  files.set("api.json", `${JSON.stringify(api, null, 2)}\n`);
+  for (const component of components) files.set(`docs/components/${component.slug}.md`, renderComponentMarkdown(component, api));
+  files.set("llms.txt", buildLlmsTxt({ baseUrl, docs, components, skills }));
+  files.set("llms-full.txt", buildLlmsFull({ docs, components, api, skills }));
+  return files;
+}
+
 export async function main() {
   if (!existsSync(resolve(repoRoot, "dist/ui/index.jsx")) || !existsSync(resolve(repoRoot, "dist/skills/index.js"))) {
     console.error("extract-api: dist/ is missing. Run `npm run build` first.");
@@ -99,32 +124,25 @@ export async function main() {
   }
 
   const baseUrl = process.env.PELEN_SITE_URL || DEFAULT_SITE_URL;
-  const components = readComponents();
-  const docs = readDocs();
-  const skills = await readSkills();
-  const api = extractApi(resolve(repoRoot, "src/ui/index.ts"));
-
-  const missing = components.filter((component) => !api[component.propsInterface]);
-  if (missing.length > 0) {
-    console.error(
-      `extract-api: props interfaces not exported from src/ui/index.ts: ${missing.map((c) => c.propsInterface).join(", ")}`,
-    );
+  let files;
+  try {
+    files = await generateSiteArtifacts({ baseUrl });
+  } catch (error) {
+    console.error(`extract-api: ${/** @type {Error} */ (error).message}`);
     process.exit(1);
   }
 
   rmSync(generatedDir, { recursive: true, force: true });
-  const componentDocsDir = resolve(generatedDir, "docs/components");
-  mkdirSync(componentDocsDir, { recursive: true });
-
-  writeFileSync(resolve(generatedDir, "api.json"), `${JSON.stringify(api, null, 2)}\n`);
-  for (const component of components) {
-    writeFileSync(resolve(componentDocsDir, `${component.slug}.md`), renderComponentMarkdown(component, api));
+  mkdirSync(resolve(generatedDir, "docs/components"), { recursive: true });
+  for (const [rel, content] of files) {
+    mkdirSync(dirname(resolve(generatedDir, rel)), { recursive: true });
+    writeFileSync(resolve(generatedDir, rel), content);
   }
-  writeFileSync(resolve(generatedDir, "llms.txt"), buildLlmsTxt({ baseUrl, docs, components, skills }));
-  writeFileSync(resolve(generatedDir, "llms-full.txt"), buildLlmsFull({ docs, components, api, skills }));
 
+  const propsCount = Object.keys(JSON.parse(/** @type {string} */ (files.get("api.json")))).length;
+  const componentPages = [...files.keys()].filter((key) => key.startsWith("docs/components/")).length;
   console.log(
-    `extract-api: ${Object.keys(api).length} props interfaces, ${components.length} component pages, ${docs.length} docs, ${skills.length} skills -> site/generated/`,
+    `extract-api: ${propsCount} props interfaces, ${componentPages} component pages, ${readDocs().length} docs, ${(await readSkills()).length} skills -> site/generated/`,
   );
 }
 

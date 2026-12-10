@@ -27,7 +27,7 @@ Requests are `POST`ed as JSON (`{ sessionId?, message: { content, attachments? }
 import { openai, pelen } from "@pelen/kit/ai";
 import { createChatHandler, createHonoChatRoute, memorySessionStore, type ChatTool } from "@pelen/kit/chat/server";
 
-const router = pelen().use(openai({ defaultModel: "gpt-4o-mini" })).build();
+const router = pelen().use(openai({ defaultModel: "gpt-6-luna" })).build();
 
 const statusTool: ChatTool<{ userId: string }> = {
   name: "lookup_status",
@@ -73,6 +73,9 @@ Need the same turn lifecycle outside HTTP/SSE (for example inside `@pelen/kit/rp
 Sessions sit behind the `ChatSessionStore<Ctx>` interface, so any database works:
 
 ```ts
+import type { ChatSessionSummary } from "@pelen/kit/chat";
+import type { StoredChatMessage } from "@pelen/kit/chat/server";
+
 interface ChatSessionStore<Ctx> {
   principal?(ctx: Ctx): string | symbol;
   create(ctx: Ctx, init?: { title?: string }): Promise<{ id: string }>;
@@ -93,7 +96,17 @@ To expose session history over HTTP without wiring routes by hand, use `createCh
 `createAiSettingsHandler` serves the AI Settings Snapshot (`GET`), saves a Model Override (`PUT`), and resets to Deployment Defaults (`DELETE`). `<AiSettingsPanel endpoint="/api/ai/settings" />` talks to it directly. For non-HTTP callers (such as `@pelen/kit/rpc/server`), `createAiSettingsService({ router, getOverride?, setOverride?, quickPicks?, defaults? })` provides the transport-agnostic `get(ctx)`, `setOverride(ctx, override)`, and `resetOverride(ctx)` methods.
 
 ```ts
+import type { Router } from "@pelen/kit/ai";
+import type { AiModelOverride } from "@pelen/kit/chat";
 import { createAiSettingsHandler } from "@pelen/kit/chat/server";
+
+// Host-provided: your router, admin check, and settings table.
+declare const router: Router;
+declare function verifyAdmin(req: Request): Promise<{ userId: string } | null>;
+declare const db: {
+  getOverride(userId: string): Promise<AiModelOverride | null>;
+  setOverride(userId: string, next: AiModelOverride | null): Promise<void>;
+};
 
 export const handleAiSettings = createAiSettingsHandler({
   router,
@@ -103,7 +116,7 @@ export const handleAiSettings = createAiSettingsHandler({
   },
   getOverride: (ctx) => db.getOverride(ctx.userId),
   setOverride: (ctx, next) => db.setOverride(ctx.userId, next),
-  quickPicks: [{ id: "fast", label: "Fast", provider: "openai", model: "gpt-4o-mini", capabilities: ["tools", "json"] }],
+  quickPicks: [{ id: "fast", label: "Fast", provider: "openai", model: "gpt-6-luna", capabilities: ["tools", "json"] }],
 });
 ```
 
@@ -147,7 +160,7 @@ Every live chat preview on this site runs on `scriptedTransport`.
 
 `reduceChat(state, event)` is a pure function that turns Chat Events into `UiMessage[]`. Use it from any framework; SolidJS apps get it wrapped by `createPelenChat` from `@pelen/kit/ui`.
 
-```ts
+```ts continue
 import { initialChatState, reduceChat, streamChat } from "@pelen/kit/chat";
 
 let state = initialChatState();
