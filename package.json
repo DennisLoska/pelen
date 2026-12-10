@@ -60,6 +60,9 @@
     "access": "public"
   },
   "types": "./dist/index.d.ts",
+  "bin": {
+    "pelen": "./dist/cli/index.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
