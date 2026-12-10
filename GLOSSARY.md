@@ -288,7 +288,7 @@ _Considered_: Chat endpoint, chat controller.
 
 ### Chat Sessions Handler
 
-A Fetch-standard `(req: Request) => Promise<Response>` server function (`createChatSessionsHandler`) exposing principal-scoped session listing, loading, and deletion over a Chat Session Store.
+A Fetch-standard `(req: Request) => Promise<Response>` server function (`createChatSessionsHandler`) exposing principal-scoped session listing, loading, and deletion over either a Chat Session Store (`{ store }`) or a Chat Engine (`{ engine }`), whose deletes abort an active turn.
 
 _Considered_: Sessions endpoint, history handler, session REST controller.
 

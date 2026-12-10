@@ -13,7 +13,7 @@ type MaybePromise<T> = T | Promise<T>;
  * protection (for example by checking the `Origin` / `Sec-Fetch-Site` headers or validating
  * a CSRF token) inside `authorize` or upstream middleware before authorizing requests.
  */
-export interface ChatSessionsHandlerCommonOptions<Ctx = undefined> {
+interface ChatSessionsHandlerCommonOptions<Ctx = undefined> {
   /**
    * Resolves the request context. Return `null` to reject with 401, or return/throw a `Response`
    * to send a custom auth response (for example 401 or 403).

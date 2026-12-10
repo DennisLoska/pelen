@@ -21,13 +21,30 @@ export interface CreateAiSettingsHandlerOptions<Ctx = undefined> {
   authorize?: (req: Request) => MaybePromise<Ctx | null>;
   getOverride: (ctx: Ctx) => MaybePromise<AiModelOverride | null>;
   setOverride: (ctx: Ctx, override: AiModelOverride | null) => MaybePromise<void>;
+  /**
+   * Quick Picks included verbatim in every snapshot.
+   *
+   * @default [] (no Quick Picks)
+   */
   quickPicks?: readonly AiQuickPick[];
+  /**
+   * Model route used when no Model Override is stored.
+   *
+   * @default undefined (the first allowed catalog model of the first ready provider in ladder order)
+   */
   defaults?: AiModelOverride;
+  /**
+   * Clock used for the snapshot `updatedAt` timestamp.
+   *
+   * @default () => new Date()
+   */
   now?: () => Date;
   /**
-   * Receives the original (unsanitized) error for server-side logging. Client validation errors
-   * (`AiSettingsError`, 4xx responses) are not reported. A throw from `authorize` is reported
-   * with an `undefined` ctx. Throws from `onError` itself are swallowed.
+   * Receives the original (unsanitized) error for server-side logging. `AiSettingsError`
+   * validation rejections (unknown or disallowed models) are not reported. Errors thrown by
+   * `authorize` (reported with an `undefined` ctx), `GET` and `DELETE` failures, request
+   * body-read failures (answered with 400) and other `PUT` failures are reported. Throws from
+   * `onError` itself are swallowed.
    *
    * @default undefined
    */
@@ -120,6 +137,29 @@ async function readBody(req: Request, maxBytes: number): Promise<string | typeof
  *
  * Error bodies are always sanitized `{ error: { code, message, retryable: false } }`; internal
  * failures are reported to `onError` with the original error.
+ *
+ * @param opts - Router, override persistence callbacks, and optional `authorize`, `quickPicks`,
+ *   `defaults`, `now` and `onError` settings.
+ * @returns A Fetch-standard `(req: Request) => Promise<Response>` handler. It never throws:
+ *   every failure is answered with a sanitized JSON error response.
+ *
+ * @example
+ * ```ts
+ * import type { Router } from "@pelen/kit/ai";
+ * import type { AiModelOverride } from "@pelen/kit/chat";
+ * import { createAiSettingsHandler } from "@pelen/kit/chat/server";
+ *
+ * declare const router: Router;
+ * let stored: AiModelOverride | null = null;
+ * const handleAiSettings = createAiSettingsHandler({
+ *   router,
+ *   getOverride: () => stored,
+ *   setOverride: (_ctx, override) => {
+ *     stored = override;
+ *   },
+ *   onError: (err) => console.error("ai settings failed", err),
+ * });
+ * ```
  */
 export function createAiSettingsHandler<Ctx = undefined>(
   opts: CreateAiSettingsHandlerOptions<Ctx>,
