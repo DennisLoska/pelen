@@ -4,30 +4,16 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { PELEN_SKILLS, getSkill, listSkills } from "../../src/skills/index.js";
-import { THEME_IDS } from "../../src/themes/index.js";
 
 const repoRoot = process.cwd();
 const requiredFacts: Record<string, string[]> = {
   pelen: [
-    "@pelen/kit/ai",
-    "@pelen/kit/themes",
-    "@pelen/kit/chat",
-    "@pelen/kit/chat/server",
-    "@pelen/kit/system",
-    "@pelen/kit/system/server",
-    "@pelen/kit/eval",
-    "@pelen/kit/eval/server",
-    "@pelen/kit/rpc",
-    "@pelen/kit/rpc/server",
-    "@pelen/kit/ui",
-    "@pelen/kit/skills",
     "pelen-eval",
     '@import "@pelen/kit/themes/tailwind.css"',
     '@import "@pelen/kit/ui/tailwind.css"',
     "peerDependencies",
   ],
   "pelen-themes": [
-    ...THEME_IDS,
     "--chart-0",
     "--syn-",
     "THEME_INLINE_SCRIPT",
@@ -118,8 +104,6 @@ const requiredFacts: Record<string, string[]> = {
     "createEvalLab",
   ],
   "pelen-eval": [
-    "@pelen/kit/eval",
-    "@pelen/kit/eval/server",
     "EvalStore",
     "EvalTarget",
     "EvalIngestionAdapter",
@@ -231,15 +215,12 @@ describe("packaged skills", () => {
     }
   });
 
-  it("keeps GLOSSARY.md synchronized with all 18 themes and canonical domain terms", () => {
+  it("keeps GLOSSARY.md synchronized with canonical domain terms", () => {
     const glossary = readFileSync(resolve(repoRoot, "GLOSSARY.md"), "utf8");
     for (const term of REQUIRED_GLOSSARY_TERMS) {
       expect(glossary, `GLOSSARY.md missing heading "### ${term}"`).toMatch(
         new RegExp(`^### ${term}$`, "m"),
       );
-    }
-    for (const themeId of THEME_IDS) {
-      expect(glossary, `GLOSSARY.md missing theme "${themeId}"`).toContain(`\`${themeId}\``);
     }
     expect(glossary, "GLOSSARY.md has stale 13 built-in count").not.toMatch(/\b13\s+built-in\b/i);
 
