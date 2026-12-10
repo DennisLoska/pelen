@@ -1,0 +1,172 @@
+// @ts-check
+// Docs Drift Report: turns a `docs:check --json` report into one deduplicated
+// `docs-drift` GitHub issue (create, comment on fingerprint change, skip when
+// unchanged, close when green). Shell-free: every gh call is an execFile argv.
+import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+/** @typedef {import("./lib/docs-sync/index.d.mts").DocsCheckReport} DocsCheckReport */
+/** @typedef {import("./docs-drift-report.d.mts").DriftIssue} DriftIssue */
+/** @typedef {import("./docs-drift-report.d.mts").DriftPlan} DriftPlan */
+/** @typedef {{ code: number; stdout: string; stderr: string }} GhResult */
+
+export const DRIFT_LABEL = "docs-drift";
+export const DRIFT_TITLE = "Docs drift detected";
+const CRASHED_FINGERPRINT = "docs-check-crashed";
+const MARKER = /<!-- docs-drift:fingerprint=([\w-]+) -->/g;
+const MAX_ROWS = 100;
+const MAX_BODY = 60_000;
+const cell = (/** @type {string} */ s) => s.replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
+
+/**
+ * Last fingerprint marker across the issue body and its comments, in order.
+ * @param {DriftIssue} issue
+ * @returns {string | undefined}
+ */
+export function lastFingerprint(issue) {
+  /** @type {string | undefined} */
+  let fp;
+  for (const text of [issue.body ?? "", ...(issue.comments ?? []).map((c) => c.body ?? "")]) {
+    for (const m of text.matchAll(MARKER)) fp = m[1];
+  }
+  return fp;
+}
+
+/**
+ * @param {DocsCheckReport | null} report
+ * @param {string} runUrl
+ * @returns {string}
+ */
+export function renderDriftBody(report, runUrl) {
+  if (!report) {
+    return [
+      "## Docs drift on `main`",
+      "",
+      `\`docs:check\` did not produce a report (it exited with a usage or configuration failure). See the [run log](${runUrl}).`,
+      "",
+      `<!-- docs-drift:fingerprint=${CRASHED_FINGERPRINT} -->`,
+      "",
+    ].join("\n");
+  }
+  const rows = report.findings
+    .filter((f) => f.severity !== "notice")
+    .sort((a, b) => (a.severity === b.severity ? 0 : a.severity === "error" ? -1 : 1));
+  const shown = rows.slice(0, MAX_ROWS);
+  return [
+    "## Docs drift on `main`",
+    "",
+    `\`npm run docs:check\` found ${report.summary.errors} error(s) and ${report.summary.warnings} warning(s) in the [scheduled run](${runUrl}).`,
+    "",
+    "| Severity | Gate | Location | Problem | Fix |",
+    "| --- | --- | --- | --- | --- |",
+    ...shown.map(
+      (f) => `| ${f.severity} | ${f.gate} | \`${f.file}${f.line ? `:${f.line}` : ""}\` | ${cell(f.message)} | ${cell(f.fix)} |`,
+    ),
+    ...(rows.length > MAX_ROWS ? ["", `_…and ${rows.length - MAX_ROWS} more findings; see the run log._`] : []),
+    "",
+    "Reproduce locally: `npm run build && npm run docs:check` (add `--live` to compare pelen.dev).",
+    "",
+    `<!-- docs-drift:fingerprint=${report.fingerprint} -->`,
+    "",
+  ].join("\n");
+}
+
+/**
+ * Pure decision: what to do with the oldest open `docs-drift` issue.
+ * @param {{ report: DocsCheckReport | null; openIssues: readonly DriftIssue[]; runUrl: string }} input
+ * @returns {DriftPlan}
+ */
+export function planDriftIssueAction({ report, openIssues, runUrl }) {
+  const issue = [...openIssues].sort((a, b) => a.number - b.number)[0];
+  if (report && report.ok) {
+    return issue ? { action: "close", issue: issue.number, body: `Docs drift resolved by ${runUrl}.` } : { action: "none" };
+  }
+  const fingerprint = report ? report.fingerprint : CRASHED_FINGERPRINT;
+  const body = renderDriftBody(report, runUrl).slice(0, MAX_BODY);
+  if (!issue) return { action: "create", title: DRIFT_TITLE, body };
+  if (lastFingerprint(issue) === fingerprint) {
+    return { action: "skip", issue: issue.number, reason: "same fingerprint as the last report" };
+  }
+  return { action: "comment", issue: issue.number, body };
+}
+
+/**
+ * @param {readonly string[]} args
+ * @returns {Promise<GhResult>}
+ */
+const execGh = (args) =>
+  new Promise((done) => {
+    execFile("gh", [...args], { maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) =>
+      done({
+        code: error ? (typeof error.code === "number" ? error.code : 1) : 0,
+        stdout: String(stdout),
+        stderr: String(stderr),
+      }),
+    );
+  });
+
+/**
+ * @param {string} reportPath
+ * @param {(path: string) => string} readFile
+ * @returns {DocsCheckReport | null}
+ */
+function loadReport(reportPath, readFile) {
+  try {
+    const raw = readFile(reportPath);
+    const parsed = raw.trim() ? JSON.parse(raw) : null;
+    return parsed && parsed.version === 1 ? /** @type {DocsCheckReport} */ (parsed) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * @param {{
+ *   reportPath: string;
+ *   env?: Record<string, string | undefined>;
+ *   gh?: (args: readonly string[]) => Promise<GhResult>;
+ *   readFile?: (path: string) => string;
+ * }} options
+ * @returns {Promise<{ plan: DriftPlan; exitCode: number }>}
+ */
+export async function runDriftReport({
+  reportPath,
+  env = process.env,
+  gh = execGh,
+  readFile = (p) => readFileSync(p, "utf8"),
+}) {
+  const report = loadReport(reportPath, readFile);
+  const runUrl = `${env.GITHUB_SERVER_URL ?? "https://github.com"}/${env.GITHUB_REPOSITORY ?? "DennisLoska/pelen"}/actions/runs/${env.GITHUB_RUN_ID ?? "local"}`;
+  /** @param {string[]} args */
+  const must = async (args) => {
+    const r = await gh(args);
+    if (r.code !== 0) throw new Error(`gh ${args.slice(0, 2).join(" ")} failed (${r.code}): ${r.stderr.trim()}`);
+    return r;
+  };
+  await must([
+    "label", "create", DRIFT_LABEL,
+    "--color", "D93F0B",
+    "--description", "Docs drift found by the weekly docs:check run",
+    "--force",
+  ]);
+  const list = await must([
+    "issue", "list", "--label", DRIFT_LABEL, "--state", "open", "--json", "number,body,comments", "--limit", "20",
+  ]);
+  const openIssues = /** @type {DriftIssue[]} */ (JSON.parse(list.stdout || "[]"));
+  const plan = planDriftIssueAction({ report, openIssues, runUrl });
+  if (plan.action === "create") await must(["issue", "create", "--title", plan.title, "--label", DRIFT_LABEL, "--body", plan.body]);
+  if (plan.action === "comment") await must(["issue", "comment", String(plan.issue), "--body", plan.body]);
+  if (plan.action === "close") {
+    await must(["issue", "comment", String(plan.issue), "--body", plan.body]);
+    await must(["issue", "close", String(plan.issue), "--reason", "completed"]);
+  }
+  return { plan, exitCode: report && report.ok ? 0 : 1 };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const { plan, exitCode } = await runDriftReport({ reportPath: process.argv[2] ?? "docs-check.json" });
+  console.log(`docs-drift-report: ${plan.action}`);
+  process.exitCode = exitCode;
+}
