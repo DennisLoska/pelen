@@ -1,0 +1,110 @@
+import { describe, expect, it } from "vitest";
+
+import { PelenError } from "../../src/ai/errors.js";
+import type { StructuredSchema } from "../../src/ai/types.js";
+import type { EvalCase, EvalScorerSpec } from "../../src/eval/types.js";
+import type { EvalScorerContext } from "../../src/eval/server/scorers/types.js";
+import { PelenScriptError } from "../../src/testing/errors.js";
+import { scriptedJudge, scriptedScorer } from "../../src/testing/eval.js";
+import { fail, reply } from "../../src/testing/outcomes.js";
+
+const spec: EvalScorerSpec = {
+  id: "tone",
+  name: "Tone",
+  kind: "llm_judge",
+  weight: 1,
+  threshold: 0.7,
+  hardFail: true,
+  enabled: true,
+  config: {},
+};
+const evalCase: EvalCase = {
+  id: "case-1",
+  datasetId: "dataset-1",
+  input: { prompt: "Say hi" },
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+};
+function context(): EvalScorerContext {
+  return { evalCase, output: { text: "hi", latencyMs: 1 }, spec, signal: new AbortController().signal };
+}
+
+const verdictSchema: StructuredSchema<{ score: number }> = {
+  name: "verdict",
+  jsonSchema: { type: "object" },
+  validate(value) {
+    if (typeof value === "object" && value !== null && typeof (value as { score?: unknown }).score === "number") {
+      return value as { score: number };
+    }
+    throw new Error("expected { score: number }");
+  },
+};
+const judgeRequest = { messages: [{ role: "user" as const, content: "judge" }], schema: verdictSchema };
+
+describe("scriptedScorer", () => {
+  it("turns numbers into results using the spec threshold and repeats the last entry", async () => {
+    const scorer = scriptedScorer([0.9, 0.5]);
+    await expect(scorer(context())).resolves.toEqual({
+      scorerId: "tone",
+      scorerName: "Tone",
+      kind: "llm_judge",
+      score: 0.9,
+      passed: true,
+      hardFail: false,
+      reason: "Scripted score.",
+      latencyMs: 0,
+    });
+    await expect(scorer(context())).resolves.toMatchObject({ score: 0.5, passed: false, hardFail: true });
+    await expect(scorer(context())).resolves.toMatchObject({ score: 0.5 });
+    expect(scorer.calls.map((call) => call.evalCase.id)).toEqual(["case-1", "case-1", "case-1"]);
+    expect(scorer.calls[0]).not.toHaveProperty("signal");
+  });
+
+  it("merges partial results, throws scripted errors, and supports functions", async () => {
+    const scorer = scriptedScorer([{ score: 0.2, reason: "Too curt." }, new Error("judge offline")], { whenExhausted: "throw" });
+    await expect(scorer(context())).resolves.toMatchObject({ score: 0.2, passed: false, reason: "Too curt." });
+    await expect(scorer(context())).rejects.toThrow("judge offline");
+    await expect(scorer(context())).rejects.toBeInstanceOf(PelenScriptError);
+    const byCase = scriptedScorer((ctx) => (ctx.output.text === "hi" ? 1 : 0));
+    await expect(byCase(context())).resolves.toMatchObject({ score: 1, passed: true });
+    expect(() => scriptedScorer([Number.NaN])).toThrow(RangeError);
+  });
+});
+
+describe("scriptedJudge", () => {
+  it("validates plain values through the caller's schema and records calls", async () => {
+    const judge = scriptedJudge([{ score: 0.8 }]);
+    const result = await judge.completeObject(judgeRequest);
+    expect(result).toEqual({
+      value: { score: 0.8 },
+      mode: "json_schema",
+      completion: { route: { provider: "scripted-judge", model: "test-judge" }, text: '{"score":0.8}', toolCalls: [], finishReason: "stop" },
+    });
+    expect(judge.calls).toHaveLength(1);
+    expect(judge.calls[0]).toMatchObject({ index: 0, route: { provider: "scripted-judge", model: "test-judge" }, outcome: "value", schemaName: "verdict" });
+    expect(judge.calls[0]?.request).not.toHaveProperty("schema");
+  });
+
+  it("raises invalid_output for malformed or schema-rejected judge output", async () => {
+    const judge = scriptedJudge([reply.invalidJson(), { verdict: "great" }], { route: { provider: "openai", model: "gpt-4o-mini" } });
+    await expect(judge.completeObject(judgeRequest)).rejects.toMatchObject({ code: "invalid_output", route: { provider: "openai", model: "gpt-4o-mini" } });
+    const rejected = await judge.completeObject(judgeRequest).catch((error: unknown) => error);
+    expect(rejected).toBeInstanceOf(PelenError);
+    expect(rejected).toMatchObject({ code: "invalid_output" });
+  });
+
+  it("replays reply.object and fail.* outcomes and honours request routes and modes", async () => {
+    const judge = scriptedJudge([reply.object({ score: 1 }, { usage: { inputTokens: 5, outputTokens: 1 } }), fail.rateLimited()]);
+    const result = await judge.completeObject({ ...judgeRequest, provider: "anthropic", model: "judge-model", modes: ["prompt"] });
+    expect(result.mode).toBe("prompt");
+    expect(result.completion).toMatchObject({ route: { provider: "anthropic", model: "judge-model" }, usage: { inputTokens: 5, outputTokens: 1 } });
+    await expect(judge.completeObject(judgeRequest)).rejects.toMatchObject({ code: "rate_limited" });
+    await expect(judge.completeObject(judgeRequest)).rejects.toMatchObject({ code: "rate_limited" });
+    expect(judge.calls.map((call) => call.outcome)).toEqual(["reply.object", "fail.rateLimited", "fail.rateLimited"]);
+  });
+
+  it("asks script functions per call", async () => {
+    const judge = scriptedJudge((request, index) => ({ score: index, messages: request.messages.length }));
+    await expect(judge.completeObject(judgeRequest)).resolves.toMatchObject({ value: { score: 0, messages: 1 } });
+  });
+});

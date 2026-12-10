@@ -43,5 +43,35 @@ export { expectRoutes, formatTrace } from "./assert.js";
 export type { CooldownExpectation, NegatedRouteAssertions, RouteAssertions, RouteMatcher, TraceSource } from "./assert.js";
 
 // Section: Seam fakes (Task 4)
+export {
+  inspectableCooldownStore,
+  recordingEvalStore,
+  recordingUsageLedger,
+  sequentialIds,
+  testSessionStore,
+} from "./stores.js";
+export type {
+  CooldownStoreOperation,
+  EvalStoreCall,
+  InspectableCooldownStore,
+  InspectableCooldownStoreOptions,
+  RecordingEvalStore,
+  RecordingUsageLedger,
+  RecordingUsageLedgerOptions,
+  TestSessionStoreOptions,
+} from "./stores.js";
+export { scriptedSystemProbe, systemSnapshot } from "./system.js";
+export type { ScriptedSystemProbe, ScriptedSystemProbeOptions, SystemProbeCall, SystemProbeScript, SystemSnapshotOverrides } from "./system.js";
+export { scriptedJudge, scriptedScorer } from "./eval.js";
+export type {
+  JudgeCall,
+  JudgeScript,
+  ScorerScript,
+  ScorerScriptEntry,
+  ScriptedEvalOptions,
+  ScriptedJudge,
+  ScriptedJudgeOptions,
+  ScriptedScorer,
+} from "./eval.js";
 
 // Section: Test Router and chat (Task 5)
