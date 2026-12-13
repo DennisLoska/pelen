@@ -170,6 +170,52 @@ describe("hardening", () => {
 });
 
 describe("extraction hardening", () => {
+  it("extracts dynamic imports after closed block comments", () => {
+    const source = [
+      '/* lazy */ const load = () => import("node:fs");',
+      '/* a */ /* b */ await import("node:os");',
+    ].join("\n");
+    expect(extractModuleSpecifiers(source)).toEqual(["node:fs", "node:os"]);
+  });
+
+  it("extracts static and side-effect imports after closed block comments", () => {
+    const source = [
+      '/* static */ import { readFile } from "node:fs";',
+      '/* side effect */ import "node:os";',
+    ].join("\n");
+    expect(extractModuleSpecifiers(source)).toEqual(["node:fs", "node:os"]);
+  });
+
+  it("ignores imports inside line and block comments", () => {
+    const source = [
+      '/* import("node:fs") */',
+      '// import("node:fs")',
+      '/*\n * import("node:fs")\n */',
+      'const value = 0; /* import("node:fs") */',
+      'const another = 1; // import("node:fs")',
+      '/*\nimport("node:fs");\nimport "node:os";\nexport * from "node:path";\n*/',
+    ].join("\n");
+    expect(extractModuleSpecifiers(source)).toEqual([]);
+  });
+
+  it("preserves comment markers in quoted strings", () => {
+    const source = [
+      'const marker = "/*"; const load = () => import("node:fs");',
+      'const url = "https://example.test"; await import("node:os");',
+      'const remote = import("https://example.test/*");',
+    ].join("\n");
+    expect(extractModuleSpecifiers(source)).toEqual(["node:fs", "node:os", "https://example.test/*"]);
+  });
+
+  it("keeps imports after a regular expression with an escaped slash", () => {
+    const source = [
+      String.raw`const slashes = /\/*/;`,
+      'const load = () => import("node:fs");',
+      "/* end */",
+    ].join("\n");
+    expect(extractModuleSpecifiers(source)).toEqual(["node:fs"]);
+  });
+
   it("ignores closing braces inside comments within import/export braces", () => {
     const source = [
       'import { a /* } */, b } from "./a.js";',

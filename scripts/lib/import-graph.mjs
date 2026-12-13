@@ -4,33 +4,31 @@
 // consumers. File reading, bare-specifier resolution and the built-in module
 // list are injected by the caller (see `WalkImportGraphOptions`).
 //
-// Extraction relies on tsc's emit shape: every top-level `import` /
-// `export … from` starts at column 0, so JSDoc `@example` imports (` * import`)
-// and escaped string contents (e.g. `dist/skills/data.js`) never match.
-// Brace bodies (`import { … } from`) skip `/* … */` and `// …` comments, so a
-// `}` inside a comment never ends the body early. Literal dynamic `import("x")`
-// (single/double quotes or substitution-free template literals, optionally
-// wrapped in block comments, spanning lines, or followed by `, { with: … }`
-// import attributes) is matched unless the line holding `import` starts with a
-// comment marker (`*`, `//`, `/*`).
+// Static imports and re-exports are matched at line starts, following tsc's
+// emit shape. Dynamic imports support quoted strings, substitution-free
+// template literals, and import attributes.
 
 /* global URL -- Web-standard global in Node, Bun and Deno */
 
-// `{ … }` body: any char but `}`/`/`, a block comment, a line comment (through
-// its newline) or a lone `/`. Alternatives are disjoint, so no backtracking
-// can end the body at a `}` inside a comment.
-const BRACES = String.raw`\{(?:[^}/]|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n|\/(?![*/]))*\}`;
-const STATIC_FROM = new RegExp(
-  String.raw`^(?:import|export)\s+(?:type\s+)?(?:\*(?:\s+as\s+[\w$]+)?|${BRACES}|[\w$]+(?:\s*,\s*(?:${BRACES}|\*\s+as\s+[\w$]+))?)\s*from\s*["']([^"'\n]+)["']`,
-  "gm",
-);
-const SIDE_EFFECT = /^import\s*["']([^"'\n]+)["']/gm;
-const GAP = String.raw`\s*(?:\/\*[\s\S]*?\*\/\s*)*`;
-const DYNAMIC = new RegExp(
-  String.raw`\bimport\s*\(${GAP}(?:"([^"\\\n]+)"|'([^'\\\n]+)'|\x60((?:[^\x60\\$\n]|\$(?!\{))+)\x60)${GAP}[,)]`,
+// Only comments are captured. Match quoted literals whole to preserve their
+// contents, and skip escapes outside quotes (such as an escaped regex slash).
+const COMMENTS_AND_LITERALS = new RegExp(
+  [
+    String.raw`(\/\*[\s\S]*?\*\/|\/\/[^\r\n\u2028\u2029]*)`,
+    String.raw`"(?:\\(?:\r\n|[\s\S])|[^"\\\r\n\u2028\u2029])*"`,
+    String.raw`'(?:\\(?:\r\n|[\s\S])|[^'\\\r\n\u2028\u2029])*'`,
+    String.raw`\x60(?:\\[\s\S]|[^\x60\\])*\x60`,
+    String.raw`\\[\s\S]`,
+  ].join("|"),
   "g",
 );
-const COMMENT_LINE = /^\s*(?:\*|\/\/|\/\*)/;
+const BRACES = String.raw`\{[^}]*\}`;
+const STATIC_FROM = new RegExp(
+  String.raw`^[^\S\r\n\u2028\u2029]*(?:import|export)\s+(?:type\s+)?(?:\*(?:\s+as\s+[\w$]+)?|${BRACES}|[\w$]+(?:\s*,\s*(?:${BRACES}|\*\s+as\s+[\w$]+))?)\s*from\s*["']([^"'\n]+)["']`,
+  "gm",
+);
+const SIDE_EFFECT = /^[^\S\r\n\u2028\u2029]*import\s*["']([^"'\n]+)["']/gm;
+const DYNAMIC = /\bimport\s*\(\s*(?:"([^"\\\n]+)"|'([^'\\\n]+)'|\x60((?:[^\x60\\$\n]|\$(?!\{))+)\x60)\s*[,)]/g;
 const NODE_TYPES_REFERENCE = /^\/\/\/\s*<reference\s+types\s*=\s*["']node["']/m;
 const RUNTIME_PREFIXES = ["node:", "bun:"];
 /** @type {ReadonlyArray<readonly [RegExp, string]>} */
@@ -48,13 +46,14 @@ const DTS_EXTENSIONS = [
  * @returns {string[]}
  */
 export function extractModuleSpecifiers(source) {
+  // Keep the newlines and a separating space between tokens around comments.
+  const code = source.replace(COMMENTS_AND_LITERALS, (token, comment) =>
+    comment === undefined ? token : comment.replace(/[^\r\n\u2028\u2029]+/g, " "),
+  );
   const found = [];
-  for (const match of source.matchAll(STATIC_FROM)) found.push(match[1]);
-  for (const match of source.matchAll(SIDE_EFFECT)) found.push(match[1]);
-  for (const match of source.matchAll(DYNAMIC)) {
-    const lineStart = source.lastIndexOf("\n", match.index) + 1;
-    const lineEnd = source.indexOf("\n", match.index);
-    if (COMMENT_LINE.test(source.slice(lineStart, lineEnd === -1 ? undefined : lineEnd))) continue;
+  for (const match of code.matchAll(STATIC_FROM)) found.push(match[1]);
+  for (const match of code.matchAll(SIDE_EFFECT)) found.push(match[1]);
+  for (const match of code.matchAll(DYNAMIC)) {
     found.push(match[1] ?? match[2] ?? match[3]);
   }
   return found;
