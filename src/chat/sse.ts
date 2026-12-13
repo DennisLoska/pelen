@@ -79,10 +79,10 @@ export interface SSEParser {
 /**
  * Serializes a chat event into a Server-Sent Events (SSE) wire frame.
  *
- * When `event` has an own enumerable `type` data property equal to `"custom"`,
- * validates its own enumerable `part` data property with {@link parseCustomPart}
- * and serializes only the canonical `{ type: "custom", part }` envelope.
- * Rejects non-data `type` descriptors (such as getters or setters) on `event`
+ * When `event` has a `type` data property equal to `"custom"` (own or inherited),
+ * requires `type` and `part` to be own enumerable data properties, validates `part`
+ * with {@link parseCustomPart}, and serializes only the canonical `{ type: "custom", part }`
+ * envelope. Rejects non-data `type` descriptors (such as getters or setters) on `event`
  * or its prototype chain without invoking them.
  *
  * @param event Event payload to serialize as compact JSON.
@@ -106,7 +106,13 @@ export function encodeSSE(event: unknown, id?: number | string): string {
   if (typeProp.kind === "invalid") {
     throw new TypeError("Invalid custom chat event payload.");
   }
-  if (typeProp.kind === "own-data" && typeProp.enumerable && typeProp.value === "custom") {
+  if (
+    (typeProp.kind === "own-data" || typeProp.kind === "inherited-data") &&
+    typeProp.value === "custom"
+  ) {
+    if (typeProp.kind !== "own-data" || !typeProp.enumerable) {
+      throw new TypeError("Invalid custom chat event payload.");
+    }
     const partProp = getOwnDataProperty(event, "part");
     const part = partProp.found ? parseCustomPart(partProp.value) : null;
     if (part === null) {

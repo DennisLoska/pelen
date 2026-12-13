@@ -122,6 +122,50 @@ describe("Custom Part protocol", () => {
     expect(encodeSSE(null)).toBe("data: null\n\n");
   });
 
+  it("rejects non-enumerable and inherited custom type without invoking part getters", () => {
+    const getter = vi.fn(() => {
+      throw new Error("secret getter error");
+    });
+    const nonEnumType = Object.defineProperty({}, "type", {
+      value: "custom",
+      enumerable: false,
+    });
+    Object.defineProperty(nonEnumType, "part", {
+      enumerable: true,
+      get: getter,
+    });
+    expect(() => encodeSSE(nonEnumType)).toThrow(
+      new TypeError("Invalid custom chat event payload."),
+    );
+
+    const inheritedType = Object.create({ type: "custom" }) as Record<string, unknown>;
+    Object.defineProperty(inheritedType, "part", {
+      enumerable: true,
+      get: getter,
+    });
+    expect(() => encodeSSE(inheritedType)).toThrow(
+      new TypeError("Invalid custom chat event payload."),
+    );
+
+    expect(getter).not.toHaveBeenCalled();
+
+    const validPart = rawPart({ ok: true });
+    const nonEnumWithValidPart = Object.defineProperty({ part: validPart }, "type", {
+      value: "custom",
+      enumerable: false,
+    });
+    expect(() => encodeSSE(nonEnumWithValidPart)).toThrow(
+      new TypeError("Invalid custom chat event payload."),
+    );
+
+    const inheritedWithValidPart = Object.assign(Object.create({ type: "custom" }), {
+      part: validPart,
+    });
+    expect(() => encodeSSE(inheritedWithValidPart)).toThrow(
+      new TypeError("Invalid custom chat event payload."),
+    );
+  });
+
   it("enforces ASCII identifiers, UTF-8 bytes, container depth, and JSON value count", () => {
     const valid = rawPart(null);
     for (const id of ["", "-leading", "a/b", "é", "a\n", "a".repeat(201)]) {
