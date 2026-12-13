@@ -1,3 +1,4 @@
+import { DEFAULT_DARK_THEME_ID } from "./defaults.js";
 import {
   CHART_TOKENS,
   PALETTES,
@@ -107,7 +108,7 @@ export function renderThemesCss(): string {
     [
       "@media (prefers-color-scheme: dark) {",
       "  :root:not([data-theme]) {",
-      ...renderPaletteDeclarations(PALETTES["tokyo-night"], "    "),
+      ...renderPaletteDeclarations(PALETTES[DEFAULT_DARK_THEME_ID], "    "),
       "  }",
       "}",
     ].join("\n"),

@@ -1,5 +1,5 @@
 import { For, Match, Show, Switch, useContext, type JSX } from "solid-js";
-import { PALETTES, THEMES, type ThemePreference } from "../../themes/index.js";
+import { PALETTES, resolveTheme, THEMES, type ThemePreference } from "../../themes/index.js";
 import { cn } from "../cn.js";
 import { IconCheck, IconMonitor, IconMoon, IconSun } from "../icons.js";
 import { buttonVariants } from "../primitives/button.js";
@@ -14,14 +14,16 @@ interface ThemeOption {
   readonly swatches: readonly [string, string, string];
 }
 
+const systemDark = PALETTES[resolveTheme("system", true)];
+
 const THEME_OPTIONS: readonly ThemeOption[] = [
   {
     id: "system",
     label: "System",
     swatches: [
-      PALETTES["tokyo-night"].colors.background,
+      systemDark.colors.background,
       PALETTES.light.colors.background,
-      PALETTES["tokyo-night"].colors.primary,
+      systemDark.colors.primary,
     ],
   },
   ...THEMES,

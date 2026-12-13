@@ -49,7 +49,25 @@ describe("theme pre-paint script", () => {
     localStorage.setItem("old", "dark");
     window.matchMedia = (() => ({ matches: false })) as unknown as typeof window.matchMedia;
     new Function(themeInlineScript({ storageKey: "x", legacyKeys: ["old"] }))();
-    expect(document.documentElement.dataset.theme).toBe("tokyo-night");
+    expect(document.documentElement.dataset.theme).toBe("matte-black");
+  });
+
+  it("resolves dark system preference and the legacy dark value to matte-black", () => {
+    localStorage.clear();
+    localStorage.setItem("pelen-theme", "system");
+    window.matchMedia = (() => ({ matches: true })) as unknown as typeof window.matchMedia;
+    new Function(THEME_INLINE_SCRIPT)();
+    expect(document.documentElement.dataset.theme).toBe("matte-black");
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+
+    localStorage.setItem("pelen-theme", "dark");
+    document.documentElement.removeAttribute("data-theme");
+    document.documentElement.classList.remove("dark");
+    document.documentElement.style.colorScheme = "";
+    window.matchMedia = (() => ({ matches: false })) as unknown as typeof window.matchMedia;
+    new Function(THEME_INLINE_SCRIPT)();
+    expect(document.documentElement.dataset.theme).toBe("matte-black");
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
   });
 
   it("skips invalid primary and legacy values until a valid legacy key is found, matching initTheme()", () => {
@@ -64,7 +82,7 @@ describe("theme pre-paint script", () => {
         name: "invalid primary key falls through to valid legacy key",
         storage: { primary: "neon", legacy1: "invalid", legacy2: "dark" },
         opts: { storageKey: "primary", legacyKeys: ["legacy1", "legacy2"], defaultPreference: "light" as const },
-        expected: "tokyo-night",
+        expected: "matte-black",
       },
       {
         name: "all invalid primary and legacy keys fall back to defaultPreference",

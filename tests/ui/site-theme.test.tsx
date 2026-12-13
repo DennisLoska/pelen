@@ -58,7 +58,7 @@ describe("site theme", () => {
     { label: "a fresh visit", stored: null, prefersDark: false, theme: "obsidian" },
     { label: "a stored explicit theme", stored: "rose-pine", prefersDark: true, theme: "rose-pine" },
     { label: "a stored system preference on a light OS", stored: "system", prefersDark: false, theme: "light" },
-    { label: "a stored system preference on a dark OS", stored: "system", prefersDark: true, theme: "tokyo-night" },
+    { label: "a stored system preference on a dark OS", stored: "system", prefersDark: true, theme: "matte-black" },
   ] as const)("applies $label identically before paint and after the runtime starts", ({ stored, prefersDark, theme }) => {
     localStorage.clear();
     if (stored !== null) localStorage.setItem(THEME_STORAGE_KEY, stored);

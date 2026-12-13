@@ -34,7 +34,7 @@ export interface ThemeController {
  *
  * export function DarkModeToggle() {
  *   const theme = createTheme();
- *   const toggle = () => theme.setPreference(theme.resolved() === "light" ? "tokyo-night" : "light");
+ *   const toggle = () => theme.setPreference(theme.resolved() === "light" ? "matte-black" : "light");
  *   return (
  *     <button type="button" onClick={toggle}>
  *       Theme: {theme.preference()} ({theme.resolved()})

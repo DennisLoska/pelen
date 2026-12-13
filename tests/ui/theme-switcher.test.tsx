@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
 import { axe } from "vitest-axe";
-import { initTheme, THEMES } from "../../src/themes/index.js";
+import { initTheme, PALETTES, THEMES } from "../../src/themes/index.js";
 import { ThemeSwitcher } from "../../src/ui/index.js";
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -56,6 +56,18 @@ describe("ThemeSwitcher", () => {
         expect(swatches[index]).toHaveStyle({ backgroundColor: normalizedColor(swatch) });
       });
     }
+
+    const system = screen.getByRole("radio", { name: "System" });
+    const systemSwatches = system.querySelectorAll("span");
+    const expectedSystemSwatches = [
+      PALETTES["matte-black"].colors.background,
+      PALETTES.light.colors.background,
+      PALETTES["matte-black"].colors.primary,
+    ];
+    expect(systemSwatches).toHaveLength(3);
+    expectedSystemSwatches.forEach((color, index) => {
+      expect(systemSwatches[index]).toHaveStyle({ backgroundColor: normalizedColor(color) });
+    });
     expect(group).toBeInTheDocument();
     expect(await axe(document.body)).toHaveNoViolations();
   });

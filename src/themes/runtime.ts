@@ -1,3 +1,4 @@
+import { DEFAULT_DARK_THEME_ID } from "./defaults.js";
 import { PALETTES, THEME_IDS, type ThemeId, type ThemePreference } from "./palettes.js";
 
 /** Snapshot of the theme runtime: the Theme Preference and the Resolved Theme it maps to. */
@@ -148,19 +149,19 @@ export function isThemePreference(v: unknown): v is ThemePreference {
  * Converts a stored value into a Theme Preference, migrating the legacy `"dark"` value.
  *
  * @param v - Raw stored value, for example from `localStorage`.
- * @returns The Theme Preference, `"tokyo-night"` for the legacy `"dark"`, or `null` when `v` is not recognized.
+ * @returns The Theme Preference, `"matte-black"` for the legacy `"dark"`, or `null` when `v` is not recognized.
  * @example
  * ```ts
  * import { normalizeThemeValue } from "@pelen/kit/themes";
  *
- * normalizeThemeValue("dark"); // "tokyo-night"
+ * normalizeThemeValue("dark"); // "matte-black"
  * normalizeThemeValue("gallery"); // "gallery"
  * normalizeThemeValue("sepia"); // null
  * ```
  */
 export function normalizeThemeValue(v: string | null | undefined): ThemePreference | null {
   if (v === "dark") {
-    return "tokyo-night";
+    return DEFAULT_DARK_THEME_ID;
   }
   if (isThemePreference(v)) {
     return v;
@@ -173,20 +174,20 @@ export function normalizeThemeValue(v: string | null | undefined): ThemePreferen
  *
  * @param pref - Theme Preference to resolve.
  * @param prefersDark - Whether the OS prefers a dark color scheme.
- * @returns `pref` itself for an explicit Theme; for `"system"`, `"tokyo-night"` when `prefersDark` is `true`, otherwise `"light"`.
+ * @returns `pref` itself for an explicit Theme; for `"system"`, `"matte-black"` when `prefersDark` is `true`, otherwise `"light"`.
  * @remarks Pure and isomorphic: it never reads `window`, `document` or `localStorage`.
  * @example
  * ```ts
  * import { resolveTheme } from "@pelen/kit/themes";
  *
- * resolveTheme("system", true); // "tokyo-night"
+ * resolveTheme("system", true); // "matte-black"
  * resolveTheme("system", false); // "light"
  * resolveTheme("nord", false); // "nord"
  * ```
  */
 export function resolveTheme(pref: ThemePreference, prefersDark: boolean): ThemeId {
   if (pref === "system") {
-    return prefersDark ? "tokyo-night" : "light";
+    return prefersDark ? DEFAULT_DARK_THEME_ID : "light";
   }
   return pref;
 }
