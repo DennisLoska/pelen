@@ -1,4 +1,4 @@
-# ADR-0014: `@pelen/kit/server` Composer Entry Point with Keyed Feature Slots
+# ADR-0017: `@pelen/kit/server` Composer Entry Point with Keyed Feature Slots
 
 `pelen` composes the chat, chat sessions, AI settings, system and eval Fetch handlers behind one `createPelenServer` call in a new runtime-agnostic Entry Point, `@pelen/kit/server`. Keyed slots are filled by tree-shakeable feature factories, and the `pelen create` scaffold ships as a `bin` in `@pelen/kit`.
 
@@ -27,4 +27,4 @@
 - Route paths become public contract, drift-tested between the server manifest and the client Endpoint Helpers.
 - The default in-memory AI settings override is single-tenant; multi-user apps pass `getOverride`/`setOverride` keyed by context.
 - CORS stays the host's job; cross-origin browser apps add CORS middleware in front.
-- The Entry Point count rises from 13 to 14, which updates AGENTS.md, README, `scripts/verify-package.mjs` and the public-API snapshot.
+- The Entry Point count rises from 14 to 15, which updates AGENTS.md, README, `scripts/verify-package.mjs` and the public-API snapshot.

@@ -160,6 +160,7 @@ describe("values", () => {
       .map(([key]) => key);
     expect(eps.ts.map((e) => e.key)).toEqual(typedKeys);
     expect(eps.ts.map((e) => e.specifier)).toContain("@pelen/kit/testing");
+    expect(eps.ts.map((e) => e.specifier)).toContain("@pelen/kit/server");
     expect(eps.css.map((e) => e.specifier)).toEqual([
       "@pelen/kit/themes/themes.css", "@pelen/kit/themes/tailwind.css", "@pelen/kit/ui/tailwind.css",
     ]);

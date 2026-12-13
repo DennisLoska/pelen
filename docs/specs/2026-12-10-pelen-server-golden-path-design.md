@@ -6,7 +6,7 @@ auto-approve: true ("The user has pre-approved all designs, specs and plans for 
 **Issue:** [#84](https://github.com/DennisLoska/pelen/issues/84)
 **Status:** Approved (`auto-approve: true`)
 **Risk Tier:** `T3` (new public Entry Point, security boundary: authorization threading and CSRF Origin Guard)
-**ADR:** [ADR-0014](../adr/0014-pelen-server-composer-entry-point.md)
+**ADR:** [ADR-0017](../adr/0017-pelen-server-composer-entry-point.md)
 
 All sections below are `auto-approved`. Draft authored by the designer seat (claudeAgent/claude-opus-5-5, demoted from claude-fable-5-2 on quota), reviewed and amended by the driver in §13, which overrides earlier sections where they conflict.
 
@@ -17,7 +17,7 @@ All sections below are `auto-approved`. Draft authored by the designer seat (cla
 server feature with one call (`createPelenServer({...})`) that returns a plain Fetch handler.
 
 **In scope**
-- New 14th Entry Point `@pelen/kit/server` (`src/server/`): `createPelenServer`, feature factories, `chatRoute`.
+- New 15th Entry Point `@pelen/kit/server` (`src/server/`): `createPelenServer`, feature factories, `chatRoute`.
 - Uniform auth (one `authorize`), uniform errors (one `onError`, one error body), built-in Origin Guard
   (CSRF), content-type + chat-protocol gates, declared-length cap, health + version endpoints,
   per-feature opt-out, custom-route escape hatch.
@@ -26,7 +26,7 @@ server feature with one call (`createPelenServer({...})`) that returns a plain F
 - Client defaults: `apiBase` (default `"/api"`) on `sseTransport`, `createPelenChat`, AI Settings,
   system clients, `createEvalClient`; per-area endpoint helpers; `<PelenApiProvider>` in `ui`.
 - `pelen create` CLI (bin in `@pelen/kit`, new non-Entry-Point area `src/cli/`), template, CI scaffold job.
-- Demo migration, docs/skills/GLOSSARY/AGENTS/ADR-0014, tests, `verify-package`.
+- Demo migration, docs/skills/GLOSSARY/AGENTS/ADR-0017, tests, `verify-package`.
 
 **Out of scope (v1)**
 - CORS (cross-origin browser apps put CORS middleware, e.g. Hono `cors()`, in front; see §5).
@@ -622,7 +622,7 @@ route table (was forwarded and 405'd inside).
 ## 10. Docs, skills, glossary, AGENTS, ADR
 
 - `README.md`: Quick Start leads with `npx @pelen/kit create my-app`; "Add to an existing app" shows the
-  §7 shared snippet + Hono mount; Entry Points "14 TypeScript/ESM Entry Points (plus 3 CSS subpaths)";
+  §7 shared snippet + Hono mount; Entry Points "15 TypeScript/ESM Entry Points (plus 3 CSS subpaths)";
   add `@pelen/kit/server` row; keep `createHonoChatRoute(chatOptions)` + `authorize` mentions for the gate.
 - `site/content/getting-started.md`: new first section "Create an app" (npx/bunx/deno), then
   "Mount on an existing server" (`createPelenServer` + runtime table), client `PelenApiProvider`.
@@ -631,7 +631,7 @@ route table (was forwarded and 405'd inside).
   with `createPelenServer` (low-level handlers kept as "advanced"); `pelen-ui` adds
   `PelenApiProvider`/defaults; `pelen-eval` adds `evalFeature`; new section on Origin Guard. Run
   `npm run skills:write`.
-- `AGENTS.md`: 13 → 14 Entry Points; add `@pelen/kit/server` bullet; invariant: "`src/server` imports
+- `AGENTS.md`: 14 → 15 Entry Points; add `@pelen/kit/server` bullet; invariant: "`src/server` imports
   only `chat`, `chat/server`, `ai`, `system`, `system/server`, `eval`, `eval/server` **leaf modules**
   (never `*/server/index.js` barrels, host-specific probe/file-store modules, `rpc`, `ui`, or any
   `node:*`)"; "`src/cli` imports only `node:*`"; Key Commands add `template:write`.
@@ -648,9 +648,9 @@ route table (was forwarded and 405'd inside).
   - **Scaffold CLI** — `pelen create`, the bin generating a Starter App.
   - **Starter App** — the generated Vite + Solid + Tailwind v4 + Hono app.
   - **Offline Mode** — Starter App behavior with no API keys: canned streamed replies via a `custom()` provider.
-- **ADR-0014 draft** (`docs/adr/0014-pelen-server-composer-entry-point.md`):
+- **ADR-0017 draft** (`docs/adr/0017-pelen-server-composer-entry-point.md`):
 
-  > # ADR-0014: `@pelen/kit/server` Composer Entry Point with Keyed Feature Slots
+  > # ADR-0017: `@pelen/kit/server` Composer Entry Point with Keyed Feature Slots
   > `pelen` composes chat, sessions, AI settings, system and eval Fetch handlers behind one
   > `createPelenServer` in a new runtime-agnostic Entry Point, filled by tree-shakeable feature factories.
   > **Status:** accepted
@@ -671,7 +671,7 @@ route table (was forwarded and 405'd inside).
   > **Consequences:** + one-call mounting on Bun/Deno/Node/Hono/SolidStart/Workers; + unused features
   > are not bundled; + demo shrinks ~70%. − route paths are now public contract (drift-tested);
   > − in-memory settings override default is single-tenant; − CORS stays the host's job; − Entry Point
-  > count 14 requires AGENTS/README/verify-package/public-api updates.
+  > count 15 requires AGENTS/README/verify-package/public-api updates.
 
 ## 11. Testing strategy
 
