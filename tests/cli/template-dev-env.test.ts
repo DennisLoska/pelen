@@ -41,6 +41,19 @@ describe("Starter App syncDotenv (vite.config.ts .env loading)", () => {
     expect("ANTHROPIC_API_KEY" in env).toBe(false);
   });
 
+  it("preserves a runtime override of an injected key across reloads and removal from .env", () => {
+    const env: Env = {};
+    const holder = {};
+    const dotenv = { OPENAI_API_KEY: "dotenv-value" };
+    syncDotenv(env, viteLoadEnv(env, dotenv), { holder });
+    expect(env.OPENAI_API_KEY).toBe("dotenv-value");
+    env.OPENAI_API_KEY = "runtime-value";
+    syncDotenv(env, viteLoadEnv(env, dotenv), { holder });
+    expect(env.OPENAI_API_KEY).toBe("runtime-value");
+    syncDotenv(env, viteLoadEnv(env, {}), { holder });
+    expect(env.OPENAI_API_KEY).toBe("runtime-value");
+  });
+
   it("clears previously injected keys before loading, so the loader never sees stale values", () => {
     const env: Env = {};
     const holder = {};

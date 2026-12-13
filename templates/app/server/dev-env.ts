@@ -73,8 +73,8 @@ export interface SyncDotenvOptions {
 interface DotenvState {
   /** Shell and unmanaged preload keys present before the first config load always win over `.env`. */
   readonly shellKeys: ReadonlySet<string>;
-  /** Keys that came from `.env` on the previous config load. */
-  injected: Set<string>;
+  /** Values supplied by `.env` on the previous config load. */
+  injected: Map<string, string>;
 }
 
 // Vite re-imports vite.config.ts (and this module) when it restarts after a `.env` edit, so module state would
@@ -83,9 +83,9 @@ const STATE = Symbol.for("pelen.starter-app.dotenv");
 
 /**
  * Copies `.env` values into `env` on every config load, so adding, rotating or removing a key takes effect when
- * Vite restarts. Keys from a previous load are removed first; shell variables always win; empty values (such as
- * the blank keys in a copied `.env.example`) are never set; keys set at runtime (by a plugin or server code) after
- * the first load are left alone.
+ * Vite restarts. Only unchanged values from a previous load are removed first. Shell variables always win.
+ * Empty values (such as the blank keys in a copied `.env.example`) are never set. Keys set at runtime by a
+ * plugin or server code after the first load are left alone.
  *
  * Plain Node treats every initial key as a shell variable. When the runtime preloads dotenv files (Bun or
  * Node with an env-file flag), only matching values last loaded from a file Vite manages follow later edits.
@@ -99,23 +99,25 @@ const STATE = Symbol.for("pelen.starter-app.dotenv");
 export function syncDotenv(env: MutableEnv, load: () => Record<string, string>, options: SyncDotenvOptions = {}): void {
   const box = (options.holder ?? globalThis) as { [STATE]?: DotenvState };
   const state = (box[STATE] ??= firstLoadState(env, options.preloaded?.() ?? {}));
-  for (const key of state.injected) delete env[key];
-  state.injected = new Set();
+  for (const [key, injectedValue] of state.injected) {
+    if (env[key] === injectedValue) delete env[key];
+  }
+  state.injected = new Map();
   // Whatever is still set now came from the shell or was set at runtime: never overwrite it, never remove it.
   const present = new Set(Object.keys(env));
   for (const [key, value] of Object.entries(load())) {
     if (state.shellKeys.has(key) || present.has(key) || value === "") continue;
     env[key] = value;
-    state.injected.add(key);
+    state.injected.set(key, value);
   }
 }
 
 function firstLoadState(env: MutableEnv, preloaded: Record<string, string>): DotenvState {
   const shellKeys = new Set<string>();
-  const injected = new Set<string>();
+  const injected = new Map<string, string>();
   for (const [key, value] of Object.entries(env)) {
     if (value !== undefined && Object.hasOwn(preloaded, key) && preloaded[key] === value) {
-      injected.add(key);
+      injected.set(key, value);
     } else {
       shellKeys.add(key);
     }

@@ -133,7 +133,18 @@ type ParsedRoute =
   | { kind: "not_found" }
   | { kind: "bad_request" };
 
-function parseSessionRoute(urlString: string, prefix: string): ParsedRoute {
+function decodePrefixSegment(raw: string | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const value = decodeURIComponent(raw);
+    if (value.includes("/") || value.includes("\\") || value === "." || value === "..") return null;
+    return value;
+  } catch {
+    return null;
+  }
+}
+
+function parseSessionRoute(urlString: string, prefix: readonly (string | null)[]): ParsedRoute {
   let pathname: string;
   try {
     pathname = new URL(urlString).pathname;
@@ -141,28 +152,17 @@ function parseSessionRoute(urlString: string, prefix: string): ParsedRoute {
     return { kind: "bad_request" };
   }
 
-  let relative: string;
-  if (prefix.length > 0) {
-    if (pathname === prefix || pathname === `${prefix}/`) {
-      return { kind: "list" };
-    }
-    if (!pathname.startsWith(`${prefix}/`)) {
-      return { kind: "not_found" };
-    }
-    relative = pathname.slice(prefix.length + 1);
-  } else {
-    relative = pathname.startsWith("/") ? pathname.slice(1) : pathname;
-  }
-
-  if (relative.length > 1 && relative.endsWith("/")) {
-    relative = relative.slice(0, -1);
-  }
-  if (relative.length === 0) {
-    return { kind: "list" };
-  }
-  if (relative.includes("/")) {
+  // Match decoded literals but leave the ID encoded until its own validation below.
+  const parts = pathname.split("/");
+  if (parts[0] === "") parts.shift();
+  else if (prefix.length > 0) return { kind: "not_found" };
+  if (!prefix.every((value, i) => value !== null && decodePrefixSegment(parts[i]) === value)) {
     return { kind: "not_found" };
   }
+  if (parts.at(-1) === "") parts.pop();
+  const relative = parts[prefix.length];
+  if (relative === undefined) return { kind: "list" };
+  if (parts.length > prefix.length + 1) return { kind: "not_found" };
 
   let id: string;
   try {
@@ -212,7 +212,7 @@ function parseSessionRoute(urlString: string, prefix: string): ParsedRoute {
 export function createChatSessionsHandler<Ctx = undefined>(
   opts: CreateChatSessionsHandlerOptions<Ctx>,
 ): ChatSessionsHandler {
-  const prefix = normalizeBasePath(opts.basePath);
+  const prefix = normalizeBasePath(opts.basePath).split("/").slice(1).map(decodePrefixSegment);
 
   const reportError = (err: unknown, ctx: Ctx): void => {
     try {

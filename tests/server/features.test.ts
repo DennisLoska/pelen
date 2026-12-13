@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createChatEngine } from "../../src/chat/server/chat-engine.js";
 import type { RouterStreamAdapter } from "../../src/chat/server/router-adapter.js";
+import { memorySessionStore } from "../../src/chat/server/stores/memory.js";
 import { createSSEParser, parseChatEvent } from "../../src/chat/sse.js";
 import type { ChatEvent } from "../../src/chat/protocol.js";
 import {
@@ -62,6 +63,36 @@ describe("feature mounting", () => {
       ["system", "GET", "/api/system/stream", false],
       ["eval", "GET,POST,PUT,DELETE", "/api/eval/*", false],
     ]);
+  });
+
+  it.each([
+    ["/api/chat/sessions", "/api/chat/%73essions"],
+    ["/api/eval/datasets", "/api/%65val/datasets"],
+  ])("matches encoded literals in %s", async (canonical, encoded) => {
+    const pelen = all();
+    const expected = await pelen(new Request(url(canonical)));
+    const actual = await pelen(new Request(url(encoded)));
+    expect(expected.status).toBe(200);
+    expect(actual.status).toBe(200);
+    expect(await actual.json()).toEqual(await expected.json());
+  });
+
+  it.each(["GET", "DELETE"])("%s under an encoded prefix keeps the principal and decodes the ID once", async (method) => {
+    const store = memorySessionStore<string>({ idFactory: () => "item%20one" });
+    const { id } = await store.create("alice");
+    const pelen = createPelenServer({
+      router: offlineRouter(),
+      authorize: () => "alice",
+      chat: chatFeature({ store }),
+    });
+    const res = await pelen(new Request(url(`/api/chat/%73essions/${encodeURIComponent(id)}`), { method }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(method === "GET" ? { id, messages: [] } : { deleted: true });
+    if (method === "DELETE") expect(await store.load("alice", id)).toBeNull();
+  });
+
+  it.each(["/api/chat/sessions%2Ffoo", "/api/%65val%2Fdatasets"])("rejects encoded separators in %s", async (path) => {
+    expect((await all()(new Request(url(path)))).status).toBe(404);
   });
 
   it("reports mounted features in health", async () => {

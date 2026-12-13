@@ -69,6 +69,17 @@ function normalizeBasePath(basePath: string | undefined): string {
   return withLeading.replace(/\/+$/, "");
 }
 
+function decodePrefixSegment(raw: string | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const value = decodeURIComponent(raw);
+    if (value.includes("/") || value.includes("\\") || value === "." || value === "..") return null;
+    return value;
+  } catch {
+    return null;
+  }
+}
+
 function decodeSegment(raw: string): string {
   try {
     return decodeURIComponent(raw);
@@ -183,7 +194,7 @@ function parseCaseFilter(searchParams: URLSearchParams): EvalCaseListFilter | un
  */
 export function createEvalHandler(options: CreateEvalHandlerOptions): EvalHandler {
   const { engine } = options;
-  const basePath = normalizeBasePath(options.basePath);
+  const basePath = normalizeBasePath(options.basePath).split("/").slice(1).map(decodePrefixSegment);
   const maxBodyBytes =
     options.maxBodyBytes !== undefined &&
     Number.isFinite(options.maxBodyBytes) &&
@@ -204,19 +215,16 @@ export function createEvalHandler(options: CreateEvalHandlerOptions): EvalHandle
     try {
       const url = new URL(req.url);
 
-      let relPath = url.pathname;
-      if (basePath.length > 0) {
-        if (relPath === basePath) {
-          relPath = "";
-        } else if (relPath.startsWith(`${basePath}/`)) {
-          relPath = relPath.slice(basePath.length);
-        } else {
-          return evalJsonErrorResponse(404, "not_found", "Not found.");
-        }
+      // Bad prefix encoding is a route miss. Invalid encoding inside the route remains a 400.
+      const parts = url.pathname.split("/");
+      if (parts[0] === "") parts.shift();
+      else if (basePath.length > 0) return evalJsonErrorResponse(404, "not_found", "Not found.");
+      if (!basePath.every((value, i) => value !== null && decodePrefixSegment(parts[i]) === value)) {
+        return evalJsonErrorResponse(404, "not_found", "Not found.");
       }
 
-      const segments = relPath
-        .split("/")
+      const segments = parts
+        .slice(basePath.length)
         .filter((segment) => segment.length > 0)
         .map(decodeSegment);
 
