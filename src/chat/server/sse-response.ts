@@ -54,9 +54,9 @@ const DEFAULT_HEARTBEAT_MS = 15_000;
  *
  * @param opts - Event producer, abort signal, headers and heartbeat interval.
  * @returns A streaming `Response` whose body emits the producer's SSE frames.
- * @remarks Works on any Fetch-standard runtime (Node 18+, Bun, Deno, Workers). Errors thrown by
- * `onStream` are swallowed and close the stream, so the producer must send its own safe `error`
- * event first. Heartbeats are SSE comment frames that keep proxies from closing idle connections.
+ * @remarks Errors thrown by `onStream` close the stream without reaching the client. The producer
+ * must send its own safe `error` event first. Heartbeats are SSE comment frames that keep proxies
+ * from closing idle connections.
  * @example
  * ```ts
  * import { createSSEResponse } from "@pelen/kit/chat/server";

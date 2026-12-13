@@ -21,7 +21,7 @@ npm install @pelen/kit
 npm install zod @trpc/client @trpc/server
 ```
 
-`@pelen/kit/chat` is isomorphic with zero deps. `@pelen/kit/chat/server` is Web-standard (Node, Bun, Deno, Cloudflare Workers, Vercel Edge; no `nodejs_compat`). On Bun use `Bun.serve({ idleTimeout: 30, fetch })` (default 10 s undercuts the 15 s heartbeat); on Workers build the router once per `env`.
+`@pelen/kit/chat` is isomorphic (zero deps); `@pelen/kit/chat/server` uses Web-standard APIs on Node, Bun and Deno. On Bun use `Bun.serve({ idleTimeout: 30, fetch })` (default 10 s < 15 s heartbeat). Use Node.js on Vercel; see https://pelen.dev/runtimes for Cloudflare Workers and coverage.
 
 ## Core API
 
@@ -214,7 +214,7 @@ Persist optional `StoredChatMessage.displayParts` in custom session stores so re
 - Back `ChatSessionStore<Ctx>` and `AiLadderStore<Ctx>` with your DB per principal; share `createChatEngine` / `createAiSettingsService` across Fetch and tRPC.
 - Pass `agent` (`defineAgent`) or `tools` (`defineTool`/`zodChatTool`) for guardrails, `toolMediaResult`, and `toolCustomResult`; keep `maxToolSteps` bounded.
 - Log raw errors in `onError` (`toChatError` sanitizes client text); wire `resolveRouting: aiSettingsService.ladder.resolveRouting` (or `route` for overrides only).
-- On Workers/Edge use a durable `ChatSessionStore` and omit Host Entry Points (`@pelen/kit/ai/fs`, `https://pelen.dev/docs/api/ai-fs.md`).
+- For Workers, build the router once per `env` and use a durable `ChatSessionStore`. Keep Host Entry Points (`@pelen/kit/ai/fs`, `https://pelen.dev/docs/api/ai-fs.md`, Node/Bun/Deno) out of edge bundles.
 
 ## Anti-patterns
 

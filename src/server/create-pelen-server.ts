@@ -226,7 +226,7 @@ function manifestPath(basePath: string, pattern: string): string {
  *
  * @example
  * ```ts
- * // server.ts: one Pelen Server, any runtime.
+ * // server.ts: share one Pelen Server across requests.
  * import { anthropic, pelen as createRouter } from "@pelen/kit/ai";
  * import { aiSettingsFeature, chatFeature, createPelenServer } from "@pelen/kit/server";
  *
@@ -237,7 +237,7 @@ function manifestPath(basePath: string, pattern: string): string {
  *   settings: aiSettingsFeature(),
  * });
  *
- * export default pelen; // Cloudflare Workers
+ * export default pelen;
  * // Bun's 10-second default idle timeout expires before the 15-second chat heartbeat.
  * // Bun:  Bun.serve({ port: 3000, idleTimeout: 30, fetch: pelen });
  * // Deno: Deno.serve({ port: 3000 }, pelen.fetch);

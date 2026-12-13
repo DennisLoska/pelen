@@ -64,11 +64,13 @@ export function renderApiReferenceMarkdown(model, slug) {
   const blocks = [`# \`${entry.specifier}\` API reference`];
   if (entry.summary) blocks.push(escapeProse(entry.summary));
   const manifestEntry = ENTRY_POINTS.find((item) => publicSpecifier(item) === entry.specifier);
-  if (manifestEntry) {
-    const runtimes = manifestEntry.runtime === "host"
-      ? "Node, Bun, Deno"
-      : "Node, Bun, Deno, Cloudflare Workers, Vercel Edge";
-    blocks.push(`**Runtimes:** ${runtimes}`);
+  if (manifestEntry?.srcDir === "ui") {
+    blocks.push("**Runtimes:** Browser (SolidJS)");
+  } else if (manifestEntry) {
+    blocks.push("**Runtimes:** Node, Bun, Deno");
+    if (manifestEntry.runtime === "web") {
+      blocks.push("**Edge bundle:** See the [Runtime guide](https://pelen.dev/runtimes) for verification coverage.");
+    }
   }
   blocks.push(generatedNotice(model));
 

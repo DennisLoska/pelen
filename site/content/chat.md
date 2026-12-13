@@ -82,7 +82,7 @@ Use the Chat Renderer Registry to display a card and provide actions. [See the S
 
 ## Server: `createChatHandler`
 
-`createChatHandler` and `createAiSettingsHandler` return Fetch-standard `(req: Request) => Promise<Response>` handlers, whereas `createSSEResponse` returns a Fetch `Response` directly, streaming SSE events via a `ReadableStream`. They run on every supported Runtime (Node 22+ via Hono or any Fetch adapter, Bun, Deno, Cloudflare Workers, Vercel Edge and Next.js route handlers; see [Runtimes](/runtimes)) with no compatibility flags. Persist cooldowns with `memoryCooldownStore` or a custom `CooldownStore`; the file-backed `fileCooldownStore` comes from the Host Entry Point `@pelen/kit/ai/fs` on Node, Bun and Deno. On Bun, pass `idleTimeout: 30` to `Bun.serve` so its 10-second default does not cut the stream between 15-second heartbeats.
+`createChatHandler` and `createAiSettingsHandler` return Fetch-standard `(req: Request) => Promise<Response>` handlers, whereas `createSSEResponse` returns a Fetch `Response` directly, streaming SSE events via a `ReadableStream`. Run the handlers on Node.js 22.13+ (including Hono and Next.js route handlers), Bun or Deno. See [Runtimes](/runtimes) for the Cloudflare Workers example and local test coverage. Persist cooldowns with `memoryCooldownStore` or a custom `CooldownStore`; the file-backed `fileCooldownStore` comes from the Host Entry Point `@pelen/kit/ai/fs` on Node, Bun and Deno. On Bun, pass `idleTimeout: 30` to `Bun.serve` so its 10-second default does not cut the stream between 15-second heartbeats.
 
 ```ts
 import { openai, pelen } from "@pelen/kit/ai";

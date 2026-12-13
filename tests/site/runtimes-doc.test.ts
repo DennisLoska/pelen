@@ -2,8 +2,10 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ENTRY_POINTS, publicSpecifier } from "../../scripts/lib/entry-points.mjs";
+import { webConsumerSpecifiers } from "../../scripts/lib/runtime-consumers.mjs";
 
 const doc = readFileSync(resolve(import.meta.dirname, "../../site/content/runtimes.md"), "utf8");
+const header = doc.split("\n").find((line) => line.startsWith("| Entry Point |"));
 const rows = new Map(
   doc.split("\n")
     .filter((line) => line.startsWith("| `@pelen/kit"))
@@ -13,25 +15,51 @@ const rows = new Map(
     }),
 );
 
+/**
+ * Lines that affirmatively claim a hosted edge provider was exercised. A line that says the check
+ * never ran there ("never tested on Vercel Edge", "not verified on ...") is not a claim.
+ */
+function hostedVerificationClaims(text: string): string[] {
+  const claim = /(?:tested|verified|validated|deployed|smoke[- ]tested) (?:on|to|in) (?:Cloudflare Workers|Vercel Edge)/i;
+  const negated = /\b(?:not|never|no)\b[^.]{0,40}(?:tested|verified|validated|deployed)/i;
+  return text.split("\n").filter((line) => claim.test(line) && !negated.test(line));
+}
+
 describe("Runtimes docs matrix", () => {
   it("has exactly one row per manifest Entry Point", () => {
     expect([...rows.keys()].sort()).toEqual(ENTRY_POINTS.map(publicSpecifier).sort());
   });
 
-  it("marks web entries for every Runtime and host entries for Node/Bun/Deno only", () => {
+  it("matches the runtime consumers and distinguishes the browser UI", () => {
+    const edgeImports = new Set(webConsumerSpecifiers());
+    expect(header, "the runtime matrix must have a header row").toBeDefined();
+    // | Entry Point | Kind | Needs | Node | Bun | Deno | Edge bundle |
+    expect(header!.split("|").slice(1, -1).map((cell) => cell.trim())).toEqual([
+      "Entry Point",
+      "Kind",
+      "Needs",
+      "Node",
+      "Bun",
+      "Deno",
+      "Edge bundle",
+    ]);
     for (const entry of ENTRY_POINTS) {
       const cells = rows.get(publicSpecifier(entry))!;
-      // | Entry Point | Kind | Needs | Node | Bun | Deno | Workers | Vercel Edge |
       expect(cells[1], entry.specifier).toBe(entry.runtime);
       expect(cells[2], entry.specifier).toBe(entry.runtime === "host" ? entry.capabilities!.map((c) => `\`${c}\``).join(", ") : "—");
-      expect(cells.slice(3), entry.specifier).toEqual(entry.runtime === "host" ? ["✓", "✓", "✓", "—", "—"] : ["✓", "✓", "✓", "✓", "✓"]);
+      const runtimeMark = entry.srcDir === "ui" ? "—" : "✓";
+      expect(cells.slice(3, 6), entry.specifier).toEqual([runtimeMark, runtimeMark, runtimeMark]);
+      expect(cells.slice(6), entry.specifier).toEqual([edgeImports.has(publicSpecifier(entry)) ? "✓" : "—"]);
     }
+    expect(doc, "the Edge bundle column must be explained as bundling, not hosted support").toMatch(/edge bundle[^.\n]*bundl|bundl[^.\n]*edge bundle/i);
+    expect(doc, "Host Entry Points must stay out of edge bundles").toMatch(/Host Entry Point[^.\n]*edge bundle/i);
   });
 
   it("documents per-runtime servers and the migration table", () => {
-    for (const needle of ["Bun.serve", "Deno.serve", "--allow-env=OPENAI_API_KEY", "export default {", "export const runtime = \"edge\"", "pelen({ env", "createNativeSystemSampler", "openCodeAuthFile", "fileEvalStore"]) {
+    for (const needle of ["Bun.serve", "Deno.serve", "--allow-env=OPENAI_API_KEY", "export default {", "export const runtime = \"nodejs\"", "pelen({ env", "createNativeSystemSampler", "openCodeAuthFile", "fileEvalStore"]) {
       expect(doc, needle).toContain(needle);
     }
+    expect(doc).not.toContain('runtime = "edge"');
     expect(doc).not.toContain("nodejs_compat");
   });
 
@@ -106,11 +134,66 @@ describe("Runtimes docs matrix", () => {
     for (const flag of ["`--allow-sys`", "`--allow-run --allow-env`", "`--allow-all`"]) expect(doc, flag).toContain(flag);
   });
 
-  it("authorizes Vercel Edge chat requests with a secret read from env", () => {
-    const edge = block("### Vercel Edge");
-    expect(edge).toMatch(/createChatHandler\(\{[^}]*\bauthorize\b/);
-    expect(edge).toContain('readEnv("CHAT_TOKEN")');
-    expect(edge).toContain("anyone who finds the URL can spend your API key");
+  it("presents the edge evidence as a local workerd smoke test and a Web-globals-only node:vm simulation, not a hosted deployment", () => {
+    const start = doc.indexOf("## How support is verified");
+    expect(start, "the docs must keep a support-verification section").toBeGreaterThanOrEqual(0);
+    const migrating = doc.indexOf("\n## Migrating");
+    const verified = doc.slice(start, migrating === -1 ? undefined : migrating);
+
+    expect(verified, "the CI edge check must be described as a simulation").toMatch(/simulat/i);
+    expect(verified, "the edge check must name the node:vm sandbox").toMatch(/node:vm/);
+    expect(verified, "the edge sandbox must expose Web globals only").toMatch(/Web[- ](?:standard )?globals[- ]only/i);
+    expect(
+      verified,
+      "the edge evidence must not read as a deployment to Cloudflare Workers or Vercel Edge",
+    ).toMatch(/not (?:a )?(?:deploy\w*|hosted|live)\b|does not deploy|never deployed/i);
+    expect(
+      hostedVerificationClaims(doc),
+      "no hosted provider may be claimed as tested",
+    ).toEqual([]);
+
+    // The local workerd smoke test is the evidence, and it covers streaming chat and eval.
+    const workerd = doc
+      .split(/\n{2,}/)
+      .find((paragraph) => /workerd|Miniflare/i.test(paragraph) && /local/i.test(paragraph));
+    expect(workerd, "the docs must report the local workerd smoke test").toBeDefined();
+    expect(workerd!, "the local smoke test must cover streaming chat").toMatch(/streaming chat/i);
+    expect(workerd!, "the local smoke test must cover evaluation").toMatch(/\beval(?:uation)?\b/i);
+
+    // The Vercel Edge caveat names the missing API and the consequence.
+    const caveat = doc
+      .split(/\n{2,}/)
+      .find((paragraph) => paragraph.includes("AbortSignal.any") && /Vercel Edge/i.test(paragraph));
+    expect(caveat, "the docs must state the Vercel Edge AbortSignal.any caveat").toBeDefined();
+    expect(
+      caveat!,
+      "the AbortSignal.any caveat must say Vercel Edge is unsupported, not verified",
+    ).toMatch(/(?:not (?:supported|verified)|unverified|unsupported|fails?\b|missing|unavailable)/i);
+  });
+
+  it("serves Vercel chat on the Node.js runtime with a secret read from env", () => {
+    const start = doc.indexOf("### Vercel");
+    expect(start, "the docs must keep a Vercel section").toBeGreaterThanOrEqual(0);
+    const next = doc.indexOf("\n## ", start + 1);
+    const vercelSection = doc.slice(start, next === -1 ? undefined : next);
+
+    expect(vercelSection, "the Vercel example must select the Node.js runtime").toContain('export const runtime = "nodejs"');
+    expect(vercelSection, "the Vercel example must not select the Edge runtime").not.toContain('runtime = "edge"');
+
+    const vercel = block("### Vercel");
+    expect(vercel).toMatch(/createChatHandler\(\{[^}]*\bauthorize\b/);
+    expect(vercel).toContain('readEnv("CHAT_TOKEN"');
+    expect(vercel).toContain("anyone who finds the URL can spend your API key");
+  });
+
+  it("describes the README Runtime consumer edge check as a node:vm simulation", () => {
+    const readme = readFileSync(resolve(import.meta.dirname, "../../README.md"), "utf8");
+    expect(readme, "the README Runtime consumer list must name the node:vm simulation").toMatch(/node:vm/);
+    expect(readme, "the README must call the edge consumer a simulation").toMatch(/simulat/i);
+    expect(
+      hostedVerificationClaims(readme),
+      "the README must not claim the edge check ran on a hosted provider",
+    ).toEqual([]);
   });
 
   it("binds Node, Bun, and Deno local demos to loopback and notes authorize for public deployments", () => {

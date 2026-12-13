@@ -418,7 +418,7 @@ export type PelenServerOptions<Ctx = undefined> = PelenServerBaseOptions<Ctx> &
 
 /**
  * A Pelen Server: one Fetch-standard handler that serves every mounted feature and Custom Route.
- * Callable directly and through `fetch`, so it plugs into any runtime.
+ * Call it directly or pass its `fetch` method to a server adapter.
  *
  * @example
  * ```ts

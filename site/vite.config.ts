@@ -2,9 +2,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
-import { THEME_INLINE_SCRIPT } from "@pelen/kit/themes";
+import { themeInlineScript } from "@pelen/kit/themes";
 import { defineConfig, type Plugin } from "vite";
 import solid from "vite-plugin-solid";
+import { SITE_THEME_OPTIONS } from "./src/lib/site-theme.js";
 
 const siteDir = fileURLToPath(new URL("./", import.meta.url));
 const dist = fileURLToPath(new URL("../dist/", import.meta.url));
@@ -16,7 +17,7 @@ const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url),
 const prepaint: Plugin = {
   name: "pelen-prepaint",
   transformIndexHtml: (html) =>
-    html.replace("<!--pelen-prepaint-->", `<script>${THEME_INLINE_SCRIPT}</script>`),
+    html.replace("<!--pelen-prepaint-->", `<script>${themeInlineScript(SITE_THEME_OPTIONS)}</script>`),
 };
 
 /**

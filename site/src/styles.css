@@ -8,6 +8,17 @@
   a { text-underline-offset: 0.2em; }
 }
 
+.site-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--foreground);
+  font: 800 1.25rem/1 var(--font-sans);
+  letter-spacing: -0.065em;
+}
+
+.site-brand img { flex: none; }
+
 .doc-prose { color: var(--foreground); line-height: 1.75; min-width: 0; overflow-wrap: break-word; }
 .doc-prose > :first-child { margin-top: 0; }
 .doc-prose h1, .doc-prose h2, .doc-prose h3, .doc-prose h4 { position: relative; font-weight: 700; letter-spacing: -0.025em; line-height: 1.35; margin: 2rem 0 0.75rem; scroll-margin-top: 5rem; }

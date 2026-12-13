@@ -1,7 +1,6 @@
 import { A, Route, Router, useLocation } from "@solidjs/router";
 import {
   AppShell,
-  Badge,
   IconBot,
   IconCheck,
   IconCode,
@@ -21,15 +20,15 @@ import {
   type NavSection,
   type ShellLink,
 } from "@pelen/kit/ui";
-import { createEffect, type ParentProps } from "solid-js";
+import { createEffect, Show, type ParentProps } from "solid-js";
 import {
   GITHUB_URL,
-  PELEN_VERSION,
   ROUTER_BASE,
   assetUrl,
   canonicalUrl,
   stripBase,
 } from "./lib/site";
+import { SiteBrand } from "./lib/site-brand";
 import { API_PATHS, apiRoutePages } from "./registry/api";
 import { CATEGORIES, components } from "./registry/content";
 import { Agents } from "./routes/agents";
@@ -122,13 +121,14 @@ const KNOWN_PATHS = new Set<string>([
 
 function Layout(props: ParentProps) {
   const location = useLocation();
+  const currentPath = () => stripBase(location.pathname);
   createEffect(() => {
-    const path = stripBase(location.pathname);
+    const path = currentPath();
     const isKnown = KNOWN_PATHS.has(path);
     document.title = !isKnown
       ? "Not found · pelen"
       : path === "/"
-        ? "pelen · full-stack AI kit"
+        ? "pelen · Open-source TypeScript kit for AI apps"
         : path.split("/").filter(Boolean).pop() + " · pelen";
 
     const canonicalLink = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
@@ -169,19 +169,20 @@ function Layout(props: ParentProps) {
     if (!location.hash) window.scrollTo(0, 0);
   });
   return (
+    <>
+      <Show when={currentPath() === "/"} fallback={<DocsLayout currentPath={currentPath()}>{props.children}</DocsLayout>}>
+        {props.children}
+      </Show>
+      <Toaster />
+    </>
+  );
+}
+
+function DocsLayout(props: ParentProps<{ currentPath: string }>) {
+  return (
     <AppShell
-      brand={
-        <A href="/" class="flex items-center gap-2 text-lg font-bold tracking-tight">
-          <span class="grid size-7 place-items-center rounded-lg bg-primary text-primary-foreground">
-            p
-          </span>{" "}
-          pelen{" "}
-          <Badge variant="outline" class="text-[10px]">
-            v{PELEN_VERSION}
-          </Badge>
-        </A>
-      }
-      currentPath={stripBase(location.pathname)}
+      brand={<SiteBrand showVersion />}
+      currentPath={props.currentPath}
       link={Link}
       nav={nav}
       footer={
@@ -199,7 +200,6 @@ function Layout(props: ParentProps) {
       }
     >
       <div class="mx-auto max-w-7xl px-4 py-10 sm:px-8 lg:px-12">{props.children}</div>
-      <Toaster />
     </AppShell>
   );
 }

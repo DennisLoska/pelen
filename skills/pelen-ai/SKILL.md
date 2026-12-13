@@ -9,7 +9,7 @@ description: Use when routing LLM calls across providers with quota cooldowns, u
 
 ## When to use
 
-Use this skill when configuring multi-provider LLM routing on Node, Bun, Deno, Cloudflare Workers or Vercel Edge servers, tracking token/spend budgets (`UsageLedger`, `BudgetPolicy`), defining schema-validated tools (`defineTool`) or agents (`defineAgent`), loading Markdown prompt templates, enforcing input/output/tool guardrails, or requesting validated structured JSON outputs.
+Use this skill when configuring multi-provider LLM routing on Node, Bun or Deno, tracking token/spend budgets (`UsageLedger`, `BudgetPolicy`), defining schema-validated tools (`defineTool`) or agents (`defineAgent`), loading Markdown prompt templates, enforcing input/output/tool guardrails, or requesting validated structured JSON outputs.
 
 API reference: `https://pelen.dev/docs/api/ai.md` and `https://pelen.dev/docs/api/ai-fs.md` (filesystem helpers).
 
@@ -185,7 +185,7 @@ Cooldown & usage persistence:
 
 - Supply keys via the runtime environment or an explicit Env Source: keys resolve as `apiKey`, then the Env Source (`pelen({ env, providers })`, `pelen().env(env)` or provider `env`; default `Deno.env`, then `process.env`, then `Bun.env`), then `credentialSource`. An Env Source is a record (`process.env`, Workers bindings), an object with `.get(name)` (`Deno.env`, `Map`) or a function; read one with `readEnv(name, env)`.
 - Add `credentialSource` (a lazy `CredentialSource`, e.g. `openCodeAuthFile()` from `@pelen/kit/ai/fs`) for file-based or rotated keys; `opencodeGo({ authFile })` was removed.
-- On Cloudflare Workers pass bindings: create `const cooldowns = memoryCooldownStore()` at module scope and build the router once per `env` (cache it in a module-scope `WeakMap<object, Router>` keyed by `env`) with `pelen({ env, cooldowns, providers })`, never per request inside `fetch` (each request would start with empty cooldowns); never import `@pelen/kit/ai/fs` in edge bundles.
+- For the Cloudflare Workers example and local test coverage, see https://pelen.dev/runtimes. Pass bindings explicitly: create `const cooldowns = memoryCooldownStore()` at module scope and build the router once per `env` (cache it in a module-scope `WeakMap<object, Router>` keyed by `env`) with `pelen({ env, cooldowns, providers })`, never per request inside `fetch` (each request would start with empty cooldowns); never import `@pelen/kit/ai/fs` in edge bundles.
 - Share one built `Router` instance across requests so cooldowns, usage budgets, and OpenCode Go default sessions stay consistent.
 - Use `defineTool` (or `zodChatTool` from `@pelen/kit/rpc/server`) and `defineAgent` to share tools, Markdown prompts, and guardrails directly with `createChatEngine` / `createChatHandler`.
 - Use `allow` on providers when exposing user-selectable models through `createAiSettingsHandler`.

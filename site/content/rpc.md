@@ -58,7 +58,7 @@ export const appRouter = createPelenRouter({
 
 export type AppRouter = typeof appRouter;
 
-// Standard Fetch handler (Bun, Node, Deno, Workers):
+// Standard Fetch handler (Bun, Node, Deno)
 export const handleTrpc = createPelenFetchHandler({
   router: appRouter,
   endpoint: "/api/trpc",
