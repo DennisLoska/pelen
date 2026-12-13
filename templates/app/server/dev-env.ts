@@ -7,11 +7,25 @@ import { parseEnv } from "node:util";
 /** A mutable environment, such as `process.env`. */
 export type MutableEnv = Record<string, string | undefined>;
 
+/** Whether the runtime can have loaded dotenv values before Vite starts. */
+export function runtimePreloadsDotenv(
+  globals: { Bun?: unknown } = globalThis as { Bun?: unknown },
+  execArgv: readonly string[] = process.execArgv,
+): boolean {
+  return ("Bun" in globals && globals.Bun !== undefined) ||
+    execArgv.some((arg) => /^--env-file(?:-if-exists)?(?:=|$)/.test(arg));
+}
+
 /** Options for {@link syncDotenv}. */
 export interface SyncDotenvOptions {
   /**
+   * Whether the runtime preloads dotenv files before the first config load.
+   * @default runtimePreloadsDotenv()
+   */
+  readonly preloaded?: boolean;
+  /**
    * Reads the raw values of each `.env` file, without the environment overlay that Vite's `loadEnv` applies, e.g.
-   * `() => readDotenvFiles(mode, root)`. Only called on the first config load.
+   * `() => readDotenvFiles(mode, root)`. Lowest priority first. Only called on the first load if preloaded.
    * @default () => []
    */
   readonly files?: () => readonly Record<string, string>[];
@@ -39,19 +53,18 @@ const STATE = Symbol.for("pelen.starter-app.dotenv");
  * the blank keys in a copied `.env.example`) are never set; keys set at runtime (by a plugin or server code) after
  * the first load are left alone.
  *
- * Some runtimes (Bun, `node --env-file`) preload `.env` into the environment before vite.config.ts runs and never
- * reload it. So on the first load, a key whose value equals its value in one of the `.env` files counts as coming
- * from `.env`, not from the shell. This check always runs: it is runtime-independent, and the only cost is that a
- * shell variable with exactly its `.env` value follows later `.env` edits.
+ * Plain Node treats every initial key as a shell variable. When the runtime preloads dotenv files (Bun or
+ * Node with an env-file flag), only initial values matching the highest-priority file for that key count as
+ * preloaded. A shell variable identical to that effective value is indistinguishable and follows later edits.
  *
  * @param env - the environment to update, normally `process.env`.
  * @param load - reads the current `.env` values, e.g. `() => loadEnv(mode, root, "")`. It runs after the previous
  *   `.env` values were removed, so it never sees stale values.
- * @param options - the raw `.env` file reader and the state holder.
+ * @param options - preload detection override, raw `.env` file reader and state holder.
  */
 export function syncDotenv(env: MutableEnv, load: () => Record<string, string>, options: SyncDotenvOptions = {}): void {
   const box = (options.holder ?? globalThis) as { [STATE]?: DotenvState };
-  const state = (box[STATE] ??= firstLoadState(env, options.files?.() ?? []));
+  const state = (box[STATE] ??= firstLoadState(env, options));
   for (const key of state.injected) delete env[key];
   state.injected = new Set();
   // Whatever is still set now came from the shell or was set at runtime: never overwrite it, never remove it.
@@ -63,12 +76,18 @@ export function syncDotenv(env: MutableEnv, load: () => Record<string, string>, 
   }
 }
 
-function firstLoadState(env: MutableEnv, files: readonly Record<string, string>[]): DotenvState {
-  const shellKeys = new Set<string>();
+function firstLoadState(env: MutableEnv, options: SyncDotenvOptions): DotenvState {
+  const shellKeys = new Set(Object.keys(env));
   const injected = new Set<string>();
+  if (!(options.preloaded ?? runtimePreloadsDotenv())) return { shellKeys, injected };
+
+  const effective: Record<string, string> = {};
+  for (const file of options.files?.() ?? []) Object.assign(effective, file);
   for (const [key, value] of Object.entries(env)) {
-    if (value !== undefined && files.some((file) => file[key] === value)) injected.add(key);
-    else shellKeys.add(key);
+    if (value !== undefined && Object.hasOwn(effective, key) && effective[key] === value) {
+      shellKeys.delete(key);
+      injected.add(key);
+    }
   }
   return { shellKeys, injected };
 }
