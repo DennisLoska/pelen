@@ -66,7 +66,9 @@ const nonCurrent = (provider: Provider) =>
 const allCurrent = () =>
   [...new Set(listKnownModels({ lifecycle: "current" }).map((m) => m.id))].sort();
 
-describe("ModelId editor completion (built dist types)", () => {
+// TypeScript LanguageService completion against built `dist/` types (including
+// `openai` SDK declarations) under CI V8 coverage exceeds Vitest's 5s default.
+describe("ModelId editor completion (built dist types)", { timeout: 30_000 }, () => {
   it("has built declarations", () => {
     expect(existsSync(resolve(repoRoot, "dist/ai/models.d.ts")), "run `npm run build` first").toBe(true);
   });
