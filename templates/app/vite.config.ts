@@ -16,7 +16,7 @@ export default defineConfig(({ mode }) => {
   // Re-runs when Vite restarts after a .env edit: added, rotated and removed keys apply; shell variables win.
   // Compare initial values with the files preloaded by Bun or explicit Node env-file flags.
   const root = process.cwd();
-  syncDotenv(process.env, () => loadEnv(mode, root, ""), { preloaded: () => readPreloadedDotenv(root) });
+  syncDotenv(process.env, () => loadEnv(mode, root, ""), { preloaded: () => readPreloadedDotenv(mode, root) });
   return {
     // @hono/vite-dev-server serves /api/* from server/dev.ts; everything else is the Vite app.
     plugins: [solid(), tailwindcss(), devServer({ entry: "server/dev.ts", exclude: [/^(?!\/api\/).*/] }), prepaint],

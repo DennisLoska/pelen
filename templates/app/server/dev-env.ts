@@ -1,24 +1,33 @@
 // Dev-only `.env` loading for vite.config.ts. Values go into process.env for the dev API server (server/dev.ts)
 // and stay server side: they are never inlined into the client bundle.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseEnv } from "node:util";
 
 /** A mutable environment, such as `process.env`. */
 export type MutableEnv = Record<string, string | undefined>;
 
-/** Raw values the runtime could have loaded before Vite starts, in runtime precedence order. */
+function tryRealpath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+
+/** Raw runtime preloads whose final source is a file Vite reloads for this mode. */
 export function readPreloadedDotenv(
+  mode: string,
   dir: string,
   options: { globals?: { Bun?: unknown }; execArgv?: readonly string[]; env?: MutableEnv } = {},
 ): Record<string, string> {
   const { globals = globalThis as { Bun?: unknown }, execArgv = process.execArgv, env = process.env } = options;
-  const files: string[] = [];
+  const runtimeFiles: string[] = [];
   if (globals.Bun !== undefined) {
     const nodeEnv = env.NODE_ENV || "development";
-    files.push(".env", `.env.${nodeEnv}`);
-    if (nodeEnv !== "test") files.push(".env.local");
-    files.push(`.env.${nodeEnv}.local`);
+    runtimeFiles.push(".env", `.env.${nodeEnv}`);
+    if (nodeEnv !== "test") runtimeFiles.push(".env.local");
+    runtimeFiles.push(`.env.${nodeEnv}.local`);
   }
 
   // Node rejects both env-file flags in NODE_OPTIONS. Only explicit CLI paths apply.
@@ -26,15 +35,28 @@ export function readPreloadedDotenv(
     const match = /^--env-file(?:-if-exists)?(?:=(.*))?$/.exec(execArgv[index]!);
     if (!match) continue;
     const file = match[1] ?? execArgv[++index];
-    if (file) files.push(file);
+    if (file) runtimeFiles.push(file);
   }
 
-  const values: Record<string, string> = {};
-  for (const file of files) {
+  if (!runtimeFiles.length) return {};
+  const managedPaths = new Set(
+    [".env", ".env.local", `.env.${mode}`, `.env.${mode}.local`].map((name) => tryRealpath(resolve(dir, name))),
+  );
+  // A later custom file can override a managed key, so decide ownership after merging in preload order.
+  const provenance = new Map<string, { value: string; managed: boolean }>();
+  for (const file of runtimeFiles) {
     const path = resolve(dir, file);
-    if (existsSync(path)) Object.assign(values, parseEnv(readFileSync(path, "utf8")));
+    if (!existsSync(path)) continue;
+    const managed = managedPaths.has(tryRealpath(path));
+    for (const [key, value] of Object.entries(parseEnv(readFileSync(path, "utf8")))) {
+      if (value !== undefined) provenance.set(key, { value, managed });
+    }
   }
-  return values;
+  const result: Record<string, string> = {};
+  for (const [key, entry] of provenance) {
+    if (entry.managed) result[key] = entry.value;
+  }
+  return result;
 }
 
 /** Options for {@link syncDotenv}. */
@@ -49,7 +71,7 @@ export interface SyncDotenvOptions {
 }
 
 interface DotenvState {
-  /** Keys set by the shell before the first config load; they always win over `.env`. */
+  /** Shell and unmanaged preload keys present before the first config load always win over `.env`. */
   readonly shellKeys: ReadonlySet<string>;
   /** Keys that came from `.env` on the previous config load. */
   injected: Set<string>;
@@ -66,8 +88,8 @@ const STATE = Symbol.for("pelen.starter-app.dotenv");
  * the first load are left alone.
  *
  * Plain Node treats every initial key as a shell variable. When the runtime preloads dotenv files (Bun or
- * Node with an env-file flag), only initial values matching the runtime's merged value for that key count as
- * preloaded. A shell variable identical to that effective value is indistinguishable and follows later edits.
+ * Node with an env-file flag), only matching values last loaded from a file Vite manages follow later edits.
+ * A shell variable identical to that effective value is indistinguishable and follows later edits too.
  *
  * @param env - the environment to update, normally `process.env`.
  * @param load - reads the current `.env` values, e.g. `() => loadEnv(mode, root, "")`. It runs after the previous

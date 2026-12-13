@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -95,8 +95,9 @@ describe("Starter App syncDotenv (vite.config.ts .env loading)", () => {
 
 describe("Starter App readPreloadedDotenv", () => {
   let dir: string;
-  const node = (execArgv: string[]) => readPreloadedDotenv(dir, { globals: {}, execArgv, env: {} });
-  const bun = (env: Env = {}, execArgv: string[] = []) => readPreloadedDotenv(dir, { globals: { Bun: {} }, execArgv, env });
+  const node = (execArgv: string[]) => readPreloadedDotenv("development", dir, { globals: {}, execArgv, env: {} });
+  const bun = (env: Env = {}, execArgv: string[] = [], mode = env.NODE_ENV || "development") =>
+    readPreloadedDotenv(mode, dir, { globals: { Bun: {} }, execArgv, env });
 
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), "pelen-dotenv-"));
@@ -136,9 +137,41 @@ describe("Starter App readPreloadedDotenv", () => {
     expect(env.OPENAI_API_KEY).toBe("shell");
   });
 
+  it("preserves a Node custom file's own keys on startup and restart", async () => {
+    await writeFile(join(dir, "custom.env"), "CUSTOM_ONLY=1\n");
+    const env: Env = { CUSTOM_ONLY: "1" };
+    const options = { holder: {}, preloaded: () => node(["--env-file=custom.env"]) };
+    syncDotenv(env, viteLoadEnv(env, { OPENAI_API_KEY: "local" }), options);
+    expect(env.CUSTOM_ONLY).toBe("1");
+    syncDotenv(env, viteLoadEnv(env, { OPENAI_API_KEY: "edited" }), options);
+    expect(env.CUSTOM_ONLY).toBe("1");
+  });
+
+  it("preserves a later Node custom file's override of .env across edits", async () => {
+    await writeFile(join(dir, "custom.env"), "OPENAI_API_KEY=custom\n");
+    const env: Env = { OPENAI_API_KEY: "custom" };
+    const options = { holder: {}, preloaded: () => node(["--env-file=.env", "--env-file=custom.env"]) };
+    expect(options.preloaded()).toEqual({});
+    syncDotenv(env, viteLoadEnv(env, { OPENAI_API_KEY: "local" }), options);
+    expect(env.OPENAI_API_KEY).toBe("custom");
+    syncDotenv(env, viteLoadEnv(env, { OPENAI_API_KEY: "edited" }), options);
+    expect(env.OPENAI_API_KEY).toBe("custom");
+  });
+
+  it("reloads keys overridden by a later .env and preserves Node custom-only keys", async () => {
+    await writeFile(join(dir, "custom.env"), "CUSTOM_ONLY=1\nOPENAI_API_KEY=custom\n");
+    const env: Env = { CUSTOM_ONLY: "1", OPENAI_API_KEY: "base" };
+    const options = { holder: {}, preloaded: () => node(["--env-file=custom.env", "--env-file=./.env"]) };
+    syncDotenv(env, viteLoadEnv(env, { OPENAI_API_KEY: "local" }), options);
+    expect(env).toEqual({ CUSTOM_ONLY: "1", OPENAI_API_KEY: "local" });
+    syncDotenv(env, viteLoadEnv(env, { OPENAI_API_KEY: "edited" }), options);
+    expect(env).toEqual({ CUSTOM_ONLY: "1", OPENAI_API_KEY: "edited" });
+  });
+
   it("merges explicit Node files in flag order, skipping missing optional files", async () => {
     const extra = join(dir, "extra vars");
     await writeFile(extra, '# comment\nANTHROPIC_API_KEY=\nOPENAI_API_KEY="o 1"\n');
+    await symlink(extra, join(dir, ".env.development.local"));
     expect(node(["--env-file=.env", "--env-file=.env.local"])).toEqual({ OPENAI_API_KEY: "local" });
     expect(node(["--env-file", ".env.local", "--env-file-if-exists=missing", "--env-file", ".env"]))
       .toEqual({ OPENAI_API_KEY: "base" });
@@ -155,6 +188,16 @@ describe("Starter App readPreloadedDotenv", () => {
     await writeFile(join(dir, ".env.development.local"), "D=dev-local\n");
     expect(bun()).toEqual({ A: "base", B: "dev", C: "local", D: "dev-local" });
     expect(bun({}, ["--env-file=.env"])).toEqual({ A: "base", B: "base", C: "base", D: "base" });
+  });
+
+  it("preserves Bun's development-only keys when Vite runs in staging mode", async () => {
+    await writeFile(join(dir, ".env.development"), "DEV_ONLY=1\n");
+    const env: Env = { NODE_ENV: "development", DEV_ONLY: "1", OPENAI_API_KEY: "local" };
+    const options = { holder: {}, preloaded: () => bun(env, [], "staging") };
+    syncDotenv(env, viteLoadEnv(env, { OPENAI_API_KEY: "local" }), options);
+    expect(env.DEV_ONLY).toBe("1");
+    syncDotenv(env, viteLoadEnv(env, { OPENAI_API_KEY: "edited" }), options);
+    expect(env).toEqual({ NODE_ENV: "development", DEV_ONLY: "1", OPENAI_API_KEY: "edited" });
   });
 
   it("skips .env.local but includes .env.test and .env.test.local under Bun in test mode", async () => {
