@@ -189,7 +189,7 @@ export function chatFeature<Ctx = undefined>(
       const ctxOf = (req: Request): Ctx => env.ctxOf(req) as Ctx;
       const chatHandler = createChatHandler<Ctx>({
         engine,
-        authorize: ctxOf,
+        ...(env.hasAuthorization ? { authorize: ctxOf } : {}),
         limits: { maxBodyBytes },
         heartbeatMs: env.heartbeatMs,
         onError: (err, ctx) => env.report(err, { feature: "chat", ctx }),
@@ -209,7 +209,7 @@ export function chatFeature<Ctx = undefined>(
       if (sessions) {
         const sessionsHandler = createChatSessionsHandler<Ctx>({
           engine,
-          authorize: ctxOf,
+          ...(env.hasAuthorization ? { authorize: ctxOf } : {}),
           basePath: `${env.basePath}/chat/sessions`,
           onError: (err, ctx) => env.report(err, { feature: "sessions", ctx }),
         });

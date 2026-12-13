@@ -279,6 +279,7 @@ export function createPelenServer<Ctx = undefined>(options?: PelenServerOptions<
     basePath,
     router: opts.router,
     heartbeatMs,
+    hasAuthorization: authorize !== undefined,
     ctxOf: (req) => requestState(req).ctx,
     report: reportUnknown,
   };

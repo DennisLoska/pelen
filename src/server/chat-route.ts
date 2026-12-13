@@ -91,7 +91,7 @@ export function chatRoute<Ctx = undefined>(options: ChatRouteOptions<Ctx>): Pele
       // Built per request so `onError` binds to this request; in engine mode this only builds closures.
       return createChatHandler<Ctx>({
         engine,
-        authorize: () => ctx as Ctx,
+        ...(ctx === undefined ? {} : { authorize: () => ctx as Ctx }),
         limits: { maxBodyBytes },
         heartbeatMs: state.heartbeatMs,
         onError: (err, c) => state.report(err, { feature: "route", ctx: c, request: req }),

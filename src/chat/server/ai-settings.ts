@@ -25,11 +25,11 @@ export interface CreateAiSettingsHandlerOptions<Ctx = undefined> {
   /** Router whose status and model catalog the snapshots describe. */
   router: Router;
   /**
-   * Resolves the request context; return `null` to reject with 401.
+   * Resolves the request context; return `null` or `undefined` to reject with 401.
    *
    * @default undefined — every request is authorized with an `undefined` context.
    */
-  authorize?: (req: Request) => MaybePromise<Ctx | null>;
+  authorize?: (req: Request) => MaybePromise<Ctx | null | undefined>;
   /** Called to load the persisted Model Override for a context. */
   getOverride: (ctx: Ctx) => MaybePromise<AiModelOverride | null>;
   /** Called to persist a validated Model Override, or `null` to clear it. */
@@ -68,10 +68,10 @@ export interface CreateAiSettingsServiceHandlerOptions<Ctx = undefined> {
   /** Service that manages Snapshots, Model Overrides and optional Ladder Overrides. */
   service: AiSettingsService<Ctx>;
   /**
-   * Resolves the request context. Return `null` to reject with 401.
+   * Resolves the request context. Return `null` or `undefined` to reject with 401.
    * @default undefined — every request is authorized with an `undefined` context.
    */
-  authorize?: (req: Request) => MaybePromise<Ctx | null>;
+  authorize?: (req: Request) => MaybePromise<Ctx | null | undefined>;
   /** Receives original errors for server-side logging, including failures from the Ladder Store. */
   onError?: (err: unknown, ctx: Ctx) => void;
   /**
@@ -217,7 +217,9 @@ function settingsHandler<Ctx>(
     try {
       if (opts.authorize !== undefined) {
         const authorized = await opts.authorize(req);
-        if (authorized === null) return jsonError(401, "unauthorized", ERROR_MESSAGES.unauthorized);
+        if (authorized === null || authorized === undefined) {
+          return jsonError(401, "unauthorized", ERROR_MESSAGES.unauthorized);
+        }
         ctx = authorized;
       }
     } catch (error) {
@@ -255,7 +257,7 @@ function settingsHandler<Ctx>(
  * @param opts - Shared service or legacy Router and override callbacks, with HTTP options.
  * @returns An {@link AiSettingsHandler}.
  * @remarks Server-only. Never throws: failures become JSON `{ error }` responses (`405` with an
- * `allow` header, `401` when `authorize` returns `null`, `413` for oversized bodies, `400` for
+ * `allow` header, `401` when `authorize` returns `null` or `undefined`, `413` for oversized bodies, `400` for
  * invalid input and `503` for Ladder Store failures), all with `cache-control: no-store`.
  * Internal failures are passed to `onError` before the sanitized response is returned.
  * @example

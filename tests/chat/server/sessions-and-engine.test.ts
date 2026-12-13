@@ -201,6 +201,26 @@ describe("ChatSessionStore.delete and StoredChatMessage.media", () => {
 });
 
 describe("createChatSessionsHandler", () => {
+  it.each(["sync", "async"] as const)(
+    "rejects a %s undefined authorization result before listing sessions",
+    async (mode) => {
+      const store = memorySessionStore();
+      const authorize = vi.fn(() =>
+        mode === "sync" ? undefined : Promise.resolve(undefined),
+      );
+      const handler = createChatSessionsHandler({ store, authorize });
+      const list = vi.spyOn(store, "list");
+
+      const res = await handler(new Request("http://local/"));
+
+      expect(res.status).toBe(401);
+      expect(await res.json()).toMatchObject({
+        error: { code: "unauthorized", retryable: false },
+      });
+      expect(authorize).toHaveBeenCalledTimes(1);
+      expect(list).not.toHaveBeenCalled();
+    },
+  );
   it("handles GET /, GET /:id (preserving media, reasoning, tools, attachments), DELETE /:id, 404, 405, and authorize", async () => {
     const store = memorySessionStore<UserCtx>({
       principal: (ctx) => ctx.userId,

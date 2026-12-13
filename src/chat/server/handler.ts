@@ -41,8 +41,11 @@ interface CreateChatHandlerEngineOptions<Ctx = undefined> {
   engine: ChatEngine<Ctx>;
   /** Excluded in the engine variant: configure the Router on `createChatEngine()` instead. */
   router?: undefined;
-  /** Resolves the request context; return `null` to reject with 401. Defaults to `undefined` ctx. */
-  authorize?: (req: Request) => MaybePromise<Ctx | null>;
+  /**
+   * Resolves the request context; return `null` or `undefined` to reject with 401.
+   * @default undefined — requests proceed with an `undefined` context.
+   */
+  authorize?: (req: Request) => MaybePromise<Ctx | null | undefined>;
   /**
    * HTTP body size limit; configure `maxMessageChars` on `createChatEngine()` instead.
    * @default undefined — request bodies are capped at 1_000_000 bytes.
@@ -74,8 +77,11 @@ interface CreateChatHandlerRouterOptions<Ctx = undefined> {
    * @default undefined — no guardrails run; `system`, `tools` and `route` come from these options only.
    */
   agent?: AgentDefinition<Ctx>;
-  /** Resolves the request context; return `null` to reject with 401. Defaults to `undefined` ctx. */
-  authorize?: (req: Request) => MaybePromise<Ctx | null>;
+  /**
+   * Resolves the request context; return `null` or `undefined` to reject with 401.
+   * @default undefined — requests proceed with an `undefined` context.
+   */
+  authorize?: (req: Request) => MaybePromise<Ctx | null | undefined>;
   /**
    * Chat Session Store that persists sessions.
    *
@@ -302,7 +308,7 @@ function internalError(): SafeChatError {
  * {@link createChatEngine}) a `RangeError` when the effective `maxToolSteps` is not a non-negative
  * integer. Before streaming, the
  * handler answers with JSON `{ error }` responses: `405` for non-POST, `401` when `authorize`
- * returns `null`, `500` when it throws or rejects, `413` for oversized bodies, `400` for invalid
+ * returns `null` or `undefined`, `500` when it throws or rejects, `413` for oversized bodies, `400` for invalid
  * requests, and the {@link ChatEngineError} status for refused turns. The engine signals runtime
  * failures with `error` events. Request aborts and body cancellation close the SSE stream and
  * signal the turn to stop, so the client may never receive a terminal event.
@@ -383,14 +389,14 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
 
     let ctx: Ctx;
     if (opts.authorize !== undefined) {
-      let authorized: Ctx | null;
+      let authorized: Ctx | null | undefined;
       try {
         authorized = await opts.authorize(req);
       } catch (err) {
         reportError(err, undefined as Ctx);
         return jsonError(500, internalError());
       }
-      if (authorized === null) {
+      if (authorized === null || authorized === undefined) {
         return jsonError(401, {
           code: "unauthorized",
           message: SAFE_CHAT_ERROR_MESSAGES.unauthorized,

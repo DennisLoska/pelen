@@ -74,6 +74,25 @@ describe("request body is cancelled on early rejection", () => {
     await vi.waitFor(() => expect(cancel).toHaveBeenCalled());
   });
 
+  it("keeps a public chatRoute open on an authenticated server", async () => {
+    const authorize = vi.fn(() => null);
+    const publicServer = createPelenServer<string>({
+      authorize,
+      routes: [{ ...chatRoute({ path: "/public-chat", engine }), public: true }],
+    });
+    const res = await publicServer(
+      new Request(url("/api/public-chat"), {
+        method: "POST",
+        headers: chatHeaders,
+        body: JSON.stringify({ message: { content: "hi" } }),
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    await res.text();
+    expect(authorize).not.toHaveBeenCalled();
+  });
+
   it("does not cancel the body of a request that reaches its handler", async () => {
     const cancel = vi.fn();
     const body = new ReadableStream<Uint8Array>({
