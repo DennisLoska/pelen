@@ -79,3 +79,13 @@ export {
   type UsageHandler,
 } from "./usage-handler.js";
 export { memorySessionStore, type MemorySessionStoreOptions } from "./stores/memory.js";
+export {
+  ChatAttachmentCapacityError,
+  type ChatAttachmentStore,
+  type ChatAttachmentUploadInput,
+  type StoredChatAttachment,
+} from "./attachment-store.js";
+export {
+  memoryAttachmentStore,
+  type MemoryAttachmentStoreOptions,
+} from "./stores/memory-attachments.js";
