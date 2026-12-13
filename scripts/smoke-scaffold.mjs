@@ -9,7 +9,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { clearTimeout, setTimeout } from "node:timers";
@@ -19,7 +19,7 @@ const PACKAGE_MANAGER = { node: "npm", bun: "bun", deno: "deno" };
 const SECRET_ENV_KEYS = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENCODE_API_KEY", "OPENCODE_GO_API_KEY"];
 const START_TIMEOUT_MS = 30_000;
 const STOP_TIMEOUT_MS = 5_000;
-const LISTENING = /http:\/\/127\.0\.0\.1:(\d+)/;
+const LISTENING = /http:\/\/127\.0\.0\.1:(\d+)(?:\s|$)/;
 
 function log(message) {
   console.log(`smoke-scaffold: ${message}`);
@@ -68,17 +68,25 @@ async function resolveTarball(spec) {
 }
 
 function runCommand(command, args, options = {}) {
+  const timeout = options.timeout ?? 300_000;
   const result = spawnSync(command, args, {
+    timeout,
     cwd: options.cwd,
     env: options.env ?? process.env,
     encoding: "utf8",
     stdio: "inherit",
   });
+  if (result.error?.code === "ETIMEDOUT") {
+    throw new Error(`Command timed out after ${timeout} ms: ${command} ${args.join(" ")}`);
+  }
+  if (result.signal) {
+    throw new Error(`Command terminated by ${result.signal}: ${command} ${args.join(" ")}`);
+  }
   if (result.error) {
     throw new Error(`Failed to execute ${command} ${args.join(" ")}: ${result.error.message}`);
   }
   if (result.status !== 0) {
-    throw new Error(`Command failed (exit ${result.status ?? result.signal}): ${command} ${args.join(" ")}`);
+    throw new Error(`Command failed (exit ${result.status}): ${command} ${args.join(" ")}`);
   }
   return result;
 }
@@ -164,37 +172,60 @@ function startServer(runtime, cwd, env) {
   const child = spawn(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], detached });
   const record = { child, detached, exited: false, output: "" };
   started.push(record);
-  child.once("exit", () => {
+  const markExited = () => {
     record.exited = true;
-  });
+  };
+  child.once("exit", markExited);
+  child.once("close", markExited);
+  // Keep collecting diagnostics after startup, through the HTTP checks.
+  const capture = (chunk) => {
+    record.output += chunk.toString();
+  };
+  child.stdout.on("data", capture);
+  child.stderr.on("data", capture);
   log(`started \`${[command, ...args].join(" ")}\` (pid ${child.pid}${detached ? ", own process group" : ""})`);
   return new Promise((resolvePort, reject) => {
-    const timer = setTimeout(() => {
-      reject(new Error(`Server did not announce its URL within ${START_TIMEOUT_MS} ms. Output:\n${record.output}`));
-    }, START_TIMEOUT_MS);
-    const onData = (chunk) => {
-      record.output += chunk.toString();
-      const match = LISTENING.exec(record.output);
-      if (match) {
-        clearTimeout(timer);
-        resolvePort(Number(match[1]));
-      }
-    };
-    child.stdout.on("data", onData);
-    child.stderr.on("data", onData);
-    child.once("error", (error) => {
+    let stdoutBuffer = "";
+    function cleanup() {
       clearTimeout(timer);
+      child.stdout.off("data", onStdout);
+      child.off("error", onError);
+      child.off("close", onClose);
+    }
+    function onError(error) {
+      cleanup();
       reject(error);
-    });
-    child.once("exit", (code, signal) => {
-      clearTimeout(timer);
-      reject(new Error(`Server exited early (${code ?? signal}). Output:\n${record.output}`));
-    });
+    }
+    function onClose(code, signal) {
+      onError(new Error(`Server exited early (${code ?? signal}). Output:\n${record.output}`));
+    }
+    function onStdout(chunk) {
+      const lines = (stdoutBuffer + chunk.toString()).split("\n");
+      stdoutBuffer = lines.pop();
+      for (const line of lines) {
+        const match = LISTENING.exec(line);
+        if (match) {
+          cleanup();
+          resolvePort({ port: Number(match[1]), record });
+          return;
+        }
+      }
+    }
+    const timer = setTimeout(() => {
+      onError(new Error(`Server did not announce its URL within ${START_TIMEOUT_MS} ms. Output:\n${record.output}`));
+    }, START_TIMEOUT_MS);
+    child.stdout.on("data", onStdout);
+    child.once("error", onError);
+    child.once("close", onClose);
   });
 }
 
 function signal(record, name) {
   const { child, detached } = record;
+  if (process.platform === "win32" && child.pid !== undefined && !record.exited) {
+    spawnSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
+    return;
+  }
   if (detached && child.pid !== undefined) {
     try {
       process.kill(-child.pid, name);
@@ -252,6 +283,26 @@ async function main() {
   const env = scrubbedEnv(canary);
   const work = await mkdtemp(join(tmpdir(), "pelen-scaffold-"));
   log(`runtime ${runtime}, tarball ${tarball}, work dir ${work}`);
+  let teardown;
+  async function cleanup() {
+    await stopStarted();
+    if (options.keep) {
+      log(`kept ${work}`);
+    } else {
+      await rm(work, { recursive: true, force: true });
+      log(`removed ${work}`);
+    }
+  }
+  async function onSignal(name) {
+    try {
+      await (teardown ??= cleanup());
+    } catch (error) {
+      console.error("smoke-scaffold: cleanup failed", error);
+    }
+    process.exit(name === "SIGINT" ? 130 : 143);
+  }
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
   try {
     log("installing the packed tarball into a CLI host");
     const cliHost = join(work, "cli-host");
@@ -263,9 +314,15 @@ async function main() {
     runNpm(["install", "--no-audit", "--no-fund"], { cwd: cliHost, env });
     const installedKit = join(cliHost, "node_modules", "@pelen", "kit");
     const cli = join(installedKit, "dist", "cli", "index.js");
-    // Deno links `file:` dependencies as directories and cannot install a tarball, so the deno leg
-    // points at the packed package npm just extracted (same files, its dependencies resolve beside it).
-    const kitSpec = runtime === "deno" ? `file:${installedKit}` : `file:${tarball}`;
+    // Deno links file: directories. Keep the unpacked kit outside the CLI host's dependency tree.
+    let kitSpec = `file:${tarball}`;
+    if (runtime === "deno") {
+      const kitCopy = join(work, "kit-pkg");
+      await cp(installedKit, kitCopy, { recursive: true });
+      // Deno skips dependencies of linked directories during the app install.
+      runCommand("deno", ["install", "--prod"], { cwd: kitCopy, env });
+      kitSpec = `file:${kitCopy}`;
+    }
 
     log(`running pelen create under ${runtime} (--kit ${kitSpec})`);
     const createArgs = ["create", "app", "--kit", kitSpec, "--runtime", runtime, "--pm", pm, "--no-install"];
@@ -292,29 +349,30 @@ async function main() {
     log("test (in-process smoke)");
     runScript(runtime, "test", { cwd: app, env });
 
+    if (teardown) return;
     log("start on an ephemeral port");
-    const port = await startServer(runtime, app, { ...env, PORT: "0", HOST: "127.0.0.1" });
+    const { port, record } = await startServer(runtime, app, { ...env, PORT: "0", HOST: "127.0.0.1" });
     const origin = `http://127.0.0.1:${port}`;
     log(`server listening on ${origin}`);
-    const health = await (await fetchOk(`${origin}/api/health`)).json();
-    if (health?.status !== "ok" || health?.mode !== "offline") {
-      throw new Error(`Unexpected /api/health body: ${JSON.stringify(health)}`);
-    }
-    log(`GET /api/health -> ${JSON.stringify(health)}`);
-    if (runtime !== "deno") {
-      const page = await (await fetchOk(`${origin}/`)).text();
-      if (!page.includes('<div id="root">')) throw new Error("GET / did not serve the built index.html");
-      log("GET / -> built index.html");
+    try {
+      const health = await (await fetchOk(`${origin}/api/health`)).json();
+      if (health?.status !== "ok" || health?.mode !== "offline") {
+        throw new Error(`Unexpected /api/health body: ${JSON.stringify(health)}`);
+      }
+      log(`GET /api/health -> ${JSON.stringify(health)}`);
+      if (runtime !== "deno") {
+        const page = await (await fetchOk(`${origin}/`)).text();
+        if (!page.includes('<div id="root">')) throw new Error("GET / did not serve the built index.html");
+        log("GET / -> built index.html");
+      }
+    } catch (error) {
+      throw new Error(`${error.message}\nServer output:\n${record.output}`, { cause: error });
     }
     log("ok");
   } finally {
-    await stopStarted();
-    if (options.keep) {
-      log(`kept ${work}`);
-    } else {
-      await rm(work, { recursive: true, force: true });
-      log(`removed ${work}`);
-    }
+    await (teardown ??= cleanup());
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
   }
 }
 

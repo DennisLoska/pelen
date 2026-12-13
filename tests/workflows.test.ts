@@ -36,6 +36,7 @@ interface WorkflowJob {
   if?: string;
   needs?: string | string[];
   "runs-on"?: string;
+  "timeout-minutes"?: number;
   concurrency?: WorkflowConcurrency;
   permissions?: Record<string, string>;
   outputs?: Record<string, string>;
@@ -237,6 +238,7 @@ describe("release and documentation workflows", () => {
     const ci = readWorkflow(".github/workflows/ci.yml");
     const job = ci.jobs?.scaffold;
     expect(job, "expected a scaffold job").toBeDefined();
+    expect(job?.["timeout-minutes"]).toBe(15);
     expect(job?.strategy?.matrix?.runtime).toEqual(["node", "bun", "deno"]);
     expect(job?.strategy?.["fail-fast"]).toBe(false);
     expect(JSON.stringify(job)).not.toContain("secrets.");
@@ -446,6 +448,8 @@ describe("release and documentation workflows", () => {
     expect(smokeScript).not.toMatch(/\bshell\s*:/);
     expect(smokeScript).not.toContain(".cmd");
     expect(smokeScript).toContain("PELEN_CANARY_SECRET");
+    expect(smokeScript).toMatch(/await\s+assertNoCanary\(/);
+    expect(smokeScript).toMatch(/await\s+fetchOk\([^)\n]*\/api\/health/);
     expect(smokeScript).not.toContain("--prefer-offline");
   });
 
