@@ -1,0 +1,57 @@
+name: Docs drift
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: docs-drift
+  cancel-in-progress: false
+
+jobs:
+  drift:
+    name: Docs drift on main
+    if: github.repository == 'DennisLoska/pelen'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Build docs site
+        env:
+          PELEN_BASE: /
+          PELEN_SITE_URL: https://pelen.dev/
+        run: npm run site:build
+
+      - name: Check docs/code sync (including live pelen.dev)
+        id: check
+        continue-on-error: true
+        run: node scripts/docs-check.mjs --json --live > docs-check.json
+
+      - name: Report docs drift
+        # Also after a failed build/site:build: a missing docs-check.json files a "crashed" issue.
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: node scripts/docs-drift-report.mjs docs-check.json

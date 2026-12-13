@@ -3,6 +3,8 @@
 exports[`public package API > exports stable entrypoint surfaces 1`] = `
 [
   "DEFAULT_MODEL_PRICING",
+  "KNOWN_MODELS",
+  "KNOWN_MODEL_PATTERNS",
   "ModelNotAllowedError",
   "PELEN_USER_AGENT",
   "PELEN_VERSION",
@@ -17,8 +19,12 @@ exports[`public package API > exports stable entrypoint surfaces 1`] = `
   "estimateUsageCostUsd",
   "evaluateProviderBudget",
   "fileCooldownStore",
+  "findKnownModels",
+  "getKnownModel",
+  "isCurrentModelId",
   "isDefinedTool",
   "isToolMediaResult",
+  "listKnownModels",
   "lmstudio",
   "loadPromptDir",
   "loadPromptFile",
@@ -46,6 +52,8 @@ exports[`public package API > exports stable entrypoint surfaces 1`] = `
 exports[`public package API > exports stable entrypoint surfaces 2`] = `
 [
   "DEFAULT_MODEL_PRICING",
+  "KNOWN_MODELS",
+  "KNOWN_MODEL_PATTERNS",
   "ModelNotAllowedError",
   "PELEN_USER_AGENT",
   "PELEN_VERSION",
@@ -60,8 +68,12 @@ exports[`public package API > exports stable entrypoint surfaces 2`] = `
   "estimateUsageCostUsd",
   "evaluateProviderBudget",
   "fileCooldownStore",
+  "findKnownModels",
+  "getKnownModel",
+  "isCurrentModelId",
   "isDefinedTool",
   "isToolMediaResult",
+  "listKnownModels",
   "lmstudio",
   "loadPromptDir",
   "loadPromptFile",

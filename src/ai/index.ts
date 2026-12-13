@@ -95,3 +95,24 @@ export type {
   ToolGuardrailInput,
 } from "./agents/index.js";
 export type * from "./types.js";
+export {
+  KNOWN_MODELS,
+  KNOWN_MODEL_PATTERNS,
+  findKnownModels,
+  getKnownModel,
+  isCurrentModelId,
+  listKnownModels,
+} from "./models.js";
+export type {
+  AnthropicKnownModels,
+  CurrentModelId,
+  KnownModel,
+  KnownModelEntry,
+  KnownModelId,
+  KnownModelProvider,
+  KnownModelsTable,
+  ModelId,
+  ModelLifecycle,
+  OpenAIKnownModels,
+  OpenCodeGoKnownModels,
+} from "./models.js";

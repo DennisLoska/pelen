@@ -1,0 +1,176 @@
+// @ts-check
+import { DocsConfigError } from "./errors.mjs";
+import { markedFenceKeys, scanFences } from "./fences.mjs";
+
+/** @typedef {import("./index.d.mts").CorpusDocument} CorpusDocument */
+/** @typedef {import("./index.d.mts").CorpusProvider} CorpusProvider */
+/** @typedef {import("./index.d.mts").Published} Published */
+/** @typedef {import("./index.d.mts").Snippet} Snippet */
+
+/**
+ * Snippets of one markdown document. Throws when the line scanner and marked disagree,
+ * so every gate sees the same fences the site renderer does.
+ * @param {string} path
+ * @param {string} text
+ * @returns {readonly Snippet[]}
+ */
+function markdownSnippets(path, text) {
+  const blocks = scanFences(text);
+  // Trailing newlines differ between the scanner and marked (blank lines before a closing fence),
+  // so compare with all of them trimmed; each snippet's `code` keeps its exact body.
+  const trim = (/** @type {string} */ key) => key.replace(/\n+$/, "");
+  const ours = blocks.map((b) => trim(`${b.info}\u0000${b.code}`));
+  const theirs = markedFenceKeys(text).map(trim);
+  const n = Math.max(ours.length, theirs.length);
+  for (let i = 0; i < n; i++) {
+    if (ours[i] !== theirs[i]) {
+      throw new DocsConfigError(
+        `${path}: fence parsing mismatch at block ${i + 1} (line ${blocks[i]?.fenceLine ?? "EOF"}): put each fence on its own line (not on a list-marker line) and close every fence.`,
+      );
+    }
+  }
+  return Object.freeze(
+    blocks.map((b) =>
+      Object.freeze({
+        docPath: path,
+        lang: b.info.split(/\s+/)[0] ?? "",
+        info: b.info,
+        code: b.code,
+        line: b.line,
+        fenceLine: b.fenceLine,
+        indent: b.indent,
+        standalone: false,
+      }),
+    ),
+  );
+}
+
+/**
+ * Markdown Docs Corpus provider: every file matching `globs`.
+ * @param {{ id: string; globs: readonly string[]; snippets?: boolean; documents?: boolean; published?: Published }} o
+ * @returns {CorpusProvider}
+ */
+export function markdown({ id, globs, snippets = true, documents = true, published = false }) {
+  return {
+    id,
+    async load(ctx) {
+      return ctx.fs.glob(globs).map((path) => {
+        const text = ctx.fs.read(path);
+        const list = snippets ? markdownSnippets(path, text) : Object.freeze([]);
+        return { path, providerId: id, kind: /** @type {const} */ ("markdown"), text, flags: { snippets, documents, published }, snippets: () => list };
+      });
+    },
+  };
+}
+
+/**
+ * components.json Docs Corpus provider: each entry's `usage` is a standalone tsx snippet.
+ * @param {{ path: string; published?: Published }} o
+ * @returns {CorpusProvider}
+ */
+export function componentsJson({ path, published = "site" }) {
+  return {
+    id: "components",
+    async load(ctx) {
+      if (!ctx.fs.exists(path)) return [];
+      const text = ctx.fs.read(path);
+      /** @type {unknown} */ let parsed;
+      try {
+        parsed = JSON.parse(text);
+      } catch (error) {
+        throw new DocsConfigError(`${path}: invalid JSON (${/** @type {Error} */ (error).message})`);
+      }
+      if (!Array.isArray(parsed)) throw new DocsConfigError(`${path}: expected a JSON array of component entries`);
+      const usageLines = text
+        .split(/\r?\n/)
+        .flatMap((l, i) => (/^\s*"usage"\s*:/.test(l) ? [i + 1] : []));
+      const entries = /** @type {{ slug?: unknown; usage?: unknown }[]} */ (parsed).filter((e) => e && typeof e.usage === "string");
+      if (entries.length !== usageLines.length) {
+        throw new DocsConfigError(
+          `${path}: expected one "usage" key per entry on its own line (found ${usageLines.length} "usage" lines for ${entries.length} entries with a string usage).`,
+        );
+      }
+      const list = Object.freeze(
+        entries.map((e, i) => {
+          const usage = /** @type {string} */ (e.usage);
+          const line = usageLines[i] ?? 0;
+          return Object.freeze({
+            docPath: path,
+            lang: "tsx",
+            info: "tsx",
+            code: usage.endsWith("\n") ? usage : `${usage}\n`,
+            line,
+            fenceLine: line,
+            indent: 0,
+            label: typeof e.slug === "string" ? e.slug : undefined,
+            standalone: true,
+          });
+        }),
+      );
+      return [
+        {
+          path,
+          providerId: "components",
+          kind: /** @type {const} */ ("components-json"),
+          text,
+          flags: { snippets: true, documents: true, published },
+          snippets: () => list,
+        },
+      ];
+    },
+  };
+}
+
+/**
+ * Source Docs Corpus provider: code strings only (no snippets, not documentation).
+ * @param {{ id: string; globs: readonly string[] }} o
+ * @returns {CorpusProvider}
+ */
+export function source({ id, globs }) {
+  return {
+    id,
+    async load(ctx) {
+      return ctx.fs.glob(globs).map((path) => ({
+        path,
+        providerId: id,
+        kind: /** @type {const} */ ("source"),
+        text: ctx.fs.read(path),
+        flags: { snippets: false, documents: false, published: /** @type {const} */ (false) },
+        snippets: () => [],
+      }));
+    },
+  };
+}
+
+const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
+
+/**
+ * Section starting at the heading line `heading` (e.g. "## Entry Points") and running to the
+ * next heading of the same or higher level. Headings inside fences are ignored.
+ * @param {string} text
+ * @param {string} heading
+ * @returns {{ startLine: number; endLine: number; text: string } | undefined}
+ */
+export function findSection(text, heading) {
+  const level = /^#*/.exec(heading)?.[0].length ?? 0;
+  if (level === 0) throw new DocsConfigError(`findSection: heading "${heading}" must start with #`);
+  const lines = text.split(/\r?\n/);
+  if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
+  /** @type {Set<number>} */ const fenced = new Set();
+  for (const b of scanFences(text)) for (let l = b.fenceLine; l <= b.endLine; l++) fenced.add(l);
+  let start = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const lineNo = i + 1;
+    if (fenced.has(lineNo)) continue;
+    const m = HEADING.exec(lines[i] ?? "");
+    if (!m) continue;
+    const hashes = m[1] ?? "";
+    if (!start) {
+      if (`${hashes} ${m[2] ?? ""}` === heading) start = lineNo;
+    } else if (hashes.length <= level) {
+      return { startLine: start, endLine: lineNo - 1, text: lines.slice(start - 1, lineNo - 1).join("\n") };
+    }
+  }
+  if (!start) return undefined;
+  return { startLine: start, endLine: lines.length, text: lines.slice(start - 1).join("\n") };
+}

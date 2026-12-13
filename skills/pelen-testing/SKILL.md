@@ -26,7 +26,8 @@ No peers are required. Import only from `@pelen/kit/testing` (plus the Entry Poi
 - `verify()` throws the first script violation, then fails on a pending traced call, an unsettled scripted call, or unconsumed outcomes.
 - `scriptedProvider(id, outcomes, options?)` queues outcomes; `scriptedModel(model, outcomes)` adds per-model queues (a repeated model id throws `TypeError`). Successes: `reply.text`, `reply.stream`, `reply.toolCalls`, `reply.object`, `reply.invalidJson`. Failures: `fail.rateLimited({ retryAfterMs })`, `fail.unavailable`, `fail.timeout`, `fail.hang`, `fail.auth`, `fail.policy`, `fail.invalidOutput`, `fail.streamCut(partial)`, `fail.error(value)`. A non-integer `status` throws `RangeError`. `provider.calls` records cloned, frozen requests.
 - `testClock({ start?, autoAdvance? })` starts at `TEST_EPOCH_MS`; `advance(ms)`/`set(epochMs)` move time forward only; `sleeps` lists retry backoff delays (an invalid `sleep(ms)` rejects, it does not throw). It controls cooldowns, status filtering, usage timestamps and backoff, not attempt deadlines.
-- `expectRoutes(resultOrError)` matchers: `toHaveAttempted`, `toHaveAttemptedTimes`, `toHaveSkipped`, `toHaveFailedWith`, `toHaveSucceededOn`, `toHaveSetCooldown`, `toHaveExhaustedRoutes`, `.not`. Failures throw `PelenAssertionError` with `expected`/`actual`. `toHaveAttempted` collapses consecutive retries of one route and `.not.toHaveAttempted([...])` rejects only one exact sequence: prefer the positive `toHaveAttempted([...])` plus `toHaveAttemptedTimes` or `provider.calls.length`. It throws on pending calls (undrained streams), overlapping calls and empty attempt arrays; `toHaveSetCooldown` and `toHaveExhaustedRoutes` refuse plain attempt arrays.
+- `expectRoutes(resultOrError)` matchers: `toHaveAttempted`, `toHaveAttemptedTimes`, `toHaveSkipped`, `toHaveFailedWith`, `toHaveSucceededOn`, `toHaveSetCooldown`, `toHaveExhaustedRoutes`, `.not`. Failures throw `PelenAssertionError` with `expected`/`actual` and a `formatTrace(trace)` table. `toHaveAttempted` collapses consecutive retries of one route and `.not.toHaveAttempted([...])` rejects only one exact sequence: prefer the positive `toHaveAttempted([...])` plus `toHaveAttemptedTimes` or `provider.calls.length`. It throws on pending calls (undrained streams), overlapping calls and empty attempt arrays; `toHaveSetCooldown` and `toHaveExhaustedRoutes` refuse plain attempt arrays.
+- Tracing a custom `createRouter({ hooks: recorder.hooks })`: wrap it with `traceRouter(router, recorder)` using `attemptRecorder()`.
 - `collectStream(stream)` drains a stream and never rejects (`error` holds the failure).
 - Seam fakes: `inspectableCooldownStore`, `recordingUsageLedger`, `testSessionStore`, `sequentialIds`, `recordingEvalStore(inner)`, `scriptedSystemProbe`, `systemSnapshot`, `scriptedScorer`, `scriptedJudge`.
 - Chat: `runChatTurn(handlerOrOptions, request)` and `readChatEvents(response)`.
@@ -53,7 +54,7 @@ ladder.verify();
 ```
 
 ```ts
-import { runChatTurn, scriptedJudge, testSessionStore } from "@pelen/kit/testing";
+import { createTestRouter, reply, runChatTurn, scriptedJudge, scriptedProvider, testSessionStore } from "@pelen/kit/testing";
 import { createLlmJudgeScorer } from "@pelen/kit/eval/server";
 
 const chatRig = createTestRouter({ providers: [scriptedProvider("openai", [reply.text("Hello"), reply.text("Again")])] });

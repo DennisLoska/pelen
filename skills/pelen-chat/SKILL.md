@@ -93,7 +93,7 @@ interface AuthPrincipal {
 
 declare function verifySessionCookie(req: Request): Promise<{ id: string; role: "user" | "admin" } | null>;
 
-const router = pelen().use(openai({ defaultModel: "gpt-4o-mini" })).build();
+const router = pelen().use(openai({ defaultModel: "gpt-6-luna" })).build();
 const store: ChatSessionStore<AuthPrincipal> = memorySessionStore({
   principal: (ctx) => ctx.userId,
 });
@@ -138,7 +138,7 @@ const aiSettingsOptions = {
     if (next === null) devOverrides.delete(ctx.userId);
     else devOverrides.set(ctx.userId, next);
   },
-  quickPicks: [{ id: "fast", label: "Fast", provider: "openai", model: "gpt-4o-mini", capabilities: ["tools" as const] }],
+  quickPicks: [{ id: "fast", label: "Fast", provider: "openai", model: "gpt-6-luna", capabilities: ["tools" as const] }],
 };
 
 // Transport-neutral service (pass `{ service: aiSettingsService }` to `createAiSettingsTrpcRouter`):

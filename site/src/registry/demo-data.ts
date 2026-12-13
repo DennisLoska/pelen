@@ -28,7 +28,7 @@ import { createPelenChat, type ImageViewerItem, type MediaCardItem, type PelenCh
 /** Static AI Settings Snapshot for browser-only previews (no endpoint, no keys). */
 export const demoSnapshot: AiSettingsSnapshot = {
   source: "defaults",
-  effective: { provider: "anthropic", model: "claude-sonnet-4-5" },
+  effective: { provider: "anthropic", model: "claude-sonnet-5-5" },
   override: null,
   ladder: ["anthropic", "openai", "opencode-go"],
   providers: [
@@ -44,12 +44,12 @@ export const demoSnapshot: AiSettingsSnapshot = {
     { id: "lmstudio", label: "LM Studio", state: "unconfigured" },
   ],
   catalog: [
-    { provider: "anthropic", model: "claude-sonnet-4-5", label: "Claude Sonnet 4.5", capabilities: ["vision", "tools", "json"] },
+    { provider: "anthropic", model: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", capabilities: ["vision", "tools", "json"] },
     { provider: "anthropic", model: "claude-haiku-4-5", label: "Claude Haiku 4.5", capabilities: ["vision", "tools"] },
-    { provider: "openai", model: "gpt-5", label: "GPT-5", capabilities: ["vision", "tools", "json"] },
-    { provider: "openai", model: "gpt-5-mini", label: "GPT-5 mini", capabilities: ["tools", "json"] },
-    { provider: "opencode-go", model: "glm-5", label: "GLM-5", capabilities: ["tools"] },
-    { provider: "opencode-go", model: "kimi-k2", label: "Kimi K2", capabilities: ["tools", "json"] },
+    { provider: "openai", model: "gpt-6.2-sol", label: "GPT-6.2 Sol", capabilities: ["vision", "tools", "json"] },
+    { provider: "openai", model: "gpt-6-luna", label: "GPT-6 Luna", capabilities: ["tools", "json"] },
+    { provider: "opencode-go", model: "glm-5.4", label: "GLM-5.4", capabilities: ["tools"] },
+    { provider: "opencode-go", model: "kimi-k3", label: "Kimi K3", capabilities: ["tools", "json"] },
   ],
   quickPicks: [
     {
@@ -57,7 +57,7 @@ export const demoSnapshot: AiSettingsSnapshot = {
       label: "Balanced",
       description: "Great default for chat and tools",
       provider: "anthropic",
-      model: "claude-sonnet-4-5",
+      model: "claude-sonnet-5-5",
       capabilities: ["vision", "tools", "json"],
     },
     {
@@ -65,7 +65,7 @@ export const demoSnapshot: AiSettingsSnapshot = {
       label: "Fast",
       description: "Low latency, low cost",
       provider: "openai",
-      model: "gpt-5-mini",
+      model: "gpt-6-luna",
       capabilities: ["tools", "json"],
     },
     {
@@ -73,7 +73,7 @@ export const demoSnapshot: AiSettingsSnapshot = {
       label: "Open weights",
       description: "Routed through OpenCode Go",
       provider: "opencode-go",
-      model: "glm-5",
+      model: "glm-5.4",
       capabilities: ["tools"],
     },
   ],
@@ -104,7 +104,7 @@ const REPLIES: { match: RegExp; steps: (req: ChatRequest) => ScriptStep[] }[] = 
     match: /router|fallback|provider|model|quota/i,
     steps: () =>
       scriptedReply(
-        "The `@pelen/kit/ai` router walks a **fallback ladder**. When a provider hits a rate limit it goes into cooldown and the next route answers:\n\n```ts\nconst router = pelen()\n  .use(anthropic({ defaultModel: \"claude-sonnet-4-5\" }))\n  .use(openai({ defaultModel: \"gpt-5-mini\" }))\n  .fallback(\"anthropic\", \"openai\")\n  .build();\n```",
+        "The `@pelen/kit/ai` router walks a **fallback ladder**. When a provider hits a rate limit it goes into cooldown and the next route answers:\n\n```ts\nconst router = pelen()\n  .use(anthropic({ defaultModel: \"claude-sonnet-5-5\" }))\n  .use(openai({ defaultModel: \"gpt-6-luna\" }))\n  .fallback(\"anthropic\", \"openai\")\n  .build();\n```",
         {
           statusLabel: "Checking provider status…",
           chunkSize: 6,
@@ -167,11 +167,11 @@ export const demoMessages: UiMessage[] = [
         name: "get_route",
         args: { requestId: "req_42" },
         status: "done",
-        summary: "anthropic / claude-sonnet-4-5",
+        summary: "anthropic / claude-sonnet-5-5",
       },
       {
         type: "text",
-        text: "Your last request was answered by **Anthropic** (`claude-sonnet-4-5`). OpenAI is cooling down for another 18 minutes, so the router skipped it.",
+        text: "Your last request was answered by **Anthropic** (`claude-sonnet-5-5`). OpenAI is cooling down for another 18 minutes, so the router skipped it.",
       },
     ],
   },
@@ -414,7 +414,7 @@ export const demoSequenceSnapshot: SequenceSnapshot = {
         {
           id: "step-4",
           label: "Stream final reply",
-          detail: "Routed via anthropic / claude-sonnet-4-5",
+          detail: "Routed via anthropic / claude-sonnet-5-5",
           tone: "ok",
           durationMs: 4_120,
           metrics: [{ label: "cost", value: "$0.004" }],
@@ -561,7 +561,7 @@ export function createDemoEvalClient(): EvalClient {
       name: "Support Router v2 (Candidate)",
       modalities: ["text", "json", "image"],
       provider: "anthropic",
-      model: "claude-sonnet-4-5",
+      model: "claude-sonnet-5-5",
     },
   ];
 
