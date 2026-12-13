@@ -28,8 +28,10 @@ const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
 const CORRUPT_RECORD_MESSAGE = "Chat attachment container is corrupt or invalid.";
 const NON_REGULAR_RECORD_MESSAGE = "Chat attachment container path must be a regular file.";
+const VALIDATION_PLACEHOLDER_ID = "att_00000000000000000000000000000000";
 
-const OPEN_READ_FLAGS = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
+const OPEN_READ_FLAGS =
+  fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
 const OPEN_TEMP_FLAGS =
   fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | (fsConstants.O_NOFOLLOW ?? 0);
 
@@ -185,6 +187,7 @@ function createFilePayloadStream(
   const payloadEnd = payloadOffset + payloadSize;
   let position = payloadOffset;
   let finished = false;
+  let canceled = false;
   let handleClosed = false;
   let activeRead: Promise<unknown> | undefined;
   let closePromise: Promise<void> | undefined;
@@ -251,14 +254,18 @@ function createFilePayloadStream(
         if (signal?.aborted) {
           finished = true;
           await closeHandle();
-          controller.error(createAbortError(signal));
+          if (!canceled) {
+            controller.error(createAbortError(signal));
+          }
           return;
         }
         const remaining = payloadEnd - position;
         if (remaining <= 0) {
           finished = true;
           await closeHandle();
-          controller.close();
+          if (!canceled) {
+            controller.close();
+          }
           return;
         }
 
@@ -275,7 +282,9 @@ function createFilePayloadStream(
           if (!finished) {
             finished = true;
             await closeHandle();
-            controller.error(error);
+            if (!canceled) {
+              controller.error(error);
+            }
           }
           return;
         } finally {
@@ -289,13 +298,17 @@ function createFilePayloadStream(
         if (signal?.aborted) {
           finished = true;
           await closeHandle();
-          controller.error(createAbortError(signal));
+          if (!canceled) {
+            controller.error(createAbortError(signal));
+          }
           return;
         }
         if (bytesRead === 0) {
           finished = true;
           await closeHandle();
-          controller.error(new Error(CORRUPT_RECORD_MESSAGE));
+          if (!canceled) {
+            controller.error(new Error(CORRUPT_RECORD_MESSAGE));
+          }
           return;
         }
 
@@ -306,11 +319,14 @@ function createFilePayloadStream(
         if (position >= payloadEnd) {
           finished = true;
           await closeHandle();
-          controller.close();
+          if (!canceled) {
+            controller.close();
+          }
         }
       },
 
       async cancel() {
+        canceled = true;
         finished = true;
         await closeHandle();
       },
@@ -488,12 +504,36 @@ export function fileAttachmentStore(options: FileAttachmentStoreOptions): ChatAt
     async put(principal, input, signal) {
       assertValidAttachmentPrincipal(principal);
       throwIfAborted(signal);
-      if (!(input.bytes instanceof Uint8Array)) {
+      if (typeof input !== "object" || input === null || !(input.bytes instanceof Uint8Array)) {
         throw new TypeError("Chat attachment input bytes must be a Uint8Array.");
       }
 
-      const payload = input.bytes.slice();
+      const { name, mimeType, bytes } = input;
       const createdAt = now();
+      if (typeof createdAt !== "number") {
+        throw new TypeError("Chat attachment timestamp must be a finite non-negative number.");
+      }
+      if (!Number.isFinite(createdAt) || createdAt < 0) {
+        throw new RangeError("Chat attachment timestamp must be a finite non-negative number.");
+      }
+      if (
+        !validateStoredAttachmentMetadata(
+          {
+            id: VALIDATION_PLACEHOLDER_ID,
+            name,
+            mimeType,
+            size: bytes.byteLength,
+            createdAt,
+          },
+          VALIDATION_PLACEHOLDER_ID,
+        )
+      ) {
+        throw new TypeError(
+          "Chat attachment metadata must contain a valid filename and normalized allowed MIME type.",
+        );
+      }
+
+      const payload = bytes.slice();
       const principalSha256 = sha256Digest(principal).toString("hex");
 
       let dirReady = false;
@@ -503,8 +543,8 @@ export function fileAttachmentStore(options: FileAttachmentStoreOptions): ChatAt
         const id = generateAttachmentId();
         const meta: StoredChatAttachment = {
           id,
-          name: input.name,
-          mimeType: input.mimeType,
+          name,
+          mimeType,
           size: payload.byteLength,
           createdAt,
         };
