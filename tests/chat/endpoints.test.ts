@@ -73,6 +73,34 @@ describe("sseTransport defaults", () => {
 
   it("throws TypeError at creation for an invalid apiBase", () => {
     expect(() => sseTransport({ apiBase: "/api?x" })).toThrow(TypeError);
+    expect(() => sseTransport({ apiBase: "?bad" })).toThrow(TypeError);
+  });
+
+  it("does not evaluate a browser-only url getter during construction", () => {
+    const opts = {
+      get url(): string {
+        throw new Error("SSR no window");
+      },
+    };
+    expect(() => sseTransport(opts)).not.toThrow();
+  });
+
+  it("reads an inherited url getter once per request and falls back to apiBase", async () => {
+    const urls = ["/one", "/two"];
+    class Options {
+      apiBase = "/v2";
+      fetch = vi.fn<typeof globalThis.fetch>(async () => okResponse());
+      get url() {
+        return urls.shift();
+      }
+    }
+    const opts = new Options();
+    const transport = sseTransport(opts);
+    expect(urls).toHaveLength(2);
+    await drain(transport);
+    await drain(transport);
+    await drain(transport);
+    expect(opts.fetch.mock.calls.map((call) => call[0])).toEqual(["/one", "/two", "/v2/chat"]);
   });
 
   it("reads options.url per request so later mutations and getters are honoured", async () => {

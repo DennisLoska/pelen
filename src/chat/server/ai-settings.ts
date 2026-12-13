@@ -176,7 +176,14 @@ export function createAiSettingsHandler<Ctx = undefined>(
 
   const report = (err: unknown, ctx: Ctx): void => {
     try {
-      opts.onError?.(err, ctx);
+      const pending: unknown = opts.onError?.(err, ctx);
+      if (
+        pending !== null &&
+        (typeof pending === "object" || typeof pending === "function") &&
+        typeof (pending as PromiseLike<unknown>).then === "function"
+      ) {
+        void Promise.resolve(pending).catch(() => {});
+      }
     } catch {
       // Logging errors must never break the response.
     }

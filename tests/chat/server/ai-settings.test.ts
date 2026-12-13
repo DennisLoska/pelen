@@ -472,6 +472,32 @@ describe("createAiSettingsHandler", () => {
     expect(onError).toHaveBeenCalledTimes(2);
   });
 
+  it("contains async onError rejections and returns a sanitized 500", async () => {
+    let reported = false;
+    const handler = createAiSettingsHandler({
+      router: makeRouter(),
+      getOverride: () => { throw new Error("store down"); },
+      setOverride: () => {},
+      onError: async () => {
+        reported = true;
+        throw new Error("logger down");
+      },
+    });
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      const response = await handler(request("GET"));
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual(INTERNAL_BODY);
+      expect(reported).toBe(true);
+      // Allow Node to report any rejection left unhandled after the microtasks drain.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+  });
+
   it("enforces the 16 KiB cap on streamed bodies without Content-Length", async () => {
     const big = new TextEncoder().encode(JSON.stringify({ provider: "x", model: "y".repeat(20_000) }));
     const body = new ReadableStream<Uint8Array>({

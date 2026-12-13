@@ -128,6 +128,16 @@ function isAbortError(err: unknown): boolean {
   );
 }
 
+function hasUrlGetter(options: object): boolean {
+  let current: object | null = options;
+  while (current !== null && current !== Object.prototype) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, "url");
+    if (descriptor !== undefined) return typeof descriptor.get === "function";
+    current = Object.getPrototypeOf(current) as object | null;
+  }
+  return false;
+}
+
 /**
  * Creates a `ChatTransport` that POSTs each `ChatRequest` to a Chat Handler and
  * streams the SSE response back as `ChatEvent`s. HTTP failures, protocol
@@ -148,9 +158,11 @@ function isAbortError(err: unknown): boolean {
  * ```
  */
 export function sseTransport(options: SSETransportOptions = {}): ChatTransport {
-  // Validate `apiBase` at creation when `url` is omitted, but read `options.url` per request so
-  // getters and later mutations are honoured.
-  const fallbackUrl = options.url === undefined ? chatEndpoints(options.apiBase).chat : undefined;
+  // Validate an omitted URL's fallback eagerly without invoking browser-only getters during SSR.
+  const fallbackUrl =
+    !hasUrlGetter(options) && options.url === undefined
+      ? chatEndpoints(options.apiBase).chat
+      : undefined;
   const resolveUrl = (): string =>
     options.url ?? fallbackUrl ?? chatEndpoints(options.apiBase).chat;
   const protocolVersion = String(CHAT_PROTOCOL_VERSION);
