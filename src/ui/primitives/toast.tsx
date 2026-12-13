@@ -40,11 +40,14 @@ export type ToasterPlacement = keyof typeof TOASTER_PLACEMENTS;
 export interface ToastOptions {
   /** Primary notification heading. */
   title: string;
-  /** Optional secondary detail line. */
+  /** Optional secondary detail line. @default undefined — only the title is shown. */
   description?: string;
   /** Semantic color tone for the toast surface. @default "default" */
   variant?: ToastVariant;
-  /** Auto-dismiss lifetime in milliseconds. */
+  /**
+   * Auto-dismiss lifetime in milliseconds.
+   * @default undefined — falls back to the {@link ToasterProps.duration} of the mounted {@link Toaster} (5000 ms unless overridden).
+   */
   duration?: number;
 }
 
@@ -68,7 +71,23 @@ export interface ToastFn {
   dismiss: (id: number) => void;
 }
 
-/** Portaled notification region backed by `@kobalte/core/toast`. */
+/**
+ * Portaled notification region backed by `@kobalte/core/toast`.
+ *
+ * @example
+ * ```tsx
+ * import { Button, toast, Toaster } from "@pelen/kit/ui";
+ *
+ * export function App() {
+ *   return (
+ *     <>
+ *       <Button onClick={() => toast({ title: "Saved", variant: "success" })}>Save</Button>
+ *       <Toaster placement="top-right" duration={4000} limit={3} />
+ *     </>
+ *   );
+ * }
+ * ```
+ */
 export function Toaster(props: ToasterProps): JSX.Element {
   const merged = mergeProps(
     { duration: 5000, limit: 5, placement: "bottom-right" as ToasterPlacement },
@@ -108,7 +127,34 @@ function ToastLeadingIcon(props: { variant?: ToastVariant }): JSX.Element {
   );
 }
 
-/** Imperatively shows a toast inside {@link Toaster}, or dismisses one via `toast.dismiss(id)`. */
+/**
+ * Imperatively shows a toast inside {@link Toaster}, or dismisses one via `toast.dismiss(id)`.
+ *
+ * @param opts - Title, optional description, tone and lifetime of the toast.
+ * @returns The toast id, accepted by `toast.dismiss(id)`.
+ * @remarks
+ * Toasts render only while a {@link Toaster} is mounted somewhere in the tree.
+ * @example
+ * ```tsx
+ * import { Button, toast, Toaster } from "@pelen/kit/ui";
+ *
+ * export function SaveButton() {
+ *   const save = () => {
+ *     const id = toast({ title: "Saving…", duration: 60_000 });
+ *     setTimeout(() => {
+ *       toast.dismiss(id);
+ *       toast({ title: "Saved", description: "Model override updated.", variant: "success" });
+ *     }, 500);
+ *   };
+ *   return (
+ *     <>
+ *       <Button onClick={save}>Save</Button>
+ *       <Toaster />
+ *     </>
+ *   );
+ * }
+ * ```
+ */
 export const toast: ToastFn = Object.assign(
   (opts: ToastOptions): number =>
     kobalteToaster.show((toastProps) => (

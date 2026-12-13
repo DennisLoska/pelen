@@ -37,7 +37,26 @@ const STATUS_LABEL: Record<ToolPart["status"], string> = {
   failed: "Failed",
 };
 
-/** Compact, expandable pill showing a tool call's status, name, arguments and summary. */
+/**
+ * Renders a compact, expandable pill showing a tool call's status, name, arguments and summary.
+ *
+ * @example
+ * ```tsx
+ * import { ToolCallPill } from "@pelen/kit/ui";
+ * import type { ToolPart } from "@pelen/kit/chat";
+ *
+ * const part: ToolPart = {
+ *   type: "tool",
+ *   id: "call-1",
+ *   name: "search_docs",
+ *   args: { query: "themes" },
+ *   status: "done",
+ *   summary: "3 results",
+ * };
+ *
+ * const view = <ToolCallPill part={part} />;
+ * ```
+ */
 export function ToolCallPill(props: ToolCallPillProps): JSX.Element {
   const [expanded, setExpanded] = createSignal(false);
   return (

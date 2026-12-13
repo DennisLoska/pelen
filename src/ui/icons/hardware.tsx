@@ -1,5 +1,6 @@
 import { createIcon } from "./factory.js";
 
+/** Geometric monitor icon for displays and the system theme. */
 export const IconMonitor = createIcon("IconMonitor", () => (
   <>
     <rect x="3" y="4" width="18" height="12.5" rx="2" />
@@ -8,6 +9,7 @@ export const IconMonitor = createIcon("IconMonitor", () => (
   </>
 ));
 
+/** Geometric processor chip icon for CPU metrics. */
 export const IconCpu = createIcon("IconCpu", () => (
   <>
     <rect x="6" y="6" width="12" height="12" rx="2" />
@@ -23,6 +25,7 @@ export const IconCpu = createIcon("IconCpu", () => (
   </>
 ));
 
+/** Geometric graphics card icon for GPU metrics. */
 export const IconGpu = createIcon("IconGpu", () => (
   <>
     <rect x="4.5" y="6" width="16.5" height="10.5" rx="1.75" />
@@ -36,6 +39,7 @@ export const IconGpu = createIcon("IconGpu", () => (
   </>
 ));
 
+/** Geometric memory module icon for RAM and VRAM. */
 export const IconMemory = createIcon("IconMemory", () => (
   <>
     <rect x="3" y="6.5" width="18" height="9" rx="1.75" />
@@ -49,6 +53,7 @@ export const IconMemory = createIcon("IconMemory", () => (
   </>
 ));
 
+/** Geometric hard drive icon for disk storage. */
 export const IconHardDrive = createIcon("IconHardDrive", () => (
   <>
     <rect x="3.5" y="4.5" width="17" height="15" rx="2.25" />
@@ -58,6 +63,7 @@ export const IconHardDrive = createIcon("IconHardDrive", () => (
   </>
 ));
 
+/** Geometric server rack icon for hosts and nodes. */
 export const IconServer = createIcon("IconServer", () => (
   <>
     <rect x="3.5" y="4" width="17" height="6.5" rx="1.75" />
@@ -69,6 +75,7 @@ export const IconServer = createIcon("IconServer", () => (
   </>
 ));
 
+/** Geometric database cylinder icon. */
 export const IconDatabase = createIcon("IconDatabase", () => (
   <>
     <ellipse cx="12" cy="6.25" rx="7.5" ry="2.75" />
@@ -77,6 +84,7 @@ export const IconDatabase = createIcon("IconDatabase", () => (
   </>
 ));
 
+/** Geometric sun icon for the light theme. */
 export const IconSun = createIcon("IconSun", () => (
   <>
     <circle cx="12" cy="12" r="4" />
@@ -91,6 +99,7 @@ export const IconSun = createIcon("IconSun", () => (
   </>
 ));
 
+/** Geometric moon icon for the dark theme. */
 export const IconMoon = createIcon("IconMoon", () => (
   <path d="M19.25 14.5A7.25 7.25 0 0 1 9.5 4.75a7.5 7.5 0 1 0 9.75 9.75Z" />
 ));

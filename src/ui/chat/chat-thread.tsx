@@ -61,20 +61,26 @@ function trackMessages(messages: UiMessage[]): void {
 }
 
 /**
- * Scrollable, polite live log of chat messages that sticks to the bottom
+ * Renders a scrollable, polite live log of chat messages that sticks to the bottom
  * while the user is there and offers a "Jump to latest" pill otherwise.
- * Messages inherit this thread's custom part, tool, and media renderers and action handler.
- *
- * @param props - Conversation messages, renderer overrides, and optional interaction handlers.
- * @returns A scrollable conversation log.
  *
  * @example
  * ```tsx
- * import type { UiMessage } from "@pelen/kit/chat";
- * import { ChatThread } from "@pelen/kit/ui";
+ * import { ChatThread, createPelenChat } from "@pelen/kit/ui";
+ * import type { ChatTransport } from "@pelen/kit/chat";
  *
- * function Conversation(props: { messages: UiMessage[] }) {
- *   return <ChatThread messages={props.messages} renderers={{ "app.status": () => <span>Ready</span> }} />;
+ * declare const transport: ChatTransport;
+ *
+ * function Conversation() {
+ *   const chat = createPelenChat({ transport });
+ *   return (
+ *     <ChatThread
+ *       messages={chat.messages()}
+ *       streaming={chat.status() === "streaming"}
+ *       onRetry={(id) => void chat.retry(id)}
+ *       emptyState={<p>Ask anything.</p>}
+ *     />
+ *   );
  * }
  * ```
  */

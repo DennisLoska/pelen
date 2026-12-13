@@ -30,9 +30,19 @@ export interface CreateEvalLabOptions {
   client: EvalClient;
   /** Initial active lab tab. @default "overview" */
   initialTab?: EvalLabTab;
-  /** Initial selected dataset ID. */
+  /**
+   * Initial selected Eval Dataset ID; {@link EvalLabController.refresh} loads its Eval Cases and Eval Runs.
+   *
+   * @default undefined — no Eval Dataset is selected. Only `<EvalLab client={…}>`, which creates its own
+   * controller, then auto-selects one after its first refresh (see {@link EvalLab}).
+   */
   initialDatasetId?: string;
-  /** Initial selected run ID. */
+  /**
+   * Initial selected Eval Run ID; call {@link EvalLabController.selectRun} to load its case results and Human Reviews.
+   *
+   * @default undefined — no Eval Run is selected. Only `<EvalLab client={…}>`, which creates its own controller,
+   * then auto-selects the pinned Eval Baseline or the latest completed Eval Run (see {@link EvalLab}).
+   */
   initialRunId?: string;
 }
 
@@ -178,8 +188,45 @@ export function pickDefaultDatasetId(
 }
 
 /**
- * Creates a reactive SolidJS controller coordinating Evaluation Lab state,
- * monotonic race guards, SSE streaming via `reduceEvalRun`, and `onCleanup` teardown.
+ * Creates the reactive Eval Lab controller that loads Eval Datasets, Eval Runs and Human Reviews through an Eval Client.
+ *
+ * @param options - Eval Client plus the initial tab, Eval Dataset and Eval Run selection.
+ * @returns The controller consumed by {@link EvalLab} and the Eval Lab workspace components.
+ * @remarks
+ * The controller loads nothing on creation: call {@link EvalLabController.refresh}, then
+ * {@link EvalLabController.selectDataset} and {@link EvalLabController.selectRun} as needed.
+ * {@link EvalLabController.launchRun} streams Eval Events over SSE and folds them with `reduceEvalRun`.
+ * Overlapping {@link EvalLabController.refresh}, {@link EvalLabController.selectDataset},
+ * {@link EvalLabController.selectRun}, {@link EvalLabController.launchRun} and
+ * {@link EvalLabController.compareSelectedRuns} requests are race-guarded so only the latest response updates
+ * state; mutations such as {@link EvalLabController.saveScorer}, {@link EvalLabController.upsertCases} and
+ * {@link EvalLabController.deleteScorer} apply every successful response. Eval Cases load only for the selected
+ * Eval Dataset (via `initialDatasetId`, {@link EvalLabController.refresh} or
+ * {@link EvalLabController.selectDataset}); {@link EvalLabController.selectRun} loads results but no Eval Cases.
+ * Failed requests never reject and their message appears in {@link EvalLabController.error}, except the
+ * Eval Dataset summary reload after {@link EvalLabController.upsertCases} or
+ * {@link EvalLabController.deleteCase}, which fails silently. When a method's primary request fails,
+ * it resolves to `undefined` (or without a value). A failed follow-up request keeps the primary result:
+ * {@link EvalLabController.launchRun} still resolves to the created Eval Run when its SSE stream or detail
+ * reload fails, and {@link EvalLabController.importJsonl} and {@link EvalLabController.submitHumanReview}
+ * still return their result when the Eval Case reload or concordance refresh fails.
+ * Created inside a reactive owner (a component body or `createRoot`), the controller disposes itself on
+ * cleanup; otherwise call {@link EvalLabController.dispose} to abort in-flight requests and streams.
+ * @example
+ * ```tsx
+ * import { onMount } from "solid-js";
+ * import { createEvalClient } from "@pelen/kit/eval";
+ * import { createEvalLab, EvalLab } from "@pelen/kit/ui";
+ *
+ * export function EvalPage() {
+ *   const lab = createEvalLab({
+ *     client: createEvalClient({ baseUrl: "https://example.com/api/eval" }),
+ *     initialTab: "runs",
+ *   });
+ *   onMount(() => void lab.refresh());
+ *   return <EvalLab controller={lab} />;
+ * }
+ * ```
  */
 export function createEvalLab(options: CreateEvalLabOptions): EvalLabController {
   const { client } = options;

@@ -1,5 +1,7 @@
-import { PageHeader } from "@pelen/kit/ui";
-import { Show, type JSX } from "solid-js";
+import { A } from "@solidjs/router";
+import { buttonVariants, PageHeader } from "@pelen/kit/ui";
+import { For, Show, type JSX } from "solid-js";
+import { apiSpecifier } from "../registry/api.js";
 import { CopyMarkdownButton } from "./copy-markdown-button.js";
 import { DocProse, InlineMarkdown, splitDoc } from "./doc-prose.js";
 
@@ -12,6 +14,8 @@ export interface DocPageProps {
   eyebrow?: string;
   /** Extra header actions rendered next to the Markdown buttons. */
   actions?: JSX.Element;
+  /** Generated API reference slugs linked from the header, e.g. `"chat"` or `["chat", "chat-server"]`. */
+  api?: string | readonly string[];
   /** Interactive content rendered between the header and the prose. */
   children?: JSX.Element;
 }
@@ -19,6 +23,7 @@ export interface DocPageProps {
 /** Standard docs page: header with Markdown actions, optional live content, then prose. */
 export function DocPage(props: DocPageProps): JSX.Element {
   const doc = () => splitDoc(props.markdown);
+  const apiSlugs = () => (props.api === undefined ? [] : typeof props.api === "string" ? [props.api] : [...props.api]);
   return (
     <article class="flex flex-col gap-10">
       <div class="flex flex-col gap-3">
@@ -35,6 +40,13 @@ export function DocPage(props: DocPageProps): JSX.Element {
           }
           actions={
             <div class="flex flex-wrap items-center gap-2">
+              <For each={apiSlugs()}>
+                {(slug) => (
+                  <A href={`/api/${slug}`} class={buttonVariants({ variant: "ghost", size: "sm" })}>
+                    {apiSlugs().length === 1 ? "API reference →" : `${apiSpecifier(slug) ?? slug} API →`}
+                  </A>
+                )}
+              </For>
               {props.actions}
               <CopyMarkdownButton docPath={props.docPath} />
             </div>

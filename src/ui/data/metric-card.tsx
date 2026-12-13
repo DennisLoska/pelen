@@ -43,7 +43,27 @@ function defaultTrendColor(cardTone: HardwareTone, deltaTone: MetricCardDeltaTon
   return "var(--chart-0)";
 }
 
-/** Crisp KPI summary card composing {@link Card} and {@link Badge} with tabular numerals, semantic delta badge, subtitle, and optional sparkline. */
+/**
+ * Crisp KPI summary card composing {@link Card} and {@link Badge} with tabular numerals, semantic delta badge, subtitle, and optional sparkline.
+ *
+ * @example
+ * ```tsx
+ * import { MetricCard } from "@pelen/kit/ui";
+ *
+ * export function PassRateKpi() {
+ *   return (
+ *     <MetricCard
+ *       label="Pass Rate"
+ *       value="92.9%"
+ *       delta="+7.2%"
+ *       deltaTone="positive"
+ *       subtitle="95% CI: 80.5% – 98.5%"
+ *       trend={[76, 81, 84, 86, 89, 92.9]}
+ *     />
+ *   );
+ * }
+ * ```
+ */
 export function MetricCard(props: MetricCardProps): JSX.Element {
   const [local, rest] = splitProps(props, [
     "label",

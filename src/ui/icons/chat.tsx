@@ -1,13 +1,16 @@
 import { createIcon } from "./factory.js";
 
+/** Geometric speech bubble icon for messages and conversations. */
 export const IconMessage = createIcon("IconMessage", () => (
   <path d="M4 6a2.5 2.5 0 0 1 2.5-2.5h11A2.5 2.5 0 0 1 20 6v8.5a2.5 2.5 0 0 1-2.5 2.5H9.25L4 20.5V6Z" />
 ));
 
+/** Geometric paperclip icon for attachments. */
 export const IconPaperclip = createIcon("IconPaperclip", () => (
   <path d="M15.5 7.5 9 14a2 2 0 0 0 2.83 2.83l6.5-6.5a4 4 0 0 0-5.66-5.66l-6.75 6.75a6 6 0 0 0 8.49 8.49l5.59-5.59" />
 ));
 
+/** Geometric microphone icon for voice input. */
 export const IconMic = createIcon("IconMic", () => (
   <>
     <rect x="9" y="3" width="6" height="10.5" rx="3" />
@@ -17,6 +20,7 @@ export const IconMic = createIcon("IconMic", () => (
   </>
 ));
 
+/** Geometric sparkles icon for AI and generated content. */
 export const IconSparkles = createIcon("IconSparkles", () => (
   <>
     <path d="M10.5 3.5 12 8.5 17 10 12 11.5 10.5 16.5 9 11.5 4 10 9 8.5 10.5 3.5Z" />
@@ -24,6 +28,7 @@ export const IconSparkles = createIcon("IconSparkles", () => (
   </>
 ));
 
+/** Geometric paper plane icon for sending a message. */
 export const IconSend = createIcon("IconSend", () => (
   <>
     <polygon points="3.5 11.5 20.5 3.5 13.5 20.5 10.5 13.5" />
@@ -31,6 +36,7 @@ export const IconSend = createIcon("IconSend", () => (
   </>
 ));
 
+/** Geometric bot icon for AI agents and assistants. */
 export const IconBot = createIcon("IconBot", () => (
   <>
     <rect x="4" y="7.5" width="16" height="12.5" rx="3" />
@@ -42,6 +48,7 @@ export const IconBot = createIcon("IconBot", () => (
   </>
 ));
 
+/** Geometric person icon for users and profiles. */
 export const IconUser = createIcon("IconUser", () => (
   <>
     <circle cx="12" cy="8" r="3.75" />
@@ -49,6 +56,7 @@ export const IconUser = createIcon("IconUser", () => (
   </>
 ));
 
+/** Geometric pin icon for pinned items. */
 export const IconPin = createIcon("IconPin", () => (
   <>
     <line x1="12" y1="15.5" x2="12" y2="21" />

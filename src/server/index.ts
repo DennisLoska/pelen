@@ -1,9 +1,9 @@
 /**
- * `@pelen/kit/server`: the Pelen Server composer. One Fetch-standard handler serving the Health
- * Endpoint, Custom Routes and the built-in Pelen Features under one Base Path, behind one
- * `authorize`, one `onError`, one error body and the built-in Origin Guard.
+ * Fetch-standard Pelen Server with a Health Endpoint, Custom Routes and built-in Pelen Features.
  *
- * @module
+ * Mount routes under one Base Path with shared authorization, error handling and an Origin Guard.
+ *
+ * @packageDocumentation
  */
 export { createPelenServer } from "./create-pelen-server.js";
 export { chatRoute, type ChatRouteOptions } from "./chat-route.js";

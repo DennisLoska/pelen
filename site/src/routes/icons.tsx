@@ -87,7 +87,7 @@ export function Icons() {
   });
 
   return (
-    <DocPage markdown={markdown} docPath="docs/icons.md" eyebrow="Entry Point · @pelen/kit/ui">
+    <DocPage markdown={markdown} docPath="docs/icons.md" api="ui" eyebrow="Entry Point · @pelen/kit/ui">
       <section class="grid gap-5">
         <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div class="relative flex-1 max-w-md">

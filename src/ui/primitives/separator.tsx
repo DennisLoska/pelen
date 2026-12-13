@@ -11,7 +11,24 @@ export interface SeparatorProps extends JSX.HTMLAttributes<HTMLDivElement> {
   class?: string;
 }
 
-/** Thin horizontal or vertical divider line. */
+/**
+ * Thin horizontal or vertical divider line.
+ *
+ * @example
+ * ```tsx
+ * import { Separator } from "@pelen/kit/ui";
+ *
+ * export function Divided() {
+ *   return (
+ *     <div class="grid gap-3">
+ *       <p>Account</p>
+ *       <Separator />
+ *       <p>Billing</p>
+ *     </div>
+ *   );
+ * }
+ * ```
+ */
 export function Separator(props: SeparatorProps): JSX.Element {
   const merged = mergeProps({ orientation: "horizontal" as const, decorative: false }, props);
   const [local, rest] = splitProps(merged, ["orientation", "decorative", "class"]);

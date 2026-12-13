@@ -17,16 +17,32 @@ import type {
 
 export type { EvalEvent } from "./types.js";
 
+/**
+ * Eval Protocol version sent in the {@link EVAL_PROTOCOL_HEADER} header of run streams.
+ */
 export const EVAL_PROTOCOL_VERSION = 1 as const;
+/**
+ * Name of the HTTP header (`x-pelen-eval`) that carries the {@link EVAL_PROTOCOL_VERSION} on Eval Protocol requests and responses.
+ */
 export const EVAL_PROTOCOL_HEADER = "x-pelen-eval";
 
+/**
+ * Options for {@link createEvalSSEParser}.
+ */
 export interface EvalSSEParserOptions {
+  /** Called once for every valid Eval Event, in stream order. */
   onEvent: (event: EvalEvent) => void;
+  /** Called when a payload is not JSON or not a valid {@link EvalEvent}; the payload is skipped and parsing continues. */
   onError?: (error: Error) => void;
 }
 
+/**
+ * Incremental Eval Protocol SSE parser created by {@link createEvalSSEParser}.
+ */
 export interface EvalSSEParser {
+  /** Appends a text or UTF-8 byte chunk and dispatches every complete event it contains. */
   feed(chunk: string | Uint8Array): void;
+  /** Dispatches a trailing event that the stream ended without a blank line after. */
   flush(): void;
 }
 
@@ -133,6 +149,26 @@ function isImageArtifact(value: unknown): value is EvalImageArtifact {
   return isRecord(value) && value.kind === "image" && typeof value.url === "string";
 }
 
+/**
+ * Checks whether a value is a structurally valid {@link EvalArtifact}.
+ *
+ * Validates the `kind` discriminant and the fields each kind requires (for example `url` on
+ * media, `transitionKind` on transitions and well-formed spans on traces); it does not check URL safety.
+ *
+ * @param value - Value to check, typically parsed JSON.
+ * @returns `true` when `value` is an Eval Artifact.
+ * @remarks Validate artifact URLs with {@link safeArtifactUrl} before rendering them.
+ * @example
+ * ```ts
+ * import { isEvalArtifact, safeArtifactUrl } from "@pelen/kit/eval";
+ *
+ * const value: unknown = JSON.parse('{"kind":"image","url":"https://example.com/cat.png"}');
+ * if (isEvalArtifact(value) && value.kind === "image") {
+ *   const src = safeArtifactUrl(value.url);
+ *   console.log(src);
+ * }
+ * ```
+ */
 export function isEvalArtifact(value: unknown): value is EvalArtifact {
   if (!isRecord(value) || typeof value.kind !== "string" || !ARTIFACT_KINDS.has(value.kind as EvalModality)) {
     return false;
@@ -165,6 +201,21 @@ export function isEvalArtifact(value: unknown): value is EvalArtifact {
   }
 }
 
+/**
+ * Checks whether a value is a structurally valid {@link EvalTargetToolCall}.
+ *
+ * @param value - Value to check, typically parsed JSON.
+ * @returns `true` when `value` has a non-empty `name` and well-typed optional fields.
+ * @example
+ * ```ts
+ * import { isEvalTargetToolCall } from "@pelen/kit/eval";
+ * import type { EvalTargetToolCall } from "@pelen/kit/eval";
+ *
+ * declare const raw: unknown[];
+ *
+ * const toolCalls: EvalTargetToolCall[] = raw.filter(isEvalTargetToolCall);
+ * ```
+ */
 export function isEvalTargetToolCall(value: unknown): value is EvalTargetToolCall {
   if (!isRecord(value) || !isNonEmptyString(value.name)) {
     return false;
@@ -357,6 +408,23 @@ function isEvalRunMetrics(value: unknown): value is EvalRunMetrics {
   return true;
 }
 
+/**
+ * Checks whether a value is a valid {@link EvalEvent}, including its nested results and metrics.
+ *
+ * @param value - Value to check, typically a parsed SSE payload.
+ * @returns `true` when `value` is an Eval Event with a known `type`, a non-empty `runId` and valid fields.
+ * @example
+ * ```ts
+ * import { isEvalEvent } from "@pelen/kit/eval";
+ *
+ * declare const payload: string;
+ *
+ * const value: unknown = JSON.parse(payload);
+ * if (isEvalEvent(value) && value.type === "run_done") {
+ *   console.log(value.status, value.metrics?.passRate);
+ * }
+ * ```
+ */
 export function isEvalEvent(value: unknown): value is EvalEvent {
   if (!isRecord(value) || typeof value.type !== "string" || !isNonEmptyString(value.runId)) {
     return false;
@@ -402,6 +470,24 @@ export function isEvalEvent(value: unknown): value is EvalEvent {
   }
 }
 
+/**
+ * Encodes an Eval Event as one SSE frame (`id:`, `event:` and `data:` lines plus a blank line).
+ *
+ * @param event - Eval Event to encode; its `type` becomes the SSE event name.
+ * @param id - Optional SSE event id.
+ * @returns The SSE frame text.
+ * @remarks Throws a `RangeError` when a string `id` contains CR, LF or NUL characters.
+ * @example
+ * ```ts
+ * import { encodeEvalSSE } from "@pelen/kit/eval";
+ *
+ * const frame = encodeEvalSSE(
+ *   { type: "case_start", runId: "run-1", caseId: "case-1", caseIndex: 0 },
+ *   1,
+ * );
+ * // "id: 1\nevent: case_start\ndata: {...}\n\n"
+ * ```
+ */
 export function encodeEvalSSE(event: EvalEvent, id?: number | string): string {
   if (typeof id === "string" && /[\r\n\0]/.test(id)) {
     throw new RangeError("SSE event id must not contain CR, LF, or NUL characters.");
@@ -411,6 +497,31 @@ export function encodeEvalSSE(event: EvalEvent, id?: number | string): string {
   return `${idPrefix}event: ${event.type}\ndata: ${payload}\n\n`;
 }
 
+/**
+ * Creates an incremental parser that turns Eval Protocol SSE bytes or text into validated Eval Events.
+ *
+ * Handles chunks split anywhere (including inside multi-byte characters and CRLF pairs), joins
+ * multi-line `data:` fields, ignores comments and non-`data` fields, and validates every payload with {@link isEvalEvent}.
+ *
+ * @param options - Event and error callbacks.
+ * @returns An {@link EvalSSEParser}; call {@link EvalSSEParser.flush} when the stream ends.
+ * @remarks Malformed JSON or invalid events are reported to `onError` as plain `Error` values and never thrown.
+ * @example
+ * ```ts
+ * import { createEvalSSEParser } from "@pelen/kit/eval";
+ *
+ * const response = await fetch("https://example.com/api/eval/runs/run-1/stream");
+ * const parser = createEvalSSEParser({
+ *   onEvent: (event) => console.log(event.type),
+ *   onError: (error) => console.warn(error.message),
+ * });
+ *
+ * if (response.body !== null) {
+ *   for await (const chunk of response.body) parser.feed(chunk);
+ * }
+ * parser.flush();
+ * ```
+ */
 export function createEvalSSEParser(options: EvalSSEParserOptions): EvalSSEParser {
   const decoder = new TextDecoder("utf-8");
   let buffer = "";

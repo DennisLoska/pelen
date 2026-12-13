@@ -1,6 +1,11 @@
 import type { ChatSessionSummary } from "../../protocol.js";
 import { ChatSessionNotFoundError, type ChatSessionStore, type StoredChatMessage } from "../types.js";
 
+/**
+ * Options for {@link memorySessionStore}.
+ *
+ * @typeParam Ctx - Request context passed to the store.
+ */
 export interface MemorySessionStoreOptions<Ctx> {
   /**
    * Maps a request context to the principal that owns sessions. Defaults to an internal
@@ -10,12 +15,16 @@ export interface MemorySessionStoreOptions<Ctx> {
    * `(ctx) => ctx.userId`) so sessions stay isolated per user.
    */
   principal?: (ctx: Ctx) => string;
+  /** Called to mint new session ids; defaults to `crypto.randomUUID()` with a timestamp fallback. */
   idFactory?: () => string;
-  /** Maximum sessions kept per principal; least recently updated sessions are evicted. Default 100. */
+  /**
+   * Maximum sessions kept per principal; least recently updated sessions are evicted (floored, minimum `1`).
+   * @default 100
+   */
   maxSessions?: number;
   /**
    * Time source for `updatedAt`, in Unix epoch milliseconds.
-   * @default () => Date.now() (read on every call, so fake timers installed later still apply)
+   * @default () => Date.now() — reads the current time on each call, including after fake timers are installed.
    */
   now?: () => number;
 }
@@ -89,15 +98,26 @@ function title(messages: readonly StoredChatMessage[]): string {
 }
 
 /**
- * In-memory, principal-scoped Chat Session Store with per-principal LRU eviction.
- * @param opts - Principal mapping, id factory, eviction limit and time source.
- * @returns A new in-memory Chat Session Store.
+ * Creates an in-memory {@link ChatSessionStore} for development, tests and single-process servers.
+ *
+ * Sessions are scoped per principal and evicted least-recently-updated first once
+ * {@link MemorySessionStoreOptions.maxSessions} is exceeded; sessions with an active turn are
+ * never evicted mid-stream.
+ *
+ * @typeParam Ctx - Request context passed to handlers.
+ * @param opts - Principal mapping, id factory, retention limit and time source.
+ * @returns A store for {@link createChatHandler}, {@link createChatEngine} and {@link createChatSessionsHandler}.
+ * @remarks Sessions are lost on restart and are not shared between processes. Store operations
+ * reject with a `TypeError` when `Ctx` is an object and no `principal` is given, or when a string
+ * context is empty.
  * @example
  * ```ts
- * let current = Date.UTC(2026, 0, 1);
- * const sessions = memorySessionStore<{ userId: string }>({
+ * import { memorySessionStore } from "@pelen/kit/chat/server";
+ *
+ * const store = memorySessionStore<{ userId: string }>({
  *   principal: (ctx) => ctx.userId,
- *   now: () => current,
+ *   maxSessions: 50,
+ *   now: () => Date.UTC(2026, 0, 1),
  * });
  * ```
  */

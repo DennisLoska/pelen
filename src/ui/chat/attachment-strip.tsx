@@ -6,11 +6,15 @@ import { Spinner } from "../primitives/spinner.js";
 
 /** A file queued in the Chat Composer, shown in the {@link AttachmentStrip}. */
 export interface ComposerAttachment {
+  /** Stable id passed to `onRemove` when the attachment is removed. */
   id: string;
+  /** File name shown in the chip (truncated, full name in the tooltip). */
   name: string;
   /** Size in bytes. */
   size: number;
+  /** MIME type choosing the chip icon (`image/*` previews, `video/*`, `audio/*`). */
   mimeType: string;
+  /** Upload status: `"queued"` and `"uploading"` show a spinner, `"error"` a destructive chip; only `"ready"` attachments are sent. */
   status: "queued" | "uploading" | "ready" | "error";
   /** Optional thumbnail URL (`blob:`, `data:image/…`, `http(s):`, `/…`) for image attachments. */
   previewUrl?: string;
@@ -28,7 +32,19 @@ export interface AttachmentStripProps {
   class?: string;
 }
 
-/** Formats a byte count as a short human-readable size (e.g. `1.0 KB`). */
+/**
+ * Formats a byte count as a short human-readable size (e.g. `1.0 KB`).
+ *
+ * @param bytes - Size in bytes.
+ * @returns `"<n> B"` below 1024 bytes, otherwise a one-decimal KB/MB/GB/TB value; an empty string for negative or non-finite input.
+ * @example
+ * ```ts
+ * import { formatBytes } from "@pelen/kit/ui";
+ *
+ * formatBytes(512); // "512 B"
+ * formatBytes(1_572_864); // "1.5 MB"
+ * ```
+ */
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) {
     return "";
@@ -61,7 +77,27 @@ const STATUS_TEXT: Record<ComposerAttachment["status"], string> = {
   error: "Upload failed",
 };
 
-/** Horizontal list of attachment chips with media-type distinction, size, status and optional remove buttons. */
+/**
+ * Renders a horizontal list of attachment chips with media-type distinction, size, status and optional remove buttons.
+ *
+ * @remarks Thumbnails render only for `image/*` attachments whose `previewUrl` (or `url`) passes the safe media URL check.
+ * @example
+ * ```tsx
+ * import { AttachmentStrip, type ComposerAttachment } from "@pelen/kit/ui";
+ * import { createSignal } from "solid-js";
+ *
+ * const [files, setFiles] = createSignal<ComposerAttachment[]>([
+ *   { id: "a1", name: "report.pdf", size: 48_213, mimeType: "application/pdf", status: "ready" },
+ * ]);
+ *
+ * const view = (
+ *   <AttachmentStrip
+ *     attachments={files()}
+ *     onRemove={(id) => setFiles((all) => all.filter((file) => file.id !== id))}
+ *   />
+ * );
+ * ```
+ */
 export function AttachmentStrip(props: AttachmentStripProps): JSX.Element {
   return (
     <ul class={cn("flex flex-wrap gap-1.5 px-1 pb-1.5", props.class)} aria-label="Attachments">

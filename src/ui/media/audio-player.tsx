@@ -37,7 +37,27 @@ export interface AudioPlayerProps {
   class?: string;
 }
 
-/** Accessible waveform audio player with play/pause, scrubbing, rate cycling, and mute controls. */
+/**
+ * Accessible waveform audio player with play/pause, scrubbing, rate cycling, and mute controls.
+ *
+ * @example
+ * ```tsx
+ * import { AudioPlayer } from "@pelen/kit/ui";
+ *
+ * export function VoiceClip() {
+ *   return (
+ *     <AudioPlayer
+ *       src="https://example.com/audio/narration.wav"
+ *       variant="standalone"
+ *       title="Scene 01 narration"
+ *       subtitle="48 kHz · stereo"
+ *       durationSec={18}
+ *       downloadName="narration.wav"
+ *     />
+ *   );
+ * }
+ * ```
+ */
 export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
   let audioEl: HTMLAudioElement | undefined;
   let dragging = false;

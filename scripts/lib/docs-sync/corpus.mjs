@@ -1,6 +1,9 @@
 // @ts-check
+import { groupedHomeSymbols, loadApiModel, typesEntries } from "../api-model.mjs";
+import { renderApiReferenceMarkdown } from "../api-reference.mjs";
 import { DocsConfigError } from "./errors.mjs";
 import { markedFenceKeys, scanFences } from "./fences.mjs";
+import { matchesAnyGlob } from "./glob.mjs";
 
 /** @typedef {import("./index.d.mts").CorpusDocument} CorpusDocument */
 /** @typedef {import("./index.d.mts").CorpusProvider} CorpusProvider */
@@ -138,6 +141,208 @@ export function source({ id, globs }) {
         flags: { snippets: false, documents: false, published: /** @type {const} */ (false) },
         snippets: () => [],
       }));
+    },
+  };
+}
+
+/**
+ * True when a declaration's source (or built `.d.ts`) path matches any `modelIds.exclude` glob.
+ * @param {import("../api-model.d.mts").ApiLocation | undefined} loc
+ * @param {readonly string[]} exclude
+ * @returns {boolean}
+ */
+function isExcludedLocation(loc, exclude) {
+  if (!loc || exclude.length === 0) return false;
+  if (loc.src && matchesAnyGlob(loc.src, exclude)) return true;
+  if (loc.dts && matchesAnyGlob(loc.dts, exclude)) return true;
+  return false;
+}
+
+/**
+ * Exact number of lines `memberBlocks(member)` adds after the members table in
+ * `scripts/lib/api-reference.mjs` (including each block's leading blank separator line).
+ * @param {import("../api-model.d.mts").ApiMember} member
+ * @returns {number}
+ */
+function memberBlocksLineCount(member) {
+  const { doc } = member;
+  let count = 0;
+  if (doc.remarks && /\n\s*\n|^ {0,3}(`{3,}|~{3,})/m.test(doc.remarks.trim())) {
+    count += 2;
+    count += 1 + doc.remarks.trim().split("\n").length;
+  }
+  for (const example of doc.examples) {
+    if (example.blocks.length === 0) continue;
+    count += 2;
+    for (const block of example.blocks) {
+      count += 1 + block.code.replace(/\s+$/, "").split("\n").length + 2;
+    }
+  }
+  return count;
+}
+
+/**
+ * Replaces lines `[start, end)` with empty strings in place, preserving 1-based line numbers.
+ * @param {string[]} lines
+ * @param {number} start
+ * @param {number} end
+ */
+function blankRange(lines, start, end) {
+  const stop = Math.min(end, lines.length);
+  for (let i = Math.max(0, start); i < stop; i++) lines[i] = "";
+}
+
+/**
+ * Renders the real API Reference Markdown for one non-alias Entry Point and blanks out (with
+ * empty lines, preserving exact 1-based line numbers) any entry summary, symbol section, icon row,
+ * or member row/blocks whose source path is excluded by `ctx.config.modelIds.exclude`.
+ * @param {import("../api-model.d.mts").ApiModel} model
+ * @param {import("../api-model.d.mts").ApiEntry} entry
+ * @param {readonly string[]} exclude
+ * @returns {string}
+ */
+function generatedEntryText(model, entry, exclude) {
+  const markdown = renderApiReferenceMarkdown(model, entry.slug);
+  if (exclude.length === 0) return markdown;
+
+  const summaryExcluded = Boolean(entry.summary && isExcludedLocation(entry.summaryLocation, exclude));
+  const groups = groupedHomeSymbols(model, entry.slug);
+  const hasExcludedSymbolOrMember = groups.some((group) =>
+    group.symbols.some(
+      (symbol) =>
+        isExcludedLocation(symbol.location, exclude) ||
+        symbol.members.some((member) => isExcludedLocation(member.location, exclude)),
+    ),
+  );
+  if (!summaryExcluded && !hasExcludedSymbolOrMember) return markdown;
+
+  const lines = markdown.split("\n");
+  if (summaryExcluded && entry.summary) {
+    blankRange(lines, 2, 2 + entry.summary.trim().split("\n").length);
+  }
+
+  /** @type {Set<number>} */ const fenced = new Set();
+  for (const b of scanFences(markdown)) for (let l = b.fenceLine; l <= b.endLine; l++) fenced.add(l);
+
+  let iconsHeading = -1;
+  /** @type {Map<string, { start: number; end: number }>} */ const sections = new Map();
+  /** @type {{ name: string; start: number } | undefined} */ let openSection;
+  for (let i = 0; i < lines.length; i++) {
+    if (fenced.has(i + 1)) continue;
+    const line = lines[i] ?? "";
+    const h2 = /^## (.+)$/.exec(line);
+    const h3 = h2 ? null : /^### `(.+)`$/.exec(line);
+    if (!h2 && !h3) continue;
+    if (openSection) {
+      sections.set(openSection.name, { start: openSection.start, end: i });
+      openSection = undefined;
+    }
+    if (h2 && h2[1] === "Icons") {
+      iconsHeading = i;
+    } else if (h3 && h3[1]) {
+      openSection = { name: h3[1], start: i };
+    }
+  }
+  if (openSection) sections.set(openSection.name, { start: openSection.start, end: lines.length });
+
+  for (const group of groups) {
+    if (group.title === "Icons") {
+      if (iconsHeading < 0) continue;
+      const firstRow = iconsHeading + 4;
+      group.symbols.forEach((icon, index) => {
+        if (isExcludedLocation(icon.location, exclude)) blankRange(lines, firstRow + index, firstRow + index + 1);
+      });
+      continue;
+    }
+    for (const symbol of group.symbols) {
+      const section = sections.get(symbol.name);
+      if (!section) continue;
+      if (isExcludedLocation(symbol.location, exclude)) {
+        blankRange(lines, section.start, section.end);
+        continue;
+      }
+      if (!symbol.members.some((member) => isExcludedLocation(member.location, exclude))) continue;
+      let membersHeading = -1;
+      for (let k = section.start; k < section.end - 3; k++) {
+        if (
+          !fenced.has(k + 1) &&
+          lines[k] === "**Members**" &&
+          lines[k + 1] === "" &&
+          lines[k + 2] === "| Member | Type | Default | Description |" &&
+          lines[k + 3] === "| --- | --- | --- | --- |"
+        ) {
+          membersHeading = k;
+          break;
+        }
+      }
+      if (membersHeading < 0) continue;
+      const firstRow = membersHeading + 4;
+      symbol.members.forEach((member, index) => {
+        if (isExcludedLocation(member.location, exclude)) blankRange(lines, firstRow + index, firstRow + index + 1);
+      });
+      let cursor = firstRow + symbol.members.length;
+      for (const member of symbol.members) {
+        const span = memberBlocksLineCount(member);
+        if (span > 0 && isExcludedLocation(member.location, exclude)) {
+          blankRange(lines, cursor, Math.min(cursor + span, section.end));
+        }
+        cursor += span;
+      }
+    }
+  }
+
+  return lines.join("\n");
+}
+
+/**
+ * Generated API Reference Docs Corpus provider (#83): loads the built-declaration API Model once
+ * per context and emits one generated document per non-alias Entry Point. `documentedSymbols`
+ * records every export documented by its API Reference page (own exports with a non-empty TSDoc
+ * summary, plus external re-exports listed in the Re-exports table), while `text` carries the
+ * rendered API Reference Markdown with excluded source sections blanked to empty lines so
+ * `model-ids` and other corpus gates report exact 1-based line numbers against
+ * `site/generated/docs/api/<slug>.md`.
+ * @param {{ id?: string; published?: Published }} [o]
+ * @returns {CorpusProvider}
+ */
+export function generatedApiReference({ id = "api-reference", published = "site" } = {}) {
+  return {
+    id,
+    async load(ctx) {
+      const entries = typesEntries(
+        { name: ctx.packageJson.name ?? "@pelen/kit", exports: ctx.packageJson.exports },
+        ctx.repoRoot,
+      );
+      if (entries.length === 0) return [];
+      const model = ctx.cache("api-reference-model", () => {
+        try {
+          return loadApiModel({ packageRoot: ctx.repoRoot, entries });
+        } catch (error) {
+          throw new DocsConfigError(/** @type {Error} */ (error).message);
+        }
+      });
+      const exclude = ctx.config.modelIds?.exclude ?? [];
+      return model.entries
+        .filter((entry) => !entry.aliasOf)
+        .map((entry) => {
+          /** @type {Set<string>} */
+          const documentedSymbols = new Set();
+          for (const exp of entry.exports) {
+            const sym = model.symbols[exp.symbolId];
+            if (sym && (sym.external || sym.doc.summary.trim().length > 0)) {
+              documentedSymbols.add(exp.name);
+            }
+          }
+          return {
+            path: `site/generated/docs/api/${entry.slug}.md`,
+            providerId: id,
+            kind: /** @type {const} */ ("generated"),
+            text: generatedEntryText(model, entry, exclude),
+            flags: { snippets: false, documents: true, published },
+            snippets: () => Object.freeze([]),
+            documentedSymbols,
+          };
+        });
     },
   };
 }

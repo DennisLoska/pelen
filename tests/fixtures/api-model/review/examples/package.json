@@ -1,0 +1,10 @@
+{
+  "name": "@fixture/examples",
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": { "types": "./lib/index.d.ts", "import": "./lib/index.js" },
+    "./theme.css": "./lib/theme.css",
+    "./package.json": "./package.json"
+  }
+}

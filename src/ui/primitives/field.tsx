@@ -35,7 +35,33 @@ function hasContent(value: unknown): boolean {
   return value !== undefined && value !== null && value !== false && value !== "";
 }
 
-/** Label + control + description + error layout with automatic ARIA wiring. */
+/**
+ * Label + control + description + error layout with automatic ARIA wiring.
+ *
+ * @example
+ * ```tsx
+ * import { createSignal } from "solid-js";
+ * import { Field, Input } from "@pelen/kit/ui";
+ *
+ * export function ApiBaseField() {
+ *   const [url, setUrl] = createSignal("");
+ *   const error = () => (url() && !url().startsWith("https://") ? "Must start with https://" : undefined);
+ *   return (
+ *     <Field label="API base URL" description="Used for every provider request." error={error()}>
+ *       {(field) => (
+ *         <Input
+ *           id={field.id}
+ *           aria-describedby={field.describedBy}
+ *           invalid={field.invalid}
+ *           value={url()}
+ *           onInput={(event) => setUrl(event.currentTarget.value)}
+ *         />
+ *       )}
+ *     </Field>
+ *   );
+ * }
+ * ```
+ */
 export function Field(props: FieldProps): JSX.Element {
   const generatedId = createUniqueId();
   const id = () => props.id ?? `field-${generatedId}`;

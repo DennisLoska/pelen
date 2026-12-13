@@ -22,7 +22,29 @@ export interface TabsProps {
   children?: JSX.Element;
 }
 
-/** Accessible tabbed interface backed by `@kobalte/core/tabs`. */
+/**
+ * Accessible tabbed interface backed by `@kobalte/core/tabs`.
+ *
+ * @example
+ * ```tsx
+ * import { Tabs, TabsContent, TabsList, TabsTrigger } from "@pelen/kit/ui";
+ *
+ * const pkg = "@pelen/kit";
+ *
+ * export function InstallTabs() {
+ *   return (
+ *     <Tabs defaultValue="npm">
+ *       <TabsList>
+ *         <TabsTrigger value="npm">npm</TabsTrigger>
+ *         <TabsTrigger value="bun">bun</TabsTrigger>
+ *       </TabsList>
+ *       <TabsContent value="npm">npm install {pkg}</TabsContent>
+ *       <TabsContent value="bun">bun add {pkg}</TabsContent>
+ *     </Tabs>
+ *   );
+ * }
+ * ```
+ */
 export function Tabs(props: TabsProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return <KobalteTabs class={cn("flex flex-col gap-2", local.class)} {...rest} />;
@@ -36,7 +58,29 @@ export interface TabsListProps {
   children?: JSX.Element;
 }
 
-/** Container grouping {@link TabsTrigger} buttons. */
+/**
+ * Container grouping {@link TabsTrigger} buttons.
+ *
+ * @example
+ * ```tsx
+ * import { Tabs, TabsContent, TabsList, TabsTrigger } from "@pelen/kit/ui";
+ *
+ * const pkg = "@pelen/kit";
+ *
+ * export function InstallTabs() {
+ *   return (
+ *     <Tabs defaultValue="npm">
+ *       <TabsList>
+ *         <TabsTrigger value="npm">npm</TabsTrigger>
+ *         <TabsTrigger value="bun">bun</TabsTrigger>
+ *       </TabsList>
+ *       <TabsContent value="npm">npm install {pkg}</TabsContent>
+ *       <TabsContent value="bun">bun add {pkg}</TabsContent>
+ *     </Tabs>
+ *   );
+ * }
+ * ```
+ */
 export function TabsList(props: TabsListProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return (
@@ -62,7 +106,29 @@ export interface TabsTriggerProps {
   children?: JSX.Element;
 }
 
-/** Interactive button that activates its matching {@link TabsContent}. */
+/**
+ * Interactive button that activates its matching {@link TabsContent}.
+ *
+ * @example
+ * ```tsx
+ * import { Tabs, TabsContent, TabsList, TabsTrigger } from "@pelen/kit/ui";
+ *
+ * const pkg = "@pelen/kit";
+ *
+ * export function InstallTabs() {
+ *   return (
+ *     <Tabs defaultValue="npm">
+ *       <TabsList>
+ *         <TabsTrigger value="npm">npm</TabsTrigger>
+ *         <TabsTrigger value="bun">bun</TabsTrigger>
+ *       </TabsList>
+ *       <TabsContent value="npm">npm install {pkg}</TabsContent>
+ *       <TabsContent value="bun">bun add {pkg}</TabsContent>
+ *     </Tabs>
+ *   );
+ * }
+ * ```
+ */
 export function TabsTrigger(props: TabsTriggerProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return (
@@ -88,7 +154,29 @@ export interface TabsContentProps {
   children?: JSX.Element;
 }
 
-/** Panel content associated with a {@link TabsTrigger}. */
+/**
+ * Panel content associated with a {@link TabsTrigger}.
+ *
+ * @example
+ * ```tsx
+ * import { Tabs, TabsContent, TabsList, TabsTrigger } from "@pelen/kit/ui";
+ *
+ * const pkg = "@pelen/kit";
+ *
+ * export function InstallTabs() {
+ *   return (
+ *     <Tabs defaultValue="npm">
+ *       <TabsList>
+ *         <TabsTrigger value="npm">npm</TabsTrigger>
+ *         <TabsTrigger value="bun">bun</TabsTrigger>
+ *       </TabsList>
+ *       <TabsContent value="npm">npm install {pkg}</TabsContent>
+ *       <TabsContent value="bun">bun add {pkg}</TabsContent>
+ *     </Tabs>
+ *   );
+ * }
+ * ```
+ */
 export function TabsContent(props: TabsContentProps): JSX.Element {
   const context = useTabsContext();
   const [local, rest] = splitProps(props, ["class"]);

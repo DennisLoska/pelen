@@ -71,7 +71,28 @@ function sanitizePosterUrl(url: string | undefined): string | undefined {
   return safe;
 }
 
-/** Themed HTML5 video player with URL sanitization, playback rate, mute, scrub timeline, and ±1 frame stepping. */
+/**
+ * Themed HTML5 video player with URL sanitization, playback rate, mute, scrub timeline, and ±1 frame stepping.
+ *
+ * @example
+ * ```tsx
+ * import { VideoPlayer } from "@pelen/kit/ui";
+ *
+ * export function TransitionClip() {
+ *   return (
+ *     <VideoPlayer
+ *       src="https://example.com/media/transition-clip.mp4"
+ *       poster="https://example.com/media/transition-poster.png"
+ *       title="Scene 04 transition"
+ *       subtitle="24 fps · 1080p"
+ *       fps={24}
+ *       durationSec={6}
+ *       loop
+ *     />
+ *   );
+ * }
+ * ```
+ */
 export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
   let videoEl: HTMLVideoElement | undefined;
 

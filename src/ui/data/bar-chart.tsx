@@ -86,7 +86,31 @@ function truncateAxisLabel(
   return { display: `${chars.slice(0, maxChars - 1).join("").trimEnd()}…`, truncated: true };
 }
 
-/** Responsive, accessible SVG bar chart supporting horizontal/vertical orientations, grouped series, and threshold lines. */
+/**
+ * Responsive, accessible SVG bar chart supporting horizontal/vertical orientations, grouped series, and threshold lines.
+ *
+ * @example
+ * ```tsx
+ * import { BarChart } from "@pelen/kit/ui";
+ *
+ * export function ScorerBreakdown() {
+ *   return (
+ *     <BarChart
+ *       title="Scorer pass rates"
+ *       maxValue={100}
+ *       formatValue={(value) => `${value}%`}
+ *       thresholdLine={{ value: 85, label: "Target 85%" }}
+ *       onBarSelect={(item) => console.log(item.id)}
+ *       data={[
+ *         { id: "schema", label: "JSON Schema", value: 98 },
+ *         { id: "latency", label: "Latency budget", value: 91 },
+ *         { id: "judge", label: "Rubric judge", value: 86 },
+ *       ]}
+ *     />
+ *   );
+ * }
+ * ```
+ */
 export function BarChart(props: BarChartProps): JSX.Element {
   const orientation = createMemo<BarChartOrientation>(() => props.orientation ?? "horizontal");
   const formatVal = (value: number): string =>

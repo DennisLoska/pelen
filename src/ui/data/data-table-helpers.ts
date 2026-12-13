@@ -5,7 +5,9 @@ export type DataTableSortDirection = "asc" | "desc";
 
 /** Active sort state for {@link DataTable}, or `null` when unsorted. */
 export type DataTableSort = {
+  /** Key of the sorted {@link DataTableColumn}. */
   key: string;
+  /** Ascending or descending order. */
   direction: DataTableSortDirection;
 } | null;
 

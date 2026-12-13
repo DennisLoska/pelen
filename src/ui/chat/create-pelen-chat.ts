@@ -22,23 +22,29 @@ export interface CreatePelenChatOptions {
   /**
    * Chat Transport used to stream assistant replies (e.g. `sseTransport` or `scriptedTransport`).
    * Takes precedence over `apiBase` and the Pelen API Context.
-   * @default sseTransport({ apiBase })
+   * @default undefined — creates an SSE transport for the resolved API Base.
    */
   transport?: ChatTransport;
   /**
    * API Base for the default `sseTransport` (ignored when `transport` is given).
-   * @default The nearest `PelenApiProvider` apiBase, else `"/api"`
+   * @default undefined — uses the nearest {@link PelenApiProvider} or `"/api"`.
    */
   apiBase?: string;
-  /** Chat Session to continue; adopted from the first `session` event when omitted. */
+  /**
+   * Chat Session to continue; adopted from the first `session` event when omitted.
+   * @default undefined — the server assigns a Chat Session on the first send.
+   */
   sessionId?: string;
-  /** Messages to seed the conversation with. */
+  /**
+   * Messages to seed the conversation with.
+   * @default undefined — the conversation starts empty.
+   */
   initialMessages?: UiMessage[];
   /** Called with the session id every time the server announces a `session` event. */
   onSession?: (id: string) => void;
   /** Called for every `error` Chat Event (including synthesized stream failures). */
   onError?: (e: { code: ChatErrorCode; message: string; retryable: boolean }) => void;
-  /** Generates client-side message ids. @default crypto.randomUUID (with a counter fallback) */
+  /** Generates client-side message ids. @default crypto.randomUUID — falls back to a counter-based id when unavailable. */
   idFactory?: () => string;
 }
 
@@ -114,7 +120,7 @@ function hasTransportGetter(options: object): boolean {
 
 /**
  * Creates a reactive chat controller backed by a Solid store and the pure
- * `reduceChat` reducer from `pelen/chat`. Must be called inside a reactive
+ * `reduceChat` reducer from `@pelen/kit/chat`. Must be called inside a reactive
  * owner (component or `createRoot`) for disposal to abort in-flight streams.
  *
  * Without a `transport`, it streams over `sseTransport` to the API Base from
@@ -123,9 +129,10 @@ function hasTransportGetter(options: object): boolean {
  * `send()`/`retry()`, so a getter-backed transport can switch between runs.
  *
  * @param opts - {@link CreatePelenChatOptions}.
- * @default {}
- * @returns The reactive {@link PelenChat} controller.
- * @throws {TypeError} When the resolved API Base contains `?` or `#` (default transport only).
+ * @returns A {@link PelenChat} exposing reactive messages and status plus `send`, `stop`, `retry`, `reset` and `loadSession`.
+ * @remarks Throws a `TypeError` when the resolved API Base contains `?` or `#` (default transport only).
+ * Isomorphic: works with any Chat Transport, such as `sseTransport` against a Chat Handler
+ * or `scriptedTransport` for server-free previews.
  * @example
  * ```tsx
  * import { createPelenChat, PelenApiProvider } from "@pelen/kit/ui";
@@ -139,6 +146,20 @@ function hasTransportGetter(options: object): boolean {
  *     <Chat />
  *   </PelenApiProvider>
  * );
+ * ```
+ * @example
+ * ```tsx
+ * import { ChatPanel, createPelenChat } from "@pelen/kit/ui";
+ * import { sseTransport } from "@pelen/kit/chat";
+ *
+ * export function Assistant() {
+ *   const chat = createPelenChat({
+ *     transport: sseTransport({ url: "https://example.com/api/chat" }),
+ *     onSession: (id) => console.log("Chat Session", id),
+ *     onError: (error) => console.warn(error.code, error.message),
+ *   });
+ *   return <ChatPanel chat={chat} title="Assistant" />;
+ * }
  * ```
  */
 export function createPelenChat(opts: CreatePelenChatOptions = {}): PelenChat {

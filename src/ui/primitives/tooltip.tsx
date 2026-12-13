@@ -22,7 +22,23 @@ export interface TooltipProps {
   children?: JSX.Element;
 }
 
-/** Accessible hover/focus hint backed by `@kobalte/core/tooltip`. */
+/**
+ * Accessible hover/focus hint backed by `@kobalte/core/tooltip`.
+ *
+ * @example
+ * ```tsx
+ * import { Tooltip, TooltipContent, TooltipTrigger } from "@pelen/kit/ui";
+ *
+ * export function Hint() {
+ *   return (
+ *     <Tooltip openDelay={300}>
+ *       <TooltipTrigger>Hover me</TooltipTrigger>
+ *       <TooltipContent>Routes through the first ready provider</TooltipContent>
+ *     </Tooltip>
+ *   );
+ * }
+ * ```
+ */
 export function Tooltip(props: TooltipProps): JSX.Element {
   const merged = mergeProps({ openDelay: 300, closeDelay: 100, gutter: 6 }, props);
   return <KobalteTooltip {...merged} />;
@@ -39,7 +55,23 @@ export interface TooltipTriggerProps
   children?: JSX.Element;
 }
 
-/** Interactive element that displays {@link TooltipContent} on hover or focus. */
+/**
+ * Interactive element that displays {@link TooltipContent} on hover or focus.
+ *
+ * @example
+ * ```tsx
+ * import { Tooltip, TooltipContent, TooltipTrigger } from "@pelen/kit/ui";
+ *
+ * export function Hint() {
+ *   return (
+ *     <Tooltip openDelay={300}>
+ *       <TooltipTrigger>Hover me</TooltipTrigger>
+ *       <TooltipContent>Routes through the first ready provider</TooltipContent>
+ *     </Tooltip>
+ *   );
+ * }
+ * ```
+ */
 export function TooltipTrigger(props: TooltipTriggerProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return <KobalteTooltip.Trigger class={cn(local.class)} {...rest} />;
@@ -53,7 +85,23 @@ export interface TooltipContentProps {
   children?: JSX.Element;
 }
 
-/** Portaled tooltip bubble rendered with `role="tooltip"`. */
+/**
+ * Portaled tooltip bubble rendered with `role="tooltip"`.
+ *
+ * @example
+ * ```tsx
+ * import { Tooltip, TooltipContent, TooltipTrigger } from "@pelen/kit/ui";
+ *
+ * export function Hint() {
+ *   return (
+ *     <Tooltip openDelay={300}>
+ *       <TooltipTrigger>Hover me</TooltipTrigger>
+ *       <TooltipContent>Routes through the first ready provider</TooltipContent>
+ *     </Tooltip>
+ *   );
+ * }
+ * ```
+ */
 export function TooltipContent(props: TooltipContentProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return (

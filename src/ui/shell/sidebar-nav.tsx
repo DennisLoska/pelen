@@ -66,6 +66,20 @@ function normalizePath(path: string): string {
 /**
  * Returns `true` when `item` matches `currentPath` using exact or segment-prefix rules.
  * Query strings, hash fragments, and trailing slashes are ignored on both sides.
+ *
+ * @param item - Navigation item whose `href` and `match` strategy are tested.
+ * @param currentPath - Current route pathname, optionally with a query string or hash.
+ * @returns `true` when the item should render as the active link.
+ * @remarks
+ * An `href` of `"/"` always matches exactly; `"prefix"` matching only accepts whole path segments (`/chat` matches `/chat/42` but not `/chatter`).
+ * @example
+ * ```ts
+ * import { isNavItemActive } from "@pelen/kit/ui";
+ *
+ * const chat = isNavItemActive({ href: "/chat", label: "Chat" }, "/chat/42?tab=tools"); // true
+ * const home = isNavItemActive({ href: "/", label: "Home" }, "/chat"); // false
+ * const settings = isNavItemActive({ href: "/settings", label: "Settings", match: "exact" }, "/settings/ai"); // false
+ * ```
  */
 export function isNavItemActive(item: NavItem, currentPath: string): boolean {
   const href = normalizePath(item.href);
@@ -91,7 +105,32 @@ function normalizeSections(nav: NavItem[] | NavSection[]): NavSection[] {
 
 const DefaultShellLink: ShellLink = (props) => <a {...props} />;
 
-/** Router-agnostic sidebar navigation supporting flat items, grouped sections, and active indicators. */
+/**
+ * Router-agnostic sidebar navigation supporting flat items, grouped sections, and active indicators.
+ *
+ * @example
+ * ```tsx
+ * import { IconMessage, SidebarNav } from "@pelen/kit/ui";
+ *
+ * export function Nav() {
+ *   return (
+ *     <SidebarNav
+ *       currentPath="/chat"
+ *       label="Workspace"
+ *       nav={[
+ *         {
+ *           title: "Workspace",
+ *           items: [
+ *             { href: "/", label: "Dashboard", match: "exact" },
+ *             { href: "/chat", label: "Assistant", icon: IconMessage },
+ *           ],
+ *         },
+ *       ]}
+ *     />
+ *   );
+ * }
+ * ```
+ */
 export function SidebarNav(props: SidebarNavProps): JSX.Element {
   const [local] = splitProps(props, ["nav", "currentPath", "link", "size", "label", "onNavigate"]);
   const sections = createMemo(() => normalizeSections(local.nav));

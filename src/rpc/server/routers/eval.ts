@@ -22,6 +22,7 @@ import {
 } from "../../eval-schemas.js";
 import { createPelenTrpc, type PelenTrpcContext, type PelenTrpcInstance } from "../trpc.js";
 
+/** Procedure name passed to {@link CreateEvalTrpcRouterOptions} `authorize`. */
 export type EvalTrpcAction =
   | "listDatasets"
   | "getDataset"
@@ -51,11 +52,26 @@ export type EvalTrpcAction =
   | "submitReview"
   | "getConcordance";
 
+/**
+ * Options for {@link createEvalTrpcRouter}.
+ *
+ * @typeParam Ctx - Request context type.
+ */
 export interface CreateEvalTrpcRouterOptions<
   Ctx extends object | undefined = Record<string, unknown>,
 > {
+  /** Eval Engine serving the procedures. */
   engine: EvalEngine;
+  /**
+   * Shared root instance from {@link createPelenTrpc}.
+   * @default undefined — a new instance is created.
+   */
   trpc?: PelenTrpcInstance<PelenTrpcContext<Ctx>>;
+  /**
+   * Called before every procedure with the request context and action; returning `false`
+   * fails the call with a tRPC `UNAUTHORIZED` error, and a thrown error is mapped like an engine
+   * error.
+   */
   authorize?: (
     ctx: PelenTrpcContext<Ctx>,
     action: EvalTrpcAction,
@@ -151,8 +167,39 @@ function synthesizeCompletedEvents(detail: EvalRunDetail): EvalEvent[] {
 }
 
 /**
- * Creates a tRPC v11 router backed by an `EvalEngine`, exposing dataset/case/scorer/target/run/
- * review/comparison procedures and an abort-safe streamed `stream` query over `httpBatchStreamLink`.
+ * Creates an Eval RPC Router backed by an Eval Engine.
+ *
+ * It exposes dataset, case, scorer, target, run, review and comparison procedures (see
+ * {@link EvalTrpcAction}) and a streamed `stream({ runId })` query yielding the run's Eval
+ * Events until a terminal event. Finished runs replay their buffered events while the engine
+ * still holds the run's buffer (including `case_start`), or events synthesized from stored
+ * results when no buffer remains (e.g. after a restart); a run that is neither live nor finished
+ * yields one `run_error` with code `stream_unavailable`.
+ *
+ * @typeParam Ctx - Request context type.
+ * @param opts - Eval Engine, optional authorization hook and shared root instance.
+ * @returns The Eval RPC Router, to mount as `eval` in {@link createPelenRouter}.
+ * @remarks Server-only. Requires the Optional Peers `@trpc/server` and `zod`. An
+ * {@link EvalEngineError} fails the procedure with the matching tRPC error (`bad_request` becomes
+ * `BAD_REQUEST`, `not_found` `NOT_FOUND`, `rate_limited` `TOO_MANY_REQUESTS`, and so on);
+ * unknown errors become `INTERNAL_SERVER_ERROR` without their message.
+ * @example
+ * ```ts
+ * import { createEvalEngine } from "@pelen/kit/eval/server";
+ * import { createEvalTrpcRouter, createPelenRouter } from "@pelen/kit/rpc/server";
+ *
+ * interface AppContext {
+ *   role: "admin" | "viewer";
+ * }
+ *
+ * const evalRouter = createEvalTrpcRouter<AppContext>({
+ *   engine: createEvalEngine(),
+ *   authorize: (ctx, action) =>
+ *     ctx.role === "admin" || action.startsWith("list") || action.startsWith("get"),
+ * });
+ *
+ * export const appRouter = createPelenRouter({ eval: evalRouter });
+ * ```
  */
 export function createEvalTrpcRouter<
   Ctx extends object | undefined = Record<string, unknown>,
@@ -462,6 +509,11 @@ export function createEvalTrpcRouter<
   });
 }
 
+/**
+ * Eval RPC Router returned by {@link createEvalTrpcRouter}.
+ *
+ * @typeParam Ctx - Request context type.
+ */
 export type EvalTrpcRouter<Ctx extends object | undefined = Record<string, unknown>> = ReturnType<
   typeof createEvalTrpcRouter<Ctx>
 >;

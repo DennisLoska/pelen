@@ -24,40 +24,83 @@ import {
 } from "./router-adapter.js";
 import type { ChatTool, EmitCustomPart, StoredChatMessage, StoredToolCall } from "./types.js";
 
+/**
+ * Options for {@link runToolLoop}.
+ *
+ * @typeParam Ctx - Request context passed to tools and guardrails.
+ */
 export interface RunToolLoopOptions<Ctx> {
+  /** Router that serves every model turn. */
   router: Router;
-  /** Defaults to `defaultRouterStreamAdapter`. */
+  /** Router Stream Adapter that streams each model turn; defaults to {@link defaultRouterStreamAdapter}. */
   adapter?: RouterStreamAdapter;
+  /** Request context passed to tools and guardrails. */
   ctx: Ctx;
   /** Conversation history, ending with the user message being answered. */
   messages: readonly StoredChatMessage[];
+  /**
+   * System prompt prepended to every model turn.
+   * @default undefined — no system message is sent.
+   */
   system?: string;
+  /**
+   * Tools the model may call.
+   * @default [] — the model is offered no tools.
+   */
   tools?: readonly ChatTool<Ctx>[];
-  /** Optional tool guardrails executed before and after each tool invocation. */
+  /**
+   * Tool guardrails executed before and after each tool invocation.
+   * @default [] — tool calls run unguarded.
+   */
   toolGuardrails?: readonly ToolGuardrail<Ctx>[];
-  /** Optional output guardrails applied to streamed chunks and final assistant text. */
+  /**
+   * Output guardrails applied to streamed chunks and final assistant text.
+   * @default [] — assistant text streams unchanged.
+   */
   outputGuardrails?: readonly OutputGuardrail<Ctx>[];
-  /** Pinned Route for every model turn. */
+  /**
+   * Pinned Route for every model turn.
+   * @default undefined — the Router walks its configured Routes.
+   */
   route?: Route;
-  /** Maximum tool-execution rounds before stopping with `finishReason: "tool_limit"`. Must be a non-negative integer. Default 5. */
+  /**
+   * Maximum tool-execution rounds before stopping with `finishReason: "tool_limit"`; must be a
+   * non-negative integer.
+   * @default 5
+   */
   maxToolSteps?: number;
+  /** Aborts the model stream and pending tool executions when it fires. */
   signal: AbortSignal;
+  /** Called with every Chat Event the loop produces (`delta`, `reasoning`, `tool_call`, `tool_result`, `status`, `media`, `error`). */
   emit(event: ChatEvent): void;
+  /** Called to mint ids for produced assistant and tool messages. */
   newId(): string;
+  /** Clock used for `createdAt` timestamps; defaults to `Date.now`. */
   now?: () => number;
-  /** Id for the first produced assistant message (e.g. the `session` event's `messageId`). */
+  /**
+   * Id for the first produced assistant message (e.g. the `session` event's `messageId`).
+   * @default undefined — the id is minted with {@link RunToolLoopOptions.newId}.
+   */
   assistantMessageId?: string;
   /**
-   * Caller-owned sink receiving produced messages as soon as they are final. On abort, partial
-   * assistant text is pushed here before the `AbortError` is rethrown, so callers can persist it.
+   * Caller-owned sink receiving produced messages as soon as they are final.
+   *
+   * On abort, partial assistant text is pushed here before the `AbortError` is rethrown, so
+   * callers can persist it.
+   * @default undefined — a fresh array is used and returned as {@link ToolLoopResult.produced}.
    */
   produced?: StoredChatMessage[];
 }
 
+/** Outcome of a completed {@link runToolLoop} run. */
 export interface ToolLoopResult {
+  /** Assistant and `role: "tool"` messages produced by the run, in order. */
   produced: StoredChatMessage[];
+  /** Why the loop stopped: `"stop"`, `"length"` or `"tool_limit"`. */
   finishReason: ChatFinishReason;
+  /** Provider and model that served the last model turn. */
   route?: ChatRouteInfo;
+  /** Token usage summed across all model turns. */
   usage?: ChatUsage;
   /** Set when an output guardrail blocked the assistant reply. */
   blocked?: boolean;
@@ -79,6 +122,24 @@ function abortError(): Error {
   return new DOMException("The operation was aborted.", "AbortError");
 }
 
+/**
+ * Checks whether a thrown value is an abort error (any object whose `name` is `"AbortError"`).
+ *
+ * @param err - Value caught from a rejected promise or `catch` block.
+ * @returns `true` when `err` is an abort error, otherwise `false`.
+ * @example
+ * ```ts
+ * import { isAbortError } from "@pelen/kit/chat/server";
+ *
+ * const controller = new AbortController();
+ * controller.abort();
+ * try {
+ *   await fetch("https://example.com", { signal: controller.signal });
+ * } catch (err) {
+ *   if (!isAbortError(err)) throw err;
+ * }
+ * ```
+ */
 export function isAbortError(err: unknown): boolean {
   return typeof err === "object" && err !== null && (err as { name?: unknown }).name === "AbortError";
 }
@@ -117,17 +178,42 @@ function finishReasonOf(turn: ChatModelTurn): ChatFinishReason {
 }
 
 /**
- * Runs the bounded Tool Loop: streams a model turn, executes requested tools, appends the
- * assistant tool-call and `role: "tool"` messages, and re-invokes the model until it answers
- * without tools or `maxToolSteps` rounds have run.
+ * Runs the bounded Tool Loop over a Router.
  *
- * Text/reasoning chunks delivered in the same synchronous burst are coalesced into one event.
+ * Each round streams a model turn, executes the requested tools, appends the assistant
+ * tool-call and `role: "tool"` messages, and re-invokes the model until it answers without
+ * tools or {@link RunToolLoopOptions.maxToolSteps} rounds have run. Text and reasoning chunks
+ * delivered in the same synchronous burst are coalesced into one event.
  *
- * @typeParam Ctx Request context passed through to tools and guardrails.
- * @param o Tool loop configuration, conversation history, router, tools, and event sink.
- * @returns Produced messages, finish reason, route, usage, and guardrail block status.
- * @throws {RangeError} When `maxToolSteps` is not a non-negative integer.
- * @throws {DOMException} With `name: "AbortError"` when `signal` aborts during execution.
+ * @typeParam Ctx - Request context passed to tools and guardrails.
+ * @param o - Router, history, tools, guardrails and the event sink.
+ * @returns Resolves to the produced messages, finish reason, serving route and summed usage.
+ * @remarks Server-only building block behind {@link createChatEngine}. Throws a `RangeError` when
+ * `maxToolSteps` is not a non-negative integer. Rejects with an `AbortError` `DOMException` when
+ * `signal` aborts, after pushing partial assistant text to `produced`. Router errors propagate
+ * unchanged; map them with {@link toChatError}. Tool failures never reject: they become failed
+ * `tool_result` events. An output guardrail block emits an `error` event and resolves with
+ * `blocked: true`.
+ * @example
+ * ```ts
+ * import { runToolLoop } from "@pelen/kit/chat/server";
+ * import type { Router } from "@pelen/kit/ai";
+ * import { randomUUID } from "node:crypto";
+ *
+ * declare const router: Router;
+ *
+ * const result = await runToolLoop({
+ *   router,
+ *   ctx: undefined,
+ *   messages: [{ id: "m1", role: "user", content: "Hello!", createdAt: Date.now() }],
+ *   system: "You are a concise assistant.",
+ *   maxToolSteps: 3,
+ *   signal: AbortSignal.timeout(60_000),
+ *   emit: (event) => console.log(event.type),
+ *   newId: randomUUID,
+ * });
+ * console.log(result.finishReason, result.produced.length);
+ * ```
  */
 export async function runToolLoop<Ctx>(o: RunToolLoopOptions<Ctx>): Promise<ToolLoopResult> {
   return runToolLoopInternal(o);

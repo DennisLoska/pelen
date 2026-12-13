@@ -37,6 +37,7 @@ export class PelenScriptError extends Error {
   readonly route?: Route;
 
   /**
+   * Creates an error identifying the fake that reported a script violation.
    * @param message - Description of the misuse.
    * @param options - Source fake, optional route and optional cause.
    */
@@ -94,7 +95,10 @@ export class PelenAssertionError extends Error {
   /** Attempt Trace the assertion inspected, when there was one. */
   readonly trace?: CallTrace;
 
-  /** @param options - Message, operator, values and trace. */
+  /**
+   * Creates an assertion failure with the values a test runner can compare.
+   * @param options - Message, operator, values and trace.
+   */
   constructor(options: PelenAssertionErrorOptions) {
     super(options.message);
     this.name = "PelenAssertionError";

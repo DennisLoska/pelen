@@ -27,7 +27,20 @@ export interface CpuCardProps {
   class?: string;
 }
 
-/** CPU telemetry card showing aggregate usage, sparkline, per-core bars, load average, model, and temperature. */
+/**
+ * Renders a CPU telemetry card showing aggregate usage, sparkline, per-core bars, load average, model, and temperature.
+ *
+ * @remarks Reads `snapshot` (or `telemetry.snapshot()`) and draws the sparkline from `history` (or `telemetry.history()`).
+ * @example
+ * ```tsx
+ * import { CpuCard, createSystemTelemetry } from "@pelen/kit/ui";
+ *
+ * function Panel() {
+ *   const telemetry = createSystemTelemetry({ endpoint: "https://example.com/api/system" });
+ *   return <CpuCard telemetry={telemetry} />;
+ * }
+ * ```
+ */
 export function CpuCard(props: CpuCardProps): JSX.Element {
   const [local] = splitProps(props, ["telemetry", "snapshot", "history", "title", "class"]);
   const snap = createMemo(() => local.snapshot ?? local.telemetry?.snapshot());

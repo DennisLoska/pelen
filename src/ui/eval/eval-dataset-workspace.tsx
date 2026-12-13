@@ -106,7 +106,29 @@ function triggerJsonlDownload(filename: string, content: string): void {
   }
 }
 
-/** Dataset catalog, tag/modality/search filtering, sortable case table, JSONL import/export, and AI curation trigger. */
+/**
+ * Eval Dataset catalog, tag/modality/search filtering, sortable Eval Case table, JSONL import/export, and AI curation trigger.
+ *
+ * @example
+ * ```tsx
+ * import { onMount } from "solid-js";
+ * import type { EvalClient } from "@pelen/kit/eval";
+ * import { createEvalLab, EvalDatasetWorkspace } from "@pelen/kit/ui";
+ *
+ * declare const client: EvalClient;
+ *
+ * export function DatasetsPanel() {
+ *   const lab = createEvalLab({ client, initialTab: "datasets" });
+ *   onMount(() => void lab.refresh());
+ *   return (
+ *     <EvalDatasetWorkspace
+ *       controller={lab}
+ *       onOpenCopilot={(dataset) => console.log("curate", dataset?.id)}
+ *     />
+ *   );
+ * }
+ * ```
+ */
 export function EvalDatasetWorkspace(props: EvalDatasetWorkspaceProps): JSX.Element {
   const searchInputId = createUniqueId();
 

@@ -53,7 +53,10 @@ export interface ScriptedModel {
 
 /** Options for {@link scriptedProvider}; every `SharedProviderConfig` field except `id`, `defaultModel`, `models` and `fetch` passes through. */
 export interface ScriptedProviderOptions extends Omit<SharedProviderConfig, "id" | "defaultModel" | "models" | "fetch"> {
-  /** Model used when a request names none. @default the first scripted model's id, else `"test-model"` */
+  /**
+   * Model used when a request names none.
+   * @default undefined — uses the first scripted Model's id, or `"test-model"` when there are no models.
+   */
   readonly defaultModel?: string;
   /** Per-model queues; they also populate `models` and `listModels()`. A model without a queue uses the provider queue. @default [] */
   readonly models?: readonly ScriptedModel[];
@@ -72,12 +75,12 @@ export interface ScriptedProvider extends CustomProviderConfig {
   /**
    * Appends outcomes to the provider queue.
    * @param outcomes - Script Outcomes.
-   * @throws {TypeError} When an entry is not a Script Outcome.
+   * @remarks Throws a `TypeError` when an entry is not a Script Outcome.
    */
   enqueue(...outcomes: ScriptOutcome[]): void;
   /**
    * Asserts every queued outcome was consumed and no violation was recorded.
-   * @throws {PelenAssertionError} Listing unconsumed outcome kinds and violations.
+   * @throws {@link PelenAssertionError} Listing unconsumed outcome kinds and violations.
    */
   assertConsumed(): void;
 }
@@ -174,7 +177,7 @@ type Started =
  * @param script - Outcomes (or a function) for calls routed to this model.
  * @param definition - Extra catalog fields (`name`, `protocol`, `capabilities`); `id` is always `model`.
  * @returns A frozen Scripted Model.
- * @throws {TypeError} When `model` is empty or the script holds non-outcomes.
+ * @remarks Throws a `TypeError` for a blank Model id or a script other than a function or an array of Script Outcomes.
  * @example
  * ```ts
  * import { createTestRouter, reply, scriptedModel, scriptedProvider } from "@pelen/kit/testing";
@@ -205,8 +208,9 @@ export function scriptedModel(model: string, script: Script, definition: Partial
  * @param script - Outcome queue or per-call function. @default []
  * @param options - Default model, per-model queues, exhaustion policy and shared provider options.
  * @returns The Scripted Provider.
- * @throws {TypeError} When `id` is empty, the script holds non-outcomes, `whenExhausted` is unknown, or
- * `models` repeats a model id.
+ * @remarks Throws a `TypeError` for a blank Provider id, an invalid script, an unknown
+ * `whenExhausted` policy or a duplicate Model id. A script function that throws or returns an
+ * invalid outcome records a {@link PelenScriptError} when the Transport runs.
  * @example
  * ```ts
  * import { createRouter } from "@pelen/kit";

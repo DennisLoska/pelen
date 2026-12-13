@@ -9,7 +9,34 @@ export interface TableProps extends JSX.HTMLAttributes<HTMLTableElement> {
   containerClass?: string;
 }
 
-/** Native `<table>` inside a scrollable wrapper. */
+/**
+ * Native `<table>` inside a scrollable wrapper.
+ *
+ * @example
+ * ```tsx
+ * import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@pelen/kit/ui";
+ *
+ * export function ProvidersTable() {
+ *   return (
+ *     <Table>
+ *       <TableCaption>Fallback ladder</TableCaption>
+ *       <TableHeader>
+ *         <TableRow>
+ *           <TableHead>Provider</TableHead>
+ *           <TableHead>Status</TableHead>
+ *         </TableRow>
+ *       </TableHeader>
+ *       <TableBody>
+ *         <TableRow>
+ *           <TableCell>anthropic</TableCell>
+ *           <TableCell>ready</TableCell>
+ *         </TableRow>
+ *       </TableBody>
+ *     </Table>
+ *   );
+ * }
+ * ```
+ */
 export function Table(props: TableProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class", "containerClass"]);
   return (
@@ -25,7 +52,34 @@ export interface TableHeaderProps extends JSX.HTMLAttributes<HTMLTableSectionEle
   class?: string;
 }
 
-/** Table head section (`<thead>`). */
+/**
+ * Table head section (`<thead>`).
+ *
+ * @example
+ * ```tsx
+ * import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@pelen/kit/ui";
+ *
+ * export function ProvidersTable() {
+ *   return (
+ *     <Table>
+ *       <TableCaption>Fallback ladder</TableCaption>
+ *       <TableHeader>
+ *         <TableRow>
+ *           <TableHead>Provider</TableHead>
+ *           <TableHead>Status</TableHead>
+ *         </TableRow>
+ *       </TableHeader>
+ *       <TableBody>
+ *         <TableRow>
+ *           <TableCell>anthropic</TableCell>
+ *           <TableCell>ready</TableCell>
+ *         </TableRow>
+ *       </TableBody>
+ *     </Table>
+ *   );
+ * }
+ * ```
+ */
 export function TableHeader(props: TableHeaderProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return <thead class={cn("[&_tr]:border-b", local.class)} {...rest} />;
@@ -37,7 +91,34 @@ export interface TableBodyProps extends JSX.HTMLAttributes<HTMLTableSectionEleme
   class?: string;
 }
 
-/** Table body section (`<tbody>`). */
+/**
+ * Table body section (`<tbody>`).
+ *
+ * @example
+ * ```tsx
+ * import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@pelen/kit/ui";
+ *
+ * export function ProvidersTable() {
+ *   return (
+ *     <Table>
+ *       <TableCaption>Fallback ladder</TableCaption>
+ *       <TableHeader>
+ *         <TableRow>
+ *           <TableHead>Provider</TableHead>
+ *           <TableHead>Status</TableHead>
+ *         </TableRow>
+ *       </TableHeader>
+ *       <TableBody>
+ *         <TableRow>
+ *           <TableCell>anthropic</TableCell>
+ *           <TableCell>ready</TableCell>
+ *         </TableRow>
+ *       </TableBody>
+ *     </Table>
+ *   );
+ * }
+ * ```
+ */
 export function TableBody(props: TableBodyProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return <tbody class={cn("[&_tr:last-child]:border-0", local.class)} {...rest} />;
@@ -49,7 +130,34 @@ export interface TableRowProps extends JSX.HTMLAttributes<HTMLTableRowElement> {
   class?: string;
 }
 
-/** Table row (`<tr>`) with hover highlight. */
+/**
+ * Table row (`<tr>`) with hover highlight.
+ *
+ * @example
+ * ```tsx
+ * import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@pelen/kit/ui";
+ *
+ * export function ProvidersTable() {
+ *   return (
+ *     <Table>
+ *       <TableCaption>Fallback ladder</TableCaption>
+ *       <TableHeader>
+ *         <TableRow>
+ *           <TableHead>Provider</TableHead>
+ *           <TableHead>Status</TableHead>
+ *         </TableRow>
+ *       </TableHeader>
+ *       <TableBody>
+ *         <TableRow>
+ *           <TableCell>anthropic</TableCell>
+ *           <TableCell>ready</TableCell>
+ *         </TableRow>
+ *       </TableBody>
+ *     </Table>
+ *   );
+ * }
+ * ```
+ */
 export function TableRow(props: TableRowProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return (
@@ -65,7 +173,34 @@ export interface TableHeadProps extends JSX.ThHTMLAttributes<HTMLTableCellElemen
   class?: string;
 }
 
-/** Column header cell (`<th>`). */
+/**
+ * Column header cell (`<th>`).
+ *
+ * @example
+ * ```tsx
+ * import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@pelen/kit/ui";
+ *
+ * export function ProvidersTable() {
+ *   return (
+ *     <Table>
+ *       <TableCaption>Fallback ladder</TableCaption>
+ *       <TableHeader>
+ *         <TableRow>
+ *           <TableHead>Provider</TableHead>
+ *           <TableHead>Status</TableHead>
+ *         </TableRow>
+ *       </TableHeader>
+ *       <TableBody>
+ *         <TableRow>
+ *           <TableCell>anthropic</TableCell>
+ *           <TableCell>ready</TableCell>
+ *         </TableRow>
+ *       </TableBody>
+ *     </Table>
+ *   );
+ * }
+ * ```
+ */
 export function TableHead(props: TableHeadProps): JSX.Element {
   const merged = mergeProps({ scope: "col" as const }, props);
   const [local, rest] = splitProps(merged, ["class"]);
@@ -83,7 +218,34 @@ export interface TableCellProps extends JSX.TdHTMLAttributes<HTMLTableCellElemen
   class?: string;
 }
 
-/** Data cell (`<td>`). */
+/**
+ * Data cell (`<td>`).
+ *
+ * @example
+ * ```tsx
+ * import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@pelen/kit/ui";
+ *
+ * export function ProvidersTable() {
+ *   return (
+ *     <Table>
+ *       <TableCaption>Fallback ladder</TableCaption>
+ *       <TableHeader>
+ *         <TableRow>
+ *           <TableHead>Provider</TableHead>
+ *           <TableHead>Status</TableHead>
+ *         </TableRow>
+ *       </TableHeader>
+ *       <TableBody>
+ *         <TableRow>
+ *           <TableCell>anthropic</TableCell>
+ *           <TableCell>ready</TableCell>
+ *         </TableRow>
+ *       </TableBody>
+ *     </Table>
+ *   );
+ * }
+ * ```
+ */
 export function TableCell(props: TableCellProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return <td class={cn("p-2 align-middle", local.class)} {...rest} />;
@@ -95,7 +257,34 @@ export interface TableCaptionProps extends JSX.HTMLAttributes<HTMLTableCaptionEl
   class?: string;
 }
 
-/** Accessible table caption (`<caption>`). */
+/**
+ * Accessible table caption (`<caption>`).
+ *
+ * @example
+ * ```tsx
+ * import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@pelen/kit/ui";
+ *
+ * export function ProvidersTable() {
+ *   return (
+ *     <Table>
+ *       <TableCaption>Fallback ladder</TableCaption>
+ *       <TableHeader>
+ *         <TableRow>
+ *           <TableHead>Provider</TableHead>
+ *           <TableHead>Status</TableHead>
+ *         </TableRow>
+ *       </TableHeader>
+ *       <TableBody>
+ *         <TableRow>
+ *           <TableCell>anthropic</TableCell>
+ *           <TableCell>ready</TableCell>
+ *         </TableRow>
+ *       </TableBody>
+ *     </Table>
+ *   );
+ * }
+ * ```
+ */
 export function TableCaption(props: TableCaptionProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return <caption class={cn("mt-4 text-sm text-muted-foreground", local.class)} {...rest} />;

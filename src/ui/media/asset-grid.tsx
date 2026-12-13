@@ -61,7 +61,30 @@ function AssetGridEmptyState(props: { emptyState?: JSX.Element }): JSX.Element {
   );
 }
 
-/** Responsive media asset grid with multi-select support and an optional built-in image lightbox. */
+/**
+ * Responsive media asset grid with multi-select support and an optional built-in image lightbox.
+ *
+ * @example
+ * ```tsx
+ * import { createSignal } from "solid-js";
+ * import { AssetGrid, type MediaCardItem } from "@pelen/kit/ui";
+ *
+ * const items: MediaCardItem[] = [
+ *   { id: "a1", kind: "image", url: "https://example.com/images/frame-01.png", title: "Frame 01" },
+ *   { id: "a2", kind: "audio", url: "https://example.com/audio/take-01.wav", title: "Voice take", durationSec: 12 },
+ * ];
+ *
+ * export function Gallery() {
+ *   const [selected, setSelected] = createSignal<ReadonlySet<string>>(new Set());
+ *   const toggle = (id: string) => {
+ *     const next = new Set(selected());
+ *     if (!next.delete(id)) next.add(id);
+ *     setSelected(next);
+ *   };
+ *   return <AssetGrid items={items} selectedIds={selected()} onToggleSelect={toggle} lightbox />;
+ * }
+ * ```
+ */
 export function AssetGrid(props: AssetGridProps): JSX.Element {
   const [lightboxOpen, setLightboxOpen] = createSignal(false);
   const [lightboxIndex, setLightboxIndex] = createSignal(0);

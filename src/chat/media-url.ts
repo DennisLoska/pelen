@@ -1,5 +1,14 @@
+/** Options for {@link safeMediaUrl}. */
 export interface SafeMediaUrlOptions {
+  /**
+   * Whether `blob:` URLs whose origin is http(s) or `null` are accepted.
+   * @default true
+   */
   allowBlob?: boolean;
+  /**
+   * Whether base64 raster `data:image/*` URLs (PNG, JPEG, WebP, GIF, AVIF) are accepted.
+   * @default false
+   */
   allowDataImage?: boolean;
 }
 
@@ -58,6 +67,26 @@ function parseStrictHttpUrl(candidate: string): URL | null {
   return parsed;
 }
 
+/**
+ * Validates a media URL for safe rendering and returns it trimmed, or `null` when it is unsafe.
+ *
+ * Accepts absolute `http:`/`https:` URLs with a host, root-relative paths (but not `//` or `/\`
+ * protocol-relative forms), `blob:` URLs and, when enabled, base64 raster `data:image/*` URLs.
+ * Rejects `javascript:`, other schemes, control characters and malformed URLs.
+ *
+ * @param url - Candidate URL from untrusted input.
+ * @param opts - Which optional URL forms to allow.
+ * @returns The trimmed URL when it is safe, otherwise `null`.
+ * @remarks Isomorphic: uses only the global `URL` constructor.
+ * @example
+ * ```ts
+ * import { safeMediaUrl } from "@pelen/kit/chat";
+ *
+ * safeMediaUrl(" https://example.com/cat.png "); // "https://example.com/cat.png"
+ * safeMediaUrl("javascript:alert(1)"); // null
+ * safeMediaUrl("data:image/png;base64,iVBORw0KGgo=", { allowDataImage: true }); // accepted
+ * ```
+ */
 export function safeMediaUrl(url: string, opts?: SafeMediaUrlOptions): string | null {
   if (typeof url !== "string" || hasAsciiControlChar(url)) {
     return null;

@@ -1,3 +1,13 @@
+/**
+ * Isomorphic system telemetry: System Snapshot types, formatters, a rolling telemetry history,
+ * and System Telemetry Clients for JSON snapshots and live SSE streams.
+ *
+ * @remarks Runs in browsers, Node and edge runtimes with no dependencies. Pair it with the
+ * handlers in `@pelen/kit/system/server`.
+ *
+ * @packageDocumentation
+ */
+
 export type {
   CpuTelemetry,
   DiskTelemetry,

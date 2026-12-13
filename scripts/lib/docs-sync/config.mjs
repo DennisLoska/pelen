@@ -1,7 +1,7 @@
 // @ts-check
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { componentsJson, markdown, source } from "./corpus.mjs";
+import { componentsJson, generatedApiReference, markdown, source } from "./corpus.mjs";
 import { DocsConfigError } from "./errors.mjs";
 import { countArrayLiteral, entryPointsFromExports } from "./values.mjs";
 
@@ -38,6 +38,7 @@ export const DOCS_SYNC_CONFIG = Object.freeze({
     markdown({ id: "glossary", globs: ["GLOSSARY.md"], snippets: false, documents: true, published: false }),
     markdown({ id: "agents", globs: ["AGENTS.md"], snippets: false, documents: false, published: false }),
     source({ id: "code-strings", globs: ["src/ui/**/*.tsx", "demo/**/*.{ts,tsx}", "site/src/**/*.{ts,tsx}"] }),
+    generatedApiReference({ id: "api-reference" }),
   ],
   baselinePath: "scripts/lib/docs-sync/baseline.json",
   modelIds: {
@@ -113,7 +114,7 @@ export const DOCS_SYNC_CONFIG = Object.freeze({
   // Published text outside the Docs Corpus: the pelen.dev home page cards, the site's meta
   // description, and the llms.txt header that site-docs.mjs writes.
   claimFiles: ["site/src/routes/home.tsx", "site/index.html", "scripts/lib/site-docs.mjs"],
-  exports: { enforceTypes: false },
+  exports: { enforceTypes: true },
   coverage: [
     {
       id: "chat-events",

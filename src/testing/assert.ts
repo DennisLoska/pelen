@@ -25,9 +25,9 @@ export type TraceSource = unknown;
 
 /** Optional cooldown constraints for `toHaveSetCooldown`. */
 export interface CooldownExpectation {
-  /** Cooldown reason. @default undefined (any reason) */
+  /** Cooldown reason. @default undefined — matches any reason. */
   readonly reason?: Cooldown["reason"];
-  /** Exact duration in ms (cooldown `until` minus the time it was set). @default undefined (any duration) */
+  /** Exact duration in ms (cooldown `until` minus the time it was set). @default undefined — matches any duration. */
   readonly forMs?: number;
 }
 
@@ -37,16 +37,16 @@ export interface NegatedRouteAssertions {
    * Fails when the transport-reaching route sequence matches `routes`.
    * @param routes - Route sequence that must not match.
    * @returns The positive assertions.
-   * @throws {PelenAssertionError} When the sequence matches.
-   * @throws {TypeError} On a malformed matcher.
+   * @throws {@link PelenAssertionError} When the sequence matches.
+   * @remarks Throws a `TypeError` on a malformed matcher.
    */
   toHaveAttempted(routes: readonly RouteMatcher[]): RouteAssertions;
   /**
    * Fails when `route` was skipped (for `reason`, when given).
    * @param route - Route matcher.
-   * @param reason - Skip reason. @default undefined (any reason)
+   * @param reason - Skip reason. @default undefined — matches any reason.
    * @returns The positive assertions.
-   * @throws {PelenAssertionError} When a matching skip exists.
+   * @throws {@link PelenAssertionError} When a matching skip exists.
    */
   toHaveSkipped(route: RouteMatcher, reason?: SkipReason): RouteAssertions;
   /**
@@ -54,22 +54,22 @@ export interface NegatedRouteAssertions {
    * @param route - Route matcher.
    * @param code - Error code.
    * @returns The positive assertions.
-   * @throws {PelenAssertionError} When a matching failure exists.
+   * @throws {@link PelenAssertionError} When a matching failure exists.
    */
   toHaveFailedWith(route: RouteMatcher, code: ErrorCode): RouteAssertions;
   /**
    * Fails when the call succeeded on `route`.
    * @param route - Route matcher.
    * @returns The positive assertions.
-   * @throws {PelenAssertionError} When the call succeeded there.
+   * @throws {@link PelenAssertionError} When the call succeeded there.
    */
   toHaveSucceededOn(route: RouteMatcher): RouteAssertions;
   /**
    * Fails when a matching cooldown was set.
    * @param providerOrKey - Provider id or quota-scope key.
-   * @param expected - Optional reason and exact duration. @default undefined (any cooldown)
+   * @param expected - Optional reason and exact duration. @default undefined — matches any Cooldown.
    * @returns The positive assertions.
-   * @throws {PelenAssertionError} When a matching cooldown exists, or the trace was built from an
+   * @throws {@link PelenAssertionError} When a matching cooldown exists, or the trace was built from an
    * attempt list or untraced `RoutesExhaustedError` (those carry no cooldowns).
    */
   toHaveSetCooldown(providerOrKey: string, expected?: CooldownExpectation): RouteAssertions;
@@ -85,8 +85,8 @@ export interface RouteAssertions {
    * Asserts the exact sequence of routes that reached a Transport (skips excluded; consecutive repeats of one route, i.e. retries, collapse).
    * @param routes - Expected routes in order.
    * @returns These assertions.
-   * @throws {PelenAssertionError} On mismatch.
-   * @throws {TypeError} On a malformed matcher.
+   * @throws {@link PelenAssertionError} On mismatch.
+   * @remarks Throws a `TypeError` on a malformed matcher.
    */
   toHaveAttempted(routes: readonly RouteMatcher[]): RouteAssertions;
   /**
@@ -94,16 +94,16 @@ export interface RouteAssertions {
    * @param route - Route matcher.
    * @param times - Expected non-negative integer count.
    * @returns These assertions.
-   * @throws {PelenAssertionError} On mismatch.
-   * @throws {RangeError} When `times` is not a non-negative integer.
+   * @throws {@link PelenAssertionError} On mismatch.
+   * @remarks Throws a `RangeError` when `times` is not a non-negative integer.
    */
   toHaveAttemptedTimes(route: RouteMatcher, times: number): RouteAssertions;
   /**
    * Asserts `route` was skipped, optionally for `reason`.
    * @param route - Route matcher.
-   * @param reason - Skip reason. @default undefined (any reason)
+   * @param reason - Skip reason. @default undefined — matches any reason.
    * @returns These assertions.
-   * @throws {PelenAssertionError} When no matching skip exists.
+   * @throws {@link PelenAssertionError} When no matching skip exists.
    */
   toHaveSkipped(route: RouteMatcher, reason?: SkipReason): RouteAssertions;
   /**
@@ -111,14 +111,14 @@ export interface RouteAssertions {
    * @param route - Route matcher.
    * @param code - Expected error code.
    * @returns These assertions.
-   * @throws {PelenAssertionError} When no matching failure exists.
+   * @throws {@link PelenAssertionError} When no matching failure exists.
    */
   toHaveFailedWith(route: RouteMatcher, code: ErrorCode): RouteAssertions;
   /**
    * Asserts the call succeeded on `route`.
    * @param route - Route matcher.
    * @returns These assertions.
-   * @throws {PelenAssertionError} When the call did not succeed there.
+   * @throws {@link PelenAssertionError} When the call did not succeed there.
    */
   toHaveSucceededOn(route: RouteMatcher): RouteAssertions;
   /**
@@ -126,14 +126,14 @@ export interface RouteAssertions {
    * @param providerOrKey - Provider id or quota-scope key.
    * @param expected - Optional reason and exact duration.
    * @returns These assertions.
-   * @throws {PelenAssertionError} When no matching cooldown exists, or the trace was built from an
+   * @throws {@link PelenAssertionError} When no matching cooldown exists, or the trace was built from an
    * attempt list or untraced `RoutesExhaustedError` (those carry no cooldowns).
    */
   toHaveSetCooldown(providerOrKey: string, expected?: CooldownExpectation): RouteAssertions;
   /**
    * Asserts the call failed with `routes_exhausted`.
    * @returns These assertions.
-   * @throws {PelenAssertionError} Otherwise, or when the source was a plain attempt array (it carries no call outcome).
+   * @throws {@link PelenAssertionError} Otherwise, or when the source was a plain attempt array (it carries no call outcome).
    */
   toHaveExhaustedRoutes(): RouteAssertions;
 }
@@ -305,7 +305,7 @@ function resolveTrace(source: TraceSource): ResolvedTrace {
  *
  * @param source - What to inspect (see {@link TraceSource}).
  * @returns Chainable route assertions.
- * @throws {PelenAssertionError} When no trace is known for `source`, `source` is an empty attempt
+ * @throws {@link PelenAssertionError} When no trace is known for `source`, `source` is an empty attempt
  * array, the call overlapped others, or the call is still pending (an unconsumed stream).
  * @example
  * ```ts

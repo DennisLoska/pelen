@@ -33,7 +33,35 @@ export interface SequenceCardProps extends JSX.HTMLAttributes<HTMLDivElement> {
   class?: string;
 }
 
-/** Vertical or horizontal pipeline / sequence card with 8 semantic tones and a single shared 1s live clock. */
+/**
+ * Vertical or horizontal pipeline / sequence card with 8 semantic tones and a single shared 1s live clock.
+ *
+ * @example
+ * ```tsx
+ * import { SequenceCard, type SequenceSnapshot } from "@pelen/kit/ui";
+ *
+ * const snapshot: SequenceSnapshot = {
+ *   title: "Release pipeline",
+ *   status: "running",
+ *   startedAt: Date.now() - 20_000,
+ *   groups: [
+ *     {
+ *       id: "verify",
+ *       label: "Verify",
+ *       collapsible: true,
+ *       steps: [
+ *         { id: "build", label: "Build package", tone: "ok", durationMs: 14_000, metrics: [{ label: "bundle", value: "18 KB" }] },
+ *         { id: "test", label: "Run Vitest", tone: "running", startedAt: Date.now() - 6_000 },
+ *       ],
+ *     },
+ *   ],
+ * };
+ *
+ * export function Pipeline() {
+ *   return <SequenceCard snapshot={snapshot} orientation="vertical" />;
+ * }
+ * ```
+ */
 export function SequenceCard(props: SequenceCardProps): JSX.Element {
   const [local, rest] = splitProps(props, ["snapshot", "orientation", "class"]);
   const orientation = createMemo<SequenceOrientation>(() => local.orientation ?? "vertical");

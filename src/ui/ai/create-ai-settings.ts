@@ -15,7 +15,10 @@ export type CreateAiSettingsOptions =
       endpoint: string;
       /** Custom `fetch` implementation (defaults to `globalThis.fetch`). */
       fetch?: typeof fetch;
-      /** Optional client transport; takes precedence over `endpoint` when provided. */
+      /**
+       * Optional AI Settings Client; takes precedence over `endpoint` when provided.
+       * @default undefined — requests go to `endpoint` via `fetch`.
+       */
       client?: AiSettingsClient;
       /** Not used in endpoint mode (`endpoint` wins). */
       apiBase?: undefined;
@@ -23,7 +26,10 @@ export type CreateAiSettingsOptions =
   | {
       /** Client transport implementing `get`, `save`, and `reset` for AI Settings Snapshots. */
       client: AiSettingsClient;
-      /** Optional fallback endpoint URL (unused when `client` is provided). */
+      /**
+       * Optional fallback endpoint URL (unused when `client` is provided).
+       * @default undefined — every request goes through `client`.
+       */
       endpoint?: string;
       /** Optional custom `fetch` implementation (unused when `client` is provided). */
       fetch?: typeof fetch;
@@ -33,7 +39,7 @@ export type CreateAiSettingsOptions =
   | {
       /**
        * API Base whose AI Settings endpoint (`chatEndpoints(apiBase).aiSettings`) is used.
-       * @default The nearest `PelenApiProvider` apiBase, else `"/api"`
+       * @default undefined — uses the nearest {@link PelenApiProvider} or `"/api"`.
        */
       apiBase?: string;
       /** Custom `fetch` implementation. @default globalThis.fetch */
@@ -105,13 +111,32 @@ export function getAiSettingsInternalActions(
  *
  * @param opts - {@link CreateAiSettingsOptions}; omit to use the Pelen API Context or `"/api"`.
  * @returns The reactive {@link AiSettingsController}.
- * @throws {TypeError} When the resolved API Base contains `?` or `#`.
+ * @remarks Throws a `TypeError` when the resolved API Base contains `?` or `#`.
+ * Failed requests and invalid snapshots set `error()` to `true`.
  * @example
  * ```ts
  * import { createAiSettings } from "@pelen/kit/ui";
  *
  * const settings = createAiSettings({ apiBase: "/api" }); // "/api/ai/settings"
  * void settings.refresh();
+ * ```
+ * @example
+ * ```tsx
+ * import { createAiSettings } from "@pelen/kit/ui";
+ *
+ * function ActiveModel() {
+ *   const settings = createAiSettings({ endpoint: "https://example.com/api/ai-settings" });
+ *   void settings.refresh();
+ *   const effective = () => settings.snapshot()?.effective;
+ *   return (
+ *     <p>
+ *       {effective() ? `${effective()?.provider}/${effective()?.model}` : "Loading…"}
+ *       <button onClick={() => void settings.reset()} disabled={settings.saving()}>
+ *         Reset to defaults
+ *       </button>
+ *     </p>
+ *   );
+ * }
  * ```
  */
 export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsController {

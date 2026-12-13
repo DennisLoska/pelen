@@ -31,7 +31,19 @@ function pctOf(part: number, total: number): number {
   return ratioPercent(part, total);
 }
 
-/** Memory telemetry card displaying used/cached/swap breakdown, stacked bar, GiB readouts, and sparkline. */
+/**
+ * Renders a memory telemetry card displaying used/cached/swap breakdown, stacked bar, GiB readouts, and sparkline.
+ *
+ * @example
+ * ```tsx
+ * import { RamCard, createSystemTelemetry } from "@pelen/kit/ui";
+ *
+ * function Panel() {
+ *   const telemetry = createSystemTelemetry({ endpoint: "https://example.com/api/system" });
+ *   return <RamCard telemetry={telemetry} />;
+ * }
+ * ```
+ */
 export function RamCard(props: RamCardProps): JSX.Element {
   const [local] = splitProps(props, ["telemetry", "snapshot", "history", "title", "class"]);
   const snap = createMemo(() => local.snapshot ?? local.telemetry?.snapshot());

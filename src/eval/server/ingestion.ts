@@ -5,40 +5,95 @@ import {
 } from "../index.js";
 import { EvalEngineError } from "./errors.js";
 
+/**
+ * One Eval Case produced by an Eval Ingestion Adapter, keyed by a stable `externalId` for repeatable synchronization.
+ */
 export interface EvalIngestionItem {
+  /** Stable key from the source system; re-ingesting the same key updates the existing case. */
   externalId: string;
+  /** Case input sent to the Eval Target. */
   input: EvalCaseInput;
+  /** Optional ground truth for scorers. */
   expected?: EvalCaseExpected;
+  /** Tags used to filter cases and runs. */
   tags?: readonly string[];
+  /** Free-form metadata stored on the case. */
   metadata?: Record<string, unknown>;
 }
 
+/**
+ * Context passed to {@link EvalIngestionAdapter.ingest}.
+ */
 export interface EvalIngestionContext {
+  /** Aborts the ingestion. */
   signal?: AbortSignal;
+  /** Id of the Eval Dataset being ingested into; set by {@link EvalEngine.ingest}. */
   datasetId?: string;
+  /** Free-form metadata from the caller. */
   metadata?: Record<string, unknown>;
 }
 
+/**
+ * Host-supplied mapping boundary that converts external records into Eval Cases with stable `externalId` keys.
+ *
+ * @typeParam TSource - Type of the source payload the adapter accepts.
+ * @remarks Register adapters in {@link CreateEvalEngineOptions.adapters} and run them with {@link EvalEngine.ingest}, or build one with {@link createJsonlIngestionAdapter} or {@link createRecordMapperAdapter}.
+ */
 export interface EvalIngestionAdapter<TSource = unknown> {
+  /** Adapter id passed to {@link EvalEngine.ingest}. */
   readonly id: string;
+  /** Human-readable adapter name. */
   readonly name: string;
+  /** Optional longer description shown in tooling. */
   readonly description?: string;
+  /** Converts a source payload into ingestion items; rejecting aborts the whole ingestion. */
   ingest(
     source: TSource,
     ctx?: EvalIngestionContext,
   ): Promise<readonly EvalIngestionItem[]> | readonly EvalIngestionItem[];
 }
 
+/**
+ * Options for {@link createJsonlIngestionAdapter}.
+ */
 export interface CreateJsonlIngestionAdapterOptions {
+  /**
+   * Adapter id passed to {@link EvalEngine.ingest}.
+   *
+   * @default "jsonl"
+   */
   id?: string;
+  /**
+   * Human-readable adapter name.
+   *
+   * @default "JSONL Import"
+   */
   name?: string;
+  /**
+   * Longer description shown in tooling.
+   *
+   * @default undefined — the adapter has no description.
+   */
   description?: string;
 }
 
+/**
+ * Options for {@link createRecordMapperAdapter}.
+ *
+ * @typeParam TRecord - Type of one source record.
+ */
 export interface CreateRecordMapperAdapterOptions<TRecord> {
+  /** Adapter id passed to {@link EvalEngine.ingest}. */
   id: string;
+  /** Human-readable adapter name. */
   name: string;
+  /**
+   * Longer description shown in tooling.
+   *
+   * @default undefined — the adapter has no description.
+   */
   description?: string;
+  /** Called for each record; return `null` or `undefined` to skip it. */
   mapRecord: (
     record: TRecord,
     index: number,
@@ -64,8 +119,22 @@ function isAsyncIterable<T>(value: unknown): value is AsyncIterable<T> {
 }
 
 /**
- * Ingestion adapter that parses newline-delimited JSON (JSONL) payloads into
- * deduplicated `EvalIngestionItem[]` keyed by `externalId`.
+ * Creates an Eval Ingestion Adapter that parses a JSONL string of case drafts into ingestion items.
+ *
+ * @param options - Adapter id, name and description.
+ * @returns An {@link EvalIngestionAdapter} that accepts a JSONL string.
+ * @throws {@link EvalEngineError} `ingest` rejects with code `bad_request` for a non-string or malformed payload, or `cancelled` when the signal is already aborted.
+ * @remarks Each line's `externalId` is used, falling back to its `id` and then to `jsonl-<n>`, where `n` is the record's 1-based position among parsed records (blank lines are skipped, so `n` is not the line number); duplicate keys keep the last record.
+ * @example
+ * ```ts
+ * import { createEvalEngine, createJsonlIngestionAdapter } from "@pelen/kit/eval/server";
+ *
+ * const engine = createEvalEngine({ adapters: [createJsonlIngestionAdapter()] });
+ * const dataset = await engine.createDataset({ name: "Imported" });
+ * const jsonl = '{"externalId":"t-1","input":{"prompt":"Hi"},"expected":{"text":"Hello"}}';
+ * const summary = await engine.ingest(dataset.id, "jsonl", jsonl);
+ * console.log(summary.inserted, summary.updated);
+ * ```
  */
 export function createJsonlIngestionAdapter(
   options: CreateJsonlIngestionAdapterOptions = {},
@@ -133,9 +202,36 @@ export function createJsonlIngestionAdapter(
 }
 
 /**
- * Ingestion adapter that maps arbitrary host application records into `EvalIngestionItem[]`,
- * skipping `null`/`undefined` returns and deduplicating by `externalId` (latest record wins,
- * preserving first-seen order).
+ * Creates an Eval Ingestion Adapter that maps host application records into ingestion items.
+ *
+ * @typeParam TRecord - Type of one source record.
+ * @param options - Adapter id, name, description and the `mapRecord` callback.
+ * @returns An {@link EvalIngestionAdapter} that accepts an iterable or async iterable of records.
+ * @throws {@link EvalEngineError} `ingest` rejects with code `bad_request` when a mapped item has an empty `externalId` or the source is not iterable, or `cancelled` when the signal aborts.
+ * @remarks Records are mapped sequentially. Duplicate `externalId` values keep the latest item in first-seen order.
+ * @example
+ * ```ts
+ * import { createRecordMapperAdapter } from "@pelen/kit/eval/server";
+ *
+ * interface Ticket {
+ *   id: number;
+ *   question: string;
+ *   resolution?: string;
+ * }
+ *
+ * const tickets = createRecordMapperAdapter<Ticket>({
+ *   id: "tickets",
+ *   name: "Support tickets",
+ *   mapRecord: (ticket) =>
+ *     ticket.resolution === undefined
+ *       ? null
+ *       : {
+ *           externalId: `ticket-${ticket.id}`,
+ *           input: { prompt: ticket.question },
+ *           expected: { text: ticket.resolution },
+ *         },
+ * });
+ * ```
  */
 export function createRecordMapperAdapter<TRecord>(
   options: CreateRecordMapperAdapterOptions<TRecord>,

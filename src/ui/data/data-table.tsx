@@ -44,7 +44,7 @@ export type {
 export interface DataTableProps<T> extends Omit<JSX.HTMLAttributes<HTMLDivElement>, "children"> {
   /** Row records rendered by the table. */
   rows?: readonly T[];
-  /** Optional alias for {@link rows}. */
+  /** Optional alias for {@link DataTableProps.rows}. */
   data?: readonly T[];
   /** Column definitions. */
   columns: readonly DataTableColumn<T>[];
@@ -84,7 +84,35 @@ export interface DataTableProps<T> extends Omit<JSX.HTMLAttributes<HTMLDivElemen
   class?: string;
 }
 
-/** Responsive, sortable, searchable data table built on `Table` primitives. */
+/**
+ * Responsive, sortable, searchable data table built on `Table` primitives.
+ *
+ * @example
+ * ```tsx
+ * import { DataTable, type DataTableColumn } from "@pelen/kit/ui";
+ *
+ * interface ModelRow { id: string; provider: string; latencyMs: number }
+ *
+ * const columns: DataTableColumn<ModelRow>[] = [
+ *   { key: "id", header: "Model", sortable: true },
+ *   { key: "provider", header: "Provider", sortable: true },
+ *   { key: "latencyMs", header: "Latency", align: "right", sortable: true, cell: (row) => `${row.latencyMs} ms` },
+ * ];
+ *
+ * export function ModelsTable() {
+ *   return (
+ *     <DataTable
+ *       rows={[{ id: "claude-sonnet-5-5", provider: "anthropic", latencyMs: 420 }]}
+ *       columns={columns}
+ *       getRowId={(row) => row.id}
+ *       searchable
+ *       responsive="stack"
+ *       onRowClick={(row) => console.log(row.id)}
+ *     />
+ *   );
+ * }
+ * ```
+ */
 export function DataTable<T>(props: DataTableProps<T>): JSX.Element {
   const [local, rest] = splitProps(props, [
     "rows",

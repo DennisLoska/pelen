@@ -62,7 +62,7 @@ type ChatFeatureRouterOptions<Ctx> = ChatFeatureCommonOptions & {
   engine?: undefined;
   /**
    * The Router for this feature; falls back to `createPelenServer({ router })`.
-   * @default the server's `router`
+   * @default undefined — uses the Pelen Server's Router.
    */
   router?: Router;
 } & Omit<CreateChatEngineOptions<Ctx>, "router" | "onError">;
@@ -113,12 +113,11 @@ function positiveInteger(value: unknown, name: string): void {
  * `store: memorySessionStore({ principal: (ctx) => ctx.userId })` (from `@pelen/kit/chat/server`).
  *
  * @typeParam Ctx - The principal type resolved by the Pelen Server's `authorize`.
- * @param options - Engine mode or router mode options. @default {}
+ * @param options - Engine mode or router mode options. Defaults to `{}`.
  * @returns A Pelen Feature for `createPelenServer({ chat })`.
- * @throws {TypeError} When `engine` was not created by `createChatEngine()`, or `maxBodyBytes` is
- *   not a positive integer.
- * @throws {TypeError} (at `createPelenServer`) In router mode when neither this feature nor the
- *   server has a `router`.
+ * @remarks Throws a `TypeError` if the supplied engine was not created by `createChatEngine`
+ * or `maxBodyBytes` is not a positive safe integer. In Router mode, {@link createPelenServer}
+ * throws a `TypeError` at mount time if neither the feature nor the server supplies a Router.
  *
  * @example
  * ```ts

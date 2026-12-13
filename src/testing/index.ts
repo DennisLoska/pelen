@@ -1,3 +1,9 @@
+/**
+ * Framework-free Testing Kit with Scripted Providers, a Test Clock, Route assertions and fakes for chat, evals and telemetry.
+ *
+ * @packageDocumentation
+ */
+
 // Section: Test Clock, Script Outcomes, Scripted Providers, errors
 export { TEST_EPOCH_MS, testClock } from "./clock.js";
 export type { TestClock, TestClockOptions } from "./clock.js";

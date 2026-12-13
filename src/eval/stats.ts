@@ -14,7 +14,21 @@ export type { WilsonInterval } from "./types.js";
 const WILSON_Z_95 = 1.959963984540054;
 
 /**
- * Computes the two-sided 95% Wilson score confidence interval for a binomial proportion.
+ * Computes the two-sided 95% Wilson score confidence interval for a pass rate.
+ *
+ * Unlike the normal approximation, the interval stays inside `0..1` and is meaningful for small
+ * runs and pass rates near `0` or `1`.
+ *
+ * @param passed - Number of passing cases; clamped to `0..total`.
+ * @param total - Number of evaluated cases.
+ * @returns The `lower` and `upper` bounds; `{ lower: 0, upper: 0 }` when `total` is not positive or an input is not finite.
+ * @example
+ * ```ts
+ * import { wilsonInterval95 } from "@pelen/kit/eval";
+ *
+ * const { lower, upper } = wilsonInterval95(42, 50);
+ * console.log(`pass rate 84% (95% CI ${(lower * 100).toFixed(1)}–${(upper * 100).toFixed(1)}%)`);
+ * ```
  */
 export function wilsonInterval95(passed: number, total: number): WilsonInterval {
   if (!Number.isFinite(passed) || !Number.isFinite(total) || total <= 0) {
@@ -36,7 +50,19 @@ export function wilsonInterval95(passed: number, total: number): WilsonInterval 
 }
 
 /**
- * Computes the nearest-rank percentile (`p` in `0..100`) without mutating `values`.
+ * Computes the nearest-rank percentile of a list of numbers without mutating it.
+ *
+ * @param values - Sample values; non-finite values are ignored.
+ * @param p - Percentile from `0` to `100`; values outside the range are clamped.
+ * @returns The percentile value, or `0` when there are no finite values or `p` is not finite.
+ * @example
+ * ```ts
+ * import { percentile } from "@pelen/kit/eval";
+ *
+ * const latencies = [120, 95, 310, 180, 101];
+ * percentile(latencies, 50); // 120
+ * percentile(latencies, 95); // 310
+ * ```
  */
 export function percentile(values: readonly number[], p: number): number {
   if (!Number.isFinite(p) || values.length === 0) {
@@ -70,7 +96,26 @@ interface ScorerAccumulator {
 }
 
 /**
- * Aggregates per-case evaluation results into `EvalRunMetrics`.
+ * Aggregates per-case results into the {@link EvalRunMetrics} of an Eval Run.
+ *
+ * Pass rate, mean score, latency percentiles and the Wilson interval cover evaluated cases only;
+ * tokens and cost are summed from each case output.
+ *
+ * @param results - Per-case results evaluated so far.
+ * @param scorers - Eval Scorers of the run; listed scorers appear in `byScorer` even without results.
+ * @param _passThreshold - Unused; case `status` already reflects the run pass threshold.
+ * @param totalCases - Planned case count reported as `totalCases`; never lower than `results.length`.
+ * @returns The aggregate metrics.
+ * @example
+ * ```ts
+ * import { computeRunMetrics } from "@pelen/kit/eval";
+ * import type { EvalRunDetail } from "@pelen/kit/eval";
+ *
+ * declare const detail: EvalRunDetail;
+ *
+ * const metrics = computeRunMetrics(detail.results, undefined, undefined, 120);
+ * console.log(metrics.passRate, metrics.wilson95, metrics.latencyMs.p95);
+ * ```
  */
 export function computeRunMetrics(
   results: readonly EvalCaseResult[],
@@ -194,8 +239,25 @@ export function computeRunMetrics(
 }
 
 /**
- * Computes automated-judge vs. human-review concordance metrics (agreement, Cohen's kappa,
- * precision, recall, and confusion matrix counts). Reviews with verdict `"skip"` are ignored.
+ * Computes Judge-Human Concordance between automated case outcomes and Human Review verdicts.
+ *
+ * A case counts as an automated pass when its `status` is `"passed"`. Reviews with verdict `"skip"`
+ * and reviews whose case has no result are ignored.
+ *
+ * @param results - Per-case results of the Eval Run.
+ * @param reviews - Human Reviews of the same run.
+ * @returns Agreement rate, Cohen's kappa, precision, recall and confusion counts; all zero when nothing was compared.
+ * @example
+ * ```ts
+ * import { computeConcordance, createEvalClient } from "@pelen/kit/eval";
+ *
+ * const client = createEvalClient({ baseUrl: "https://example.com/api/eval" });
+ * const detail = await client.getRun("run-1");
+ * const reviews = await client.listReviews("run-1");
+ *
+ * const { agreementRate, cohensKappa } = computeConcordance(detail.results, reviews);
+ * console.log(agreementRate, cohensKappa);
+ * ```
  */
 export function computeConcordance(
   results: readonly EvalCaseResult[],

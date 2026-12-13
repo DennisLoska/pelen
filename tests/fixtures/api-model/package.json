@@ -1,0 +1,13 @@
+{
+  "name": "@fixture/kit",
+  "version": "1.2.3",
+  "type": "module",
+  "exports": {
+    ".": { "types": "./lib/index.d.ts", "import": "./lib/index.js" },
+    "./core": { "types": "./lib/core/index.d.ts", "import": "./lib/core/index.js" },
+    "./core/styles.css": "./lib/core/styles.css",
+    "./extra": { "types": "./lib/extra/index.d.ts", "import": "./lib/extra/index.js" },
+    "./ui": { "types": "./lib/ui/index.d.ts", "solid": "./lib/ui/index.jsx", "import": "./lib/ui/index.js" },
+    "./package.json": "./package.json"
+  }
+}

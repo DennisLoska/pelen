@@ -391,20 +391,22 @@ function AssistantMessage(props: ChatMessageProps): JSX.Element {
 }
 
 /**
- * Renders a user bubble or an assistant turn with text, reasoning, activity, and errors.
- * The assistant turn uses inherited and local renderers for custom parts, tools, and media.
- *
- * @param props - Message, renderer overrides, and optional interaction handlers.
- * @returns A rendered chat turn.
+ * Renders one chat turn: a right-aligned user bubble or an assistant message with Markdown, media, reasoning, the Activity Indicator, and errors.
  *
  * @example
  * ```tsx
- * import type { UiMessage } from "@pelen/kit/chat";
  * import { ChatMessage } from "@pelen/kit/ui";
+ * import type { UiMessage } from "@pelen/kit/chat";
  *
- * function Turn(props: { message: UiMessage }) {
- *   return <ChatMessage message={props.message} renderers={{ "app.status": () => <span>Ready</span> }} />;
- * }
+ * const message: UiMessage = {
+ *   id: "m1",
+ *   role: "assistant",
+ *   parts: [{ type: "text", text: "Hello! **How** can I help?" }],
+ *   status: "done",
+ *   createdAt: Date.now(),
+ * };
+ *
+ * const view = <ChatMessage message={message} onRetry={(id) => console.log("retry", id)} />;
  * ```
  */
 export function ChatMessage(props: ChatMessageProps): JSX.Element {

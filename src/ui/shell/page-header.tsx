@@ -13,7 +13,24 @@ export interface PageHeaderProps {
   class?: string;
 }
 
-/** Page-level heading with an optional description and right-aligned actions. */
+/**
+ * Page-level heading with an optional description and right-aligned actions.
+ *
+ * @example
+ * ```tsx
+ * import { Button, PageHeader } from "@pelen/kit/ui";
+ *
+ * export function SettingsHeader() {
+ *   return (
+ *     <PageHeader
+ *       title="AI settings"
+ *       description="Choose which model answers your users."
+ *       actions={<Button size="sm">Save</Button>}
+ *     />
+ *   );
+ * }
+ * ```
+ */
 export function PageHeader(props: PageHeaderProps): JSX.Element {
   const [local] = splitProps(props, ["title", "description", "actions", "class"]);
   const description = children(() => local.description);

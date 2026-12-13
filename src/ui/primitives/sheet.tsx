@@ -37,7 +37,26 @@ export interface SheetProps {
   children?: JSX.Element;
 }
 
-/** Edge-docked drawer dialog backed by `@kobalte/core/dialog`. */
+/**
+ * Edge-docked drawer dialog backed by `@kobalte/core/dialog`.
+ *
+ * @example
+ * ```tsx
+ * import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from "@pelen/kit/ui";
+ *
+ * export function FiltersDrawer() {
+ *   return (
+ *     <Sheet>
+ *       <SheetTrigger>Open filters</SheetTrigger>
+ *       <SheetContent side="right">
+ *         <SheetTitle>Filters</SheetTitle>
+ *         <SheetClose>Done</SheetClose>
+ *       </SheetContent>
+ *     </Sheet>
+ *   );
+ * }
+ * ```
+ */
 export function Sheet(props: SheetProps): JSX.Element {
   const isModal = () => props.modal ?? true;
   return (
@@ -55,7 +74,26 @@ export interface SheetTriggerProps extends JSX.ButtonHTMLAttributes<HTMLButtonEl
   children?: JSX.Element;
 }
 
-/** Button that opens its parent {@link Sheet}. */
+/**
+ * Button that opens its parent {@link Sheet}.
+ *
+ * @example
+ * ```tsx
+ * import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from "@pelen/kit/ui";
+ *
+ * export function FiltersDrawer() {
+ *   return (
+ *     <Sheet>
+ *       <SheetTrigger>Open filters</SheetTrigger>
+ *       <SheetContent side="right">
+ *         <SheetTitle>Filters</SheetTitle>
+ *         <SheetClose>Done</SheetClose>
+ *       </SheetContent>
+ *     </Sheet>
+ *   );
+ * }
+ * ```
+ */
 export function SheetTrigger(props: SheetTriggerProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return <KobalteDialog.Trigger class={cn(local.class)} {...rest} />;
@@ -71,7 +109,26 @@ export interface SheetContentProps {
   children: JSX.Element;
 }
 
-/** Portaled overlay and edge-anchored sheet panel with an accessible close button. */
+/**
+ * Portaled overlay and edge-anchored sheet panel with an accessible close button.
+ *
+ * @example
+ * ```tsx
+ * import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from "@pelen/kit/ui";
+ *
+ * export function FiltersDrawer() {
+ *   return (
+ *     <Sheet>
+ *       <SheetTrigger>Open filters</SheetTrigger>
+ *       <SheetContent side="right">
+ *         <SheetTitle>Filters</SheetTitle>
+ *         <SheetClose>Done</SheetClose>
+ *       </SheetContent>
+ *     </Sheet>
+ *   );
+ * }
+ * ```
+ */
 export function SheetContent(props: SheetContentProps): JSX.Element {
   const isModal = useContext(SheetModalContext);
   const [local, rest] = splitProps(props, ["side", "class", "children"]);
@@ -106,7 +163,26 @@ export interface SheetTitleProps {
   children?: JSX.Element;
 }
 
-/** Accessible heading that labels the parent {@link Sheet}. */
+/**
+ * Accessible heading that labels the parent {@link Sheet}.
+ *
+ * @example
+ * ```tsx
+ * import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from "@pelen/kit/ui";
+ *
+ * export function FiltersDrawer() {
+ *   return (
+ *     <Sheet>
+ *       <SheetTrigger>Open filters</SheetTrigger>
+ *       <SheetContent side="right">
+ *         <SheetTitle>Filters</SheetTitle>
+ *         <SheetClose>Done</SheetClose>
+ *       </SheetContent>
+ *     </Sheet>
+ *   );
+ * }
+ * ```
+ */
 export function SheetTitle(props: SheetTitleProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return (
@@ -125,7 +201,26 @@ export interface SheetCloseProps extends JSX.ButtonHTMLAttributes<HTMLButtonElem
   children?: JSX.Element;
 }
 
-/** Button that closes its parent {@link Sheet}. */
+/**
+ * Button that closes its parent {@link Sheet}.
+ *
+ * @example
+ * ```tsx
+ * import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from "@pelen/kit/ui";
+ *
+ * export function FiltersDrawer() {
+ *   return (
+ *     <Sheet>
+ *       <SheetTrigger>Open filters</SheetTrigger>
+ *       <SheetContent side="right">
+ *         <SheetTitle>Filters</SheetTitle>
+ *         <SheetClose>Done</SheetClose>
+ *       </SheetContent>
+ *     </Sheet>
+ *   );
+ * }
+ * ```
+ */
 export function SheetClose(props: SheetCloseProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return <KobalteDialog.CloseButton class={cn(local.class)} {...rest} />;

@@ -1,19 +1,26 @@
+/** Scalar frontmatter value: a string, number, boolean or `null`. */
 export type PromptScalar = string | number | boolean | null;
 
+/** Frontmatter value: a scalar, a string list, or a one-level map of scalars. */
 export type PromptFrontmatterValue =
   | PromptScalar
   | string[]
   | Record<string, PromptScalar>;
 
+/** Frontmatter metadata of a Prompt Template, keyed by top-level YAML key. */
 export type PromptMeta = Record<string, PromptFrontmatterValue>;
 
 /** Parsed Markdown prompt document containing YAML frontmatter metadata and template body. */
 export interface PromptTemplate {
+  /** Parsed frontmatter; empty when the document has none. */
   readonly meta: PromptMeta;
+  /** Template body after the closing `---` fence. */
   readonly body: string;
+  /** Canonical file path, set when loaded from disk. */
   readonly sourcePath?: string;
 }
 
+/** Result of {@link parsePromptMarkdown}; same shape as {@link PromptTemplate}. */
 export type ParsedPromptMarkdown = PromptTemplate;
 
 const FORBIDDEN_KEYS = new Set(["__proto__", "prototype", "constructor"]);
@@ -168,6 +175,25 @@ function parseYamlSubset(lines: readonly string[]): PromptMeta {
 /**
  * Parses a Markdown prompt file with optional YAML frontmatter (`---` fences supporting scalars,
  * string arrays, and 1-level nested maps) into `{ meta, body }`.
+ *
+ * @param raw - Markdown source.
+ * @returns The Prompt Template; without a complete frontmatter block, `meta` is empty and `body`
+ * is the unchanged input.
+ * @remarks Dependency-free and environment-neutral, but shipped only in the server-only
+ * `@pelen/kit/ai` Entry Point. Only a safe YAML subset is parsed, and the keys
+ * `__proto__`, `prototype` and `constructor` are ignored.
+ * @example
+ * ```ts
+ * import { parsePromptMarkdown, renderPromptTemplate } from "@pelen/kit/ai";
+ *
+ * const prompt = parsePromptMarkdown(`---
+ * name: support
+ * tags: [billing, refunds]
+ * ---
+ * You help {{customer}} with billing questions.`);
+ *
+ * const system = renderPromptTemplate(prompt.body, { customer: "Ada" });
+ * ```
  */
 export function parsePromptMarkdown(raw: string): PromptTemplate {
   const normalized = raw.replace(/\r\n/g, "\n");

@@ -262,25 +262,25 @@ function attachToolResult(
 }
 
 /**
- * Converts stored user, assistant, and tool rows to client-ready messages. Uses a validated
- * display snapshot when present and reconstructs other turns from their stored rows.
+ * Converts persisted {@link StoredChatMessage} records into client-ready {@link UiMessage} values.
  *
- * @param messages Stored transcript in chronological order.
- * @returns UI messages with ordered display parts and sanitized media and attachment URLs.
+ * Reasoning, text, tool call/result status, attachments and media are preserved. Assistant
+ * messages that continue after tool results merge into the preceding assistant `UiMessage`, and
+ * each `role: "tool"` message completes the matching tool part.
+ *
+ * @param messages - Messages loaded from a {@link ChatSessionStore}, in order.
+ * @returns The `UiMessage` list for a client transcript.
+ * @remarks Pure: performs no I/O. Attachment and media URLs that fail the safe-URL checks are
+ * dropped, and tool calls without a stored result are marked `"failed"`.
  * @example
  * ```ts
  * import { storedToUiMessages } from "@pelen/kit/chat/server";
+ * import type { ChatSessionStore } from "@pelen/kit/chat/server";
  *
- * export const messages = storedToUiMessages([
- *   { id: "user-1", role: "user", content: "Show my job status", createdAt: 0 },
- *   {
- *     id: "assistant-1",
- *     role: "assistant",
- *     content: "",
- *     createdAt: 1,
- *     displayParts: [{ type: "custom", id: "job", kind: "demo.job", data: { pct: 100 } }],
- *   },
- * ]);
+ * declare const store: ChatSessionStore;
+ *
+ * const stored = await store.load(undefined, "session-id");
+ * const transcript = stored === null ? [] : storedToUiMessages(stored);
  * ```
  */
 export function storedToUiMessages(messages: readonly StoredChatMessage[]): UiMessage[] {

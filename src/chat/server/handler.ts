@@ -20,10 +20,17 @@ import type { RouterStreamAdapter } from "./router-adapter.js";
 import { createSSEResponse } from "./sse-response.js";
 import type { ChatSessionStore, OnChatTurnStart } from "./types.js";
 
+/** Request size limits enforced by {@link createChatHandler}. */
 export interface ChatHandlerLimits {
-  /** Maximum request body size in bytes. Default 1_000_000. */
+  /**
+   * Maximum request body size in bytes; larger bodies get a `413` response.
+   * @default 1000000
+   */
   maxBodyBytes?: number;
-  /** Maximum user message length in characters. Default 32_000. */
+  /**
+   * Maximum user message length in characters; longer messages get a `400` response.
+   * @default 32000
+   */
   maxMessageChars?: number;
 }
 
@@ -32,30 +39,60 @@ type MaybePromise<T> = T | Promise<T>;
 interface CreateChatHandlerEngineOptions<Ctx = undefined> {
   /** Pre-built Chat Engine created via `createChatEngine()` to share session locks across REST and tRPC. */
   engine: ChatEngine<Ctx>;
+  /** Excluded in the engine variant: configure the Router on `createChatEngine()` instead. */
   router?: undefined;
   /** Resolves the request context; return `null` to reject with 401. Defaults to `undefined` ctx. */
   authorize?: (req: Request) => MaybePromise<Ctx | null>;
-  /** HTTP body size limit; configure `maxMessageChars` on `createChatEngine()` instead. */
-  limits?: Pick<ChatHandlerLimits, "maxBodyBytes"> & { maxMessageChars?: never };
+  /**
+   * HTTP body size limit; configure `maxMessageChars` on `createChatEngine()` instead.
+   * @default undefined — request bodies are capped at 1_000_000 bytes.
+   */
+  limits?: Pick<ChatHandlerLimits, "maxBodyBytes"> & {
+    /** Not accepted with `engine`: passing it throws a `TypeError`; set it on `createChatEngine()`. */
+    maxMessageChars?: never;
+  };
+  /**
+   * SSE heartbeat comment interval in milliseconds; `0` disables heartbeats.
+   * @default 15000
+   */
   heartbeatMs?: number;
-  /** Receives the original (unsanitized) error for server-side logging. */
+  /**
+   * Called when `authorize` throws (with an `undefined` ctx) or on an unexpected handler failure.
+   *
+   * Turn setup and runtime errors go to the engine's own `onError`.
+   */
   onError?: (err: unknown, ctx: Ctx) => void;
 }
 
 interface CreateChatHandlerRouterOptions<Ctx = undefined> {
+  /** Excluded in the router variant: the handler creates its own Chat Engine. */
   engine?: undefined;
+  /** Router that serves every model turn. */
   router: Router;
-  /** Optional declarative Agent Definition supplying default system prompt, tools, guardrails, route, and maxToolSteps. */
+  /**
+   * Declarative Agent Definition supplying the default system prompt, tools, guardrails, route and `maxToolSteps`.
+   * @default undefined — no guardrails run; `system`, `tools` and `route` come from these options only.
+   */
   agent?: AgentDefinition<Ctx>;
   /** Resolves the request context; return `null` to reject with 401. Defaults to `undefined` ctx. */
   authorize?: (req: Request) => MaybePromise<Ctx | null>;
   /**
-   * Defaults to a per-handler `memorySessionStore()`. When `authorize` returns a non-string
-   * context (e.g. an object), pass an explicit `store` (such as
-   * `memorySessionStore({ principal: (ctx) => ctx.userId })`) so sessions stay isolated per user.
+   * Chat Session Store that persists sessions.
+   *
+   * When `authorize` returns a non-string context (e.g. an object), pass an explicit `store`
+   * (such as `memorySessionStore({ principal: (ctx) => ctx.userId })`) so sessions stay isolated per user.
+   * @default undefined — a per-handler `memorySessionStore()` is created.
    */
   store?: ChatSessionStore<Ctx>;
+  /**
+   * System prompt, or a function resolving it per request context.
+   * @default undefined — the agent's system prompt when `agent` is set, otherwise none.
+   */
   system?: string | ((ctx: Ctx) => MaybePromise<string | undefined>);
+  /**
+   * Tools the model may call, or a function resolving them per request context.
+   * @default undefined — the agent's tools when `agent` is set, otherwise none.
+   */
   tools?: readonly ChatToolLike<Ctx>[] | ((ctx: Ctx) => MaybePromise<readonly ChatToolLike<Ctx>[]>);
   /**
    * Synchronous hook for publishing host Custom Parts after the session event.
@@ -63,26 +100,58 @@ interface CreateChatHandlerRouterOptions<Ctx = undefined> {
    * @default undefined
    */
   onTurnStart?: OnChatTurnStart<Ctx>;
-  /** Maximum Tool Loop rounds per request. Must be a non-negative integer. Default 8. */
+  /**
+   * Maximum Tool Loop rounds per request; must be a non-negative integer.
+   * @default 8 — or `agent.maxToolSteps` when the agent sets it.
+   */
   maxToolSteps?: number;
   /** Returns a Pinned Route for this request, or nothing to use the Router's ladder. */
   route?: (ctx: Ctx) => MaybePromise<Route | null | undefined>;
+  /**
+   * Request body and message size limits.
+   * @default undefined — bodies are capped at 1_000_000 bytes and messages at 32_000 characters.
+   */
   limits?: ChatHandlerLimits;
-  /** Seam for tests and custom routing. Defaults to `defaultRouterStreamAdapter`. */
+  /** Router Stream Adapter seam for tests and custom routing; defaults to {@link defaultRouterStreamAdapter}. */
   streamAdapter?: RouterStreamAdapter;
+  /**
+   * Called to mint message ids; defaults to `crypto.randomUUID()` with a timestamp fallback.
+   *
+   * Session ids come from the Chat Session Store; configure them there (for example
+   * `memorySessionStore({ idFactory })`).
+   */
   idFactory?: () => string;
+  /**
+   * SSE heartbeat comment interval in milliseconds; `0` disables heartbeats.
+   * @default 15000
+   */
   heartbeatMs?: number;
   /** Custom mapping to client-safe errors; the result is still sanitized. */
   mapError?: (err: unknown) => SafeChatError;
-  /** Receives the original (unsanitized) error for server-side logging. */
+  /**
+   * Called with the original (unsanitized) error for server-side logging.
+   *
+   * Receives `authorize` failures (with an `undefined` ctx) and, because it is passed to the
+   * handler's own Chat Engine, turn setup and runtime errors (for example Router failures).
+   */
   onError?: (err: unknown, ctx: Ctx) => void;
+  /** Clock used for message timestamps; defaults to `Date.now`. */
   now?: () => number;
 }
 
+/**
+ * Options for {@link createChatHandler} and {@link createHonoChatRoute}.
+ *
+ * Pass either a pre-built `engine` (from {@link createChatEngine}, to share session locks with
+ * other transports) or a `router` plus Chat Engine options; the two variants are mutually exclusive.
+ *
+ * @typeParam Ctx - Request context returned by `authorize`.
+ */
 export type CreateChatHandlerOptions<Ctx = undefined> =
   | CreateChatHandlerEngineOptions<Ctx>
   | CreateChatHandlerRouterOptions<Ctx>;
 
+/** Fetch-standard Chat Handler: answers a POST `Request` with an SSE `Response` of Chat Events. */
 export type ChatHandler = (req: Request) => Promise<Response>;
 
 const DEFAULT_MAX_BODY_BYTES = 1_000_000;
@@ -220,24 +289,37 @@ function internalError(): SafeChatError {
 }
 
 /**
- * Creates a Fetch-standard Chat Handler that streams Chat Events over SSE.
+ * Creates a Fetch-standard Chat Handler that streams Chat Events over SSE from a Router with a bounded Tool Loop.
  *
- * @typeParam Ctx Request context passed to the Chat Engine.
- * @param opts Options for the handler and its Chat Engine or Router.
- * @returns A Fetch request handler for chat turns.
+ * @typeParam Ctx - Request context returned by `authorize`.
+ * @param opts - A pre-built `engine`, or a `router` plus Chat Engine options.
+ * @returns A {@link ChatHandler} for `POST` chat requests.
+ * @remarks Server-only. Throws a `TypeError` when `engine` was not created by
+ * {@link createChatEngine} or is combined with `limits.maxMessageChars`, and (router variant, via
+ * {@link createChatEngine}) a `RangeError` when the effective `maxToolSteps` is not a non-negative
+ * integer. Before streaming, the
+ * handler answers with JSON `{ error }` responses: `405` for non-POST, `401` when `authorize`
+ * returns `null`, `413` for oversized bodies, `400` for invalid requests, and the
+ * {@link ChatEngineError} status for refused turns. Once the SSE stream starts, failures are sent
+ * as sanitized `error` events instead of being thrown.
  * @example
  * ```ts
+ * import { createChatHandler, memorySessionStore } from "@pelen/kit/chat/server";
  * import type { Router } from "@pelen/kit/ai";
- * import { createChatHandler } from "@pelen/kit/chat/server";
  *
- * export function chatEndpoint(router: Router) {
- *   return createChatHandler({
- *     router,
- *     onTurnStart({ emitCustomPart }) {
- *       emitCustomPart({ type: "custom", id: "job", kind: "demo.job", data: { pct: 0 } });
- *     },
- *   });
- * }
+ * declare const router: Router;
+ * declare function userIdFrom(req: Request): Promise<string | null>;
+ *
+ * export const POST = createChatHandler<{ userId: string }>({
+ *   router,
+ *   authorize: async (req) => {
+ *     const userId = await userIdFrom(req);
+ *     return userId === null ? null : { userId };
+ *   },
+ *   store: memorySessionStore({ principal: (ctx) => ctx.userId }),
+ *   system: "You are a helpful assistant.",
+ *   limits: { maxBodyBytes: 256_000, maxMessageChars: 8_000 },
+ * });
  * ```
  */
 export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOptions<Ctx>): ChatHandler {
@@ -374,10 +456,35 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
 
 /** Minimal structural shape of a Hono context; avoids a runtime dependency on Hono. */
 export interface HonoLikeContext {
-  req: { raw: Request };
+  /** Hono request wrapper. */
+  req: {
+    /** Underlying Fetch-standard `Request`. */
+    raw: Request;
+  };
 }
 
-/** Adapts `createChatHandler` to a Hono route handler: `app.post("/api/chat", createHonoChatRoute(opts))`. */
+/**
+ * Adapts {@link createChatHandler} to a Hono route handler.
+ *
+ * @typeParam Ctx - Request context returned by `authorize`.
+ * @param opts - Same options as {@link createChatHandler}.
+ * @returns A route handler that forwards `c.req.raw` to the Chat Handler.
+ * @remarks Structural: Hono is not a dependency. Throws the same `TypeError` and `RangeError` as
+ * {@link createChatHandler}.
+ * @example
+ * ```ts
+ * import { createHonoChatRoute } from "@pelen/kit/chat/server";
+ * import type { HonoLikeContext } from "@pelen/kit/chat/server";
+ * import type { Router } from "@pelen/kit/ai";
+ *
+ * declare const router: Router;
+ * declare const app: {
+ *   post(path: string, handler: (c: HonoLikeContext) => Promise<Response>): void;
+ * };
+ *
+ * app.post("/api/chat", createHonoChatRoute({ router, system: "You are a helpful assistant." }));
+ * ```
+ */
 export function createHonoChatRoute<Ctx = undefined>(
   opts: CreateChatHandlerOptions<Ctx>,
 ): (c: HonoLikeContext) => Promise<Response> {

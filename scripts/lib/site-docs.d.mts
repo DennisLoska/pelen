@@ -1,3 +1,4 @@
+import type { ApiReferencePage } from "./api-reference.mjs";
 export interface ApiProp {
   name: string;
   type: string;
@@ -34,12 +35,14 @@ export function buildLlmsTxt(o: {
   docs: DocPage[];
   components: ComponentEntry[];
   skills: SkillDoc[];
+  apiReference?: ApiReferencePage[];
 }): string;
 export function buildLlmsFull(o: {
   docs: DocPage[];
   components: ComponentEntry[];
   api: ApiJson;
   skills: SkillDoc[];
+  apiReference?: ApiReferencePage[];
 }): string;
 export function renderComponentMarkdown(entry: ComponentEntry, api: ApiJson): string;
 export function escapeTableCell(text: string): string;
@@ -59,3 +62,5 @@ export function writeRouteHtmlFiles(options: {
   siteUrl: string;
   routes: string[];
 }): string[];
+export function apiRoutes(pages: { slug: string; aliasOf?: string }[]): string[];
+export function copyMarkdownTree(fromDir: string, toDir: string): string[];

@@ -196,6 +196,14 @@ function renderBlocks(blocks: Block[], ctx: RenderContext): JSX.Element {
  * inline code, safe images and links) as Solid JSX nodes.
  * Never uses `innerHTML`: raw HTML renders as text and only validated URLs become
  * links or images.
+ *
+ * @example
+ * ```tsx
+ * import { Markdown } from "@pelen/kit/ui";
+ *
+ * const source = "**Done.** See the [docs](https://example.com/docs).";
+ * const view = <Markdown text={source} headingOffset={1} />;
+ * ```
  */
 export function Markdown(props: MarkdownProps): JSX.Element {
   return (

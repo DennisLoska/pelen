@@ -45,6 +45,7 @@ const safeMediaUrlSchema = z
     message: "Invalid or unsafe media URL.",
   });
 
+/** Zod v4 schema for a {@link MediaPart}, rejecting unsafe media and poster URLs. */
 export const MediaPartSchema = z.object({
   type: z.literal("media"),
   id: boundedId.optional(),
@@ -188,6 +189,7 @@ const displayPartsSchema = z.array(UiMessagePartSchema).superRefine((parts, ctx)
   }
 });
 
+/** Zod v4 schema for a {@link ChatAttachmentRef}, rejecting unsafe or oversized attachment URLs. */
 export const ChatAttachmentRefSchema = z
   .object({
     id: boundedId,
@@ -209,6 +211,7 @@ export const ChatAttachmentRefSchema = z
     }
   }) satisfies z.ZodType<ChatAttachmentRef>;
 
+/** Zod v4 schema for a {@link ChatRequest} with bounded message length and at most 32 attachments. */
 export const ChatRequestSchema = z.object({
   sessionId: boundedId.optional(),
   message: z.object({
@@ -320,6 +323,7 @@ export const ChatEventSchema = z.unknown().transform((value, ctx): ChatEvent => 
   return parseWithSchema(BuiltInChatEventSchema, value, ctx);
 }) satisfies z.ZodType<ChatEvent>;
 
+/** Zod v4 schema for a {@link ChatSessionSummary}. */
 export const ChatSessionSummarySchema = z.object({
   id: boundedId,
   title: z.string().max(MAX_SHORT_TEXT_LEN),
@@ -355,6 +359,7 @@ export const StoredChatMessageSchema = z.object({
   readonly shape: Record<keyof StoredChatMessage, z.ZodType>;
 };
 
+/** Zod v4 schema for an {@link AiModelOverride} with trimmed, non-empty `provider` and `model`. */
 export const AiModelOverrideSchema = z.object({
   provider: z.string().trim().min(1).max(MAX_ID_LEN),
   model: z.string().trim().min(1).max(MAX_ID_LEN),
@@ -411,6 +416,7 @@ const AiQuickPickSchema = z.object({
   capabilities: z.array(AiCapabilityTagSchema).optional(),
 }) satisfies z.ZodType<AiQuickPick>;
 
+/** Zod v4 schema for an {@link AiSettingsSnapshot}. */
 export const AiSettingsSnapshotSchema = z.object({
   source: z.enum(["override", "defaults"]),
   effective: AiModelOverrideSchema.nullable(),

@@ -1,16 +1,32 @@
+/**
+ * Provider Rate Limits and credit balance parsed from response headers.
+ */
 export interface ProviderRateLimits {
+  /** Request limit of the current window. */
   limitRequests?: number;
+  /** Requests left in the current window. */
   remainingRequests?: number;
+  /** Raw request-window reset value: a duration such as `6m0s` or a timestamp. */
   resetRequests?: string;
+  /** Token limit of the current window. */
   limitTokens?: number;
+  /** Tokens left in the current window. */
   remainingTokens?: number;
+  /** Raw token-window reset value: a duration such as `1s` or a timestamp. */
   resetTokens?: string;
+  /** ISO timestamp of the reset that matters most, preferring an exhausted window. */
   resetAt?: string;
+  /** Remaining credits reported by the Provider. */
   remainingCredits?: number;
+  /** Remaining account balance in US dollars. */
   balanceUsd?: number;
+  /** ISO timestamp at which the headers were parsed. */
   updatedAt?: string;
 }
 
+/**
+ * Response headers accepted by {@link parseRateLimitHeaders}: a `Headers` object or a plain record.
+ */
 export type RateLimitHeadersInput =
   | Headers
   | Readonly<Record<string, string | undefined>>
@@ -213,7 +229,23 @@ function resolveResetAt(
 
 /**
  * Extracts rate-limit and credit metadata using a strict static allowlist.
- * Never reads authentication, cookie, or arbitrary headers.
+ *
+ * Never reads authentication, cookie, or arbitrary headers. Understands the OpenAI
+ * `x-ratelimit-*`, Anthropic `anthropic-ratelimit-*`, and credit/balance headers.
+ *
+ * @param headers - Response headers.
+ * @param now - Epoch milliseconds used for `updatedAt` and to resolve relative resets.
+ * @returns The parsed Provider Rate Limits, or `undefined` when no known header is present.
+ * @example
+ * ```ts
+ * import { parseRateLimitHeaders } from "@pelen/kit/ai";
+ *
+ * const response = await fetch("https://example.com/v1/chat/completions", { method: "POST" });
+ * const limits = parseRateLimitHeaders(response.headers);
+ * if (limits?.remainingRequests === 0) {
+ *   console.warn(`Rate limited until ${limits.resetAt}`);
+ * }
+ * ```
  */
 export function parseRateLimitHeaders(
   headers: RateLimitHeadersInput,

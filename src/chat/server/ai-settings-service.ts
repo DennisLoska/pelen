@@ -23,12 +23,27 @@ import type {
 
 type MaybePromise<T> = T | Promise<T>;
 
+/** Reason an {@link AiSettingsService} rejects a Model Override: a malformed value or a model outside the catalog/Allowlist. */
 export type AiSettingsErrorCode = "invalid_request" | "unknown_model";
 
+/**
+ * Error an {@link AiSettingsService} raises when a Model Override is rejected.
+ *
+ * @remarks {@link createAiSettingsHandler} turns it into a JSON `{ error }` response with
+ * {@link AiSettingsError.status}; its message is safe to show to clients.
+ */
 export class AiSettingsError extends Error {
+  /** Machine-readable rejection reason. */
   readonly code: AiSettingsErrorCode;
+  /** HTTP status a transport should answer with. */
   readonly status: number;
 
+  /**
+   * Creates the error for a rejected Model Override.
+   * @param code - Machine-readable rejection reason.
+   * @param message - Client-safe message.
+   * @param status - HTTP status for transports; defaults to `400`.
+   */
   constructor(code: AiSettingsErrorCode, message: string, status = 400) {
     super(message);
     this.name = "AiSettingsError";
@@ -37,24 +52,62 @@ export class AiSettingsError extends Error {
   }
 }
 
+/** Options for {@link buildAiSettingsSnapshot}. */
 export interface BuildAiSettingsSnapshotOptions {
+  /**
+   * Quick Picks offered in the AI Settings Snapshot.
+   * @default [] — the snapshot lists no Quick Picks.
+   */
   quickPicks?: readonly AiQuickPick[];
+  /**
+   * Default route pinned when no Model Override is active.
+   * @default undefined — the effective route is the first available provider default on the Ladder.
+   */
   defaults?: AiModelOverride;
+  /** Clock used for the snapshot's `updatedAt`; defaults to `() => new Date()`. */
   now?: () => Date;
 }
 
+/**
+ * Options for {@link createAiSettingsService}.
+ *
+ * @typeParam Ctx - Request context passed to the override callbacks.
+ */
 export interface CreateAiSettingsServiceOptions<Ctx = undefined> {
+  /** Router whose status and model catalog the snapshots describe. */
   router: Router;
+  /** Called to load the persisted Model Override for a context; when omitted, no override is ever active. */
   getOverride?: (ctx: Ctx) => MaybePromise<AiModelOverride | null>;
+  /** Called to persist a validated Model Override, or `null` to clear it; required for writes. */
   setOverride?: (ctx: Ctx, override: AiModelOverride | null) => MaybePromise<void>;
+  /**
+   * Quick Picks offered in the AI Settings Snapshot.
+   * @default [] — the snapshot lists no Quick Picks.
+   */
   quickPicks?: readonly AiQuickPick[];
+  /**
+   * Default route pinned when no Model Override is active.
+   * @default undefined — the effective route is the first available provider default on the Ladder.
+   */
   defaults?: AiModelOverride;
+  /** Clock used for the snapshot's `updatedAt`; defaults to `() => new Date()`. */
   now?: () => Date;
 }
 
+/**
+ * Transport-neutral AI Settings Service for reading AI Settings Snapshots and managing Model Overrides.
+ *
+ * @typeParam Ctx - Request context passed to the override callbacks.
+ */
 export interface AiSettingsService<Ctx = undefined> {
+  /** Resolves to the current AI Settings Snapshot for the context's Model Override. */
   get(ctx: Ctx): Promise<AiSettingsSnapshot>;
+  /**
+   * Validates and persists a Model Override, then resolves to the updated snapshot.
+   * @throws {@link AiSettingsError} Rejects with `code` `"invalid_request"` for a malformed override or `"unknown_model"` when the model is not allowed by the Router catalog.
+   */
   setOverride(ctx: Ctx, override: AiModelOverride): Promise<AiSettingsSnapshot>;
+  /** Clears the Model Override and resolves to the snapshot computed from the defaults. */
   resetOverride(ctx: Ctx): Promise<AiSettingsSnapshot>;
 }
 
@@ -335,8 +388,28 @@ function assembleAiSettingsSnapshot(
 }
 
 /**
- * Builds a sanitized, serializable AI Settings Snapshot from a `pelen/ai` Router and optional
- * active Model Override. Router objects are never spread so credentials cannot leak.
+ * Builds a sanitized, serializable AI Settings Snapshot from a Router and an optional active Model Override.
+ *
+ * Router objects are never spread into the snapshot, so credentials cannot leak.
+ *
+ * @param router - Router whose status and model catalog are described.
+ * @param override - Active Model Override, or `null` to use the defaults and the Ladder.
+ * @param opts - Quick Picks, default route and clock.
+ * @returns Resolves to the AI Settings Snapshot.
+ * @remarks Server-only. When the pinned route (override or `defaults`) is unconfigured, on
+ * Cooldown or missing from the catalog, `effective` is `null` rather than falling back to the Ladder.
+ * @example
+ * ```ts
+ * import { buildAiSettingsSnapshot } from "@pelen/kit/chat/server";
+ * import type { Router } from "@pelen/kit/ai";
+ *
+ * declare const router: Router;
+ *
+ * const snapshot = await buildAiSettingsSnapshot(router, null, {
+ *   quickPicks: [{ id: "fast", label: "Fast", provider: "openai", model: "gpt-6-luna" }],
+ * });
+ * console.log(snapshot.effective, snapshot.providers.length);
+ * ```
  */
 export async function buildAiSettingsSnapshot(
   router: Router,
@@ -348,8 +421,34 @@ export async function buildAiSettingsSnapshot(
 }
 
 /**
- * Creates a transport-neutral AI Settings service exposing `get`, `setOverride`, and
- * `resetOverride` over caller-provided override persistence callbacks.
+ * Creates a transport-neutral AI Settings Service over caller-provided Model Override persistence callbacks.
+ *
+ * @typeParam Ctx - Request context passed to the override callbacks.
+ * @param opts - Router, override callbacks, Quick Picks and defaults.
+ * @returns An {@link AiSettingsService}.
+ * @remarks Server-only. `setOverride` and `resetOverride` reject with a plain `Error` when the
+ * `setOverride` callback is not configured. Overrides are validated against the Router's model
+ * catalog before they are persisted.
+ * @example
+ * ```ts
+ * import { createAiSettingsService } from "@pelen/kit/chat/server";
+ * import type { Router } from "@pelen/kit/ai";
+ * import type { AiModelOverride } from "@pelen/kit/chat";
+ *
+ * declare const router: Router;
+ * const overrides = new Map<string, AiModelOverride>();
+ *
+ * const settings = createAiSettingsService<{ userId: string }>({
+ *   router,
+ *   getOverride: (ctx) => overrides.get(ctx.userId) ?? null,
+ *   setOverride: (ctx, override) => {
+ *     if (override === null) overrides.delete(ctx.userId);
+ *     else overrides.set(ctx.userId, override);
+ *   },
+ * });
+ *
+ * const snapshot = await settings.setOverride({ userId: "user-1" }, { provider: "openai", model: "gpt-6.2-sol" });
+ * ```
  */
 export function createAiSettingsService<Ctx = undefined>(
   opts: CreateAiSettingsServiceOptions<Ctx>,

@@ -6,6 +6,28 @@ import { MAX_HIGHLIGHT_CHARS, type CodeToken, type SyntaxTokenType } from "./typ
 
 export { MAX_HIGHLIGHT_CHARS, type CodeToken, type SyntaxTokenType };
 
+/**
+ * Splits source code into {@link CodeToken} values for lightweight syntax highlighting.
+ *
+ * Supports TypeScript, TSX, JavaScript, JSX, JSON, Bash, CSS, HTML, Python, SQL, YAML, Markdown,
+ * diff, Go and Rust plus common aliases (`typescript`, `sh`, `yml`, `md`, `patch`, …).
+ *
+ * @param code - Source code to tokenize.
+ * @param lang - Fence language or alias, case-insensitive; unknown or missing languages yield one plain token.
+ * @returns Tokens whose `value`s concatenate back to `code`; `[]` for empty input.
+ * @remarks
+ * Pure, isomorphic and dependency-free. Inputs longer than {@link MAX_HIGHLIGHT_CHARS} are
+ * returned as a single plain token.
+ * @example
+ * ```ts
+ * import { tokenizeCode } from "@pelen/kit/chat";
+ *
+ * for (const token of tokenizeCode("const answer = 42;", "ts")) {
+ *   const color = token.type === "plain" ? "var(--syn-fg)" : `var(--syn-${token.type})`;
+ *   console.log(JSON.stringify(token.value), color);
+ * }
+ * ```
+ */
 export function tokenizeCode(code: string, lang?: string): CodeToken[] {
   if (code.length === 0) {
     return [];

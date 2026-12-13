@@ -47,14 +47,15 @@ export interface SystemFeatureOptions {
  * `GET {basePath}/system` (one System Snapshot as JSON) and `GET {basePath}/system/stream` (snapshots
  * over SSE every `intervalMs`, with the server's `heartbeatMs` keep-alive). Both routes sit behind
  * the server's `authorize`; sampler errors are reported to the server `onError` with
- * `feature: "system"` and answered with a sanitized 500.
+ * `feature: "system"`. A failed snapshot request receives a sanitized 500. The stream
+ * skips failed samples and continues sampling.
  *
  * Native telemetry requires Node, Bun or Deno. On edge runtimes, supply a Web-standard probe.
  *
  * @typeParam Ctx - The principal type resolved by the Pelen Server's `authorize`.
  * @param options - The System Sampler and stream interval.
  * @returns A Pelen Feature for `createPelenServer({ system })`.
- * @throws {TypeError} When `options.sampler` has no `sample` function.
+ * @remarks Throws a `TypeError` if `sampler` is missing or has no `sample` function.
  *
  * @example
  * ```ts

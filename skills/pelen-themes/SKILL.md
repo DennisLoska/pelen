@@ -11,6 +11,8 @@ description: Use when configuring themes, Semantic Tokens, Chart Tokens, Syntax 
 
 Use this skill when styling an app with `pelen` Semantic Tokens, adding dark/light/system theme switching across all 18 themes, preventing first-paint theme flashes, coloring charts with `--chart-0` through `--chart-7`, or highlighting code with `--syn-*` tokens.
 
+API reference: `https://pelen.dev/docs/api/themes.md`.
+
 ## Install
 
 `@pelen/kit/themes` has zero external runtime dependencies and works with SolidJS, React, vanilla HTML, or any Tailwind v4 setup:

@@ -6,8 +6,14 @@ import type { StoredChatMessage, StoredToolCall } from "../stored-types.js";
 export type { StoredChatMessage, StoredToolCall };
 
 /**
- * Database-agnostic persistence seam for Chat Sessions. Every operation is scoped by the
- * request context (`ctx`), so implementations can isolate sessions per principal.
+ * Database-agnostic persistence seam for Chat Sessions.
+ *
+ * Every operation is scoped by the request context (`ctx`), so implementations can isolate
+ * sessions per principal. {@link memorySessionStore} is the built-in implementation; back
+ * this interface with any database to persist sessions across restarts.
+ *
+ * @typeParam Ctx - Request context passed through from the Chat Handler or Chat Engine.
+ * @see {@link memorySessionStore}
  */
 export interface ChatSessionStore<Ctx = undefined> {
   /**
@@ -19,10 +25,17 @@ export interface ChatSessionStore<Ctx = undefined> {
   create(ctx: Ctx, init?: { title?: string }): Promise<{ id: string }>;
   /** Returns the session's messages, or `null` when it does not exist for this principal. */
   load(ctx: Ctx, id: string): Promise<StoredChatMessage[] | null>;
-  /** Appends messages in order. Throws `ChatSessionNotFoundError` for unknown/foreign sessions. */
+  /**
+   * Appends messages in order.
+   * @throws {@link ChatSessionNotFoundError} Rejects when the session is unknown or owned by another principal.
+   */
   append(ctx: Ctx, id: string, messages: readonly StoredChatMessage[]): Promise<void>;
-  /** Keeps only the first `keepCount` messages. Throws `ChatSessionNotFoundError` for unknown/foreign sessions. */
+  /**
+   * Keeps only the first `keepCount` messages.
+   * @throws {@link ChatSessionNotFoundError} Rejects when the session is unknown or owned by another principal.
+   */
   truncate(ctx: Ctx, id: string, keepCount: number): Promise<void>;
+  /** Lists this principal's session summaries, most recently updated first. */
   list(ctx: Ctx): Promise<ChatSessionSummary[]>;
   /** Deletes the session for this principal. Returns `true` if deleted, `false` if unknown or foreign. */
   delete(ctx: Ctx, id: string): Promise<boolean>;
@@ -30,7 +43,9 @@ export interface ChatSessionStore<Ctx = undefined> {
 
 /** The model-facing description of a tool. */
 export interface ChatToolDefinition {
+  /** Unique tool name the model uses to request the tool. */
   name: string;
+  /** Model-facing explanation of what the tool does and when to call it. */
   description?: string;
   /** JSON Schema describing the tool arguments. */
   parameters: JsonSchema;
@@ -74,9 +89,17 @@ export interface ChatTurnContext<Ctx = unknown> {
  */
 export type OnChatTurnStart<Ctx = unknown> = (turn: ChatTurnContext<Ctx>) => void | (() => void);
 
+/**
+ * Per-call context passed to {@link ChatTool.execute}.
+ *
+ * @typeParam Ctx - Request context of the current chat turn.
+ */
 export interface ChatToolExecuteOptions<Ctx> {
+  /** Request context of the turn that requested the tool. */
   ctx: Ctx;
+  /** Aborted when the client disconnects or the turn is cancelled. */
   signal: AbortSignal;
+  /** Id of the tool call being executed. */
   toolCallId: string;
   /**
    * Execution-scoped emitter for publishing live {@link CustomPart} updates while this
@@ -88,8 +111,13 @@ export interface ChatToolExecuteOptions<Ctx> {
   readonly emitCustomPart?: EmitCustomPart;
 }
 
-/** A server-side tool the Tool Loop may execute on behalf of the model. */
+/**
+ * A server-side tool the Tool Loop may execute on behalf of the model.
+ *
+ * @typeParam Ctx - Request context passed to {@link ChatTool.execute}.
+ */
 export interface ChatTool<Ctx = undefined> extends ChatToolDefinition {
+  /** Runs the tool with the model's arguments and returns (or resolves to) its result. */
   execute(args: unknown, options: ChatToolExecuteOptions<Ctx>): unknown;
   /** Produces the short client-visible summary of a successful result. */
   summarize?(result: unknown): string;
@@ -97,7 +125,14 @@ export interface ChatTool<Ctx = undefined> extends ChatToolDefinition {
   resolveActivityLabel?(args: unknown): string | undefined;
 }
 
+/**
+ * Error a {@link ChatSessionStore} raises when a session is unknown or owned by another principal.
+ *
+ * @remarks The Chat Engine treats it as a deleted session; custom stores throw it from
+ * {@link ChatSessionStore.append} and {@link ChatSessionStore.truncate}.
+ */
 export class ChatSessionNotFoundError extends Error {
+  /** Creates the error with the fixed message `"Chat session not found."`. */
   constructor() {
     super("Chat session not found.");
     this.name = "ChatSessionNotFoundError";

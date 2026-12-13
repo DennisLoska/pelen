@@ -8,8 +8,18 @@ import {
   type PelenTrpcInstance,
 } from "../trpc.js";
 
+/**
+ * Options for {@link createAiSettingsTrpcRouter}.
+ *
+ * @typeParam Ctx - AI Settings Service context type, or `undefined` for a context-free service.
+ */
 export interface CreateAiSettingsTrpcRouterOptions<Ctx extends object | undefined = undefined> {
+  /** AI Settings Service serving the procedures. */
   service: AiSettingsService<Ctx>;
+  /**
+   * Shared root instance from {@link createPelenTrpc}.
+   * @default undefined — a new instance is created.
+   */
   trpc?: PelenTrpcInstance<PelenTrpcContext<Ctx>>;
 }
 
@@ -48,8 +58,35 @@ function mapAiSettingsError(err: unknown): TRPCError {
 }
 
 /**
- * Creates a tRPC v11 router exposing `get`, `setOverride`, and `resetOverride` backed by
- * `AiSettingsService`, mapping service errors to safe `TRPCError` codes.
+ * Creates an AI Settings RPC Router exposing `get`, `setOverride` and `resetOverride`, each
+ * resolving to the {@link AiSettingsSnapshot}.
+ *
+ * @typeParam Ctx - AI Settings Service context type.
+ * @param opts - AI Settings Service and optional shared root instance.
+ * @returns The AI Settings RPC Router, to mount as `aiSettings` in {@link createPelenRouter}.
+ * @remarks Server-only. Requires the Optional Peers `@trpc/server` and `zod`. `setOverride` input
+ * is validated with {@link AiModelOverrideSchema}. Service errors fail the procedure with a safe
+ * tRPC error: an {@link AiSettingsError} or invalid request becomes `BAD_REQUEST`, an unavailable
+ * service `SERVICE_UNAVAILABLE`, read-only overrides `FORBIDDEN`, anything else
+ * `INTERNAL_SERVER_ERROR`.
+ * @example
+ * ```ts
+ * import { anthropic, pelen } from "@pelen/kit/ai";
+ * import type { AiModelOverride } from "@pelen/kit/chat";
+ * import { createAiSettingsService } from "@pelen/kit/chat/server";
+ * import { createAiSettingsTrpcRouter } from "@pelen/kit/rpc/server";
+ *
+ * let saved: AiModelOverride | null = null;
+ * const service = createAiSettingsService({
+ *   router: pelen().use(anthropic({ defaultModel: "claude-sonnet-5-5" })).build(),
+ *   getOverride: () => saved,
+ *   setOverride: (_ctx, override) => {
+ *     saved = override;
+ *   },
+ * });
+ *
+ * export const aiSettingsRouter = createAiSettingsTrpcRouter({ service });
+ * ```
  */
 export function createAiSettingsTrpcRouter<Ctx extends object | undefined = undefined>(
   opts: CreateAiSettingsTrpcRouterOptions<Ctx>,
@@ -85,6 +122,11 @@ export function createAiSettingsTrpcRouter<Ctx extends object | undefined = unde
   });
 }
 
+/**
+ * AI Settings RPC Router returned by {@link createAiSettingsTrpcRouter}.
+ *
+ * @typeParam Ctx - AI Settings Service context type.
+ */
 export type AiSettingsTrpcRouter<Ctx extends object | undefined = undefined> = ReturnType<
   typeof createAiSettingsTrpcRouter<Ctx>
 >;

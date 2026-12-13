@@ -91,7 +91,7 @@ describe("release and documentation workflows", () => {
       "npm run lint",
       "npm run build",
       "npm run build:check-themes",
-      "npm run docs:check -- --format github",
+      "npm run docs:check -- --format github && npm run docs:coverage -- --strict",
       "npm run test:coverage",
       "npm run verify:package -- --runtimes=edge --require-runtimes",
       "npm run site:build",
@@ -112,14 +112,17 @@ describe("release and documentation workflows", () => {
     ).toBe(true);
 
     const nodeSteps = ci.jobs?.node?.steps ?? [];
-    const docsCommand = "npm run docs:check -- --format github";
+    const docsCommand = "npm run docs:check -- --format github && npm run docs:coverage -- --strict";
     const docsStep = nodeSteps.find((step) => step.run?.trim() === docsCommand);
-    expect(docsStep, "expected a Check docs/code sync step in ci.yml").toBeDefined();
-    expect(docsStep?.name).toBe("Check docs/code sync");
+    expect(docsStep, "expected one chained docs:check + docs:coverage step in ci.yml").toBeDefined();
     expect(docsStep?.if).toBe("matrix.node-version == 24");
     const runIdx = (cmd: string) => nodeSteps.findIndex((step) => step.run?.trim() === cmd);
     expect(runIdx(docsCommand)).toBeGreaterThan(runIdx("npm run build:check-themes"));
     expect(runIdx(docsCommand)).toBeLessThan(runIdx("npm run test:coverage"));
+    expect(
+      nodeSteps.filter((step) => step.run?.trim() === "npm run docs:coverage -- --strict"),
+      "expected no standalone docs:coverage step: it is chained into the docs:check step",
+    ).toEqual([]);
 
     expect(
       ci.defaults?.run?.["working-directory"],

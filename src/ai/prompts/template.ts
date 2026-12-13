@@ -1,11 +1,21 @@
 import { parsePromptTemplateAst, type TemplateNode } from "./template-parser.js";
 
+/** Options for {@link renderPromptTemplate}. */
 export interface RenderPromptTemplateOptions {
-  /** Named partial templates referenced via `{{> name}}`. */
+  /**
+   * Named partial templates referenced via `{{> name}}`.
+   * @default undefined — no partials; references render empty, or throw in strict mode.
+   */
   partials?: Readonly<Record<string, string>>;
-  /** When `true`, missing variables or partials throw an Error instead of rendering empty. */
+  /**
+   * When `true`, missing variables or partials throw an Error instead of rendering empty.
+   * @default false
+   */
   strict?: boolean;
-  /** Maximum partial nesting depth. Default 8. */
+  /**
+   * Maximum partial nesting depth.
+   * @default 8
+   */
   maxPartialDepth?: number;
 }
 
@@ -196,6 +206,29 @@ function evaluateNodes(
  * Safely renders a prompt template via a recursive-descent AST evaluator with zero `eval` /
  * `new Function`, strict `Object.hasOwn` lookups rejecting prototype segments, and bounded partial
  * recursion with cycle detection.
+ *
+ * Supports `{{path.to.value}}`, `{{#if path}}…{{else}}…{{/if}}`, `{{#each list}}…{{/each}}` (with
+ * `{{this}}` and the zero-based `@index` variable) and `{{> partial}}`. Objects render as JSON;
+ * `null` and `undefined` render empty.
+ *
+ * @param template - Template source, usually a {@link PromptTemplate.body}.
+ * @param vars - Variables available to the template.
+ * @param opts - Partials, strict mode and partial depth.
+ * @returns The rendered text.
+ * @remarks The code is environment-neutral, but it ships only in the server-only `@pelen/kit/ai`
+ * Entry Point. Throws a `SyntaxError` for malformed tags or unclosed blocks, and a plain
+ * `Error` for partial cycles, exceeding `maxPartialDepth`, or missing variables and partials in
+ * strict mode.
+ * @example
+ * ```ts
+ * import { renderPromptTemplate } from "@pelen/kit/ai";
+ *
+ * const text = renderPromptTemplate(
+ *   "{{> header}}\n{{#each tasks}}- {{title}}\n{{/each}}",
+ *   { user: "Ada", tasks: [{ title: "Ship docs" }, { title: "Cut release" }] },
+ *   { partials: { header: "Tasks for {{user}}:" }, strict: true },
+ * );
+ * ```
  */
 export function renderPromptTemplate(
   template: string,

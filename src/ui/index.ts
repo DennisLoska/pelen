@@ -1,3 +1,13 @@
+/**
+ * SolidJS UI kit: accessible UI Primitives, the App Shell, Theme Switcher, Icon Catalog, chat, AI Settings, system telemetry, evaluation, data and media components.
+ *
+ * Components are built on `solid-js` 1.9 and `@kobalte/core`, and style themselves with Tailwind v4 utilities over Semantic Tokens.
+ * Install the Optional Peers `solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge` and `class-variance-authority`, then import
+ * `@pelen/kit/themes/tailwind.css` followed by `@pelen/kit/ui/tailwind.css` in your Tailwind entry stylesheet.
+ *
+ * @packageDocumentation
+ */
+
 export { cn, type ClassValue } from "./cn.js";
 export {
   PelenApiProvider,

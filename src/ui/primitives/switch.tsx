@@ -18,7 +18,20 @@ export interface SwitchProps {
   class?: string;
 }
 
-/** Accessible binary toggle backed by `@kobalte/core/switch`. */
+/**
+ * Accessible binary toggle backed by `@kobalte/core/switch`.
+ *
+ * @example
+ * ```tsx
+ * import { createSignal } from "solid-js";
+ * import { Switch } from "@pelen/kit/ui";
+ *
+ * export function StreamingToggle() {
+ *   const [enabled, setEnabled] = createSignal(true);
+ *   return <Switch label="Stream responses" checked={enabled()} onChange={setEnabled} />;
+ * }
+ * ```
+ */
 export function Switch(props: SwitchProps): JSX.Element {
   return (
     <KobalteSwitch

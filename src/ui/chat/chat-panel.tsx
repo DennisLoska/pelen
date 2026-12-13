@@ -51,17 +51,22 @@ const VARIANT_CLASSES: Record<NonNullable<ChatPanelProps["variant"]>, string> = 
 /**
  * Complete chat surface wiring a {@link PelenChat} to a {@link ChatThread} and a
  * {@link ChatComposer}, with optional header, notice slot, empty state and suggestions.
- * The thread inherits this panel's part renderers and routes text follow-ups through the panel.
- *
- * @param props - Chat controller, layout slots, and optional renderer and submit handlers.
- * @returns A chat panel, page, or drawer surface.
  *
  * @example
  * ```tsx
- * import { ChatPanel, type PelenChat } from "@pelen/kit/ui";
+ * import { ChatPanel, createPelenChat } from "@pelen/kit/ui";
+ * import { sseTransport } from "@pelen/kit/chat";
  *
- * function Assistant(props: { chat: PelenChat }) {
- *   return <ChatPanel chat={props.chat} renderers={{ "app.status": () => <span>Ready</span> }} />;
+ * export function Assistant() {
+ *   const chat = createPelenChat({ transport: sseTransport({ url: "https://example.com/api/chat" }) });
+ *   return (
+ *     <ChatPanel
+ *       chat={chat}
+ *       title="Assistant"
+ *       suggestions={["What can you do?"]}
+ *       composer={{ placeholder: "Ask the assistant…" }}
+ *     />
+ *   );
  * }
  * ```
  */

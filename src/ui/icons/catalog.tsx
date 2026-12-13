@@ -18,7 +18,7 @@ export type IconCategory =
   | "status"
   | "code";
 
-/** Catalog metadata entry describing one geometric icon in `pelen/ui`. */
+/** Catalog metadata entry describing one geometric icon in `@pelen/kit/ui`. */
 export interface IconMeta {
   /** Exported component name (e.g. `"IconCpu"`). */
   name: string;
@@ -37,7 +37,7 @@ const icon = (
   component: Component<IconProps>,
 ): IconMeta => ({ name, category, tags, component });
 
-/** Complete catalog of all 68 original geometric icons shipped by `pelen/ui`. */
+/** Complete catalog of all 68 original geometric icons shipped by `@pelen/kit/ui`. */
 export const ICON_CATALOG: readonly IconMeta[] = [
   // Navigation (12)
   icon("IconMenu", "navigation", ["menu", "hamburger", "navigation", "sidebar", "bars"], nav.IconMenu),

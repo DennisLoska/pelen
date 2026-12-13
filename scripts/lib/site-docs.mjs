@@ -5,7 +5,8 @@
 //   - buildLlmsTxt / buildLlmsFull / renderComponentMarkdown: LLM-friendly Markdown output.
 //   - buildCloudflareHeaders / buildRobotsTxt / buildSitemapXml / rewriteRouteHtml: Cloudflare Pages & SEO output.
 //   - routeHtmlFile / writeRouteHtmlFiles: flat `<route>.html` emission for Cloudflare Pages.
-import { mkdirSync, writeFileSync } from "node:fs";
+//   - apiRoutes / copyMarkdownTree: API Reference routes and recursive raw Markdown publishing.
+import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve, sep } from "node:path";
 import ts from "typescript";
 
@@ -14,6 +15,7 @@ import ts from "typescript";
 /** @typedef {import("./site-docs.d.mts").ComponentEntry} ComponentEntry */
 /** @typedef {import("./site-docs.d.mts").DocPage} DocPage */
 /** @typedef {import("./site-docs.d.mts").SkillDoc} SkillDoc */
+/** @typedef {import("./api-reference.d.mts").ApiReferencePage} ApiReferencePage */
 
 export const LLMS_SEPARATOR = "\n\n---\n\n";
 
@@ -173,10 +175,11 @@ function oneLine(text) {
 
 /**
  * Builds the concise `/llms.txt` index (https://llmstxt.org).
- * @param {{ baseUrl: string; docs: DocPage[]; components: ComponentEntry[]; skills: SkillDoc[] }} options
+ * @param {{ baseUrl: string; docs: DocPage[]; components: ComponentEntry[]; skills: SkillDoc[]; apiReference?: ApiReferencePage[] }} options
  * @returns {string}
  */
-export function buildLlmsTxt({ baseUrl, docs, components, skills }) {
+export function buildLlmsTxt({ baseUrl, docs, components, skills, apiReference }) {
+  const apiPages = (apiReference ?? []).filter((page) => !page.aliasOf);
   const lines = [
     "# pelen",
     "",
@@ -198,6 +201,18 @@ export function buildLlmsTxt({ baseUrl, docs, components, skills }) {
         `- [${component.name}](${joinUrl(baseUrl, `docs/components/${component.slug}.md`)}): ${oneLine(component.description)}`,
     ),
     "",
+    ...(apiPages.length > 0
+      ? [
+          "## API reference",
+          "",
+          `- [Overview](${joinUrl(baseUrl, "docs/api/index.md")}): every Entry Point with its summary`,
+          ...apiPages.map((page) => {
+            const summary = oneLine(page.summary);
+            return `- [${page.specifier}](${joinUrl(baseUrl, `docs/api/${page.slug}.md`)})${summary ? `: ${summary}` : ""}`;
+          }),
+          "",
+        ]
+      : []),
     "## Skills",
     "",
     ...skills.map(
@@ -207,7 +222,7 @@ export function buildLlmsTxt({ baseUrl, docs, components, skills }) {
     "## Optional",
     "",
     `- [All skills bundle](${joinUrl(baseUrl, "skills/pelen-skills.md")}): every pelen agent skill in one Markdown file`,
-    `- [Full documentation](${joinUrl(baseUrl, "llms-full.txt")}): every docs page, component page, and skill`,
+    `- [Full documentation](${joinUrl(baseUrl, "llms-full.txt")}): every docs page, component page, API reference page, and skill`,
     "",
   ];
   return lines.join("\n");
@@ -215,13 +230,14 @@ export function buildLlmsTxt({ baseUrl, docs, components, skills }) {
 
 /**
  * Builds the single-file `/llms-full.txt` dump.
- * @param {{ docs: DocPage[]; components: ComponentEntry[]; api: ApiJson; skills: SkillDoc[] }} options
+ * @param {{ docs: DocPage[]; components: ComponentEntry[]; api: ApiJson; skills: SkillDoc[]; apiReference?: ApiReferencePage[] }} options
  * @returns {string}
  */
-export function buildLlmsFull({ docs, components, api, skills }) {
+export function buildLlmsFull({ docs, components, api, skills, apiReference }) {
   const sections = [
     ...docs.map((doc) => doc.markdown.trim()),
     ...components.map((component) => renderComponentMarkdown(component, api).trim()),
+    ...(apiReference ?? []).filter((page) => !page.aliasOf).map((page) => page.markdown.trim()),
     ...skills.map((skill) => skill.content.trim()),
   ];
   return `${sections.join(LLMS_SEPARATOR)}\n`;
@@ -523,4 +539,41 @@ export function writeRouteHtmlFiles({ distDir, baseHtml, siteUrl, routes }) {
   }
   write("404.html", rewriteRouteHtml(baseHtml, { noindex: true }));
   return written;
+}
+
+/**
+ * Site routes of the API Reference: the `/api` overview plus one route per non-alias page.
+ * @param {{ slug: string; aliasOf?: string }[]} pages
+ * @returns {string[]}
+ */
+export function apiRoutes(pages) {
+  return ["/api", ...pages.filter((page) => !page.aliasOf).map((page) => `/api/${page.slug}`)];
+}
+
+/**
+ * Recursively copies every `*.md` file under `fromDir` into `toDir`, creating directories as needed.
+ * @param {string} fromDir
+ * @param {string} toDir
+ * @returns {string[]} copied files relative to `toDir` (POSIX separators); `[]` when `fromDir` is missing
+ */
+export function copyMarkdownTree(fromDir, toDir) {
+  if (!existsSync(fromDir)) return [];
+  /** @type {string[]} */
+  const copied = [];
+  /** @param {string} rel */
+  const walk = (rel) => {
+    for (const dirent of readdirSync(resolve(fromDir, rel), { withFileTypes: true })) {
+      const childRel = rel ? `${rel}/${dirent.name}` : dirent.name;
+      if (dirent.isDirectory()) {
+        walk(childRel);
+      } else if (dirent.isFile() && dirent.name.endsWith(".md")) {
+        const target = resolve(toDir, childRel);
+        mkdirSync(dirname(target), { recursive: true });
+        copyFileSync(resolve(fromDir, childRel), target);
+        copied.push(childRel);
+      }
+    }
+  };
+  walk("");
+  return copied;
 }

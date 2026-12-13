@@ -11,33 +11,35 @@ export { buildAiSettingsSnapshot, type BuildAiSettingsSnapshotOptions };
 
 type MaybePromise<T> = T | Promise<T>;
 
+/**
+ * Options for {@link createAiSettingsHandler}.
+ *
+ * @typeParam Ctx - Request context returned by `authorize`.
+ */
 export interface CreateAiSettingsHandlerOptions<Ctx = undefined> {
+  /** Router whose status and model catalog the snapshots describe. */
   router: Router;
   /**
    * Resolves the request context; return `null` to reject with 401.
    *
-   * @default undefined (every request is authorized with an `undefined` ctx)
+   * @default undefined — every request is authorized with an `undefined` context.
    */
   authorize?: (req: Request) => MaybePromise<Ctx | null>;
+  /** Called to load the persisted Model Override for a context. */
   getOverride: (ctx: Ctx) => MaybePromise<AiModelOverride | null>;
+  /** Called to persist a validated Model Override, or `null` to clear it. */
   setOverride: (ctx: Ctx, override: AiModelOverride | null) => MaybePromise<void>;
   /**
-   * Quick Picks included verbatim in every snapshot.
-   *
-   * @default [] (no Quick Picks)
+   * Quick Picks offered in the AI Settings Snapshot.
+   * @default [] — the snapshot lists no Quick Picks.
    */
   quickPicks?: readonly AiQuickPick[];
   /**
-   * Model route used when no Model Override is stored.
-   *
-   * @default undefined (the effective route falls back to the defaultModel of the first Ladder provider that is configured, not cooling down, and has that model allowed in the catalog)
+   * Default route pinned when no Model Override is active.
+   * @default undefined — the effective route is the first available provider default on the Ladder.
    */
   defaults?: AiModelOverride;
-  /**
-   * Clock used for the snapshot `updatedAt` timestamp.
-   *
-   * @default () => new Date()
-   */
+  /** Clock used for the snapshot's `updatedAt`; defaults to `() => new Date()`. */
   now?: () => Date;
   /**
    * Receives the original (unsanitized) error for server-side logging. `AiSettingsError`
@@ -52,6 +54,7 @@ export interface CreateAiSettingsHandlerOptions<Ctx = undefined> {
   onError?: (err: unknown, ctx: Ctx) => void;
 }
 
+/** Fetch-standard AI Settings handler: answers `GET`, `PUT` and `DELETE` with JSON AI Settings Snapshots. */
 export type AiSettingsHandler = (req: Request) => Promise<Response>;
 
 const MAX_BODY_BYTES = 16_384;
@@ -133,32 +136,36 @@ async function readBody(req: Request, maxBytes: number): Promise<string | typeof
 }
 
 /**
- * Creates a Fetch-standard AI Settings handler supporting `GET`, `PUT`, and `DELETE` over
- * caller-provided `getOverride` / `setOverride` callbacks.
+ * Creates a Fetch-standard AI Settings handler over caller-provided Model Override callbacks.
  *
- * Error bodies are always sanitized `{ error: { code, message, retryable: false } }`; internal
- * failures are reported to `onError` with the original error.
+ * `GET` returns the current AI Settings Snapshot, `PUT` with an `{ provider, model }` JSON body
+ * validates and saves a Model Override, and `DELETE` resets to the defaults; each responds with
+ * the resulting snapshot.
  *
- * @param opts - Router, override persistence callbacks, and optional `authorize`, `quickPicks`,
- *   `defaults`, `now` and `onError` settings.
- * @returns A Fetch-standard `(req: Request) => Promise<Response>` handler. It never throws:
- *   every failure is answered with a sanitized JSON error response.
- *
+ * @typeParam Ctx - Request context returned by `authorize`.
+ * @param opts - Router, authorization, override callbacks, Quick Picks, defaults and an optional `onError` callback.
+ * @returns An {@link AiSettingsHandler}.
+ * @remarks Server-only. Never throws: failures become JSON `{ error }` responses (`405` with an
+ * `allow` header, `401` when `authorize` returns `null`, `413` for bodies over 16 KiB, `400` for
+ * invalid JSON or an {@link AiSettingsError}, `500` otherwise), all with `cache-control: no-store`.
+ * Internal failures are passed to `onError` before the sanitized response is returned.
  * @example
  * ```ts
+ * import { createAiSettingsHandler } from "@pelen/kit/chat/server";
  * import type { Router } from "@pelen/kit/ai";
  * import type { AiModelOverride } from "@pelen/kit/chat";
- * import { createAiSettingsHandler } from "@pelen/kit/chat/server";
  *
  * declare const router: Router;
- * let stored: AiModelOverride | null = null;
- * const handleAiSettings = createAiSettingsHandler({
+ * let saved: AiModelOverride | null = null;
+ *
+ * export const aiSettings = createAiSettingsHandler({
  *   router,
- *   getOverride: () => stored,
+ *   getOverride: () => saved,
  *   setOverride: (_ctx, override) => {
- *     stored = override;
+ *     saved = override;
  *   },
  *   onError: (err) => console.error("ai settings failed", err),
+ *   quickPicks: [{ id: "fast", label: "Fast", provider: "openai", model: "gpt-6-luna" }],
  * });
  * ```
  */

@@ -1,5 +1,6 @@
 import type { CreateSystemHandlerOptions, SystemAuthorizeFn } from "./types.js";
 
+/** Fetch-standard request handler returned by {@link createSystemHandler} and {@link createSystemSSEHandler}. */
 export type SystemHandler = (req: Request) => Promise<Response>;
 
 function reportSafe(onError: ((err: unknown) => void) | undefined, err: unknown): void {
@@ -71,8 +72,31 @@ export async function authorizeSystemRequest(
 }
 
 /**
- * Creates a Fetch-standard GET handler returning the latest `SystemSnapshot` as JSON
+ * Creates a Fetch-standard GET handler returning the latest System Snapshot as JSON
  * with `cache-control: no-store`.
+ *
+ * Non-`GET` requests get `405` with `allow: GET`. When `authorize` denies the request the
+ * handler answers `401` (or the returned `Response`). Sampler failures are reported to
+ * `onError` and answered with a generic `500` JSON error, never the raw error.
+ *
+ * @param options - System Sampler, optional `authorize` hook and `onError` callback.
+ * @returns A {@link SystemHandler} for any Fetch-compatible server (Bun, Deno, Hono, Node adapters).
+ * @remarks Server-only. The request's `signal` is forwarded to the sampler, so a disconnected
+ * client stops waiting for the probe.
+ * @example
+ * ```ts
+ * import { createSystemHandler } from "@pelen/kit/system/server";
+ * import { createNativeSystemSampler } from "@pelen/kit/system/native";
+ *
+ * const handler = createSystemHandler({
+ *   sampler: createNativeSystemSampler({ enableGpu: false }),
+ *   authorize: (req) => req.headers.get("x-admin-token") === process.env.ADMIN_TOKEN,
+ *   onError: (err) => console.error("system telemetry failed", err),
+ * });
+ *
+ * const response = await handler(new Request("https://example.com/api/system"));
+ * console.log(response.status);
+ * ```
  */
 export function createSystemHandler(options: CreateSystemHandlerOptions): SystemHandler {
   return async (req: Request): Promise<Response> => {

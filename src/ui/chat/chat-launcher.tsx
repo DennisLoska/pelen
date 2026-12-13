@@ -24,6 +24,17 @@ let visibleLauncherCount = 0;
 /**
  * Floating round button in the bottom-right corner that opens the chat.
  * It hides while the chat is open and takes focus back when the chat closes.
+ *
+ * @remarks While visible it sets the `--pelen-launcher-inset` CSS custom property on the
+ * document root so page content can keep clear of the button.
+ * @example
+ * ```tsx
+ * import { ChatLauncher } from "@pelen/kit/ui";
+ * import { createSignal } from "solid-js";
+ *
+ * const [open, setOpen] = createSignal(false);
+ * const view = <ChatLauncher open={open()} onOpen={() => setOpen(true)} />;
+ * ```
  */
 export function ChatLauncher(props: ChatLauncherProps): JSX.Element {
   let disposed = false;

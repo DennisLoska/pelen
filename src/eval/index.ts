@@ -1,3 +1,12 @@
+/**
+ * Isomorphic Eval Client, Eval Protocol parser and encoder, run reducer, statistics, baseline comparison and JSONL codec.
+ *
+ * Shared by browsers and servers: zero runtime dependencies and no Node-only APIs. Server-side Eval Engine,
+ * Eval Stores and Eval Scorers live in `@pelen/kit/eval/server`.
+ *
+ * @packageDocumentation
+ */
+
 export type {
   EvalArtifact,
   EvalAudioArtifact,

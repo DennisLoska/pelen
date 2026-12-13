@@ -25,6 +25,11 @@ import type {
   EvalTargetDescriptor,
 } from "./types.js";
 
+/**
+ * Request headers for an Eval Client: a static `HeadersInit`, or a function resolved before every request.
+ *
+ * Use the function form for short-lived credentials such as refreshed bearer tokens.
+ */
 export type EvalHeadersOption =
   | HeadersInit
   | (() => HeadersInit | Promise<HeadersInit>);
@@ -35,7 +40,7 @@ export interface CreateEvalClientOptions {
    * Eval root URL (e.g. `"/api/eval"`). Wins over `apiBase` when both are given;
    * trailing slashes are ignored.
    *
-   * @default evalEndpoints(apiBase).base
+   * @default undefined — uses `evalEndpoints(apiBase).base`.
    */
   baseUrl?: string;
   /**
@@ -59,15 +64,29 @@ export interface CreateEvalClientOptions {
   /**
    * `RequestInit.credentials` applied to every request.
    *
-   * @default undefined (the fetch default)
+   * @default undefined — the `fetch` default (`"same-origin"` in browsers).
    */
   credentials?: RequestCredentials;
 }
 
+/**
+ * Error raised by {@link EvalClient} methods when the Eval Handler answers with a non-2xx status or an incompatible stream.
+ *
+ * The message and `code` come from the JSON error body (`{ error: { code, message } }`,
+ * `{ error }` or `{ code, message }`) when present, else from the plain-text body or the HTTP status.
+ */
 export class EvalClientError extends Error {
+  /** HTTP status of the failed response. */
   readonly status: number;
+  /** Machine-readable error code from the response body, or `"invalid_content_type"` / `"protocol_mismatch"` for incompatible streams. */
   readonly code?: string;
 
+  /**
+   * Creates the error for a failed Eval Client request.
+   * @param message - Human-readable error message.
+   * @param status - HTTP status of the failed response.
+   * @param code - Machine-readable error code, when the server sent one.
+   */
   constructor(message: string, status: number, code?: string) {
     super(message);
     this.name = "EvalClientError";
@@ -139,19 +158,34 @@ async function parseErrorResponse(response: Response): Promise<EvalClientError> 
 }
 
 /**
- * Creates a Fetch-based `EvalClient` communicating with a `pelen/eval/server` HTTP/SSE endpoint.
+ * Creates an isomorphic Eval Client for an Eval Handler mounted at `baseUrl` or `evalEndpoints(apiBase).base` (`"/api/eval"` by default).
  *
- * @param options - Endpoint, fetch, headers and credentials overrides.
- * @default {}
- * @returns An `EvalClient` rooted at `options.baseUrl`, or at `evalEndpoints(options.apiBase).base`
- *   (`"/api/eval"` by default).
- * @throws {TypeError} At creation, when `baseUrl` is omitted and `apiBase` contains `?` or `#`.
+ * @param options - Base URL or API Base, `fetch` implementation, headers and credentials.
+ * @returns An {@link EvalClient} whose methods send JSON requests and stream Eval Events over SSE.
+ * @remarks Throws a `TypeError` at creation when `baseUrl` is omitted and `apiBase` contains `?` or `#`.
+ * Client requests reject with {@link EvalClientError} when the Eval Handler answers with a non-2xx status, or when {@link EvalClient.streamRun} receives a response that is not an Eval Protocol stream.
+ * Isomorphic: runs in browsers, Node, Bun and edge runtimes with a Fetch-standard `fetch`.
+ * Pair it with `createEvalHandler` from `@pelen/kit/eval/server`.
  * @example
  * ```ts
- * import { createEvalClient } from "@pelen/kit/eval";
+ * import { createEvalClient, EvalClientError } from "@pelen/kit/eval";
  *
- * const client = createEvalClient(); // requests go to "/api/eval/*"
- * const datasets = await client.listDatasets();
+ * const client = createEvalClient({
+ *   baseUrl: "https://example.com/api/eval",
+ *   headers: async () => ({ authorization: `Bearer ${process.env.EVAL_API_TOKEN}` }),
+ * });
+ *
+ * try {
+ *   const [dataset] = await client.listDatasets();
+ *   if (dataset !== undefined) {
+ *     const run = await client.startRun({ datasetId: dataset.id, targetId: "support-bot" });
+ *     for await (const event of client.streamRun(run.id)) {
+ *       if (event.type === "case_result") console.log(event.result.caseId, event.result.status);
+ *     }
+ *   }
+ * } catch (error) {
+ *   if (error instanceof EvalClientError) console.error(error.status, error.code);
+ * }
  * ```
  */
 export function createEvalClient(options: CreateEvalClientOptions = {}): EvalClient {

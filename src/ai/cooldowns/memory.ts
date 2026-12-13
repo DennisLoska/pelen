@@ -5,7 +5,7 @@ export interface MemoryCooldownStoreOptions {
   /**
    * Time source in Unix epoch milliseconds used to decide whether a cooldown is still live.
    * Pass the Router's `Clock.now` (or a Test Clock) to keep store and Router in agreement.
-   * @default () => Date.now() (read on every call, so fake timers installed later still apply)
+   * @default () => Date.now() — reads the current time on each call, including after fake timers are installed.
    */
   readonly now?: () => number;
 }
@@ -24,16 +24,23 @@ function isLive(until: number, now: number): boolean {
 }
 
 /**
- * Process-local `CooldownStore` keeping the longest live cooldown per key.
- * @param options - Optional time source.
- * @returns A new in-memory cooldown store.
- * @throws {TypeError} When `options.now` is present but not a function.
+ * Creates a {@link CooldownStore} that keeps Cooldowns in process memory.
+ *
+ * Keeps the longest live Cooldown for each key.
+ *
+ * @param options - Optional time source for checking expiration.
+ * @returns A Cooldown store for `pelen().cooldowns(…)` or {@link RouterConfig.cooldowns}.
+ * @remarks This is the Router's default store. Cooldowns are lost on restart and not shared
+ * between processes; use {@link fileCooldownStore} for that. Expired entries are pruned on read.
+ * Throws a `TypeError` if `options.now` is defined but is not a function.
  * @example
  * ```ts
- * let current = Date.UTC(2026, 0, 1);
- * const now = (): number => current;
- * const cooldowns = memoryCooldownStore({ now });
- * const router = createRouter({ providers, cooldowns, clock: { now } });
+ * import { memoryCooldownStore, openai, pelen } from "@pelen/kit/ai";
+ *
+ * const cooldowns = memoryCooldownStore();
+ * const router = pelen().use(openai({ defaultModel: "gpt-6.2-sol" })).cooldowns(cooldowns).build();
+ *
+ * const active = await cooldowns.list();
  * ```
  */
 export function memoryCooldownStore(options: MemoryCooldownStoreOptions = {}): CooldownStore {

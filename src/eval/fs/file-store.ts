@@ -24,6 +24,7 @@ export interface FileEvalStoreOptions {
   /**
    * Maximum serialized size in bytes of any single JSON file the store writes;
    * larger payloads are rejected with `payload_too_large` (HTTP 413).
+   * Non-positive or non-finite limits fall back to the default.
    *
    * @default 20971520
    */
@@ -61,7 +62,10 @@ function assertValidId(id: string, label = "id"): string {
  * @param options - Root directory and per-file size limit.
  * @returns An `EvalStore` persisting datasets, cases, scorers, runs, results,
  *   baselines and human reviews as JSON files under `options.dir`.
- * @throws {EvalEngineError} `bad_request` when `options.dir` is empty.
+ * @throws {@link EvalEngineError} with code `bad_request` when `options.dir` is empty.
+ * @remarks Store methods reject invalid IDs with `bad_request` and oversized writes
+ * with `payload_too_large`. Reading malformed JSON rejects with a `SyntaxError`.
+ * Each write uses a temporary file and an atomic rename.
  *
  * @example
  * ```ts

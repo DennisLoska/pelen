@@ -361,21 +361,48 @@ class RequestRun {
 }
 
 /**
- * Creates a Router that resolves provider credentials when making requests.
- * @param input - Providers and routing options. The default clock uses wall time,
- * and the default Env Source reads the current runtime's environment.
- * @returns A Router with its own cooldown tracking and provider state.
- * @throws {PelenError} When the configuration is invalid.
+ * Creates a Router from a {@link RouterConfig}; equivalent to `pelen(config)`.
+ *
+ * @param input - Providers, Ladder, routing policy, stores and hooks.
+ * @returns A ready Router.
+ * @throws {@link PelenError} with `code` `"configuration"` when the config is invalid: no Providers,
+ * duplicate Provider IDs, a default Model outside its Allowlist, an unknown or repeated Ladder
+ * entry, or out-of-range policy, timeout, pricing or budget values.
+ * @remarks The default clock uses wall time. The Router resolves credentials at request
+ * time using the provided Env Source or the runtime environment. The config is
+ * copied, so later mutation does not affect the Router. Without explicit stores the Router owns
+ * an in-memory {@link CooldownStore} and {@link UsageLedger}.
  * @example
+ * ```ts
+ * import { anthropic, createRouter, memoryUsageLedger, opencodeGo } from "@pelen/kit/ai";
+ *
+ * const router = createRouter({
+ *   providers: [
+ *     opencodeGo({ defaultModel: "deepseek-v4.1-flash" }),
+ *     anthropic({ defaultModel: "claude-sonnet-5-5" }),
+ *   ],
+ *   fallback: ["opencode-go", "anthropic"],
+ *   policy: { maxAttempts: 4, retry: { maxRetries: 1, baseDelayMs: 500, maxDelayMs: 2_000 } },
+ *   usage: memoryUsageLedger(),
+ *   hooks: { onFallback: (event) => console.warn("fallback", event.reason) },
+ * });
+ *
+ * for await (const event of router.stream({ messages: [{ role: "user", content: "Hi!" }] })) {
+ *   if (event.type === "text-delta") process.stdout.write(event.text);
+ * }
+ * ```
+ * @example Inject an Env Source and a Test Clock
  * ```ts
  * import { createRouter, openai } from "@pelen/kit/ai";
  * import { testClock } from "@pelen/kit/testing";
+ *
  * const router = createRouter({
- *   providers: [openai({ defaultModel: "gpt-5.1-mini" })],
+ *   providers: [openai({ defaultModel: "gpt-6-luna" })],
  *   env: { OPENAI_API_KEY: "sk-test-example" },
  *   clock: testClock(),
  * });
  * ```
+ * @see {@link pelen}
  */
 export function createRouter(input: RouterConfig): Router {
   const config = normalizeConfig(input);

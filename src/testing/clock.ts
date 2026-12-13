@@ -24,24 +24,23 @@ export interface TestClock extends Required<Clock> {
    * Settles early, without moving time, when `signal` aborts.
    * @param ms - Delay in milliseconds.
    * @param signal - Optional abort signal.
-   * @returns A promise that resolves once the clock reaches the wake time or `signal` aborts. A negative
-   * or non-finite `ms` returns a promise rejected with `RangeError` (it never throws synchronously,
-   * unlike `advance()` and `set()`).
+   * @remarks Rejects with a `RangeError` for a negative or non-finite delay, before recording it.
+   * An already aborted signal still records a valid delay but leaves the clock unchanged.
    */
   readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
   /**
    * Moves time forward and wakes every due sleeper.
    * @param ms - Milliseconds to advance.
-   * @throws {RangeError} When `ms` is negative or not finite.
+   * @remarks Throws a `RangeError` when `ms` is negative or not finite.
    */
   advance(ms: number): void;
   /**
    * Jumps to an absolute time and wakes every due sleeper.
    * @param epochMs - Target time in Unix epoch milliseconds.
-   * @throws {RangeError} When `epochMs` is not finite or earlier than the current time.
+   * @remarks Throws a `RangeError` when `epochMs` is not finite or earlier than the current time.
    */
   set(epochMs: number): void;
-  /** Every delay passed to `sleep()`, in call order (a copy). */
+  /** Every valid delay passed to `sleep()`, in call order (a copy). */
   readonly sleeps: readonly number[];
   /** Number of sleeps still waiting (always 0 in auto-advance mode). */
   readonly pendingSleeps: number;
@@ -64,7 +63,7 @@ function assertFinite(value: number, label: string): void {
  *
  * @param options - Start time and sleep mode.
  * @returns A bound, forward-only Test Clock.
- * @throws {RangeError} When `options.start` is not finite.
+ * @remarks Throws a `RangeError` when `options.start` is not finite.
  * @example
  * ```ts
  * import { TEST_EPOCH_MS, testClock } from "@pelen/kit/testing";

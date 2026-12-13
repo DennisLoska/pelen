@@ -76,6 +76,19 @@ function normalizeDiffInput(input: string, format: DiffViewFormat): string {
  * Computes a bounded LCS line diff between `before` and `after`.
  * Strips common prefix/suffix first and falls back to linear block replacement
  * if the differing middle exceeds the cell budget.
+ *
+ * @param before - Baseline text; `\r\n` line endings are normalized.
+ * @param after - Candidate text; `\r\n` line endings are normalized.
+ * @returns The ordered diff lines with 1-based `beforeLine`/`afterLine` numbers.
+ * @remarks
+ * The LCS table is capped at 200,000 cells; larger differing regions are reported as one removed block followed by one added block.
+ * @example
+ * ```ts
+ * import { computeLineDiff } from "@pelen/kit/ui";
+ *
+ * const lines = computeLineDiff("a\nb\nc", "a\nB\nc");
+ * const changed = lines.filter((line) => line.kind !== "context").length; // 2
+ * ```
  */
 export function computeLineDiff(before: string, after: string): DiffLine[] {
   const a = splitLines(before);
@@ -287,7 +300,27 @@ function diffSrLabel(kind: DiffLineKind): string | undefined {
   return undefined;
 }
 
-/** Pure line-level diff viewer supporting unified and side-by-side split layouts for text and JSON. */
+/**
+ * Pure line-level diff viewer supporting unified and side-by-side split layouts for text and JSON.
+ *
+ * @example
+ * ```tsx
+ * import { DiffView } from "@pelen/kit/ui";
+ *
+ * export function OutputDiff() {
+ *   return (
+ *     <DiffView
+ *       mode="split"
+ *       format="json"
+ *       beforeLabel="Baseline v1"
+ *       afterLabel="Candidate v2"
+ *       before='{"status":"pending","confidence":0.71}'
+ *       after='{"status":"approved","confidence":0.94}'
+ *     />
+ *   );
+ * }
+ * ```
+ */
 export function DiffView(props: DiffViewProps): JSX.Element {
   const mode = createMemo<DiffViewMode>(() => props.mode ?? "unified");
   const format = createMemo<DiffViewFormat>(() => props.format ?? "text");
@@ -466,7 +499,23 @@ function defaultFormatDelta(delta: number): string {
   return `${sign}${pct.toFixed(1)}%`;
 }
 
-/** Signed directional delta bar clamped to `[-1, 1]` around a center zero-axis divider. */
+/**
+ * Signed directional delta bar clamped to `[-1, 1]` around a center zero-axis divider.
+ *
+ * @example
+ * ```tsx
+ * import { CompareBar } from "@pelen/kit/ui";
+ *
+ * export function RegressionDeltas() {
+ *   return (
+ *     <div class="grid gap-3">
+ *       <CompareBar label="Pass rate" delta={0.072} maxAbsDelta={0.25} />
+ *       <CompareBar label="p50 latency" delta={-140} maxAbsDelta={400} invertTone formatDelta={(d) => `${d > 0 ? "+" : ""}${d}ms`} />
+ *     </div>
+ *   );
+ * }
+ * ```
+ */
 export function CompareBar(props: CompareBarProps): JSX.Element {
   const safeDelta = createMemo(() =>
     Number.isFinite(props.delta) && !Object.is(props.delta, -0) ? props.delta : 0,

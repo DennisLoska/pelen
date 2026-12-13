@@ -93,7 +93,32 @@ function extractDiffPayload(output: EvalTargetOutput | undefined, error?: string
   return { content: "", format: "text" };
 }
 
-/** Side-by-side baseline vs. candidate comparison with KPI CompareBars, grouped scorer BarChart, and inline DiffView. */
+/**
+ * Side-by-side Eval Baseline vs. candidate comparison with KPI CompareBars, grouped scorer BarChart, and inline DiffView.
+ *
+ * @remarks
+ * Changing either run selection calls {@link EvalLabController.compareSelectedRuns}. Per-case output diffs need
+ * case results: pass `baselineResults` and `candidateResults`, or a `loadRunResults` loader that fetches them.
+ * @example
+ * ```tsx
+ * import { onMount } from "solid-js";
+ * import type { EvalClient } from "@pelen/kit/eval";
+ * import { createEvalLab, EvalCompareView } from "@pelen/kit/ui";
+ *
+ * declare const client: EvalClient;
+ *
+ * export function ComparePanel() {
+ *   const lab = createEvalLab({ client, initialTab: "compare" });
+ *   onMount(() => void lab.refresh());
+ *   return (
+ *     <EvalCompareView
+ *       controller={lab}
+ *       loadRunResults={async (runId) => (await client.getRun(runId)).results}
+ *     />
+ *   );
+ * }
+ * ```
+ */
 export function EvalCompareView(props: EvalCompareViewProps): JSX.Element {
   const [deltaFilter, setDeltaFilter] = createSignal<DeltaFilter>("all");
   const [selectedCaseId, setSelectedCaseId] = createSignal<string | undefined>(undefined);

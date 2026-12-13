@@ -15,5 +15,5 @@
     "jsxImportSource": "solid-js"
   },
   "include": ["src/**/*.ts", "src/**/*.tsx", "tests/**/*.ts", "tests/**/*.tsx", "vitest.config.ts"],
-  "exclude": ["site", "demo", "dist"]
+  "exclude": ["site", "demo", "dist", "tests/fixtures/api-model"]
 }

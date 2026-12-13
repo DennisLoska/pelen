@@ -1,3 +1,14 @@
+/**
+ * Isomorphic RPC client: Zod v4 protocol schemas, the typed tRPC client factory
+ * `createPelenClient`, and adapters turning a tRPC client into Chat Transport, AI Settings,
+ * System Telemetry and Eval clients.
+ *
+ * @remarks Requires the Optional Peers `zod` and `@trpc/client` (plus `@trpc/server` for types).
+ * Contains no server or Node-only code.
+ *
+ * @packageDocumentation
+ */
+
 export {
   AiModelOverrideSchema,
   AiSettingsSnapshotSchema,

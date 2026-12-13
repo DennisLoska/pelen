@@ -35,6 +35,12 @@ import {
 
 type MaybePromise<T> = T | Promise<T>;
 
+/**
+ * Reason a {@link ChatEngine} refuses to start a chat turn.
+ *
+ * `"invalid_request"`, `"too_long"` and `"nothing_to_regenerate"` carry status `400`,
+ * `"not_found"` `404`, `"busy"` and `"superseded"` `409`, and `"internal"` `500`.
+ */
 export type ChatEngineErrorCode =
   | "invalid_request"
   | "too_long"
@@ -44,11 +50,27 @@ export type ChatEngineErrorCode =
   | "superseded"
   | "internal";
 
+/**
+ * Error a {@link ChatEngine} raises when a chat turn cannot start.
+ *
+ * @remarks {@link createChatHandler} turns it into a JSON `{ error }` response with
+ * {@link ChatEngineError.status}; the message is always the client-safe
+ * {@link ChatEngineError.safeError} message.
+ */
 export class ChatEngineError extends Error {
+  /** Machine-readable reason the turn was refused. */
   readonly code: ChatEngineErrorCode;
+  /** HTTP status a transport should answer with. */
   readonly status: 400 | 404 | 409 | 500;
+  /** Client-safe error payload to send instead of the raw error. */
   readonly safeError: SafeChatError;
 
+  /**
+   * Creates the error for a refused chat turn.
+   * @param code - Machine-readable refusal reason.
+   * @param status - HTTP status for transports.
+   * @param safeError - Client-safe payload; its message becomes the error message.
+   */
   constructor(
     code: ChatEngineErrorCode,
     status: 400 | 404 | 409 | 500,
@@ -62,17 +84,36 @@ export class ChatEngineError extends Error {
   }
 }
 
+/**
+ * Options for {@link createChatEngine}.
+ *
+ * @typeParam Ctx - Request context resolved by the transport (for example `{ userId }`).
+ */
 export interface CreateChatEngineOptions<Ctx = undefined> {
+  /** Router that serves every model turn. */
   router: Router;
-  /** Optional declarative Agent Definition supplying default system prompt, tools, guardrails, route, and maxToolSteps. */
+  /**
+   * Declarative Agent Definition supplying the default system prompt, tools, guardrails, route and `maxToolSteps`.
+   * @default undefined — no guardrails run; `system`, `tools` and `route` come from these options only.
+   */
   agent?: AgentDefinition<Ctx>;
   /**
-   * Defaults to a per-engine `memorySessionStore()`. When `Ctx` is an object (e.g. `{ userId }`),
-   * pass an explicit `store` (such as `memorySessionStore({ principal: (ctx) => ctx.userId })`)
-   * so sessions stay isolated per principal.
+   * Chat Session Store that persists sessions.
+   *
+   * When `Ctx` is an object (e.g. `{ userId }`), pass an explicit `store` (such as
+   * `memorySessionStore({ principal: (ctx) => ctx.userId })`) so sessions stay isolated per principal.
+   * @default undefined — a per-engine `memorySessionStore()` is created.
    */
   store?: ChatSessionStore<Ctx>;
+  /**
+   * System prompt, or a function resolving it per request context.
+   * @default undefined — the agent's system prompt when `agent` is set, otherwise none.
+   */
   system?: string | ((ctx: Ctx) => MaybePromise<string | undefined>);
+  /**
+   * Tools the model may call, or a function resolving them per request context.
+   * @default undefined — the agent's tools when `agent` is set, otherwise none.
+   */
   tools?: readonly ChatToolLike<Ctx>[] | ((ctx: Ctx) => MaybePromise<readonly ChatToolLike<Ctx>[]>);
   /**
    * Synchronous hook for publishing host Custom Parts after the session event.
@@ -80,30 +121,70 @@ export interface CreateChatEngineOptions<Ctx = undefined> {
    * @default undefined
    */
   onTurnStart?: OnChatTurnStart<Ctx>;
-  /** Maximum Tool Loop rounds per request. Must be a non-negative integer. Default 8. */
+  /**
+   * Maximum Tool Loop rounds per request; must be a non-negative integer.
+   * @default 8 — or `agent.maxToolSteps` when the agent sets it.
+   */
   maxToolSteps?: number;
   /** Returns a Pinned Route for this request, or nothing to use the Router's ladder. */
   route?: (ctx: Ctx) => MaybePromise<Route | null | undefined>;
-  /** Maximum user message length in characters. Default 32_000. */
+  /**
+   * Maximum user message length in characters.
+   * @default 32000
+   */
   maxMessageChars?: number;
-  /** Seam for tests and custom routing. Defaults to `defaultRouterStreamAdapter`. */
+  /** Router Stream Adapter seam for tests and custom routing; defaults to {@link defaultRouterStreamAdapter}. */
   streamAdapter?: RouterStreamAdapter;
+  /**
+   * Called to mint message ids; defaults to `crypto.randomUUID()` with a timestamp fallback.
+   *
+   * Session ids come from the Chat Session Store; configure them there (for example
+   * `memorySessionStore({ idFactory })`).
+   */
   idFactory?: () => string;
   /** Custom mapping to client-safe errors; the result is still sanitized. */
   mapError?: (err: unknown) => SafeChatError;
   /** Receives the original (unsanitized) error for server-side logging. */
   onError?: (err: unknown, ctx: Ctx) => void;
+  /** Clock used for message timestamps; defaults to `Date.now`. */
   now?: () => number;
 }
 
+/**
+ * Transport-neutral Chat Engine shared by the Chat Handler and tRPC routers.
+ *
+ * Give {@link createChatSessionsHandler} the same `store` as the engine so session lists,
+ * loads and deletes see the same Chat Sessions.
+ *
+ * @typeParam Ctx - Request context that scopes sessions to a principal.
+ */
 export interface ChatEngine<Ctx = undefined> {
+  /**
+   * Streams one chat turn as Chat Events, persisting the user message and the produced replies.
+   *
+   * Runtime failures after the turn starts are yielded as `error` events and client disconnects
+   * as `aborted`; they never throw.
+   * @throws {@link ChatEngineError} Rejects on the first iteration, before any event, with `code`
+   * `"invalid_request"` when a non-`regenerate` message is empty without attachments, or an attachment URL is unsafe,
+   * `"too_long"` when the message exceeds `maxMessageChars`, `"nothing_to_regenerate"` when
+   * `regenerate` is set without a `sessionId` or the session has no user message, `"not_found"` when
+   * the session is unknown or foreign, `"busy"` when the session already streams a turn,
+   * `"superseded"` when `regenerate` names a `clientMessageId` that is no longer the latest user
+   * message, and `"internal"` when an input guardrail, the store or the prompt, tool or route
+   * resolvers throw during setup (the original error goes to `onError`).
+   * @remarks An input guardrail that blocks the message does not throw: the turn yields a single
+   * `error` event instead.
+   */
   streamTurn(
     ctx: Ctx,
     request: ChatRequest,
     signal?: AbortSignal,
   ): AsyncGenerator<ChatEvent, void, void>;
+  /** Lists the principal's session summaries, most recently updated first. */
   listSessions(ctx: Ctx): Promise<ChatSessionSummary[]>;
+  /** Loads a session as client-ready `UiMessage` values, or `null` when it is unknown or foreign. */
   getSession(ctx: Ctx, id: string): Promise<{ id: string; messages: UiMessage[] } | null>;
+  /** Deletes a session and aborts its in-flight turn; resolves to `false` when it is unknown or foreign. */
   deleteSession(ctx: Ctx, id: string): Promise<boolean>;
 }
 
@@ -299,24 +380,38 @@ function linkAbortSignals(
 }
 
 /**
- * Creates a transport-neutral Chat Engine that manages principal-scoped sessions, concurrency
- * locking, persistence, and bounded Tool Loop execution.
+ * Creates a transport-neutral Chat Engine.
  *
- * @typeParam Ctx Request context passed to the store, hooks, tools, and guardrails.
- * @param opts Options for routing, persistence, and turn execution.
- * @returns A Chat Engine for streaming turns and managing sessions.
+ * The engine manages principal-scoped Chat Sessions, allows one active turn per session,
+ * persists messages through the Chat Session Store and runs the bounded Tool Loop over a
+ * Router. Share one engine between {@link createChatHandler} and tRPC routers so they share
+ * session locks, and give {@link createChatSessionsHandler} the same `store` as the engine.
+ *
+ * @typeParam Ctx - Request context that scopes sessions to a principal.
+ * @param opts - Router, store, prompt, tools and limits.
+ * @returns A {@link ChatEngine}.
+ * @remarks Server-only. Throws a `RangeError` when the effective `maxToolSteps` is not a
+ * non-negative integer. Router errors never escape a running turn: they are logged through
+ * `onError` and streamed as sanitized `error` events. Tool failures (an `execute` that throws)
+ * become `tool_result` events with `ok: false`, are not reported to `onError`, and the turn
+ * continues.
  * @example
  * ```ts
+ * import { createChatEngine, memorySessionStore } from "@pelen/kit/chat/server";
  * import type { Router } from "@pelen/kit/ai";
- * import { createChatEngine } from "@pelen/kit/chat/server";
  *
- * export function createJobChat(router: Router) {
- *   return createChatEngine({
- *     router,
- *     onTurnStart({ emitCustomPart }) {
- *       emitCustomPart({ type: "custom", id: "job", kind: "demo.job", data: { pct: 0 } });
- *     },
- *   });
+ * declare const router: Router;
+ *
+ * const engine = createChatEngine<{ userId: string }>({
+ *   router,
+ *   store: memorySessionStore({ principal: (ctx) => ctx.userId }),
+ *   system: "You are a helpful assistant.",
+ *   maxToolSteps: 4,
+ * });
+ *
+ * const ctx = { userId: "user-1" };
+ * for await (const event of engine.streamTurn(ctx, { message: { content: "Hello!" } })) {
+ *   if (event.type === "delta") process.stdout.write(event.text);
  * }
  * ```
  */

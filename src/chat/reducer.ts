@@ -11,34 +11,78 @@ import type {
   UiMessagePart,
 } from "./protocol.js";
 
+/** Overall state of a chat: idle, streaming a turn, or stopped by an error. */
 export type ChatStatus = "idle" | "streaming" | "error";
 
+/** Client-side chat state produced by {@link reduceChat}. */
 export interface ChatState {
+  /** Current Chat Session ID, set by the `session` Chat Event or a `load` action. */
   sessionId?: string;
+  /** Messages in display order. */
   messages: UiMessage[];
+  /** Overall chat status. */
   status: ChatStatus;
   /** Id of the assistant message currently being streamed; cleared on terminal events. */
   activeMessageId?: string;
+  /** Latest `status` Chat Event label (or phase); cleared on terminal events. */
   statusLabel?: string;
+  /** Current Activity Indicator text from `status` and `tool_call` events; cleared when text streams or the turn ends. */
   activityLabel?: string;
+  /** Route that answered the last completed turn. */
   route?: ChatRouteInfo;
+  /** Token usage of the last completed turn. */
   usage?: ChatUsage;
+  /** Finish reason of the last completed turn. */
   finishReason?: ChatFinishReason;
-  error?: { code: ChatErrorCode; message: string; retryable: boolean };
+  /** Error of the last failed turn; cleared by the next user message or `session` event. */
+  error?: {
+    /** Client-safe error category. */
+    code: ChatErrorCode;
+    /** Sanitized human-readable message. */
+    message: string;
+    /** Whether resending may succeed. */
+    retryable: boolean;
+  };
 }
 
+/**
+ * Local UI action that {@link reduceChat} applies alongside Chat Events.
+ *
+ * @remarks
+ * `user_message` appends a user message and enters `"streaming"`; `abort` marks the streaming
+ * assistant message as aborted; `reset` returns to the initial state; `truncate_from` drops a
+ * message and everything after it (for edits and regeneration); `load` replaces the messages
+ * with a stored Chat Session.
+ */
 export type ChatAction =
   | {
       type: "user_message";
+      /** ID of the new user message. */
       id: string;
+      /** Message text. */
       content: string;
+      /** Files attached to the message. */
       attachments?: ChatAttachmentRef[];
+      /** Creation time in epoch milliseconds; falls back to `now`, then `Date.now()`. */
       createdAt?: number;
     }
   | { type: "abort" }
   | { type: "reset" }
-  | { type: "truncate_from"; messageId: string }
-  | { type: "load"; sessionId?: string; messages: UiMessage[] };
+  | {
+      type: "truncate_from";
+      /** ID of the first message to remove; unknown IDs leave the state unchanged. */
+      messageId: string;
+    }
+  | {
+      type: "load";
+      /** Chat Session ID of the loaded messages. */
+      sessionId?: string;
+      /**
+       * Messages to load. Each message, its parts, attachments, error and media `meta` are
+       * shallow-copied; tool part `args` and `result` are shared by reference.
+       */
+      messages: UiMessage[];
+    };
 
 function cloneMediaPart(part: MediaPart): MediaPart {
   return {
@@ -91,6 +135,21 @@ function cloneMessage(message: UiMessage): UiMessage {
   };
 }
 
+/**
+ * Creates an idle chat state, optionally seeded with existing values.
+ *
+ * @param init - Fields to start from; `status` defaults to `"idle"`. Each message, its parts,
+ *   attachments, error and media `meta` are shallow-copied; tool part `args` and `result` are
+ *   shared by reference.
+ * @returns A new {@link ChatState}.
+ * @example
+ * ```ts
+ * import { initialChatState } from "@pelen/kit/chat";
+ *
+ * const empty = initialChatState();
+ * const resumed = initialChatState({ sessionId: "session-1", messages: [] });
+ * ```
+ */
 export function initialChatState(init?: Partial<ChatState>): ChatState {
   if (!init) {
     return { messages: [], status: "idle" };
@@ -212,27 +271,36 @@ function abortCurrent(state: ChatState): ChatState {
 }
 
 /**
- * Purely advances {@link ChatState} in response to a streamed {@link ChatEvent} or local {@link ChatAction}.
+ * Applies one Chat Event or UI action to the chat state and returns the next state.
  *
- * Handles session lifecycle, text and reasoning deltas, tool calls and results,
- * media parts, bounded in-place upserts for active-turn Custom Parts, `load`
- * hydration, and terminal or reset transitions without mutating the input state.
+ * Pure and isomorphic: safe in browsers, servers and tests.
  *
- * @param state Current chat state to transition from.
- * @param input Streamed protocol event or local UI action to apply.
- * @param now Epoch timestamp in milliseconds used when creating messages. @default Date.now()
- * @returns Next chat state, or the unchanged `state` reference when an event is
- *   rejected, late (outside an active streaming turn), or conflicts with existing
- *   message state (such as a Custom Part kind mismatch or per-message capacity limit).
+ * @param state - Current chat state.
+ * @param input - Chat Event from the stream or a local {@link ChatAction}.
+ * @param now - Clock value in epoch milliseconds used for new message timestamps; defaults to `Date.now()`.
+ * @returns The next chat state; `state` is never mutated.
+ * @remarks
+ * Streamed `delta` and `reasoning` text is appended to the streaming assistant message, which is
+ * created on demand when no `session` event arrived first. Terminal events (`done`, `aborted`,
+ * `error`) end that message, mark still-running tool parts as `"failed"` and clear
+ * `activeMessageId` and the status labels. `done` and `aborted` return to `"idle"`; `error`
+ * sets `status` to `"error"`. A turn that fails before streaming (a lone `error` with no
+ * `session`, such as an input Guardrail block) looks only at the last message in `messages`: it
+ * attaches the error to that message when it is an assistant message whose status is not
+ * `"done"`, otherwise it appends an empty assistant message carrying the error (earlier assistant
+ * messages are never touched); a lone `aborted` only returns to `"idle"`.
  * @example
  * ```ts
- * import { initialChatState, reduceChat } from "@pelen/kit/chat";
+ * import { initialChatState, messageText, reduceChat } from "@pelen/kit/chat";
  *
- * const state = reduceChat(
- *   initialChatState(),
- *   { type: "session", sessionId: "s", messageId: "a" },
- *   0,
- * );
+ * let state = initialChatState();
+ * state = reduceChat(state, { type: "user_message", id: "u1", content: "Hi" });
+ * state = reduceChat(state, { type: "session", sessionId: "s1", messageId: "a1" });
+ * state = reduceChat(state, { type: "delta", text: "Hello!" });
+ * state = reduceChat(state, { type: "done", finishReason: "stop" });
+ *
+ * const answer = state.messages.at(-1);
+ * console.log(state.status, answer && messageText(answer)); // "idle" "Hello!"
  * ```
  */
 export function reduceChat(
@@ -558,6 +626,21 @@ export function reduceChat(
   }
 }
 
+/**
+ * Concatenates the text parts of a message, skipping reasoning, tool and media parts.
+ *
+ * @param message - Message to read.
+ * @returns The message's answer text, or `""` when it has no text parts.
+ * @example
+ * ```ts
+ * import { messageText } from "@pelen/kit/chat";
+ * import type { UiMessage } from "@pelen/kit/chat";
+ *
+ * declare const message: UiMessage;
+ *
+ * await navigator.clipboard.writeText(messageText(message));
+ * ```
+ */
 export function messageText(message: UiMessage): string {
   let text = "";
   for (const part of message.parts) {

@@ -121,7 +121,24 @@ function parseConfigJson(
   }
 }
 
-/** Scorer catalog, full 16-kind spec editor, enable/hard-fail switches, and inline live preview sandbox. */
+/**
+ * Eval Scorer catalog, full 16-kind spec editor, enable/hard-fail switches, and inline live preview sandbox.
+ *
+ * @example
+ * ```tsx
+ * import { onMount } from "solid-js";
+ * import type { EvalClient } from "@pelen/kit/eval";
+ * import { createEvalLab, EvalScorerStudio } from "@pelen/kit/ui";
+ *
+ * declare const client: EvalClient;
+ *
+ * export function ScorersPanel() {
+ *   const lab = createEvalLab({ client, initialTab: "scorers" });
+ *   onMount(() => void lab.refresh());
+ *   return <EvalScorerStudio controller={lab} />;
+ * }
+ * ```
+ */
 export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
   const nameFieldId = createUniqueId();
   const descriptionFieldId = createUniqueId();

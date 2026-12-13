@@ -97,7 +97,33 @@ function useIsDesktop(): Accessor<boolean> {
   return isDesktop;
 }
 
-/** Responsive, router-agnostic application layout with a desktop sidebar and mobile navigation drawer. */
+/**
+ * Responsive, router-agnostic application layout with a desktop sidebar and mobile navigation drawer.
+ *
+ * @remarks
+ * Below `48rem` the navigation moves into a {@link Sheet} drawer opened from the {@link MobileTopbar}; the drawer closes when `currentPath` changes or the viewport grows to desktop width.
+ * @example
+ * ```tsx
+ * import { createSignal } from "solid-js";
+ * import { AppShell, IconMessage, PageHeader } from "@pelen/kit/ui";
+ *
+ * export function Layout() {
+ *   const [path, setPath] = createSignal("/chat");
+ *   return (
+ *     <AppShell
+ *       brand={<span class="font-semibold">Acme AI</span>}
+ *       currentPath={path()}
+ *       link={(props) => <a {...props} onClick={(event) => { event.preventDefault(); props.onClick?.(event); setPath(props.href); }} />}
+ *       nav={[
+ *         { title: "App", items: [{ href: "/", label: "Dashboard", match: "exact" }, { href: "/chat", label: "Assistant", icon: IconMessage }] },
+ *       ]}
+ *     >
+ *       <PageHeader title="Assistant" />
+ *     </AppShell>
+ *   );
+ * }
+ * ```
+ */
 export function AppShell(props: AppShellProps): JSX.Element {
   const [local] = splitProps(props, [
     "brand",

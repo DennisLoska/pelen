@@ -83,8 +83,9 @@ export interface ChatTurnResult {
  * Reads a chat SSE response into Chat Events (heartbeats and malformed frames are dropped).
  *
  * @param response - A `text/event-stream` Response; a Response without a body yields no events.
- * @returns Chat Events in order.
- * @throws {TypeError} When the body was already consumed or is locked.
+ * @returns Resolves to the Chat Events in order, or an empty array for a missing body.
+ * @remarks Rejects with a `TypeError` if another reader holds the body lock.
+ * Reading starts at the body's current position and leaves the stream locked.
  * @example
  * ```ts
  * import { createChatHandler } from "@pelen/kit/chat/server";
@@ -155,9 +156,9 @@ async function collectChatEvents(response: Response, signal?: AbortSignal): Prom
  * never mutate it after the first call).
  * @param request - The chat request body.
  * @param init - URL, headers and abort signal. @default {}
- * @returns The frozen turn result.
- * @throws {TypeError | RangeError} When `createChatHandler` rejects `handler` options (for example a foreign
- * `engine` or a negative `maxToolSteps`).
+ * @returns Resolves to the frozen turn result. Non-SSE responses retain their body and have no events.
+ * @remarks Rejects with a `TypeError` for a foreign `engine` or a `RangeError` for an invalid
+ * `maxToolSteps` when creating a Chat Handler. Request construction, handler and stream errors propagate.
  * @example
  * ```ts
  * import { createTestRouter, fail, reply, runChatTurn, scriptedProvider } from "@pelen/kit/testing";

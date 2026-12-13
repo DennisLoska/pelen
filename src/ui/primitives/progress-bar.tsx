@@ -17,7 +17,7 @@ export interface ProgressSegment {
 
 /** Props for {@link ProgressBar}. */
 export interface ProgressBarProps {
-  /** Current value in single-value mode. @default 0 */
+  /** Current value in single-value mode. @default undefined — the bar sits at `min`. */
   value?: number;
   /** Minimum value in single-value mode. @default 0 */
   min?: number;
@@ -66,7 +66,31 @@ function formatPercentWidth(percent: number): string {
   return `${Number(clamped.toFixed(2))}%`;
 }
 
-/** Accessible single-value (`@kobalte/core/progress`) or multi-segment stacked progress indicator. */
+/**
+ * Accessible single-value (`@kobalte/core/progress`) or multi-segment stacked progress indicator.
+ *
+ * @example
+ * ```tsx
+ * import { ProgressBar } from "@pelen/kit/ui";
+ *
+ * export function Quota() {
+ *   return (
+ *     <div class="grid gap-4">
+ *       <ProgressBar label="Daily tokens" value={72} max={100} showValue tone="warning" />
+ *       <ProgressBar
+ *         label="Eval cases"
+ *         showValue
+ *         segments={[
+ *           { label: "Passed", value: 41, tone: "success" },
+ *           { label: "Failed", value: 6, tone: "destructive" },
+ *           { label: "Pending", value: 3, tone: "muted" },
+ *         ]}
+ *       />
+ *     </div>
+ *   );
+ * }
+ * ```
+ */
 export function ProgressBar(props: ProgressBarProps): JSX.Element {
   const isSegmented = createMemo(() => Boolean(props.segments && props.segments.length > 0));
   const trackSizeClass = createMemo(() => (props.size === "sm" ? "h-1.5" : "h-2.5"));

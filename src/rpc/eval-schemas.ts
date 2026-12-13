@@ -64,6 +64,7 @@ const MAX_CASE_LIMIT = 10_000;
 const MAX_CONCURRENCY = 16;
 const MAX_CASE_TIMEOUT_MS = 600_000;
 
+/** Zod v4 schema for an Eval identifier: 1 to 128 characters of letters, digits, `_` or `-`. */
 export const EvalIdSchema = z
   .string()
   .regex(EVAL_ID_RE, "Identifier must match /^[a-zA-Z0-9_-]{1,128}$/.");
@@ -96,6 +97,7 @@ const safeArtifactUrlSchema = z
     },
   );
 
+/** Zod v4 enum schema for an {@link EvalModality}. */
 export const EvalModalitySchema = z.enum([
   "text",
   "image",
@@ -106,6 +108,7 @@ export const EvalModalitySchema = z.enum([
   "trace",
 ]) satisfies z.ZodType<EvalModality>;
 
+/** Zod v4 schema for a trace span inside a trace Eval Artifact. */
 export const EvalTraceSpanSchema = z.object({
   id: EvalIdSchema,
   name: z.string().min(1).max(MAX_SHORT_TEXT_LEN),
@@ -198,6 +201,7 @@ const EvalTraceArtifactSchema = z.object({
   metadata: metadataRecordSchema.optional(),
 }) satisfies z.ZodType<EvalTraceArtifact>;
 
+/** Zod v4 schema for an {@link EvalArtifact}, discriminated on `kind` and rejecting unsafe artifact URLs. */
 export const EvalArtifactSchema = z.discriminatedUnion("kind", [
   EvalTextArtifactSchema,
   EvalImageArtifactSchema,
@@ -213,6 +217,7 @@ const EvalCaseMessageSchema = z.object({
   content: z.string().max(MAX_TEXT_LEN),
 }) satisfies z.ZodType<EvalCaseMessage>;
 
+/** Zod v4 schema for an {@link EvalCaseInput}. */
 export const EvalCaseInputSchema = z.object({
   prompt: z.string().max(MAX_TEXT_LEN).optional(),
   systemPrompt: z.string().max(MAX_TEXT_LEN).optional(),
@@ -222,6 +227,7 @@ export const EvalCaseInputSchema = z.object({
   metadata: metadataRecordSchema.optional(),
 }) satisfies z.ZodType<EvalCaseInput>;
 
+/** Zod v4 schema for an {@link EvalCaseExpected}. */
 export const EvalCaseExpectedSchema = z.object({
   text: z.string().max(MAX_TEXT_LEN).optional(),
   label: z.string().max(MAX_SHORT_TEXT_LEN).optional(),
@@ -237,6 +243,7 @@ export const EvalCaseExpectedSchema = z.object({
   metadata: metadataRecordSchema.optional(),
 }) satisfies z.ZodType<EvalCaseExpected>;
 
+/** Zod v4 schema for an {@link EvalCaseDraft}, the payload used to create or update an Eval Case. */
 export const EvalCaseDraftSchema = z.object({
   id: EvalIdSchema.optional(),
   externalId: externalIdSchema.optional(),
@@ -246,6 +253,7 @@ export const EvalCaseDraftSchema = z.object({
   metadata: metadataRecordSchema.optional(),
 }) satisfies z.ZodType<EvalCaseDraft>;
 
+/** Zod v4 schema for a stored {@link EvalCase}. */
 export const EvalCaseSchema = z.object({
   id: EvalIdSchema,
   datasetId: EvalIdSchema,
@@ -258,6 +266,7 @@ export const EvalCaseSchema = z.object({
   updatedAt: isoTimestampSchema,
 }) satisfies z.ZodType<EvalCase>;
 
+/** Zod v4 schema for an {@link EvalDatasetInput} used to create an Eval Dataset. */
 export const EvalDatasetInputSchema = z.object({
   name: z.string().trim().min(1).max(MAX_SHORT_TEXT_LEN),
   description: z.string().max(MAX_DESCRIPTION_LEN).optional(),
@@ -265,8 +274,10 @@ export const EvalDatasetInputSchema = z.object({
   metadata: metadataRecordSchema.optional(),
 }) satisfies z.ZodType<EvalDatasetInput>;
 
+/** Zod v4 schema for a partial {@link EvalDatasetInput} used to update an Eval Dataset. */
 export const EvalDatasetPatchSchema = EvalDatasetInputSchema.partial();
 
+/** Zod v4 schema for a stored {@link EvalDataset}. */
 export const EvalDatasetSchema = z.object({
   id: EvalIdSchema,
   name: z.string().min(1).max(MAX_SHORT_TEXT_LEN),
@@ -280,6 +291,7 @@ export const EvalDatasetSchema = z.object({
   updatedAt: isoTimestampSchema,
 }) satisfies z.ZodType<EvalDataset>;
 
+/** Zod v4 enum schema for an {@link EvalScorerKind}. */
 export const EvalScorerKindSchema = z.enum([
   "exact_match",
   "contains",
@@ -299,6 +311,7 @@ export const EvalScorerKindSchema = z.enum([
   "custom",
 ]) satisfies z.ZodType<EvalScorerKind>;
 
+/** Zod v4 schema for an {@link EvalScorerSpec}. */
 export const EvalScorerSpecSchema = z.object({
   id: EvalIdSchema,
   name: z.string().trim().min(1).max(MAX_SHORT_TEXT_LEN),
@@ -323,6 +336,7 @@ const EvalScorerPanelVoteSchema = z.object({
   error: z.string().max(MAX_TEXT_LEN).optional(),
 }) satisfies z.ZodType<EvalScorerPanelVote>;
 
+/** Zod v4 schema for an {@link EvalScorerResult}, including Judge Panel votes. */
 export const EvalScorerResultSchema = z.object({
   scorerId: EvalIdSchema,
   scorerName: z.string().max(MAX_SHORT_TEXT_LEN),
@@ -339,6 +353,7 @@ export const EvalScorerResultSchema = z.object({
   metadata: metadataRecordSchema.optional(),
 }) satisfies z.ZodType<EvalScorerResult>;
 
+/** Zod v4 schema for an {@link EvalTargetDescriptor}. */
 export const EvalTargetDescriptorSchema = z.object({
   id: EvalIdSchema,
   name: z.string().min(1).max(MAX_SHORT_TEXT_LEN),
@@ -357,6 +372,7 @@ const EvalTargetToolCallSchema = z.object({
   ok: z.boolean().optional(),
 }) satisfies z.ZodType<EvalTargetToolCall>;
 
+/** Zod v4 schema for an {@link EvalTargetOutput}. */
 export const EvalTargetOutputSchema = z.object({
   text: z.string().max(MAX_TEXT_LEN).optional(),
   json: z.unknown().optional(),
@@ -372,6 +388,7 @@ export const EvalTargetOutputSchema = z.object({
   metadata: metadataRecordSchema.optional(),
 }) satisfies z.ZodType<EvalTargetOutput>;
 
+/** Zod v4 enum schema for an {@link EvalRunStatus}. */
 export const EvalRunStatusSchema = z.enum([
   "queued",
   "running",
@@ -380,12 +397,14 @@ export const EvalRunStatusSchema = z.enum([
   "cancelled",
 ]) satisfies z.ZodType<EvalRunStatus>;
 
+/** Zod v4 enum schema for an {@link EvalCaseStatus}. */
 export const EvalCaseStatusSchema = z.enum([
   "passed",
   "failed",
   "error",
 ]) satisfies z.ZodType<EvalCaseStatus>;
 
+/** Zod v4 schema for an {@link EvalRunConfig} with concurrency capped at 16 and case timeouts at 600 000 ms. */
 export const EvalRunConfigSchema = z.object({
   concurrency: z.number().int().min(1).max(MAX_CONCURRENCY),
   passThreshold: unitScoreSchema,
@@ -412,6 +431,7 @@ const EvalScorerMetricSummarySchema = z.object({
   averageScore: unitScoreSchema,
 }) satisfies z.ZodType<EvalScorerMetricSummary>;
 
+/** Zod v4 schema for {@link EvalRunMetrics}. */
 export const EvalRunMetricsSchema = z.object({
   totalCases: z.number().int().nonnegative(),
   passCount: z.number().int().nonnegative(),
@@ -434,6 +454,7 @@ export const EvalRunMetricsSchema = z.object({
   byScorer: z.record(z.string().max(MAX_EXTERNAL_ID_LEN), EvalScorerMetricSummarySchema),
 }) satisfies z.ZodType<EvalRunMetrics>;
 
+/** Zod v4 schema for an {@link EvalRun}. */
 export const EvalRunSchema = z.object({
   id: EvalIdSchema,
   datasetId: EvalIdSchema,
@@ -451,6 +472,7 @@ export const EvalRunSchema = z.object({
   completedAt: isoTimestampSchema.optional(),
 }) satisfies z.ZodType<EvalRun>;
 
+/** Zod v4 schema for an {@link EvalCaseResult}. */
 export const EvalCaseResultSchema = z.object({
   runId: EvalIdSchema,
   caseId: EvalIdSchema,
@@ -465,12 +487,14 @@ export const EvalCaseResultSchema = z.object({
   completedAt: isoTimestampSchema,
 }) satisfies z.ZodType<EvalCaseResult>;
 
+/** Zod v4 enum schema for an {@link EvalHumanVerdict}. */
 export const EvalHumanVerdictSchema = z.enum([
   "pass",
   "fail",
   "skip",
 ]) satisfies z.ZodType<EvalHumanVerdict>;
 
+/** Zod v4 schema for an {@link EvalHumanReviewInput}. */
 export const EvalHumanReviewInputSchema = z.object({
   caseId: EvalIdSchema,
   reviewerId: externalIdSchema.optional(),
@@ -480,6 +504,7 @@ export const EvalHumanReviewInputSchema = z.object({
   notes: z.string().max(MAX_TEXT_LEN).optional(),
 }) satisfies z.ZodType<EvalHumanReviewInput>;
 
+/** Zod v4 schema for a stored {@link EvalHumanReview}. */
 export const EvalHumanReviewSchema = z.object({
   id: EvalIdSchema,
   runId: EvalIdSchema,
@@ -493,6 +518,7 @@ export const EvalHumanReviewSchema = z.object({
   updatedAt: isoTimestampSchema.optional(),
 }) satisfies z.ZodType<EvalHumanReview>;
 
+/** Zod v4 schema for an {@link EvalEvent}, discriminated on `type`. */
 export const EvalEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("eval_run_start"),
@@ -548,15 +574,18 @@ export const EvalEventSchema = z.discriminatedUnion("type", [
 
 // Procedure input schemas
 
+/** Zod v4 input schema for procedures addressing one Eval Dataset by `datasetId`. */
 export const EvalDatasetIdInputSchema = z.object({
   datasetId: EvalIdSchema,
 });
 
+/** Zod v4 input schema for updating an Eval Dataset with a `patch`. */
 export const EvalUpdateDatasetInputSchema = z.object({
   datasetId: EvalIdSchema,
   patch: EvalDatasetPatchSchema,
 });
 
+/** Zod v4 input schema for listing an Eval Dataset's cases with optional id, tag, modality, search and limit filters. */
 export const EvalListCasesInputSchema = z.object({
   datasetId: EvalIdSchema,
   caseIds: z.array(EvalIdSchema).max(MAX_CASES_PER_BATCH).optional(),
@@ -566,47 +595,56 @@ export const EvalListCasesInputSchema = z.object({
   limit: z.number().int().nonnegative().max(MAX_CASE_LIMIT).optional(),
 });
 
+/** Zod v4 input schema for creating or updating up to 500 Eval Cases in one Eval Dataset. */
 export const EvalUpsertCasesInputSchema = z.object({
   datasetId: EvalIdSchema,
   cases: z.array(EvalCaseDraftSchema).max(MAX_CASES_PER_BATCH),
 });
 
+/** Zod v4 input schema for deleting one Eval Case. */
 export const EvalDeleteCaseInputSchema = z.object({
   datasetId: EvalIdSchema,
   caseId: EvalIdSchema,
 });
 
+/** Zod v4 input schema for importing JSONL text (at most 1 000 000 characters) into an Eval Dataset. */
 export const EvalImportJsonlInputSchema = z.object({
   datasetId: EvalIdSchema,
   jsonl: z.string().max(MAX_JSONL_LEN),
 });
 
+/** Zod v4 input schema for running an Eval Ingestion Adapter against a source. */
 export const EvalIngestInputSchema = z.object({
   datasetId: EvalIdSchema,
   adapterId: EvalIdSchema,
   source: z.unknown(),
 });
 
+/** Zod v4 input schema for procedures addressing one Eval Scorer by `scorerId`. */
 export const EvalScorerIdInputSchema = z.object({
   scorerId: EvalIdSchema,
 });
 
+/** Zod v4 input schema for previewing an Eval Scorer against a case draft and target output. */
 export const EvalScorerPreviewInputSchema = z.object({
   scorer: EvalScorerSpecSchema,
   caseDraft: EvalCaseDraftSchema,
   output: EvalTargetOutputSchema,
 }) satisfies z.ZodType<EvalScorerPreviewRequest>;
 
+/** Optional Zod v4 input schema for listing Eval Runs, optionally filtered by `datasetId`. */
 export const EvalListRunsInputSchema = z
   .object({
     datasetId: EvalIdSchema.optional(),
   })
   .optional();
 
+/** Zod v4 input schema for procedures addressing one Eval Run by `runId`. */
 export const EvalRunIdInputSchema = z.object({
   runId: EvalIdSchema,
 });
 
+/** Zod v4 input schema for an {@link EvalStartRunRequest}. */
 export const EvalStartRunInputSchema = z.object({
   datasetId: EvalIdSchema,
   targetId: EvalIdSchema,
@@ -616,17 +654,20 @@ export const EvalStartRunInputSchema = z.object({
   metadata: metadataRecordSchema.optional(),
 }) satisfies z.ZodType<EvalStartRunRequest>;
 
+/** Zod v4 input schema for pinning (or clearing with `null`) an Eval Dataset's Eval Baseline run. */
 export const EvalPinBaselineInputSchema = z.object({
   datasetId: EvalIdSchema,
   runId: EvalIdSchema.nullable(),
 });
 
+/** Zod v4 input schema for comparing a candidate Eval Run against a baseline run. */
 export const EvalCompareRunsInputSchema = z.object({
   baselineRunId: EvalIdSchema,
   candidateRunId: EvalIdSchema,
   scoreDeltaThreshold: unitScoreSchema.optional(),
 });
 
+/** Zod v4 input schema for submitting a Human Review for one Eval Run. */
 export const EvalSubmitReviewInputSchema = z.object({
   runId: EvalIdSchema,
   review: EvalHumanReviewInputSchema,

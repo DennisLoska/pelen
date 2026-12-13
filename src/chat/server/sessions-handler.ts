@@ -12,6 +12,8 @@ type MaybePromise<T> = T | Promise<T>;
  * Because browsers attach cookies automatically on cross-site requests, enforce CSRF
  * protection (for example by checking the `Origin` / `Sec-Fetch-Site` headers or validating
  * a CSRF token) inside `authorize` or upstream middleware before authorizing requests.
+ *
+ * @typeParam Ctx - Request context returned by `authorize`.
  */
 interface ChatSessionsHandlerCommonOptions<Ctx = undefined> {
   /**
@@ -21,13 +23,11 @@ interface ChatSessionsHandlerCommonOptions<Ctx = undefined> {
    * Every handler-produced or forwarded auth response has `cache-control: no-store` applied so
    * private session metadata and auth rejections are never cached by intermediaries.
    *
-   * @default undefined (every request is authorized with an `undefined` ctx)
+   * @default undefined — every request is authorized with an `undefined` context.
    */
   authorize?: (req: Request) => MaybePromise<Ctx | Response | null>;
   /**
-   * Optional mount path prefix stripped before routing (`/` for list, `/:id` for get/delete).
-   * Example: `"/api/sessions"`.
-   *
+   * Mount path prefix stripped before routing (`/` for list, `/:id` for get/delete), for example `"/api/sessions"`.
    * @default "/"
    */
   basePath?: string;
@@ -40,13 +40,15 @@ interface ChatSessionsHandlerCommonOptions<Ctx = undefined> {
 }
 
 /**
- * Options for `createChatSessionsHandler`. Provide exactly one of `store` (direct
+ * Options for {@link createChatSessionsHandler}. Provide exactly one of `store` (direct
  * `ChatSessionStore` access) or `engine` (routes go through a Chat Engine).
  *
  * Security note for cookie-authenticated deployments: `DELETE /:id` mutates server state.
  * Because browsers attach cookies automatically on cross-site requests, enforce CSRF
  * protection (for example by checking the `Origin` / `Sec-Fetch-Site` headers or validating
  * a CSRF token) inside `authorize` or upstream middleware before authorizing requests.
+ *
+ * @typeParam Ctx - Request context returned by `authorize`.
  */
 export type CreateChatSessionsHandlerOptions<Ctx = undefined> = ChatSessionsHandlerCommonOptions<Ctx> &
   (
@@ -67,6 +69,7 @@ export type CreateChatSessionsHandlerOptions<Ctx = undefined> = ChatSessionsHand
       }
   );
 
+/** Fetch-standard Chat Sessions Handler: answers session list, load and delete requests with JSON. */
 export type ChatSessionsHandler = (req: Request) => Promise<Response>;
 
 const MAX_ID_CHARS = 200;
@@ -187,17 +190,25 @@ function parseSessionRoute(urlString: string, prefix: readonly (string | null)[]
 }
 
 /**
- * Creates a Fetch-standard handler for listing, loading, and deleting Chat Sessions:
+ * Creates a Fetch-standard Chat Sessions Handler for listing, loading and deleting Chat Sessions.
+ *
+ * Routes, relative to {@link CreateChatSessionsHandlerOptions.basePath}:
  * - `GET /` -> `{ sessions: ChatSessionSummary[] }`
  * - `GET /:id` -> `{ id, messages: UiMessage[] }` (or `404`)
  * - `DELETE /:id` -> `{ deleted: true }` (or `404`)
  *
  * Pass either a `store` (direct `ChatSessionStore` access) or an `engine` (a Chat Engine, so
- * deletes share its session locks and abort an in-flight turn). Error bodies are always
- * sanitized `{ error: { code, message, retryable } }`; the original error goes to `onError`.
+ * deletes share its session locks and abort an in-flight turn). The handler passes the
+ * resolved context to the store or engine. Unexpected failures go to `onError` and yield
+ * sanitized `{ error: { code, message, retryable } }` responses. A custom authorization
+ * `Response` keeps its own body.
  *
- * @param opts - Store or engine, plus optional `authorize`, `basePath`, and `onError`.
- * @returns A Fetch-standard `(req: Request) => Promise<Response>` handler.
+ * @typeParam Ctx - Request context returned by `authorize`.
+ * @param opts - Store or engine, authorization, mount path and error logging.
+ * @returns A {@link ChatSessionsHandler}.
+ * @remarks Server-only. Errors become JSON `{ error }` responses (`400` invalid ids,
+ * `401` when `authorize` returns `null`, `404`, `405` with an `allow` header, `500` for
+ * storage failures), all with `cache-control: no-store`.
  *
  * @example
  * ```ts
@@ -207,6 +218,23 @@ function parseSessionRoute(urlString: string, prefix: readonly (string | null)[]
  * declare const router: Router;
  * const engine = createChatEngine({ router, store: memorySessionStore() });
  * const handleSessions = createChatSessionsHandler({ engine, basePath: "/api/chat/sessions" });
+ * ```
+ * @example
+ * ```ts
+ * import { createChatSessionsHandler, memorySessionStore } from "@pelen/kit/chat/server";
+ *
+ * declare function userIdFrom(req: Request): Promise<string | null>;
+ *
+ * const store = memorySessionStore<{ userId: string }>({ principal: (ctx) => ctx.userId });
+ *
+ * export const sessions = createChatSessionsHandler<{ userId: string }>({
+ *   store,
+ *   basePath: "/api/sessions",
+ *   authorize: async (req) => {
+ *     const userId = await userIdFrom(req);
+ *     return userId === null ? null : { userId };
+ *   },
+ * });
  * ```
  */
 export function createChatSessionsHandler<Ctx = undefined>(

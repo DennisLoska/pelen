@@ -17,6 +17,34 @@ function reportSafe(onError: ((err: unknown) => void) | undefined, err: unknown)
 /**
  * Creates a Fetch-standard GET SSE handler streaming an initial `event: snapshot` frame
  * followed by periodic updates every `intervalMs` milliseconds, cleaning up timers on abort/cancel.
+ *
+ * Each frame is `event: snapshot` with System Snapshot JSON as `data`; `: ping` comments are
+ * sent every `heartbeatMs`. Non-`GET` requests get `405`, and `authorize` runs before the stream opens.
+ *
+ * @param options - System Sampler, emission and heartbeat intervals, `authorize` and `onError`.
+ * @returns A {@link SystemHandler} that answers with a `text/event-stream` response.
+ * @remarks Server-only. The next sample is scheduled `intervalMs` after the previous one
+ * finishes, so slow probes stretch the cadence. A failed sample is reported to `onError` and
+ * the stream keeps going. Frames are dropped, not queued, while the client applies
+ * backpressure. Timers stop when the request aborts or the client cancels the body. The
+ * response sets `x-accel-buffering: no` for nginx-style proxies.
+ * @example
+ * ```ts
+ * import { createSystemSSEHandler } from "@pelen/kit/system/server";
+ * import { createNativeSystemSampler } from "@pelen/kit/system/native";
+ *
+ * const sampler = createNativeSystemSampler({ minIntervalMs: 1_000 });
+ * const streamHandler = createSystemSSEHandler({
+ *   sampler,
+ *   intervalMs: 2_000,
+ *   heartbeatMs: 15_000,
+ *   onError: (err) => console.error("system telemetry failed", err),
+ * });
+ *
+ * export default {
+ *   fetch: (req: Request) => streamHandler(req),
+ * };
+ * ```
  */
 export function createSystemSSEHandler(options: CreateSystemSSEHandlerOptions): SystemHandler {
   const intervalMs =

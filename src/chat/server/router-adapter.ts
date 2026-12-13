@@ -12,27 +12,46 @@ import type { ChatToolDefinition, StoredChatMessage, StoredToolCall } from "./ty
 
 /** The assembled result of one streamed model turn. */
 export interface ChatModelTurn {
+  /** Full assistant text streamed during the turn. */
   text: string;
+  /** Full reasoning text streamed during the turn. */
   reasoning: string;
+  /** Tool calls the model requested; arguments are parsed JSON, or the raw string when malformed. */
   toolCalls: StoredToolCall[];
+  /** Provider finish reason reported for the turn. */
   finish: FinishReason;
+  /** Route that served the turn. */
   route?: Route;
+  /** Token usage reported for the turn. */
   usage?: ChatUsage;
 }
 
+/** Input to a {@link RouterStreamAdapter} for one model turn. */
 export interface RouterStreamInput {
+  /** Router that serves the turn. */
   router: Router;
+  /** Conversation history to send, including earlier tool calls and tool results. */
   messages: readonly StoredChatMessage[];
+  /** System prompt sent ahead of the history. */
   system?: string;
+  /** Tool definitions offered to the model; empty when no tools are available. */
   tools: readonly ChatToolDefinition[];
   /** Pinned Route: when set, the request targets exactly this provider/model. */
   route?: Route;
+  /** Aborts the model stream when it fires. */
   signal: AbortSignal;
+  /** Called with each non-empty assistant text chunk as it streams. */
   onText(text: string): void;
+  /** Called with each non-empty reasoning chunk as it streams. */
   onReasoning(text: string): void;
 }
 
-/** Seam between the Tool Loop and `pelen/ai`: streams one model turn. */
+/**
+ * Router Stream Adapter: the seam through which the Tool Loop streams one model turn from a Router.
+ *
+ * @remarks Replace it (via {@link RunToolLoopOptions.adapter}) to test the Tool Loop without a
+ * provider or to customize how history is sent; {@link defaultRouterStreamAdapter} is the default.
+ */
 export type RouterStreamAdapter = (input: RouterStreamInput) => Promise<ChatModelTurn>;
 
 function serializeArgs(args: unknown): string {
@@ -108,7 +127,33 @@ function toToolDefinitions(tools: readonly ChatToolDefinition[]): ToolDefinition
   }));
 }
 
-/** Default adapter: the sole coupling point between the chat server and `Router.stream()`. */
+/**
+ * Default Router Stream Adapter: the sole coupling point between the chat server and `Router.stream()`.
+ *
+ * @param input - Router, history, tools and streaming callbacks for the turn.
+ * @returns Resolves to the assembled turn once the Router stream finishes.
+ * @remarks Server-only. User attachments are described to the model as an `[Attachments: …]`
+ * text line, tool-call arguments are re-serialized as JSON objects, and empty assistant messages
+ * are skipped. Router errors (for example {@link RoutesExhaustedError}) propagate unchanged.
+ * @example
+ * ```ts
+ * import { defaultRouterStreamAdapter } from "@pelen/kit/chat/server";
+ * import type { Router } from "@pelen/kit/ai";
+ *
+ * declare const router: Router;
+ *
+ * const turn = await defaultRouterStreamAdapter({
+ *   router,
+ *   messages: [{ id: "m1", role: "user", content: "Hello!", createdAt: Date.now() }],
+ *   system: "You are a concise assistant.",
+ *   tools: [],
+ *   signal: AbortSignal.timeout(60_000),
+ *   onText: (text) => process.stdout.write(text),
+ *   onReasoning: () => {},
+ * });
+ * console.log(turn.finish, turn.usage?.totalTokens);
+ * ```
+ */
 export const defaultRouterStreamAdapter: RouterStreamAdapter = async (input) => {
   const request: CompletionRequest = {
     messages: toMessages(input.messages, input.system),

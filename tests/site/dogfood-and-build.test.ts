@@ -1,11 +1,10 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, extname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import * as markedModule from "marked";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { siteRoutes } from "../../scripts/lib/site-docs.mjs";
-import * as pelenChat from "../../src/chat/index.js";
+import { loadDocProseModule } from "./helpers/load-doc-prose.js";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const siteDir = resolve(repoRoot, "site");
@@ -160,74 +159,7 @@ function containsJsxTag(node: ts.Node, source: ts.SourceFile, tagName: string): 
   return found;
 }
 
-function loadDocProseRenderMarkdown(): (markdown: string, options?: { idPrefix?: string }) => string {
-  const cache = new Map<string, Record<string, unknown>>();
-  const siteLibStub = {
-    BASE_URL: "/",
-    ROUTER_BASE: "",
-    assetUrl: (path: string) => `/${path.replace(/^\/+/, "")}`,
-    createCopyFeedback: () => ({ copied: () => false, copy: async () => false, trigger: () => {} }),
-  };
-  const uiStub = new Proxy(
-    { cn: (...values: unknown[]) => values.filter(Boolean).join(" ") },
-    { get: (target, prop) => (prop in target ? target[prop as keyof typeof target] : () => null) },
-  );
-  const solidStub = {
-    createEffect: () => {},
-    createMemo: <T>(fn: () => T) => fn,
-    createSignal: <T>(v: T) => [() => v, () => {}],
-  };
-
-  const resolveLocalModule = (fromFile: string, specifier: string): string => {
-    const base = resolve(dirname(fromFile), specifier.replace(/\.js$/, ""));
-    for (const candidate of [`${base}.ts`, `${base}.tsx`, `${base}.js`, base]) {
-      if (existsSync(candidate)) return candidate;
-    }
-    throw new Error(`Cannot resolve ${specifier} from ${fromFile}`);
-  };
-
-  const loadTsModule = (filePath: string): Record<string, unknown> => {
-    const existing = cache.get(filePath);
-    if (existing) return existing;
-
-    const transpiled = ts.transpileModule(readFileSync(filePath, "utf8"), {
-      fileName: filePath,
-      compilerOptions: {
-        module: ts.ModuleKind.CommonJS,
-        target: ts.ScriptTarget.ES2022,
-        jsx: ts.JsxEmit.React,
-        esModuleInterop: true,
-      },
-    });
-    const moduleObj: { exports: Record<string, unknown> } = { exports: {} };
-    cache.set(filePath, moduleObj.exports);
-
-    const localRequire = (specifier: string): unknown => {
-      if (specifier === "marked") return markedModule;
-      if (specifier === "@pelen/kit/chat") return pelenChat;
-      if (specifier === "@pelen/kit/ui") return uiStub;
-      if (specifier === "solid-js") return solidStub;
-      if (specifier === "../lib/site.js" || specifier === "../lib/site") return siteLibStub;
-      if (specifier.startsWith(".")) return loadTsModule(resolveLocalModule(filePath, specifier));
-      throw new Error(`Unexpected dependency in doc-prose module graph: ${specifier}`);
-    };
-
-    const run = new Function("require", "exports", "module", transpiled.outputText) as (
-      req: (id: string) => unknown,
-      exp: Record<string, unknown>,
-      mod: { exports: Record<string, unknown> },
-    ) => void;
-    run(localRequire, moduleObj.exports, moduleObj);
-    cache.set(filePath, moduleObj.exports);
-    return moduleObj.exports;
-  };
-
-  const mod = loadTsModule(resolve(siteSrcDir, "docs/doc-prose.tsx"));
-  if (typeof mod.renderMarkdown !== "function") {
-    throw new Error("site/src/docs/doc-prose.tsx does not export renderMarkdown");
-  }
-  return mod.renderMarkdown as (markdown: string, options?: { idPrefix?: string }) => string;
-}
+const loadDocProseRenderMarkdown = () => loadDocProseModule().renderMarkdown;
 
 describe("site/ docs overhaul, coverage, and public-specifier dogfooding", () => {
   it("lists all 14 new first-class UI components in site/content/components.json with interactive previews in site/src/registry/previews.tsx", () => {
@@ -392,5 +324,26 @@ describe("site/ docs overhaul, coverage, and public-specifier dogfooding", () =>
       "site/src/app.tsx must not render <ThemeSwitcher /> in both topbarActions and footer",
     ).toBe(false);
     expect(totalThemeSwitchers).toBeLessThanOrEqual(1);
+  });
+
+  it("links hand-written guide pages to their generated API reference and lazy-loads API pages", () => {
+    const expected: Record<string, string[]> = {
+      "ai.tsx": ["ai", "ai-fs"], "agents.tsx": ["ai"], "chat.tsx": ["chat", "chat-server"], "system.tsx": ["system", "system-server", "system-native"],
+      "eval.tsx": ["eval", "eval-server", "eval-fs"], "rpc.tsx": ["rpc", "rpc-server"], "themes.tsx": ["themes"], "icons.tsx": ["ui"],
+      "components-index.tsx": ["ui"], "skills.tsx": ["skills"], "testing.tsx": ["testing"],
+      "server.tsx": ["server"],
+    };
+    for (const [file, slugs] of Object.entries(expected)) {
+      const source = readFileSync(resolve(siteSrcDir, "routes", file), "utf8");
+      const match = /<DocPage\b[^>]*?\bapi=(?:"([\w-]+)"|\{\[([^\]]*)\]\})/.exec(source);
+      expect(match, `${file} must pass api= to <DocPage>`).not.toBeNull();
+      const actual = match![1] ? [match![1]] : Array.from(match![2]!.matchAll(/"([\w-]+)"/g), (m) => m[1]!);
+      expect(actual, file).toEqual(slugs);
+    }
+    const registry = readFileSync(resolve(siteSrcDir, "registry/api.ts"), "utf8");
+    expect(registry).toMatch(/import\.meta\.glob<[^>]*>\(\s*"\.\.\/\.\.\/generated\/api-reference\.json",\s*\{\s*eager:\s*true\s*\}\)/);
+    expect(registry).toMatch(/import\.meta\.glob<string>\(\s*"\.\.\/\.\.\/generated\/docs\/api\/\*\.md",\s*\{\s*query:\s*"\?raw",\s*import:\s*"default"\s*\}\)/);
+    expect(registry).toContain("?? []");
+    expect(readFileSync(resolve(siteDir, "vite.config.ts"), "utf8")).toMatch(/docs\\\/api\\\//);
   });
 });

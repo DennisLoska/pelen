@@ -63,38 +63,47 @@ function inspectTypeProperty(value: unknown): TypePropertyInspection {
   }
 }
 
+/**
+ * SSE comment frame (`: ping`) that servers write periodically to keep idle connections open.
+ *
+ * @remarks
+ * {@link createSSEParser} ignores comment lines, so heartbeats never surface as messages.
+ */
 export const SSE_HEARTBEAT = ": ping\n\n";
 
+/** One dispatched Server-Sent Events message. */
 export interface SSEMessage {
+  /** Value of the frame's `id:` field, when present. */
   id?: string;
+  /** Value of the frame's `event:` field, when present. */
   event?: string;
+  /** Joined `data:` lines of the frame, separated by `\n`. */
   data: string;
 }
 
+/** Incremental Server-Sent Events parser created by {@link createSSEParser}. */
 export interface SSEParser {
+  /** Feeds a text or UTF-8 byte chunk and returns the messages it completed. */
   push(chunk: string | Uint8Array): SSEMessage[];
+  /** Ends the stream, returning any final message that was not terminated by a blank line. */
   flush(): SSEMessage[];
 }
 
 /**
- * Serializes a chat event into a Server-Sent Events (SSE) wire frame.
+ * Encodes a value as one SSE frame with a JSON `data:` line and an optional `id:` line.
  *
- * When `event` has a `type` data property equal to `"custom"` (own or inherited),
- * requires `type` and `part` to be own enumerable data properties, validates `part`
- * with {@link parseCustomPart}, and serializes only the canonical `{ type: "custom", part }`
- * envelope. Rejects non-data `type` descriptors (such as getters or setters) on `event`
- * or its prototype chain without invoking them.
- *
- * @param event Event payload to serialize as compact JSON.
- * @param id Optional SSE event identifier.
- * @returns The formatted SSE frame ending with a blank line.
- * @throws {RangeError} When `id` is a string containing CR, LF, or NUL characters.
- * @throws {TypeError} When `event` has an invalid `type` descriptor or a `"custom"` event fails canonical Custom Part validation.
+ * @param event - Value to serialize with `JSON.stringify`, usually a {@link ChatEvent}.
+ * @param id - Optional event ID written as the frame's `id:` field.
+ * @returns The frame text, terminated by a blank line.
+ * @remarks
+ * Throws a `RangeError` when a string `id` contains CR, LF or NUL characters, which would break
+ * the SSE framing.
  * @example
  * ```ts
  * import { encodeSSE } from "@pelen/kit/chat";
  *
- * const frame = encodeSSE({ type: "delta", text: "Ready" }, 1);
+ * const frame = encodeSSE({ type: "delta", text: "Hi" }, 1);
+ * // "id: 1\ndata: {\"type\":\"delta\",\"text\":\"Hi\"}\n\n"
  * ```
  */
 export function encodeSSE(event: unknown, id?: number | string): string {
@@ -127,6 +136,35 @@ export function encodeSSE(event: unknown, id?: number | string): string {
   return `data: ${payload}\n\n`;
 }
 
+/**
+ * Creates an incremental Server-Sent Events parser that accepts arbitrary chunk boundaries.
+ *
+ * Handles CRLF, CR and LF line endings, multi-line `data:` fields, comment lines and multi-byte
+ * UTF-8 characters split across chunks.
+ *
+ * @returns A new {@link SSEParser} with an empty buffer.
+ * @example
+ * ```ts
+ * import { createSSEParser, parseChatEvent } from "@pelen/kit/chat";
+ *
+ * const parser = createSSEParser();
+ * const response = await fetch("https://example.com/api/chat", {
+ *   method: "POST",
+ *   headers: { "content-type": "application/json" },
+ *   body: JSON.stringify({ message: { content: "Hi" } }),
+ * });
+ * const reader = response.body!.getReader();
+ *
+ * for (;;) {
+ *   const { value, done } = await reader.read();
+ *   const messages = done ? parser.flush() : parser.push(value);
+ *   for (const message of messages) {
+ *     console.log(parseChatEvent(message.data));
+ *   }
+ *   if (done) break;
+ * }
+ * ```
+ */
 export function createSSEParser(): SSEParser {
   const decoder = new TextDecoder("utf-8");
   let buffer = "";
@@ -237,18 +275,18 @@ export function createSSEParser(): SSEParser {
 }
 
 /**
- * Parses and validates a JSON-encoded SSE `data` payload as a {@link ChatEvent}.
+ * Parses SSE `data` as JSON and validates it as a {@link ChatEvent}.
  *
- * For `"custom"` events, validates and clones `part` via {@link parseCustomPart}
- * and returns a fresh `{ type: "custom", part }` envelope with any extra fields stripped.
- *
- * @param data Raw JSON string from an SSE message `data` field.
- * @returns The validated {@link ChatEvent}, or `null` if parsing or validation fails.
+ * @param data - The `data` field of one SSE message.
+ * @returns The Chat Event, or `null` when `data` is not valid JSON or not a valid Chat Event.
  * @example
  * ```ts
  * import { parseChatEvent } from "@pelen/kit/chat";
  *
- * const event = parseChatEvent('{"type":"delta","text":"Ready"}');
+ * const event = parseChatEvent('{"type":"done","finishReason":"stop"}');
+ * if (event?.type === "done") {
+ *   console.log(event.finishReason);
+ * }
  * ```
  */
 export function parseChatEvent(data: string): ChatEvent | null {

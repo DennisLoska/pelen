@@ -7,7 +7,23 @@ export interface LabelProps extends JSX.LabelHTMLAttributes<HTMLLabelElement> {
   class?: string;
 }
 
-/** Themed native `<label>` for form controls. */
+/**
+ * Themed native `<label>` for form controls.
+ *
+ * @example
+ * ```tsx
+ * import { Input, Label } from "@pelen/kit/ui";
+ *
+ * export function EmailField() {
+ *   return (
+ *     <div class="grid gap-1.5">
+ *       <Label for="email">Email</Label>
+ *       <Input id="email" type="email" placeholder="you@example.com" />
+ *     </div>
+ *   );
+ * }
+ * ```
+ */
 export function Label(props: LabelProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return (

@@ -43,7 +43,32 @@ function caseStatusVariant(status: EvalCaseStatus): BadgeProps["variant"] {
   return "destructive";
 }
 
-/** Run history, live SSE progress tracking, status filter chips, split case results table, and case inspector. */
+/**
+ * Eval Run history, live SSE progress tracking, status filter chips, split case results table, and case inspector.
+ *
+ * @example
+ * ```tsx
+ * import { onMount } from "solid-js";
+ * import type { EvalClient } from "@pelen/kit/eval";
+ * import { createEvalLab, EvalRunWorkspace } from "@pelen/kit/ui";
+ *
+ * declare const client: EvalClient;
+ *
+ * export function RunsPanel() {
+ *   const lab = createEvalLab({
+ *     client,
+ *     initialTab: "runs",
+ *     initialDatasetId: "support-faq",
+ *     initialRunId: "run-7",
+ *   });
+ *   onMount(async () => {
+ *     await lab.refresh(); // loads the Eval Cases of `initialDatasetId` for the inspector
+ *     await lab.selectRun("run-7");
+ *   });
+ *   return <EvalRunWorkspace controller={lab} />;
+ * }
+ * ```
+ */
 export function EvalRunWorkspace(props: EvalRunWorkspaceProps): JSX.Element {
   const [statusFilter, setStatusFilter] = createSignal<StatusFilter>("all");
   const [launchOpen, setLaunchOpen] = createSignal(false);

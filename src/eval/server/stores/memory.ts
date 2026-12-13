@@ -10,12 +10,21 @@ import type {
 import { applyCaseFilter, mergeUpsertedCases } from "./helpers.js";
 import type { EvalCaseListFilter, EvalStore } from "./types.js";
 
+/**
+ * Records loaded into a {@link memoryEvalStore} before first use.
+ */
 export interface MemoryEvalStoreSeed {
+  /** Eval Datasets to preload. */
   datasets?: readonly EvalDataset[];
+  /** Eval Cases to preload, grouped by their `datasetId`. */
   cases?: readonly EvalCase[];
+  /** Eval Scorer specs to preload. */
   scorers?: readonly EvalScorerSpec[];
+  /** Eval Runs to preload. */
   runs?: readonly EvalRun[];
+  /** Per-case results to preload, grouped by their `runId`. */
   caseResults?: readonly EvalCaseResult[];
+  /** Human Reviews to preload, keyed by run, case and reviewer. */
   humanReviews?: readonly EvalHumanReview[];
 }
 
@@ -24,8 +33,18 @@ function reviewKey(caseId: string, reviewerId: string): string {
 }
 
 /**
- * In-memory `EvalStore` implementation with full `structuredClone` isolation,
- * cascading dataset/run deletes, and idempotent case & human review upserts.
+ * Creates an in-memory Eval Store, optionally seeded with datasets, cases, scorers, runs and reviews.
+ *
+ * @param seed - Records loaded before first use; they are cloned, so later changes to the seed objects have no effect.
+ * @returns An {@link EvalStore} for {@link createEvalEngine}.
+ * @remarks Every read and write goes through `structuredClone`, deleting a dataset or run cascades to its children, and case and Human Review upserts are idempotent. Data is lost on restart; use {@link fileEvalStore} or your own {@link EvalStore} for persistence. New case IDs use Web Crypto.
+ * @example
+ * ```ts
+ * import { createEvalEngine, memoryEvalStore } from "@pelen/kit/eval/server";
+ *
+ * const engine = createEvalEngine({ store: memoryEvalStore() });
+ * const dataset = await engine.createDataset({ name: "Support answers" });
+ * ```
  */
 export function memoryEvalStore(seed?: MemoryEvalStoreSeed): EvalStore {
   const datasets = new Map<string, EvalDataset>();

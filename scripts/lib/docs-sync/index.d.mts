@@ -299,6 +299,8 @@ export function markdown(o: { id: string; globs: readonly string[]; snippets?: b
 export function componentsJson(o: { path: string; published?: Published }): CorpusProvider;
 /** Source-code Docs Corpus provider (no snippets, not documentation). */
 export function source(o: { id: string; globs: readonly string[] }): CorpusProvider;
+/** Generated API Reference Docs Corpus provider over the built declaration API Model (#83). */
+export function generatedApiReference(o?: { id?: string; published?: Published }): CorpusProvider;
 /** Parses a fence info string into Fence Directives. */
 export function parseFenceInfo(info: string): FenceInfo;
 /** Joins checked snippets into virtual modules. */

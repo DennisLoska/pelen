@@ -1,3 +1,12 @@
+/**
+ * Server-side RPC: tRPC v11 RPC Router factories for chat, AI Settings, system telemetry and
+ * Eval, the RPC Fetch Handler with a Hono wrapper, and `zodChatTool`.
+ *
+ * @remarks Server-only. Requires the Optional Peers `zod` and `@trpc/server`.
+ *
+ * @packageDocumentation
+ */
+
 export {
   createPelenTrpc,
   type PelenTrpcContext,

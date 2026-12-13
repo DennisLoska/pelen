@@ -57,7 +57,22 @@ function normalizeMaxHeight(value: string | number | undefined): string | undefi
   return typeof value === "number" ? `${value}px` : value;
 }
 
-/** Syntax-highlighted code block styled with `--syn-*` theme tokens and clipboard copy. */
+/**
+ * Syntax-highlighted code block styled with `--syn-*` theme tokens and clipboard copy.
+ *
+ * @example
+ * ```tsx
+ * import { CodeBlock } from "@pelen/kit/ui";
+ *
+ * const source = `import { pelen } from "@pelen/kit/ai";
+ *
+ * export const router = pelen().build();`;
+ *
+ * export function Snippet() {
+ *   return <CodeBlock language="ts" filename="router.ts" showLineNumbers maxHeight={240} code={source} />;
+ * }
+ * ```
+ */
 export function CodeBlock(props: CodeBlockProps): JSX.Element {
   const [copied, setCopied] = createSignal(false);
   let resetTimer: ReturnType<typeof setTimeout> | undefined;

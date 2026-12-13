@@ -72,7 +72,36 @@ function defaultSelectedScorerIds(scorers: readonly EvalScorerSpec[]): string[] 
   return enabled.length > 0 ? enabled : scorers.map((s) => s.id);
 }
 
-/** Modal dialog for configuring and launching an evaluation run. */
+/**
+ * Modal dialog for configuring and launching an Eval Run.
+ *
+ * @example
+ * ```tsx
+ * import { createSignal, onMount } from "solid-js";
+ * import type { EvalClient } from "@pelen/kit/eval";
+ * import { createEvalLab, EvalRunLaunchDialog } from "@pelen/kit/ui";
+ *
+ * declare const client: EvalClient;
+ *
+ * export function LaunchRun() {
+ *   const lab = createEvalLab({ client });
+ *   const [open, setOpen] = createSignal(true);
+ *   onMount(() => void lab.refresh());
+ *   return (
+ *     <EvalRunLaunchDialog
+ *       open={open()}
+ *       onOpenChange={setOpen}
+ *       datasets={lab.datasets()}
+ *       targets={lab.targets()}
+ *       scorers={lab.scorers()}
+ *       onLaunch={(request) => {
+ *         void lab.launchRun(request);
+ *       }}
+ *     />
+ *   );
+ * }
+ * ```
+ */
 export function EvalRunLaunchDialog(props: EvalRunLaunchDialogProps): JSX.Element {
   const concurrencyFieldId = createUniqueId();
   const labelFieldId = createUniqueId();

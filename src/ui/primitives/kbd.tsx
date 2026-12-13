@@ -7,7 +7,22 @@ export interface KbdProps extends JSX.HTMLAttributes<HTMLElement> {
   class?: string;
 }
 
-/** Inline keyboard shortcut hint rendered as `<kbd>`. */
+/**
+ * Inline keyboard shortcut hint rendered as `<kbd>`.
+ *
+ * @example
+ * ```tsx
+ * import { Kbd } from "@pelen/kit/ui";
+ *
+ * export function SendHint() {
+ *   return (
+ *     <p class="text-sm">
+ *       Press <Kbd>Enter</Kbd> to send, <Kbd>Shift</Kbd> + <Kbd>Enter</Kbd> for a new line.
+ *     </p>
+ *   );
+ * }
+ * ```
+ */
 export function Kbd(props: KbdProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return (

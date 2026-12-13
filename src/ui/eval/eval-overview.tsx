@@ -57,7 +57,32 @@ function passRateTone(passRate: number | undefined, threshold: number): Hardware
   return "critical";
 }
 
-/** Evaluation Lab overview dashboard composing KPI `MetricCard`s, outcome `ProgressBar`, scorer `BarChart`, and recent runs list. */
+/**
+ * Eval Lab overview dashboard composing KPI `MetricCard`s, outcome `ProgressBar`, scorer `BarChart`, and recent Eval Runs list.
+ *
+ * @example
+ * ```tsx
+ * import { onMount } from "solid-js";
+ * import type { EvalClient } from "@pelen/kit/eval";
+ * import { createEvalLab, EvalOverview } from "@pelen/kit/ui";
+ *
+ * declare const client: EvalClient;
+ *
+ * export function OverviewPanel() {
+ *   const lab = createEvalLab({ client });
+ *   onMount(() => void lab.refresh());
+ *   return (
+ *     <EvalOverview
+ *       runs={lab.runs()}
+ *       selectedRun={lab.runs().find((run) => run.id === lab.selectedRunId())}
+ *       datasets={lab.datasets()}
+ *       concordance={lab.concordance()}
+ *       onSelectRun={(runId) => void lab.selectRun(runId)}
+ *     />
+ *   );
+ * }
+ * ```
+ */
 export function EvalOverview(props: EvalOverviewProps): JSX.Element {
   const focusRun = createMemo<EvalRun | undefined>(() => props.selectedRun ?? props.runs[0]);
 

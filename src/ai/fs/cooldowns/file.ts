@@ -156,7 +156,7 @@ async function writeSnapshotAtomic(filePath: string, snapshot: CooldownSnapshot)
 }
 
 /**
- * File-backed {@link CooldownStore} shared by every process on the host.
+ * Creates a file-backed {@link CooldownStore} for processes sharing a snapshot path.
  * Reads tolerate a missing or corrupt file (treated as empty); writes take a
  * cross-process lock, merge with the active cooldowns on disk (the later
  * `until` wins) and replace the file atomically. Node, Bun and Deno
@@ -164,15 +164,17 @@ async function writeSnapshotAtomic(filePath: string, snapshot: CooldownSnapshot)
  *
  * @param options - Optional snapshot `path` and `lockTimeoutMs`.
  * @returns A CooldownStore persisting to the snapshot file.
- * @throws When `set` cannot acquire the lock within `lockTimeoutMs`, or the
- *   filesystem rejects the read/write (anything other than a missing file).
+ * @remarks Store operations reject on filesystem errors other than a missing file.
+ * If the lock cannot be acquired within `lockTimeoutMs`, `set` rejects with an
+ * `Error`. When a write fails, the Router keeps the Cooldown in memory and emits
+ * a `cooldown-store-error` event.
  * @example
  * ```ts
  * import { opencodeGo, pelen } from "@pelen/kit/ai";
  * import { fileCooldownStore } from "@pelen/kit/ai/fs";
  *
  * const router = pelen()
- *   .use(opencodeGo({ defaultModel: "glm-5" }))
+ *   .use(opencodeGo({ defaultModel: "glm-5.4" }))
  *   .cooldowns(fileCooldownStore({ path: "/var/cache/my-app/cooldowns.json" }))
  *   .build();
  * ```

@@ -22,7 +22,34 @@ export interface DialogProps {
   children?: JSX.Element;
 }
 
-/** Accessible modal dialog backed by `@kobalte/core/dialog`. */
+/**
+ * Accessible modal dialog backed by `@kobalte/core/dialog`.
+ *
+ * @example
+ * ```tsx
+ * import { createSignal } from "solid-js";
+ * import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@pelen/kit/ui";
+ *
+ * export function ConfirmReset() {
+ *   const [open, setOpen] = createSignal(false);
+ *   return (
+ *     <Dialog open={open()} onOpenChange={setOpen}>
+ *       <DialogTrigger>Reset settings</DialogTrigger>
+ *       <DialogContent>
+ *         <DialogHeader>
+ *           <DialogTitle>Reset to defaults?</DialogTitle>
+ *           <DialogDescription>The model override will be removed.</DialogDescription>
+ *         </DialogHeader>
+ *         <DialogFooter>
+ *           <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+ *           <Button variant="destructive" onClick={() => setOpen(false)}>Reset</Button>
+ *         </DialogFooter>
+ *       </DialogContent>
+ *     </Dialog>
+ *   );
+ * }
+ * ```
+ */
 export function Dialog(props: DialogProps): JSX.Element {
   const isModal = () => props.modal ?? true;
   return (
@@ -40,7 +67,34 @@ export interface DialogTriggerProps extends JSX.ButtonHTMLAttributes<HTMLButtonE
   children?: JSX.Element;
 }
 
-/** Button that opens its parent {@link Dialog}. */
+/**
+ * Button that opens its parent {@link Dialog}.
+ *
+ * @example
+ * ```tsx
+ * import { createSignal } from "solid-js";
+ * import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@pelen/kit/ui";
+ *
+ * export function ConfirmReset() {
+ *   const [open, setOpen] = createSignal(false);
+ *   return (
+ *     <Dialog open={open()} onOpenChange={setOpen}>
+ *       <DialogTrigger>Reset settings</DialogTrigger>
+ *       <DialogContent>
+ *         <DialogHeader>
+ *           <DialogTitle>Reset to defaults?</DialogTitle>
+ *           <DialogDescription>The model override will be removed.</DialogDescription>
+ *         </DialogHeader>
+ *         <DialogFooter>
+ *           <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+ *           <Button variant="destructive" onClick={() => setOpen(false)}>Reset</Button>
+ *         </DialogFooter>
+ *       </DialogContent>
+ *     </Dialog>
+ *   );
+ * }
+ * ```
+ */
 export function DialogTrigger(props: DialogTriggerProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return <KobalteDialog.Trigger class={cn(local.class)} {...rest} />;
@@ -54,7 +108,34 @@ export interface DialogContentProps {
   children?: JSX.Element;
 }
 
-/** Portaled overlay and centered modal surface with an accessible close button. */
+/**
+ * Portaled overlay and centered modal surface with an accessible close button.
+ *
+ * @example
+ * ```tsx
+ * import { createSignal } from "solid-js";
+ * import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@pelen/kit/ui";
+ *
+ * export function ConfirmReset() {
+ *   const [open, setOpen] = createSignal(false);
+ *   return (
+ *     <Dialog open={open()} onOpenChange={setOpen}>
+ *       <DialogTrigger>Reset settings</DialogTrigger>
+ *       <DialogContent>
+ *         <DialogHeader>
+ *           <DialogTitle>Reset to defaults?</DialogTitle>
+ *           <DialogDescription>The model override will be removed.</DialogDescription>
+ *         </DialogHeader>
+ *         <DialogFooter>
+ *           <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+ *           <Button variant="destructive" onClick={() => setOpen(false)}>Reset</Button>
+ *         </DialogFooter>
+ *       </DialogContent>
+ *     </Dialog>
+ *   );
+ * }
+ * ```
+ */
 export function DialogContent(props: DialogContentProps): JSX.Element {
   const isModal = useContext(DialogModalContext);
   const [local, rest] = splitProps(props, ["class", "children"]);
@@ -90,7 +171,34 @@ export interface DialogHeaderProps extends JSX.HTMLAttributes<HTMLDivElement> {
   class?: string;
 }
 
-/** Top section grouping {@link DialogTitle} and {@link DialogDescription}. */
+/**
+ * Top section grouping {@link DialogTitle} and {@link DialogDescription}.
+ *
+ * @example
+ * ```tsx
+ * import { createSignal } from "solid-js";
+ * import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@pelen/kit/ui";
+ *
+ * export function ConfirmReset() {
+ *   const [open, setOpen] = createSignal(false);
+ *   return (
+ *     <Dialog open={open()} onOpenChange={setOpen}>
+ *       <DialogTrigger>Reset settings</DialogTrigger>
+ *       <DialogContent>
+ *         <DialogHeader>
+ *           <DialogTitle>Reset to defaults?</DialogTitle>
+ *           <DialogDescription>The model override will be removed.</DialogDescription>
+ *         </DialogHeader>
+ *         <DialogFooter>
+ *           <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+ *           <Button variant="destructive" onClick={() => setOpen(false)}>Reset</Button>
+ *         </DialogFooter>
+ *       </DialogContent>
+ *     </Dialog>
+ *   );
+ * }
+ * ```
+ */
 export function DialogHeader(props: DialogHeaderProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return <div class={cn("flex flex-col gap-1.5 text-left", local.class)} {...rest} />;
@@ -104,7 +212,34 @@ export interface DialogTitleProps {
   children?: JSX.Element;
 }
 
-/** Accessible heading that labels the parent {@link Dialog}. */
+/**
+ * Accessible heading that labels the parent {@link Dialog}.
+ *
+ * @example
+ * ```tsx
+ * import { createSignal } from "solid-js";
+ * import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@pelen/kit/ui";
+ *
+ * export function ConfirmReset() {
+ *   const [open, setOpen] = createSignal(false);
+ *   return (
+ *     <Dialog open={open()} onOpenChange={setOpen}>
+ *       <DialogTrigger>Reset settings</DialogTrigger>
+ *       <DialogContent>
+ *         <DialogHeader>
+ *           <DialogTitle>Reset to defaults?</DialogTitle>
+ *           <DialogDescription>The model override will be removed.</DialogDescription>
+ *         </DialogHeader>
+ *         <DialogFooter>
+ *           <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+ *           <Button variant="destructive" onClick={() => setOpen(false)}>Reset</Button>
+ *         </DialogFooter>
+ *       </DialogContent>
+ *     </Dialog>
+ *   );
+ * }
+ * ```
+ */
 export function DialogTitle(props: DialogTitleProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return (
@@ -123,7 +258,34 @@ export interface DialogDescriptionProps {
   children?: JSX.Element;
 }
 
-/** Supporting description linked to the dialog via `aria-describedby`. */
+/**
+ * Supporting description linked to the dialog via `aria-describedby`.
+ *
+ * @example
+ * ```tsx
+ * import { createSignal } from "solid-js";
+ * import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@pelen/kit/ui";
+ *
+ * export function ConfirmReset() {
+ *   const [open, setOpen] = createSignal(false);
+ *   return (
+ *     <Dialog open={open()} onOpenChange={setOpen}>
+ *       <DialogTrigger>Reset settings</DialogTrigger>
+ *       <DialogContent>
+ *         <DialogHeader>
+ *           <DialogTitle>Reset to defaults?</DialogTitle>
+ *           <DialogDescription>The model override will be removed.</DialogDescription>
+ *         </DialogHeader>
+ *         <DialogFooter>
+ *           <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+ *           <Button variant="destructive" onClick={() => setOpen(false)}>Reset</Button>
+ *         </DialogFooter>
+ *       </DialogContent>
+ *     </Dialog>
+ *   );
+ * }
+ * ```
+ */
 export function DialogDescription(props: DialogDescriptionProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return (
@@ -140,7 +302,34 @@ export interface DialogFooterProps extends JSX.HTMLAttributes<HTMLDivElement> {
   class?: string;
 }
 
-/** Bottom action row for dialog confirmation and cancel controls. */
+/**
+ * Bottom action row for dialog confirmation and cancel controls.
+ *
+ * @example
+ * ```tsx
+ * import { createSignal } from "solid-js";
+ * import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@pelen/kit/ui";
+ *
+ * export function ConfirmReset() {
+ *   const [open, setOpen] = createSignal(false);
+ *   return (
+ *     <Dialog open={open()} onOpenChange={setOpen}>
+ *       <DialogTrigger>Reset settings</DialogTrigger>
+ *       <DialogContent>
+ *         <DialogHeader>
+ *           <DialogTitle>Reset to defaults?</DialogTitle>
+ *           <DialogDescription>The model override will be removed.</DialogDescription>
+ *         </DialogHeader>
+ *         <DialogFooter>
+ *           <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+ *           <Button variant="destructive" onClick={() => setOpen(false)}>Reset</Button>
+ *         </DialogFooter>
+ *       </DialogContent>
+ *     </Dialog>
+ *   );
+ * }
+ * ```
+ */
 export function DialogFooter(props: DialogFooterProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return (

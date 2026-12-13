@@ -1,7 +1,11 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { KNOWN_MODEL_PATTERNS, findKnownModels, listKnownModels } from "../../src/ai/models.js";
-import { createMemoryContext } from "../../scripts/lib/docs-sync/index.mjs";
+import { loadApiModel, typesEntries } from "../../scripts/lib/api-model.mjs";
+import { renderApiReferenceMarkdown } from "../../scripts/lib/api-reference.mjs";
+import { createMemoryContext, generatedApiReference } from "../../scripts/lib/docs-sync/index.mjs";
 import { findingsOf, fixtureContext, md, pick } from "./helpers.js";
 
 const registry = { patterns: Object.values(KNOWN_MODEL_PATTERNS).flat(), find: findKnownModels, list: () => listKnownModels() };
@@ -157,5 +161,283 @@ describe("model-ids gate", () => {
     const feb8 = await scan({ "src/ai/models.ts": table }, new Date("2027-02-08T00:00:00Z"));
     expect(feb1.map((f) => f.message)).toEqual(feb8.map((f) => f.message));
     expect(feb1[0]!.message).not.toContain("today is");
+  });
+
+  it("flags deprecated and retired model IDs in generated API reference TSDoc examples while honouring modelIds.exclude", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pelen-api-model-ids-"));
+    try {
+      mkdirSync(join(dir, "dist/ai"), { recursive: true });
+      mkdirSync(join(dir, "src/ai"), { recursive: true });
+      const pkg = {
+        name: "@fixture/api-model-ids",
+        version: "0.0.0",
+        exports: {
+          ".": { types: "./dist/index.d.ts" },
+          "./ai": { types: "./dist/ai/index.d.ts" },
+        },
+      };
+      writeFileSync(join(dir, "package.json"), JSON.stringify(pkg, null, 2));
+      writeFileSync(join(dir, "dist/index.d.ts"), 'export * from "./ai/index.js";\n');
+      writeFileSync(join(dir, "dist/ai/index.d.ts"), 'export * from "./models.js";\nexport * from "./router.js";\n');
+      writeFileSync(
+        join(dir, "dist/ai/models.d.ts"),
+        [
+          "/**",
+          " * Known Models table entry for gpt-4o-mini.",
+          " * @deprecated Use `gpt-6-luna`.",
+          " */",
+          "export declare const EXCLUDED_TABLE: string;",
+          "//# sourceMappingURL=models.d.ts.map",
+          "",
+        ].join("\n"),
+      );
+      writeFileSync(
+        join(dir, "dist/ai/models.d.ts.map"),
+        JSON.stringify({
+          version: 3,
+          file: "models.d.ts",
+          sourceRoot: "",
+          sources: ["../../src/ai/models.ts"],
+          names: [],
+          mappings: "AAAA;AAAA;AAAA;AAAA;AAAA",
+        }),
+      );
+      writeFileSync(
+        join(dir, "dist/ai/router.d.ts"),
+        [
+          "/**",
+          " * Routes a prompt.",
+          " * @example",
+          " * ```ts",
+          ' * const fast = "gpt-5-mini";',
+          ' * const legacy = "claude-3-5-sonnet-latest";',
+          " * ```",
+          " */",
+          "export declare function routePrompt(): void;",
+          "",
+        ].join("\n"),
+      );
+
+      const ctx = createMemoryContext({
+        files: {},
+        repoRoot: dir,
+        packageJson: pkg,
+        now: new Date("2026-12-10T00:00:00Z"),
+        config: {
+          corpus: [generatedApiReference({ id: "api-reference" })],
+          modelIds,
+        },
+      });
+
+      const out = await findingsOf("model-ids", ctx);
+      expect(out.map((f) => [f.code, f.file, f.subject])).toEqual([
+        ["MODEL_DEPRECATED", "site/generated/docs/api/ai.md", "gpt-5-mini"],
+        ["MODEL_RETIRED", "site/generated/docs/api/ai.md", "claude-3-5-sonnet-latest"],
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reports exact 1-based lines matching renderApiReferenceMarkdown for generated API reference findings (F6)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pelen-api-model-ids-lines-"));
+    try {
+      mkdirSync(join(dir, "dist/ai"), { recursive: true });
+      mkdirSync(join(dir, "src/ai"), { recursive: true });
+      const pkg = {
+        name: "@fixture/api-model-ids-lines",
+        version: "0.0.0",
+        exports: {
+          ".": { types: "./dist/index.d.ts" },
+          "./ai": { types: "./dist/ai/index.d.ts" },
+        },
+      };
+      writeFileSync(join(dir, "package.json"), JSON.stringify(pkg, null, 2));
+      writeFileSync(join(dir, "dist/index.d.ts"), 'export * from "./ai/index.js";\n');
+      writeFileSync(join(dir, "dist/ai/index.d.ts"), 'export * from "./models.js";\nexport * from "./router.js";\n');
+      writeFileSync(
+        join(dir, "dist/ai/models.d.ts"),
+        [
+          "/**",
+          " * Excluded helper mentioning gpt-4o-mini before routePrompt alphabetically.",
+          " * @example",
+          " * ```ts",
+          ' * const old = "gpt-4o";',
+          " * ```",
+          " */",
+          "export declare function aExcludedHelper(): void;",
+          "//# sourceMappingURL=models.d.ts.map",
+          "",
+        ].join("\n"),
+      );
+      writeFileSync(
+        join(dir, "dist/ai/models.d.ts.map"),
+        JSON.stringify({
+          version: 3,
+          file: "models.d.ts",
+          sourceRoot: "",
+          sources: ["../../src/ai/models.ts"],
+          names: [],
+          mappings: "AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA",
+        }),
+      );
+      writeFileSync(
+        join(dir, "dist/ai/router.d.ts"),
+        [
+          "/**",
+          " * Routes a prompt.",
+          " * @example",
+          " * ```ts",
+          ' * const fast = "gpt-5-mini";',
+          ' * const legacy = "claude-3-5-sonnet-latest";',
+          " * ```",
+          " */",
+          "export declare function routePrompt(): void;",
+          "",
+        ].join("\n"),
+      );
+
+      const model = loadApiModel({ packageRoot: dir, entries: typesEntries(pkg, dir) });
+      const rendered = renderApiReferenceMarkdown(model, "ai");
+      const renderedLines = rendered.split("\n");
+      const gptLineIdx = renderedLines.findIndex((l) => l.includes("gpt-5-mini"));
+      const claudeLineIdx = renderedLines.findIndex((l) => l.includes("claude-3-5-sonnet-latest"));
+      expect(gptLineIdx).toBeGreaterThan(0);
+      expect(claudeLineIdx).toBeGreaterThan(gptLineIdx);
+
+      const ctx = createMemoryContext({
+        files: {},
+        repoRoot: dir,
+        packageJson: pkg,
+        now: new Date("2026-12-10T00:00:00Z"),
+        config: {
+          corpus: [generatedApiReference({ id: "api-reference" })],
+          modelIds,
+        },
+      });
+
+      const out = await findingsOf("model-ids", ctx);
+      expect(out.map((f) => [f.code, f.file, f.subject, f.line, f.column])).toEqual([
+        [
+          "MODEL_DEPRECATED",
+          "site/generated/docs/api/ai.md",
+          "gpt-5-mini",
+          gptLineIdx + 1,
+          renderedLines[gptLineIdx]!.indexOf("gpt-5-mini") + 1,
+        ],
+        [
+          "MODEL_RETIRED",
+          "site/generated/docs/api/ai.md",
+          "claude-3-5-sonnet-latest",
+          claudeLineIdx + 1,
+          renderedLines[claudeLineIdx]!.indexOf("claude-3-5-sonnet-latest") + 1,
+        ],
+      ]);
+      for (const finding of out) {
+        expect(renderedLines[finding.line! - 1]).toContain(finding.subject!);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("blanks excluded member rows and member blocks inside non-excluded symbols while preserving line numbers", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pelen-api-model-ids-members-"));
+    try {
+      mkdirSync(join(dir, "dist/ai"), { recursive: true });
+      mkdirSync(join(dir, "src/ai"), { recursive: true });
+      const pkg = {
+        name: "@fixture/api-model-ids-members",
+        version: "0.0.0",
+        exports: {
+          ".": { types: "./dist/index.d.ts" },
+          "./ai": { types: "./dist/ai/index.d.ts" },
+        },
+      };
+      writeFileSync(join(dir, "package.json"), JSON.stringify(pkg, null, 2));
+      writeFileSync(join(dir, "dist/index.d.ts"), 'export * from "./ai/index.js";\n');
+      writeFileSync(join(dir, "dist/ai/index.d.ts"), 'export * from "./router.js";\n');
+      writeFileSync(
+        join(dir, "dist/ai/models.d.ts"),
+        [
+          "export interface ExcludedBase {",
+          "  /**",
+          "   * Legacy alias for gpt-4o-mini.",
+          "   * @remarks",
+          "   * First paragraph mentioning gpt-4o.",
+          "   *",
+          "   * Second paragraph mentioning o3-mini.",
+          "   * @example",
+          "   * ```ts",
+          '   * const legacy = "gpt-4.1";',
+          "   * ```",
+          "   */",
+          "  legacyField: string;",
+          "}",
+          "//# sourceMappingURL=models.d.ts.map",
+          "",
+        ].join("\n"),
+      );
+      writeFileSync(
+        join(dir, "dist/ai/models.d.ts.map"),
+        JSON.stringify({
+          version: 3,
+          file: "models.d.ts",
+          sourceRoot: "",
+          sources: ["../../src/ai/models.ts"],
+          names: [],
+          mappings: "AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA;AAAA",
+        }),
+      );
+      writeFileSync(
+        join(dir, "dist/ai/router.d.ts"),
+        [
+          'import type { ExcludedBase } from "./models.js";',
+          "/**",
+          " * Router configuration.",
+          " * @example",
+          " * ```ts",
+          ' * const fast = "gpt-5-mini";',
+          " * ```",
+          " */",
+          "export interface RouterConfig extends ExcludedBase {",
+          "  /** Active model id (`gpt-6-luna`). */",
+          "  activeField: string;",
+          "}",
+          "",
+        ].join("\n"),
+      );
+
+      const model = loadApiModel({ packageRoot: dir, entries: typesEntries(pkg, dir) });
+      const rendered = renderApiReferenceMarkdown(model, "ai");
+      const renderedLines = rendered.split("\n");
+      const gptLineIdx = renderedLines.findIndex((l) => l.includes("gpt-5-mini"));
+      expect(gptLineIdx).toBeGreaterThan(0);
+
+      const ctx = createMemoryContext({
+        files: {},
+        repoRoot: dir,
+        packageJson: pkg,
+        now: new Date("2026-12-10T00:00:00Z"),
+        config: {
+          corpus: [generatedApiReference({ id: "api-reference" })],
+          modelIds,
+        },
+      });
+
+      const out = await findingsOf("model-ids", ctx);
+      expect(out.map((f) => [f.code, f.file, f.subject, f.line, f.column])).toEqual([
+        [
+          "MODEL_DEPRECATED",
+          "site/generated/docs/api/ai.md",
+          "gpt-5-mini",
+          gptLineIdx + 1,
+          renderedLines[gptLineIdx]!.indexOf("gpt-5-mini") + 1,
+        ],
+      ]);
+      expect(renderedLines[out[0]!.line! - 1]).toContain("gpt-5-mini");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -5,15 +5,53 @@ import { createJudgePanelScorer, createLlmJudgeScorer } from "./llm-judge.js";
 import { MEDIA_TECHNICAL_SCORERS } from "./media.js";
 import type { EvalJudgeRouter, EvalScorerFn, EvalScorerRegistry } from "./types.js";
 
+/**
+ * Options for {@link createDefaultScorerRegistry}.
+ */
 export interface CreateDefaultScorerRegistryOptions {
+  /**
+   * Router used by the built-in `llm_judge` and `judge_panel` scorers.
+   *
+   * @default undefined — judge scorers use the scorer context's router and score `0` when there is none.
+   */
   router?: EvalJudgeRouter;
+  /**
+   * Custom scorers keyed by spec id, scorer kind or `config.customId`; non-function values are ignored.
+   *
+   * @default undefined — only built-in scorers are registered.
+   */
   customScorers?: Readonly<Record<string, EvalScorerFn>>;
 }
 
 /**
- * Creates the default `EvalScorerRegistry` preloaded with all 15 built-in scorer kinds
- * (10 deterministic, 3 multimodal technical, and 2 LLM/VLM judge scorers) plus optional
- * host-supplied custom scorers.
+ * Creates the default Eval Scorer registry with all 15 built-in kinds plus optional custom scorers.
+ *
+ * @param options - Judge router and custom scorers.
+ * @returns An {@link EvalScorerRegistry} with 10 deterministic, 3 technical media and 2 LLM/VLM judge kinds.
+ * @remarks `custom` specs resolve by spec id, then `config.customId`. A custom scorer registered under a built-in kind overrides it.
+ * @example
+ * ```ts
+ * import { createDefaultScorerRegistry, createEvalEngine } from "@pelen/kit/eval/server";
+ *
+ * const scorerRegistry = createDefaultScorerRegistry({
+ *   customScorers: {
+ *     "polite-tone": ({ spec, output }) => {
+ *       const passed = /please|thank/i.test(output.text ?? "");
+ *       return {
+ *         scorerId: spec.id,
+ *         scorerName: spec.name,
+ *         kind: spec.kind,
+ *         score: passed ? 1 : 0,
+ *         passed,
+ *         hardFail: false,
+ *         reason: passed ? "Polite." : "No polite phrasing.",
+ *         latencyMs: 0,
+ *       };
+ *     },
+ *   },
+ * });
+ * const engine = createEvalEngine({ scorerRegistry });
+ * ```
  */
 export function createDefaultScorerRegistry(
   options: CreateDefaultScorerRegistryOptions = {},

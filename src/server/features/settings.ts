@@ -18,7 +18,7 @@ interface AiSettingsFeatureCommonOptions {
   /**
    * The Router whose catalog and provider status the settings describe; falls back to
    * `createPelenServer({ router })`.
-   * @default the server's `router`
+   * @default undefined — uses the Pelen Server's Router.
    */
   router?: Router;
   /**
@@ -31,7 +31,7 @@ interface AiSettingsFeatureCommonOptions {
    * chat turns: without an explicit Model Override chat keeps the Router's fallback ladder.
    * The snapshot's `effective` route can therefore differ from the route chat uses. To pin
    * `defaults` too, pass `route: async (ctx) => (await getOverride(ctx)) ?? defaults` to `chatFeature`.
-   * @default undefined (the Router's own fallback ladder decides)
+   * @default undefined — the snapshot uses the first available provider default on the Ladder.
    */
   defaults?: AiModelOverride;
   /**
@@ -49,15 +49,15 @@ interface AiSettingsFeatureStorageOptions<Ctx> extends AiSettingsFeatureCommonOp
   setOverride: (ctx: Ctx, override: AiModelOverride | null) => MaybePromise<void>;
 }
 
-/** Default storage: one process-wide in-memory Model Override (single-tenant). */
+/** Default storage: one in-memory Model Override (single-tenant). */
 interface AiSettingsFeatureMemoryOptions extends AiSettingsFeatureCommonOptions {
   /**
-   * Omit both callbacks to use the process-wide in-memory override.
+   * Omit both callbacks to use the in-memory override.
    * @default undefined
    */
   getOverride?: undefined;
   /**
-   * Omit both callbacks to use the process-wide in-memory override.
+   * Omit both callbacks to use the in-memory override.
    * @default undefined
    */
   setOverride?: undefined;
@@ -65,7 +65,7 @@ interface AiSettingsFeatureMemoryOptions extends AiSettingsFeatureCommonOptions 
 
 /**
  * Options for {@link aiSettingsFeature}: pass both `getOverride` and `setOverride` to store the Model
- * Override per principal, or neither for the process-wide in-memory default.
+ * Override per principal, or neither for the in-memory default.
  *
  * @typeParam Ctx - The principal type resolved by the Pelen Server's `authorize`.
  *
@@ -91,22 +91,22 @@ export type AiSettingsFeatureOptions<Ctx = undefined> =
  * Creates the AI settings Pelen Feature for the `settings` slot of `createPelenServer`. It mounts
  * `GET {basePath}/ai/settings` (snapshot), `PUT` (set the Model Override; JSON body up to 16 KiB,
  * declared and streamed) and `DELETE` (reset it). When the chat feature runs in router mode without
- * its own `route` and resolves to the **same Router instance** as this feature, chat turns use the
+ * a `route` or `agent.route` and resolves to the **same Router instance** as this feature, chat turns use the
  * principal's explicit Model Override as their pinned route; with no override set (`defaults` are
  * never pinned) or with a different chat Router, chat keeps the Router's fallback ladder.
  *
- * **Warning:** without `getOverride`/`setOverride` the override lives in one process-wide in-memory
- * slot shared by every user and request (single-tenant, lost on restart). For multi-user apps pass
- * ctx-keyed `getOverride`/`setOverride` backed by your own storage.
+ * **Warning:** Each feature instance stores one in-memory override shared by all users
+ * until restart. For multi-user apps, provide `getOverride` and `setOverride` backed by
+ * your own storage and keyed by the authenticated principal.
  *
- * Errors are reported to the server `onError` with `feature: "settings"` and the principal.
+ * Internal failures are reported to the server `onError` with `feature: "settings"` and the principal.
  *
  * @typeParam Ctx - The principal type resolved by the Pelen Server's `authorize`.
- * @param options - Router, quick picks, defaults and Model Override storage. @default {}
+ * @param options - Router, quick picks, defaults and Model Override storage. Defaults to `{}`.
  * @returns A Pelen Feature for `createPelenServer({ settings })`.
- * @throws {TypeError} When only one of `getOverride`/`setOverride` is a function.
- * @throws {TypeError} (at `createPelenServer`) When neither this feature nor the server has a
- *   `router`.
+ * @remarks Throws a `TypeError` unless `getOverride` and `setOverride` are both functions
+ * or both omitted. {@link createPelenServer} throws a `TypeError` at mount time if neither
+ * the feature nor the server supplies a Router.
  *
  * @example
  * ```ts
@@ -114,14 +114,12 @@ export type AiSettingsFeatureOptions<Ctx = undefined> =
  * import { aiSettingsFeature, createPelenServer } from "@pelen/kit/server";
  *
  * type User = { userId: string };
+ * declare function verifySession(req: Request): Promise<User | null>;
  * const overrides = new Map<string, { provider: string; model: string }>();
  *
  * export const server = createPelenServer<User>({
  *   router: createRouter({ providers: [anthropic({ defaultModel: "claude-sonnet-5-5" })] }),
- *   authorize: (req) => {
- *     const userId = req.headers.get("x-user-id");
- *     return userId === null ? null : { userId };
- *   },
+ *   authorize: verifySession,
  *   settings: aiSettingsFeature<User>({
  *     getOverride: (ctx) => overrides.get(ctx.userId) ?? null,
  *     setOverride: (ctx, override) => {

@@ -7,6 +7,7 @@ import { AttachmentStrip, type ComposerAttachment } from "./attachment-strip.js"
 
 /** Built-in microphone control state for {@link ChatComposer}. */
 export interface ComposerVoice {
+  /** Microphone state: `"recording"` swaps the textarea for a live waveform, `"transcribing"` shows a spinner. */
   state: "idle" | "recording" | "transcribing";
   /** Recording duration shown in the elapsed clock while recording. */
   elapsedMs?: number;
@@ -55,7 +56,18 @@ export interface ChatComposerProps {
 const MAX_TEXTAREA_HEIGHT = 160;
 const DEFAULT_VOICE_BARS = 16;
 
-/** Formats a duration in milliseconds as `m:ss`. */
+/**
+ * Formats a duration in milliseconds as `m:ss`.
+ *
+ * @param ms - Duration in milliseconds; negative or non-finite values count as zero.
+ * @returns The duration as whole minutes and zero-padded seconds, e.g. `"1:05"`.
+ * @example
+ * ```ts
+ * import { formatElapsed } from "@pelen/kit/ui";
+ *
+ * formatElapsed(65_000); // "1:05"
+ * ```
+ */
 export function formatElapsed(ms: number): string {
   const total = Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 1000) : 0;
   const minutes = Math.floor(total / 60);
@@ -82,6 +94,32 @@ function resolveVoiceLevels(
  * The Chat Composer: a single-row message input combining attachment upload,
  * an auto-growing textarea, live voice waveform recording and send/stop controls.
  * Enter sends, Shift+Enter inserts a newline, Escape stops while streaming.
+ *
+ * @remarks The composer is uncontrolled unless `value` is set; an uncontrolled composer clears itself after sending.
+ * Sending is possible when the trimmed text is non-empty or at least one attachment is `"ready"`.
+ * @example
+ * ```tsx
+ * import { ChatComposer, createVoiceRecorder } from "@pelen/kit/ui";
+ *
+ * function Composer(props: { streaming: boolean; onStop: () => void }) {
+ *   const voice = createVoiceRecorder({ onAudio: (blob) => console.log("audio", blob.size) });
+ *   return (
+ *     <ChatComposer
+ *       streaming={props.streaming}
+ *       onSend={(text) => console.log("send", text)}
+ *       onStop={props.onStop}
+ *       onAttach={(files) => console.log("attach", files.length)}
+ *       voice={{
+ *         state: voice.state(),
+ *         elapsedMs: voice.elapsedMs(),
+ *         levels: voice.levels(),
+ *         onToggle: () => void voice.toggle(),
+ *         onCancel: voice.cancel,
+ *       }}
+ *     />
+ *   );
+ * }
+ * ```
  */
 export function ChatComposer(props: ChatComposerProps): JSX.Element {
   const [internal, setInternal] = createSignal("");

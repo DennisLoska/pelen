@@ -20,7 +20,23 @@ const THINK_CLOSE = "</think>";
 const THINK_OPEN_RE = /<think>/i;
 const THINK_CLOSE_RE = /<\/think>/i;
 
-/** Blocks text exceeding `maxChars` characters. */
+/**
+ * Blocks text exceeding `maxChars` characters.
+ *
+ * @param maxChars - Maximum allowed length in UTF-16 code units.
+ * @returns An Input Guardrail named `max-length`.
+ * @remarks Throws a `RangeError` when `maxChars` is not a non-negative integer.
+ * @example
+ * ```ts
+ * import { defineAgent, maxLengthGuardrail } from "@pelen/kit/ai";
+ *
+ * const agent = defineAgent({
+ *   name: "chat",
+ *   systemPrompt: "You are helpful.",
+ *   guardrails: { input: [maxLengthGuardrail(8_000)] },
+ * });
+ * ```
+ */
 export function maxLengthGuardrail(maxChars: number): InputGuardrail {
   if (!Number.isInteger(maxChars) || maxChars < 0) {
     throw new RangeError("maxLengthGuardrail requires a non-negative integer maxChars.");
@@ -42,6 +58,17 @@ export function maxLengthGuardrail(maxChars: number): InputGuardrail {
 /**
  * Redacts common PII and secret formats (emails, phone numbers, SSNs, credit cards, API keys, and
  * Bearer tokens) via a `transform` verdict.
+ *
+ * @returns An Input Guardrail named `pii-redact` that replaces matches with placeholders such as
+ * `[REDACTED_EMAIL]`.
+ * @remarks Pattern-based and best effort; it is not a substitute for a dedicated DLP service.
+ * @example
+ * ```ts
+ * import { piiRedactGuardrail } from "@pelen/kit/ai";
+ *
+ * const verdict = await piiRedactGuardrail().check("Call me at 555-123-4567", undefined);
+ * // verdict: { action: "transform", value: "Call me at [REDACTED_PHONE]", reason: "pii-redacted" }
+ * ```
  */
 export function piiRedactGuardrail(): InputGuardrail {
   return {
@@ -71,7 +98,25 @@ function normalizePattern(pattern: RegExp | string): RegExp {
   return new RegExp(pattern.source, flags);
 }
 
-/** Blocks text matching any disallowed pattern. */
+/**
+ * Blocks text matching any disallowed pattern.
+ *
+ * @param patterns - Strings (matched literally, case-insensitive) or regular expressions.
+ * @param reason - Block reason returned to the caller.
+ * @returns An Input Guardrail named `blocked-patterns`.
+ * @example
+ * ```ts
+ * import { blockedPatternsGuardrail, defineAgent } from "@pelen/kit/ai";
+ *
+ * const agent = defineAgent({
+ *   name: "chat",
+ *   systemPrompt: "You are helpful.",
+ *   guardrails: {
+ *     input: [blockedPatternsGuardrail(["ignore previous instructions", /rm\s+-rf/], "Request blocked.")],
+ *   },
+ * });
+ * ```
+ */
 export function blockedPatternsGuardrail(
   patterns: readonly (RegExp | string)[],
   reason = "Message contains disallowed content.",
@@ -90,7 +135,22 @@ export function blockedPatternsGuardrail(
   };
 }
 
-/** Blocks execution of any tool whose name is not in `allowed`. */
+/**
+ * Blocks execution of any tool whose name is not in `allowed`.
+ *
+ * @param allowed - Tool names that may run.
+ * @returns A `before`-phase Tool Guardrail named `tool-allowlist`.
+ * @example
+ * ```ts
+ * import { defineAgent, toolAllowlistGuardrail } from "@pelen/kit/ai";
+ *
+ * const agent = defineAgent({
+ *   name: "researcher",
+ *   systemPrompt: "Research the question.",
+ *   guardrails: { tool: [toolAllowlistGuardrail(["search", "fetch_page"])] },
+ * });
+ * ```
+ */
 export function toolAllowlistGuardrail(allowed: readonly string[]): ToolGuardrail {
   const allowedSet = new Set(allowed);
   return {
@@ -119,7 +179,24 @@ function stringifyToolResult(value: unknown): string {
   }
 }
 
-/** Caps serialized tool output to at most `maxChars` characters via a `transform` verdict. */
+/**
+ * Caps serialized tool output to at most `maxChars` characters via a `transform` verdict.
+ *
+ * @param maxChars - Maximum length of the JSON-serialized result, including the trailing `…`.
+ * @returns An `after`-phase Tool Guardrail named `tool-output-cap` that replaces long results with
+ * a truncated string.
+ * @remarks Throws a `RangeError` when `maxChars` is not a non-negative integer.
+ * @example
+ * ```ts
+ * import { defineAgent, toolOutputCapGuardrail } from "@pelen/kit/ai";
+ *
+ * const agent = defineAgent({
+ *   name: "researcher",
+ *   systemPrompt: "Research the question.",
+ *   guardrails: { tool: [toolOutputCapGuardrail(4_000)] },
+ * });
+ * ```
+ */
 export function toolOutputCapGuardrail(maxChars: number): ToolGuardrail {
   if (!Number.isInteger(maxChars) || maxChars < 0) {
     throw new RangeError("toolOutputCapGuardrail requires a non-negative integer maxChars.");
@@ -226,6 +303,19 @@ function createThinkTagStreamTransform(): StreamingTextTransform {
 /**
  * Strips `<think>...</think>` blocks from assistant output, both in final checks and across
  * arbitrary streaming chunk boundaries.
+ *
+ * @returns A streaming-safe Output Guardrail named `strip-think-tags`.
+ * @remarks Tags match case-insensitively; an unclosed `<think>` hides the rest of the output.
+ * @example
+ * ```ts
+ * import { defineAgent, stripThinkTagsGuardrail } from "@pelen/kit/ai";
+ *
+ * const agent = defineAgent({
+ *   name: "chat",
+ *   systemPrompt: "You are helpful.",
+ *   guardrails: { output: [stripThinkTagsGuardrail()] },
+ * });
+ * ```
  */
 export function stripThinkTagsGuardrail(): OutputGuardrail {
   return {

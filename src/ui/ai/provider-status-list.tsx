@@ -20,7 +20,19 @@ export interface ProviderStatusListProps {
   class?: string;
 }
 
-/** Formats an ISO cooldown timestamp as local `HH:MM`, falling back to the raw string if invalid. */
+/**
+ * Formats an ISO Cooldown timestamp as local `HH:MM`, falling back to the raw string if invalid.
+ *
+ * @param iso - ISO 8601 timestamp, such as a provider's `cooldownUntil`.
+ * @returns The local hour and minute in the runtime's locale, or `iso` unchanged when it does not parse.
+ * @example
+ * ```ts
+ * import { formatCooldownTime } from "@pelen/kit/ui";
+ *
+ * formatCooldownTime("2026-12-10T14:30:00Z"); // "14:30" or "02:30 PM", depending on locale (UTC time zone)
+ * formatCooldownTime("soon"); // "soon"
+ * ```
+ */
 export function formatCooldownTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) {
@@ -117,7 +129,19 @@ function computeBudgetProgress(usage: AiProviderUsage): {
   };
 }
 
-/** Displays configured AI providers ordered by fallback Ladder with readiness, usage, rate-limit, and Cooldown badges. */
+/**
+ * Displays configured AI providers ordered by fallback Ladder with readiness, usage, rate-limit, and Cooldown badges.
+ *
+ * @example
+ * ```tsx
+ * import { ProviderStatusList } from "@pelen/kit/ui";
+ * import type { AiSettingsSnapshot } from "@pelen/kit/chat";
+ *
+ * declare const snapshot: AiSettingsSnapshot;
+ *
+ * const view = <ProviderStatusList providers={snapshot.providers} ladder={snapshot.ladder} />;
+ * ```
+ */
 export function ProviderStatusList(props: ProviderStatusListProps): JSX.Element {
   const sortedProviders = createMemo(() => {
     const ladderOrder = new Map<string, number>();

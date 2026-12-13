@@ -37,11 +37,14 @@ export interface ThemeSwitcherProps {
   /** Horizontal alignment of the desktop popover relative to its trigger. @default "end" */
   align?: "start" | "end";
   /**
-   * Presentation mode:
-   * - `"auto"` (default): desktop popover + mobile bottom sheet
-   * - `"popover"`: popover trigger only
-   * - `"sheet"`: bottom sheet trigger only
-   * - `"inline"`: renders the theme radiogroup directly in place (e.g. inside a mobile drawer)
+   * Presentation mode of the switcher.
+   *
+   * - `"auto"` (default): desktop popover + mobile bottom sheet.
+   * - `"popover"`: popover trigger only.
+   * - `"sheet"`: bottom sheet trigger only.
+   * - `"inline"`: renders the theme radiogroup directly in place (e.g. inside a mobile drawer).
+   *
+   * Inside the {@link AppShell} footer, an omitted `mode` follows the shell (popover on desktop, inline in the drawer).
    * @default "auto"
    */
   mode?: ThemeSwitcherMode;
@@ -129,7 +132,23 @@ function ThemeRadioGroup(props: {
   );
 }
 
-/** Responsive theme selector using a desktop {@link Popover}, mobile bottom {@link Sheet}, or inline radiogroup. */
+/**
+ * Responsive theme selector using a desktop {@link Popover}, mobile bottom {@link Sheet}, or inline radiogroup.
+ *
+ * @example
+ * ```tsx
+ * import { ThemeSwitcher } from "@pelen/kit/ui";
+ *
+ * export function Header() {
+ *   return (
+ *     <header class="flex items-center justify-between">
+ *       <span class="font-semibold">My app</span>
+ *       <ThemeSwitcher mode="popover" align="end" />
+ *     </header>
+ *   );
+ * }
+ * ```
+ */
 export function ThemeSwitcher(props: ThemeSwitcherProps): JSX.Element {
   const theme = createTheme();
   const inheritedMode = useContext(ThemeSwitcherModeContext);

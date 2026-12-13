@@ -11,16 +11,35 @@ import { EvalEngineError, sanitizeEvalError } from "./errors.js";
 const DEFAULT_HEARTBEAT_MS = 15_000;
 const SSE_HEARTBEAT_FRAME = ": keepalive\n\n";
 
+/**
+ * Authorization hook run before every Eval Handler request.
+ *
+ * @remarks Return `true` or `undefined` to allow, `false` or `null` for a JSON 401, or a `Response` (returned or thrown) to send it as is with `cache-control: no-store`. Thrown errors become sanitized error responses.
+ */
 export type EvalAuthorizeFn = (
   req: Request,
 ) => boolean | Response | null | undefined | Promise<boolean | Response | null | undefined>;
 
+/**
+ * Fetch-standard handler that streams one Eval Run as Eval Protocol SSE, created by {@link createEvalSSEHandler}.
+ */
 export type EvalSSEHandler = (req: Request) => Promise<Response>;
 
+/**
+ * Options for {@link createEvalSSEHandler}.
+ */
 export interface CreateEvalSSEHandlerOptions {
+  /** Eval Engine whose runs are streamed. */
   engine: EvalEngine;
+  /** Called before each request to allow or reject it; every request is allowed when omitted. */
   authorize?: EvalAuthorizeFn;
+  /**
+   * Interval in milliseconds between `: keepalive` comment frames; `0` disables them.
+   *
+   * @default 15_000
+   */
   heartbeatMs?: number;
+  /** Called with unexpected (non-{@link EvalEngineError}) errors before they are masked. */
   onError?: (err: unknown) => void;
 }
 
@@ -314,8 +333,25 @@ export function createEvalRunSSEResponse(
 }
 
 /**
- * Creates a standalone Fetch-standard GET SSE handler for Eval Protocol v1 run streams
- * (`x-pelen-eval: 1`) with authorization, keepalive comments, and clean abort/cancel teardown.
+ * Creates a standalone Fetch-standard `GET` handler that streams one Eval Run as Eval Protocol v1 SSE.
+ *
+ * @param options - Eval Engine, authorization hook, heartbeat interval and error callback.
+ * @returns An {@link EvalSSEHandler} that reads the run id from a `/runs/:runId/stream` path or a `runId` query parameter.
+ * @remarks Responses carry `x-pelen-eval: 1`. Buffered events are replayed first, then live events follow until a terminal event closes the stream; finished runs without buffered events are synthesized from the stored run. Client disconnects unsubscribe cleanly. Non-`GET` requests get a 405 and unknown runs a JSON 404. {@link createEvalHandler} already serves this route.
+ * @example
+ * ```ts
+ * import { createEvalEngine, createEvalSSEHandler } from "@pelen/kit/eval/server";
+ *
+ * const engine = createEvalEngine();
+ * const streamRun = createEvalSSEHandler({
+ *   engine,
+ *   heartbeatMs: 10_000,
+ *   authorize: (req) => req.headers.get("authorization") === `Bearer ${process.env.EVAL_TOKEN}`,
+ * });
+ *
+ * // GET https://example.com/api/eval/runs/<runId>/stream
+ * export default { fetch: streamRun };
+ * ```
  */
 export function createEvalSSEHandler(options: CreateEvalSSEHandlerOptions): EvalSSEHandler {
   const heartbeatMs =

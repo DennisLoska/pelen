@@ -53,6 +53,7 @@ const DiskTelemetrySchema = z.object({
   iops: z.number().finite().nonnegative().optional(),
 }) satisfies z.ZodType<DiskTelemetry>;
 
+/** Zod v4 schema for a {@link SystemSnapshot}. */
 export const SystemSnapshotSchema = z.object({
   timestamp: z.number().finite(),
   platform: z.string().min(1).max(MAX_ID_LEN),
@@ -64,4 +65,5 @@ export const SystemSnapshotSchema = z.object({
   disks: z.array(DiskTelemetrySchema),
 }) satisfies z.ZodType<SystemSnapshot>;
 
+/** Zod v4 enum schema accepting every built-in {@link ThemeId}. */
 export const ThemeIdSchema = z.enum(THEME_IDS) satisfies z.ZodType<ThemeId>;

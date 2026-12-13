@@ -26,9 +26,8 @@ export interface EvalEndpoints {
  *
  * @param apiBase - API Base path or absolute URL; trailing slashes are ignored
  *   and `""`/`"/"` mean the origin root. Defaults to `"/api"` when omitted.
- * @default "/api"
  * @returns The eval root URL.
- * @throws {TypeError} When `apiBase` contains `?` or `#`.
+ * @remarks Throws a `TypeError` when `apiBase` contains `?` or `#`.
  * @example
  * ```ts
  * import { createEvalClient, evalEndpoints } from "@pelen/kit/eval";

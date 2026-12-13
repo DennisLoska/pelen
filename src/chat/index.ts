@@ -1,3 +1,14 @@
+/**
+ * Isomorphic Chat Protocol client: Chat Event types, SSE parser and encoder, the pure
+ * `reduceChat` reducer, `streamChat`, and the `sseTransport` and `scriptedTransport` Chat
+ * Transports.
+ *
+ * Runs unchanged in browsers, Node, Bun and workers with no runtime dependencies; pair it with
+ * the Chat Handler from `@pelen/kit/chat/server`.
+ *
+ * @packageDocumentation
+ */
+
 export * from "./protocol.js";
 export type { StoredChatMessage, StoredToolCall } from "./stored-types.js";
 export * from "./media-url.js";

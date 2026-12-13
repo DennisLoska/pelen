@@ -120,7 +120,38 @@ function pickDefaultRunId(
   return sorted[0]?.id;
 }
 
-/** Complete Evaluation Lab workspace combining Overview, Datasets, Scorers, Runs, Compare, and optional Eval Copilot. */
+/**
+ * Complete Eval Lab workspace combining Overview, Datasets, Scorers, Runs, Compare, and the optional Eval Copilot.
+ *
+ * @remarks
+ * Pass `client` or `controller`; rendering with neither throws a plain `Error`. With `client`, the lab creates
+ * its own controller ({@link createEvalLab}), refreshes on mount, then selects an Eval Dataset: `initialDatasetId`,
+ * else the Eval Dataset of the `initialRunId` run, else the first Eval Dataset with at least one Eval Run, else
+ * the first Eval Dataset. It then selects `initialRunId`, else the pinned Eval Baseline or the latest completed
+ * Eval Run of that Eval Dataset. With an external `controller`, the caller owns loading and must call
+ * {@link EvalLabController.refresh}, {@link EvalLabController.selectDataset} and
+ * {@link EvalLabController.selectRun} itself; Eval Cases (the inspector's Input and Expected Reference) load
+ * only for a selected Eval Dataset. The Eval Copilot sidebar
+ * only renders when `copilotTransport` is set.
+ * @example
+ * ```tsx
+ * import { sseTransport } from "@pelen/kit/chat";
+ * import { createEvalClient } from "@pelen/kit/eval";
+ * import { EvalLab } from "@pelen/kit/ui";
+ *
+ * const client = createEvalClient({ baseUrl: "https://example.com/api/eval" });
+ *
+ * export function EvalPage() {
+ *   return (
+ *     <EvalLab
+ *       client={client}
+ *       headingLevel={2}
+ *       copilotTransport={sseTransport({ url: "https://example.com/api/eval/copilot" })}
+ *     />
+ *   );
+ * }
+ * ```
+ */
 export function EvalLab(props: EvalLabProps): JSX.Element {
   if (!props.controller && !props.client) {
     throw new Error("EvalLab requires either a `client` or a `controller` prop.");

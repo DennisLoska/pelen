@@ -7,12 +7,25 @@ const DEFAULT_INTERVAL_MS = 2_000;
 const MIN_INTERVAL_MS = 10;
 const MAX_INTERVAL_MS = 60_000;
 
+/**
+ * Options for {@link createSystemTrpcRouter}.
+ *
+ * @typeParam Ctx - Request context type.
+ */
 export interface CreateSystemTrpcRouterOptions<
   Ctx extends object | undefined = Record<string, unknown>,
 > {
+  /** System Sampler producing the snapshots. */
   sampler: SystemSampler;
-  /** Snapshot emission interval in milliseconds. Default `2000`. Clamped to `[10, 60000]`. */
+  /**
+   * Default `stream` emission interval in milliseconds, clamped to `[10, 60000]`.
+   * @default 2000
+   */
   intervalMs?: number;
+  /**
+   * Shared root instance from {@link createPelenTrpc}.
+   * @default undefined — a new instance is created.
+   */
   trpc?: PelenTrpcInstance<PelenTrpcContext<Ctx>>;
 }
 
@@ -47,8 +60,25 @@ function sleepAbortable(ms: number, signal?: AbortSignal): Promise<boolean> {
 }
 
 /**
- * Creates a tRPC v11 router backed by a `SystemSampler`, exposing single-shot `snapshot`
- * queries and abort-safe streamed `stream` queries.
+ * Creates a system telemetry RPC Router backed by a System Sampler.
+ *
+ * `snapshot` resolves to one {@link SystemSnapshot}; `stream({ intervalMs })` is a streamed query
+ * yielding a snapshot, then waiting `intervalMs` before the next, until the client aborts.
+ *
+ * @typeParam Ctx - Request context type.
+ * @param opts - System Sampler, default interval and optional shared root instance.
+ * @returns The system RPC Router, to mount as `system` in {@link createPelenRouter}.
+ * @remarks Server-only. Requires the Optional Peers `@trpc/server` and `zod`. A per-call
+ * `intervalMs` outside `[10, 60000]` fails validation with a tRPC `BAD_REQUEST` error.
+ * @example
+ * ```ts
+ * import { createNativeSystemSampler } from "@pelen/kit/system/native";
+ * import { createPelenRouter, createSystemTrpcRouter } from "@pelen/kit/rpc/server";
+ *
+ * export const appRouter = createPelenRouter({
+ *   system: createSystemTrpcRouter({ sampler: createNativeSystemSampler(), intervalMs: 1_000 }),
+ * });
+ * ```
  */
 export function createSystemTrpcRouter<
   Ctx extends object | undefined = Record<string, unknown>,
@@ -88,5 +118,10 @@ export function createSystemTrpcRouter<
   });
 }
 
+/**
+ * System telemetry RPC Router returned by {@link createSystemTrpcRouter}.
+ *
+ * @typeParam Ctx - Request context type.
+ */
 export type SystemTrpcRouter<Ctx extends object | undefined = Record<string, unknown>> =
   ReturnType<typeof createSystemTrpcRouter<Ctx>>;

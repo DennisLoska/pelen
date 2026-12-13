@@ -64,6 +64,27 @@ function messageCountLabel(count: number): string {
 /**
  * Lists Chat Sessions with a compact header, optional collapsible vertical icon rail,
  * per-session delete (immediate or two-step confirmation), loading skeletons, and an empty state.
+ *
+ * @example
+ * ```tsx
+ * import { ChatSessionList } from "@pelen/kit/ui";
+ * import type { ChatSessionSummary } from "@pelen/kit/chat";
+ * import { createSignal } from "solid-js";
+ *
+ * declare const sessions: ChatSessionSummary[];
+ *
+ * const [activeId, setActiveId] = createSignal<string>();
+ * const view = (
+ *   <ChatSessionList
+ *     sessions={sessions}
+ *     activeId={activeId()}
+ *     onSelect={setActiveId}
+ *     onNew={() => setActiveId(undefined)}
+ *     onDelete={(id) => console.log("delete", id)}
+ *     confirmDelete
+ *   />
+ * );
+ * ```
  */
 export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
   const idPrefix = createUniqueId();

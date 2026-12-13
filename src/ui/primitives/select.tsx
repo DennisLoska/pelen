@@ -60,7 +60,31 @@ function SelectValueDisplay(props: { placeholder?: string }): JSX.Element {
   );
 }
 
-/** Accessible single-value dropdown select backed by `@kobalte/core/select`. */
+/**
+ * Accessible single-value dropdown select backed by `@kobalte/core/select`.
+ *
+ * @example
+ * ```tsx
+ * import { createSignal } from "solid-js";
+ * import { Select } from "@pelen/kit/ui";
+ *
+ * export function ProviderSelect() {
+ *   const [provider, setProvider] = createSignal("anthropic");
+ *   return (
+ *     <Select
+ *       label="Provider"
+ *       value={provider()}
+ *       onChange={setProvider}
+ *       options={[
+ *         { value: "anthropic", label: "Anthropic" },
+ *         { value: "openai", label: "OpenAI" },
+ *         { value: "opencode-go", label: "OpenCode Go", description: "Subscription models" },
+ *       ]}
+ *     />
+ *   );
+ * }
+ * ```
+ */
 export function Select(props: SelectProps): JSX.Element {
   const selectedOption = (): SelectOption | null | undefined => {
     if (props.value === undefined) return undefined;

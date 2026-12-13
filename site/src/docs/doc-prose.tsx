@@ -56,7 +56,7 @@ export function resolveDocHref(raw: string, idPrefix?: string): ResolvedHref | n
   }
   const file = /^(?:\.\.\/|\/)?(llms(?:-full)?\.txt|skills\/[\w-]+\.md|docs\/[\w/-]+\.md)$/.exec(href);
   if (file?.[1]) return { href: assetUrl(file[1]), external: true, newTab: true };
-  if (/^\/[\w/-]*$/.test(href)) return { href: `${ROUTER_BASE}${href}`, external: false, newTab: false };
+  if (/^\/[\w/-]*(#[\w-]*)?$/.test(href)) return { href: `${ROUTER_BASE}${href}`, external: false, newTab: false };
   return null;
 }
 

@@ -24,15 +24,13 @@ export interface PelenApiProviderProps {
 }
 
 /**
- * Supplies the API Base (the Pelen API Context) to `createPelenChat`,
- * `createAiSettings`, `AiSettingsPanel` and `createSystemTelemetry` below it.
+ * Supplies the API Base (the Pelen API Context) to {@link createPelenChat},
+ * {@link createAiSettings}, {@link AiSettingsPanel} and {@link createSystemTelemetry} below it.
  * Controllers read the context once at creation; the value is not reactive.
  * Explicit controller options (`transport`, `client`, `endpoint`, `apiBase`, ...)
  * always win over the provider.
  *
- * @param props - {@link PelenApiProviderProps}.
- * @returns The children wrapped in the Pelen API Context.
- * @throws {TypeError} During render, when `apiBase` contains `?` or `#`.
+ * @remarks Throws a `TypeError` during render when `apiBase` contains `?` or `#`.
  * @example
  * ```tsx
  * import { AiSettingsPanel, PelenApiProvider } from "@pelen/kit/ui";
@@ -79,10 +77,9 @@ export interface PelenEndpoints extends ChatEndpoints, SystemEndpoints {
  * Composes the chat, system and eval Endpoint Helpers for one API Base.
  *
  * @param apiBase - API Base path or absolute URL; trailing slashes are ignored
- *   and `""`/`"/"` mean the origin root.
- * @default "/api"
+ *   and `""`/`"/"` mean the origin root. Defaults to `"/api"` when omitted.
  * @returns The chat, sessions, AI Settings, system snapshot/stream and eval URLs.
- * @throws {TypeError} When `apiBase` contains `?` or `#`.
+ * @remarks Throws a `TypeError` when `apiBase` contains `?` or `#`.
  * @example
  * ```ts
  * import { pelenEndpoints } from "@pelen/kit/ui";

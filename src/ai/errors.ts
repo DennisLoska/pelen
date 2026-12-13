@@ -103,9 +103,22 @@ function copyAttemptFailure(attempt: AttemptFailure): AttemptFailure {
   };
 }
 
+/** Options for the {@link PelenError} constructor. */
 export interface PelenErrorOptions {
+  /**
+   * Route the error relates to; credentials in URL-shaped identifiers are stripped.
+   * @default undefined — the error is not tied to a Route.
+   */
   route?: Route;
+  /**
+   * HTTP status returned by the Provider.
+   * @default undefined — no HTTP response was involved.
+   */
   status?: number;
+  /**
+   * Provider `Retry-After` hint in milliseconds, used as the Cooldown length.
+   * @default undefined — the policy's `defaultCooldownMs` applies.
+   */
   retryAfterMs?: number;
   /**
    * Static diagnostic appended to the fixed message as `"<message>. <hint>"`
@@ -116,10 +129,22 @@ export interface PelenErrorOptions {
   hint?: string;
 }
 
+/**
+ * Error raised by the Router, its Transports and `@pelen/kit/ai` helpers, classified by
+ * {@link ErrorCode}.
+ *
+ * @remarks The message combines fixed text per code with an optional static hint.
+ * Keep hints free of secrets and raw provider error bodies. `toJSON()` serializes `name`, `message`, `code`,
+ * `route`, `status` and `retryAfterMs`.
+ */
 export class PelenError extends Error {
+  /** Failure category. */
   readonly code: ErrorCode;
+  /** Route the failure occurred on, when known. */
   readonly route?: Route;
+  /** HTTP status returned by the Provider, when known. */
   readonly status?: number;
+  /** Provider `Retry-After` hint in milliseconds, when sent. */
   readonly retryAfterMs?: number;
   /**
    * Value-free diagnostic (for example which credential sources were
@@ -129,6 +154,7 @@ export class PelenError extends Error {
   declare readonly hint?: string;
 
   /**
+   * Creates an error for a failure category.
    * @param code - Stable error code; selects the fixed message.
    * @param options - Route, HTTP status, retry delay and an optional static `hint`.
    * @example
@@ -162,6 +188,10 @@ export class PelenError extends Error {
     Object.setPrototypeOf(this, new.target.prototype);
   }
 
+  /**
+   * Serializes the error to a plain JSON-safe object.
+   * @returns The error's `name`, `message`, `code` and any `route`, `status` and `retryAfterMs`.
+   */
   toJSON(): Record<string, unknown> {
     const serialized: Record<string, unknown> = {
       name: this.name,
@@ -183,16 +213,33 @@ export class PelenError extends Error {
   }
 }
 
+/**
+ * Error raised when a request names a Model outside the Provider's Allowlist (`code`
+ * `"model_not_allowed"`).
+ */
 export class ModelNotAllowedError extends PelenError {
+  /**
+   * Creates the error for a rejected Route.
+   * @param route - Route whose Model is not allowed.
+   */
   constructor(route: Route) {
     super("model_not_allowed", { route });
     this.name = "ModelNotAllowedError";
   }
 }
 
+/**
+ * Error raised when every Route on the Ladder was skipped or failed, or `maxAttempts` ran out
+ * (`code` `"routes_exhausted"`).
+ */
 export class RoutesExhaustedError extends PelenError {
+  /** Frozen record of every skipped or failed Route, in the order they were tried. */
   readonly attempts: readonly AttemptFailure[];
 
+  /**
+   * Creates the error from the recorded Attempts.
+   * @param attempts - Skipped and failed Routes, in order.
+   */
   constructor(attempts: readonly AttemptFailure[]) {
     super("routes_exhausted");
     this.name = "RoutesExhaustedError";
