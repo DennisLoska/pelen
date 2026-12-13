@@ -434,7 +434,11 @@ export type PelenServerOptions<Ctx = undefined> = PelenServerBaseOptions<Ctx> &
 export interface PelenServer {
   /** Handles one request. Never rejects: every failure becomes a uniform JSON error response. */
   (req: Request): Promise<Response>;
-  /** Same function, for `Bun.serve(pelen)`, `export default pelen`, `Deno.serve(pelen.fetch)`. */
+  /**
+   * Same handler for `export default pelen` or `Deno.serve(pelen.fetch)`.
+   * Use `Bun.serve({ idleTimeout: 30, fetch: pelen.fetch })` because Bun's 10-second
+   * default idle timeout expires before the 15-second chat heartbeat.
+   */
   readonly fetch: (req: Request) => Promise<Response>;
   /** The normalized Base Path (`"/api"` by default, `"/"` at the root). */
   readonly basePath: string;

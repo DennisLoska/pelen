@@ -23,7 +23,9 @@ All notable changes to `@pelen/kit` are documented here. Releases are published 
 
 ### Added
 
-- [Pelen Server](https://pelen.dev/server) (`@pelen/kit/server`) composes chat, settings, telemetry, evaluations and Custom Routes in one Fetch handler. The `pelen create` CLI scaffolds a Starter App for Node, Bun or Deno.
+- The [Pelen Server](https://pelen.dev/server) `web` Entry Point (`@pelen/kit/server`) exports `createPelenServer`, `chatFeature`, `aiSettingsFeature`, `systemFeature`, `evalFeature` and `chatRoute` ([ADR-0017](docs/adr/0017-pelen-server-composer-entry-point.md), #84). Features and Custom Routes share `authorize`, `onError`, uniform `{ error: { code, message, retryable } }` JSON errors and a built-in Origin Guard for CSRF protection. Omitting `authorize` leaves the server open. Returning `null` or `undefined` rejects the request with HTTP 401. The `/health` and `/version` endpoints are public.
+- Endpoint Helpers `chatEndpoints`, `systemEndpoints`, `evalEndpoints` and `pelenEndpoints` default to the `/api` API Base. SolidJS apps can share that base through `PelenApiProvider` and `usePelenApi` in `@pelen/kit/ui` (#84).
+- The Scaffold CLI (`pelen create <dir>`) generates a Vite, SolidJS, Tailwind v4 and Hono Starter App with Offline Mode for Node, Bun and Deno. The demo server (`demo/server`) now uses `createPelenServer` (#84).
 
 - `@pelen/kit/testing` runs the real router with scripted providers and a Test Clock on every supported Runtime. Inject a `Clock` into the router and share its time source with in-memory cooldown and chat session stores.
 

@@ -2,7 +2,12 @@ import { createApp } from "./app.ts";
 
 // Production entry (`start` script): serves /api/* plus the built app from dist/ on Node, Bun or Deno.
 interface BunLike {
-  serve(o: { hostname: string; port: number; fetch: (req: Request) => Response | Promise<Response> }): { port: number };
+  serve(o: {
+    hostname: string;
+    port: number;
+    idleTimeout?: number;
+    fetch: (req: Request) => Response | Promise<Response>;
+  }): { port: number };
 }
 interface DenoLike {
   serve(
@@ -22,7 +27,8 @@ if (g.Bun) {
   const { serveStatic } = await import("hono/bun");
   app.use("/*", serveStatic({ root: "./dist" }));
   app.get("*", serveStatic({ path: "./dist/index.html" }));
-  announce(g.Bun.serve({ hostname, port, fetch: app.fetch }).port);
+  // Bun's 10-second default idle timeout expires before the 15-second chat SSE heartbeat.
+  announce(g.Bun.serve({ hostname, port, idleTimeout: 30, fetch: app.fetch }).port);
 } else if (g.Deno) {
   const { serveStatic } = await import("hono/deno");
   app.use("/*", serveStatic({ root: "./dist" }));

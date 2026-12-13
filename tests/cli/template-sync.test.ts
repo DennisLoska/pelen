@@ -41,6 +41,12 @@ describe("Starter App template", () => {
     for (const f of TEMPLATE_FILES) expect(f.content).toBe(readFileSync(resolve(root, "templates/app", f.path), "utf8"));
   });
 
+  it("keeps Bun's idle timeout above the default chat SSE heartbeat", () => {
+    const main = TEMPLATE_FILES.find((f) => f.path === "server/main.ts")!.content;
+    const seconds = main.match(/Bun\.serve\(\{[^}]*idleTimeout:\s*(\d+)/)?.[1];
+    expect(Number(seconds)).toBeGreaterThan(15);
+  });
+
   it("never embeds secrets or VITE_ keys", () => {
     for (const f of TEMPLATE_FILES) {
       expect(f.content, f.path).not.toMatch(/\bsk-[A-Za-z0-9-]{8,}/);

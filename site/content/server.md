@@ -199,7 +199,7 @@ Use the `pelen` handler from the first example. Keep the Base Path intact.
 
 | Host | Mount the handler |
 | --- | --- |
-| Bun | `Bun.serve({ idleTimeout: 30, fetch: pelen.fetch })` |
+| Bun | `Bun.serve({ idleTimeout: 30, fetch: pelen.fetch })`. Bun's 10-second default idle timeout expires before the 15-second chat heartbeat. |
 | Deno | `Deno.serve(pelen.fetch)` |
 | Node 22+ | Import `serve` from `@hono/node-server` and call `serve({ fetch: pelen.fetch })`. |
 | Hono | `app.all("/api/*", (c) => pelen(c.req.raw))` |

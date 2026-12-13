@@ -235,7 +235,8 @@ function manifestPath(basePath: string, pattern: string): string {
  *   settings: aiSettingsFeature(),
  * });
  *
- * export default pelen; // Bun, Cloudflare Workers
+ * export default pelen; // Cloudflare Workers
+ * // Bun's 10-second default idle timeout expires before the 15-second chat heartbeat.
  * // Bun:  Bun.serve({ port: 3000, idleTimeout: 30, fetch: pelen });
  * // Deno: Deno.serve({ port: 3000 }, pelen.fetch);
  * // Node: serve({ fetch: pelen.fetch, port: 3000 }) from "@hono/node-server"
