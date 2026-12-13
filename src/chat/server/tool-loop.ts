@@ -385,12 +385,35 @@ export async function runToolLoopInternal<Ctx>(
               toolCallId: call.id,
               emitCustomPart,
             });
-            const isThenable =
-              ((typeof maybeResult === "object" && maybeResult !== null) ||
-                typeof maybeResult === "function") &&
-              typeof (maybeResult as { then?: unknown }).then === "function";
-            if (isThenable) {
-              rawValue = await maybeResult;
+            const thenFn =
+              (typeof maybeResult === "object" && maybeResult !== null) ||
+              typeof maybeResult === "function"
+                ? (maybeResult as { then?: unknown }).then
+                : undefined;
+            if (typeof thenFn === "function") {
+              rawValue = await new Promise<unknown>((resolve, reject) => {
+                try {
+                  (
+                    thenFn as (
+                      onFulfilled: (value: unknown) => void,
+                      onRejected: (reason?: unknown) => void,
+                    ) => unknown
+                  ).call(
+                    maybeResult,
+                    (value) => {
+                      active = false;
+                      resolve(value);
+                    },
+                    (reason) => {
+                      active = false;
+                      reject(reason);
+                    },
+                  );
+                } catch (err) {
+                  active = false;
+                  reject(err);
+                }
+              });
             } else {
               active = false;
               rawValue = maybeResult;

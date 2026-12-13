@@ -397,3 +397,65 @@ it("keeps internal helpers unexported from @pelen/kit/chat/server and wires the 
   expect(bridged).toEqual([part(15), part(85)]);
   expect(flushes).toHaveLength(2);
 });
+
+it("closes the tool emitter synchronously when a thenable resolves or rejects", async () => {
+  // 1. Fulfilling thenable: emitCustomPart immediately after resolve() must return false.
+  const { router: resolveRouter } = testRouter();
+  let emitAfterResolveReturn: boolean | undefined;
+  let emitBeforeResolveReturn: boolean | undefined;
+  const resolveTool: ChatTool = {
+    name: "report_job",
+    parameters: { type: "object" },
+    execute(_args, { emitCustomPart }) {
+      return {
+        then(resolve: (value: unknown) => void) {
+          emitBeforeResolveReturn = emitCustomPart?.(part(10));
+          resolve({ ok: true });
+          emitAfterResolveReturn = emitCustomPart?.(part(99));
+        },
+      };
+    },
+  };
+
+  const resolveEngine = createChatEngine({ router: resolveRouter, tools: [resolveTool] });
+  const resolveEvents: ChatEvent[] = [];
+  for await (const event of resolveEngine.streamTurn(undefined, { message: { content: "Start" } })) {
+    resolveEvents.push(event);
+  }
+
+  expect(emitBeforeResolveReturn).toBe(true);
+  expect(emitAfterResolveReturn).toBe(false);
+  expect(resolveEvents.filter((event) => event.type === "custom").map((event) => event.part))
+    .toEqual([part(10)]);
+  expect(resolveEvents.find((event) => event.type === "tool_result")).toMatchObject({ ok: true });
+
+  // 2. Rejecting thenable: emitCustomPart immediately after reject() must return false.
+  const { router: rejectRouter } = testRouter();
+  let emitAfterRejectReturn: boolean | undefined;
+  let emitBeforeRejectReturn: boolean | undefined;
+  const rejectTool: ChatTool = {
+    name: "report_job",
+    parameters: { type: "object" },
+    execute(_args, { emitCustomPart }) {
+      return {
+        then(_resolve: (value: unknown) => void, reject: (reason?: unknown) => void) {
+          emitBeforeRejectReturn = emitCustomPart?.(part(20));
+          reject(new Error("fail"));
+          emitAfterRejectReturn = emitCustomPart?.(part(99));
+        },
+      };
+    },
+  };
+
+  const rejectEngine = createChatEngine({ router: rejectRouter, tools: [rejectTool] });
+  const rejectEvents: ChatEvent[] = [];
+  for await (const event of rejectEngine.streamTurn(undefined, { message: { content: "Start" } })) {
+    rejectEvents.push(event);
+  }
+
+  expect(emitBeforeRejectReturn).toBe(true);
+  expect(emitAfterRejectReturn).toBe(false);
+  expect(rejectEvents.filter((event) => event.type === "custom").map((event) => event.part))
+    .toEqual([part(20)]);
+  expect(rejectEvents.find((event) => event.type === "tool_result")).toMatchObject({ ok: false });
+});
