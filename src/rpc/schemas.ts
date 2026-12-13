@@ -91,14 +91,73 @@ const ToolPartSchema = z.object({
   result: z.unknown().optional(),
 }) satisfies z.ZodType<ToolPart>;
 
+function readOwnEnumerableData(
+  value: unknown,
+  key: string,
+): { ok: true; value: unknown } | { ok: false } {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return { ok: false };
+  }
+  let descriptor: PropertyDescriptor | undefined;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(value, key);
+  } catch {
+    return { ok: false };
+  }
+  if (!descriptor?.enumerable || !Object.hasOwn(descriptor, "value")) {
+    return { ok: false };
+  }
+  return { ok: true, value: descriptor.value };
+}
+
+function parseWithSchema<T>(
+  schema: z.ZodType<T>,
+  value: unknown,
+  ctx: z.RefinementCtx,
+): T {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) {
+    for (const issue of parsed.error.issues) {
+      ctx.addIssue({
+        code: "custom",
+        path: issue.path,
+        message: issue.message,
+      });
+    }
+    return z.NEVER;
+  }
+  return parsed.data;
+}
+
 /** Parses any renderable UI message part, including canonical Custom Parts. */
-export const UiMessagePartSchema = z.union([
-  TextPartSchema,
-  ReasoningPartSchema,
-  ToolPartSchema,
-  MediaPartSchema,
-  CustomPartSchema,
-]) satisfies z.ZodType<UiMessagePart>;
+export const UiMessagePartSchema = z.unknown().transform((value, ctx): UiMessagePart => {
+  const partType = readOwnEnumerableData(value, "type");
+  if (!partType.ok || typeof partType.value !== "string") {
+    ctx.addIssue({ code: "custom", message: "Invalid UI message part." });
+    return z.NEVER;
+  }
+  switch (partType.value) {
+    case "custom": {
+      const part = parseCustomPart(value);
+      if (part === null) {
+        ctx.addIssue({ code: "custom", message: "Invalid custom chat part." });
+        return z.NEVER;
+      }
+      return part;
+    }
+    case "text":
+      return parseWithSchema(TextPartSchema, value, ctx);
+    case "reasoning":
+      return parseWithSchema(ReasoningPartSchema, value, ctx);
+    case "tool":
+      return parseWithSchema(ToolPartSchema, value, ctx);
+    case "media":
+      return parseWithSchema(MediaPartSchema, value, ctx);
+    default:
+      ctx.addIssue({ code: "custom", message: "Unknown UI message part type." });
+      return z.NEVER;
+  }
+}) satisfies z.ZodType<UiMessagePart>;
 
 const displayPartsSchema = z.array(UiMessagePartSchema).superRefine((parts, ctx) => {
   const customIds = new Set<string>();
@@ -178,11 +237,7 @@ const ChatUsageSchema = z.object({
   totalTokens: z.number().finite().nonnegative().optional(),
 });
 
-/**
- * Validates streamed Chat Events across transports, including canonical `"custom"`
- * part envelopes.
- */
-export const ChatEventSchema = z.discriminatedUnion("type", [
+const BuiltInChatEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("session"),
     sessionId: z.string().max(MAX_ID_LEN),
@@ -220,10 +275,6 @@ export const ChatEventSchema = z.discriminatedUnion("type", [
     media: MediaPartSchema,
   }),
   z.object({
-    type: z.literal("custom"),
-    part: CustomPartSchema,
-  }),
-  z.object({
     type: z.literal("done"),
     finishReason: z.enum(["stop", "length", "tool_limit"]),
     route: ChatRouteInfoSchema.optional(),
@@ -238,7 +289,33 @@ export const ChatEventSchema = z.discriminatedUnion("type", [
     message: z.string().max(2_000),
     retryable: z.boolean(),
   }),
-]) satisfies z.ZodType<ChatEvent>;
+]);
+
+/**
+ * Validates streamed Chat Events across transports, including canonical `"custom"`
+ * part envelopes.
+ */
+export const ChatEventSchema = z.unknown().transform((value, ctx): ChatEvent => {
+  const eventType = readOwnEnumerableData(value, "type");
+  if (!eventType.ok || typeof eventType.value !== "string") {
+    ctx.addIssue({ code: "custom", message: "Invalid chat event." });
+    return z.NEVER;
+  }
+  if (eventType.value === "custom") {
+    const partDescriptor = readOwnEnumerableData(value, "part");
+    if (!partDescriptor.ok) {
+      ctx.addIssue({ code: "custom", path: ["part"], message: "Invalid custom chat event." });
+      return z.NEVER;
+    }
+    const part = parseCustomPart(partDescriptor.value);
+    if (part === null) {
+      ctx.addIssue({ code: "custom", path: ["part"], message: "Invalid custom chat part." });
+      return z.NEVER;
+    }
+    return { type: "custom", part };
+  }
+  return parseWithSchema(BuiltInChatEventSchema, value, ctx);
+}) satisfies z.ZodType<ChatEvent>;
 
 export const ChatSessionSummarySchema = z.object({
   id: boundedId,

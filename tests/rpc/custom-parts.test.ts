@@ -1,4 +1,4 @@
-import { expect, expectTypeOf, it } from "vitest";
+import { expect, expectTypeOf, it, vi } from "vitest";
 import { z } from "zod";
 import type { ChatEvent, CustomPart, StoredChatMessage, UiMessagePart } from "../../src/chat/index.js";
 import {
@@ -110,4 +110,51 @@ it("allows >64 total displayParts when custom parts stay within the cap and vali
   const parsedRow = StoredChatMessageSchema.parse({ ...legacy, displayParts: [part] });
   const storedCustom = parsedRow.displayParts?.[0];
   expect(storedCustom?.type === "custom" ? storedCustom.data : null).not.toBe(data);
+});
+
+it("rejects custom part and event objects with getters without invoking them", () => {
+  const idGetter = vi.fn(() => {
+    throw new Error("boom id");
+  });
+  const partWithIdGetter = { type: "custom", kind: "demo.job", data: { pct: 25 } };
+  Object.defineProperty(partWithIdGetter, "id", { enumerable: true, get: idGetter });
+
+  expect(UiMessagePartSchema.safeParse(partWithIdGetter).success).toBe(false);
+  expect(
+    StoredChatMessageSchema.safeParse({ ...legacy, displayParts: [partWithIdGetter] }).success,
+  ).toBe(false);
+  expect(ChatEventSchema.safeParse({ type: "custom", part: partWithIdGetter }).success).toBe(false);
+  expect(idGetter).toHaveBeenCalledTimes(0);
+
+  const dataGetter = vi.fn(() => {
+    throw new Error("boom data");
+  });
+  const partWithDataGetter = { type: "custom", id: "job", kind: "demo.job" };
+  Object.defineProperty(partWithDataGetter, "data", { enumerable: true, get: dataGetter });
+
+  expect(UiMessagePartSchema.safeParse(partWithDataGetter).success).toBe(false);
+  expect(
+    StoredChatMessageSchema.safeParse({ ...legacy, displayParts: [partWithDataGetter] }).success,
+  ).toBe(false);
+  expect(ChatEventSchema.safeParse({ type: "custom", part: partWithDataGetter }).success).toBe(
+    false,
+  );
+  expect(dataGetter).toHaveBeenCalledTimes(0);
+
+  const partGetter = vi.fn(() => {
+    throw new Error("boom part");
+  });
+  const eventWithPartGetter = { type: "custom" };
+  Object.defineProperty(eventWithPartGetter, "part", { enumerable: true, get: partGetter });
+
+  expect(ChatEventSchema.safeParse(eventWithPartGetter).success).toBe(false);
+  expect(partGetter).toHaveBeenCalledTimes(0);
+
+  const typeGetter = vi.fn(() => "custom");
+  const partWithTypeGetter = { id: "job", kind: "demo.job", data: { pct: 25 } };
+  Object.defineProperty(partWithTypeGetter, "type", { enumerable: true, get: typeGetter });
+
+  expect(UiMessagePartSchema.safeParse(partWithTypeGetter).success).toBe(false);
+  expect(ChatEventSchema.safeParse(partWithTypeGetter).success).toBe(false);
+  expect(typeGetter).toHaveBeenCalledTimes(0);
 });
