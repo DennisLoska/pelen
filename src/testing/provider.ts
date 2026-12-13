@@ -205,7 +205,7 @@ export function scriptedModel(model: string, script: Script, definition: Partial
  * `createTestRouter`.
  *
  * @param id - Provider id (also the ladder entry).
- * @param script - Outcome queue or per-call function. @default []
+ * @param script - Outcome queue or per-call function. Defaults to `[]`.
  * @param options - Default model, per-model queues, exhaustion policy and shared provider options.
  * @returns The Scripted Provider.
  * @remarks Throws a `TypeError` for a blank Provider id, an invalid script, an unknown

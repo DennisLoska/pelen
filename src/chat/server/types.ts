@@ -54,14 +54,16 @@ export interface ChatToolDefinition {
 /**
  * Publishes a validated {@link CustomPart} onto the active assistant message stream.
  *
- * The host and all tools share a limit of 64 distinct IDs per assistant message.
- * Buffered text and reasoning are flushed before a new snapshot is published.
+ * Pass a complete snapshot as `part`. A new ID appends a part. An update with
+ * the same ID and kind replaces it at its original position. The host and all
+ * tools share a limit of 64 distinct IDs per assistant message.
  *
- * @param part - Complete snapshot to add or replace at the ID's original position.
- * @returns `true` on publication, or `false` for invalid data, a changed kind, an
- * additional ID beyond the limit, or a closed or aborted scope.
- * @remarks Live updates are immediately visible to clients, even if a later
- * Guardrail blocks the tool result. Publish only client-safe data.
+ * Returns `true` after flushing buffered text and reasoning and publishing the
+ * validated snapshot to the event sink. Returns `false` for invalid data, a
+ * changed kind, a new ID beyond the limit, or a closed or aborted scope.
+ *
+ * @remarks Live updates can reach clients before a Guardrail blocks the tool
+ * result. Publish only client-safe data. Publication does not confirm delivery.
  */
 export type EmitCustomPart = (part: CustomPart) => boolean;
 
@@ -88,12 +90,14 @@ export interface ChatTurnContext<Ctx = unknown> {
 /**
  * Runs synchronously after the session event and before the Tool Loop starts.
  *
+ * The `turn` argument supplies the active {@link ChatTurnContext}. Return nothing
+ * or a synchronous cleanup callback. The engine calls it once when the turn ends,
+ * including after cancellation, with the emitter closed. It ignores synchronous
+ * cleanup exceptions and does not await promises from the hook or cleanup.
+ *
  * @typeParam Ctx - Request context supplied to the Chat Engine.
- * @param turn - Context for the active assistant turn.
- * @returns An optional cleanup callback invoked once when the turn ends.
- * @remarks A synchronous exception goes to `onError` and ends the stream with a
- * sanitized `internal` error before the model runs. Cleanup runs with the emitter
- * closed, even on cancellation. Exceptions from cleanup are ignored.
+ * @remarks If the hook throws synchronously, the engine reports the exception to
+ * `onError` and emits a sanitized `internal` error before the first `status` or model call.
  * @example
  * ```ts
  * import type { OnChatTurnStart } from "@pelen/kit/chat/server";
@@ -122,8 +126,8 @@ export interface ChatToolExecuteOptions<Ctx> {
   toolCallId: string;
   /**
    * Execution-scoped emitter for publishing live {@link CustomPart} updates while this
-   * tool call is actively running. Returns `false` if a part is rejected or once execution
-   * returns, settles, throws, or is aborted.
+   * tool call is active. Returns `false` for rejected parts, after cancellation or
+   * once the loop observes a synchronous return, throw or promise settlement.
    *
    * @default undefined — the Tool Loop supplies this callback for each execution.
    */
@@ -145,9 +149,10 @@ export interface ChatTool<Ctx = undefined> extends ChatToolDefinition {
    */
   execute(args: unknown, options: ChatToolExecuteOptions<Ctx>): unknown;
   /**
-   * Produces a short client-visible summary when no applicable Custom Part summary was supplied.
+   * Produces client-safe text for a successful result without an applicable outer summary.
+   * After a transformation, an inner media summary can still contain the original text.
    * @param result - Tool result with any Guardrail transformation applied to the model payload.
-   * @returns The summary for the `tool_result` event, truncated by the Tool Loop to 200 characters.
+   * @returns The summary for the `tool_result` event, limited by the Tool Loop to 200 UTF-16 code units.
    */
   summarize?(result: unknown): string;
   /** Optional activity indicator label shown while this tool call is running. */

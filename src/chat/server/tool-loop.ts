@@ -54,7 +54,8 @@ export interface RunToolLoopOptions<Ctx> {
    */
   toolGuardrails?: readonly ToolGuardrail<Ctx>[];
   /**
-   * Output guardrails applied to streamed chunks and final assistant text.
+   * Output Guardrails transform streamed answer chunks when all support streaming.
+   * Otherwise the loop checks the full answer before sending text. Reasoning streams separately.
    * @default [] — assistant text streams unchanged.
    */
   outputGuardrails?: readonly OutputGuardrail<Ctx>[];
@@ -69,7 +70,7 @@ export interface RunToolLoopOptions<Ctx> {
    * @default 5
    */
   maxToolSteps?: number;
-  /** Aborts the model stream and pending tool executions when it fires. */
+  /** Cancellation signal passed to the stream adapter and tools. Pending calls must cooperate. */
   signal: AbortSignal;
   /**
    * Called for every Chat Event the loop produces, including live and returned Custom Parts.
@@ -88,8 +89,8 @@ export interface RunToolLoopOptions<Ctx> {
   /**
    * Caller-owned sink receiving produced messages as soon as they are final.
    *
-   * On abort, partial assistant text is pushed here before the `AbortError` is rethrown, so
-   * callers can persist it.
+   * When the adapter aborts, the loop saves available streamed answer text, reasoning and
+   * pending media here. Text withheld for output Guardrails is excluded.
    * @default undefined — a fresh array is used and returned as {@link ToolLoopResult.produced}.
    */
   produced?: StoredChatMessage[];
@@ -101,7 +102,7 @@ export interface ToolLoopResult {
   produced: StoredChatMessage[];
   /** Why the loop stopped: `"stop"`, `"length"` or `"tool_limit"`. */
   finishReason: ChatFinishReason;
-  /** Provider and model that served the last model turn. */
+  /** Most recent route reported by the stream adapter. */
   route?: ChatRouteInfo;
   /** Token usage summed across all model turns. */
   usage?: ChatUsage;
@@ -185,8 +186,8 @@ function finishReasonOf(turn: ChatModelTurn): ChatFinishReason {
  *
  * Each round streams a model turn, executes the requested tools, appends the assistant
  * tool-call and `role: "tool"` messages, and re-invokes the model until it answers without
- * tools or {@link RunToolLoopOptions.maxToolSteps} rounds have run. Text and reasoning chunks
- * delivered in the same synchronous burst are coalesced into one event.
+ * tools or {@link RunToolLoopOptions.maxToolSteps} rounds have run. Consecutive chunks of the
+ * same kind (text or reasoning) coalesce until the next microtask or an earlier flush.
  *
  * Tools can publish live updates during execution with `emitCustomPart`, or return
  * {@link toolCustomResult} to wait for the after-tool Guardrails. All tools share
@@ -197,11 +198,16 @@ function finishReasonOf(turn: ChatModelTurn): ChatFinishReason {
  * @param o - Router, history, tools, guardrails and the event sink.
  * @returns Resolves to the produced messages, finish reason, serving route and summed usage.
  * @remarks Server-only building block behind {@link createChatEngine}. Rejects with a `RangeError` when
- * `maxToolSteps` is not a non-negative integer. Rejects with an `AbortError` `DOMException` when
- * `signal` aborts, after pushing partial assistant text to `produced`. Router errors propagate
- * unchanged; map them with {@link toChatError}. Tool failures never reject: they become failed
- * `tool_result` events. An output guardrail block emits an `error` event and resolves with
- * `blocked: true`.
+ * `maxToolSteps` is not a non-negative integer. Cancellation is cooperative. The loop
+ * checks the signal between calls and raises an `AbortError` DOMException on detection.
+ * An adapter's own `AbortError` propagates unchanged. Other adapter failures propagate
+ * unless cancellation takes precedence. Map Router errors with {@link toChatError}.
+ *
+ * A thrown or rejected `execute` produces a failed `tool_result` with a fixed message.
+ * Guardrail and activity label callbacks can reject the loop by throwing. An output
+ * Guardrail block emits `error` and resolves with `blocked: true`. Tool arguments are
+ * emitted before tool Guardrails run. Tool block reasons and fallback summaries
+ * derived from model-facing results can reach clients. Keep those values client-safe.
  * @example
  * ```ts
  * import { runToolLoop } from "@pelen/kit/chat/server";

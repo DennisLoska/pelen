@@ -39,10 +39,14 @@ export interface ChatRenderContext extends ChatRenderIds {
 
 /**
  * Renders an inline chat part with access to message actions.
- * @typeParam Part - Part accepted by this renderer.
- * @param part - Reactive part view or sanitized media segment. Read reactive fields inside JSX or a reactive computation to observe updates.
- * @param ctx - Origin IDs and interaction hooks.
- * @returns Solid JSX for the part.
+ *
+ * The renderer receives `(part, ctx)` and returns a Solid `JSX.Element`. For a Custom
+ * Part, `part` is a reactive view of the current snapshot. Read `part.data` inside
+ * JSX or a reactive computation to observe updates. Renderer setup runs untracked.
+ * Tool fields and image gallery items are reactive too. The {@link ChatRenderContext}
+ * argument `ctx` provides the message and session IDs, `send` and `act`.
+ *
+ * @typeParam Part - Custom Part, tool part or sanitized media segment accepted by this renderer.
  * @example
  * ```tsx
  * import type { CustomPart } from "@pelen/kit/chat";
@@ -108,9 +112,8 @@ export interface ChatRendererProps {
    */
   renderMedia?: ChatPartRenderer<ChatMediaSegment>;
   /**
-   * Called when a renderer invokes `ctx.act`.
-   * @param action - Application-defined action and optional JSON data.
-   * @param ids - Originating message ID and optional session ID.
+   * Called by `ctx.act` with the application-defined `action` (name and optional JSON
+   * data) and `ids` (originating message ID and session ID, if available).
    * @default undefined — inherit the enclosing handler, if any.
    */
   onAction?: (action: ChatRenderAction, ids: ChatRenderIds) => void | Promise<void>;

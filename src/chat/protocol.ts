@@ -102,20 +102,23 @@ export type ChatFinishReason = "stop" | "length" | "tool_limit";
  * One typed Chat Event streamed from the chat server to the client over the Chat Protocol.
  *
  * @remarks
- * Each event travels as the JSON `data` of one SSE frame. A `createChatHandler` turn that
- * reaches the model starts with `session`. The host can emit a {@link CustomChatEvent}
- * before the initial `status`. The Tool Loop can then interleave `reasoning`, `delta`,
- * `tool_call`, `tool_result`, `media`, `custom` and further `status` events. A
- * streamed turn rejected, aborted or failing before that point (for example blocked by an input
- * Guardrail, cancelled early, or failing to persist the user message) consists of a single
- * `error` or `aborted` event with no `session`. Requests the handler refuses before streaming
+ * Each event travels as the JSON `data` of one SSE frame. After `session`, the host's
+ * `onTurnStart` hook can emit `custom` events. If it throws, `error` follows `session`
+ * and any such events, before the first `status` can be sent. Otherwise the turn can
+ * proceed to `status` and the Tool Loop, which can interleave `reasoning`, `delta`,
+ * `tool_call`, `tool_result`, `media`, `custom` and further `status` events.
+ *
+ * An input Guardrail block, early cancellation or failure to persist the user message
+ * before `session` produces only `error` or `aborted`. Requests the handler refuses before streaming
  * (an invalid, too-large or too-long request, failed authorization, an unknown or busy session,
  * or a throwing input Guardrail, `store.load`/`store.create`, or `system`, `tools` or `route`
  * callback) get a non-2xx JSON response with no Chat Events; `sseTransport` reports that
- * response as a single `error` event. Every streamed turn ends with exactly one terminal event: `done`
- * (normal completion), `aborted` (the client or server cancelled) or `error` (a sanitized
- * failure; raw provider errors never reach the client). Nothing follows a terminal event.
- * Validate untrusted payloads with {@link isChatEvent}.
+ * response as a single `error` event.
+ *
+ * A complete stream ends with one terminal event, `done`, `aborted` or `error`. A
+ * disconnect can prevent delivery of that event. The default error mapper hides
+ * raw provider errors. Supply only client-safe messages in custom mappers and
+ * Guardrail reasons. Validate incoming JSON with {@link isChatEvent}.
  */
 export type ChatEvent =
   | {
@@ -148,7 +151,7 @@ export type ChatEvent =
       id: string;
       /** Name of the tool being invoked. */
       name: string;
-      /** JSON arguments the model passed to the tool. */
+      /** Model arguments before tool Guardrails run, possibly raw text if JSON parsing failed. */
       args: unknown;
       /** Human-readable label shown in the Activity Indicator while the tool runs. */
       activityLabel?: string;
@@ -276,7 +279,7 @@ export interface ToolPart {
   id: string;
   /** Name of the invoked tool. */
   name: string;
-  /** JSON arguments passed to the tool. */
+  /** Arguments from `tool_call`, before any tool Guardrail transformation. */
   args: unknown;
   /** Human-readable label shown in the Activity Indicator while the tool runs. */
   activityLabel?: string;
@@ -296,8 +299,8 @@ export type MediaKind = "image" | "video" | "audio";
  *
  * @remarks
  * {@link isChatEvent} rejects a `media` Chat Event whose `url` or `poster` fails `safeMediaUrl`
- * (with its defaults: http(s), root-relative and blob URLs only), so renderers may trust the
- * URLs of parts that came through the stream.
+ * with its default options (HTTP(S), root-relative and blob URLs only). This check
+ * does not restrict the host or verify the media content.
  */
 export interface MediaPart {
   /** Part discriminant. */
@@ -590,7 +593,8 @@ function isMediaPart(v: unknown): v is MediaPart {
  * Requires an own enumerable `type` data property and checks Media Part URLs with
  * {@link safeMediaUrl}. For `custom`, the own enumerable `part` data property must
  * pass {@link isCustomPart}. Use {@link parseChatEvent} to obtain a canonical copy
- * of a Custom Part event from JSON.
+ * of a Custom Part event from JSON. Other event kinds can read properties directly,
+ * so getters can throw. The guard does not validate application-specific tool arguments or results.
  *
  * @param v - Value to check, usually parsed SSE `data`.
  * @returns `true` when `v` is a valid Chat Event.

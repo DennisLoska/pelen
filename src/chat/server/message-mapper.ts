@@ -271,7 +271,9 @@ function attachToolResult(
  *
  * Without a usable snapshot, the mapper reconstructs text, reasoning, media and tools
  * from the rows. Tool results complete matching calls, and assistant continuations
- * after tool results merge into the preceding assistant message.
+ * after tool results merge into the preceding assistant message. A nonempty stored
+ * tool result becomes the matching part's summary in full. Keep persisted tool
+ * content client-safe even when a shorter summary was streamed.
  *
  * @param messages - Messages loaded from a {@link ChatSessionStore}, in order.
  * @returns The `UiMessage` list for a client transcript.

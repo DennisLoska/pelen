@@ -20,10 +20,9 @@ export interface TestClock extends Required<Clock> {
   /** Current test time in Unix epoch milliseconds. */
   readonly now: () => number;
   /**
-   * Records `ms` in `sleeps`, then advances (auto mode) or waits for the clock to reach the wake time.
-   * Settles early, without moving time, when `signal` aborts.
-   * @param ms - Delay in milliseconds.
-   * @param signal - Optional abort signal.
+   * Adds `ms` (the delay in milliseconds) to `sleeps`, then advances the clock in auto mode
+   * or waits for the wake time in manual mode. Aborting the optional `signal` resolves a
+   * pending sleep without advancing the clock.
    * @remarks Rejects with a `RangeError` for a negative or non-finite delay, before recording it.
    * An already aborted signal still records a valid delay but leaves the clock unchanged.
    */

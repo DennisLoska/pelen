@@ -302,9 +302,10 @@ function internalError(): SafeChatError {
  * {@link createChatEngine}) a `RangeError` when the effective `maxToolSteps` is not a non-negative
  * integer. Before streaming, the
  * handler answers with JSON `{ error }` responses: `405` for non-POST, `401` when `authorize`
- * returns `null`, `413` for oversized bodies, `400` for invalid requests, and the
- * {@link ChatEngineError} status for refused turns. Once the SSE stream starts, failures are sent
- * as sanitized `error` events instead of being thrown.
+ * returns `null`, `500` when it throws or rejects, `413` for oversized bodies, `400` for invalid
+ * requests, and the {@link ChatEngineError} status for refused turns. The engine signals runtime
+ * failures with `error` events. Request aborts and body cancellation close the SSE stream and
+ * signal the turn to stop, so the client may never receive a terminal event.
  * @example
  * ```ts
  * import { createChatHandler, memorySessionStore } from "@pelen/kit/chat/server";

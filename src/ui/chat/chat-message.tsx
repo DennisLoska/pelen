@@ -33,12 +33,11 @@ export interface ChatMessageProps extends ChatRendererProps {
   /** Session ID passed to part renderers. @default undefined */
   sessionId?: string;
   /**
-   * Called when a renderer sends a nonblank follow-up.
-   * @param text - Trimmed follow-up text.
+   * Receives the trimmed `text` when a renderer sends a nonblank follow-up.
    * @default undefined — use the enclosing send handler, if any.
    */
   onSend?: (text: string) => void | Promise<void>;
-  /** Shows a "Retry" button on retryable errors and a regenerate action on completed turns; called with the message id. */
+  /** Receives the assistant message ID on retry (retryable errors) or regeneration (non-streaming messages with text). */
   onRetry?: (id: string) => void;
   /** Called with the message text after "Copy message" writes it to the clipboard. */
   onCopy?: (text: string) => void;

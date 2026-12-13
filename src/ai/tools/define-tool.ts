@@ -355,11 +355,10 @@ export function isDefinedTool<TCtx = unknown>(
  * Defines a validated, framework-agnostic AI tool supporting Zod v4 (`safeParse` + `toJSONSchema`),
  * Standard Schema v1 (`~standard.validate`), or raw JSON Schema with optional dynamic activity labels.
  *
- * Pass an `input` schema to infer the input type, or omit it and declare the input type on
- * `execute` together with a `jsonSchema`.
+ * Pass an `input` schema to infer the input type, or omit it and declare the input type
+ * `TInput` on `execute` together with a `jsonSchema`.
  *
  * @typeParam TSchema - Zod-like or Standard Schema v1 validator.
- * @typeParam TInput - Input type when no `input` schema is given.
  * @typeParam TOutput - Tool output type.
  * @typeParam TCtx - Per-request context passed to `execute`.
  * @param opts - Name, description, schema, activity label, handler and summary function.

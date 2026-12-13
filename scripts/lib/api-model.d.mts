@@ -38,6 +38,8 @@ export interface ApiDoc {
   see: string[];
   /** Insertion order = `@param` tag order (used for binding-pattern matching). */
   paramDocs: Record<string, string>;
+  /** Resolved tags including names that cannot be attached to a rendered type parameter. */
+  typeParamDocs?: Record<string, string>;
   links: ApiLink[];
   /** Every block tag name and non-`link` inline tag name found, e.g. `["param", "since", "linkcode"]`. */
   tags: string[];

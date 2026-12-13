@@ -1,7 +1,7 @@
 import type { ApiLocation, ApiModel } from "./api-model.mjs";
 export type RuleId =
   | "entry-summary" | "summary" | "member-summary" | "example-required" | "param" | "param-unknown"
-  | "returns" | "returns-void" | "throws-format" | "default-required" | "unknown-tag" | "unresolved-link"
+  | "returns" | "returns-void" | "throws-format" | "default-required" | "unknown-tag" | "unrendered-tag" | "unresolved-link"
   | "link-private" | "internal-export" | "deprecated-reason" | "example-fence" | "example-import" | "example-compiles";
 export interface Violation {
   rule: RuleId;

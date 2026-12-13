@@ -1231,7 +1231,7 @@ export interface Router {
   stream(request: CompletionRequest): AsyncIterable<StreamEvent>;
   /**
    * Generates Structured Output validated against a schema, trying each Structured Mode in turn.
-   * @typeParam T - Validated value type.
+   * The schema determines the validated value type `T`.
    * @param request - Messages, schema and routing options.
    * @returns Resolves to the validated value, the mode used and the completion.
    * @throws {@link ModelNotAllowedError} Rejects when a Model requested with `provider` or a

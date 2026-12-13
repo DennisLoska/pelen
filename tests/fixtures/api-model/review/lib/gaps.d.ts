@@ -84,6 +84,49 @@ export declare function aliasTags(value: number): number;
  * @throws Error when it fails.
  */
 export declare function vagueThrows(): void;
+/**
+ * Transforms an input.
+ * @typeParam T - Input type.
+ * @typeParam U - Stale type.
+ * @param input - Input value.
+ * @returns The output.
+ * @default undefined
+ */
+export type Transform<T> = (input: T) => string;
+/** Clears the current entry. */
+export declare function clearEntry(): void;
+/**
+ * Clears a named entry.
+ * @param name - Entry name.
+ * @default "current"
+ */
+export declare function clearEntry(name: string): void;
+/** Members with misplaced tags. */
+export interface TransformHost {
+    /**
+     * Converts a value.
+     * @param value - Input value.
+     * @returns The output.
+     */
+    convert: Transform<number>;
+    /**
+     * Current size.
+     * @returns The size.
+     */
+    size: number;
+    /**
+     * Records a value.
+     * @typeParam T - Input type.
+     * @param value - Input value.
+     * @param stale - Former argument.
+     */
+    record<T>(value: T, label?: string): void;
+    /**
+     * Clears all values.
+     * @param stale - Former argument.
+     */
+    clear(): void;
+}
 /** Options whose defaults may continue on a second line. */
 export interface ContinuationOptions {
     /**

@@ -21,7 +21,7 @@ export interface ChatSidebarProps extends ChatRendererProps {
   onNewChat?: () => void;
   /** Minimum width in pixels. @default 340 */
   minWidth?: number;
-  /** Maximum width in pixels (also capped at 75% of the viewport). @default 760 */
+  /** Maximum width in pixels, capped at 75% of the viewport subject to `minWidth`. @default 760 */
   maxWidth?: number;
   /** Initial width in pixels when nothing is stored, and the double-click reset target. @default 420 */
   defaultWidth?: number;
@@ -129,7 +129,7 @@ const DefaultLink: ShellLink = (props) => <a {...props} />;
  * Descendant chat surfaces inherit its {@link ChatRendererProps}, including the
  * action handler. The left-edge separator resizes by pointer drag or arrow keys
  * (Shift for larger steps, Home/End for the bounds, double-click to reset) and
- * the chosen width persists in `localStorage`.
+ * the sidebar saves the chosen width when `localStorage` is writable.
  *
  * @remarks Browser-oriented: reads `window.innerWidth` and `localStorage` when available and
  * falls back to a 1280px viewport and an unpersisted width when they are missing or blocked.

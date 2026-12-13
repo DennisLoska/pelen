@@ -111,6 +111,7 @@ function resolveDoc(ctx, doc, home) {
       if (!doc.throws.some((t) => t.text === entry.text)) doc.throws.push(entry);
     }
   }
+  if (typeParams?.size) doc.typeParamDocs = Object.fromEntries(typeParams);
 }
 
 /**

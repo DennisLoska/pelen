@@ -202,7 +202,24 @@ export function checkDocCoverage(model, filter) {
       ) {
         memberReport("default-required", `missing @default on optional option member; ${DEFAULT_HINT}`);
       }
-      if (member.kind === "constructor") checkParams(member.params ?? [], md.paramDocs, memberReport);
+      if (member.kind === "constructor") {
+        checkParams(member.params ?? [], md.paramDocs, memberReport);
+      } else if (!member.params?.length) {
+        reportHiddenParams(member.kind, md.paramDocs, memberReport);
+      } else {
+        // Method parameter tags are optional, but each supplied tag must render.
+        checkParamNames(paramTagNames(member.params, md.paramDocs), md.paramDocs, memberReport);
+      }
+      if (!member.callable && md.returnsDoc !== undefined) {
+        memberReport("unrendered-tag", `@returns is not rendered on ${member.kind}; describe return values in prose instead`, "returns");
+      }
+      for (const name of Object.keys(md.typeParamDocs ?? {})) {
+        memberReport(
+          "unrendered-tag",
+          `@typeParam ${name} is not rendered on members; describe type parameters in prose instead`,
+          `typeParam:${name}`,
+        );
+      }
       // `returnKind` is "void" only when every overload returns void / never / Promise<void>.
       if (member.returnKind === "void" && md.returnsDoc !== undefined) {
         memberReport("returns-void", "@returns on a void-returning method; remove the @returns tag");
@@ -282,6 +299,19 @@ function checkSymbol(model, symbol, report) {
 
   if (symbol.callable && symbol.kind !== "component" && symbol.kind !== "icon") {
     checkParams(symbol.params, d.paramDocs, report);
+  } else {
+    reportHiddenParams(symbol.kind, d.paramDocs, report);
+  }
+  if ((symbol.returnKind === "none" || symbol.returnKind === "element") && d.returnsDoc !== undefined) {
+    report("unrendered-tag", `@returns is not rendered on ${symbol.kind}; describe return values in prose instead`, "returns");
+  }
+  // Secondary declarations contribute tag names even when their default text is not pooled.
+  if (d.default !== undefined || d.tags.includes("default")) {
+    report("unrendered-tag", "@default is only rendered on members; describe defaults in @param or prose instead", "default");
+  }
+  const tpNames = new Set(symbol.typeParams.map((t) => t.name));
+  for (const name of Object.keys(d.typeParamDocs ?? {})) {
+    if (!tpNames.has(name)) report("unrendered-tag", `@typeParam ${name} does not match any type parameter`, `typeParam:${name}`);
   }
   if (symbol.returnKind === "value") {
     if (d.returnsDoc === undefined) report("returns", "missing @returns");
@@ -386,6 +416,26 @@ function checkParams(params, paramDocs, report) {
     if (tagName === undefined) report("param", `missing @param ${param.name}`, param.name);
     else if (!paramDocs[tagName]?.trim()) report("param", `empty @param ${tagName}`, param.name);
   });
+  checkParamNames(tagNames, paramDocs, report);
+}
+
+/**
+ * @param {string} kind
+ * @param {Record<string, string>} paramDocs
+ * @param {Report} report
+ */
+function reportHiddenParams(kind, paramDocs, report) {
+  for (const name of Object.keys(paramDocs)) {
+    report("unrendered-tag", `@param ${name} is not rendered on ${kind}; describe parameters in prose instead`, `param:${name}`);
+  }
+}
+
+/**
+ * @param {readonly (string | undefined)[]} tagNames
+ * @param {Record<string, string>} paramDocs
+ * @param {Report} report
+ */
+function checkParamNames(tagNames, paramDocs, report) {
   const used = new Set(tagNames);
   for (const name of Object.keys(paramDocs)) {
     if (used.has(name)) continue;

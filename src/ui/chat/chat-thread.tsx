@@ -14,8 +14,7 @@ export interface ChatThreadProps extends ChatRendererProps {
   /** Session ID passed to part renderers and used to reset message rows when switching sessions. @default undefined */
   sessionId?: string;
   /**
-   * Called when a renderer sends a nonblank follow-up, including while streaming.
-   * @param text - Trimmed follow-up text.
+   * Receives trimmed, nonblank follow-up `text` from a renderer, even while streaming.
    * @default undefined — use the enclosing send handler, if any.
    */
   onSend?: (text: string) => void | Promise<void>;
@@ -68,8 +67,9 @@ function trackMessages(messages: UiMessage[]): void {
  * Renders a scrollable, polite live log of chat messages that sticks to the bottom
  * while the user is there and offers a "Jump to latest" pill otherwise.
  *
- * Messages inherit the thread's {@link ChatRendererProps}. Rows with stable message
- * IDs retain their renderer state across updates until the session ID changes.
+ * Messages inherit the thread's {@link ChatRendererProps}. Within one session, a stable
+ * message ID preserves the row across updates. Renderer state also depends on the
+ * segment and renderer function keeping their identities. Changing the session ID resets the rows.
  *
  * @example
  * ```tsx

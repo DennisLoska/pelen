@@ -212,7 +212,7 @@ export function testSessionStore<Ctx = undefined>(options: TestSessionStoreOptio
 /**
  * Creates a deterministic id factory.
  *
- * @param prefix - Id prefix. @default "id"
+ * @param prefix - ID prefix. Defaults to `"id"`.
  * @returns A function returning `<prefix>-1`, `<prefix>-2`, ...
  * @remarks Throws a `TypeError` when `prefix` is empty.
  * @example

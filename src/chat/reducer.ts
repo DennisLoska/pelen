@@ -281,7 +281,7 @@ function abortCurrent(state: ChatState): ChatState {
  * @param state - Current chat state.
  * @param input - Chat Event from the stream or a local {@link ChatAction}.
  * @param now - Clock value in epoch milliseconds used for new message timestamps; defaults to `Date.now()`.
- * @returns The next chat state without mutating `state`. Rejected Custom Parts return `state` unchanged.
+ * @returns The next chat state without mutating `state`. A rejected `custom` event returns `state` unchanged.
  * @remarks
  * A `custom` event is accepted only while streaming. The first valid snapshot for an ID
  * takes the next position. Later snapshots of the same kind replace it there. Invalid

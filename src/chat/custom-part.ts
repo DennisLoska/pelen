@@ -71,13 +71,16 @@ function ownData(object: object, key: PropertyKey): unknown {
 /**
  * Validates a Custom Part and copies its data into a fresh canonical snapshot.
  *
- * Inspects own enumerable data descriptors without invoking user-defined getters
- * or `toJSON()` hooks, strips unrecognized envelope fields, normalizes `-0` to `0`,
- * and enforces identifier, depth, node-count, and UTF-8 byte bounds.
+ * Reads `type`, `id`, `kind` and `data` from own enumerable data descriptors.
+ * It drops other envelope fields, normalizes `-0` to `0` and measures the compact
+ * JSON of the copy. Input getters and `toJSON` methods are not used to read the
+ * fields. Reflection can still invoke proxy traps.
  *
- * Data may contain finite JSON primitives, dense arrays and plain objects with an
- * `Object.prototype` or null prototype. Cycles, accessors, symbol keys and hidden
- * data properties are rejected. The limits are 16 nested containers, 4,096 values
+ * Data may contain JSON primitives with finite numbers, dense arrays with
+ * `Array.prototype` and plain objects with `Object.prototype` or a null prototype.
+ * Cycles, accessors, extra array properties, symbol keys, hidden object properties
+ * and the keys `__proto__`, `constructor` and `prototype` are rejected in data.
+ * The limits are 16 nested containers, 4,096 values
  * including the data root, and 65,536 UTF-8 bytes for the complete compact JSON part.
  *
  * @param value - Candidate part from an application, transport, or store.

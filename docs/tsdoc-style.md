@@ -76,7 +76,9 @@ Any `@word` after whitespace starts a tag (TypeScript parses it that way in hove
 
 ## 4. Parameters (`param`, `param-unknown`)
 
-`@param name - Description.` for every parameter of every overload. Docs are pooled across overloads, so one comment may document all of them. Stale names fail. A destructured parameter is matched by position. Components are exempt because their `*Props` interface documents the props. Document options objects on their `*Options` interface, never with `@param options.x`. A class constructor gets its own doc comment with a summary and `@param` tags; constructor `@param` tags on the class comment fail `param` and `member-summary`.
+Use `@param name - Description.` for every parameter of exported functions, callable constants and constructors. Put constructor tags on the constructor itself. Method tags are optional. Docs are pooled across overloads, so one comment may document all of them. Stale names fail. A destructured parameter is matched by position. Document options objects on their `*Options` interface, never with `@param options.x`.
+
+The `unrendered-tag` rule rejects tags the API Reference would drop. For function type aliases, components, icons and callback properties, describe arguments and return values in prose. Document component props on `*Props`. None of these declarations supports `@param` in the reference. Only callable members such as callback properties can also render `@returns` in their member row. Use `@typeParam` only for names in the exported symbol's type parameter list. Describe method generics and type parameters specific to later overloads in prose.
 
 ```ts
 // ✅
@@ -126,7 +128,9 @@ export class ModelNotAllowedError extends PelenError {
 
 Error classes: `PelenError` (+ `ModelNotAllowedError`, `RoutesExhaustedError`; `ErrorCode`), `ChatEngineError` (`ChatEngineErrorCode`), `AiSettingsError` (`AiSettingsErrorCode`), `ChatSessionNotFoundError`, `EvalEngineError` (`EvalErrorCode`), `EvalClientError`.
 
-## 7. Defaults (`default-required`)
+## 7. Defaults (`default-required`, `unrendered-tag`)
+
+Use `@default` only on members. Describe function parameter defaults inside the corresponding `@param` description or in prose.
 
 Every optional, non-callable member of an interface or alias named `*Options`, `*Config`, `*Init` or `*Settings` has `@default`. The gate decides by the member type's call signatures, so inline arrow types, method signatures, function-type aliases (`authorize?: EvalAuthorizeFn`) and `typeof fetch` are exempt. The value is a TypeScript expression on the first line of the tag. Prose follows either on the next line(s) or after ` — ` on the same line (`@default undefined — retries are disabled.`); anything else on that line, such as `@default undefined, resolves to …`, renders entirely as code. A computed or absent default is written `@default undefined` followed by prose. `*Props` interfaces are exempt, and so are members typed only `undefined`, `never` or a union of the two (exclusion markers in mutually exclusive option unions).
 

@@ -56,6 +56,16 @@ describe("coverage across declarations", () => {
 });
 
 describe("checkDocCoverage on the fixture package", () => {
+  it.each(["Panel", "IconDot"])("rejects parameter and return tags hidden on %s", (name) => {
+    const symbol = Object.values(model.symbols).find((s) => s.name === name)!;
+    const doc = { ...symbol.doc, paramDocs: { props: "Props." }, returnsDoc: "An element." };
+    const symbols = { ...model.symbols, [symbol.id]: { ...symbol, doc } };
+    expect(checkDocCoverage({ ...model, symbols }).filter((v) => v.symbol === name).map(violationId)).toEqual([
+      `unrendered-tag|@fixture/kit/ui#${name}:param:props`,
+      `unrendered-tag|@fixture/kit/ui#${name}:returns`,
+    ]);
+  });
+
   it.each([
     ["createWidget", []], ["format", []], ["widgetEvent", []], ["quickFormat", []], ["promiseVoid", []],
     ["withBinding", []], ["WidgetCache", []], ["KitError", []], ["NotAllowedError", []], ["KitErrorCode", []],
@@ -233,6 +243,32 @@ describe("rule hardening (T1b fix 2)", () => {
   const ids = (symbol: string, member?: string) => of(symbol, member).map(violationId);
   const message = (symbol: string, rule: string, member?: string) =>
     of(symbol, member).find((v) => v.rule === rule)?.message;
+
+  it("rejects hidden tags on function type aliases and accepts matching type parameters", () => {
+    expect(ids("Transform")).toEqual([
+      "unrendered-tag|@fixture/review#Transform:default",
+      "unrendered-tag|@fixture/review#Transform:param:input",
+      "unrendered-tag|@fixture/review#Transform:returns",
+      "unrendered-tag|@fixture/review#Transform:typeParam:U",
+    ]);
+  });
+
+  it("rejects hidden member tags while allowing rendered callback returns", () => {
+    expect(ids("TransformHost", "convert")).toEqual(["unrendered-tag|@fixture/review#TransformHost.convert:param:value"]);
+    expect(ids("TransformHost", "size")).toEqual(["unrendered-tag|@fixture/review#TransformHost.size:returns"]);
+    expect(ids("TransformHost", "clear")).toEqual(["unrendered-tag|@fixture/review#TransformHost.clear:param:stale"]);
+  });
+
+  it("finds a symbol-level default even when only a secondary overload carries it", () => {
+    expect(ids("clearEntry")).toContain("unrendered-tag|@fixture/review#clearEntry:default");
+  });
+
+  it("checks supplied method parameters without requiring tags for all of them", () => {
+    expect(ids("TransformHost", "record")).toEqual([
+      "param-unknown|@fixture/review#TransformHost.record:stale",
+      "unrendered-tag|@fixture/review#TransformHost.record:typeParam:T",
+    ]);
+  });
 
   it("checks member summary punctuation, returns-void, throws-format and example-fence", () => {
     expect(ids("Gadget", "label")).toEqual(["member-summary|@fixture/review#Gadget.label"]);

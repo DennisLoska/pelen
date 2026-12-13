@@ -155,7 +155,7 @@ async function collectChatEvents(response: Response, signal?: AbortSignal): Prom
  * @param handler - A Fetch-standard handler, or options for `createChatHandler` (handler cached per object;
  * never mutate it after the first call).
  * @param request - The chat request body.
- * @param init - URL, headers and abort signal. @default {}
+ * @param init - URL, headers and abort signal. Defaults to `{}`.
  * @returns Resolves to the frozen turn result. Non-SSE responses retain their body and have no events.
  * @remarks Rejects with a `TypeError` for a foreign `engine` or a `RangeError` for an invalid
  * `maxToolSteps` when creating a Chat Handler. Request construction, handler and stream errors propagate.

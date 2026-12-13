@@ -117,7 +117,7 @@ export interface CreateChatEngineOptions<Ctx = undefined> {
   tools?: readonly ChatToolLike<Ctx>[] | ((ctx: Ctx) => MaybePromise<readonly ChatToolLike<Ctx>[]>);
   /**
    * Host hook for publishing Custom Parts after `session` and before the first `status`.
-   * Return a cleanup callback to release resources at the end of the turn.
+   * Return a synchronous cleanup callback to release resources at the end of the turn.
    *
    * @default undefined — no host hook runs.
    */
@@ -163,8 +163,9 @@ export interface ChatEngine<Ctx = undefined> {
   /**
    * Streams one chat turn as Chat Events, persisting the user message and the produced replies.
    *
-   * Runtime failures after the turn starts are yielded as `error` events and client disconnects
-   * as `aborted`; they never throw.
+   * The engine yields `error` for runtime failures and `aborted` when it detects cancellation
+   * or session deletion. Closing the generator early requests cancellation and waits for the
+   * running turn to settle.
    * @param ctx - Request context that scopes the Chat Session.
    * @param request - User message or regeneration request.
    * @param signal - Optional cancellation signal for the turn.
@@ -398,18 +399,19 @@ function linkAbortSignals(
  * session locks, and give {@link createChatSessionsHandler} the same `store` as the engine.
  *
  * For turns with Custom Parts, the engine saves the ordered display snapshot on the
- * first assistant row. It attempts to save partial output on cancellation or failure
- * when the session still exists. A blocked output or a throwing `onTurnStart` hook
- * ends the turn without saving assistant rows.
+ * first assistant row. On cancellation or failure it attempts to append available
+ * partial rows or a Custom Part snapshot unless the session is gone or it already
+ * attempted the final append. A blocked output or a throwing `onTurnStart` hook
+ * ends the turn without saving assistant rows from that turn.
  *
  * @typeParam Ctx - Request context that scopes sessions to a principal.
  * @param opts - Router, store, prompt, tools and limits.
  * @returns A {@link ChatEngine}.
  * @remarks Server-only. Throws a `RangeError` when the effective `maxToolSteps` is not a
- * non-negative integer. Router errors never escape a running turn: they are logged through
- * `onError` and streamed as sanitized `error` events. Tool failures (an `execute` that throws)
- * become `tool_result` events with `ok: false`, are not reported to `onError`, and the turn
- * continues.
+ * non-negative integer. The engine reports non-abort Router failures to `onError` and emits
+ * a sanitized `error` event. A thrown or rejected `execute` becomes a `tool_result` with
+ * `ok: false` and a fixed message. The loop can continue without reporting that exception
+ * to `onError`. Custom error mappers and Guardrail reasons must supply client-safe text.
  * @example
  * ```ts
  * import { createChatEngine, memorySessionStore } from "@pelen/kit/chat/server";

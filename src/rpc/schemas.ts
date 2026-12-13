@@ -150,8 +150,8 @@ function parseWithSchema<T>(
  * Zod v4 schema for one {@link UiMessagePart}, selected by its own enumerable `type` data property.
  *
  * Text, reasoning, tool and media parts use their corresponding field checks.
- * Custom Parts use {@link parseCustomPart}. ID uniqueness is checked on the complete
- * display snapshot by {@link StoredChatMessageSchema}.
+ * Custom Parts use {@link parseCustomPart}. {@link StoredChatMessageSchema} checks
+ * Custom Part ID uniqueness across the complete display snapshot.
  */
 export const UiMessagePartSchema = z.unknown().transform((value, ctx): UiMessagePart => {
   const partType = readOwnEnumerableData(value, "type");

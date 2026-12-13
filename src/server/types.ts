@@ -33,9 +33,10 @@ export type PelenFeatureName = "chat" | "sessions" | "settings" | "system" | "ev
 export type PelenHttpMethod = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 /**
- * Resolves the request principal (Ctx) once per request, after the Origin Guard and body gates.
+ * Resolves the principal once per non-public request that passes the server's preliminary checks.
  *
- * Return the principal to continue. Both `null` and `undefined` yield a uniform 401 `unauthorized`,
+ * Receives the original incoming `req`. Return a principal to continue, synchronously or
+ * via a promise. Both `null` and `undefined` yield a uniform 401 `unauthorized`,
  * so a lookup such as `sessions.get(token)` can return its result directly. Return or throw a
  * `Response` to send it with `cache-control: no-store`. Other errors go to `onError` with
  * `feature: "server"` and produce a sanitized 500.
@@ -43,8 +44,6 @@ export type PelenHttpMethod = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELET
  * Omitting `authorize` runs an open server with `ctx: undefined` when `Ctx` admits `undefined`.
  *
  * @typeParam Ctx - The principal type.
- * @param req - The original incoming request.
- * @returns A principal, `null` or `undefined` (401), or a `Response`, synchronously or via a promise.
  *
  * @example
  * ```ts
