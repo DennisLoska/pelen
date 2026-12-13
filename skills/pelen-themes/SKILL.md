@@ -66,6 +66,7 @@ import {
   TYPOGRAPHY,
   getTheme,
   initTheme,
+  normalizeThemeValue,
   resolveTheme,
   setTheme,
   subscribeTheme,
@@ -76,14 +77,15 @@ const dispose = initTheme({
   defaultPreference: "system",
 });
 
-const current = getTheme(); // { preference: "system", resolved: "tokyo-night" | "light" }
+const current = getTheme(); // { preference: "system", resolved: "matte-black" | "light" }
 setTheme("gallery"); // persists and updates data-theme, .dark, and color-scheme
 
 const unsubscribe = subscribeTheme((state) => {
   console.log(state.preference, state.resolved);
 });
 
-const resolved = resolveTheme("system", true); // "tokyo-night"
+const resolved = resolveTheme("system", true); // "matte-black"
+const migrated = normalizeThemeValue("dark"); // "matte-black"
 ```
 
 Built-in themes and tokens:
@@ -91,7 +93,7 @@ Built-in themes and tokens:
   - Core (3): `tokyo-night`, `rose-pine`, `light`
   - Omarchy (10): `catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `catppuccin-latte`, `flexoki-light`
   - Editorial (5): `gallery`, `white-cube`, `atelier`, `parchment`, `obsidian`
-  - Plus `"system"` preference (dark resolves to `tokyo-night`; light resolves to `light`).
+  - Plus `"system"` preference (dark OS resolves to `matte-black`; light OS resolves to `light`). Legacy `"dark"` values in `localStorage` also resolve to `matte-black`.
 - `THEMES` / `PALETTES`: per-theme metadata (`id`, `label`, `description`, `scheme`, `group`, `swatches`) and full palette definitions (including per-theme `radius` and optional `syntax` overrides).
 - `SEMANTIC_TOKENS`: `--background`, `--foreground`, `--surface`, `--card`, `--card-foreground`, `--popover`, `--popover-foreground`, `--primary`, `--primary-foreground`, `--secondary`, `--secondary-foreground`, `--muted`, `--muted-foreground`, `--accent`, `--accent-foreground`, `--destructive`, `--destructive-foreground`, `--border`, `--input`, `--ring`, `--success`, `--success-foreground`, `--warning`, `--warning-foreground`, `--info`, `--info-foreground`.
 - `CHART_TOKENS`: categorical series `--chart-0` through `--chart-7`.

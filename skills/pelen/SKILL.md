@@ -11,13 +11,13 @@ description: Use when installing, scaffolding, or composing a full-stack TypeScr
 
 Use this skill when adding `@pelen/kit` to a project, choosing which of the 18 Entry Points to import (15 Web-standard, 3 Host Entry Points), wiring Tailwind v4 styles, or verifying package boundaries between server and browser bundles.
 
-- API reference (generated from the published types, every export with examples): `https://pelen.dev/docs/api/index.md` (one page per Entry Point at `https://pelen.dev/docs/api/<entry>.md`, e.g. `chat-server`). Editor hovers carry the same TSDoc.
+- API reference (generated from published types with examples): `https://pelen.dev/docs/api/index.md` (per Entry Point at `https://pelen.dev/docs/api/<entry>.md`, e.g. `chat-server`). Editor hovers carry the same TSDoc.
 - Host API references for Node, Bun and Deno are `https://pelen.dev/docs/api/ai-fs.md`, `https://pelen.dev/docs/api/eval-fs.md` and `https://pelen.dev/docs/api/system-native.md`.
 
 Load the specialized skills when diving deep into one area:
 - `pelen-themes` — 18 built-in themes (3 core + 10 Omarchy + 5 editorial), Semantic Tokens, `--syn-*` syntax tokens, elevation/motion tokens, FOUC-free script, and theme runtime
 - `pelen-ai` — quota-aware LLM router, providers, cooldowns, `UsageLedger`, `BudgetPolicy`, `defineTool`, `defineAgent`, Markdown prompts, guardrails, and structured outputs
-- `pelen-chat` — Chat Protocol SSE events (`media`, `MediaPart`), `tokenizeCode`, `safeMediaUrl`, client transports, reducer, `createChatEngine`, Fetch/Hono handlers, and `@pelen/kit/rpc`
+- `pelen-chat` — Chat Protocol SSE events (`media`, `custom`), typed tool results (`toolMediaResult`/`MediaPart`, `toolCustomResult`/`CustomPart`), `tokenizeCode`, `safeMediaUrl`, transports, reducer, `createChatEngine`, Fetch/Hono handlers, and `@pelen/kit/rpc`
 - `pelen-ui` — SolidJS primitives, 68 built-in icons (`ICON_CATALOG`), `<AppShell>`, rich chat/media/voice, `<CodeBlock>`, `<DataTable>`, `<SequenceCard>`, `<MetricCard>`, `<BarChart>`, `<DiffView>`, `<EvalLab>`, hardware telemetry cards, and `<AiSettingsPanel>`
 - `pelen-eval` — multimodal evaluation workbench (`@pelen/kit/eval`, `@pelen/kit/eval/server`, `EvalStore`, `EvalTarget`, `EvalIngestionAdapter`, 15 scorers + `judge_panel`, Hard-Fail Invariant, AI Curation Copilot, and `<EvalLab>`)
 - `pelen-testing` — framework-free Testing Kit (`@pelen/kit/testing`: Scripted Providers with `reply.*`/`fail.*`, Test Clock, `createTestRouter`, `expectRoutes`, seam fakes, `runChatTurn`)
@@ -110,7 +110,7 @@ export const server = createPelenServer({
 });
 ```
 
-Mount `server.fetch` under `/api`. When `chatFeature()` and `aiSettingsFeature({ ladder: true | { store } })` share the same Router instance, `chatFeature` automatically honors both explicit Model Overrides and saved Ladder Overrides unless `route`, `resolveRouting`, or `agent.route` is set. Add `authorize` and per-user settings/ladder storage (`getOverride`, `setOverride`, `ladder: { store }`) for production. See [low-level handlers](https://pelen.dev/chat) for individual routes.
+Mount `server.fetch` under `/api`. When `chatFeature()` and `aiSettingsFeature({ ladder: true | { store } })` share one Router, `chatFeature` honors Model Overrides and saved Ladder Overrides unless `route`, `resolveRouting`, or `agent.route` is set. Add `authorize` and per-user storage (`getOverride`, `setOverride`, `ladder: { store }`) for production. See [low-level handlers](https://pelen.dev/chat).
 
 ```tsx
 // app.tsx
@@ -137,7 +137,7 @@ export function Assistant() {
 
 - Importing `@pelen/kit/ai`, `@pelen/kit/server`, `@pelen/kit/chat/server`, `@pelen/kit/system/server`, `@pelen/kit/eval/server`, or `@pelen/kit/rpc/server` inside browser components.
 - Importing a Host Entry Point (`@pelen/kit/ai/fs`, `@pelen/kit/eval/fs`, `@pelen/kit/system/native`) from edge or browser bundles.
-- Importing `fileCooldownStore`, prompt loaders or `fileEvalStore` from `@pelen/kit/ai` / `@pelen/kit/eval/server` (moved to Host Entry Points in 0.2).
+- Importing host APIs (`fileCooldownStore`, prompt loaders, `fileEvalStore`, native system probes) from Web Entry Points instead of Host Entry Points (`@pelen/kit/ai/fs`, `@pelen/kit/eval/fs`, `@pelen/kit/system/native`).
 - Importing `@pelen/kit/ui` in server-only or React bundles that do not install SolidJS optional `peerDependencies`.
 - Deep-importing internal paths inside `@pelen/kit/dist/*` instead of documented Entry Points.
 - Hardcoding hex color values in UI components instead of using `@pelen/kit/themes` Semantic Tokens and `--syn-*` syntax tokens.

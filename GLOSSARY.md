@@ -54,6 +54,12 @@ A persisted, principal-scoped Route Ladder stored via `AiLadderStore` that super
 
 _Considered_: Cascade override, default-model override.
 
+### Ladder Store
+
+A database-agnostic persistence seam (`AiLadderStore`, with in-memory default `memoryLadderStore`) that persists a principal's Route Ladder. `read(ctx)` loads the saved ladder and revision, and `compareAndSet(ctx, input)` applies an update against the expected revision.
+
+_Considered_: Ladder repository, route store, ladder persistence backend.
+
 ### Eligible Model
 
 A model for a configured provider that passes its deployment Allowlist and protocol rules and is backed by live provider discovery, the deployment Catalog, or the principal's saved Route Ladder.
@@ -226,7 +232,7 @@ _Considered_: Key resolver, secret provider, auth source.
 
 ### Theme
 
-One of Pelen's 18 built-in palettes across 3 core themes (`tokyo-night`, `rose-pine`, `light`), 10 Omarchy themes (`catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `catppuccin-latte`, `flexoki-light`), and 5 editorial themes (`gallery`, `white-cube`, `atelier`, `parchment`, `obsidian`): a complete assignment of color and styling values to every Semantic Token, Chart Token, Syntax Token, and elevation/motion token.
+One of Pelen's 18 built-in themes across 3 core (`tokyo-night`, `rose-pine`, `light`), 10 Omarchy (`catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `catppuccin-latte`, `flexoki-light`), and 5 editorial (`gallery`, `white-cube`, `atelier`, `parchment`, `obsidian`) options: a complete assignment of color and styling values to every Semantic Token, Chart Token, Syntax Token, and elevation/motion token.
 
 _Considered_: Skin, palette.
 
@@ -244,7 +250,7 @@ _Considered_: Theme mode.
 
 ### Resolved Theme
 
-The concrete Theme applied to the document after evaluating `system` against media preferences (`tokyo-night` for dark, `light` for light) or applying the user's explicit Theme selection.
+The concrete Theme applied to the document after evaluating `"system"` against media preferences (`matte-black` on a dark OS, `light` on a light OS), migrating legacy `"dark"` to `matte-black`, or applying the user's explicit Theme selection.
 
 _Considered_: Active theme.
 
@@ -556,7 +562,7 @@ _Considered_: Quota headers, rate-limit telemetry, upstream limits.
 
 ### Defined Tool
 
-A schema-validated, typed server tool (`DefinedTool`, created via `defineTool` in `@pelen/kit/ai` or `zodChatTool` in `@pelen/kit/rpc/server`) pairing a JSON Schema, runtime input validator, optional `activityLabel`, and `execute` handler that may return plain data or `toolMediaResult` Media Parts.
+A schema-validated, typed server tool (`DefinedTool`, created via `defineTool` in `@pelen/kit/ai` or `zodChatTool` in `@pelen/kit/rpc/server`) pairing a JSON Schema, runtime input validator, optional `activityLabel`, and `execute` handler that may return plain data, `toolMediaResult` (`MediaPart` / Media Parts), or `toolCustomResult` (`CustomPart` / Custom Parts).
 
 _Considered_: Typed tool, schema tool, agent tool.
 
@@ -803,7 +809,7 @@ _Considered_: Base URL, API root, endpoint prefix.
 
 ### Endpoint Helpers
 
-The `chatEndpoints`, `systemEndpoints` and `evalEndpoints` functions in the chat, system and eval client Entry Points map an API Base to Pelen Server routes. `pelenEndpoints` in `@pelen/kit/ui` combines all three.
+The `chatEndpoints`, `systemEndpoints`, and `evalEndpoints` functions in the chat, system, and eval client Entry Points map an API Base to Pelen Server routes, and `aiSettingsLadderEndpoints` in `@pelen/kit/chat` derives the `ladder` and `models` paths from an AI Settings endpoint. `pelenEndpoints` in `@pelen/kit/ui` combines `chatEndpoints`, `systemEndpoints`, and `evalEndpoints`.
 
 _Considered_: Route constants, URL builders, client routes.
 
