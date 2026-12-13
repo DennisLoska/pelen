@@ -43,6 +43,26 @@ describe("Origin Guard gate", () => {
     expect(res.status).toBe(200);
     expect(await res.text()).toBe("ok");
   });
+
+  it("enforces allowedHosts on public GET routes before dispatch", async () => {
+    const pelen = createPelenServer({
+      csrf: { allowedHosts: ["app.local"] },
+    });
+
+    const denied = await pelen(new Request("http://rebound.example/api/health"));
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toMatchObject({
+      error: { code: "unauthorized" },
+    });
+
+    const allowed = await pelen(new Request("http://app.local/api/health"));
+    expect(allowed.status).toBe(200);
+  });
+
+  it("rejects malformed csrf configuration during server construction", () => {
+    expect(() => createPelenServer({ csrf: null as never })).toThrow(TypeError);
+    expect(() => createPelenServer({ csrf: [] as never })).toThrow(TypeError);
+  });
 });
 
 describe("Content-Type gate", () => {

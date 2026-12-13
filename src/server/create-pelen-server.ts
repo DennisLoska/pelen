@@ -18,7 +18,7 @@ import {
   type MountEnv,
   type MountResult,
 } from "./internal.js";
-import { createOriginGuard, isUnsafeMethod } from "./origin-guard.js";
+import { createOriginGuard } from "./origin-guard.js";
 import {
   cancelBody,
   contentTypeMessage,
@@ -191,7 +191,8 @@ function manifestPath(basePath: string, pattern: string): string {
  *
  * Request pipeline (first failure wins): match (404 `not_found`; health, then Custom Routes in array
  * order, then features) → method (405 `bad_request` + `Allow`; a wrong method first falls through to
- * later matching routes) → Origin Guard on unsafe methods (403 `unauthorized`, public routes too) →
+ * later matching routes) → Origin Guard (`allowedHosts` on every method when configured, plus
+ * cross-origin CSRF checks on unsafe methods; 403 `unauthorized`, public routes too) →
  * Content-Type (415) → chat protocol header (400, chat routes) → declared `Content-Length` (413) →
  * `authorize` if supplied (once, except for health and `public` routes). A `null` or `undefined` result
  * yields 401 `unauthorized`. A returned or thrown `Response` is sent with `cache-control: no-store`.
@@ -212,8 +213,10 @@ function manifestPath(basePath: string, pattern: string): string {
  *
  * - The Base Path is not a canonical absolute pathname, contains empty inner segments,
  *   whitespace, `?`, `#`, malformed percent escapes or encoded path separators.
- * - The Origin Guard configuration is invalid. Each allowed origin must be an exact HTTP(S)
- *   origin without a path, wildcard or trailing slash.
+ * - The Origin Guard configuration is invalid (`csrf` must be `undefined`, `false`, or a plain
+ *   object). Each `allowedOrigins` entry must be an exact HTTP(S) origin without a path, wildcard
+ *   or trailing slash, and each `allowedHosts` entry must be an exact `host` or `host:port`
+ *   authority without wildcards or URL components.
  * - `heartbeatMs` is negative or non-finite, the health options are invalid, or a supplied
  *   `authorize`, `onError` or `health.details` callback is not a function.
  * - A feature occupies the wrong slot or cannot mount, for example when chat in Router mode
@@ -380,7 +383,7 @@ export function createPelenServer<Ctx = undefined>(options?: PelenServerOptions<
       }
       const { route, params } = hit;
 
-      if (isUnsafeMethod(method) && !guard(req)) {
+      if (!guard(req)) {
         cancelBody(req);
         return errorResponse(403, "unauthorized", SERVER_MESSAGES.crossOrigin);
       }
