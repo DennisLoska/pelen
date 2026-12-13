@@ -125,7 +125,7 @@ What you get for free:
 - A bounded tool loop (`maxToolSteps`, default `8`) that ends with `finishReason: "tool_limit"`.
 - Request size and message length limits, per-session turn locking, heartbeats, and abort propagation.
 - Sanitized errors: upstream provider bodies never reach the client (`toChatError`, `SAFE_CHAT_ERROR_MESSAGES`, or your own `mapError`).
-- `route: (ctx) => …` to apply a saved AI Settings override to each turn.
+- `route: (ctx) => …` for a saved Model Override, or `resolveRouting: aiSettingsService.ladder.resolveRouting` to apply both Model Overrides and saved Ladder Overrides on each turn.
 
 Need the same turn lifecycle outside HTTP/SSE (for example inside `@pelen/kit/rpc/server` or a custom WebSocket/worker layer)? Call `createChatEngine(options)` directly. It exposes `streamTurn(ctx, request, signal?)`, `listSessions(ctx)`, `getSession(ctx, id)`, and `deleteSession(ctx, id)` with optional `agent?: AgentDefinition<Ctx>` support and typed `ChatEngineError` codes.
 
@@ -156,12 +156,20 @@ To expose session history over HTTP without wiring routes by hand, use `createCh
 
 ## AI Settings endpoint
 
-`createAiSettingsHandler` serves the AI Settings Snapshot (`GET`), saves a Model Override (`PUT`), and resets to Deployment Defaults (`DELETE`). `<AiSettingsPanel endpoint="/api/ai/settings" />` talks to it directly. For non-HTTP callers (such as `@pelen/kit/rpc/server`), `createAiSettingsService({ router, getOverride?, setOverride?, quickPicks?, defaults? })` provides the transport-agnostic `get(ctx)`, `setOverride(ctx, override)`, and `resetOverride(ctx)` methods.
+`createAiSettingsHandler` serves the AI Settings Snapshot (`GET`), saves a Model Override (`PUT`), and resets to Deployment Defaults (`DELETE`). `<AiSettingsPanel endpoint="/api/ai/settings" />` talks to it directly. For non-HTTP callers (such as `@pelen/kit/rpc/server`), `createAiSettingsService({ router, getOverride?, setOverride?, ladderStore?, quickPicks?, defaults? })` provides the transport-agnostic `get(ctx)`, `setOverride(ctx, override)`, `resetOverride(ctx)`, and optional `ladder` (`save`, `models`, `resolveRouting`) methods.
+
+To enable editable Route Ladders, pass an `AiLadderStore<Ctx>` (or `memoryLadderStore()` for single-process development) to `createAiSettingsService`, mount `createAiSettingsLadderHandlers({ service, authorize })` at the URLs from `aiSettingsLadderEndpoints("/api/ai/settings")` (`PUT /api/ai/settings/ladder` and `GET`/`POST /api/ai/settings/ladder/models`), and wire `resolveRouting: service.ladder!.resolveRouting` into `createChatEngine`:
 
 ```ts
 import type { Router } from "@pelen/kit/ai";
-import type { AiModelOverride } from "@pelen/kit/chat";
-import { createAiSettingsHandler } from "@pelen/kit/chat/server";
+import { aiSettingsLadderEndpoints, type AiModelOverride } from "@pelen/kit/chat";
+import {
+  createAiSettingsHandler,
+  createAiSettingsLadderHandlers,
+  createAiSettingsService,
+  createChatEngine,
+  memoryLadderStore,
+} from "@pelen/kit/chat/server";
 
 // Host-provided: your router, admin check, and settings table.
 declare const router: Router;
@@ -171,16 +179,30 @@ declare const db: {
   setOverride(userId: string, next: AiModelOverride | null): Promise<void>;
 };
 
-export const handleAiSettings = createAiSettingsHandler({
+// Single-tenant in-memory default for local dev; supply a principal-keyed AiLadderStore in production.
+const ladderStore = memoryLadderStore<{ userId: string }>();
+
+export const aiSettingsService = createAiSettingsService({
   router,
-  authorize: async (req) => {
-    const admin = await verifyAdmin(req);
-    return admin ? { userId: admin.userId } : null;
-  },
   getOverride: (ctx) => db.getOverride(ctx.userId),
   setOverride: (ctx, next) => db.setOverride(ctx.userId, next),
+  ladderStore,
   quickPicks: [{ id: "fast", label: "Fast", provider: "openai", model: "gpt-6-luna", capabilities: ["tools", "json"] }],
 });
+
+export const chatEngine = createChatEngine({
+  router,
+  resolveRouting: aiSettingsService.ladder!.resolveRouting,
+});
+
+const authorize = async (req: Request) => {
+  const admin = await verifyAdmin(req);
+  return admin ? { userId: admin.userId } : null;
+};
+
+export const handleAiSettings = createAiSettingsHandler({ service: aiSettingsService, authorize });
+export const handleAiSettingsLadder = createAiSettingsLadderHandlers({ service: aiSettingsService, authorize });
+export const ladderPaths = aiSettingsLadderEndpoints("/api/ai/settings");
 ```
 
 ## Custom streams: `createSSEResponse`

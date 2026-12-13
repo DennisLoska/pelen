@@ -53,6 +53,15 @@ export async function buildStatus(
   ladder?: readonly ProviderId[],
   telemetry?: BuildStatusTelemetry,
 ): Promise<RouterStatus> {
+  const providersById = new Map(providers.map(provider => [provider.id, provider]));
+  const selectedModels = options.ladder === undefined
+    ? undefined
+    : new Map(options.ladder.map(({ provider, model }) => [provider, model]));
+  const ladderOrder = selectedModels === undefined ? ladder : [...selectedModels.keys()];
+  const orderedProviders = selectedModels === undefined
+    ? providers
+    : [...new Set([...selectedModels.keys(), ...(ladder ?? []), ...providersById.keys()])]
+        .map(id => providersById.get(id)!);
   const deadline = requestDeadline(options.timeoutMs ?? 30_000, options.signal);
   try {
     checkDeadline(deadline, options.signal);
@@ -66,14 +75,15 @@ export async function buildStatus(
         checkDeadline(deadline, options.signal);
       }
     }
-    const statuses = await Promise.all(providers.map(async (provider): Promise<ProviderStatus> => {
+    const statuses = await Promise.all(orderedProviders.map(async (provider): Promise<ProviderStatus> => {
+      const model = selectedModels?.get(provider.id) ?? provider.config.defaultModel;
       const configured = await cancellable(() => provider.isConfigured(), deadline.signal);
       let health: ProviderStatus["health"] = "unknown";
       if (configured && options.probe) {
         const attempt = createAttemptDeadline(deadline, provider.config.timeoutMs);
         try {
           const probed = await cancellable(async () => {
-            const transport = await provider.transportFor({ provider: provider.id, model: provider.config.defaultModel });
+            const transport = await provider.transportFor({ provider: provider.id, model });
             attempt.signal.throwIfAborted();
             if (attempt.remainingMs() <= 0) return "unreachable";
             return await transport.probe?.({ signal: attempt.signal }) ?? "unknown";
@@ -88,7 +98,7 @@ export async function buildStatus(
         }
       }
       const now = telemetry?.now?.() ?? Date.now();
-      const scopeKey = provider.config.quotaScope?.({ provider: provider.id, model: provider.config.defaultModel }) ?? provider.id;
+      const scopeKey = provider.config.quotaScope?.({ provider: provider.id, model }) ?? provider.id;
       const matched = new Map(
         active
           .filter(entry => entry.until > now && (entry.provider === provider.id || entry.key === scopeKey))
@@ -114,7 +124,7 @@ export async function buildStatus(
       return {
         provider: provider.id,
         configured,
-        defaultModel: provider.config.defaultModel,
+        defaultModel: model,
         health,
         cooldowns: [...matched.values()],
         ...(usageStatus !== undefined ? { usage: usageStatus } : {}),
@@ -122,12 +132,12 @@ export async function buildStatus(
       };
     }));
     checkDeadline(deadline, options.signal);
-    const status: RouterStatus = ladder !== undefined
-      ? { providers: statuses, ladder: [...ladder] }
+    const status: RouterStatus = ladderOrder !== undefined
+      ? { providers: statuses, ladder: [...ladderOrder] }
       : { providers: statuses };
     const now = telemetry?.now?.() ?? Date.now();
     routeCooldownResolver.set(status, (entry, model) => {
-      const provider = providers.find(candidate => candidate.id === entry.provider);
+      const provider = providersById.get(entry.provider);
       const scope = provider?.config.quotaScope?.({ provider: entry.provider, model }) ?? entry.provider;
       return active.filter(cooldown => cooldown.until > now &&
         cooldown.key === scope);

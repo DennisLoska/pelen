@@ -36,10 +36,29 @@ export {
   type CreateChatEngineOptions,
 } from "./chat-engine.js";
 export * from "./handler.js";
-export * from "./ai-settings-service.js";
+export {
+  AiSettingsError,
+  buildAiSettingsSnapshot,
+  createAiSettingsService,
+  type AiChatRouting,
+  type AiLadderService,
+  type AiSettingsErrorCode,
+  type AiSettingsService,
+  type BuildAiSettingsSnapshotOptions,
+  type CreateAiSettingsServiceOptions,
+} from "./ai-settings-service.js";
 export {
   createAiSettingsHandler,
+  createAiSettingsLadderHandlers,
   type AiSettingsHandler,
+  type AiSettingsLadderHandlers,
   type CreateAiSettingsHandlerOptions,
+  type CreateAiSettingsServiceHandlerOptions,
 } from "./ai-settings.js";
+export {
+  memoryLadderStore,
+  type AiLadderStore,
+  type AiLadderWriteResult,
+  type StoredAiLadder,
+} from "./ladder-store.js";
 export { memorySessionStore, type MemorySessionStoreOptions } from "./stores/memory.js";

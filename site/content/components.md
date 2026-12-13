@@ -26,7 +26,7 @@ import { Button, Card, ChatPanel, AppShell } from "@pelen/kit/ui";
 - **Media:** `AudioPlayer`, `VideoPlayer`, `ImageViewer`, `MediaCard`, `AssetGrid`.
 - **Layout:** `ThemeSwitcher`, `AppShell`, `SidebarNav`, `MobileTopbar`, `PageHeader`.
 - **Chat:** `Markdown`, `ToolCallPill`, `ChatActivityIndicator`, `AttachmentStrip`, `ChatComposer`, `ChatMessage`, `ChatThread`, `ChatSessionList`, `ChatPanel`, `ChatLauncher`, `ChatSidebar`, plus the `createPelenChat` controller.
-- **AI Settings:** `AiSettingsPanel`, `ModelPicker`, `ProviderStatusList`, plus the `createAiSettings` controller.
+- **AI Settings:** `AiSettingsPanel` (auto-renders `FallbackLadderEditor` when `ladderSettings` is present), `FallbackLadderEditor`, `ModelPicker`, `ProviderStatusList`, plus the `createAiSettings` controller (exposing `ladder` and `applySnapshot`).
 - **System Telemetry:** `SystemStatusStrip`, `HardwareCard`, `CpuCard`, `GpuCard`, `RamCard`, `DiskCard`, plus `Sparkline` and the `createSystemTelemetry` controller.
 - **Evaluation Lab:** `EvalLab`, plus the `createEvalLab` controller and composable overview, dataset, scorer, run, and compare views.
 

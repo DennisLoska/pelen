@@ -1220,54 +1220,68 @@ export class AnthropicMessagesTransport implements Transport {
   }
 
   async listModels(options: { signal: AbortSignal }): Promise<readonly ModelDefinition[]> {
-    if (options.signal.aborted) {
-      throw new PelenError("aborted");
-    }
-
+    const { signal } = options;
     const headers = this.buildHeaders(undefined, { accept: "application/json" });
-
-    let response: Response;
-    try {
-      response = await this.fetchImpl(`${this.baseURL}/models`, {
-        method: "GET",
-        headers,
-        redirect: "manual",
-        signal: options.signal,
-      });
-    } catch (error) {
-      throw mapTransportError(error, undefined, options.signal);
-    }
-
-    await rejectIfRedirect(response, undefined);
-
-    if (!response.ok) {
-      throw await classifyResponseFailure(response, undefined, options.signal, this.providerKind);
-    }
-
-    const payload = await readJsonResponse(response, undefined, options.signal);
-
-    const items = isRecord(payload) && Array.isArray(payload.data) ? payload.data : [];
     const models: ModelDefinition[] = [];
-    for (const item of items) {
-      if (!isRecord(item)) {
-        continue;
-      }
-      const id = nonEmptyString(item.id);
-      if (id === undefined) {
-        continue;
+    const seenCursors = new Set<string>();
+    let cursor = "";
+    let itemCount = 0;
+
+    for (let page = 0; page < 10 && itemCount < 1_000; page += 1) {
+      if (signal.aborted) throw new PelenError("aborted");
+      const query = cursor === "" ? "" : `?after_id=${cursor}`;
+      let response: Response;
+      try {
+        response = await this.fetchImpl(`${this.baseURL}/models${query}`, {
+          method: "GET",
+          headers,
+          redirect: "manual",
+          signal,
+        });
+      } catch (error) {
+        throw mapTransportError(error, undefined, signal);
       }
 
-      const configured = this.modelsById.get(id);
-      const displayName = nonEmptyString(item.display_name);
-      const name = configured?.name ?? displayName;
-      models.push({
-        id,
-        ...(name !== undefined ? { name } : {}),
-        protocol: configured?.protocol ?? "anthropic-messages",
-        ...(configured?.capabilities !== undefined
-          ? { capabilities: { ...configured.capabilities } }
-          : {}),
-      });
+      await rejectIfRedirect(response, undefined);
+      if (!response.ok) {
+        throw await classifyResponseFailure(response, undefined, signal, this.providerKind);
+      }
+
+      const payload = await readJsonResponse(response, undefined, signal);
+      if (!isRecord(payload) || !Array.isArray(payload.data)) {
+        throw new PelenError("invalid_output");
+      }
+
+      const items: readonly unknown[] = payload.data.slice(0, 1_000 - itemCount);
+      itemCount += items.length;
+      for (const item of items) {
+        if (!isRecord(item)) continue;
+        const id = nonEmptyString(item.id);
+        if (id === undefined) continue;
+
+        const configured = this.modelsById.get(id);
+        const name = configured?.name ?? nonEmptyString(item.display_name);
+        models.push({
+          id,
+          ...(name !== undefined ? { name } : {}),
+          protocol: configured?.protocol ?? "anthropic-messages",
+          ...(configured?.capabilities !== undefined
+            ? { capabilities: { ...configured.capabilities } }
+            : {}),
+        });
+      }
+
+      if (payload.has_more !== true) break;
+      const next = payload.last_id;
+      if (typeof next !== "string" || next.trim().length === 0 || seenCursors.has(next)) {
+        throw new PelenError("invalid_output");
+      }
+      seenCursors.add(next);
+      try {
+        cursor = encodeURIComponent(next);
+      } catch {
+        throw new PelenError("invalid_output");
+      }
     }
 
     return models;

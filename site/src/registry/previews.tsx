@@ -47,6 +47,7 @@ import {
   DropdownMenuTrigger,
   EmptyState,
   EvalLab,
+  FallbackLadderEditor,
   Field,
   GpuCard,
   HardwareCard,
@@ -115,6 +116,7 @@ import {
   type ToastOptions,
 } from "@pelen/kit/ui";
 import { PALETTES } from "@pelen/kit/themes";
+import type { AiLadderClient, AiLadderState } from "@pelen/kit/chat";
 import {
   createSignal,
   createUniqueId,
@@ -560,6 +562,58 @@ function Picker() {
 function Providers() {
   const showToast = usePreviewToast();
   return <ProviderStatusList ladder={demoSnapshot.ladder} providers={demoSnapshot.providers} onRefresh={() => { showToast({ title: "Status refreshed" }); }} />;
+}
+
+function LadderEditorPreview() {
+  const showToast = usePreviewToast();
+  let rev = 1;
+  const deployment = [
+    { provider: "anthropic", model: "claude-sonnet-5-5" },
+    { provider: "openai", model: "gpt-6-luna" },
+  ];
+  const [state, setState] = createSignal<AiLadderState>({
+    revision: `rev-${rev}`,
+    deployment,
+    saved: null,
+    invalid: false,
+  });
+  const modelsFor = (provider: string) => ({
+    provider,
+    models: demoSnapshot.catalog
+      .filter((entry) => entry.provider === provider)
+      .map((entry) => ({ ...entry, source: "catalog" as const })),
+    issues: [],
+    checkedAt: new Date().toISOString(),
+  });
+  const client: AiLadderClient = {
+    async save(input) {
+      rev += 1;
+      const next: AiLadderState = {
+        revision: `rev-${rev}`,
+        deployment,
+        saved: input.routes ? [...input.routes] : null,
+        invalid: false,
+      };
+      setState(next);
+      showToast({ title: input.routes ? "Fallback ladder saved" : "Fallback ladder reset" });
+      return { ...demoSnapshot, ladderSettings: next, updatedAt: new Date().toISOString() };
+    },
+    async models(provider) {
+      return modelsFor(provider);
+    },
+    async refreshModels(provider) {
+      return modelsFor(provider);
+    },
+  };
+  return (
+    <FallbackLadderEditor
+      class="w-full"
+      state={state()}
+      providers={demoSnapshot.providers}
+      activeOverride={null}
+      client={client}
+    />
+  );
 }
 
 const SAMPLE_CODE = `import { anthropic, openai, pelen } from "@pelen/kit/ai";
@@ -1059,6 +1113,7 @@ export const previews: Record<string, Component> = {
   "chat-launcher": () => <SidebarExample launcher />,
   "chat-sidebar": () => <SidebarExample />,
   "ai-settings-panel": DemoAiSettings,
+  "fallback-ladder-editor": LadderEditorPreview,
   "model-picker": Picker,
   "provider-status-list": Providers,
   "code-block": CodeBlockPreview,

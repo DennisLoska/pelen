@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import {
   createAiSettingsService,
   createChatEngine,
+  memoryLadderStore,
   memorySessionStore,
   type AiSettingsService,
   type ChatEngine,
@@ -69,21 +70,24 @@ export function createApp(env: Record<string, string | undefined>): Hono {
     onError: logError("eval"),
   });
 
+  const ladderStore = memoryLadderStore<undefined>();
+
+  const aiSettingsService = createAiSettingsService({
+    router: detected.router,
+    getOverride,
+    setOverride,
+    ladderStore,
+    quickPicks,
+  });
+
   const chatEngine = createChatEngine({
     router: detected.router,
     agent,
     tools: [...agent.tools, demoJobTool],
     streamAdapter: createDemoCardStreamAdapter(),
     store,
-    route: () => getOverride() ?? undefined,
+    resolveRouting: aiSettingsService.ladder!.resolveRouting,
     onError: logError("chat"),
-  });
-
-  const aiSettingsService = createAiSettingsService({
-    router: detected.router,
-    getOverride,
-    setOverride,
-    quickPicks,
   });
 
   const pelenRouter = createDemoPelenRouter(
@@ -103,7 +107,12 @@ export function createApp(env: Record<string, string | undefined>): Hono {
     onError: (err, info) => logError(info.feature)(err),
     health: { details: () => ({ mode: detected.mode, providers: detected.providers }) },
     chat: chatFeature({ engine: chatEngine }),
-    settings: aiSettingsFeature<undefined>({ getOverride, setOverride, quickPicks }),
+    settings: aiSettingsFeature<undefined>({
+      getOverride,
+      setOverride,
+      quickPicks,
+      ladder: { store: ladderStore },
+    }),
     system: systemFeature({ sampler, intervalMs: 2_000 }),
     eval: evalFeature({ engine: evalSetup.engine }),
     routes: [

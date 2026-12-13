@@ -8,7 +8,13 @@ import {
   parseCustomPart,
   safeMediaUrl,
   type AiCatalogModel,
+  type AiLadderState,
+  type AiLadderWrite,
   type AiModelOverride,
+  type AiProviderModelDiscoveryIssue,
+  type AiProviderModelOption,
+  type AiProviderModels,
+  type AiProviderModelSource,
   type AiProviderRateLimits,
   type AiProviderStatus,
   type AiProviderUsage,
@@ -388,6 +394,77 @@ export const AiModelOverrideSchema = z.object({
   model: z.string().trim().min(1).max(MAX_ID_LEN),
 }) satisfies z.ZodType<AiModelOverride>;
 
+const trimmedLadderId = z
+  .string()
+  .min(1)
+  .max(MAX_ID_LEN)
+  .refine((value) => value === value.trim(), {
+    message: "Must not have leading or trailing whitespace.",
+  });
+
+const StrictLadderRouteSchema = z.strictObject({
+  provider: trimmedLadderId,
+  model: trimmedLadderId,
+});
+
+function hasUniqueProviders(routes: readonly { provider: string }[]): boolean {
+  const providers = new Set<string>();
+  for (const route of routes) {
+    if (providers.has(route.provider)) {
+      return false;
+    }
+    providers.add(route.provider);
+  }
+  return true;
+}
+
+/** Zod v4 schema for an {@link AiProviderModelSource}. */
+export const AiProviderModelSourceSchema = z.enum([
+  "live",
+  "stale",
+  "catalog",
+  "saved",
+]) satisfies z.ZodType<AiProviderModelSource>;
+
+/** Zod v4 schema for an {@link AiProviderModelDiscoveryIssue}. */
+export const AiProviderModelDiscoveryIssueSchema = z.enum([
+  "unconfigured",
+  "unsupported",
+  "unauthorized",
+  "rate_limited",
+  "timeout",
+  "unavailable",
+]) satisfies z.ZodType<AiProviderModelDiscoveryIssue>;
+
+/** Zod v4 schema for an {@link AiLadderState}. */
+export const AiLadderStateSchema = z.object({
+  revision: z.string(),
+  deployment: z.array(AiModelOverrideSchema).readonly(),
+  saved: z.array(AiModelOverrideSchema).readonly().nullable(),
+  invalid: z.boolean(),
+}) satisfies z.ZodType<AiLadderState, AiLadderState>;
+
+/**
+ * Zod v4 schema for an {@link AiLadderWrite} payload with strict keys, trimmed IDs and unique
+ * provider entries.
+ */
+export const AiLadderWriteSchema = z.strictObject({
+  expectedRevision: trimmedLadderId,
+  routes: z
+    .array(StrictLadderRouteSchema)
+    .min(1)
+    .refine(hasUniqueProviders, {
+      message: "Ladder routes must not contain duplicate providers.",
+    })
+    .readonly()
+    .nullable(),
+}) satisfies z.ZodType<AiLadderWrite, AiLadderWrite>;
+
+/** Zod v4 schema for the input to provider model discovery procedures. */
+export const AiProviderModelsInputSchema = z.strictObject({
+  provider: trimmedLadderId,
+});
+
 const AiCapabilityTagSchema = z.enum(["vision", "tools", "json"]);
 
 const AiProviderUsageSchema = z.object({
@@ -430,6 +507,19 @@ const AiCatalogModelSchema = z.object({
   capabilities: z.array(AiCapabilityTagSchema),
 }) satisfies z.ZodType<AiCatalogModel>;
 
+/** Zod v4 schema for an {@link AiProviderModelOption}. */
+export const AiProviderModelOptionSchema = AiCatalogModelSchema.extend({
+  source: AiProviderModelSourceSchema,
+}) satisfies z.ZodType<AiProviderModelOption>;
+
+/** Zod v4 schema for an {@link AiProviderModels} discovery response. */
+export const AiProviderModelsSchema = z.object({
+  provider: z.string(),
+  models: z.array(AiProviderModelOptionSchema).readonly(),
+  issues: z.array(AiProviderModelDiscoveryIssueSchema).readonly(),
+  checkedAt: z.string().nullable(),
+}) satisfies z.ZodType<AiProviderModels, AiProviderModels>;
+
 const AiQuickPickSchema = z.object({
   id: boundedId,
   label: z.string().min(1).max(MAX_SHORT_TEXT_LEN),
@@ -454,5 +544,6 @@ export const AiSettingsSnapshotSchema = z.object({
   providers: z.array(AiProviderStatusSchema),
   catalog: z.array(AiCatalogModelSchema),
   quickPicks: z.array(AiQuickPickSchema),
+  ladderSettings: AiLadderStateSchema.optional(),
   updatedAt: z.string().max(MAX_ID_LEN),
 }) satisfies z.ZodType<AiSettingsSnapshot>;

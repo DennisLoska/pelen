@@ -42,6 +42,24 @@ An ordered sequence of provider IDs defining fallback priority when selecting a 
 
 _Considered_: Chain, priority list, cascade.
 
+### Route Ladder
+
+An ordered sequence of provider and model Routes (`RouteLadder`) used for automatic routing, with at most one Route per configured provider and the first Route acting as the configured default.
+
+_Considered_: Cascade, model chain, fallback list.
+
+### Ladder Override
+
+A persisted, principal-scoped Route Ladder stored via `AiLadderStore` that supersedes the deployment Ladder for automatic chat routing until reset.
+
+_Considered_: Cascade override, default-model override.
+
+### Eligible Model
+
+A model for a configured provider that passes its deployment Allowlist and protocol rules and is backed by live provider discovery, the deployment Catalog, or the principal's saved Route Ladder.
+
+_Considered_: Available model, supported model.
+
 ### Attempt
 
 One execution of a generation request against a selected route.
@@ -376,21 +394,27 @@ _Considered_: Agent loop.
 
 ### AI Settings Snapshot
 
-A serializable server-to-client snapshot (`AiSettingsSnapshot`) describing the effective provider/model route, active Model Override, fallback Ladder, provider availability/cooldown states, available model catalog, and Quick Picks. Optional `effectiveStatus` describes the effective route’s own quota scope (or the pinned route when it is unavailable and `effective` is null), rather than the provider’s default model.
+A serializable server-to-client snapshot (`AiSettingsSnapshot`) describing the effective provider/model route, active Model Override, fallback Ladder, optional editable Route Ladder state (`ladderSettings`), provider availability/cooldown states, available model catalog, and Quick Picks. Optional `effectiveStatus` describes the effective route’s own quota scope (or the pinned route when it is unavailable and `effective` is null), rather than the provider’s default model.
 
 _Considered_: AI config payload, router status snapshot.
 
 ### AI Settings Service
 
-The transport-neutral server interface (`AiSettingsService`, created by `createAiSettingsService`) for reading sanitized AI Settings Snapshots and validating, persisting, or resetting Model Overrides.
+The transport-neutral server interface (`AiSettingsService`, created by `createAiSettingsService`) for reading sanitized AI Settings Snapshots, validating and persisting or resetting Model Overrides, and optionally managing Ladder Overrides and provider Eligible Model discovery (`ladder`).
 
 _Considered_: AI config service, override manager.
 
 ### AI Settings Client
 
-The client-side interface (`AiSettingsClient`) for reading, saving, and resetting AI settings via `AiSettingsSnapshot` (`get`, `save`, `reset`).
+The client-side interface (`AiSettingsClient`) for reading, saving, and resetting AI settings via `AiSettingsSnapshot` (`get`, `save`, `reset`), with optional Route Ladder and Eligible Model discovery methods (`ladder`).
 
 _Considered_: AI config client, settings adapter.
+
+### Fallback Ladder Editor
+
+A SolidJS settings component (`<FallbackLadderEditor>`) in `@pelen/kit/ui` for reordering providers on a Route Ladder, selecting an Eligible Model per provider from live or catalog discovery, and saving or resetting a Ladder Override.
+
+_Considered_: Cascade editor, fallback settings.
 
 ### Model Override
 

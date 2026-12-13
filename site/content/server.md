@@ -34,6 +34,8 @@ console.log(await health.json());
 | GET | `/chat/sessions` | List the caller’s sessions |
 | GET, DELETE | `/chat/sessions/:id` | Load a session or delete it and abort its active turn |
 | GET, PUT, DELETE | `/ai/settings` | Read the snapshot, set a Model Override or reset it |
+| PUT | `/ai/settings/ladder` | Save or reset a principal Ladder Override (mounted when `ladder` is enabled) |
+| GET, POST | `/ai/settings/ladder/models` | List or refresh Eligible Models for a configured provider (mounted when `ladder` is enabled) |
 | GET | `/system` | Read a telemetry snapshot |
 | GET | `/system/stream` | Stream telemetry over SSE |
 | GET, POST, PUT, DELETE | `/eval/*` | Dispatch to the [evaluation](eval.md) handler |
@@ -69,11 +71,11 @@ The evaluation handler matches the following paths under `/eval`. Use IDs withou
 A **Pelen Feature** goes in its matching options slot. Omit a slot to remove its routes. With no features or Custom Routes, `createPelenServer()` serves only health and version.
 
 - `chat: chatFeature()` builds a Chat Engine from the shared Router. Pass `chatFeature({ engine })` to reuse an existing engine or `chatFeature({ sessions: false })` to omit the session management endpoints.
-- `settings: aiSettingsFeature()` uses the shared Router’s catalog. The default in-memory override is single-tenant, shared by all users and lost on restart. Supply both storage callbacks for per-user settings.
+- `settings: aiSettingsFeature()` uses the shared Router’s catalog. The default in-memory override is single-tenant, shared by all users and lost on restart. Supply both storage callbacks for per-user settings. Pass `ladder: true` (in-memory) or `ladder: { store }` (a principal-scoped `AiLadderStore` from `@pelen/kit/chat/server`) to enable editable Route Ladders, add `ladderSettings` to snapshots, and mount the `/ai/settings/ladder` and `/ai/settings/ladder/models` routes.
 - `system: systemFeature({ sampler })` takes a sampler from `createSystemSampler` in `@pelen/kit/system/server`. Enable it only for callers allowed to see host data.
 - `eval: evalFeature({ engine })` takes an engine from `createEvalEngine` in `@pelen/kit/eval/server`. Restrict access to the engine’s datasets, runs and tools at the host boundary.
 
-When chat and settings use the same Router instance, chat in router mode honors an explicit Model Override unless `route` or `agent.route` is set. Without an override the Router uses its fallback ladder, so the snapshot’s `effective` route may differ from the actual route. To pin the settings `defaults` too, pass `route: async (ctx) => (await getOverride(ctx)) ?? defaults` to `chatFeature`.
+When chat and settings use the same Router instance, chat in router mode honors an explicit Model Override (or a saved Ladder Override when `ladder` is enabled) unless `route`, `resolveRouting`, or `agent.route` is set. Without an override or saved Ladder the Router uses its deployment fallback ladder, so the snapshot’s `effective` route may differ from the actual route. To pin the settings `defaults` too, pass `route: async (ctx) => (await getOverride(ctx)) ?? defaults` to `chatFeature`.
 
 ## Authentication and request context
 

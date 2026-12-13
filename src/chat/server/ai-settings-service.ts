@@ -1,3 +1,4 @@
+import { PelenError } from "../../ai/errors.js";
 import { routeCooldowns } from "../../ai/status.js";
 import type { ProviderRateLimits } from "../../ai/transports/rate-limits.js";
 import type {
@@ -6,28 +7,35 @@ import type {
   Cooldown,
   ModelCapabilities,
   ProviderStatus,
+  RouteLadder,
   Router,
+  RouterLadderSettings,
   RouterStatus,
 } from "../../ai/types.js";
 import type { ProviderUsageStatus } from "../../ai/usage/types.js";
 import type {
   AiCapabilityTag,
   AiCatalogModel,
+  AiLadderState,
+  AiLadderWrite,
   AiModelOverride,
+  AiProviderModelOption,
+  AiProviderModels,
   AiProviderRateLimits,
   AiProviderStatus,
   AiProviderUsage,
   AiQuickPick,
   AiSettingsSnapshot,
 } from "../protocol.js";
+import type { AiLadderStore, AiLadderWriteResult, StoredAiLadder } from "./ladder-store.js";
 
 type MaybePromise<T> = T | Promise<T>;
 
-/** Reason an {@link AiSettingsService} rejects a Model Override: a malformed value or a model outside the catalog/Allowlist. */
-export type AiSettingsErrorCode = "invalid_request" | "unknown_model";
+/** Reason an {@link AiSettingsService} operation failed. */
+export type AiSettingsErrorCode = "invalid_request" | "unknown_model" | "conflict" | "unavailable";
 
 /**
- * Error an {@link AiSettingsService} raises when a Model Override is rejected.
+ * Client-safe error raised by an {@link AiSettingsService} operation.
  *
  * @remarks {@link createAiSettingsHandler} turns it into a JSON `{ error }` response with
  * {@link AiSettingsError.status}; its message is safe to show to clients.
@@ -39,17 +47,49 @@ export class AiSettingsError extends Error {
   readonly status: number;
 
   /**
-   * Creates the error for a rejected Model Override.
+   * Creates an error for a failed AI Settings operation.
    * @param code - Machine-readable rejection reason.
    * @param message - Client-safe message.
-   * @param status - HTTP status for transports; defaults to `400`.
+   * @param status - HTTP status for transports. Defaults to `400`.
+   * @param cause - Original failure for server-side logging, when available.
    */
-  constructor(code: AiSettingsErrorCode, message: string, status = 400) {
-    super(message);
+  constructor(code: AiSettingsErrorCode, message: string, status = 400, cause?: unknown) {
+    super(message, cause === undefined ? undefined : { cause });
     this.name = "AiSettingsError";
     this.code = code;
     this.status = status;
   }
+}
+
+/** Principal routing settings resolved for one chat turn. */
+export interface AiChatRouting {
+  /** Model Override that pins the turn to one Route. */
+  override?: AiModelOverride;
+  /** Ladder Override used for automatic routing when there is no Model Override. */
+  ladder?: RouteLadder;
+}
+
+/**
+ * Principal-scoped Ladder Override operations for the AI Settings Service.
+ *
+ * @typeParam Ctx - Request context identifying the principal.
+ */
+export interface AiLadderService<Ctx = undefined> {
+  /** Saves or clears the Ladder Override at the expected revision and returns the committed snapshot. */
+  save(ctx: Ctx, input: AiLadderWrite, signal?: AbortSignal): Promise<AiSettingsSnapshot>;
+  /** Lists Eligible Models and any saved model for a Provider on the deployment Ladder. */
+  models(
+    ctx: Ctx,
+    provider: string,
+    options?: {
+      /** Whether to request a refresh of the Provider's model inventory. */
+      refresh?: boolean;
+      /** Signal that cancels the caller's discovery lookup. */
+      signal?: AbortSignal;
+    },
+  ): Promise<AiProviderModels>;
+  /** Resolves a Model Override, a valid saved Ladder, or empty settings for deployment routing. */
+  resolveRouting(ctx: Ctx): Promise<AiChatRouting>;
 }
 
 /** Options for {@link buildAiSettingsSnapshot}. */
@@ -71,7 +111,7 @@ export interface BuildAiSettingsSnapshotOptions {
 /**
  * Options for {@link createAiSettingsService}.
  *
- * @typeParam Ctx - Request context passed to the override callbacks.
+ * @typeParam Ctx - Request context passed to the persistence callbacks and store.
  */
 export interface CreateAiSettingsServiceOptions<Ctx = undefined> {
   /** Router whose status and model catalog the snapshots describe. */
@@ -81,12 +121,17 @@ export interface CreateAiSettingsServiceOptions<Ctx = undefined> {
   /** Called to persist a validated Model Override, or `null` to clear it; required for writes. */
   setOverride?: (ctx: Ctx, override: AiModelOverride | null) => MaybePromise<void>;
   /**
+   * Store that enables Ladder Override editing and routing for this service.
+   * @default undefined — Ladder editing is disabled.
+   */
+  ladderStore?: AiLadderStore<Ctx>;
+  /**
    * Quick Picks offered in the AI Settings Snapshot.
    * @default [] — the snapshot lists no Quick Picks.
    */
   quickPicks?: readonly AiQuickPick[];
   /**
-   * Default route pinned when no Model Override is active.
+   * Snapshot-only default route pinned when neither override applies.
    * @default undefined — the effective route is the first available provider default on the Ladder.
    */
   defaults?: AiModelOverride;
@@ -95,25 +140,30 @@ export interface CreateAiSettingsServiceOptions<Ctx = undefined> {
 }
 
 /**
- * Transport-neutral AI Settings Service for reading AI Settings Snapshots and managing Model Overrides.
+ * Transport-neutral service for reading AI Settings Snapshots and managing routing overrides.
  *
- * @typeParam Ctx - Request context passed to the override callbacks.
+ * @typeParam Ctx - Request context passed to the persistence callbacks and store.
  */
 export interface AiSettingsService<Ctx = undefined> {
-  /** Resolves to the current AI Settings Snapshot for the context's Model Override. */
+  /** Resolves to the current AI Settings Snapshot for the principal. */
   get(ctx: Ctx): Promise<AiSettingsSnapshot>;
   /**
    * Validates and persists a Model Override, then resolves to the updated snapshot.
    * @throws {@link AiSettingsError} Rejects with `code` `"invalid_request"` for a malformed override or `"unknown_model"` when the model is not allowed by the Router catalog.
    */
   setOverride(ctx: Ctx, override: AiModelOverride): Promise<AiSettingsSnapshot>;
-  /** Clears the Model Override and resolves to the snapshot computed from the defaults. */
+  /** Clears the Model Override and resolves to the snapshot for automatic routing. */
   resetOverride(ctx: Ctx): Promise<AiSettingsSnapshot>;
+  /** Ladder editing and routing operations, available when a Ladder Store is configured. */
+  ladder?: AiLadderService<Ctx>;
 }
 
-const SERVICE_ERROR_MESSAGES = {
+/** @internal Fixed client messages shared by the AI Settings transports. */
+export const SERVICE_ERROR_MESSAGES = {
   invalidRequest: "Invalid AI settings request.",
   unknownModel: "Unknown or disallowed model.",
+  conflict: "The Ladder changed. Reload and try again.",
+  unavailable: "Ladder storage is temporarily unavailable.",
 } as const;
 
 function isFiniteNumber(v: unknown): v is number {
@@ -253,14 +303,19 @@ function toCapabilityTags(capabilities?: ModelCapabilities): AiCapabilityTag[] {
   return tags;
 }
 
+const MAX_MODEL_LABEL_LEN = 500;
+
 function toCatalogModel(entry: CatalogModel): AiCatalogModel {
   const model: AiCatalogModel = {
     provider: String(entry.provider),
     model: String(entry.id),
     capabilities: toCapabilityTags(entry.capabilities),
   };
-  if (typeof entry.name === "string" && entry.name.length > 0) {
-    model.label = entry.name;
+  if (typeof entry.name === "string") {
+    const label = entry.name.trim().slice(0, MAX_MODEL_LABEL_LEN).trim();
+    if (label.length > 0) {
+      model.label = label;
+    }
   }
   return model;
 }
@@ -285,28 +340,22 @@ function cloneQuickPick(pick: AiQuickPick): AiQuickPick {
   return copy;
 }
 
-function resolveEffectiveRoute(
-  status: RouterStatus,
-  ladder: readonly string[],
-  catalog: readonly AiCatalogModel[],
-  pinned?: AiModelOverride,
-): AiModelOverride | null {
-  function available(route: AiModelOverride): boolean {
-    const entry = status.providers.find((provider) => provider.provider === route.provider);
-    return (
-      entry?.configured === true &&
-      latestCooldownUntil(routeCooldowns(status, entry, route.model)) === undefined &&
-      catalog.some((model) => model.provider === route.provider && model.model === route.model)
-    );
-  }
-  if (pinned !== undefined) return available(pinned) ? cloneOverride(pinned) : null;
-  for (const providerId of ladder) {
-    const provider = status.providers.find((entry) => entry.provider === providerId);
-    if (provider === undefined) continue;
-    const route = { provider: providerId, model: provider.defaultModel };
-    if (available(route)) return route;
-  }
-  return null;
+function providerOrder(status: RouterStatus): string[] {
+  return status.ladder?.map(String) ?? status.providers.map((entry) => String(entry.provider));
+}
+
+function deploymentRoutes(status: RouterStatus): AiModelOverride[] {
+  const providers = new Map(status.providers.map((entry) => [entry.provider, entry.defaultModel]));
+  return providerOrder(status).flatMap((provider) => {
+    const model = providers.get(provider);
+    return model !== undefined ? [{ provider, model }] : [];
+  });
+}
+
+function catalogAllows(catalog: Catalog, { provider, model }: AiModelOverride): boolean {
+  return catalog.models.some(
+    (entry) => entry.allowed === true && entry.provider === provider && entry.id === model,
+  );
 }
 
 function parseOverrideValue(value: unknown): AiModelOverride | null {
@@ -325,16 +374,95 @@ function parseOverrideValue(value: unknown): AiModelOverride | null {
   return { provider: record.provider, model: record.model };
 }
 
+/** @internal Checks the shared format for Ladder IDs and revision tokens. */
+export function isLadderId(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= 200 && value === value.trim();
+}
+
+/** @internal Checks that a JSON object contains exactly the given fields. */
+export function hasOnlyFields(value: unknown, ...fields: string[]): value is Record<string, unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Reflect.ownKeys(value).length === fields.length &&
+    fields.every((field) => Object.hasOwn(value, field))
+  );
+}
+
+/** @internal Validates and copies the shared Ladder write payload. */
+export function parseLadderWrite(value: unknown): AiLadderWrite | null {
+  if (!hasOnlyFields(value, "expectedRevision", "routes") || !isLadderId(value.expectedRevision)) {
+    return null;
+  }
+  const { expectedRevision, routes } = value;
+  if (routes === null) return { expectedRevision, routes };
+  if (!Array.isArray(routes) || routes.length === 0) return null;
+
+  const parsed: AiModelOverride[] = [];
+  const providers = new Set<string>();
+  for (const route of routes as unknown[]) {
+    if (
+      !hasOnlyFields(route, "provider", "model") ||
+      !isLadderId(route.provider) ||
+      !isLadderId(route.model) ||
+      providers.has(route.provider)
+    ) return null;
+    providers.add(route.provider);
+    parsed.push({ provider: route.provider, model: route.model });
+  }
+  return { expectedRevision, routes: parsed };
+}
+
+function isInvalidLadderError(error: unknown): boolean {
+  return error instanceof PelenError && error.code === "invalid_request";
+}
+
+function validSavedRoutes(
+  settings: RouterLadderSettings,
+  routes: StoredAiLadder["routes"],
+): readonly AiModelOverride[] | undefined {
+  if (routes === null) return undefined;
+  try {
+    settings.validateLadder(routes);
+  } catch (error) {
+    if (!isInvalidLadderError(error)) throw error;
+    return undefined;
+  }
+  return routes.map(cloneOverride);
+}
+
+function invalidRequest(): AiSettingsError {
+  return new AiSettingsError("invalid_request", SERVICE_ERROR_MESSAGES.invalidRequest);
+}
+
+function ladderConflict(): AiSettingsError {
+  return new AiSettingsError("conflict", SERVICE_ERROR_MESSAGES.conflict, 409);
+}
+
+function ladderUnavailable(cause: unknown): AiSettingsError {
+  return new AiSettingsError("unavailable", SERVICE_ERROR_MESSAGES.unavailable, 503, cause);
+}
+
+async function readStoredLadder<Ctx>(store: AiLadderStore<Ctx>, ctx: Ctx): Promise<StoredAiLadder> {
+  try {
+    return await store.read(ctx);
+  } catch (error) {
+    throw ladderUnavailable(error);
+  }
+}
+
 function assembleAiSettingsSnapshot(
   status: RouterStatus,
   rawCatalog: Catalog,
   override: AiModelOverride | null,
   opts: BuildAiSettingsSnapshotOptions = {},
+  ladderSettings?: AiLadderState,
 ): AiSettingsSnapshot {
-  const ladder =
-    status.ladder !== undefined
-      ? status.ladder.map((id) => String(id))
-      : status.providers.map((entry) => String(entry.provider));
+  const saved = ladderSettings?.invalid === false ? ladderSettings.saved : null;
+  const ladder = saved?.map((route) => route.provider) ?? providerOrder(status);
+  const automaticRoutes = saved ?? deploymentRoutes(status);
+  const savedModels = new Map(saved?.map(({ provider, model }) => [provider, model]));
   const ladderIndexById = new Map<string, number>();
   ladder.forEach((id, index) => {
     if (!ladderIndexById.has(id)) {
@@ -345,32 +473,44 @@ function assembleAiSettingsSnapshot(
     toProviderStatus(
       entry,
       ladderIndexById.get(String(entry.provider)),
-      routeCooldowns(status, entry, entry.defaultModel),
+      routeCooldowns(status, entry, savedModels.get(entry.provider) ?? entry.defaultModel),
     ),
   );
   const catalog = rawCatalog.models
     .filter((entry) => entry.allowed === true)
     .map(toCatalogModel);
   const cleanOverride = override !== null ? cloneOverride(override) : null;
-  const pinned = cleanOverride ?? opts.defaults;
-  const effective = resolveEffectiveRoute(status, ladder, catalog, pinned);
-  const target = effective ?? pinned;
-  let effectiveStatus: AiSettingsSnapshot["effectiveStatus"];
-  if (target !== undefined && target !== null) {
-    const entry = status.providers.find((provider) => provider.provider === target.provider);
+  const pinned = cleanOverride ?? (saved === null ? opts.defaults : undefined);
+
+  function getRouteStatus(
+    route: AiModelOverride,
+    policyValidated: boolean,
+  ): NonNullable<AiSettingsSnapshot["effectiveStatus"]> {
+    const entry = status.providers.find((provider) => provider.provider === route.provider);
     if (
       entry === undefined ||
-      !catalog.some((model) => model.provider === target.provider && model.model === target.model)
+      (!policyValidated && !catalogAllows(rawCatalog, route))
     ) {
-      effectiveStatus = { state: "unconfigured" };
-    } else {
-      const { state, cooldownUntil } = toProviderStatus(
-        entry,
-        undefined,
-        routeCooldowns(status, entry, target.model),
-      );
-      effectiveStatus = { state, ...(cooldownUntil !== undefined ? { cooldownUntil } : {}) };
+      return { state: "unconfigured" };
     }
+    const { state, cooldownUntil } = toProviderStatus(
+      entry,
+      undefined,
+      routeCooldowns(status, entry, route.model),
+    );
+    return { state, ...(cooldownUntil !== undefined ? { cooldownUntil } : {}) };
+  }
+
+  let effective: AiModelOverride | null = null;
+  let effectiveStatus: AiSettingsSnapshot["effectiveStatus"];
+  for (const route of pinned === undefined ? automaticRoutes : [pinned]) {
+    const routeStatus = getRouteStatus(route, pinned === undefined && saved !== null);
+    if (routeStatus.state === "ready") {
+      effective = cloneOverride(route);
+      effectiveStatus = routeStatus;
+      break;
+    }
+    if (pinned !== undefined) effectiveStatus = routeStatus;
   }
   const now = opts.now ?? (() => new Date());
 
@@ -383,6 +523,7 @@ function assembleAiSettingsSnapshot(
     providers,
     catalog,
     quickPicks: (opts.quickPicks ?? []).map(cloneQuickPick),
+    ...(ladderSettings !== undefined ? { ladderSettings } : {}),
     updatedAt: now().toISOString(),
   };
 }
@@ -421,14 +562,15 @@ export async function buildAiSettingsSnapshot(
 }
 
 /**
- * Creates a transport-neutral AI Settings Service over caller-provided Model Override persistence callbacks.
+ * Creates a transport-neutral AI Settings Service with optional routing override persistence.
  *
- * @typeParam Ctx - Request context passed to the override callbacks.
- * @param opts - Router, override callbacks, Quick Picks and defaults.
+ * @typeParam Ctx - Request context passed to the persistence callbacks and store.
+ * @param opts - Router, persistence options, Quick Picks and defaults.
  * @returns An {@link AiSettingsService}.
- * @remarks Server-only. `setOverride` and `resetOverride` reject with a plain `Error` when the
- * `setOverride` callback is not configured. Overrides are validated against the Router's model
- * catalog before they are persisted.
+ * @remarks Server-only. Throws `TypeError` when a Ladder Store is configured for a Router without
+ * Ladder settings. `setOverride` and `resetOverride` reject with a plain `Error` when the
+ * `setOverride` callback is missing. The service validates Model Overrides against the Router's
+ * catalog before persisting them.
  * @example
  * ```ts
  * import { createAiSettingsService } from "@pelen/kit/chat/server";
@@ -453,16 +595,44 @@ export async function buildAiSettingsSnapshot(
 export function createAiSettingsService<Ctx = undefined>(
   opts: CreateAiSettingsServiceOptions<Ctx>,
 ): AiSettingsService<Ctx> {
-  const snapshotOpts: BuildAiSettingsSnapshotOptions = {
-    ...(opts.quickPicks !== undefined ? { quickPicks: opts.quickPicks } : {}),
-    ...(opts.defaults !== undefined ? { defaults: opts.defaults } : {}),
-    ...(opts.now !== undefined ? { now: opts.now } : {}),
-  };
+  const { router, ladderStore, quickPicks, defaults, now } = opts;
+  const snapshotOpts = { quickPicks, defaults, now };
+  const settings = router.ladderSettings;
+  if (ladderStore !== undefined && settings === undefined) {
+    throw new TypeError("A Ladder Store requires a Router with Ladder settings.");
+  }
 
-  return {
+  const getOverride = async (ctx: Ctx) => (await opts.getOverride?.(ctx)) ?? null;
+  const readLadder = (ctx: Ctx) =>
+    ladderStore === undefined ? undefined : readStoredLadder(ladderStore, ctx);
+
+  async function snapshot(
+    deployment: RouterStatus,
+    catalog: Catalog,
+    override: AiModelOverride | null,
+    stored: StoredAiLadder | undefined,
+  ): Promise<AiSettingsSnapshot> {
+    if (stored === undefined || settings === undefined) {
+      return assembleAiSettingsSnapshot(deployment, catalog, override, snapshotOpts);
+    }
+
+    const saved = validSavedRoutes(settings, stored.routes);
+    const status = saved === undefined ? deployment : await router.status({ ladder: saved });
+    return assembleAiSettingsSnapshot(status, catalog, override, snapshotOpts, {
+      revision: stored.revision,
+      deployment: deploymentRoutes(deployment),
+      saved: saved ?? stored.routes?.map(cloneOverride) ?? null,
+      invalid: stored.routes !== null && saved === undefined,
+    });
+  }
+
+  const service: AiSettingsService<Ctx> = {
     async get(ctx) {
-      const override = opts.getOverride !== undefined ? await opts.getOverride(ctx) : null;
-      return buildAiSettingsSnapshot(opts.router, override, snapshotOpts);
+      const override = await getOverride(ctx);
+      const [status, catalog, stored] = await Promise.all([
+        router.status(), router.listModels(), readLadder(ctx),
+      ]);
+      return snapshot(status, catalog, override, stored);
     },
 
     async setOverride(ctx, override) {
@@ -472,24 +642,18 @@ export function createAiSettingsService<Ctx = undefined>(
 
       const candidate = parseOverrideValue(override);
       if (candidate === null) {
-        throw new AiSettingsError("invalid_request", SERVICE_ERROR_MESSAGES.invalidRequest, 400);
+        throw invalidRequest();
       }
 
-      const rawCatalog = await opts.router.listModels();
-      const allowed = rawCatalog.models.some(
-        (entry) =>
-          entry.allowed === true &&
-          entry.provider === candidate.provider &&
-          entry.id === candidate.model,
-      );
-      if (!allowed) {
+      const catalog = await router.listModels();
+      if (!catalogAllows(catalog, candidate)) {
         throw new AiSettingsError("unknown_model", SERVICE_ERROR_MESSAGES.unknownModel, 400);
       }
 
-      const status = await opts.router.status();
-      const snapshot = assembleAiSettingsSnapshot(status, rawCatalog, candidate, snapshotOpts);
+      const [status, stored] = await Promise.all([router.status(), readLadder(ctx)]);
+      const updated = await snapshot(status, catalog, candidate, stored);
       await opts.setOverride(ctx, candidate);
-      return snapshot;
+      return updated;
     },
 
     async resetOverride(ctx) {
@@ -497,9 +661,110 @@ export function createAiSettingsService<Ctx = undefined>(
         throw new Error("setOverride callback is not configured.");
       }
 
-      const snapshot = await buildAiSettingsSnapshot(opts.router, null, snapshotOpts);
+      const [status, catalog, stored] = await Promise.all([
+        router.status(), router.listModels(), readLadder(ctx),
+      ]);
+      const updated = await snapshot(status, catalog, null, stored);
       await opts.setOverride(ctx, null);
-      return snapshot;
+      return updated;
     },
   };
+
+  if (ladderStore !== undefined && settings !== undefined) {
+    service.ladder = {
+      async save(ctx, input, signal) {
+        const write = parseLadderWrite(input);
+        if (write === null) throw invalidRequest();
+
+        const current = await readStoredLadder(ladderStore, ctx);
+        if (current.revision !== write.expectedRevision) throw ladderConflict();
+
+        signal?.throwIfAborted();
+        if (write.routes !== null) {
+          try {
+            settings.validateLadder(write.routes);
+          } catch (error) {
+            if (isInvalidLadderError(error)) throw invalidRequest();
+            throw error;
+          }
+        }
+
+        const [status, catalog, override] = await Promise.all([
+          router.status(), router.listModels(), getOverride(ctx),
+        ]);
+        if (write.routes !== null) {
+          const defaultModels = new Map(
+            deploymentRoutes(status).map(({ provider, model }) => [provider, model]),
+          );
+          const saved = new Map(
+            current.routes?.map(({ provider, model }) => [provider, model]),
+          );
+          await Promise.all(write.routes.map(async (route) => {
+            const { provider, model } = route;
+            if (
+              saved.get(provider) === model ||
+              defaultModels.get(provider) === model ||
+              catalogAllows(catalog, route)
+            ) return;
+
+            const discovery = await settings.listProviderModels(provider, { signal });
+            if (!discovery.models.some((entry) => entry.allowed && entry.provider === provider && entry.id === model)) {
+              throw invalidRequest();
+            }
+          }));
+        }
+
+        signal?.throwIfAborted();
+        let committed: AiLadderWriteResult;
+        try {
+          committed = await ladderStore.compareAndSet(ctx, write);
+        } catch (error) {
+          throw ladderUnavailable(error);
+        }
+        if (!committed.ok) throw ladderConflict();
+        return snapshot(status, catalog, override, committed.value);
+      },
+
+      async models(ctx, provider, options) {
+        if (!isLadderId(provider)) {
+          throw invalidRequest();
+        }
+        let discovery;
+        try {
+          discovery = await settings.listProviderModels(provider, {
+            refresh: options?.refresh,
+            signal: options?.signal,
+          });
+        } catch (error) {
+          if (isInvalidLadderError(error)) throw invalidRequest();
+          throw error;
+        }
+        const stored = await readStoredLadder(ladderStore, ctx);
+        const models: AiProviderModelOption[] = discovery.models
+          .filter((entry) => entry.allowed && entry.provider === provider && isLadderId(entry.id))
+          .map((entry) => ({ ...toCatalogModel(entry), source: entry.source }));
+        const saved = stored.routes?.find((route) => route.provider === provider);
+        if (
+          saved !== undefined &&
+          isLadderId(saved.model) &&
+          !models.some((entry) => entry.model === saved.model) &&
+          validSavedRoutes(settings, [saved]) !== undefined
+        ) {
+          models.push({ ...cloneOverride(saved), capabilities: [], source: "saved" });
+        }
+        return { provider, models, issues: [...discovery.issues], checkedAt: discovery.checkedAt };
+      },
+
+      async resolveRouting(ctx) {
+        const [override, stored] = await Promise.all([getOverride(ctx), ladderStore.read(ctx)]);
+        const candidate = parseOverrideValue(override);
+        if (candidate !== null) {
+          return { override: candidate };
+        }
+        const ladder = validSavedRoutes(settings, stored.routes);
+        return ladder === undefined ? {} : { ladder };
+      },
+    };
+  }
+  return service;
 }

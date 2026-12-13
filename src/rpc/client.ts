@@ -11,6 +11,7 @@ import {
 import type { AnyTRPCRouter } from "@trpc/server";
 import {
   isChatEvent,
+  type AiLadderWrite,
   type AiModelOverride,
   type AiSettingsClient,
   type ChatErrorCode,
@@ -308,6 +309,8 @@ export function trpcChatTransport(client: ChatTrpcClientLike): ChatTransport {
  * Adapts a tRPC client's `aiSettings` procedures into an {@link AiSettingsClient}.
  *
  * `save(null)` and `reset()` call `resetOverride`; `save(override)` calls `setOverride`.
+ * When `client.aiSettings.ladder` is present, the returned client also exposes `ladder`
+ * (`save`, `models` and `refreshModels`); otherwise `ladder` is omitted.
  *
  * @param client - tRPC client exposing the `aiSettings` procedures.
  * @returns An AI Settings Client for the AI Settings UI.
@@ -325,7 +328,7 @@ export function trpcChatTransport(client: ChatTrpcClientLike): ChatTransport {
  * ```
  */
 export function trpcAiSettingsClient(client: AiSettingsTrpcClientLike): AiSettingsClient {
-  return {
+  const result: AiSettingsClient = {
     get(signal?: AbortSignal) {
       return client.aiSettings.get.query(undefined, signal ? { signal } : undefined);
     },
@@ -340,6 +343,23 @@ export function trpcAiSettingsClient(client: AiSettingsTrpcClientLike): AiSettin
       return client.aiSettings.resetOverride.mutate(undefined, signal ? { signal } : undefined);
     },
   };
+
+  if (client.aiSettings.ladder !== undefined) {
+    const ladderProc = client.aiSettings.ladder;
+    result.ladder = {
+      save(input: AiLadderWrite, signal?: AbortSignal) {
+        return ladderProc.save.mutate(input, signal ? { signal } : undefined);
+      },
+      models(provider: string, signal?: AbortSignal) {
+        return ladderProc.models.query({ provider }, signal ? { signal } : undefined);
+      },
+      refreshModels(provider: string, signal?: AbortSignal) {
+        return ladderProc.refreshModels.mutate({ provider }, signal ? { signal } : undefined);
+      },
+    };
+  }
+
+  return result;
 }
 
 /**

@@ -1,7 +1,11 @@
 import type {
   AiCapabilityTag,
   AiCatalogModel,
+  AiLadderState,
   AiModelOverride,
+  AiProviderModelDiscoveryIssue,
+  AiProviderModels,
+  AiProviderModelSource,
   AiProviderRateLimits,
   AiProviderStatus,
   AiProviderUsage,
@@ -19,6 +23,14 @@ const AI_PROVIDER_STATES: ReadonlySet<string> = new Set<AiProviderStatus["state"
   "ready",
   "cooldown",
   "unconfigured",
+]);
+
+const MODEL_SOURCES: ReadonlySet<unknown> = new Set<AiProviderModelSource>([
+  "live", "stale", "catalog", "saved",
+]);
+
+const DISCOVERY_ISSUES: ReadonlySet<unknown> = new Set<AiProviderModelDiscoveryIssue>([
+  "unconfigured", "unsupported", "unauthorized", "rate_limited", "timeout", "unavailable",
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -81,6 +93,26 @@ function isCapabilityList(value: unknown): value is AiCapabilityTag[] {
 
 function isModelOverride(value: unknown): value is AiModelOverride {
   return isRecord(value) && isNonEmptyString(value.provider) && isNonEmptyString(value.model);
+}
+
+function isRouteList(value: unknown): value is AiModelOverride[] {
+  if (!Array.isArray(value)) return false;
+  const providers = new Set<string>();
+  for (const route of value) {
+    if (!isModelOverride(route) || providers.has(route.provider)) return false;
+    providers.add(route.provider);
+  }
+  return true;
+}
+
+function isLadderState(value: unknown): value is AiLadderState {
+  return (
+    isRecord(value) &&
+    isNonEmptyString(value.revision) &&
+    typeof value.invalid === "boolean" &&
+    isRouteList(value.deployment) &&
+    (value.saved === null || (isRouteList(value.saved) && value.saved.length > 0))
+  );
 }
 
 function isFiniteNumber(value: unknown): value is number {
@@ -175,6 +207,32 @@ function isQuickPick(value: unknown): value is AiQuickPick {
   );
 }
 
+/**
+ * Validates an untrusted Eligible Model discovery response.
+ *
+ * @param value - Discovery response to check.
+ * @param expectedProvider - Provider ID requested by the caller, when known.
+ * @returns Whether the response matches the discovery contract and requested provider.
+ */
+export function isAiProviderModels(value: unknown, expectedProvider?: string): value is AiProviderModels {
+  return (
+    isRecord(value) &&
+    isNonEmptyString(value.provider) &&
+    (expectedProvider === undefined || value.provider === expectedProvider) &&
+    Array.isArray(value.models) &&
+    Array.from(value.models).every(
+      (model: unknown) =>
+        isRecord(model) &&
+        MODEL_SOURCES.has(model.source) &&
+        isModelOverride(model) &&
+        isCatalogModel(model),
+    ) &&
+    Array.isArray(value.issues) &&
+    Array.from(value.issues).every((issue) => DISCOVERY_ISSUES.has(issue)) &&
+    (value.checkedAt === null || isIsoTimestamp(value.checkedAt))
+  );
+}
+
 /** Validates an untrusted payload against the {@link AiSettingsSnapshot} contract. */
 export function isAiSettingsSnapshot(value: unknown): value is AiSettingsSnapshot {
   if (!isRecord(value)) {
@@ -193,6 +251,7 @@ export function isAiSettingsSnapshot(value: unknown): value is AiSettingsSnapsho
     value.catalog.every(isCatalogModel) &&
     Array.isArray(value.quickPicks) &&
     value.quickPicks.every(isQuickPick) &&
+    (value.ladderSettings === undefined || isLadderState(value.ladderSettings)) &&
     isIsoTimestamp(value.updatedAt)
   );
 }

@@ -1,6 +1,6 @@
 import type { AgentDefinition } from "../../ai/agents/define-agent.js";
 import { runInputGuardrails, type GuardrailVerdict } from "../../ai/agents/guardrails.js";
-import type { Route, Router } from "../../ai/types.js";
+import type { Route, RouteLadder, Router } from "../../ai/types.js";
 import { safeAttachmentUrl } from "../attachment-url.js";
 import type {
   ChatEvent,
@@ -15,6 +15,7 @@ import {
   resolveAgentSystemPrompt,
   type ChatToolLike,
 } from "./agent-adapter.js";
+import type { AiChatRouting } from "./ai-settings-service.js";
 import { createCustomPartEmitter } from "./custom-emitter.js";
 import { SAFE_CHAT_ERROR_MESSAGES, sanitizeChatError, toChatError, type SafeChatError } from "./error-map.js";
 import { storedToUiMessages } from "./message-mapper.js";
@@ -127,8 +128,13 @@ export interface CreateChatEngineOptions<Ctx = undefined> {
    * @default 8 — or `agent.maxToolSteps` when the agent sets it.
    */
   maxToolSteps?: number;
-  /** Returns a Pinned Route for this request, or nothing to use the Router's ladder. */
+  /** Returns a Pinned Route for this request, or nothing to continue to routing settings. */
   route?: (ctx: Ctx) => MaybePromise<Route | null | undefined>;
+  /**
+   * Resolves the principal's Model Override or Ladder Override once per turn when no Route is pinned.
+   * @default undefined — turns without a pinned Route use the deployment Ladder.
+   */
+  resolveRouting?: (ctx: Ctx) => MaybePromise<AiChatRouting>;
   /**
    * Maximum user message length in characters.
    * @default 32000
@@ -230,6 +236,7 @@ interface ResolvedTurnConfig<Ctx> {
   system: string | undefined;
   tools: readonly ChatTool<Ctx>[];
   route: Route | undefined;
+  ladder?: RouteLadder;
   keepCount: number;
   reuseLatestUser: boolean;
   lock: ActiveTurnLock;
@@ -612,14 +619,21 @@ export function createChatEngine<Ctx = undefined>(
             : opts.tools
           : (opts.agent?.tools ?? []);
       const tools = adaptChatTools(rawTools);
-      const route =
+      let route =
         opts.route !== undefined
           ? (await opts.route(ctx)) ?? undefined
           : opts.agent !== undefined
             ? await resolveAgentRoute(opts.agent, ctx)
             : undefined;
 
-      return { ctx, chatRequest, sessionId, history, system, tools, route, lock };
+      let ladder: RouteLadder | undefined;
+      if (route === undefined && opts.resolveRouting !== undefined) {
+        const routing = await opts.resolveRouting(ctx);
+        route = routing.override;
+        if (route === undefined) ladder = routing.ladder;
+      }
+
+      return { ctx, chatRequest, sessionId, history, system, tools, route, ladder, lock };
     } catch (err) {
       lock?.release();
       if (err instanceof ChatEngineError) {
@@ -643,6 +657,7 @@ export function createChatEngine<Ctx = undefined>(
       system,
       tools,
       route,
+      ladder,
       keepCount,
       reuseLatestUser,
       lock,
@@ -799,6 +814,7 @@ export function createChatEngine<Ctx = undefined>(
             ? { outputGuardrails }
             : {}),
           ...(route !== undefined ? { route } : {}),
+          ...(ladder !== undefined ? { ladder } : {}),
           maxToolSteps,
           signal: turnSignal,
           emit: emitLoopEvent,

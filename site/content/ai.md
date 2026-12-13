@@ -126,6 +126,25 @@ const router = pelen()
 
 Pinning a route (`{ provider, model }`) disables fallback unless you also pass `fallback: true`. When every route fails or is cooling down, the router throws `RoutesExhaustedError`.
 
+To override both provider order and model selection for a single call without creating another router, pass a `RouteLadder` via `RequestOptions.ladder` (on `complete`, `stream`, or `completeObject`) or inspect its readiness via `StatusOptions.ladder`. Use `router.ladderSettings.validateLadder(ladder)` to check deployment provider and allowlist rules, and `router.ladderSettings.listProviderModels(provider, { refresh?, signal? })` to discover Eligible Models with server-side caching, request coalescing, and non-fatal `issues` fallback without mutating generation cooldowns:
+
+```ts continue
+import type { RouteLadder } from "@pelen/kit/ai";
+
+const customLadder: RouteLadder = [
+  { provider: "openai", model: "gpt-6-luna" },
+  { provider: "opencode-go", model: "glm-5.4" },
+];
+
+router.ladderSettings?.validateLadder(customLadder);
+const discovered = await router.ladderSettings?.listProviderModels("openai");
+const ladderStatus = await router.status({ ladder: customLadder });
+const ladderCompletion = await router.complete({
+  messages: [{ role: "user", content: "Summarize this diff." }],
+  ladder: customLadder,
+});
+```
+
 To test a ladder like this without network calls or real waiting, use scripted providers and the Test Clock from the [Testing kit](/testing).
 
 ## Streaming

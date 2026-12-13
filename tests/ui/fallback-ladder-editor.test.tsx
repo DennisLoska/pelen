@@ -1,0 +1,686 @@
+import { render, screen, waitFor, within } from "@solidjs/testing-library";
+import { userEvent } from "@testing-library/user-event";
+import { createSignal } from "solid-js";
+import { axe } from "vitest-axe";
+import { describe, expect, it, vi } from "vitest";
+import type {
+  AiLadderClient,
+  AiLadderState,
+  AiLadderWrite,
+  AiModelOverride,
+  AiProviderModelOption,
+  AiProviderModels,
+  AiProviderModelSource,
+  AiProviderStatus,
+  AiSettingsSnapshot,
+} from "../../src/chat/index.js";
+import {
+  FallbackLadderEditor,
+  type FallbackLadderEditorProps,
+} from "../../src/ui/ai/fallback-ladder-editor.js";
+
+const CHECKED_AT = "2026-12-13T10:00:00.000Z";
+
+const ladderProviders: AiProviderStatus[] = [
+  { id: "anthropic", label: "Anthropic", state: "ready" },
+  {
+    id: "openai",
+    label: "OpenAI",
+    state: "cooldown",
+    cooldownUntil: "2026-12-13T12:00:00.000Z",
+  },
+  { id: "opencode-go", label: "OpenCode Go", state: "unconfigured" },
+];
+
+const ladderState: AiLadderState = {
+  revision: "rev-1",
+  deployment: [
+    { provider: "anthropic", model: "claude-sonnet-5-5" },
+    { provider: "openai", model: "gpt-6.2-sol" },
+    { provider: "opencode-go", model: "deepseek-v4.1-flash" },
+  ],
+  saved: null,
+  invalid: false,
+};
+
+function modelOption(
+  provider: string,
+  model: string,
+  source: AiProviderModelSource,
+): AiProviderModelOption {
+  return { provider, model, label: model, capabilities: [], source };
+}
+
+const providerModels: Record<string, AiProviderModels> = {
+  anthropic: {
+    provider: "anthropic",
+    models: [
+      modelOption("anthropic", "claude-sonnet-5-5", "live"),
+      modelOption("anthropic", "claude-opus-5-5", "live"),
+    ],
+    issues: [],
+    checkedAt: CHECKED_AT,
+  },
+  openai: {
+    provider: "openai",
+    models: [
+      modelOption("openai", "gpt-6.2-sol", "live"),
+      modelOption("openai", "gpt-6-luna", "catalog"),
+    ],
+    issues: [],
+    checkedAt: CHECKED_AT,
+  },
+  "opencode-go": {
+    provider: "opencode-go",
+    models: [modelOption("opencode-go", "deepseek-v4.1-flash", "live")],
+    issues: [],
+    checkedAt: CHECKED_AT,
+  },
+};
+
+function modelsFor(provider: string): AiProviderModels {
+  const found = providerModels[provider];
+  return {
+    provider,
+    models: found ? [...found.models] : [],
+    issues: [],
+    checkedAt: CHECKED_AT,
+  };
+}
+
+const baseSnapshot: AiSettingsSnapshot = {
+  source: "defaults",
+  effective: { provider: "anthropic", model: "claude-sonnet-5-5" },
+  override: null,
+  ladder: ["anthropic", "openai", "opencode-go"],
+  providers: ladderProviders,
+  catalog: [],
+  quickPicks: [],
+  updatedAt: CHECKED_AT,
+  ladderSettings: ladderState,
+};
+
+function snapshotFor(
+  routes: readonly AiModelOverride[] | null,
+  revision = "rev-2",
+): AiSettingsSnapshot {
+  return {
+    ...baseSnapshot,
+    ladderSettings: {
+      revision,
+      deployment: ladderState.deployment,
+      saved: routes === null ? null : [...routes],
+      invalid: false,
+    },
+  };
+}
+
+function createClient(overrides: Partial<AiLadderClient> = {}) {
+  const save = vi.fn(async (input: AiLadderWrite) => snapshotFor(input.routes));
+  const models = vi.fn(async (provider: string) => modelsFor(provider));
+  const refreshModels = vi.fn(async (provider: string) => modelsFor(provider));
+  const client: AiLadderClient = { save, models, refreshModels, ...overrides };
+  return { client, save, models, refreshModels };
+}
+
+function renderEditor(props: Partial<FallbackLadderEditorProps> = {}) {
+  return render(() => (
+    <FallbackLadderEditor
+      state={ladderState}
+      providers={ladderProviders}
+      activeOverride={null}
+      {...props}
+    />
+  ));
+}
+
+function rows(): HTMLElement[] {
+  return screen.getAllByRole("listitem") as HTMLElement[];
+}
+
+function normalizeProviderKey(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function rowFor(provider: string): HTMLElement {
+  const needle = normalizeProviderKey(provider);
+  const row = rows().find((item) =>
+    normalizeProviderKey(item.textContent ?? "").includes(needle),
+  );
+  if (!row) {
+    throw new Error(`No ladder row rendered for provider ${provider}`);
+  }
+  return row;
+}
+
+async function openModelSelect(user: ReturnType<typeof userEvent.setup>, provider: string) {
+  await user.click(within(rowFor(provider)).getByRole("combobox", { name: /model for/i }));
+  return screen.findByRole("listbox");
+}
+
+async function editModel(
+  user: ReturnType<typeof userEvent.setup>,
+  provider: string,
+  model: string,
+): Promise<void> {
+  await openModelSelect(user, provider);
+  const option = await screen.findByRole("option", { name: new RegExp(model, "i") });
+  await user.click(option);
+}
+
+describe("FallbackLadderEditor rendering", () => {
+  it("seeds the draft from the saved routes, marks row one as Default, and reports provider statuses", () => {
+    const { unmount } = renderEditor({
+      state: {
+        ...ladderState,
+        saved: [
+          { provider: "openai", model: "gpt-6-luna" },
+          { provider: "anthropic", model: "claude-opus-5-5" },
+        ],
+      },
+    });
+
+    expect(rows()).toHaveLength(2);
+    expect(rows()[0]).toHaveTextContent(/openai/i);
+    expect(rows()[0]).toHaveTextContent(/gpt-6-luna/);
+    expect(within(rows()[0]!).getByText("Default")).toBeInTheDocument();
+    expect(rows()[1]).toHaveTextContent(/anthropic/i);
+    expect(rows()[1]).toHaveTextContent(/claude-opus-5-5/);
+    expect(within(rows()[1]!).queryByText("Default")).not.toBeInTheDocument();
+
+    expect(within(rowFor("OpenAI")).getByText(/cooldown/i)).toBeInTheDocument();
+    expect(screen.queryByText("OpenCode Go")).not.toBeInTheDocument();
+    unmount();
+    renderEditor();
+    expect(within(rowFor("OpenCode Go")).getByText(/unconfigured|not configured/i)).toBeInTheDocument();
+  });
+
+  it("falls back to the deployment routes when no Ladder Override is saved", () => {
+    renderEditor();
+    expect(rows()).toHaveLength(3);
+    expect(rows().map((row) => row.textContent ?? "")).toEqual([
+      expect.stringMatching(/anthropic/i),
+      expect.stringMatching(/openai/i),
+      expect.stringMatching(/opencode/i),
+    ]);
+    expect(rows()[0]).toHaveTextContent(/claude-sonnet-5-5/);
+  });
+
+  it("banners the active Model Override pin and the deployment drift warning", () => {
+    const { unmount } = renderEditor({
+      activeOverride: { provider: "openai", model: "gpt-6.2-sol" },
+    });
+    expect(screen.getByText(/chat is pinned to/i)).toBeInTheDocument();
+    expect(screen.getByText(/clear the model override to use this ladder/i)).toBeInTheDocument();
+    unmount();
+
+    renderEditor({
+      state: {
+        ...ladderState,
+        invalid: true,
+        saved: [{ provider: "legacy-vendor", model: "gpt-6-luna" }],
+      },
+    });
+    expect(screen.getByText(/no longer valid|deployment policy|drift/i)).toBeInTheDocument();
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toHaveTextContent(/legacy-vendor/);
+  });
+});
+
+describe("FallbackLadderEditor discovery", () => {
+  it("never calls the models client on mount, discovers lazily once per provider, and refreshes per provider", async () => {
+    const user = userEvent.setup();
+    const { client, models, refreshModels } = createClient();
+    renderEditor({ client });
+
+    expect(models).not.toHaveBeenCalled();
+    expect(refreshModels).not.toHaveBeenCalled();
+
+    within(rowFor("anthropic")).getByRole("combobox", { name: "Model for Anthropic" }).focus();
+    expect(models).toHaveBeenCalledTimes(1);
+    await openModelSelect(user, "anthropic");
+    await screen.findByRole("option", { name: /claude-opus-5-5/i });
+    expect(models).toHaveBeenCalledTimes(1);
+    expect(models.mock.calls[0]![0]).toBe("anthropic");
+
+    await user.keyboard("{Escape}");
+    await openModelSelect(user, "anthropic");
+    await waitFor(() => expect(screen.getByRole("listbox")).toBeInTheDocument());
+    expect(models).toHaveBeenCalledTimes(1);
+
+    const openAiRow = rowFor("openai");
+    await user.click(within(openAiRow).getByRole("button", { name: /refresh models/i }));
+    await waitFor(() => expect(refreshModels).toHaveBeenCalledTimes(1));
+    expect(refreshModels.mock.calls[0]![0]).toBe("openai");
+    expect(models).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the refreshed options when an older discovery request completes late", async () => {
+    const user = userEvent.setup();
+    let finish!: (models: AiProviderModels) => void;
+    const models = vi.fn<AiLadderClient["models"]>(() =>
+      new Promise<AiProviderModels>((resolve) => { finish = resolve; }),
+    );
+    const { client, refreshModels } = createClient({ models });
+    renderEditor({ client });
+
+    const row = rowFor("anthropic");
+    const select = within(row).getByRole("combobox", { name: "Model for Anthropic" });
+    select.focus();
+    await user.click(within(row).getByRole("button", { name: "Refresh models" }));
+    expect(refreshModels).toHaveBeenCalledTimes(1);
+    expect(models.mock.calls[0]?.[1]?.aborted).toBe(true);
+    finish({ ...modelsFor("anthropic"), models: [] });
+
+    await openModelSelect(user, "anthropic");
+    expect(await screen.findByRole("option", { name: /claude-opus-5-5/i })).toBeInTheDocument();
+    expect(rowFor("anthropic")).toBe(row);
+    expect(select).toHaveTextContent("claude-sonnet-5-5");
+  });
+
+  it("shows source badges for Live, Cached, Catalog, and Saved models", async () => {
+    const user = userEvent.setup();
+    const { client } = createClient({
+      models: vi.fn(async () => ({
+        provider: "anthropic",
+        models: [
+          modelOption("anthropic", "claude-opus-5-5", "live"),
+          modelOption("anthropic", "claude-sonnet-5-5", "stale"),
+          modelOption("anthropic", "claude-haiku-5-5", "catalog"),
+        ],
+        issues: [],
+        checkedAt: CHECKED_AT,
+      })),
+    });
+    const savedState: AiLadderState = {
+      ...ladderState,
+      saved: [{ provider: "anthropic", model: "claude-saved-5" }],
+    };
+    renderEditor({ client, state: savedState });
+
+    expect(within(rowFor("anthropic")).getByText("Saved")).toBeInTheDocument();
+    await openModelSelect(user, "anthropic");
+    await screen.findByRole("option", { name: /claude-opus-5-5/i });
+    expect(screen.getAllByText("Live").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Cached").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Catalog").length).toBeGreaterThan(0);
+    expect(rowFor("anthropic")).toHaveTextContent(/claude-saved-5/);
+  });
+
+  it.each([
+    ["unconfigured", /not configured|unconfigured|credential|api key/i],
+    ["unauthorized", /unauthori[sz]ed|credential|sign in/i],
+    ["unsupported", /does not support|not supported|unsupported/i],
+    ["rate_limited", /rate.?limit/i],
+    ["timeout", /tim(e|ed)? ?out/i],
+    ["unavailable", /unavailable|temporarily/i],
+  ] as const)("surfaces the sanitized %s discovery issue and keeps the selected model", async (issue, message) => {
+    const user = userEvent.setup();
+    const { client } = createClient({
+      models: vi.fn(async () => ({
+        provider: "anthropic",
+        models: [modelOption("anthropic", "claude-opus-5-5", "catalog")],
+        issues: [issue],
+        checkedAt: CHECKED_AT,
+      })),
+    });
+    renderEditor({
+      client,
+      state: {
+        ...ladderState,
+        saved: [{ provider: "anthropic", model: "claude-saved-5" }],
+      },
+    });
+
+    await openModelSelect(user, "anthropic");
+    await waitFor(() => expect(screen.getByText(message)).toBeInTheDocument());
+    expect(rowFor("anthropic")).toHaveTextContent(/claude-saved-5/);
+    expect(screen.queryByText(/SECRET|stack|https?:\/\//i)).not.toBeInTheDocument();
+  });
+});
+
+describe("FallbackLadderEditor reordering", () => {
+  it("moves the Default badge with row one and disables move buttons at the boundaries", async () => {
+    const user = userEvent.setup();
+    renderEditor({ client: createClient().client });
+
+    expect(within(rowFor("anthropic")).getByRole("button", { name: /move .* up/i })).toBeDisabled();
+    expect(within(rowFor("opencode-go")).getByRole("button", { name: /move .* down/i })).toBeDisabled();
+
+    const row = rowFor("anthropic");
+    await user.click(within(row).getByRole("button", { name: /move .* down/i }));
+
+    expect(rows()[0]).toHaveTextContent(/openai/i);
+    expect(rows()[1]).toBe(row);
+    expect(within(rows()[0]!).getByText("Default")).toBeInTheDocument();
+    expect(within(rows()[1]!).queryByText("Default")).not.toBeInTheDocument();
+    expect(screen.getByText(/moved anthropic to position 2 of 3/i)).toBeInTheDocument();
+  });
+
+  it("reorders by keyboard, announces the new position, and keeps focus on the moved row", async () => {
+    const user = userEvent.setup();
+    renderEditor({ client: createClient().client });
+
+    const moveUp = within(rowFor("openai")).getByRole("button", { name: /move .* up/i });
+    moveUp.focus();
+    expect(moveUp).toHaveFocus();
+    await user.keyboard("{Enter}");
+
+    expect(rows()[0]).toHaveTextContent(/openai/i);
+    const announcement = screen.getByText(/moved openai to position 1 of 3/i);
+    expect(announcement.closest('[aria-live="polite"]')).not.toBeNull();
+    const moveDown = within(rowFor("openai")).getByRole("button", { name: /move .* down/i });
+    expect(moveDown).toBeEnabled();
+    expect(document.activeElement).toBe(moveDown);
+  });
+});
+
+describe("FallbackLadderEditor remove and restore", () => {
+  it("removes a provider row, disables removal of the final row, and restores deployment providers", async () => {
+    const user = userEvent.setup();
+    const { client } = createClient();
+    renderEditor({ client });
+
+    await user.click(within(rowFor("openai")).getByRole("button", { name: /remove/i }));
+    expect(rows()).toHaveLength(2);
+    expect(screen.getByText(/add back to ladder/i)).toBeInTheDocument();
+
+    const stripLabel = screen.getByText(/add back to ladder/i);
+    const strip = (stripLabel.closest("section,div,aside") ??
+      stripLabel.parentElement) as HTMLElement | null;
+    if (strip === null) {
+      throw new Error("No add-back-to-ladder strip rendered");
+    }
+    await user.click(within(strip).getByRole("button", { name: /openai/i }));
+
+    expect(rows()).toHaveLength(3);
+    expect(rowFor("openai")).toHaveTextContent(/gpt-6\.2-sol/);
+  });
+
+  it("disables removal when only one route remains", () => {
+    renderEditor({
+      client: createClient().client,
+      state: {
+        ...ladderState,
+        saved: [{ provider: "anthropic", model: "claude-sonnet-5-5" }],
+      },
+    });
+
+    expect(rows()).toHaveLength(1);
+    expect(within(rows()[0]!).getByRole("button", { name: /remove/i })).toBeDisabled();
+  });
+});
+
+describe("FallbackLadderEditor saving", () => {
+  it("saves the edited routes with the expected revision and reports the new snapshot", async () => {
+    const user = userEvent.setup();
+    const { client, save } = createClient();
+    const onSaved = vi.fn();
+    renderEditor({ client, onSaved });
+
+    expect(screen.getByRole("button", { name: "Save ladder" })).toBeDisabled();
+
+    await editModel(user, "anthropic", "claude-opus-5-5");
+    expect(screen.getByRole("button", { name: "Save ladder" })).toBeEnabled();
+
+    await user.click(screen.getByRole("button", { name: "Save ladder" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    const expectedRoutes: AiModelOverride[] = [
+      { provider: "anthropic", model: "claude-opus-5-5" },
+      { provider: "openai", model: "gpt-6.2-sol" },
+      { provider: "opencode-go", model: "deepseek-v4.1-flash" },
+    ];
+    expect(save.mock.calls[0]![0]).toEqual({ expectedRevision: "rev-1", routes: expectedRoutes });
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(snapshotFor(expectedRoutes)));
+  });
+
+  it("discards a dirty draft back to the latest server state", async () => {
+    const user = userEvent.setup();
+    const { client } = createClient();
+    renderEditor({ client });
+
+    await editModel(user, "anthropic", "claude-opus-5-5");
+    expect(rowFor("anthropic")).toHaveTextContent(/claude-opus-5-5/);
+
+    await user.click(screen.getByRole("button", { name: "Discard changes" }));
+
+    expect(rowFor("anthropic")).toHaveTextContent(/claude-sonnet-5-5/);
+    expect(screen.getByRole("button", { name: "Save ladder" })).toBeDisabled();
+  });
+
+  it("resets to deployment defaults with a null routes payload", async () => {
+    const user = userEvent.setup();
+    const { client, save } = createClient();
+    renderEditor({
+      client,
+      state: {
+        ...ladderState,
+        saved: [{ provider: "openai", model: "gpt-6-luna" }],
+      },
+    });
+
+    await user.click(screen.getByRole("button", { name: "Reset to defaults" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(save.mock.calls[0]![0]).toEqual({ expectedRevision: "rev-1", routes: null });
+  });
+
+  it("retains the dirty draft on a 409 conflict, focuses the alert, and rebases the revision on review", async () => {
+    const user = userEvent.setup();
+    const [state, setState] = createSignal<AiLadderState>(ladderState);
+    const save = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error("Ladder revision conflict."), { status: 409 }))
+      .mockResolvedValueOnce(snapshotFor([{ provider: "anthropic", model: "claude-opus-5-5" }]));
+    const client = createClient({ save }).client;
+    const onReload = vi.fn();
+    render(() => (
+      <FallbackLadderEditor
+        state={state()}
+        providers={ladderProviders}
+        activeOverride={null}
+        client={client}
+        onReload={onReload}
+      />
+    ));
+
+    await editModel(user, "anthropic", "claude-opus-5-5");
+    await user.click(screen.getByRole("button", { name: "Save ladder" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/conflict|changed|reload|review/i);
+    expect(alert === document.activeElement || alert.contains(document.activeElement)).toBe(true);
+    expect(rowFor("anthropic")).toHaveTextContent(/claude-opus-5-5/);
+
+    setState({ ...ladderState, revision: "rev-2" });
+    expect(rowFor("anthropic")).toHaveTextContent(/claude-opus-5-5/);
+
+    const reviewButtons = screen.getAllByRole("button", {
+      name: /review|rebase|use latest|reload/i,
+    });
+    expect(reviewButtons.length).toBeGreaterThan(0);
+    await user.click(reviewButtons[0]!);
+    expect(onReload).toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Save ladder" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    expect(save.mock.calls[1]![0]).toEqual({
+      expectedRevision: "rev-2",
+      routes: [
+        { provider: "anthropic", model: "claude-opus-5-5" },
+        { provider: "openai", model: "gpt-6.2-sol" },
+        { provider: "opencode-go", model: "deepseek-v4.1-flash" },
+      ],
+    });
+  });
+
+  it("adopts the latest server routes cleanly when a clean draft hits a 409 conflict on Reset to defaults", async () => {
+    const user = userEvent.setup();
+    const initialState: AiLadderState = {
+      ...ladderState,
+      revision: "rev-1",
+      saved: [{ provider: "openai", model: "gpt-6-luna" }],
+    };
+    const latestRoutes: AiModelOverride[] = [
+      { provider: "anthropic", model: "claude-opus-5-5" },
+      { provider: "openai", model: "gpt-6.2-sol" },
+    ];
+    const [state, setState] = createSignal<AiLadderState>(initialState);
+    const save = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error("Ladder revision conflict."), { status: 409 }))
+      .mockResolvedValueOnce(snapshotFor(null, "rev-3"));
+    const client = createClient({ save }).client;
+    const onReload = vi.fn();
+    render(() => (
+      <FallbackLadderEditor
+        state={state()}
+        providers={ladderProviders}
+        activeOverride={null}
+        client={client}
+        onReload={onReload}
+      />
+    ));
+
+    expect(screen.getByRole("button", { name: "Save ladder" })).toBeDisabled();
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toHaveTextContent(/gpt-6-luna/);
+
+    await user.click(screen.getByRole("button", { name: "Reset to defaults" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/conflict|changed|reload|review/i);
+    expect(onReload).toHaveBeenCalledTimes(1);
+
+    setState({ ...ladderState, revision: "rev-2", saved: latestRoutes });
+    const useLatestButton = screen.getByRole("button", { name: "Use latest revision" });
+    await user.click(useLatestButton);
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(rows()).toHaveLength(2);
+    expect(rows()[0]).toHaveTextContent(/anthropic/i);
+    expect(rows()[0]).toHaveTextContent(/claude-opus-5-5/);
+    expect(rows()[1]).toHaveTextContent(/openai/i);
+    expect(rows()[1]).toHaveTextContent(/gpt-6\.2-sol/);
+    expect(screen.getByRole("button", { name: "Save ladder" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Discard changes" })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Reset to defaults" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    expect(save.mock.calls[1]![0]).toEqual({ expectedRevision: "rev-2", routes: null });
+  });
+
+  it("retains the dirty draft and focuses the alert on a 400 validation error", async () => {
+    const user = userEvent.setup();
+    const save = vi.fn().mockRejectedValue(Object.assign(new Error("Invalid ladder."), { status: 400 }));
+    const client = createClient({ save }).client;
+    renderEditor({ client });
+
+    await editModel(user, "anthropic", "claude-opus-5-5");
+    await user.click(screen.getByRole("button", { name: "Save ladder" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert === document.activeElement || alert.contains(document.activeElement)).toBe(true);
+    expect(rowFor("anthropic")).toHaveTextContent(/claude-opus-5-5/);
+  });
+
+  it("shows the reload/review action on a same-revision 400 validation error, invokes onReload, and preserves the dirty draft", async () => {
+    const user = userEvent.setup();
+    const [state, setState] = createSignal<AiLadderState>(ladderState);
+    const save = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error("Invalid ladder."), { status: 400 }))
+      .mockResolvedValueOnce(snapshotFor([{ provider: "anthropic", model: "claude-opus-5-5" }], "rev-3"));
+    const client = createClient({ save }).client;
+    let reloadCount = 0;
+    const onReload = vi.fn(async () => {
+      reloadCount += 1;
+      if (reloadCount === 2) {
+        setState({ ...ladderState, revision: "rev-2" });
+      }
+    });
+
+    render(() => (
+      <FallbackLadderEditor
+        state={state()}
+        providers={ladderProviders}
+        activeOverride={null}
+        client={client}
+        onReload={onReload}
+      />
+    ));
+
+    await editModel(user, "anthropic", "claude-opus-5-5");
+    await user.click(screen.getByRole("button", { name: "Save ladder" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/could not be saved|eligible/i);
+    expect(rowFor("anthropic")).toHaveTextContent(/claude-opus-5-5/);
+
+    // Same revision (rev-1): recovery button must still be visible and enabled
+    const reloadButton = screen.getByRole("button", { name: /reload and review latest/i });
+    expect(reloadButton).toBeEnabled();
+
+    // First reload stays on rev-1: invokes onReload and preserves the dirty draft
+    await user.click(reloadButton);
+    expect(onReload).toHaveBeenCalledTimes(1);
+    expect(rowFor("anthropic")).toHaveTextContent(/claude-opus-5-5/);
+
+    // Second reload delivers rev-2: rebases baseRevision while preserving dirty draft and clearing alert
+    await user.click(screen.getByRole("button", { name: /reload and review latest/i }));
+    expect(onReload).toHaveBeenCalledTimes(2);
+    expect(rowFor("anthropic")).toHaveTextContent(/claude-opus-5-5/);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    // Saving again uses the rebased rev-2 revision with the preserved dirty draft
+    await user.click(screen.getByRole("button", { name: "Save ladder" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    expect(save.mock.calls[1]![0]).toEqual({
+      expectedRevision: "rev-2",
+      routes: [
+        { provider: "anthropic", model: "claude-opus-5-5" },
+        { provider: "openai", model: "gpt-6.2-sol" },
+        { provider: "opencode-go", model: "deepseek-v4.1-flash" },
+      ],
+    });
+  });
+});
+
+describe("FallbackLadderEditor read-only mode", () => {
+  it("renders ordered routes and statuses without mutation controls or discovery calls", () => {
+    renderEditor({
+      state: {
+        ...ladderState,
+        saved: [
+          { provider: "openai", model: "gpt-6.2-sol" },
+          { provider: "anthropic", model: "claude-sonnet-5-5" },
+        ],
+      },
+    });
+
+    expect(rows()).toHaveLength(2);
+    expect(rows()[0]).toHaveTextContent(/openai/i);
+    expect(rows()[1]).toHaveTextContent(/anthropic/i);
+    expect(screen.queryByRole("button", { name: "Save ladder" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reset to defaults" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /move .* (up|down)/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /remove/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /refresh models/i })).not.toBeInTheDocument();
+  });
+});
+
+describe("FallbackLadderEditor accessibility", () => {
+  it("passes axe in editable mode", async () => {
+    const { container } = renderEditor({ client: createClient().client });
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("passes axe in read-only mode", async () => {
+    const { container } = renderEditor({
+      state: {
+        ...ladderState,
+        saved: [{ provider: "anthropic", model: "claude-sonnet-5-5" }],
+      },
+    });
+    expect(await axe(container)).toHaveNoViolations();
+  });
+});

@@ -129,6 +129,7 @@ exports[`public package API > exports stable entrypoint surfaces 4`] = `
   "MAX_CUSTOM_PART_NODES",
   "MAX_HIGHLIGHT_CHARS",
   "SSE_HEARTBEAT",
+  "aiSettingsLadderEndpoints",
   "chatEndpoints",
   "createSSEParser",
   "encodeSSE",
@@ -156,6 +157,7 @@ exports[`public package API > exports stable entrypoint surfaces 5`] = `
   "SAFE_CHAT_ERROR_MESSAGES",
   "buildAiSettingsSnapshot",
   "createAiSettingsHandler",
+  "createAiSettingsLadderHandlers",
   "createAiSettingsService",
   "createChatEngine",
   "createChatHandler",
@@ -165,6 +167,7 @@ exports[`public package API > exports stable entrypoint surfaces 5`] = `
   "defaultRouterStreamAdapter",
   "isAbortError",
   "isToolCustomResult",
+  "memoryLadderStore",
   "memorySessionStore",
   "runToolLoop",
   "sanitizeChatError",
@@ -264,7 +267,14 @@ exports[`public package API > exports stable entrypoint surfaces 9`] = `
 
 exports[`public package API > exports stable entrypoint surfaces 10`] = `
 [
+  "AiLadderStateSchema",
+  "AiLadderWriteSchema",
   "AiModelOverrideSchema",
+  "AiProviderModelDiscoveryIssueSchema",
+  "AiProviderModelOptionSchema",
+  "AiProviderModelSourceSchema",
+  "AiProviderModelsInputSchema",
+  "AiProviderModelsSchema",
   "AiSettingsSnapshotSchema",
   "ChatAttachmentRefSchema",
   "ChatEventSchema",

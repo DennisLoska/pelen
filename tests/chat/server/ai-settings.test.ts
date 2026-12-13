@@ -2,7 +2,17 @@ import { describe, expect, it, vi } from "vitest";
 import { custom, memoryCooldownStore, pelen } from "../../../src/ai/index.js";
 import type { Catalog, Router, RouterStatus, Transport } from "../../../src/ai/types.js";
 import type { AiModelOverride, AiQuickPick, AiSettingsSnapshot } from "../../../src/chat/protocol.js";
-import { buildAiSettingsSnapshot, createAiSettingsHandler } from "../../../src/chat/server/ai-settings.js";
+import {
+  buildAiSettingsSnapshot,
+  createAiSettingsHandler,
+  createAiSettingsLadderHandlers,
+} from "../../../src/chat/server/ai-settings.js";
+import {
+  AiSettingsError,
+  createAiSettingsService,
+  type AiLadderService,
+  type AiSettingsService,
+} from "../../../src/chat/server/ai-settings-service.js";
 
 const ready = { provider: "openai", configured: true, defaultModel: "gpt-x", cooldowns: [], health: "ready" } as const;
 const cooling = {
@@ -685,4 +695,366 @@ it("does not inherit the default route's provider-named cooldown in a different 
 it("reports an unconfigured status when a pinned route is missing from the catalog", async () => {
   const snapshot = await buildAiSettingsSnapshot(makeRouter(), { provider: "openai", model: "missing" });
   expect(snapshot).toMatchObject({ source: "override", effective: null, effectiveStatus: { state: "unconfigured" } });
+});
+
+const BASE_SNAPSHOT: AiSettingsSnapshot = {
+  source: "defaults",
+  effective: null,
+  override: null,
+  ladder: [],
+  providers: [],
+  catalog: [],
+  quickPicks: [],
+  updatedAt: "2025-02-03T04:05:06.000Z",
+};
+
+function stubSettingsService<Ctx = undefined>(
+  ladder?: Partial<AiLadderService<Ctx>>,
+): AiSettingsService<Ctx> {
+  const base: AiSettingsService<Ctx> = {
+    get: async () => BASE_SNAPSHOT,
+    setOverride: async () => BASE_SNAPSHOT,
+    resetOverride: async () => BASE_SNAPSHOT,
+  };
+  if (ladder === undefined) {
+    return base;
+  }
+  return {
+    ...base,
+    ladder: {
+      save: async () => BASE_SNAPSHOT,
+      models: async () => ({ provider: "alpha", models: [], issues: [], checkedAt: null }),
+      resolveRouting: async () => ({}),
+      ...ladder,
+    },
+  };
+}
+
+const ladderRequest = (method: string, body?: string) =>
+  new Request("http://local/ai-settings/ladder", {
+    method,
+    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    body,
+  });
+
+const modelsRequest = (
+  method: string,
+  url = "http://local/ai-settings/ladder/models",
+  body?: string,
+) =>
+  new Request(url, {
+    method,
+    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    body,
+  });
+
+describe("createAiSettingsHandler with a prebuilt service", () => {
+  it("serves GET, PUT and DELETE through the shared AI Settings Service", async () => {
+    const overrides = new Map<string, AiModelOverride | null>();
+    const service = createAiSettingsService<{ userId: string }>({
+      router: makeRouter(),
+      getOverride: (ctx) => overrides.get(ctx.userId) ?? null,
+      setOverride: (ctx, override) => {
+        overrides.set(ctx.userId, override);
+      },
+      defaults: defaultModel,
+      now: fixedNow,
+    });
+    const handler = createAiSettingsHandler({
+      service,
+      authorize: () => ({ userId: "alice" }),
+    });
+
+    const getResponse = await handler(request("GET"));
+    expect(getResponse.status).toBe(200);
+    expect(getResponse.headers.get("cache-control")).toBe("no-store");
+    expect(await getResponse.json()).toMatchObject({
+      source: "defaults",
+      effective: defaultModel,
+    });
+
+    const putResponse = await handler(request("PUT", JSON.stringify(defaultModel)));
+    expect(putResponse.status).toBe(200);
+    expect(overrides.get("alice")).toEqual(defaultModel);
+    expect(await putResponse.json()).toMatchObject({ source: "override", override: defaultModel });
+
+    const deleteResponse = await handler(request("DELETE"));
+    expect(deleteResponse.status).toBe(200);
+    expect(overrides.get("alice")).toBeNull();
+    expect(await deleteResponse.json()).toMatchObject({ source: "defaults", override: null });
+
+    expect((await handler(request("POST"))).status).toBe(405);
+  });
+
+  it("keeps authorization and validation behavior through the service overload", async () => {
+    const service = createAiSettingsService<{ userId: string }>({
+      router: makeRouter(),
+      getOverride: () => null,
+      setOverride: () => {},
+      now: fixedNow,
+    });
+
+    const unauthorized = createAiSettingsHandler({ service, authorize: () => null });
+    expect((await unauthorized(request("GET"))).status).toBe(401);
+
+    const handler = createAiSettingsHandler({
+      service,
+      authorize: () => ({ userId: "alice" }),
+    });
+    const response = await handler(
+      request("PUT", JSON.stringify({ provider: "openai", model: "gpt-denied" })),
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: { code: "bad_request", message: "Unknown or disallowed model.", retryable: false },
+    });
+  });
+});
+
+describe("createAiSettingsLadderHandlers", () => {
+  it("saves a Ladder on PUT with the snapshot response and no-store caching", async () => {
+    const save = vi.fn<AiLadderService["save"]>(async () => BASE_SNAPSHOT);
+    const { ladder } = createAiSettingsLadderHandlers({
+      service: stubSettingsService({ save }),
+    });
+
+    const response = await ladder(
+      ladderRequest(
+        "PUT",
+        JSON.stringify({ expectedRevision: "0", routes: [{ provider: "alpha", model: "alpha-1" }] }),
+      ),
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual(BASE_SNAPSHOT);
+    const args = save.mock.calls[0]!;
+    expect(args[0]).toBeUndefined();
+    expect(args[1]).toEqual({
+      expectedRevision: "0",
+      routes: [{ provider: "alpha", model: "alpha-1" }],
+    });
+  });
+
+  it("rejects wrong methods with the Allow header", async () => {
+    const { ladder, models } = createAiSettingsLadderHandlers({
+      service: stubSettingsService({}),
+    });
+
+    const ladderResponse = await ladder(ladderRequest("POST"));
+    expect(ladderResponse.status).toBe(405);
+    expect(ladderResponse.headers.get("allow")).toBe("PUT");
+
+    const modelsResponse = await models(modelsRequest("PUT"));
+    expect(modelsResponse.status).toBe(405);
+    expect(modelsResponse.headers.get("allow")).toBe("GET, POST");
+  });
+
+  it("answers 404 after authorizing when Ladder editing is disabled", async () => {
+    const authorize = vi.fn(() => ({ userId: "alice" }));
+    const { ladder, models } = createAiSettingsLadderHandlers({
+      service: stubSettingsService<{ userId: string }>(),
+      authorize,
+    });
+
+    expect(
+      (await ladder(ladderRequest("PUT", JSON.stringify({ expectedRevision: "0", routes: null }))))
+        .status,
+    ).toBe(404);
+    expect(authorize).toHaveBeenCalledTimes(1);
+
+    expect(
+      (await models(modelsRequest("GET", "http://local/ai-settings/ladder/models?provider=alpha")))
+        .status,
+    ).toBe(404);
+  });
+
+  it("answers 400 for malformed JSON and service validation errors", async () => {
+    const save = vi.fn(async () => {
+      throw new AiSettingsError("invalid_request", "Invalid Ladder.", 400);
+    });
+    const { ladder } = createAiSettingsLadderHandlers({ service: stubSettingsService({ save }) });
+
+    const malformed = await ladder(ladderRequest("PUT", "{"));
+    expect(malformed.status).toBe(400);
+    expect(await malformed.json()).toMatchObject({
+      error: { code: "bad_request", retryable: false },
+    });
+
+    const empty = await ladder(
+      ladderRequest("PUT", JSON.stringify({ expectedRevision: "0", routes: [] })),
+    );
+    expect(empty.status).toBe(400);
+    expect(save).not.toHaveBeenCalled();
+
+    const invalid = await ladder(ladderRequest("PUT", JSON.stringify({
+      expectedRevision: "0",
+      routes: [{ provider: "alpha", model: "disallowed" }],
+    })));
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toMatchObject({
+      error: { code: "bad_request", message: "Invalid Ladder.", retryable: false },
+    });
+  });
+
+  it("maps a stale revision to a 409 bad_request envelope", async () => {
+    const conflictService = stubSettingsService({
+      save: async () => {
+        throw new AiSettingsError("conflict", "The Ladder changed. Reload and try again.", 409);
+      },
+    });
+    const { ladder } = createAiSettingsLadderHandlers({ service: conflictService });
+
+    const response = await ladder(
+      ladderRequest("PUT", JSON.stringify({ expectedRevision: "0", routes: null })),
+    );
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      error: { code: "bad_request", retryable: false },
+    });
+  });
+
+  it("caps request bodies at 16 KiB by default and at a custom maxBodyBytes", async () => {
+    const service = stubSettingsService({ save: async () => BASE_SNAPSHOT });
+    const { ladder } = createAiSettingsLadderHandlers({ service });
+
+    const oversized = JSON.stringify({
+      expectedRevision: "0",
+      routes: null,
+      padding: "x".repeat(16_500),
+    });
+    expect((await ladder(ladderRequest("PUT", oversized))).status).toBe(413);
+
+    const custom = createAiSettingsLadderHandlers({ service, maxBodyBytes: 10 });
+    const smallBody = JSON.stringify({ expectedRevision: "0", routes: null });
+    expect((await custom.ladder(ladderRequest("PUT", smallBody))).status).toBe(413);
+  });
+
+  it("maps a storage outage to a retryable 503 unavailable envelope", async () => {
+    const raw = new Error("database down sk-STORE-SECRET");
+    const onError = vi.fn();
+    const outageService = stubSettingsService({
+      save: async () => {
+        throw new AiSettingsError("unavailable", "Ladder storage is temporarily unavailable.", 503, raw);
+      },
+    });
+    const { ladder } = createAiSettingsLadderHandlers({ service: outageService, onError });
+
+    const response = await ladder(
+      ladderRequest("PUT", JSON.stringify({ expectedRevision: "0", routes: null })),
+    );
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      error: {
+        code: "unavailable",
+        message: "Ladder storage is temporarily unavailable.",
+        retryable: true,
+      },
+    });
+    expect(onError).toHaveBeenCalledExactlyOnceWith(raw, undefined);
+  });
+
+  it("answers 401 when authorization fails", async () => {
+    const { ladder, models } = createAiSettingsLadderHandlers({
+      service: stubSettingsService({ save: async () => BASE_SNAPSHOT }),
+      authorize: () => null,
+    });
+
+    expect(
+      (await ladder(ladderRequest("PUT", JSON.stringify({ expectedRevision: "0", routes: null }))))
+        .status,
+    ).toBe(401);
+    expect(
+      (await models(modelsRequest("GET", "http://local/ai-settings/ladder/models?provider=alpha")))
+        .status,
+    ).toBe(401);
+  });
+
+  it("lists Eligible Models on GET, forwards the request signal, and sets no-store", async () => {
+    const modelsSpy = vi.fn<AiLadderService["models"]>(
+      async () => ({
+        provider: "alpha",
+        models: [
+          { provider: "alpha", model: "alpha-1", capabilities: [], source: "live" as const },
+        ],
+        issues: [],
+        checkedAt: "2025-02-03T04:05:06.000Z",
+      }),
+    );
+    const { models } = createAiSettingsLadderHandlers({
+      service: stubSettingsService({ models: modelsSpy }),
+    });
+
+    const req = modelsRequest(
+      "GET",
+      "http://local/ai-settings/ladder/models?provider=alpha",
+    );
+    const response = await models(req);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toMatchObject({ provider: "alpha" });
+
+    const args = modelsSpy.mock.calls[0]!;
+    expect(args[1]).toBe("alpha");
+    expect(args[2]?.signal).toBe(req.signal);
+  });
+
+  it("answers 400 for missing, empty or duplicate provider query params", async () => {
+    const modelsSpy = vi.fn<AiLadderService["models"]>(
+      async () => ({ provider: "alpha", models: [], issues: [], checkedAt: null }),
+    );
+    const { models } = createAiSettingsLadderHandlers({
+      service: stubSettingsService({ models: modelsSpy }),
+    });
+
+    for (const url of [
+      "http://local/ai-settings/ladder/models",
+      "http://local/ai-settings/ladder/models?provider=",
+      "http://local/ai-settings/ladder/models?provider=alpha&provider=beta",
+    ]) {
+      const response = await models(modelsRequest("GET", url));
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        error: { code: "bad_request", retryable: false },
+      });
+    }
+    expect(modelsSpy).not.toHaveBeenCalled();
+  });
+
+  it("refreshes Eligible Models on POST and passes refresh: true", async () => {
+    const modelsSpy = vi.fn<AiLadderService["models"]>(
+      async () => ({ provider: "alpha", models: [], issues: [], checkedAt: null }),
+    );
+    const { models } = createAiSettingsLadderHandlers({
+      service: stubSettingsService({ models: modelsSpy }),
+    });
+
+    const response = await models(
+      modelsRequest(
+        "POST",
+        "http://local/ai-settings/ladder/models",
+        JSON.stringify({ provider: "alpha" }),
+      ),
+    );
+    expect(response.status).toBe(200);
+    expect(modelsSpy.mock.calls[0]?.[1]).toBe("alpha");
+    expect(modelsSpy.mock.calls[0]?.[2]?.refresh).toBe(true);
+  });
+
+  it("maps unknown provider errors from the service to a 400", async () => {
+    const { models } = createAiSettingsLadderHandlers({
+      service: stubSettingsService({
+        models: async () => {
+          throw new AiSettingsError("invalid_request", "Unknown provider.", 400);
+        },
+      }),
+    });
+
+    const response = await models(
+      modelsRequest("GET", "http://local/ai-settings/ladder/models?provider=zeta"),
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: { code: "bad_request", message: "Unknown provider.", retryable: false },
+    });
+  });
 });

@@ -27,6 +27,14 @@ export interface SelectProps {
   defaultValue?: string;
   /** Called with the newly selected option's `value`. */
   onChange?: (value: string) => void;
+  /** Called when the dropdown listbox opens or closes. */
+  onOpenChange?: (open: boolean) => void;
+  /**
+   * Whether to emit selection events for an unchanged value.
+   * @default true
+   * @remarks Set to `false` to keep the listbox open when async options arrive and the selection is preserved.
+   */
+  allowDuplicateSelectionEvents?: boolean;
   /** Optional accessible label rendered above the trigger. */
   label?: string;
   /** Additional classes merged onto the visible label element. */
@@ -109,11 +117,12 @@ export function Select(props: SelectProps): JSX.Element {
           props.onChange?.(next.value);
         }
       }}
+      onOpenChange={(open) => props.onOpenChange?.(open)}
       placeholder={props.placeholder}
       disabled={props.disabled}
       name={props.name}
       disallowEmptySelection
-      allowDuplicateSelectionEvents
+      allowDuplicateSelectionEvents={props.allowDuplicateSelectionEvents ?? true}
       sameWidth={true}
       gutter={4}
       flip={true}

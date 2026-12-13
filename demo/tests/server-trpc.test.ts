@@ -8,6 +8,7 @@ import {
   CHAT_PROTOCOL_VERSION,
   createSSEParser,
   parseChatEvent,
+  type AiModelOverride,
   type AiSettingsSnapshot,
   type ChatEvent,
   type ChatSessionSummary,
@@ -77,6 +78,92 @@ describe("demo Hono + tRPC v11 full-stack server", () => {
     expect(settings.catalog.length).toBeGreaterThan(0);
     expect("effective" in settings).toBe(true);
   });
+
+  it("edits, applies, and resets the fallback ladder across HTTP, tRPC, and chat without paid credentials", async () => {
+    const app = createApp({});
+
+    const readSettings = async (): Promise<AiSettingsSnapshot> => {
+      const response = await app.request("/api/trpc/aiSettings.get");
+      expect(response.status).toBe(200);
+      return readTrpcData<AiSettingsSnapshot>(response);
+    };
+
+    const sendTurn = async (content: string): Promise<ChatEvent[]> => {
+      const response = await app.request("/api/chat", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [CHAT_PROTOCOL_HEADER]: String(CHAT_PROTOCOL_VERSION),
+        },
+        body: JSON.stringify({ message: { content } }),
+      });
+      expect(response.status).toBe(200);
+      return readChatSseEvents(response);
+    };
+
+    const doneOf = (events: ChatEvent[]): Extract<ChatEvent, { type: "done" }> => {
+      const done = events.find(
+        (event): event is Extract<ChatEvent, { type: "done" }> => event.type === "done",
+      );
+      expect(done).toBeDefined();
+      return done!;
+    };
+
+    const initial = await readSettings();
+    expect(initial.ladderSettings).toBeDefined();
+    const initialLadder = initial.ladderSettings!;
+    expect(initialLadder.deployment.map(route => route.provider)).toEqual(["mock", "mock-backup"]);
+    expect(initialLadder.deployment[0]?.model).toBe("pelen-mock-1");
+    expect(initialLadder.saved).toBeNull();
+    expect(initialLadder.invalid).toBe(false);
+
+    const editedRoutes: AiModelOverride[] = [
+      { provider: "mock", model: "pelen-mock-1" },
+      { provider: "mock-backup", model: "pelen-mock-fast" },
+    ];
+    const saveResponse = await app.request("/api/ai/settings/ladder", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ expectedRevision: initialLadder.revision, routes: editedRoutes }),
+    });
+    expect(saveResponse.status).toBe(200);
+    const saved = (await saveResponse.json()) as AiSettingsSnapshot;
+    expect(saved.ladderSettings?.saved).toEqual(editedRoutes);
+    expect(saved.ladderSettings?.revision).not.toBe(initialLadder.revision);
+    const savedRevision = saved.ladderSettings!.revision;
+
+    const readBack = await readSettings();
+    expect(readBack.ladderSettings?.revision).toBe(savedRevision);
+    expect(readBack.ladderSettings?.saved).toEqual(editedRoutes);
+
+    const fallbackEvents = await sendTurn("demo fallback");
+    expect(fallbackEvents.some(event => event.type === "error")).toBe(false);
+    expect(doneOf(fallbackEvents).route).toEqual({
+      provider: "mock-backup",
+      model: "pelen-mock-fast",
+    });
+
+    const resetResponse = await app.request("/api/trpc/aiSettings.ladder.save", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ expectedRevision: savedRevision, routes: null }),
+    });
+    expect(resetResponse.status).toBe(200);
+    const reset = await readTrpcData<AiSettingsSnapshot>(resetResponse);
+    expect(reset.ladderSettings?.saved).toBeNull();
+    expect(reset.ladderSettings?.revision).not.toBe(savedRevision);
+    const resetRevision = reset.ladderSettings!.revision;
+
+    const restResponse = await app.request("/api/ai/settings");
+    expect(restResponse.status).toBe(200);
+    const rest = (await restResponse.json()) as AiSettingsSnapshot;
+    expect(rest.ladderSettings?.saved).toBeNull();
+    expect(rest.ladderSettings?.revision).toBe(resetRevision);
+
+    const normalEvents = await sendTurn("hello after reset");
+    expect(normalEvents.some(event => event.type === "error")).toBe(false);
+    expect(doneOf(normalEvents).route).toEqual({ provider: "mock", model: "pelen-mock-1" });
+  }, 20_000);
 
   it("serves empty initial session lists via GET /api/trpc/chat.listSessions and GET /api/chat/sessions", async () => {
     const app = createApp({});

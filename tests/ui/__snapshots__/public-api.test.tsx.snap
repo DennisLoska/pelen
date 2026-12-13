@@ -63,6 +63,7 @@ exports[`UI public API > exports the documented component and helper surface 1`]
   "EvalRunLaunchDialog",
   "EvalRunWorkspace",
   "EvalScorerStudio",
+  "FallbackLadderEditor",
   "Field",
   "GpuCard",
   "HardwareCard",

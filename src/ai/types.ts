@@ -82,9 +82,12 @@ export type ModelMatcher = string | RegExp | ((model: string) => boolean);
 export interface Route {
   /** Provider that serves the request. */
   readonly provider: ProviderId;
-  /** Model ID sent to the Provider, without a `provider/` prefix. */
+  /** Model ID sent to the Provider, including any native namespace. */
   readonly model: string;
 }
+
+/** Ordered sequence of Routes for automatic routing, with at most one Route per Provider. */
+export type RouteLadder = readonly Route[];
 
 /**
  * Capabilities a Model is known to support, as listed in the Catalog.
@@ -138,6 +141,68 @@ export interface CatalogModel extends ModelDefinition {
   allowed: boolean;
 }
 
+/** Reason a Provider could not supply its full live inventory. */
+export type ProviderModelDiscoveryIssue =
+  | "unconfigured"
+  | "unsupported"
+  | "unauthorized"
+  | "rate_limited"
+  | "timeout"
+  | "unavailable";
+
+/** Options for {@link RouterLadderSettings.listProviderModels}. */
+export interface ProviderModelDiscoveryOptions {
+  /**
+   * Whether to bypass a fresh cache entry, subject to refresh throttling and backoff.
+   * @default false
+   */
+  refresh?: boolean;
+  /**
+   * Signal that cancels this caller's lookup and returns a Catalog fallback.
+   * @default undefined
+   */
+  signal?: AbortSignal;
+}
+
+/** Eligible Model returned by discovery with its inventory source. */
+export interface DiscoveredCatalogModel extends CatalogModel {
+  /** Origin of the entry in the live inventory, stale cache or fallback Catalog. */
+  source: "live" | "stale" | "catalog";
+}
+
+/** Eligible Models and discovery issues for a deployment Ladder Provider. */
+export interface ProviderModelDiscovery {
+  /** Provider whose Models were requested. */
+  provider: ProviderId;
+  /** Eligible Models ordered by their inventory or Catalog order. */
+  models: readonly DiscoveredCatalogModel[];
+  /** Issues encountered while retrieving the live inventory. */
+  issues: readonly ProviderModelDiscoveryIssue[];
+  /** ISO timestamp of the live inventory check, or null for a Catalog fallback. */
+  checkedAt: string | null;
+}
+
+/** Router operations used to validate and edit a Route Ladder. */
+export interface RouterLadderSettings {
+  /**
+   * Validates a Route Ladder against the deployment Ladder and routing policy.
+   * @param ladder - Route Ladder to validate.
+   * @throws {@link PelenError} with code `"invalid_request"` when the Ladder is invalid.
+   */
+  validateLadder(ladder: RouteLadder): void;
+  /**
+   * Discovers Eligible Models for a Provider on the deployment Ladder.
+   * @param provider - Provider whose Models to list.
+   * @param options - Refresh and cancellation options.
+   * @returns Resolves to the Models and any discovery issues.
+   * @throws {@link PelenError} with code `"invalid_request"` when the Provider is outside the deployment Ladder.
+   */
+  listProviderModels(
+    provider: ProviderId,
+    options?: ProviderModelDiscoveryOptions,
+  ): Promise<ProviderModelDiscovery>;
+}
+
 /** Options for {@link Router.listModels}. */
 export interface CatalogOptions {
   /**
@@ -172,6 +237,11 @@ export interface Catalog {
 
 /** Options for {@link Router.status}. */
 export interface StatusOptions {
+  /**
+   * Route Ladder whose order and selected Models are reflected in the status snapshot.
+   * @default undefined — uses the deployment Ladder and Provider defaults.
+   */
+  ladder?: RouteLadder;
   /**
    * Whether to probe each configured Provider's health through its Transport.
    * @default false
@@ -843,10 +913,15 @@ export interface RouterBuilder {
  * @remarks
  * With neither `provider` nor `model`, the Router walks the Ladder. A `model` of the form
  * `provider/model` selects that Provider; a bare `model` must belong to exactly one Provider on
- * the Ladder (by default Model, declared `models` or Allowlist), otherwise the request fails with
- * `route_unresolved`.
+ * the deployment Ladder (by default Model, declared `models`, Allowlist, or the Model selected in
+ * `ladder`), otherwise the request fails with `route_unresolved`.
  */
 export interface RequestOptions {
+  /**
+   * Ordered Routes for this request, using Providers from the deployment Ladder.
+   * @default undefined — uses the deployment Ladder and Provider defaults.
+   */
+  ladder?: RouteLadder;
   /**
    * Provider to route to.
    * @default undefined — chosen from `model`, or the Ladder when `model` is also unset.
@@ -855,7 +930,7 @@ export interface RequestOptions {
   /**
    * Model to request, optionally prefixed with `provider/`.
    * Editors suggest current Known Model IDs and accept custom models and fine-tunes.
-   * @default undefined — the selected Provider's `defaultModel`.
+   * @default undefined — the selected Provider's Model in `ladder`, or its `defaultModel`.
    */
   model?: ModelId;
   /**
@@ -1206,8 +1281,8 @@ export interface Router {
    * @throws {@link RoutesExhaustedError} Rejects when every Route was skipped or failed with a
    * Fallback-eligible error, or `policy.maxAttempts` was reached.
    * @throws {@link PelenError} Rejects when the request fails without Fallback, with `code`
-   * `"invalid_request"` when `timeoutMs` is not a positive finite number, `"route_unresolved"` when
-   * `provider` is unknown or `model` matches no single Provider, `"auth"` when the Pinned Route's
+   * `"invalid_request"` when `ladder` is invalid or `timeoutMs` is not a positive finite number,
+   * `"route_unresolved"` when `provider` is unknown or `model` matches no single Provider, `"auth"` when the Pinned Route's
    * Provider is not configured, `"aborted"` when `signal` aborts, `"timeout"` when the request
    * Deadline elapses, or the Transport error's `code` when that error is not Fallback-eligible.
    */
@@ -1222,8 +1297,8 @@ export interface Router {
    * @throws {@link RoutesExhaustedError} Rejects when every Route was skipped or failed with a
    * Fallback-eligible error before the first event, or `policy.maxAttempts` was reached.
    * @throws {@link PelenError} Rejects when the stream fails without Fallback, with `code`
-   * `"invalid_request"` when `timeoutMs` is not a positive finite number, `"route_unresolved"` when
-   * `provider` is unknown or `model` matches no single Provider, `"auth"` when the Pinned Route's
+   * `"invalid_request"` when `ladder` is invalid or `timeoutMs` is not a positive finite number,
+   * `"route_unresolved"` when `provider` is unknown or `model` matches no single Provider, `"auth"` when the Pinned Route's
    * Provider is not configured, `"aborted"` when `signal` aborts, `"timeout"` when the request
    * Deadline elapses, or the Transport error's `code` when that error is not Fallback-eligible or
    * the stream breaks after the first event.
@@ -1241,8 +1316,8 @@ export interface Router {
    * Fallback-eligible error, or `policy.maxAttempts` was reached.
    * @throws {@link PelenError} Rejects when the request fails without Fallback, with `code`
    * `"invalid_output"` when the output is not valid JSON or fails `schema.validate`,
-   * `"invalid_request"` when `modes` is empty or contains an unknown mode, `timeoutMs` is not a
-   * positive finite number, or the Transport rejects the request as invalid, `"route_unresolved"`
+   * `"invalid_request"` when `ladder` is invalid, `modes` is empty or contains an unknown mode,
+   * `timeoutMs` is not a positive finite number, or the Transport rejects the request as invalid, `"route_unresolved"`
    * when `provider` is unknown or `model` matches no single Provider, `"auth"` when the Pinned
    * Route's Provider is not configured, `"aborted"` when `signal` aborts, `"timeout"` when the
    * request Deadline elapses, `"unsupported_capability"` when the Route supports none of the
@@ -1259,12 +1334,14 @@ export interface Router {
    * when the listing Deadline elapses.
    */
   listModels(options?: CatalogOptions): Promise<Catalog>;
+  /** Route Ladder validation and Eligible Model discovery, when implemented by the Router. */
+  readonly ladderSettings?: RouterLadderSettings;
   /**
    * Reports configuration, health, Cooldowns, usage and Provider Rate Limits for every Provider.
-   * @param options - Health probing and Deadline.
+   * @param options - Route Ladder, health probing and Deadline.
    * @returns Resolves to the Router status.
    * @throws {@link PelenError} Rejects when the status check fails, with `code` `"invalid_request"`
-   * when `timeoutMs` is not a positive finite number, `"aborted"` when `signal` aborts, or
+   * when `ladder` is invalid or `timeoutMs` is not a positive finite number, `"aborted"` when `signal` aborts, or
    * `"timeout"` when the status Deadline elapses.
    */
   status(options?: StatusOptions): Promise<RouterStatus>;

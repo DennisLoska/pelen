@@ -770,4 +770,31 @@ describe("router.completeObject", () => {
       type: "json_schema",
     });
   });
+
+  it("uses the edited request ladder order and per-provider selected model", async () => {
+    const primary = fakeTransport({ completions: [{ text: '{"answer":1}' }] });
+    const secondary = fakeTransport({ completions: [{ text: '{"answer":2}' }] });
+    const router = createRouter({
+      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
+    });
+
+    const result = await router.completeObject({
+      ...REQUEST,
+      schema: answerSchema(),
+      ladder: [
+        { provider: "secondary", model: "vendor/fast" },
+        { provider: "primary", model: "primary-new" },
+      ],
+    });
+
+    expect(result.mode).toBe("json_schema");
+    expect(result.value).toEqual({ answer: 2 });
+    expect(result.completion.route).toEqual({ provider: "secondary", model: "vendor/fast" });
+    expect(secondary.completionRequests).toHaveLength(1);
+    expect(secondary.completionRequests[0]?.route).toEqual({
+      provider: "secondary",
+      model: "vendor/fast",
+    });
+    expect(primary.completionRequests).toHaveLength(0);
+  });
 });
