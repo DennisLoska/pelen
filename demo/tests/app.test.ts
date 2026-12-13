@@ -15,7 +15,13 @@ describe("demo app", () => {
     const response = await createApp({}).request("/api/health");
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ mode: "mock", providers: [], version: PELEN_VERSION });
+    expect(await response.json()).toEqual({
+      status: "ok",
+      version: PELEN_VERSION,
+      features: ["chat", "sessions", "settings", "system", "eval"],
+      mode: "mock",
+      providers: [],
+    });
   });
 
   it("reports Anthropic live mode without exposing its key", async () => {
@@ -130,7 +136,7 @@ describe("demo app", () => {
     });
     expect(response.status).toBe(413);
     expect(await response.json()).toEqual({
-      error: { code: "bad_request", message: "Request body too large.", retryable: false },
+      error: { code: "bad_request", message: "Request body is too large.", retryable: false },
     });
 
     let cancelled = false;
@@ -157,7 +163,7 @@ describe("demo app", () => {
     const streamedResponse = await app.request(streamedRequest);
     expect(streamedResponse.status).toBe(413);
     expect(await streamedResponse.json()).toEqual({
-      error: { code: "bad_request", message: "Request body too large.", retryable: false },
+      error: { code: "bad_request", message: "Request body is too large.", retryable: false },
     });
     await Promise.resolve();
     expect(cancelled).toBe(true);
@@ -169,6 +175,23 @@ describe("demo app", () => {
     const snapshot = await response.json();
     expect(snapshot).toBeTruthy();
     expect(JSON.stringify(snapshot)).not.toContain("SECRET");
+  });
+});
+
+describe("demo Pelen Server mounting", () => {
+  it("mounts the API through @pelen/kit/server", () => {
+    const source = readFileSync(new URL("../server/app.ts", import.meta.url), "utf8");
+    expect(source).toContain('from "@pelen/kit/server"');
+    expect(source).toContain("createPelenServer(");
+    expect(source).not.toContain("isAllowedOrigin");
+    expect(source).not.toContain("readBoundedBody");
+  });
+
+  it("serves demo assets publicly and 404s unknown assets with the uniform body", async () => {
+    const app = createApp({});
+    const missing = await app.request("/api/demo-assets/nope");
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toEqual({ error: { code: "not_found", message: "Asset not found.", retryable: false } });
   });
 });
 
@@ -395,12 +418,17 @@ describe("demo mutation request validation", () => {
   it.each([
     { url: "http://demo.example.ts.net/api/ai/settings", origin: "https://demo.example.ts.net" },
     { url: "https://demo.example.ts.net/api/ai/settings", origin: "http://demo.example.ts.net" },
-  ])("rejects protocol mismatches ($origin -> $url) with 403", async ({ url, origin }) => {
-    const response = await createApp({}).request(url, {
+  ])("allows scheme changes for proxies ($origin -> $url) unless marked cross-site", async ({ url, origin }) => {
+    const app = createApp({});
+    const headers = { host: "demo.example.ts.net", origin };
+    const response = await app.request(url, { method: "DELETE", headers });
+    expect(response.status).toBe(200);
+
+    const crossSite = await app.request(url, {
       method: "DELETE",
-      headers: { host: "demo.example.ts.net", origin },
+      headers: { ...headers, "sec-fetch-site": "cross-site" },
     });
-    expect(response.status).toBe(403);
+    expect(crossSite.status).toBe(403);
   });
 
   it("rejects trailing slashes, malformed origin/host headers, and mismatched hosts with 403", async () => {
@@ -431,6 +459,11 @@ describe("demo mutation request validation", () => {
       body: "{}",
     });
     expect(response.status).toBe(400);
+  });
+
+  it("rejects cross-site Sec-Fetch-Site on mutations (stricter Origin Guard)", async () => {
+    const res = await createApp({}).request("http://localhost:5173/api/ai/settings", { method: "DELETE", headers: { "sec-fetch-site": "cross-site" } });
+    expect(res.status).toBe(403);
   });
 });
 
