@@ -105,4 +105,21 @@ describe("Runtimes docs matrix", () => {
     expect(doc).not.toContain("the auth error's `hint` names the `--allow-env=` flag");
     for (const flag of ["`--allow-sys`", "`--allow-run --allow-env`", "`--allow-all`"]) expect(doc, flag).toContain(flag);
   });
+
+  it("authorizes Vercel Edge chat requests with a secret read from env", () => {
+    const edge = block("### Vercel Edge");
+    expect(edge).toMatch(/createChatHandler\(\{[^}]*\bauthorize\b/);
+    expect(edge).toContain('readEnv("CHAT_TOKEN")');
+    expect(edge).toContain("anyone who finds the URL can spend your API key");
+  });
+
+  it("binds Node, Bun, and Deno local demos to loopback and notes authorize for public deployments", () => {
+    const node = block("### Node");
+    const bun = block("### Bun");
+    const deno = block("### Deno");
+    expect(node).toContain('.listen(3000, "127.0.0.1")');
+    expect(bun).toMatch(/Bun\.serve\(\{[^}]*hostname:\s*"127\.0\.0\.1"/);
+    expect(deno).toMatch(/Deno\.serve\(\{[^}]*hostname:\s*"127\.0\.0\.1"/);
+    expect(doc).toMatch(/public deployments must pass `authorize` on `createChatHandler`/i);
+  });
 });

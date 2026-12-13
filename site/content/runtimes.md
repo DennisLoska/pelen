@@ -54,7 +54,7 @@ When no key is found, a pinned request (one that names a `provider` or `model`, 
 
 ## Servers
 
-Each server reads `OPENAI_API_KEY` from its Runtime's environment; never hard-code keys.
+Each server reads `OPENAI_API_KEY` from its Runtime's environment; never hard-code keys. The Node, Bun and Deno examples bind `127.0.0.1` for local development; public deployments must pass `authorize` on `createChatHandler`.
 
 ### Node
 
@@ -102,7 +102,7 @@ createServer(async (req, res) => {
     if (!res.headersSent) res.writeHead(500, { connection: "close" }).end();
     else res.destroy();
   }
-}).listen(3000);
+}).listen(3000, "127.0.0.1");
 ```
 
 ### Bun
@@ -114,9 +114,9 @@ import { createChatHandler, memorySessionStore } from "@pelen/kit/chat/server";
 const handleChat = createChatHandler({ router: pelen().use(openai({ defaultModel: "gpt-6-luna" })).build(), store: memorySessionStore() });
 // Bun supplies this global.
 declare const Bun: {
-  serve(options: { port: number; idleTimeout: number; fetch: (req: Request) => Promise<Response> }): void;
+  serve(options: { hostname: string; port: number; idleTimeout: number; fetch: (req: Request) => Promise<Response> }): void;
 };
-Bun.serve({ port: 3000, idleTimeout: 30, fetch: handleChat });
+Bun.serve({ hostname: "127.0.0.1", port: 3000, idleTimeout: 30, fetch: handleChat });
 ```
 
 Bun closes a connection after `idleTimeout` seconds without traffic (default 10), while the chat stream sends a heartbeat every 15 seconds (`createChatHandler`'s `heartbeatMs`, default `15000`), so keep `idleTimeout` above the heartbeat interval or lower `heartbeatMs` below it.
@@ -132,9 +132,9 @@ import { createChatHandler, memorySessionStore } from "@pelen/kit/chat/server";
 const handleChat = createChatHandler({ router: pelen().use(openai({ defaultModel: "gpt-6-luna" })).build(), store: memorySessionStore() });
 // Deno supplies this global.
 declare const Deno: {
-  serve(options: { port: number }, handler: (req: Request) => Promise<Response>): void;
+  serve(options: { hostname: string; port: number }, handler: (req: Request) => Promise<Response>): void;
 };
-Deno.serve({ port: 3000 }, handleChat);
+Deno.serve({ hostname: "127.0.0.1", port: 3000 }, handleChat);
 ```
 
 Run with `deno run --allow-net --allow-env=OPENAI_API_KEY server.ts`. Without env permission, keys read as missing: a pinned request fails with an `auth` error whose `hint` names `--allow-env=OPENAI_API_KEY`, while an unpinned one, such as this handler's default route, fails with `routes_exhausted` and no `hint`. Either way the chat client only sees `{"type":"error","code":"unavailable"}`; pass `onError` to `createChatHandler` to log the cause on the server.
@@ -179,11 +179,21 @@ The session store must outlive a single request: a store created inside `fetch` 
 ### Vercel Edge
 
 ```ts
-import { openai, pelen } from "@pelen/kit/ai";
+import { openai, pelen, readEnv } from "@pelen/kit/ai";
 import { createChatHandler, memorySessionStore } from "@pelen/kit/chat/server";
 
 export const runtime = "edge";
-const handleChat = createChatHandler({ router: pelen().use(openai({ defaultModel: "gpt-6-luna" })).build(), store: memorySessionStore() });
+
+// Without `authorize`, anyone who finds the URL can spend your API key. Minimal shared-secret
+// bearer check (`CHAT_TOKEN`); verify per-user sessions or tokens in real apps.
+const authorize = (req: Request): string | null => {
+  const token = readEnv("CHAT_TOKEN");
+  return token && req.headers.get("authorization") === `Bearer ${token}` ? "chat-client" : null;
+};
+
+const router = pelen().use(openai({ defaultModel: "gpt-6-luna" })).build();
+const handleChat = createChatHandler({ router, store: memorySessionStore<string>(), authorize });
+
 export const POST = (request: Request) => handleChat(request);
 ```
 
