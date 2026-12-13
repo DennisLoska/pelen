@@ -21,6 +21,28 @@ export function chatRequestInit() {
   };
 }
 
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isOptionalFiniteNumber(value) {
+  return value === undefined || (typeof value === "number" && Number.isFinite(value));
+}
+
+// Keep the done payload checks in sync with src/chat/protocol.ts.
+function isDonePayload({ finishReason, route, usage }) {
+  return (
+    (finishReason === "stop" || finishReason === "length" || finishReason === "tool_limit") &&
+    (route === undefined ||
+      (isRecord(route) && typeof route.provider === "string" && typeof route.model === "string")) &&
+    (usage === undefined ||
+      (isRecord(usage) &&
+        isOptionalFiniteNumber(usage.inputTokens) &&
+        isOptionalFiniteNumber(usage.outputTokens) &&
+        isOptionalFiniteNumber(usage.totalTokens)))
+  );
+}
+
 /** Asserts a chat SSE response completes with the smoke text and never leaks the canary key. */
 export async function assertChatResponse(response, label) {
   const body = await response.text();
@@ -32,8 +54,8 @@ export async function assertChatResponse(response, label) {
   if (contentType !== "text/event-stream") throw new Error(`${failure} (expected text/event-stream content-type)`);
 
   let deltaText = "";
-  let done = false;
-  for (const frame of body.replaceAll("\r\n", "\n").split("\n\n")) {
+  let sawDone = false;
+  for (const frame of body.replaceAll(/\r\n?/g, "\n").split("\n\n")) {
     const data = frame.split("\n")
       .filter((line) => line.startsWith("data:"))
       .map((line) => line.slice(5).replace(/^ /, ""))
@@ -46,11 +68,17 @@ export async function assertChatResponse(response, label) {
     } catch {
       throw new Error(`${failure} (invalid SSE data)`);
     }
-    if (event?.type === "error") throw new Error(`${failure} (error event)`);
+    if (event?.type === "error" || event?.type === "aborted") {
+      throw new Error(`${failure} (${event.type} event)`);
+    }
+    if (sawDone) throw new Error(`${failure} (data event after done)`);
     if (event?.type === "delta" && typeof event.text === "string") deltaText += event.text;
-    if (event?.type === "done") done = true;
+    if (event?.type === "done") {
+      if (!isDonePayload(event)) throw new Error(`${failure} (invalid done event)`);
+      sawDone = true;
+    }
   }
 
   if (deltaText !== SMOKE_TEXT) throw new Error(`${failure} (unexpected delta text)`);
-  if (!done) throw new Error(`${failure} (missing done event)`);
+  if (!sawDone) throw new Error(`${failure} (missing done event)`);
 }

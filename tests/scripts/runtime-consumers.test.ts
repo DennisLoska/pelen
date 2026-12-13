@@ -37,13 +37,31 @@ afterEach(() => {
 describe("assertChatResponse", () => {
   const delta = `data: ${JSON.stringify({ type: "delta", text: SMOKE_TEXT })}\n\n`;
   const done = 'data: {"type":"done","finishReason":"stop"}\n\n';
+  const session = 'data: {"type":"session","sessionId":"s1","messageId":"m1"}\n\n';
   const error = 'data: {"type":"error","code":"internal","message":"failed"}\n\n';
+  const aborted = 'data: {"type":"aborted"}\n\n';
   const eventStream = (body: string) => new Response(body, {
     headers: { "content-type": "text/event-stream" },
   });
 
   it("accepts a delta followed by done", async () => {
     await expect(assertChatResponse(eventStream(delta + done), "test")).resolves.toBeUndefined();
+  });
+
+  it("accepts a session and smoke delta followed by done", async () => {
+    await expect(assertChatResponse(eventStream(session + delta + done), "test")).resolves.toBeUndefined();
+  });
+
+  it.each(["length", "tool_limit"])("accepts a done event with finish reason %s and metadata", async (finishReason) => {
+    const payload = {
+      type: "done",
+      finishReason,
+      route: { provider: "openai", model: "test-model" },
+      usage: { outputTokens: 2 },
+    };
+    const body = `${delta}data: ${JSON.stringify(payload)}\n\n`;
+
+    await expect(assertChatResponse(eventStream(body), "test")).resolves.toBeUndefined();
   });
 
   it("joins delta text across CRLF frames and accepts a case-insensitive content type", async () => {
@@ -79,6 +97,38 @@ describe("assertChatResponse", () => {
     { suffix: "after done", body: delta + done + error },
   ])("rejects an error event $suffix", async ({ body }) => {
     await expect(assertChatResponse(eventStream(body), "test")).rejects.toThrow(/error event/);
+  });
+
+  it.each([
+    { suffix: "without done", body: delta + aborted },
+    { suffix: "before done", body: delta + aborted + done },
+    { suffix: "after done", body: delta + done + aborted },
+  ])("rejects an aborted event $suffix", async ({ body }) => {
+    await expect(assertChatResponse(eventStream(body), "test")).rejects.toThrow(/aborted event/);
+  });
+
+  it.each([
+    { name: "the smoke delta", body: done + delta },
+    { name: "a second done", body: delta + done + done },
+    { name: "an empty delta", body: delta + done + 'data: {"type":"delta","text":""}\n\n' },
+    { name: "a session event", body: delta + done + session },
+    { name: "a session event after a CR-delimited comment", body: delta + done + ": keep-alive\r" + session.replaceAll("\n", "\r") },
+  ])("rejects $name after done", async ({ body }) => {
+    await expect(assertChatResponse(eventStream(body), "test")).rejects.toThrow(/after done/);
+  });
+
+  it.each([
+    { name: "no finish reason", data: '{"type":"done"}' },
+    { name: "an unknown finish reason", data: '{"type":"done","finishReason":"error"}' },
+    { name: "a non-string finish reason", data: '{"type":"done","finishReason":1}' },
+    { name: "an incomplete route", data: '{"type":"done","finishReason":"stop","route":{"provider":"openai"}}' },
+    { name: "an array for usage", data: '{"type":"done","finishReason":"stop","usage":[]}' },
+    { name: "non-numeric usage", data: '{"type":"done","finishReason":"stop","usage":{"inputTokens":"1"}}' },
+    { name: "non-finite usage", data: '{"type":"done","finishReason":"stop","usage":{"outputTokens":1e309}}' },
+    { name: "null token usage", data: '{"type":"done","finishReason":"stop","usage":{"totalTokens":null}}' },
+  ])("rejects a done event with $name", async ({ data }) => {
+    await expect(assertChatResponse(eventStream(`${delta}data: ${data}\n\n`), "test"))
+      .rejects.toThrow(/invalid done event/);
   });
 
   it("rejects a stream missing done", async () => {
