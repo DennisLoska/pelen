@@ -146,7 +146,7 @@ const RPC_CLIENT_FORBIDDEN_REL = unionPattern(
   HOST_IMPORT_GUARD.relative,
 );
 // dist/server (Pelen Server) is runtime-agnostic: leaf modules only, never an area barrel, rpc or ui.
-const SERVER_FORBIDDEN_REL = /^(?:(?:ai|chat|system|eval)(?:\/server)?\/index\.js|rpc\/.*|ui\/.*)$/;
+const SERVER_FORBIDDEN_REL = /^(?:(?:.*\/)?server\/index\.js|(?:ai|chat|system|eval)\/index\.js|rpc\/.*|ui\/.*)$/;
 
 function extractModuleSpecifierEntries(fileName, content) {
   const source = ts.createSourceFile(fileName, content, ts.ScriptTarget.Latest, true);
