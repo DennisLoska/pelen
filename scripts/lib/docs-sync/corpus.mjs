@@ -1,6 +1,6 @@
 // @ts-check
 import { groupedHomeSymbols, loadApiModel, typesEntries } from "../api-model.mjs";
-import { renderApiReferenceMarkdown } from "../api-reference.mjs";
+import { isBlockProse, renderApiReferenceMarkdown } from "../api-reference.mjs";
 import { DocsConfigError } from "./errors.mjs";
 import { markedFenceKeys, scanFences } from "./fences.mjs";
 import { matchesAnyGlob } from "./glob.mjs";
@@ -167,7 +167,7 @@ function isExcludedLocation(loc, exclude) {
 function memberBlocksLineCount(member) {
   const { doc } = member;
   let count = 0;
-  if (doc.remarks && /\n\s*\n|^ {0,3}(`{3,}|~{3,})/m.test(doc.remarks.trim())) {
+  if (doc.remarks && isBlockProse(doc.remarks)) {
     count += 2;
     count += 1 + doc.remarks.trim().split("\n").length;
   }

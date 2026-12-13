@@ -392,8 +392,9 @@ function memberBlocks(member) {
 /**
  * Prose that needs its own block: several paragraphs, fenced code, lists, GFM tables, or blockquotes.
  * @param {string} text
+ * @returns {boolean}
  */
-function isBlockProse(text) {
+export function isBlockProse(text) {
   return /\n\s*\n|^ {0,3}(?:`{3,}|~{3,}|[-*+]\s+|\d+\.\s+|\||>)/m.test(text.trim());
 }
 
