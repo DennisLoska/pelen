@@ -72,7 +72,7 @@ void judgeScorer;
 - Keep production defaults: configure `policy`, `timeoutMs` and ladder order exactly as in your app so tests exercise the real behaviour.
 - Await router calls sequentially when asserting with `expectRoutes`; overlapping calls are detected and refused. Drain streams (`collectStream`) before asserting. For concurrency tests assert on `provider.calls` or `RoutesExhaustedError.attempts`.
 - Call `t.verify()` at the end of each test so unconsumed outcomes and misused scripts fail loudly.
-- Share one `testClock()` between `createTestRouter`, `testSessionStore({ now })` and `createSystemSampler({ now })` when a test spans several seams.
+- Share one `testClock()` between `createTestRouter`, `testSessionStore({ now })` and `createSystemSampler({ probe, now })` when a test spans several seams.
 - Test timeouts with `fail.timeout()` (instant) or `fail.hang()` plus a small provider `timeoutMs`; the Test Clock does not drive deadlines.
 - `runChatTurn` caches the handler per options object: reuse the same object across turns of one conversation and never mutate it after the first call (pass a new object instead). With an aborted `signal` it waits one macrotask so the server-side turn settles before `verify()`.
 - `scriptedJudge` parses Script Outcome text like the router (JSON extraction, then `schema.validate`), maps an aborted signal to `aborted` and `request.timeoutMs` (real time) to `timeout`.
