@@ -31,6 +31,12 @@ function renderEntry(packageName: string, slug: string) {
 }
 
 describe("API reference runtime support", () => {
+  it("labels the SolidJS UI for browsers without server or edge claims", () => {
+    const markdown = renderEntry("@pelen/kit", "ui");
+    expect(markdown).toContain("**Runtimes:** Browser (SolidJS)\n\n> Generated");
+    expect(markdown).not.toContain("**Edge bundle:**");
+  });
+
   it("labels web entries with supported hosts and edge bundle coverage", () => {
     const markdown = renderEntry("@pelen/kit", "ai");
     expect(markdown).toContain("**Runtimes:** Node, Bun, Deno\n\n**Edge bundle:**");

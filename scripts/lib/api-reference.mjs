@@ -64,7 +64,9 @@ export function renderApiReferenceMarkdown(model, slug) {
   const blocks = [`# \`${entry.specifier}\` API reference`];
   if (entry.summary) blocks.push(escapeProse(entry.summary));
   const manifestEntry = ENTRY_POINTS.find((item) => publicSpecifier(item) === entry.specifier);
-  if (manifestEntry) {
+  if (manifestEntry?.srcDir === "ui") {
+    blocks.push("**Runtimes:** Browser (SolidJS)");
+  } else if (manifestEntry) {
     blocks.push("**Runtimes:** Node, Bun, Deno");
     if (manifestEntry.runtime === "web") {
       blocks.push("**Edge bundle:** See the [Runtime guide](https://pelen.dev/runtimes) for verification coverage.");
