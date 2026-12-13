@@ -216,6 +216,46 @@ describe("extraction hardening", () => {
     expect(extractModuleSpecifiers(source)).toEqual(["node:fs"]);
   });
 
+  it.each([
+    ["block comment marker in a regex", 'const re = /[/*]/;\nimport("node:fs");\n/* end */', "node:fs"],
+    ["line comment marker in a regex", 'const re = /[//]/; import("node:os");', "node:os"],
+    ["quote in a regex", 'const q = /"/;\nconst s = "/*";\nimport("node:path");\n/* end */', "node:path"],
+    ["regex and string on one line", 'const q = /"/; const s = "/*";\nimport("node:path");\n/* end */', "node:path"],
+    ["nested template", 'const t = `a ${`/*`} b`;\nimport("node:fs");\n/* end */', "node:fs"],
+    ["chained division", 'const x = a / b / c; /* comment */ import("node:crypto");', "node:crypto"],
+    ["regex after return", 'return /[/]/; import("node:fs"); /* end */', "node:fs"],
+  ])("keeps a live import after %s", (_name, source, specifier) => {
+    expect(extractModuleSpecifiers(source)).toEqual([specifier]);
+  });
+
+  it("keeps a line-anchored re-export after a regex", () => {
+    const source = 'const test = () => /[/*]/;\nexport * from "node:fs";\n/* end */';
+    expect(extractModuleSpecifiers(source)).toEqual(["node:fs"]);
+  });
+
+  it("preserves line breaks in comments before re-exports", () => {
+    const source = 'const n = 1; /* start\nend */ export * from "node:fs";';
+    expect(extractModuleSpecifiers(source)).toEqual(["node:fs"]);
+  });
+
+  it("strips comments inside template expressions while preserving nested literals and imports", () => {
+    const source = [
+      'const t = `a ${{ key: `nested ${/[/*]/.test("}")}` }.key} b ${',
+      '  /* } import("node:os") */ import("node:fs") // } import("node:path")',
+      '}`;',
+      'export * from "node:crypto";',
+    ].join("\n");
+    expect(extractModuleSpecifiers(source)).toEqual(["node:crypto", "node:fs"]);
+  });
+
+  it("distinguishes division before a comment from a regex following division", () => {
+    const source = [
+      'const x = n++ / 2; /* import("node:path") */',
+      'const y = f() / /[//]/.test(s); import("node:fs");',
+    ].join("\n");
+    expect(extractModuleSpecifiers(source)).toEqual(["node:fs"]);
+  });
+
   it("ignores closing braces inside comments within import/export braces", () => {
     const source = [
       'import { a /* } */, b } from "./a.js";',

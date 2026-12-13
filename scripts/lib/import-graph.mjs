@@ -10,18 +10,72 @@
 
 /* global URL -- Web-standard global in Node, Bun and Deno */
 
-// Only comments are captured. Match quoted literals whole to preserve their
-// contents, and skip escapes outside quotes (such as an escaped regex slash).
-const COMMENTS_AND_LITERALS = new RegExp(
-  [
-    String.raw`(\/\*[\s\S]*?\*\/|\/\/[^\r\n\u2028\u2029]*)`,
-    String.raw`"(?:\\(?:\r\n|[\s\S])|[^"\\\r\n\u2028\u2029])*"`,
-    String.raw`'(?:\\(?:\r\n|[\s\S])|[^'\\\r\n\u2028\u2029])*'`,
-    String.raw`\x60(?:\\[\s\S]|[^\x60\\])*\x60`,
-    String.raw`\\[\s\S]`,
-  ].join("|"),
-  "g",
-);
+const BEFORE_EXPRESSION = /^(?:return|case|throw|typeof|void|delete|in|instanceof|of|await|yield|new|else|do|default)$/;
+
+/**
+ * Blank comments while keeping line starts and literal specifiers intact.
+ * @param {string} source
+ */
+function stripComments(source) {
+  // Read one code token at a time. Literal contents are scanned separately.
+  const token = /\s+|\/\/.*|\/\*[\s\S]*?\*\/|[$\p{ID_Continue}\u200c\u200d]+|\+\+|--|./uy;
+  const interpolations = [];
+  let depth = 0;
+  let delimiter = "";
+  let inClass = false;
+  let canStartRegex = true;
+  let afterDot = false;
+  let code = "";
+  let copied = 0;
+  let i = 0;
+  while (i < source.length) {
+    if (delimiter) {
+      const ch = source[i++];
+      if (ch === "\\") {
+        i++;
+      } else if (delimiter === "`" && ch === "$" && source[i] === "{") {
+        i++;
+        interpolations.push(depth);
+        delimiter = "";
+        canStartRegex = true;
+      } else if (delimiter === "/" && ch === "[") {
+        inClass = true;
+      } else if (inClass && ch === "]") {
+        inClass = false;
+      } else if (!inClass && ch === delimiter) {
+        delimiter = "";
+        canStartRegex = false;
+      }
+      continue;
+    }
+
+    token.lastIndex = i;
+    const [text] = token.exec(source);
+    i = token.lastIndex;
+    if (/^\s/.test(text)) continue;
+    if (text.startsWith("//") || text.startsWith("/*")) {
+      code += source.slice(copied, i - text.length) + text.replace(/./g, " ");
+      copied = i;
+      continue;
+    }
+
+    if (text === "}" && interpolations.at(-1) === depth) {
+      interpolations.pop();
+      delimiter = "`";
+    } else if (text === "'" || text === '"' || text === "`" || (text === "/" && canStartRegex)) {
+      delimiter = text;
+    } else {
+      if (text === "{") depth++;
+      if (text === "}") depth--;
+      // A slash after an operand or postfix ++/-- is division. A keyword
+      // used as a property name (e.g. obj.of) is also an operand.
+      canStartRegex = "([{,;:?=!&|^~+-*/%<>".includes(text) || (!afterDot && BEFORE_EXPRESSION.test(text));
+    }
+    afterDot = text === ".";
+  }
+  return code + source.slice(copied);
+}
+
 const BRACES = String.raw`\{[^}]*\}`;
 const STATIC_FROM = new RegExp(
   String.raw`^[^\S\r\n\u2028\u2029]*(?:import|export)\s+(?:type\s+)?(?:\*(?:\s+as\s+[\w$]+)?|${BRACES}|[\w$]+(?:\s*,\s*(?:${BRACES}|\*\s+as\s+[\w$]+))?)\s*from\s*["']([^"'\n]+)["']`,
@@ -46,10 +100,7 @@ const DTS_EXTENSIONS = [
  * @returns {string[]}
  */
 export function extractModuleSpecifiers(source) {
-  // Keep the newlines and a separating space between tokens around comments.
-  const code = source.replace(COMMENTS_AND_LITERALS, (token, comment) =>
-    comment === undefined ? token : comment.replace(/[^\r\n\u2028\u2029]+/g, " "),
-  );
+  const code = stripComments(source);
   const found = [];
   for (const match of code.matchAll(STATIC_FROM)) found.push(match[1]);
   for (const match of code.matchAll(SIDE_EFFECT)) found.push(match[1]);
