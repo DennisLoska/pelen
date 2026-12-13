@@ -427,4 +427,100 @@ describe("custom display parts persistence", () => {
     expect(reloaded).toHaveLength(1);
     expect(reloaded[0]?.parts).toEqual(parts);
   });
+
+  it("preserves consecutive assistant rows after a displayParts snapshot while collapsing tool-grouped rows", () => {
+    const plainFollowUp = storedToUiMessages([
+      {
+        id: "a1",
+        role: "assistant",
+        content: "",
+        createdAt: 1,
+        displayParts: [zero],
+      },
+      {
+        id: "a2",
+        role: "assistant",
+        content: "Second",
+        createdAt: 2,
+        toolCalls: [{ id: "tc-plain", name: "lookup", args: {} }],
+      },
+      { id: "t-plain", role: "tool", content: "found", createdAt: 3, toolCallId: "tc-plain" },
+      { id: "a3", role: "assistant", content: "Done", createdAt: 4 },
+    ]);
+
+    expect(plainFollowUp).toEqual([
+      {
+        id: "a1",
+        role: "assistant",
+        parts: [zero],
+        status: "done",
+        createdAt: 1,
+      },
+      {
+        id: "a2",
+        role: "assistant",
+        parts: [
+          { type: "text", text: "Second" },
+          {
+            type: "tool",
+            id: "tc-plain",
+            name: "lookup",
+            args: {},
+            status: "done",
+            summary: "found",
+          },
+          { type: "text", text: "Done" },
+        ],
+        status: "done",
+        createdAt: 2,
+      },
+    ]);
+
+    const snapshotFollowUp = storedToUiMessages([
+      {
+        id: "s1",
+        role: "assistant",
+        content: "",
+        createdAt: 10,
+        displayParts: [card(10)],
+      },
+      {
+        id: "s2",
+        role: "assistant",
+        content: "Before",
+        createdAt: 11,
+        toolCalls: [{ id: "tc-snap", name: "work", args: {} }],
+        displayParts: [
+          { type: "text", text: "Before" },
+          finished,
+          { type: "tool", id: "tc-snap", name: "work", args: {}, status: "done", summary: "ok" },
+          { type: "text", text: "After" },
+        ],
+      },
+      { id: "t-snap", role: "tool", content: "model result", createdAt: 12, toolCallId: "tc-snap" },
+      { id: "s3", role: "assistant", content: "After", createdAt: 13 },
+    ]);
+
+    expect(snapshotFollowUp).toEqual([
+      {
+        id: "s1",
+        role: "assistant",
+        parts: [card(10)],
+        status: "done",
+        createdAt: 10,
+      },
+      {
+        id: "s2",
+        role: "assistant",
+        parts: [
+          { type: "text", text: "Before" },
+          finished,
+          { type: "tool", id: "tc-snap", name: "work", args: {}, status: "done", summary: "ok" },
+          { type: "text", text: "After" },
+        ],
+        status: "done",
+        createdAt: 11,
+      },
+    ]);
+  });
 });

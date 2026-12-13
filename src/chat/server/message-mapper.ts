@@ -314,7 +314,11 @@ export function storedToUiMessages(messages: readonly StoredChatMessage[]): UiMe
         createdAt: message.createdAt,
       });
     } else if (message.role === "assistant") {
-      if (currentAssistant === null || (lastRole !== "tool" && !snapshotOwned.has(currentAssistant))) {
+      if (currentAssistant !== null && lastRole === "tool") {
+        if (!snapshotOwned.has(currentAssistant)) {
+          appendAssistantParts(currentAssistant.parts, message);
+        }
+      } else {
         const snapshot = sanitizeDisplayParts(ownData(message, "displayParts"));
         const parts = snapshot ?? [];
         if (snapshot === null) {
@@ -332,8 +336,6 @@ export function storedToUiMessages(messages: readonly StoredChatMessage[]): UiMe
         }
         result.push(uiMessage);
         currentAssistant = uiMessage;
-      } else if (!snapshotOwned.has(currentAssistant)) {
-        appendAssistantParts(currentAssistant.parts, message);
       }
     } else if (message.role === "tool") {
       if (currentAssistant === null || !snapshotOwned.has(currentAssistant)) {
