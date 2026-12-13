@@ -141,6 +141,68 @@ export interface CatalogModel extends ModelDefinition {
   allowed: boolean;
 }
 
+/** Reason a Provider could not supply its full live inventory. */
+export type ProviderModelDiscoveryIssue =
+  | "unconfigured"
+  | "unsupported"
+  | "unauthorized"
+  | "rate_limited"
+  | "timeout"
+  | "unavailable";
+
+/** Options for {@link RouterLadderSettings.listProviderModels}. */
+export interface ProviderModelDiscoveryOptions {
+  /**
+   * Whether to bypass a fresh cache entry, subject to refresh throttling and backoff.
+   * @default false
+   */
+  refresh?: boolean;
+  /**
+   * Signal that cancels this caller's lookup and returns a Catalog fallback.
+   * @default undefined
+   */
+  signal?: AbortSignal;
+}
+
+/** Eligible Model returned by discovery with its inventory source. */
+export interface DiscoveredCatalogModel extends CatalogModel {
+  /** Origin of the entry in the live inventory, stale cache or fallback Catalog. */
+  source: "live" | "stale" | "catalog";
+}
+
+/** Eligible Models and discovery issues for a deployment Ladder Provider. */
+export interface ProviderModelDiscovery {
+  /** Provider whose Models were requested. */
+  provider: ProviderId;
+  /** Eligible Models ordered by their inventory or Catalog order. */
+  models: readonly DiscoveredCatalogModel[];
+  /** Issues encountered while retrieving the live inventory. */
+  issues: readonly ProviderModelDiscoveryIssue[];
+  /** ISO timestamp of the live inventory check, or null for a Catalog fallback. */
+  checkedAt: string | null;
+}
+
+/** Router operations used to validate and edit a Route Ladder. */
+export interface RouterLadderSettings {
+  /**
+   * Validates a Route Ladder against the deployment Ladder and routing policy.
+   * @param ladder - Route Ladder to validate.
+   * @throws {@link PelenError} with code `"invalid_request"` when the Ladder is invalid.
+   */
+  validateLadder(ladder: RouteLadder): void;
+  /**
+   * Discovers Eligible Models for a Provider on the deployment Ladder.
+   * @param provider - Provider whose Models to list.
+   * @param options - Refresh and cancellation options.
+   * @returns Resolves to the Models and any discovery issues.
+   * @throws {@link PelenError} with code `"invalid_request"` when the Provider is outside the deployment Ladder.
+   */
+  listProviderModels(
+    provider: ProviderId,
+    options?: ProviderModelDiscoveryOptions,
+  ): Promise<ProviderModelDiscovery>;
+}
+
 /** Options for {@link Router.listModels}. */
 export interface CatalogOptions {
   /**
@@ -1272,6 +1334,8 @@ export interface Router {
    * when the listing Deadline elapses.
    */
   listModels(options?: CatalogOptions): Promise<Catalog>;
+  /** Route Ladder validation and Eligible Model discovery, when implemented by the Router. */
+  readonly ladderSettings?: RouterLadderSettings;
   /**
    * Reports configuration, health, Cooldowns, usage and Provider Rate Limits for every Provider.
    * @param options - Route Ladder, health probing and Deadline.

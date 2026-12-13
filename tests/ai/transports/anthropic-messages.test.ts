@@ -1641,3 +1641,187 @@ describe("AnthropicMessagesTransport edge cases and abort paths", () => {
     expect((listNet as PelenError).code).toBe("provider_unavailable");
   });
 });
+
+describe("AnthropicMessagesTransport.listModels pagination", () => {
+  it("follows has_more cursors with an encoded after_id and preserves metadata and auth headers", async () => {
+    const recording = createRecordingFetch([
+      {
+        json: {
+          data: [{ id: "claude-sonnet-5-5", type: "model", display_name: "Claude Sonnet 5.5" }],
+          has_more: true,
+          last_id: "page two/id",
+        },
+      },
+      {
+        json: {
+          data: [{ id: "claude-haiku-5-5", type: "model", display_name: "Claude Haiku 5.5" }],
+          has_more: false,
+        },
+      },
+    ]);
+    const transport = new AnthropicMessagesTransport({
+      apiKey: API_KEY,
+      baseURL: BASE_URL,
+      anthropicVersion: "2024-11-01",
+      models: [
+        {
+          id: "claude-sonnet-5-5",
+          name: "Configured Sonnet",
+          capabilities: { tools: true },
+        },
+      ],
+      fetch: recording.fetch,
+    });
+
+    const models = await transport.listModels({ signal: new AbortController().signal });
+
+    expect(recording.requests).toHaveLength(2);
+    const first = requestAt(recording.requests, 0);
+    expect(first.method).toBe("GET");
+    expect(pathOf(first)).toBe("/v1/models");
+    expect(first.headers["x-api-key"]).toBe(API_KEY);
+    expect(first.headers["anthropic-version"]).toBe("2024-11-01");
+    expect(new URL(first.url).searchParams.get("after_id")).toBeNull();
+
+    const second = requestAt(recording.requests, 1);
+    expect(second.method).toBe("GET");
+    expect(pathOf(second)).toBe("/v1/models");
+    expect(new URL(second.url).searchParams.get("after_id")).toBe("page two/id");
+    expect(second.url).not.toContain("page two/id");
+    expect(second.headers["x-api-key"]).toBe(API_KEY);
+    expect(second.headers["anthropic-version"]).toBe("2024-11-01");
+
+    expect(models).toEqual([
+      {
+        id: "claude-sonnet-5-5",
+        name: "Configured Sonnet",
+        protocol: "anthropic-messages",
+        capabilities: { tools: true },
+      },
+      { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", protocol: "anthropic-messages" },
+    ]);
+    expect(recording.requests.every((request) => pathOf(request) !== "/v1/messages")).toBe(true);
+    recording.assertExhausted();
+  });
+
+  it("caps cursor pagination at 10 pages", async () => {
+    const recording = createRecordingFetch(
+      Array.from({ length: 10 }, (_, index) => ({
+        json: {
+          data: [{ id: `claude-page-${index}`, type: "model" }],
+          has_more: true,
+          last_id: `cursor-${index}`,
+        },
+      })),
+    );
+    const transport = new AnthropicMessagesTransport({
+      apiKey: API_KEY,
+      baseURL: BASE_URL,
+      fetch: recording.fetch,
+    });
+
+    const models = await transport.listModels({ signal: new AbortController().signal });
+
+    expect(recording.requests).toHaveLength(10);
+    expect(models).toHaveLength(10);
+    expect(models.map((model) => model.id)).toEqual(
+      Array.from({ length: 10 }, (_, index) => `claude-page-${index}`),
+    );
+    recording.assertExhausted();
+  });
+
+  it("caps cursor pagination at 1,000 items", async () => {
+    const page = (pageIndex: number): SyntheticResponse => ({
+      json: {
+        data: Array.from({ length: 250 }, (_, itemIndex) => ({
+          id: `claude-${pageIndex}-${itemIndex}`,
+          type: "model",
+        })),
+        has_more: true,
+        last_id: `cursor-${pageIndex}`,
+      },
+    });
+    const recording = createRecordingFetch([page(0), page(1), page(2), page(3)]);
+    const transport = new AnthropicMessagesTransport({
+      apiKey: API_KEY,
+      baseURL: BASE_URL,
+      fetch: recording.fetch,
+    });
+
+    const models = await transport.listModels({ signal: new AbortController().signal });
+
+    expect(recording.requests).toHaveLength(4);
+    expect(models).toHaveLength(1_000);
+    expect(models[0]?.id).toBe("claude-0-0");
+    expect(models[999]?.id).toBe("claude-3-249");
+    recording.assertExhausted();
+  });
+
+  it.each([
+    { label: "missing data", response: { json: { has_more: false } } as SyntheticResponse },
+    { label: "non-array data", response: { json: { data: "not-an-array" } } as SyntheticResponse },
+    { label: "object data", response: { json: { data: { items: [] } } } as SyntheticResponse },
+  ])("rejects a malformed $label envelope with a sanitized PelenError", async ({ response }) => {
+    const { transport, recording } = setup([response]);
+
+    const error = await transport
+      .listModels({ signal: new AbortController().signal })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(PelenError);
+    expect((error as PelenError).code).toBe("invalid_output");
+    expect((error as PelenError).route).toBeUndefined();
+    const serialized = [
+      (error as PelenError).message,
+      String(error),
+      JSON.stringify(error),
+      (error as PelenError).stack ?? "",
+    ].join("\n");
+    expect(serialized).not.toContain(API_KEY);
+    expect(recording.requests).toHaveLength(1);
+    recording.assertExhausted();
+  });
+
+  it("rejects has_more without a cursor instead of retrying unbounded", async () => {
+    const { transport, recording } = setup([
+      { json: { data: [{ id: "claude-sonnet-5-5", type: "model" }], has_more: true } },
+    ]);
+
+    const error = await transport
+      .listModels({ signal: new AbortController().signal })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(PelenError);
+    expect((error as PelenError).code).toBe("invalid_output");
+    expect(recording.requests).toHaveLength(1);
+    recording.assertExhausted();
+  });
+
+  it("rejects a repeated cursor instead of looping", async () => {
+    const { transport, recording } = setup([
+      {
+        json: {
+          data: [{ id: "claude-sonnet-5-5", type: "model" }],
+          has_more: true,
+          last_id: "same-cursor",
+        },
+      },
+      {
+        json: {
+          data: [{ id: "claude-haiku-5-5", type: "model" }],
+          has_more: true,
+          last_id: "same-cursor",
+        },
+      },
+    ]);
+
+    const error = await transport
+      .listModels({ signal: new AbortController().signal })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(PelenError);
+    expect((error as PelenError).code).toBe("invalid_output");
+    expect(recording.requests).toHaveLength(2);
+    recording.assertExhausted();
+  });
+});

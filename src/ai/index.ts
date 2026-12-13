@@ -1,6 +1,6 @@
 /**
  * Quota-aware LLM Router with Providers, Fallback Ladders, Cooldowns, Usage Ledgers and Budget
- * Policies, plus Defined Tools, Prompt Templates, Guardrails and Agent Definitions.
+ * Policies, plus Eligible Model discovery, Defined Tools, Prompt Templates, Guardrails and Agent Definitions.
  *
  * @remarks Server-only. The only runtime dependency is `openai`; persistence sits behind
  * {@link CooldownStore} and {@link UsageLedger}.

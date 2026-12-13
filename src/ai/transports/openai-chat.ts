@@ -985,11 +985,18 @@ export class OpenAIChatTransport implements Transport {
     }
 
     try {
-      const page = await this.client.models.list({ signal: options.signal });
-      const items = Array.isArray(page.data) ? page.data : [];
+      // The SDK's paginated model helper defaults missing data to an empty list.
+      const payload = await this.client.get<unknown>("/models", { signal: options.signal });
+      if (typeof payload !== "object" || payload === null || !("data" in payload) ||
+          !Array.isArray(payload.data)) {
+        throw new PelenError("invalid_output");
+      }
+
+      const items: readonly unknown[] = payload.data;
       const models: ModelDefinition[] = [];
       for (const item of items) {
-        if (typeof item.id !== "string" || item.id.length === 0) {
+        if (typeof item !== "object" || item === null || !("id" in item) ||
+            typeof item.id !== "string" || item.id.length === 0) {
           continue;
         }
         const configured = this.modelsById.get(item.id);
@@ -1004,6 +1011,7 @@ export class OpenAIChatTransport implements Transport {
       }
       return models;
     } catch (error) {
+      if (error instanceof SyntaxError) throw new PelenError("invalid_output");
       throw mapTransportError(error, undefined, options.signal, this.providerKind);
     }
   }
