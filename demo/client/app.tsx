@@ -119,7 +119,7 @@ function Layout(props: ParentProps) {
           variant="drawer"
           chat={context.chat}
           composer={context.composer}
-          onSend={context.onSend}
+          onSend={context.onPanelSend}
           suggestions={[
             DEMO_PROPOSAL_PROMPT,
             "Show me a code example and generated media asset",

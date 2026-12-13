@@ -153,29 +153,45 @@ function Workspace() {
 | `renderMedia` | Renders sanitized image groups or single video and audio segments. Return `null` or `undefined` to use the built-in media view. |
 | `onAction` | Handles application actions with the originating session and message IDs. |
 
-`ChatSidebar` passes its options through context to a nested `ChatPanel`. A descendant's own map keys override inherited entries, including an explicit `undefined` to mask an entry. Other keys stay available. Read `part.data` inside JSX or a reactive getter so a same-ID update refreshes the existing card. Solid's `<ErrorBoundary>` contains renderer errors. Unknown kinds and failed custom renderers show “Unsupported chat card.” Failed tool or media renderers use their respective built-in views.
+`ChatSidebar` shares options via context; descendants override by own key (including explicit `undefined`). Read `part.data` reactively so same-ID updates preserve the mounted card. `<ErrorBoundary>` isolates renderer throws: unknown/failed custom cards show “Unsupported chat card,” and failed tool/media renderers fall back to built-in views.
 
-Use `ctx.send(text)` to submit a follow-up through the panel. It resolves to `false` for blank input, a busy panel, or an absent send handler. Use `ctx.act({ name, data })` for host actions. It resolves to `false` when no `onAction` handler is configured. Both methods propagate callback errors, so handle rejections in event handlers.
+`ctx.send(text)` returns `false` on blank input, while streaming, or without a handler; `ctx.act({ name, data })` returns `false` without `onAction`. Both propagate rejections.
 
 ```tsx
 import type { CustomPart } from "@pelen/kit/chat";
 import { ChatPanel, ChatSidebar, type ChatRendererMap, type PelenChat } from "@pelen/kit/ui";
 
 const cards: ChatRendererMap<CustomPart> = {
-  "demo.job": (part) => {
+  "demo.job": (part, ctx) => {
     const percent = () => {
       const data = part.data;
       return data && typeof data === "object" && "pct" in data && typeof data.pct === "number"
         ? data.pct
         : 0;
     };
-    return <progress aria-label="Job progress" max={100} value={percent()} />;
+    return (
+      <>
+        <progress aria-label="Job progress" max={100} value={percent()} />
+        <button type="button" onClick={() => void ctx.act({ name: "check-job", data: part.id }).catch(console.error)}>
+          Check status
+        </button>
+      </>
+    );
   },
 };
 
 export function JobChatDrawer(props: { chat: PelenChat; open: boolean; onClose: () => void }) {
   return (
-    <ChatSidebar open={props.open} onClose={props.onClose} renderers={cards}>
+    <ChatSidebar
+      open={props.open}
+      onClose={props.onClose}
+      renderers={cards}
+      onAction={async ({ name, data }) => {
+        if (name === "check-job" && typeof data === "string") {
+          await props.chat.send(`Check the status of job ${data}`);
+        }
+      }}
+    >
       <ChatPanel chat={props.chat} variant="drawer" />
     </ChatSidebar>
   );

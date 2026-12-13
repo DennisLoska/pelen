@@ -72,14 +72,21 @@ import { sseTransport, type CustomPart } from "@pelen/kit/chat";
 import { ChatPanel, ChatSidebar, createPelenChat, type ChatRendererMap } from "@pelen/kit/ui";
 
 const cards: ChatRendererMap<CustomPart> = {
-  "demo.job": (part) => {
+  "demo.job": (part, ctx) => {
     const percent = () => {
       const data = part.data;
       return data && typeof data === "object" && "pct" in data && typeof data.pct === "number"
         ? data.pct
         : 0;
     };
-    return <progress aria-label="Job progress" max={100} value={percent()} />;
+    return (
+      <>
+        <progress aria-label="Job progress" max={100} value={percent()} />
+        <button type="button" onClick={() => void ctx.act({ name: "check-job", data: part.id }).catch(console.error)}>
+          Check status
+        </button>
+      </>
+    );
   },
 };
 
@@ -87,7 +94,16 @@ export function JobChat() {
   const [open, setOpen] = createSignal(true);
   const chat = createPelenChat({ transport: sseTransport({ url: "/api/chat" }) });
   return (
-    <ChatSidebar open={open()} onClose={() => setOpen(false)} renderers={cards}>
+    <ChatSidebar
+      open={open()}
+      onClose={() => setOpen(false)}
+      renderers={cards}
+      onAction={async ({ name, data }) => {
+        if (name === "check-job" && typeof data === "string") {
+          await chat.send(`Check the status of job ${data}`);
+        }
+      }}
+    >
       <ChatPanel chat={chat} variant="drawer" />
     </ChatSidebar>
   );

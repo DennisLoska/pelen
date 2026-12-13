@@ -267,25 +267,38 @@ export function createDemoChat() {
     controller.reset();
   };
 
-  const onSend = async (text: string, attachments?: ChatAttachmentRef[]): Promise<void> => {
+  const submit = async (
+    text: string,
+    attachments: ChatAttachmentRef[] | undefined,
+    source: "composer" | "direct",
+  ): Promise<void> => {
     if (!ready() || controller.status() === "streaming") {
       return;
     }
     cancelPendingSelect();
-    const outgoingAttachments = attachments ?? (files.attachments().length > 0 ? files.toRefs() : undefined);
-    cancelVoice();
-    setDraft("");
-    files.commit(controller.sessionId());
-    await controller.send(text, outgoingAttachments);
+    if (source === "composer") {
+      attachments ??= files.attachments().length > 0 ? files.toRefs() : undefined;
+      cancelVoice();
+      setDraft("");
+      files.commit(controller.sessionId());
+    }
+    await controller.send(text, attachments);
     if (!disposed) {
       await refreshSessions();
     }
   };
 
+  const onSend = (text: string, attachments?: ChatAttachmentRef[]): Promise<void> =>
+    submit(text, attachments, "composer");
+
   const chat: PelenChat = {
     ...controller,
-    send: onSend,
+    send: (text, attachments) => submit(text, attachments, "direct"),
   };
+
+  // ChatPanel passes one argument for renderer sends and two for composer submissions and suggestions.
+  const onPanelSend: NonNullable<ChatPanelProps["onSend"]> = (...args) =>
+    args.length === 1 ? chat.send(...args) : onSend(...args);
 
   const composer: NonNullable<ChatPanelProps["composer"]> = {
     get disabled() { return !ready(); },
@@ -304,6 +317,7 @@ export function createDemoChat() {
     chat,
     composer,
     onSend,
+    onPanelSend,
     sessions,
     sessionsLoading,
     activeSessionId: controller.sessionId,

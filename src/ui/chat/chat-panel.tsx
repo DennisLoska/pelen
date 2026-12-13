@@ -30,7 +30,8 @@ export interface ChatPanelProps extends ChatRendererProps {
   composer?: Omit<ChatComposerProps, "onSend" | "onStop" | "streaming">;
   /**
    * Optional submit handler invoked instead of `chat.send` for the composer, suggestions, and part renderers.
-   * Receives trimmed text. Composer and suggestion submissions also receive any ready attachment refs.
+   * Renderer submissions call this handler with trimmed text as the only argument.
+   * Composer and suggestion submissions pass a second argument containing ready attachment refs or `undefined`.
    */
   onSend?: (text: string, attachments?: ChatAttachmentRef[]) => void | Promise<void>;
   /** Custom message content renderer forwarded to each message. */

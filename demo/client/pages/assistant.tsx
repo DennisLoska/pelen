@@ -57,7 +57,7 @@ export function Assistant() {
           variant="page"
           chat={context.chat}
           composer={context.composer}
-          onSend={context.onSend}
+          onSend={context.onPanelSend}
           renderers={demoChatRenderers}
           emptyState={<p class="text-lg font-semibold">How can I help?</p>}
           suggestions={[
