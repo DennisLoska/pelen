@@ -1,8 +1,8 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { readDotenvFiles, runtimePreloadsDotenv, syncDotenv } from "../../templates/app/server/dev-env.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { readPreloadedDotenv, syncDotenv } from "../../templates/app/server/dev-env.js";
 
 type Env = Record<string, string | undefined>;
 
@@ -12,18 +12,6 @@ const viteLoadEnv = (env: Env, dotenv: Record<string, string>) => (): Record<str
   for (const [key, value] of Object.entries(env)) if (value !== undefined) merged[key] = value;
   return merged;
 };
-
-describe("Starter App runtimePreloadsDotenv", () => {
-  it("detects Bun and Node's explicit dotenv options only", () => {
-    expect(runtimePreloadsDotenv({ Bun: {} }, [])).toBe(true);
-    expect(runtimePreloadsDotenv({}, ["--env-file", ".env"])).toBe(true);
-    expect(runtimePreloadsDotenv({}, ["--env-file=.env"])).toBe(true);
-    expect(runtimePreloadsDotenv({}, ["--env-file-if-exists", ".env"])).toBe(true);
-    expect(runtimePreloadsDotenv({}, ["--env-file-if-exists=.env"])).toBe(true);
-    expect(runtimePreloadsDotenv({}, [])).toBe(false);
-    expect(runtimePreloadsDotenv({ Bun: undefined }, ["--env-file-other"])).toBe(false);
-  });
-});
 
 describe("Starter App syncDotenv (vite.config.ts .env loading)", () => {
   it("injects non-empty .env values and never empty strings", () => {
@@ -85,67 +73,12 @@ describe("Starter App syncDotenv (vite.config.ts .env loading)", () => {
       else g[state] = previous;
     }
   });
-  it("treats .env values a runtime preloaded into env (Bun) as .env, so add/rotate/remove apply on restart", () => {
-    // Bun loads .env into process.env before vite.config.ts runs, and never reloads it on a Vite restart.
-    const env: Env = { PATH: "/bin", ANTHROPIC_API_KEY: "", OPENAI_API_KEY: "o-1" };
-    const holder = {};
-    const restart = (dotenv: Record<string, string>) =>
-      syncDotenv(env, viteLoadEnv(env, dotenv), { holder, preloaded: true, files: () => [dotenv] });
-    restart({ ANTHROPIC_API_KEY: "", OPENAI_API_KEY: "o-1" });
-    expect(env).toEqual({ PATH: "/bin", OPENAI_API_KEY: "o-1" });
-    restart({ ANTHROPIC_API_KEY: "a-1", OPENAI_API_KEY: "o-1" });
-    expect(env.ANTHROPIC_API_KEY).toBe("a-1");
-    restart({ ANTHROPIC_API_KEY: "a-2" });
-    expect(env).toEqual({ PATH: "/bin", ANTHROPIC_API_KEY: "a-2" });
-    restart({ ANTHROPIC_API_KEY: "" });
-    expect(env).toEqual({ PATH: "/bin" });
-  });
 
-  it("only treats a preloaded key as .env when its value matches the effective .env value", () => {
-    const env: Env = { ANTHROPIC_API_KEY: "shell", OPENAI_API_KEY: "o-local" };
-    const holder = {};
-    const files = (): Record<string, string>[] => [
-      { ANTHROPIC_API_KEY: "file", OPENAI_API_KEY: "o-base" },
-      { OPENAI_API_KEY: "o-local" },
-    ];
-    const options = { holder, files, preloaded: true };
-    syncDotenv(env, viteLoadEnv(env, { ANTHROPIC_API_KEY: "file", OPENAI_API_KEY: "o-local" }), options);
-    syncDotenv(env, viteLoadEnv(env, { ANTHROPIC_API_KEY: "file2", OPENAI_API_KEY: "o-2" }), options);
-    expect(env).toEqual({ ANTHROPIC_API_KEY: "shell", OPENAI_API_KEY: "o-2" });
-  });
-
-  it.each([false, true])("preserves a shell value matching only a shadowed .env file (preloaded=%s)", (preloaded) => {
-    const env: Env = { OPENAI_API_KEY: "base" };
-    const holder = {};
-    const restart = (local: string) => {
-      const dotenv = { OPENAI_API_KEY: local };
-      syncDotenv(env, viteLoadEnv(env, dotenv), {
-        holder, preloaded, files: () => [{ OPENAI_API_KEY: "base" }, dotenv],
-      });
-    };
-    restart("local");
-    expect(env.OPENAI_API_KEY).toBe("base");
-    restart("edited");
-    expect(env.OPENAI_API_KEY).toBe("base");
-  });
-
-  it("preserves a matching shell value across edits without reading raw files on plain Node", () => {
-    const env: Env = { OPENAI_API_KEY: "base" };
+  it("reads preload provenance only on the first config load", () => {
     let reads = 0;
-    const files = () => ((reads += 1), [{ OPENAI_API_KEY: "base" }]);
-    const options = { holder: {}, preloaded: false, files };
-    syncDotenv(env, viteLoadEnv(env, { OPENAI_API_KEY: "base" }), options);
-    syncDotenv(env, viteLoadEnv(env, { OPENAI_API_KEY: "edited" }), options);
-    expect(env.OPENAI_API_KEY).toBe("base");
-    expect(reads).toBe(0);
-  });
-
-  it("reads the .env files only on the first config load when preloaded", () => {
-    let reads = 0;
-    const holder = {};
-    const files = () => ((reads += 1), []);
-    syncDotenv({}, () => ({}), { holder, files, preloaded: true });
-    syncDotenv({}, () => ({}), { holder, files, preloaded: true });
+    const options = { holder: {}, preloaded: () => ((reads += 1), {}) };
+    syncDotenv({}, () => ({}), options);
+    syncDotenv({}, () => ({}), options);
     expect(reads).toBe(1);
   });
 
@@ -160,21 +93,97 @@ describe("Starter App syncDotenv (vite.config.ts .env loading)", () => {
   });
 });
 
-describe("Starter App readDotenvFiles", () => {
-  let dir: string | undefined;
+describe("Starter App readPreloadedDotenv", () => {
+  let dir: string;
+  const node = (execArgv: string[]) => readPreloadedDotenv(dir, { globals: {}, execArgv, env: {} });
+  const bun = (env: Env = {}, execArgv: string[] = []) => readPreloadedDotenv(dir, { globals: { Bun: {} }, execArgv, env });
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "pelen-dotenv-"));
+    await writeFile(join(dir, ".env"), "OPENAI_API_KEY=base\n");
+    await writeFile(join(dir, ".env.local"), "OPENAI_API_KEY=local\n");
+  });
   afterEach(async () => {
-    if (dir?.startsWith(tmpdir())) await rm(dir, { recursive: true, force: true });
-    dir = undefined;
+    await rm(dir, { recursive: true, force: true });
   });
 
-  it("parses .env, .env.local, .env.[mode] and .env.[mode].local, skipping missing files", async () => {
-    dir = await mkdtemp(join(tmpdir(), "pelen-dotenv-"));
-    await writeFile(join(dir, ".env"), "# comment\nANTHROPIC_API_KEY=\nOPENAI_API_KEY=\"o 1\"\n");
-    await writeFile(join(dir, ".env.development.local"), "OPENAI_API_KEY=o-dev\n");
-    expect(readDotenvFiles("development", dir)).toEqual([
-      { ANTHROPIC_API_KEY: "", OPENAI_API_KEY: "o 1" },
-      { OPENAI_API_KEY: "o-dev" },
-    ]);
-    expect(readDotenvFiles("production", dir)).toEqual([{ ANTHROPIC_API_KEY: "", OPENAI_API_KEY: "o 1" }]);
+  it.each(["base", "local"])("preserves a matching shell value (%s) across edits on plain Node", (value) => {
+    expect(node([])).toEqual({});
+    expect(node(["--env-file-other=.env"])).toEqual({});
+    const env: Env = { OPENAI_API_KEY: value };
+    const options = { holder: {}, preloaded: () => node([]) };
+    syncDotenv(env, viteLoadEnv(env, { OPENAI_API_KEY: "local" }), options);
+    syncDotenv(env, viteLoadEnv(env, { OPENAI_API_KEY: "edited" }), options);
+    expect(env.OPENAI_API_KEY).toBe(value);
+  });
+
+  it("replaces Node's --env-file=.env preload with Vite's .env.local value and follows edits", () => {
+    const preloaded = () => node(["--env-file=.env"]);
+    expect(preloaded()).toEqual({ OPENAI_API_KEY: "base" });
+    const env: Env = { OPENAI_API_KEY: "base" };
+    const options = { holder: {}, preloaded };
+    syncDotenv(env, viteLoadEnv(env, { OPENAI_API_KEY: "local" }), options);
+    expect(env.OPENAI_API_KEY).toBe("local");
+    syncDotenv(env, viteLoadEnv(env, { OPENAI_API_KEY: "edited" }), options);
+    expect(env.OPENAI_API_KEY).toBe("edited");
+  });
+
+  it("preserves a distinct shell value when Node preloads .env", () => {
+    const env: Env = { OPENAI_API_KEY: "shell" };
+    const options = { holder: {}, preloaded: () => node(["--env-file=.env"]) };
+    syncDotenv(env, viteLoadEnv(env, { OPENAI_API_KEY: "local" }), options);
+    syncDotenv(env, viteLoadEnv(env, { OPENAI_API_KEY: "edited" }), options);
+    expect(env.OPENAI_API_KEY).toBe("shell");
+  });
+
+  it("merges explicit Node files in flag order, skipping missing optional files", async () => {
+    const extra = join(dir, "extra vars");
+    await writeFile(extra, '# comment\nANTHROPIC_API_KEY=\nOPENAI_API_KEY="o 1"\n');
+    expect(node(["--env-file=.env", "--env-file=.env.local"])).toEqual({ OPENAI_API_KEY: "local" });
+    expect(node(["--env-file", ".env.local", "--env-file-if-exists=missing", "--env-file", ".env"]))
+      .toEqual({ OPENAI_API_KEY: "base" });
+    expect(node(["--env-file=.env", "--env-file-if-exists", extra]))
+      .toEqual({ OPENAI_API_KEY: "o 1", ANTHROPIC_API_KEY: "" });
+    expect(node(["--env-file-if-exists", "missing", "--env-file-if-exists=.env.local"]))
+      .toEqual({ OPENAI_API_KEY: "local" });
+  });
+
+  it("uses Bun's development precedence, followed by any explicit files", async () => {
+    await writeFile(join(dir, ".env"), "A=base\nB=base\nC=base\nD=base\n");
+    await writeFile(join(dir, ".env.development"), "B=dev\nC=dev\nD=dev\n");
+    await writeFile(join(dir, ".env.local"), "C=local\nD=local\n");
+    await writeFile(join(dir, ".env.development.local"), "D=dev-local\n");
+    expect(bun()).toEqual({ A: "base", B: "dev", C: "local", D: "dev-local" });
+    expect(bun({}, ["--env-file=.env"])).toEqual({ A: "base", B: "base", C: "base", D: "base" });
+  });
+
+  it("skips .env.local but includes .env.test and .env.test.local under Bun in test mode", async () => {
+    await writeFile(join(dir, ".env.test"), "A=test\nB=test\n");
+    await writeFile(join(dir, ".env.test.local"), "B=test-local\n");
+    expect(bun({ NODE_ENV: "test" })).toEqual({ OPENAI_API_KEY: "base", A: "test", B: "test-local" });
+  });
+
+  it("preserves shell values matching only a shadowed Bun file", () => {
+    const env: Env = { OPENAI_API_KEY: "base" };
+    const options = { holder: {}, preloaded: () => bun() };
+    syncDotenv(env, viteLoadEnv(env, { OPENAI_API_KEY: "local" }), options);
+    expect(env.OPENAI_API_KEY).toBe("base");
+    syncDotenv(env, viteLoadEnv(env, { OPENAI_API_KEY: "edited" }), options);
+    expect(env.OPENAI_API_KEY).toBe("base");
+  });
+
+  it("adds, rotates and removes Bun-preloaded values while preserving shell keys", async () => {
+    await writeFile(join(dir, ".env"), "ANTHROPIC_API_KEY=\nOPENAI_API_KEY=base\nPATH=file\n");
+    const env: Env = { PATH: "/bin", ANTHROPIC_API_KEY: "", OPENAI_API_KEY: "local" };
+    const options = { holder: {}, preloaded: () => bun() };
+    const restart = (dotenv: Record<string, string>) => syncDotenv(env, viteLoadEnv(env, dotenv), options);
+    restart({ ANTHROPIC_API_KEY: "", OPENAI_API_KEY: "local", PATH: "file" });
+    expect(env).toEqual({ PATH: "/bin", OPENAI_API_KEY: "local" });
+    restart({ ANTHROPIC_API_KEY: "a-1", OPENAI_API_KEY: "o-2" });
+    expect(env).toEqual({ PATH: "/bin", ANTHROPIC_API_KEY: "a-1", OPENAI_API_KEY: "o-2" });
+    restart({ ANTHROPIC_API_KEY: "a-2" });
+    expect(env).toEqual({ PATH: "/bin", ANTHROPIC_API_KEY: "a-2" });
+    restart({ ANTHROPIC_API_KEY: "" });
+    expect(env).toEqual({ PATH: "/bin" });
   });
 });

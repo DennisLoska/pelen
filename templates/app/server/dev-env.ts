@@ -1,34 +1,46 @@
 // Dev-only `.env` loading for vite.config.ts. Values go into process.env for the dev API server (server/dev.ts)
 // and stay server side: they are never inlined into the client bundle.
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { resolve } from "node:path";
 import { parseEnv } from "node:util";
 
 /** A mutable environment, such as `process.env`. */
 export type MutableEnv = Record<string, string | undefined>;
 
-/** Whether the runtime can have loaded dotenv values before Vite starts. */
-export function runtimePreloadsDotenv(
-  globals: { Bun?: unknown } = globalThis as { Bun?: unknown },
-  execArgv: readonly string[] = process.execArgv,
-): boolean {
-  return ("Bun" in globals && globals.Bun !== undefined) ||
-    execArgv.some((arg) => /^--env-file(?:-if-exists)?(?:=|$)/.test(arg));
+/** Raw values the runtime could have loaded before Vite starts, in runtime precedence order. */
+export function readPreloadedDotenv(
+  dir: string,
+  options: { globals?: { Bun?: unknown }; execArgv?: readonly string[]; env?: MutableEnv } = {},
+): Record<string, string> {
+  const { globals = globalThis as { Bun?: unknown }, execArgv = process.execArgv, env = process.env } = options;
+  const files: string[] = [];
+  if (globals.Bun !== undefined) {
+    const nodeEnv = env.NODE_ENV || "development";
+    files.push(".env", `.env.${nodeEnv}`);
+    if (nodeEnv !== "test") files.push(".env.local");
+    files.push(`.env.${nodeEnv}.local`);
+  }
+
+  // Node rejects both env-file flags in NODE_OPTIONS. Only explicit CLI paths apply.
+  for (let index = 0; index < execArgv.length; index += 1) {
+    const match = /^--env-file(?:-if-exists)?(?:=(.*))?$/.exec(execArgv[index]!);
+    if (!match) continue;
+    const file = match[1] ?? execArgv[++index];
+    if (file) files.push(file);
+  }
+
+  const values: Record<string, string> = {};
+  for (const file of files) {
+    const path = resolve(dir, file);
+    if (existsSync(path)) Object.assign(values, parseEnv(readFileSync(path, "utf8")));
+  }
+  return values;
 }
 
 /** Options for {@link syncDotenv}. */
 export interface SyncDotenvOptions {
-  /**
-   * Whether the runtime preloads dotenv files before the first config load.
-   * @default runtimePreloadsDotenv()
-   */
-  readonly preloaded?: boolean;
-  /**
-   * Reads the raw values of each `.env` file, without the environment overlay that Vite's `loadEnv` applies, e.g.
-   * `() => readDotenvFiles(mode, root)`. Lowest priority first. Only called on the first load if preloaded.
-   * @default () => []
-   */
-  readonly files?: () => readonly Record<string, string>[];
+  /** Reads the runtime preload map on the first config load only. Defaults to an empty map. */
+  readonly preloaded?: () => Record<string, string>;
   /**
    * Where the state between config loads is kept.
    * @default globalThis
@@ -54,17 +66,17 @@ const STATE = Symbol.for("pelen.starter-app.dotenv");
  * the first load are left alone.
  *
  * Plain Node treats every initial key as a shell variable. When the runtime preloads dotenv files (Bun or
- * Node with an env-file flag), only initial values matching the highest-priority file for that key count as
+ * Node with an env-file flag), only initial values matching the runtime's merged value for that key count as
  * preloaded. A shell variable identical to that effective value is indistinguishable and follows later edits.
  *
  * @param env - the environment to update, normally `process.env`.
  * @param load - reads the current `.env` values, e.g. `() => loadEnv(mode, root, "")`. It runs after the previous
  *   `.env` values were removed, so it never sees stale values.
- * @param options - preload detection override, raw `.env` file reader and state holder.
+ * @param options - runtime preload reader and state holder.
  */
 export function syncDotenv(env: MutableEnv, load: () => Record<string, string>, options: SyncDotenvOptions = {}): void {
   const box = (options.holder ?? globalThis) as { [STATE]?: DotenvState };
-  const state = (box[STATE] ??= firstLoadState(env, options));
+  const state = (box[STATE] ??= firstLoadState(env, options.preloaded?.() ?? {}));
   for (const key of state.injected) delete env[key];
   state.injected = new Set();
   // Whatever is still set now came from the shell or was set at runtime: never overwrite it, never remove it.
@@ -76,33 +88,15 @@ export function syncDotenv(env: MutableEnv, load: () => Record<string, string>, 
   }
 }
 
-function firstLoadState(env: MutableEnv, options: SyncDotenvOptions): DotenvState {
-  const shellKeys = new Set(Object.keys(env));
+function firstLoadState(env: MutableEnv, preloaded: Record<string, string>): DotenvState {
+  const shellKeys = new Set<string>();
   const injected = new Set<string>();
-  if (!(options.preloaded ?? runtimePreloadsDotenv())) return { shellKeys, injected };
-
-  const effective: Record<string, string> = {};
-  for (const file of options.files?.() ?? []) Object.assign(effective, file);
   for (const [key, value] of Object.entries(env)) {
-    if (value !== undefined && Object.hasOwn(effective, key) && effective[key] === value) {
-      shellKeys.delete(key);
+    if (value !== undefined && Object.hasOwn(preloaded, key) && preloaded[key] === value) {
       injected.add(key);
+    } else {
+      shellKeys.add(key);
     }
   }
   return { shellKeys, injected };
-}
-
-/**
- * Parses the `.env` files Vite reads for `mode` (`.env`, `.env.local`, `.env.[mode]`, `.env.[mode].local`), skipping
- * missing ones. Values are raw: no variable expansion and no environment overlay.
- *
- * @param mode - the Vite mode, e.g. `"development"`.
- * @param dir - the directory holding the `.env` files.
- * @returns one record per existing file, in Vite's priority order (lowest first).
- */
-export function readDotenvFiles(mode: string, dir: string): Record<string, string>[] {
-  return [".env", ".env.local", `.env.${mode}`, `.env.${mode}.local`]
-    .map((name) => join(dir, name))
-    .filter((path) => existsSync(path))
-    .map((path) => parseEnv(readFileSync(path, "utf8")) as Record<string, string>);
 }
