@@ -823,6 +823,57 @@ describe("listProviderModels caching and resilience", () => {
     expect(recovered.models.map((model) => model.id)).toEqual(["claude-haiku-5-5"]);
     recording.assertExhausted();
   });
+
+  it("defensively clones issues when stale data expires during Retry-After backoff", async () => {
+    const clock = testClock();
+    const recording = createRecordingFetch([
+      anthropicPage([{ id: "claude-sonnet-5-5" }]),
+      {
+        status: 429,
+        headers: { "retry-after": "60" },
+        json: { type: "error", error: { type: "rate_limit_error", message: "slow down" } },
+      },
+    ]);
+    const settings = settingsOf(
+      buildRouter(
+        [
+          anthropic({
+            apiKey: "sk-ant-stale-backoff-copy",
+            defaultModel: "claude-sonnet-5-5",
+            fetch: recording.fetch,
+          }),
+        ],
+        { clock },
+      ),
+    );
+
+    const live = await settings.listProviderModels("anthropic", { refresh: true });
+    expect(live.issues).toEqual([]);
+
+    // Trigger a 429 while still inside the 15-minute stale window so lastResult holds stale data.
+    clock.advance(14 * 60_000 + 30_000);
+    const stale = await settings.listProviderModels("anthropic", { refresh: true });
+    expect(stale.issues).toEqual(["rate_limited"]);
+    expect(stale.checkedAt).toBe(live.checkedAt);
+    expect(stale.models.every((model) => model.source === "stale")).toBe(true);
+
+    // Advance past the 15-minute stale expiry while still inside the 60-second Retry-After backoff.
+    clock.advance(35_000);
+    const firstExpired = await settings.listProviderModels("anthropic");
+    expect(firstExpired.checkedAt).toBeNull();
+    expect(firstExpired.issues).toEqual(["rate_limited"]);
+    expect(firstExpired.models.every((model) => model.source === "catalog")).toBe(true);
+
+    (firstExpired.issues as string[]).push("unavailable");
+
+    clock.advance(5_000);
+    const secondExpired = await settings.listProviderModels("anthropic");
+    expect(recording.requests).toHaveLength(2);
+    expect(secondExpired.checkedAt).toBeNull();
+    expect(secondExpired.issues).toEqual(["rate_limited"]);
+    expect(secondExpired.models.every((model) => model.source === "catalog")).toBe(true);
+    recording.assertExhausted();
+  });
 });
 
 describe("listProviderModels deadlines and cancellation", () => {
@@ -943,12 +994,17 @@ describe("listProviderModels deadlines and cancellation", () => {
 
   it("coalesces concurrent callers and settles only the aborted waiter", async () => {
     let release!: () => void;
+    let started!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
+    });
+    const fetchStarted = new Promise<void>((resolve) => {
+      started = resolve;
     });
     let calls = 0;
     const fetchImpl: typeof globalThis.fetch = async () => {
       calls += 1;
+      started();
       await gate;
       return new Response(
         JSON.stringify({ data: [{ id: "claude-sonnet-5-5", type: "model" }], has_more: false }),
@@ -972,9 +1028,7 @@ describe("listProviderModels deadlines and cancellation", () => {
       signal: caller.signal,
     });
 
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, 0);
-    });
+    await fetchStarted;
     expect(calls).toBe(1);
 
     caller.abort();

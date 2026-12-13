@@ -234,7 +234,7 @@ function providerDiscovery(
     return {
       provider: provider.id,
       models: eligibleModels(provider, [{ id: defaultModel }, ...models, ...knownCatalog(provider)], "catalog"),
-      issues,
+      issues: [...issues],
       checkedAt: null,
     };
   }
@@ -310,8 +310,12 @@ function providerDiscovery(
               issues.some(issue => issue === "rate_limited" || issue === "timeout" || issue === "unavailable")) {
             outcome = {
               ...prior.result,
-              models: prior.result.models.map(model => ({ ...model, source: "stale" })),
-              issues,
+              models: prior.result.models.map(model => ({
+                ...model,
+                ...(model.capabilities !== undefined ? { capabilities: { ...model.capabilities } } : {}),
+                source: "stale",
+              })),
+              issues: [...issues],
             };
           } else {
             outcome = fallback(issues);
