@@ -302,7 +302,7 @@ npm run demo           # Run the local evaluation baseline (demo/ with its own d
 npm run docs:check     # Check README, site pages and skills against the built package (run npm run build first)
 ```
 
-**Docs stay in sync.** Every TypeScript snippet in this README, the pelen.dev pages and the packaged skills is type-checked against the built package, and model IDs, Entry Point lists and documented counts are checked against the code. `docs:check` runs in CI and weekly against pelen.dev (see ADR 0015).
+**Docs stay in sync.** Every TypeScript snippet in this README, the pelen.dev pages and the packaged skills is type-checked against the built package, and model IDs, Entry Point lists and documented counts are checked against the code. `docs:check` runs in CI and weekly against pelen.dev (see ADR 0016).
 
 
 ### Deploying and releasing (maintainers)

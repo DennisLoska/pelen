@@ -434,13 +434,13 @@ describe("packaged skills", () => {
     }
   });
 
-  it("records docs/code sync in AGENTS.md and ADR 0015", () => {
+  it("records docs/code sync in AGENTS.md and ADR 0016", () => {
     const agents = readFileSync(resolve(repoRoot, "AGENTS.md"), "utf8");
     expect(agents).toContain("npm run docs:check");
-    expect(agents).toMatch(/enforced by `npm run docs:check` \(ADR 0015\)/);
+    expect(agents).toMatch(/enforced by `npm run docs:check` \(ADR 0016\)/);
     expect(agents).toMatch(/^7\. \*\*Known Model IDs in docs\.\*\*/m);
-    const adr = readFileSync(resolve(repoRoot, "docs/adr/0015-docs-code-sync-gates-and-known-models.md"), "utf8");
-    expect(adr).toMatch(/^# ADR-0015: /m);
+    const adr = readFileSync(resolve(repoRoot, "docs/adr/0016-docs-code-sync-gates-and-known-models.md"), "utf8");
+    expect(adr).toMatch(/^# ADR-0016: /m);
     expect(adr).toContain("**Status:** accepted");
     const glossary = readFileSync(resolve(repoRoot, "GLOSSARY.md"), "utf8");
     const catalog = glossary.slice(glossary.indexOf("### Catalog"), glossary.indexOf("\n### ", glossary.indexOf("### Catalog") + 5));
