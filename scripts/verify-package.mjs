@@ -134,15 +134,15 @@ const HOST_IMPORT_GUARD = hostImportGuard();
 const unionPattern = (...patterns) =>
   new RegExp(patterns.map((pattern) => `(?:${pattern.source})`).join("|"));
 const RPC_CLIENT_JS_FORBIDDEN_SPECIFIER = unionPattern(
-  /^(?:node:|(?:@trpc\/server|openai|@pelen\/kit\/ai|@pelen\/kit\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/,
+  /^(?:node:|(?:@trpc\/server|openai|@pelen\/kit\/ai|@pelen\/kit\/server|@pelen\/kit\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/,
   HOST_IMPORT_GUARD.specifier,
 );
 const RPC_CLIENT_DTS_FORBIDDEN_SPECIFIER = unionPattern(
-  /^(?:node:|(?:openai|@pelen\/kit\/ai|@pelen\/kit\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/,
+  /^(?:node:|(?:openai|@pelen\/kit\/ai|@pelen\/kit\/server|@pelen\/kit\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/,
   HOST_IMPORT_GUARD.specifier,
 );
 const RPC_CLIENT_FORBIDDEN_REL = unionPattern(
-  /^(?:ai|chat\/server|system\/server|eval\/server|rpc\/server)(?:\/|$)/,
+  /^(?:ai|server|chat\/server|system\/server|eval\/server|rpc\/server)(?:\/|$)/,
   HOST_IMPORT_GUARD.relative,
 );
 // dist/server (Pelen Server) is runtime-agnostic: leaf modules only, never an area barrel, rpc or ui.
@@ -272,7 +272,7 @@ async function verifyDistBoundaries() {
       for (const { specifier } of entries) {
         if (specifier.startsWith(".")) {
           const targetRel = relative(distDir, resolve(dirname(file), specifier)).replace(/\\/g, "/");
-          if (SERVER_FORBIDDEN_REL.test(targetRel)) {
+          if (SERVER_FORBIDDEN_REL.test(targetRel) || HOST_IMPORT_GUARD.relative.test(targetRel)) {
             serverOffenders.push(`dist/${rel} -> ${specifier}`);
           }
         } else if (specifier.startsWith("node:") || isJs) {

@@ -5,6 +5,7 @@
 import { createRouter, memoryCooldownStore, openai, readEnv } from "@pelen/kit/ai";
 import { createChatHandler, memorySessionStore } from "@pelen/kit/chat/server";
 import { createEvalEngine, createEvalHandler, memoryEvalStore } from "@pelen/kit/eval/server";
+import { createPelenServer, evalFeature } from "@pelen/kit/server";
 import { createSystemHandler, createSystemSampler } from "@pelen/kit/system/server";
 import { createTestRouter, expectRoutes, reply, scriptedProvider } from "@pelen/kit/testing";
 import { CANARY_KEY } from "./canary.mjs";
@@ -103,8 +104,9 @@ export async function runRuntimeSmoke({ label, env = { OPENAI_API_KEY: CANARY_KE
   checks.push("chat SSE");
 
   // {"name":""} = 11 bytes + 26 × "é" (52) + "a" (1) = 64 bytes exactly.
+  const engine = createEvalEngine({ store: memoryEvalStore() });
   const evalHandler = createEvalHandler({
-    engine: createEvalEngine({ store: memoryEvalStore() }),
+    engine,
     basePath: "/api/eval",
     maxBodyBytes: 64,
   });
@@ -122,6 +124,13 @@ export async function runRuntimeSmoke({ label, env = { OPENAI_API_KEY: CANARY_KE
     throw new Error(`${label}: eval body cap failed (${atCap.status}/${overCap.status})`);
   }
   checks.push("eval body cap");
+
+  const server = createPelenServer({ eval: evalFeature({ engine }) });
+  const datasets = await server.fetch(new Request("http://127.0.0.1/api/eval/datasets"));
+  if (datasets.status !== 200 || !JSON.stringify(await datasets.json()).includes("é".repeat(26))) {
+    throw new Error(`${label}: Pelen Server did not return the dataset created through the eval handler`);
+  }
+  checks.push("Pelen Server eval");
 
   const systemHandler = createSystemHandler({
     sampler: createSystemSampler({ probe: { sample: async () => SNAPSHOT }, minIntervalMs: 0 }),

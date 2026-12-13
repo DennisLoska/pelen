@@ -3,6 +3,7 @@ import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { hostImportGuard } from "../../scripts/lib/entry-points.mjs";
 
 const dist = resolve(dirname(fileURLToPath(import.meta.url)), "../../dist");
 
@@ -72,8 +73,8 @@ function closure(entry: string): Closure {
     computed,
   };
 }
-const HOST_SPECIFIC = /^(?:system\/server\/(?:probe|linux|macos|gpu|os-utils)|eval\/server\/stores\/file|eval\/server\/engine|ai\/cooldowns\/file|ai\/providers\/credentials|ai\/prompts\/loaders)\.js$/;
-// Server barrels pull every host-specific module; the ai barrel pulls `openai`. Isomorphic client
+const HOST_SPECIFIC = hostImportGuard().relative;
+// Use leaf modules to keep the runtime closure small. Isomorphic client
 // barrels (e.g. `eval/index.js`, reached via eval/server leaves) are fine transitively; direct
 // imports of any barrel from src/server are banned in tests/boundaries.test.ts.
 const RUNTIME_BARREL = /^(?:(?:chat|system|eval|rpc)\/server\/index|ai\/index)\.js$/;
@@ -123,6 +124,7 @@ describe("@pelen/kit/server dist closure", () => {
     expect(bare.filter((s) => s.startsWith("node:"))).toEqual([]);
     expect(bare).toEqual([]); // the composer has zero bare imports (openai only via ai barrel, which must not be reached)
     expect(files.filter((f) => HOST_SPECIFIC.test(f))).toEqual([]);
+    expect(files).not.toContain("eval/server/engine.js");
     expect(files.filter((f) => RUNTIME_BARREL.test(f))).toEqual([]);
     expect(files.filter((f) => f.startsWith("rpc/") || f.startsWith("ui/"))).toEqual([]);
   });
@@ -142,6 +144,7 @@ describe("@pelen/kit/server dist closure", () => {
     );
     expect(computed).toEqual([]);
     expect(bare).toEqual([]);
+    expect(files.filter((f) => HOST_SPECIFIC.test(f))).toEqual([]);
     expect(files.filter((f) => SERVER_BARREL_DTS.test(f))).toEqual([]);
     expect(files.filter((f) => f.startsWith("rpc/") || f.startsWith("ui/"))).toEqual([]);
   });

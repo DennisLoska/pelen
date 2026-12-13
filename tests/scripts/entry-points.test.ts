@@ -58,6 +58,8 @@ describe("Entry Point Manifest", () => {
     expect(entryPointForSourcePath("chat/reducer.ts")?.specifier).toBe("./chat");
     expect(entryPointForSourcePath("ai\\router\\router.ts")?.specifier).toBe("./ai");
     expect(entryPointForSourcePath("testing/index.ts")?.runtime).toBe("web");
+    expect(entryPointForSourcePath("server/create-pelen-server.ts")).toMatchObject({ specifier: "./server", runtime: "web" });
+    expect(entryPointForSourcePath("cli/index.ts")).toBeUndefined();
     expect(entryPointForSourcePath("chatty/x.ts")).toBeUndefined();
   });
 
@@ -106,13 +108,14 @@ describe("Entry Point Manifest", () => {
 
   it("keeps AGENTS.md and CHANGELOG.md in sync with the manifest", () => {
     const agents = readFileSync(resolve(root, "AGENTS.md"), "utf8");
-    expect(agents).toContain("17 Entry Points");
+    expect(agents).toContain(`${ENTRY_POINTS.length} Entry Points`);
     for (const entry of ENTRY_POINTS) {
       expect(agents, publicSpecifier(entry)).toContain(publicSpecifier(entry));
     }
 
     const changelog = readFileSync(resolve(root, "CHANGELOG.md"), "utf8");
     expect(changelog).toContain("## Unreleased");
+    expect(changelog).toContain(`${ENTRY_POINTS.length} Entry Points`);
     expect(changelog).toContain("@pelen/kit/ai/fs");
     expect(changelog).toContain("@pelen/kit/eval/fs");
     expect(changelog).toContain("@pelen/kit/system/native");

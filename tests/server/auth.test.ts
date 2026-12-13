@@ -1,3 +1,4 @@
+/* eslint @typescript-eslint/no-unused-vars: ["error", { "argsIgnorePattern": "^_req$" }] -- Route spies keep the Request parameter even when they must never run. */
 import { describe, expect, it, vi } from "vitest";
 import { createPelenServer, type PelenRoute } from "../../src/server/index.js";
 import { url } from "./helpers.js";

@@ -18,7 +18,8 @@ const DEFAULT_INTERVAL_MS = 2_000;
  *
  * @example
  * ```ts
- * import { createNativeSystemProbe, createSystemSampler } from "@pelen/kit/system/server";
+ * import { createNativeSystemProbe } from "@pelen/kit/system/native";
+ * import { createSystemSampler } from "@pelen/kit/system/server";
  * import type { SystemFeatureOptions } from "@pelen/kit/server";
  *
  * const options: SystemFeatureOptions = {
@@ -48,7 +49,7 @@ export interface SystemFeatureOptions {
  * the server's `authorize`; sampler errors are reported to the server `onError` with
  * `feature: "system"` and answered with a sanitized 500.
  *
- * Host telemetry needs a Node-compatible runtime; omit this feature on edge runtimes.
+ * Native telemetry requires Node, Bun or Deno. On edge runtimes, supply a Web-standard probe.
  *
  * @typeParam Ctx - The principal type resolved by the Pelen Server's `authorize`.
  * @param options - The System Sampler and stream interval.
@@ -57,7 +58,8 @@ export interface SystemFeatureOptions {
  *
  * @example
  * ```ts
- * import { createNativeSystemProbe, createSystemSampler } from "@pelen/kit/system/server";
+ * import { createNativeSystemProbe } from "@pelen/kit/system/native";
+ * import { createSystemSampler } from "@pelen/kit/system/server";
  * import { createPelenServer, systemFeature } from "@pelen/kit/server";
  *
  * export const server = createPelenServer({

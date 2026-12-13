@@ -36,7 +36,6 @@ interface WorkflowJob {
   if?: string;
   needs?: string | string[];
   "runs-on"?: string;
-  "timeout-minutes"?: number;
   concurrency?: WorkflowConcurrency;
   permissions?: Record<string, string>;
   outputs?: Record<string, string>;

@@ -20,6 +20,7 @@ The `web` Entry Points form the Web-standard Core: they use only `fetch`, Web St
 | `@pelen/kit/eval` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `@pelen/kit/eval/server` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `@pelen/kit/eval/fs` | host | `fs` | ✓ | ✓ | ✓ | — | — |
+| `@pelen/kit/server` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `@pelen/kit/rpc` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `@pelen/kit/rpc/server` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `@pelen/kit/ui` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |

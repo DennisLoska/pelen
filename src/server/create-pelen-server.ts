@@ -236,7 +236,7 @@ function manifestPath(basePath: string, pattern: string): string {
  * });
  *
  * export default pelen; // Bun, Cloudflare Workers
- * // Bun:  Bun.serve({ port: 3000, fetch: pelen });
+ * // Bun:  Bun.serve({ port: 3000, idleTimeout: 30, fetch: pelen });
  * // Deno: Deno.serve({ port: 3000 }, pelen.fetch);
  * // Node: serve({ fetch: pelen.fetch, port: 3000 }) from "@hono/node-server"
  * // Hono: app.all("/api/*", (c) => pelen(c.req.raw));

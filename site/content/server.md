@@ -199,12 +199,12 @@ Use the `pelen` handler from the first example. Keep the Base Path intact.
 
 | Host | Mount the handler |
 | --- | --- |
-| Bun | `Bun.serve({ fetch: pelen.fetch })` |
+| Bun | `Bun.serve({ idleTimeout: 30, fetch: pelen.fetch })` |
 | Deno | `Deno.serve(pelen.fetch)` |
 | Node 22+ | Import `serve` from `@hono/node-server` and call `serve({ fetch: pelen.fetch })`. |
 | Hono | `app.all("/api/*", (c) => pelen(c.req.raw))` |
 | SolidStart | In `src/routes/api/[...path].ts`, export a handler for each supported method (`GET`, `POST`, `PUT`, `DELETE`) that returns `pelen(event.request)`. |
-| Cloudflare Workers | Forward `request` to `pelen.fetch(request)`. Enable `nodejs_compat` for the AI router and omit `system`. Edge support for `eval` depends on [#87](https://github.com/DennisLoska/pelen/issues/87). |
+| Cloudflare Workers | Forward `request` to `pelen.fetch(request)`. Pass Workers bindings to the Router with `buildRouter({ env, providers })`. `evalFeature` works with an in-memory or edge-compatible store. Keep [Host Entry Points](/runtimes) out of the bundle. |
 
 ## Client defaults
 

@@ -6,7 +6,7 @@ All notable changes to `@pelen/kit` are documented here. Releases are published 
 
 ### Breaking changes
 
-`@pelen/kit` is runtime-agnostic: every `web` Entry Point (the Web-standard Core) runs on Node 22+, Bun, Deno, Cloudflare Workers (no `compatibility_flags` needed) and Vercel Edge. Filesystem, OS and subprocess features moved to three Host Entry Points that run on Node, Bun and Deno. The package now publishes 17 Entry Points (14 `web`, 3 `host`). See [Runtimes](https://pelen.dev/runtimes) and [ADR-0015](docs/adr/0015-web-standard-core-and-capability-named-host-entry-points.md).
+`@pelen/kit` is runtime-agnostic: every `web` Entry Point (the Web-standard Core) runs on Node 22+, Bun, Deno, Cloudflare Workers (no `compatibility_flags` needed) and Vercel Edge. Filesystem, OS and subprocess features moved to three Host Entry Points that run on Node, Bun and Deno. The package now publishes 18 Entry Points (15 `web`, 3 `host`). See [Runtimes](https://pelen.dev/runtimes) and [ADR-0015](docs/adr/0015-web-standard-core-and-capability-named-host-entry-points.md).
 
 | Before | After |
 | --- | --- |
@@ -22,6 +22,8 @@ All notable changes to `@pelen/kit` are documented here. Releases are published 
 - `@pelen/kit/ai`, `@pelen/kit/chat/server`, `@pelen/kit/system/server`, `@pelen/kit/eval/server` and `@pelen/kit/rpc/server` are Web-standard: none imports `node:*` built-ins or references Node globals, so Cloudflare Workers no longer need `nodejs_compat`.
 
 ### Added
+
+- [Pelen Server](https://pelen.dev/server) (`@pelen/kit/server`) composes chat, settings, telemetry, evaluations and Custom Routes in one Fetch handler. The `pelen create` CLI scaffolds a Starter App for Node, Bun or Deno.
 
 - `@pelen/kit/testing` runs the real router with scripted providers and a Test Clock on every supported Runtime. Inject a `Clock` into the router and share its time source with in-memory cooldown and chat session stores.
 

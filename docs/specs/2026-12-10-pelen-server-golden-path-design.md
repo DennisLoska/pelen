@@ -17,7 +17,7 @@ All sections below are `auto-approved`. Draft authored by the designer seat (cla
 server feature with one call (`createPelenServer({...})`) that returns a plain Fetch handler.
 
 **In scope**
-- New 15th Entry Point `@pelen/kit/server` (`src/server/`): `createPelenServer`, feature factories, `chatRoute`.
+- New 18th Entry Point `@pelen/kit/server` (`src/server/`): `createPelenServer`, feature factories, `chatRoute`.
 - Uniform auth (one `authorize`), uniform errors (one `onError`, one error body), built-in Origin Guard
   (CSRF), content-type + chat-protocol gates, declared-length cap, health + version endpoints,
   per-feature opt-out, custom-route escape hatch.
@@ -73,7 +73,7 @@ createPelenServer({
   (symbol-keyed, not exported), so no public plugin API to maintain.
 - − One extra word per feature vs A (`chat: chatFeature(...)`). Accepted.
 - Runtime-agnostic by construction: system requires a caller-built `sampler` and eval a caller-built
-  `engine`, so host-specific code (native probe, file store, eval engine's crypto) is only loaded by
+  `engine`, so host-specific code (native probe, file store) is only loaded by
   modules the *app* imports.
 
 **Recommendation: C.** Sessions are a sub-option of `chatFeature` (`sessions: false` to opt out) because
@@ -465,7 +465,7 @@ app.all("/api/*", (c) => pelen(c.req.raw));
 import type { APIEvent } from "@solidjs/start/server";
 const handle = ({ request }: APIEvent) => pelen(request);
 export { handle as GET, handle as POST, handle as PUT, handle as DELETE };
-// Cloudflare Workers / edge: export default { fetch: pelen }  (omit system; eval needs #87)
+// Cloudflare Workers / edge: export default { fetch: pelen }  (use Web-standard probes and stores)
 ```
 Decision: no `@pelen/kit/server/node` adapter in v1. `@hono/node-server` is tiny, maintained, and
 also gives `getRequestListener` for Vite middleware (§8.3). Revisit only on demand.
@@ -578,7 +578,7 @@ created now (avoid unpublished rot).
 export function createApp(env: Record<string, string | undefined>): Hono {
   const app = new Hono();
   const detected = detectProviders(env);
-  const sampler = createSystemSampler({ probe: createNativeSystemProbe(), minIntervalMs: 1_000 });
+  const sampler = createNativeSystemSampler({ minIntervalMs: 1_000 });
   const agent = createDemoAgent({ liveMode: detected.mode === "live", sampler });
   const { getOverride, setOverride } = createOverrideStore();
   const quickPicks = /* unchanged */;
@@ -623,7 +623,7 @@ route table (was forwarded and 405'd inside).
 ## 10. Docs, skills, glossary, AGENTS, ADR
 
 - `README.md`: Quick Start leads with `npx @pelen/kit create my-app`; "Add to an existing app" shows the
-  §7 shared snippet + Hono mount; Entry Points "15 TypeScript/ESM Entry Points (plus 3 CSS subpaths)";
+  §7 shared snippet + Hono mount; Entry Points "18 TypeScript/ESM Entry Points (plus 3 CSS subpaths)";
   add `@pelen/kit/server` row; keep `createHonoChatRoute(chatOptions)` + `authorize` mentions for the gate.
 - `site/content/getting-started.md`: new first section "Create an app" (npx/bunx/deno), then
   "Mount on an existing server" (`createPelenServer` + runtime table), client `PelenApiProvider`.
@@ -632,7 +632,7 @@ route table (was forwarded and 405'd inside).
   with `createPelenServer` (low-level handlers kept as "advanced"); `pelen-ui` adds
   `PelenApiProvider`/defaults; `pelen-eval` adds `evalFeature`; new section on Origin Guard. Run
   `npm run skills:write`.
-- `AGENTS.md`: 14 → 15 Entry Points; add `@pelen/kit/server` bullet; invariant: "`src/server` imports
+- `AGENTS.md`: 17 → 18 Entry Points; add `@pelen/kit/server` bullet; invariant: "`src/server` imports
   only `chat`, `chat/server`, `ai`, `system`, `system/server`, `eval`, `eval/server` **leaf modules**
   (never `*/server/index.js` barrels, host-specific probe/file-store modules, `rpc`, `ui`, or any
   `node:*`)"; "`src/cli` imports only `node:*`"; Key Commands add `template:write`.
@@ -672,7 +672,7 @@ route table (was forwarded and 405'd inside).
   > **Consequences:** + one-call mounting on Bun/Deno/Node/Hono/SolidStart/Workers; + unused features
   > are not bundled; + demo shrinks ~70%. − route paths are now public contract (drift-tested);
   > − in-memory settings override default is single-tenant; − CORS stays the host's job; − Entry Point
-  > count 15 requires AGENTS/README/verify-package/public-api updates.
+  > count 18 requires AGENTS/README/verify-package/public-api updates.
 
 ## 11. Testing strategy
 
@@ -706,8 +706,8 @@ New (vitest `node` project unless noted; listening tests bind port 0):
   if a devDependency, else a 15-line test helper): chat SSE streams events + heartbeat comment; client
   abort reaches engine signal; system stream emits snapshot frames with a fake sampler.
 - `tests/server/runtime-agnostic.test.ts` (dist) — transitive relative-import closure of
-  `dist/server/index.js` contains no `node:` specifier and none of `system/server/{probe,linux,macos,gpu,os-utils}`,
-  `eval/server/stores/file`, `eval/server/engine` (value), `*/server/index.js`, `rpc/`, `ui/`; per-feature
+  `dist/server/index.js` contains no `node:` specifier and none of `system/native`, `ai/fs`,
+  `eval/fs`, `eval/server/engine` (value), `*/server/index.js`, `rpc/`, `ui/`; per-feature
   closure: `features/chat.js` closure excludes eval/system modules, etc. (tree-shake proof at graph level).
 - `tests/server/routes-drift.test.ts` — server manifest paths == `chatEndpoints`/`systemEndpoints`/`evalEndpoints` for several apiBase values.
 - `tests/chat/endpoints.test.ts`, `tests/system/endpoints.test.ts`, `tests/eval/endpoints.test.ts` —
@@ -723,11 +723,9 @@ New (vitest `node` project unless noted; listening tests bind port 0):
 - `tests/cli/template-sync.test.ts` — `build-template --check` passes; template dep ranges == root ranges.
 
 Updated:
-- `tests/boundaries.test.ts` — `Area` += `"server"`, `"cli"`; `areaOf` maps `server/`, `cli/`;
-  `bareAllowed.server = () => false`, `bareAllowed.cli = node:*`; `internalAllowed.server =
-  ["server","chat","chat/server","ai","system","system/server","eval","eval/server"]`,
-  `internalAllowed.cli = ["cli"]`; new rule: server imports of `*/server/index.js` forbidden.
-  `FORBIDDEN_RPC_CLIENT_SPECIFIER` add `@pelen/kit/server`.
+- `tests/boundaries.test.ts` — the Entry Point Manifest classifies `server` as `web`. Keep `cli`
+  separate from public Entry Points and limit it to its own modules and `node:*`. The server
+  imports only leaf modules from the allowed areas. The RPC client excludes `@pelen/kit/server`.
 - `tests/public-api.test.ts` + snapshot — add `server` entry; new client exports.
 - `tests/dogfood.test.ts` — demo imports `@pelen/kit/server`.
 - `tests/workflows.test.ts` — `scaffold` job: matrix `[node, bun, deno]`, order build → pack →
@@ -750,9 +748,7 @@ Updated:
   closure test says otherwise, move it to `src/ai/version.ts` and update `scripts/sync-version.mjs`
   + the `version` npm script `git add` path.
 - Generated app targets Node ≥22.18 (default type stripping), Bun ≥1.2, Deno ≥2.1.
-- #87 removes `node:crypto` from eval engine and `Buffer` from `eval/server/http.ts:124,128`. The
-  composer never value-imports the engine; `http.ts`'s `Buffer` use still matters for Workers/Deno-core —
-  if #87 lands after us, replace it here (TextEncoder/`atob`) or document "eval on Workers needs #87".
+- #87 moved the native probe and file stores to Host Entry Points. Keep them out of the composer and use the Web-standard Eval Engine on Workers.
 
 **Risks**
 - Default in-memory settings override is process-wide: in multi-user apps any authorized user changes
@@ -790,7 +786,7 @@ Updated:
 9. **Health `features` (§12 Q7).** Kept public. It reveals only feature names, never config.
 10. **Docs page (§12 Q8).** New `site/content/server.md` ("Server") placed directly after `getting-started` in `scripts/extract-api.mjs` `DOC_ORDER`.
 11. **`PELEN_VERSION` import.** `src/ai/providers/opencode-go.ts` imports only `../config.js`, `../errors.js` and types. The composer imports that leaf (or `src/ai/index.js` is NOT imported); the dist closure test is the arbiter.
-12. **Eval `Buffer` use.** If #87 has not landed when this merges, `eval/server/http.ts` keeps its `Buffer` use (works on Node, Bun, Deno); docs say eval on Workers needs #87. The composer adds no `Buffer`.
+12. **Eval on Workers.** #87 removed the eval HTTP handler’s `Buffer` dependency. The composer uses the Web-standard handler with a caller-provided engine.
 13. **Template dependency ranges.** `scripts/build-template.mjs` copies ranges from root `package.json` (`dependencies`/`devDependencies`) and, for Hono packages, from `demo/package.json`; packages absent from both (`@hono/node-server`) are pinned in one constant in the script. `--check` fails on drift.
 14. **Follow-up issues to file at land time:** (a) `create-pelen` wrapper package + one-time npm Trusted Publisher setup (sketch §8.7); (b) `vite build` of the Starter App under Deno in CI.
 15. **Sibling coordination.** #87 (runtime-agnostic core, boundary gate) and #86 (testing kit) may land first. On rebase keep both sides' intent in `package.json` exports, `tests/boundaries.test.ts`, AGENTS.md, README, GLOSSARY, `skills/`, `site/content`, `scripts/verify-package.mjs`, `scripts/lib/site-docs.mjs` and `.github/workflows/*`.

@@ -16,6 +16,7 @@
     "src/system/server/**/*.ts",
     "src/eval/**/*.ts",
     "src/eval/server/**/*.ts",
+    "src/server/**/*.ts",
     "src/rpc/**/*.ts",
     "src/rpc/server/**/*.ts",
     "src/skills/**/*.ts",

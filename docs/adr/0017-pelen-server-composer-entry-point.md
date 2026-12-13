@@ -27,4 +27,4 @@
 - Route paths become public contract, drift-tested between the server manifest and the client Endpoint Helpers.
 - The default in-memory AI settings override is single-tenant; multi-user apps pass `getOverride`/`setOverride` keyed by context.
 - CORS stays the host's job; cross-origin browser apps add CORS middleware in front.
-- The Entry Point count rises from 14 to 15, which updates AGENTS.md, README, `scripts/verify-package.mjs` and the public-API snapshot.
+- The Entry Point count rises from 17 to 18, which updates AGENTS.md, README, `scripts/verify-package.mjs` and the public-API snapshot.

@@ -146,18 +146,18 @@ const INTERNAL_ALLOWED: Record<string, readonly string[]> = {
   cli: ["cli"],
 };
 
+const HOST_IMPORT_GUARD = hostImportGuard();
+
 // src/server imports only leaf modules: never another area's `index.ts` barrel (client or server),
 // never host-specific probe/file-store modules.
-const SERVER_HOST_SPECIFIC = /^(?:system\/server\/(?:probe|linux|macos|gpu|os-utils)|eval\/server\/stores\/file|ai\/cooldowns\/file)\.ts$/;
 const isServerForbiddenTarget = (from: string, specifier: string): boolean => {
   if (!specifier.startsWith(".")) return false;
   const target = resolve(dirname(from), specifier.replace(/\.js$/, ".ts"));
   const rel = relative(resolve(root, "src"), target).replaceAll("\\", "/");
   if (areaOf(target) === "server") return false;
-  return rel === "index.ts" || rel.endsWith("/index.ts") || SERVER_HOST_SPECIFIC.test(rel);
+  return rel === "index.ts" || rel.endsWith("/index.ts") || HOST_IMPORT_GUARD.relative.test(rel);
 };
 
-const HOST_IMPORT_GUARD = hostImportGuard();
 const unionPattern = (...patterns: RegExp[]): RegExp =>
   new RegExp(patterns.map((pattern) => `(?:${pattern.source})`).join("|"));
 const FORBIDDEN_RPC_CLIENT_SPECIFIER = unionPattern(
@@ -625,13 +625,13 @@ describe("module boundaries", { timeout: 60_000 }, () => {
       "../../eval/server/index.js",
       "../../rpc/index.js",
       "../../themes/index.js",
-      "../../system/server/probe.js",
-      "../../system/server/linux.js",
-      "../../system/server/macos.js",
-      "../../system/server/gpu.js",
-      "../../system/server/os-utils.js",
-      "../../eval/server/stores/file.js",
-      "../../ai/cooldowns/file.js",
+      "../../system/native/probe.js",
+      "../../system/native/linux.js",
+      "../../system/native/macos.js",
+      "../../system/native/gpu.js",
+      "../../system/native/os-utils.js",
+      "../../eval/fs/file-store.js",
+      "../../ai/fs/cooldowns/file.js",
     ]) {
       expect(isServerForbiddenTarget(from, bad), bad).toBe(true);
     }
@@ -780,7 +780,7 @@ describe("module boundaries", { timeout: 60_000 }, () => {
     ]) {
       expect(specifier).toMatch(FORBIDDEN_RPC_CLIENT_SPECIFIER);
     }
-    for (const rel of ["chat/server/index.js", "rpc/server/x.js", "ai/index.js", "system/native/index.js", "eval/fs/index.js"]) {
+    for (const rel of ["server/index.js", "chat/server/index.js", "rpc/server/x.js", "ai/index.js", "system/native/index.js", "eval/fs/index.js"]) {
       expect(rel).toMatch(FORBIDDEN_RPC_CLIENT_REL);
     }
     for (const allowed of ["@pelen/kit/chat", "@pelen/kit/system", "@pelen/kit/eval", "@pelen/kit/themes"]) {
