@@ -1834,6 +1834,120 @@ describe("createAiSettings ladder client (HTTP mode)", () => {
     expect(controller.error()).toBe(false);
   });
 
+  it("commits a pending Model Override after a newer Ladder save fails", async () => {
+    let resolveOverride!: (response: Response) => void;
+    const pendingResponse = new Promise<Response>((resolve) => {
+      resolveOverride = resolve;
+    });
+    const f = vi.fn()
+      .mockResolvedValueOnce(Response.json(defaultsSnapshot))
+      .mockReturnValueOnce(pendingResponse)
+      .mockResolvedValueOnce(new Response(null, { status: 400 }));
+    const controller = createAiSettings({ endpoint: "/api/ai/settings", fetch: f });
+    await controller.refresh();
+
+    const pendingOverride = controller.save({ provider: "openai", model: "gpt-x" });
+    await expect(controller.ladder!.save({ expectedRevision: "rev-1", routes: null }))
+      .rejects.toMatchObject({ status: 400 });
+    resolveOverride(Response.json(overrideSnapshot));
+    await pendingOverride;
+
+    expect(controller.snapshot()).toEqual(overrideSnapshot);
+    expect(controller.error()).toBe(false);
+    expect(controller.saving()).toBe(false);
+  });
+
+  it("commits a pending Ladder save after a newer Model Override fails", async () => {
+    let resolveLadder!: (response: Response) => void;
+    const pendingResponse = new Promise<Response>((resolve) => {
+      resolveLadder = resolve;
+    });
+    const f = vi.fn()
+      .mockResolvedValueOnce(Response.json(ladderSnapshot))
+      .mockReturnValueOnce(pendingResponse)
+      .mockResolvedValueOnce(new Response(null, { status: 400 }));
+    const controller = createAiSettings({ endpoint: "/api/ai/settings", fetch: f });
+    await controller.refresh();
+
+    const pendingLadder = controller.ladder!.save({ expectedRevision: "rev-1", routes: null });
+    await controller.save({ provider: "openai", model: "gpt-x" });
+    expect(controller.error()).toBe(true);
+    resolveLadder(Response.json(ladderResetSnapshot));
+    await pendingLadder;
+
+    expect(controller.snapshot()).toEqual(ladderResetSnapshot);
+    expect(controller.error()).toBe(false);
+  });
+
+  it("keeps a pending Model Override current when the panel forwards an earlier Ladder result", async () => {
+    let resolveLadder!: (response: Response) => void;
+    let resolveOverride!: (response: Response) => void;
+    const ladderResponse = new Promise<Response>((resolve) => {
+      resolveLadder = resolve;
+    });
+    const overrideResponse = new Promise<Response>((resolve) => {
+      resolveOverride = resolve;
+    });
+    const f = vi.fn().mockReturnValueOnce(ladderResponse).mockReturnValueOnce(overrideResponse);
+    const controller = createAiSettings({ endpoint: "/api/ai/settings", fetch: f });
+
+    const pendingLadder = controller.ladder!.save({ expectedRevision: "rev-1", routes: null });
+    const pendingOverride = controller.save({ provider: "openai", model: "gpt-x" });
+    resolveLadder(Response.json(ladderResetSnapshot));
+    const savedLadder = await pendingLadder;
+    expect(controller.snapshot()).toEqual(ladderResetSnapshot);
+
+    controller.applySnapshot(savedLadder);
+    resolveOverride(Response.json(overrideSnapshot));
+    await pendingOverride;
+    expect(controller.snapshot()).toEqual(overrideSnapshot);
+
+    controller.applySnapshot(savedLadder);
+    expect(controller.snapshot()).toEqual(overrideSnapshot);
+  });
+
+  it("aborts pending settings reads and writes when switching targets", async () => {
+    let endpoint = "/api/ai/v1";
+    const signals: Array<AbortSignal | undefined> = [];
+    const resolvers: Array<(response: Response) => void> = [];
+    const f = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      signals.push(init?.signal ?? undefined);
+      return new Promise<Response>((resolve) => {
+        resolvers.push(resolve);
+      });
+    });
+    const controller = createAiSettings({
+      get endpoint() {
+        return endpoint;
+      },
+      fetch: f,
+    });
+    const pendingOverride = controller.save({ provider: "openai", model: "gpt-x" });
+    const pendingGet = controller.refresh();
+    const pendingLadder = controller.ladder!.save({ expectedRevision: "rev-1", routes: null })
+      .catch((error: unknown) => error);
+
+    endpoint = "/api/ai/v2";
+    const currentOverride = controller.reset();
+
+    resolvers[0]!(Response.json(overrideSnapshot));
+    resolvers[1]!(Response.json(overrideSnapshot));
+    resolvers[2]!(Response.json(ladderResetSnapshot));
+    await Promise.all([pendingOverride, pendingGet]);
+    expect(signals.slice(0, 3).map((signal) => signal?.aborted)).toEqual([true, true, true]);
+    expect(await pendingLadder).toMatchObject({ name: "AbortError" });
+    expect(f.mock.calls[3]?.[0]).toBe("/api/ai/v2");
+    expect(controller.snapshot()).toBeUndefined();
+    expect(controller.loading()).toBe(false);
+    expect(controller.saving()).toBe(true);
+
+    resolvers[3]!(Response.json(defaultsSnapshot));
+    await currentOverride;
+    expect(controller.snapshot()).toEqual(defaultsSnapshot);
+    expect(controller.error()).toBe(false);
+    expect(controller.saving()).toBe(false);
+  });
+
   it("aborts stale discovery calls on target change and on Solid disposal", async () => {
     const signals: Array<AbortSignal | undefined> = [];
     let endpoint = "/api/ai/v1";

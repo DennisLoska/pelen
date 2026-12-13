@@ -177,48 +177,69 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
   const fetchImpl: typeof fetch = opts?.fetch ?? ((input, init) => globalThis.fetch(input, init));
 
   let disposed = false;
-  let refreshSeq = 0;
-  let mutationSeq = 0;
-  let stateSeq = 0;
-  let latestWriteSeq = 0;
-  let mutating = false;
+  let writeSeq = 0;
+  let committedWriteSeq = 0;
   let activeGetController: AbortController | undefined;
   let activeMutationController: AbortController | undefined;
   const ladderRequests = new Set<AbortController>();
-  const supersededSnapshots = new WeakSet<AiSettingsSnapshot>();
+  const ladderResults = new WeakSet<AiSettingsSnapshot>();
 
   const readTarget = () => {
     const client = currentClient();
-    const endpoints = client === undefined ? opts?.ladderEndpoints : undefined;
+    if (client !== undefined) {
+      return {
+        client,
+        ladder: client.ladder,
+        endpoint: undefined,
+        ladderUrl: undefined,
+        modelsUrl: undefined,
+      };
+    }
+    const endpoints = opts?.ladderEndpoints;
     return {
       client,
-      ladder: client?.ladder,
-      endpoint: client === undefined ? currentEndpoint() : undefined,
+      ladder: undefined,
+      endpoint: currentEndpoint(),
       ladderUrl: endpoints?.ladder,
       modelsUrl: endpoints?.models,
     };
   };
-  let ladderTarget = readTarget();
+  let activeTarget = readTarget();
 
-  const abortLadderRequests = (): void => {
-    const requests = [...ladderRequests];
-    ladderRequests.clear();
-    for (const controller of requests) controller.abort();
+  const abortGet = (): void => {
+    const request = activeGetController;
+    activeGetController = undefined;
+    request?.abort();
   };
 
-  const syncLadderTarget = (): typeof ladderTarget => {
+  const abortRequests = (): void => {
+    const get = activeGetController;
+    const mutation = activeMutationController;
+    const ladder = [...ladderRequests];
+    activeGetController = undefined;
+    activeMutationController = undefined;
+    ladderRequests.clear();
+    get?.abort();
+    mutation?.abort();
+    for (const request of ladder) request.abort();
+  };
+
+  const syncTarget = (): typeof activeTarget => {
+    if (disposed) return activeTarget;
     const next = readTarget();
     if (
-      next.client !== ladderTarget.client ||
-      next.ladder !== ladderTarget.ladder ||
-      next.endpoint !== ladderTarget.endpoint ||
-      next.ladderUrl !== ladderTarget.ladderUrl ||
-      next.modelsUrl !== ladderTarget.modelsUrl
+      next.client !== activeTarget.client ||
+      next.ladder !== activeTarget.ladder ||
+      next.endpoint !== activeTarget.endpoint ||
+      next.ladderUrl !== activeTarget.ladderUrl ||
+      next.modelsUrl !== activeTarget.modelsUrl
     ) {
-      ladderTarget = next;
-      abortLadderRequests();
+      activeTarget = next;
+      abortRequests();
+      setLoading(activeGetController !== undefined);
+      setSaving(activeMutationController !== undefined);
     }
-    return ladderTarget;
+    return activeTarget;
   };
 
   const clearError = (): void => {
@@ -231,50 +252,37 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
     setError(true);
   };
 
-  const publishSnapshot = (data: AiSettingsSnapshot): void => {
-    latestWriteSeq = ++stateSeq;
+  const commitWrite = (data: AiSettingsSnapshot, seq: number): void => {
+    committedWriteSeq = seq;
     clearError();
     setSnapshot(data);
   };
 
   const applySnapshot = (data: AiSettingsSnapshot): void => {
-    if (disposed || supersededSnapshots.has(data)) return;
-    mutationSeq += 1;
+    if (disposed || ladderResults.has(data)) return;
     if (isAiSettingsSnapshot(data)) {
-      publishSnapshot(data);
+      commitWrite(data, ++writeSeq);
     } else {
-      latestWriteSeq = ++stateSeq;
       setFailure("mutate");
     }
   };
 
-  const abortGet = (): void => {
-    activeGetController?.abort();
-    activeGetController = undefined;
-  };
-
   const dispose = (): void => {
     disposed = true;
-    refreshSeq += 1;
-    mutationSeq += 1;
-    latestWriteSeq = ++stateSeq;
-    abortGet();
-    activeMutationController?.abort();
-    activeMutationController = undefined;
-    abortLadderRequests();
+    abortRequests();
   };
 
   if (getOwner()) {
     onCleanup(dispose);
-    createEffect(syncLadderTarget);
+    createEffect(syncTarget);
   }
 
   const runLadder = async <T, R>(
-    request: (target: typeof ladderTarget, signal: AbortSignal) => Promise<T>,
+    request: (target: typeof activeTarget, signal: AbortSignal) => Promise<T>,
     accept: (data: T) => R,
     callerSignal?: AbortSignal,
   ): Promise<R> => {
-    const target = syncLadderTarget();
+    const target = syncTarget();
     const controller = new AbortController();
     const { signal } = controller;
     const abort = () => controller.abort();
@@ -289,11 +297,11 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
     });
     try {
       const data = await Promise.race([request(target, signal), cancelled]);
-      syncLadderTarget();
+      syncTarget();
       signal.throwIfAborted();
       return accept(data);
     } catch (error) {
-      syncLadderTarget();
+      syncTarget();
       signal.throwIfAborted();
       throw error;
     } finally {
@@ -356,23 +364,19 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
       let myWriteSeq = 0;
       return runLadder(
         async (target, signal) => {
-          if (!target.ladder && target.endpoint === undefined) {
-            throw new Error("Ladder editing is unavailable.");
-          }
-          myWriteSeq = ++mutationSeq;
+          myWriteSeq = ++writeSeq;
           if (target.ladder) return target.ladder.save(input, signal);
-          const endpoint = target.ladderUrl ?? aiSettingsLadderEndpoints(target.endpoint!).ladder;
+          if (target.endpoint === undefined) throw new Error("Ladder editing is unavailable.");
+          const endpoint = target.ladderUrl ?? aiSettingsLadderEndpoints(target.endpoint).ladder;
           return readLadderJson(endpoint, "PUT", "Could not save the fallback ladder.", signal, input);
         },
         (data) => {
           if (!isAiSettingsSnapshot(data)) throw new Error("Invalid AI settings response.");
-          if (myWriteSeq === mutationSeq) {
-            publishSnapshot(data);
-            return data;
-          }
-          const stale = { ...data };
-          supersededSnapshots.add(stale);
-          return stale;
+          // The panel can forward this response to applySnapshot after another write has committed.
+          const result = { ...data };
+          ladderResults.add(result);
+          if (myWriteSeq > committedWriteSeq) commitWrite(result, myWriteSeq);
+          return result;
         },
         callerSignal,
       );
@@ -385,28 +389,30 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
     if (disposed) {
       return false;
     }
-    syncLadderTarget();
+    const target = syncTarget();
     abortGet();
     const controller = new AbortController();
     activeGetController = controller;
-    const myRefreshSeq = ++refreshSeq;
-    const myStateSeq = ++stateSeq;
+    // A write that commits during this read makes its response stale.
+    const writeAtStart = committedWriteSeq;
     setLoading(true);
     clearError();
 
-    const isCurrentRefresh = (): boolean =>
-      !disposed && myRefreshSeq === refreshSeq && myStateSeq > latestWriteSeq;
+    const isCurrentRefresh = (): boolean => {
+      syncTarget();
+      return activeGetController === controller && writeAtStart === committedWriteSeq;
+    };
 
     try {
       let data: unknown;
-      const client = currentClient();
+      const { client, endpoint } = target;
       if (client) {
         data = await client.get(controller.signal);
         if (!isCurrentRefresh()) {
           return false;
         }
       } else {
-        const response = await fetchImpl(currentEndpoint(), {
+        const response = await fetchImpl(endpoint, {
           method: "GET",
           headers: { accept: "application/json" },
           signal: controller.signal,
@@ -427,7 +433,6 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
         setFailure("load");
         return false;
       }
-      latestWriteSeq = myStateSeq;
       clearError();
       setSnapshot(data);
       return true;
@@ -440,8 +445,6 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
     } finally {
       if (activeGetController === controller) {
         activeGetController = undefined;
-      }
-      if (!disposed && myRefreshSeq === refreshSeq) {
         setLoading(false);
       }
     }
@@ -450,25 +453,29 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
   type MutateAction = { kind: "save"; override: AiModelOverride } | { kind: "reset" };
 
   const runMutate = async (action: MutateAction): Promise<boolean> => {
-    if (disposed || mutating) {
+    if (disposed) {
       return false;
     }
-    syncLadderTarget();
-    mutating = true;
-    abortGet();
-    refreshSeq += 1;
+    const target = syncTarget();
+    if (activeMutationController) {
+      return false;
+    }
     const controller = new AbortController();
     activeMutationController = controller;
-    const myMutationSeq = ++mutationSeq;
+    const myWriteSeq = ++writeSeq;
+    abortGet();
     setLoading(false);
     setSaving(true);
     clearError();
 
-    const isCurrentMutation = (): boolean => !disposed && myMutationSeq === mutationSeq;
+    const isCurrentMutation = (): boolean => {
+      syncTarget();
+      return activeMutationController === controller && myWriteSeq > committedWriteSeq;
+    };
 
     try {
       let data: unknown;
-      const client = currentClient();
+      const { client, endpoint } = target;
       if (client) {
         data =
           action.kind === "save"
@@ -490,7 +497,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
         if (body !== undefined) {
           headers["content-type"] = "application/json";
         }
-        const response = await fetchImpl(currentEndpoint(), {
+        const response = await fetchImpl(endpoint, {
           method,
           headers,
           ...(body !== undefined ? { body } : {}),
@@ -500,7 +507,6 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
           return false;
         }
         if (!response.ok) {
-          latestWriteSeq = ++stateSeq;
           setFailure("mutate");
           return false;
         }
@@ -510,26 +516,20 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
         }
       }
       if (!isAiSettingsSnapshot(data)) {
-        latestWriteSeq = ++stateSeq;
         setFailure("mutate");
         return false;
       }
-      publishSnapshot(data);
+      commitWrite(data, myWriteSeq);
       return true;
     } catch {
       if (!isCurrentMutation()) {
         return false;
       }
-      latestWriteSeq = ++stateSeq;
       setFailure("mutate");
       return false;
     } finally {
-      const isActive = activeMutationController === controller;
-      if (isActive) {
+      if (activeMutationController === controller) {
         activeMutationController = undefined;
-      }
-      mutating = false;
-      if (!disposed && isActive) {
         setSaving(false);
       }
     }
