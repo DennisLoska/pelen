@@ -101,6 +101,17 @@ function defaultIdFactory(): string {
   return `msg-${Date.now().toString(36)}-${fallbackIdCounter.toString(36)}`;
 }
 
+// Inspect the descriptor without evaluating a getter that may depend on browser APIs.
+function hasTransportGetter(options: object): boolean {
+  let current: object | null = options;
+  while (current !== null && current !== Object.prototype) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, "transport");
+    if (descriptor !== undefined) return typeof descriptor.get === "function";
+    current = Object.getPrototypeOf(current) as object | null;
+  }
+  return false;
+}
+
 /**
  * Creates a reactive chat controller backed by a Solid store and the pure
  * `reduceChat` reducer from `pelen/chat`. Must be called inside a reactive
@@ -137,7 +148,7 @@ export function createPelenChat(opts: CreatePelenChatOptions = {}): PelenChat {
   let fallbackTransport: ChatTransport | undefined;
   const defaultTransport = (): ChatTransport =>
     (fallbackTransport ??= sseTransport({ apiBase: fallbackApiBase }));
-  if (opts.transport === undefined) {
+  if (!hasTransportGetter(opts) && opts.transport === undefined) {
     // Validate the API Base eagerly so a bad base throws at creation, not on first send.
     defaultTransport();
   }

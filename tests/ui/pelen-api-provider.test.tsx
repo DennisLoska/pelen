@@ -1,5 +1,5 @@
 import { render, waitFor } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AiSettingsClient, ChatEvent, ChatTransport } from "../../src/chat/index.js";
 import { messageText, scriptedReply, scriptedTransport } from "../../src/chat/index.js";
@@ -401,5 +401,44 @@ describe("per-request targets (nothing existing changes meaning)", () => {
       createAiSettings({ apiBase: 1 });
     };
     expect(typeof typeChecks).toBe("function");
+  });
+});
+
+describe("createPelenChat construction", () => {
+  it("does not invoke a getter transport during construction", () => {
+    createRoot((dispose) => {
+      expect(() =>
+        createPelenChat({
+          get transport(): ChatTransport {
+            throw new Error("SSR no window");
+          },
+        }),
+      ).not.toThrow();
+      dispose();
+    });
+  });
+
+  it("defers a getter transport that throws until the first send, then streams", async () => {
+    let ready = false;
+    const transport = scriptedTransport({
+      speed: 0,
+      script: (req) => scriptedReply("Echo: " + req.message.content, { sessionId: "s1", messageId: "m1" }),
+    });
+    let chat!: ReturnType<typeof createPelenChat>;
+    createRoot(() => {
+      expect(() => {
+        chat = createPelenChat({
+          get transport(): ChatTransport {
+            if (!ready) throw new Error("SSR no window");
+            return transport;
+          },
+        });
+      }).not.toThrow();
+    });
+    expect(chat).toBeDefined();
+    ready = true;
+    await chat.send("hi");
+    expect(chat.messages().map(messageText).at(-1)).toBe("Echo: hi");
+    expect(chat.status()).toBe("idle");
   });
 });
