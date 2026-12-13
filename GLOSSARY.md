@@ -162,13 +162,13 @@ _Considered_: Extra, optional dependency.
 
 ### Runtime
 
-A JavaScript host that `@pelen/kit` supports: Node, Bun, Deno, Cloudflare Workers (without `nodejs_compat`) or Vercel Edge.
+A JavaScript host. `@pelen/kit` supports Node, Bun and Deno. See the [Runtime guide](https://pelen.dev/runtimes) for edge bundle and local smoke test coverage.
 
 _Considered_: Platform, environment, engine.
 
 ### Web-standard Core
 
-The `web` Entry Points, which use only Web-standard APIs (`fetch`, Web Streams, `crypto.randomUUID`, `AbortSignal`, `TextEncoder`, `URL`) and run on every Runtime.
+The `web` Entry Points, which use only Web-standard APIs (`fetch`, Web Streams, `crypto.randomUUID`, `AbortSignal`, `TextEncoder`, `URL`) with no dependency on host built-ins. An edge bundle check verifies module resolution and a Web-globals-only simulation exercises selected runtime paths.
 
 _Considered_: Isomorphic core, universal core, edge-safe core.
 

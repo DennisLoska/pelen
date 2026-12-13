@@ -1,35 +1,33 @@
 # Runtimes
 
-`@pelen/kit` runs on Node 22.13+, Bun 1.2+, Deno 2.1+, Cloudflare Workers and Vercel Edge. Every `web` Entry Point uses only Web-standard APIs; three Host Entry Points add filesystem, OS and subprocess features on Node, Bun and Deno.
-
-The `web` Entry Points form the Web-standard Core: they use only `fetch`, Web Streams, `crypto.randomUUID`, `AbortSignal`, `TextEncoder` and `URL`, so the same import works on every Runtime. A Host Entry Point needs one or more Host Capabilities (`fs`, `os`, `child_process`) and runs only where the host provides them. The Entry Point Manifest records each classification, and the matrix below is checked against it.
+`@pelen/kit` runs on Node 22.13+, Bun 1.2+ and Deno 2.1+. The Web-standard Core uses APIs such as `fetch`, Web Streams and `AbortSignal`. Three Host Entry Points add filesystem, OS and subprocess features. The Entry Point Manifest records each classification and the matrix below is checked against it.
 
 ## Runtime matrix
 
-| Entry Point | Kind | Needs | Node | Bun | Deno | Workers | Vercel Edge |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `@pelen/kit` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/ai` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/ai/fs` | host | `fs` | ✓ | ✓ | ✓ | — | — |
-| `@pelen/kit/themes` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/chat` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/chat/server` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/system` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/system/server` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/system/native` | host | `os`, `fs`, `child_process` | ✓ | ✓ | ✓ | — | — |
-| `@pelen/kit/eval` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/eval/server` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/eval/fs` | host | `fs` | ✓ | ✓ | ✓ | — | — |
-| `@pelen/kit/server` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/rpc` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/rpc/server` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/ui` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/skills` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/testing` | web | — | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Entry Point | Kind | Needs | Node | Bun | Deno | Edge bundle |
+| --- | --- | --- | --- | --- | --- | --- |
+| `@pelen/kit` | web | — | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/ai` | web | — | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/ai/fs` | host | `fs` | ✓ | ✓ | ✓ | — |
+| `@pelen/kit/themes` | web | — | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/chat` | web | — | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/chat/server` | web | — | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/system` | web | — | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/system/server` | web | — | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/system/native` | host | `os`, `fs`, `child_process` | ✓ | ✓ | ✓ | — |
+| `@pelen/kit/eval` | web | — | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/eval/server` | web | — | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/eval/fs` | host | `fs` | ✓ | ✓ | ✓ | — |
+| `@pelen/kit/server` | web | — | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/rpc` | web | — | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/rpc/server` | web | — | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/ui` | web | — | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/skills` | web | — | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/testing` | web | — | ✓ | ✓ | ✓ | ✓ |
 
-Workers means Cloudflare Workers with no compatibility flags. Never import a Host Entry Point from an edge bundle.
+The **Edge bundle** column records bundling without host built-ins. Execution depends on the destination runtime's Web APIs. Keep every Host Entry Point out of edge bundles.
 
-`@pelen/kit/ui` is a browser library of SolidJS client components: its ✓ marks mean its code is Web-standard, not that server code can import it.
+`@pelen/kit/ui` provides SolidJS components for the browser. Its check marks refer to the tooling and bundling environment.
 
 ## Environment and credentials
 
@@ -142,6 +140,8 @@ Run with `deno run --allow-net --allow-env=OPENAI_API_KEY server.ts`. Without en
 
 ### Cloudflare Workers
 
+This example uses a Worker Fetch export. See [How support is verified](#how-support-is-verified) for the scope of local testing.
+
 ```ts
 import { memoryCooldownStore, openai, pelen, readEnv } from "@pelen/kit/ai";
 import { createChatHandler, memorySessionStore, type ChatHandler, type ChatSessionStore } from "@pelen/kit/chat/server";
@@ -175,15 +175,17 @@ export default {
 };
 ```
 
-The session store must outlive a single request: a store created inside `fetch` is empty on the next turn, which then fails with `404 Chat session not found`. Memory is not shared across isolates and is lost when one is evicted, so production Workers need a durable `ChatSessionStore` (for example on KV, D1 or a Durable Object). No compatibility flags are required. Set the key with `wrangler secret put OPENAI_API_KEY`; it arrives on the `env` bindings object. `authorize` rejects requests without the `CHAT_TOKEN` bearer with `401`; every caller holding that token shares one session principal, so return a per-user principal from your real auth instead when users must not see each other's sessions. Build the router and handler once per `env`, not per request: a handler built inside `fetch` has its own per-session turn lock, so a concurrent turn on the same session is no longer rejected with `409`, and a router built there starts with empty cooldowns. Create `memoryCooldownStore()` at module scope and pass it as `cooldowns`, or pass a KV/D1-backed `CooldownStore`.
+The session store must outlive a single request: a store created inside `fetch` is empty on the next turn, which then fails with `404 Chat session not found`. Memory is not shared across isolates and is lost when one is evicted, so production Workers need a durable `ChatSessionStore` (for example on KV, D1 or a Durable Object). Set the key with `wrangler secret put OPENAI_API_KEY`; it arrives on the `env` bindings object. `authorize` rejects requests without the `CHAT_TOKEN` bearer with `401`; every caller holding that token shares one session principal, so return a per-user principal from your real auth instead when users must not see each other's sessions. Build the router and handler once per `env`, not per request: a handler built inside `fetch` has its own per-session turn lock, so a concurrent turn on the same session is no longer rejected with `409`, and a router built there starts with empty cooldowns. Create `memoryCooldownStore()` at module scope and pass it as `cooldowns`, or pass a KV/D1-backed `CooldownStore`.
 
-### Vercel Edge
+### Vercel
+
+Use the Node.js runtime for this Next.js Route Handler. See the [Next.js runtime configuration](https://nextjs.org/docs/app/api-reference/file-conventions/route-segment-config#runtime).
 
 ```ts
 import { openai, pelen, readEnv } from "@pelen/kit/ai";
 import { createChatHandler, memorySessionStore } from "@pelen/kit/chat/server";
 
-export const runtime = "edge";
+export const runtime = "nodejs";
 
 // Without `authorize`, anyone who finds the URL can spend your API key. Minimal shared-secret
 // bearer check (`CHAT_TOKEN`); verify per-user sessions or tokens in real apps.
@@ -198,7 +200,7 @@ const handleChat = createChatHandler({ router, store: memorySessionStore<string>
 export const POST = (request: Request) => handleChat(request);
 ```
 
-Edge isolates do not share memory and are recycled between requests, so `memorySessionStore()` only suits a demo: production deployments need a durable `ChatSessionStore`, as on Workers.
+A memory-backed store only shares sessions within a single process. Use a durable `ChatSessionStore` for deployments that serve requests across instances.
 
 ## Host features (Node, Bun, Deno)
 
@@ -226,12 +228,16 @@ On Deno, Host Entry Points need the matching permissions, for example `--allow-r
 - `--allow-run --allow-env` for metrics read from subprocesses: GPUs (`nvidia-smi`, `rocm-smi`) on every platform, and on macOS also memory, swap and disks (`sysctl`, `vm_stat`, `iostat`, `df`). Without them those probes are skipped: `gpus` and macOS `disks` are empty and macOS memory falls back to `node:os` figures.
 - `--allow-all` for the full Linux reader: current Deno releases allow reading `/proc` and `/sys` only under `--allow-all`, so with narrower flags Linux falls back to `node:os` CPU and memory figures, without disks, swap, cache or temperatures.
 
-`createSystemSampler()` in `@pelen/kit/system/server` is Web-standard and requires an explicit `probe`; on edge Runtimes, pass your own `SystemProbe`.
+`createSystemSampler()` in `@pelen/kit/system/server` uses Web-standard APIs and requires an explicit `SystemProbe`.
 
 ## How support is verified
 
 - A boundary test walks every `web` Entry Point's imports, driven by the Entry Point Manifest, and fails on any host built-in or Node-only global.
-- `npm run verify:package` packs the tarball and installs it into consumers on Node, Bun-only, Deno (`npm:` specifiers with `Deno.serve`) and an edge bundle built without Node built-ins.
+- `npm run verify:package` packs the tarball and installs it into consumers on Node, Bun and Deno. The edge check builds without Node built-ins under the `workerd` and `edge-light` resolution conditions and runs the bundles in a `node:vm` simulation with Web globals only. CI does not deploy those bundles to either provider. The Solid consumer verifies `@pelen/kit/ui` separately.
+
+A local smoke test of the packed `@pelen/kit` 0.2.0 passed routing, streaming chat and eval in Miniflare using `workerd` 1.20260730.1 without Node compatibility flags. The Wrangler dry-run bundle also passed its smoke checks in the local runtime. See [Cloudflare's local development guide](https://developers.cloudflare.com/workers/local-development/).
+
+In a local Vercel Edge simulation, streaming chat and eval execution failed because `AbortSignal.any` was missing in `@edge-runtime/vm` 5.0.0. Use the Node.js runtime on Vercel. See the [Edge Runtime VM documentation](https://edge-runtime.vercel.app/packages/vm).
 
 ## Migrating from 0.1
 

@@ -5,7 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { themeInlineScript } from "@pelen/kit/themes";
 import { defineConfig, type Plugin } from "vite";
 import solid from "vite-plugin-solid";
-import { SITE_THEME_OPTIONS } from "./src/lib/site-theme";
+import { SITE_THEME_OPTIONS } from "./src/lib/site-theme.js";
 
 const siteDir = fileURLToPath(new URL("./", import.meta.url));
 const dist = fileURLToPath(new URL("../dist/", import.meta.url));

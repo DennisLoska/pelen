@@ -5,7 +5,17 @@
   font-family: var(--font-sans, system-ui, sans-serif);
 }
 
-.landing :focus-visible {
+.landing-header .site-brand:focus-visible,
+.landing-footer .site-brand:focus-visible,
+.landing-menu-button:focus-visible,
+.landing-nav a:focus-visible,
+.landing-primary:focus-visible,
+.landing-command:focus-visible,
+.landing-runtime-guide:focus-visible,
+.landing-module:focus-visible,
+.landing-text-link:focus-visible,
+.landing-overview > summary:focus-visible,
+.landing-footer-links a:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 3px;
 }
@@ -405,6 +415,19 @@
 
 .landing-runtime-list {
   color: var(--muted-foreground);
+}
+
+.landing-runtime-guide {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--primary);
+  font-size: 0.84rem;
+  font-weight: 650;
+}
+
+.landing-runtime-guide:hover {
+  text-decoration: underline;
 }
 
 .landing-runtime-list li {

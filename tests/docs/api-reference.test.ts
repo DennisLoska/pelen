@@ -31,13 +31,16 @@ function renderEntry(packageName: string, slug: string) {
 }
 
 describe("API reference runtime support", () => {
-  it.each([
-    ["ai", "Node, Bun, Deno, Cloudflare Workers, Vercel Edge"],
-    ["ai-fs", "Node, Bun, Deno"],
-    ["eval-fs", "Node, Bun, Deno"],
-    ["system-native", "Node, Bun, Deno"],
-  ])("labels %s before the generated notice", (slug, runtimes) => {
-    expect(renderEntry("@pelen/kit", slug)).toContain(`**Runtimes:** ${runtimes}\n\n> Generated`);
+  it("labels web entries with supported hosts and edge bundle coverage", () => {
+    const markdown = renderEntry("@pelen/kit", "ai");
+    expect(markdown).toContain("**Runtimes:** Node, Bun, Deno\n\n**Edge bundle:**");
+    expect(markdown).toMatch(/\*\*Edge bundle:\*\*[^\n]*https:\/\/pelen\.dev\/runtimes[^\n]*\n\n> Generated/);
+  });
+
+  it.each(["ai-fs", "eval-fs", "system-native"])("labels %s with host runtimes only", (slug) => {
+    const markdown = renderEntry("@pelen/kit", slug);
+    expect(markdown).toContain("**Runtimes:** Node, Bun, Deno\n\n> Generated");
+    expect(markdown).not.toContain("**Edge bundle:**");
   });
 
   it("omits runtime claims for entries outside the manifest", () => {

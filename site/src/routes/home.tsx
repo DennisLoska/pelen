@@ -1,6 +1,6 @@
+import type { UiMessage } from "@pelen/kit/chat";
 import { A } from "@solidjs/router";
 import {
-  ChatPanel,
   CodeBlock,
   IconArrowRight,
   IconCheck,
@@ -34,8 +34,8 @@ import { DocProse, splitDoc } from "../docs/doc-prose";
 import { installCommand, InstallTabs } from "../docs/install-tabs";
 import { assetUrl, createCopyFeedback, GITHUB_URL } from "../lib/site";
 import { SiteBrand } from "../lib/site-brand";
-import { createDemoChat } from "../registry/demo-data";
-import { DemoAiSettings } from "../registry/previews";
+import chatExample from "../examples/assistant.tsx?raw";
+import { DemoAiSettings, DemoChatPanel } from "../registry/previews";
 import { githubMark, runtimeMarks, technologyMarks } from "./landing-marks";
 import "./landing.css";
 
@@ -44,17 +44,6 @@ const navLinks = [
   { label: "Components", path: "/components" },
   { label: "API reference", path: "/api" },
 ];
-
-const chatExample = `import { sseTransport } from "@pelen/kit/chat";
-import { ChatPanel, createPelenChat } from "@pelen/kit/ui";
-
-export function Assistant() {
-  const chat = createPelenChat({
-    transport: sseTransport({ url: "/api/chat" }),
-  });
-
-  return <ChatPanel chat={chat} title="Assistant" />;
-}`;
 
 const routerExample = aiMarkdown.match(/^## Quickstart\s+```ts\n([\s\S]*?)\n```$/m)?.[1] ?? "";
 
@@ -190,7 +179,7 @@ function LandingHero() {
 
 function LandingPreview() {
   const now = Date.now();
-  const chat = createDemoChat([
+  const initialMessages: UiMessage[] = [
     {
       id: "landing-question",
       role: "user",
@@ -210,7 +199,7 @@ function LandingPreview() {
         },
       ],
     },
-  ]);
+  ];
 
   return (
     <section class="landing-inner" aria-label="Interactive examples">
@@ -232,10 +221,11 @@ function LandingPreview() {
               filename="assistant.tsx"
               language="tsx"
               showLineNumbers
-              code={chatExample}
+              code={chatExample.trimEnd()}
             />
-            <ChatPanel
-              chat={chat}
+            <DemoChatPanel
+              initialMessages={initialMessages}
+              suggestions={[]}
               variant="drawer"
               class="landing-demo-chat"
               composer={{ placeholder: "Ask about routing or themes…" }}
@@ -290,6 +280,7 @@ function RuntimeBand() {
             )}
           </For>
         </ul>
+        <A href="/runtimes" class="landing-runtime-guide">Runtime guide <IconArrowRight size={16} /></A>
       </div>
     </section>
   );

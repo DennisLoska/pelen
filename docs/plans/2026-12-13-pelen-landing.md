@@ -27,3 +27,10 @@ The revised design supersedes Task 1’s mountain illustration and independent p
 - [x] Replace `site/public/images/pelen-mark.svg` with a geometric P and share the brand between the homepage, docs in `site/src/app.tsx` and favicon in `site/index.html`. Remove the obsolete WebP.
 - [x] Use shared site theme options from `site/src/lib/site-theme.ts` in `site/vite.config.ts` and `site/src/main.tsx` for pre-paint and runtime. Keep the library default and saved user preferences intact.
 - [x] Repeat the Task 1 checks, inspect desktop and mobile layouts and verify theme persistence across the homepage and docs. Commit as `feat(site): refresh Pelen landing and branding`.
+
+### Task 3 — Landing preview and runtime documentation
+
+- [x] Scope the focus outline in `site/src/routes/landing.css` to landing controls. Verify that focus in the real Chat Composer uses the component’s own rounded ring.
+- [x] Share the ChatPanel preview and scripted transport across `site/src/routes/home.tsx` and `site/src/registry/previews.tsx`. Follow the demo client’s public imports and typecheck the displayed chat example.
+- [x] Use `site/public/images/pelen-mark.svg` in the README header. Align runtime claims across the README, `site/content/runtimes.md`, guides, skills, and glossary. Distinguish CI’s `node:vm` coverage, local `workerd` results and the missing `AbortSignal.any` in `@edge-runtime/vm` 5. Recommend the Node.js runtime for Vercel.
+- [x] Run `npx vitest run tests/ui/landing-page.test.tsx tests/site/runtimes-doc.test.ts` and repeat the full Task 1 checks. Preserve the approved design, public API and package version. Commit the focus, preview and documentation updates together.

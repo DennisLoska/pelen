@@ -1,3 +1,4 @@
+import type { UiMessage } from "@pelen/kit/chat";
 import {
   AiSettingsPanel,
   Alert,
@@ -107,6 +108,7 @@ import {
   pelenEndpoints,
   toast,
   usePelenApi,
+  type ChatPanelProps,
   type ComposerAttachment,
   type DataTableColumn,
   type ShellLink,
@@ -117,6 +119,7 @@ import {
   createSignal,
   createUniqueId,
   onCleanup,
+  splitProps,
   type Component,
 } from "solid-js";
 import { PreviewPortalTheme, scopeNextToastTheme, usePreviewTheme } from "../docs/theme-strip.js";
@@ -507,9 +510,19 @@ function Sessions() {
   }} />;
 }
 
-export function DemoChatPanel() {
-  const chat = createDemoChat();
-  return <ChatPanel chat={chat} variant="panel" title="Assistant · scripted" suggestions={demoSuggestions} class="h-96 w-full" />;
+export function DemoChatPanel(props: Omit<ChatPanelProps, "chat"> & { initialMessages?: UiMessage[] }) {
+  const [fixture, panel] = splitProps(props, ["initialMessages"]);
+  const chat = createDemoChat(fixture.initialMessages);
+
+  return (
+    <ChatPanel
+      chat={chat}
+      title="Assistant · scripted"
+      suggestions={demoSuggestions}
+      class="h-96 w-full"
+      {...panel}
+    />
+  );
 }
 
 function SidebarExample(props: { launcher?: boolean }) {

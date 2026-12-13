@@ -1,9 +1,12 @@
 /// <reference types="vite/client" />
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { MemoryRouter, Route } from "@solidjs/router";
 import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
 import type { Component } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DemoChatPanel } from "../../site/src/registry/previews.js";
 
 // Vite loads the site routes. Their TypeScript imports use the site's Bundler config.
 const [App] = Object.values(import.meta.glob<Component>("../../site/src/app.tsx", { eager: true, import: "App" }));
@@ -74,6 +77,69 @@ function panelFor(tab: HTMLElement): HTMLElement {
   const panel = document.getElementById(panelId);
   if (!panel) throw new Error(`missing preview tabpanel #${panelId}`);
   return panel;
+}
+
+const landingCss = readFileSync(resolve(import.meta.dirname, "../../site/src/routes/landing.css"), "utf8");
+
+/** Elements a keyboard user can move focus to. */
+const FOCUSABLE = "a[href], button, input, select, textarea, summary, [tabindex]:not([tabindex='-1'])";
+
+/**
+ * Every landing stylesheet rule that styles keyboard focus, split into individual selectors.
+ * At-rule preludes (such as media queries) are dropped, so only real element selectors survive.
+ */
+function focusRules(css: string): { selector: string; declarations: string }[] {
+  const source = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  return [...source.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter(([, selector]) => !selector!.trimStart().startsWith("@"))
+    .flatMap(([, selector, declarations]) =>
+      selector!
+        .split(",")
+        .map((part) => part.trim())
+        .filter(Boolean)
+        .map((part) => ({ selector: part, declarations: declarations! })),
+    )
+    .filter((rule) => rule.selector.includes(":focus-visible"));
+}
+
+/** True only when a focus rule paints its own ring; `outline: none` and `box-shadow: 0` do not. */
+function paintsFocusRing(declarations: string): boolean {
+  return ["outline", "box-shadow"].some((property) => {
+    const value = declarationValue(declarations, property);
+    return value !== null && !/^(?:none|0(?:px|em|rem)?|revert|unset|initial|inherit)\b/i.test(value);
+  });
+}
+
+/** The value a declaration block sets for one property, or null when it does not set it. */
+function declarationValue(declarations: string, property: string): string | null {
+  const match = declarations.match(new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]+)`, "i"));
+  return match?.[1]?.trim() ?? null;
+}
+
+/**
+ * Focus styles can never be triggered in jsdom, so each `:focus-visible` selector is rewritten to
+ * the same selector with a never-matching id in its place. Whatever that selector matches is
+ * exactly the set of elements the landing stylesheet would give a focus outline to.
+ */
+function focusProbe(selector: string): string {
+  return selector.replaceAll(":focus-visible", ":not(#pelen-focus-visible-probe)");
+}
+
+/**
+ * Whether the landing stylesheet leaves a visible focus ring on an element. Rules are read in
+ * source order, and the last matching rule that sets `outline` (or `box-shadow`) wins for that
+ * property, so a scoped reset inside the preview counts as leaving the component's ring alone.
+ */
+function paintsFocus(element: Element, rules: { selector: string; declarations: string }[]): boolean {
+  const ring: Record<"outline" | "box-shadow", boolean> = { outline: false, "box-shadow": false };
+  for (const rule of rules) {
+    if (!element.matches(focusProbe(rule.selector))) continue;
+    for (const property of ["outline", "box-shadow"] as const) {
+      const value = declarationValue(rule.declarations, property);
+      if (value !== null) ring[property] = !/^(?:none|0(?:px|em|rem)?|revert|unset|initial|inherit)\b/i.test(value);
+    }
+  }
+  return ring.outline || ring["box-shadow"];
 }
 
 afterEach(() => {
@@ -209,5 +275,80 @@ describe("standalone landing page at /", () => {
       container.querySelector("aside"),
       "the docs sidebar (AppShell aside) must not wrap the standalone landing",
     ).toBeNull();
+  });
+
+  it("leaves component-owned focus intact and keeps visible focus on its own controls", () => {
+    const { container } = renderLanding();
+    const rules = focusRules(landingCss);
+    expect(rules.length, "the landing must style :focus-visible itself").toBeGreaterThan(0);
+    expect(
+      rules.some((rule) => paintsFocusRing(rule.declarations)),
+      "the landing must paint a visible focus ring",
+    ).toBe(true);
+
+    // The real ChatPanel owns focus: its composer suppresses the native outline and draws its own
+    // ring. A broad `.landing :focus-visible` outline or box-shadow rule would paint over that ring.
+    const chatPanel = panelFor(screen.getByRole("tab", { name: /streaming chat/i }));
+    const previewControls = Array.from(chatPanel.querySelectorAll<HTMLElement>(FOCUSABLE));
+    expect(previewControls.length, "the streaming chat preview must render focusable controls").toBeGreaterThan(0);
+    const painted = previewControls.filter((element) => paintsFocus(element, rules));
+    expect(
+      painted.map((element) => element.getAttribute("aria-label") ?? element.tagName),
+      "landing focus styles must not reach inside the component-owned chat preview",
+    ).toEqual([]);
+
+    // Landing-owned controls keep a visible keyboard focus outline.
+    const copyButton = installCopyButton();
+    const navToggle = Array.from(container.querySelectorAll<HTMLElement>("button[aria-expanded]")).find(
+      (button) => /menu|nav/i.test(button.getAttribute("aria-label") ?? button.textContent ?? ""),
+    );
+    expect(navToggle, "the landing header must keep its mobile nav disclosure button").not.toBeNull();
+    for (const control of [copyButton, navToggle!]) {
+      expect(
+        paintsFocus(control, rules),
+        `landing control ${control.getAttribute("aria-label") ?? control.textContent?.trim()} must keep a visible focus outline`,
+      ).toBe(true);
+    }
+  });
+
+  it("streams the same real scripted chat as the docs preview for the same question", async () => {
+    const user = userEvent.setup();
+    const question = "How do themes work?";
+
+    const ask = async (textbox: HTMLElement): Promise<string> => {
+      await user.type(textbox, `${question}{enter}`);
+      const log = screen.getByRole("log");
+      await waitFor(
+        () => expect(log.textContent, "the scripted reply must stream into the chat log").toContain("18 built-in themes"),
+        { timeout: 5000 },
+      );
+      const text = log.textContent ?? "";
+      return text.slice(text.indexOf(question) + question.length).trim();
+    };
+
+    const landing = renderLanding();
+    let landingReply: string;
+    try {
+      landingReply = await ask(
+        within(panelFor(screen.getByRole("tab", { name: /streaming chat/i })))
+          .getByRole("textbox", { name: /message/i }),
+      );
+    } finally {
+      landing.unmount();
+    }
+
+    const docs = render(() => <DemoChatPanel />);
+    let docsReply: string;
+    try {
+      docsReply = await ask(screen.getByRole("textbox", { name: /message/i }));
+    } finally {
+      docs.unmount();
+    }
+
+    expect(
+      landingReply,
+      "the landing preview must reuse the docs ChatPanel and its shared scripted answers",
+    ).not.toBe("");
+    expect(landingReply).toBe(docsReply);
   });
 });
