@@ -2,6 +2,9 @@ import type { EvalEvent, EvalRun } from "../index.js";
 
 const DEFAULT_MAX_RETAINED_RUN_STREAMS = 200;
 
+/**
+ * Callback that receives each Eval Event of a run, as passed to {@link EvalEngine.subscribeRun}.
+ */
 export type EvalEventListener = (event: EvalEvent) => void;
 
 export interface RunStreamSubscription {

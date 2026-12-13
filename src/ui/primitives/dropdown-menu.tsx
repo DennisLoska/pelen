@@ -24,7 +24,35 @@ export interface DropdownMenuProps {
   children?: JSX.Element;
 }
 
-/** Accessible action menu backed by `@kobalte/core/dropdown-menu`. */
+/**
+ * Accessible action menu backed by `@kobalte/core/dropdown-menu`.
+ *
+ * @example
+ * ```tsx
+ * import {
+ *   DropdownMenu,
+ *   DropdownMenuContent,
+ *   DropdownMenuItem,
+ *   DropdownMenuLabel,
+ *   DropdownMenuSeparator,
+ *   DropdownMenuTrigger,
+ * } from "@pelen/kit/ui";
+ *
+ * export function SessionMenu() {
+ *   return (
+ *     <DropdownMenu placement="bottom-end">
+ *       <DropdownMenuTrigger>Session</DropdownMenuTrigger>
+ *       <DropdownMenuContent>
+ *         <DropdownMenuLabel>Chat session</DropdownMenuLabel>
+ *         <DropdownMenuItem shortcut="F2" onSelect={() => console.log("rename")}>Rename</DropdownMenuItem>
+ *         <DropdownMenuSeparator />
+ *         <DropdownMenuItem destructive onSelect={() => console.log("delete")}>Delete</DropdownMenuItem>
+ *       </DropdownMenuContent>
+ *     </DropdownMenu>
+ *   );
+ * }
+ * ```
+ */
 export function DropdownMenu(props: DropdownMenuProps): JSX.Element {
   const [local, rest] = splitProps(props, ["gutter", "modal"]);
   return (
@@ -44,7 +72,35 @@ export interface DropdownMenuTriggerProps extends JSX.ButtonHTMLAttributes<HTMLB
   children?: JSX.Element;
 }
 
-/** Button that opens its parent {@link DropdownMenu}. */
+/**
+ * Button that opens its parent {@link DropdownMenu}.
+ *
+ * @example
+ * ```tsx
+ * import {
+ *   DropdownMenu,
+ *   DropdownMenuContent,
+ *   DropdownMenuItem,
+ *   DropdownMenuLabel,
+ *   DropdownMenuSeparator,
+ *   DropdownMenuTrigger,
+ * } from "@pelen/kit/ui";
+ *
+ * export function SessionMenu() {
+ *   return (
+ *     <DropdownMenu placement="bottom-end">
+ *       <DropdownMenuTrigger>Session</DropdownMenuTrigger>
+ *       <DropdownMenuContent>
+ *         <DropdownMenuLabel>Chat session</DropdownMenuLabel>
+ *         <DropdownMenuItem shortcut="F2" onSelect={() => console.log("rename")}>Rename</DropdownMenuItem>
+ *         <DropdownMenuSeparator />
+ *         <DropdownMenuItem destructive onSelect={() => console.log("delete")}>Delete</DropdownMenuItem>
+ *       </DropdownMenuContent>
+ *     </DropdownMenu>
+ *   );
+ * }
+ * ```
+ */
 export function DropdownMenuTrigger(props: DropdownMenuTriggerProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return <KobalteDropdownMenu.Trigger class={cn(local.class)} {...rest} />;
@@ -58,7 +114,35 @@ export interface DropdownMenuContentProps {
   children?: JSX.Element;
 }
 
-/** Portaled dropdown menu surface containing menu items. */
+/**
+ * Portaled dropdown menu surface containing menu items.
+ *
+ * @example
+ * ```tsx
+ * import {
+ *   DropdownMenu,
+ *   DropdownMenuContent,
+ *   DropdownMenuItem,
+ *   DropdownMenuLabel,
+ *   DropdownMenuSeparator,
+ *   DropdownMenuTrigger,
+ * } from "@pelen/kit/ui";
+ *
+ * export function SessionMenu() {
+ *   return (
+ *     <DropdownMenu placement="bottom-end">
+ *       <DropdownMenuTrigger>Session</DropdownMenuTrigger>
+ *       <DropdownMenuContent>
+ *         <DropdownMenuLabel>Chat session</DropdownMenuLabel>
+ *         <DropdownMenuItem shortcut="F2" onSelect={() => console.log("rename")}>Rename</DropdownMenuItem>
+ *         <DropdownMenuSeparator />
+ *         <DropdownMenuItem destructive onSelect={() => console.log("delete")}>Delete</DropdownMenuItem>
+ *       </DropdownMenuContent>
+ *     </DropdownMenu>
+ *   );
+ * }
+ * ```
+ */
 export function DropdownMenuContent(props: DropdownMenuContentProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return (
@@ -96,7 +180,35 @@ export interface DropdownMenuItemProps {
   children?: JSX.Element;
 }
 
-/** Interactive action row rendered inside {@link DropdownMenuContent}. */
+/**
+ * Interactive action row rendered inside {@link DropdownMenuContent}.
+ *
+ * @example
+ * ```tsx
+ * import {
+ *   DropdownMenu,
+ *   DropdownMenuContent,
+ *   DropdownMenuItem,
+ *   DropdownMenuLabel,
+ *   DropdownMenuSeparator,
+ *   DropdownMenuTrigger,
+ * } from "@pelen/kit/ui";
+ *
+ * export function SessionMenu() {
+ *   return (
+ *     <DropdownMenu placement="bottom-end">
+ *       <DropdownMenuTrigger>Session</DropdownMenuTrigger>
+ *       <DropdownMenuContent>
+ *         <DropdownMenuLabel>Chat session</DropdownMenuLabel>
+ *         <DropdownMenuItem shortcut="F2" onSelect={() => console.log("rename")}>Rename</DropdownMenuItem>
+ *         <DropdownMenuSeparator />
+ *         <DropdownMenuItem destructive onSelect={() => console.log("delete")}>Delete</DropdownMenuItem>
+ *       </DropdownMenuContent>
+ *     </DropdownMenu>
+ *   );
+ * }
+ * ```
+ */
 export function DropdownMenuItem(props: DropdownMenuItemProps): JSX.Element {
   const [local, rest] = splitProps(props, ["destructive", "icon", "shortcut", "class", "children"]);
   return (
@@ -142,7 +254,38 @@ export interface DropdownMenuCheckboxItemProps {
   children?: JSX.Element;
 }
 
-/** Toggleable checkbox item rendered inside {@link DropdownMenuContent}. */
+/**
+ * Toggleable checkbox item rendered inside {@link DropdownMenuContent}.
+ *
+ * @example
+ * ```tsx
+ * import { createSignal } from "solid-js";
+ * import {
+ *   DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup,
+ *   DropdownMenuGroupLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
+ * } from "@pelen/kit/ui";
+ *
+ * export function ViewMenu() {
+ *   const [wrap, setWrap] = createSignal(true);
+ *   const [density, setDensity] = createSignal("comfortable");
+ *   return (
+ *     <DropdownMenu>
+ *       <DropdownMenuTrigger>View</DropdownMenuTrigger>
+ *       <DropdownMenuContent>
+ *         <DropdownMenuCheckboxItem checked={wrap()} onChange={setWrap}>Wrap lines</DropdownMenuCheckboxItem>
+ *         <DropdownMenuGroup>
+ *           <DropdownMenuGroupLabel>Density</DropdownMenuGroupLabel>
+ *           <DropdownMenuRadioGroup value={density()} onChange={setDensity}>
+ *             <DropdownMenuRadioItem value="comfortable">Comfortable</DropdownMenuRadioItem>
+ *             <DropdownMenuRadioItem value="compact">Compact</DropdownMenuRadioItem>
+ *           </DropdownMenuRadioGroup>
+ *         </DropdownMenuGroup>
+ *       </DropdownMenuContent>
+ *     </DropdownMenu>
+ *   );
+ * }
+ * ```
+ */
 export function DropdownMenuCheckboxItem(props: DropdownMenuCheckboxItemProps): JSX.Element {
   const [local, rest] = splitProps(props, ["closeOnSelect", "indeterminate", "class", "children"]);
   return (
@@ -188,7 +331,38 @@ export interface DropdownMenuRadioGroupProps {
   children?: JSX.Element;
 }
 
-/** Single-selection radio group inside {@link DropdownMenuContent}. */
+/**
+ * Single-selection radio group inside {@link DropdownMenuContent}.
+ *
+ * @example
+ * ```tsx
+ * import { createSignal } from "solid-js";
+ * import {
+ *   DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup,
+ *   DropdownMenuGroupLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
+ * } from "@pelen/kit/ui";
+ *
+ * export function ViewMenu() {
+ *   const [wrap, setWrap] = createSignal(true);
+ *   const [density, setDensity] = createSignal("comfortable");
+ *   return (
+ *     <DropdownMenu>
+ *       <DropdownMenuTrigger>View</DropdownMenuTrigger>
+ *       <DropdownMenuContent>
+ *         <DropdownMenuCheckboxItem checked={wrap()} onChange={setWrap}>Wrap lines</DropdownMenuCheckboxItem>
+ *         <DropdownMenuGroup>
+ *           <DropdownMenuGroupLabel>Density</DropdownMenuGroupLabel>
+ *           <DropdownMenuRadioGroup value={density()} onChange={setDensity}>
+ *             <DropdownMenuRadioItem value="comfortable">Comfortable</DropdownMenuRadioItem>
+ *             <DropdownMenuRadioItem value="compact">Compact</DropdownMenuRadioItem>
+ *           </DropdownMenuRadioGroup>
+ *         </DropdownMenuGroup>
+ *       </DropdownMenuContent>
+ *     </DropdownMenu>
+ *   );
+ * }
+ * ```
+ */
 export function DropdownMenuRadioGroup(props: DropdownMenuRadioGroupProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return <KobalteDropdownMenu.RadioGroup class={cn(local.class)} {...rest} />;
@@ -208,7 +382,38 @@ export interface DropdownMenuRadioItemProps {
   children?: JSX.Element;
 }
 
-/** Selectable radio option rendered inside {@link DropdownMenuRadioGroup}. */
+/**
+ * Selectable radio option rendered inside {@link DropdownMenuRadioGroup}.
+ *
+ * @example
+ * ```tsx
+ * import { createSignal } from "solid-js";
+ * import {
+ *   DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup,
+ *   DropdownMenuGroupLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
+ * } from "@pelen/kit/ui";
+ *
+ * export function ViewMenu() {
+ *   const [wrap, setWrap] = createSignal(true);
+ *   const [density, setDensity] = createSignal("comfortable");
+ *   return (
+ *     <DropdownMenu>
+ *       <DropdownMenuTrigger>View</DropdownMenuTrigger>
+ *       <DropdownMenuContent>
+ *         <DropdownMenuCheckboxItem checked={wrap()} onChange={setWrap}>Wrap lines</DropdownMenuCheckboxItem>
+ *         <DropdownMenuGroup>
+ *           <DropdownMenuGroupLabel>Density</DropdownMenuGroupLabel>
+ *           <DropdownMenuRadioGroup value={density()} onChange={setDensity}>
+ *             <DropdownMenuRadioItem value="comfortable">Comfortable</DropdownMenuRadioItem>
+ *             <DropdownMenuRadioItem value="compact">Compact</DropdownMenuRadioItem>
+ *           </DropdownMenuRadioGroup>
+ *         </DropdownMenuGroup>
+ *       </DropdownMenuContent>
+ *     </DropdownMenu>
+ *   );
+ * }
+ * ```
+ */
 export function DropdownMenuRadioItem(props: DropdownMenuRadioItemProps): JSX.Element {
   const [local, rest] = splitProps(props, ["closeOnSelect", "class", "children"]);
   return (
@@ -238,7 +443,38 @@ export interface DropdownMenuGroupProps {
   children?: JSX.Element;
 }
 
-/** Semantic grouping container for related items inside {@link DropdownMenuContent}. */
+/**
+ * Semantic grouping container for related items inside {@link DropdownMenuContent}.
+ *
+ * @example
+ * ```tsx
+ * import { createSignal } from "solid-js";
+ * import {
+ *   DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup,
+ *   DropdownMenuGroupLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
+ * } from "@pelen/kit/ui";
+ *
+ * export function ViewMenu() {
+ *   const [wrap, setWrap] = createSignal(true);
+ *   const [density, setDensity] = createSignal("comfortable");
+ *   return (
+ *     <DropdownMenu>
+ *       <DropdownMenuTrigger>View</DropdownMenuTrigger>
+ *       <DropdownMenuContent>
+ *         <DropdownMenuCheckboxItem checked={wrap()} onChange={setWrap}>Wrap lines</DropdownMenuCheckboxItem>
+ *         <DropdownMenuGroup>
+ *           <DropdownMenuGroupLabel>Density</DropdownMenuGroupLabel>
+ *           <DropdownMenuRadioGroup value={density()} onChange={setDensity}>
+ *             <DropdownMenuRadioItem value="comfortable">Comfortable</DropdownMenuRadioItem>
+ *             <DropdownMenuRadioItem value="compact">Compact</DropdownMenuRadioItem>
+ *           </DropdownMenuRadioGroup>
+ *         </DropdownMenuGroup>
+ *       </DropdownMenuContent>
+ *     </DropdownMenu>
+ *   );
+ * }
+ * ```
+ */
 export function DropdownMenuGroup(props: DropdownMenuGroupProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return <KobalteDropdownMenu.Group class={cn(local.class)} {...rest} />;
@@ -252,7 +488,38 @@ export interface DropdownMenuGroupLabelProps {
   children?: JSX.Element;
 }
 
-/** Accessible label describing a {@link DropdownMenuGroup}. */
+/**
+ * Accessible label describing a {@link DropdownMenuGroup}.
+ *
+ * @example
+ * ```tsx
+ * import { createSignal } from "solid-js";
+ * import {
+ *   DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup,
+ *   DropdownMenuGroupLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
+ * } from "@pelen/kit/ui";
+ *
+ * export function ViewMenu() {
+ *   const [wrap, setWrap] = createSignal(true);
+ *   const [density, setDensity] = createSignal("comfortable");
+ *   return (
+ *     <DropdownMenu>
+ *       <DropdownMenuTrigger>View</DropdownMenuTrigger>
+ *       <DropdownMenuContent>
+ *         <DropdownMenuCheckboxItem checked={wrap()} onChange={setWrap}>Wrap lines</DropdownMenuCheckboxItem>
+ *         <DropdownMenuGroup>
+ *           <DropdownMenuGroupLabel>Density</DropdownMenuGroupLabel>
+ *           <DropdownMenuRadioGroup value={density()} onChange={setDensity}>
+ *             <DropdownMenuRadioItem value="comfortable">Comfortable</DropdownMenuRadioItem>
+ *             <DropdownMenuRadioItem value="compact">Compact</DropdownMenuRadioItem>
+ *           </DropdownMenuRadioGroup>
+ *         </DropdownMenuGroup>
+ *       </DropdownMenuContent>
+ *     </DropdownMenu>
+ *   );
+ * }
+ * ```
+ */
 export function DropdownMenuGroupLabel(props: DropdownMenuGroupLabelProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return (
@@ -269,7 +536,35 @@ export interface DropdownMenuSeparatorProps {
   class?: string;
 }
 
-/** Horizontal divider between groups of {@link DropdownMenuItem} rows. */
+/**
+ * Horizontal divider between groups of {@link DropdownMenuItem} rows.
+ *
+ * @example
+ * ```tsx
+ * import {
+ *   DropdownMenu,
+ *   DropdownMenuContent,
+ *   DropdownMenuItem,
+ *   DropdownMenuLabel,
+ *   DropdownMenuSeparator,
+ *   DropdownMenuTrigger,
+ * } from "@pelen/kit/ui";
+ *
+ * export function SessionMenu() {
+ *   return (
+ *     <DropdownMenu placement="bottom-end">
+ *       <DropdownMenuTrigger>Session</DropdownMenuTrigger>
+ *       <DropdownMenuContent>
+ *         <DropdownMenuLabel>Chat session</DropdownMenuLabel>
+ *         <DropdownMenuItem shortcut="F2" onSelect={() => console.log("rename")}>Rename</DropdownMenuItem>
+ *         <DropdownMenuSeparator />
+ *         <DropdownMenuItem destructive onSelect={() => console.log("delete")}>Delete</DropdownMenuItem>
+ *       </DropdownMenuContent>
+ *     </DropdownMenu>
+ *   );
+ * }
+ * ```
+ */
 export function DropdownMenuSeparator(props: DropdownMenuSeparatorProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return (
@@ -286,7 +581,35 @@ export interface DropdownMenuLabelProps extends JSX.HTMLAttributes<HTMLDivElemen
   class?: string;
 }
 
-/** Non-interactive section heading inside {@link DropdownMenuContent}. */
+/**
+ * Non-interactive section heading inside {@link DropdownMenuContent}.
+ *
+ * @example
+ * ```tsx
+ * import {
+ *   DropdownMenu,
+ *   DropdownMenuContent,
+ *   DropdownMenuItem,
+ *   DropdownMenuLabel,
+ *   DropdownMenuSeparator,
+ *   DropdownMenuTrigger,
+ * } from "@pelen/kit/ui";
+ *
+ * export function SessionMenu() {
+ *   return (
+ *     <DropdownMenu placement="bottom-end">
+ *       <DropdownMenuTrigger>Session</DropdownMenuTrigger>
+ *       <DropdownMenuContent>
+ *         <DropdownMenuLabel>Chat session</DropdownMenuLabel>
+ *         <DropdownMenuItem shortcut="F2" onSelect={() => console.log("rename")}>Rename</DropdownMenuItem>
+ *         <DropdownMenuSeparator />
+ *         <DropdownMenuItem destructive onSelect={() => console.log("delete")}>Delete</DropdownMenuItem>
+ *       </DropdownMenuContent>
+ *     </DropdownMenu>
+ *   );
+ * }
+ * ```
+ */
 export function DropdownMenuLabel(props: DropdownMenuLabelProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return (

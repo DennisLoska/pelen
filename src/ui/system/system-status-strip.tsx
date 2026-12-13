@@ -35,7 +35,19 @@ export interface SystemStatusStripProps {
   class?: string;
 }
 
-/** Live compact or full-bar hardware telemetry strip showing CPU, RAM, optional GPU, and Disk I/O. */
+/**
+ * Renders a live compact or full-bar hardware telemetry strip showing CPU, RAM, optional GPU, and Disk I/O.
+ *
+ * @example
+ * ```tsx
+ * import { createSystemTelemetry, SystemStatusStrip } from "@pelen/kit/ui";
+ *
+ * function StatusBar(props: { onOpenDetails: () => void }) {
+ *   const telemetry = createSystemTelemetry({ sseEndpoint: "https://example.com/api/system/stream" });
+ *   return <SystemStatusStrip telemetry={telemetry} variant="compact" onClick={props.onOpenDetails} />;
+ * }
+ * ```
+ */
 export function SystemStatusStrip(props: SystemStatusStripProps): JSX.Element {
   const [local] = splitProps(props, ["telemetry", "snapshot", "variant", "onClick", "class"]);
   const variant = () => local.variant ?? "bar";

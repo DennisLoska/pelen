@@ -3,7 +3,24 @@ import { mergeProps, Show, splitProps, type JSX } from "solid-js";
 import { cn } from "../cn.js";
 import { Spinner } from "./spinner.js";
 
-/** Class recipe shared by {@link Button}, {@link IconButton}, and button-styled links. */
+/**
+ * Class recipe shared by {@link Button}, {@link IconButton}, and button-styled links.
+ *
+ * @param props - Optional `variant` and `size` keys (plus `class`/`className` to append); omitted keys use the defaults `"default"` and `"md"`.
+ * @returns The class string for the requested variant and size.
+ * @example
+ * ```tsx
+ * import { buttonVariants, cn } from "@pelen/kit/ui";
+ *
+ * export function DocsLink() {
+ *   return (
+ *     <a href="https://example.com/docs" class={cn(buttonVariants({ variant: "outline", size: "sm" }), "no-underline")}>
+ *       Read the docs
+ *     </a>
+ *   );
+ * }
+ * ```
+ */
 export const buttonVariants = cva(
   "inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 [&_svg]:shrink-0",
   {
@@ -44,7 +61,25 @@ export interface ButtonProps extends JSX.ButtonHTMLAttributes<HTMLButtonElement>
   class?: string;
 }
 
-/** Themed native `<button>` with variants and a loading state. */
+/**
+ * Themed native `<button>` with variants and a loading state.
+ *
+ * @example
+ * ```tsx
+ * import { Button } from "@pelen/kit/ui";
+ *
+ * export function Actions() {
+ *   return (
+ *     <div class="flex flex-wrap gap-2">
+ *       <Button onClick={() => console.log("saved")}>Save changes</Button>
+ *       <Button variant="outline" size="sm">Cancel</Button>
+ *       <Button variant="destructive" size="sm">Delete</Button>
+ *       <Button loading>Saving…</Button>
+ *     </div>
+ *   );
+ * }
+ * ```
+ */
 export function Button(props: ButtonProps): JSX.Element {
   const merged = mergeProps({ type: "button" as const }, props);
   const [local, rest] = splitProps(merged, [

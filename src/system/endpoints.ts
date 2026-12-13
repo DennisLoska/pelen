@@ -28,9 +28,8 @@ export interface SystemEndpoints {
  *
  * @param apiBase - API Base path or absolute URL; trailing slashes are ignored
  *   and `""`/`"/"` mean the origin root. Defaults to `"/api"` when omitted.
- * @default "/api"
  * @returns The snapshot and stream endpoint URLs.
- * @throws {TypeError} When `apiBase` contains `?` or `#`.
+ * @remarks Throws a `TypeError` when `apiBase` contains `?` or `#`.
  * @example
  * ```ts
  * import { sseSystemTelemetryClient, systemEndpoints } from "@pelen/kit/system";

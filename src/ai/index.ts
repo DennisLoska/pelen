@@ -1,27 +1,75 @@
+/**
+ * Quota-aware LLM Router with Providers, Fallback Ladders, Cooldowns, Usage Ledgers and Budget
+ * Policies, plus Defined Tools, Prompt Templates, Guardrails and Agent Definitions.
+ *
+ * @remarks Server-only. The only runtime dependency is `openai`; persistence sits behind
+ * {@link CooldownStore} and {@link UsageLedger}.
+ *
+ * @packageDocumentation
+ */
+
 import { createBuilder } from "./builder.js";
 import { createRouter } from "./router/router.js";
 import type { Router, RouterBuilder, RouterConfig } from "./types.js";
 
 /**
- * Starts a fluent Router configuration.
- * @returns A builder that validates the configuration on `build()`.
- * @example
+ * Starts a fluent {@link RouterBuilder} that collects Providers, the Ladder, policy and stores
+ * before {@link RouterBuilder.build} creates the Router; `pelen(config)` instead creates a Router
+ * directly from a {@link RouterConfig}.
+ *
+ * @returns An empty builder from `pelen()`, or a ready {@link Router} from `pelen(config)`.
+ * @remarks Providers resolve credentials at request time using the configured sources. The config is
+ * validated when {@link RouterBuilder.build} runs.
+ * @example Web-standard Router
  * ```ts
  * import { openai, pelen } from "@pelen/kit/ai";
- * const router = pelen().use(openai({ defaultModel: "gpt-5.1-mini" })).build();
+ *
+ * const router = pelen().use(openai({ defaultModel: "gpt-6-luna" })).build();
  * ```
+ * @example Fluent builder with file-backed Cooldowns on Node, Bun or Deno
+ * ```ts
+ * import { anthropic, openai, pelen } from "@pelen/kit/ai";
+ * import { fileCooldownStore } from "@pelen/kit/ai/fs";
+ *
+ * const router = pelen()
+ *   .use(anthropic({ defaultModel: "claude-sonnet-5-5" }))
+ *   .use(openai({ defaultModel: "gpt-6.2-sol" }))
+ *   .fallback("anthropic", "openai")
+ *   .cooldowns(fileCooldownStore())
+ *   .policy({ retry: { maxRetries: 2, baseDelayMs: 250, maxDelayMs: 2_000 } })
+ *   .timeout(60_000)
+ *   .build();
+ *
+ * const { text } = await router.complete({
+ *   messages: [{ role: "user", content: "Summarize the release notes." }],
+ * });
+ * ```
+ * @see {@link createRouter}
  */
 export function pelen(): RouterBuilder;
 /**
- * Creates a Router directly from a configuration.
- * @param config - Providers, routing policy and optional capabilities such as `env` and `clock`.
- * @returns A Router configured like `createRouter(config)`.
- * @throws {PelenError} When the configuration is invalid.
+ * Creates a Router directly from a {@link RouterConfig}.
+ *
+ * @param config - Providers, Ladder, routing policy, stores and optional `env` and `clock` overrides.
+ * @returns A ready {@link Router}.
+ * @throws {@link PelenError} with `code` `"configuration"` when `config` is invalid: no Providers,
+ * duplicate Provider IDs, a default Model outside its Allowlist, an unknown or repeated Ladder
+ * entry, or out-of-range policy, timeout, pricing or budget values.
+ * @remarks Providers resolve credentials at request time using the configured sources.
  * @example
  * ```ts
- * import { openai, pelen } from "@pelen/kit/ai";
- * const router = pelen({ providers: [openai({ defaultModel: "gpt-5.1-mini" })] });
+ * import { anthropic, openai, pelen } from "@pelen/kit/ai";
+ *
+ * const router = pelen({
+ *   providers: [
+ *     anthropic({ defaultModel: "claude-sonnet-5-5" }),
+ *     openai({ defaultModel: "gpt-6.2-sol" }),
+ *   ],
+ *   fallback: ["anthropic", "openai"],
+ *   policy: { defaultCooldownMs: 30_000 },
+ * });
  * ```
+ * @see {@link createRouter}
  */
 export function pelen(config: RouterConfig): Router;
 export function pelen(config?: RouterConfig): RouterBuilder | Router {

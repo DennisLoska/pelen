@@ -33,9 +33,10 @@ export type PelenFeatureName = "chat" | "sessions" | "settings" | "system" | "ev
 export type PelenHttpMethod = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 /**
- * Resolves the request principal (Ctx) once per request, after the Origin Guard and body gates.
+ * Resolves the principal once per non-public request that passes the server's preliminary checks.
  *
- * Return the principal to continue. Both `null` and `undefined` yield a uniform 401 `unauthorized`,
+ * Receives the original incoming `req`. Return a principal to continue, synchronously or
+ * via a promise. Both `null` and `undefined` yield a uniform 401 `unauthorized`,
  * so a lookup such as `sessions.get(token)` can return its result directly. Return or throw a
  * `Response` to send it with `cache-control: no-store`. Other errors go to `onError` with
  * `feature: "server"` and produce a sanitized 500.
@@ -43,17 +44,13 @@ export type PelenHttpMethod = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELET
  * Omitting `authorize` runs an open server with `ctx: undefined` when `Ctx` admits `undefined`.
  *
  * @typeParam Ctx - The principal type.
- * @param req - The original incoming request.
- * @returns A principal, `null` or `undefined` (401), or a `Response`, synchronously or via a promise.
  *
  * @example
  * ```ts
  * import type { PelenAuthorize } from "@pelen/kit/server";
  *
- * const authorize: PelenAuthorize<{ userId: string }> = (req) => {
- *   const userId = req.headers.get("x-user-id");
- *   return userId === null ? null : { userId };
- * };
+ * declare function verifySession(req: Request): Promise<{ userId: string } | null>;
+ * const authorize: PelenAuthorize<{ userId: string }> = (req) => verifySession(req);
  * ```
  */
 export type PelenAuthorize<Ctx> = (req: Request) => MaybePromise<Ctx | null | undefined | Response>;
@@ -95,7 +92,7 @@ export interface PelenErrorInfo<Ctx> {
  * import type { PelenCsrfOptions } from "@pelen/kit/server";
  *
  * // Vite dev proxy with `changeOrigin: true` rewrites Host, so list the browser origin explicitly.
- * const csrf: PelenCsrfOptions = { allowedOrigins: ["http://localhost:5173"] };
+ * const csrf: PelenCsrfOptions = { allowedOrigins: ["https://example.com"] };
  * ```
  */
 export interface PelenCsrfOptions {
@@ -176,7 +173,7 @@ export interface PelenVersionPayload {
 export type PelenServerErrorCode = "bad_request" | "unauthorized" | "not_found" | "internal";
 
 /**
- * The one error body shape every Pelen Server route returns: `{ error: { code, message, retryable } }`.
+ * JSON error body returned by the Pelen Server when a request fails a pipeline check.
  * Messages are fixed, client-safe strings and never echo upstream or error text.
  *
  * @example
@@ -242,7 +239,7 @@ export interface PelenRouteContext<Ctx> {
   ctx: Ctx | undefined;
   /**
    * Percent-decoded `:param` values and `*` (rest of path, segments joined by `/`) from the route
-   * pattern. These are **untrusted client input**: validate them before use. A param never contains
+   * pattern. These are **untrusted client input**: validate them before use. A named segment never contains
    * `/` or `\` and is never `.` or `..` (such requests do not match).
    */
   params: Readonly<Record<string, string>>;
@@ -340,7 +337,7 @@ interface PelenServerBaseOptions<Ctx> {
    * Receives raw (unsanitized) errors from every feature and the pipeline, for server-side logging
    * only. Called with the options object as `this`. Sync throws and rejections of an async
    * callback are swallowed.
-   * @default no-op
+   * @default undefined — no error callback.
    */
   onError?: (err: unknown, info: PelenErrorInfo<Ctx>) => void;
   /**
@@ -397,9 +394,10 @@ interface PelenServerBaseOptions<Ctx> {
  * ```ts
  * import type { PelenServerOptions } from "@pelen/kit/server";
  *
+ * declare function verifySession(req: Request): Promise<{ userId: string } | null>;
  * const options: PelenServerOptions<{ userId: string }> = {
  *   basePath: "/api",
- *   authorize: (req) => (req.headers.has("x-user-id") ? { userId: req.headers.get("x-user-id")! } : null),
+ *   authorize: verifySession,
  * };
  * ```
  */
@@ -427,7 +425,7 @@ export type PelenServerOptions<Ctx = undefined> = PelenServerBaseOptions<Ctx> &
  * import { createPelenServer, type PelenServer } from "@pelen/kit/server";
  *
  * const pelen: PelenServer = createPelenServer();
- * const res = await pelen.fetch(new Request("http://localhost/api/health"));
+ * const res = await pelen.fetch(new Request("https://example.com/api/health"));
  * console.log(res.status, pelen.basePath, pelen.routes.length); // 200 "/api" 2
  * ```
  */

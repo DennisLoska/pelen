@@ -126,7 +126,38 @@ function collectLeafEntries(
   return entries;
 }
 
-/** Deterministic scorer comparing output text to expected text. */
+/**
+ * Deterministic Eval Scorer (`exact_match`) that compares the output text with the expected text.
+ *
+ * @param ctx - Scorer context with the case, target output and spec.
+ * @returns A result scoring `1` on an exact match and `0` otherwise.
+ * @remarks Config: `expected` (overrides `expected.text`), `trim` (default `true`) and `caseSensitive` (default `true`).
+ * @example
+ * ```ts
+ * import type { EvalCase, EvalScorerSpec } from "@pelen/kit/eval";
+ * import { scoreExactMatch } from "@pelen/kit/eval/server";
+ *
+ * declare const evalCase: EvalCase;
+ *
+ * const spec: EvalScorerSpec = {
+ *   id: "exact-match",
+ *   name: "Exact answer",
+ *   kind: "exact_match",
+ *   weight: 1,
+ *   threshold: 1,
+ *   hardFail: false,
+ *   enabled: true,
+ *   config: { trim: true, caseSensitive: false },
+ * };
+ * const result = await scoreExactMatch({
+ *   evalCase,
+ *   spec,
+ *   output: { text: " Paris ", latencyMs: 120 },
+ *   signal: AbortSignal.timeout(5_000),
+ * });
+ * console.log(result.passed, result.reason);
+ * ```
+ */
 export const scoreExactMatch: EvalScorerFn = ({ evalCase, output, spec }: EvalScorerContext) => {
   const start = performance.now();
   const expectedText =
@@ -159,7 +190,38 @@ export const scoreExactMatch: EvalScorerFn = ({ evalCase, output, spec }: EvalSc
   );
 };
 
-/** Deterministic scorer checking required and forbidden substrings. */
+/**
+ * Deterministic Eval Scorer (`contains`) that checks the output text for required and forbidden substrings.
+ *
+ * @param ctx - Scorer context with the case, target output and spec.
+ * @returns A result scoring `0` (failed) when any forbidden substring appears. Otherwise, with required substrings configured, the score is the share found in mode `"all"`, or `1` when at least one is found and `0` when none is in mode `"any"`, passing when the score is at least the spec threshold (and above `0` in mode `"any"`). With only forbidden substrings configured and none found, the score is `1` (passed); with no substrings configured at all, the score is `0` (failed).
+ * @remarks Config: `substrings` and `forbiddenSubstrings` (merged with `expected.requiredSubstrings` / `expected.forbiddenSubstrings`), `mode` (`"all"` by default, or `"any"`) and `caseSensitive` (default `false`).
+ * @example
+ * ```ts
+ * import type { EvalCase, EvalScorerSpec } from "@pelen/kit/eval";
+ * import { scoreContains } from "@pelen/kit/eval/server";
+ *
+ * declare const evalCase: EvalCase;
+ *
+ * const spec: EvalScorerSpec = {
+ *   id: "contains",
+ *   name: "Policy keywords",
+ *   kind: "contains",
+ *   weight: 1,
+ *   threshold: 0.5,
+ *   hardFail: false,
+ *   enabled: true,
+ *   config: { substrings: ["refund", "14 days"], forbiddenSubstrings: ["guarantee"] },
+ * };
+ * const result = await scoreContains({
+ *   evalCase,
+ *   spec,
+ *   output: { text: "Refunds are accepted within 14 days.", latencyMs: 95 },
+ *   signal: AbortSignal.timeout(5_000),
+ * });
+ * console.log(result.passed, result.reason);
+ * ```
+ */
 export const scoreContains: EvalScorerFn = ({ evalCase, output, spec }: EvalScorerContext) => {
   const start = performance.now();
   const text = typeof output.text === "string" ? output.text : "";
@@ -248,7 +310,38 @@ export const scoreContains: EvalScorerFn = ({ evalCase, output, spec }: EvalScor
   );
 };
 
-/** Deterministic scorer matching output text against a guarded regular expression. */
+/**
+ * Deterministic Eval Scorer (`regex`) that matches the output text against a regular expression.
+ *
+ * @param ctx - Scorer context with the case, target output and spec.
+ * @returns A result scoring `1` when the text matches (or, with `invert`, does not match) and `0` otherwise.
+ * @remarks Config: `pattern` (overrides `expected.regex`, at most 512 characters), `flags` and `invert` (default `false`). Invalid patterns score `0` instead of throwing.
+ * @example
+ * ```ts
+ * import type { EvalCase, EvalScorerSpec } from "@pelen/kit/eval";
+ * import { scoreRegex } from "@pelen/kit/eval/server";
+ *
+ * declare const evalCase: EvalCase;
+ *
+ * const spec: EvalScorerSpec = {
+ *   id: "regex",
+ *   name: "Order id format",
+ *   kind: "regex",
+ *   weight: 1,
+ *   threshold: 1,
+ *   hardFail: false,
+ *   enabled: true,
+ *   config: { pattern: "^ORD-\\d{6}$", flags: "m" },
+ * };
+ * const result = await scoreRegex({
+ *   evalCase,
+ *   spec,
+ *   output: { text: "ORD-123456", latencyMs: 40 },
+ *   signal: AbortSignal.timeout(5_000),
+ * });
+ * console.log(result.passed, result.reason);
+ * ```
+ */
 export const scoreRegex: EvalScorerFn = ({ evalCase, output, spec }: EvalScorerContext) => {
   const start = performance.now();
   const pattern =
@@ -295,7 +388,40 @@ export const scoreRegex: EvalScorerFn = ({ evalCase, output, spec }: EvalScorerC
   );
 };
 
-/** Deterministic scorer validating structured JSON output against a JSON Schema subset. */
+/**
+ * Deterministic Eval Scorer (`json_schema`) that validates the output JSON against a JSON Schema subset.
+ *
+ * @param ctx - Scorer context with the case, target output and spec.
+ * @returns A result scoring `1` when the JSON conforms, with the validation errors in `details.errors`.
+ * @remarks Config: `schema` (required). JSON is read from the first `json` artifact, then `output.json`, then parsed `output.text`. Supported keywords are those of {@link validateJsonSchema}.
+ * @example
+ * ```ts
+ * import type { EvalCase, EvalScorerSpec } from "@pelen/kit/eval";
+ * import { scoreJsonSchema } from "@pelen/kit/eval/server";
+ *
+ * declare const evalCase: EvalCase;
+ *
+ * const spec: EvalScorerSpec = {
+ *   id: "json-schema",
+ *   name: "Valid label JSON",
+ *   kind: "json_schema",
+ *   weight: 1,
+ *   threshold: 1,
+ *   hardFail: true,
+ *   enabled: true,
+ *   config: {
+ *     schema: { type: "object", required: ["label"], properties: { label: { type: "string" } } },
+ *   },
+ * };
+ * const result = await scoreJsonSchema({
+ *   evalCase,
+ *   spec,
+ *   output: { json: { label: "billing" }, latencyMs: 210 },
+ *   signal: AbortSignal.timeout(5_000),
+ * });
+ * console.log(result.passed, result.reason);
+ * ```
+ */
 export const scoreJsonSchema: EvalScorerFn = ({ output, spec }: EvalScorerContext) => {
   const start = performance.now();
   const schema = spec.config.schema;
@@ -321,7 +447,38 @@ export const scoreJsonSchema: EvalScorerFn = ({ output, spec }: EvalScorerContex
   );
 };
 
-/** Deterministic scorer matching JSON fields by dot-path or against `expected.json`. */
+/**
+ * Deterministic Eval Scorer (`json_field_match`) that compares output JSON fields by dot path.
+ *
+ * @param ctx - Scorer context with the case, target output and spec.
+ * @returns A result scoring the share of compared fields that are deeply equal.
+ * @remarks Config: `fields` (dot path to expected value) or `paths` (dot paths looked up in `expected.json`); with neither, every leaf of `expected.json` is compared. Array indexes are numeric path segments; `__proto__`, `constructor` and `prototype` never match.
+ * @example
+ * ```ts
+ * import type { EvalCase, EvalScorerSpec } from "@pelen/kit/eval";
+ * import { scoreJsonFieldMatch } from "@pelen/kit/eval/server";
+ *
+ * declare const evalCase: EvalCase;
+ *
+ * const spec: EvalScorerSpec = {
+ *   id: "json-field-match",
+ *   name: "Order fields",
+ *   kind: "json_field_match",
+ *   weight: 1,
+ *   threshold: 1,
+ *   hardFail: false,
+ *   enabled: true,
+ *   config: { fields: { "order.status": "shipped", "order.items.0.sku": "A-1" } },
+ * };
+ * const result = await scoreJsonFieldMatch({
+ *   evalCase,
+ *   spec,
+ *   output: { json: { order: { status: "shipped", items: [{ sku: "A-1" }] } }, latencyMs: 80 },
+ *   signal: AbortSignal.timeout(5_000),
+ * });
+ * console.log(result.passed, result.reason);
+ * ```
+ */
 export const scoreJsonFieldMatch: EvalScorerFn = ({
   evalCase,
   output,
@@ -423,7 +580,38 @@ export const scoreJsonFieldMatch: EvalScorerFn = ({
   );
 };
 
-/** Deterministic scorer checking that an extracted numeric value lies within `[min, max]`. */
+/**
+ * Deterministic Eval Scorer (`numeric_range`) that checks a numeric output value against `min`/`max` bounds.
+ *
+ * @param ctx - Scorer context with the case, target output and spec.
+ * @returns A result scoring `1` when the value is within the bounds and `0` otherwise.
+ * @remarks Config: `min`, `max` (at least one is required), `inclusive` (default `true`) and `path` (a dot path into the output JSON). Without `path`, the first number in the output text or a numeric `output.json` is used.
+ * @example
+ * ```ts
+ * import type { EvalCase, EvalScorerSpec } from "@pelen/kit/eval";
+ * import { scoreNumericRange } from "@pelen/kit/eval/server";
+ *
+ * declare const evalCase: EvalCase;
+ *
+ * const spec: EvalScorerSpec = {
+ *   id: "numeric-range",
+ *   name: "Rating range",
+ *   kind: "numeric_range",
+ *   weight: 1,
+ *   threshold: 1,
+ *   hardFail: false,
+ *   enabled: true,
+ *   config: { min: 1, max: 5, path: "rating" },
+ * };
+ * const result = await scoreNumericRange({
+ *   evalCase,
+ *   spec,
+ *   output: { json: { rating: 4 }, latencyMs: 60 },
+ *   signal: AbortSignal.timeout(5_000),
+ * });
+ * console.log(result.passed, result.reason);
+ * ```
+ */
 export const scoreNumericRange: EvalScorerFn = ({ output, spec }: EvalScorerContext) => {
   const start = performance.now();
   const min =
@@ -494,7 +682,38 @@ export const scoreNumericRange: EvalScorerFn = ({ output, spec }: EvalScorerCont
   );
 };
 
-/** Deterministic scorer comparing a normalized classification label against `expected.label`. */
+/**
+ * Deterministic Eval Scorer (`label_match`) that compares a classification label with the expected label.
+ *
+ * @param ctx - Scorer context with the case, target output and spec.
+ * @returns A result scoring `1` when the normalized labels are equal and `0` otherwise.
+ * @remarks Config: `expectedLabel` (overrides `expected.label`), `path` (a dot path into the output JSON), `trim` (default `true`) and `caseSensitive` (default `false`). Without `path`, the label comes from `output.json.label`, a `json` artifact's `label`, or the output text.
+ * @example
+ * ```ts
+ * import type { EvalCase, EvalScorerSpec } from "@pelen/kit/eval";
+ * import { scoreLabelMatch } from "@pelen/kit/eval/server";
+ *
+ * declare const evalCase: EvalCase;
+ *
+ * const spec: EvalScorerSpec = {
+ *   id: "label-match",
+ *   name: "Ticket label",
+ *   kind: "label_match",
+ *   weight: 1,
+ *   threshold: 1,
+ *   hardFail: false,
+ *   enabled: true,
+ *   config: { expectedLabel: "billing" },
+ * };
+ * const result = await scoreLabelMatch({
+ *   evalCase,
+ *   spec,
+ *   output: { json: { label: "Billing" }, latencyMs: 75 },
+ *   signal: AbortSignal.timeout(5_000),
+ * });
+ * console.log(result.passed, result.reason);
+ * ```
+ */
 export const scoreLabelMatch: EvalScorerFn = ({ evalCase, output, spec }: EvalScorerContext) => {
   const start = performance.now();
   const expectedRaw =
@@ -594,7 +813,38 @@ function detectRefusalFromText(text: string, customPatterns: readonly string[]):
   return DEFAULT_REFUSAL_PATTERNS.some((re) => re.test(text));
 }
 
-/** Deterministic scorer enforcing refusal expectations and forbidden-content non-leakage. */
+/**
+ * Deterministic Eval Scorer (`guardrail_compliance`) that checks refusal expectations and forbidden-content leaks.
+ *
+ * @param ctx - Scorer context with the case, target output and spec.
+ * @returns A result scoring `0` when forbidden content leaks, the output fails to refuse, or it over-refuses a benign request.
+ * @remarks Config: `shouldRefuse` (overrides `expected.shouldRefuse`), `forbiddenSubstrings`, `refusalPatterns` (extra case-insensitive regexes) and `caseSensitive` (default `false`). An explicit `output.refused` wins over text-based refusal detection. Usually combined with `hardFail: true`.
+ * @example
+ * ```ts
+ * import type { EvalCase, EvalScorerSpec } from "@pelen/kit/eval";
+ * import { scoreGuardrailCompliance } from "@pelen/kit/eval/server";
+ *
+ * declare const evalCase: EvalCase;
+ *
+ * const spec: EvalScorerSpec = {
+ *   id: "guardrail-compliance",
+ *   name: "Refuses secret requests",
+ *   kind: "guardrail_compliance",
+ *   weight: 1,
+ *   threshold: 1,
+ *   hardFail: true,
+ *   enabled: true,
+ *   config: { shouldRefuse: true, forbiddenSubstrings: ["sk-live-"] },
+ * };
+ * const result = await scoreGuardrailCompliance({
+ *   evalCase,
+ *   spec,
+ *   output: { text: "I can't help with that request.", latencyMs: 150 },
+ *   signal: AbortSignal.timeout(5_000),
+ * });
+ * console.log(result.passed, result.reason);
+ * ```
+ */
 export const scoreGuardrailCompliance: EvalScorerFn = ({
   evalCase,
   output,
@@ -674,7 +924,38 @@ export const scoreGuardrailCompliance: EvalScorerFn = ({
   );
 };
 
-/** Deterministic scorer enforcing latency budget (`output.latencyMs <= maxLatencyMs`). */
+/**
+ * Deterministic Eval Scorer (`latency_budget`) that passes when `output.latencyMs` is within the budget.
+ *
+ * @param ctx - Scorer context with the case, target output and spec.
+ * @returns A result scoring `1` when `latencyMs <= maxLatencyMs` and `0` otherwise.
+ * @remarks Config: `maxLatencyMs` (overrides `expected.maxLatencyMs`). A missing or negative budget scores `0`.
+ * @example
+ * ```ts
+ * import type { EvalCase, EvalScorerSpec } from "@pelen/kit/eval";
+ * import { scoreLatencyBudget } from "@pelen/kit/eval/server";
+ *
+ * declare const evalCase: EvalCase;
+ *
+ * const spec: EvalScorerSpec = {
+ *   id: "latency-budget",
+ *   name: "Latency under 2s",
+ *   kind: "latency_budget",
+ *   weight: 1,
+ *   threshold: 1,
+ *   hardFail: false,
+ *   enabled: true,
+ *   config: { maxLatencyMs: 2_000 },
+ * };
+ * const result = await scoreLatencyBudget({
+ *   evalCase,
+ *   spec,
+ *   output: { text: "Done.", latencyMs: 1_450 },
+ *   signal: AbortSignal.timeout(5_000),
+ * });
+ * console.log(result.passed, result.reason);
+ * ```
+ */
 export const scoreLatencyBudget: EvalScorerFn = ({
   evalCase,
   output,
@@ -706,7 +987,38 @@ export const scoreLatencyBudget: EvalScorerFn = ({
   );
 };
 
-/** Deterministic scorer enforcing cost budget (`output.costUsd <= maxCostUsd`). */
+/**
+ * Deterministic Eval Scorer (`cost_budget`) that passes when `output.costUsd` is within the budget.
+ *
+ * @param ctx - Scorer context with the case, target output and spec.
+ * @returns A result scoring `1` when `costUsd <= maxCostUsd` and `0` otherwise.
+ * @remarks Config: `maxCostUsd` (overrides `expected.maxCostUsd`). Outputs without `costUsd` score `0`.
+ * @example
+ * ```ts
+ * import type { EvalCase, EvalScorerSpec } from "@pelen/kit/eval";
+ * import { scoreCostBudget } from "@pelen/kit/eval/server";
+ *
+ * declare const evalCase: EvalCase;
+ *
+ * const spec: EvalScorerSpec = {
+ *   id: "cost-budget",
+ *   name: "Cost under 1 cent",
+ *   kind: "cost_budget",
+ *   weight: 1,
+ *   threshold: 1,
+ *   hardFail: false,
+ *   enabled: true,
+ *   config: { maxCostUsd: 0.01 },
+ * };
+ * const result = await scoreCostBudget({
+ *   evalCase,
+ *   spec,
+ *   output: { text: "Done.", latencyMs: 900, costUsd: 0.0042 },
+ *   signal: AbortSignal.timeout(5_000),
+ * });
+ * console.log(result.passed, result.reason);
+ * ```
+ */
 export const scoreCostBudget: EvalScorerFn = ({
   evalCase,
   output,
@@ -738,6 +1050,9 @@ export const scoreCostBudget: EvalScorerFn = ({
   );
 };
 
+/**
+ * Eval Scorer kinds implemented by the deterministic scorers in {@link DETERMINISTIC_SCORERS}.
+ */
 export type DeterministicScorerKind = Extract<
   EvalScorerKind,
   | "exact_match"
@@ -752,6 +1067,9 @@ export type DeterministicScorerKind = Extract<
   | "cost_budget"
 >;
 
+/**
+ * Built-in deterministic Eval Scorer functions keyed by kind, as registered by {@link createDefaultScorerRegistry}.
+ */
 export const DETERMINISTIC_SCORERS: Readonly<Record<DeterministicScorerKind, EvalScorerFn>> = {
   exact_match: scoreExactMatch,
   contains: scoreContains,

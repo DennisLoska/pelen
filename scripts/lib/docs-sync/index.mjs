@@ -22,7 +22,7 @@ import { entryPointsFromExports } from "./values.mjs";
 
 export { createApiModel, getDocsProgram } from "./api-model.mjs";
 export { DOCS_SYNC_CONFIG } from "./config.mjs";
-export { componentsJson, findSection, markdown, source } from "./corpus.mjs";
+export { componentsJson, findSection, generatedApiReference, markdown, source } from "./corpus.mjs";
 export { DocsConfigError } from "./errors.mjs";
 export { buildSnippetChains, parseFenceInfo, scanFences } from "./fences.mjs";
 export { globToRegExp, matchesAnyGlob } from "./glob.mjs";

@@ -68,8 +68,8 @@ export interface EvalFeatureOptions {
  * @typeParam Ctx - The principal type resolved by the Pelen Server's `authorize`.
  * @param options - The Eval Engine and body cap.
  * @returns A Pelen Feature for `createPelenServer({ eval })`.
- * @throws {TypeError} When `options.engine` is not an object, or `maxBodyBytes` is not a positive
- *   integer.
+ * @remarks Throws a `TypeError` if `engine` is null or not an object, or if
+ * `maxBodyBytes` is not a positive safe integer.
  *
  * @example
  * ```ts

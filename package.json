@@ -156,6 +156,7 @@
     "skills:write": "node scripts/build-skills.mjs --write",
     "build:testing": "tsc -p tsconfig.testing.json",
     "template:write": "node scripts/build-template.mjs --write",
+    "docs:coverage": "node scripts/doc-coverage.mjs --examples",
     "build:check-themes": "node scripts/build-themes.mjs --check",
     "docs:check": "node scripts/docs-check.mjs",
     "verify:package": "npm run build && node scripts/verify-package.mjs",

@@ -22,9 +22,29 @@ export type SkipReason = "unconfigured" | "cooldown" | "budget";
 
 /** One entry of an Attempt Trace. `attempt` is the Router's 1-based attempt counter for the call. */
 export type AttemptRecord =
-  | { readonly route: Route; readonly outcome: "succeeded"; readonly attempt: number }
-  | { readonly route: Route; readonly outcome: "failed"; readonly code: ErrorCode; readonly attempt: number }
-  | { readonly route: Route; readonly outcome: "skipped"; readonly reason: SkipReason };
+  | {
+      /** Route that completed the call. */
+      readonly route: Route;
+      readonly outcome: "succeeded";
+      /** One-based attempt number, including Retries. */
+      readonly attempt: number;
+    }
+  | {
+      /** Route whose attempt failed. */
+      readonly route: Route;
+      readonly outcome: "failed";
+      /** Error code for this attempt, before any Retry or Fallback. */
+      readonly code: ErrorCode;
+      /** One-based attempt number, or zero if the recorder missed the start event. */
+      readonly attempt: number;
+    }
+  | {
+      /** Route the Router bypassed without calling its Transport. */
+      readonly route: Route;
+      readonly outcome: "skipped";
+      /** Reason the Route was unavailable. */
+      readonly reason: SkipReason;
+    };
 
 /** Router method a trace belongs to. */
 export type TracedMethod = "complete" | "stream" | "completeObject";
@@ -48,7 +68,10 @@ export interface CallTrace {
   /** `pending` until the call resolves, rejects, or its stream ends. */
   readonly status: "pending" | "succeeded" | "failed";
   /** Error code of a failed call. */
-  readonly error?: { readonly code: ErrorCode };
+  readonly error?: {
+    /** Final error code for the whole call, or `"internal"` for an unclassified error. */
+    readonly code: ErrorCode;
+  };
   /** `true` when the call overlapped another traced call, so events could not be attributed. */
   readonly concurrent: boolean;
 }
@@ -72,7 +95,7 @@ export interface AttemptRecorder {
   /**
    * Returns the most recent trace.
    * @returns The newest Call Trace.
-   * @throws {PelenAssertionError} When no traced call has started yet.
+   * @throws {@link PelenAssertionError} When no traced call has started yet.
    */
   last(): CallTrace;
   /** Forgets every trace and unattributed event. */
@@ -508,7 +531,7 @@ function maskedRoutes(error: unknown, state: TraceState): readonly Route[] {
  * @param recorder - Attempt Recorder.
  * @param options - Violation source for strict mode.
  * @returns The traced Router.
- * @throws {TypeError} When `recorder` was not created by `attemptRecorder()`.
+ * @remarks Throws a `TypeError` when `recorder` was not created by `attemptRecorder()`.
  */
 export function instrumentRouter(router: Router, recorder: AttemptRecorder, options: InstrumentOptions = {}): Router {
   const internals = internalsOf(recorder);
@@ -619,7 +642,7 @@ export function instrumentRouter(router: Router, recorder: AttemptRecorder, opti
  * @param router - Router whose `hooks` are `recorder.hooks`.
  * @param recorder - The Attempt Recorder.
  * @returns A Router with the same behavior plus tracing.
- * @throws {TypeError} When `recorder` was not created by `attemptRecorder()`.
+ * @remarks Throws a `TypeError` when `recorder` was not created by `attemptRecorder()`.
  * @example
  * ```ts
  * import { createRouter } from "@pelen/kit";

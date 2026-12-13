@@ -29,8 +29,27 @@ function cloneSnapshot(snapshot: SystemSnapshot): SystemSnapshot {
 }
 
 /**
- * Creates a bounded ring buffer storing up to `maxPoints` (default 60) System Snapshots
- * in chronological order with defensive cloning.
+ * Creates a bounded ring buffer storing up to `maxPoints` System Snapshots in chronological order.
+ *
+ * Snapshots are deep-copied on `push` and on every read, so callers can neither mutate the
+ * stored history nor be affected by later changes to a pushed object.
+ *
+ * @param maxPoints - Capacity; floored and clamped to at least `1`, and non-finite values fall back to `60`.
+ * @returns An empty {@link TelemetryHistory}.
+ * @remarks Isomorphic: works in browsers, Node and edge runtimes.
+ * @example
+ * ```ts
+ * import { createTelemetryHistory, sseSystemTelemetryClient } from "@pelen/kit/system";
+ *
+ * const history = createTelemetryHistory(120);
+ * const client = sseSystemTelemetryClient("https://example.com/api/system/stream");
+ *
+ * for await (const snapshot of client.stream?.() ?? []) {
+ *   history.push(snapshot);
+ *   const cpuSeries = history.points().map((point) => point.cpu.usagePercent);
+ *   console.log(cpuSeries.length, history.latest()?.timestamp);
+ * }
+ * ```
  */
 export function createTelemetryHistory(maxPoints = DEFAULT_MAX_POINTS): TelemetryHistory {
   const capacity = Number.isFinite(maxPoints) ? Math.max(1, Math.floor(maxPoints)) : DEFAULT_MAX_POINTS;

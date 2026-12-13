@@ -8,13 +8,26 @@ import type {
   EvalScorerDelta,
 } from "./types.js";
 
+/**
+ * One side of a {@link compareRuns} comparison: an Eval Run and its per-case results.
+ *
+ * {@link EvalRunDetail} satisfies this shape.
+ */
 export interface EvalRunComparisonInput {
+  /** Eval Run record; its `metrics` are used when present. */
   run: EvalRun;
+  /** Per-case results of the run. */
   results: readonly EvalCaseResult[];
 }
 
+/**
+ * Options for {@link compareRuns}.
+ */
 export interface CompareRunsOptions {
-  /** Minimum absolute score delta treated as a regression/improvement when pass/fail status is unchanged. Default: 0.05. */
+  /**
+   * Minimum absolute score change that counts as a regression or improvement when the pass/fail status is unchanged.
+   * @default 0.05
+   */
   scoreDeltaThreshold?: number;
 }
 
@@ -46,8 +59,31 @@ function classifyDelta(
 }
 
 /**
- * Compares a baseline Eval Run against a candidate Eval Run, classifying per-case
- * regressions, improvements, unchanged cases, added/removed cases, and metric/scorer deltas.
+ * Compares a candidate Eval Run against an Eval Baseline, classifying every case and computing metric and scorer deltas.
+ *
+ * Cases are matched by `caseId`, then by `externalId`. A pass-to-fail change is a regression and a
+ * fail-to-pass change an improvement; otherwise the score change must exceed
+ * {@link CompareRunsOptions.scoreDeltaThreshold} to count. Unmatched cases land in `onlyInBaseline`
+ * and `onlyInCandidate`. Run metrics come from `run.metrics`, or are computed with {@link computeRunMetrics}.
+ *
+ * @param baseline - Eval Baseline run and results.
+ * @param candidate - Candidate run and results.
+ * @param options - Score delta threshold.
+ * @returns The {@link EvalBaselineComparison}, with every delta as candidate minus baseline.
+ * @remarks A negative or non-finite `scoreDeltaThreshold` falls back to `0` or `0.05` respectively.
+ * @example
+ * ```ts
+ * import { compareRuns } from "@pelen/kit/eval";
+ * import type { EvalRunDetail } from "@pelen/kit/eval";
+ *
+ * declare const baseline: EvalRunDetail;
+ * declare const candidate: EvalRunDetail;
+ *
+ * const comparison = compareRuns(baseline, candidate, { scoreDeltaThreshold: 0.1 });
+ * if (comparison.regressions.length > 0) {
+ *   console.error(`${comparison.regressions.length} regressions`, comparison.passRateDelta);
+ * }
+ * ```
  */
 export function compareRuns(
   baseline: EvalRunComparisonInput,

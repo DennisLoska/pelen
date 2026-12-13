@@ -11,17 +11,26 @@ import { usePelenApi } from "../api/pelen-api.js";
 
 /** Options for {@link createSystemTelemetry}. */
 export interface CreateSystemTelemetryOptions {
-  /** Custom {@link SystemTelemetryClient} (supports streaming via `stream` or polling via `snapshot`). */
+  /**
+   * Custom System Telemetry Client (streams via `stream`, otherwise polls `snapshot`); takes precedence over both endpoints.
+   * @default undefined — a client is built from the given endpoints or API Base, if available.
+   */
   client?: SystemTelemetryClient;
-  /** JSON snapshot endpoint polled every {@link intervalMs} via `fetchSystemSnapshot`. */
+  /**
+   * JSON snapshot endpoint polled every `intervalMs` via `fetchSystemSnapshot` (used for one-off snapshots when `sseEndpoint` is set).
+   * @default undefined — no polling endpoint.
+   */
   endpoint?: string;
-  /** SSE endpoint consumed via `sseSystemTelemetryClient`. */
+  /**
+   * SSE endpoint consumed via `sseSystemTelemetryClient`; preferred over `endpoint` polling.
+   * @default undefined — uses the API Base stream when no client or endpoint is set and an API Base is available.
+   */
   sseEndpoint?: string;
   /**
    * API Base whose system stream/snapshot endpoints are used when `client`, `sseEndpoint`
    * and `endpoint` are omitted. Without it (and outside a `PelenApiProvider`) the controller
    * stays inert and never fetches.
-   * @default The nearest `PelenApiProvider` apiBase, else none (no fetch)
+   * @default undefined — uses the nearest {@link PelenApiProvider} if present.
    */
   apiBase?: string;
   /** Polling interval in milliseconds when not streaming. @default 2000 */
@@ -30,9 +39,15 @@ export interface CreateSystemTelemetryOptions {
   historyLength?: number;
   /** Initial paused state. @default false */
   paused?: boolean;
-  /** Optional request headers forwarded to endpoint / SSE requests. */
+  /**
+   * Optional request headers forwarded to endpoint / SSE requests.
+   * @default undefined — no extra headers.
+   */
   headers?: HeadersInit;
-  /** Optional Fetch credentials mode for endpoint / SSE requests. */
+  /**
+   * Optional Fetch credentials mode for endpoint / SSE requests.
+   * @default undefined — the Fetch default (`"same-origin"`).
+   */
   credentials?: RequestCredentials;
   /** Optional custom `fetch` implementation for SSE requests. */
   fetch?: typeof globalThis.fetch;
@@ -44,7 +59,7 @@ export interface SystemTelemetryController {
   snapshot: Accessor<SystemSnapshot | undefined>;
   /** Bounded chronological history of received snapshots. */
   history: Accessor<SystemSnapshot[]>;
-  /** `true` while waiting for the first or refreshed snapshot. */
+  /** `true` while waiting for the first snapshot; later refreshes do not set it. */
   loading: Accessor<boolean>;
   /** Most recent fetch/stream error, cleared on the next valid snapshot. */
   error: Accessor<Error | undefined>;
@@ -52,7 +67,10 @@ export interface SystemTelemetryController {
   paused: Accessor<boolean>;
   /** Pauses or resumes live streaming / scheduled polling. */
   setPaused: (value: boolean | ((prev: boolean) => boolean)) => void;
-  /** Manually fetches a single snapshot (works even while paused). */
+  /**
+   * Manually fetches a single snapshot (works even while paused). If telemetry streams, is not paused and
+   * the stream has ended, it restarts the stream instead and resolves without waiting for a snapshot.
+   */
   refresh: () => Promise<void>;
 }
 
@@ -106,16 +124,37 @@ function resolveClient(
  * stays inert and never fetches.
  *
  * @param opts - {@link CreateSystemTelemetryOptions}.
- * @default {}
- * @returns The reactive {@link SystemTelemetryController}.
- * @throws {TypeError} When the resolved API Base contains `?` or `#`.
+ * @returns A {@link SystemTelemetryController} with the latest System Snapshot, bounded history, pause control and `refresh`.
+ * @remarks Throws a `TypeError` when the resolved API Base contains `?` or `#`.
+ * Starts streaming or polling immediately unless `paused` is `true`, and stops when the
+ * reactive owner is disposed. Fetch and stream failures are surfaced through `error()`, never thrown.
+ * A stream that ends or fails is not reconnected automatically; call `refresh()` (while not
+ * paused) or pause and resume to restart it.
  * @example
  * ```ts
  * import { createSystemTelemetry } from "@pelen/kit/ui";
  *
- * // Streams "/api/system/stream", falling back to "/api/system" for snapshots.
+ * // Uses "/api/system/stream" for streaming and "/api/system" for one-shot snapshots.
  * const telemetry = createSystemTelemetry({ apiBase: "/api" });
  * telemetry.snapshot();
+ * ```
+ * @example
+ * ```tsx
+ * import { CpuCard, createSystemTelemetry, SystemStatusStrip } from "@pelen/kit/ui";
+ *
+ * function HostMonitor() {
+ *   const telemetry = createSystemTelemetry({
+ *     sseEndpoint: "https://example.com/api/system/stream",
+ *     endpoint: "https://example.com/api/system",
+ *     historyLength: 120,
+ *   });
+ *   return (
+ *     <>
+ *       <SystemStatusStrip telemetry={telemetry} />
+ *       <CpuCard telemetry={telemetry} />
+ *     </>
+ *   );
+ * }
  * ```
  */
 export function createSystemTelemetry(

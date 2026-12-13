@@ -177,19 +177,25 @@ async function fetchSnapshotWith(
 }
 
 /**
- * Fetches a single System Snapshot JSON payload.
+ * Fetches a single System Snapshot JSON payload from `endpoint`.
  *
- * @param endpoint - System Snapshot URL. Defaults to `systemEndpoints().snapshot` (`"/api/system"`).
- * @default "/api/system"
- * @param init - Extra `RequestInit`; `accept: application/json` is added unless set.
- * @returns The validated System Snapshot.
- * @throws {Error} When the response is not OK or the payload is not a System Snapshot.
+ * Sends `accept: application/json` unless `init.headers` already sets `accept`.
+ *
+ * @param endpoint - URL of a System Snapshot JSON endpoint, defaulting to `systemEndpoints().snapshot` (`"/api/system"`).
+ * @param init - Extra `fetch` options (headers, credentials, `signal`, …).
+ * @returns Resolves to the parsed {@link SystemSnapshot}. Rejects with an `Error` when the
+ * response status is not 2xx or the body is not a System Snapshot.
+ * @remarks Isomorphic: uses the global `fetch`. Network errors and aborts from `init.signal`
+ * propagate unchanged.
  * @example
  * ```ts
- * import { fetchSystemSnapshot } from "@pelen/kit/system";
+ * import { fetchSystemSnapshot, formatPercent } from "@pelen/kit/system";
  *
- * const snapshot = await fetchSystemSnapshot(); // GET "/api/system"
- * console.log(snapshot.cpu.usagePercent);
+ * const snapshot = await fetchSystemSnapshot("https://example.com/api/system", {
+ *   credentials: "include",
+ *   signal: AbortSignal.timeout(5_000),
+ * });
+ * console.log(formatPercent(snapshot.cpu.usagePercent));
  * ```
  */
 export async function fetchSystemSnapshot(
@@ -200,22 +206,39 @@ export async function fetchSystemSnapshot(
 }
 
 /**
- * Creates a `SystemTelemetryClient` consuming an SSE endpoint emitting
- * `event: snapshot\ndata: <SystemSnapshot JSON>\n\n` frames.
+ * Creates a System Telemetry Client that consumes an SSE endpoint emitting
+ * `event: snapshot` frames whose `data` is System Snapshot JSON.
  *
- * @param endpoint - System Snapshot SSE stream URL. Defaults to `systemEndpoints().stream`
- *   (`"/api/system/stream"`).
- * @default "/api/system/stream"
- * @param opts - Headers, credentials, fetch and an optional `snapshotEndpoint` for one-shot
- *   `snapshot()` reads (without it, `snapshot()` reads the first stream frame).
- * @returns A client exposing `stream()` and `snapshot()`.
+ * `stream(signal)` opens one `GET` request per call and yields every valid snapshot frame;
+ * other events, heartbeat comments and malformed payloads are skipped. Aborting `signal`
+ * ends the iteration quietly and cancels the response body. `snapshot(signal)` uses
+ * `snapshotEndpoint` when set, otherwise it opens the stream and resolves with the first snapshot.
+ *
+ * @param endpoint - URL of an SSE endpoint, defaulting to `systemEndpoints().stream` (`"/api/system/stream"`).
+ * @param opts - Headers, credentials, custom `fetch` and an optional JSON snapshot endpoint.
+ * @returns A {@link SystemTelemetryClient} with both `snapshot` and `stream`.
+ * @remarks Isomorphic: uses `fetch` and `ReadableStream`, not `EventSource`, so custom headers
+ * work and there is no automatic reconnect; callers re-invoke `stream()` to reconnect.
+ * Both methods reject with an `Error` when a response status is not 2xx; `snapshot()` also
+ * rejects with an `Error` when the JSON payload is invalid or the stream closes before emitting
+ * a snapshot, and with the abort reason when its `signal` is aborted.
  * @example
  * ```ts
- * import { sseSystemTelemetryClient, systemEndpoints } from "@pelen/kit/system";
+ * import { sseSystemTelemetryClient } from "@pelen/kit/system";
  *
- * const client = sseSystemTelemetryClient(undefined, {
- *   snapshotEndpoint: systemEndpoints().snapshot,
- * }); // streams from "/api/system/stream"
+ * const client = sseSystemTelemetryClient("https://example.com/api/system/stream", {
+ *   snapshotEndpoint: "https://example.com/api/system",
+ *   credentials: "include",
+ * });
+ *
+ * const first = await client.snapshot();
+ * console.log(first.platform);
+ *
+ * const controller = new AbortController();
+ * setTimeout(() => controller.abort(), 60_000);
+ * for await (const snapshot of client.stream?.(controller.signal) ?? []) {
+ *   console.log(snapshot.cpu.usagePercent);
+ * }
  * ```
  */
 export function sseSystemTelemetryClient(

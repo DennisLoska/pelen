@@ -13,6 +13,7 @@ export default defineConfig(
       "demo/dist/**",
       "demo/node_modules/**",
       "templates/**",
+      "tests/fixtures/api-model/**",
     ],
   },
   js.configs.recommended,

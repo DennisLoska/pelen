@@ -13,7 +13,10 @@ export interface ChatThreadProps extends ChatRendererProps {
   messages: UiMessage[];
   /** Session ID passed to part renderers and used to reset message rows when switching sessions. @default undefined */
   sessionId?: string;
-  /** Sends a text follow-up from a part renderer. Defaults to the enclosing scope's send handler. @default undefined */
+  /**
+   * Receives trimmed, nonblank follow-up `text` from a renderer, even while streaming.
+   * @default undefined — use the enclosing send handler, if any.
+   */
   onSend?: (text: string) => void | Promise<void>;
   /** Marks the log `aria-busy` while a reply streams so screen readers are not flooded per token. */
   streaming?: boolean;
@@ -61,20 +64,32 @@ function trackMessages(messages: UiMessage[]): void {
 }
 
 /**
- * Scrollable, polite live log of chat messages that sticks to the bottom
+ * Renders a scrollable, polite live log of chat messages that sticks to the bottom
  * while the user is there and offers a "Jump to latest" pill otherwise.
- * Messages inherit this thread's custom part, tool, and media renderers and action handler.
  *
- * @param props - Conversation messages, renderer overrides, and optional interaction handlers.
- * @returns A scrollable conversation log.
+ * Messages inherit the thread's {@link ChatRendererProps}. Within one session, a stable
+ * message ID preserves the row across updates. Renderer state also depends on the
+ * segment and renderer function keeping their identities. Changing the session ID resets the rows.
  *
  * @example
  * ```tsx
- * import type { UiMessage } from "@pelen/kit/chat";
- * import { ChatThread } from "@pelen/kit/ui";
+ * import { ChatThread, createPelenChat } from "@pelen/kit/ui";
+ * import type { ChatTransport } from "@pelen/kit/chat";
  *
- * function Conversation(props: { messages: UiMessage[] }) {
- *   return <ChatThread messages={props.messages} renderers={{ "app.status": () => <span>Ready</span> }} />;
+ * declare const transport: ChatTransport;
+ *
+ * function Conversation() {
+ *   const chat = createPelenChat({ transport });
+ *   return (
+ *     <ChatThread
+ *       messages={chat.messages()}
+ *       sessionId={chat.sessionId() ?? undefined}
+ *       renderers={{ "app.status": part => <span>{String(part.data)}</span> }}
+ *       streaming={chat.status() === "streaming"}
+ *       onRetry={(id) => void chat.retry(id)}
+ *       emptyState={<p>Ask anything.</p>}
+ *     />
+ *   );
  * }
  * ```
  */

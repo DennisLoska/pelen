@@ -69,7 +69,32 @@ function clampIndex(raw: number, length: number): number {
   return Math.min(Math.max(0, Math.trunc(raw)), length - 1);
 }
 
-/** Accessible modal image lightbox with keyboard navigation, 1x/2x zoom, and safe URL filtering. */
+/**
+ * Accessible modal image lightbox with keyboard navigation, 1x/2x zoom, and safe URL filtering.
+ *
+ * @example
+ * ```tsx
+ * import { createSignal } from "solid-js";
+ * import { Button, ImageViewer } from "@pelen/kit/ui";
+ *
+ * export function LightboxDemo() {
+ *   const [open, setOpen] = createSignal(false);
+ *   return (
+ *     <>
+ *       <Button variant="outline" onClick={() => setOpen(true)}>Open viewer</Button>
+ *       <ImageViewer
+ *         open={open()}
+ *         onOpenChange={setOpen}
+ *         images={[
+ *           { url: "https://example.com/images/render-01.png", title: "Key frame 01", meta: ["16:9", "PNG"] },
+ *           { url: "https://example.com/images/render-02.png", title: "Key frame 02" },
+ *         ]}
+ *       />
+ *     </>
+ *   );
+ * }
+ * ```
+ */
 export function ImageViewer(props: ImageViewerProps): JSX.Element {
   const [internalIndex, setInternalIndex] = createSignal(props.initialIndex ?? 0);
   const [zoomed, setZoomed] = createSignal(false);

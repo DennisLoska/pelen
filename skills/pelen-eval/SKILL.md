@@ -11,6 +11,8 @@ description: Use when building, running, or integrating multimodal AI evaluation
 
 Use this skill when building evaluation pipelines, regression gates, multimodal scoring (text, image, audio, video, transitions, JSON, traces), dataset ingestion from your app's database or JSONL, human-in-the-loop review workflows, or embedding `<EvalLab>` into a SolidJS app.
 
+API reference: `https://pelen.dev/docs/api/eval.md`, `https://pelen.dev/docs/api/eval-server.md` and `https://pelen.dev/docs/api/eval-fs.md` (file-backed store).
+
 ## Install
 
 `@pelen/kit/eval` and `@pelen/kit/eval/server` require only `@pelen/kit` (zero extra dependencies; LLM/VLM judge scorers reuse your `@pelen/kit/ai` router):

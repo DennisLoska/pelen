@@ -52,15 +52,17 @@ export interface CredentialSourceContext {
 }
 
 /**
- * Credential Source: lazy resolver consulted for a provider key after the
- * explicit `apiKey` and the Env Source.
+ * Lazy resolver for a Provider's API key.
  *
- * Called at operation time (never at construction), so rotated secrets are
- * picked up. A source that throws, rejects, or returns a blank string is
- * treated as "no key".
+ * OpenAI, Anthropic and OpenCode Go consult this source after `apiKey` and
+ * the Env Source. OpenAI-compatible Providers consult it after `apiKey` and
+ * before the `local` placeholder. Custom Providers handle their own credentials.
  *
- * @param context - The provider being resolved and the Env Source in effect.
- * @returns The key, or `undefined` when this source has none.
+ * At operation time the source receives `context` with the provider ID, kind
+ * and effective Env Source. Return the key or `undefined`, directly or via a
+ * promise. The Router trims the key and treats blank strings, exceptions and
+ * rejections as missing credentials.
+ *
  * @example
  * ```ts
  * import { readEnv, type CredentialSource } from "@pelen/kit/ai";

@@ -6,9 +6,9 @@ export const DEFAULT_OPENCODE_GO_OPENAI_BASE_URL = "https://opencode.ai/inferenc
 export const DEFAULT_OPENCODE_GO_ANTHROPIC_BASE_URL =
   "https://opencode.ai/inference/go/anthropic/v1";
 
-/** Pelen release identified to OpenCode Go; keep in sync with package.json. */
+/** Version of `@pelen/kit`, sent to OpenCode Go in the default user agent. */
 export const PELEN_VERSION = "0.1.0";
-/** Default client identification sent to OpenCode Go unless the caller sets user-agent. */
+/** Default `user-agent` sent to OpenCode Go unless the request or Provider headers set one. */
 export const PELEN_USER_AGENT = `Pelen/${PELEN_VERSION}`;
 
 function stripProviderPrefix(model: string, id: string): string {
@@ -60,6 +60,32 @@ function lookupCatalogProtocol(
   return match?.protocol;
 }
 
+/**
+ * Creates an OpenCode Go Provider config that serves `openai-chat` and `anthropic-messages`
+ * Models through one subscription.
+ *
+ * @param config - Default Model, credentials, base URLs, Session and Protocol mapping.
+ * @returns A Provider config for {@link RouterBuilder.use} or {@link RouterConfig.providers}.
+ * @remarks The Router checks `apiKey`, then `OPENCODE_API_KEY` in the Env Source, then
+ * `credentialSource`. To read OpenCode's auth file, set `credentialSource` to
+ * {@link openCodeAuthFile} from `@pelen/kit/ai/fs`.
+ * Requests carry an `x-opencode-session` Session and a
+ * `Pelen/<version>` user agent unless you set `user-agent`.
+ * @example
+ * ```ts
+ * import { opencodeGo, pelen } from "@pelen/kit/ai";
+ *
+ * const router = pelen()
+ *   .use(
+ *     opencodeGo({
+ *       defaultModel: "deepseek-v4.1-flash",
+ *       allow: ["deepseek-*", "claude-*", "kimi-*"],
+ *       protocols: { "kimi-k3": "anthropic-messages" },
+ *     }),
+ *   )
+ *   .build();
+ * ```
+ */
 export function opencodeGo(config: Omit<OpenCodeGoConfig, "kind">): OpenCodeGoConfig {
   return {
     ...config,

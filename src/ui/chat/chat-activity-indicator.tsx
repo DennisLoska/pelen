@@ -32,8 +32,21 @@ function stepCountLabel(count: number): string {
 }
 
 /**
- * Calm live Activity Indicator for streaming assistant turns and compact
+ * Renders the calm live Activity Indicator for streaming assistant turns and a compact
  * disclosure for completed tool steps.
+ *
+ * @remarks While streaming, the label comes from the latest running step's `activityLabel`
+ * (or its humanized tool name), then `label`, then `"Thinking…"`. Renders nothing when
+ * not streaming and `steps` is empty.
+ * @example
+ * ```tsx
+ * import { ChatActivityIndicator } from "@pelen/kit/ui";
+ * import type { ToolPart } from "@pelen/kit/chat";
+ *
+ * declare const steps: ToolPart[];
+ *
+ * const view = <ChatActivityIndicator streaming label="Reading the docs…" steps={steps} />;
+ * ```
  */
 export function ChatActivityIndicator(props: ChatActivityIndicatorProps): JSX.Element {
   const [expanded, setExpanded] = createSignal(false);

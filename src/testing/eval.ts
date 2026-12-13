@@ -59,8 +59,10 @@ function takeEntry<T>(queue: T[], state: { last?: T }, whenExhausted: "repeat-la
  * @param script - Steps or a per-call function.
  * @param options - Exhaustion policy.
  * @returns The scorer.
- * @throws {RangeError} When a scripted score is not finite.
- * @throws {TypeError} When an array entry is `undefined`.
+ * @remarks Throws a `TypeError` for an `undefined` array entry or a `RangeError` for a non-finite
+ * numeric entry. Scores from partial results or functions are checked when the scorer runs.
+ * A missing score defaults to 1. A non-finite score rejects that call with a `RangeError`.
+ * An exhausted array with no entry to repeat rejects with {@link PelenScriptError}.
  * @example
  * ```ts
  * import { scriptedScorer } from "@pelen/kit/testing";
@@ -175,7 +177,8 @@ function signalDeadline(signal: AbortSignal | undefined): Deadline {
  * @param script - Plain values, `reply.*`/`fail.*` outcomes, `Error`s, or a function.
  * @param options - Default route and exhaustion policy.
  * @returns The judge.
- * @throws {TypeError} When an array entry is `undefined`.
+ * @remarks Throws a `TypeError` for an `undefined` array entry. When the queue is empty and no
+ * entry can be repeated, `completeObject` rejects with {@link PelenScriptError}.
  * @example
  * ```ts
  * import { fail, reply, scriptedJudge } from "@pelen/kit/testing";

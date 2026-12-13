@@ -11,7 +11,18 @@ export interface SpinnerProps extends JSX.HTMLAttributes<HTMLSpanElement> {
   class?: string;
 }
 
-/** Animated loading indicator exposed as a polite `role="status"` region. */
+/**
+ * Animated loading indicator exposed as a polite `role="status"` region.
+ *
+ * @example
+ * ```tsx
+ * import { Spinner } from "@pelen/kit/ui";
+ *
+ * export function Loading() {
+ *   return <Spinner label="Loading models" size={20} />;
+ * }
+ * ```
+ */
 export function Spinner(props: SpinnerProps): JSX.Element {
   const [local, rest] = splitProps(props, ["label", "size", "class"]);
   return (

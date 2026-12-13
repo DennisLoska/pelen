@@ -4,7 +4,7 @@ import { createNativeSystemProbe } from "./probe.js";
 import type { CreateNativeSystemSamplerOptions } from "./types.js";
 
 /**
- * System Sampler backed by the native OS/GPU probe (Node, Bun, Deno). Equivalent to
+ * Creates a System Sampler backed by the native OS/GPU probe (Node, Bun, Deno). Equivalent to
  * `createSystemSampler({ ...options, probe: createNativeSystemProbe(options.deps) })`.
  *
  * @param options - Sampler options (`minIntervalMs`, `includeHostname`, `enableGpu`, `now`)

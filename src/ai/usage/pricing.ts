@@ -2,6 +2,12 @@ import type { ModelPricing, ProviderPricingTable } from "./types.js";
 
 const ONE_MILLION = 1_000_000;
 
+/**
+ * Built-in prices for common OpenAI and Anthropic Models, used for usage cost estimates.
+ *
+ * @remarks Frozen. Keys are exact Model IDs; Models missing from the table are estimated at `0`.
+ * Pass {@link RouterConfig.pricing} to add or override entries.
+ */
 export const DEFAULT_MODEL_PRICING: ProviderPricingTable = Object.freeze({
   // OpenAI
   "gpt-4o": Object.freeze({
@@ -90,8 +96,26 @@ function lookupPricing(
 
 /**
  * Estimates USD cost for a completion given token counts and a pricing table.
- * Unknown models return `0`. When `cachedInputTokens` is provided, it is treated
+ *
+ * Unknown Models return `0`. When `cachedInputTokens` is provided, it is treated
  * as the cached subset of `inputTokens` billed at `cachedInputPerMillionUsd`.
+ *
+ * @param model - Exact Model ID to look up in `pricing`.
+ * @param inputTokens - Input tokens, including cached ones.
+ * @param outputTokens - Output tokens.
+ * @param pricing - Price table; defaults to {@link DEFAULT_MODEL_PRICING}.
+ * @param cachedInputTokens - Cached subset of `inputTokens`, capped at `inputTokens`.
+ * @returns Estimated cost in US dollars, never negative.
+ * @example
+ * ```ts
+ * import { DEFAULT_MODEL_PRICING, estimateUsageCostUsd } from "@pelen/kit/ai";
+ *
+ * const pricing = {
+ *   ...DEFAULT_MODEL_PRICING,
+ *   "gpt-6.2-sol": { inputPerMillionUsd: 2, outputPerMillionUsd: 8, cachedInputPerMillionUsd: 0.5 },
+ * };
+ * const usd = estimateUsageCostUsd("gpt-6.2-sol", 12_000, 800, pricing, 4_000);
+ * ```
  */
 export function estimateUsageCostUsd(
   model: string,

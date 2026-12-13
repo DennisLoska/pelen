@@ -7,11 +7,14 @@ export type VoiceRecorderState = "idle" | "recording" | "transcribing";
 export interface VoiceRecorderOptions {
   /** Number of normalized amplitude bars sampled for the waveform. @default 16 */
   barCount?: number;
-  /** Optional `MediaRecorder` MIME type hint when supported by the browser. */
+  /**
+   * Optional `MediaRecorder` MIME type hint, used only when `MediaRecorder.isTypeSupported` accepts it.
+   * @default undefined — the browser picks its default format; the `Blob` type falls back to `"audio/webm"`.
+   */
   mimeType?: string;
-  /** Called with the captured audio `Blob` after `stop()` finishes. */
+  /** Called by `stop()` with the captured audio `Blob`; `stop()` resolves after it settles. */
   onAudio?: (blob: Blob) => void | Promise<void>;
-  /** Called if microphone acquisition or recording fails. */
+  /** Called if microphone acquisition, recording or `onAudio` fails. */
   onError?: (error: unknown) => void;
 }
 
@@ -83,6 +86,35 @@ function getAudioContextConstructor(): (typeof AudioContext) | undefined {
  * + `requestAnimationFrame` level sampling, with a clean simulated-waveform fallback when
  * browser media APIs are unavailable. Automatically cleans up tracks, audio context, timers,
  * and animation frames on `stop()`, `cancel()`, and Solid `onCleanup`.
+ *
+ * @param opts - Waveform bar count, MIME type hint and audio/error callbacks.
+ * @returns A {@link VoiceRecorder} whose `state`, `elapsedMs` and `levels` feed {@link ComposerVoice}.
+ * @remarks Browser-only: uses `navigator.mediaDevices.getUserMedia`, `MediaRecorder` and
+ * `AudioContext`. Without `getUserMedia` or `MediaRecorder` it runs a simulated waveform and
+ * `stop()` resolves to `null`; without `AudioContext` it still records real audio and only
+ * simulates the waveform.
+ * While `onAudio` runs, `state` is `"transcribing"`; errors from microphone acquisition or
+ * `onAudio` go to `onError` instead of rejecting.
+ * @example
+ * ```tsx
+ * import { ChatComposer, createVoiceRecorder } from "@pelen/kit/ui";
+ *
+ * function VoiceComposer(props: { transcribe: (audio: Blob) => Promise<void> }) {
+ *   const recorder = createVoiceRecorder({ barCount: 24, onAudio: props.transcribe });
+ *   return (
+ *     <ChatComposer
+ *       onSend={(text) => console.log(text)}
+ *       voice={{
+ *         state: recorder.state(),
+ *         elapsedMs: recorder.elapsedMs(),
+ *         levels: recorder.levels(),
+ *         onToggle: () => void recorder.toggle(),
+ *         onCancel: recorder.cancel,
+ *       }}
+ *     />
+ *   );
+ * }
+ * ```
  */
 export function createVoiceRecorder(opts: VoiceRecorderOptions = {}): VoiceRecorder {
   const barCount = Math.max(1, Math.trunc(opts.barCount ?? DEFAULT_BAR_COUNT));

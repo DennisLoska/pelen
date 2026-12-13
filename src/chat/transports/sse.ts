@@ -14,7 +14,7 @@ export interface SSETransportOptions {
   /**
    * Chat Handler URL. Wins over `apiBase` when both are given.
    *
-   * @default chatEndpoints(apiBase).chat
+   * @default undefined — uses `chatEndpoints(apiBase).chat`.
    */
   url?: string;
   /**
@@ -139,22 +139,43 @@ function hasUrlGetter(options: object): boolean {
 }
 
 /**
- * Creates a `ChatTransport` that POSTs each `ChatRequest` to a Chat Handler and
- * streams the SSE response back as `ChatEvent`s. HTTP failures, protocol
- * mismatches and dropped connections become sanitized `error` events; aborts
- * become `aborted` events.
+ * Creates a Chat Transport that posts each request to a Chat Handler and streams Chat Events from its SSE response.
  *
- * @param options - Endpoint, headers and fetch overrides.
- * @default {}
- * @returns A `ChatTransport` posting to `options.url`, or to `chatEndpoints(options.apiBase).chat`
- *   (`"/api/chat"` by default).
- * @throws {TypeError} At creation, when `url` is omitted and `apiBase` contains `?` or `#`.
+ * @param options - Endpoint URL or API Base, headers and optional fetch implementation.
+ * @returns A {@link ChatTransport} for `streamChat` or `createPelenChat`.
+ * @remarks Uses `chatEndpoints(options.apiBase).chat` (default `"/api/chat"`) when `url` is omitted.
+ * With no URL or URL getter, an API Base containing `?` or `#` throws a `TypeError` at creation.
+ * A URL getter runs inside the request, so failures there become `error` Chat Events.
+ * Sends `POST` with a JSON {@link ChatRequest} body plus `content-type`, `accept: text/event-stream`
+ * and the {@link CHAT_PROTOCOL_HEADER} set to {@link CHAT_PROTOCOL_VERSION}; these override
+ * caller headers of the same name. Request failures never throw: they are yielded as `error` Chat Events
+ * with client-safe messages. HTTP 429 maps to `rate_limited`, 401/403 to `unauthorized`, 5xx
+ * and network failures to `unavailable`, other non-2xx statuses to `bad_request`, and a missing
+ * or mismatched protocol header or empty body to `bad_output`. Error response bodies are never
+ * exposed. A stream that ends without a terminal event ends silently; `streamChat` reports that
+ * case as an `error` event.
+ * Aborting the signal cancels the request and yields `aborted`. Invalid SSE frames are skipped.
  * @example
  * ```ts
  * import { sseTransport } from "@pelen/kit/chat";
  *
  * const transport = sseTransport(); // posts to "/api/chat"
  * const custom = sseTransport({ apiBase: "/v1", headers: { "x-app": "demo" } }); // "/v1/chat"
+ * ```
+ * @example
+ * ```ts
+ * import { sseTransport } from "@pelen/kit/chat";
+ *
+ * declare function getToken(): Promise<string>;
+ *
+ * const transport = sseTransport({
+ *   url: "https://example.com/api/chat",
+ *   headers: async () => ({ authorization: `Bearer ${await getToken()}` }),
+ * });
+ *
+ * for await (const event of transport({ message: { content: "Hi" } }, new AbortController().signal)) {
+ *   console.log(event);
+ * }
  * ```
  */
 export function sseTransport(options: SSETransportOptions = {}): ChatTransport {

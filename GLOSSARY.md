@@ -820,3 +820,33 @@ _Considered_: Template app, boilerplate, example app.
 The Starter App behaviour when no provider API key is configured: a `custom()` provider streams a canned reply so the app builds, starts and passes its smoke test with zero secrets.
 
 _Considered_: Mock mode, demo mode, keyless mode.
+
+### API Model
+
+The JSON-serializable description of every public export of every Entry Point (`ApiModel`, built by `loadApiModel` in `scripts/lib/api-model.mjs`), read from the built `.d.ts` files with the repository's own TypeScript compiler. It feeds the Doc Coverage Gate, Doc Example compilation, and the API Reference.
+
+_Considered_: API extract, doc model, declaration index.
+
+### Canonical Home
+
+The single Entry Point that owns an exported symbol in the API Model: the exporting Entry Point whose `dist` directory is the longest prefix of the symbol's declaration file, falling back to the first exporting Entry Point in `package.json#exports` order. Other Entry Points list the symbol as a re-export that links to its Canonical Home.
+
+_Considered_: Primary entry, owner module, source entry.
+
+### Doc Coverage Gate
+
+The CI-enforced rule set (`checkDocCoverage` plus Doc Example compilation, run by `npm run docs:coverage` and `tests/docs/*.test.ts`) requiring every public export, member, parameter, and Entry Point to carry TSDoc that meets `docs/tsdoc-style.md`.
+
+_Considered_: Doc lint, documentation check, coverage threshold.
+
+### Doc Example
+
+A fenced `ts` or `tsx` block inside an `@example` TSDoc tag, compiled (never executed) against the published `@pelen/kit` types as its own virtual module.
+
+_Considered_: Snippet, code sample, doctest.
+
+### API Reference
+
+The per-Entry-Point Markdown reference (`/api/<slug>` on pelen.dev, `/docs/api/<slug>.md`, and the API section of `llms-full.txt`) generated at `site:build` from the API Model, so it cannot drift from the published declarations.
+
+_Considered_: API docs, TypeDoc output, reference manual.

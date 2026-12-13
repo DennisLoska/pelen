@@ -33,11 +33,13 @@ const rawDocsDevServer: Plugin = {
       if (!url.startsWith(base)) return next();
       const path = url.slice(base.length);
       let body: string | undefined;
+      const apiDoc = /^docs\/api\/([\w-]+)\.md$/.exec(path);
       const component = /^docs\/components\/([\w-]+)\.md$/.exec(path);
       const doc = /^docs\/([\w-]+)\.md$/.exec(path);
       const skill = /^skills\/([\w-]+)\.md$/.exec(path);
       const read = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : undefined);
-      if (component) body = read(resolve(siteDir, "generated/docs/components", `${component[1]}.md`));
+      if (apiDoc) body = read(resolve(siteDir, "generated/docs/api", `${apiDoc[1]}.md`));
+      else if (component) body = read(resolve(siteDir, "generated/docs/components", `${component[1]}.md`));
       else if (doc) body = read(resolve(siteDir, "content", `${doc[1]}.md`));
       else if (path === "llms.txt" || path === "llms-full.txt") body = read(resolve(siteDir, "generated", path));
       else if (skill) {

@@ -9,6 +9,8 @@ description: Use when writing tests for code built on @pelen/kit (fallback ladde
 
 ## When to use
 
+API reference: `https://pelen.dev/docs/api/testing.md`.
+
 Use it to test your own fallback configuration, cooldown expiry, retry policy, committed stream cuts, `completeObject` validation, chat handlers end to end, eval scorers/judges and system telemetry without network calls, API keys or real waiting.
 
 ## Install

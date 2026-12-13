@@ -9,8 +9,18 @@ import {
   type PelenTrpcInstance,
 } from "../trpc.js";
 
+/**
+ * Options for {@link createChatTrpcRouter}.
+ *
+ * @typeParam Ctx - Chat Engine context type, or `undefined` for a context-free engine.
+ */
 export interface CreateChatTrpcRouterOptions<Ctx extends object | undefined = undefined> {
+  /** Chat Engine serving the procedures. */
   engine: ChatEngine<Ctx>;
+  /**
+   * Shared root instance from {@link createPelenTrpc}.
+   * @default undefined — a new instance is created.
+   */
   trpc?: PelenTrpcInstance<PelenTrpcContext<Ctx>>;
 }
 
@@ -35,8 +45,34 @@ function mapChatEngineError(err: ChatEngineError): TRPCError {
 }
 
 /**
- * Creates a tRPC v11 router backed by a `ChatEngine` with streamed `send` mutations over
- * `httpBatchStreamLink` and session CRUD (`listSessions`, `getSession`, `deleteSession`).
+ * Creates a Chat RPC Router backed by a Chat Engine.
+ *
+ * Procedures: `send` (streaming mutation yielding Chat Events, read over `httpBatchStreamLink`),
+ * `listSessions`, `getSession({ id })` and `deleteSession({ id })`, which resolves to
+ * `{ deleted }`.
+ *
+ * @typeParam Ctx - Chat Engine context type.
+ * @param opts - Chat Engine and optional shared root instance.
+ * @returns The Chat RPC Router, to mount as `chat` in {@link createPelenRouter}.
+ * @remarks Server-only. Requires the Optional Peers `@trpc/server` and `zod`. Input is validated
+ * with {@link ChatRequestSchema}. A {@link ChatEngineError} thrown by `send` fails the procedure
+ * with a tRPC error: `superseded` becomes `PRECONDITION_FAILED`, statuses 400, 404 and 409
+ * become `BAD_REQUEST`, `NOT_FOUND` and `CONFLICT`, anything else `INTERNAL_SERVER_ERROR`. The
+ * engine receives the request context, or `undefined` when the RPC Fetch Handler has no
+ * `createContext`.
+ * @example
+ * ```ts
+ * import { anthropic, pelen } from "@pelen/kit/ai";
+ * import { createChatEngine } from "@pelen/kit/chat/server";
+ * import { createChatTrpcRouter, createPelenRouter } from "@pelen/kit/rpc/server";
+ *
+ * const engine = createChatEngine({
+ *   router: pelen().use(anthropic({ defaultModel: "claude-sonnet-5-5" })).build(),
+ *   system: "You are a concise assistant.",
+ * });
+ *
+ * export const appRouter = createPelenRouter({ chat: createChatTrpcRouter({ engine }) });
+ * ```
  */
 export function createChatTrpcRouter<Ctx extends object | undefined = undefined>(
   opts: CreateChatTrpcRouterOptions<Ctx>,
@@ -76,6 +112,11 @@ export function createChatTrpcRouter<Ctx extends object | undefined = undefined>
   });
 }
 
+/**
+ * Chat RPC Router returned by {@link createChatTrpcRouter}.
+ *
+ * @typeParam Ctx - Chat Engine context type.
+ */
 export type ChatTrpcRouter<Ctx extends object | undefined = undefined> = ReturnType<
   typeof createChatTrpcRouter<Ctx>
 >;

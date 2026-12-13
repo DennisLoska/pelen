@@ -30,8 +30,9 @@ export interface ChatPanelProps extends ChatRendererProps {
   composer?: Omit<ChatComposerProps, "onSend" | "onStop" | "streaming">;
   /**
    * Optional submit handler invoked instead of `chat.send` for the composer, suggestions, and part renderers.
-   * Renderer submissions call this handler with trimmed text as the only argument.
-   * Composer and suggestion submissions pass a second argument containing ready attachment refs or `undefined`.
+   * Composer and suggestion submissions pass the message `text` and `attachments` (ready
+   * attachment references or `undefined`). Renderers pass only the trimmed follow-up `text`.
+   * @default undefined — use `chat.send`.
    */
   onSend?: (text: string, attachments?: ChatAttachmentRef[]) => void | Promise<void>;
   /** Custom message content renderer forwarded to each message. */
@@ -49,19 +50,28 @@ const VARIANT_CLASSES: Record<NonNullable<ChatPanelProps["variant"]>, string> = 
 };
 
 /**
- * Complete chat surface wiring a {@link PelenChat} to a {@link ChatThread} and a
+ * Connects a {@link PelenChat} to a {@link ChatThread} and a
  * {@link ChatComposer}, with optional header, notice slot, empty state and suggestions.
- * The thread inherits this panel's part renderers and routes text follow-ups through the panel.
  *
- * @param props - Chat controller, layout slots, and optional renderer and submit handlers.
- * @returns A chat panel, page, or drawer surface.
+ * The thread inherits the panel's {@link ChatRendererProps} and session ID.
+ * Renderer follow-ups skip composer attachments and return `false` while streaming.
  *
  * @example
  * ```tsx
- * import { ChatPanel, type PelenChat } from "@pelen/kit/ui";
+ * import { ChatPanel, createPelenChat } from "@pelen/kit/ui";
+ * import { sseTransport } from "@pelen/kit/chat";
  *
- * function Assistant(props: { chat: PelenChat }) {
- *   return <ChatPanel chat={props.chat} renderers={{ "app.status": () => <span>Ready</span> }} />;
+ * export function Assistant() {
+ *   const chat = createPelenChat({ transport: sseTransport({ url: "https://example.com/api/chat" }) });
+ *   return (
+ *     <ChatPanel
+ *       chat={chat}
+ *       title="Assistant"
+ *       renderers={{ "app.status": part => <span>{String(part.data)}</span> }}
+ *       suggestions={["What can you do?"]}
+ *       composer={{ placeholder: "Ask the assistant…" }}
+ *     />
+ *   );
  * }
  * ```
  */

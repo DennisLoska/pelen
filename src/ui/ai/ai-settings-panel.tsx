@@ -39,7 +39,7 @@ import { formatCooldownTime, ProviderStatusList } from "./provider-status-list.j
 
 /** Props for {@link AiSettingsPanel}. */
 export interface AiSettingsPanelProps {
-  /** Controlled AI Settings Snapshot; when omitted, `client` or `endpoint` drives fetching. */
+  /** Controlled AI Settings Snapshot; when omitted, the panel uses a client, endpoint or API Base if available. */
   snapshot?: AiSettingsSnapshot;
   /** Custom AI Settings client transport (e.g. tRPC/RPC adapter) used when `snapshot` is omitted. */
   client?: AiSettingsClient;
@@ -48,7 +48,7 @@ export interface AiSettingsPanelProps {
   /**
    * API Base whose AI Settings endpoint is fetched when `snapshot`, `client` and `endpoint` are omitted.
    * Without it (and outside a `PelenApiProvider`) the panel renders without fetching.
-   * @default The nearest `PelenApiProvider` apiBase, else none (no fetch)
+   * @default undefined — uses the nearest {@link PelenApiProvider} if present.
    */
   apiBase?: string;
   /** Custom `fetch` implementation passed to {@link createAiSettings} in endpoint/API Base mode. */
@@ -70,8 +70,8 @@ export interface AiSettingsPanelProps {
  * `endpoint` > `apiBase` > the nearest `PelenApiProvider` (Pelen API Context); with none of
  * them the panel stays inert and never fetches.
  *
- * @param props - {@link AiSettingsPanelProps}.
- * @returns The AI Settings panel element.
+ * @remarks In self-managed mode the panel creates its own {@link createAiSettings}
+ * controller and loads the AI Settings Snapshot on mount. In controlled mode it only calls the callbacks.
  * @example
  * ```tsx
  * import { AiSettingsPanel, PelenApiProvider } from "@pelen/kit/ui";
@@ -81,6 +81,17 @@ export interface AiSettingsPanelProps {
  *   <PelenApiProvider apiBase="/api">
  *     <AiSettingsPanel />
  *   </PelenApiProvider>
+ * );
+ * ```
+ * @example
+ * ```tsx
+ * import { AiSettingsPanel } from "@pelen/kit/ui";
+ *
+ * const view = (
+ *   <AiSettingsPanel
+ *     endpoint="https://example.com/api/ai-settings"
+ *     onSaveOverride={(override) => console.log("pinned", override.provider, override.model)}
+ *   />
  * );
  * ```
  */

@@ -4,11 +4,15 @@ import { CHAT_ERROR_CODES, type ChatErrorCode } from "../protocol.js";
 
 /** A client-safe error payload. Never contains provider bodies, keys, or raw messages. */
 export interface SafeChatError {
+  /** Client-facing error category. */
   code: ChatErrorCode;
+  /** Fixed, end-user-safe message (at most 500 characters). */
   message: string;
+  /** Whether the client may retry the same request. */
   retryable: boolean;
 }
 
+/** Fixed end-user messages for each chat error code, used by {@link toChatError} and {@link sanitizeChatError}. */
 export const SAFE_CHAT_ERROR_MESSAGES: Readonly<Record<ChatErrorCode, string>> = Object.freeze({
   rate_limited: "The AI service is busy right now. Please try again shortly.",
   timeout: "The AI service took too long to respond. Please try again.",
@@ -65,8 +69,29 @@ function hasName(err: unknown, name: string): boolean {
 }
 
 /**
- * Maps any thrown value to a fixed, client-safe chat error. Only error classes, codes and HTTP
- * statuses are inspected; `message` and `cause` are never read into the output.
+ * Maps any thrown value to a fixed, client-safe chat error.
+ *
+ * Only error classes, codes and HTTP statuses are inspected; `message` and `cause` are never read
+ * into the output. A {@link RoutesExhaustedError} whose every attempt was rate-limited or on
+ * Cooldown maps to `"rate_limited"`; provider auth failures map to `"unavailable"` so end users
+ * are never told they are unauthorized; unknown values map to `"internal"`.
+ *
+ * @param err - Any thrown or rejected value.
+ * @returns A {@link SafeChatError} with a message from {@link SAFE_CHAT_ERROR_MESSAGES}.
+ * @example
+ * ```ts
+ * import { toChatError } from "@pelen/kit/chat/server";
+ * import type { Router } from "@pelen/kit/ai";
+ *
+ * declare const router: Router;
+ *
+ * try {
+ *   await router.complete({ messages: [{ role: "user", content: "Hello!" }] });
+ * } catch (err) {
+ *   const safe = toChatError(err);
+ *   console.log(safe.code, safe.retryable);
+ * }
+ * ```
  */
 export function toChatError(err: unknown): SafeChatError {
   if (err instanceof RoutesExhaustedError) {
@@ -87,7 +112,26 @@ export function toChatError(err: unknown): SafeChatError {
   return safe("internal");
 }
 
-/** Validates a (possibly custom-mapped) chat error before it is sent to a client. */
+/**
+ * Validates a (possibly custom-mapped) chat error before it is sent to a client.
+ *
+ * Unknown codes become `"internal"`, empty or non-string messages fall back to
+ * {@link SAFE_CHAT_ERROR_MESSAGES}, messages are truncated to 500 characters, and a missing
+ * `retryable` uses the code's default.
+ *
+ * @param e - Candidate error, for example the result of a host's custom error mapper.
+ * @returns A well-formed {@link SafeChatError}.
+ * @example
+ * ```ts
+ * import { sanitizeChatError } from "@pelen/kit/chat/server";
+ *
+ * const safe = sanitizeChatError({
+ *   code: "bad_request",
+ *   message: "Attachments larger than 10 MB are not supported.",
+ *   retryable: false,
+ * });
+ * ```
+ */
 export function sanitizeChatError(e: SafeChatError): SafeChatError {
   const candidate = (typeof e === "object" && e !== null ? e : {}) as Partial<SafeChatError>;
   const code: ChatErrorCode =

@@ -102,7 +102,7 @@ export function Themes() {
   });
 
   return (
-    <DocPage markdown={markdown} docPath="docs/themes.md" eyebrow="Entry Point · @pelen/kit/themes">
+    <DocPage markdown={markdown} docPath="docs/themes.md" api="themes" eyebrow="Entry Point · @pelen/kit/themes">
       <section class="grid gap-5">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Filter themes by group">

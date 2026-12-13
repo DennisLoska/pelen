@@ -592,7 +592,26 @@ function TraceArtifactBody(props: { artifact: EvalTraceArtifact }): JSX.Element 
   );
 }
 
-/** Multimodal artifact preview supporting all 7 `EvalArtifact` discriminants with safe URL enforcement. */
+/**
+ * Multimodal Eval Artifact preview supporting all 7 `EvalArtifact` discriminants with safe URL enforcement.
+ *
+ * @remarks
+ * Image, audio and video URLs pass through `safeArtifactUrl`; `data:` URIs are accepted only with a media type
+ * matching the artifact kind, and rejected URLs are never handed to the media element.
+ * @example
+ * ```tsx
+ * import type { EvalArtifact } from "@pelen/kit/eval";
+ * import { EvalArtifactPreview } from "@pelen/kit/ui";
+ *
+ * const artifact: EvalArtifact = {
+ *   kind: "image",
+ *   url: "https://example.com/renders/cover.png",
+ *   alt: "Generated album cover",
+ * };
+ *
+ * const preview = <EvalArtifactPreview artifact={artifact} compact />;
+ * ```
+ */
 export function EvalArtifactPreview(props: EvalArtifactPreviewProps): JSX.Element {
   return (
     <div class={cn("min-w-0", props.class)} data-artifact-kind={props.artifact.kind}>

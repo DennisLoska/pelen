@@ -1,0 +1,8 @@
+{
+  "name": "@fixture/truncated",
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": { "types": "./lib/index.d.ts", "import": "./lib/index.js" }
+  }
+}

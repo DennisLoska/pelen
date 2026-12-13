@@ -51,7 +51,7 @@ const fromVault: CredentialSource = async ({ env }) => readEnv("VAULT_OPENAI_KEY
 const router = pelen().use(openai({ defaultModel: "gpt-6-luna", credentialSource: fromVault })).build();
 ```
 
-When no key is found, a pinned request (one that names a `provider` or `model`, or sets `fallback: false`) fails with an `auth` `PelenError` whose `hint` names what was checked, without ever including secret values. An unpinned request skips the unconfigured provider and, once no route is left, fails with a `RoutesExhaustedError` (`code: "routes_exhausted"`, no `hint`) whose `attempts` record the route as skipped with reason `"unconfigured"`.
+When no key is found, a pinned request (one that sets `fallback: false` or names a `provider` or `model` without opting into `fallback: true`) fails with an `auth` `PelenError` whose `hint` names what was checked, without ever including secret values. An unpinned request skips the unconfigured provider and, once no route is left, fails with a `RoutesExhaustedError` (`code: "routes_exhausted"`, no `hint`) whose `attempts` record the route as skipped with reason `"unconfigured"`.
 
 ## Servers
 

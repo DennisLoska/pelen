@@ -25,8 +25,8 @@ function isOutsideBoundary(base: string, target: string): boolean {
  * @param filePath - Prompt file path, resolved against `baseDir` when set.
  * @param opts - Optional `baseDir` boundary.
  * @returns The parsed PromptTemplate with its canonical `sourcePath`.
- * @throws Error when the path or a symlink escapes `baseDir`, or when the file
- *   cannot be resolved or read.
+ * @remarks Rejects with an `Error` when the path or a symlink escapes `baseDir`
+ * and propagates filesystem errors when resolving or reading the file.
  * @example
  * ```ts
  * import { renderPromptTemplate } from "@pelen/kit/ai";
@@ -70,9 +70,10 @@ export async function loadPromptFile(
  * Node, Bun and Deno (`--allow-read`).
  *
  * @param dirPath - Directory containing the prompt files (not recursive).
- * @returns Templates keyed by `meta.name`, else the filename stem.
- * @throws Error when the directory cannot be read or a symlinked prompt
- *   escapes the directory.
+ * @returns Templates keyed by `meta.name`, else the filename stem. The last file
+ * in filename order wins when names repeat.
+ * @remarks Rejects with an `Error` when a symlinked prompt escapes the directory
+ * and propagates filesystem errors when reading the directory or its prompts.
  * @example
  * ```ts
  * import { loadPromptDir } from "@pelen/kit/ai/fs";

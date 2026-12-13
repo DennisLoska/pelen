@@ -28,6 +28,8 @@ All notable changes to `@pelen/kit` are documented here. Releases are published 
 - The [Pelen Server](https://pelen.dev/server) `web` Entry Point (`@pelen/kit/server`) exports `createPelenServer`, `chatFeature`, `aiSettingsFeature`, `systemFeature`, `evalFeature` and `chatRoute` ([ADR-0017](docs/adr/0017-pelen-server-composer-entry-point.md), #84). Features and Custom Routes share `authorize`, `onError`, uniform `{ error: { code, message, retryable } }` JSON errors and a built-in Origin Guard for CSRF protection. Omitting `authorize` leaves the server open. Returning `null` or `undefined` rejects the request with HTTP 401. The `/health` and `/version` endpoints are public.
 - Endpoint Helpers `chatEndpoints`, `systemEndpoints`, `evalEndpoints` and `pelenEndpoints` default to the `/api` API Base. SolidJS apps can share that base through `PelenApiProvider` and `usePelenApi` in `@pelen/kit/ui` (#84).
 - The Scaffold CLI (`pelen create <dir>`) generates a Vite, SolidJS, Tailwind v4 and Hono Starter App with Offline Mode for Node, Bun and Deno. The demo server (`demo/server`) now uses `createPelenServer` (#84).
+- The [TSDoc standard](docs/tsdoc-style.md) covers 100% of public exports across all 18 Entry Points. The `npm run docs:coverage` gate checks the built declarations and compiles TypeScript `@example` blocks ([ADR-0018](docs/adr/0018-built-declaration-api-model.md), #83).
+- The generated [API Reference](https://pelen.dev/api) lists supported runtimes, signatures and examples for each Entry Point. Its Markdown pages also appear in [llms-full.txt](https://pelen.dev/llms-full.txt) (#83).
 
 - `@pelen/kit/testing` runs the real router with scripted providers and a Test Clock on every supported Runtime. Inject a `Clock` into the router and share its time source with in-memory cooldown and chat session stores.
 
@@ -37,6 +39,10 @@ All notable changes to `@pelen/kit` are documented here. Releases are published 
 - `PelenError.hint`: missing-key `auth` errors name the checked sources (never secret values), such as `--allow-env=OPENAI_API_KEY` on Deno.
 - `createNativeSystemSampler` and `CreateNativeSystemSamplerOptions` in `@pelen/kit/system/native`.
 - Runtimes docs page at https://pelen.dev/runtimes with a manifest-checked runtime matrix and per-Runtime server examples.
+
+### Changed
+
+- The `exports-documented` check in `npm run docs:check` now counts public exports documented in the generated API Reference (#83).
 
 ### Runtime support
 

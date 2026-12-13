@@ -198,29 +198,31 @@ function manifestPath(basePath: string, pattern: string): string {
  * Otherwise the handler runs. A `Response` thrown by a Custom Route handler is returned as-is. Other
  * handler failures are reported to `onError` and answered with a sanitized 500 `internal`.
  *
- * Every composer-generated body is `{ error: { code, message, retryable } }` with a fixed message,
+ * Every composer-generated error body is `{ error: { code, message, retryable } }` with a fixed message,
  * `cache-control: no-store` and `x-content-type-options: nosniff`. Handlers receive the original
  * `Request` (abort signal and body stream intact).
  *
  * @typeParam Ctx - The principal type returned by `authorize`. `authorize` is required unless `Ctx`
  *   admits `undefined`.
  * @param options - Base Path, `authorize`, `onError`, Origin Guard, heartbeat, health, feature slots
- *   and Custom Routes. @default {}
+ *   and Custom Routes. Defaults to `{}`.
  * @returns The Pelen Server; callable directly and via `.fetch`, with `.basePath` and a frozen
  *   `.routes` manifest.
- * @throws {TypeError} When `basePath` is invalid (not starting with `/`, containing `?`, `#`,
- *   whitespace or empty inner segments, or not a canonical pathname).
- * @throws {TypeError} When a `csrf.allowedOrigins` entry is not an exact http(s) origin (wildcards,
- *   paths and `"null"` are rejected).
- * @throws {TypeError} When `heartbeatMs` is negative, `NaN` or infinite.
- * @throws {TypeError} When a slot holds something other than its own feature factory's result
- *   (e.g. `chat: systemFeature(...)`), or a feature rejects its options (e.g. router-mode chat or
- *   settings without a router).
- * @throws {TypeError} When a route pattern is invalid, or two routes share a method and pattern
- *   (`/a/:x` and `/a/:y` conflict; a Custom Route may still shadow part of a feature wildcard such as
- *   `/eval/copilot` inside `/eval/*`).
- * @throws {TypeError} When a Custom Route has no or an unsupported method, a non-function handler, a
- *   `maxBodyBytes` that is not a positive integer, or invalid `contentTypes`.
+ * @remarks Validates the configuration at construction and throws a `TypeError` in these cases.
+ *
+ * - The Base Path is not a canonical absolute pathname, contains empty inner segments,
+ *   whitespace, `?`, `#`, malformed percent escapes or encoded path separators.
+ * - The Origin Guard configuration is invalid. Each allowed origin must be an exact HTTP(S)
+ *   origin without a path, wildcard or trailing slash.
+ * - `heartbeatMs` is negative or non-finite, the health options are invalid, or a supplied
+ *   `authorize`, `onError` or `health.details` callback is not a function.
+ * - A feature occupies the wrong slot or cannot mount, for example when chat in Router mode
+ *   or AI Settings has no Router.
+ * - A pattern is invalid or two routes share a method and pattern. For example, `/a/:x` and
+ *   `/a/:y` conflict, but `/eval/copilot` may shadow part of `/eval/*`.
+ * - `routes` is not an array of Custom Routes with supported methods and callable handlers.
+ *   A supplied `maxBodyBytes` must be a positive safe integer and `contentTypes` must be a
+ *   nonempty array of lowercase media types.
  *
  * @example
  * ```ts

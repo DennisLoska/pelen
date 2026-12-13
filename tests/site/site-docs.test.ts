@@ -6,8 +6,10 @@ import { Marked, type Tokens } from "marked";
 import { describe, expect, it, vi } from "vitest";
 import * as siteDocs from "../../scripts/lib/site-docs.mjs";
 import {
+  apiRoutes,
   buildLlmsFull,
   buildLlmsTxt,
+  copyMarkdownTree,
   renderComponentMarkdown,
   routeHtmlFile,
   siteRoutes,
@@ -747,6 +749,32 @@ describe("site docs", () => {
     );
   });
 
+  it("copies generated docs recursively and emits flat API route html files", () => {
+    const from = mkdtempSync(join(tmpdir(), "pelen-gen-"));
+    const to = mkdtempSync(join(tmpdir(), "pelen-dist-"));
+    try {
+      mkdirSync(join(from, "components"), { recursive: true });
+      mkdirSync(join(from, "api"), { recursive: true });
+      writeFileSync(join(from, "components/button.md"), "# Button\n");
+      writeFileSync(join(from, "api/chat.md"), "# chat\n");
+      writeFileSync(join(from, "api/index.md"), "# API reference\n");
+      writeFileSync(join(from, "api/ignore.json"), "{}");
+      expect(copyMarkdownTree(from, to).sort()).toEqual(["api/chat.md", "api/index.md", "components/button.md"]);
+      expect(readFileSync(join(to, "api/chat.md"), "utf8")).toBe("# chat\n");
+      const written = writeRouteHtmlFiles({
+        distDir: to,
+        baseHtml: '<html><head><link rel="canonical" href="https://pelen.dev/" /></head></html>',
+        siteUrl: "https://pelen.dev",
+        routes: apiRoutes([{ slug: "kit", aliasOf: "ai" }, { slug: "chat" }]),
+      });
+      expect(written).toEqual(["api.html", "api/chat.html", "404.html"]);
+      expect(readFileSync(join(to, "api/chat.html"), "utf8")).toContain('href="https://pelen.dev/api/chat"');
+    } finally {
+      rmSync(from, { recursive: true, force: true });
+      rmSync(to, { recursive: true, force: true });
+    }
+  });
+
   it("keeps KNOWN_PATHS and static <Route> declarations in site/src/app.tsx in parity with siteRoutes(components)", () => {
     const appSource = readFileSync(resolve(repoRoot, "site/src/app.tsx"), "utf8");
 
@@ -758,12 +786,14 @@ describe("site docs", () => {
       (match) => match[1]!,
     );
     expect(knownPathsBlock![1]).toMatch(/\.\.\.components\.map\(\s*\(\s*\w+\s*\)\s*=>\s*`\/components\/\$\{\w+\.slug\}`\s*\)/);
-
+    expect(knownPathsBlock![1]).toMatch(/\.\.\.API_PATHS/);
     const routeStaticPaths = Array.from(
       appSource.matchAll(/<Route\s+path=["'](\/[^"':*]*)["']/g),
       (match) => match[1]!,
-    );
+    ).filter((path) => path !== "/api");
     expect(appSource).toMatch(/<Route\s+path=["']\/components\/:slug["']/);
+    expect(appSource).toMatch(/<Route\s+path=["']\/api["']/);
+    expect(appSource).toMatch(/<Route\s+path=["']\/api\/:slug["']/);
 
     const componentPaths = components.map((component) => `/components/${component.slug}`);
     const expectedRoutes = siteRoutes(components as never);

@@ -52,14 +52,21 @@ export { zodStructuredSchema } from "./structured.js";
 
 type HeaderSource = HeadersInit | HTTPHeaders;
 
+/** Options for {@link createPelenClient}. */
 export interface CreatePelenClientOptions {
+  /** Absolute or relative URL of the RPC Fetch Handler endpoint, for example `/api/trpc`. */
   url: string;
+  /**
+   * Headers sent with every request, or a sync/async function resolving them per request.
+   * @default undefined — no extra headers are sent.
+   */
   headers?: HeaderSource | (() => HeaderSource | Promise<HeaderSource>);
+  /** Fetch implementation used by both links; defaults to a bound `globalThis.fetch`. */
   fetch?: typeof globalThis.fetch;
   /**
-   * Optional predicate deciding whether an operation should route through `httpBatchStreamLink`
-   * instead of `httpBatchLink`. Defaults to `chat.send`, `system.stream`, `eval.stream`,
-   * `*.stream`, or operations with `context.stream === true`.
+   * Predicate deciding whether an operation routes through `httpBatchStreamLink` instead of
+   * `httpBatchLink`; by default `chat.send`, `system.stream`, `eval.stream`, any `*.stream` path
+   * and operations with `context.stream === true` stream.
    */
   isStreamProcedure?: (op: {
     path: string;
@@ -153,10 +160,27 @@ function defaultIsStreamProcedure(op: {
 }
 
 /**
- * Creates a typed tRPC v11 client routing streaming procedures (`chat.send`, `system.stream`,
- * `eval.stream`, `*.stream`, or `context.stream === true`) through `httpBatchStreamLink` and
- * unary procedures through `httpBatchLink` (preserving HTTP status codes), with a safely bound
- * `globalThis.fetch` fallback for browser, SSR, and Node/Bun runtimes.
+ * Creates a typed tRPC v11 client for an RPC Router, streaming `chat.send`, `system.stream`,
+ * `eval.stream` and other `*.stream` procedures over `httpBatchStreamLink`.
+ *
+ * Unary procedures go through `httpBatchLink`, which preserves HTTP status codes. Without a
+ * custom `fetch`, calls use a bound `globalThis.fetch`, so the client works in browsers, SSR,
+ * Node and Bun.
+ *
+ * @typeParam TRouter - Router type, usually your app router built with `createPelenRouter`.
+ * @param options - Endpoint URL, headers, `fetch` and streaming predicate.
+ * @returns A tRPC client typed by `TRouter`.
+ * @remarks Requires the Optional Peers `@trpc/client` and `zod` (and `@trpc/server` for
+ * types). Streamed procedures are sent one per request (`maxItems: 1`).
+ * @example
+ * ```ts
+ * import { createPelenClient } from "@pelen/kit/rpc";
+ *
+ * const client = createPelenClient({
+ *   url: "https://example.com/api/trpc",
+ *   headers: () => ({ authorization: `Bearer ${process.env.APP_TOKEN ?? ""}` }),
+ * });
+ * ```
  */
 export function createPelenClient<TRouter extends AnyTRPCRouter = PelenRouter>(
   options: CreatePelenClientOptions,
@@ -192,8 +216,30 @@ export function createPelenClient<TRouter extends AnyTRPCRouter = PelenRouter>(
 }
 
 /**
- * Adapts a `pelen/rpc` tRPC client's `chat.send` streaming mutation into a `ChatTransport`
- * compatible with `createPelenChat` and `reduceChat`.
+ * Adapts a tRPC client's `chat.send` streaming mutation into a {@link ChatTransport}.
+ *
+ * The transport yields only valid Chat Events, ends with an `aborted` event when the signal
+ * fires, and maps tRPC error codes to a safe `error` Chat Event (for example
+ * `TOO_MANY_REQUESTS` becomes a retryable `rate_limited` error).
+ *
+ * @param client - tRPC client exposing `chat.send`, usually from {@link createPelenClient}.
+ * @returns A Chat Transport for the chat client and `reduceChat`.
+ * @remarks Never throws: connection and server failures become an `error` Chat Event, so the
+ * client never sees raw provider errors.
+ * @example
+ * ```ts
+ * import { trpcChatTransport } from "@pelen/kit/rpc";
+ * import type { ChatTrpcClientLike } from "@pelen/kit/rpc";
+ *
+ * // Usually createPelenClient<AppRouter>(…) for a router with a chat sub-router.
+ * declare const client: ChatTrpcClientLike;
+ *
+ * const transport = trpcChatTransport(client);
+ * const controller = new AbortController();
+ * for await (const event of transport({ message: { content: "Hello" } }, controller.signal)) {
+ *   if (event.type === "delta") console.log(event.text);
+ * }
+ * ```
  */
 export function trpcChatTransport(client: ChatTrpcClientLike): ChatTransport {
   return async function* (req: ChatRequest, signal: AbortSignal): AsyncIterable<ChatEvent> {
@@ -259,8 +305,24 @@ export function trpcChatTransport(client: ChatTrpcClientLike): ChatTransport {
 }
 
 /**
- * Adapts a `pelen/rpc` tRPC client's `aiSettings` procedures into an `AiSettingsClient`
- * compatible with `createAiSettings` and `<AiSettingsPanel>`.
+ * Adapts a tRPC client's `aiSettings` procedures into an {@link AiSettingsClient}.
+ *
+ * `save(null)` and `reset()` call `resetOverride`; `save(override)` calls `setOverride`.
+ *
+ * @param client - tRPC client exposing the `aiSettings` procedures.
+ * @returns An AI Settings Client for the AI Settings UI.
+ * @remarks Server errors reject with the tRPC client error unchanged.
+ * @example
+ * ```ts
+ * import { trpcAiSettingsClient } from "@pelen/kit/rpc";
+ * import type { AiSettingsTrpcClientLike } from "@pelen/kit/rpc";
+ *
+ * declare const client: AiSettingsTrpcClientLike;
+ *
+ * const settings = trpcAiSettingsClient(client);
+ * const snapshot = await settings.save({ provider: "anthropic", model: "claude-sonnet-5-5" });
+ * console.log(snapshot.effective);
+ * ```
  */
 export function trpcAiSettingsClient(client: AiSettingsTrpcClientLike): AiSettingsClient {
   return {
@@ -281,8 +343,32 @@ export function trpcAiSettingsClient(client: AiSettingsTrpcClientLike): AiSettin
 }
 
 /**
- * Adapts a `pelen/rpc` tRPC client's `system` procedures into a `SystemTelemetryClient`
- * with clean `AbortSignal` cancellation for streamed telemetry.
+ * Adapts a tRPC client's `system` procedures into a {@link SystemTelemetryClient}.
+ *
+ * `stream` is only defined when the client exposes `system.stream`; aborting its signal ends the
+ * iteration quietly instead of throwing.
+ *
+ * @param client - tRPC client exposing `system.snapshot` and optionally `system.stream`.
+ * @returns A System Telemetry Client.
+ * @remarks Non-abort errors from the server are rethrown unchanged.
+ * @example
+ * ```ts
+ * import { trpcSystemTelemetryClient } from "@pelen/kit/rpc";
+ * import type { SystemTelemetryTrpcClientLike } from "@pelen/kit/rpc";
+ *
+ * declare const client: SystemTelemetryTrpcClientLike;
+ *
+ * const telemetry = trpcSystemTelemetryClient(client);
+ * console.log((await telemetry.snapshot()).cpu.usagePercent);
+ *
+ * const controller = new AbortController();
+ * setTimeout(() => controller.abort(), 10_000);
+ * if (telemetry.stream) {
+ *   for await (const snapshot of telemetry.stream(controller.signal)) {
+ *     console.log(snapshot.memory.usedBytes);
+ *   }
+ * }
+ * ```
  */
 export function trpcSystemTelemetryClient(
   client: SystemTelemetryTrpcClientLike,
@@ -328,8 +414,28 @@ export function trpcSystemTelemetryClient(
 }
 
 /**
- * Adapts a `pelen/rpc` tRPC client's `eval` sub-client (`client.eval`) into an `EvalClient`
- * with clean `AbortSignal` cancellation for unary procedures and streamed run events.
+ * Adapts a tRPC client's `eval` sub-client (`client.eval`) into an {@link EvalClient}.
+ *
+ * Every method forwards its `AbortSignal`; `streamRun` yields only valid Eval Events and ends
+ * quietly when the signal aborts.
+ *
+ * @param client - The `eval` sub-client of a tRPC client for an Eval RPC Router.
+ * @returns An Eval Client backed by tRPC.
+ * @remarks Non-abort errors from the server are rethrown unchanged.
+ * @example
+ * ```ts
+ * import { trpcEvalClient } from "@pelen/kit/rpc";
+ * import type { EvalTrpcClientLike } from "@pelen/kit/rpc";
+ *
+ * // Usually `createPelenClient<AppRouter>(…).eval`.
+ * declare const evalProcedures: EvalTrpcClientLike;
+ *
+ * const evalClient = trpcEvalClient(evalProcedures);
+ * const run = await evalClient.startRun({ datasetId: "support", targetId: "default" });
+ * for await (const event of evalClient.streamRun(run.id)) {
+ *   console.log(event.type);
+ * }
+ * ```
  */
 export function trpcEvalClient(client: EvalTrpcClientLike): EvalClient {
   const callOpts = (signal?: AbortSignal) => (signal ? { signal } : undefined);

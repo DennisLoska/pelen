@@ -60,25 +60,40 @@ function sampleNodeOs(prevTicks: OsCpuTicks[] | undefined): {
 }
 
 /**
- * Creates a native OS + GPU System Probe dispatching by platform (`linux` reads
- * `/proc` and `statfs`, `darwin` runs `sysctl`/`vm_stat`/`iostat`/`df`, anything
- * else falls back to `node:os`). GPUs are probed via `nvidia-smi` / `rocm-smi`
- * with `shell: false`. Omits `hostname` unless `includeHostname: true` is passed.
+ * Creates a native OS + GPU System Probe that dispatches by platform.
  *
- * Host Entry Point only (Node, Bun, Deno): it needs the `os`, `fs` and
- * `child_process` Host Capabilities. On edge runtimes implement `SystemProbe`.
+ * On `linux` it reads `/proc/stat`, `/proc/meminfo`, `/proc/diskstats`, `/proc/mounts`,
+ * `/sys/class/thermal` and `statfs` for each mount; on `darwin` it runs `sysctl`, `vm_stat`,
+ * `df` and `iostat`; elsewhere (or when `/proc` is unreadable) it falls back to `node:os`
+ * with no disk data. When GPU probing is enabled it also runs `nvidia-smi` and `rocm-smi`.
+ * On Linux and the `node:os` fallback, CPU percentages (and Linux disk I/O rates) are deltas
+ * against the previous `sample()` call of the same probe, so the first sample reports
+ * utilization since boot and no disk rates. On `darwin`, disk `iops` and (when `iostat` is
+ * available and its output parses) `cpu.usagePercent` come from a single `iostat -c 1` report,
+ * so they are averages since boot rather than current load; otherwise `cpu.usagePercent` is
+ * the `os.cpus()` per-core average since the previous sample (since boot on the first). `iops`
+ * is the total across the disks `iostat` reports (at most 3 by default) and is set on the
+ * first `df` entry only. Disk read/write byte rates and `fsType` are reported on Linux only.
+ * The snapshot omits `hostname` unless `includeHostname: true` is passed.
  *
- * @param deps - Optional dependency overrides (platform, `execFile`, clock, file readers).
- *   Defaults to the real `process.platform`, `node:child_process`, `Date.now` and `node:fs/promises`.
- * @returns A stateful System Probe; CPU usage is computed from deltas between samples.
+ * @param deps - Optional host seams (platform, clock, file system and command runner) for tests.
+ * @returns A stateful {@link SystemProbe}.
+ * @remarks Node, Bun and Deno only (Node APIs: `node:os`, `node:fs/promises`, `node:child_process`).
+ * Commands run through native `execFile` with `shell: false`, a 1.5 s timeout and a bounded
+ * output buffer; a missing binary (`ENOENT`) is skipped for 60 seconds and failed commands
+ * yield partial data rather than errors. `sample()` rejects only with the abort reason when
+ * its `signal` is aborted. Prefer wrapping the probe in {@link createSystemSampler} to coalesce
+ * concurrent requests.
  * @example
  * ```ts
- * import { createSystemSampler } from "@pelen/kit/system/server";
  * import { createNativeSystemProbe } from "@pelen/kit/system/native";
  *
- * const sampler = createSystemSampler({ probe: createNativeSystemProbe(), minIntervalMs: 1_000 });
- * const snapshot = await sampler.sample();
- * console.log(snapshot.cpu.usagePercent);
+ * const probe = createNativeSystemProbe();
+ * const snapshot = await probe.sample({
+ *   enableGpu: false,
+ *   signal: AbortSignal.timeout(5_000),
+ * });
+ * console.log(snapshot.platform, snapshot.cpu.usagePercent, snapshot.disks.length);
  * ```
  */
 export function createNativeSystemProbe(deps?: NativeSystemProbeDeps): SystemProbe {

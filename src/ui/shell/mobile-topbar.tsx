@@ -17,7 +17,26 @@ export interface MobileTopbarProps {
   actions?: JSX.Element;
 }
 
-/** Sticky mobile header with a navigation drawer trigger, brand slot, and optional actions. */
+/**
+ * Sticky mobile header with a navigation drawer trigger, brand slot, and optional actions.
+ *
+ * @example
+ * ```tsx
+ * import { createSignal } from "solid-js";
+ * import { MobileTopbar, ThemeSwitcher } from "@pelen/kit/ui";
+ *
+ * export function Topbar() {
+ *   const [menuOpen, setMenuOpen] = createSignal(false);
+ *   return (
+ *     <MobileTopbar
+ *       brand={<span>Acme AI {menuOpen() ? "(menu)" : ""}</span>}
+ *       onMenu={() => setMenuOpen(true)}
+ *       actions={<ThemeSwitcher mode="sheet" />}
+ *     />
+ *   );
+ * }
+ * ```
+ */
 export function MobileTopbar(props: MobileTopbarProps): JSX.Element {
   const [local] = splitProps(props, ["brand", "onMenu", "menuTrigger", "actions"]);
   const actions = children(() => local.actions);

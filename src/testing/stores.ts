@@ -11,7 +11,7 @@ export type CooldownStoreOperation = "get" | "set" | "list";
 
 /** Options for {@link inspectableCooldownStore}. */
 export interface InspectableCooldownStoreOptions {
-  /** Time source for cooldown liveness; pass the Test Clock's `now`. @default Date.now */
+  /** Time source for Cooldown expiry. Pass the Test Clock's `now`. @default () => Date.now() */
   readonly now?: () => number;
   /** Cooldowns present before the first call (not recorded in `writes`). @default [] */
   readonly seed?: readonly Cooldown[];
@@ -39,7 +39,7 @@ export interface InspectableCooldownStore extends CooldownStore {
  *
  * @param options - Time source, seed cooldowns and failure injection.
  * @returns The store.
- * @throws {TypeError} When `options.now` is not a function.
+ * @remarks Throws a `TypeError` when `options.now` is defined but is not a function.
  * @example
  * ```ts
  * import { createRouter } from "@pelen/kit";
@@ -127,7 +127,7 @@ export interface RecordingUsageLedger extends UsageLedger {
  *
  * @param options - Record cap.
  * @returns The ledger.
- * @throws {RangeError} When `maxEntries` is not a positive integer.
+ * @remarks Throws a `RangeError` when `maxEntries` is not a positive integer.
  * @example
  * ```ts
  * import { createRouter } from "@pelen/kit";
@@ -170,9 +170,13 @@ export function recordingUsageLedger(options: RecordingUsageLedgerOptions = {}):
 
 /** Options for {@link testSessionStore}. */
 export interface TestSessionStoreOptions<Ctx> {
-  /** Time source for session timestamps; pass the Test Clock's `now`. @default Date.now */
+  /** Time source for session timestamps. Pass the Test Clock's `now`. @default () => Date.now() */
   readonly now?: () => number;
-  /** Maps a request context to its owning principal (see `memorySessionStore`). @default anonymous principal for `undefined`, the context for strings */
+  /**
+   * Maps a request context to its owning principal.
+   * @default undefined — {@link memorySessionStore} uses an anonymous principal for `undefined` or
+   * `null`, accepts non-empty strings as principals and rejects other contexts with a `TypeError`.
+   */
   readonly principal?: (ctx: Ctx) => string;
   /** Sessions kept per principal. @default 100 */
   readonly maxSessions?: number;
@@ -186,7 +190,7 @@ export interface TestSessionStoreOptions<Ctx> {
  *
  * @param options - Clock, principal mapping, cap and id prefix.
  * @returns A `ChatSessionStore`.
- * @throws {TypeError} When `idPrefix` is empty.
+ * @remarks Throws a `TypeError` when `idPrefix` is empty.
  * @example
  * ```ts
  * import { testClock, testSessionStore } from "@pelen/kit/testing";
@@ -208,9 +212,9 @@ export function testSessionStore<Ctx = undefined>(options: TestSessionStoreOptio
 /**
  * Creates a deterministic id factory.
  *
- * @param prefix - Id prefix. @default "id"
+ * @param prefix - ID prefix. Defaults to `"id"`.
  * @returns A function returning `<prefix>-1`, `<prefix>-2`, ...
- * @throws {TypeError} When `prefix` is empty.
+ * @remarks Throws a `TypeError` when `prefix` is empty.
  * @example
  * ```ts
  * import { sequentialIds } from "@pelen/kit/testing";
@@ -285,7 +289,7 @@ const EVAL_STORE_METHODS = Object.keys({
  *
  * @param inner - The store that handles calls.
  * @returns The recording store; `calls` and `resetCalls` are non-enumerable.
- * @throws {TypeError} When `inner` is missing or lacks an `EvalStore` method.
+ * @remarks Throws a `TypeError` when `inner` is missing or lacks an `EvalStore` method.
  * @example
  * ```ts
  * import { memoryEvalStore } from "@pelen/kit/eval/server";

@@ -39,7 +39,19 @@ function vramPercent(gpu: GpuTelemetry): number {
   return ratioPercent(gpu.vramUsedBytes, gpu.vramTotalBytes);
 }
 
-/** GPU telemetry card showing per-GPU utilization, sparkline, VRAM progress, temperature, power, and fan speed. */
+/**
+ * Renders a GPU telemetry card showing per-GPU utilization, sparkline, VRAM progress, temperature, power, and fan speed.
+ *
+ * @example
+ * ```tsx
+ * import { GpuCard, createSystemTelemetry } from "@pelen/kit/ui";
+ *
+ * function Panel() {
+ *   const telemetry = createSystemTelemetry({ endpoint: "https://example.com/api/system" });
+ *   return <GpuCard telemetry={telemetry} />;
+ * }
+ * ```
+ */
 export function GpuCard(props: GpuCardProps): JSX.Element {
   const [local] = splitProps(props, ["telemetry", "snapshot", "history", "title", "class"]);
   const snap = createMemo(() => local.snapshot ?? local.telemetry?.snapshot());

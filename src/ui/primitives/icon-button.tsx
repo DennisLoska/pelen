@@ -22,7 +22,22 @@ export interface IconButtonProps extends Omit<ButtonProps, "size" | "children"> 
   children: JSX.Element;
 }
 
-/** Square icon-only {@link Button} that always carries an accessible label. */
+/**
+ * Square icon-only {@link Button} that always carries an accessible label.
+ *
+ * @example
+ * ```tsx
+ * import { IconButton, IconCopy } from "@pelen/kit/ui";
+ *
+ * export function CopyAction() {
+ *   return (
+ *     <IconButton label="Copy to clipboard" variant="ghost" size="sm" onClick={() => navigator.clipboard.writeText("pelen")}>
+ *       <IconCopy />
+ *     </IconButton>
+ *   );
+ * }
+ * ```
+ */
 export function IconButton(props: IconButtonProps): JSX.Element {
   const [local, rest] = splitProps(props, ["label", "size", "class", "children"]);
   return (

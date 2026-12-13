@@ -43,9 +43,9 @@ jobs:
       - name: Check theme CSS synchronization
         run: npm run build:check-themes
 
-      - name: Check docs/code sync
+      - name: Check docs/code sync and doc coverage
         if: matrix.node-version == 24
-        run: npm run docs:check -- --format github
+        run: npm run docs:check -- --format github && npm run docs:coverage -- --strict
 
       - name: Test with coverage
         run: npm run test:coverage

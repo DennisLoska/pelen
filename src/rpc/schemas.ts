@@ -45,6 +45,7 @@ const safeMediaUrlSchema = z
     message: "Invalid or unsafe media URL.",
   });
 
+/** Zod v4 schema for a {@link MediaPart}, rejecting unsafe media and poster URLs. */
 export const MediaPartSchema = z.object({
   type: z.literal("media"),
   id: boundedId.optional(),
@@ -60,7 +61,20 @@ export const MediaPartSchema = z.object({
   meta: z.record(z.string().max(MAX_ID_LEN), z.union([z.string().max(1_000), z.number().finite()])).optional(),
 }) satisfies z.ZodType<MediaPart>;
 
-/** Parses Custom Parts with the same canonical validation as the Chat Protocol. */
+/**
+ * Zod v4 schema for a {@link CustomPart} with the same bounds as the Chat Protocol.
+ *
+ * Successful parsing returns a new snapshot from {@link parseCustomPart} with extra
+ * envelope fields removed. Invalid input produces a custom Zod issue.
+ * @example
+ * ```ts
+ * import { CustomPartSchema } from "@pelen/kit/rpc";
+ *
+ * const part = CustomPartSchema.safeParse({
+ *   type: "custom", id: "job", kind: "app.status", data: "Ready",
+ * });
+ * ```
+ */
 export const CustomPartSchema = z.unknown().transform((value, ctx) => {
   const part = parseCustomPart(value);
   if (part === null) {
@@ -132,7 +146,13 @@ function parseWithSchema<T>(
   return parsed.data;
 }
 
-/** Parses any renderable UI message part, including canonical Custom Parts. */
+/**
+ * Zod v4 schema for one {@link UiMessagePart}, selected by its own enumerable `type` data property.
+ *
+ * Text, reasoning, tool and media parts use their corresponding field checks.
+ * Custom Parts use {@link parseCustomPart}. {@link StoredChatMessageSchema} checks
+ * Custom Part ID uniqueness across the complete display snapshot.
+ */
 export const UiMessagePartSchema = z.unknown().transform((value, ctx): UiMessagePart => {
   const partType = readOwnEnumerableData(value, "type");
   if (!partType.ok || typeof partType.value !== "string") {
@@ -188,6 +208,7 @@ const displayPartsSchema = z.array(UiMessagePartSchema).superRefine((parts, ctx)
   }
 });
 
+/** Zod v4 schema for a {@link ChatAttachmentRef}, rejecting unsafe or oversized attachment URLs. */
 export const ChatAttachmentRefSchema = z
   .object({
     id: boundedId,
@@ -209,6 +230,7 @@ export const ChatAttachmentRefSchema = z
     }
   }) satisfies z.ZodType<ChatAttachmentRef>;
 
+/** Zod v4 schema for a {@link ChatRequest} with bounded message length and at most 32 attachments. */
 export const ChatRequestSchema = z.object({
   sessionId: boundedId.optional(),
   message: z.object({
@@ -295,8 +317,10 @@ const BuiltInChatEventSchema = z.discriminatedUnion("type", [
 ]);
 
 /**
- * Validates streamed Chat Events across transports, including canonical `"custom"`
- * part envelopes.
+ * Zod v4 schema for a streamed {@link ChatEvent}, discriminated by an own enumerable `type` data property.
+ *
+ * A `custom` event must also carry an own enumerable `part` data property. Parsing
+ * returns just the event type and a canonical {@link CustomPart} snapshot.
  */
 export const ChatEventSchema = z.unknown().transform((value, ctx): ChatEvent => {
   const eventType = readOwnEnumerableData(value, "type");
@@ -320,6 +344,7 @@ export const ChatEventSchema = z.unknown().transform((value, ctx): ChatEvent => 
   return parseWithSchema(BuiltInChatEventSchema, value, ctx);
 }) satisfies z.ZodType<ChatEvent>;
 
+/** Zod v4 schema for a {@link ChatSessionSummary}. */
 export const ChatSessionSummarySchema = z.object({
   id: boundedId,
   title: z.string().max(MAX_SHORT_TEXT_LEN),
@@ -334,8 +359,10 @@ const StoredToolCallSchema = z.object({
 });
 
 /**
- * Validates persisted chat session message rows, including optional ordered
- * `displayParts` snapshots containing canonical Custom Parts.
+ * Zod v4 schema for a {@link StoredChatMessage}, including tool calls, attachments and media.
+ *
+ * Each optional `displayParts` snapshot is checked in order with {@link UiMessagePartSchema}.
+ * Duplicate Custom Part IDs and more than 64 Custom Parts in a snapshot are rejected.
  */
 export const StoredChatMessageSchema = z.object({
   id: boundedId,
@@ -355,6 +382,7 @@ export const StoredChatMessageSchema = z.object({
   readonly shape: Record<keyof StoredChatMessage, z.ZodType>;
 };
 
+/** Zod v4 schema for an {@link AiModelOverride} with trimmed, non-empty `provider` and `model`. */
 export const AiModelOverrideSchema = z.object({
   provider: z.string().trim().min(1).max(MAX_ID_LEN),
   model: z.string().trim().min(1).max(MAX_ID_LEN),
@@ -411,6 +439,7 @@ const AiQuickPickSchema = z.object({
   capabilities: z.array(AiCapabilityTagSchema).optional(),
 }) satisfies z.ZodType<AiQuickPick>;
 
+/** Zod v4 schema for an {@link AiSettingsSnapshot}. */
 export const AiSettingsSnapshotSchema = z.object({
   source: z.enum(["override", "defaults"]),
   effective: AiModelOverrideSchema.nullable(),

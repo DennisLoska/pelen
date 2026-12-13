@@ -24,21 +24,17 @@ export interface TestRouterOptions extends Omit<RouterConfig, "providers" | "clo
    */
   readonly clock?: TestClock;
   /**
-   * Cooldown store. Build a caller-supplied store on the rig clock, otherwise `active()` and expiry use
-   * `Date.now` while the Router uses the Test Clock:
-   * ```ts
-   * const clock = testClock();
-   * const t = createTestRouter({ providers, clock, cooldowns: inspectableCooldownStore({ now: clock.now }) });
-   * ```
+   * Inspectable Cooldown store sharing the Test Clock.
+   * Pass `clock.now` to a custom store so `active()` and the Router agree on expiry.
    * @default inspectableCooldownStore({ now: clock.now })
    */
   readonly cooldowns?: InspectableCooldownStore;
   /** Usage ledger. @default recordingUsageLedger() */
   readonly usage?: RecordingUsageLedger;
   /**
-   * Rethrow a script's `PelenScriptError` instead of the Router's masked `internal` error when a call fails
-   * because of a script violation. Violations on calls that still succeed (for example after a fallback)
-   * are reported by `verify()`. @default true
+   * Rethrow a new script violation when the Router masks it as an `internal` error on the same Route.
+   * Violations on successful calls are still reported by `verify()`.
+   * @default true
    */
   readonly strict?: boolean;
 }
@@ -59,14 +55,14 @@ export interface TestRouter {
    * Returns the Scripted Provider registered under `id` (the original, even when a spread copy was passed).
    * @param id - Provider id.
    * @returns The Scripted Provider.
-   * @throws {PelenScriptError} When no Scripted Provider has that id.
+   * @throws {@link PelenScriptError} When no Scripted Provider has that id.
    */
   provider(id: ProviderId): ScriptedProvider;
   /**
    * Asserts the test left nothing behind: no script violation, no pending traced call, no unsettled
    * scripted call, and every queued outcome consumed.
-   * @throws {PelenScriptError} The first recorded script violation.
-   * @throws {PelenAssertionError} For pending calls, unsettled calls or unconsumed outcomes.
+   * @throws {@link PelenScriptError} The first recorded script violation.
+   * @throws {@link PelenAssertionError} For pending calls, unsettled calls or unconsumed outcomes.
    */
   verify(): void;
 }
@@ -78,7 +74,7 @@ export interface TestRouter {
  *
  * @param options - Router configuration plus optional fakes.
  * @returns The Test Router.
- * @throws {PelenError} With code `configuration` for invalid Router configuration.
+ * @throws {@link PelenError} with code `configuration` for invalid Router configuration.
  * @example
  * ```ts
  * import { createTestRouter, expectRoutes, fail, reply, scriptedProvider } from "@pelen/kit/testing";

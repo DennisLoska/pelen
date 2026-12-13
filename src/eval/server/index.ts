@@ -1,3 +1,20 @@
+/**
+ * Server-side Eval Engine for `@pelen/kit`: Eval Stores, Eval Targets, Eval Ingestion Adapters, deterministic, technical media and LLM/VLM judge Eval Scorers, the Fetch/SSE Eval Handler and the Eval Copilot.
+ *
+ * @remarks The runtime-agnostic engine wires LLM judges and targets to the `@pelen/kit/ai` Router. Pair it with the isomorphic `@pelen/kit/eval` client and types. Errors surface as {@link EvalEngineError} and are sanitized with {@link sanitizeEvalError} before reaching clients.
+ *
+ * @example
+ * ```ts
+ * import { createEvalEngine, createEvalHandler } from "@pelen/kit/eval/server";
+ * import { fileEvalStore } from "@pelen/kit/eval/fs";
+ *
+ * const engine = createEvalEngine({ store: fileEvalStore({ dir: "./data/evals" }) });
+ * export const handleEval = createEvalHandler({ engine, basePath: "/api/eval" });
+ * ```
+ *
+ * @packageDocumentation
+ */
+
 export {
   EvalEngineError,
   sanitizeEvalError,

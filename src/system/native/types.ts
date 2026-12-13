@@ -23,7 +23,12 @@ export interface ExecFileResult {
   stderr: string;
 }
 
-/** Promise-based `execFile` seam used by the native probe (tests inject fakes). */
+/**
+ * Promise-based command runner for the native System Probe.
+ *
+ * @remarks Reject with an error whose `code` is `"ENOENT"` when a binary is missing.
+ * The probe then skips that binary for 60 seconds.
+ */
 export type ExecFileLike = (
   file: string,
   args: readonly string[],

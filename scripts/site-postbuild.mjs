@@ -1,6 +1,7 @@
 // @ts-check
 // Post-processes `vite build site` output for Cloudflare Pages (pelen.dev):
-//   - publishes llms.txt / llms-full.txt, raw docs Markdown, and downloadable skills
+//   - publishes llms.txt / llms-full.txt, raw docs Markdown (incl. generated component and API Reference pages),
+//     and downloadable skills
 //   - writes flat `<route>.html` copies with route-specific canonical metadata and noindex for 404.html
 //   - emits Cloudflare Pages _headers, robots.txt, and sitemap.xml
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -8,9 +9,11 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_SITE_URL } from "./extract-api.mjs";
 import {
+  apiRoutes,
   buildCloudflareHeaders,
   buildRobotsTxt,
   buildSitemapXml,
+  copyMarkdownTree,
   siteRoutes,
   writeRouteHtmlFiles,
 } from "./lib/site-docs.mjs";
@@ -47,6 +50,11 @@ if (!existsSync(resolve(generatedDir, "llms.txt"))) {
   console.error("site-postbuild: site/generated/ is missing. Run `node scripts/extract-api.mjs` first.");
   process.exit(1);
 }
+const apiIndexFile = resolve(generatedDir, "api-reference.json");
+if (!existsSync(apiIndexFile)) {
+  console.error("site-postbuild: site/generated/api-reference.json is missing. Run `node scripts/extract-api.mjs` first.");
+  process.exit(1);
+}
 
 // LLM-friendly files.
 for (const name of ["llms.txt", "llms-full.txt"]) {
@@ -57,10 +65,7 @@ for (const name of ["llms.txt", "llms-full.txt"]) {
 for (const name of markdownFiles(contentDir)) {
   copy(resolve(contentDir, name), resolve(distDir, "docs", name));
 }
-const componentDocsDir = resolve(generatedDir, "docs/components");
-for (const name of markdownFiles(componentDocsDir)) {
-  copy(resolve(componentDocsDir, name), resolve(distDir, "docs/components", name));
-}
+copyMarkdownTree(resolve(generatedDir, "docs"), resolve(distDir, "docs"));
 
 // Downloadable skills plus a combined bundle.
 const { PELEN_SKILLS } = await import("@pelen/kit/skills");
@@ -81,7 +86,7 @@ writeFileSync(resolve(skillsDir, "pelen-skills.md"), bundle);
 // Static route copies with route-specific canonical metadata so deep links work without server rewrites.
 // Every non-root route is emitted flat as `site/dist/<route>.html` (see `writeRouteHtmlFiles`).
 const components = JSON.parse(readFileSync(resolve(contentDir, "components.json"), "utf8"));
-const allRoutes = siteRoutes(components);
+const allRoutes = [...siteRoutes(components), ...apiRoutes(JSON.parse(readFileSync(apiIndexFile, "utf8")))];
 const routeFiles = writeRouteHtmlFiles({
   distDir,
   baseHtml: readFileSync(indexHtml, "utf8"),

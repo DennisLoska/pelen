@@ -68,7 +68,16 @@ export interface SparklineProps {
   class?: string;
 }
 
-/** Lightweight decorative SVG sparkline backed by theme `--chart-*` tokens. */
+/**
+ * Renders a lightweight decorative SVG sparkline backed by theme `--chart-*` tokens.
+ *
+ * @example
+ * ```tsx
+ * import { Sparkline } from "@pelen/kit/ui";
+ *
+ * const view = <Sparkline values={[12, 30, 24, 58, 41]} color="var(--chart-2)" />;
+ * ```
+ */
 export function Sparkline(props: SparklineProps): JSX.Element {
   const width = () => props.width ?? 120;
   const height = () => props.height ?? 32;
@@ -148,7 +157,20 @@ export interface HardwareCardProps extends JSX.HTMLAttributes<HTMLElement> {
   class?: string;
 }
 
-/** Shared frame for hardware telemetry cards. */
+/**
+ * Renders the shared frame for hardware telemetry cards, with title, icon, badge, tone and actions.
+ *
+ * @example
+ * ```tsx
+ * import { HardwareCard, Sparkline } from "@pelen/kit/ui";
+ *
+ * const view = (
+ *   <HardwareCard title="Network" subtitle="eth0" badge="82%" tone="warning">
+ *     <Sparkline values={[40, 55, 82]} />
+ *   </HardwareCard>
+ * );
+ * ```
+ */
 export function HardwareCard(props: HardwareCardProps): JSX.Element {
   const [local, rest] = splitProps(props, [
     "title",

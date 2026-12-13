@@ -21,7 +21,7 @@ export interface ChatSidebarProps extends ChatRendererProps {
   onNewChat?: () => void;
   /** Minimum width in pixels. @default 340 */
   minWidth?: number;
-  /** Maximum width in pixels (also capped at 75% of the viewport). @default 760 */
+  /** Maximum width in pixels, capped at 75% of the viewport subject to `minWidth`. @default 760 */
   maxWidth?: number;
   /** Initial width in pixels when nothing is stored, and the double-click reset target. @default 420 */
   defaultWidth?: number;
@@ -60,6 +60,20 @@ function resolveChatBounds(
  * Clamps a sidebar width (rounded to whole pixels) between `min` and
  * `max(min, min(max, floor(0.75 * viewportWidth)))`. `NaN` clamps to `min`,
  * while `±Infinity` clamp to the upper/lower bounds.
+ *
+ * @param width - Requested width in pixels.
+ * @param min - Minimum width in pixels; non-finite values fall back to `340`.
+ * @param max - Maximum width in pixels; non-finite values fall back to `760`.
+ * @param viewportWidth - Current viewport width in pixels; non-finite values fall back to `1280`.
+ * @returns The clamped, rounded width in pixels.
+ * @example
+ * ```ts
+ * import { clampChatWidth } from "@pelen/kit/ui";
+ *
+ * clampChatWidth(900, 340, 760, 1280); // 760
+ * clampChatWidth(900, 340, 760, 800); // 600 (75% of the viewport)
+ * clampChatWidth(200, 340, 760, 1280); // 340
+ * ```
  */
 export function clampChatWidth(
   width: number,
@@ -110,25 +124,34 @@ function viewportWidthNow(): number {
 const DefaultLink: ShellLink = (props) => <a {...props} />;
 
 /**
- * The Chat Sidebar: a right-docked, horizontally resizable `<aside>` hosting the
- * assistant. The left-edge separator resizes by pointer drag or arrow keys
+ * Renders the Chat Sidebar as a right-docked, horizontally resizable `<aside>`.
+ *
+ * Descendant chat surfaces inherit its {@link ChatRendererProps}, including the
+ * action handler. The left-edge separator resizes by pointer drag or arrow keys
  * (Shift for larger steps, Home/End for the bounds, double-click to reset) and
- * the chosen width persists in `localStorage`.
- * Descendant chat surfaces inherit the sidebar's part renderers and action handler.
+ * the sidebar saves the chosen width when `localStorage` is writable.
  *
- * @param props - Sidebar visibility, resize settings, content, and optional renderer overrides.
- * @returns A chat sidebar when open.
- *
+ * @remarks Browser-oriented: reads `window.innerWidth` and `localStorage` when available and
+ * falls back to a 1280px viewport and an unpersisted width when they are missing or blocked.
  * @example
  * ```tsx
- * import { ChatPanel, ChatSidebar, type PelenChat } from "@pelen/kit/ui";
+ * import { ChatLauncher, ChatPanel, ChatSidebar, createPelenChat } from "@pelen/kit/ui";
+ * import type { ChatTransport } from "@pelen/kit/chat";
+ * import { createSignal } from "solid-js";
  *
- * function AssistantDrawer(props: { chat: PelenChat; open: boolean; onClose: () => void }) {
+ * declare const transport: ChatTransport;
+ *
+ * export function Assistant() {
+ *   const [open, setOpen] = createSignal(false);
+ *   const chat = createPelenChat({ transport });
  *   return (
- *     <ChatSidebar open={props.open} onClose={props.onClose}
- *       renderers={{ "app.status": () => <span>Ready</span> }}>
- *       <ChatPanel chat={props.chat} variant="drawer" />
- *     </ChatSidebar>
+ *     <>
+ *       <ChatLauncher open={open()} onOpen={() => setOpen(true)} />
+ *       <ChatSidebar open={open()} onClose={() => setOpen(false)} onNewChat={() => chat.reset()}
+ *         renderers={{ "app.status": part => <span>{String(part.data)}</span> }}>
+ *         <ChatPanel chat={chat} variant="drawer" />
+ *       </ChatSidebar>
+ *     </>
  *   );
  * }
  * ```

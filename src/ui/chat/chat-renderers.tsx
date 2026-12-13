@@ -1,7 +1,7 @@
 import { createContext, createMemo, useContext, type JSX } from "solid-js";
 import type { ChatJsonValue, CustomPart, MediaPart, ToolPart } from "../../chat/index.js";
 
-/** Identifies the chat message that owns a renderer. */
+/** Chat Session and message IDs identifying the origin of a renderer action. */
 export interface ChatRenderIds {
   /** Current session ID, if available. */
   readonly sessionId: string | undefined;
@@ -22,48 +22,100 @@ export interface ChatRenderContext extends ChatRenderIds {
   /**
    * Sends a trimmed text follow-up through the host or panel.
    * @param text - Follow-up text.
-   * @returns Whether the follow-up was sent. Blank text, a busy panel, or an absent send handler resolve to false.
-   * @throws If the selected send callback throws or rejects.
+   * @returns Resolves to `true` when the send handler completes, or `false` for blank
+   * text, a missing handler or a streaming {@link ChatPanel} handling the send.
+   * @remarks Rejects if the selected handler throws or rejects. A local message or
+   * thread handler takes precedence over the panel and controls its own busy state.
    */
   send(text: string): Promise<boolean>;
   /**
    * Dispatches an application-defined action with the current message IDs.
    * @param action - Action to dispatch.
-   * @returns Whether an action handler was configured and completed.
-   * @throws If the action handler throws or rejects.
+   * @returns Resolves to `true` when the handler completes or `false` if none is configured.
+   * @remarks Rejects if the action handler throws or rejects.
    */
   act(action: ChatRenderAction): Promise<boolean>;
 }
 
 /**
  * Renders an inline chat part with access to message actions.
- * @typeParam Part - Part accepted by this renderer.
- * @param part - Reactive part view or sanitized media segment. Read reactive fields inside JSX or a reactive computation to observe updates.
- * @param ctx - Origin IDs and interaction hooks.
- * @returns Solid JSX for the part.
+ *
+ * The renderer receives `(part, ctx)` and returns a Solid `JSX.Element`. For a Custom
+ * Part, `part` is a reactive view of the current snapshot. Read `part.data` inside
+ * JSX or a reactive computation to observe updates. Renderer setup runs untracked.
+ * Tool fields and image gallery items are reactive too. The {@link ChatRenderContext}
+ * argument `ctx` provides the message and session IDs, `send` and `act`.
+ *
+ * @typeParam Part - Custom Part, tool part or sanitized media segment accepted by this renderer.
+ * @example
+ * ```tsx
+ * import type { CustomPart } from "@pelen/kit/chat";
+ * import type { ChatPartRenderer } from "@pelen/kit/ui";
+ *
+ * const status: ChatPartRenderer<CustomPart> = (part, ctx) => (
+ *   <button onClick={() => void ctx.act({ name: "inspect", data: part.id })}>
+ *     {typeof part.data === "string" ? part.data : "Inspect job"}
+ *   </button>
+ * );
+ * ```
  */
 export type ChatPartRenderer<Part> = (part: Part, ctx: ChatRenderContext) => JSX.Element;
 
 /**
- * Registry of chat renderer functions keyed by custom part kind or tool name.
+ * Chat Renderer Registry entries keyed by Custom Part kind or tool name.
+ *
+ * Only own enumerable keys are merged. A local entry overrides the inherited
+ * entry for the same key, leaving other inherited renderers available.
  * @typeParam Part - Part accepted by registry entries.
  */
 export type ChatRendererMap<Part> = Readonly<Partial<Record<string, ChatPartRenderer<Part>>>>;
 
 /** Sanitized group of images or a single video or audio item passed to a media renderer. */
 export type ChatMediaSegment =
-  | { readonly kind: "image"; readonly items: readonly MediaPart[] }
-  | { readonly kind: "video" | "audio"; readonly item: MediaPart };
+  | {
+      /** Discriminator for a gallery of adjacent images. */
+      readonly kind: "image";
+      /** Images in display order, updated as the gallery grows. */
+      readonly items: readonly MediaPart[];
+    }
+  | {
+      /** Playback mode for a single media item. */
+      readonly kind: "video" | "audio";
+      /** Audio or video with a validated source URL and any unsafe poster removed. */
+      readonly item: MediaPart;
+    };
 
-/** Renderer overrides and interactions supplied by a chat surface. */
+/**
+ * Chat Renderer Registry and action handler shared by chat surfaces.
+ *
+ * {@link ChatSidebar}, {@link ChatPanel}, {@link ChatThread} and {@link ChatMessage}
+ * inherit enclosing settings. Renderer maps merge by key. The nearest media renderer
+ * and action handler take precedence.
+ */
 export interface ChatRendererProps {
-  /** Custom part renderers keyed by namespaced kind. @default undefined */
+  /**
+   * Custom Part renderers keyed by namespaced kind. Missing or throwing renderers
+   * show an unsupported card with the kind and no payload.
+   * @default undefined — inherit the enclosing map.
+   */
   renderers?: ChatRendererMap<CustomPart>;
-  /** Inline tool renderers keyed by tool name. @default undefined */
+  /**
+   * Inline renderers keyed by tool name, active even with `showToolDetails` off.
+   * A rendering error falls back to {@link ToolCallPill}.
+   * @default undefined — inherit the enclosing map.
+   */
   toolRenderers?: ChatRendererMap<ToolPart>;
-  /** Renders sanitized media. A nullish result selects the built-in view. @default undefined */
+  /**
+   * Renderer for a sanitized gallery, video or audio segment. A nullish return
+   * value or rendering error selects the built-in view.
+   * @default undefined — inherit the enclosing renderer or use the built-in view.
+   */
   renderMedia?: ChatPartRenderer<ChatMediaSegment>;
-  /** Handles renderer actions with their origin IDs. @default undefined */
+  /**
+   * Called by `ctx.act` with the application-defined `action` (name and optional JSON
+   * data) and `ids` (originating message ID and session ID, if available).
+   * @default undefined — inherit the enclosing handler, if any.
+   */
   onAction?: (action: ChatRenderAction, ids: ChatRenderIds) => void | Promise<void>;
 }
 

@@ -1,14 +1,24 @@
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { loadApiModel, typesEntries } from "../../scripts/lib/api-model.mjs";
+import { renderApiReferenceMarkdown } from "../../scripts/lib/api-reference.mjs";
 import {
   DOCS_SYNC_CONFIG,
   DocsConfigError,
   createApiModel,
+  createMemoryContext,
+  createRepoContext,
+  entryPointsFromExports,
+  generatedApiReference,
   markdown,
   type ApiModel,
   type CorpusProvider,
   type PublicExport,
 } from "../../scripts/lib/docs-sync/index.mjs";
 import { FIXTURE_CORPUS, findingsOf, fixtureContext, md, pick } from "./helpers.js";
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 const api = (exports: PublicExport[]): ApiModel => ({
   exports: async () => exports,
@@ -36,8 +46,8 @@ describe("exports-documented gate", () => {
 
   it("emits a notice for type-only exports unless enforceTypes is on", async () => {
     const base = [E("goneFn"), E("baselinedFn"), E("NewType", "type")];
-    expect((await run(base)).map((f) => [f.severity, f.code, f.subject])).toEqual([["notice", "EXPORT_TYPE_UNDOCUMENTED", "@pelen/kit/fake"]]);
-    expect((await run(base, {}, { exports: { enforceTypes: true } })).map((f) => [f.severity, f.code])).toEqual([["error", "EXPORT_UNDOCUMENTED"]]);
+    expect((await run(base, {}, { exports: { enforceTypes: false } })).map((f) => [f.severity, f.code, f.subject])).toEqual([["notice", "EXPORT_TYPE_UNDOCUMENTED", "@pelen/kit/fake"]]);
+    expect((await run(base)).map((f) => [f.severity, f.code])).toEqual([["error", "EXPORT_UNDOCUMENTED"]]);
   });
 
   it("reports stale baseline entries (no longer exported, or now documented)", async () => {
@@ -58,6 +68,33 @@ describe("exports-documented gate", () => {
     const agents = markdown({ id: "agents", globs: ["AGENTS.md"], snippets: false, documents: false });
     const out = await run([E("goneFn"), E("baselinedFn"), E("newFn")], { "AGENTS.md": "Use `newFn`.\n" }, { corpus: [...FIXTURE_CORPUS, agents] });
     expect(out.map((f) => f.code)).toEqual(["EXPORT_UNDOCUMENTED"]);
+  });
+
+  it.each([
+    ["inline fence markers", "See `undocumentedFn` and ```ts\nundocumentedFenceFn()\n```\n"],
+    ["a fenced code block", "See `undocumentedFn` and:\n\n```ts\nundocumentedFenceFn()\n```\n"],
+  ])("uses only documentedSymbols for a generated document containing %s", async (_label, text) => {
+    const reference: CorpusProvider = {
+      id: "reference",
+      load: async () => [{
+        path: "site/generated/reference/fake.md",
+        providerId: "reference",
+        kind: "generated",
+        text,
+        flags: { snippets: false, documents: true, published: "site" },
+        snippets: () => [],
+        documentedSymbols: new Set(["documentedFn"]),
+      }],
+    };
+    const ctx = fixtureContext({}, {
+      api: api([E("documentedFn"), E("undocumentedFn"), E("undocumentedFenceFn")]),
+      config: { corpus: [reference] },
+    });
+    const out = await findingsOf("exports-documented", ctx);
+    expect(out.map(({ code, subject }) => [code, subject]).sort()).toEqual([
+      ["EXPORT_UNDOCUMENTED", "exports-documented:@pelen/kit/fake:undocumentedFenceFn"],
+      ["EXPORT_UNDOCUMENTED", "exports-documented:@pelen/kit/fake:undocumentedFn"],
+    ]);
   });
 });
 
@@ -104,5 +141,65 @@ describe("api model", { timeout: 30_000 }, () => {
     const model = createApiModel(fixtureContext(unionFiles, { packageJson }));
     expect(await model.unionLiterals("@pelen/kit/ai", "Signal", "type")).toEqual(["ping", "pong", "close"]);
     await expect(model.unionLiterals("@pelen/kit/ai", "Broken", "type")).rejects.toThrow(DocsConfigError);
+  });
+});
+
+describe("generated API reference corpus provider", { timeout: 60_000 }, () => {
+  // tests/fixtures/api-model/review has two real Entry Points and both documented
+  // (`punctuationSummary`, `HandlerOptions`) and summary-less (`renamedFn`, `renamedValue`) exports.
+  const ctx = createRepoContext(resolve(repoRoot, "tests/fixtures/api-model/review"), { now: new Date("2026-12-10T00:00:00Z") });
+  const load = () => generatedApiReference({ id: "api-reference" }).load(ctx);
+
+  it("returns one generated document per Entry Point", async () => {
+    const docs = await load();
+    const entryPoints = entryPointsFromExports(ctx.packageJson.exports, ctx.packageJson.name).ts;
+    expect(entryPoints).toHaveLength(2);
+    expect(docs).toHaveLength(entryPoints.length);
+    expect(new Set(docs.map((doc) => doc.path)).size).toBe(docs.length);
+    for (const doc of docs) {
+      expect(doc.kind).toBe("generated");
+      expect(doc.providerId).toBe("api-reference");
+      expect(doc.flags).toEqual({ snippets: false, documents: true, published: "site" });
+      expect(doc.snippets()).toEqual([]);
+      expect(doc.text.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("documents only the exports whose TSDoc summary is non-empty", async () => {
+    const names = new Set((await load()).flatMap((doc) => [...(doc.documentedSymbols ?? [])]));
+    expect(names.has("punctuationSummary")).toBe(true);
+    expect(names.has("HandlerOptions")).toBe(true);
+    expect(names.has("renamedFn")).toBe(false);
+    expect(names.has("renamedValue")).toBe(false);
+  });
+
+  it("wraps missing built declarations in DocsConfigError", async () => {
+    const missingCtx = createMemoryContext({
+      files: {},
+      repoRoot: resolve(repoRoot, "tests/fixtures/api-model/review"),
+      packageJson: { name: "@fixture/missing", exports: { ".": { types: "./does-not-exist.d.ts" } } },
+    });
+    await expect(generatedApiReference().load(missingCtx)).rejects.toThrow(DocsConfigError);
+  });
+
+  it("skips alias Entry Points and emits TSDoc prose and examples for non-alias entries", async () => {
+    // tests/fixtures/api-model has `.` as an alias of `./core`, plus `./core`, `./extra`, `./ui`.
+    const aliasCtx = createRepoContext(resolve(repoRoot, "tests/fixtures/api-model"), { now: new Date("2026-12-10T00:00:00Z") });
+    const docs = await generatedApiReference({ id: "api-reference" }).load(aliasCtx);
+    expect(docs.map((doc) => doc.path)).toEqual([
+      "site/generated/docs/api/core.md",
+      "site/generated/docs/api/extra.md",
+      "site/generated/docs/api/ui.md",
+    ]);
+    const core = docs.find((doc) => doc.path === "site/generated/docs/api/core.md")!;
+    expect(core.text).toContain("Creates a widget.");
+    expect(core.text).toContain('createWidget({ name: "a" })');
+    const fixtureRoot = resolve(repoRoot, "tests/fixtures/api-model");
+    const entries = typesEntries(
+      { name: aliasCtx.packageJson.name ?? "@pelen/kit", exports: aliasCtx.packageJson.exports },
+      fixtureRoot,
+    );
+    const model = loadApiModel({ packageRoot: fixtureRoot, entries });
+    expect(core.text).toBe(renderApiReferenceMarkdown(model, "core"));
   });
 });

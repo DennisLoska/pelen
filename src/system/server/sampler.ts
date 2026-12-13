@@ -43,11 +43,13 @@ function awaitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<
 /**
  * Creates a bounded System Sampler that coalesces concurrent callers onto a single
  * in-flight probe invocation and serves cached snapshots inside `minIntervalMs`.
- * Runtime-agnostic: the caller supplies the System Probe.
+ * The caller supplies the System Probe. Failed runs are never cached.
+ * Aborting a caller's signal rejects only that caller with the abort reason.
+ * The shared probe run continues for other callers.
  *
  * @param options - Sampler options; `probe` is required.
  * @returns A coalescing, rate-limited System Sampler.
- * @throws {TypeError} When `options.probe` is missing or has no `sample` function.
+ * @remarks Throws a `TypeError` when `options.probe` is missing or has no `sample` function.
  * @example
  * ```ts
  * import { createSystemSampler, type SystemProbe } from "@pelen/kit/system/server";

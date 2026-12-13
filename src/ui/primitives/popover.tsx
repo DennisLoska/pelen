@@ -20,7 +20,23 @@ export interface PopoverProps {
   children?: JSX.Element;
 }
 
-/** Anchored floating panel backed by `@kobalte/core/popover`. */
+/**
+ * Anchored floating panel backed by `@kobalte/core/popover`.
+ *
+ * @example
+ * ```tsx
+ * import { Popover, PopoverContent, PopoverTrigger } from "@pelen/kit/ui";
+ *
+ * export function RouteInfo() {
+ *   return (
+ *     <Popover placement="bottom-start">
+ *       <PopoverTrigger>Route details</PopoverTrigger>
+ *       <PopoverContent aria-label="Route details">anthropic → openai → opencode-go</PopoverContent>
+ *     </Popover>
+ *   );
+ * }
+ * ```
+ */
 export function Popover(props: PopoverProps): JSX.Element {
   const merged = mergeProps({ gutter: 6 }, props);
   return <KobaltePopover {...merged} />;
@@ -34,7 +50,23 @@ export interface PopoverTriggerProps extends JSX.ButtonHTMLAttributes<HTMLButton
   children?: JSX.Element;
 }
 
-/** Button that toggles its parent {@link Popover}. */
+/**
+ * Button that toggles its parent {@link Popover}.
+ *
+ * @example
+ * ```tsx
+ * import { Popover, PopoverContent, PopoverTrigger } from "@pelen/kit/ui";
+ *
+ * export function RouteInfo() {
+ *   return (
+ *     <Popover placement="bottom-start">
+ *       <PopoverTrigger>Route details</PopoverTrigger>
+ *       <PopoverContent aria-label="Route details">anthropic → openai → opencode-go</PopoverContent>
+ *     </Popover>
+ *   );
+ * }
+ * ```
+ */
 export function PopoverTrigger(props: PopoverTriggerProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return <KobaltePopover.Trigger class={cn(local.class)} {...rest} />;
@@ -50,7 +82,23 @@ export interface PopoverContentProps {
   children?: JSX.Element;
 }
 
-/** Portaled surface positioned relative to {@link PopoverTrigger}. */
+/**
+ * Portaled surface positioned relative to {@link PopoverTrigger}.
+ *
+ * @example
+ * ```tsx
+ * import { Popover, PopoverContent, PopoverTrigger } from "@pelen/kit/ui";
+ *
+ * export function RouteInfo() {
+ *   return (
+ *     <Popover placement="bottom-start">
+ *       <PopoverTrigger>Route details</PopoverTrigger>
+ *       <PopoverContent aria-label="Route details">anthropic → openai → opencode-go</PopoverContent>
+ *     </Popover>
+ *   );
+ * }
+ * ```
+ */
 export function PopoverContent(props: PopoverContentProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return (

@@ -15,6 +15,9 @@ const requiredFacts: Record<string, string[]> = {
     '@import "@pelen/kit/themes/tailwind.css"',
     '@import "@pelen/kit/ui/tailwind.css"',
     "peerDependencies",
+    "https://pelen.dev/docs/api/index.md",
+    "https://pelen.dev/docs/api/server.md",
+    "https://pelen.dev/docs/api/system-native.md",
   ],
   "pelen-themes": [
     "--chart-0",
@@ -22,6 +25,7 @@ const requiredFacts: Record<string, string[]> = {
     "THEME_INLINE_SCRIPT",
     "themes.css",
     "initTheme",
+    "https://pelen.dev/docs/api/themes.md",
   ],
   "pelen-ai": [
     "pelen(",
@@ -36,6 +40,8 @@ const requiredFacts: Record<string, string[]> = {
     "defineAgent",
     "UsageLedger",
     "BudgetPolicy",
+    "https://pelen.dev/docs/api/ai.md",
+    "https://pelen.dev/docs/api/ai-fs.md",
   ],
   "pelen-chat": [
     "Cloudflare Workers",
@@ -61,6 +67,9 @@ const requiredFacts: Record<string, string[]> = {
     "scriptedTransport",
     "maxToolSteps",
     "tokenizeCode",
+    "https://pelen.dev/docs/api/chat.md",
+    "https://pelen.dev/docs/api/chat-server.md",
+    "https://pelen.dev/docs/api/ai-fs.md",
   ],
   "pelen-ui": [
     "AppShell",
@@ -110,6 +119,7 @@ const requiredFacts: Record<string, string[]> = {
     "CompareBar",
     "EvalLab",
     "createEvalLab",
+    "https://pelen.dev/docs/api/ui.md",
   ],
   "pelen-eval": [
     "@pelen/kit/eval",
@@ -126,6 +136,9 @@ const requiredFacts: Record<string, string[]> = {
     "hardFail",
     "untrusted_",
     "judge_panel",
+    "https://pelen.dev/docs/api/eval.md",
+    "https://pelen.dev/docs/api/eval-server.md",
+    "https://pelen.dev/docs/api/eval-fs.md",
   ],
   "pelen-testing": [
     "@pelen/kit/testing",
@@ -140,6 +153,7 @@ const requiredFacts: Record<string, string[]> = {
     "runChatTurn",
     "scriptedJudge",
     "verify()",
+    "https://pelen.dev/docs/api/testing.md",
   ],
 };
 
@@ -446,7 +460,8 @@ describe("packaged skills", () => {
     const agents = readFileSync(resolve(repoRoot, "AGENTS.md"), "utf8");
     expect(agents).toContain("npm run docs:check");
     expect(agents).toMatch(/enforced by `npm run docs:check` \(ADR 0016\)/);
-    expect(agents).toMatch(/^7\. \*\*Known Model IDs in docs\.\*\*/m);
+    expect(agents).toMatch(/^7\. \*\*Document every public export\.\*\*/m);
+    expect(agents).toMatch(/^8\. \*\*Known Model IDs in docs\.\*\*/m);
     const adr = readFileSync(resolve(repoRoot, "docs/adr/0016-docs-code-sync-gates-and-known-models.md"), "utf8");
     expect(adr).toMatch(/^# ADR-0016: /m);
     expect(adr).toContain("**Status:** accepted");

@@ -1,5 +1,6 @@
 import { createIcon } from "./factory.js";
 
+/** Geometric hamburger menu icon for opening navigation. */
 export const IconMenu = createIcon("IconMenu", () => (
   <>
     <line x1="3.5" y1="6.5" x2="20.5" y2="6.5" />
@@ -8,22 +9,27 @@ export const IconMenu = createIcon("IconMenu", () => (
   </>
 ));
 
+/** Geometric downward chevron icon for expanding and dropdowns. */
 export const IconChevronDown = createIcon("IconChevronDown", () => (
   <polyline points="5.5 9.25 12 15.75 18.5 9.25" />
 ));
 
+/** Geometric upward chevron icon for collapsing. */
 export const IconChevronUp = createIcon("IconChevronUp", () => (
   <polyline points="5.5 14.75 12 8.25 18.5 14.75" />
 ));
 
+/** Geometric rightward chevron icon for next steps and breadcrumbs. */
 export const IconChevronRight = createIcon("IconChevronRight", () => (
   <polyline points="9.25 5.5 15.75 12 9.25 18.5" />
 ));
 
+/** Geometric leftward chevron icon for going back. */
 export const IconChevronLeft = createIcon("IconChevronLeft", () => (
   <polyline points="14.75 5.5 8.25 12 14.75 18.5" />
 ));
 
+/** Geometric upward arrow icon for sending and scrolling to the top. */
 export const IconArrowUp = createIcon("IconArrowUp", () => (
   <>
     <line x1="12" y1="19.5" x2="12" y2="4.5" />
@@ -31,6 +37,7 @@ export const IconArrowUp = createIcon("IconArrowUp", () => (
   </>
 ));
 
+/** Geometric downward arrow icon for scrolling to the bottom. */
 export const IconArrowDown = createIcon("IconArrowDown", () => (
   <>
     <line x1="12" y1="4.5" x2="12" y2="19.5" />
@@ -38,6 +45,7 @@ export const IconArrowDown = createIcon("IconArrowDown", () => (
   </>
 ));
 
+/** Geometric leftward arrow icon for returning. */
 export const IconArrowLeft = createIcon("IconArrowLeft", () => (
   <>
     <line x1="19.5" y1="12" x2="4.5" y2="12" />
@@ -45,6 +53,7 @@ export const IconArrowLeft = createIcon("IconArrowLeft", () => (
   </>
 ));
 
+/** Geometric rightward arrow icon for continuing. */
 export const IconArrowRight = createIcon("IconArrowRight", () => (
   <>
     <line x1="4.5" y1="12" x2="19.5" y2="12" />
@@ -52,6 +61,7 @@ export const IconArrowRight = createIcon("IconArrowRight", () => (
   </>
 ));
 
+/** Geometric left-panel icon for collapsing a sidebar. */
 export const IconPanelLeftClose = createIcon("IconPanelLeftClose", () => (
   <>
     <rect x="3" y="4" width="18" height="16" rx="2.5" />
@@ -60,6 +70,7 @@ export const IconPanelLeftClose = createIcon("IconPanelLeftClose", () => (
   </>
 ));
 
+/** Geometric left-panel icon for expanding a sidebar. */
 export const IconPanelLeftOpen = createIcon("IconPanelLeftOpen", () => (
   <>
     <rect x="3" y="4" width="18" height="16" rx="2.5" />
@@ -68,6 +79,7 @@ export const IconPanelLeftOpen = createIcon("IconPanelLeftOpen", () => (
   </>
 ));
 
+/** Geometric external link icon for links that open a new tab. */
 export const IconExternalLink = createIcon("IconExternalLink", () => (
   <>
     <path d="M14 4.5h5.5V10" />

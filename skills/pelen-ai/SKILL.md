@@ -11,6 +11,8 @@ description: Use when routing LLM calls across providers with quota cooldowns, u
 
 Use this skill when configuring multi-provider LLM routing on Node, Bun, Deno, Cloudflare Workers or Vercel Edge servers, tracking token/spend budgets (`UsageLedger`, `BudgetPolicy`), defining schema-validated tools (`defineTool`) or agents (`defineAgent`), loading Markdown prompt templates, enforcing input/output/tool guardrails, or requesting validated structured JSON outputs.
 
+API reference: `https://pelen.dev/docs/api/ai.md` and `https://pelen.dev/docs/api/ai-fs.md` (filesystem helpers).
+
 ## Install
 
 ```bash

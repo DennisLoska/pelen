@@ -14,9 +14,10 @@ const addIdentifiers = (into, text) => {
 };
 
 /**
- * Names mentioned by `documents: true` Docs Corpus documents: provider `documentedSymbols`,
- * components.json `export`/`propsInterface`/`usage` identifiers, identifiers inside markdown fences,
- * and identifiers inside inline code spans outside fences.
+ * Collect names from `documents: true` Docs Corpus documents. Generated documents that provide
+ * `documentedSymbols` use that set exclusively. Other documents contribute any `documentedSymbols`,
+ * identifiers in components.json `export`/`propsInterface`/`usage` fields, or identifiers in markdown
+ * fences and inline code spans, according to their kind.
  * @param {readonly CorpusDocument[]} docs
  * @returns {Set<string>}
  */
@@ -25,6 +26,7 @@ export function collectDocumentedNames(docs) {
   for (const doc of docs) {
     if (!doc.flags.documents) continue;
     for (const s of doc.documentedSymbols ?? []) names.add(s);
+    if (doc.kind === "generated" && doc.documentedSymbols !== undefined) continue;
     if (doc.kind === "components-json") {
       const entries = /** @type {unknown} */ (JSON.parse(doc.text));
       if (!Array.isArray(entries)) continue;

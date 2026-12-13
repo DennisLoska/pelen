@@ -30,9 +30,12 @@ import {
   canonicalUrl,
   stripBase,
 } from "./lib/site";
+import { API_PATHS, apiRoutePages } from "./registry/api";
 import { CATEGORIES, components } from "./registry/content";
 import { Agents } from "./routes/agents";
 import { Ai } from "./routes/ai";
+import { ApiIndex } from "./routes/api-index";
+import { ApiPage } from "./routes/api-page";
 import { Chat } from "./routes/chat";
 import { ComponentPage } from "./routes/component-page";
 import { ComponentsIndex } from "./routes/components-index";
@@ -71,6 +74,17 @@ const nav: NavSection[] = [
     ],
   },
   {
+    title: "API reference",
+    items: [
+      { href: "/api", label: "Overview", icon: IconCode, match: "exact" },
+      ...apiRoutePages.map((page) => ({
+        href: `/api/${page.slug}`,
+        label: page.specifier.replace(/^@pelen\/kit\/?/, "") || "kit",
+        match: "exact" as const,
+      })),
+    ],
+  },
+  {
     title: "Components",
     items: [{ href: "/components", label: "Browse all", icon: IconCode, match: "exact" }],
   },
@@ -103,6 +117,7 @@ const KNOWN_PATHS = new Set<string>([
   "/components",
   "/skills",
   ...components.map((entry) => `/components/${entry.slug}`),
+  ...API_PATHS,
 ]);
 
 function Layout(props: ParentProps) {
@@ -208,6 +223,8 @@ export function App() {
       <Route path="/components" component={ComponentsIndex} />
       <Route path="/components/:slug" component={ComponentPage} />
       <Route path="/skills" component={Skills} />
+      <Route path="/api" component={ApiIndex} />
+      <Route path="/api/:slug" component={ApiPage} />
       <Route path="*404" component={NotFound} />
     </Router>
   );

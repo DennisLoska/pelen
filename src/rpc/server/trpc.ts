@@ -1,20 +1,31 @@
 import { initTRPC, StandardSchemaV1Error, type TRPC_ERROR_CODE_KEY } from "@trpc/server";
 import { ZodError } from "zod";
 
+/** One input validation issue exposed to clients on `BAD_REQUEST` errors. */
 export interface SanitizedZodIssue {
+  /** Zod issue code, or `"custom"` for Standard Schema issues. */
   code: string;
+  /** Path of the invalid input field. */
   path: (string | number)[];
+  /** Issue message, truncated to 500 characters. */
   message: string;
 }
 
+/** Input validation issues exposed to clients on `BAD_REQUEST` errors. */
 export interface SanitizedZodError {
+  /** Sanitized validation issues. */
   issues: SanitizedZodIssue[];
 }
 
+/** The `data` field of every error formatted by an RPC Router built with {@link createPelenTrpc}. */
 export interface PelenTrpcErrorData {
+  /** tRPC error code, for example `"BAD_REQUEST"`. */
   code: TRPC_ERROR_CODE_KEY;
+  /** HTTP status matching `code`. */
   httpStatus: number;
+  /** Procedure path, when known. */
   path?: string;
+  /** Validation issues, present only on `BAD_REQUEST` input validation errors. */
   zodError?: SanitizedZodError;
 }
 
@@ -93,6 +104,12 @@ function resolveSafeMessage(
   return trimmed.slice(0, MAX_SAFE_MESSAGE_LEN);
 }
 
+/**
+ * Request context type of a pelen RPC Router: `Ctx` itself when it is an object, otherwise
+ * `Record<string, unknown>`.
+ *
+ * @typeParam Ctx - Service context type, or `undefined` for context-free services.
+ */
 export type PelenTrpcContext<Ctx extends object | undefined> = Ctx extends object
   ? Ctx
   : Record<string, unknown>;
@@ -121,9 +138,29 @@ export function resolveServiceContext<Ctx>(ctx: unknown): Ctx {
 }
 
 /**
- * Creates a tRPC v11 root instance configured with Pelen's sanitized error formatter:
- * - Exposes structured Zod validation issues ONLY on `BAD_REQUEST`.
- * - Strips stack traces, raw provider errors, and internal exception messages.
+ * Creates a tRPC v11 root instance with pelen's sanitized error formatter.
+ *
+ * The formatter exposes validation issues only on `BAD_REQUEST`, replaces
+ * `INTERNAL_SERVER_ERROR` messages with a generic message, never sends stack traces and
+ * replaces messages copied from an underlying exception with a safe default. Pass the instance
+ * as `trpc` to the router factories to share one context type.
+ *
+ * @typeParam Ctx - Request context type.
+ * @returns A tRPC root instance (`router`, `procedure`, `middleware`, …) typed by `Ctx`.
+ * @remarks Requires the Optional Peers `@trpc/server` and `zod`.
+ * @example
+ * ```ts
+ * import { createPelenTrpc } from "@pelen/kit/rpc/server";
+ *
+ * interface AppContext {
+ *   userId: string | null;
+ * }
+ *
+ * const t = createPelenTrpc<AppContext>();
+ * export const appRouter = t.router({
+ *   whoami: t.procedure.query(({ ctx }) => ctx.userId),
+ * });
+ * ```
  */
 export function createPelenTrpc<Ctx extends object = Record<string, unknown>>() {
   return initTRPC.context<Ctx>().create({
@@ -147,6 +184,11 @@ export function createPelenTrpc<Ctx extends object = Record<string, unknown>>() 
   });
 }
 
+/**
+ * tRPC root instance returned by {@link createPelenTrpc}.
+ *
+ * @typeParam Ctx - Request context type.
+ */
 export type PelenTrpcInstance<Ctx extends object = Record<string, unknown>> = ReturnType<
   typeof createPelenTrpc<Ctx>
 >;

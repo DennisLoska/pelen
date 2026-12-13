@@ -1,5 +1,6 @@
 import { createIcon } from "./factory.js";
 
+/** Geometric waveform icon for audio. */
 export const IconAudio = createIcon("IconAudio", () => (
   <>
     <line x1="4" y1="10" x2="4" y2="14" />
@@ -10,6 +11,7 @@ export const IconAudio = createIcon("IconAudio", () => (
   </>
 ));
 
+/** Geometric camera icon for video. */
 export const IconVideo = createIcon("IconVideo", () => (
   <>
     <rect x="3" y="6.5" width="12.5" height="11" rx="2" />
@@ -17,6 +19,7 @@ export const IconVideo = createIcon("IconVideo", () => (
   </>
 ));
 
+/** Geometric picture icon for images. */
 export const IconImage = createIcon("IconImage", () => (
   <>
     <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
@@ -25,10 +28,12 @@ export const IconImage = createIcon("IconImage", () => (
   </>
 ));
 
+/** Geometric play icon for starting playback. */
 export const IconPlay = createIcon("IconPlay", () => (
   <polygon points="7 4.5 19.5 12 7 19.5" />
 ));
 
+/** Geometric pause icon for pausing playback. */
 export const IconPause = createIcon("IconPause", () => (
   <>
     <rect x="6" y="4.5" width="4" height="15" rx="1" />
@@ -36,10 +41,12 @@ export const IconPause = createIcon("IconPause", () => (
   </>
 ));
 
+/** Geometric square stop icon for halting playback or streams. */
 export const IconSquare = createIcon("IconSquare", () => (
   <rect x="4.5" y="4.5" width="15" height="15" rx="2.5" />
 ));
 
+/** Geometric speaker icon for audible volume. */
 export const IconVolume = createIcon("IconVolume", () => (
   <>
     <polygon points="4 9.5 8.5 9.5 13.5 5.5 13.5 18.5 8.5 14.5 4 14.5" />
@@ -48,6 +55,7 @@ export const IconVolume = createIcon("IconVolume", () => (
   </>
 ));
 
+/** Geometric muted speaker icon. */
 export const IconVolumeMute = createIcon("IconVolumeMute", () => (
   <>
     <polygon points="3.5 9.5 8 9.5 13 5.5 13 18.5 8 14.5 3.5 14.5" />
@@ -56,6 +64,7 @@ export const IconVolumeMute = createIcon("IconVolumeMute", () => (
   </>
 ));
 
+/** Geometric zoom-in magnifier icon. */
 export const IconZoomIn = createIcon("IconZoomIn", () => (
   <>
     <circle cx="10.75" cy="10.75" r="6.75" />
@@ -65,6 +74,7 @@ export const IconZoomIn = createIcon("IconZoomIn", () => (
   </>
 ));
 
+/** Geometric zoom-out magnifier icon. */
 export const IconZoomOut = createIcon("IconZoomOut", () => (
   <>
     <circle cx="10.75" cy="10.75" r="6.75" />
@@ -73,6 +83,7 @@ export const IconZoomOut = createIcon("IconZoomOut", () => (
   </>
 ));
 
+/** Geometric maximize icon for fullscreen. */
 export const IconMaximize = createIcon("IconMaximize", () => (
   <>
     <polyline points="14.5 4 20 4 20 9.5" />

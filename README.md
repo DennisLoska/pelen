@@ -6,7 +6,7 @@
 [![license](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
 [![CI](https://github.com/DennisLoska/pelen/actions/workflows/ci.yml/badge.svg)](https://github.com/DennisLoska/pelen/actions/workflows/ci.yml)
 
-**[Documentation](https://pelen.dev)** · [Getting started](https://pelen.dev/getting-started) · [Components](https://pelen.dev/components) · [llms.txt](https://pelen.dev/llms.txt) · [Releases](https://github.com/DennisLoska/pelen/releases)
+**[Documentation](https://pelen.dev)** · [Getting started](https://pelen.dev/getting-started) · [Components](https://pelen.dev/components) · [API reference](https://pelen.dev/api) · [llms.txt](https://pelen.dev/llms.txt) · [Releases](https://github.com/DennisLoska/pelen/releases)
 
 ## Features
 
@@ -377,6 +377,7 @@ npm run lint           # ESLint across library, tests, site, and demo
 npm run test           # Build + full Vitest suite (node + jsdom/Solid projects)
 npm run test:deno      # Build + node Vitest project under Deno (bun --bun run test:bun for Bun)
 npm run build          # Build dist/ (ai, ai/fs, themes, chat, system, system/native, eval, eval/fs, server, rpc, ui, skills, testing, cli)
+npm run docs:coverage  # TSDoc gate over dist/*.d.ts (after npm run build)
 npm run verify:package # Pack tarball and verify server-only (Node/Bun), React/plain, Solid/TW4, site, and Runtime consumers
                        # (Bun-only, Deno, edge; --runtimes=bun,deno,edge, --require-runtimes, --runtime-only, --bun)
 npm run test:runtimes  # Run Testing Kit conformance tests under Bun and Deno

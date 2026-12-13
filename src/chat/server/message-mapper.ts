@@ -262,25 +262,32 @@ function attachToolResult(
 }
 
 /**
- * Converts stored user, assistant, and tool rows to client-ready messages. Uses a validated
- * display snapshot when present and reconstructs other turns from their stored rows.
+ * Converts persisted {@link StoredChatMessage} records into client-ready {@link UiMessage} values.
  *
- * @param messages Stored transcript in chronological order.
- * @returns UI messages with ordered display parts and sanitized media and attachment URLs.
+ * If the first assistant row has a `displayParts` snapshot with a valid Custom Part,
+ * its sanitized parts supply the whole turn in display order. Replay keeps the first
+ * valid occurrence of each Custom Part ID up to the 64-ID limit. Subsequent tool
+ * results and assistant continuations after those results do not duplicate the snapshot.
+ *
+ * Without a usable snapshot, the mapper reconstructs text, reasoning, media and tools
+ * from the rows. Tool results complete matching calls, and assistant continuations
+ * after tool results merge into the preceding assistant message. A nonempty stored
+ * tool result becomes the matching part's summary in full. Keep persisted tool
+ * content client-safe even when a shorter summary was streamed.
+ *
+ * @param messages - Messages loaded from a {@link ChatSessionStore}, in order.
+ * @returns The `UiMessage` list for a client transcript.
+ * @remarks Unsafe attachment URLs and posters are stripped. Media with unsafe source
+ * URLs is dropped. Reconstructed tool calls without a stored result are marked `"failed"`.
  * @example
  * ```ts
  * import { storedToUiMessages } from "@pelen/kit/chat/server";
+ * import type { ChatSessionStore } from "@pelen/kit/chat/server";
  *
- * export const messages = storedToUiMessages([
- *   { id: "user-1", role: "user", content: "Show my job status", createdAt: 0 },
- *   {
- *     id: "assistant-1",
- *     role: "assistant",
- *     content: "",
- *     createdAt: 1,
- *     displayParts: [{ type: "custom", id: "job", kind: "demo.job", data: { pct: 100 } }],
- *   },
- * ]);
+ * declare const store: ChatSessionStore;
+ *
+ * const stored = await store.load(undefined, "session-id");
+ * const transcript = stored === null ? [] : storedToUiMessages(stored);
  * ```
  */
 export function storedToUiMessages(messages: readonly StoredChatMessage[]): UiMessage[] {

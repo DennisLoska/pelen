@@ -9,7 +9,18 @@ export interface TextareaProps extends JSX.TextareaHTMLAttributes<HTMLTextAreaEl
   class?: string;
 }
 
-/** Themed multi-line native text area. */
+/**
+ * Themed multi-line native text area.
+ *
+ * @example
+ * ```tsx
+ * import { Textarea } from "@pelen/kit/ui";
+ *
+ * export function SystemPrompt() {
+ *   return <Textarea rows={4} placeholder="You are a helpful assistant…" aria-label="System prompt" />;
+ * }
+ * ```
+ */
 export function Textarea(props: TextareaProps): JSX.Element {
   const [local, rest] = splitProps(props, ["invalid", "class", "aria-invalid"]);
   return (

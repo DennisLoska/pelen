@@ -10,10 +10,32 @@ function validCap(value: number | undefined): number | undefined {
 }
 
 /**
- * Evaluates a provider's spend against a `BudgetPolicy`.
+ * Evaluates a Provider's spend against a {@link BudgetPolicy}.
+ *
  * Mode defaults to `"warn"`, where exceeded budgets are reported but never blocked.
- * A provider is blocked only when `mode === "enforce"` and either its provider cap
- * or the router-wide `totalCapUsd` has been reached or exceeded.
+ * A Provider is blocked only when `mode === "enforce"` and either its Provider cap
+ * or the Router-wide `totalCapUsd` has been reached or exceeded.
+ *
+ * @param policy - Budget Policy to apply; `undefined` never exceeds or blocks.
+ * @param providerId - Provider whose cap in `providerCapsUsd` applies.
+ * @param providerUsd - Spend of that Provider in US dollars.
+ * @param totalUsd - Spend across all Providers in US dollars.
+ * @returns The applicable cap, utilization, and whether the cap is exceeded and the Provider blocked.
+ * @remarks Negative or non-finite amounts count as `0`, and invalid caps are ignored.
+ * @example
+ * ```ts
+ * import { evaluateProviderBudget, memoryUsageLedger } from "@pelen/kit/ai";
+ *
+ * const ledger = memoryUsageLedger();
+ * const policy = { providerCapsUsd: { openai: 5 }, totalCapUsd: 20, mode: "enforce" } as const;
+ *
+ * const [provider, total] = await Promise.all([
+ *   ledger.summary({ provider: "openai" }),
+ *   ledger.summary(),
+ * ]);
+ * const verdict = evaluateProviderBudget(policy, "openai", provider.estimatedCostUsd, total.estimatedCostUsd);
+ * if (verdict.blocked) console.warn(`openai budget used: ${verdict.utilization}`);
+ * ```
  */
 export function evaluateProviderBudget(
   policy: BudgetPolicy | undefined,

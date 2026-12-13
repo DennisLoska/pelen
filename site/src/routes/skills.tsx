@@ -8,7 +8,7 @@ import { CodeBlock } from "../docs/code-block";
 import { assetUrl } from "../lib/site";
 
 export function Skills() {
-  return <DocPage markdown={markdown} docPath="docs/skills.md" eyebrow="Entry Point · @pelen/kit/skills"
+  return <DocPage markdown={markdown} docPath="docs/skills.md" api="skills" eyebrow="Entry Point · @pelen/kit/skills"
     actions={<a href={assetUrl("skills/pelen-skills.md")} download="" class={buttonVariants({ variant: "outline", size: "sm" })}>Download all skills</a>}>
     <section class="grid gap-5">
       <CodeBlock lang="bash" code="cp -r node_modules/@pelen/kit/skills/* .agents/skills/" />

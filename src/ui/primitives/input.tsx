@@ -9,7 +9,18 @@ export interface InputProps extends JSX.InputHTMLAttributes<HTMLInputElement> {
   class?: string;
 }
 
-/** Themed single-line native text input. */
+/**
+ * Themed single-line native text input.
+ *
+ * @example
+ * ```tsx
+ * import { Input } from "@pelen/kit/ui";
+ *
+ * export function Search() {
+ *   return <Input type="search" placeholder="Search models…" aria-label="Search models" invalid={false} />;
+ * }
+ * ```
+ */
 export function Input(props: InputProps): JSX.Element {
   const [local, rest] = splitProps(props, ["invalid", "class", "aria-invalid"]);
   return (

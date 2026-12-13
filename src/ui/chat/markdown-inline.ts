@@ -9,6 +9,16 @@ export const MAX_DEPTH = 8;
  * Returns the trimmed `href` when it is an absolute `http:`, `https:` or
  * `mailto:` URL, otherwise `null`. Rejects `javascript:`, `data:`, `vbscript:`,
  * relative URLs and anything containing control characters.
+ *
+ * @param href - Link target to validate.
+ * @returns The trimmed `href` when it is safe to render as a link, otherwise `null`.
+ * @example
+ * ```ts
+ * import { safeHref } from "@pelen/kit/ui";
+ *
+ * safeHref(" https://example.com/docs "); // "https://example.com/docs"
+ * safeHref("javascript:alert(1)"); // null
+ * ```
  */
 export function safeHref(href: string): string | null {
   const trimmed = href.trim();

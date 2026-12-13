@@ -6,7 +6,7 @@ import { DocPage } from "../docs/doc-page";
 import { components, CATEGORIES } from "../registry/content";
 
 export function ComponentsIndex() {
-  return <DocPage markdown={markdown} docPath="docs/components.md" eyebrow="Entry Point · @pelen/kit/ui">
+  return <DocPage markdown={markdown} docPath="docs/components.md" api="ui" eyebrow="Entry Point · @pelen/kit/ui">
     <div class="grid gap-8">
       <For each={CATEGORIES}>{category => <section class="grid gap-3">
         <h2 class="text-xl font-semibold">{category.label}</h2>

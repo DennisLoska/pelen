@@ -178,7 +178,28 @@ function validateJsonSchemaNode(
   }
 }
 
-/** Validates a JSON value against a supported JSON Schema subset, returning validation errors. */
+/**
+ * Validates a JSON value against a dependency-free JSON Schema subset.
+ *
+ * @param value - Parsed JSON value to validate.
+ * @param schema - JSON Schema object.
+ * @returns Human-readable error messages with `$`-rooted paths; empty when the value conforms.
+ * @remarks Supports `type`, `const`, `enum`, `minLength`, `maxLength`, `pattern`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `minItems`, `maxItems`, `items`, `required`, `properties` and `additionalProperties`. Nesting is limited to 16 levels and patterns to 512 characters; `$ref` and combinators are not supported.
+ * @example
+ * ```ts
+ * import { validateJsonSchema } from "@pelen/kit/eval/server";
+ *
+ * const errors = validateJsonSchema(
+ *   { label: "billing", confidence: 1.4 },
+ *   {
+ *     type: "object",
+ *     required: ["label"],
+ *     properties: { confidence: { type: "number", maximum: 1 } },
+ *   },
+ * );
+ * // errors: ["Number at $.confidence (1.4) exceeds maximum 1."]
+ * ```
+ */
 export function validateJsonSchema(value: unknown, schema: Record<string, unknown>): string[] {
   const errors: string[] = [];
   validateJsonSchemaNode(value, schema, "$", 0, errors);

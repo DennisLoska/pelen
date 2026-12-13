@@ -51,9 +51,9 @@ export interface ChatRouteOptions<Ctx = undefined> {
  * @typeParam Ctx - The principal type resolved by the Pelen Server's `authorize`.
  * @param options - Path, Chat Engine and body cap.
  * @returns A {@link PelenRoute} to list in `createPelenServer({ routes })`.
- * @throws {TypeError} When `engine` is missing or was not created by `createChatEngine()`.
- * @throws {TypeError} (at `createPelenServer`) When `path` is not a valid route pattern or
- *   `maxBodyBytes` is not a positive integer.
+ * @remarks Throws a `TypeError` if `engine` is missing or was not created by `createChatEngine`.
+ * {@link createPelenServer} validates the route at mount time and throws a `TypeError` for an
+ * invalid path pattern or a `maxBodyBytes` value that is not a positive safe integer.
  *
  * @example
  * ```ts

@@ -58,42 +58,159 @@ const DEFAULT_MAX_ACTIVE_RUNS = 4;
 
 export type { EvalEventListener };
 
+/**
+ * Public description of a registered Eval Ingestion Adapter, returned by {@link EvalEngine.listAdapters}.
+ */
 export interface EvalAdapterDescriptor {
+  /** Adapter id passed to {@link EvalEngine.ingest}. */
   id: string;
+  /** Human-readable adapter name. */
   name: string;
+  /** Optional longer description shown in tooling. */
   description?: string;
 }
 
+/**
+ * Options for {@link createEvalEngine}.
+ */
 export interface CreateEvalEngineOptions {
+  /**
+   * Persistence for datasets, cases, scorers, runs and reviews.
+   *
+   * @default memoryEvalStore()
+   */
   store?: EvalStore;
+  /**
+   * Eval Targets that runs may execute, keyed by `descriptor.id`; a later target with the same id wins.
+   *
+   * @default []
+   */
   targets?: readonly EvalTarget[];
+  /**
+   * Eval Ingestion Adapters available to {@link EvalEngine.ingest}, keyed by `id`.
+   *
+   * @default []
+   */
   adapters?: readonly EvalIngestionAdapter[];
+  /**
+   * Registry that resolves each Eval Scorer spec to a scorer function.
+   *
+   * @default createDefaultScorerRegistry({ router })
+   */
   scorerRegistry?: EvalScorerRegistry;
+  /**
+   * Router used by LLM/VLM judge and Judge Panel scorers.
+   *
+   * @default undefined — judge scorers score `0` with a "requires a configured router" reason.
+   */
   router?: EvalJudgeRouter;
+  /**
+   * Cases executed in parallel when a run does not set `config.concurrency`; clamped to `1..16`.
+   *
+   * @default 4
+   */
   defaultConcurrency?: number;
+  /**
+   * Case pass threshold on the `0..1` scale when a run does not set `config.passThreshold`.
+   *
+   * @default 0.7
+   */
   defaultPassThreshold?: number;
+  /**
+   * Per-case timeout in milliseconds when a run does not set `config.caseTimeoutMs`.
+   *
+   * @default 30_000
+   */
   defaultCaseTimeoutMs?: number;
+  /**
+   * Maximum number of Eval Runs executing at once; further {@link EvalEngine.startRun} calls reject with `rate_limited`.
+   *
+   * @default 4
+   */
   maxActiveRuns?: number;
-  /** When `true` (default), skip LLM/panel judge scorers after a deterministic hard-fail. */
+  /**
+   * Whether LLM judge and Judge Panel scorers are skipped for a case after a deterministic Hard Fail.
+   *
+   * @default true
+   */
   skipJudgesOnHardFail?: boolean;
+  /** Called with unexpected errors from background run execution and event listeners. */
   onError?: (err: unknown) => void;
 }
 
+/**
+ * Transport-neutral Eval Engine that manages Eval Datasets, Eval Scorers, Eval Runs, Eval Baselines and Human Reviews.
+ *
+ * @remarks Expose it over HTTP with {@link createEvalHandler} or over tRPC. Dataset mutations are serialized per dataset; every case mutation bumps the dataset `revision` that runs pin.
+ */
 export interface EvalEngine {
+  /**
+   * Resolves to every Eval Dataset.
+   */
   listDatasets(): Promise<EvalDataset[]>;
+  /**
+   * Resolves to one Eval Dataset.
+   *
+   * @throws {@link EvalEngineError} Rejects with code `not_found` when the dataset does not exist.
+   */
   getDataset(datasetId: string): Promise<EvalDataset>;
+  /**
+   * Creates an Eval Dataset at revision 1 and resolves to it.
+   *
+   * @throws {@link EvalEngineError} Rejects with code `bad_request` when the input is invalid.
+   */
   createDataset(input: EvalDatasetInput): Promise<EvalDataset>;
+  /**
+   * Updates the name, description, tags or metadata of an Eval Dataset without bumping its revision.
+   *
+   * @throws {@link EvalEngineError} Rejects with code `bad_request` for an invalid patch or `not_found` for an unknown dataset.
+   */
   updateDataset(datasetId: string, patch: Partial<EvalDatasetInput>): Promise<EvalDataset>;
+  /**
+   * Deletes an Eval Dataset, aborting its active runs and removing its cases and runs.
+   *
+   * @throws {@link EvalEngineError} Rejects with code `not_found` when the dataset does not exist.
+   */
   deleteDataset(datasetId: string): Promise<void>;
 
+  /**
+   * Resolves to the Eval Cases of a dataset that match the optional filter.
+   *
+   * @throws {@link EvalEngineError} Rejects with code `not_found` when the dataset does not exist.
+   */
   listCases(datasetId: string, filter?: EvalCaseListFilter): Promise<EvalCase[]>;
+  /**
+   * Validates and upserts Eval Cases, bumping the dataset revision when at least one draft is given.
+   *
+   * @throws {@link EvalEngineError} Rejects with code `bad_request` for invalid drafts or `not_found` for an unknown dataset.
+   */
   upsertCases(datasetId: string, drafts: readonly EvalCaseDraft[]): Promise<EvalCase[]>;
+  /**
+   * Deletes one Eval Case and bumps the dataset revision.
+   *
+   * @throws {@link EvalEngineError} Rejects with code `not_found` when the dataset or case does not exist.
+   */
   deleteCase(datasetId: string, caseId: string): Promise<void>;
+  /**
+   * Imports Eval Cases from JSONL text, bumping the dataset revision when any line is imported.
+   *
+   * @throws {@link EvalEngineError} Rejects with code `bad_request` for malformed JSONL or invalid cases, or `not_found` for an unknown dataset.
+   */
   importJsonl(
     datasetId: string,
     jsonl: string,
   ): Promise<{ dataset: EvalDataset; imported: number }>;
+  /**
+   * Resolves to the dataset's Eval Cases serialized as JSONL.
+   *
+   * @throws {@link EvalEngineError} Rejects with code `not_found` when the dataset does not exist.
+   */
   exportJsonl(datasetId: string): Promise<string>;
+  /**
+   * Runs a registered Eval Ingestion Adapter and upserts its items by `externalId`, resolving to inserted and updated counts.
+   *
+   * @throws {@link EvalEngineError} Rejects with code `not_found` for an unknown dataset or adapter, `bad_request` when an item is invalid, or `cancelled` when the built-in adapters see an aborted `signal` (adapter errors pass through unchanged).
+   */
   ingest(
     datasetId: string,
     adapterId: string,
@@ -101,45 +218,151 @@ export interface EvalEngine {
     signal?: AbortSignal,
   ): Promise<EvalIngestionSummary>;
 
+  /**
+   * Resolves to every stored Eval Scorer spec.
+   */
   listScorers(): Promise<EvalScorerSpec[]>;
+  /**
+   * Resolves to one Eval Scorer spec.
+   *
+   * @throws {@link EvalEngineError} Rejects with code `not_found` when the scorer does not exist.
+   */
   getScorer(scorerId: string): Promise<EvalScorerSpec>;
+  /**
+   * Validates and creates or replaces an Eval Scorer spec, keeping its original `createdAt`.
+   *
+   * @throws {@link EvalEngineError} Rejects with code `bad_request` when the spec is invalid.
+   */
   saveScorer(scorer: EvalScorerSpec): Promise<EvalScorerSpec>;
+  /**
+   * Deletes one Eval Scorer spec.
+   *
+   * @throws {@link EvalEngineError} Rejects with code `not_found` when the scorer does not exist.
+   */
   deleteScorer(scorerId: string): Promise<void>;
+  /**
+   * Runs one scorer spec against a draft case and output without persisting anything.
+   *
+   * @throws {@link EvalEngineError} Rejects with code `bad_request` when the preview request is invalid.
+   */
   previewScorer(
     request: EvalScorerPreviewRequest,
     signal?: AbortSignal,
   ): Promise<EvalScorerPreviewResult>;
 
+  /**
+   * Returns copies of the descriptors of every registered Eval Target.
+   */
   listTargets(): EvalTargetDescriptor[];
+  /**
+   * Returns the descriptors of every registered Eval Ingestion Adapter.
+   */
   listAdapters(): EvalAdapterDescriptor[];
 
+  /**
+   * Resolves to every Eval Run, optionally only those of one dataset.
+   */
   listRuns(datasetId?: string): Promise<EvalRun[]>;
+  /**
+   * Resolves to an Eval Run with its case results, Human Reviews and Judge-Human Concordance.
+   *
+   * @throws {@link EvalEngineError} Rejects with code `not_found` when the run does not exist.
+   */
   getRun(runId: string): Promise<EvalRunDetail>;
+  /**
+   * Snapshots the selected cases, persists a `running` Eval Run and starts executing it in the background.
+   *
+   * @throws {@link EvalEngineError} Rejects with code `rate_limited` when `maxActiveRuns` runs are active, or `not_found` for an unknown dataset, target or scorer.
+   */
   startRun(request: EvalStartRunRequest): Promise<EvalRun>;
+  /**
+   * Cancels an Eval Run and resolves to it; runs that already finished are returned unchanged.
+   *
+   * @throws {@link EvalEngineError} Rejects with code `not_found` when the run does not exist.
+   */
   cancelRun(runId: string): Promise<EvalRun>;
+  /**
+   * Deletes an Eval Run, aborting it if active and unpinning it if it was the dataset's Eval Baseline.
+   *
+   * @throws {@link EvalEngineError} Rejects with code `not_found` when the run does not exist.
+   */
   deleteRun(runId: string): Promise<void>;
+  /**
+   * Replays the buffered Eval Events of a run synchronously, then delivers live events until the run ends; returns an unsubscribe function.
+   *
+   * @remarks Replay works only while the run's in-memory event buffer is retained: the engine keeps
+   * up to 200 run streams and evicts the oldest finished ones beyond that, and deleting a run drops
+   * its buffer. Deleting a dataset drops only the buffers of its still-active runs; its finished runs
+   * keep replaying until evicted. For an evicted, pre-restart or unknown run the listener receives
+   * nothing and the returned function is a no-op; read the finished run with {@link EvalEngine.getRun}
+   * or stream it through {@link createEvalHandler} (or {@link createEvalSSEHandler}), which synthesizes
+   * events for finished runs from the store.
+   */
   subscribeRun(
     runId: string,
     listener: EvalEventListener,
     signal?: AbortSignal,
   ): () => void;
 
+  /**
+   * Pins an Eval Run as the dataset's Eval Baseline, or clears it with `null`.
+   *
+   * @throws {@link EvalEngineError} Rejects with code `not_found` for an unknown dataset or run, or `bad_request` when the run belongs to another dataset.
+   */
   pinBaseline(datasetId: string, runId: string | null): Promise<EvalDataset>;
+  /**
+   * Resolves to a side-by-side comparison of a baseline and a candidate Eval Run.
+   *
+   * @throws {@link EvalEngineError} Rejects with code `not_found` when either run does not exist.
+   */
   compareRuns(
     baselineRunId: string,
     candidateRunId: string,
     options?: CompareRunsOptions,
   ): Promise<EvalBaselineComparison>;
 
+  /**
+   * Resolves to the Human Reviews of an Eval Run.
+   *
+   * @throws {@link EvalEngineError} Rejects with code `not_found` when the run does not exist.
+   */
   listReviews(runId: string): Promise<EvalHumanReview[]>;
+  /**
+   * Creates or replaces the Human Review of one case by one reviewer (`anonymous` when no reviewer id is given).
+   *
+   * @throws {@link EvalEngineError} Rejects with code `not_found` for an unknown run or `bad_request` for invalid input.
+   */
   submitReview(runId: string, review: EvalHumanReviewInput): Promise<EvalHumanReview>;
+  /**
+   * Resolves to the Judge-Human Concordance metrics of an Eval Run.
+   *
+   * @throws {@link EvalEngineError} Rejects with code `not_found` when the run does not exist.
+   */
   getConcordance(runId: string): Promise<EvalConcordanceMetrics>;
 }
 
 /**
- * Creates a transport-agnostic evaluation engine coordinating dataset versioning,
- * bounded concurrent target execution, deterministic-first scoring with the Hard-Fail Invariant,
- * live event streaming with replay, baseline comparison, human review concordance, and ingestion.
+ * Creates an Eval Engine that versions datasets, runs Eval Targets with bounded concurrency and scores every case deterministic-first.
+ *
+ * @param options - Store, targets, adapters, scorer registry, judge router and run defaults.
+ * @returns An {@link EvalEngine} ready to be exposed by {@link createEvalHandler}.
+ * @remarks Generated IDs use Web Crypto. A Hard Fail from a deterministic or technical scorer fails the case regardless of judge scores, and judge scorers are skipped after one unless `skipJudgesOnHardFail` is `false`. Run events are buffered in memory (up to 200 run streams, oldest finished ones evicted first) so late subscribers replay the full timeline while the buffer is retained; `subscribeRun` on an evicted, pre-restart or unknown run delivers nothing, so use `getRun` or {@link createEvalHandler}, which synthesizes events for finished runs. Without `store`, data lives in memory and is lost on restart.
+ * @example
+ * ```ts
+ * import { createEvalEngine, createPassthroughTarget, memoryEvalStore } from "@pelen/kit/eval/server";
+ *
+ * const engine = createEvalEngine({
+ *   store: memoryEvalStore(),
+ *   targets: [createPassthroughTarget({ id: "captured", name: "Captured outputs" })],
+ *   defaultConcurrency: 8,
+ * });
+ * const dataset = await engine.createDataset({ name: "Smoke" });
+ * await engine.upsertCases(dataset.id, [
+ *   { input: { prompt: "2 + 2?", variables: { output: "4" } }, expected: { text: "4" } },
+ * ]);
+ * const run = await engine.startRun({ datasetId: dataset.id, targetId: "captured" });
+ * engine.subscribeRun(run.id, (event) => console.log(event.type));
+ * ```
  */
 export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEngine {
   const store = options.store ?? memoryEvalStore();

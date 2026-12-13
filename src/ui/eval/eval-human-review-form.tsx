@@ -62,7 +62,27 @@ function parseDefectTags(raw: string): string[] | undefined {
   return tags.length > 0 ? tags : undefined;
 }
 
-/** Human review annotation form recording pass/fail/skip verdicts, optional 0..1 score, defect tags, and notes. */
+/**
+ * Human Review annotation form recording pass/fail/skip verdicts, optional 0..1 score, defect tags, and notes.
+ *
+ * @example
+ * ```tsx
+ * import type { EvalClient } from "@pelen/kit/eval";
+ * import { EvalHumanReviewForm } from "@pelen/kit/ui";
+ *
+ * declare const client: EvalClient;
+ *
+ * const form = (
+ *   <EvalHumanReviewForm
+ *     caseId="case-42"
+ *     reviewerId="reviewer-1"
+ *     onSubmit={async (input) => {
+ *       await client.submitReview("run-7", input);
+ *     }}
+ *   />
+ * );
+ * ```
+ */
 export function EvalHumanReviewForm(props: EvalHumanReviewFormProps): JSX.Element {
   const scoreId = createUniqueId();
   const tagsId = createUniqueId();

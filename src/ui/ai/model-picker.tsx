@@ -94,7 +94,30 @@ function findPickIndexByRef(
   return firstMatchingId;
 }
 
-/** Lothendil-inspired model selector combining curated Quick Picks with a searchable Catalog. */
+/**
+ * Renders a Lothendil-inspired model selector combining curated Quick Picks with a searchable Catalog.
+ *
+ * @example
+ * ```tsx
+ * import { ModelPicker } from "@pelen/kit/ui";
+ * import type { AiModelOverride, AiSettingsSnapshot } from "@pelen/kit/chat";
+ *
+ * declare const snapshot: AiSettingsSnapshot;
+ * declare function saveOverride(override: AiModelOverride): Promise<void>;
+ * declare function resetOverride(): Promise<void>;
+ *
+ * const view = (
+ *   <ModelPicker
+ *     catalog={snapshot.catalog}
+ *     quickPicks={snapshot.quickPicks}
+ *     current={snapshot.override}
+ *     source={snapshot.source}
+ *     onSave={saveOverride}
+ *     onReset={resetOverride}
+ *   />
+ * );
+ * ```
+ */
 export function ModelPicker(props: ModelPickerProps): JSX.Element {
   const [selected, setSelected] = createSignal<AiModelOverride | null>(
     props.current ? { provider: props.current.provider, model: props.current.model } : null,

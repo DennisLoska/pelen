@@ -27,7 +27,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Credential Source reading the OpenCode Go key (`"opencode-go".key`) from
+ * Creates a Credential Source that reads the OpenCode Go key (`"opencode-go".key`) from
  * OpenCode's `auth.json`. Reads lazily on every resolution (never at
  * construction), so rotated keys are seen.
  *
@@ -51,7 +51,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * import { openCodeAuthFile } from "@pelen/kit/ai/fs";
  *
  * const router = pelen()
- *   .use(opencodeGo({ defaultModel: "glm-5", credentialSource: openCodeAuthFile() }))
+ *   .use(opencodeGo({ defaultModel: "glm-5.4", credentialSource: openCodeAuthFile() }))
  *   .build();
  * ```
  */

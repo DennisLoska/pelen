@@ -19,7 +19,20 @@ export interface CheckboxProps {
   class?: string;
 }
 
-/** Accessible checkbox with check indicator backed by `@kobalte/core/checkbox`. */
+/**
+ * Accessible checkbox with check indicator backed by `@kobalte/core/checkbox`.
+ *
+ * @example
+ * ```tsx
+ * import { createSignal } from "solid-js";
+ * import { Checkbox } from "@pelen/kit/ui";
+ *
+ * export function Consent() {
+ *   const [allowed, setAllowed] = createSignal(false);
+ *   return <Checkbox label="Allow tool calls" checked={allowed()} onChange={setAllowed} />;
+ * }
+ * ```
+ */
 export function Checkbox(props: CheckboxProps): JSX.Element {
   return (
     <KobalteCheckbox

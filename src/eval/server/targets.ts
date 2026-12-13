@@ -27,83 +27,251 @@ import {
 import { readTextCapped } from "./body.js";
 import { EvalEngineError } from "./errors.js";
 
+/**
+ * Per-case context passed to {@link EvalTarget.execute}.
+ */
 export interface EvalTargetContext {
+  /** Aborts when the run is cancelled or deleted, or the case times out. */
   signal: AbortSignal;
+  /** Id of the Eval Run being executed. */
   runId: string;
+  /** Id of the Eval Dataset the case belongs to. */
   datasetId: string;
+  /** Id of the Eval Case being executed. */
   caseId: string;
+  /** Zero-based position of the case in the run's case snapshot. */
   caseIndex: number;
+  /** Free-form parameters from the run's `config.targetParams`. */
   targetParams?: Record<string, unknown>;
 }
 
+/**
+ * Execution boundary invoked once per Eval Case during an Eval Run to produce its output.
+ *
+ * @remarks Build one with {@link createFunctionTarget}, {@link createPassthroughTarget}, {@link createRouterPromptTarget}, {@link createStructuredTarget} or {@link createHttpTarget}, or implement it directly, and register it in {@link CreateEvalEngineOptions.targets}.
+ */
 export interface EvalTarget {
+  /** Public description; `descriptor.id` is the `targetId` that runs reference. */
   readonly descriptor: EvalTargetDescriptor;
+  /** Produces the output for one Eval Case; rejecting fails that case. */
   execute(evalCase: EvalCase, ctx: EvalTargetContext): Promise<EvalTargetOutput>;
 }
 
 interface BaseTargetOptions {
+  /** Target id that Eval Runs reference as `targetId`. */
   id: string;
+  /** Human-readable target name. */
   name: string;
+  /**
+   * Longer description shown in tooling.
+   *
+   * @default undefined — the descriptor has no description.
+   */
   description?: string;
+  /**
+   * Artifact modalities the target produces.
+   *
+   * @default undefined — none are listed; router prompt targets list `["text"]` and structured targets `["json", "text"]`.
+   */
   modalities?: readonly EvalModality[];
+  /**
+   * Provider id recorded on the descriptor; router-backed targets also pin requests to it.
+   *
+   * @default undefined — no provider is recorded and the Router picks one.
+   */
   provider?: string;
+  /**
+   * Model id recorded on the descriptor; router-backed targets also request it.
+   *
+   * @default undefined — no model is recorded and the Router picks one.
+   */
   model?: string;
+  /**
+   * Free-form metadata copied onto the descriptor.
+   *
+   * @default undefined — the descriptor has no metadata.
+   */
   metadata?: Record<string, unknown>;
 }
 
+/**
+ * Value returned by a {@link CreateFunctionTargetOptions.execute} callback: an Eval Target output whose `latencyMs` is optional.
+ */
 export type FunctionTargetOutput = Omit<EvalTargetOutput, "latencyMs"> & {
+  /** Measured latency in milliseconds; measured around the callback when omitted. */
   latencyMs?: number;
 };
 
+/**
+ * Options for {@link createFunctionTarget}.
+ */
 export interface CreateFunctionTargetOptions extends BaseTargetOptions {
+  /** Called once per Eval Case to produce its output. */
   execute: (
     evalCase: EvalCase,
     ctx: EvalTargetContext,
   ) => Promise<FunctionTargetOutput> | FunctionTargetOutput;
 }
 
+/**
+ * Options for {@link createPassthroughTarget}.
+ */
 export interface CreatePassthroughTargetOptions {
+  /** Target id that Eval Runs reference as `targetId`. */
   id: string;
+  /** Human-readable target name. */
   name: string;
+  /**
+   * Longer description shown in tooling.
+   *
+   * @default undefined — the descriptor has no description.
+   */
   description?: string;
+  /**
+   * Artifact modalities the captured outputs contain.
+   *
+   * @default undefined — no modalities are listed.
+   */
   modalities?: readonly EvalModality[];
+  /**
+   * Free-form metadata copied onto the descriptor.
+   *
+   * @default undefined — the descriptor has no metadata.
+   */
   metadata?: Record<string, unknown>;
 }
 
+/**
+ * Options for {@link createRouterPromptTarget}.
+ */
 export interface CreateRouterPromptTargetOptions extends BaseTargetOptions {
+  /** Router (or any object with `complete`) that answers each case. */
   router: Pick<Router, "complete">;
+  /**
+   * System prompt used when the case input has no `systemPrompt`.
+   *
+   * @default undefined — no system message is added.
+   */
   systemPrompt?: string;
+  /**
+   * Sampling temperature forwarded to the Router.
+   *
+   * @default undefined — the provider default applies.
+   */
   temperature?: number;
+  /**
+   * Maximum output tokens forwarded to the Router.
+   *
+   * @default undefined — the provider default applies.
+   */
   maxTokens?: number;
+  /**
+   * Whether a pinned `provider`/`model` may fall back to other Routes on failure.
+   *
+   * @default undefined — the Router's own fallback behavior applies.
+   */
   fallback?: boolean;
+  /**
+   * Price table used to estimate `costUsd` from token usage.
+   *
+   * @default DEFAULT_MODEL_PRICING
+   */
   pricing?: ProviderPricingTable;
+  /** Called per case to build the request messages instead of the default case-to-messages mapping. */
   buildMessages?: (evalCase: EvalCase, ctx: EvalTargetContext) => Message[];
 }
 
+/**
+ * Validator accepted by {@link CreateStructuredTargetOptions.schema}: a Standard Schema, a Zod-like schema with `safeParse`, or a parse function.
+ */
 export type StructuredTargetSchema<T> =
   | StandardSchemaV1<T>
   | ZodLikeSchema<T>
   | ((value: unknown) => T | Promise<T>);
 
+/**
+ * Options for {@link createStructuredTarget}.
+ *
+ * @typeParam T - Type of the validated object.
+ */
 export interface CreateStructuredTargetOptions<T = unknown> extends BaseTargetOptions {
+  /** Router (or any object with `completeObject`) that answers each case. */
   router: Pick<Router, "completeObject">;
+  /**
+   * System prompt used when the case input has no `systemPrompt`.
+   *
+   * @default undefined — no system message is added.
+   */
   systemPrompt?: string;
+  /**
+   * Sampling temperature forwarded to the Router.
+   *
+   * @default undefined — the provider default applies.
+   */
   temperature?: number;
+  /**
+   * Maximum output tokens forwarded to the Router.
+   *
+   * @default undefined — the provider default applies.
+   */
   maxTokens?: number;
+  /**
+   * Whether a pinned `provider`/`model` may fall back to other Routes on failure.
+   *
+   * @default undefined — the Router's own fallback behavior applies.
+   */
   fallback?: boolean;
+  /**
+   * Price table used to estimate `costUsd` from token usage.
+   *
+   * @default DEFAULT_MODEL_PRICING
+   */
   pricing?: ProviderPricingTable;
+  /** Schema name sent to the provider and recorded on the emitted JSON artifact. */
   schemaName: string;
+  /** JSON Schema describing the object the model must return. */
   jsonSchema: JsonSchema;
+  /**
+   * Validator applied to the parsed object; failures count as a failed structured attempt.
+   *
+   * @default undefined — the parsed object is accepted without validation.
+   */
   schema?: StructuredTargetSchema<T>;
+  /**
+   * Structured Output modes to try, in order.
+   *
+   * @default undefined — the Router tries every mode.
+   */
   modes?: readonly StructuredMode[];
+  /** Called per case to build the request messages instead of the default case-to-messages mapping. */
   buildMessages?: (evalCase: EvalCase, ctx: EvalTargetContext) => Message[];
 }
 
+/**
+ * Options for {@link createHttpTarget}.
+ */
 export interface CreateHttpTargetOptions extends BaseTargetOptions {
+  /** Endpoint that receives one JSON `POST` per case. */
   url: string;
+  /**
+   * Extra request headers, for example an `authorization` header; `content-type` defaults to `application/json`.
+   *
+   * @default undefined — only `content-type` is sent.
+   */
   headers?: HeadersInit;
+  /**
+   * Per-request timeout in milliseconds; non-positive values disable it.
+   *
+   * @default undefined — only the run's case timeout applies.
+   */
   timeoutMs?: number;
+  /**
+   * Maximum response body size in bytes.
+   *
+   * @default 2_097_152
+   */
   maxResponseBytes?: number;
+  /** Custom `fetch` implementation. Defaults to `globalThis.fetch`. */
   fetch?: typeof globalThis.fetch;
 }
 
@@ -338,8 +506,25 @@ function readResponseTextBounded(response: Response, maxBytes: number): Promise<
 }
 
 /**
- * Wraps an arbitrary async or sync function as an `EvalTarget`, automatically
- * measuring `latencyMs` unless the callback provides an explicit value.
+ * Wraps a sync or async function as an Eval Target, measuring `latencyMs` unless the function returns one.
+ *
+ * @param options - Descriptor fields and the `execute` callback.
+ * @returns An {@link EvalTarget} for {@link CreateEvalEngineOptions.targets}.
+ * @example
+ * ```ts
+ * import { createFunctionTarget } from "@pelen/kit/eval/server";
+ *
+ * declare function answer(prompt: string, signal: AbortSignal): Promise<string>;
+ *
+ * const target = createFunctionTarget({
+ *   id: "support-bot",
+ *   name: "Support bot",
+ *   modalities: ["text"],
+ *   execute: async (evalCase, ctx) => ({
+ *     text: await answer(evalCase.input.prompt ?? "", ctx.signal),
+ *   }),
+ * });
+ * ```
  */
 export function createFunctionTarget(options: CreateFunctionTargetOptions): EvalTarget {
   const descriptor = buildDescriptor(options);
@@ -359,8 +544,23 @@ export function createFunctionTarget(options: CreateFunctionTargetOptions): Eval
 }
 
 /**
- * Offline evaluation target that forwards pre-captured `input.variables.output`
- * and/or `input.artifacts` directly without invoking an LLM or network endpoint.
+ * Creates an offline Eval Target that returns pre-captured outputs stored on each case instead of calling a model.
+ *
+ * @param options - Descriptor fields.
+ * @returns An {@link EvalTarget} whose output comes from `input.variables.output` and `input.artifacts`.
+ * @remarks A string `output` becomes `text`; an object whose keys are all Eval Target output fields is used as the output; any other value becomes `json`. Input artifacts are passed through. Useful for scoring logged production traffic.
+ * @example
+ * ```ts
+ * import { createEvalEngine, createPassthroughTarget } from "@pelen/kit/eval/server";
+ *
+ * const engine = createEvalEngine({
+ *   targets: [createPassthroughTarget({ id: "captured", name: "Captured outputs" })],
+ * });
+ * const dataset = await engine.createDataset({ name: "Logged answers" });
+ * await engine.upsertCases(dataset.id, [
+ *   { input: { prompt: "2 + 2?", variables: { output: "4" } }, expected: { text: "4" } },
+ * ]);
+ * ```
  */
 export function createPassthroughTarget(options: CreatePassthroughTargetOptions): EvalTarget {
   const descriptor = buildDescriptor(options);
@@ -412,8 +612,26 @@ export function createPassthroughTarget(options: CreatePassthroughTargetOptions)
 }
 
 /**
- * Target backed by `pelen/ai` `Router.complete`, mapping completion text, tool calls,
- * token usage, estimated USD cost, and resolved route metadata into `EvalTargetOutput`.
+ * Creates an Eval Target that answers each case with `Router.complete` and records text, tool calls, tokens, cost and the resolved Route.
+ *
+ * @param options - Router, prompt settings, pricing and descriptor fields.
+ * @returns An {@link EvalTarget} that sends the case prompt, messages and system prompt to the Router.
+ * @remarks Tool-call arguments are parsed as JSON when possible, and a `content_filter` finish reason sets `refused: true`. Router errors reject and fail the case; quota and Cooldown handling is the Router's.
+ * @example
+ * ```ts
+ * import type { Router } from "@pelen/kit/ai";
+ * import { createRouterPromptTarget } from "@pelen/kit/eval/server";
+ *
+ * declare const router: Router;
+ *
+ * const target = createRouterPromptTarget({
+ *   id: "support-prompt-v2",
+ *   name: "Support prompt v2",
+ *   router,
+ *   systemPrompt: "Answer in one short paragraph.",
+ *   temperature: 0,
+ * });
+ * ```
  */
 export function createRouterPromptTarget(options: CreateRouterPromptTargetOptions): EvalTarget {
   const descriptor = buildDescriptor(options, ["text"]);
@@ -463,8 +681,31 @@ export function createRouterPromptTarget(options: CreateRouterPromptTargetOption
 }
 
 /**
- * Target backed by `pelen/ai` `Router.completeObject`, bridging `StandardSchemaV1`
- * or Zod-like validators into `StructuredSchema<T>` and emitting an `EvalJsonArtifact`.
+ * Creates an Eval Target that answers each case with `Router.completeObject` and emits the validated object as JSON.
+ *
+ * @typeParam T - Type of the validated object.
+ * @param options - Router, JSON Schema, optional validator, prompt settings and descriptor fields.
+ * @returns An {@link EvalTarget} whose output carries `json`, the serialized `text` and a `json` artifact named `schemaName`.
+ * @remarks Standard Schema and Zod-like validators are bridged to the Router's structured schema; validation failures reject with an `Error` and fail the case after the Router exhausts its Structured Output modes.
+ * @example
+ * ```ts
+ * import type { Router } from "@pelen/kit/ai";
+ * import { createStructuredTarget } from "@pelen/kit/eval/server";
+ *
+ * declare const router: Router;
+ *
+ * const target = createStructuredTarget<{ label: string }>({
+ *   id: "ticket-classifier",
+ *   name: "Ticket classifier",
+ *   router,
+ *   schemaName: "ticket_label",
+ *   jsonSchema: {
+ *     type: "object",
+ *     properties: { label: { type: "string" } },
+ *     required: ["label"],
+ *   },
+ * });
+ * ```
  */
 export function createStructuredTarget<T = unknown>(
   options: CreateStructuredTargetOptions<T>,
@@ -551,8 +792,24 @@ export function createStructuredTarget<T = unknown>(
 }
 
 /**
- * Target that POSTs each case as JSON to a remote HTTP endpoint, enforces caller abort
- * and optional request timeout, and sanitizes non-2xx responses without leaking bodies.
+ * Creates an Eval Target that `POST`s each case as JSON to a remote endpoint and reads an Eval Target output object back.
+ *
+ * @param options - Endpoint URL, headers, timeout, response size limit and descriptor fields.
+ * @returns An {@link EvalTarget} that sends `runId`, `datasetId`, `caseId`, `caseIndex`, `externalId`, `input` and `targetParams`.
+ * @throws {@link EvalEngineError} `execute` rejects with code `timeout`, `cancelled`, `rate_limited` (HTTP 429), `payload_too_large`, or `internal` for other non-2xx statuses, network failures and non-object JSON.
+ * @remarks Upstream response bodies and statuses are never copied into error messages, so they cannot leak to clients.
+ * @example
+ * ```ts
+ * import { createHttpTarget } from "@pelen/kit/eval/server";
+ *
+ * const target = createHttpTarget({
+ *   id: "staging-api",
+ *   name: "Staging API",
+ *   url: "https://example.com/eval",
+ *   headers: { authorization: `Bearer ${process.env.EVAL_TARGET_TOKEN}` },
+ *   timeoutMs: 15_000,
+ * });
+ * ```
  */
 export function createHttpTarget(options: CreateHttpTargetOptions): EvalTarget {
   const descriptor = buildDescriptor(options);

@@ -15,7 +15,25 @@ export interface EmptyStateProps extends Omit<JSX.HTMLAttributes<HTMLDivElement>
   class?: string;
 }
 
-/** Centered placeholder for views with no content yet. */
+/**
+ * Centered placeholder for views with no content yet.
+ *
+ * @example
+ * ```tsx
+ * import { Button, EmptyState, IconMessage } from "@pelen/kit/ui";
+ *
+ * export function NoChats() {
+ *   return (
+ *     <EmptyState
+ *       icon={<IconMessage size={24} />}
+ *       title="No conversations yet"
+ *       description="Start a chat to see it here."
+ *       action={<Button size="sm">New chat</Button>}
+ *     />
+ *   );
+ * }
+ * ```
+ */
 export function EmptyState(props: EmptyStateProps): JSX.Element {
   const [local, rest] = splitProps(props, ["icon", "title", "description", "action", "class"]);
   const icon = children(() => local.icon);

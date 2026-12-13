@@ -11,6 +11,8 @@ description: Use when building SolidJS interfaces, AppShell layouts, 68 built-in
 
 Use this skill when composing SolidJS pages with `@pelen/kit/ui`, wiring `createPelenChat` to `sseTransport`, `trpcChatTransport`, or `scriptedTransport`, embedding the floating assistant drawer with voice recording and inline media, displaying syntax-highlighted code, KPI metrics, bar charts, diffs, video players, step sequences, live hardware telemetry from `@pelen/kit/system`, or the full `<EvalLab>` workspace from `@pelen/kit/eval`.
 
+API reference: `https://pelen.dev/docs/api/ui.md`.
+
 ## Install
 
 ```bash

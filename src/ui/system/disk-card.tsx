@@ -35,7 +35,19 @@ function diskUsedPercent(disk: DiskTelemetry): number {
   return ratioPercent(disk.usedBytes, disk.totalBytes);
 }
 
-/** Storage telemetry card rendering per-mount capacity bars, read/write throughput, and IOPS badges. */
+/**
+ * Renders a storage telemetry card with per-mount capacity bars, read/write throughput, and IOPS badges.
+ *
+ * @example
+ * ```tsx
+ * import { DiskCard, createSystemTelemetry } from "@pelen/kit/ui";
+ *
+ * function Panel() {
+ *   const telemetry = createSystemTelemetry({ endpoint: "https://example.com/api/system" });
+ *   return <DiskCard telemetry={telemetry} />;
+ * }
+ * ```
+ */
 export function DiskCard(props: DiskCardProps): JSX.Element {
   const [local] = splitProps(props, ["telemetry", "snapshot", "title", "class"]);
   const snap = createMemo(() => local.snapshot ?? local.telemetry?.snapshot());

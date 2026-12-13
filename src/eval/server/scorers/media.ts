@@ -65,8 +65,39 @@ function summarizeChecks(
 }
 
 /**
- * Evaluates structured image technical metrics (URL safety, dimensions, aspect ratio,
- * and text overlay flags) without native media binaries.
+ * Technical media Eval Scorer (`image_technical`) that checks the first image artifact's URL safety, dimensions, aspect ratio and text overlay flag.
+ *
+ * @param ctx - Scorer context with the case, target output and spec.
+ * @returns A result scoring the share of configured checks that pass, with per-check details.
+ * @remarks Config: `minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `minAspectRatio`, `maxAspectRatio` and `forbidTextOverlay`. Reads metadata already on the artifact; no media binaries are decoded. A missing artifact or unsafe URL scores `0`.
+ * @example
+ * ```ts
+ * import type { EvalCase, EvalScorerSpec } from "@pelen/kit/eval";
+ * import { scoreImageTechnical } from "@pelen/kit/eval/server";
+ *
+ * declare const evalCase: EvalCase;
+ *
+ * const spec: EvalScorerSpec = {
+ *   id: "image-technical",
+ *   name: "Hero image specs",
+ *   kind: "image_technical",
+ *   weight: 1,
+ *   threshold: 1,
+ *   hardFail: true,
+ *   enabled: true,
+ *   config: { minWidth: 1024, minAspectRatio: 1.7, forbidTextOverlay: true },
+ * };
+ * const result = await scoreImageTechnical({
+ *   evalCase,
+ *   spec,
+ *   output: {
+ *     latencyMs: 3_200,
+ *     artifacts: [{ kind: "image", url: "https://example.com/hero.png", width: 1920, height: 1080 }],
+ *   },
+ *   signal: AbortSignal.timeout(5_000),
+ * });
+ * console.log(result.passed, result.reason);
+ * ```
  */
 export const scoreImageTechnical: EvalScorerFn = ({ output, spec }: EvalScorerContext) => {
   const start = performance.now();
@@ -196,8 +227,39 @@ export const scoreImageTechnical: EvalScorerFn = ({ output, spec }: EvalScorerCo
 };
 
 /**
- * Evaluates structured audio technical metrics (URL safety, LUFS loudness, true peak,
- * dead air, duration, and sample rate) without native media binaries.
+ * Technical media Eval Scorer (`audio_technical`) that checks the first audio artifact's URL safety, loudness, true peak, dead air, duration and sample rate.
+ *
+ * @param ctx - Scorer context with the case, target output and spec.
+ * @returns A result scoring the share of configured checks that pass, with per-check details.
+ * @remarks Config: `minLufs`, `maxLufs`, `maxTruePeakDbfs`, `maxDeadAirSec`, `minDurationSec`, `maxDurationSec` and `minSampleRateHz`. Reads metadata already on the artifact; no media binaries are decoded. A missing artifact or unsafe URL scores `0`.
+ * @example
+ * ```ts
+ * import type { EvalCase, EvalScorerSpec } from "@pelen/kit/eval";
+ * import { scoreAudioTechnical } from "@pelen/kit/eval/server";
+ *
+ * declare const evalCase: EvalCase;
+ *
+ * const spec: EvalScorerSpec = {
+ *   id: "audio-technical",
+ *   name: "Voice loudness",
+ *   kind: "audio_technical",
+ *   weight: 1,
+ *   threshold: 1,
+ *   hardFail: false,
+ *   enabled: true,
+ *   config: { minLufs: -16, maxLufs: -12, maxTruePeakDbfs: -1 },
+ * };
+ * const result = await scoreAudioTechnical({
+ *   evalCase,
+ *   spec,
+ *   output: {
+ *     latencyMs: 4_100,
+ *     artifacts: [{ kind: "audio", url: "https://example.com/voice.mp3", lufs: -14, truePeakDbfs: -1.5 }],
+ *   },
+ *   signal: AbortSignal.timeout(5_000),
+ * });
+ * console.log(result.passed, result.reason);
+ * ```
  */
 export const scoreAudioTechnical: EvalScorerFn = ({ output, spec }: EvalScorerContext) => {
   const start = performance.now();
@@ -330,8 +392,39 @@ export const scoreAudioTechnical: EvalScorerFn = ({ output, spec }: EvalScorerCo
 };
 
 /**
- * Evaluates structured video & transition technical metrics (URL safety, transition kind,
- * transition duration, frame rate, continuity hint, and boundary frames) without native binaries.
+ * Technical media Eval Scorer (`video_transition`) that checks video and transition artifacts for URL safety, transition kind, duration, frame rate, continuity and boundary frames.
+ *
+ * @param ctx - Scorer context with the case, target output and spec.
+ * @returns A result scoring the share of configured checks that pass, with per-check details.
+ * @remarks Config: `minDurationMs`, `maxDurationMs`, `minFps`, `allowedTransitionKinds`, `minContinuityScore` and `requireFrames`. Reads metadata already on the artifacts; no media binaries are decoded.
+ * @example
+ * ```ts
+ * import type { EvalCase, EvalScorerSpec } from "@pelen/kit/eval";
+ * import { scoreVideoTransition } from "@pelen/kit/eval/server";
+ *
+ * declare const evalCase: EvalCase;
+ *
+ * const spec: EvalScorerSpec = {
+ *   id: "video-transition",
+ *   name: "Crossfade timing",
+ *   kind: "video_transition",
+ *   weight: 1,
+ *   threshold: 1,
+ *   hardFail: false,
+ *   enabled: true,
+ *   config: { allowedTransitionKinds: ["crossfade"], maxDurationMs: 800 },
+ * };
+ * const result = await scoreVideoTransition({
+ *   evalCase,
+ *   spec,
+ *   output: {
+ *     latencyMs: 5_000,
+ *     artifacts: [{ kind: "transition", transitionKind: "crossfade", durationMs: 600 }],
+ *   },
+ *   signal: AbortSignal.timeout(5_000),
+ * });
+ * console.log(result.passed, result.reason);
+ * ```
  */
 export const scoreVideoTransition: EvalScorerFn = ({ output, spec }: EvalScorerContext) => {
   const start = performance.now();
@@ -510,11 +603,17 @@ export const scoreVideoTransition: EvalScorerFn = ({ output, spec }: EvalScorerC
   });
 };
 
+/**
+ * Eval Scorer kinds implemented by the technical media scorers in {@link MEDIA_TECHNICAL_SCORERS}.
+ */
 export type MediaTechnicalScorerKind = Extract<
   EvalScorerKind,
   "image_technical" | "audio_technical" | "video_transition"
 >;
 
+/**
+ * Built-in technical media Eval Scorer functions keyed by kind, as registered by {@link createDefaultScorerRegistry}.
+ */
 export const MEDIA_TECHNICAL_SCORERS: Readonly<Record<MediaTechnicalScorerKind, EvalScorerFn>> = {
   image_technical: scoreImageTechnical,
   audio_technical: scoreAudioTechnical,

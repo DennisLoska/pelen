@@ -56,7 +56,7 @@ export interface SequenceGroup {
   tone?: SequenceTone;
   /** Enables collapsing/expanding the group. @default false */
   collapsible?: boolean;
-  /** Initial collapsed state when {@link collapsible} is `true`. @default false */
+  /** Initial collapsed state when {@link SequenceGroup.collapsible} is `true`. @default false */
   defaultCollapsed?: boolean;
   /** Steps belonging to this group. */
   steps: readonly SequenceStep[];
@@ -80,8 +80,8 @@ export interface SequenceSnapshot {
   durationMs?: number;
   /** Optional explicit progress percentage in `[0, 100]`. */
   progress?: number;
-  /** Flat ordered steps (used when {@link groups} is omitted). */
+  /** Flat ordered steps (used when {@link SequenceSnapshot.groups} is omitted). */
   steps?: readonly SequenceStep[];
-  /** Grouped stage sections (takes precedence over flat {@link steps} when provided). */
+  /** Grouped stage sections (takes precedence over flat {@link SequenceSnapshot.steps} when provided). */
   groups?: readonly SequenceGroup[];
 }

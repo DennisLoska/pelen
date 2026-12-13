@@ -26,14 +26,38 @@ const DEFAULT_BASE_PATH = "/api/eval";
 const DEFAULT_MAX_BODY_BYTES = 2_097_152;
 const DEFAULT_HEARTBEAT_MS = 15_000;
 
+/**
+ * Fetch-standard Eval Handler that serves every Eval Client endpoint, created by {@link createEvalHandler}.
+ */
 export type EvalHandler = (req: Request) => Promise<Response>;
 
+/**
+ * Options for {@link createEvalHandler}.
+ */
 export interface CreateEvalHandlerOptions {
+  /** Eval Engine that serves every request. */
   engine: EvalEngine;
+  /**
+   * URL path prefix the routes are mounted under; `""` or `"/"` mounts them at the root.
+   *
+   * @default "/api/eval"
+   */
   basePath?: string;
+  /** Called before each request to allow or reject it; every request is allowed when omitted. */
   authorize?: EvalAuthorizeFn;
+  /**
+   * Maximum request body size in bytes, enforced before parsing.
+   *
+   * @default 2_097_152
+   */
   maxBodyBytes?: number;
+  /**
+   * Interval in milliseconds between SSE `: keepalive` comment frames on run streams; `0` disables them.
+   *
+   * @default 15_000
+   */
   heartbeatMs?: number;
+  /** Called with unexpected (non-{@link EvalEngineError}) errors before they are masked. */
   onError?: (err: unknown) => void;
 }
 
@@ -188,9 +212,31 @@ function parseCaseFilter(searchParams: URLSearchParams): EvalCaseListFilter | un
 }
 
 /**
- * Creates a Fetch-standard HTTP/SSE handler implementing every `pelen/eval` endpoint,
- * enforcing authorization, pre-parse body byte limits, `cache-control: no-store` on JSON,
- * Eval Protocol v1 SSE headers, and sanitized error responses.
+ * Creates a Fetch-standard Eval Handler that exposes an Eval Engine as the REST and SSE API used by `createEvalClient`.
+ *
+ * @param options - Eval Engine, base path, authorization hook, body size limit, heartbeat interval and error callback.
+ * @returns An {@link EvalHandler} for any runtime that speaks `Request`/`Response`.
+ * @remarks Routes under `basePath`: `/datasets` (with `/cases`, `/import.jsonl`, `/export.jsonl`, `/ingest/:adapterId` and `/baseline`), `/scorers` (with `/preview`), `/targets`, `/runs` (with `/cancel`, `/stream`, `/reviews` and `/concordance`) and `/compare`. JSON responses use `cache-control: no-store`; errors are `{ error: { code, message, retryable } }` built by {@link sanitizeEvalError}, so internal errors never leak. Run streams follow the Eval Protocol like {@link createEvalSSEHandler}. Request bodies are decoded with `TextDecoder`.
+ * @example
+ * ```ts
+ * import { createEvalEngine, createEvalHandler } from "@pelen/kit/eval/server";
+ * import { fileEvalStore } from "@pelen/kit/eval/fs";
+ *
+ * const engine = createEvalEngine({ store: fileEvalStore({ dir: "./data/evals" }) });
+ * const handleEval = createEvalHandler({
+ *   engine,
+ *   basePath: "/api/eval",
+ *   maxBodyBytes: 5_000_000,
+ *   authorize: (req) => req.headers.get("authorization") === `Bearer ${process.env.EVAL_TOKEN}`,
+ * });
+ *
+ * export default {
+ *   fetch: (req: Request) =>
+ *     new URL(req.url).pathname.startsWith("/api/eval")
+ *       ? handleEval(req)
+ *       : new Response("Not found", { status: 404 }),
+ * };
+ * ```
  */
 export function createEvalHandler(options: CreateEvalHandlerOptions): EvalHandler {
   const { engine } = options;

@@ -2,11 +2,15 @@
 // Generates the docs site data from the built package and repo content:
 //   site/generated/api.json                      props tables for every `@pelen/kit/ui` *Props interface
 //   site/generated/docs/components/<slug>.md     raw Markdown per component page
+//   site/generated/docs/api/<slug>.md, index.md  API Reference pages from the API Model (#83)
+//   site/generated/api-reference.json            API Reference page index (no Markdown) for the SPA
 //   site/generated/llms.txt, llms-full.txt       LLM-friendly index and full dump
 // Run after `npm run build` (skills come from the built `@pelen/kit/skills` Entry Point).
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { loadApiModel } from "./lib/api-model.mjs";
+import { apiReferencePages, renderApiIndexMarkdown } from "./lib/api-reference.mjs";
 import {
   buildLlmsFull,
   buildLlmsTxt,
@@ -115,8 +119,20 @@ export async function generateSiteArtifacts({ baseUrl = DEFAULT_SITE_URL, loadSk
   const files = new Map();
   files.set("api.json", `${JSON.stringify(api, null, 2)}\n`);
   for (const component of components) files.set(`docs/components/${component.slug}.md`, renderComponentMarkdown(component, api));
-  files.set("llms.txt", buildLlmsTxt({ baseUrl, docs, components, skills }));
-  files.set("llms-full.txt", buildLlmsFull({ docs, components, api, skills }));
+  const model = loadApiModel({ packageRoot: repoRoot });
+  const apiPages = apiReferencePages(model);
+  for (const page of apiPages) if (!page.aliasOf) files.set(`docs/api/${page.slug}.md`, page.markdown);
+  files.set("docs/api/index.md", renderApiIndexMarkdown(model));
+  files.set(
+    "api-reference.json",
+    `${JSON.stringify(
+      apiPages.map(({ slug, specifier, title, summary, aliasOf }) => ({ slug, specifier, title, summary, aliasOf })),
+      null,
+      2,
+    )}\n`,
+  );
+  files.set("llms.txt", buildLlmsTxt({ baseUrl, docs, components, skills, apiReference: apiPages }));
+  files.set("llms-full.txt", buildLlmsFull({ docs, components, api, skills, apiReference: apiPages }));
   return files;
 }
 
@@ -144,8 +160,9 @@ export async function main() {
 
   const propsCount = Object.keys(JSON.parse(/** @type {string} */ (files.get("api.json")))).length;
   const componentPages = [...files.keys()].filter((key) => key.startsWith("docs/components/")).length;
+  const apiPages = [...files.keys()].filter((key) => key.startsWith("docs/api/") && key !== "docs/api/index.md").length;
   console.log(
-    `extract-api: ${propsCount} props interfaces, ${componentPages} component pages, ${readDocs().length} docs, ${(await readSkills()).length} skills -> site/generated/`,
+    `extract-api: ${propsCount} props interfaces, ${componentPages} component pages, ${readDocs().length} docs, ${(await readSkills()).length} skills, ${apiPages} API reference pages -> site/generated/`,
   );
 }
 

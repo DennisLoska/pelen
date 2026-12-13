@@ -33,6 +33,7 @@ export type ScriptOutcomeKind =
 export interface ScriptOutcome {
   /** Builder that produced the outcome. */
   readonly kind: ScriptOutcomeKind;
+  /** Type-only brand identifying outcomes created by the Testing Kit builders. */
   readonly [outcomeBrand]: true;
 }
 
@@ -40,7 +41,10 @@ export interface ScriptOutcome {
 export interface ReplyOptions {
   /** Token usage on the Completion and the stream `finish` event. @default undefined */
   readonly usage?: Usage;
-  /** Finish reason. @default "stop" ("tool_calls" when the reply carries tool calls) */
+  /**
+   * Finish reason reported by the Completion and the final stream event.
+   * @default undefined — `"tool_calls"` for `reply.toolCalls` and streams containing tool calls, otherwise `"stop"`.
+   */
   readonly finishReason?: FinishReason;
   /** Reasoning text, streamed as one `reasoning-delta` before any other chunk. @default undefined */
   readonly reasoning?: string;
@@ -64,16 +68,27 @@ export interface ScriptedToolCall {
   readonly name: string;
   /** Tool arguments (string JSON or any JSON-serializable value). @default {} */
   readonly arguments?: unknown;
-  /** Tool call id. @default "call_<n>" (1-based position) */
+  /** Tool call id. @default undefined — generated as `call_1`, `call_2`, etc. in tool call order. */
   readonly id?: string;
 }
 
 /** A non-text chunk for `reply.stream`. */
-export type StreamChunk = { readonly reasoning: string } | { readonly toolCall: ScriptedToolCall };
+export type StreamChunk =
+  | {
+      /** Text emitted as one `reasoning-delta` event. */
+      readonly reasoning: string;
+    }
+  | {
+      /** Call emitted as one `tool-call` event. */
+      readonly toolCall: ScriptedToolCall;
+    };
 
 /** Options for `fail.rateLimited`. */
 export interface RateLimitedOptions {
-  /** Retry-After hint in milliseconds; becomes the cooldown duration. @default undefined (policy default cooldown) */
+  /**
+   * Retry-After hint in milliseconds, capped by `maxCooldownMs` when the Router applies a Cooldown.
+   * @default undefined — the Router uses its policy's `defaultCooldownMs`.
+   */
   readonly retryAfterMs?: number;
   /** HTTP status on the error. @default 429 */
   readonly status?: number;
@@ -81,7 +96,10 @@ export interface RateLimitedOptions {
 
 /** Options for status-carrying `fail.*` builders. */
 export interface FailStatusOptions {
-  /** HTTP status on the error. Defaults: `unavailable` 503, `auth` 401, `policy` 400. */
+  /**
+   * HTTP status on the error.
+   * @default undefined — `fail.unavailable` uses 503, `fail.auth` uses 401 and `fail.policy` uses 400.
+   */
   readonly status?: number;
 }
 
@@ -226,7 +244,7 @@ export interface ReplyBuilders {
    * @param text - Assistant text.
    * @param options - Usage, finish reason, reasoning and chunk size.
    * @returns A reply outcome.
-   * @throws {RangeError} When `chunkSize` is not a positive integer or `Infinity`.
+   * @remarks Throws a `TypeError` for non-string text or a `RangeError` when `chunkSize` is neither a positive integer nor `Infinity`.
    */
   text(text: string, options?: TextReplyOptions): ScriptOutcome;
   /**
@@ -235,7 +253,7 @@ export interface ReplyBuilders {
    * @param chunks - Ordered chunks.
    * @param options - Usage, finish reason and leading reasoning.
    * @returns A reply outcome.
-   * @throws {TypeError} When a tool call has no name or non-serializable arguments.
+   * @remarks Throws a `TypeError` when a tool call has no name or non-serializable arguments.
    */
   stream(chunks: readonly (string | StreamChunk)[], options?: ReplyOptions): ScriptOutcome;
   /**
@@ -243,7 +261,7 @@ export interface ReplyBuilders {
    * @param calls - Tool calls in order.
    * @param options - Optional leading text, usage, finish reason and reasoning.
    * @returns A reply outcome.
-   * @throws {TypeError} When a tool call has no name or non-serializable arguments.
+   * @remarks Throws a `TypeError` when a tool call has no name or non-serializable arguments.
    */
   toolCalls(calls: readonly ScriptedToolCall[], options?: ToolCallsReplyOptions): ScriptOutcome;
   /**
@@ -251,7 +269,7 @@ export interface ReplyBuilders {
    * @param value - JSON-serializable value.
    * @param options - Usage, finish reason and reasoning.
    * @returns A reply outcome.
-   * @throws {TypeError} When `value` is not JSON-serializable.
+   * @remarks Throws a `TypeError` when `value` is not JSON-serializable.
    */
   object(value: unknown, options?: ReplyOptions): ScriptOutcome;
   /**
@@ -269,14 +287,14 @@ export interface FailBuilders {
    * `PelenError("rate_limited")`; falls back and sets a cooldown of `retryAfterMs` (else the policy default).
    * @param options - Retry-After hint and status.
    * @returns A failure outcome.
-   * @throws {RangeError} When `retryAfterMs` is negative or not finite, or `status` is not an integer.
+   * @remarks Throws a `RangeError` when `retryAfterMs` is negative or not finite, or `status` is not an integer.
    */
   rateLimited(options?: RateLimitedOptions): ScriptOutcome;
   /**
    * `PelenError("provider_unavailable")` (status 503 by default); falls back and cools down.
    * @param options - Status.
    * @returns A failure outcome.
-   * @throws {RangeError} When `status` is not an integer.
+   * @remarks Throws a `RangeError` when `status` is not an integer.
    */
   unavailable(options?: FailStatusOptions): ScriptOutcome;
   /**
@@ -288,14 +306,14 @@ export interface FailBuilders {
    * `PelenError("auth")` (status 401 by default); never falls back under the default policy.
    * @param options - Status.
    * @returns A failure outcome.
-   * @throws {RangeError} When `status` is not an integer.
+   * @remarks Throws a `RangeError` when `status` is not an integer.
    */
   auth(options?: FailStatusOptions): ScriptOutcome;
   /**
    * `PelenError("policy")` (status 400 by default); never falls back under the default policy.
    * @param options - Status.
    * @returns A failure outcome.
-   * @throws {RangeError} When `status` is not an integer.
+   * @remarks Throws a `RangeError` when `status` is not an integer.
    */
   policy(options?: FailStatusOptions): ScriptOutcome;
   /**
@@ -306,11 +324,12 @@ export interface FailBuilders {
   /**
    * A Stream Cut. With partial text the stream emits `start` + `text-delta`s and is committed, so the
    * Router records the failure (cooldown when the code is in `cooldownOn`) and rethrows without
-   * fallback. With `[]` it fails before any event and falls back. `complete()` throws the code directly.
+   * fallback. With `[]` it fails before any event, allowing Fallback if the policy permits it.
+   * The Transport's `complete()` rejects with a `PelenError` carrying the code.
    * @param partial - Text chunk(s) emitted before the cut. @default "partial"
    * @param options - Error code.
    * @returns A failure outcome.
-   * @throws {TypeError} When `options.code` is not an `ErrorCode`.
+   * @remarks Throws a `TypeError` when `options.code` is not an `ErrorCode`.
    */
   streamCut(partial?: string | readonly string[], options?: StreamCutOptions): ScriptOutcome;
   /**
@@ -432,8 +451,9 @@ const failBuilders: FailBuilders = {
 export const reply: ReplyBuilders = Object.freeze(replyBuilders);
 
 /**
- * Failure Script Outcomes. Each throws a real `PelenError` so the Router's classified fallback,
- * cooldown and retry policy runs for real.
+ * Failure Script Outcomes for exercising Fallback, Cooldown and Retry policies.
+ * The classified failures throw a `PelenError`. Use `fail.error` to throw an arbitrary value
+ * or `fail.hang` to wait for the attempt signal to abort.
  *
  * @example
  * ```ts

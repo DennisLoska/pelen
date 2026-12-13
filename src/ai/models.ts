@@ -53,23 +53,50 @@ export interface OpenAIKnownModels {
   readonly "gpt-6-astra": KnownModelEntry<"current">;
   /** GPT-6 Luna, the small and fast model. */
   readonly "gpt-6-luna": KnownModelEntry<"current">;
-  /** @deprecated Use `gpt-6.2-sol`. */
+  /**
+   * GPT-4o lifecycle metadata.
+   * @deprecated Use `gpt-6.2-sol`.
+   */
   readonly "gpt-4o": KnownModelEntry<"deprecated">;
-  /** @deprecated Use `gpt-6.2-sol`. */
+  /**
+   * GPT-4.1 lifecycle metadata.
+   * @deprecated Use `gpt-6.2-sol`.
+   */
   readonly "gpt-4.1": KnownModelEntry<"deprecated">;
-  /** @deprecated Use `gpt-6.2-sol`. */
+  /**
+   * GPT-5 lifecycle metadata.
+   * @deprecated Use `gpt-6.2-sol`.
+   */
   readonly "gpt-5": KnownModelEntry<"deprecated">;
-  /** @deprecated Use `gpt-6-luna`. */
+  /**
+   * GPT-4o mini lifecycle metadata.
+   * @deprecated Use `gpt-6-luna`.
+   */
   readonly "gpt-4o-mini": KnownModelEntry<"deprecated">;
-  /** @deprecated Use `gpt-6-luna`. */
+  /**
+   * GPT-4.1 mini lifecycle metadata.
+   * @deprecated Use `gpt-6-luna`.
+   */
   readonly "gpt-4.1-mini": KnownModelEntry<"deprecated">;
-  /** @deprecated Use `gpt-6-luna`. */
+  /**
+   * GPT-4.1 nano lifecycle metadata.
+   * @deprecated Use `gpt-6-luna`.
+   */
   readonly "gpt-4.1-nano": KnownModelEntry<"deprecated">;
-  /** @deprecated Use `gpt-6-luna`. */
+  /**
+   * o3-mini lifecycle metadata.
+   * @deprecated Use `gpt-6-luna`.
+   */
   readonly "o3-mini": KnownModelEntry<"deprecated">;
-  /** @deprecated Use `gpt-6-luna`. */
+  /**
+   * o4-mini lifecycle metadata.
+   * @deprecated Use `gpt-6-luna`.
+   */
   readonly "o4-mini": KnownModelEntry<"deprecated">;
-  /** @deprecated Use `gpt-6-luna`. */
+  /**
+   * GPT-5 mini lifecycle metadata.
+   * @deprecated Use `gpt-6-luna`.
+   */
   readonly "gpt-5-mini": KnownModelEntry<"deprecated">;
 }
 
@@ -107,29 +134,65 @@ export interface AnthropicKnownModels {
   readonly "claude-haiku-5-5": KnownModelEntry<"current">;
   /** Claude Haiku 4.5. */
   readonly "claude-haiku-4-5": KnownModelEntry<"current">;
-  /** @deprecated Use `claude-opus-5-5`. Retires 2027-01-22. */
+  /**
+   * Claude Opus 4.5 lifecycle metadata.
+   * @deprecated Use `claude-opus-5-5`. Retires 2027-01-22.
+   */
   readonly "claude-opus-4-5": KnownModelEntry<"deprecated">;
-  /** @deprecated Retired 2026-11-30. Use `claude-sonnet-5-5`. */
+  /**
+   * Claude Sonnet 4.5 lifecycle metadata.
+   * @deprecated Retired 2026-11-30. Use `claude-sonnet-5-5`.
+   */
   readonly "claude-sonnet-4-5": KnownModelEntry<"retired">;
-  /** @deprecated Retired. Use `claude-opus-5-5`. */
+  /**
+   * Claude Opus 4.1 lifecycle metadata.
+   * @deprecated Retired. Use `claude-opus-5-5`.
+   */
   readonly "claude-opus-4-1": KnownModelEntry<"retired">;
-  /** @deprecated Retired. Use `claude-opus-5-5`. */
+  /**
+   * Claude Opus 4 lifecycle metadata.
+   * @deprecated Retired. Use `claude-opus-5-5`.
+   */
   readonly "claude-opus-4-0": KnownModelEntry<"retired">;
-  /** @deprecated Retired. Use `claude-opus-5-5`. */
+  /**
+   * Claude Opus 4 lifecycle metadata.
+   * @deprecated Retired. Use `claude-opus-5-5`.
+   */
   readonly "claude-opus-4": KnownModelEntry<"retired">;
-  /** @deprecated Retired. Use `claude-opus-5-5`. */
+  /**
+   * Claude 3 Opus lifecycle metadata.
+   * @deprecated Retired. Use `claude-opus-5-5`.
+   */
   readonly "claude-3-opus": KnownModelEntry<"retired">;
-  /** @deprecated Retired. Use `claude-sonnet-5-5`. */
+  /**
+   * Claude Sonnet 4 lifecycle metadata.
+   * @deprecated Retired. Use `claude-sonnet-5-5`.
+   */
   readonly "claude-sonnet-4-0": KnownModelEntry<"retired">;
-  /** @deprecated Retired. Use `claude-sonnet-5-5`. */
+  /**
+   * Claude Sonnet 4 lifecycle metadata.
+   * @deprecated Retired. Use `claude-sonnet-5-5`.
+   */
   readonly "claude-sonnet-4": KnownModelEntry<"retired">;
-  /** @deprecated Retired. Use `claude-sonnet-5-5`. */
+  /**
+   * Claude 3.7 Sonnet lifecycle metadata.
+   * @deprecated Retired. Use `claude-sonnet-5-5`.
+   */
   readonly "claude-3-7-sonnet-latest": KnownModelEntry<"retired">;
-  /** @deprecated Retired. Use `claude-sonnet-5-5`. */
+  /**
+   * Claude 3.5 Sonnet lifecycle metadata.
+   * @deprecated Retired. Use `claude-sonnet-5-5`.
+   */
   readonly "claude-3-5-sonnet-latest": KnownModelEntry<"retired">;
-  /** @deprecated Retired. Use `claude-haiku-5-5`. */
+  /**
+   * Claude 3.5 Haiku lifecycle metadata.
+   * @deprecated Retired. Use `claude-haiku-5-5`.
+   */
   readonly "claude-3-5-haiku-latest": KnownModelEntry<"retired">;
-  /** @deprecated Retired. Use `claude-haiku-5-5`. */
+  /**
+   * Claude 3 Haiku lifecycle metadata.
+   * @deprecated Retired. Use `claude-haiku-5-5`.
+   */
   readonly "claude-3-haiku": KnownModelEntry<"retired">;
 }
 
@@ -163,9 +226,15 @@ export interface OpenCodeGoKnownModels {
   readonly "gpt-6-luna": KnownModelEntry<"current">;
   /** Claude Haiku 5.5 proxied through OpenCode Go. */
   readonly "claude-haiku-5-5": KnownModelEntry<"current">;
-  /** @deprecated Use `glm-5.4`. */
+  /**
+   * GLM 5 lifecycle metadata.
+   * @deprecated Use `glm-5.4`.
+   */
   readonly "glm-5": KnownModelEntry<"deprecated">;
-  /** @deprecated Use `glm-5.4`. */
+  /**
+   * GLM 5.2 lifecycle metadata.
+   * @deprecated Use `glm-5.4`.
+   */
   readonly "glm-5.2": KnownModelEntry<"deprecated">;
 }
 
@@ -342,7 +411,6 @@ const BY_KEY = new Map<string, KnownModel>(ALL.map((model) => [`${model.provider
  * @param provider - Provider kind, e.g. `"openai"`. Unknown providers return `undefined`.
  * @param id - Model ID, optionally prefixed with `"<provider>/"`.
  * @returns The entry with `provider` and `id`, or `undefined` when pelen does not know the ID.
- * @throws Never: unknown providers and IDs return `undefined`.
  * @example
  * ```ts
  * import { getKnownModel } from "@pelen/kit/ai";
@@ -362,7 +430,6 @@ export function getKnownModel(provider: string, id: string): KnownModel | undefi
  *
  * @param id - Model ID, optionally prefixed with a Known Model provider.
  * @returns Matching entries in provider order (`openai`, `anthropic`, `opencode-go`); empty when unknown.
- * @throws Never: an unknown ID returns an empty array.
  * @example
  * ```ts
  * import { findKnownModels } from "@pelen/kit/ai";
@@ -382,7 +449,6 @@ export function findKnownModels(id: string): readonly KnownModel[] {
  * @param provider - Provider kind.
  * @param id - Model ID to test.
  * @returns `true` when the ID is listed for `provider` with `lifecycle: "current"`; narrows `id`.
- * @throws Never: unknown providers and IDs return `false`.
  * @example
  * ```ts
  * import { isCurrentModelId } from "@pelen/kit/ai";
@@ -397,11 +463,9 @@ export function isCurrentModelId<P extends KnownModelProvider>(provider: P, id: 
 /**
  * Lists Known Models in table order, optionally filtered.
  *
- * @param filter - Optional filter; omit it (default `{}`) to list every Known Model.
- * @param filter.provider - Only this provider's table. Default: all providers.
- * @param filter.lifecycle - One lifecycle or a list of lifecycles. Default: every lifecycle.
- * @returns A frozen array of entries.
- * @throws Never: a filter that matches nothing returns an empty array.
+ * @param filter - Restrict results by Provider, by one or more lifecycle states, or both.
+ * Omit the filter to list every Known Model.
+ * @returns A frozen array of matches, empty if no entries match or the lifecycle list is empty.
  * @example
  * ```ts
  * import { listKnownModels } from "@pelen/kit/ai";
@@ -411,9 +475,9 @@ export function isCurrentModelId<P extends KnownModelProvider>(provider: P, id: 
  */
 export function listKnownModels(
   filter: {
-    /** Only this provider's table. @default undefined (all providers) */
+    /** Only this provider's table. @default undefined — all Providers. */
     provider?: KnownModelProvider;
-    /** One lifecycle or a list of lifecycles. @default undefined (every lifecycle) */
+    /** One lifecycle or a list of lifecycles. @default undefined — every lifecycle. */
     lifecycle?: ModelLifecycle | readonly ModelLifecycle[];
   } = {},
 ): readonly KnownModel[] {

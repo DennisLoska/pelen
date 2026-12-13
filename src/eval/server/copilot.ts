@@ -47,19 +47,59 @@ Your responsibilities:
 4. Diagnose failing Eval Runs by inspecting scorer reasons and sanitized output excerpts, and compare baseline vs. candidate runs to highlight regressions and improvements.
 5. Respect persistence boundaries: when allowPersist is disabled, present drafts clearly for human approval rather than assuming changes were saved.`;
 
+/**
+ * Options for {@link createEvalCopilotTools}.
+ */
 export interface CreateEvalCopilotToolsOptions {
+  /** Eval Engine the tools read from and write to. */
   engine: EvalEngine;
-  /** When `true` (default), `eval_upsert_cases` and `eval_upsert_scorer` persist changes to the engine store. Set to `false` for draft-only mode. */
+  /**
+   * Whether `eval_upsert_cases` and `eval_upsert_scorer` persist changes; `false` makes them return validated drafts only.
+   *
+   * @default true
+   */
   allowPersist?: boolean;
-  /** Maximum number of cases allowed per `eval_draft_cases` / `eval_upsert_cases` invocation. Default: `25`. */
+  /**
+   * Maximum number of cases per `eval_draft_cases` or `eval_upsert_cases` call; values below `1` fall back to the default.
+   *
+   * @default 25
+   */
   maxCasesPerCall?: number;
 }
 
+/**
+ * Options for {@link createEvalCopilotAgent}.
+ */
 export interface CreateEvalCopilotAgentOptions extends CreateEvalCopilotToolsOptions {
+  /**
+   * Agent name.
+   *
+   * @default "eval-copilot"
+   */
   name?: string;
+  /**
+   * Agent description shown in tooling.
+   *
+   * @default undefined — a built-in description of the curation assistant is used.
+   */
   description?: string;
+  /**
+   * System prompt that replaces the built-in Eval Copilot instructions.
+   *
+   * @default undefined — the built-in instructions (deterministic Hard Fail scorers first, drafts when persistence is off) are used.
+   */
   systemPrompt?: string;
+  /**
+   * Route or route selector the agent is pinned to.
+   *
+   * @default undefined — the Router's ladder picks the Route.
+   */
   route?: AgentRouteSelector;
+  /**
+   * Maximum Tool Loop rounds per request.
+   *
+   * @default 8
+   */
   maxToolSteps?: number;
 }
 
@@ -92,8 +132,18 @@ function fail(
 }
 
 /**
- * Redacts API keys, Bearer tokens, JWTs, and common credential assignments from text
- * before returning excerpts or diagnostics to an AI Copilot.
+ * Redacts API keys, Bearer tokens, JWTs and common credential assignments from text before it reaches an AI Copilot.
+ *
+ * @param text - Text that may contain secrets, such as a target output excerpt.
+ * @returns The text with Anthropic, OpenAI, GitHub and AWS keys, JWTs, Bearer tokens and `api_key=`-style values replaced by `[REDACTED]`.
+ * @remarks Pattern-based and best-effort: it never replaces keeping secrets out of datasets and outputs.
+ * @example
+ * ```ts
+ * import { redactEvalSecrets } from "@pelen/kit/eval/server";
+ *
+ * const safe = redactEvalSecrets("curl -H 'Authorization: Bearer abc.def.ghi.jkl'");
+ * // "curl -H 'Authorization: Bearer [REDACTED]'"
+ * ```
  */
 export function redactEvalSecrets(text: string): string {
   let sanitized = text;
@@ -186,8 +236,25 @@ const CASE_DRAFT_JSON_SCHEMA: JsonSchema = {
 };
 
 /**
- * Creates the 7 validated `pelen/ai` `DefinedTool`s for the Eval Copilot without depending
- * on `pelen/chat/server` or `zod`.
+ * Creates the seven validated Eval Copilot tools that let a chat agent inspect, draft and persist evaluation assets.
+ *
+ * @param options - Eval Engine, persistence switch and per-call case limit.
+ * @returns `eval_list_datasets`, `eval_list_cases`, `eval_draft_cases`, `eval_upsert_cases`, `eval_upsert_scorer`, `eval_inspect_run_failures` and `eval_compare_runs` as `DefinedTool`s.
+ * @remarks Inputs are validated with built-in Standard Schemas, so no schema library is needed. Run-failure excerpts are truncated and passed through {@link redactEvalSecrets}. With `allowPersist: false` the upsert tools only return validated drafts. Invalid tool arguments reject with a plain `Error` listing the validation issues, not an {@link EvalEngineError}. Tools reject with {@link EvalEngineError} code `not_found` for an unknown dataset or run, and `eval_draft_cases` and `eval_upsert_cases` reject with code `bad_request` when a call exceeds `maxCasesPerCall`; other Eval Engine errors pass through unchanged.
+ * @example
+ * ```ts
+ * import type { Router } from "@pelen/kit/ai";
+ * import { createChatHandler } from "@pelen/kit/chat/server";
+ * import { createEvalCopilotTools, createEvalEngine } from "@pelen/kit/eval/server";
+ *
+ * declare const router: Router;
+ *
+ * const engine = createEvalEngine();
+ * const handleChat = createChatHandler({
+ *   router,
+ *   tools: createEvalCopilotTools({ engine, allowPersist: false, maxCasesPerCall: 10 }),
+ * });
+ * ```
  */
 export function createEvalCopilotTools(
   options: CreateEvalCopilotToolsOptions,
@@ -608,8 +675,27 @@ export function createEvalCopilotTools(
 }
 
 /**
- * Creates a reusable `pelen/ai` `AgentDefinition` named `"eval-copilot"` pre-wired with
- * the 7 Eval Copilot tools and curation instructions.
+ * Creates the Eval Copilot: an `AgentDefinition` wired with the seven Eval Copilot tools and curation instructions.
+ *
+ * @param options - Eval Engine, tool options and agent overrides.
+ * @returns An `AgentDefinition` named `eval-copilot` by default, ready for a chat handler's `agent` option.
+ * @remarks See {@link createEvalCopilotTools} for the tools and persistence behavior.
+ * @example
+ * ```ts
+ * import type { Router } from "@pelen/kit/ai";
+ * import { createChatHandler } from "@pelen/kit/chat/server";
+ * import { createEvalCopilotAgent, createEvalEngine } from "@pelen/kit/eval/server";
+ *
+ * declare const router: Router;
+ *
+ * const engine = createEvalEngine();
+ * const agent = createEvalCopilotAgent({
+ *   engine,
+ *   route: { provider: "anthropic", model: "claude-opus-5-5" },
+ *   maxToolSteps: 12,
+ * });
+ * const handleChat = createChatHandler({ router, agent });
+ * ```
  */
 export function createEvalCopilotAgent(options: CreateEvalCopilotAgentOptions): AgentDefinition {
   const tools = createEvalCopilotTools(options);

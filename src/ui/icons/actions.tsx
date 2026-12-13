@@ -1,5 +1,6 @@
 import { createIcon } from "./factory.js";
 
+/** Geometric plus icon for adding and creating. */
 export const IconPlus = createIcon("IconPlus", () => (
   <>
     <line x1="12" y1="5" x2="12" y2="19" />
@@ -7,10 +8,12 @@ export const IconPlus = createIcon("IconPlus", () => (
   </>
 ));
 
+/** Geometric minus icon for removing and collapsing. */
 export const IconMinus = createIcon("IconMinus", () => (
   <line x1="5" y1="12" x2="19" y2="12" />
 ));
 
+/** Geometric cross icon for closing and dismissing. */
 export const IconX = createIcon("IconX", () => (
   <>
     <line x1="5.5" y1="5.5" x2="18.5" y2="18.5" />
@@ -18,6 +21,7 @@ export const IconX = createIcon("IconX", () => (
   </>
 ));
 
+/** Geometric overlapping-sheets icon for copying to the clipboard. */
 export const IconCopy = createIcon("IconCopy", () => (
   <>
     <rect x="8.5" y="8.5" width="12" height="12" rx="2" />
@@ -25,6 +29,7 @@ export const IconCopy = createIcon("IconCopy", () => (
   </>
 ));
 
+/** Geometric trash can icon for deleting. */
 export const IconTrash = createIcon("IconTrash", () => (
   <>
     <line x1="4" y1="6.5" x2="20" y2="6.5" />
@@ -35,6 +40,7 @@ export const IconTrash = createIcon("IconTrash", () => (
   </>
 ));
 
+/** Geometric download tray icon. */
 export const IconDownload = createIcon("IconDownload", () => (
   <>
     <line x1="12" y1="4" x2="12" y2="15" />
@@ -43,6 +49,7 @@ export const IconDownload = createIcon("IconDownload", () => (
   </>
 ));
 
+/** Geometric upload tray icon. */
 export const IconUpload = createIcon("IconUpload", () => (
   <>
     <line x1="12" y1="15" x2="12" y2="4" />
@@ -51,6 +58,7 @@ export const IconUpload = createIcon("IconUpload", () => (
   </>
 ));
 
+/** Geometric circular arrows icon for refreshing and retrying. */
 export const IconRefresh = createIcon("IconRefresh", () => (
   <>
     <path d="M19.5 8.5A8 8 0 0 0 5.5 6.75" />
@@ -60,6 +68,7 @@ export const IconRefresh = createIcon("IconRefresh", () => (
   </>
 ));
 
+/** Geometric magnifier icon for search. */
 export const IconSearch = createIcon("IconSearch", () => (
   <>
     <circle cx="10.75" cy="10.75" r="6.75" />
@@ -67,10 +76,12 @@ export const IconSearch = createIcon("IconSearch", () => (
   </>
 ));
 
+/** Geometric funnel icon for filtering. */
 export const IconFilter = createIcon("IconFilter", () => (
   <polygon points="3.5 5 20.5 5 14 12.5 14 19.5 10 17.5 10 12.5" />
 ));
 
+/** Geometric sliders icon for settings and tuning. */
 export const IconSliders = createIcon("IconSliders", () => (
   <>
     <line x1="4" y1="6.5" x2="8.5" y2="6.5" />
@@ -85,6 +96,7 @@ export const IconSliders = createIcon("IconSliders", () => (
   </>
 ));
 
+/** Geometric vertical ellipsis icon for overflow menus. */
 export const IconMoreVertical = createIcon("IconMoreVertical", () => (
   <>
     <circle cx="12" cy="5.5" r="1.25" />
@@ -93,6 +105,7 @@ export const IconMoreVertical = createIcon("IconMoreVertical", () => (
   </>
 ));
 
+/** Geometric dotted grip icon for drag handles. */
 export const IconGrip = createIcon("IconGrip", () => (
   <>
     <circle cx="9" cy="6" r="1.15" />

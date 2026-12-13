@@ -52,7 +52,33 @@ export interface MediaCardProps {
 
 const PREVIEW_WAVEFORM_BARS = 24;
 
-/** 4:3 asset preview card supporting image, video, and audio items with safe URL validation. */
+/**
+ * 4:3 asset preview card supporting image, video, and audio items with safe URL validation.
+ *
+ * @example
+ * ```tsx
+ * import { createSignal } from "solid-js";
+ * import { MediaCard } from "@pelen/kit/ui";
+ *
+ * export function RenderTile() {
+ *   const [selected, setSelected] = createSignal(false);
+ *   return (
+ *     <MediaCard
+ *       selectable
+ *       selected={selected()}
+ *       onSelectChange={setSelected}
+ *       item={{
+ *         id: "asset-1",
+ *         kind: "image",
+ *         url: "https://example.com/images/render-01.png",
+ *         title: "Studio still 01",
+ *         meta: { ratio: "4:3", format: "PNG" },
+ *       }}
+ *     />
+ *   );
+ * }
+ * ```
+ */
 export function MediaCard(props: MediaCardProps): JSX.Element {
   const resolvedActions = children(() => props.actions);
 

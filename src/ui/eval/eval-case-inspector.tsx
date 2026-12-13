@@ -173,7 +173,29 @@ function ScorerBreakdownRow(props: { scorer: EvalScorerResult }): JSX.Element {
   );
 }
 
-/** Detailed inspector panel displaying a case's input, target output, expected reference, scorer breakdown, and human review form. */
+/**
+ * Detailed inspector panel displaying an Eval Case's input, target output, expected reference, scorer breakdown, and Human Review form.
+ *
+ * @example
+ * ```tsx
+ * import type { EvalCase, EvalCaseResult, EvalClient } from "@pelen/kit/eval";
+ * import { EvalCaseInspector } from "@pelen/kit/ui";
+ *
+ * declare const client: EvalClient;
+ * declare const evalCase: EvalCase;
+ * declare const result: EvalCaseResult;
+ *
+ * const inspector = (
+ *   <EvalCaseInspector
+ *     evalCase={evalCase}
+ *     result={result}
+ *     onSubmitReview={async (input) => {
+ *       await client.submitReview(result.runId, input);
+ *     }}
+ *   />
+ * );
+ * ```
+ */
 export function EvalCaseInspector(props: EvalCaseInspectorProps): JSX.Element {
   const hasContent = createMemo(() => Boolean(props.evalCase || props.result));
   const resolvedCaseId = createMemo(() => props.result?.caseId ?? props.evalCase?.id);

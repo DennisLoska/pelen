@@ -28,7 +28,23 @@ export interface AlertProps extends JSX.HTMLAttributes<HTMLDivElement> {
   class?: string;
 }
 
-/** Inline callout for contextual feedback messages. */
+/**
+ * Inline callout for contextual feedback messages.
+ *
+ * @example
+ * ```tsx
+ * import { Alert, AlertDescription, AlertTitle } from "@pelen/kit/ui";
+ *
+ * export function CooldownNotice() {
+ *   return (
+ *     <Alert variant="warning">
+ *       <AlertTitle>Provider cooling down</AlertTitle>
+ *       <AlertDescription>Requests fall back to the next Route until the Cooldown ends.</AlertDescription>
+ *     </Alert>
+ *   );
+ * }
+ * ```
+ */
 export function Alert(props: AlertProps): JSX.Element {
   const [local, rest] = splitProps(props, ["variant", "class"]);
   return (
@@ -46,7 +62,23 @@ export interface AlertTitleProps extends JSX.HTMLAttributes<HTMLDivElement> {
   class?: string;
 }
 
-/** Emphasized first line of an {@link Alert}. */
+/**
+ * Emphasized first line of an {@link Alert}.
+ *
+ * @example
+ * ```tsx
+ * import { Alert, AlertDescription, AlertTitle } from "@pelen/kit/ui";
+ *
+ * export function CooldownNotice() {
+ *   return (
+ *     <Alert variant="warning">
+ *       <AlertTitle>Provider cooling down</AlertTitle>
+ *       <AlertDescription>Requests fall back to the next Route until the Cooldown ends.</AlertDescription>
+ *     </Alert>
+ *   );
+ * }
+ * ```
+ */
 export function AlertTitle(props: AlertTitleProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return <div class={cn("font-medium leading-none tracking-tight", local.class)} {...rest} />;
@@ -58,7 +90,23 @@ export interface AlertDescriptionProps extends JSX.HTMLAttributes<HTMLDivElement
   class?: string;
 }
 
-/** Supporting body text of an {@link Alert}. */
+/**
+ * Supporting body text of an {@link Alert}.
+ *
+ * @example
+ * ```tsx
+ * import { Alert, AlertDescription, AlertTitle } from "@pelen/kit/ui";
+ *
+ * export function CooldownNotice() {
+ *   return (
+ *     <Alert variant="warning">
+ *       <AlertTitle>Provider cooling down</AlertTitle>
+ *       <AlertDescription>Requests fall back to the next Route until the Cooldown ends.</AlertDescription>
+ *     </Alert>
+ *   );
+ * }
+ * ```
+ */
 export function AlertDescription(props: AlertDescriptionProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return <div class={cn("text-sm opacity-90 [&_p]:leading-relaxed", local.class)} {...rest} />;
