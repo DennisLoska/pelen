@@ -93,7 +93,7 @@ function isDemoFallbackPrompt(messages: readonly Message[]): boolean {
 function createMockTransport(): Transport {
   const throwIfPrimaryFallbackDemo = (req: TransportRequest): void => {
     if (req.route.provider === "mock" && isDemoFallbackPrompt(req.request.messages)) {
-      throw new PelenError("provider_unavailable", "Simulated primary outage for demo fallback.");
+      throw new PelenError("provider_unavailable", { hint: "Simulated primary outage for demo fallback." });
     }
   };
 
