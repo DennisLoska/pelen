@@ -4,7 +4,7 @@
 
 ## Entry Points
 
-The package has 18 Entry Points. The 15 web Entry Points work across supported runtimes. Three Host Entry Points require Node, Bun or Deno.
+The package has 18 Entry Points. The 15 web Entry Points use Web-standard APIs. They include `@pelen/kit/ui`, which runs in SolidJS browser apps. Three Host Entry Points require Node, Bun or Deno. See [Runtimes](https://pelen.dev/runtimes) for the checks that cover each entry.
 
 | Entry Point | Runs on | What you get |
 | --- | --- | --- |

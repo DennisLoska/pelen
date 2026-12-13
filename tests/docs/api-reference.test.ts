@@ -31,6 +31,23 @@ function renderEntry(packageName: string, slug: string) {
 }
 
 describe("API reference runtime support", () => {
+  it("keeps the built chat server summary consistent with the runtime guide", () => {
+    const root = new URL("../../", import.meta.url);
+    const model = loadApiModel({
+      packageRoot: fileURLToPath(root),
+      entries: [{
+        key: "./chat/server",
+        slug: "chat-server",
+        specifier: "@pelen/kit/chat/server",
+        typesFile: fileURLToPath(new URL("dist/chat/server/index.d.ts", root)),
+      }],
+    });
+    const markdown = renderApiReferenceMarkdown(model, "chat-server");
+    const summary = markdown.split("**Runtimes:**")[0]!;
+    expect(summary).toContain("createChatHandler");
+    expect(markdown).not.toMatch(/Node 18|edge runtimes/i);
+  });
+
   it("labels the SolidJS UI for browsers without server or edge claims", () => {
     const markdown = renderEntry("@pelen/kit", "ui");
     expect(markdown).toContain("**Runtimes:** Browser (SolidJS)\n\n> Generated");
