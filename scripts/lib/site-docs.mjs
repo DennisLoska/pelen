@@ -118,6 +118,7 @@ export function siteRoutes(components) {
   return [
     "/",
     "/getting-started",
+    "/server",
     "/runtimes",
     "/themes",
     "/icons",

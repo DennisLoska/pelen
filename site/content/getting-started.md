@@ -1,6 +1,85 @@
 # Getting started
 
-Install `@pelen/kit`, add the stylesheets, and render your first themed component in a few minutes.
+Start with a working chat app or mount the same API on an existing server.
+
+## Create an app
+
+Choose one command. The Scaffold CLI creates `my-app` and installs its dependencies.
+
+```bash
+npx @pelen/kit create my-app && cd my-app && npm run dev
+```
+
+```bash
+bunx --bun @pelen/kit create my-app && cd my-app && bun run dev
+```
+
+```bash
+deno run -A npm:@pelen/kit create my-app && cd my-app && deno task dev
+```
+
+Plain `bunx` honors the Node shebang. Use `--bun` to run the CLI with Bun, or append `--runtime bun` to select Bun for the generated start and test scripts.
+
+Open the URL Vite prints and send a message from the chat sidebar. The Starter App includes a SolidJS `AppShell`, a theme picker, Tailwind v4, a Hono server with chat, sessions and AI settings under `/api`, and a smoke test.
+
+With no keys, **Offline Mode** streams a canned reply that echoes your prompt. Check `GET /api/health` for `mode`. To switch to live chat, copy `.env.example` to `.env` and set one or more of `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and `OPENCODE_API_KEY`. Keep keys on the server and never prefix them with `VITE_`.
+
+## Mount on an existing server
+
+Install `@pelen/kit` and set `OPENAI_API_KEY` in your server environment. The Offline Mode fallback belongs to the Starter App. This handler uses the live provider.
+
+```ts
+import { openai, pelen as buildRouter } from "@pelen/kit/ai";
+import { aiSettingsFeature, chatFeature, createPelenServer } from "@pelen/kit/server";
+
+const router = buildRouter().use(openai({ defaultModel: "gpt-6-luna" })).build();
+export const pelen = createPelenServer({
+  router,
+  chat: chatFeature(),
+  settings: aiSettingsFeature(),
+});
+```
+
+Pass the original request, including the `/api` prefix, to the handler.
+
+| Host | Mount the handler |
+| --- | --- |
+| Bun | `Bun.serve({ fetch: pelen.fetch })` |
+| Deno | `Deno.serve(pelen.fetch)` |
+| Node 22+ | Import `serve` from `@hono/node-server` and call `serve({ fetch: pelen.fetch })`. |
+| Hono | `app.all("/api/*", (c) => pelen(c.req.raw))` |
+| SolidStart | In `src/routes/api/[...path].ts`, export a handler for each supported method (`GET`, `POST`, `PUT`, `DELETE`) that returns `pelen(event.request)`. |
+| Cloudflare Workers | Forward `request` to `pelen.fetch(request)`. Enable `nodejs_compat` for the AI router and omit `system`. Edge support for `eval` depends on [#87](https://github.com/DennisLoska/pelen/issues/87). |
+
+Both examples allow every caller by default. Before exposing the app, configure `authorize` and per-user settings storage as shown in [Server](server.md). Keep the Origin Guard enabled for cookie authentication.
+
+## Connect the SolidJS client
+
+Match the API Base to your server’s Base Path. Create controllers in a child component so they can read the Pelen API Context.
+
+```tsx
+import { AiSettingsPanel, ChatPanel, PelenApiProvider, createPelenChat } from "@pelen/kit/ui";
+
+function Assistant() {
+  const chat = createPelenChat();
+  return (
+    <>
+      <ChatPanel chat={chat} />
+      <AiSettingsPanel />
+    </>
+  );
+}
+
+export function Workspace() {
+  return (
+    <PelenApiProvider apiBase="/api">
+      <Assistant />
+    </PelenApiProvider>
+  );
+}
+```
+
+Chat streams from `/api/chat` and settings load from `/api/ai/settings`. For controlled `AiSettingsPanel` mode under `PelenApiProvider`, pass a defined `snapshot`. If the snapshot loads asynchronously, wait to render the panel until the data is ready.
 
 ## Install
 
@@ -112,7 +191,7 @@ export function App() {
 }
 ```
 
-## Server only (Node, Bun, Deno, Workers)
+## Low-level chat handler (Node, Bun, Deno, Workers)
 
 The router and chat server never import SolidJS and use only Web-standard APIs, so they work in any backend:
 

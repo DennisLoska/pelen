@@ -41,11 +41,14 @@ For `<EvalLab>` in SolidJS apps, also install the optional UI peers (`solid-js`,
 
 **Prompt-injection safety:** `llm_judge` and `judge_panel` wrap untrusted case inputs, target outputs, and expected references inside `<untrusted_input>`, `<untrusted_output>`, and `<untrusted_expected>` fences and neutralize embedded opening or closing tags via `escapeUntrustedTag`.
 
-### Server Wiring (`@pelen/kit/eval/server` + `@pelen/kit/rpc/server`)
+### Server Wiring
+
+Mount `evalFeature({ engine })` on the Pelen Server. The `chatRoute` Custom Route matches before `/eval/*`. Restrict both to trusted reviewers, especially when the copilot can persist changes.
 
 ```ts
 import { anthropic, openai, pelen } from "@pelen/kit/ai";
-import { createChatHandler } from "@pelen/kit/chat/server";
+import { createChatEngine } from "@pelen/kit/chat/server";
+import { chatRoute, createPelenServer, evalFeature } from "@pelen/kit/server";
 import {
   createDefaultScorerRegistry,
   createEvalCopilotAgent,
@@ -97,7 +100,17 @@ const engine = createEvalEngine({
   adapters: [adapter],
 });
 
-// Fetch-standard REST + SSE handler (/api/eval/*)
+const copilot = createEvalCopilotAgent({ engine, allowPersist: true });
+const copilotEngine = createChatEngine<string>({ router, agent: copilot });
+declare function verifyReviewer(req: Request): Promise<string | null>;
+
+export const server = createPelenServer<string>({
+  authorize: verifyReviewer,
+  eval: evalFeature<string>({ engine }),
+  routes: [chatRoute({ path: "/eval/copilot", engine: copilotEngine })],
+});
+
+// Standalone alternatives require their own access control.
 export const handleEval = createEvalHandler({ engine, basePath: "/api/eval" });
 
 // Optional typed tRPC v11 router
@@ -105,12 +118,6 @@ export const appRouter = createPelenRouter({
   eval: createEvalTrpcRouter({ engine }),
 });
 
-// AI Curation Copilot (7 DefinedTools: inspect, draft, upsert, diagnose, compare)
-const copilot = createEvalCopilotAgent({ engine, allowPersist: true });
-export const handleCopilotChat = createChatHandler({
-  router,
-  agent: copilot,
-});
 ```
 
 ### Browser Client, Stats & `<EvalLab>` (`@pelen/kit/eval` + `@pelen/kit/ui`)
@@ -123,7 +130,7 @@ import { sseTransport } from "@pelen/kit/chat";
 import { EvalLab } from "@pelen/kit/ui";
 
 export function EvalPage() {
-  const client = createEvalClient({ baseUrl: "/api/eval" });
+  const client = createEvalClient(); // defaults to "/api/eval"
 
   return (
     <EvalLab

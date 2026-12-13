@@ -45,12 +45,16 @@ Import the Tailwind v4 bridges in your app CSS:
 - AI Settings: `AiSettingsPanel` (accepts `endpoint`, `client` / `AiSettingsClient`, or static `snapshot`), `ModelPicker`, `ProviderStatusList`, `createAiSettings`.
 - Evaluation Lab (`@pelen/kit/eval` + `@pelen/kit/ui`): `createEvalLab` (reactive controller wrapping `EvalClient` from `createEvalClient` or `trpcEvalClient`) and `EvalLab` (5-tab workspace: Overview, Datasets, Scorers, Runs, Compare, plus optional embedded Eval Copilot sidebar via `copilotTransport`).
 
+### Pelen API Context
+
+Wrap the workspace in `<PelenApiProvider apiBase="/api">` and create controllers in a child component. They capture the API Base once. `usePelenApi()` reads the nearest provider or returns `undefined`. `pelenEndpoints(usePelenApi()?.apiBase)` gives the chat, sessions, AI settings, system snapshot and stream URLs and the eval root.
+
+Explicit transport, client, endpoint and `apiBase` options win over the provider. Without a target, `createPelenChat()` and `createAiSettings()` default to `/api`, while `createSystemTelemetry` and `AiSettingsPanel` stay idle. Under `PelenApiProvider`, controlled `AiSettingsPanel` mode needs a defined `snapshot`. Wait for data before rendering to avoid an automatic fetch.
+
 ### Full Composition Example
 
 ```tsx
 import { createSignal } from "solid-js";
-import { sseTransport } from "@pelen/kit/chat";
-import { sseSystemTelemetryClient } from "@pelen/kit/system";
 import {
   AiSettingsPanel,
   AppShell,
@@ -61,6 +65,7 @@ import {
   CpuCard,
   DataTable,
   ICON_CATALOG,
+  PelenApiProvider,
   SequenceCard,
   SystemStatusStrip,
   Toaster,
@@ -70,12 +75,14 @@ import {
 } from "@pelen/kit/ui";
 
 export function WorkspaceApp() {
+  return <PelenApiProvider apiBase="/api"><Workspace /></PelenApiProvider>;
+}
+
+function Workspace() {
   const [chatOpen, setChatOpen] = createSignal(false);
-  const chat = createPelenChat({ transport: sseTransport({ url: "/api/chat" }) });
+  const chat = createPelenChat();
   const voice = createVoiceRecorder({ onAudio: (blob) => console.log("audio", blob.size) });
-  const telemetry = createSystemTelemetry({
-    client: sseSystemTelemetryClient("/api/system/stream", { snapshotEndpoint: "/api/system" }),
-  });
+  const telemetry = createSystemTelemetry();
 
   return (
     <>
@@ -109,7 +116,7 @@ export function WorkspaceApp() {
             ],
           }}
         />
-        <AiSettingsPanel endpoint="/api/ai-settings" />
+        <AiSettingsPanel />
       </AppShell>
 
       <ChatLauncher open={chatOpen()} onOpen={() => setChatOpen(true)} />
@@ -141,7 +148,7 @@ export function WorkspaceApp() {
 - Hide `<ChatLauncher hidden={isFullChatRoute()} ... />` on dedicated full-page chat routes.
 - Pass your router's link component via `link` (`ShellLink`) on `<AppShell>` and `<ChatSidebar>` for client-side navigation.
 - Mount `<Toaster />` once near the root when calling `toast(...)`.
-- Adapt `createVoiceRecorder()` into a `ComposerVoice` object (`{ state: voice.state(), elapsedMs: voice.elapsedMs(), levels: voice.levels(), onToggle: () => void voice.toggle(), onCancel: () => voice.cancel() }`) for `<ChatComposer>` / `<ChatPanel>`'s `composer.voice` prop, and pass `client` (e.g. `trpcAiSettingsClient`) or `endpoint` to `<AiSettingsPanel>`.
+- Adapt `createVoiceRecorder()` into a `ComposerVoice` object (`{ state: voice.state(), elapsedMs: voice.elapsedMs(), levels: voice.levels(), onToggle: () => void voice.toggle(), onCancel: () => voice.cancel() }`) for `<ChatComposer>` / `<ChatPanel>`'s `composer.voice` prop.
 - Share one `createSystemTelemetry(...)` controller across `<SystemStatusStrip>`, `<CpuCard>`, `<GpuCard>`, `<RamCard>`, and `<DiskCard>` so the page holds a single SSE/tRPC stream.
 
 ## Anti-patterns

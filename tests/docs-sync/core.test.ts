@@ -159,6 +159,7 @@ describe("values", () => {
       .filter(([, value]) => value !== null && typeof value === "object" && "types" in value && typeof value.types === "string")
       .map(([key]) => key);
     expect(eps.ts.map((e) => e.key)).toEqual(typedKeys);
+    expect(typedKeys.length).toBeGreaterThanOrEqual(18);
     expect(eps.ts.map((e) => e.specifier)).toContain("@pelen/kit/testing");
     expect(eps.ts.map((e) => e.specifier)).toContain("@pelen/kit/server");
     expect(eps.css.map((e) => e.specifier)).toEqual([

@@ -9,7 +9,7 @@ description: Use when installing, scaffolding, or composing a full-stack TypeScr
 
 ## When to use
 
-Use this skill when adding `@pelen/kit` to a project, choosing which of the 17 Entry Points to import (14 Web-standard, 3 Host Entry Points), wiring Tailwind v4 styles, or verifying package boundaries between server and browser bundles.
+Use this skill when adding `@pelen/kit` to a project, choosing which of the 18 Entry Points to import (15 Web-standard, 3 Host Entry Points), wiring Tailwind v4 styles, or verifying package boundaries between server and browser bundles.
 
 Load the specialized skills when diving deep into one area:
 - `pelen-themes` — 18 built-in themes (3 core + 10 Omarchy + 5 editorial), Semantic Tokens, `--syn-*` syntax tokens, elevation/motion tokens, FOUC-free script, and theme runtime
@@ -20,6 +20,8 @@ Load the specialized skills when diving deep into one area:
 - `pelen-testing` — framework-free Testing Kit (`@pelen/kit/testing`: Scripted Providers with `reply.*`/`fail.*`, Test Clock, `createTestRouter`, `expectRoutes`, seam fakes, `runChatTurn`)
 
 ## Install
+
+To create a Starter App, run `npx @pelen/kit create my-app && cd my-app && npm run dev`. For Bun use `bunx --bun @pelen/kit create my-app` or append `--runtime bun` (plain `bunx` honors the Node shebang). For Deno use `deno run -A npm:@pelen/kit create my-app`. Without provider keys, Offline Mode streams a canned reply.
 
 Server-only or non-Solid apps only need `@pelen/kit` (`openai` is the sole runtime dependency; all UI and RPC packages are optional `peerDependencies`):
 
@@ -50,6 +52,7 @@ Every Entry Point is a strict public subpath export:
 | `@pelen/kit` / `@pelen/kit/ai` | Server (any Runtime) | Quota-aware LLM router (`pelen()`, providers, `memoryCooldownStore`, `UsageLedger`, `defineTool`, `defineAgent`, prompts, guardrails, `readEnv`, `credentialSource`) |
 | `@pelen/kit/ai/fs` | Host (Node / Bun / Deno) | `fileCooldownStore`, `loadPromptFile`, `loadPromptDir`, `openCodeAuthFile` |
 | `@pelen/kit/themes` | Browser / SSR / CSS | 18 themes (core, Omarchy, editorial), Semantic/Chart/Syntax/elevation/motion tokens, `initTheme`, `THEME_INLINE_SCRIPT` |
+| `@pelen/kit/server` | Server (Fetch standard) | `createPelenServer`, `chatFeature`, `aiSettingsFeature`, `systemFeature`, `evalFeature`, `chatRoute` |
 | `@pelen/kit/chat` | Isomorphic (Browser / Server) | Chat Protocol SSE framing (`MediaPart`), `tokenizeCode`, `safeMediaUrl`, `reduceChat`, `sseTransport`, `scriptedTransport` |
 | `@pelen/kit/chat/server` | Server (any Runtime) | `createChatEngine`, `createChatHandler`, `createChatSessionsHandler`, `createHonoChatRoute`, `createAiSettingsService`, `createAiSettingsHandler`, `memorySessionStore` |
 | `@pelen/kit/system` | Isomorphic (Browser / Server) | Hardware telemetry types (`SystemSnapshot`), formatters (`formatGib`, `formatBytesPerSec`), `createTelemetryHistory`, `sseSystemTelemetryClient` |
@@ -86,7 +89,7 @@ Minimal full-stack wiring:
 ```ts
 // server.ts
 import { anthropic, openai, pelen } from "@pelen/kit/ai";
-import { createChatHandler, memorySessionStore } from "@pelen/kit/chat/server";
+import { aiSettingsFeature, chatFeature, createPelenServer } from "@pelen/kit/server";
 
 const router = pelen()
   .use(openai({ defaultModel: "gpt-6-luna" }))
@@ -94,25 +97,31 @@ const router = pelen()
   .fallback("openai", "anthropic")
   .build();
 
-export const handleChat = createChatHandler({ router, store: memorySessionStore() });
+// Open for local development. Authenticate callers before deploying.
+export const server = createPelenServer({
+  router,
+  chat: chatFeature(),
+  settings: aiSettingsFeature(),
+});
 ```
+
+Mount `server.fetch` under `/api`. Add `authorize` and per-user settings storage for production. See [low-level handlers](https://pelen.dev/chat) for individual routes.
 
 ```tsx
 // app.tsx
-import { sseTransport } from "@pelen/kit/chat";
 import { createPelenChat, ChatPanel } from "@pelen/kit/ui";
 
 export function Assistant() {
-  const chat = createPelenChat({ transport: sseTransport({ url: "/api/chat" }) });
+  const chat = createPelenChat();
   return <ChatPanel chat={chat} title="Assistant" />;
 }
 ```
 
 ## Composition rules
 
-- Always import from public subpath specifiers (`@pelen/kit`, `@pelen/kit/ai`, `@pelen/kit/ai/fs`, `@pelen/kit/themes`, `@pelen/kit/chat`, `@pelen/kit/chat/server`, `@pelen/kit/system`, `@pelen/kit/system/server`, `@pelen/kit/system/native`, `@pelen/kit/eval`, `@pelen/kit/eval/server`, `@pelen/kit/eval/fs`, `@pelen/kit/rpc`, `@pelen/kit/rpc/server`, `@pelen/kit/ui`, `@pelen/kit/skills`, `@pelen/kit/testing`).
+- Always import from public subpath specifiers (`@pelen/kit`, `@pelen/kit/ai`, `@pelen/kit/ai/fs`, `@pelen/kit/themes`, `@pelen/kit/chat`, `@pelen/kit/server`, `@pelen/kit/chat/server`, `@pelen/kit/system`, `@pelen/kit/system/server`, `@pelen/kit/system/native`, `@pelen/kit/eval`, `@pelen/kit/eval/server`, `@pelen/kit/eval/fs`, `@pelen/kit/rpc`, `@pelen/kit/rpc/server`, `@pelen/kit/ui`, `@pelen/kit/skills`, `@pelen/kit/testing`).
 - Keep Host Entry Points (`@pelen/kit/ai/fs`, `@pelen/kit/eval/fs`, `@pelen/kit/system/native`) out of Cloudflare Workers / Vercel Edge bundles; pass Workers bindings with `pelen({ env, providers })`. On Bun, serve chat with `Bun.serve({ idleTimeout: 30, fetch })` (the 15 s heartbeat outlasts Bun's 10 s default). See https://pelen.dev/runtimes.
-- Keep server code on `@pelen/kit/ai`, `@pelen/kit/chat/server`, `@pelen/kit/system/server`, `@pelen/kit/eval/server`, and `@pelen/kit/rpc/server`; none pulls `solid-js` or `@kobalte/core`.
+- Keep server code on `@pelen/kit/ai`, `@pelen/kit/server`, `@pelen/kit/chat/server`, `@pelen/kit/system/server`, `@pelen/kit/eval/server`, and `@pelen/kit/rpc/server`; none pulls `solid-js` or `@kobalte/core`.
 - Keep `@trpc/*` and `zod` optional: non-RPC entrypoints never import them, and `@pelen/kit/rpc` client never imports `@trpc/server` at runtime.
 - Keep persistence behind `CooldownStore`, `UsageLedger`, `ChatSessionStore`, `SystemProbe`, `EvalStore`, and AI settings override callbacks so your database stays decoupled.
 - Load `THEME_INLINE_SCRIPT` in `<head>` and import `@pelen/kit/themes/tailwind.css` before `@pelen/kit/ui/tailwind.css`.
@@ -121,7 +130,7 @@ export function Assistant() {
 
 ## Anti-patterns
 
-- Importing `@pelen/kit/ai`, `@pelen/kit/chat/server`, `@pelen/kit/system/server`, `@pelen/kit/eval/server`, or `@pelen/kit/rpc/server` inside browser components.
+- Importing `@pelen/kit/ai`, `@pelen/kit/server`, `@pelen/kit/chat/server`, `@pelen/kit/system/server`, `@pelen/kit/eval/server`, or `@pelen/kit/rpc/server` inside browser components.
 - Importing a Host Entry Point (`@pelen/kit/ai/fs`, `@pelen/kit/eval/fs`, `@pelen/kit/system/native`) from edge or browser bundles.
 - Importing `fileCooldownStore`, prompt loaders or `fileEvalStore` from `@pelen/kit/ai` / `@pelen/kit/eval/server` (moved to Host Entry Points in 0.2).
 - Importing `@pelen/kit/ui` in server-only or React bundles that do not install SolidJS optional `peerDependencies`.

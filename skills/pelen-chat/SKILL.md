@@ -9,7 +9,7 @@ description: Use when implementing streaming SSE or tRPC chat endpoints, MediaPa
 
 ## When to use
 
-Use this skill when building `/api/chat`, `/api/chat/sessions`, `/api/ai-settings`, or `/api/trpc` endpoints, integrating Hono or Fetch servers, persisting histories behind `ChatSessionStore`, emitting rich `MediaPart` tool outputs, syntax-highlighting fenced code blocks, or driving server-free previews with `scriptedTransport`.
+Use this skill when building `/api/chat`, `/api/chat/sessions`, `/api/ai/settings`, or `/api/trpc` endpoints, integrating Hono or Fetch servers, persisting histories behind `ChatSessionStore`, emitting rich `MediaPart` tool outputs, syntax-highlighting fenced code blocks, or driving server-free previews with `scriptedTransport`.
 
 ## Install
 
@@ -69,7 +69,28 @@ for await (const event of streamChat({ message: { content: "Hi" } }, { transport
 }
 ```
 
-### Transport-Neutral Services & Server Handlers (`@pelen/kit/chat/server`)
+### Mount a Pelen Server
+
+```ts
+import { openai, pelen } from "@pelen/kit/ai";
+import { aiSettingsFeature, chatFeature, createPelenServer } from "@pelen/kit/server";
+
+const router = pelen().use(openai({ defaultModel: "gpt-6-luna" })).build();
+// Local development only
+export const server = createPelenServer({ router, chat: chatFeature(), settings: aiSettingsFeature() });
+```
+
+Mount `server.fetch` at `/api` with the prefix intact. `chatFeature` shares one engine with sessions unless you pass `sessions: false`. On the same Router, an explicit settings override pins chat unless `route` or `agent.route` is set. Otherwise the fallback ladder applies.
+
+Before deployment set `authorize` to verify each caller. Return `null` for 401 because `undefined` allows access. For object principals use `memorySessionStore({ principal: (ctx) => ctx.userId })` or another principal-scoped store. Provide `getOverride` and `setOverride` keyed by principal to avoid sharing the single-tenant default.
+
+### Origin Guard
+
+For unsafe methods the Pelen Server first allows exact `csrf.allowedOrigins` matches. With `Sec-Fetch-Site` present only `same-origin` and `none` pass. Otherwise a supplied `Origin` must match the request URL host and any `Host` header. Handle CORS and preflights in the host. Reserve `csrf: false` for token-only APIs.
+
+### Advanced: low-level handlers
+
+When mounting handlers directly, enforce CSRF protection yourself. Use `createChatSessionsHandler({ engine })` with the same Chat Engine as chat so deletion aborts an active turn. Pass `authorize` to each protected handler.
 
 `createChatEngine` and `createAiSettingsService` power both Fetch/Hono routes and `@pelen/kit/rpc/server`:
 
@@ -118,16 +139,9 @@ const authorize = async (req: Request): Promise<AuthPrincipal | null> => {
   return user ? { userId: user.id } : null;
 };
 
-export const handleChat = createChatHandler({
-  router,
-  store,
-  authorize,
-  tools: [lookupTool],
-  maxToolSteps: 6,
-  onError: (err, ctx) => console.error("chat error", ctx.userId, err),
-});
-export const honoChat = createHonoChatRoute({ router, store, authorize, tools: [lookupTool], maxToolSteps: 6 });
-export const handleSessions = createChatSessionsHandler({ store, authorize });
+export const handleChat = createChatHandler({ engine, authorize });
+export const honoChat = createHonoChatRoute({ engine, authorize });
+export const handleSessions = createChatSessionsHandler({ engine, authorize });
 
 // Local-dev only; persist overrides per authenticated principal in your DB in production.
 const devOverrides = new Map<string, { provider: string; model: string }>();

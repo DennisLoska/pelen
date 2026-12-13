@@ -745,7 +745,7 @@ _Considered_: Server composer, app server, pelen app, API gateway.
 
 ### Pelen Feature
 
-An opaque mountable unit created by a feature factory (`chatFeature`, `aiSettingsFeature`, `systemFeature`, `evalFeature`) that fills one keyed slot of a Pelen Server. Omitting the slot opts the feature out, and its code is never imported.
+An opaque mountable unit created by a feature factory (`chatFeature`, `aiSettingsFeature`, `systemFeature`, `evalFeature`) that fills one keyed slot of a Pelen Server. Omitting the slot leaves its routes unmounted.
 
 _Considered_: Plugin, module, server feature flag.
 
@@ -763,7 +763,7 @@ _Considered_: Base URL, API root, endpoint prefix.
 
 ### Endpoint Helpers
 
-The per-area client route table (`chatEndpoints`, `systemEndpoints`, `evalEndpoints`, and `pelenEndpoints` in `@pelen/kit/ui`) that maps an API Base to the concrete Pelen Server route paths. Drift-tested against the server route manifest.
+The `chatEndpoints`, `systemEndpoints` and `evalEndpoints` functions in the chat, system and eval client Entry Points map an API Base to Pelen Server routes. `pelenEndpoints` in `@pelen/kit/ui` combines all three.
 
 _Considered_: Route constants, URL builders, client routes.
 
@@ -775,7 +775,7 @@ _Considered_: API provider, client context, endpoint context.
 
 ### Origin Guard
 
-The built-in CSRF protection of a Pelen Server. For every unsafe method it checks `Sec-Fetch-Site`, then `Origin` against the request host and the `Host` header, plus exact-match `allowedOrigins`, and rejects cross-origin and `null` origins with 403.
+The built-in CSRF protection of a Pelen Server. For unsafe methods it first allows exact `csrf.allowedOrigins` matches, then decides by `Sec-Fetch-Site` when present. Otherwise it allows requests without `Origin` and checks any supplied `Origin` against the request URL host and the `Host` header when present. Rejections return 403.
 
 _Considered_: CSRF middleware, same-origin check, CORS (CORS is a different, host-owned concern).
 
@@ -793,7 +793,7 @@ _Considered_: Status endpoint, liveness probe, ping.
 
 ### Scaffold CLI
 
-The `pelen` binary shipped in `@pelen/kit` whose `create` command generates a Starter App (`npx @pelen/kit create my-app`, `bunx @pelen/kit create my-app`, `deno run -A npm:@pelen/kit create my-app`).
+The `pelen` binary shipped in `@pelen/kit` whose `create` command generates a Starter App (`npx @pelen/kit create my-app`, `bunx --bun @pelen/kit create my-app`, `deno run -A npm:@pelen/kit create my-app`).
 
 _Considered_: Generator, create-app, project template tool.
 

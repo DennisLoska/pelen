@@ -675,6 +675,11 @@ describe("release and documentation workflows", () => {
       "createHonoChatRoute(chatOptions)",
       "https://pelen.dev/runtimes",
       "CHANGELOG.md",
+      "@pelen/kit/server",
+      "createPelenServer",
+      "npx @pelen/kit create my-app",
+      "chatFeature",
+      "PelenApiProvider",
     ]);
     expect(readme).not.toContain("nodejs_compat");
     expect(readme).toContain(`${ENTRY_POINTS.length} TypeScript/ESM Entry Points`);

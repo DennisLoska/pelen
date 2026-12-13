@@ -11,6 +11,7 @@ The package has 17 Entry Points. The 14 web Entry Points work across supported r
 | `@pelen/kit` / `@pelen/kit/ai` | Any Runtime | Quota-aware LLM router, fallback ladders, `memoryCooldownStore`, Env Source / Credential Source resolution, `defineAgent`, `defineTool`, Markdown prompts, guardrails, and `UsageLedger`. Only runtime dependency: `openai`. |
 | `@pelen/kit/ai/fs` | Node, Bun, Deno (Host Entry Point) | `fileCooldownStore`, `loadPromptFile`, `loadPromptDir`, and the `openCodeAuthFile` Credential Source. |
 | `@pelen/kit/themes` | Anywhere | 18 built-in core + Omarchy + editorial themes with `--syn-*` syntax tokens, a Tailwind v4 bridge, and a FOUC-free theme runtime. Zero dependencies. |
+| `@pelen/kit/server` | Fetch runtimes | `createPelenServer` mounts chat, sessions, AI settings, telemetry, evaluations and Custom Routes behind one `authorize` callback. |
 | `@pelen/kit/chat` | Browser and server | Chat Protocol v1 (SSE), syntax tokenizer (`tokenizeCode`), media URL validation, pure `reduceChat` reducer, `sseTransport`, and `scriptedTransport`. |
 | `@pelen/kit/chat/server` | Any Runtime | `createChatEngine`, `createChatHandler`, `createAiSettingsService`, `createAiSettingsHandler`, `createSSEResponse`, and `memorySessionStore`. |
 | `@pelen/kit/system` / `@pelen/kit/system/server` | Browser and any Runtime | Live CPU, RAM, GPU, and disk telemetry snapshots, probe-driven coalescing sampler, and Fetch HTTP/SSE handlers. |
@@ -31,7 +32,8 @@ The package has 17 Entry Points. The 14 web Entry Points work across supported r
 
 ## Where to go next
 
-- [Getting started](getting-started.md): install and wire Tailwind v4 and the pre-paint script.
+- [Getting started](getting-started.md) covers the Starter App, installation and the pre-paint script.
+- [Server](server.md) covers routing, authentication, the Origin Guard and runtime adapters.
 - [Themes](themes.md): 18 palettes, semantic/chart/syntax tokens, and the theme runtime.
 - [Icons](icons.md): searchable gallery of all 68 geometric icons.
 - [AI router](ai.md): providers, fallback ladders, and cooldowns.

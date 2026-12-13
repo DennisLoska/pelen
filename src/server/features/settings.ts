@@ -29,6 +29,8 @@ interface AiSettingsFeatureCommonOptions {
   /**
    * The route AI Settings reports as the default when no Model Override is set. Never pinned on
    * chat turns: without an explicit Model Override chat keeps the Router's fallback ladder.
+   * The snapshot's `effective` route can therefore differ from the route chat uses. To pin
+   * `defaults` too, pass `route: async (ctx) => (await getOverride(ctx)) ?? defaults` to `chatFeature`.
    * @default undefined (the Router's own fallback ladder decides)
    */
   defaults?: AiModelOverride;
