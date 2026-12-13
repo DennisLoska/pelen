@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | `@pelen/kit/system` | Browser and server | `SystemSnapshot`, `SystemTelemetryClient`, `createTelemetryHistory`, `fetchSystemSnapshot`, `sseSystemTelemetryClient`, `formatPercent`, `formatGib`, `formatBytesPerSec`, `formatTempC`. |
 | `@pelen/kit/system/server` | Node, Bun, Deno | `createSystemSampler({ probe })`, `createSystemHandler`, `createSystemSSEHandler`. |
-| `@pelen/kit/system/native` | Node 22+, Bun, Deno | `createNativeSystemProbe`, `createNativeSystemSampler`. |
+| `@pelen/kit/system/native` | Node 22.13+, Bun, Deno | `createNativeSystemProbe`, `createNativeSystemSampler`. |
 
 ## Server setup
 

@@ -201,7 +201,7 @@ Use the `pelen` handler from the first example. Keep the Base Path intact.
 | --- | --- |
 | Bun | `Bun.serve({ idleTimeout: 30, fetch: pelen.fetch })`. Bun's 10-second default idle timeout expires before the 15-second chat heartbeat. |
 | Deno | `Deno.serve(pelen.fetch)` |
-| Node 22+ | Import `serve` from `@hono/node-server` and call `serve({ fetch: pelen.fetch })`. |
+| Node 22.13+ | Import `serve` from `@hono/node-server` and call `serve({ fetch: pelen.fetch })`. |
 | Hono | `app.all("/api/*", (c) => pelen(c.req.raw))` |
 | SolidStart | In `src/routes/api/[...path].ts`, export a handler for each supported method (`GET`, `POST`, `PUT`, `DELETE`) that returns `pelen(event.request)`. |
 | Cloudflare Workers | Forward `request` to `pelen.fetch(request)` and pass bindings with `buildRouter({ env, providers })`. Use Web Entry Points and a store that fits your deployment. See [local runtime test coverage](/runtimes#how-support-is-verified). |
