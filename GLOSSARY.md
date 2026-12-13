@@ -252,7 +252,7 @@ _Considered_: Wire format, stream schema.
 
 ### Chat Event
 
-One typed JSON payload transmitted over a Chat Protocol SSE stream (`session`, `status`, `delta`, `reasoning`, `tool_call`, `tool_result`, `media`, `done`, `aborted`, `error`).
+One typed JSON payload transmitted over a Chat Protocol SSE stream (`session`, `status`, `delta`, `reasoning`, `tool_call`, `tool_result`, `media`, `custom`, `done`, `aborted`, `error`).
 
 _Considered_: Frame, chunk.
 
@@ -465,6 +465,18 @@ _Considered_: Highlight token, code color token.
 A structured `UiMessagePart` (`type: "media"`) and matching `ChatEvent` representing a validated `image`, `video`, or `audio` item rendered inline in chat or inside `<ImageViewer>`.
 
 _Considered_: Asset part, attachment block, rich media chunk.
+
+### Custom Part
+
+A structured `UiMessagePart` (`type: "custom"`) and matching `ChatEvent` carrying bounded, prototype-safe JSON data under a namespaced application-defined kind. Within an assistant message, a later event with the same ID and kind replaces the data in its original position.
+
+_Considered_: Custom block, widget payload, card event.
+
+### Chat Renderer Registry
+
+An application-supplied map from Custom Part kinds or tool names to SolidJS renderers (`renderers`, `toolRenderers`, `renderMedia`) passed to chat UI surfaces, giving each renderer reactive part data and a context for sending chat messages or dispatching application actions.
+
+_Considered_: Component registry, renderer map, widget registry.
 
 ### Activity Indicator
 
