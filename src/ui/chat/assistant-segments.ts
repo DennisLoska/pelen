@@ -1,6 +1,7 @@
 import { createSignal } from "solid-js";
 import {
   safeMediaUrl,
+  type CustomPart,
   type MediaPart,
   type ReasoningPart,
   type TextPart,
@@ -15,11 +16,14 @@ export interface SafeImageMedia {
   meta?: Record<string, string | number>;
 }
 
+type GroupedImageMedia = SafeImageMedia & { readonly part: MediaPart };
+
 export type GroupedAssistantSegment =
   | { type: "text"; readonly part: TextPart }
   | { type: "reasoning"; readonly part: ReasoningPart }
   | { type: "tool"; readonly part: ToolPart }
-  | { type: "image-group"; readonly items: readonly SafeImageMedia[] }
+  | { readonly type: "custom"; readonly id: string; readonly part: CustomPart }
+  | { type: "image-group"; readonly items: readonly GroupedImageMedia[] }
   | { type: "video"; part: MediaPart; src: string; poster?: string }
   | { type: "audio"; part: MediaPart; src: string };
 
@@ -37,12 +41,18 @@ interface ToolSegmentInternals {
   setPart: (next: ToolPart) => void;
 }
 
+interface CustomSegmentInternals {
+  type: "custom";
+  anchor: CustomPart;
+  setPart: (next: CustomPart) => void;
+}
+
 interface ImageGroupInternals {
   type: "image-group";
   anchor: MediaPart;
-  itemsByPart: WeakMap<MediaPart, SafeImageMedia>;
-  lastItems: readonly SafeImageMedia[];
-  setItems: (next: readonly SafeImageMedia[]) => void;
+  itemsByPart: WeakMap<MediaPart, GroupedImageMedia>;
+  lastItems: readonly GroupedImageMedia[];
+  setItems: (next: readonly GroupedImageMedia[]) => void;
 }
 
 interface StaticMediaInternals {
@@ -54,13 +64,27 @@ type SegmentInternals =
   | StreamSegmentInternals<TextPart>
   | StreamSegmentInternals<ReasoningPart>
   | ToolSegmentInternals
+  | CustomSegmentInternals
   | ImageGroupInternals
   | StaticMediaInternals;
 
 const segmentInternals = new WeakMap<GroupedAssistantSegment, SegmentInternals>();
 
-function toSafeImageMedia(part: MediaPart, safeUrl: string): SafeImageMedia {
+function toSafeMediaPart(part: MediaPart, safeUrl: string): MediaPart {
+  const { poster, ...media } = part;
+  const safePoster = poster === undefined
+    ? null
+    : safeMediaUrl(poster, { allowBlob: true, allowDataImage: true });
   return {
+    ...media,
+    url: safeUrl,
+    ...(safePoster !== null ? { poster: safePoster } : {}),
+  };
+}
+
+function toSafeImageMedia(part: MediaPart, safeUrl: string): GroupedImageMedia {
+  return {
+    part: toSafeMediaPart(part, safeUrl),
     url: safeUrl,
     alt: part.alt ?? part.title ?? "",
     ...(part.title !== undefined ? { title: part.title } : {}),
@@ -89,9 +113,11 @@ export function groupAssistantParts(
   parts: readonly UiMessagePart[],
   showToolDetails: boolean,
   previous?: readonly GroupedAssistantSegment[],
+  hasToolRenderer?: (name: string) => boolean,
 ): GroupedAssistantSegment[] {
   const prevByPart = new Map<UiMessagePart, GroupedAssistantSegment>();
   const prevToolById = new Map<string, GroupedAssistantSegment>();
+  const prevCustomById = new Map<string, GroupedAssistantSegment>();
   const prevStreamBySlot = new Map<string, GroupedAssistantSegment>();
 
   if (previous) {
@@ -103,6 +129,8 @@ export function groupAssistantParts(
       prevByPart.set(meta.anchor, seg);
       if (meta.type === "tool") {
         prevToolById.set(meta.toolId, seg);
+      } else if (seg.type === "custom") {
+        prevCustomById.set(seg.id, seg);
       } else if (meta.type === "text" || meta.type === "reasoning") {
         prevStreamBySlot.set(`${meta.type}:${meta.partIndex}`, seg);
       }
@@ -153,13 +181,13 @@ export function groupAssistantParts(
       }
     }
 
-    const itemsByPart = new WeakMap<MediaPart, SafeImageMedia>();
+    const itemsByPart = new WeakMap<MediaPart, GroupedImageMedia>();
     const initialItems = entries.map(({ part, safeUrl }) => {
       const item = toSafeImageMedia(part, safeUrl);
       itemsByPart.set(part, item);
       return item;
     });
-    const [getItems, setItems] = createSignal<readonly SafeImageMedia[]>(initialItems);
+    const [getItems, setItems] = createSignal<readonly GroupedImageMedia[]>(initialItems);
     const seg: GroupedAssistantSegment = {
       type: "image-group",
       get items() {
@@ -224,12 +252,45 @@ export function groupAssistantParts(
 
   for (let partIndex = 0; partIndex < parts.length; partIndex += 1) {
     const part = parts[partIndex]!;
+    if (part.type === "custom") {
+      flushPendingImages();
+      const existing = claim(prevCustomById.get(part.id), "custom");
+      if (existing) {
+        const meta = segmentInternals.get(existing);
+        if (meta?.type === "custom") {
+          if (meta.anchor !== part) {
+            meta.anchor = part;
+            meta.setPart(part);
+          }
+          segments.push(existing);
+          continue;
+        }
+      }
+      const [current, setPart] = createSignal(part);
+      const reactivePart: CustomPart = {
+        type: "custom",
+        get id() {
+          return current().id;
+        },
+        get kind() {
+          return current().kind;
+        },
+        get data() {
+          return current().data;
+        },
+      };
+      const seg = { type: "custom", id: part.id, part: reactivePart } as const;
+      segmentInternals.set(seg, { type: "custom", anchor: part, setPart });
+      segments.push(seg);
+      continue;
+    }
+
     if (part.type === "tool") {
-      if (!showToolDetails) {
+      if (!showToolDetails && !hasToolRenderer?.(part.name)) {
         continue;
       }
       flushPendingImages();
-      const existing = claim(prevByPart.get(part) ?? prevToolById.get(part.id), "tool");
+      const existing = claim(prevToolById.get(part.id), "tool");
       if (existing) {
         const meta = segmentInternals.get(existing);
         if (meta && meta.type === "tool") {
@@ -241,13 +302,32 @@ export function groupAssistantParts(
           continue;
         }
       }
-      const [getPart, setPart] = createSignal(part);
-      const seg: GroupedAssistantSegment = {
+      const [current, setPart] = createSignal(part);
+      const reactivePart: ToolPart = {
         type: "tool",
-        get part() {
-          return getPart();
+        get id() {
+          return current().id;
+        },
+        get name() {
+          return current().name;
+        },
+        get args() {
+          return current().args;
+        },
+        get status() {
+          return current().status;
+        },
+        get summary() {
+          return current().summary;
+        },
+        get result() {
+          return current().result;
+        },
+        get activityLabel() {
+          return current().activityLabel;
         },
       };
+      const seg = { type: "tool", part: reactivePart } as const;
       segmentInternals.set(seg, { type: "tool", anchor: part, toolId: part.id, setPart });
       segments.push(seg);
       continue;
@@ -282,15 +362,12 @@ export function groupAssistantParts(
           segments.push(existing);
           continue;
         }
-        const safePoster =
-          part.poster !== undefined
-            ? safeMediaUrl(part.poster, { allowBlob: true, allowDataImage: true }) ?? undefined
-            : undefined;
+        const media = toSafeMediaPart(part, safeUrl);
         const seg: GroupedAssistantSegment = {
           type: "video",
-          part,
+          part: media,
           src: safeUrl,
-          ...(safePoster !== undefined ? { poster: safePoster } : {}),
+          ...(media.poster !== undefined ? { poster: media.poster } : {}),
         };
         segmentInternals.set(seg, { type: "video", anchor: part });
         segments.push(seg);
@@ -307,7 +384,11 @@ export function groupAssistantParts(
           segments.push(existing);
           continue;
         }
-        const seg: GroupedAssistantSegment = { type: "audio", part, src: safeUrl };
+        const seg: GroupedAssistantSegment = {
+          type: "audio",
+          part: toSafeMediaPart(part, safeUrl),
+          src: safeUrl,
+        };
         segmentInternals.set(seg, { type: "audio", anchor: part });
         segments.push(seg);
       }

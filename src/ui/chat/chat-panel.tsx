@@ -3,11 +3,12 @@ import { safeMediaUrl, type ChatAttachmentRef } from "../../chat/index.js";
 import { cn } from "../cn.js";
 import { ChatComposer, type ChatComposerProps } from "./chat-composer.js";
 import type { ChatMessageProps } from "./chat-message.js";
+import { ChatRendererScope, type ChatRendererProps } from "./chat-renderers.js";
 import { ChatThread } from "./chat-thread.js";
 import type { PelenChat } from "./create-pelen-chat.js";
 
 /** Props for {@link ChatPanel}. */
-export interface ChatPanelProps {
+export interface ChatPanelProps extends ChatRendererProps {
   /** Chat state and actions, typically from `createPelenChat`. */
   chat: PelenChat;
   /**
@@ -28,8 +29,8 @@ export interface ChatPanelProps {
   /** Props forwarded to the {@link ChatComposer}. */
   composer?: Omit<ChatComposerProps, "onSend" | "onStop" | "streaming">;
   /**
-   * Optional submit handler invoked instead of `chat.send` when the composer or a suggestion submits.
-   * Receives trimmed text and any ready attachment refs from `composer.attachments`.
+   * Optional submit handler invoked instead of `chat.send` for the composer, suggestions, and part renderers.
+   * Receives trimmed text. Composer and suggestion submissions also receive any ready attachment refs.
    */
   onSend?: (text: string, attachments?: ChatAttachmentRef[]) => void | Promise<void>;
   /** Custom message content renderer forwarded to each message. */
@@ -49,6 +50,19 @@ const VARIANT_CLASSES: Record<NonNullable<ChatPanelProps["variant"]>, string> = 
 /**
  * Complete chat surface wiring a {@link PelenChat} to a {@link ChatThread} and a
  * {@link ChatComposer}, with optional header, notice slot, empty state and suggestions.
+ * The thread inherits this panel's part renderers and routes text follow-ups through the panel.
+ *
+ * @param props - Chat controller, layout slots, and optional renderer and submit handlers.
+ * @returns A chat panel, page, or drawer surface.
+ *
+ * @example
+ * ```tsx
+ * import { ChatPanel, type PelenChat } from "@pelen/kit/ui";
+ *
+ * function Assistant(props: { chat: PelenChat }) {
+ *   return <ChatPanel chat={props.chat} renderers={{ "app.status": () => <span>Ready</span> }} />;
+ * }
+ * ```
  */
 export function ChatPanel(props: ChatPanelProps): JSX.Element {
   // Read `chat` once per change: an inline `chat={createPelenChat(...)}` compiles to a
@@ -138,45 +152,56 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
     }
   };
 
+  const sendFromRenderer = async (text: string): Promise<boolean> => {
+    const content = text.trim();
+    if (content.length === 0 || streaming()) return false;
+    const send = props.onSend;
+    if (send === undefined) await chat().send(content);
+    else await send(content);
+    return true;
+  };
   return (
-    <div class={cn(VARIANT_CLASSES[props.variant ?? "panel"], props.class)}>
-      <Show
-        when={header() != null}
-        fallback={
-          <Show when={title() != null}>
-            <div class="flex h-12 shrink-0 items-center border-b border-border px-4 text-sm font-semibold text-foreground">
-              {title()}
-            </div>
-          </Show>
-        }
-      >
-        {header()}
-      </Show>
-      {notice()}
-      <ChatThread
-        messages={chat().messages()}
-        streaming={streaming()}
-        onRetry={(id) => void chat().retry(id)}
-        {...(props.renderContent ? { renderContent: props.renderContent } : {})}
-        {...(props.showToolDetails !== undefined ? { showToolDetails: props.showToolDetails } : {})}
-        {...(activityLabel() !== undefined ? { activityLabel: activityLabel() } : {})}
-        emptyState={emptyContent()}
-      />
-      <Show when={!hasStreamingAssistant() ? statusLabel() : undefined}>
-        {(label) => (
-          <p role="status" class="shrink-0 px-4 pb-1 text-xs text-muted-foreground">
-            {label()}
-          </p>
-        )}
-      </Show>
-      <div class="shrink-0 p-3">
-        <ChatComposer
-          {...(props.composer ?? {})}
+    <ChatRendererScope options={props} send={sendFromRenderer}>
+      <div class={cn(VARIANT_CLASSES[props.variant ?? "panel"], props.class)}>
+        <Show
+          when={header() != null}
+          fallback={
+            <Show when={title() != null}>
+              <div class="flex h-12 shrink-0 items-center border-b border-border px-4 text-sm font-semibold text-foreground">
+                {title()}
+              </div>
+            </Show>
+          }
+        >
+          {header()}
+        </Show>
+        {notice()}
+        <ChatThread
+          messages={chat().messages()}
           streaming={streaming()}
-          onSend={handleSend}
-          onStop={() => chat().stop()}
+          onRetry={(id) => void chat().retry(id)}
+          sessionId={chat().sessionId() ?? undefined}
+          {...(props.renderContent ? { renderContent: props.renderContent } : {})}
+          {...(props.showToolDetails !== undefined ? { showToolDetails: props.showToolDetails } : {})}
+          {...(activityLabel() !== undefined ? { activityLabel: activityLabel() } : {})}
+          emptyState={emptyContent()}
         />
+        <Show when={!hasStreamingAssistant() ? statusLabel() : undefined}>
+          {(label) => (
+            <p role="status" class="shrink-0 px-4 pb-1 text-xs text-muted-foreground">
+              {label()}
+            </p>
+          )}
+        </Show>
+        <div class="shrink-0 p-3">
+          <ChatComposer
+            {...(props.composer ?? {})}
+            streaming={streaming()}
+            onSend={handleSend}
+            onStop={() => chat().stop()}
+          />
+        </div>
       </div>
-    </div>
+    </ChatRendererScope>
   );
 }

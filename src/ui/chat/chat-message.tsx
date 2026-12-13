@@ -1,4 +1,6 @@
-import { createMemo, createSignal, For, Match, onCleanup, Show, Switch, type JSX } from "solid-js";
+import {
+  createMemo, createSignal, ErrorBoundary, For, Match, onCleanup, Show, Switch, untrack, type JSX,
+} from "solid-js";
 import { messageText, type TextPart, type ToolPart, type UiMessage } from "../../chat/index.js";
 import { cn } from "../cn.js";
 import { IconAlert, IconCheck, IconCopy, IconRefresh } from "../icons.js";
@@ -12,13 +14,26 @@ import {
 } from "./assistant-segments.js";
 import { ChatActivityIndicator } from "./chat-activity-indicator.js";
 import { AssistantImageGallery, UserAttachmentList } from "./chat-media.js";
+import {
+  lookupRenderer,
+  UnsupportedChatCard,
+  useChatRendererOptions,
+  type ChatMediaSegment,
+  type ChatPartRenderer,
+  type ChatRenderContext,
+  type ChatRendererProps,
+} from "./chat-renderers.js";
 import { Markdown } from "./markdown.js";
 import { ToolCallPill } from "./tool-call-pill.js";
 
 /** Props for {@link ChatMessage}. */
-export interface ChatMessageProps {
+export interface ChatMessageProps extends ChatRendererProps {
   /** Chat message to render (user bubble or assistant turn with text, reasoning, media, and tool parts). */
   message: UiMessage;
+  /** Session ID passed to part renderers. @default undefined */
+  sessionId?: string;
+  /** Sends a text follow-up from a part renderer. Defaults to the enclosing scope's send handler. @default undefined */
+  onSend?: (text: string) => void | Promise<void>;
   /** Shows a "Retry" button on retryable errors and a regenerate action on completed turns; called with the message id. */
   onRetry?: (id: string) => void;
   /** Called with the message text after "Copy message" writes it to the clipboard. */
@@ -34,6 +49,33 @@ export interface ChatMessageProps {
 }
 
 const COPIED_RESET_MS = 1500;
+
+function RenderPart<Part>(props: {
+  part: Part;
+  context: ChatRenderContext;
+  renderer: ChatPartRenderer<Part> | undefined;
+  fallback: () => JSX.Element;
+  fallbackOnNull?: boolean;
+}): JSX.Element {
+  const renderErrorFallback = (error: unknown): JSX.Element => {
+    // Solid logs caught errors for fallbacks without an error parameter.
+    void error;
+    return props.fallback();
+  };
+  // Give the renderer the same untracked setup as a Solid component.
+  return (
+    <Show when={props.renderer} keyed fallback={props.fallback()}>
+      {(renderer) => (
+        <ErrorBoundary fallback={renderErrorFallback}>
+          {untrack(() => {
+            const output = renderer(props.part, props.context);
+            return props.fallbackOnNull ? output ?? props.fallback() : output;
+          })}
+        </ErrorBoundary>
+      )}
+    </Show>
+  );
+}
 
 function UserMessage(props: ChatMessageProps): JSX.Element {
   const text = (): string => messageText(props.message);
@@ -56,6 +98,31 @@ function UserMessage(props: ChatMessageProps): JSX.Element {
 }
 
 function AssistantMessage(props: ChatMessageProps): JSX.Element {
+  const options = useChatRendererOptions(props);
+  const context: ChatRenderContext = {
+    get sessionId() {
+      return props.sessionId;
+    },
+    get messageId() {
+      return props.message.id;
+    },
+    async send(text) {
+      const content = text.trim();
+      if (content.length === 0) return false;
+      const onSend = props.onSend;
+      if (onSend === undefined) {
+        return options.send?.(content) ?? false;
+      }
+      await onSend(content);
+      return true;
+    },
+    async act(action) {
+      const onAction = options.onAction;
+      if (onAction === undefined) return false;
+      await onAction(action, { sessionId: context.sessionId, messageId: context.messageId });
+      return true;
+    },
+  };
   const [copied, setCopied] = createSignal(false);
   const [viewerOpen, setViewerOpen] = createSignal(false);
   const [viewerImages, setViewerImages] = createSignal<readonly ImageViewerItem[]>([]);
@@ -70,15 +137,24 @@ function AssistantMessage(props: ChatMessageProps): JSX.Element {
 
   const text = (): string => messageText(props.message);
   const isStreaming = (): boolean => props.message.status === "streaming";
+  const hasToolRenderer = (name: string): boolean =>
+    lookupRenderer(options.toolRenderers, name) !== undefined;
   const toolParts = createMemo<readonly ToolPart[]>(() =>
-    props.message.parts.filter((part): part is ToolPart => part.type === "tool"),
+    props.message.parts.filter(
+      (part): part is ToolPart => part.type === "tool" && !hasToolRenderer(part.name),
+    ),
   );
   let prevMessageId: string | undefined;
+  let prevSessionId: string | undefined;
   const segments = createMemo<GroupedAssistantSegment[]>((prev) => {
     const currentId = props.message.id;
-    const reusable = prevMessageId === currentId ? prev : undefined;
+    const sessionId = props.sessionId;
+    const reusable = prevMessageId === currentId && prevSessionId === sessionId ? prev : undefined;
     prevMessageId = currentId;
-    return groupAssistantParts(props.message.parts, Boolean(props.showToolDetails), reusable);
+    prevSessionId = sessionId;
+    return groupAssistantParts(
+      props.message.parts, Boolean(props.showToolDetails), reusable, hasToolRenderer,
+    );
   });
 
   const openViewer = (images: readonly ImageViewerItem[], index: number): void => {
@@ -164,32 +240,81 @@ function AssistantMessage(props: ChatMessageProps): JSX.Element {
                 </details>
               )}
             </Match>
+            <Match when={segment.type === "custom" ? segment : undefined}>
+              {(seg) => (
+                <RenderPart
+                  part={seg().part}
+                  context={context}
+                  renderer={lookupRenderer(options.renderers, seg().part.kind)}
+                  fallback={() => <UnsupportedChatCard kind={seg().part.kind} />}
+                />
+              )}
+            </Match>
             <Match when={segment.type === "tool" ? segment : undefined}>
-              {(seg) => <ToolCallPill part={seg().part} />}
+              {(seg) => (
+                <RenderPart
+                  part={seg().part}
+                  context={context}
+                  renderer={lookupRenderer(options.toolRenderers, seg().part.name)}
+                  fallback={() => <ToolCallPill part={seg().part} />}
+                />
+              )}
             </Match>
             <Match when={segment.type === "image-group" ? segment : undefined}>
-              {(seg) => <AssistantImageGallery items={seg().items} onOpen={openViewer} />}
+              {(seg) => {
+                const media: ChatMediaSegment = {
+                  kind: "image",
+                  get items() {
+                    return seg().items.map((item) => item.part);
+                  },
+                };
+                return (
+                  <RenderPart
+                    part={media}
+                    context={context}
+                    renderer={options.renderMedia}
+                    fallback={() => <AssistantImageGallery items={seg().items} onOpen={openViewer} />}
+                    fallbackOnNull
+                  />
+                );
+              }}
             </Match>
             <Match when={segment.type === "video" ? segment : undefined}>
               {(seg) => (
-                <video
-                  src={seg().src}
-                  controls
-                  playsinline
-                  preload="metadata"
-                  poster={seg().poster}
-                  aria-label={seg().part.title ?? seg().part.alt ?? "Video"}
-                  class="max-h-80 w-full rounded-lg border border-border bg-black/10"
+                <RenderPart<ChatMediaSegment>
+                  part={{ kind: "video", item: seg().part }}
+                  context={context}
+                  renderer={options.renderMedia}
+                  fallback={() => (
+                    <video
+                      src={seg().src}
+                      controls
+                      playsinline
+                      preload="metadata"
+                      poster={seg().poster}
+                      aria-label={seg().part.title ?? seg().part.alt ?? "Video"}
+                      class="max-h-80 w-full rounded-lg border border-border bg-black/10"
+                    />
+                  )}
+                  fallbackOnNull
                 />
               )}
             </Match>
             <Match when={segment.type === "audio" ? segment : undefined}>
               {(seg) => (
-                <AudioPlayer
-                  src={seg().src}
-                  variant="inline"
-                  {...(seg().part.title !== undefined ? { title: seg().part.title } : {})}
-                  {...(seg().part.durationSec !== undefined ? { durationSec: seg().part.durationSec } : {})}
+                <RenderPart<ChatMediaSegment>
+                  part={{ kind: "audio", item: seg().part }}
+                  context={context}
+                  renderer={options.renderMedia}
+                  fallback={() => (
+                    <AudioPlayer
+                      src={seg().src}
+                      variant="inline"
+                      {...(seg().part.title !== undefined ? { title: seg().part.title } : {})}
+                      {...(seg().part.durationSec !== undefined ? { durationSec: seg().part.durationSec } : {})}
+                    />
+                  )}
+                  fallbackOnNull
                 />
               )}
             </Match>
@@ -264,7 +389,23 @@ function AssistantMessage(props: ChatMessageProps): JSX.Element {
   );
 }
 
-/** One chat turn: a right-aligned user bubble or an assistant message with markdown, media, reasoning, calm activity indicator, and errors. */
+/**
+ * Renders a user bubble or an assistant turn with text, reasoning, activity, and errors.
+ * The assistant turn uses inherited and local renderers for custom parts, tools, and media.
+ *
+ * @param props - Message, renderer overrides, and optional interaction handlers.
+ * @returns A rendered chat turn.
+ *
+ * @example
+ * ```tsx
+ * import type { UiMessage } from "@pelen/kit/chat";
+ * import { ChatMessage } from "@pelen/kit/ui";
+ *
+ * function Turn(props: { message: UiMessage }) {
+ *   return <ChatMessage message={props.message} renderers={{ "app.status": () => <span>Ready</span> }} />;
+ * }
+ * ```
+ */
 export function ChatMessage(props: ChatMessageProps): JSX.Element {
   return (
     <Show when={props.message.role === "user"} fallback={<AssistantMessage {...props} />}>
