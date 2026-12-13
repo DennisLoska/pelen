@@ -447,6 +447,56 @@ describe("createDemoChat race-condition, attachment, and voice regressions", () 
     });
   });
 
+  it("separates attachment-free card/renderer sends from composer submissions and preserves pending draft and attachments", async () => {
+    let seq = 0;
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => `blob:http://localhost/card-${++seq}`);
+    const revokeObjectURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+
+    await createRoot(async (dispose) => {
+      const ctx = createDemoChat();
+      await flush();
+
+      ctx.composer.onAttach?.([
+        new File(["draft"], "notes.txt", { type: "text/plain" }),
+        new File(["img"], "preview.png", { type: "image/png" }),
+      ]);
+      ctx.composer.onInput?.("My pending draft");
+      expect(ctx.composer.value).toBe("My pending draft");
+      expect(ctx.composer.attachments?.map(item => item.name)).toEqual(["notes.txt", "preview.png"]);
+
+      // Card/renderer send through ChatPanel passes 1 argument: sends text only, leaves draft & attachments intact.
+      await ctx.onPanelSend("Start the example job");
+      expect(mocks.sendSpy).toHaveBeenNthCalledWith(1, "Start the example job", undefined);
+      expect(ctx.composer.value).toBe("My pending draft");
+      expect(ctx.composer.attachments?.map(item => item.name)).toEqual(["notes.txt", "preview.png"]);
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+
+      // Direct chat.send also bypasses pending composer attachments and preserves draft state.
+      await ctx.chat.send("Direct follow-up");
+      expect(mocks.sendSpy).toHaveBeenNthCalledWith(2, "Direct follow-up", undefined);
+      expect(ctx.composer.value).toBe("My pending draft");
+      expect(ctx.composer.attachments?.map(item => item.name)).toEqual(["notes.txt", "preview.png"]);
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+
+      // Composer submission passes 2 arguments: consumes pending attachments and clears the draft.
+      await ctx.onPanelSend("My pending draft", undefined);
+      expect(mocks.sendSpy).toHaveBeenNthCalledWith(3, "My pending draft", [
+        { id: expect.any(String), name: "notes.txt", mimeType: "text/plain", size: 5 },
+        {
+          id: expect.any(String),
+          name: "preview.png",
+          mimeType: "image/png",
+          size: 3,
+          url: "blob:http://localhost/card-1",
+        },
+      ]);
+      expect(ctx.composer.value).toBe("");
+      expect(ctx.composer.attachments).toEqual([]);
+
+      dispose();
+    });
+  });
+
   it("appends simulated voice fallback only when media capture is unavailable and neither cancelled nor errored", async () => {
     vi.stubGlobal("MediaRecorder", undefined);
 

@@ -1,10 +1,14 @@
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { userEvent } from "@testing-library/user-event";
 import { createSignal } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   initialChatState,
   reduceChat,
+  scriptedTransport,
+  type ChatAttachmentRef,
   type ChatEvent,
+  type ChatRequest,
   type ChatTransport,
   type CustomPart,
   type UiMessage,
@@ -19,6 +23,7 @@ import {
   type ChatPartRenderer,
   type ChatRenderContext,
   type ChatRendererMap,
+  type ComposerAttachment,
 } from "../../src/ui/index.js";
 
 afterEach(() => {
@@ -380,4 +385,112 @@ it("resolves missing standalone callbacks to false and propagates action rejecti
 
   expect(rejectingCtx).toBeDefined();
   await expect(rejectingCtx!.act({ name: "x" })).rejects.toThrow("denied");
+});
+
+it("sends text only from a custom card button while preserving pending composer draft and attachments", async () => {
+  const user = userEvent.setup();
+  const requests: ChatRequest["message"][] = [];
+  const transport = scriptedTransport({
+    speed: 0,
+    script: ({ message }) => {
+      requests.push(message);
+      const done = { type: "done", finishReason: "stop" } as const;
+      if (message.content !== "Offer the example job") return [done];
+      return [
+        { type: "session", sessionId: "demo-session", messageId: "proposal-message" },
+        {
+          type: "custom",
+          part: {
+            type: "custom",
+            id: "proposal",
+            kind: "demo.proposal",
+            data: { label: "Run the example job" },
+          },
+        },
+        done,
+      ];
+    },
+  });
+
+  const chat = createPelenChat({ transport });
+  const [draft, setDraft] = createSignal("");
+  const [attachments, setAttachments] = createSignal<ComposerAttachment[]>([]);
+
+  const onSend = vi.fn((...args: [text: string, attachments?: ChatAttachmentRef[]]) => {
+    if (args.length >= 2) {
+      setDraft("");
+      setAttachments([]);
+    }
+    return chat.send(...args);
+  });
+
+  const { container } = render(() => (
+    <ChatPanel
+      chat={chat}
+      onSend={onSend}
+      suggestions={["Offer the example job"]}
+      composer={{
+        get value() {
+          return draft();
+        },
+        onInput: setDraft,
+        allowAttachments: true,
+        get attachments() {
+          return attachments();
+        },
+        onAttach: (files) => {
+          setAttachments((prev) => [
+            ...prev,
+            ...files.map((file, index) => ({
+              id: `att-${prev.length + index + 1}`,
+              name: file.name,
+              mimeType: file.type || "application/octet-stream",
+              size: file.size,
+              status: "ready" as const,
+            })),
+          ]);
+        },
+        onRemoveAttachment: (id) => {
+          setAttachments((prev) => prev.filter((item) => item.id !== id));
+        },
+      }}
+      renderers={{
+        "demo.proposal": (_part, ctx) => (
+          <button type="button" onClick={() => void ctx.send("Start the example job")}>
+            Start job
+          </button>
+        ),
+      }}
+    />
+  ));
+
+  const composer = screen.getByRole("textbox");
+  await user.click(screen.getByRole("button", { name: "Offer the example job" }));
+  const start = await screen.findByRole("button", { name: "Start job" });
+
+  const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+  await user.upload(fileInput, new File(["draft"], "notes.txt", { type: "text/plain" }));
+  await user.type(composer, "My pending draft");
+  expect(screen.getByRole("button", { name: "Remove notes.txt" })).toBeVisible();
+
+  await user.click(start);
+  await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+  expect(onSend.mock.calls[1]).toEqual(["Start the example job"]);
+  expect(onSend.mock.calls[1]).toHaveLength(1);
+  expect(requests[1]).toEqual({ content: "Start the example job" });
+  expect(composer).toHaveValue("My pending draft");
+  expect(screen.getByRole("button", { name: "Remove notes.txt" })).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "Send message" }));
+  await waitFor(() => expect(onSend).toHaveBeenCalledTimes(3));
+  expect(onSend.mock.calls[2]).toEqual([
+    "My pending draft",
+    [{ id: "att-1", name: "notes.txt", mimeType: "text/plain", size: 5 }],
+  ]);
+  expect(requests[2]).toEqual({
+    content: "My pending draft",
+    attachments: [{ id: "att-1", name: "notes.txt", mimeType: "text/plain", size: 5 }],
+  });
+  expect(composer).toHaveValue("");
+  expect(screen.queryByRole("button", { name: "Remove notes.txt" })).toBeNull();
 });

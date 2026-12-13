@@ -1,22 +1,22 @@
-import { describe, expect, it } from "vitest";
 import {
   createRouter,
   custom,
   type Transport,
-} from "../../../src/ai/index.js";
-import type { ChatEvent } from "../../../src/chat/index.js";
+} from "@pelen/kit/ai";
+import type { ChatEvent } from "@pelen/kit/chat";
 import {
   createChatEngine,
   memorySessionStore,
   type RouterStreamAdapter,
-} from "../../../src/chat/server/index.js";
+} from "@pelen/kit/chat/server";
+import { describe, expect, it } from "vitest";
 import {
   createDemoCardStreamAdapter,
   demoProposalTool,
   DEMO_PROPOSAL_PROMPT,
   DEMO_START_PROMPT,
-} from "../../../demo/server/agent.js";
-import { demoJobTool } from "../../../demo/server/tools.js";
+} from "../server/agent.js";
+import { demoJobTool } from "../server/tools.js";
 
 /** A provider that fails loudly so the demo cards can prove they never reach the model. */
 function forbiddenRouter() {
