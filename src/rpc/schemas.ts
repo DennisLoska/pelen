@@ -95,11 +95,14 @@ function readOwnEnumerableData(
   value: unknown,
   key: string,
 ): { ok: true; value: unknown } | { ok: false } {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  if (typeof value !== "object" || value === null) {
     return { ok: false };
   }
   let descriptor: PropertyDescriptor | undefined;
   try {
+    if (Array.isArray(value)) {
+      return { ok: false };
+    }
     descriptor = Object.getOwnPropertyDescriptor(value, key);
   } catch {
     return { ok: false };

@@ -158,3 +158,16 @@ it("rejects custom part and event objects with getters without invoking them", (
   expect(ChatEventSchema.safeParse(partWithTypeGetter).success).toBe(false);
   expect(typeGetter).toHaveBeenCalledTimes(0);
 });
+
+it("rejects revoked proxies from safeParse without throwing", () => {
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+
+  expect(CustomPartSchema.safeParse(proxy).success).toBe(false);
+  expect(UiMessagePartSchema.safeParse(proxy).success).toBe(false);
+  expect(ChatEventSchema.safeParse(proxy).success).toBe(false);
+  expect(ChatEventSchema.safeParse({ type: "custom", part: proxy }).success).toBe(false);
+  expect(StoredChatMessageSchema.safeParse({ ...legacy, displayParts: [proxy] }).success).toBe(
+    false,
+  );
+});
