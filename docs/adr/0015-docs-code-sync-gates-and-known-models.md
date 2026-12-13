@@ -1,4 +1,4 @@
-# ADR-0014: Docs↔code sync through Docs Drift Gates and Known Models
+# ADR-0015: Docs↔code sync through Docs Drift Gates and Known Models
 
 `pelen` keeps docs and code in sync by **checking**, not generating. A pluggable Docs Corpus (site pages, `components.json`, skills, README, GLOSSARY, AGENTS, code strings, and later generated references) is evaluated by pure Docs Drift Gates through `npm run docs:check`. The gates run in CI on every PR and push, and weekly against `main` and the live pelen.dev. Model IDs in docs come from Known Models (`KNOWN_MODELS` in `@pelen/kit/ai`, defined in the zero-import `src/ai/models.ts`). `ModelId<P>` is `CurrentModelId<P> | (string & {})`, so editors complete only Current Model IDs while any string still compiles, and deprecated or retired `KnownModelId` keys carry `@deprecated` JSDoc naming their replacement.
 

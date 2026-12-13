@@ -40,7 +40,6 @@
       "EvalEngineError",
       "JUDGE_VERDICT_SCHEMA",
       "MEDIA_TECHNICAL_SCORERS",
-      "createLlmJudgeScorer",
       "sanitizeEvalError",
       "scoreAudioTechnical",
       "scoreContains",

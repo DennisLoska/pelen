@@ -155,13 +155,14 @@ describe("values", () => {
   it("derives Entry Points from package.json#exports only", () => {
     const pkg = JSON.parse(readFileSync("package.json", "utf8")) as { exports: Record<string, unknown> };
     const eps = entryPointsFromExports(pkg.exports);
-    expect(eps.ts).toHaveLength(13);
+    expect(eps.ts).toHaveLength(14);
+    expect(eps.ts.map((e) => e.specifier)).toContain("@pelen/kit/testing");
     expect(eps.css.map((e) => e.specifier)).toEqual([
       "@pelen/kit/themes/themes.css", "@pelen/kit/themes/tailwind.css", "@pelen/kit/ui/tailwind.css",
     ]);
     expect(eps.ts[0]).toEqual({ key: ".", specifier: "@pelen/kit", types: "./dist/index.d.ts", import: "./dist/index.js" });
-    const withTesting = entryPointsFromExports({ ...pkg.exports, "./testing": { types: "./dist/testing/index.d.ts", import: "./dist/testing/index.js" } });
-    expect(withTesting.ts.map((e) => e.specifier)).toContain("@pelen/kit/testing");
+    const withExtra = entryPointsFromExports({ ...pkg.exports, "./extra": { types: "./dist/extra/index.d.ts", import: "./dist/extra/index.js" } });
+    expect(withExtra.ts.map((e) => e.specifier)).toContain("@pelen/kit/extra");
   });
   it("counts array literal elements and refuses spreads", () => {
     expect(countArrayLiteral('export const X: readonly string[] = ["a", "b", "c"];', "x.ts", "X")).toBe(3);

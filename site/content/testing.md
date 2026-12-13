@@ -66,7 +66,7 @@ The status-carrying builders (`fail.rateLimited`, `unavailable`, `auth`, `policy
 
 ## Assertions
 
-`expectRoutes(value)` accepts anything a traced router returned or threw (completion, structured result, stream, collected stream, error), a `RoutesExhaustedError` from any router, or a non-empty attempt array. Matchers: `toHaveAttempted`, `toHaveAttemptedTimes`, `toHaveSkipped`, `toHaveFailedWith`, `toHaveSucceededOn`, `toHaveSetCooldown`, `toHaveExhaustedRoutes`, and `.not`. Route matchers are `"provider"`, `"provider/model"` or a `Route`. `toHaveAttempted` collapses consecutive retries of one route and `.not.toHaveAttempted([...])` rejects only that one exact sequence, so prefer the positive `toHaveAttempted([...])` plus `toHaveAttemptedTimes` (or `provider.calls.length`) to pin retry counts. Failures throw `PelenAssertionError` with `expected`/`actual` (rich diffs in Vitest and Jest) and a numbered trace table.
+`expectRoutes(value)` accepts anything a traced router returned or threw (completion, structured result, stream, collected stream, error), a `RoutesExhaustedError` from any router, or a non-empty attempt array. Matchers: `toHaveAttempted`, `toHaveAttemptedTimes`, `toHaveSkipped`, `toHaveFailedWith`, `toHaveSucceededOn`, `toHaveSetCooldown`, `toHaveExhaustedRoutes`, and `.not`. Route matchers are `"provider"`, `"provider/model"` or a `Route`. `toHaveAttempted` collapses consecutive retries of one route and `.not.toHaveAttempted([...])` rejects only that one exact sequence, so prefer the positive `toHaveAttempted([...])` plus `toHaveAttemptedTimes` (or `provider.calls.length`) to pin retry counts. Failures throw `PelenAssertionError` with `expected`/`actual` (rich diffs in Vitest and Jest) and a numbered trace table rendered by `formatTrace(trace)`.
 
 `expectRoutes` refuses inputs it cannot judge rather than passing vacuously:
 
@@ -74,7 +74,7 @@ The status-carrying builders (`fail.rateLimited`, `unavailable`, `auth`, `policy
 - an empty attempt array;
 - `toHaveSetCooldown` on a plain attempt array or on a `RoutesExhaustedError` from an untraced router (neither carries cooldowns), and `toHaveExhaustedRoutes` on a plain attempt array (it carries no call outcome).
 
-Traces come from router hooks, so they are exact only for calls that do not overlap. Overlapping calls are detected and `expectRoutes` refuses them; await calls sequentially, or assert on `provider.calls` instead.
+Traces come from router hooks, so they are exact only for calls that do not overlap. If you build your own `createRouter({ hooks: recorder.hooks })` instead of `createTestRouter()`, pair `attemptRecorder()` with `traceRouter(router, recorder)` to attach traces. Overlapping calls are detected and `expectRoutes` refuses them; await calls sequentially, or assert on `provider.calls` instead.
 
 ## Stream cuts
 
