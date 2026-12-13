@@ -32,6 +32,7 @@ import markdown from "../../content/index.md?raw";
 import { CopyMarkdownButton } from "../docs/copy-markdown-button";
 import { DocProse, splitDoc } from "../docs/doc-prose";
 import { installCommand, InstallTabs } from "../docs/install-tabs";
+import { extractRouterExample } from "../lib/router-example";
 import { assetUrl, createCopyFeedback, GITHUB_URL } from "../lib/site";
 import { SiteBrand } from "../lib/site-brand";
 import chatExample from "../examples/assistant.tsx?raw";
@@ -45,7 +46,7 @@ const navLinks = [
   { label: "API reference", path: "/api" },
 ];
 
-const routerExample = aiMarkdown.match(/^## Quickstart\s+```ts\n([\s\S]*?)\n```$/m)?.[1] ?? "";
+const routerExample = extractRouterExample(aiMarkdown);
 
 const modules = [
   { title: "AI router", entry: "ai", path: "/ai", icon: IconGitBranch, description: "Route requests across providers with fallbacks, quota tracking, agents, and tools." },

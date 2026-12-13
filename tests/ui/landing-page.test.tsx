@@ -6,6 +6,7 @@ import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-lib
 import { userEvent } from "@testing-library/user-event";
 import type { Component } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { extractRouterExample } from "../../site/src/lib/router-example.js";
 import { DemoChatPanel } from "../../site/src/registry/previews.js";
 
 // Vite loads the site routes. Their TypeScript imports use the site's Bundler config.
@@ -148,6 +149,13 @@ afterEach(() => {
 });
 
 describe("standalone landing page at /", () => {
+  it("extracts the same AI router Quickstart from LF and CRLF checkouts", () => {
+    const guide = readFileSync(resolve("site/content/ai.md"), "utf8").replace(/\r\n/g, "\n");
+    const example = extractRouterExample(guide);
+    expect(example).toContain("@pelen/kit/ai");
+    expect(extractRouterExample(guide.replace(/\n/g, "\r\n"))).toBe(example);
+  });
+
   it("recognizes a focus ring with zero offsets and a nonzero spread", () => {
     const button = document.createElement("button");
     const check = (shadow: string) => paintsFocus(button, focusRules(`button:focus-visible { box-shadow: ${shadow}; }`));
