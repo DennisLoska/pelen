@@ -15,13 +15,16 @@
 
 const PARAM_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const BASE_PATH_FORBIDDEN_RE = /[?#\s]/;
+// Require printable ASCII without spaces and reject raw characters URL parsers encode or normalize.
+// Node 22 preserves "^" in pathnames, while newer versions encode it as "%5E".
+const NON_CANONICAL_PATH_CHAR_RE = /[^\x21-\x7e]|["<>\\^`{}]/;
 
 /**
- * Whether `path` is already in the canonical form `URL.pathname` produces, i.e. a request pathname
- * could ever equal it. Rejects non-ASCII (`/café`), dot segments (`/a/../b`), backslashes (`/a\b`)
- * and characters the URL parser percent-encodes. `:name` and `*` tokens survive unchanged.
+ * Whether `path` is a canonical URL pathname across supported runtimes. The URL round trip also
+ * rejects dot segments (`/a/../b`), including percent-encoded ones. `:name` and `*` survive unchanged.
  */
 function isCanonicalPathname(path: string): boolean {
+  if (NON_CANONICAL_PATH_CHAR_RE.test(path)) return false;
   try {
     return new URL(`http://pelen.invalid${path}`).pathname === path;
   } catch {
@@ -39,7 +42,7 @@ function isCanonicalPathname(path: string): boolean {
  * @returns The Base Path without trailing slashes; `"/"` becomes `""` (mounted at the root).
  * @throws {TypeError} When `input` is not a string starting with `/`, contains `?`, `#`, whitespace or
  *   an empty inner segment (`"/a//b"`), or is not a canonical pathname (`"/café"`, `"/a/../b"`,
- *   `"/a\\b"`), so no request could ever match it.
+ *   `"/a\\b"`, `"/a^b"`) across supported runtimes.
  *
  * @example
  * ```ts
@@ -152,8 +155,8 @@ function decodeSegment(segment: string): string | null {
  *
  * @param pattern - The route pattern, e.g. `"/chat/sessions/:id"` or `"/eval/*"`.
  * @returns The compiled pattern with its conflict key and matcher.
- * @throws {TypeError} When the pattern is invalid, including a pattern that no request pathname could
- *   ever equal (`"/café"`, `"/a/../b"`, `"/a\\b"`) or a literal whose decoded value is malformed or
+ * @throws {TypeError} When the pattern is invalid, including a non-canonical pathname
+ *   (`"/café"`, `"/a/../b"`, `"/a\\b"`, `"/a^b"`) or a literal whose decoded value is malformed or
  *   contains `/`, `\`, `:` or `*`.
  *
  * @example
