@@ -277,8 +277,8 @@ describe("chatRoute hardening", () => {
   const turn = { text: "hi", reasoning: "", toolCalls: [], finish: "stop" as const };
 
   it("still enforces the chat protocol header when the route object is spread (gate symbol dropped)", async () => {
-    const authorize = vi.fn(() => undefined);
-    const engine = createChatEngine({ router: fakeRouter, streamAdapter: fakeAdapter([turn]).adapter });
+    const authorize = vi.fn(() => "u1");
+    const engine = createChatEngine<string>({ router: fakeRouter, streamAdapter: fakeAdapter([turn]).adapter });
     const pelen = createPelenServer({ authorize, routes: [{ ...chatRoute({ path: "/c", engine }) }] });
     const res = await pelen(new Request(url("/api/c"), { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }));
     expect(res.status).toBe(400);

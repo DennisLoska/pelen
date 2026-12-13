@@ -15,7 +15,7 @@
 
 **Decision:**
 - `src/server` imports only leaf modules of `chat`, `chat/server`, `ai`, `system`, `system/server`, `eval` and `eval/server`: never `*/server/index.js` barrels, host-specific modules (native system probe, file stores), `rpc`, `ui`, or any `node:*`.
-- One `authorize` runs once per request; its result reaches the inner handlers through a module-private per-request `WeakMap`. One `onError`, one error body (`{ error: { code, message, retryable } }`).
+- An optional `authorize` runs once per non-public request. Returning `null` or `undefined` rejects the request with 401 `unauthorized`. Omitting the callback leaves the server open with `ctx: undefined` and requires that `Ctx` admit `undefined`. The principal reaches the inner handlers through a module-private per-request `WeakMap`. One `onError`, one error body (`{ error: { code, message, retryable } }`).
 - A built-in Origin Guard (CSRF), modeled on Go's `http.CrossOriginProtection`, protects every unsafe method. Content-type, chat-protocol-header and declared-length gates, plus public health and version endpoints, are built in.
 - System and eval require a caller-built `sampler` and `engine`, so host-specific code loads only when the app imports it.
 - Clients share defaults through per-area Endpoint Helpers (`chatEndpoints`, `systemEndpoints`, `evalEndpoints`; default API Base `/api`) and the UI's `PelenApiProvider`, instead of a new shared module.

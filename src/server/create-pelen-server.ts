@@ -187,16 +187,16 @@ function manifestPath(basePath: string, pattern: string): string {
  * Creates a Pelen Server: one Fetch-standard handler that serves the public Health Endpoint
  * (`GET {basePath}/health`, `GET {basePath}/version`), Custom Routes and the mounted Pelen Features
  * under one Base Path, behind one `authorize`, one `onError`, one error body and the built-in
- * Origin Guard.
+ * Origin Guard. Omitting `authorize` runs an open server with `ctx: undefined`.
  *
  * Request pipeline (first failure wins): match (404 `not_found`; health, then Custom Routes in array
  * order, then features) → method (405 `bad_request` + `Allow`; a wrong method first falls through to
  * later matching routes) → Origin Guard on unsafe methods (403 `unauthorized`, public routes too) →
  * Content-Type (415) → chat protocol header (400, chat routes) → declared `Content-Length` (413) →
- * `authorize`, once (skipped for health and `public` routes; `null` → 401, returned/thrown `Response`
- * → sent with `cache-control: no-store`) → handler. A `Response` thrown by a Custom Route handler
- * is returned as-is. Other handler failures are reported to `onError` and answered with a sanitized
- * 500 `internal`.
+ * `authorize` if supplied (once, except for health and `public` routes). A `null` or `undefined` result
+ * yields 401 `unauthorized`. A returned or thrown `Response` is sent with `cache-control: no-store`.
+ * Otherwise the handler runs. A `Response` thrown by a Custom Route handler is returned as-is. Other
+ * handler failures are reported to `onError` and answered with a sanitized 500 `internal`.
  *
  * Every composer-generated body is `{ error: { code, message, retryable } }` with a fixed message,
  * `cache-control: no-store` and `x-content-type-options: nosniff`. Handlers receive the original
@@ -248,14 +248,14 @@ export function createPelenServer<Ctx = undefined>(options?: PelenServerOptions<
   const heartbeatMs = validateHeartbeat(opts.heartbeatMs);
   const guard = createOriginGuard(opts.csrf);
   const health = validateHealth(opts.health);
-  if (opts.authorize !== undefined && typeof opts.authorize !== "function") {
+  const authorize = opts.authorize;
+  if (authorize !== undefined && typeof authorize !== "function") {
     throw configError("authorize must be a function.");
   }
   if (opts.onError !== undefined && typeof opts.onError !== "function") {
     throw configError("onError must be a function.");
   }
   if (opts.routes !== undefined && !Array.isArray(opts.routes)) throw configError("routes must be an array.");
-  const authorize: PelenAuthorize<Ctx> = opts.authorize ?? (() => undefined as Ctx);
   const onError = opts.onError;
   const report = (err: unknown, info: PelenErrorInfo<Ctx>): void => {
     try {
@@ -402,8 +402,8 @@ export function createPelenServer<Ctx = undefined>(options?: PelenServerOptions<
       }
 
       let ctx: Ctx | undefined;
-      if (!route.public) {
-        let verdict: Ctx | null | Response;
+      if (!route.public && authorize !== undefined) {
+        let verdict: Ctx | null | undefined | Response;
         try {
           verdict = await authorize(req);
         } catch (err) {
@@ -416,7 +416,7 @@ export function createPelenServer<Ctx = undefined>(options?: PelenServerOptions<
           cancelBody(req);
           return withNoStore(verdict);
         }
-        if (verdict === null) {
+        if (verdict === null || verdict === undefined) {
           cancelBody(req);
           return errorResponse(401, "unauthorized", SERVER_MESSAGES.unauthorized);
         }

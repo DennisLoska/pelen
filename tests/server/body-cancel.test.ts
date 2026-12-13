@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createChatEngine } from "../../src/chat/server/chat-engine.js";
-import { chatRoute, createPelenServer, type PelenServer } from "../../src/server/index.js";
+import { chatRoute, createPelenServer, type PelenAuthorize, type PelenServer } from "../../src/server/index.js";
 import { fakeAdapter, fakeRouter } from "../chat/server/fakes.js";
 import { chatHeaders, url } from "./helpers.js";
 
@@ -17,14 +17,14 @@ function streamingRequest(path: string, method: string, headers: Record<string, 
   return { req, cancel };
 }
 
-const engine = createChatEngine({
+const engine = createChatEngine<string>({
   router: fakeRouter,
   streamAdapter: fakeAdapter([{ text: "hi", reasoning: "", toolCalls: [], finish: "stop" }]).adapter,
 });
 
-const server = (authorize: () => unknown = () => undefined): PelenServer =>
-  createPelenServer<undefined>({
-    authorize: authorize as never,
+const server = (authorize: PelenAuthorize<string> = () => "u1"): PelenServer =>
+  createPelenServer<string>({
+    authorize,
     routes: [
       { method: "POST", path: "/json", contentTypes: ["application/json"], maxBodyBytes: 10, handler: () => new Response("ok") },
       { method: "GET", path: "/only-get", handler: () => new Response("ok") },

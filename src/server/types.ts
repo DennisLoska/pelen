@@ -35,19 +35,16 @@ export type PelenHttpMethod = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELET
 /**
  * Resolves the request principal (Ctx) once per request, after the Origin Guard and body gates.
  *
- * Return the principal to continue, `null` to answer a uniform 401 `unauthorized`, or return/throw a
- * `Response` to send it as-is (with `cache-control: no-store` added). Any other throw is reported to
- * `onError` with `feature: "server"` and answered with a sanitized 500.
+ * Return the principal to continue. Both `null` and `undefined` yield a uniform 401 `unauthorized`,
+ * so a lookup such as `sessions.get(token)` can return its result directly. Return or throw a
+ * `Response` to send it with `cache-control: no-store`. Other errors go to `onError` with
+ * `feature: "server"` and produce a sanitized 500.
  *
- * Only `null` and a `Response` reject. Returning `undefined` **authorizes** the request with
- * `ctx: undefined`, so never return a lookup result unchecked: `sessions.get(token)` yields
- * `undefined` for an unknown token, which would let the request through. Map a missing principal to
- * `null` explicitly (`return sessions.get(token) ?? null;`).
+ * Omitting `authorize` runs an open server with `ctx: undefined` when `Ctx` admits `undefined`.
  *
  * @typeParam Ctx - The principal type.
  * @param req - The original incoming request.
- * @returns The principal (`undefined` also authorizes), `null` (401), or a `Response` (or a promise
- *   of one of these).
+ * @returns A principal, `null` or `undefined` (401), or a `Response`, synchronously or via a promise.
  *
  * @example
  * ```ts
@@ -59,7 +56,7 @@ export type PelenHttpMethod = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELET
  * };
  * ```
  */
-export type PelenAuthorize<Ctx> = (req: Request) => MaybePromise<Ctx | null | Response>;
+export type PelenAuthorize<Ctx> = (req: Request) => MaybePromise<Ctx | null | undefined | Response>;
 
 /**
  * Context passed to a Pelen Server `onError` callback, describing where an error surfaced.
@@ -390,8 +387,9 @@ interface PelenServerBaseOptions<Ctx> {
 }
 
 /**
- * Options for `createPelenServer`. `authorize` is optional only when `Ctx` admits `undefined` (an
- * open server, where it defaults to `() => undefined`); otherwise it is required.
+ * Options for `createPelenServer`. Omit `authorize` only when `Ctx` admits `undefined` to run an open
+ * server with `ctx: undefined`. A supplied callback returning `null` or `undefined` always yields
+ * a uniform 401 `unauthorized`.
  *
  * @typeParam Ctx - The principal type resolved by `authorize`.
  *
@@ -410,9 +408,8 @@ export type PelenServerOptions<Ctx = undefined> = PelenServerBaseOptions<Ctx> &
     ? {
         /**
          * Resolves the principal once per non-public request; see {@link PelenAuthorize}. Optional
-         * only because `Ctx` admits `undefined`: the default authorizes every request with
-         * `ctx: undefined` (an open server).
-         * @default () => undefined
+         * when `Ctx` admits `undefined`. Omission leaves the server open with `ctx: undefined`.
+         * @default undefined
          */
         authorize?: PelenAuthorize<Ctx>;
       }

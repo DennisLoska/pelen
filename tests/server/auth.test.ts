@@ -51,6 +51,40 @@ describe("authorize", () => {
     expect(await res.json()).toEqual({ error: { code: "unauthorized", message: "Unauthorized.", retryable: false } });
   });
 
+  it("maps sync and async undefined from a supplied authorize to 401 with no-store (never admits)", async () => {
+    const unauthorized = { error: { code: "unauthorized", message: "Unauthorized.", retryable: false } };
+
+    const syncSpy = vi.fn((_req: Request) => Response.json({ ok: true }));
+    const syncServer = createPelenServer({
+      authorize: () => undefined,
+      routes: [{ method: "GET", path: "/me", handler: syncSpy }],
+    });
+    const syncRes = await syncServer(new Request(url("/api/me")));
+    expect(syncRes.status).toBe(401);
+    expect(syncRes.headers.get("cache-control")).toBe("no-store");
+    expect(await syncRes.json()).toEqual(unauthorized);
+    expect(syncSpy).not.toHaveBeenCalled();
+
+    const asyncSpy = vi.fn((_req: Request) => Response.json({ ok: true }));
+    const asyncServer = createPelenServer({
+      authorize: async () => undefined,
+      routes: [{ method: "GET", path: "/me", handler: asyncSpy }],
+    });
+    const asyncRes = await asyncServer(new Request(url("/api/me")));
+    expect(asyncRes.status).toBe(401);
+    expect(asyncRes.headers.get("cache-control")).toBe("no-store");
+    expect(await asyncRes.json()).toEqual(unauthorized);
+    expect(asyncSpy).not.toHaveBeenCalled();
+
+    // An omitted authorize is still an open server: every request is admitted with ctx undefined.
+    const openServer = createPelenServer({
+      routes: [{ method: "GET", path: "/me", handler: (_req, { ctx }) => Response.json({ ctx: ctx ?? null }) }],
+    });
+    const openRes = await openServer(new Request(url("/api/me")));
+    expect(openRes.status).toBe(200);
+    expect(await openRes.json()).toEqual({ ctx: null });
+  });
+
   it.each(["returned", "thrown"])("passes a %s Response through with no-store added", async (mode) => {
     const custom = new Response("nope", { status: 418, headers: { "cache-control": "public, max-age=60", "x-a": "1" } });
     const pelen = createPelenServer<User>({

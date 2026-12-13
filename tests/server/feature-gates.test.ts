@@ -135,9 +135,9 @@ describe("feature body and content-type gates", () => {
   it.each(["/api/eval/runs/r1/cancel", "/api/eval/datasets/d1/import.jsonl"])(
     "rejects text/plain PUT %s before authorize",
     async (path) => {
-      const authorize = vi.fn(() => undefined);
+      const authorize = vi.fn(() => "u1");
       const { engine } = fakeEvalEngine();
-      const pelen = createPelenServer({ authorize, eval: evalFeature({ engine }) });
+      const pelen = createPelenServer<string>({ authorize, eval: evalFeature({ engine }) });
 
       const res = await pelen(
         new Request(url(path), { method: "PUT", headers: { "content-type": "text/plain" }, body: "x" }),
@@ -148,9 +148,9 @@ describe("feature body and content-type gates", () => {
   );
 
   it("rejects cross-origin unsafe requests before authorize", async () => {
-    const spy = vi.fn(() => undefined);
+    const spy = vi.fn(() => "u1");
     const { engine } = fakeEvalEngine();
-    const pelen = createPelenServer({
+    const pelen = createPelenServer<string>({
       authorize: spy,
       router: offlineRouter(),
       chat: chatFeature(),

@@ -82,7 +82,7 @@ export const server = createPelenServer({ router, chat: chatFeature(), settings:
 
 Mount `server.fetch` at `/api` with the prefix intact. `chatFeature` shares one engine with sessions unless you pass `sessions: false`. On the same Router, an explicit settings override pins chat unless `route` or `agent.route` is set. Otherwise the fallback ladder applies.
 
-Before deployment set `authorize` to verify each caller. Return `null` for 401 because `undefined` allows access. For object principals use `memorySessionStore({ principal: (ctx) => ctx.userId })` or another principal-scoped store. Provide `getOverride` and `setOverride` keyed by principal to avoid sharing the single-tenant default.
+Before deployment set `authorize` to verify each caller. Pelen Server rejects `null` or `undefined` with 401 `unauthorized`. Omitting `authorize` leaves it open with `ctx: undefined` and requires that `Ctx` admit `undefined`. For object principals use `memorySessionStore({ principal: (ctx) => ctx.userId })` or another principal-scoped store. Provide `getOverride` and `setOverride` keyed by principal to avoid sharing the single-tenant default.
 
 ### Origin Guard
 

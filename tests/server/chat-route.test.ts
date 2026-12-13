@@ -72,8 +72,8 @@ describe("chatRoute", () => {
   });
 
   it("declares maxBodyBytes, so a larger declared length gives 413 before authorize", async () => {
-    const authorize = vi.fn(() => undefined);
-    const engine = createChatEngine({ router: fakeRouter, streamAdapter: fakeAdapter([turn]).adapter });
+    const authorize = vi.fn(() => "u1");
+    const engine = createChatEngine<string>({ router: fakeRouter, streamAdapter: fakeAdapter([turn]).adapter });
     const pelen = createPelenServer({
       authorize,
       routes: [chatRoute({ path: "/c", engine, maxBodyBytes: 5 })],

@@ -98,8 +98,8 @@ type MaybePromise<T> = T | Promise<T>;
 export type PelenFeatureName = "chat" | "sessions" | "settings" | "system" | "eval";
 export type PelenHttpMethod = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
 
-/** Resolves the request principal. `null` → 401; a returned/thrown `Response` is sent as-is (+ no-store). */
-export type PelenAuthorize<Ctx> = (req: Request) => MaybePromise<Ctx | null | Response>;
+/** Resolves the request principal. `null` or `undefined` → 401; a returned/thrown `Response` is sent as-is (+ no-store). */
+export type PelenAuthorize<Ctx> = (req: Request) => MaybePromise<Ctx | null | undefined | Response>;
 
 export interface PelenErrorInfo<Ctx> {
   /** Where the error surfaced. `"route"` = custom route, `"server"` = composer pipeline. */
@@ -193,7 +193,7 @@ interface PelenServerBaseOptions<Ctx> {
   routes?: readonly PelenRoute<Ctx>[];
 }
 
-/** `authorize` is optional only when `Ctx` admits `undefined` (open server). @default () => undefined */
+/** `authorize` is optional only when `Ctx` admits `undefined`. Omission runs an open server with `ctx: undefined`. */
 export type PelenServerOptions<Ctx = undefined> = PelenServerBaseOptions<Ctx> &
   (undefined extends Ctx ? { authorize?: PelenAuthorize<Ctx> } : { authorize: PelenAuthorize<Ctx> });
 
@@ -371,8 +371,9 @@ the body stream intact and makes the WeakMap ctx lookup exact.
    `String(CHAT_PROTOCOL_VERSION)` → else **400** `bad_request`.
 6. **Declared length**: `Content-Length` (digits) > route cap → **413** `bad_request`; body cancelled.
    Streamed bodies are capped by the inner handlers.
-7. **Authorize** (skipped for health/version and `public` routes), called **once**:
-   `null` → **401** `unauthorized`; returned/thrown `Response` → sent with `cache-control: no-store`
+7. **Authorize** runs **once** when supplied, except for health/version and `public` routes.
+   Omission leaves the server open with `ctx: undefined`. For a supplied callback,
+   `null` or `undefined` → **401** `unauthorized`; returned/thrown `Response` → sent with `cache-control: no-store`
    added (headers copied into a new Response); other throw → `onError(err, { feature: "server", request })`
    + **500**. Else `ctxByRequest.set(req, ctx)` (module-private `WeakMap<Request, Ctx>`, wrapped in a
    box `{ ctx }` so `undefined` ctx is distinguishable from "missing").
@@ -686,7 +687,7 @@ New (vitest `node` project unless noted; listening tests bind port 0):
   Host header ≠ URL host 403; scheme-only difference passes; `allowedOrigins` exact match passes,
   near-miss (port/subdomain) 403; invalid `allowedOrigins` throws; `csrf:false`; guard applies to
   public and Custom Routes; guard runs before authorize (spy not called).
-- `tests/server/auth.test.ts` — authorize called exactly once per request; `null` → 401 uniform body +
+- `tests/server/auth.test.ts` — authorize called exactly once per request; `null` or `undefined` → 401 uniform body +
   no-store; returned and thrown `Response` passthrough + no-store; thrown Error → 500 sanitized +
   `onError({feature:"server", request})`; ctx reaches chat engine, sessions, settings get/set, Custom
   Route; concurrent interleaved requests keep distinct ctx; health/version/public routes skip authorize;

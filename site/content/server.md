@@ -77,9 +77,9 @@ When chat and settings use the same Router instance, chat in router mode honors 
 
 ## Authentication and request context
 
-The server calls `authorize(request)` once per matched, non-public request after the Origin Guard and request checks. It passes the result as `ctx` to chat callbacks, session storage, settings callbacks and Custom Routes. TypeScript requires `authorize` in `PelenServerOptions<Ctx>` when `Ctx` excludes `undefined`.
+When supplied, the server calls `authorize(request)` once per matched, non-public request after the Origin Guard and request checks. It passes the result as `ctx` to chat callbacks, session storage, settings callbacks and Custom Routes. TypeScript requires `authorize` in `PelenServerOptions<Ctx>` when `Ctx` excludes `undefined`.
 
-Return `null` for a 401. **Returning `undefined` grants access**, so convert a missing session to `null`. Returning or throwing a `Response` from `authorize` sends your response with `Cache-Control: no-store`.
+Omitting `authorize` leaves the server open with `ctx: undefined`. When supplied, returning `null` or `undefined` rejects the request with a uniform 401 `unauthorized`. Returning or throwing a `Response` from `authorize` sends your response with `Cache-Control: no-store`.
 
 The default session store accepts string principals or `undefined`. Object principals need a stable key, for example `memorySessionStore({ principal: (ctx) => ctx.userId })`. Here the host verifies the session and supplies persistent override storage.
 
@@ -97,7 +97,7 @@ declare function setOverride(ctx: User, value: AiModelOverride | null): Promise<
 
 export const server = createPelenServer<User>({
   router,
-  authorize: async (req) => (await verifySession(req)) ?? null,
+  authorize: verifySession,
   chat: chatFeature<User>({
     store: memorySessionStore<User>({ principal: (ctx) => ctx.userId }),
   }),
