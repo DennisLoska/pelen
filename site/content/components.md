@@ -60,6 +60,58 @@ export function WorkspaceApp() {
 }
 ```
 
+## Chat Renderer Registry
+
+`ChatSidebar`, `ChatPanel`, `ChatThread`, and `ChatMessage` accept `ChatRendererProps`. Use `renderers` for Custom Parts keyed by kind and `toolRenderers` for inline tool parts keyed by tool name. Use `renderMedia` for sanitized media segments and return `null` or `undefined` to use the built-in view. A nested panel inherits its sidebar's options through context, and its own registry keys take precedence.
+
+Read `part.data` in JSX or a reactive getter so new snapshots update the existing card. Renderers can call `ctx.send(text)` to submit a follow-up through the panel, or `ctx.act({ name, data })` to invoke `onAction` with the originating session and message IDs. The UI contains renderer errors with a Solid `<ErrorBoundary>` and shows “Unsupported chat card” when a custom renderer fails or is missing.
+
+```tsx
+import { createSignal } from "solid-js";
+import { sseTransport, type CustomPart } from "@pelen/kit/chat";
+import { ChatPanel, ChatSidebar, createPelenChat, type ChatRendererMap } from "@pelen/kit/ui";
+
+const cards: ChatRendererMap<CustomPart> = {
+  "demo.job": (part, ctx) => {
+    const percent = () => {
+      const data = part.data;
+      return data && typeof data === "object" && "pct" in data && typeof data.pct === "number"
+        ? data.pct
+        : 0;
+    };
+    return (
+      <>
+        <progress aria-label="Job progress" max={100} value={percent()} />
+        <button type="button" onClick={() => void ctx.act({ name: "check-job", data: part.id }).catch(console.error)}>
+          Check status
+        </button>
+      </>
+    );
+  },
+};
+
+export function JobChat() {
+  const [open, setOpen] = createSignal(true);
+  const chat = createPelenChat({ transport: sseTransport({ url: "/api/chat" }) });
+  return (
+    <ChatSidebar
+      open={open()}
+      onClose={() => setOpen(false)}
+      renderers={cards}
+      onAction={async ({ name, data }) => {
+        if (name === "check-job" && typeof data === "string") {
+          await chat.send(`Check the status of job ${data}`);
+        }
+      }}
+    >
+      <ChatPanel chat={chat} variant="drawer" />
+    </ChatSidebar>
+  );
+}
+```
+
+Pass the same registry directly to a full-page `ChatPanel` to reuse its cards there.
+
 ## Rules of thumb
 
 - Create `createPelenChat(...)` once in the component body, not inline inside JSX.

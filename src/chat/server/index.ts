@@ -1,9 +1,19 @@
 export * from "./types.js";
+export {
+  isToolCustomResult,
+  toolCustomResult,
+  type ToolCustomResult,
+} from "./custom-result.js";
 export type { ChatToolLike } from "./agent-adapter.js";
 export * from "./error-map.js";
 export * from "./sse-response.js";
 export * from "./router-adapter.js";
-export * from "./tool-loop.js";
+export {
+  isAbortError,
+  runToolLoop,
+  type RunToolLoopOptions,
+  type ToolLoopResult,
+} from "./tool-loop.js";
 export * from "./message-mapper.js";
 export * from "./sessions-handler.js";
 export {

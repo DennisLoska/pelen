@@ -18,7 +18,7 @@ import {
 import { SAFE_CHAT_ERROR_MESSAGES, type SafeChatError } from "./error-map.js";
 import type { RouterStreamAdapter } from "./router-adapter.js";
 import { createSSEResponse } from "./sse-response.js";
-import type { ChatSessionStore } from "./types.js";
+import type { ChatSessionStore, OnChatTurnStart } from "./types.js";
 
 export interface ChatHandlerLimits {
   /** Maximum request body size in bytes. Default 1_000_000. */
@@ -57,6 +57,12 @@ interface CreateChatHandlerRouterOptions<Ctx = undefined> {
   store?: ChatSessionStore<Ctx>;
   system?: string | ((ctx: Ctx) => MaybePromise<string | undefined>);
   tools?: readonly ChatToolLike<Ctx>[] | ((ctx: Ctx) => MaybePromise<readonly ChatToolLike<Ctx>[]>);
+  /**
+   * Synchronous hook for publishing host Custom Parts after the session event.
+   *
+   * @default undefined
+   */
+  onTurnStart?: OnChatTurnStart<Ctx>;
   /** Maximum Tool Loop rounds per request. Must be a non-negative integer. Default 8. */
   maxToolSteps?: number;
   /** Returns a Pinned Route for this request, or nothing to use the Router's ladder. */
@@ -214,8 +220,25 @@ function internalError(): SafeChatError {
 }
 
 /**
- * Creates a Fetch-standard Chat Handler: `(req: Request) => Promise<Response>` streaming Chat
- * Events over SSE from a `pelen/ai` Router with a bounded Tool Loop.
+ * Creates a Fetch-standard Chat Handler that streams Chat Events over SSE.
+ *
+ * @typeParam Ctx Request context passed to the Chat Engine.
+ * @param opts Options for the handler and its Chat Engine or Router.
+ * @returns A Fetch request handler for chat turns.
+ * @example
+ * ```ts
+ * import type { Router } from "@pelen/kit/ai";
+ * import { createChatHandler } from "@pelen/kit/chat/server";
+ *
+ * export function chatEndpoint(router: Router) {
+ *   return createChatHandler({
+ *     router,
+ *     onTurnStart({ emitCustomPart }) {
+ *       emitCustomPart({ type: "custom", id: "job", kind: "demo.job", data: { pct: 0 } });
+ *     },
+ *   });
+ * }
+ * ```
  */
 export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOptions<Ctx>): ChatHandler {
   const maxBodyBytes = opts.limits?.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
@@ -237,6 +260,7 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
           ...(opts.store !== undefined ? { store: opts.store } : {}),
           ...(opts.system !== undefined ? { system: opts.system } : {}),
           ...(opts.tools !== undefined ? { tools: opts.tools } : {}),
+          ...(opts.onTurnStart !== undefined ? { onTurnStart: opts.onTurnStart } : {}),
           ...(opts.maxToolSteps !== undefined ? { maxToolSteps: opts.maxToolSteps } : {}),
           ...(opts.route !== undefined ? { route: opts.route } : {}),
           ...(opts.limits?.maxMessageChars !== undefined

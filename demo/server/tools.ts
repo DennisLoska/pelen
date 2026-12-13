@@ -19,6 +19,47 @@ const snippets = [
 
 const MAX_SEARCH_QUERY_LENGTH = 200;
 
+function waitForJobStep(signal: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, 180);
+
+    function onAbort() {
+      clearTimeout(timer);
+      resolve();
+    }
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+export const demoJobTool: ChatTool<undefined> = {
+  name: "run_example_job",
+  description: "Run the example job and publish its progress.",
+  parameters: { type: "object", properties: {} },
+  async execute(_args, { signal, emitCustomPart }) {
+    for (const pct of [0, 25, 60, 100]) {
+      if (pct > 0) {
+        await waitForJobStep(signal);
+      }
+      if (signal.aborted || !emitCustomPart?.({ type: "custom", id: "job", kind: "demo.job", data: { pct } })) {
+        return { completed: false };
+      }
+    }
+    return { completed: true };
+  },
+  summarize(result) {
+    const completed = typeof result === "object" && result !== null && "completed" in result && result.completed === true;
+    return completed ? "Example job complete" : "Example job stopped";
+  },
+};
+
 export const tools: ChatTool<undefined>[] = [
   {
     name: "search_pelen_docs",

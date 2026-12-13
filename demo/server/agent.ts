@@ -11,16 +11,88 @@ import {
   type ToolMediaItem,
 } from "@pelen/kit/ai";
 import { loadPromptFile } from "@pelen/kit/ai/fs";
+import {
+  defaultRouterStreamAdapter,
+  toolCustomResult,
+  type RouterStreamAdapter,
+} from "@pelen/kit/chat/server";
 import { zodChatTool } from "@pelen/kit/rpc/server";
 import { listSkills } from "@pelen/kit/skills";
 import { formatGib, formatPercent } from "@pelen/kit/system";
 import type { SystemSampler } from "@pelen/kit/system/server";
 import { THEMES } from "@pelen/kit/themes";
 import { z } from "zod";
-import { tools as legacyTools } from "./tools.js";
+import { DEMO_PROPOSAL_PROMPT, DEMO_START_PROMPT } from "../chat-card-prompts.js";
+import { demoJobTool, tools as legacyTools } from "./tools.js";
+
+export { DEMO_PROPOSAL_PROMPT, DEMO_START_PROMPT } from "../chat-card-prompts.js";
 
 const promptsDir = join(dirname(fileURLToPath(import.meta.url)), "prompts");
 const assistantPromptPath = join(promptsDir, "assistant.md");
+
+export const demoProposalTool = zodChatTool({
+  name: "propose_demo_job",
+  description: "Offer to run the example job.",
+  input: z.object({}),
+  execute: () =>
+    toolCustomResult(
+      { offered: true },
+      [{ type: "custom", id: "proposal", kind: "demo.proposal", data: { label: "Run the example job" } }],
+      "Prepared example job",
+    ),
+});
+
+/**
+ * Scripts the proposal and example job turns locally.
+ *
+ * @param fallback - Adapter used for other prompts. Defaults to the router's stream adapter.
+ * @returns A stream adapter that runs the demo tool calls deterministically.
+ * @throws The signal's abort reason if a model round starts after the signal was aborted.
+ * @example
+ * ```ts
+ * import type { Router } from "@pelen/kit/ai";
+ * import { createChatEngine } from "@pelen/kit/chat/server";
+ * import { createDemoCardStreamAdapter, demoProposalTool } from "./agent.js";
+ * import { demoJobTool } from "./tools.js";
+ *
+ * export function createCardChat(router: Router) {
+ *   return createChatEngine({
+ *     router,
+ *     tools: [demoProposalTool, demoJobTool],
+ *     streamAdapter: createDemoCardStreamAdapter(),
+ *   });
+ * }
+ * ```
+ */
+export function createDemoCardStreamAdapter(
+  fallback: RouterStreamAdapter = defaultRouterStreamAdapter,
+): RouterStreamAdapter {
+  return async (options) => {
+    options.signal.throwIfAborted();
+    let userIndex = options.messages.length - 1;
+    while (userIndex >= 0 && options.messages[userIndex]?.role !== "user") {
+      userIndex -= 1;
+    }
+    const user = options.messages[userIndex];
+    if (user?.content !== DEMO_PROPOSAL_PROMPT && user?.content !== DEMO_START_PROMPT) {
+      return fallback(options);
+    }
+
+    const proposal = user.content === DEMO_PROPOSAL_PROMPT;
+    const name = proposal ? demoProposalTool.name : demoJobTool.name;
+    const id = `${user.id}-${name}`;
+    const hasResult = options.messages.slice(userIndex + 1).some(
+      message => message.role === "tool" && message.toolCallId === id,
+    );
+    if (!hasResult) {
+      return { text: "", reasoning: "", toolCalls: [{ id, name, args: {} }], finish: "tool_calls" };
+    }
+
+    const text = proposal ? "The proposal is ready." : "The example job finished.";
+    options.onText(text);
+    return { text, reasoning: "", toolCalls: [], finish: "stop" };
+  };
+}
 
 export interface CreateDemoAgentOptions {
   appName?: string;
@@ -160,6 +232,7 @@ export function createDemoAgent(options: CreateDemoAgentOptions): AgentDefinitio
     description: "Full-stack pelen reference assistant with typed tools and guardrails.",
     systemPrompt: resolveSystemPrompt,
     tools: [
+      demoProposalTool,
       generateDemoAsset,
       readHostTelemetry,
       searchPelenDocs,

@@ -347,6 +347,90 @@ describe("pelen/rpc and pelen/rpc/server end-to-end over Fetch", () => {
     expect(honoTooBig.headers.get("cache-control")).toBe("no-store");
   });
 
+  it("streams onTurnStart cards over tRPC and persists one ordered display snapshot", async () => {
+    const { transport } = makeScriptedTransport(async function* (req) {
+      yield { type: "start", route: req.route };
+      yield { type: "text-delta", text: "card ready" };
+      yield { type: "finish", route: req.route, reason: "stop" };
+    });
+    const router = createRouter({
+      providers: [
+        custom({
+          id: "mock",
+          defaultModel: "mock-1",
+          models: [{ id: "mock-1", name: "Mock One" }],
+          transport,
+        }),
+      ],
+    });
+    const store = memorySessionStore<TestCtx>({ principal: (ctx) => ctx.userId });
+
+    const initialCard = {
+      type: "custom",
+      id: "job",
+      kind: "demo.job",
+      data: { pct: 0 },
+    } as const;
+    const finalCard = { ...initialCard, data: { pct: 100 } };
+    let cleanupCount = 0;
+    let emitAfterClose: (() => boolean) | undefined;
+
+    const engine = createChatEngine<TestCtx>({
+      router,
+      store,
+      onTurnStart({ emitCustomPart }) {
+        expect(emitCustomPart(initialCard)).toBe(true);
+        expect(emitCustomPart(finalCard)).toBe(true);
+        emitAfterClose = () => emitCustomPart(initialCard);
+        return () => {
+          cleanupCount += 1;
+        };
+      },
+    });
+
+    const appRouter = createPelenRouter({ chat: createChatTrpcRouter({ engine }) });
+    const handler = createPelenFetchHandler({
+      router: appRouter,
+      endpoint: "/api/trpc",
+      createContext: (): TestCtx => ({ userId: "user-1" }),
+    });
+    const client = createPelenClient<typeof appRouter>({
+      url: "http://local/api/trpc",
+      fetch: async (input, init) => handler(new Request(input, init)),
+    });
+
+    const chatTransport: ChatTransport = trpcChatTransport(client);
+    const events: ChatEvent[] = [];
+    for await (const event of chatTransport(
+      { message: { content: "make a card" } },
+      new AbortController().signal,
+    )) {
+      events.push(event);
+    }
+
+    expect(events.slice(0, 3)).toEqual([
+      expect.objectContaining({ type: "session" }),
+      { type: "custom", part: initialCard },
+      { type: "custom", part: finalCard },
+    ]);
+    expect(cleanupCount).toBe(1);
+    expect(emitAfterClose?.()).toBe(false);
+
+    const sessionEvent = events.find(
+      (event): event is Extract<ChatEvent, { type: "session" }> => event.type === "session",
+    );
+    expect(sessionEvent).toBeDefined();
+    const sessionId = sessionEvent!.sessionId;
+
+    const loaded = await client.chat.getSession.query({ id: sessionId });
+    const assistant = loaded?.messages.find((message) => message.role === "assistant");
+    expect(assistant?.parts[0]).toEqual(finalCard);
+
+    const rows = await store.load({ userId: "user-1" }, sessionId);
+    expect(rows?.filter((row) => row.displayParts !== undefined)).toHaveLength(1);
+    expect(rows?.find((row) => row.role === "assistant")?.displayParts?.[0]).toEqual(finalCard);
+  });
+
   it("enforces 413 maxBodyBytes before parsing and sanitizes errors (exposing Zod issues only on BAD_REQUEST, stripping stacks & secrets)", async () => {
     const secretToken = "sk-live-SUPER-SECRET-TOKEN-999";
     const failingSampler = createSystemSampler({

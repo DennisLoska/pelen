@@ -1,7 +1,9 @@
 import type { ToolPart, UiMessage } from "@pelen/kit/chat";
 import { ChatActivityIndicator, ChatPanel, ChatSessionList, PageHeader } from "@pelen/kit/ui";
 import { createMemo, createSignal, Show } from "solid-js";
+import { DEMO_PROPOSAL_PROMPT } from "../../chat-card-prompts.js";
 import { useDemoChat } from "../chat-context.js";
+import { demoChatRenderers } from "../chat-renderers.js";
 
 export function selectStreamingToolSteps(messages: readonly UiMessage[]): readonly ToolPart[] {
   const last = messages.at(-1);
@@ -55,9 +57,11 @@ export function Assistant() {
           variant="page"
           chat={context.chat}
           composer={context.composer}
-          onSend={context.onSend}
+          onSend={context.onPanelSend}
+          renderers={demoChatRenderers}
           emptyState={<p class="text-lg font-semibold">How can I help?</p>}
           suggestions={[
+            DEMO_PROPOSAL_PROMPT,
             "Show me a code example and generated media asset",
             "Read live host telemetry",
             "Run the demo check",

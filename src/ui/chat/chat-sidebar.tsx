@@ -3,9 +3,10 @@ import { cn } from "../cn.js";
 import { IconGrip, IconMaximize, IconPlus, IconX } from "../icons.js";
 import { IconButton } from "../primitives/icon-button.js";
 import type { ShellLink } from "../shell/sidebar-nav.js";
+import { ChatRendererScope, type ChatRendererProps } from "./chat-renderers.js";
 
 /** Props for {@link ChatSidebar}. */
-export interface ChatSidebarProps {
+export interface ChatSidebarProps extends ChatRendererProps {
   /** Whether the sidebar is shown; renders nothing while `false`. */
   open: boolean;
   /** Called by the close button and an unhandled Escape key. */
@@ -113,6 +114,24 @@ const DefaultLink: ShellLink = (props) => <a {...props} />;
  * assistant. The left-edge separator resizes by pointer drag or arrow keys
  * (Shift for larger steps, Home/End for the bounds, double-click to reset) and
  * the chosen width persists in `localStorage`.
+ * Descendant chat surfaces inherit the sidebar's part renderers and action handler.
+ *
+ * @param props - Sidebar visibility, resize settings, content, and optional renderer overrides.
+ * @returns A chat sidebar when open.
+ *
+ * @example
+ * ```tsx
+ * import { ChatPanel, ChatSidebar, type PelenChat } from "@pelen/kit/ui";
+ *
+ * function AssistantDrawer(props: { chat: PelenChat; open: boolean; onClose: () => void }) {
+ *   return (
+ *     <ChatSidebar open={props.open} onClose={props.onClose}
+ *       renderers={{ "app.status": () => <span>Ready</span> }}>
+ *       <ChatPanel chat={props.chat} variant="drawer" />
+ *     </ChatSidebar>
+ *   );
+ * }
+ * ```
  */
 export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
   const rawMinWidth = (): number => props.minWidth ?? DEFAULT_MIN_WIDTH;
@@ -338,7 +357,9 @@ export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
             </IconButton>
           </div>
         </div>
-        <div class="flex min-h-0 flex-1 flex-col">{props.children}</div>
+        <div class="flex min-h-0 flex-1 flex-col">
+          <ChatRendererScope options={props}>{props.children}</ChatRendererScope>
+        </div>
       </aside>
     </Show>
   );

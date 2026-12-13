@@ -15,9 +15,70 @@ Requests are `POST`ed as JSON (`{ sessionId?, message: { content, attachments? }
 | `tool_call` | `{ type, id, name, args, activityLabel? }` | The model called a tool (with an optional human-readable activity label). |
 | `tool_result` | `{ type, id, ok, summary?, result? }` | The tool finished. |
 | `media` | `{ type: "media", media: MediaPart }` | Media attachment (`image`, `video`, or `audio`) produced or attached during the turn. |
+| `custom` | `{ type: "custom", part: CustomPart }` | Adds or updates an application-defined card on the assistant message. |
 | `done` | `{ type, finishReason, route?, usage? }` | The turn completed (`stop`, `length`, or `tool_limit`). |
 | `aborted` | `{ type }` | The client stopped the turn. |
 | `error` | `{ type, code, message, retryable }` | A sanitized, user-safe failure. |
+
+## Custom Parts
+
+A `CustomPart` has the shape `{ type: "custom", id, kind, data }`. Use an ASCII ID that starts with a letter or digit and can contain `.`, `_`, `:`, and `-`. Use a lowercase dot-separated kind such as `demo.job`. Each kind segment starts with a letter and may contain digits, underscores, and hyphens.
+
+Use `parseCustomPart(value)` to validate input and get a canonical snapshot or `null`. Use `isCustomPart(value)` when you only need a type guard. Validation rejects cycles, accessors, non-finite numbers, and prototype keys (`__proto__`, `constructor`, `prototype`). The limits are exported from `@pelen/kit/chat`.
+
+| Limit | Export | Maximum |
+| --- | --- | --- |
+| ID length | `MAX_CUSTOM_PART_ID_LEN` | 200 ASCII characters |
+| Kind length | `MAX_CUSTOM_PART_KIND_LEN` | 128 ASCII characters |
+| Complete part size | `MAX_CUSTOM_PART_BYTES` | 65,536 bytes of compact UTF-8 JSON |
+| Data nesting | `MAX_CUSTOM_PART_DEPTH` | 16 nested containers |
+| Values in data | `MAX_CUSTOM_PART_NODES` | 4,096 JSON values |
+| Distinct IDs per assistant message | `MAX_CUSTOM_PARTS_PER_MESSAGE` | 64 |
+
+Sending the same ID and kind replaces the previous snapshot in place. To change the kind, use a new ID.
+
+Return `toolCustomResult(data, parts, summary?)` from a tool to publish parts after a successful result passes tool guardrails. Use `isToolCustomResult(value)` to recognize this branded wrapper when inspecting a tool return value. To include built-in media, wrap `toolMediaResult(data, media)` as the first argument of `toolCustomResult`. The model receives the inner data and the client receives display events.
+
+```ts
+import { toolMediaResult } from "@pelen/kit/ai";
+import { toolCustomResult, type ChatTool } from "@pelen/kit/chat/server";
+
+export const reportTool: ChatTool = {
+  name: "open_report",
+  parameters: { type: "object", properties: {} },
+  execute: () => toolCustomResult(
+    toolMediaResult({ ready: true }, [
+      { kind: "image", url: "/reports/chart.png", alt: "Report chart" },
+    ]),
+    [{ type: "custom", id: "report", kind: "demo.report", data: { title: "Report ready" } }],
+    "Report ready",
+  ),
+};
+```
+
+For progress while a tool runs, call `emitCustomPart` from its execution context. For application events, supply `onTurnStart` to `createChatEngine` or `createChatHandler`. The hook runs synchronously after the `session` event and before the Tool Loop, and can return a cleanup function to stop timers or subscriptions at turn end. The emitter returns `false` when it rejects a part or its scope has closed. Use the context's abort signal to stop ongoing work.
+
+```ts
+import type { Router } from "@pelen/kit/ai";
+import { createChatEngine } from "@pelen/kit/chat/server";
+
+declare function subscribeToProgress(listener: (pct: number) => void): () => void;
+
+export function createProgressChat(router: Router) {
+  return createChatEngine({
+    router,
+    onTurnStart({ signal, emitCustomPart }) {
+      return subscribeToProgress((pct) => {
+        if (!signal.aborted) {
+          emitCustomPart({ type: "custom", id: "job", kind: "demo.job", data: { pct } });
+        }
+      });
+    },
+  });
+}
+```
+
+Use the Chat Renderer Registry to display a card and provide actions. [See the SolidJS renderer example](/components#chat-renderer-registry).
 
 ## Server: `createChatHandler`
 
@@ -88,6 +149,8 @@ interface ChatSessionStore<Ctx> {
 ```
 
 `memorySessionStore()` is the in-memory default for development and tests. Scope every read and write to the authorized principal.
+
+Preserve the optional `StoredChatMessage.displayParts` field in custom stores. It holds the assistant's ordered display snapshot, including the latest data for each Custom Part, so the session reloads with the same cards and part order. The engine excludes display-only assistant rows from the model's history. For tRPC, `CustomPartSchema` validates individual cards and `UiMessagePartSchema` includes them in session responses.
 
 To expose session history over HTTP without wiring routes by hand, use `createChatSessionsHandler({ store, authorize, basePath?, onError? })`. It returns a Fetch-standard `(req: Request) => Promise<Response>` serving `GET /` (`{ sessions }`), `GET /:id` (`{ id, messages }`), and `DELETE /:id` (`{ deleted: true }`), with `cache-control: no-store` on every response.
 

@@ -1,4 +1,5 @@
 import { safeAttachmentUrl } from "../attachment-url.js";
+import { MAX_CUSTOM_PARTS_PER_MESSAGE, parseCustomPart } from "../custom-part.js";
 import { safeMediaUrl } from "../media-url.js";
 import type {
   ChatAttachmentRef,
@@ -59,15 +60,148 @@ function cloneMediaPart(part: MediaPart): MediaPart | null {
   return copy;
 }
 
-function cloneArgs(args: unknown): unknown {
-  if (args === undefined || args === null || typeof args !== "object") {
+function cloneArgs(args: unknown, keepUncloneable = true): unknown {
+  if (keepUncloneable && (args === undefined || args === null || typeof args !== "object")) {
     return args;
   }
   try {
     return structuredClone(args);
   } catch {
-    return args;
+    return keepUncloneable ? args : undefined;
   }
+}
+
+function ownData(object: object, key: string): unknown {
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(object, key);
+    return descriptor?.enumerable && Object.hasOwn(descriptor, "value") ? descriptor.value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function ownKeys(object: object): string[] {
+  try {
+    return Object.getOwnPropertyNames(object);
+  } catch {
+    return [];
+  }
+}
+
+function sanitizeSnapshotMedia(entry: object): MediaPart | null {
+  const kind = ownData(entry, "kind");
+  const url = ownData(entry, "url");
+  if ((kind !== "image" && kind !== "video" && kind !== "audio") || typeof url !== "string") {
+    return null;
+  }
+
+  const part: MediaPart = { type: "media", kind, url };
+  for (const key of ["id", "alt", "title", "mimeType", "poster"] as const) {
+    const value = ownData(entry, key);
+    if (typeof value === "string") {
+      part[key] = value;
+    }
+  }
+  for (const key of ["width", "height", "durationSec"] as const) {
+    const value = ownData(entry, key);
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+      part[key] = value;
+    }
+  }
+  const meta = ownData(entry, "meta");
+  if (typeof meta === "object" && meta !== null) {
+    const fields: [string, string | number][] = [];
+    for (const key of ownKeys(meta)) {
+      const value = ownData(meta, key);
+      if (typeof value === "string" || (typeof value === "number" && Number.isFinite(value))) {
+        fields.push([key, value]);
+      }
+    }
+    part.meta = Object.fromEntries(fields);
+  }
+  return cloneMediaPart(part);
+}
+
+function sanitizeSnapshotTool(entry: object): ToolPart | null {
+  const id = ownData(entry, "id");
+  const name = ownData(entry, "name");
+  const status = ownData(entry, "status");
+  if (
+    typeof id !== "string" ||
+    typeof name !== "string" ||
+    (status !== "running" && status !== "done" && status !== "failed")
+  ) {
+    return null;
+  }
+  const summary = ownData(entry, "summary");
+  const activityLabel = ownData(entry, "activityLabel");
+  const result = cloneArgs(ownData(entry, "result"), false);
+  return {
+    type: "tool",
+    id,
+    name,
+    status,
+    args: cloneArgs(ownData(entry, "args"), false),
+    ...(result !== undefined ? { result } : {}),
+    ...(typeof summary === "string" ? { summary } : {}),
+    ...(typeof activityLabel === "string" ? { activityLabel } : {}),
+  };
+}
+
+function sanitizeDisplayParts(value: unknown): UiMessagePart[] | null {
+  try {
+    if (!Array.isArray(value)) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+
+  const parts: UiMessagePart[] = [];
+  const customIds = new Set<string>();
+  // Only visit real array entries, even if a stored array is sparse.
+  const keys = ownKeys(value)
+    .filter((key) => /^(?:0|[1-9]\d*)$/.test(key) && Number(key) < 0xffffffff)
+    .sort((a, b) => Number(a) - Number(b));
+  for (const key of keys) {
+    const entry = ownData(value, key);
+    if (typeof entry !== "object" || entry === null) {
+      continue;
+    }
+    const type = ownData(entry, "type");
+    switch (type) {
+      case "custom": {
+        if (customIds.size >= MAX_CUSTOM_PARTS_PER_MESSAGE) {
+          break;
+        }
+        const part = parseCustomPart(entry);
+        if (part !== null && !customIds.has(part.id)) {
+          customIds.add(part.id);
+          parts.push(part);
+        }
+        break;
+      }
+      case "text":
+      case "reasoning": {
+        const text = ownData(entry, "text");
+        if (typeof text === "string") {
+          parts.push({ type, text });
+        }
+        break;
+      }
+      case "media": {
+        const part = sanitizeSnapshotMedia(entry);
+        if (part !== null) parts.push(part);
+        break;
+      }
+      case "tool": {
+        const part = sanitizeSnapshotTool(entry);
+        if (part !== null) parts.push(part);
+        break;
+      }
+    }
+  }
+  return customIds.size > 0 ? parts : null;
 }
 
 function appendAssistantParts(target: UiMessagePart[], message: StoredChatMessage): void {
@@ -99,14 +233,18 @@ function appendAssistantParts(target: UiMessagePart[], message: StoredChatMessag
   }
 }
 
-function attachToolResult(messages: UiMessage[], toolMessage: StoredChatMessage): void {
+function attachToolResult(
+  messages: UiMessage[],
+  toolMessage: StoredChatMessage,
+  snapshotOwned: ReadonlySet<UiMessage>,
+): void {
   const callId = toolMessage.toolCallId;
   if (callId === undefined) {
     return;
   }
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const msg = messages[i];
-    if (msg === undefined || msg.role !== "assistant") {
+    if (msg === undefined || msg.role !== "assistant" || snapshotOwned.has(msg)) {
       continue;
     }
     for (let j = 0; j < msg.parts.length; j += 1) {
@@ -124,11 +262,30 @@ function attachToolResult(messages: UiMessage[], toolMessage: StoredChatMessage)
 }
 
 /**
- * Converts persisted `StoredChatMessage[]` (user, assistant, tool) into client-ready
- * `UiMessage[]`, preserving reasoning, text, tool call/result status, attachments, and media.
+ * Converts stored user, assistant, and tool rows to client-ready messages. Uses a validated
+ * display snapshot when present and reconstructs other turns from their stored rows.
+ *
+ * @param messages Stored transcript in chronological order.
+ * @returns UI messages with ordered display parts and sanitized media and attachment URLs.
+ * @example
+ * ```ts
+ * import { storedToUiMessages } from "@pelen/kit/chat/server";
+ *
+ * export const messages = storedToUiMessages([
+ *   { id: "user-1", role: "user", content: "Show my job status", createdAt: 0 },
+ *   {
+ *     id: "assistant-1",
+ *     role: "assistant",
+ *     content: "",
+ *     createdAt: 1,
+ *     displayParts: [{ type: "custom", id: "job", kind: "demo.job", data: { pct: 100 } }],
+ *   },
+ * ]);
+ * ```
  */
 export function storedToUiMessages(messages: readonly StoredChatMessage[]): UiMessage[] {
   const result: UiMessage[] = [];
+  const snapshotOwned = new Set<UiMessage>();
   let currentAssistant: UiMessage | null = null;
   let lastRole: StoredChatMessage["role"] | null = null;
 
@@ -158,10 +315,15 @@ export function storedToUiMessages(messages: readonly StoredChatMessage[]): UiMe
       });
     } else if (message.role === "assistant") {
       if (currentAssistant !== null && lastRole === "tool") {
-        appendAssistantParts(currentAssistant.parts, message);
+        if (!snapshotOwned.has(currentAssistant)) {
+          appendAssistantParts(currentAssistant.parts, message);
+        }
       } else {
-        const parts: UiMessagePart[] = [];
-        appendAssistantParts(parts, message);
+        const snapshot = sanitizeDisplayParts(ownData(message, "displayParts"));
+        const parts = snapshot ?? [];
+        if (snapshot === null) {
+          appendAssistantParts(parts, message);
+        }
         const uiMessage: UiMessage = {
           id: message.id,
           role: "assistant",
@@ -169,11 +331,16 @@ export function storedToUiMessages(messages: readonly StoredChatMessage[]): UiMe
           status: "done",
           createdAt: message.createdAt,
         };
+        if (snapshot !== null) {
+          snapshotOwned.add(uiMessage);
+        }
         result.push(uiMessage);
         currentAssistant = uiMessage;
       }
     } else if (message.role === "tool") {
-      attachToolResult(result, message);
+      if (currentAssistant === null || !snapshotOwned.has(currentAssistant)) {
+        attachToolResult(result, message, snapshotOwned);
+      }
     }
     lastRole = message.role;
   }

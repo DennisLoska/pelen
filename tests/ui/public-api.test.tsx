@@ -1,5 +1,15 @@
 import * as ui from "../../dist/ui/index.js";
-import { describe, expect, it } from "vitest";
+import type {
+  ChatMessageProps,
+  ChatPanelProps,
+  ChatPartRenderer,
+  ChatRenderContext,
+  ChatRendererProps,
+  ChatSidebarProps,
+  ChatThreadProps,
+} from "../../dist/ui/index.js";
+import type { CustomPart } from "../../dist/chat/index.js";
+import { describe, expect, expectTypeOf, it } from "vitest";
 
 describe("UI public API", () => {
   it("exports the documented component and helper surface", () => {
@@ -10,5 +20,16 @@ describe("UI public API", () => {
       "ICON_CATALOG", "CodeBlock", "AudioPlayer", "VideoPlayer", "ImageViewer", "MediaCard", "AssetGrid", "DataTable", "SequenceCard", "ProgressBar", "BarChart", "CompareBar", "DiffView", "computeLineDiff", "MetricCard", "createSystemTelemetry", "SystemStatusStrip", "HardwareCard", "Sparkline", "CpuCard", "GpuCard", "RamCard", "DiskCard",
       "createEvalLab", "EvalArtifactPreview", "EvalHumanReviewForm", "EvalOverview", "EvalCaseInspector", "EvalRunLaunchDialog", "EvalDatasetWorkspace", "EvalScorerStudio", "EvalRunWorkspace", "EvalCompareView", "EvalLab",
     ]));
+  });
+
+  it("publishes the renderer contract on each chat surface", () => {
+    expectTypeOf<ChatMessageProps>().toExtend<ChatRendererProps>();
+    expectTypeOf<ChatThreadProps>().toExtend<ChatRendererProps>();
+    expectTypeOf<ChatPanelProps>().toExtend<ChatRendererProps>();
+    expectTypeOf<ChatSidebarProps>().toExtend<ChatRendererProps>();
+    expectTypeOf<NonNullable<ChatRendererProps["renderers"]>[string]>()
+      .toEqualTypeOf<ChatPartRenderer<CustomPart> | undefined>();
+    expectTypeOf<ChatRenderContext["sessionId"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<ChatRenderContext["messageId"]>().toEqualTypeOf<string>();
   });
 });

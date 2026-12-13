@@ -142,6 +142,62 @@ function Workspace() {
 }
 ```
 
+### Chat Renderer Registry
+
+`ChatSidebar`, `ChatPanel`, `ChatThread`, and `ChatMessage` accept `ChatRendererProps`.
+
+| Prop | Purpose |
+| --- | --- |
+| `renderers` | Renders `CustomPart` values by their namespaced kind, such as `demo.job`. |
+| `toolRenderers` | Renders inline tool parts by tool name. |
+| `renderMedia` | Renders sanitized image groups or single video and audio segments. Return `null` or `undefined` to use the built-in media view. |
+| `onAction` | Handles application actions with the originating session and message IDs. |
+
+`ChatSidebar` shares options via context; descendants override by own key (including explicit `undefined`). Read `part.data` reactively so same-ID updates preserve the mounted card. `<ErrorBoundary>` isolates renderer throws: unknown/failed custom cards show “Unsupported chat card,” and failed tool/media renderers fall back to built-in views.
+
+`ctx.send(text)` returns `false` on blank input, while streaming, or without a handler; `ctx.act({ name, data })` returns `false` without `onAction`. Both propagate rejections.
+
+```tsx
+import type { CustomPart } from "@pelen/kit/chat";
+import { ChatPanel, ChatSidebar, type ChatRendererMap, type PelenChat } from "@pelen/kit/ui";
+
+const cards: ChatRendererMap<CustomPart> = {
+  "demo.job": (part, ctx) => {
+    const percent = () => {
+      const data = part.data;
+      return data && typeof data === "object" && "pct" in data && typeof data.pct === "number"
+        ? data.pct
+        : 0;
+    };
+    return (
+      <>
+        <progress aria-label="Job progress" max={100} value={percent()} />
+        <button type="button" onClick={() => void ctx.act({ name: "check-job", data: part.id }).catch(console.error)}>
+          Check status
+        </button>
+      </>
+    );
+  },
+};
+
+export function JobChatDrawer(props: { chat: PelenChat; open: boolean; onClose: () => void }) {
+  return (
+    <ChatSidebar
+      open={props.open}
+      onClose={props.onClose}
+      renderers={cards}
+      onAction={async ({ name, data }) => {
+        if (name === "check-job" && typeof data === "string") {
+          await props.chat.send(`Check the status of job ${data}`);
+        }
+      }}
+    >
+      <ChatPanel chat={props.chat} variant="drawer" />
+    </ChatSidebar>
+  );
+}
+```
+
 ## Composition rules
 
 - Pass `variant="drawer"` to `<ChatPanel>` inside `<ChatSidebar>`, `variant="page"` for full-page `/chat` routes, and `variant="panel"` for embedded cards.

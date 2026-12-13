@@ -203,6 +203,15 @@ export {
   type VoiceRecorderState,
 } from "./chat/create-voice-recorder.js";
 export { ChatMessage, type ChatMessageProps } from "./chat/chat-message.js";
+export type {
+  ChatRenderIds,
+  ChatRenderAction,
+  ChatRenderContext,
+  ChatPartRenderer,
+  ChatRendererMap,
+  ChatMediaSegment,
+  ChatRendererProps,
+} from "./chat/chat-renderers.js";
 export { ChatThread, type ChatThreadProps } from "./chat/chat-thread.js";
 export { ChatSessionList, type ChatSessionListProps } from "./chat/chat-session-list.js";
 export { ChatPanel, type ChatPanelProps } from "./chat/chat-panel.js";

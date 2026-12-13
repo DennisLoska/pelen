@@ -1,3 +1,4 @@
+import { MAX_CUSTOM_PARTS_PER_MESSAGE, parseCustomPart } from "./custom-part.js";
 import type {
   ChatAttachmentRef,
   ChatErrorCode,
@@ -46,17 +47,43 @@ function cloneMediaPart(part: MediaPart): MediaPart {
   };
 }
 
-function clonePart(part: UiMessagePart): UiMessagePart {
-  if (part.type === "media") {
-    return cloneMediaPart(part);
+function cloneParts(parts: readonly UiMessagePart[]): UiMessagePart[] {
+  const cloned: UiMessagePart[] = [];
+  const customSlots = new Map<string, number>();
+  for (const part of parts) {
+    if (part.type === "custom") {
+      const parsed = parseCustomPart(part);
+      if (parsed === null) {
+        continue;
+      }
+      const slot = customSlots.get(parsed.id);
+      if (slot !== undefined) {
+        const existing = cloned[slot];
+        if (existing?.type === "custom" && existing.kind === parsed.kind) {
+          cloned[slot] = parsed;
+        }
+        continue;
+      }
+      if (customSlots.size >= MAX_CUSTOM_PARTS_PER_MESSAGE) {
+        continue;
+      }
+      customSlots.set(parsed.id, cloned.length);
+      cloned.push(parsed);
+      continue;
+    }
+    if (part.type === "media") {
+      cloned.push(cloneMediaPart(part));
+      continue;
+    }
+    cloned.push({ ...part });
   }
-  return { ...part };
+  return cloned;
 }
 
 function cloneMessage(message: UiMessage): UiMessage {
   return {
     ...message,
-    parts: message.parts.map(clonePart),
+    parts: cloneParts(message.parts),
     ...(message.attachments !== undefined
       ? { attachments: message.attachments.map((attachment) => ({ ...attachment })) }
       : {}),
@@ -184,6 +211,30 @@ function abortCurrent(state: ChatState): ChatState {
   return next;
 }
 
+/**
+ * Purely advances {@link ChatState} in response to a streamed {@link ChatEvent} or local {@link ChatAction}.
+ *
+ * Handles session lifecycle, text and reasoning deltas, tool calls and results,
+ * media parts, bounded in-place upserts for active-turn Custom Parts, `load`
+ * hydration, and terminal or reset transitions without mutating the input state.
+ *
+ * @param state Current chat state to transition from.
+ * @param input Streamed protocol event or local UI action to apply.
+ * @param now Epoch timestamp in milliseconds used when creating messages. @default Date.now()
+ * @returns Next chat state, or the unchanged `state` reference when an event is
+ *   rejected, late (outside an active streaming turn), or conflicts with existing
+ *   message state (such as a Custom Part kind mismatch or per-message capacity limit).
+ * @example
+ * ```ts
+ * import { initialChatState, reduceChat } from "@pelen/kit/chat";
+ *
+ * const state = reduceChat(
+ *   initialChatState(),
+ *   { type: "session", sessionId: "s", messageId: "a" },
+ *   0,
+ * );
+ * ```
+ */
 export function reduceChat(
   state: ChatState,
   input: ChatEvent | ChatAction,
@@ -288,6 +339,49 @@ export function reduceChat(
         ...state,
         messages,
         status: "streaming",
+        activeMessageId: target.id,
+      };
+    }
+
+    case "custom": {
+      if (state.status !== "streaming") {
+        return state;
+      }
+      const part = parseCustomPart(input.part);
+      if (part === null) {
+        return state;
+      }
+      const { messages, target, index } = ensureStreamingAssistant(state.messages, now);
+      const slot = target.parts.findIndex(
+        (entry) => entry.type === "custom" && entry.id === part.id,
+      );
+      let parts: UiMessagePart[];
+      if (slot >= 0) {
+        const previous = target.parts[slot];
+        if (!previous || previous.type !== "custom" || previous.kind !== part.kind) {
+          return state;
+        }
+        parts = target.parts.slice();
+        parts[slot] = part;
+      } else {
+        let customCount = 0;
+        for (const entry of target.parts) {
+          if (entry.type === "custom") {
+            customCount += 1;
+          }
+        }
+        if (customCount >= MAX_CUSTOM_PARTS_PER_MESSAGE) {
+          return state;
+        }
+        parts = [...target.parts, part];
+      }
+      messages[index] = {
+        ...target,
+        parts,
+      };
+      return {
+        ...state,
+        messages,
         activeMessageId: target.id,
       };
     }

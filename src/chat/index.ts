@@ -1,4 +1,5 @@
 export * from "./protocol.js";
+export type { StoredChatMessage, StoredToolCall } from "./stored-types.js";
 export * from "./media-url.js";
 export * from "./endpoints.js";
 export * from "./highlight/index.js";

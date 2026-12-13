@@ -1,13 +1,20 @@
-import { children, createEffect, createSignal, For, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
+import {
+  children, createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack, type JSX,
+} from "solid-js";
 import type { UiMessage } from "../../chat/index.js";
 import { cn } from "../cn.js";
 import { IconArrowDown } from "../icons.js";
 import { ChatMessage, type ChatMessageProps } from "./chat-message.js";
+import { ChatRendererScope, type ChatRendererProps } from "./chat-renderers.js";
 
 /** Props for {@link ChatThread}. */
-export interface ChatThreadProps {
+export interface ChatThreadProps extends ChatRendererProps {
   /** Conversation messages in chronological order. */
   messages: UiMessage[];
+  /** Session ID passed to part renderers and used to reset message rows when switching sessions. @default undefined */
+  sessionId?: string;
+  /** Sends a text follow-up from a part renderer. Defaults to the enclosing scope's send handler. @default undefined */
+  onSend?: (text: string) => void | Promise<void>;
   /** Marks the log `aria-busy` while a reply streams so screen readers are not flooded per token. */
   streaming?: boolean;
   /** Forwarded to each {@link ChatMessage}. */
@@ -27,6 +34,11 @@ export interface ChatThreadProps {
 /** Distance from the bottom (px) within which the thread keeps following new content. */
 const STICK_THRESHOLD = 32;
 
+interface MessageRecord {
+  readonly message: () => UiMessage;
+  readonly setMessage: (message: UiMessage) => void;
+}
+
 /** Tracks everything in any message that can change the thread's height. */
 function trackMessages(messages: UiMessage[]): void {
   for (const message of messages) {
@@ -39,6 +51,8 @@ function trackMessages(messages: UiMessage[]): void {
         void part.activityLabel;
       } else if (part.type === "media") {
         void part.url;
+      } else if (part.type === "custom") {
+        void part.data;
       } else {
         void part.text.length;
       }
@@ -49,12 +63,59 @@ function trackMessages(messages: UiMessage[]): void {
 /**
  * Scrollable, polite live log of chat messages that sticks to the bottom
  * while the user is there and offers a "Jump to latest" pill otherwise.
+ * Messages inherit this thread's custom part, tool, and media renderers and action handler.
+ *
+ * @param props - Conversation messages, renderer overrides, and optional interaction handlers.
+ * @returns A scrollable conversation log.
+ *
+ * @example
+ * ```tsx
+ * import type { UiMessage } from "@pelen/kit/chat";
+ * import { ChatThread } from "@pelen/kit/ui";
+ *
+ * function Conversation(props: { messages: UiMessage[] }) {
+ *   return <ChatThread messages={props.messages} renderers={{ "app.status": () => <span>Ready</span> }} />;
+ * }
+ * ```
  */
 export function ChatThread(props: ChatThreadProps): JSX.Element {
   const [stick, setStick] = createSignal(true);
   const emptyState = children(() => props.emptyState);
   let logEl: HTMLDivElement | undefined;
   let contentEl: HTMLDivElement | undefined;
+
+  let records = new Map<string, MessageRecord>();
+  let previousSessionId: string | undefined;
+  const orderedRecords = createMemo(() => {
+    const sessionId = props.sessionId;
+    if (sessionId !== previousSessionId) {
+      records.clear();
+      previousSessionId = sessionId;
+    }
+    const next = new Map<string, MessageRecord>();
+    // Keep each row's Solid owner when the reducer replaces its message.
+    const ordered = props.messages.map((message): MessageRecord => {
+      const key = `${sessionId ?? ""}:${message.id}`;
+      let record = records.get(key);
+      if (record === undefined) {
+        const [getMessage, setMessage] = createSignal(message);
+        record = { message: getMessage, setMessage };
+      } else {
+        record.setMessage(message);
+      }
+      next.set(key, record);
+      return record;
+    });
+    records = next;
+    return ordered;
+  });
+
+  const sendFromRenderer = async (text: string): Promise<boolean> => {
+    const send = props.onSend;
+    if (send === undefined) return false;
+    await send(text);
+    return true;
+  };
 
   const scrollToBottom = (): void => {
     if (logEl) {
@@ -110,21 +171,24 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
             when={props.messages.length > 0 || emptyState() == null}
             fallback={emptyState()}
           >
-            <div class="flex flex-col gap-4 p-4">
-              <For each={props.messages}>
-                {(message) => (
-                  <ChatMessage
-                    message={message}
-                    {...(props.onRetry ? { onRetry: props.onRetry } : {})}
-                    {...(props.renderContent ? { renderContent: props.renderContent } : {})}
-                    {...(props.showToolDetails !== undefined ? { showToolDetails: props.showToolDetails } : {})}
-                    {...(message.role === "assistant" && message.status === "streaming" && props.activityLabel !== undefined
-                      ? { activityLabel: props.activityLabel }
-                      : {})}
-                  />
-                )}
-              </For>
-            </div>
+            <ChatRendererScope options={props} send={props.onSend === undefined ? undefined : sendFromRenderer}>
+              <div class="flex flex-col gap-4 p-4">
+                <For each={orderedRecords()}>
+                  {({ message }) => (
+                    <ChatMessage
+                      message={message()}
+                      sessionId={props.sessionId}
+                      {...(props.onRetry ? { onRetry: props.onRetry } : {})}
+                      {...(props.renderContent ? { renderContent: props.renderContent } : {})}
+                      {...(props.showToolDetails !== undefined ? { showToolDetails: props.showToolDetails } : {})}
+                      {...(message().role === "assistant" && message().status === "streaming" && props.activityLabel !== undefined
+                        ? { activityLabel: props.activityLabel }
+                        : {})}
+                    />
+                  )}
+                </For>
+              </div>
+            </ChatRendererScope>
           </Show>
         </div>
       </div>

@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
+import type { StoredChatMessage as ClientStoredChatMessage } from "../dist/chat/index.js";
+import type { StoredChatMessage as ServerStoredChatMessage } from "../dist/chat/server/index.js";
 
 describe("public package API", () => {
   it("exports stable entrypoint surfaces", async () => {
@@ -131,6 +133,14 @@ describe("public package API", () => {
         "MAX_HIGHLIGHT_CHARS",
         "safeMediaUrl",
         "chatEndpoints",
+        "isCustomPart",
+        "parseCustomPart",
+        "MAX_CUSTOM_PART_ID_LEN",
+        "MAX_CUSTOM_PART_KIND_LEN",
+        "MAX_CUSTOM_PART_BYTES",
+        "MAX_CUSTOM_PART_DEPTH",
+        "MAX_CUSTOM_PART_NODES",
+        "MAX_CUSTOM_PARTS_PER_MESSAGE",
       ]),
     );
     expect(Object.keys(chatServer)).toEqual(
@@ -149,8 +159,11 @@ describe("public package API", () => {
         "SAFE_CHAT_ERROR_MESSAGES",
         "runToolLoop",
         "defaultRouterStreamAdapter",
+        "isToolCustomResult",
+        "toolCustomResult",
       ]),
     );
+    expect(Object.keys(chatServer)).not.toContain("runToolLoopInternal");
     expect(Object.keys(system)).toEqual(
       expect.arrayContaining([
         "formatGib",
@@ -230,7 +243,9 @@ describe("public package API", () => {
         "zodStructuredSchema",
         "ChatRequestSchema",
         "ChatEventSchema",
+        "CustomPartSchema",
         "MediaPartSchema",
+        "UiMessagePartSchema",
         "AiSettingsSnapshotSchema",
         "SystemSnapshotSchema",
         "EvalDatasetSchema",
@@ -320,4 +335,8 @@ describe("public package API", () => {
     ]);
     expect(Object.keys(systemServer)).not.toContain("createNativeSystemProbe");
   }, 30_000);
+
+  it("exports identical StoredChatMessage types from chat and chat/server", () => {
+    expectTypeOf<ClientStoredChatMessage>().toEqualTypeOf<ServerStoredChatMessage>();
+  });
 });

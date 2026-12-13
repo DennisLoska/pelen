@@ -1,36 +1,9 @@
 import type { JsonSchema } from "../../ai/types.js";
-import type { ChatAttachmentRef, ChatSessionSummary, MediaPart } from "../protocol.js";
+import type { CustomPart } from "../custom-part.js";
+import type { ChatRequest, ChatSessionSummary } from "../protocol.js";
+import type { StoredChatMessage, StoredToolCall } from "../stored-types.js";
 
-/** A tool invocation requested by the model and persisted on an assistant message. */
-export interface StoredToolCall {
-  id: string;
-  name: string;
-  args: unknown;
-}
-
-/** One persisted message inside a Chat Session. */
-export interface StoredChatMessage {
-  id: string;
-  role: "user" | "assistant" | "tool";
-  content: string;
-  createdAt: number;
-  /** Reasoning text streamed alongside an assistant message. */
-  reasoning?: string;
-  /** Tool calls requested by an assistant message. */
-  toolCalls?: StoredToolCall[];
-  /** For `role: "tool"`: the id of the tool call this message answers. */
-  toolCallId?: string;
-  /** For `role: "tool"`: the name of the executed tool. */
-  toolName?: string;
-  /** For `role: "tool"`: whether the tool executed successfully. */
-  ok?: boolean;
-  /** For `role: "user"`: optional client-supplied id used to make unacknowledged retries idempotent. */
-  clientMessageId?: string;
-  /** For `role: "user"`: attachment references sent with the message. */
-  attachments?: ChatAttachmentRef[];
-  /** Media items produced or attached alongside the message. */
-  media?: readonly MediaPart[];
-}
+export type { StoredChatMessage, StoredToolCall };
 
 /**
  * Database-agnostic persistence seam for Chat Sessions. Every operation is scoped by the
@@ -63,10 +36,56 @@ export interface ChatToolDefinition {
   parameters: JsonSchema;
 }
 
+/**
+ * Publishes a validated {@link CustomPart} onto the active assistant message stream.
+ *
+ * Returns `true` when the part passes canonical validation, respects per-message ID
+ * capacity and kind immutability, and is emitted while the owning scope is still open;
+ * returns `false` otherwise.
+ */
+export type EmitCustomPart = (part: CustomPart) => boolean;
+
+/**
+ * Context for publishing Custom Parts from the host application during an assistant turn.
+ *
+ * @typeParam Ctx Request context supplied to the Chat Engine.
+ */
+export interface ChatTurnContext<Ctx = unknown> {
+  /** Request context supplied by the host. */
+  readonly ctx: Ctx;
+  /** Effective chat request after any input guardrail transformation. */
+  readonly request: ChatRequest;
+  /** ID of the Chat Session for this turn. */
+  readonly sessionId: string;
+  /** ID of the assistant message receiving the parts. */
+  readonly messageId: string;
+  /** Aborts when the caller cancels the turn or the session is deleted. */
+  readonly signal: AbortSignal;
+  /** Publishes a Custom Part while the turn is open, sharing the message's capacity with tools. */
+  readonly emitCustomPart: EmitCustomPart;
+}
+
+/**
+ * Runs synchronously after the session event and before the Tool Loop starts.
+ *
+ * @typeParam Ctx Request context supplied to the Chat Engine.
+ * @param turn Context for the active assistant turn.
+ * @returns An optional cleanup callback invoked once when the turn ends.
+ */
+export type OnChatTurnStart<Ctx = unknown> = (turn: ChatTurnContext<Ctx>) => void | (() => void);
+
 export interface ChatToolExecuteOptions<Ctx> {
   ctx: Ctx;
   signal: AbortSignal;
   toolCallId: string;
+  /**
+   * Execution-scoped emitter for publishing live {@link CustomPart} updates while this
+   * tool call is actively running. Returns `false` if a part is rejected or once execution
+   * returns, settles, throws, or is aborted.
+   *
+   * @default undefined
+   */
+  readonly emitCustomPart?: EmitCustomPart;
 }
 
 /** A server-side tool the Tool Loop may execute on behalf of the model. */
