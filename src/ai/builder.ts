@@ -1,4 +1,5 @@
 import { snapshotConfig } from "./config.js";
+import type { EnvSource } from "./env.js";
 import type {
   Clock,
   CooldownStore,
@@ -24,6 +25,7 @@ export function createBuilder(create: (config: RouterConfig) => Router): RouterB
   let sharedHeaders: HeadersInit | undefined;
   let routerHooks: RouterHooks | undefined;
   let routerClock: Clock | undefined;
+  let envSource: EnvSource | undefined;
 
   const builder: RouterBuilder = {
     use(provider: ProviderConfig): RouterBuilder {
@@ -101,6 +103,11 @@ export function createBuilder(create: (config: RouterConfig) => Router): RouterB
       return builder;
     },
 
+    env(source: EnvSource): RouterBuilder {
+      envSource = source;
+      return builder;
+    },
+
     build(): Router {
       const draft: RouterConfig = {
         providers,
@@ -135,6 +142,9 @@ export function createBuilder(create: (config: RouterConfig) => Router): RouterB
       }
       if (routerClock !== undefined) {
         draft.clock = routerClock;
+      }
+      if (envSource !== undefined) {
+        draft.env = envSource;
       }
 
       return create(snapshotConfig(draft));

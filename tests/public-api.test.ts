@@ -58,13 +58,13 @@ describe("public package API", () => {
         "RoutesExhaustedError",
         "PELEN_VERSION",
         "PELEN_USER_AGENT",
+        "readEnv",
         "anthropic",
         "openai",
         "opencodeGo",
         "custom",
         "openaiCompatible",
         "lmstudio",
-        "fileCooldownStore",
         "memoryCooldownStore",
         "memoryUsageLedger",
         "DEFAULT_MODEL_PRICING",
@@ -78,8 +78,6 @@ describe("public package API", () => {
         "defineAgent",
         "parsePromptMarkdown",
         "renderPromptTemplate",
-        "loadPromptFile",
-        "loadPromptDir",
         "maxLengthGuardrail",
         "piiRedactGuardrail",
         "stripThinkTagsGuardrail",
@@ -162,7 +160,6 @@ describe("public package API", () => {
     );
     expect(Object.keys(systemServer)).toEqual(
       expect.arrayContaining([
-        "createNativeSystemProbe",
         "createSystemSampler",
         "createSystemHandler",
         "createSystemSSEHandler",
@@ -196,7 +193,6 @@ describe("public package API", () => {
         "EvalEngineError",
         "sanitizeEvalError",
         "memoryEvalStore",
-        "fileEvalStore",
         "createFunctionTarget",
         "createHttpTarget",
         "createPassthroughTarget",
@@ -279,4 +275,35 @@ describe("public package API", () => {
       "traceRouter",
     ]);
   }, 30_000); // cold parallel import of every dist Entry Point
+
+  it("exports Host Entry Point surfaces", async () => {
+    const [ai, aiFs] = await Promise.all([
+      import("../dist/ai/index.js"),
+      import("../dist/ai/fs/index.js"),
+    ]);
+    expect(Object.keys(aiFs).sort()).toEqual([
+      "fileCooldownStore",
+      "loadPromptDir",
+      "loadPromptFile",
+      "openCodeAuthFile",
+    ]);
+    for (const moved of Object.keys(aiFs)) expect(Object.keys(ai)).not.toContain(moved);
+
+    const [evalServer, evalFs] = await Promise.all([
+      import("../dist/eval/server/index.js"),
+      import("../dist/eval/fs/index.js"),
+    ]);
+    expect(Object.keys(evalFs).sort()).toEqual(["fileEvalStore"]);
+    expect(Object.keys(evalServer)).not.toContain("fileEvalStore");
+
+    const [systemServer, systemNative] = await Promise.all([
+      import("../dist/system/server/index.js"),
+      import("../dist/system/native/index.js"),
+    ]);
+    expect(Object.keys(systemNative).sort()).toEqual([
+      "createNativeSystemProbe",
+      "createNativeSystemSampler",
+    ]);
+    expect(Object.keys(systemServer)).not.toContain("createNativeSystemProbe");
+  }, 30_000);
 });

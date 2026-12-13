@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-
 import {
   compareRuns as compareEvalRuns,
   computeConcordance,
@@ -260,7 +258,7 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
       const validated = validateDatasetInput(input);
       const now = new Date().toISOString();
       const dataset: EvalDataset = {
-        id: randomUUID(),
+        id: globalThis.crypto.randomUUID(),
         name: validated.name,
         ...(validated.description !== undefined ? { description: validated.description } : {}),
         revision: 1,
@@ -647,7 +645,7 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
 
         const now = new Date().toISOString();
         const run: EvalRun = {
-          id: randomUUID(),
+          id: globalThis.crypto.randomUUID(),
           datasetId: dataset.id,
           datasetRevision: dataset.revision,
           targetId: target.descriptor.id,
@@ -864,7 +862,7 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
       const now = new Date().toISOString();
 
       const review: EvalHumanReview = {
-        id: existing?.id ?? randomUUID(),
+        id: existing?.id ?? globalThis.crypto.randomUUID(),
         runId,
         caseId,
         reviewerId,

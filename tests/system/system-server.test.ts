@@ -1,21 +1,21 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SystemSnapshot } from "../../src/system/index.js";
 import {
-  createNativeSystemProbe,
   createSystemHandler,
   createSystemSSEHandler,
   createSystemSampler,
 } from "../../src/system/server/index.js";
+import { createNativeSystemProbe } from "../../src/system/native/index.js";
 import {
   parseNvidiaSmiCsv,
   parseRocmSmiJson,
   probeGpus,
-} from "../../src/system/server/gpu.js";
+} from "../../src/system/native/gpu.js";
 import {
   parseLinuxDiskstats,
   parseLinuxMeminfo,
   parseLinuxProcStat,
-} from "../../src/system/server/linux.js";
+} from "../../src/system/native/linux.js";
 import { testClock } from "../../src/testing/clock.js";
 import { scriptedSystemProbe, systemSnapshot } from "../../src/testing/system.js";
 

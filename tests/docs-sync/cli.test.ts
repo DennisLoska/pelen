@@ -173,8 +173,9 @@ describe("docs:check CLI", () => {
     try {
       const link = join(dir, "docs-check.mjs");
       symlinkSync(fileURLToPath(new URL("../../scripts/docs-check.mjs", import.meta.url)), link);
-      const r = spawnSync(process.execPath, [link, "--bogus"], { encoding: "utf8" });
-      expect(r.status).toBe(2);
+      // Match the docs:check command. Deno resolves imports relative to the symlink directory.
+      const r = spawnSync("node", [link, "--bogus"], { encoding: "utf8" });
+      expect(r.status, r.stderr).toBe(2);
       expect(r.stderr).toContain("docs:check:");
     } finally {
       rmSync(dir, { recursive: true, force: true });

@@ -34,19 +34,26 @@
     "zod",
     "telemetry",
     "agents",
-    "skills"
+    "skills",
+    "bun",
+    "deno",
+    "cloudflare-workers",
+    "edge"
   ],
   "type": "module",
   "sideEffects": [
     "*.css"
   ],
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=22.13.0",
+    "bun": ">=1.2.0",
+    "deno": ">=2.1.0"
   },
   "files": [
     "dist",
     "skills",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "publishConfig": {
@@ -61,6 +68,10 @@
     "./ai": {
       "types": "./dist/ai/index.d.ts",
       "import": "./dist/ai/index.js"
+    },
+    "./ai/fs": {
+      "types": "./dist/ai/fs/index.d.ts",
+      "import": "./dist/ai/fs/index.js"
     },
     "./themes": {
       "types": "./dist/themes/index.d.ts",
@@ -84,6 +95,10 @@
       "types": "./dist/system/server/index.d.ts",
       "import": "./dist/system/server/index.js"
     },
+    "./system/native": {
+      "types": "./dist/system/native/index.d.ts",
+      "import": "./dist/system/native/index.js"
+    },
     "./eval": {
       "types": "./dist/eval/index.d.ts",
       "import": "./dist/eval/index.js"
@@ -91,6 +106,10 @@
     "./eval/server": {
       "types": "./dist/eval/server/index.d.ts",
       "import": "./dist/eval/server/index.js"
+    },
+    "./eval/fs": {
+      "types": "./dist/eval/fs/index.d.ts",
+      "import": "./dist/eval/fs/index.js"
     },
     "./rpc": {
       "types": "./dist/rpc/index.d.ts",
@@ -117,16 +136,18 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "typecheck": "npm run build && tsc --noEmit -p tsconfig.json && tsc --noEmit -p site/tsconfig.json",
+    "typecheck": "npm run build && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p site/tsconfig.json",
     "lint": "eslint .",
     "test": "npm run build && vitest run",
     "test:bun": "npm run build && vitest run --project node",
+    "test:deno": "npm run build && deno run -A npm:vitest run --project node",
     "test:watch": "npm run build && vitest",
     "test:coverage": "npm run build && vitest run --coverage",
     "test:runtimes": "npm run build && bun test ./tests/runtimes/bun.runtime.test.mjs && deno test --no-check --no-prompt tests/runtimes/deno.runtime.test.mjs",
     "clean": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\"",
     "build": "npm run clean && node scripts/build-skills.mjs --check && tsc -p tsconfig.build.json && node scripts/build-themes.mjs && node scripts/build-ui.mjs && tsc -p tsconfig.ui.json",
     "skills:write": "node scripts/build-skills.mjs --write",
+    "build:testing": "tsc -p tsconfig.testing.json",
     "build:check-themes": "node scripts/build-themes.mjs --check",
     "docs:check": "node scripts/docs-check.mjs",
     "verify:package": "npm run build && node scripts/verify-package.mjs",
@@ -192,6 +213,7 @@
     "@vitest/coverage-v8": "^5.1.2",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "esbuild": "0.28.2",
     "esbuild-plugin-solid": "^0.6.0",
     "eslint": "^10.16.0",
     "jsdom": "^31.0.1",

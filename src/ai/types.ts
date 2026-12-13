@@ -1,3 +1,4 @@
+import type { CredentialSource, EnvSource } from "./env.js";
 import type { ModelId } from "./models.js";
 import type { ProviderRateLimits } from "./transports/rate-limits.js";
 import type {
@@ -198,6 +199,35 @@ export interface SharedProviderConfig {
   models?: readonly ModelDefinition[];
   fetch?: typeof globalThis.fetch;
   quotaScope?: (route: Route) => string;
+  /**
+   * Env Source for this provider's key; overrides `RouterConfig.env`. When
+   * set, it is authoritative and the Runtime environment is never read.
+   *
+   * @default the Router's `env`, else the detected Runtime environment
+   * @example
+   * ```ts
+   * import { openai } from "@pelen/kit/ai";
+   *
+   * const provider = openai({ defaultModel: "gpt-5.1-mini", env: { OPENAI_API_KEY: "sk-test-example" } });
+   * ```
+   */
+  env?: EnvSource;
+  /**
+   * Lazy Credential Source consulted after `apiKey` and the Env Source. A
+   * source that throws, rejects or returns a blank string counts as "no key".
+   *
+   * @default undefined
+   * @example
+   * ```ts
+   * import { anthropic } from "@pelen/kit/ai";
+   *
+   * const provider = anthropic({
+   *   defaultModel: "claude-sonnet-5-5",
+   *   credentialSource: async () => "sk-test-from-vault",
+   * });
+   * ```
+   */
+  credentialSource?: CredentialSource;
 }
 
 export interface OpenCodeGoConfig extends SharedProviderConfig {
@@ -205,7 +235,12 @@ export interface OpenCodeGoConfig extends SharedProviderConfig {
   /** Model used when a request names none. Completes current OpenCode Go Known Model IDs; any string is accepted. */
   defaultModel: ModelId<"opencode-go">;
   apiKey?: string;
-  authFile?: string;
+  /**
+   * @deprecated Removed: the core never reads files. Use
+   * `credentialSource: openCodeAuthFile({ path })` from `@pelen/kit/ai/fs`.
+   * Passing it throws a `PelenError("configuration")` at router construction.
+   */
+  authFile?: never;
   openaiBaseURL?: string;
   anthropicBaseURL?: string;
   session?: string;
@@ -270,6 +305,23 @@ export interface RouterConfig {
    * @default the system clock (`Date.now()` and `setTimeout`)
    */
   clock?: Clock;
+  /**
+   * Env Source for provider keys (Cloudflare Workers: pass the `env`
+   * binding). A provider's own `env` overrides it. When set, it is
+   * authoritative and the Runtime environment is never read.
+   *
+   * @default the detected Runtime environment (`Deno.env`, `process.env`, `Bun.env`)
+   * @example
+   * ```ts
+   * import { createRouter, openai } from "@pelen/kit/ai";
+   *
+   * const router = createRouter({
+   *   providers: [openai({ defaultModel: "gpt-5.1-mini" })],
+   *   env: { OPENAI_API_KEY: "sk-test-example" },
+   * });
+   * ```
+   */
+  env?: EnvSource;
 }
 
 export interface RouterBuilder {
@@ -305,6 +357,22 @@ export interface RouterBuilder {
    * ```
    */
   clock(clock: Clock): RouterBuilder;
+  /**
+   * Sets the Router's Env Source (`RouterConfig.env`) for provider keys.
+   *
+   * @param source - Record (`process.env`, Workers `env`) or lookup function.
+   * @returns The same builder, for chaining.
+   * @example
+   * ```ts
+   * import { openai, pelen } from "@pelen/kit/ai";
+   *
+   * const router = pelen()
+   *   .use(openai({ defaultModel: "gpt-5.1-mini" }))
+   *   .env({ OPENAI_API_KEY: "sk-test-example" })
+   *   .build();
+   * ```
+   */
+  env(source: EnvSource): RouterBuilder;
   build(): Router;
 }
 

@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadPromptFile, renderPromptTemplate } from "@pelen/kit/ai";
+import { renderPromptTemplate } from "@pelen/kit/ai";
+import { loadPromptFile } from "@pelen/kit/ai/fs";
 import {
   CHAT_PROTOCOL_HEADER,
   CHAT_PROTOCOL_VERSION,

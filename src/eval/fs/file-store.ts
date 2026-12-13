@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { mkdir, open, readdir, readFile, rename, unlink, type FileHandle } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 
@@ -10,13 +9,24 @@ import type {
   EvalHumanReview,
   EvalRun,
   EvalScorerSpec,
-} from "../../index.js";
-import { EvalEngineError } from "../errors.js";
-import { applyCaseFilter, mergeUpsertedCases } from "./helpers.js";
-import type { EvalCaseListFilter, EvalStore } from "./types.js";
+} from "../index.js";
+import { EvalEngineError } from "../server/errors.js";
+import { applyCaseFilter, mergeUpsertedCases } from "../server/stores/helpers.js";
+import type { EvalCaseListFilter, EvalStore } from "../server/stores/types.js";
 
+/** Options for {@link fileEvalStore}. */
 export interface FileEvalStoreOptions {
+  /**
+   * Root directory holding the JSON files. It is resolved to an absolute path
+   * and created on the first write; every record path is contained beneath it.
+   */
   dir: string;
+  /**
+   * Maximum serialized size in bytes of any single JSON file the store writes;
+   * larger payloads are rejected with `payload_too_large` (HTTP 413).
+   *
+   * @default 20971520
+   */
   maxBytesPerFile?: number;
 }
 
@@ -44,8 +54,24 @@ function assertValidId(id: string, label = "id"): string {
 }
 
 /**
- * File-backed JSON `EvalStore` with strict ID validation, path containment checks,
- * per-path async write queues, atomic temp-file writes, and size limits.
+ * Creates a file-backed JSON `EvalStore` with strict ID validation, path
+ * containment checks, per-path async write queues, atomic temp-file writes, and
+ * size limits. Requires Host Capability `fs` (Node, Bun or Deno).
+ *
+ * @param options - Root directory and per-file size limit.
+ * @returns An `EvalStore` persisting datasets, cases, scorers, runs, results,
+ *   baselines and human reviews as JSON files under `options.dir`.
+ * @throws {EvalEngineError} `bad_request` when `options.dir` is empty.
+ *
+ * @example
+ * ```ts
+ * import { createEvalEngine } from "@pelen/kit/eval/server";
+ * import { fileEvalStore } from "@pelen/kit/eval/fs";
+ *
+ * const engine = createEvalEngine({
+ *   store: fileEvalStore({ dir: "./.pelen/evals" }),
+ * });
+ * ```
  */
 export function fileEvalStore(options: FileEvalStoreOptions): EvalStore {
   if (typeof options.dir !== "string" || options.dir.trim().length === 0) {
@@ -123,7 +149,7 @@ export function fileEvalStore(options: FileEvalStoreOptions): EvalStore {
 
     await mkdir(dirname(filePath), { recursive: true });
 
-    const tempPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+    const tempPath = `${filePath}.${process.pid}.${globalThis.crypto.randomUUID()}.tmp`;
     let handle: FileHandle | undefined;
     let renamed = false;
 

@@ -13,6 +13,7 @@ jobs:
   node:
     name: Node.js ${{ matrix.node-version }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -52,8 +53,8 @@ jobs:
       - name: Inspect package contents
         run: npm pack --dry-run
 
-      - name: Verify publishable package
-        run: npm run verify:package
+      - name: Verify publishable package (Node + edge)
+        run: npm run verify:package -- --runtimes=edge --require-runtimes
 
       - name: Build docs site
         env:
@@ -64,6 +65,7 @@ jobs:
   bun:
     name: Bun
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -95,11 +97,43 @@ jobs:
       - name: Inspect package contents
         run: npm pack --dry-run
 
-      - name: Verify publishable package (Node + Bun)
-        run: npm run verify:package -- --bun
+      - name: Verify publishable package (Node + Bun-only consumer)
+        run: npm run verify:package -- --runtimes=bun --require-runtimes
+
+  deno:
+    name: Deno
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Test under Deno runtime
+        run: npm run test:deno
+
+      - name: Verify Deno consumer
+        run: npm run verify:package -- --runtimes=deno --require-runtimes --runtime-only
 
   testing-runtimes:
     name: Testing kit (Bun + Deno)
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

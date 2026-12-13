@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 
 import * as typesModule from "../../src/ai/types.js";
+import { opencodeGo } from "../../src/ai/index.js";
 import type {
   BinarySource,
   Completion,
@@ -207,3 +208,12 @@ function routerTypeProbe(router: Router, schema: StructuredSchema<{ id: string }
   expectTypeOf<StructuredCompletion<{ id: string }>["mode"]>().toEqualTypeOf<StructuredMode>();
   expectTypeOf<StructuredCompletion<{ id: string }>["value"]>().toEqualTypeOf<{ id: string }>();
 }
+
+describe("OpenCodeGoConfig", () => {
+  it("types OpenCodeGoConfig.authFile as never", () => {
+    const build = () =>
+      // @ts-expect-error authFile was removed; use credentialSource: openCodeAuthFile({ path })
+      opencodeGo({ defaultModel: "deepseek-v4.1-flash", authFile: "/tmp/auth.json" });
+    expect(typeof build).toBe("function");
+  });
+});

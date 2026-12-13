@@ -1,6 +1,6 @@
 # Testing kit
 
-`@pelen/kit/testing` makes every pelen seam deterministic so you can test your own fallback setup: scripted providers that throw real `PelenError`s, a Test Clock for cooldown expiry, framework-free route assertions, and fakes for cooldown stores, usage ledgers, sessions, system probes and eval judges. It always runs the *real* router (no router mocks) and works under Vitest, Jest, `bun:test` and `Deno.test` on Node, Bun and Deno.
+`@pelen/kit/testing` makes every pelen seam deterministic so you can test your own fallback setup: scripted providers that throw real `PelenError`s, a Test Clock for cooldown expiry, framework-free route assertions, and fakes for cooldown stores, usage ledgers, sessions, system probes and eval judges. It always runs the *real* router (no router mocks) and works under Vitest, Jest, `bun:test` and `Deno.test` on Node, Bun and Deno. As a [web Entry Point](/runtimes), the Testing Kit also runs in Cloudflare Workers and Vercel Edge.
 
 ```bash
 npm install -D @pelen/kit

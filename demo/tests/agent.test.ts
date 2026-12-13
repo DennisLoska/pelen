@@ -5,8 +5,8 @@ const { loadPromptFileMock } = vi.hoisted(() => ({
   loadPromptFileMock: vi.fn(),
 }));
 
-vi.mock("@pelen/kit/ai", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@pelen/kit/ai")>();
+vi.mock("@pelen/kit/ai/fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@pelen/kit/ai/fs")>();
   return {
     ...actual,
     loadPromptFile: (...args: Parameters<typeof actual.loadPromptFile>) =>
@@ -14,7 +14,7 @@ vi.mock("@pelen/kit/ai", async (importOriginal) => {
   };
 });
 
-import { loadPromptFile as realLoadPromptFile } from "@pelen/kit/ai";
+import { loadPromptFile as realLoadPromptFile } from "@pelen/kit/ai/fs";
 import { createDemoAgent } from "../server/agent.js";
 
 const stubSampler: SystemSampler = {
@@ -42,11 +42,11 @@ describe("createDemoAgent resolveSystemPrompt", () => {
   });
 
   it("clears cachedPrompt on rejection so subsequent calls retry and cache on success", async () => {
-    const actualAi = await vi.importActual<typeof import("@pelen/kit/ai")>("@pelen/kit/ai");
+    const actualAiFs = await vi.importActual<typeof import("@pelen/kit/ai/fs")>("@pelen/kit/ai/fs");
     loadPromptFileMock
       .mockRejectedValueOnce(new Error("EAGAIN transient prompt read failure"))
       .mockImplementation((...args: Parameters<typeof realLoadPromptFile>) =>
-        actualAi.loadPromptFile(...args),
+        actualAiFs.loadPromptFile(...args),
       );
 
     const agent = createDemoAgent({

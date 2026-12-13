@@ -1,4 +1,5 @@
 import { mergeHeaders, providerId } from "../config.js";
+import type { EnvSource } from "../env.js";
 import { PelenError } from "../errors.js";
 import { AnthropicMessagesTransport } from "../transports/anthropic-messages.js";
 import { OpenAIChatTransport } from "../transports/openai-chat.js";
@@ -6,7 +7,7 @@ import type { ProviderRateLimits } from "../transports/rate-limits.js";
 import type { ProviderConfig, ProviderId, Route, Transport } from "../types.js";
 import { DEFAULT_ANTHROPIC_BASE_URL, anthropic } from "./anthropic.js";
 import { DEFAULT_LMSTUDIO_BASE_URL, lmstudio, openaiCompatible } from "./compatible.js";
-import { resolveCredential } from "./credentials.js";
+import { describeMissingCredential, resolveCredential } from "./credentials.js";
 import { custom } from "./custom.js";
 import { DEFAULT_OPENAI_BASE_URL, openai } from "./openai.js";
 import {
@@ -55,6 +56,8 @@ export interface RuntimeProviderOptions {
    */
   readonly defaultSession?: string;
   readonly onRateLimits?: (rateLimits: ProviderRateLimits) => void;
+  /** Router-level Env Source; the provider's own `env` wins when both are set. */
+  readonly env?: EnvSource;
 }
 
 export function createRuntimeProvider(
@@ -62,6 +65,8 @@ export function createRuntimeProvider(
   runtimeOptions?: RuntimeProviderOptions,
 ): RuntimeProvider {
   const id = providerId(config);
+  const credentialOptions =
+    runtimeOptions?.env !== undefined ? { env: runtimeOptions.env } : {};
 
   return {
     id,
@@ -71,7 +76,7 @@ export function createRuntimeProvider(
       if (config.kind === "custom" || config.kind === "openai-compatible") {
         return true;
       }
-      return (await resolveCredential(config)) !== undefined;
+      return (await resolveCredential(config, credentialOptions)) !== undefined;
     },
 
     async transportFor(route: Route, options?: { session?: string }): Promise<Transport> {
@@ -80,9 +85,12 @@ export function createRuntimeProvider(
           return config.transport;
 
         case "openai": {
-          const apiKey = await resolveCredential(config);
+          const apiKey = await resolveCredential(config, credentialOptions);
           if (apiKey === undefined) {
-            throw new PelenError("auth", { route });
+            throw new PelenError("auth", {
+              route,
+              hint: describeMissingCredential(config, credentialOptions),
+            });
           }
 
           const headers = mergeHeaders(config.headers);
@@ -99,9 +107,12 @@ export function createRuntimeProvider(
         }
 
         case "anthropic": {
-          const apiKey = await resolveCredential(config);
+          const apiKey = await resolveCredential(config, credentialOptions);
           if (apiKey === undefined) {
-            throw new PelenError("auth", { route });
+            throw new PelenError("auth", {
+              route,
+              hint: describeMissingCredential(config, credentialOptions),
+            });
           }
 
           const headers = mergeHeaders(config.headers);
@@ -126,7 +137,7 @@ export function createRuntimeProvider(
             throw new PelenError("configuration", { route });
           }
 
-          const apiKey = (await resolveCredential(config)) ?? "local";
+          const apiKey = (await resolveCredential(config, credentialOptions)) ?? "local";
           const headers = mergeHeaders(config.headers);
           return new OpenAIChatTransport({
             apiKey,
@@ -142,9 +153,12 @@ export function createRuntimeProvider(
 
         case "opencode-go": {
           const protocol = resolveOpenCodeProtocol(config, route.model);
-          const apiKey = await resolveCredential(config);
+          const apiKey = await resolveCredential(config, credentialOptions);
           if (apiKey === undefined) {
-            throw new PelenError("auth", { route });
+            throw new PelenError("auth", {
+              route,
+              hint: describeMissingCredential(config, credentialOptions),
+            });
           }
 
           const headers = mergeHeaders(config.headers);

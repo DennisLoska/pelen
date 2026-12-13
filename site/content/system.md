@@ -7,23 +7,18 @@
 | Entry Point | Runs on | Exports |
 | --- | --- | --- |
 | `@pelen/kit/system` | Browser and server | `SystemSnapshot`, `SystemTelemetryClient`, `createTelemetryHistory`, `fetchSystemSnapshot`, `sseSystemTelemetryClient`, `formatPercent`, `formatGib`, `formatBytesPerSec`, `formatTempC`. |
-| `@pelen/kit/system/server` | Node 22+, Bun | `createNativeSystemProbe`, `createSystemSampler`, `createSystemHandler`, `createSystemSSEHandler`. |
+| `@pelen/kit/system/server` | Any Runtime | `createSystemSampler({ probe })`, `createSystemHandler`, `createSystemSSEHandler`. |
+| `@pelen/kit/system/native` | Node 22+, Bun, Deno | `createNativeSystemProbe`, `createNativeSystemSampler`. |
 
 ## Server setup
 
-`createNativeSystemProbe()` reads CPU, memory, disk, and optional GPU telemetry without spawning a shell (`shell: false`, bounded timeouts and output buffers). Wrap it in `createSystemSampler()` to coalesce concurrent requests and enforce a minimum sampling interval:
+`createNativeSystemProbe()` from `@pelen/kit/system/native` reads CPU, memory, disk, and optional GPU telemetry without spawning a shell (`shell: false`, bounded timeouts and output buffers). `createNativeSystemSampler()` wraps it in `createSystemSampler()` to coalesce concurrent requests and enforce a minimum sampling interval (on edge runtimes, pass your own `SystemProbe` to `createSystemSampler({ probe })`):
 
 ```ts
-import {
-  createNativeSystemProbe,
-  createSystemHandler,
-  createSystemSSEHandler,
-  createSystemSampler,
-} from "@pelen/kit/system/server";
+import { createSystemHandler, createSystemSSEHandler } from "@pelen/kit/system/server";
+import { createNativeSystemSampler } from "@pelen/kit/system/native";
 
-const probe = createNativeSystemProbe();
-const sampler = createSystemSampler({
-  probe,
+const sampler = createNativeSystemSampler({
   minIntervalMs: 1000,
   includeHostname: false, // omitted by default for privacy
   enableGpu: true,

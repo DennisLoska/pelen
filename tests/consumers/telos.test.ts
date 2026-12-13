@@ -7,10 +7,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   anthropic,
   createRouter,
-  fileCooldownStore,
   openai,
   opencodeGo,
 } from "../../src/ai/index.js";
+import { fileCooldownStore } from "../../src/ai/fs/index.js";
 import type { StreamEvent } from "../../src/ai/index.js";
 import { createRecordingFetch, sseData } from "../ai/helpers/fetch.js";
 

@@ -2,7 +2,6 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   defineAgent,
-  loadPromptFile,
   maxLengthGuardrail,
   piiRedactGuardrail,
   renderPromptTemplate,
@@ -11,6 +10,7 @@ import {
   type AgentDefinition,
   type ToolMediaItem,
 } from "@pelen/kit/ai";
+import { loadPromptFile } from "@pelen/kit/ai/fs";
 import { zodChatTool } from "@pelen/kit/rpc/server";
 import { listSkills } from "@pelen/kit/skills";
 import { formatGib, formatPercent } from "@pelen/kit/system";

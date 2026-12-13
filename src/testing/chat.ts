@@ -3,6 +3,7 @@ import { createChatHandler, type CreateChatHandlerOptions } from "../chat/server
 import { createSSEParser, parseChatEvent, type SSEMessage } from "../chat/sse.js";
 
 const DEFAULT_CHAT_URL = "http://pelen.test/chat";
+const CANCELLATION_TIMEOUT_MS = 100;
 
 type FetchHandler = (req: Request) => Promise<Response>;
 
@@ -19,23 +20,26 @@ function handlerFor<Ctx>(options: CreateChatHandlerOptions<Ctx>): FetchHandler {
 }
 
 /**
- * Yields one macrotask so a server-side turn cancelled by an abort can settle its promise chain
- * (router stream, scripted Transport, trace). Uses `MessageChannel` when available so fake timers do
- * not stall it.
+ * Waits for cancellation or the deadline, whichever comes first. With just a zero delay, yields one
+ * macrotask so the server-side turn can settle (Deno can deliver a `MessageChannel` message too early).
+ * `AbortSignal.timeout` advances under fake timers, while the ordinary timer keeps the event loop
+ * alive in runtimes that unref timeout signals.
  */
-function flushMacrotask(): Promise<void> {
-  if (typeof MessageChannel === "function") {
-    return new Promise((resolve) => {
-      const channel = new MessageChannel();
-      channel.port1.onmessage = () => {
-        channel.port1.close();
-        resolve();
-      };
-      channel.port2.postMessage(undefined);
-      channel.port2.close();
-    });
-  }
-  return new Promise((resolve) => setTimeout(resolve, 0));
+function waitUpTo(ms: number, cancellation?: Promise<void>): Promise<void> {
+  return new Promise((resolve) => {
+    const signal = AbortSignal.timeout?.(ms);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (): void => {
+      if (timer === undefined) return;
+      clearTimeout(timer);
+      timer = undefined;
+      signal?.removeEventListener("abort", finish);
+      resolve();
+    };
+    timer = setTimeout(finish, ms);
+    signal?.addEventListener("abort", finish);
+    void cancellation?.then(finish);
+  });
 }
 
 /** Request options for {@link runChatTurn}. */
@@ -47,7 +51,7 @@ export interface ChatTurnInit {
   /**
    * Abort signal for the request. When it aborts, `runChatTurn` cancels the SSE response body (as a
    * `fetch` client does, so the abort reaches the Chat Handler even if the runtime stopped forwarding it to
-   * `Request.signal`) and yields one macrotask before resolving so
+   * `Request.signal`), waits up to 100 ms for cancellation, then yields one macrotask before resolving so
    * the server-side turn (router stream, Scripted Provider call, trace) settles and `t.verify()` can run
    * immediately. A turn still blocked on something only the test can release (for example a Test Clock
    * created with `autoAdvance: false`) needs that release before `verify()`. @default undefined
@@ -115,8 +119,9 @@ async function collectChatEvents(response: Response, signal?: AbortSignal): Prom
     }
   };
   const reader = response.body.getReader();
+  let cancellation: Promise<void> | undefined;
   const cancel = (): void => {
-    reader.cancel(signal?.reason).catch(() => {});
+    cancellation = reader.cancel(signal?.reason).catch(() => {});
   };
   if (signal?.aborted === true) cancel();
   else signal?.addEventListener("abort", cancel, { once: true });
@@ -128,6 +133,8 @@ async function collectChatEvents(response: Response, signal?: AbortSignal): Prom
     }
   } finally {
     signal?.removeEventListener("abort", cancel);
+    // A tee's cancellation can stay pending indefinitely while a handler retains the other branch.
+    if (cancellation !== undefined) await waitUpTo(CANCELLATION_TIMEOUT_MS, cancellation);
   }
   collect(parser.flush());
   return events;
@@ -186,7 +193,7 @@ export async function runChatTurn<Ctx = undefined>(
     const streamed = response.headers.get("content-type")?.startsWith("text/event-stream") ?? false;
     events = streamed ? await collectChatEvents(response, init.signal) : [];
   } finally {
-    if (init.signal?.aborted === true) await flushMacrotask();
+    if (init.signal?.aborted === true) await waitUpTo(0);
   }
   let text = "";
   let reasoning = "";

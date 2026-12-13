@@ -8,7 +8,6 @@ export {
 
 export type { EvalCaseListFilter, EvalStore } from "./stores/types.js";
 export { memoryEvalStore, type MemoryEvalStoreSeed } from "./stores/memory.js";
-export { fileEvalStore, type FileEvalStoreOptions } from "./stores/file.js";
 
 export {
   createFunctionTarget,

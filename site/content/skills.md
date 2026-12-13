@@ -6,9 +6,9 @@
 
 | Skill | Teaches |
 | --- | --- |
-| `pelen` | Package map, installation, optional peers, Tailwind v4 setup, and full-stack composition rules. |
+| `pelen` | All 17 Entry Points, [runtime compatibility](/runtimes), installation, optional peers, Tailwind v4 setup, and full-stack composition rules. |
 | `pelen-themes` | Palettes, Semantic and Chart Tokens, the Tailwind v4 bridge, and the pre-paint script. |
-| `pelen-ai` | The router builder, provider ladders, cooldown stores, and structured output. |
+| `pelen-ai` | The router builder, Env Sources, Credential Sources, provider ladders, cooldown stores, and structured output. |
 | `pelen-chat` | Chat Protocol v1, `createChatHandler`, `ChatSessionStore`, `createAiSettingsHandler`, and transports. |
 | `pelen-ui` | `AppShell`, `ChatLauncher` + `ChatSidebar`, `ChatPanel`, `AiSettingsPanel`, `EvalLab`, and every primitive. |
 | `pelen-eval` | `@pelen/kit/eval` & `@pelen/kit/eval/server` seams, 15 scorers, Hard-Fail Invariant, Judge Panels, Eval Copilot, and `EvalLab`. |
