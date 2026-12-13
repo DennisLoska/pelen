@@ -43,13 +43,13 @@ function makeMessage(parts: UiMessage["parts"], extra: Partial<UiMessage> = {}):
   };
 }
 
-it("preserves focus, local state, and DOM identity through same-ID stream updates", () => {
+it("updates custom text while preserving the card through same-ID stream updates", () => {
   let state = reduceChat(initialChatState(), { type: "session", sessionId: "s", messageId: "a" });
   state = reduceChat(state, { type: "custom", part: card(0) });
   const [messages, setMessages] = createSignal(state.messages);
 
   let mounts = 0;
-  const renderer: ChatPartRenderer<CustomPart> = (part) => {
+  const cardRenderer: ChatPartRenderer<CustomPart> = (part) => {
     mounts += 1;
     const [expanded, setExpanded] = createSignal(false);
     const progress = (): number => {
@@ -57,7 +57,7 @@ it("preserves focus, local state, and DOM identity through same-ID stream update
       return data !== null && typeof data === "object" && "pct" in data ? Number(data.pct) : 0;
     };
     return (
-      <div>
+      <div role="group" aria-label="Job">
         <input aria-label="Job note" />
         <button type="button" onClick={() => setExpanded(true)}>
           Expand job
@@ -71,26 +71,76 @@ it("preserves focus, local state, and DOM identity through same-ID stream update
   };
 
   render(() => (
-    <ChatThread sessionId="s" messages={messages()} renderers={{ "demo.job": renderer }} />
+    <ChatThread
+      sessionId="s"
+      messages={messages()}
+      renderContent={(part, msg) => <span>{part.text} ({msg.status})</span>}
+      renderers={{ "demo.job": cardRenderer }}
+    />
   ));
 
+  const job = screen.getByRole("group", { name: "Job" });
   fireEvent.click(screen.getByRole("button", { name: "Expand job" }));
   const note = screen.getByRole("textbox", { name: "Job note" }) as HTMLInputElement;
   note.focus();
   fireEvent.input(note, { target: { value: "Keep this" } });
 
-  for (const pct of [25, 50, 100]) {
-    state = reduceChat(state, { type: "delta", text: `Step ${pct}. ` });
-    state = reduceChat(state, { type: "custom", part: card(pct) });
+  const apply = (event: ChatEvent): void => {
+    state = reduceChat(state, event);
     setMessages(state.messages);
+  };
 
+  const expectCard = (pct: number): void => {
+    expect(screen.getByRole("group", { name: "Job" })).toBe(job);
     expect(screen.getByRole("textbox", { name: "Job note" })).toBe(note);
     expect(document.activeElement).toBe(note);
     expect(note.value).toBe("Keep this");
     expect(screen.getByText(`Expanded ${pct}%`)).toBeInTheDocument();
-  }
+    expect(mounts).toBe(1);
+  };
 
-  expect(mounts).toBe(1);
+  apply({ type: "delta", text: "Hello" });
+  expect(screen.getByText("Hello (streaming)")).toBeInTheDocument();
+  expectCard(0);
+
+  apply({ type: "delta", text: " world" });
+  expect(screen.getByText("Hello world (streaming)")).toBeInTheDocument();
+  expectCard(0);
+
+  apply({ type: "custom", part: card(50) });
+  expect(screen.getByText("Hello world (streaming)")).toBeInTheDocument();
+  expectCard(50);
+
+  apply({ type: "custom", part: card(100) });
+  apply({ type: "done", finishReason: "stop" });
+  expect(screen.getByText("Hello world (done)")).toBeInTheDocument();
+  expectCard(100);
+});
+
+it("updates reasoning and default Markdown in the same streaming message", () => {
+  let state = reduceChat(initialChatState(), { type: "session", sessionId: "s", messageId: "a" });
+  state = reduceChat(state, { type: "reasoning", text: "Thinking" });
+  const [messages, setMessages] = createSignal(state.messages);
+  const { container } = render(() => <ChatThread sessionId="s" messages={messages()} />);
+
+  const details = screen.getByText("Reasoning").closest("details")!;
+  details.open = true;
+  expect(details).toHaveTextContent("Thinking");
+
+  state = reduceChat(state, { type: "reasoning", text: " through the problem" });
+  setMessages(state.messages);
+  expect(screen.getByText("Reasoning").closest("details")).toBe(details);
+  expect(details.open).toBe(true);
+  expect(details).toHaveTextContent("Thinking through the problem");
+
+  state = reduceChat(state, { type: "delta", text: "**Hello" });
+  setMessages(state.messages);
+  expect(screen.getByText("**Hello")).toBeInTheDocument();
+
+  state = reduceChat(state, { type: "delta", text: " world**" });
+  setMessages(state.messages);
+  expect(container.querySelector("strong")).toHaveTextContent("Hello world");
+  expect(screen.getByText("Reasoning").closest("details")).toBe(details);
 });
 
 it("inherits registry entries, overrides by own key, and routes actions with IDs", async () => {

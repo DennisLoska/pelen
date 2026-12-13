@@ -224,13 +224,14 @@ function AssistantMessage(props: ChatMessageProps): JSX.Element {
         {(segment) => (
           <Switch>
             <Match when={segment.type === "text" ? segment : undefined}>
-              {(seg) =>
-                props.renderContent ? (
-                  props.renderContent(seg().part, props.message)
-                ) : (
-                  <Markdown text={seg().part.text} onImageClick={handleMarkdownImageClick} />
-                )
-              }
+              {(seg) => (
+                <>
+                  {/* Match calls its child untracked, so read the renderer inputs inside the fragment. */}
+                  {props.renderContent
+                    ? props.renderContent(seg().part, props.message)
+                    : <Markdown text={seg().part.text} onImageClick={handleMarkdownImageClick} />}
+                </>
+              )}
             </Match>
             <Match when={segment.type === "reasoning" ? segment : undefined}>
               {(seg) => (
