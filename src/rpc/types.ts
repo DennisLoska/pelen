@@ -1,6 +1,12 @@
 import type { AnyTRPCRouter, inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 import type { z } from "zod";
-import type { AiModelOverride, AiSettingsSnapshot, ChatRequest } from "../chat/index.js";
+import type {
+  AiLadderWrite,
+  AiModelOverride,
+  AiProviderModels,
+  AiSettingsSnapshot,
+  ChatRequest,
+} from "../chat/index.js";
 import type {
   EvalBaselineComparison,
   EvalCase,
@@ -88,6 +94,24 @@ export interface AiSettingsTrpcClientLike {
     resetOverride: {
       /** Clears the Model Override and resolves to the updated snapshot. */
       mutate(input?: void, opts?: TrpcCallOptions): Promise<AiSettingsSnapshot>;
+    };
+    /** Optional nested Ladder sub-client for editing the Route Ladder and listing Eligible Models. */
+    ladder?: {
+      /** Mutation procedure saving or clearing the principal Ladder Override. */
+      save: {
+        /** Saves or clears the Ladder Override and resolves to the updated {@link AiSettingsSnapshot}. */
+        mutate(input: AiLadderWrite, opts?: TrpcCallOptions): Promise<AiSettingsSnapshot>;
+      };
+      /** Query procedure listing Eligible Models for one provider. */
+      models: {
+        /** Resolves to the Eligible Models and discovery metadata for `input.provider`. */
+        query(input: { provider: string }, opts?: TrpcCallOptions): Promise<AiProviderModels>;
+      };
+      /** Mutation procedure refreshing Eligible Models for one provider. */
+      refreshModels: {
+        /** Refreshes live model discovery for `input.provider` and resolves to {@link AiProviderModels}. */
+        mutate(input: { provider: string }, opts?: TrpcCallOptions): Promise<AiProviderModels>;
+      };
     };
   };
 }
