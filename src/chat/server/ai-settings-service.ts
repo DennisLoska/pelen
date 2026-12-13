@@ -741,7 +741,7 @@ export function createAiSettingsService<Ctx = undefined>(
       async resolveRouting(ctx) {
         const [override, stored] = await Promise.all([getOverride(ctx), ladderStore.read(ctx)]);
         const candidate = parseOverrideValue(override);
-        if (candidate !== null && catalogAllows(await router.listModels(), candidate)) {
+        if (candidate !== null) {
           return { override: candidate };
         }
         const ladder = validSavedRoutes(settings, stored.routes);

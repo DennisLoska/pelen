@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { PelenError } from "../../../src/ai/errors.js";
+import { custom, pelen } from "../../../src/ai/index.js";
 import type {
   Router,
   RouterStatus,
   StatusOptions,
+  Transport,
 } from "../../../src/ai/types.js";
 import type { AiModelOverride } from "../../../src/chat/protocol.js";
 import {
@@ -556,6 +558,63 @@ describe("AiSettingsService.ladder.resolveRouting", () => {
     await expect(service.ladder!.resolveRouting(alice)).resolves.toEqual({
       override: { provider: "alpha", model: "alpha-default" },
     });
+  });
+
+  it("preserves a live-only Model Override absent from static listModels over a saved Ladder", async () => {
+    const transport: Transport = {
+      complete: async ({ route }) => ({
+        text: `${route.provider}:${route.model}`,
+        route,
+        toolCalls: [],
+        finishReason: "stop",
+        usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+      }),
+      stream: () => {
+        throw new Error("unused");
+      },
+    };
+    const router = pelen()
+      .use(custom({
+        id: "alpha",
+        defaultModel: "alpha-default",
+        models: [{ id: "alpha-default" }],
+        allow: ["alpha-*"],
+        transport,
+      }))
+      .use(custom({
+        id: "beta",
+        defaultModel: "beta-default",
+        models: [{ id: "beta-default" }],
+        allow: ["beta-*"],
+        transport,
+      }))
+      .build();
+
+    const liveOverride: AiModelOverride = { provider: "alpha", model: "alpha-live" };
+    const service = createAiSettingsService<UserCtx>({
+      router,
+      getOverride: (ctx) => (ctx.userId === alice.userId ? liveOverride : null),
+      ladderStore: createTestLadderStore(),
+      now: fixedNow,
+    });
+
+    await service.ladder!.save(alice, {
+      expectedRevision: "0",
+      routes: [{ provider: "beta", model: "beta-default" }],
+    });
+
+    const catalog = await router.listModels();
+    expect(catalog.models.some((entry) => entry.provider === "alpha" && entry.id === "alpha-live")).toBe(false);
+
+    const routing = await service.ladder!.resolveRouting(alice);
+    expect(routing).toEqual({ override: liveOverride });
+
+    const result = await router.complete({
+      messages: [{ role: "user", content: "ping" }],
+      provider: routing.override!.provider,
+      model: routing.override!.model,
+    });
+    expect(result.text).toBe("alpha:alpha-live");
   });
 
   it("propagates ladder store read failures", async () => {
