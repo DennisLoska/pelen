@@ -8,12 +8,14 @@ import type {
   ChatSessionSummary,
   UiMessage,
 } from "../protocol.js";
+import { initialChatState, reduceChat } from "../reducer.js";
 import {
   adaptChatTools,
   resolveAgentRoute,
   resolveAgentSystemPrompt,
   type ChatToolLike,
 } from "./agent-adapter.js";
+import { createCustomPartEmitter } from "./custom-emitter.js";
 import { SAFE_CHAT_ERROR_MESSAGES, sanitizeChatError, toChatError, type SafeChatError } from "./error-map.js";
 import { storedToUiMessages } from "./message-mapper.js";
 import type { RouterStreamAdapter } from "./router-adapter.js";
@@ -22,11 +24,12 @@ import {
   memorySessionStore,
   type MemorySessionPin,
 } from "./stores/memory.js";
-import { isAbortError, runToolLoop } from "./tool-loop.js";
+import { isAbortError, runToolLoopInternal } from "./tool-loop.js";
 import {
   ChatSessionNotFoundError,
   type ChatSessionStore,
   type ChatTool,
+  type OnChatTurnStart,
   type StoredChatMessage,
 } from "./types.js";
 
@@ -71,6 +74,12 @@ export interface CreateChatEngineOptions<Ctx = undefined> {
   store?: ChatSessionStore<Ctx>;
   system?: string | ((ctx: Ctx) => MaybePromise<string | undefined>);
   tools?: readonly ChatToolLike<Ctx>[] | ((ctx: Ctx) => MaybePromise<readonly ChatToolLike<Ctx>[]>);
+  /**
+   * Synchronous hook for publishing host Custom Parts after the session event.
+   *
+   * @default undefined
+   */
+  onTurnStart?: OnChatTurnStart<Ctx>;
   /** Maximum Tool Loop rounds per request. Must be a non-negative integer. Default 8. */
   maxToolSteps?: number;
   /** Returns a Pinned Route for this request, or nothing to use the Router's ladder. */
@@ -291,7 +300,25 @@ function linkAbortSignals(
 
 /**
  * Creates a transport-neutral Chat Engine that manages principal-scoped sessions, concurrency
- * locking, persistence, and bounded Tool Loop execution over `pelen/ai`.
+ * locking, persistence, and bounded Tool Loop execution.
+ *
+ * @typeParam Ctx Request context passed to the store, hooks, tools, and guardrails.
+ * @param opts Options for routing, persistence, and turn execution.
+ * @returns A Chat Engine for streaming turns and managing sessions.
+ * @example
+ * ```ts
+ * import type { Router } from "@pelen/kit/ai";
+ * import { createChatEngine } from "@pelen/kit/chat/server";
+ *
+ * export function createJobChat(router: Router) {
+ *   return createChatEngine({
+ *     router,
+ *     onTurnStart({ emitCustomPart }) {
+ *       emitCustomPart({ type: "custom", id: "job", kind: "demo.job", data: { pct: 0 } });
+ *     },
+ *   });
+ * }
+ * ```
  */
 export function createChatEngine<Ctx = undefined>(
   opts: CreateChatEngineOptions<Ctx>,
@@ -510,6 +537,57 @@ export function createChatEngine<Ctx = undefined>(
     const turnSignal = linked.signal;
     const produced: StoredChatMessage[] = [];
     let persistenceAttempted = false;
+    let accepting = false;
+    let sawCustom = false;
+    let cleanup: (() => void) | undefined;
+    let flushDisplay: () => void = () => {};
+    let projection = initialChatState();
+
+    function rowsForPersistence(
+      terminal: ChatEvent,
+      rows: readonly StoredChatMessage[],
+    ): readonly StoredChatMessage[] {
+      accepting = false;
+      if (!sawCustom) {
+        return rows;
+      }
+
+      const assistant = reduceChat(projection, terminal).messages[0]!;
+      const displayParts = assistant.parts;
+      const firstAssistant = rows.findIndex((row) => row.role === "assistant");
+      if (firstAssistant === -1) {
+        return [
+          ...rows,
+          {
+            id: assistant.id,
+            role: "assistant",
+            content: "",
+            createdAt: now(),
+            displayParts,
+          },
+        ];
+      }
+      const persisted = [...rows];
+      persisted[firstAssistant] = { ...rows[firstAssistant]!, id: assistant.id, displayParts };
+      return persisted;
+    }
+
+    function emitLoopEvent(event: ChatEvent): void {
+      switch (event.type) {
+        case "delta":
+        case "reasoning":
+        case "tool_call":
+        case "tool_result":
+        case "media":
+          projection = reduceChat(projection, event);
+          break;
+        case "error":
+          // A blocked output ends the stream without persisting assistant rows.
+          accepting = false;
+          break;
+      }
+      emit(event);
+    }
 
     try {
       if (entry.deleted || turnSignal.aborted) {
@@ -547,83 +625,134 @@ export function createChatEngine<Ctx = undefined>(
         return;
       }
 
-      emit({ type: "session", sessionId, messageId });
+      const sessionEvent: ChatEvent = { type: "session", sessionId, messageId };
+      projection = reduceChat(projection, sessionEvent);
+      accepting = true;
+      const emitCustomPart = createCustomPartEmitter(
+        () => accepting && !entry.deleted && !turnSignal.aborted,
+        (event) => {
+          projection = reduceChat(projection, event);
+          sawCustom = true;
+          emit(event);
+        },
+        () => flushDisplay(),
+      );
+      emit(sessionEvent);
+      try {
+        const maybeCleanup = opts.onTurnStart?.({
+          ctx,
+          request: chatRequest,
+          sessionId,
+          messageId,
+          signal: turnSignal,
+          emitCustomPart,
+        });
+        if (typeof maybeCleanup === "function") {
+          cleanup = maybeCleanup;
+        }
+      } catch (err) {
+        accepting = false;
+        reportError(err, ctx);
+        emit({ type: "error", ...internalError() });
+        return;
+      }
+      turnSignal.throwIfAborted();
       emit({ type: "status", phase: "thinking", label: "Thinking…" });
 
       const toolGuardrails = opts.agent?.guardrails.tool;
       const outputGuardrails = opts.agent?.guardrails.output;
-      const result = await runToolLoop<Ctx>({
-        router: opts.router,
-        ...(opts.streamAdapter !== undefined ? { adapter: opts.streamAdapter } : {}),
-        ctx,
-        messages,
-        ...(system !== undefined ? { system } : {}),
-        tools,
-        ...(toolGuardrails !== undefined && toolGuardrails.length > 0 ? { toolGuardrails } : {}),
-        ...(outputGuardrails !== undefined && outputGuardrails.length > 0
-          ? { outputGuardrails }
-          : {}),
-        ...(route !== undefined ? { route } : {}),
-        maxToolSteps,
-        signal: turnSignal,
-        emit,
-        newId,
-        now,
-        assistantMessageId: messageId,
-        produced,
-      });
+      const modelHistory = messages.filter(
+        (row) =>
+          !(
+            row.role === "assistant" &&
+            row.displayParts !== undefined &&
+            !row.content &&
+            !row.toolCalls?.length &&
+            !row.media?.length
+          ),
+      );
+      const result = await runToolLoopInternal<Ctx>(
+        {
+          router: opts.router,
+          ...(opts.streamAdapter !== undefined ? { adapter: opts.streamAdapter } : {}),
+          ctx,
+          messages: modelHistory,
+          ...(system !== undefined ? { system } : {}),
+          tools,
+          ...(toolGuardrails !== undefined && toolGuardrails.length > 0 ? { toolGuardrails } : {}),
+          ...(outputGuardrails !== undefined && outputGuardrails.length > 0
+            ? { outputGuardrails }
+            : {}),
+          ...(route !== undefined ? { route } : {}),
+          maxToolSteps,
+          signal: turnSignal,
+          emit: emitLoopEvent,
+          newId,
+          now,
+          assistantMessageId: messageId,
+          produced,
+        },
+        {
+          emitCustomPart,
+          setDisplayFlush(flush) {
+            flushDisplay = flush;
+          },
+        },
+      );
 
       if (result.blocked === true) {
         return;
       }
 
-      if (entry.deleted || turnSignal.aborted) {
-        if (!entry.deleted && result.produced.length > 0) {
-          persistenceAttempted = true;
-          try {
-            await store.append(ctx, sessionId, result.produced);
-          } catch (storeErr) {
-            if (!(storeErr instanceof ChatSessionNotFoundError)) {
-              reportError(storeErr, ctx);
-            }
-          }
-        }
-        emit({ type: "aborted" });
-        return;
-      }
+      turnSignal.throwIfAborted();
 
-      if (result.produced.length > 0) {
-        persistenceAttempted = true;
-        await store.append(ctx, sessionId, result.produced);
-      }
-      if (entry.deleted) {
-        emit({ type: "aborted" });
-        return;
-      }
-      emit({
+      const done: ChatEvent = {
         type: "done",
         finishReason: result.finishReason,
         ...(result.route !== undefined ? { route: result.route } : {}),
         ...(result.usage !== undefined ? { usage: result.usage } : {}),
-      });
+      };
+      const rows = rowsForPersistence(done, result.produced);
+      if (!entry.deleted && rows.length > 0) {
+        persistenceAttempted = true;
+        await store.append(ctx, sessionId, rows);
+      }
+      emit(entry.deleted ? { type: "aborted" } : done);
     } catch (err) {
-      const deletedOrNotFound = entry.deleted || err instanceof ChatSessionNotFoundError;
-      if (!deletedOrNotFound && !persistenceAttempted && produced.length > 0) {
+      accepting = false;
+      const deletedOrNotFound =
+        entry.deleted || (!turnSignal.aborted && err instanceof ChatSessionNotFoundError);
+      const terminal: ChatEvent =
+        deletedOrNotFound || turnSignal.aborted || isAbortError(err)
+          ? { type: "aborted" }
+          : { type: "error", ...safeError(err) };
+      if (!deletedOrNotFound && !persistenceAttempted) {
         try {
-          await store.append(ctx, sessionId, produced);
+          const rows = rowsForPersistence(terminal, produced);
+          if (!entry.deleted && rows.length > 0) {
+            await store.append(ctx, sessionId, rows);
+          }
         } catch (storeErr) {
           if (!entry.deleted && !(storeErr instanceof ChatSessionNotFoundError)) {
             reportError(storeErr, ctx);
           }
         }
       }
-      if (deletedOrNotFound || isAbortError(err) || turnSignal.aborted) {
+      if (entry.deleted || turnSignal.aborted) {
         emit({ type: "aborted" });
       } else {
-        reportError(err, ctx);
-        emit({ type: "error", ...safeError(err) });
+        if (terminal.type === "error") {
+          reportError(err, ctx);
+        }
+        emit(terminal);
       }
     } finally {
+      accepting = false;
+      try {
+        cleanup?.();
+      } catch {
+        // A failing cleanup must never prevent session release.
+      }
       linked.dispose();
       lock.release();
     }

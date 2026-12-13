@@ -1,6 +1,6 @@
 import type { JsonSchema } from "../../ai/types.js";
 import type { CustomPart } from "../custom-part.js";
-import type { ChatSessionSummary } from "../protocol.js";
+import type { ChatRequest, ChatSessionSummary } from "../protocol.js";
 import type { StoredChatMessage, StoredToolCall } from "../stored-types.js";
 
 export type { StoredChatMessage, StoredToolCall };
@@ -44,6 +44,35 @@ export interface ChatToolDefinition {
  * returns `false` otherwise.
  */
 export type EmitCustomPart = (part: CustomPart) => boolean;
+
+/**
+ * Context for publishing Custom Parts from the host application during an assistant turn.
+ *
+ * @typeParam Ctx Request context supplied to the Chat Engine.
+ */
+export interface ChatTurnContext<Ctx = unknown> {
+  /** Request context supplied by the host. */
+  readonly ctx: Ctx;
+  /** Effective chat request after any input guardrail transformation. */
+  readonly request: ChatRequest;
+  /** ID of the Chat Session for this turn. */
+  readonly sessionId: string;
+  /** ID of the assistant message receiving the parts. */
+  readonly messageId: string;
+  /** Aborts when the caller cancels the turn or the session is deleted. */
+  readonly signal: AbortSignal;
+  /** Publishes a Custom Part while the turn is open, sharing the message's capacity with tools. */
+  readonly emitCustomPart: EmitCustomPart;
+}
+
+/**
+ * Runs synchronously after the session event and before the Tool Loop starts.
+ *
+ * @typeParam Ctx Request context supplied to the Chat Engine.
+ * @param turn Context for the active assistant turn.
+ * @returns An optional cleanup callback invoked once when the turn ends.
+ */
+export type OnChatTurnStart<Ctx = unknown> = (turn: ChatTurnContext<Ctx>) => void | (() => void);
 
 export interface ChatToolExecuteOptions<Ctx> {
   ctx: Ctx;
