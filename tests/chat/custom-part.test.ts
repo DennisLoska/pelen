@@ -70,6 +70,58 @@ describe("Custom Part protocol", () => {
     expect(toJSON).not.toHaveBeenCalled();
   });
 
+  it("rejects type accessors and inherited type getters without invoking them", () => {
+    const typeGetter = vi.fn(() => "custom");
+    const ownTypeAccessor = Object.defineProperty(
+      { part: { type: "custom", id: "a", kind: "x.y", data: null } },
+      "type",
+      { enumerable: true, get: typeGetter },
+    );
+    expect(() => encodeSSE(ownTypeAccessor)).toThrow(
+      new TypeError("Invalid custom chat event payload."),
+    );
+    expect(isChatEvent(ownTypeAccessor)).toBe(false);
+
+    const inheritedTypeAccessor = Object.create({
+      get type() {
+        return typeGetter();
+      },
+    });
+    expect(isChatEvent(inheritedTypeAccessor)).toBe(false);
+    expect(() => encodeSSE(inheritedTypeAccessor)).toThrow(
+      new TypeError("Invalid custom chat event payload."),
+    );
+
+    const nonEnumerableTypeAccessor = Object.defineProperty({}, "type", {
+      enumerable: false,
+      get: typeGetter,
+    });
+    expect(isChatEvent(nonEnumerableTypeAccessor)).toBe(false);
+    expect(() => encodeSSE(nonEnumerableTypeAccessor)).toThrow(
+      new TypeError("Invalid custom chat event payload."),
+    );
+
+    const setterOnlyType = Object.defineProperty({}, "type", {
+      enumerable: true,
+      set() {},
+    });
+    expect(isChatEvent(setterOnlyType)).toBe(false);
+    expect(() => encodeSSE(setterOnlyType)).toThrow(
+      new TypeError("Invalid custom chat event payload."),
+    );
+
+    expect(isChatEvent(Object.create({ type: "aborted" }))).toBe(false);
+    expect(
+      isChatEvent(Object.defineProperty({}, "type", { enumerable: false, value: "aborted" })),
+    ).toBe(false);
+
+    expect(typeGetter).not.toHaveBeenCalled();
+    expect(encodeSSE({ type: "delta", text: "ok" })).toBe('data: {"type":"delta","text":"ok"}\n\n');
+    expect(encodeSSE([1, 2])).toBe("data: [1,2]\n\n");
+    expect(encodeSSE("ok")).toBe('data: "ok"\n\n');
+    expect(encodeSSE(null)).toBe("data: null\n\n");
+  });
+
   it("enforces ASCII identifiers, UTF-8 bytes, container depth, and JSON value count", () => {
     const valid = rawPart(null);
     for (const id of ["", "-leading", "a/b", "é", "a\n", "a".repeat(201)]) {

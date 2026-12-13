@@ -18,6 +18,51 @@ function getOwnDataProperty(
   }
 }
 
+type TypePropertyInspection =
+  | { readonly kind: "absent" }
+  | { readonly kind: "invalid" }
+  | { readonly kind: "own-data"; readonly enumerable: boolean; readonly value: unknown }
+  | { readonly kind: "inherited-data"; readonly value: unknown };
+
+function inspectTypeProperty(value: unknown): TypePropertyInspection {
+  if (typeof value !== "object" || value === null) {
+    return { kind: "absent" };
+  }
+  try {
+    const ownDescriptor = Object.getOwnPropertyDescriptor(value, "type");
+    if (ownDescriptor !== undefined) {
+      if (!Object.hasOwn(ownDescriptor, "value")) {
+        return { kind: "invalid" };
+      }
+      return {
+        kind: "own-data",
+        enumerable: ownDescriptor.enumerable === true,
+        value: ownDescriptor.value,
+      };
+    }
+
+    const visited = new Set<object>([value]);
+    let proto: unknown = Object.getPrototypeOf(value);
+    while (typeof proto === "object" && proto !== null) {
+      if (visited.has(proto)) {
+        return { kind: "invalid" };
+      }
+      visited.add(proto);
+      const descriptor = Object.getOwnPropertyDescriptor(proto, "type");
+      if (descriptor !== undefined) {
+        if (!Object.hasOwn(descriptor, "value")) {
+          return { kind: "invalid" };
+        }
+        return { kind: "inherited-data", value: descriptor.value };
+      }
+      proto = Object.getPrototypeOf(proto);
+    }
+    return { kind: "absent" };
+  } catch {
+    return { kind: "invalid" };
+  }
+}
+
 export const SSE_HEARTBEAT = ": ping\n\n";
 
 export interface SSEMessage {
@@ -37,12 +82,14 @@ export interface SSEParser {
  * When `event` has an own enumerable `type` data property equal to `"custom"`,
  * validates its own enumerable `part` data property with {@link parseCustomPart}
  * and serializes only the canonical `{ type: "custom", part }` envelope.
+ * Rejects non-data `type` descriptors (such as getters or setters) on `event`
+ * or its prototype chain without invoking them.
  *
  * @param event Event payload to serialize as compact JSON.
  * @param id Optional SSE event identifier.
  * @returns The formatted SSE frame ending with a blank line.
  * @throws {RangeError} When `id` is a string containing CR, LF, or NUL characters.
- * @throws {TypeError} When a `"custom"` event fails canonical Custom Part validation.
+ * @throws {TypeError} When `event` has an invalid `type` descriptor or a `"custom"` event fails canonical Custom Part validation.
  * @example
  * ```ts
  * import { encodeSSE } from "@pelen/kit/chat";
@@ -55,8 +102,11 @@ export function encodeSSE(event: unknown, id?: number | string): string {
     throw new RangeError("SSE event id must not contain CR, LF, or NUL characters.");
   }
   let wireEvent: unknown = event;
-  const typeProp = getOwnDataProperty(event, "type");
-  if (typeProp.found && typeProp.value === "custom") {
+  const typeProp = inspectTypeProperty(event);
+  if (typeProp.kind === "invalid") {
+    throw new TypeError("Invalid custom chat event payload.");
+  }
+  if (typeProp.kind === "own-data" && typeProp.enumerable && typeProp.value === "custom") {
     const partProp = getOwnDataProperty(event, "part");
     const part = partProp.found ? parseCustomPart(partProp.value) : null;
     if (part === null) {

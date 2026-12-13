@@ -62,6 +62,13 @@ export interface ChatRouteInfo {
 
 export type ChatFinishReason = "stop" | "length" | "tool_limit";
 
+/**
+ * Discriminated union of wire events streamed over a chat transport or SSE connection.
+ *
+ * Covers session lifecycle, status updates, assistant text and reasoning deltas,
+ * tool calls and results, media parts, application-defined {@link CustomChatEvent}
+ * (`type: "custom"`) envelopes, and terminal `done`, `aborted`, or `error` events.
+ */
 export type ChatEvent =
   | { type: "session"; sessionId: string; messageId: string }
   | { type: "status"; phase: string; label?: string }
@@ -137,6 +144,12 @@ export interface MediaPart {
   meta?: Record<string, string | number>;
 }
 
+/**
+ * Discriminated union of renderable content parts inside a {@link UiMessage}.
+ *
+ * Includes built-in text, reasoning, tool, and media parts alongside
+ * application-defined {@link CustomPart} (`type: "custom"`) display parts.
+ */
 export type UiMessagePart = TextPart | ReasoningPart | ToolPart | MediaPart | CustomPart;
 
 export interface UiMessage {
@@ -306,8 +319,9 @@ function isMediaPart(v: unknown): v is MediaPart {
 /**
  * Validates whether an unknown value is a well-formed {@link ChatEvent}.
  *
- * For `"custom"` events, inspects own enumerable data descriptors for `type` and
- * `part` without invoking getters, then validates `part` via {@link isCustomPart}.
+ * Inspects `type` strictly via its own enumerable data descriptor without
+ * invoking getters. For `"custom"` events, also inspects `part` via its own
+ * enumerable data descriptor and validates it with {@link isCustomPart}.
  *
  * @param v Candidate event value to validate.
  * @returns Whether `v` conforms to the Chat Event protocol.
@@ -329,11 +343,11 @@ export function isChatEvent(v: unknown): v is ChatEvent {
   } catch {
     return false;
   }
-  if (typeDescriptor !== undefined && !Object.hasOwn(typeDescriptor, "value")) {
+  if (!typeDescriptor?.enumerable || !Object.hasOwn(typeDescriptor, "value")) {
     return false;
   }
 
-  const eventType = typeDescriptor !== undefined ? typeDescriptor.value : v.type;
+  const eventType = typeDescriptor.value;
   if (typeof eventType !== "string") {
     return false;
   }
@@ -362,9 +376,6 @@ export function isChatEvent(v: unknown): v is ChatEvent {
     case "media":
       return isMediaPart(v.media);
     case "custom": {
-      if (!typeDescriptor?.enumerable) {
-        return false;
-      }
       try {
         const partDescriptor = Object.getOwnPropertyDescriptor(v, "part");
         if (!partDescriptor?.enumerable || !Object.hasOwn(partDescriptor, "value")) {
