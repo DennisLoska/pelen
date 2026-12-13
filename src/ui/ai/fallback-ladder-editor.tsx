@@ -200,6 +200,10 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
     const revision = base().revision;
     if (!canRebase()) await reload();
     if (disposed || props.client !== client || saving() || base().revision !== revision || !canRebase()) return;
+    if (!dirty()) {
+      resetDraft(props.state);
+      return;
+    }
     batch(() => {
       setBase(props.state);
       setFailure(undefined);

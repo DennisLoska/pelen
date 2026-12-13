@@ -513,6 +513,62 @@ describe("FallbackLadderEditor saving", () => {
     });
   });
 
+  it("adopts the latest server routes cleanly when a clean draft hits a 409 conflict on Reset to defaults", async () => {
+    const user = userEvent.setup();
+    const initialState: AiLadderState = {
+      ...ladderState,
+      revision: "rev-1",
+      saved: [{ provider: "openai", model: "gpt-6-luna" }],
+    };
+    const latestRoutes: AiModelOverride[] = [
+      { provider: "anthropic", model: "claude-opus-5-5" },
+      { provider: "openai", model: "gpt-6.2-sol" },
+    ];
+    const [state, setState] = createSignal<AiLadderState>(initialState);
+    const save = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error("Ladder revision conflict."), { status: 409 }))
+      .mockResolvedValueOnce(snapshotFor(null, "rev-3"));
+    const client = createClient({ save }).client;
+    const onReload = vi.fn();
+    render(() => (
+      <FallbackLadderEditor
+        state={state()}
+        providers={ladderProviders}
+        activeOverride={null}
+        client={client}
+        onReload={onReload}
+      />
+    ));
+
+    expect(screen.getByRole("button", { name: "Save ladder" })).toBeDisabled();
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toHaveTextContent(/gpt-6-luna/);
+
+    await user.click(screen.getByRole("button", { name: "Reset to defaults" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/conflict|changed|reload|review/i);
+    expect(onReload).toHaveBeenCalledTimes(1);
+
+    setState({ ...ladderState, revision: "rev-2", saved: latestRoutes });
+    const useLatestButton = screen.getByRole("button", { name: "Use latest revision" });
+    await user.click(useLatestButton);
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(rows()).toHaveLength(2);
+    expect(rows()[0]).toHaveTextContent(/anthropic/i);
+    expect(rows()[0]).toHaveTextContent(/claude-opus-5-5/);
+    expect(rows()[1]).toHaveTextContent(/openai/i);
+    expect(rows()[1]).toHaveTextContent(/gpt-6\.2-sol/);
+    expect(screen.getByRole("button", { name: "Save ladder" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Discard changes" })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Reset to defaults" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    expect(save.mock.calls[1]![0]).toEqual({ expectedRevision: "rev-2", routes: null });
+  });
+
   it("retains the dirty draft and focuses the alert on a 400 validation error", async () => {
     const user = userEvent.setup();
     const save = vi.fn().mockRejectedValue(Object.assign(new Error("Invalid ladder."), { status: 400 }));
