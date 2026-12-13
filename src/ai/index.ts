@@ -94,9 +94,11 @@ export { parseRateLimitHeaders } from "./transports/rate-limits.js";
 export type { ProviderRateLimits, RateLimitHeadersInput } from "./transports/rate-limits.js";
 export {
   DEFAULT_MODEL_PRICING,
+  UnsupportedUsageQueryError,
   estimateUsageCostUsd,
   evaluateProviderBudget,
   memoryUsageLedger,
+  resolveUsageCostUsd,
 } from "./usage/index.js";
 export type {
   BudgetEvaluation,
@@ -106,10 +108,22 @@ export type {
   ModelPricing,
   ProviderPricingTable,
   ProviderUsageStatus,
+  QueryableUsageLedger,
+  RouterUsage,
+  RouterUsageReport,
+  UsageAttribution,
+  UsageBreakdownRow,
+  UsageBudgetSnapshot,
+  UsageBudgetStatus,
   UsageLedger,
+  UsageQuery,
   UsageRecord,
+  UsageReport,
+  UsageScope,
   UsageSummary,
   UsageSummaryFilter,
+  UsageTotals,
+  UsageWindow,
 } from "./usage/index.js";
 export { PelenError, ModelNotAllowedError, RoutesExhaustedError } from "./errors.js";
 export type { PelenErrorOptions } from "./errors.js";
