@@ -222,7 +222,7 @@ function ensureNoStore(response: Response): Response {
  * @typeParam TRouter - RPC Router type.
  * @typeParam TCtx - Request context type, inferred from the router.
  * @param options - Router, endpoint, body limit, context factory and error callback.
- * @returns A `(req: Request) => Promise<Response>` handler for any Fetch-standard runtime.
+ * @returns A Fetch-standard `(req: Request) => Promise<Response>` handler.
  * @remarks Requires the Optional Peers `@trpc/server` and `zod`. Throws a `RangeError` when
  * `maxBodyBytes` is negative or not finite. Oversized bodies get a `413` `PAYLOAD_TOO_LARGE`
  * tRPC error response, unreadable bodies a `400` `BAD_REQUEST`, and aborted requests a `499`

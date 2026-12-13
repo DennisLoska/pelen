@@ -2,7 +2,7 @@
 
 /**
  * Entry Point Manifest: the single source of truth classifying every public
- * Entry Point as `web` (Web-standard APIs only, every Runtime) or `host`
+ * Entry Point as `web` (Web-standard APIs only) or `host`
  * (needs host built-ins; Node, Bun and Deno). One row per Entry Point.
  * @type {readonly EntryPointSpec[]}
  */

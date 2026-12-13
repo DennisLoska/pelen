@@ -7,12 +7,12 @@
 | Entry Point | Runs on | Exports |
 | --- | --- | --- |
 | `@pelen/kit/system` | Browser and server | `SystemSnapshot`, `SystemTelemetryClient`, `createTelemetryHistory`, `fetchSystemSnapshot`, `sseSystemTelemetryClient`, `formatPercent`, `formatGib`, `formatBytesPerSec`, `formatTempC`. |
-| `@pelen/kit/system/server` | Any Runtime | `createSystemSampler({ probe })`, `createSystemHandler`, `createSystemSSEHandler`. |
-| `@pelen/kit/system/native` | Node 22+, Bun, Deno | `createNativeSystemProbe`, `createNativeSystemSampler`. |
+| `@pelen/kit/system/server` | Node, Bun, Deno | `createSystemSampler({ probe })`, `createSystemHandler`, `createSystemSSEHandler`. |
+| `@pelen/kit/system/native` | Node 22.13+, Bun, Deno | `createNativeSystemProbe`, `createNativeSystemSampler`. |
 
 ## Server setup
 
-`createNativeSystemProbe()` from `@pelen/kit/system/native` reads CPU, memory, disk, and optional GPU telemetry without spawning a shell (`shell: false`, bounded timeouts and output buffers). `createNativeSystemSampler()` wraps it in `createSystemSampler()` to coalesce concurrent requests and enforce a minimum sampling interval (on edge runtimes, pass your own `SystemProbe` to `createSystemSampler({ probe })`):
+`createNativeSystemProbe()` from `@pelen/kit/system/native` reads CPU, memory, disk, and optional GPU telemetry without spawning a shell (`shell: false`, bounded timeouts and output buffers). `createNativeSystemSampler()` wraps it in `createSystemSampler()` to coalesce concurrent requests and enforce a minimum sampling interval. To use a different telemetry source, provide a `SystemProbe` to `createSystemSampler({ probe })`:
 
 ```ts
 import { createSystemHandler, createSystemSSEHandler } from "@pelen/kit/system/server";

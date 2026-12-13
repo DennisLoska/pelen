@@ -215,7 +215,7 @@ function parseCaseFilter(searchParams: URLSearchParams): EvalCaseListFilter | un
  * Creates a Fetch-standard Eval Handler that exposes an Eval Engine as the REST and SSE API used by `createEvalClient`.
  *
  * @param options - Eval Engine, base path, authorization hook, body size limit, heartbeat interval and error callback.
- * @returns An {@link EvalHandler} for any runtime that speaks `Request`/`Response`.
+ * @returns An {@link EvalHandler} that accepts a Fetch `Request` and resolves to a `Response`.
  * @remarks Routes under `basePath`: `/datasets` (with `/cases`, `/import.jsonl`, `/export.jsonl`, `/ingest/:adapterId` and `/baseline`), `/scorers` (with `/preview`), `/targets`, `/runs` (with `/cancel`, `/stream`, `/reviews` and `/concordance`) and `/compare`. JSON responses use `cache-control: no-store`; errors are `{ error: { code, message, retryable } }` built by {@link sanitizeEvalError}, so internal errors never leak. Run streams follow the Eval Protocol like {@link createEvalSSEHandler}. Request bodies are decoded with `TextDecoder`.
  * @example
  * ```ts

@@ -1,6 +1,6 @@
 # AI router
 
-`@pelen/kit/ai` (also exported from the root `@pelen/kit` Entry Point) is a quota-aware LLM router for every Runtime (Node, Bun, Deno, Cloudflare Workers, Vercel Edge). It routes each request along a fallback ladder of providers, puts rate-limited providers into cooldown, retries on the next eligible route, and exposes one API for completions, streaming, and structured output. Its only runtime dependency is `openai`, and it uses only Web-standard APIs; filesystem features live in the Host Entry Point `@pelen/kit/ai/fs` (Node, Bun, Deno).
+`@pelen/kit/ai` (also exported from the root `@pelen/kit` Entry Point) is a quota-aware LLM router for Node, Bun and Deno. See [Runtimes](/runtimes) for edge bundle coverage. It routes each request along a fallback ladder of providers, puts rate-limited providers into cooldown, retries on the next eligible route, and exposes one API for completions, streaming, and structured output. Its only runtime dependency is `openai`, and it uses only Web-standard APIs; filesystem features live in the Host Entry Point `@pelen/kit/ai/fs` (Node, Bun, Deno).
 
 ## Quickstart
 

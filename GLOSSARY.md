@@ -162,15 +162,19 @@ _Considered_: Extra, optional dependency.
 
 ### Runtime
 
-A JavaScript host that `@pelen/kit` supports: Node, Bun, Deno, Cloudflare Workers (without `nodejs_compat`) or Vercel Edge.
+A JavaScript host. `@pelen/kit` supports Node, Bun and Deno. See the [Runtime guide](https://pelen.dev/runtimes) for edge bundle and local smoke test coverage.
 
 _Considered_: Platform, environment, engine.
 
 ### Web-standard Core
 
-The `web` Entry Points, which use only Web-standard APIs (`fetch`, Web Streams, `crypto.randomUUID`, `AbortSignal`, `TextEncoder`, `URL`) and run on every Runtime.
+The `web` Entry Points, which use only Web-standard APIs (`fetch`, Web Streams, `crypto.randomUUID`, `AbortSignal`, `TextEncoder`, `URL`) with no dependency on host built-ins. An edge bundle check verifies module resolution and a Web-globals-only simulation exercises selected runtime paths.
 
 _Considered_: Isomorphic core, universal core, edge-safe core.
+
+### Edge bundle
+
+A bundle of Web Entry Points built without host built-ins under the `workerd` or `edge-light` resolution conditions. CI exercises it in a Web API simulation and checks the browser UI separately in a SolidJS app.
 
 ### Host Entry Point
 
@@ -306,7 +310,7 @@ _Considered_: Mock transport, fake stream.
 
 ### Testing Kit
 
-The `@pelen/kit/testing` Entry Point: framework-free fakes and assertions that make every pelen seam deterministic while exercising the real Router on any runtime and test runner.
+The `@pelen/kit/testing` Entry Point provides framework-free fakes and assertions for exercising the real Router deterministically on Node, Bun and Deno.
 
 _Considered_: Test utils, mocks package, test harness.
 

@@ -46,10 +46,10 @@ Pass the original request, including the `/api` prefix, to the handler.
 | --- | --- |
 | Bun | `Bun.serve({ idleTimeout: 30, fetch: pelen.fetch })`. Bun's 10-second default idle timeout expires before the 15-second chat heartbeat. |
 | Deno | `Deno.serve(pelen.fetch)` |
-| Node 22+ | Import `serve` from `@hono/node-server` and call `serve({ fetch: pelen.fetch })`. |
+| Node 22.13+ | Import `serve` from `@hono/node-server` and call `serve({ fetch: pelen.fetch })`. |
 | Hono | `app.all("/api/*", (c) => pelen(c.req.raw))` |
 | SolidStart | In `src/routes/api/[...path].ts`, export a handler for each supported method (`GET`, `POST`, `PUT`, `DELETE`) that returns `pelen(event.request)`. |
-| Cloudflare Workers | Forward `request` to `pelen.fetch(request)`. Pass Workers bindings to the Router with `buildRouter({ env, providers })`. `evalFeature` works with an in-memory or edge-compatible store. Keep [Host Entry Points](/runtimes) out of the bundle. |
+| Cloudflare Workers | Forward `request` to `pelen.fetch(request)` and pass bindings with `buildRouter({ env, providers })`. Use Web Entry Points and a store that fits your deployment. See [local runtime test coverage](/runtimes#how-support-is-verified). |
 
 Both examples allow every caller by default. Before exposing the app, configure `authorize` and per-user settings storage as shown in [Server](server.md). Keep the Origin Guard enabled for cookie authentication.
 
@@ -83,7 +83,7 @@ Chat streams from `/api/chat` and settings load from `/api/ai/settings`. For con
 
 ## Install
 
-`@pelen/kit` ships as a single package. Server-only and non-Solid apps need nothing else: `openai` is the only runtime dependency. Runs on Node 22+, Bun, Deno, Cloudflare Workers and Vercel Edge ([Runtimes](/runtimes)).
+`@pelen/kit` ships as a single package. Server-only and non-Solid apps need nothing else: `openai` is the only runtime dependency. Runs on Node 22.13+, Bun and Deno. See [Runtimes](/runtimes) for edge bundle coverage.
 
 ```bash
 npm install @pelen/kit
@@ -191,9 +191,9 @@ export function App() {
 }
 ```
 
-## Low-level chat handler (Node, Bun, Deno, Workers)
+## Low-level chat handler
 
-The router and chat server never import SolidJS and use only Web-standard APIs, so they work in any backend:
+Use the router and chat server on Node 22.13+, Bun 1.2+ or Deno 2.1+. Both use Web-standard APIs and work without SolidJS.
 
 ```ts
 import { anthropic, openai, pelen } from "@pelen/kit/ai";
@@ -208,7 +208,7 @@ const router = pelen()
 export const handleChat = createChatHandler({ router, store: memorySessionStore() });
 ```
 
-Keys come from `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` in the server environment (on Cloudflare Workers, pass bindings with `pelen({ env, providers })`). Never ship them to the browser. Serve it with `Bun.serve({ idleTimeout: 30, fetch: handleChat })` (keep Bun's idle timeout above the 15-second chat heartbeat), `Deno.serve(handleChat)`, or a Workers `fetch` export; see [Runtimes](/runtimes).
+Keys come from `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` in the server environment (on Cloudflare Workers, pass bindings with `pelen({ env, providers })`). Never ship them to the browser. Serve it with `Bun.serve({ idleTimeout: 30, fetch: handleChat })` (keep Bun's idle timeout above the 15-second chat heartbeat) or `Deno.serve(handleChat)`. For Node.js, Workers and Vercel examples, see [Runtimes](/runtimes).
 
 ## React, plain CSS, or server-rendered HTML
 

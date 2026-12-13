@@ -1,0 +1,91 @@
+import { initTheme, PALETTES, themeInlineScript, type InitThemeOptions } from "../../src/themes/index.js";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// Vite loads the site sources. Their TypeScript imports use the site's Bundler config.
+const [siteTheme] = Object.values(
+  import.meta.glob<{ SITE_THEME_OPTIONS: InitThemeOptions }>("../../site/src/lib/site-theme.ts", {
+    eager: true,
+  }),
+);
+if (!siteTheme) {
+  throw new Error("site/src/lib/site-theme.ts must export SITE_THEME_OPTIONS");
+}
+const SITE_THEME_OPTIONS = siteTheme.SITE_THEME_OPTIONS;
+
+// Lazy so the app entry only runs inside the test that has mounted its root element.
+const [loadSiteEntry] = Object.values(import.meta.glob<unknown>("../../site/src/main.tsx"));
+if (!loadSiteEntry) {
+  throw new Error("site/src/main.tsx must exist");
+}
+
+const THEME_STORAGE_KEY = "pelen-theme";
+
+function stubPrefersDark(matches: boolean): void {
+  window.matchMedia = (() => ({ matches })) as unknown as typeof window.matchMedia;
+}
+
+function resetRoot(): void {
+  document.documentElement.removeAttribute("data-theme");
+  document.documentElement.classList.remove("dark");
+  document.documentElement.style.colorScheme = "";
+}
+
+function appliedTheme(): { theme: string | undefined; dark: boolean; colorScheme: string } {
+  return {
+    theme: document.documentElement.dataset.theme,
+    dark: document.documentElement.classList.contains("dark"),
+    colorScheme: document.documentElement.style.colorScheme,
+  };
+}
+
+function expectedAppearance(theme: keyof typeof PALETTES) {
+  const scheme = PALETTES[theme].scheme;
+  return { theme, dark: scheme === "dark", colorScheme: scheme };
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  resetRoot();
+  stubPrefersDark(false);
+});
+
+describe("site theme", () => {
+  it("defaults the fresh site to Obsidian", () => {
+    expect(SITE_THEME_OPTIONS.defaultPreference).toBe("obsidian");
+  });
+
+  it.each([
+    { label: "a fresh visit", stored: null, prefersDark: false, theme: "obsidian" },
+    { label: "a stored explicit theme", stored: "rose-pine", prefersDark: true, theme: "rose-pine" },
+    { label: "a stored system preference on a light OS", stored: "system", prefersDark: false, theme: "light" },
+    { label: "a stored system preference on a dark OS", stored: "system", prefersDark: true, theme: "tokyo-night" },
+  ] as const)("applies $label identically before paint and after the runtime starts", ({ stored, prefersDark, theme }) => {
+    localStorage.clear();
+    if (stored !== null) localStorage.setItem(THEME_STORAGE_KEY, stored);
+    stubPrefersDark(prefersDark);
+
+    resetRoot();
+    new Function(themeInlineScript(SITE_THEME_OPTIONS))();
+    const prepaint = appliedTheme();
+
+    resetRoot();
+    const dispose = initTheme(SITE_THEME_OPTIONS);
+    try {
+      expect(prepaint).toEqual(expectedAppearance(theme));
+      expect(appliedTheme()).toEqual(expectedAppearance(theme));
+    } finally {
+      dispose();
+    }
+  });
+
+  it("boots the real site entry onto Obsidian", async () => {
+    vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    document.body.innerHTML = '<div id="root"></div>';
+    localStorage.clear();
+    stubPrefersDark(true);
+
+    await loadSiteEntry();
+
+    expect(appliedTheme()).toEqual(expectedAppearance("obsidian"));
+  });
+});

@@ -5,8 +5,7 @@
  * bounded Tool Loop, {@link createChatSessionsHandler} lists, loads and deletes Chat Sessions,
  * and {@link createAiSettingsHandler} reads and saves Model Overrides. The transport-neutral
  * {@link createChatEngine} and {@link createAiSettingsService} back the same behavior for tRPC
- * and custom transports. Server-only: handlers take a Fetch `Request` and return a `Response`,
- * so they run on Node 18+, Bun, Deno and edge runtimes.
+ * and custom transports. The server handlers take a Fetch `Request` and return a `Response`.
  *
  * @packageDocumentation
  */

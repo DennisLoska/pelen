@@ -301,7 +301,7 @@ describe("site docs", () => {
     expect(chatDoc).toContain("Request");
     expect(chatDoc).toContain("Response");
     expect(chatDoc).toContain("ReadableStream");
-    expect(chatDoc).toContain("Node 22+");
+    expect(chatDoc).toContain("Node.js 22.13+");
     expect(chatDoc).not.toContain("nodejs_compat");
     expect(chatDoc).toContain("CooldownStore");
     expect(chatDoc).toContain("@pelen/kit/ai/fs");
