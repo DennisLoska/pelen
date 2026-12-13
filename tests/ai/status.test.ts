@@ -8,6 +8,7 @@ import {
   openai,
 } from "../../src/ai/index.js";
 import type { Route, Transport } from "../../src/ai/types.js";
+import { routeCooldowns } from "../../src/ai/status.js";
 import { fakeTransport } from "./helpers/fake-transport.js";
 import { createRecordingFetch } from "./helpers/fetch.js";
 import { TEST_EPOCH_MS, inspectableCooldownStore, testClock } from "../../src/testing/index.js";
@@ -405,5 +406,123 @@ describe("router.status", () => {
       "beta",
       "gamma",
     ]);
+  });
+
+  it("orders providers, reports models and probes them from the request ladder", async () => {
+    const alpha = fakeTransport({ supportsProbe: true, probes: ["ready"] });
+    const beta = fakeTransport({ supportsProbe: true, probes: ["ready"] });
+    const router = createRouter({
+      providers: [
+        providerFor("alpha", alpha),
+        providerFor("beta", beta),
+        providerFor("gamma", fakeTransport()),
+      ],
+    });
+
+    const status = await router.status({
+      probe: true,
+      ladder: [
+        { provider: "beta", model: "vendor/fast" },
+        { provider: "alpha", model: "alpha-new" },
+      ],
+    });
+
+    expect(status.ladder).toEqual(["beta", "alpha"]);
+    expect(status.providers.map((entry) => entry.provider)).toEqual(["beta", "alpha", "gamma"]);
+    expect(status.providers.find((entry) => entry.provider === "beta")).toMatchObject({
+      defaultModel: "vendor/fast",
+      health: "ready",
+    });
+    expect(status.providers.find((entry) => entry.provider === "alpha")).toMatchObject({
+      defaultModel: "alpha-new",
+      health: "ready",
+    });
+    expect(alpha.probeRequests).toHaveLength(1);
+    expect(beta.probeRequests).toHaveLength(1);
+
+    const defaults = await router.status();
+    expect(defaults.ladder).toEqual(["alpha", "beta", "gamma"]);
+    expect(defaults.providers.map((entry) => entry.provider)).toEqual(["alpha", "beta", "gamma"]);
+    expect(defaults.providers.find((entry) => entry.provider === "alpha")?.defaultModel).toBe(
+      "alpha-default",
+    );
+    expect(defaults.providers.find((entry) => entry.provider === "beta")?.defaultModel).toBe(
+      "beta-default",
+    );
+  });
+
+  it("scopes status cooldowns to the request ladder's selected model", async () => {
+    const clock = testClock();
+    const routeScope = (route: Route): string => `${route.provider}/${route.model}`;
+
+    const editedCooling = createRouter({
+      providers: [
+        providerFor("alpha", fakeTransport(), { quotaScope: routeScope }),
+        providerFor("beta", fakeTransport(), { quotaScope: routeScope }),
+      ],
+      clock,
+      cooldowns: inspectableCooldownStore({
+        now: clock.now,
+        seed: [
+          {
+            key: "alpha/alpha-new",
+            provider: "alpha",
+            until: TEST_EPOCH_MS + 60_000,
+            reason: "rate_limited",
+          },
+        ],
+      }),
+    });
+
+    const editedStatus = await editedCooling.status({
+      ladder: [{ provider: "alpha", model: "alpha-new" }],
+    });
+    const editedAlpha = editedStatus.providers.find((entry) => entry.provider === "alpha");
+    expect(editedAlpha?.defaultModel).toBe("alpha-new");
+    expect(routeCooldowns(editedStatus, editedAlpha!, editedAlpha!.defaultModel)).toEqual([
+      {
+        key: "alpha/alpha-new",
+        provider: "alpha",
+        until: TEST_EPOCH_MS + 60_000,
+        reason: "rate_limited",
+      },
+    ]);
+
+    const defaultCooling = createRouter({
+      providers: [
+        providerFor("alpha", fakeTransport(), { quotaScope: routeScope }),
+        providerFor("beta", fakeTransport(), { quotaScope: routeScope }),
+      ],
+      clock,
+      cooldowns: inspectableCooldownStore({
+        now: clock.now,
+        seed: [
+          {
+            key: "alpha/alpha-default",
+            provider: "alpha",
+            until: TEST_EPOCH_MS + 60_000,
+            reason: "rate_limited",
+          },
+        ],
+      }),
+    });
+
+    const defaultStatus = await defaultCooling.status({
+      ladder: [{ provider: "alpha", model: "alpha-new" }],
+    });
+    const defaultAlpha = defaultStatus.providers.find((entry) => entry.provider === "alpha");
+    expect(defaultAlpha?.defaultModel).toBe("alpha-new");
+    expect(routeCooldowns(defaultStatus, defaultAlpha!, defaultAlpha!.defaultModel)).toEqual([]);
+  });
+
+  it("rejects an invalid request ladder with invalid_request before probing", async () => {
+    const alpha = fakeTransport({ supportsProbe: true, probes: ["ready"] });
+    const router = createRouter({ providers: [providerFor("alpha", alpha)] });
+
+    const error = await capture(router.status({ probe: true, ladder: [] }));
+
+    expect(error).toBeInstanceOf(PelenError);
+    expect((error as PelenError).code).toBe("invalid_request");
+    expect(alpha.probeRequests).toHaveLength(0);
   });
 });

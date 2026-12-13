@@ -4,12 +4,14 @@ import { normalizeConfig } from "../../../src/ai/config.js";
 import type { NormalizedRouterConfig } from "../../../src/ai/config.js";
 import { PelenError, ModelNotAllowedError } from "../../../src/ai/errors.js";
 import { custom } from "../../../src/ai/providers/custom.js";
+import { opencodeGo } from "../../../src/ai/providers/opencode-go.js";
 import { selectRoutes } from "../../../src/ai/router/selection.js";
 import type {
   ModelDefinition,
   ModelMatcher,
   ProviderConfig,
   ProviderId,
+  RouteLadder,
 } from "../../../src/ai/types.js";
 import { fakeTransport } from "../helpers/fake-transport.js";
 
@@ -46,6 +48,18 @@ function expectRouteUnresolved(run: () => unknown): void {
   }
 
   throw new Error("expected route selection to throw route_unresolved");
+}
+
+function expectInvalidLadder(run: () => unknown): void {
+  try {
+    run();
+  } catch (error) {
+    expect(error).toBeInstanceOf(PelenError);
+    expect((error as PelenError).code).toBe("invalid_request");
+    return;
+  }
+
+  throw new Error("expected route selection to throw invalid_request");
 }
 
 describe("selectRoutes", () => {
@@ -194,5 +208,172 @@ describe("selectRoutes", () => {
 
     expectRouteUnresolved(() => selectRoutes(config, { provider: "ghost" }));
     expectRouteUnresolved(() => selectRoutes(config, { provider: "ghost", model: "ghost-model" }));
+  });
+});
+
+describe("selectRoutes with an edited request ladder", () => {
+  it("selects the request ladder routes in order and preserves literal model IDs", () => {
+    const config = build([provider("alpha"), provider("beta")]);
+
+    const selection = selectRoutes(config, {
+      ladder: [
+        { provider: "beta", model: "vendor/fast" },
+        { provider: "alpha", model: "alpha-new" },
+      ],
+    });
+
+    expect(selection.pinned).toBe(false);
+    expect(selection.routes).toEqual([
+      { provider: "beta", model: "vendor/fast" },
+      { provider: "alpha", model: "alpha-new" },
+    ]);
+  });
+
+  it("selects only the first request ladder route when fallback is false", () => {
+    const config = build([provider("alpha"), provider("beta")]);
+
+    const selection = selectRoutes(config, {
+      fallback: false,
+      ladder: [
+        { provider: "beta", model: "vendor/fast" },
+        { provider: "alpha", model: "alpha-new" },
+      ],
+    });
+
+    expect(selection.pinned).toBe(true);
+    expect(selection.routes).toEqual([{ provider: "beta", model: "vendor/fast" }]);
+  });
+
+  it("selects a provider-only pin's model from the request ladder or its deployment default", () => {
+    const config = build([provider("alpha"), provider("beta")]);
+
+    const fromLadder = selectRoutes(config, {
+      provider: "alpha",
+      ladder: [
+        { provider: "beta", model: "vendor/fast" },
+        { provider: "alpha", model: "alpha-new" },
+      ],
+    });
+    expect(fromLadder.pinned).toBe(true);
+    expect(fromLadder.routes).toEqual([{ provider: "alpha", model: "alpha-new" }]);
+
+    const fromDeployment = selectRoutes(config, {
+      provider: "beta",
+      ladder: [{ provider: "alpha", model: "alpha-new" }],
+    });
+    expect(fromDeployment.pinned).toBe(true);
+    expect(fromDeployment.routes).toEqual([{ provider: "beta", model: "beta-default" }]);
+  });
+
+  it("runs an explicit pin first and removes its provider from the remaining request ladder", () => {
+    const config = build([provider("alpha"), provider("beta")]);
+
+    const selection = selectRoutes(config, {
+      provider: "alpha",
+      model: "alpha-legacy",
+      fallback: true,
+      ladder: [
+        { provider: "beta", model: "vendor/fast" },
+        { provider: "alpha", model: "alpha-new" },
+      ],
+    });
+
+    expect(selection.pinned).toBe(false);
+    expect(selection.routes).toEqual([
+      { provider: "alpha", model: "alpha-legacy" },
+      { provider: "beta", model: "vendor/fast" },
+    ]);
+  });
+
+  it("uses selected models as additional evidence for model-only ownership", () => {
+    const config = build([provider("alpha"), provider("beta"), provider("gamma")]);
+    const ladder = [
+      { provider: "beta", model: "vendor/fast" },
+      { provider: "alpha", model: "gamma-default" },
+    ];
+
+    expect(selectRoutes(config, { model: "vendor/fast", ladder }).routes).toEqual([ladder[0]]);
+    expectRouteUnresolved(() => selectRoutes(config, { model: "gamma-default", ladder }));
+  });
+
+  it.each([
+    ["null", null],
+    ["a non-array", {}],
+    ["a non-object row", [null]],
+    ["a non-string model", [{ provider: "alpha", model: 42 }]],
+    ["a sparse array", new Array<unknown>(1)],
+  ])(
+    "rejects %s as a Ladder even when a Provider is pinned",
+    (_label, ladder) => {
+      const config = build([provider("alpha")]);
+
+      expectInvalidLadder(() => selectRoutes(config, { provider: "alpha", ladder: ladder as RouteLadder }));
+    },
+  );
+
+  it.each([
+    ["an empty ladder", []],
+    [
+      "a duplicate provider",
+      [
+        { provider: "beta", model: "beta-default" },
+        { provider: "beta", model: "beta-alt" },
+      ],
+    ],
+    ["an unknown provider", [{ provider: "ghost", model: "ghost-model" }]],
+    ["a whitespace-only provider", [{ provider: "   ", model: "beta-default" }]],
+    ["a whitespace-only model", [{ provider: "beta", model: "  " }]],
+    ["a padded provider", [{ provider: " beta", model: "beta-default" }]],
+    ["a padded model", [{ provider: "beta", model: "beta-default " }]],
+    ["a blank provider", [{ provider: "", model: "beta-default" }]],
+  ] as [string, readonly { provider: string; model: string }[]][])(
+    "rejects %s with invalid_request",
+    (_label, ladder) => {
+      const config = build([provider("alpha"), provider("beta")]);
+
+      expectInvalidLadder(() => selectRoutes(config, { ladder }));
+    },
+  );
+
+  it("rejects a registered provider that is missing from the deployment ladder", () => {
+    const config = build(
+      [provider("alpha"), provider("beta"), provider("gamma")],
+      ["alpha", "beta"],
+    );
+
+    expectInvalidLadder(() =>
+      selectRoutes(config, { ladder: [{ provider: "gamma", model: "gamma-default" }] }),
+    );
+  });
+
+  it("rejects an edited model outside the provider allowlist before any transport call", () => {
+    const transport = fakeTransport();
+    const config = build([
+      custom({ id: "alpha", defaultModel: "alpha-default", allow: ["alpha-*"], transport }),
+    ]);
+
+    expectInvalidLadder(() =>
+      selectRoutes(config, { ladder: [{ provider: "alpha", model: "beta-model" }] }),
+    );
+
+    expect(transport.completionRequests).toHaveLength(0);
+    expect(transport.streamRequests).toHaveLength(0);
+    expect(transport.requests).toHaveLength(0);
+  });
+
+  it("rejects an unmapped model on a strict OpenCode Go provider", () => {
+    const config = build([
+      opencodeGo({
+        id: "go",
+        defaultModel: "deepseek-v4.1-flash",
+        apiKey: "test-key",
+        strictProtocols: true,
+        protocols: { "deepseek-v4.1-flash": "openai-chat" },
+      }),
+    ]);
+
+    expectInvalidLadder(() =>
+      selectRoutes(config, { ladder: [{ provider: "go", model: "unmapped-model" }] }),
+    );
   });
 });

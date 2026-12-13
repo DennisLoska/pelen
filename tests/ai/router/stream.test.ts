@@ -635,4 +635,80 @@ describe("router.stream", () => {
       vi.useRealTimers();
     }
   });
+
+  it("falls over to the edited second model when the first provider fails before output", async () => {
+    const primary = fakeTransport({
+      streamScripts: [{ error: new PelenError("provider_unavailable") }],
+    });
+    const secondary = fakeTransport({
+      streamScripts: [[{ type: "start" }, { type: "text-delta", text: "ok" }, { type: "finish" }]],
+    });
+    const router = createRouter({
+      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
+    });
+
+    const events = await collect(
+      router.stream({
+        ...REQUEST,
+        ladder: [
+          { provider: "primary", model: "primary-legacy" },
+          { provider: "secondary", model: "vendor/fast" },
+        ],
+      }),
+    );
+
+    expect(primary.streamRequests[0]?.route).toEqual({
+      provider: "primary",
+      model: "primary-legacy",
+    });
+    expect(events.filter((event) => event.type === "start")).toEqual([
+      { type: "start", route: { provider: "secondary", model: "vendor/fast" } },
+    ]);
+    expect(secondary.streamRequests[0]?.route).toEqual({
+      provider: "secondary",
+      model: "vendor/fast",
+    });
+  });
+
+  it("stops instead of falling over when the edited first model fails after a text delta", async () => {
+    const primary = fakeTransport({
+      streamScripts: [
+        [
+          { type: "start" },
+          { type: "text-delta", text: "partial" },
+          { type: "throw", error: new PelenError("rate_limited") },
+        ],
+      ],
+    });
+    const secondary = fakeTransport({
+      streamScripts: [[{ type: "start" }, { type: "text-delta", text: "unused" }, { type: "finish" }]],
+    });
+    const router = createRouter({
+      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
+    });
+
+    const stream = router.stream({
+      ...REQUEST,
+      ladder: [
+        { provider: "primary", model: "primary-legacy" },
+        { provider: "secondary", model: "vendor/fast" },
+      ],
+    });
+    const iterator = stream[Symbol.asyncIterator]();
+
+    expect((await iterator.next()).value).toEqual({
+      type: "start",
+      route: { provider: "primary", model: "primary-legacy" },
+    });
+    expect((await iterator.next()).value).toEqual({ type: "text-delta", text: "partial" });
+
+    const error = await capture(iterator.next());
+    expect(error).toBeInstanceOf(PelenError);
+    expect((error as PelenError).code).toBe("rate_limited");
+    expect(primary.streamRequests[0]?.route).toEqual({
+      provider: "primary",
+      model: "primary-legacy",
+    });
+    expect(secondary.streamRequests).toHaveLength(0);
+  });
 });

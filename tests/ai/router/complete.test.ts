@@ -600,4 +600,63 @@ describe("router.complete", () => {
     expect((error as PelenError).code).toBe("auth");
     expect(secondary.completionRequests).toHaveLength(0);
   });
+
+  it("uses the edited request ladder order and selected models", async () => {
+    const alpha = fakeTransport({ completions: [{ text: "alpha-ok" }] });
+    const beta = fakeTransport({ completions: [{ text: "beta-ok" }] });
+    const router = createRouter({
+      providers: [providerFor("alpha", alpha), providerFor("beta", beta)],
+    });
+
+    const completion = await router.complete({
+      ...REQUEST,
+      ladder: [
+        { provider: "beta", model: "vendor/fast" },
+        { provider: "alpha", model: "alpha-new" },
+      ],
+    });
+
+    expect(completion.route).toEqual({ provider: "beta", model: "vendor/fast" });
+    expect(completion.text).toBe("beta-ok");
+    expect(beta.completionRequests).toHaveLength(1);
+    expect(beta.completionRequests[0]?.route).toEqual({ provider: "beta", model: "vendor/fast" });
+    expect(alpha.completionRequests).toHaveLength(0);
+  });
+
+  it("falls over to the edited second route on a fallback-eligible failure", async () => {
+    const alpha = fakeTransport({ completions: [{ error: new PelenError("rate_limited") }] });
+    const beta = fakeTransport({ completions: [{ text: "beta-ok" }] });
+    const router = createRouter({
+      providers: [providerFor("alpha", alpha), providerFor("beta", beta)],
+    });
+
+    const completion = await router.complete({
+      ...REQUEST,
+      ladder: [
+        { provider: "alpha", model: "alpha-legacy" },
+        { provider: "beta", model: "vendor/fast" },
+      ],
+    });
+
+    expect(completion.route).toEqual({ provider: "beta", model: "vendor/fast" });
+    expect(completion.text).toBe("beta-ok");
+    expect(alpha.completionRequests[0]?.route).toEqual({ provider: "alpha", model: "alpha-legacy" });
+    expect(beta.completionRequests).toHaveLength(1);
+    expect(beta.completionRequests[0]?.route).toEqual({ provider: "beta", model: "vendor/fast" });
+  });
+
+  it("rejects an invalid request ladder with invalid_request and no upstream attempts", async () => {
+    const primary = fakeTransport({ completions: [{ text: "unused" }] });
+    const secondary = fakeTransport({ completions: [{ text: "unused" }] });
+    const router = createRouter({
+      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
+    });
+
+    const error = await capture(router.complete({ ...REQUEST, ladder: [] }));
+
+    expect(error).toBeInstanceOf(PelenError);
+    expect((error as PelenError).code).toBe("invalid_request");
+    expect(primary.requests).toHaveLength(0);
+    expect(secondary.requests).toHaveLength(0);
+  });
 });

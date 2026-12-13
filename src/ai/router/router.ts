@@ -30,7 +30,7 @@ import {
 import type { ProviderPricingTable, UsageLedger } from "../usage/index.js";
 import { cancellable, checkDeadline, createAttemptDeadline, requestDeadline } from "./deadline.js";
 import type { Deadline } from "./deadline.js";
-import { selectRoutes } from "./selection.js";
+import { selectRoutes, validateLadder } from "./selection.js";
 
 type SkipReason = "unconfigured" | "cooldown" | "budget";
 type TransitionReason = ErrorCode | SkipReason;
@@ -555,7 +555,8 @@ export function createRouter(input: RouterConfig): Router {
       }, true), memo);
     },
     listModels(options) { return buildCatalog(providers, { ...options, timeoutMs: options?.timeoutMs ?? config.timeoutMs }); },
-    status(options) {
+    async status(options) {
+      if (options?.ladder !== undefined) validateLadder(config, options.ladder);
       return buildStatus(
         providers,
         cooldowns,
