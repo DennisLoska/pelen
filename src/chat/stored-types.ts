@@ -2,7 +2,7 @@ import type { ChatAttachmentRef, MediaPart, UiMessagePart } from "./protocol.js"
 
 /** A tool invocation requested by the model and persisted on an assistant message. */
 export interface StoredToolCall {
-  /** Stable identifier matching the corresponding tool result message. */
+  /** Provider-assigned tool call ID echoed by the corresponding tool result message. */
   id: string;
   /** Registered name of the tool invoked by the model. */
   name: string;
@@ -16,7 +16,7 @@ export interface StoredChatMessage {
   id: string;
   /** Author role of the persisted message. */
   role: "user" | "assistant" | "tool";
-  /** Plain text content of the message. */
+  /** Text of the message, or the serialized model-facing result for a tool row. */
   content: string;
   /** Unix timestamp in milliseconds when the message was created. */
   createdAt: number;
@@ -62,6 +62,10 @@ export interface StoredChatMessage {
   media?: readonly MediaPart[];
   /**
    * Ordered display snapshot on the first assistant row of a turn with Custom Parts.
+   *
+   * Preserve this array in the Chat Session Store so {@link storedToUiMessages} can
+   * replay the turn in stream order. The Chat Engine can create an empty assistant
+   * row just for this snapshot and omits such display-only rows from model history.
    * @default undefined
    */
   readonly displayParts?: readonly UiMessagePart[];

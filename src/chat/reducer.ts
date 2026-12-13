@@ -79,7 +79,8 @@ export type ChatAction =
       sessionId?: string;
       /**
        * Messages to load. Each message, its parts, attachments, error and media `meta` are
-       * shallow-copied; tool part `args` and `result` are shared by reference.
+       * shallow-copied. Tool `args` and `result` are shared by reference. Custom Parts
+       * are validated and deep-copied as in {@link initialChatState}.
        */
       messages: UiMessage[];
     };
@@ -140,7 +141,9 @@ function cloneMessage(message: UiMessage): UiMessage {
  *
  * @param init - Fields to start from; `status` defaults to `"idle"`. Each message, its parts,
  *   attachments, error and media `meta` are shallow-copied; tool part `args` and `result` are
- *   shared by reference.
+ *   shared by reference. Custom Parts are validated and deep-copied. Each message
+ *   keeps the first 64 distinct valid IDs, updating each slot with the last valid
+ *   snapshot of the original kind.
  * @returns A new {@link ChatState}.
  * @example
  * ```ts
@@ -278,8 +281,13 @@ function abortCurrent(state: ChatState): ChatState {
  * @param state - Current chat state.
  * @param input - Chat Event from the stream or a local {@link ChatAction}.
  * @param now - Clock value in epoch milliseconds used for new message timestamps; defaults to `Date.now()`.
- * @returns The next chat state; `state` is never mutated.
+ * @returns The next chat state without mutating `state`. Rejected Custom Parts return `state` unchanged.
  * @remarks
+ * A `custom` event is accepted only while streaming. The first valid snapshot for an ID
+ * takes the next position. Later snapshots of the same kind replace it there. Invalid
+ * parts, kind changes and new IDs beyond {@link MAX_CUSTOM_PARTS_PER_MESSAGE} are ignored.
+ * The `load` action applies the same validation and replacement rules per message.
+ *
  * Streamed `delta` and `reasoning` text is appended to the streaming assistant message, which is
  * created on demand when no `session` event arrived first. Terminal events (`done`, `aborted`,
  * `error`) end that message, mark still-running tool parts as `"failed"` and clear
@@ -296,6 +304,9 @@ function abortCurrent(state: ChatState): ChatState {
  * let state = initialChatState();
  * state = reduceChat(state, { type: "user_message", id: "u1", content: "Hi" });
  * state = reduceChat(state, { type: "session", sessionId: "s1", messageId: "a1" });
+ * state = reduceChat(state, {
+ *   type: "custom", part: { type: "custom", id: "job", kind: "app.status", data: "Ready" },
+ * });
  * state = reduceChat(state, { type: "delta", text: "Hello!" });
  * state = reduceChat(state, { type: "done", finishReason: "stop" });
  *
@@ -627,7 +638,7 @@ export function reduceChat(
 }
 
 /**
- * Concatenates the text parts of a message, skipping reasoning, tool and media parts.
+ * Concatenates the text parts of a message, skipping reasoning, tools, media and Custom Parts.
  *
  * @param message - Message to read.
  * @returns The message's answer text, or `""` when it has no text parts.

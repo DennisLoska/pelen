@@ -116,9 +116,10 @@ export interface CreateChatEngineOptions<Ctx = undefined> {
    */
   tools?: readonly ChatToolLike<Ctx>[] | ((ctx: Ctx) => MaybePromise<readonly ChatToolLike<Ctx>[]>);
   /**
-   * Synchronous hook for publishing host Custom Parts after the session event.
+   * Host hook for publishing Custom Parts after `session` and before the first `status`.
+   * Return a cleanup callback to release resources at the end of the turn.
    *
-   * @default undefined
+   * @default undefined — no host hook runs.
    */
   onTurnStart?: OnChatTurnStart<Ctx>;
   /**
@@ -164,6 +165,10 @@ export interface ChatEngine<Ctx = undefined> {
    *
    * Runtime failures after the turn starts are yielded as `error` events and client disconnects
    * as `aborted`; they never throw.
+   * @param ctx - Request context that scopes the Chat Session.
+   * @param request - User message or regeneration request.
+   * @param signal - Optional cancellation signal for the turn.
+   * @returns An async generator yielding Chat Events, including host and tool Custom Parts.
    * @throws {@link ChatEngineError} Rejects on the first iteration, before any event, with `code`
    * `"invalid_request"` when a non-`regenerate` message is empty without attachments, or an attachment URL is unsafe,
    * `"too_long"` when the message exceeds `maxMessageChars`, `"nothing_to_regenerate"` when
@@ -182,7 +187,12 @@ export interface ChatEngine<Ctx = undefined> {
   ): AsyncGenerator<ChatEvent, void, void>;
   /** Lists the principal's session summaries, most recently updated first. */
   listSessions(ctx: Ctx): Promise<ChatSessionSummary[]>;
-  /** Loads a session as client-ready `UiMessage` values, or `null` when it is unknown or foreign. */
+  /**
+   * Loads the transcript using {@link storedToUiMessages} to restore ordered display snapshots.
+   * @param ctx - Request context that scopes the Chat Session.
+   * @param id - Session ID to load.
+   * @returns Resolves to the session ID and messages, or `null` for an unknown or foreign session.
+   */
   getSession(ctx: Ctx, id: string): Promise<{ id: string; messages: UiMessage[] } | null>;
   /** Deletes a session and aborts its in-flight turn; resolves to `false` when it is unknown or foreign. */
   deleteSession(ctx: Ctx, id: string): Promise<boolean>;
@@ -387,6 +397,11 @@ function linkAbortSignals(
  * Router. Share one engine between {@link createChatHandler} and tRPC routers so they share
  * session locks, and give {@link createChatSessionsHandler} the same `store` as the engine.
  *
+ * For turns with Custom Parts, the engine saves the ordered display snapshot on the
+ * first assistant row. It attempts to save partial output on cancellation or failure
+ * when the session still exists. A blocked output or a throwing `onTurnStart` hook
+ * ends the turn without saving assistant rows.
+ *
  * @typeParam Ctx - Request context that scopes sessions to a principal.
  * @param opts - Router, store, prompt, tools and limits.
  * @returns A {@link ChatEngine}.
@@ -407,6 +422,9 @@ function linkAbortSignals(
  *   store: memorySessionStore({ principal: (ctx) => ctx.userId }),
  *   system: "You are a helpful assistant.",
  *   maxToolSteps: 4,
+ *   onTurnStart({ emitCustomPart }) {
+ *     emitCustomPart({ type: "custom", id: "job", kind: "app.status", data: "Started" });
+ *   },
  * });
  *
  * const ctx = { userId: "user-1" };

@@ -1,21 +1,35 @@
-/** A finite JSON value suitable for application-defined chat display data. */
+/**
+ * JSON data for an application-defined chat display.
+ *
+ * Use {@link parseCustomPart} to check number finiteness, object keys and size limits at runtime.
+ */
 export type ChatJsonValue =
   | null
   | boolean
   | number
   | string
   | readonly ChatJsonValue[]
-  | { readonly [key: string]: ChatJsonValue };
+  | {
+      /** Nested value under a string key other than `__proto__`, `constructor` or `prototype`. */
+      readonly [key: string]: ChatJsonValue;
+    };
 
 /** An application-defined display part in an assistant message. */
 export interface CustomPart {
   /** Discriminator for an application-defined display part. */
   readonly type: "custom";
-  /** Stable ASCII identifier scoped to the assistant message. */
+  /**
+   * Identifier scoped to one assistant message, up to 200 ASCII characters.
+   * Start with a letter or digit, then use letters, digits, periods, underscores, colons or hyphens.
+   */
   readonly id: string;
-  /** Namespaced lowercase key for renderer lookup. */
+  /**
+   * Renderer key of up to 128 characters with at least two dot-separated segments.
+   * Each segment starts with a lowercase ASCII letter and may continue with lowercase
+   * letters, digits, underscores or hyphens. The kind stays fixed for a given ID.
+   */
   readonly kind: string;
-  /** Bounded canonical JSON data owned by this snapshot. */
+  /** Complete display data for this update, replacing the previous snapshot for the same ID. */
   readonly data: ChatJsonValue;
 }
 
@@ -61,7 +75,12 @@ function ownData(object: object, key: PropertyKey): unknown {
  * or `toJSON()` hooks, strips unrecognized envelope fields, normalizes `-0` to `0`,
  * and enforces identifier, depth, node-count, and UTF-8 byte bounds.
  *
- * @param value Candidate part from an application, transport, or store.
+ * Data may contain finite JSON primitives, dense arrays and plain objects with an
+ * `Object.prototype` or null prototype. Cycles, accessors, symbol keys and hidden
+ * data properties are rejected. The limits are 16 nested containers, 4,096 values
+ * including the data root, and 65,536 UTF-8 bytes for the complete compact JSON part.
+ *
+ * @param value - Candidate part from an application, transport, or store.
  * @returns A fresh canonical Custom Part, or `null` if validation or reflection fails.
  * @example
  * ```ts
@@ -204,7 +223,10 @@ export function parseCustomPart(value: unknown): CustomPart | null {
 /**
  * Checks whether a value has a valid Custom Part shape and payload.
  *
- * @param value Candidate part to validate.
+ * This guard leaves the original value untouched. Use {@link parseCustomPart} to
+ * obtain a copy with unknown envelope fields removed.
+ *
+ * @param value - Candidate part to validate.
  * @returns Whether the candidate passes canonical Custom Part validation.
  * @example
  * ```ts

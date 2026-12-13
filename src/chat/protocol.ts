@@ -103,8 +103,9 @@ export type ChatFinishReason = "stop" | "length" | "tool_limit";
  *
  * @remarks
  * Each event travels as the JSON `data` of one SSE frame. A `createChatHandler` turn that
- * reaches the model starts with `session`, followed by an initial `status`, then any mix of
- * `reasoning`, `delta`, `tool_call`, `tool_result`, `media` and further `status` events. A
+ * reaches the model starts with `session`. The host can emit a {@link CustomChatEvent}
+ * before the initial `status`. The Tool Loop can then interleave `reasoning`, `delta`,
+ * `tool_call`, `tool_result`, `media`, `custom` and further `status` events. A
  * streamed turn rejected, aborted or failing before that point (for example blocked by an input
  * Guardrail, cancelled early, or failing to persist the user message) consists of a single
  * `error` or `aborted` event with no `session`. Requests the handler refuses before streaming
@@ -586,7 +587,10 @@ function isMediaPart(v: unknown): v is MediaPart {
 /**
  * Checks whether an untrusted value is a well-formed {@link ChatEvent}.
  *
- * Validates every field of the matching arm, including `safeMediaUrl` checks on Media Part URLs.
+ * Requires an own enumerable `type` data property and checks Media Part URLs with
+ * {@link safeMediaUrl}. For `custom`, the own enumerable `part` data property must
+ * pass {@link isCustomPart}. Use {@link parseChatEvent} to obtain a canonical copy
+ * of a Custom Part event from JSON.
  *
  * @param v - Value to check, usually parsed SSE `data`.
  * @returns `true` when `v` is a valid Chat Event.

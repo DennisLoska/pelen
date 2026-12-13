@@ -61,7 +61,20 @@ export const MediaPartSchema = z.object({
   meta: z.record(z.string().max(MAX_ID_LEN), z.union([z.string().max(1_000), z.number().finite()])).optional(),
 }) satisfies z.ZodType<MediaPart>;
 
-/** Parses Custom Parts with the same canonical validation as the Chat Protocol. */
+/**
+ * Zod v4 schema for a {@link CustomPart} with the same bounds as the Chat Protocol.
+ *
+ * Successful parsing returns a new snapshot from {@link parseCustomPart} with extra
+ * envelope fields removed. Invalid input produces a custom Zod issue.
+ * @example
+ * ```ts
+ * import { CustomPartSchema } from "@pelen/kit/rpc";
+ *
+ * const part = CustomPartSchema.safeParse({
+ *   type: "custom", id: "job", kind: "app.status", data: "Ready",
+ * });
+ * ```
+ */
 export const CustomPartSchema = z.unknown().transform((value, ctx) => {
   const part = parseCustomPart(value);
   if (part === null) {
@@ -133,7 +146,13 @@ function parseWithSchema<T>(
   return parsed.data;
 }
 
-/** Parses any renderable UI message part, including canonical Custom Parts. */
+/**
+ * Zod v4 schema for one {@link UiMessagePart}, selected by its own enumerable `type` data property.
+ *
+ * Text, reasoning, tool and media parts use their corresponding field checks.
+ * Custom Parts use {@link parseCustomPart}. ID uniqueness is checked on the complete
+ * display snapshot by {@link StoredChatMessageSchema}.
+ */
 export const UiMessagePartSchema = z.unknown().transform((value, ctx): UiMessagePart => {
   const partType = readOwnEnumerableData(value, "type");
   if (!partType.ok || typeof partType.value !== "string") {
@@ -298,8 +317,10 @@ const BuiltInChatEventSchema = z.discriminatedUnion("type", [
 ]);
 
 /**
- * Validates streamed Chat Events across transports, including canonical `"custom"`
- * part envelopes.
+ * Zod v4 schema for a streamed {@link ChatEvent}, discriminated by an own enumerable `type` data property.
+ *
+ * A `custom` event must also carry an own enumerable `part` data property. Parsing
+ * returns just the event type and a canonical {@link CustomPart} snapshot.
  */
 export const ChatEventSchema = z.unknown().transform((value, ctx): ChatEvent => {
   const eventType = readOwnEnumerableData(value, "type");
@@ -338,8 +359,10 @@ const StoredToolCallSchema = z.object({
 });
 
 /**
- * Validates persisted chat session message rows, including optional ordered
- * `displayParts` snapshots containing canonical Custom Parts.
+ * Zod v4 schema for a {@link StoredChatMessage}, including tool calls, attachments and media.
+ *
+ * Each optional `displayParts` snapshot is checked in order with {@link UiMessagePartSchema}.
+ * Duplicate Custom Part IDs and more than 64 Custom Parts in a snapshot are rejected.
  */
 export const StoredChatMessageSchema = z.object({
   id: boundedId,

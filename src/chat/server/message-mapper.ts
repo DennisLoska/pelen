@@ -264,14 +264,19 @@ function attachToolResult(
 /**
  * Converts persisted {@link StoredChatMessage} records into client-ready {@link UiMessage} values.
  *
- * Reasoning, text, tool call/result status, attachments and media are preserved. Assistant
- * messages that continue after tool results merge into the preceding assistant `UiMessage`, and
- * each `role: "tool"` message completes the matching tool part.
+ * If the first assistant row has a `displayParts` snapshot with a valid Custom Part,
+ * its sanitized parts supply the whole turn in display order. Replay keeps the first
+ * valid occurrence of each Custom Part ID up to the 64-ID limit. Subsequent tool
+ * results and assistant continuations after those results do not duplicate the snapshot.
+ *
+ * Without a usable snapshot, the mapper reconstructs text, reasoning, media and tools
+ * from the rows. Tool results complete matching calls, and assistant continuations
+ * after tool results merge into the preceding assistant message.
  *
  * @param messages - Messages loaded from a {@link ChatSessionStore}, in order.
  * @returns The `UiMessage` list for a client transcript.
- * @remarks Pure: performs no I/O. Attachment and media URLs that fail the safe-URL checks are
- * dropped, and tool calls without a stored result are marked `"failed"`.
+ * @remarks Unsafe attachment URLs and posters are stripped. Media with unsafe source
+ * URLs is dropped. Reconstructed tool calls without a stored result are marked `"failed"`.
  * @example
  * ```ts
  * import { storedToUiMessages } from "@pelen/kit/chat/server";

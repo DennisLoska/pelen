@@ -32,6 +32,9 @@ export interface ChatPanelProps extends ChatRendererProps {
    * Optional submit handler invoked instead of `chat.send` for the composer, suggestions, and part renderers.
    * Renderer submissions call this handler with trimmed text as the only argument.
    * Composer and suggestion submissions pass a second argument containing ready attachment refs or `undefined`.
+   * @param text - Message to send.
+   * @param attachments - Ready attachment references for a composer or suggestion submission.
+   * @default undefined — use `chat.send`.
    */
   onSend?: (text: string, attachments?: ChatAttachmentRef[]) => void | Promise<void>;
   /** Custom message content renderer forwarded to each message. */
@@ -49,8 +52,11 @@ const VARIANT_CLASSES: Record<NonNullable<ChatPanelProps["variant"]>, string> = 
 };
 
 /**
- * Complete chat surface wiring a {@link PelenChat} to a {@link ChatThread} and a
+ * Connects a {@link PelenChat} to a {@link ChatThread} and a
  * {@link ChatComposer}, with optional header, notice slot, empty state and suggestions.
+ *
+ * The thread inherits the panel's {@link ChatRendererProps} and session ID.
+ * Renderer follow-ups skip composer attachments and return `false` while streaming.
  *
  * @example
  * ```tsx
@@ -63,6 +69,7 @@ const VARIANT_CLASSES: Record<NonNullable<ChatPanelProps["variant"]>, string> = 
  *     <ChatPanel
  *       chat={chat}
  *       title="Assistant"
+ *       renderers={{ "app.status": part => <span>{String(part.data)}</span> }}
  *       suggestions={["What can you do?"]}
  *       composer={{ placeholder: "Ask the assistant…" }}
  *     />

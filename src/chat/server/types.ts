@@ -54,16 +54,21 @@ export interface ChatToolDefinition {
 /**
  * Publishes a validated {@link CustomPart} onto the active assistant message stream.
  *
- * Returns `true` when the part passes canonical validation, respects per-message ID
- * capacity and kind immutability, and is emitted while the owning scope is still open;
- * returns `false` otherwise.
+ * The host and all tools share a limit of 64 distinct IDs per assistant message.
+ * Buffered text and reasoning are flushed before a new snapshot is published.
+ *
+ * @param part - Complete snapshot to add or replace at the ID's original position.
+ * @returns `true` on publication, or `false` for invalid data, a changed kind, an
+ * additional ID beyond the limit, or a closed or aborted scope.
+ * @remarks Live updates are immediately visible to clients, even if a later
+ * Guardrail blocks the tool result. Publish only client-safe data.
  */
 export type EmitCustomPart = (part: CustomPart) => boolean;
 
 /**
  * Context for publishing Custom Parts from the host application during an assistant turn.
  *
- * @typeParam Ctx Request context supplied to the Chat Engine.
+ * @typeParam Ctx - Request context supplied to the Chat Engine.
  */
 export interface ChatTurnContext<Ctx = unknown> {
   /** Request context supplied by the host. */
@@ -83,9 +88,23 @@ export interface ChatTurnContext<Ctx = unknown> {
 /**
  * Runs synchronously after the session event and before the Tool Loop starts.
  *
- * @typeParam Ctx Request context supplied to the Chat Engine.
- * @param turn Context for the active assistant turn.
+ * @typeParam Ctx - Request context supplied to the Chat Engine.
+ * @param turn - Context for the active assistant turn.
  * @returns An optional cleanup callback invoked once when the turn ends.
+ * @remarks A synchronous exception goes to `onError` and ends the stream with a
+ * sanitized `internal` error before the model runs. Cleanup runs with the emitter
+ * closed, even on cancellation. Exceptions from cleanup are ignored.
+ * @example
+ * ```ts
+ * import type { OnChatTurnStart } from "@pelen/kit/chat/server";
+ *
+ * const onTurnStart: OnChatTurnStart = ({ emitCustomPart }) => {
+ *   const timer = setTimeout(() => {
+ *     emitCustomPart({ type: "custom", id: "job", kind: "app.status", data: "Waiting" });
+ *   }, 500);
+ *   return () => clearTimeout(timer);
+ * };
+ * ```
  */
 export type OnChatTurnStart<Ctx = unknown> = (turn: ChatTurnContext<Ctx>) => void | (() => void);
 
@@ -106,7 +125,7 @@ export interface ChatToolExecuteOptions<Ctx> {
    * tool call is actively running. Returns `false` if a part is rejected or once execution
    * returns, settles, throws, or is aborted.
    *
-   * @default undefined
+   * @default undefined — the Tool Loop supplies this callback for each execution.
    */
   readonly emitCustomPart?: EmitCustomPart;
 }
@@ -117,9 +136,19 @@ export interface ChatToolExecuteOptions<Ctx> {
  * @typeParam Ctx - Request context passed to {@link ChatTool.execute}.
  */
 export interface ChatTool<Ctx = undefined> extends ChatToolDefinition {
-  /** Runs the tool with the model's arguments and returns (or resolves to) its result. */
+  /**
+   * Runs the tool with the arguments allowed by the tool Guardrails.
+   * @param args - Model arguments after any before-tool transformation.
+   * @param options - Request context, cancellation signal, call ID and live emitter.
+   * @returns A result or promise of one. Return {@link toolCustomResult} to publish
+   * Custom Parts only after the result passes the tool Guardrails.
+   */
   execute(args: unknown, options: ChatToolExecuteOptions<Ctx>): unknown;
-  /** Produces the short client-visible summary of a successful result. */
+  /**
+   * Produces a short client-visible summary when no applicable Custom Part summary was supplied.
+   * @param result - Tool result with any Guardrail transformation applied to the model payload.
+   * @returns The summary for the `tool_result` event, truncated by the Tool Loop to 200 characters.
+   */
   summarize?(result: unknown): string;
   /** Optional activity indicator label shown while this tool call is running. */
   resolveActivityLabel?(args: unknown): string | undefined;

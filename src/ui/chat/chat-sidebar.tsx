@@ -124,8 +124,10 @@ function viewportWidthNow(): number {
 const DefaultLink: ShellLink = (props) => <a {...props} />;
 
 /**
- * The Chat Sidebar: a right-docked, horizontally resizable `<aside>` hosting the
- * assistant. The left-edge separator resizes by pointer drag or arrow keys
+ * Renders the Chat Sidebar as a right-docked, horizontally resizable `<aside>`.
+ *
+ * Descendant chat surfaces inherit its {@link ChatRendererProps}, including the
+ * action handler. The left-edge separator resizes by pointer drag or arrow keys
  * (Shift for larger steps, Home/End for the bounds, double-click to reset) and
  * the chosen width persists in `localStorage`.
  *
@@ -145,7 +147,8 @@ const DefaultLink: ShellLink = (props) => <a {...props} />;
  *   return (
  *     <>
  *       <ChatLauncher open={open()} onOpen={() => setOpen(true)} />
- *       <ChatSidebar open={open()} onClose={() => setOpen(false)} onNewChat={() => chat.reset()}>
+ *       <ChatSidebar open={open()} onClose={() => setOpen(false)} onNewChat={() => chat.reset()}
+ *         renderers={{ "app.status": part => <span>{String(part.data)}</span> }}>
  *         <ChatPanel chat={chat} variant="drawer" />
  *       </ChatSidebar>
  *     </>

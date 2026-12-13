@@ -71,7 +71,10 @@ export interface RunToolLoopOptions<Ctx> {
   maxToolSteps?: number;
   /** Aborts the model stream and pending tool executions when it fires. */
   signal: AbortSignal;
-  /** Called with every Chat Event the loop produces (`delta`, `reasoning`, `tool_call`, `tool_result`, `status`, `media`, `error`). */
+  /**
+   * Called for every Chat Event the loop produces, including live and returned Custom Parts.
+   * @param event - Text, reasoning, status, tool, media, Custom Part or output Guardrail error event.
+   */
   emit(event: ChatEvent): void;
   /** Called to mint ids for produced assistant and tool messages. */
   newId(): string;
@@ -185,10 +188,15 @@ function finishReasonOf(turn: ChatModelTurn): ChatFinishReason {
  * tools or {@link RunToolLoopOptions.maxToolSteps} rounds have run. Text and reasoning chunks
  * delivered in the same synchronous burst are coalesced into one event.
  *
+ * Tools can publish live updates during execution with `emitCustomPart`, or return
+ * {@link toolCustomResult} to wait for the after-tool Guardrails. All tools share
+ * the same Custom Part ID limit across rounds. Standalone calls send these events
+ * to `emit`. The Chat Engine builds the stored display snapshot separately.
+ *
  * @typeParam Ctx - Request context passed to tools and guardrails.
  * @param o - Router, history, tools, guardrails and the event sink.
  * @returns Resolves to the produced messages, finish reason, serving route and summed usage.
- * @remarks Server-only building block behind {@link createChatEngine}. Throws a `RangeError` when
+ * @remarks Server-only building block behind {@link createChatEngine}. Rejects with a `RangeError` when
  * `maxToolSteps` is not a non-negative integer. Rejects with an `AbortError` `DOMException` when
  * `signal` aborts, after pushing partial assistant text to `produced`. Router errors propagate
  * unchanged; map them with {@link toChatError}. Tool failures never reject: they become failed

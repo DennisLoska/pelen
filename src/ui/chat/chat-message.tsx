@@ -28,11 +28,15 @@ import { ToolCallPill } from "./tool-call-pill.js";
 
 /** Props for {@link ChatMessage}. */
 export interface ChatMessageProps extends ChatRendererProps {
-  /** Chat message to render (user bubble or assistant turn with text, reasoning, media, and tool parts). */
+  /** User bubble or assistant turn with text, reasoning, media, tools and Custom Parts. */
   message: UiMessage;
   /** Session ID passed to part renderers. @default undefined */
   sessionId?: string;
-  /** Sends a text follow-up from a part renderer. Defaults to the enclosing scope's send handler. @default undefined */
+  /**
+   * Called when a renderer sends a nonblank follow-up.
+   * @param text - Trimmed follow-up text.
+   * @default undefined — use the enclosing send handler, if any.
+   */
   onSend?: (text: string) => void | Promise<void>;
   /** Shows a "Retry" button on retryable errors and a regenerate action on completed turns; called with the message id. */
   onRetry?: (id: string) => void;
@@ -40,7 +44,7 @@ export interface ChatMessageProps extends ChatRendererProps {
   onCopy?: (text: string) => void;
   /** Overrides rendering of assistant text parts (defaults to {@link Markdown}). */
   renderContent?: (part: TextPart, message: UiMessage) => JSX.Element;
-  /** When `true`, renders raw {@link ToolCallPill} cards inline instead of folding them behind {@link ChatActivityIndicator}. @default false */
+  /** Inline {@link ToolCallPill} cards for tools without a registered renderer. @default false */
   showToolDetails?: boolean;
   /** Live human-readable activity label displayed in {@link ChatActivityIndicator} while streaming. */
   activityLabel?: string;
@@ -391,7 +395,10 @@ function AssistantMessage(props: ChatMessageProps): JSX.Element {
 }
 
 /**
- * Renders one chat turn: a right-aligned user bubble or an assistant message with Markdown, media, reasoning, the Activity Indicator, and errors.
+ * Renders a user bubble or an assistant message with Markdown, media, reasoning, activity and errors.
+ *
+ * Assistant messages use the local and inherited {@link ChatRendererProps} for
+ * Custom Parts, tools and media. Read part data inside JSX to observe streamed updates.
  *
  * @example
  * ```tsx
@@ -401,12 +408,18 @@ function AssistantMessage(props: ChatMessageProps): JSX.Element {
  * const message: UiMessage = {
  *   id: "m1",
  *   role: "assistant",
- *   parts: [{ type: "text", text: "Hello! **How** can I help?" }],
+ *   parts: [{ type: "custom", id: "job", kind: "app.status", data: "Ready" }],
  *   status: "done",
  *   createdAt: Date.now(),
  * };
  *
- * const view = <ChatMessage message={message} onRetry={(id) => console.log("retry", id)} />;
+ * const view = (
+ *   <ChatMessage
+ *     message={message}
+ *     renderers={{ "app.status": part => <span>{String(part.data)}</span> }}
+ *     onRetry={(id) => console.log("retry", id)}
+ *   />
+ * );
  * ```
  */
 export function ChatMessage(props: ChatMessageProps): JSX.Element {

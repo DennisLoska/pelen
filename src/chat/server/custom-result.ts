@@ -9,16 +9,17 @@ const brand: unique symbol = Symbol.for("@pelen/kit/tool-custom-result") as neve
  * Construct instances with {@link toolCustomResult} so plain tool return values
  * containing `data` and `parts` properties are never mistaken for this envelope.
  *
- * @typeParam T Type of the model-facing payload serialized back to the LLM.
+ * @typeParam T - Type of the wrapped tool output, optionally including media.
  */
 export interface ToolCustomResult<T = unknown> {
+  /** Non-enumerable marker distinguishing the wrapper from ordinary tool output. */
   readonly [brand]: true;
-  /** Model-facing structured output serialized into the `role: "tool"` message. */
+  /** Tool output whose inner payload becomes the model-facing `role: "tool"` message. */
   readonly data: T;
   /** Application-defined display parts emitted to the client if the tool succeeds. */
   readonly parts: readonly CustomPart[];
   /**
-   * Optional short client-visible summary for the `tool_result` event.
+   * Client-visible summary for the `tool_result` event, ignored after a Guardrail transformation.
    *
    * @default undefined
    */
@@ -28,13 +29,17 @@ export interface ToolCustomResult<T = unknown> {
 /**
  * Wraps structured tool output with client-visible {@link CustomPart} display snapshots.
  *
- * The chat tool loop validates and emits each part in `parts` after tool guardrails allow
- * the result, while serializing only `data` back to the language model.
+ * The wrapper copies the array shallowly. The Tool Loop unwraps any inner
+ * {@link toolMediaResult} and runs the after-tool Guardrails on the model payload.
+ * A block suppresses the returned media and Custom Parts. Otherwise the loop emits
+ * sanitized media, then each accepted Custom Part in order, then `tool_result`.
+ * A transformation replaces the model payload and discards the supplied summaries.
  *
- * @typeParam T Type of the model-facing payload serialized back to the LLM.
- * @param data Model-facing payload serialized into the tool result message (may itself be a `ToolMediaResult`).
- * @param parts Ordered list of {@link CustomPart} snapshots to emit to the client on success.
- * @param summary Optional short client-visible summary for the `tool_result` event.
+ * @typeParam T - Type of the wrapped tool output.
+ * @param data - Result for the model, optionally wrapped with {@link toolMediaResult}.
+ * @param parts - Client-safe snapshots validated individually at emission time.
+ * @param summary - Optional client-visible text taking precedence over the tool summarizer
+ * and media summary. The Tool Loop truncates it to 200 characters.
  * @returns A branded {@link ToolCustomResult} recognized by {@link isToolCustomResult} and the tool loop.
  * @example
  * ```ts
@@ -69,10 +74,10 @@ export function toolCustomResult<T>(
  * Checks whether an unknown value is a branded {@link ToolCustomResult} created by
  * {@link toolCustomResult}.
  *
- * Uses own-property descriptor inspection inside a `try/catch` so revoked proxies and
- * objects with throwing getters safely return `false` without invoking user accessors.
+ * Checks own data properties without invoking getters. Reflection failures return
+ * `false`. Individual parts are validated later, when the Tool Loop emits them.
  *
- * @param value Candidate value returned by a tool.
+ * @param value - Candidate value returned by a tool.
  * @returns `true` if `value` carries the {@link ToolCustomResult} brand and own data fields.
  * @example
  * ```ts

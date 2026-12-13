@@ -13,7 +13,11 @@ export interface ChatThreadProps extends ChatRendererProps {
   messages: UiMessage[];
   /** Session ID passed to part renderers and used to reset message rows when switching sessions. @default undefined */
   sessionId?: string;
-  /** Sends a text follow-up from a part renderer. Defaults to the enclosing scope's send handler. @default undefined */
+  /**
+   * Called when a renderer sends a nonblank follow-up, including while streaming.
+   * @param text - Trimmed follow-up text.
+   * @default undefined — use the enclosing send handler, if any.
+   */
   onSend?: (text: string) => void | Promise<void>;
   /** Marks the log `aria-busy` while a reply streams so screen readers are not flooded per token. */
   streaming?: boolean;
@@ -64,6 +68,9 @@ function trackMessages(messages: UiMessage[]): void {
  * Renders a scrollable, polite live log of chat messages that sticks to the bottom
  * while the user is there and offers a "Jump to latest" pill otherwise.
  *
+ * Messages inherit the thread's {@link ChatRendererProps}. Rows with stable message
+ * IDs retain their renderer state across updates until the session ID changes.
+ *
  * @example
  * ```tsx
  * import { ChatThread, createPelenChat } from "@pelen/kit/ui";
@@ -76,6 +83,8 @@ function trackMessages(messages: UiMessage[]): void {
  *   return (
  *     <ChatThread
  *       messages={chat.messages()}
+ *       sessionId={chat.sessionId() ?? undefined}
+ *       renderers={{ "app.status": part => <span>{String(part.data)}</span> }}
  *       streaming={chat.status() === "streaming"}
  *       onRetry={(id) => void chat.retry(id)}
  *       emptyState={<p>Ask anything.</p>}

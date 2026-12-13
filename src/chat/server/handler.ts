@@ -95,9 +95,9 @@ interface CreateChatHandlerRouterOptions<Ctx = undefined> {
    */
   tools?: readonly ChatToolLike<Ctx>[] | ((ctx: Ctx) => MaybePromise<readonly ChatToolLike<Ctx>[]>);
   /**
-   * Synchronous hook for publishing host Custom Parts after the session event.
+   * Synchronous {@link OnChatTurnStart} hook forwarded to the handler's Chat Engine.
    *
-   * @default undefined
+   * @default undefined — no host hook runs.
    */
   onTurnStart?: OnChatTurnStart<Ctx>;
   /**
@@ -291,6 +291,9 @@ function internalError(): SafeChatError {
 /**
  * Creates a Fetch-standard Chat Handler that streams Chat Events over SSE from a Router with a bounded Tool Loop.
  *
+ * Configure `onTurnStart` here when passing a Router, or on the shared engine when
+ * passing an `engine`. Host and tool Custom Parts use the same SSE stream as text.
+ *
  * @typeParam Ctx - Request context returned by `authorize`.
  * @param opts - A pre-built `engine`, or a `router` plus Chat Engine options.
  * @returns A {@link ChatHandler} for `POST` chat requests.
@@ -318,6 +321,9 @@ function internalError(): SafeChatError {
  *   },
  *   store: memorySessionStore({ principal: (ctx) => ctx.userId }),
  *   system: "You are a helpful assistant.",
+ *   onTurnStart({ emitCustomPart }) {
+ *     emitCustomPart({ type: "custom", id: "job", kind: "app.status", data: "Started" });
+ *   },
  *   limits: { maxBodyBytes: 256_000, maxMessageChars: 8_000 },
  * });
  * ```

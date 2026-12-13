@@ -92,12 +92,17 @@ export interface SSEParser {
 /**
  * Encodes a value as one SSE frame with a JSON `data:` line and an optional `id:` line.
  *
+ * For a `custom` event, only the event type and the snapshot returned by
+ * {@link parseCustomPart} go on the wire. Both `type` and `part` must be own,
+ * enumerable data properties.
+ *
  * @param event - Value to serialize with `JSON.stringify`, usually a {@link ChatEvent}.
  * @param id - Optional event ID written as the frame's `id:` field.
  * @returns The frame text, terminated by a blank line.
  * @remarks
  * Throws a `RangeError` when a string `id` contains CR, LF or NUL characters, which would break
- * the SSE framing.
+ * the SSE framing. Throws a `TypeError` if `type` is an accessor or cannot be inspected,
+ * or if a Custom Part event fails validation. JSON serialization errors propagate.
  * @example
  * ```ts
  * import { encodeSSE } from "@pelen/kit/chat";
@@ -276,6 +281,9 @@ export function createSSEParser(): SSEParser {
 
 /**
  * Parses SSE `data` as JSON and validates it as a {@link ChatEvent}.
+ *
+ * A `custom` event is rebuilt from its type and a fresh {@link parseCustomPart}
+ * snapshot, dropping extra fields on both envelopes.
  *
  * @param data - The `data` field of one SSE message.
  * @returns The Chat Event, or `null` when `data` is not valid JSON or not a valid Chat Event.
