@@ -20,22 +20,21 @@ function handlerFor<Ctx>(options: CreateChatHandlerOptions<Ctx>): FetchHandler {
 
 /**
  * Yields one macrotask so a server-side turn cancelled by an abort can settle its promise chain
- * (router stream, scripted Transport, trace). Uses `MessageChannel` when available so fake timers do
- * not stall it.
+ * (router stream, scripted Transport, trace). Deno can deliver a `MessageChannel` message while that
+ * chain is still draining. `AbortSignal.timeout` advances under fake timers, while the ordinary timer
+ * keeps the event loop alive in runtimes that unref timeout signals.
  */
 function flushMacrotask(): Promise<void> {
-  if (typeof MessageChannel === "function") {
-    return new Promise((resolve) => {
-      const channel = new MessageChannel();
-      channel.port1.onmessage = () => {
-        channel.port1.close();
-        resolve();
-      };
-      channel.port2.postMessage(undefined);
-      channel.port2.close();
-    });
-  }
-  return new Promise((resolve) => setTimeout(resolve, 0));
+  return new Promise((resolve) => {
+    const signal = AbortSignal.timeout?.(0);
+    const finish = (): void => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, 0);
+    signal?.addEventListener("abort", finish);
+  });
 }
 
 /** Request options for {@link runChatTurn}. */
@@ -47,7 +46,7 @@ export interface ChatTurnInit {
   /**
    * Abort signal for the request. When it aborts, `runChatTurn` cancels the SSE response body (as a
    * `fetch` client does, so the abort reaches the Chat Handler even if the runtime stopped forwarding it to
-   * `Request.signal`) and yields one macrotask before resolving so
+   * `Request.signal`), waits for cancellation, then yields one macrotask before resolving so
    * the server-side turn (router stream, Scripted Provider call, trace) settles and `t.verify()` can run
    * immediately. A turn still blocked on something only the test can release (for example a Test Clock
    * created with `autoAdvance: false`) needs that release before `verify()`. @default undefined
@@ -115,8 +114,9 @@ async function collectChatEvents(response: Response, signal?: AbortSignal): Prom
     }
   };
   const reader = response.body.getReader();
+  let cancellation: Promise<void> | undefined;
   const cancel = (): void => {
-    reader.cancel(signal?.reason).catch(() => {});
+    cancellation = reader.cancel(signal?.reason).catch(() => {});
   };
   if (signal?.aborted === true) cancel();
   else signal?.addEventListener("abort", cancel, { once: true });
@@ -128,6 +128,7 @@ async function collectChatEvents(response: Response, signal?: AbortSignal): Prom
     }
   } finally {
     signal?.removeEventListener("abort", cancel);
+    if (cancellation !== undefined) await cancellation;
   }
   collect(parser.flush());
   return events;

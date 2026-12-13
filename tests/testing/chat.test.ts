@@ -137,6 +137,25 @@ describe("runChatTurn", () => {
     t.verify();
   });
 
+  it("waits for asynchronous response cancellation before returning an aborted turn", async () => {
+    const controller = new AbortController();
+    const reason = new Error("stop");
+    let cancelledWith: unknown;
+    const body = new ReadableStream<Uint8Array>({
+      async cancel(value) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        cancelledWith = value;
+      },
+    });
+    controller.abort(reason);
+    await runChatTurn(
+      async () => new Response(body, { headers: { "content-type": "text/event-stream" } }),
+      { message: { content: "hi" } },
+      { signal: controller.signal },
+    );
+    expect(cancelledWith).toBe(reason);
+  });
+
   it("settles an aborted turn even when the Request was garbage-collected before the abort", async () => {
     // Undici's Request keeps its own signal following init.signal only while the Request object is
     // alive (WeakRef); once the handler returned the Response nothing referenced it, so a GC before
