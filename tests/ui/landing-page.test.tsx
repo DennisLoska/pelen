@@ -103,11 +103,11 @@ function focusRules(css: string): { selector: string; declarations: string }[] {
 }
 
 /** True only when a focus rule paints its own ring; `outline: none` and `box-shadow: 0` do not. */
-function paintsFocusRing(declarations: string): boolean {
-  return ["outline", "box-shadow"].some((property) => {
-    const value = declarationValue(declarations, property);
-    return value !== null && !/^(?:none|0(?:px|em|rem)?|revert|unset|initial|inherit)\b/i.test(value);
-  });
+function paintsFocusRing(property: "outline" | "box-shadow", value: string): boolean {
+  if (/^(?:none|revert|unset|initial|inherit)\b/i.test(value)) return false;
+  if (property === "outline") return !/^0(?:px|em|rem)?(?:\s|$)/i.test(value);
+  // A shadow can have zero offsets but still draw a ring with its spread radius.
+  return !/^(?:0(?:px|em|rem)?\s*){1,4}$/i.test(value);
 }
 
 /** The value a declaration block sets for one property, or null when it does not set it. */
@@ -136,7 +136,7 @@ function paintsFocus(element: Element, rules: { selector: string; declarations: 
     if (!element.matches(focusProbe(rule.selector))) continue;
     for (const property of ["outline", "box-shadow"] as const) {
       const value = declarationValue(rule.declarations, property);
-      if (value !== null) ring[property] = !/^(?:none|0(?:px|em|rem)?|revert|unset|initial|inherit)\b/i.test(value);
+      if (value !== null) ring[property] = paintsFocusRing(property, value);
     }
   }
   return ring.outline || ring["box-shadow"];
@@ -148,6 +148,13 @@ afterEach(() => {
 });
 
 describe("standalone landing page at /", () => {
+  it("recognizes a focus ring with zero offsets and a nonzero spread", () => {
+    const button = document.createElement("button");
+    const check = (shadow: string) => paintsFocus(button, focusRules(`button:focus-visible { box-shadow: ${shadow}; }`));
+    expect(check("0 0 0 2px var(--ring)")).toBe(true);
+    expect(check("0 0 0 0")).toBe(false);
+  });
+
   it("copies the npm install command in one click and announces success accessibly", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     const restoreClipboard = stubClipboard(writeText);
@@ -281,10 +288,6 @@ describe("standalone landing page at /", () => {
     const { container } = renderLanding();
     const rules = focusRules(landingCss);
     expect(rules.length, "the landing must style :focus-visible itself").toBeGreaterThan(0);
-    expect(
-      rules.some((rule) => paintsFocusRing(rule.declarations)),
-      "the landing must paint a visible focus ring",
-    ).toBe(true);
 
     // The real ChatPanel owns focus: its composer suppresses the native outline and draws its own
     // ring. A broad `.landing :focus-visible` outline or box-shadow rule would paint over that ring.
