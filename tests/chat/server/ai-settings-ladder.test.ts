@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PelenError } from "../../../src/ai/errors.js";
-import { custom, pelen } from "../../../src/ai/index.js";
+import { custom, opencodeGo, pelen } from "../../../src/ai/index.js";
 import type {
   Router,
   RouterStatus,
@@ -14,6 +14,7 @@ import {
   type AiLadderStore,
   type StoredAiLadder,
 } from "../../../src/chat/server/index.js";
+import { AiProviderModelsSchema } from "../../../src/rpc/index.js";
 
 interface UserCtx {
   userId: string;
@@ -32,11 +33,16 @@ interface FakeCooldown {
   reason: "rate_limited";
 }
 
+interface FakeLiveEntry {
+  id: string;
+  name?: string;
+}
+
 interface FakeLadderState {
   deployment: FakeRoute[];
   allow: Record<string, string[]>;
   catalog: Record<string, string[]>;
-  live: Record<string, string[]>;
+  live: Record<string, Array<string | FakeLiveEntry>>;
   discoveryDown: boolean;
   cooldowns: Record<string, FakeCooldown[]>;
   discoveryCalls: Array<{ provider: string; options?: { refresh?: boolean; signal?: AbortSignal } }>;
@@ -168,12 +174,16 @@ function makeLadderRouter(state: FakeLadderState): Router {
       }
       return {
         provider,
-        models: (state.live[provider] ?? []).map((id) => ({
-          provider,
-          id,
-          allowed: true,
-          source: "live" as const,
-        })),
+        models: (state.live[provider] ?? []).map((item) => {
+          const entry = typeof item === "string" ? { id: item } : item;
+          return {
+            provider,
+            id: entry.id,
+            ...(entry.name !== undefined ? { name: entry.name } : {}),
+            allowed: true,
+            source: "live" as const,
+          };
+        }),
         issues: [],
         checkedAt: fixedCheckedAt,
       };
@@ -525,6 +535,124 @@ describe("AiSettingsService.ladder.models", () => {
     expect(models.models).toContainEqual(
       expect.objectContaining({ model: "alpha-default", source: "live" }),
     );
+  });
+
+  it("omits policy-drifted or invalid saved models from source \"saved\" while keeping valid ones", async () => {
+    const state = makeState({
+      live: {
+        alpha: ["alpha-default", "alpha-live"],
+        beta: ["beta-default", "beta-live"],
+      },
+    });
+    const { service } = makeService(state);
+    await service.ladder!.save(alice, {
+      expectedRevision: "0",
+      routes: [
+        { provider: "alpha", model: "alpha-live" },
+        { provider: "beta", model: "beta-live" },
+      ],
+    });
+
+    // Allowlist drifts for alpha so alpha-live is no longer permitted, while beta-live remains valid.
+    state.allow.alpha = ["alpha-default"];
+    state.live.alpha = ["alpha-default"];
+    state.live.beta = ["beta-default"];
+
+    const alphaModels = await service.ladder!.models(alice, "alpha", {});
+    expect(alphaModels.models.map((entry) => entry.model)).toEqual(["alpha-default"]);
+    expect(alphaModels.models.some((entry) => entry.source === "saved")).toBe(false);
+
+    const betaModels = await service.ladder!.models(alice, "beta", {});
+    expect(betaModels.models).toContainEqual(
+      expect.objectContaining({ provider: "beta", model: "beta-live", source: "saved" }),
+    );
+  });
+
+  it("omits saved models that fail strictProtocols or Ladder ID length bounds", async () => {
+    const strictRouter = pelen()
+      .use(
+        opencodeGo({
+          apiKey: "test-key",
+          defaultModel: "alpha-default",
+          models: [{ id: "alpha-default", protocol: "openai-chat" }],
+          allow: ["*"],
+          strictProtocols: true,
+          fetch: async () =>
+            new Response(JSON.stringify({ data: [] }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+        }),
+      )
+      .build();
+
+    const driftedStore: AiLadderStore<UserCtx> = {
+      read: async () => ({
+        revision: "1",
+        routes: [{ provider: "opencode-go", model: "unmapped-model" }],
+      }),
+      compareAndSet: async () => ({ ok: false }),
+    };
+
+    const strictService = createAiSettingsService<UserCtx>({
+      router: strictRouter,
+      ladderStore: driftedStore,
+      now: fixedNow,
+    });
+
+    const strictModels = await strictService.ladder!.models(alice, "opencode-go", {});
+    expect(strictModels.models.some((entry) => entry.model === "unmapped-model")).toBe(false);
+    expect(AiProviderModelsSchema.safeParse(strictModels).success).toBe(true);
+
+    const overlongId = `alpha-${"x".repeat(200)}`;
+    const overlongStore: AiLadderStore<UserCtx> = {
+      read: async () => ({
+        revision: "1",
+        routes: [{ provider: "alpha", model: overlongId }],
+      }),
+      compareAndSet: async () => ({ ok: false }),
+    };
+    const { service } = makeService(makeState({ allow: { alpha: ["*"] } }), overlongStore);
+
+    const models = await service.ladder!.models(alice, "alpha", {});
+    expect(models.models.some((entry) => entry.model === overlongId)).toBe(false);
+    expect(AiProviderModelsSchema.safeParse(models).success).toBe(true);
+  });
+
+  it("filters overlong or untrimmed upstream model IDs and bounds labels for schema compliance", async () => {
+    const overlongId = `alpha-${"x".repeat(200)}`;
+    const longLabel = `  ${"L".repeat(600)}  `;
+    const state = makeState({
+      live: {
+        alpha: [
+          { id: overlongId, name: "Too Long ID" },
+          { id: " alpha-untrimmed ", name: "Untrimmed ID" },
+          { id: "alpha-long-label", name: longLabel },
+          { id: "alpha-blank-label", name: "   " },
+          { id: "alpha-ok", name: "  Alpha OK  " },
+        ],
+      },
+    });
+    const { service } = makeService(state);
+
+    const models = await service.ladder!.models(alice, "alpha", {});
+    expect(models.models.map((entry) => entry.model)).toEqual([
+      "alpha-long-label",
+      "alpha-blank-label",
+      "alpha-ok",
+    ]);
+
+    const bounded = models.models.find((entry) => entry.model === "alpha-long-label");
+    expect(bounded?.label).toBe("L".repeat(500));
+    expect(bounded?.label?.length).toBeLessThanOrEqual(500);
+
+    const blank = models.models.find((entry) => entry.model === "alpha-blank-label");
+    expect(blank?.label).toBeUndefined();
+
+    const ok = models.models.find((entry) => entry.model === "alpha-ok");
+    expect(ok?.label).toBe("Alpha OK");
+
+    expect(AiProviderModelsSchema.safeParse(models).success).toBe(true);
   });
 });
 

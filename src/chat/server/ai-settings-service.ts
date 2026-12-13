@@ -303,14 +303,19 @@ function toCapabilityTags(capabilities?: ModelCapabilities): AiCapabilityTag[] {
   return tags;
 }
 
+const MAX_MODEL_LABEL_LEN = 500;
+
 function toCatalogModel(entry: CatalogModel): AiCatalogModel {
   const model: AiCatalogModel = {
     provider: String(entry.provider),
     model: String(entry.id),
     capabilities: toCapabilityTags(entry.capabilities),
   };
-  if (typeof entry.name === "string" && entry.name.length > 0) {
-    model.label = entry.name;
+  if (typeof entry.name === "string") {
+    const label = entry.name.trim().slice(0, MAX_MODEL_LABEL_LEN).trim();
+    if (label.length > 0) {
+      model.label = label;
+    }
   }
   return model;
 }
@@ -729,10 +734,15 @@ export function createAiSettingsService<Ctx = undefined>(
           readStoredLadder(ladderStore, ctx),
         ]);
         const models: AiProviderModelOption[] = discovery.models
-          .filter((entry) => entry.allowed && entry.provider === provider)
+          .filter((entry) => entry.allowed && entry.provider === provider && isLadderId(entry.id))
           .map((entry) => ({ ...toCatalogModel(entry), source: entry.source }));
         const saved = stored.routes?.find((route) => route.provider === provider);
-        if (saved !== undefined && !models.some((entry) => entry.model === saved.model)) {
+        if (
+          saved !== undefined &&
+          isLadderId(saved.model) &&
+          !models.some((entry) => entry.model === saved.model) &&
+          validSavedRoutes(settings, [saved]) !== undefined
+        ) {
           models.push({ ...cloneOverride(saved), capabilities: [], source: "saved" });
         }
         return { provider, models, issues: [...discovery.issues], checkedAt: discovery.checkedAt };
