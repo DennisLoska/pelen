@@ -1,5 +1,7 @@
 import { A } from "@solidjs/router";
 import {
+  ChatPanel,
+  CodeBlock,
   IconArrowRight,
   IconCheck,
   IconChevronDown,
@@ -13,6 +15,7 @@ import {
   IconMessage,
   IconServer,
   IconShield,
+  IconSliders,
   IconSun,
   IconWrench,
   IconX,
@@ -24,21 +27,36 @@ import {
 } from "@pelen/kit/ui";
 import { createSignal, createUniqueId, For, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
+import aiMarkdown from "../../content/ai.md?raw";
 import markdown from "../../content/index.md?raw";
 import { CopyMarkdownButton } from "../docs/copy-markdown-button";
 import { DocProse, splitDoc } from "../docs/doc-prose";
 import { installCommand, InstallTabs } from "../docs/install-tabs";
-import { assetUrl, createCopyFeedback, GITHUB_URL, PELEN_VERSION } from "../lib/site";
-import { DemoAiSettings, DemoChatPanel } from "../registry/previews";
-import { githubMark, runtimeMarks } from "./landing-marks";
+import { assetUrl, createCopyFeedback, GITHUB_URL } from "../lib/site";
+import { SiteBrand } from "../lib/site-brand";
+import { createDemoChat } from "../registry/demo-data";
+import { DemoAiSettings } from "../registry/previews";
+import { githubMark, runtimeMarks, technologyMarks } from "./landing-marks";
 import "./landing.css";
 
 const navLinks = [
   { label: "Docs", path: "/getting-started" },
   { label: "Components", path: "/components" },
-  { label: "Themes", path: "/themes" },
   { label: "API reference", path: "/api" },
 ];
+
+const chatExample = `import { sseTransport } from "@pelen/kit/chat";
+import { ChatPanel, createPelenChat } from "@pelen/kit/ui";
+
+export function Assistant() {
+  const chat = createPelenChat({
+    transport: sseTransport({ url: "/api/chat" }),
+  });
+
+  return <ChatPanel chat={chat} title="Assistant" />;
+}`;
+
+const routerExample = aiMarkdown.match(/^## Quickstart\s+```ts\n([\s\S]*?)\n```$/m)?.[1] ?? "";
 
 const modules = [
   { title: "AI router", entry: "ai", path: "/ai", icon: IconGitBranch, description: "Route requests across providers with fallbacks, quota tracking, agents, and tools." },
@@ -52,15 +70,6 @@ const modules = [
   { title: "Testing kit", entry: "testing", path: "/testing", icon: IconCheck, description: "Test provider fallbacks and chat turns with a test clock and scripted providers." },
   { title: "Agent skills", entry: "skills", path: "/skills", icon: IconWrench, description: "Give coding agents the guides and examples they need to work with Pelen." },
 ];
-
-function Brand() {
-  return (
-    <A href="/" class="landing-brand" aria-label="pelen home">
-      <img src={assetUrl("images/pelen-mark.svg")} width={38} height={34} alt="" />
-      <span>pelen</span>
-    </A>
-  );
-}
 
 function LandingHeader() {
   const [expanded, setExpanded] = createSignal(false);
@@ -78,7 +87,7 @@ function LandingHeader() {
       }}
     >
       <div class="landing-inner landing-header-inner">
-        <Brand />
+        <SiteBrand />
         <button
           ref={(button) => { toggle = button; }}
           type="button"
@@ -88,7 +97,7 @@ function LandingHeader() {
           aria-controls={navId}
           onClick={() => setExpanded(!expanded())}
         >
-          <Show when={expanded()} fallback={<IconMenu size={23} />}><IconX size={23} /></Show>
+          <Show when={expanded()} fallback={<IconMenu size={20} />}><IconX size={20} /></Show>
         </button>
         <nav id={navId} class="landing-nav" classList={{ "is-open": expanded() }} aria-label="Main">
           <div class="landing-nav-links">
@@ -110,9 +119,9 @@ function LandingHeader() {
               <path d={githubMark} />
             </svg>
             GitHub
-            <IconExternalLink size={14} />
           </a>
         </nav>
+        <ThemeSwitcher mode="popover" class="landing-theme-button" />
       </div>
     </header>
   );
@@ -142,20 +151,19 @@ function LandingHero() {
 
   return (
     <section class="landing-hero" aria-labelledby="landing-title">
-      <img
-        class="landing-hero-art"
-        src={assetUrl("images/pelen-mountain-hero.webp")}
-        width={1962}
-        height={801}
-        alt=""
-        loading="eager"
-        fetchpriority="high"
-      />
       <div class="landing-inner landing-hero-inner">
-        <p class="landing-eyebrow">Open source <span aria-hidden="true">/</span> v{PELEN_VERSION}</p>
-        <h1 id="landing-title">The full-stack kit<br /> for <em>AI apps</em><span>.</span></h1>
+        <div class="landing-technology" aria-hidden="true">
+          <For each={technologyMarks}>
+            {(name) => (
+              <span class={`landing-tile landing-tile--${name}`}>
+                <img src={assetUrl(`images/technology/${name}.svg`)} width={48} height={48} alt="" />
+              </span>
+            )}
+          </For>
+        </div>
+        <h1 id="landing-title">The open-source<br /> TypeScript kit<br /> for AI apps.</h1>
         <p class="landing-hero-description">
-          Build with TypeScript and SolidJS. Get quota‑aware AI routing, streaming chat, and accessible UI in one package.
+          Route requests across AI providers, stream chat, and build accessible SolidJS interfaces. Use the pieces you need.
         </p>
         <div class="landing-actions">
           <A href="/getting-started" class="landing-primary">
@@ -176,6 +184,91 @@ function LandingHero() {
         </div>
         <p class="landing-copy-status" role="status">{feedback()}</p>
       </div>
+    </section>
+  );
+}
+
+function LandingPreview() {
+  const now = Date.now();
+  const chat = createDemoChat([
+    {
+      id: "landing-question",
+      role: "user",
+      status: "done",
+      createdAt: now - 1000,
+      parts: [{ type: "text", text: "What happens if OpenAI hits a rate limit?" }],
+    },
+    {
+      id: "landing-answer",
+      role: "assistant",
+      status: "done",
+      createdAt: now,
+      parts: [
+        {
+          type: "text",
+          text: "**The router tries Anthropic next.** It skips OpenAI on subsequent requests until the cooldown ends.",
+        },
+      ],
+    },
+  ]);
+
+  return (
+    <section class="landing-inner" aria-label="Interactive examples">
+      <Tabs defaultValue="chat" class="landing-preview gap-0">
+        <div class="landing-preview-bar">
+          <TabsList class="landing-demo-tabs h-auto gap-1 overflow-visible rounded-none bg-transparent p-0">
+            <TabsTrigger value="chat"><IconMessage size={15} /> Streaming chat</TabsTrigger>
+            <TabsTrigger value="settings"><IconSliders size={15} /> AI settings</TabsTrigger>
+            <TabsTrigger value="router"><IconGitBranch size={15} /> AI router</TabsTrigger>
+          </TabsList>
+          <span class="landing-preview-status">
+            <span aria-hidden="true" /> Local demo
+          </span>
+        </div>
+        <TabsContent value="chat" forceMount class="mt-0 min-w-0">
+          <div class="landing-chat-preview">
+            <CodeBlock
+              class="landing-chat-code rounded-none border-0 shadow-none"
+              filename="assistant.tsx"
+              language="tsx"
+              showLineNumbers
+              code={chatExample}
+            />
+            <ChatPanel
+              chat={chat}
+              variant="drawer"
+              class="landing-demo-chat"
+              composer={{ placeholder: "Ask about routing or themes…" }}
+              header={
+                <div class="landing-chat-header">
+                  <img src={assetUrl("images/pelen-mark.svg")} alt="" width={18} height={18} />
+                  <span>Assistant</span>
+                  <span>Scripted replies</span>
+                </div>
+              }
+            />
+          </div>
+        </TabsContent>
+        <TabsContent value="settings" forceMount class="mt-0 min-w-0 p-3 sm:p-5">
+          <DemoAiSettings />
+        </TabsContent>
+        <TabsContent value="router" class="mt-0 min-w-0">
+          <div class="landing-router-preview">
+            <CodeBlock
+              class="rounded-none border-0 shadow-none"
+              filename="router.ts"
+              language="ts"
+              showLineNumbers
+              code={routerExample}
+            />
+            <div class="landing-router-description">
+              <h2>Provider fallbacks</h2>
+              <p>When OpenAI hits a rate limit, the router puts it in cooldown and tries Anthropic.</p>
+              <A href="/ai" class="landing-text-link">Read the router guide <IconArrowRight size={16} /></A>
+            </div>
+          </div>
+        </TabsContent>
+      </Tabs>
     </section>
   );
 }
@@ -208,12 +301,12 @@ export function Home() {
       <LandingHeader />
       <main>
         <LandingHero />
+        <LandingPreview />
         <RuntimeBand />
         <section class="landing-inner landing-modules" aria-labelledby="landing-modules-title">
           <div class="landing-modules-intro">
-            <p class="landing-eyebrow">The toolkit</p>
-            <h2 id="landing-modules-title">One package.<br /> <em>Pick what you need.</em></h2>
-            <p>Start with a single import. Add more of the stack as your app grows.</p>
+            <h2 id="landing-modules-title">Explore the kit</h2>
+            <p>Import the router, chat, or UI on its own, or combine them in a single app.</p>
           </div>
           <ul class="landing-module-list">
             <For each={modules}>
@@ -233,39 +326,20 @@ export function Home() {
             </For>
           </ul>
         </section>
-        <section class="landing-examples" aria-labelledby="landing-demo-title">
-          <div class="landing-inner">
-            <div class="landing-examples-intro">
-              <h2 id="landing-demo-title">Try it <em>live.</em></h2>
-              <p>Send a message, change model settings, or try a theme. The examples run in your browser without API keys.</p>
-            </div>
-            <Tabs defaultValue="chat" class="landing-preview gap-4 rounded-xl border border-border bg-background p-3 text-foreground sm:p-5">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <TabsList>
-                  <TabsTrigger value="chat">Streaming chat</TabsTrigger>
-                  <TabsTrigger value="settings">AI settings</TabsTrigger>
-                </TabsList>
-                <ThemeSwitcher />
-              </div>
-              <TabsContent value="chat" forceMount class="mt-0 min-w-0"><DemoChatPanel /></TabsContent>
-              <TabsContent value="settings" forceMount class="mt-0 min-w-0"><DemoAiSettings /></TabsContent>
-            </Tabs>
-          </div>
-        </section>
         <section class="landing-inner landing-setup" aria-labelledby="landing-setup-title">
           <div class="landing-setup-intro">
             <div>
-              <h2 id="landing-setup-title">Install <em>Pelen.</em></h2>
+              <h2 id="landing-setup-title">Install Pelen</h2>
               <p>Choose your package manager and follow the setup guide.</p>
               <A href="/getting-started" class="landing-text-link">Read the setup guide <IconArrowRight size={17} /></A>
             </div>
-            <div class="landing-light-controls" data-theme="light"><InstallTabs /></div>
+            <InstallTabs class="min-w-0" />
           </div>
           <details class="landing-overview">
             <summary>
               Package overview <IconChevronDown size={20} />
             </summary>
-            <div class="landing-light-controls landing-overview-content" data-theme="light">
+            <div class="landing-overview-content">
               <CopyMarkdownButton docPath="docs/index.md" />
               <DocProse markdown={splitDoc(markdown).body} />
             </div>
@@ -274,8 +348,9 @@ export function Home() {
       </main>
       <footer class="landing-footer">
         <div class="landing-inner landing-footer-inner">
-          <Brand />
+          <SiteBrand />
           <div class="landing-footer-links">
+            <a href={`${GITHUB_URL}/blob/main/LICENSE`}>MIT license</a>
             <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer">GitHub <IconExternalLink size={14} /></a>
             <a href={assetUrl("llms.txt")} rel="external">llms.txt <IconExternalLink size={14} /></a>
           </div>

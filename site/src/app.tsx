@@ -1,7 +1,6 @@
 import { A, Route, Router, useLocation } from "@solidjs/router";
 import {
   AppShell,
-  Badge,
   IconBot,
   IconCheck,
   IconCode,
@@ -24,12 +23,12 @@ import {
 import { createEffect, Show, type ParentProps } from "solid-js";
 import {
   GITHUB_URL,
-  PELEN_VERSION,
   ROUTER_BASE,
   assetUrl,
   canonicalUrl,
   stripBase,
 } from "./lib/site";
+import { SiteBrand } from "./lib/site-brand";
 import { API_PATHS, apiRoutePages } from "./registry/api";
 import { CATEGORIES, components } from "./registry/content";
 import { Agents } from "./routes/agents";
@@ -129,7 +128,7 @@ function Layout(props: ParentProps) {
     document.title = !isKnown
       ? "Not found · pelen"
       : path === "/"
-        ? "pelen · full-stack AI kit"
+        ? "pelen · Open-source TypeScript kit for AI apps"
         : path.split("/").filter(Boolean).pop() + " · pelen";
 
     const canonicalLink = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
@@ -182,17 +181,7 @@ function Layout(props: ParentProps) {
 function DocsLayout(props: ParentProps<{ currentPath: string }>) {
   return (
     <AppShell
-      brand={
-        <A href="/" class="flex items-center gap-2 text-lg font-bold tracking-tight">
-          <span class="grid size-7 place-items-center rounded-lg bg-primary text-primary-foreground">
-            p
-          </span>{" "}
-          pelen{" "}
-          <Badge variant="outline" class="text-[10px]">
-            v{PELEN_VERSION}
-          </Badge>
-        </A>
-      }
+      brand={<SiteBrand showVersion />}
       currentPath={props.currentPath}
       link={Link}
       nav={nav}

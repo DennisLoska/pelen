@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import { MemoryRouter, Route } from "@solidjs/router";
-import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
+import { userEvent } from "@testing-library/user-event";
 import type { Component } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -64,6 +65,15 @@ function installCopyButton(): HTMLElement {
     );
   }
   return control;
+}
+
+/** The panel a selected preview tab points at, via its own `aria-controls` relationship. */
+function panelFor(tab: HTMLElement): HTMLElement {
+  const panelId = tab.getAttribute("aria-controls");
+  if (!panelId) throw new Error("the selected preview tab must point at its panel with aria-controls");
+  const panel = document.getElementById(panelId);
+  if (!panel) throw new Error(`missing preview tabpanel #${panelId}`);
+  return panel;
 }
 
 afterEach(() => {
@@ -147,6 +157,46 @@ describe("standalone landing page at /", () => {
 
     const getStarted = screen.getByRole("link", { name: /get started/i });
     expect(getStarted).toHaveAttribute("href", "/getting-started");
+  });
+
+  it("states the open-source TypeScript proposition in the hero heading", () => {
+    renderLanding();
+
+    const headings = screen.getAllByRole("heading", { level: 1 });
+    expect(headings).toHaveLength(1);
+    const heading = headings[0]!.textContent ?? "";
+
+    expect(heading, "the hero h1 must name TypeScript").toMatch(/typescript/i);
+    expect(heading, "the hero h1 must say the kit is open source").toMatch(/open[\s-]?source/i);
+  });
+
+  it("opens on the interactive streaming chat preview and switches to AI settings and the AI router example", async () => {
+    const user = userEvent.setup();
+    renderLanding();
+
+    const chat = screen.getByRole("tab", { name: /streaming chat/i });
+    const settings = screen.getByRole("tab", { name: /ai settings/i });
+    const router = screen.getByRole("tab", { name: /ai router/i });
+
+    expect(chat).toHaveAttribute("aria-selected", "true");
+    expect(settings).toHaveAttribute("aria-selected", "false");
+    expect(
+      within(panelFor(chat)).getByRole("textbox", { name: /message/i }),
+      "the default preview must be the interactive chat composer, not a static mockup",
+    ).toBeInTheDocument();
+
+    await user.click(settings);
+    expect(settings).toHaveAttribute("aria-selected", "true");
+    expect(chat).toHaveAttribute("aria-selected", "false");
+    expect(within(panelFor(settings)).getByText(/choose a model/i)).toBeInTheDocument();
+
+    await user.click(router);
+    expect(router).toHaveAttribute("aria-selected", "true");
+    expect(settings).toHaveAttribute("aria-selected", "false");
+    expect(
+      panelFor(router).textContent ?? "",
+      "the AI router preview must show a real @pelen/kit/ai example",
+    ).toMatch(/@pelen\/kit\/ai/);
   });
 
   it("serves the landing at / without the docs App Shell chrome", () => {

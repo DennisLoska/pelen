@@ -1,4 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 32">
-  <circle cx="24" cy="8" r="5" fill="#d8512b"/>
-  <path fill="#18484a" d="M1 27 13 10l6 8 4-5 12 14H1Zm9-8 3-2 3 2-3-5-3 5Z" fill-rule="evenodd"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <path fill="#8d75ff" fill-rule="evenodd" d="M4 7 19 2l9 5v10l-8 6h-8v5l-8 4V7Zm8 5v5h6l3-2v-4l-3-1-6 2Z"/>
+  <path fill="#b9aaff" d="M4 7 19 2l9 5-7 4-3-1-6 2-8-5Z"/>
+  <path fill="#6449e0" d="m28 7-7 4v4l-3 2 2 6 8-6V7Z"/>
+  <path fill="#a089ff" d="M4 7l8 5v16l-8 4V7Z"/>
 </svg>
