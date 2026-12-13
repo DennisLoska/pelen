@@ -3,11 +3,22 @@ import { userEvent } from "@testing-library/user-event";
 import { createRoot, createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { describe, expect, it, vi } from "vitest";
-import type { AiSettingsSnapshot } from "../../src/chat/index.js";
-import { AiSettingsPanel } from "../../src/ui/ai/ai-settings-panel.js";
-import { createAiSettings } from "../../src/ui/ai/create-ai-settings.js";
+import type {
+  AiLadderClient,
+  AiLadderState,
+  AiLadderWrite,
+  AiProviderModels,
+  AiSettingsClient,
+  AiSettingsSnapshot,
+} from "../../src/chat/index.js";
+import { AiSettingsPanel, type AiSettingsPanelProps } from "../../src/ui/ai/ai-settings-panel.js";
+import {
+  createAiSettings,
+  type AiSettingsController,
+} from "../../src/ui/ai/create-ai-settings.js";
 import { ModelPicker } from "../../src/ui/ai/model-picker.js";
 import { formatCooldownTime, ProviderStatusList } from "../../src/ui/ai/provider-status-list.js";
+import { isAiSettingsSnapshot } from "../../src/ui/ai/validate-snapshot.js";
 import { defaultsSnapshot, overrideSnapshot } from "./fixtures/ai-settings.js";
 
 describe("AiSettingsPanel active model", () => {
@@ -1403,5 +1414,546 @@ describe("ModelPicker draft preservation and keyboard navigation", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+const ladderProviders = defaultsSnapshot.providers;
+
+const ladderSettings: AiLadderState = {
+  revision: "rev-1",
+  deployment: [
+    { provider: "anthropic", model: "claude-sonnet-5-5" },
+    { provider: "openai", model: "gpt-6.2-sol" },
+  ],
+  saved: [
+    { provider: "openai", model: "gpt-6.2-sol" },
+    { provider: "anthropic", model: "claude-sonnet-5-5" },
+  ],
+  invalid: false,
+};
+
+const ladderSnapshot: AiSettingsSnapshot = {
+  ...defaultsSnapshot,
+  providers: ladderProviders,
+  ladderSettings,
+};
+
+const ladderResetSnapshot: AiSettingsSnapshot = {
+  ...ladderSnapshot,
+  effective: { provider: "anthropic", model: "claude-haiku-5-5" },
+  updatedAt: "2026-12-13T10:05:00.000Z",
+  ladderSettings: { ...ladderSettings, revision: "rev-2", saved: null },
+};
+
+const providerModelsPayload: AiProviderModels = {
+  provider: "openai",
+  models: [
+    {
+      provider: "openai",
+      model: "gpt-6.2-sol",
+      label: "GPT-6.2 Sol",
+      capabilities: ["tools"],
+      source: "live",
+    },
+  ],
+  issues: [],
+  checkedAt: "2026-12-13T10:00:00.000Z",
+};
+
+type LadderController = AiSettingsController & {
+  ladder?: AiLadderClient;
+  applySnapshot?: (snapshot: AiSettingsSnapshot) => void;
+};
+
+type LadderEndpoints = { ladder: string; models: string };
+
+function ladderOptions(
+  endpoint: string,
+  fetchImpl: typeof fetch,
+  ladderEndpoints?: LadderEndpoints,
+): Parameters<typeof createAiSettings>[0] {
+  return {
+    endpoint,
+    fetch: fetchImpl,
+    ...(ladderEndpoints !== undefined ? { ladderEndpoints } : {}),
+  } as unknown as Parameters<typeof createAiSettings>[0];
+}
+
+function ladderClientStub(overrides: Partial<AiLadderClient> = {}) {
+  const save = vi.fn(async (input: AiLadderWrite) => {
+    void input;
+    return ladderResetSnapshot;
+  });
+  const models = vi.fn(async (provider: string) => {
+    void provider;
+    return providerModelsPayload;
+  });
+  const refreshModels = vi.fn(async (provider: string) => {
+    void provider;
+    return providerModelsPayload;
+  });
+  const client: AiLadderClient = { save, models, refreshModels, ...overrides };
+  return { client, save, models, refreshModels };
+}
+
+describe("isAiSettingsSnapshot ladderSettings validation", () => {
+  it("validates optional ladderSettings, unique providers, route shapes, and policy-drift routes", () => {
+    expect(isAiSettingsSnapshot(ladderSnapshot)).toBe(true);
+
+    const driftSnapshot: AiSettingsSnapshot = {
+      ...ladderSnapshot,
+      ladderSettings: {
+        revision: "rev-9",
+        deployment: [{ provider: "openai", model: "gpt-6.2-sol" }],
+        saved: [{ provider: "legacy-vendor", model: "gpt-6-luna" }],
+        invalid: true,
+      },
+    };
+    expect(isAiSettingsSnapshot(driftSnapshot)).toBe(true);
+
+    const invalidLadderSettings: unknown[] = [
+      { deployment: ladderSettings.deployment, saved: null, invalid: false },
+      { revision: "", deployment: ladderSettings.deployment, saved: null, invalid: false },
+      { revision: 42, deployment: ladderSettings.deployment, saved: null, invalid: false },
+      { revision: "rev-1", deployment: null, saved: null, invalid: false },
+      { revision: "rev-1", deployment: "anthropic", saved: null, invalid: false },
+      { revision: "rev-1", deployment: [null], saved: null, invalid: false },
+      { revision: "rev-1", deployment: [{ provider: "anthropic" }], saved: null, invalid: false },
+      {
+        revision: "rev-1",
+        deployment: [{ provider: "anthropic", model: "   " }],
+        saved: null,
+        invalid: false,
+      },
+      {
+        revision: "rev-1",
+        deployment: [{ provider: "anthropic", model: 7 }],
+        saved: null,
+        invalid: false,
+      },
+      {
+        revision: "rev-1",
+        deployment: [
+          { provider: "anthropic", model: "claude-sonnet-5-5" },
+          { provider: "anthropic", model: "claude-opus-5-5" },
+        ],
+        saved: null,
+        invalid: false,
+      },
+      { revision: "rev-1", deployment: ladderSettings.deployment, saved: {}, invalid: false },
+      {
+        revision: "rev-1",
+        deployment: ladderSettings.deployment,
+        saved: [
+          { provider: "openai", model: "gpt-6.2-sol" },
+          { provider: "openai", model: "gpt-6-luna" },
+        ],
+        invalid: false,
+      },
+      { revision: "rev-1", deployment: ladderSettings.deployment, saved: null, invalid: "no" },
+    ];
+
+    for (const [index, value] of invalidLadderSettings.entries()) {
+      expect(
+        isAiSettingsSnapshot({ ...ladderSnapshot, ladderSettings: value }),
+        `ladderSettings index ${index} should be rejected`,
+      ).toBe(false);
+    }
+  });
+});
+
+describe("isAiProviderModels guard", () => {
+  it("validates provider model payloads, source and issue enums, timestamps, and the expected provider", async () => {
+    const mod = (await import("../../src/ui/ai/validate-snapshot.js")) as unknown as {
+      isAiProviderModels?: (value: unknown, expectedProvider?: string) => boolean;
+    };
+    expect(typeof mod.isAiProviderModels).toBe("function");
+    const guard = mod.isAiProviderModels as (value: unknown, expectedProvider?: string) => boolean;
+
+    expect(guard(providerModelsPayload)).toBe(true);
+    expect(guard(providerModelsPayload, "openai")).toBe(true);
+    expect(guard(providerModelsPayload, "anthropic")).toBe(false);
+    expect(guard({ ...providerModelsPayload, checkedAt: null })).toBe(true);
+    expect(guard({ ...providerModelsPayload, provider: "" })).toBe(false);
+    expect(guard({ ...providerModelsPayload, checkedAt: "not-a-date" })).toBe(false);
+    expect(guard({ ...providerModelsPayload, checkedAt: undefined })).toBe(false);
+    expect(guard({ ...providerModelsPayload, models: [null] })).toBe(false);
+    expect(
+      guard({
+        ...providerModelsPayload,
+        models: [{ ...providerModelsPayload.models[0], source: "cache" }],
+      }),
+    ).toBe(false);
+    expect(guard({ ...providerModelsPayload, issues: ["invalid"] })).toBe(false);
+    expect(guard({ ...providerModelsPayload, issues: "timeout" })).toBe(false);
+  });
+});
+
+describe("createAiSettings ladder client (HTTP mode)", () => {
+  it("saves, loads, and refreshes provider models over the derived ladder endpoints", async () => {
+    const calls: Array<{ url: string; method: string; body?: string }> = [];
+    const f = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      calls.push({
+        url,
+        method,
+        body: typeof init?.body === "string" ? init.body : undefined,
+      });
+      if (url.endsWith("/ladder")) {
+        return Response.json(ladderResetSnapshot);
+      }
+      return Response.json(providerModelsPayload);
+    });
+
+    const controller = createAiSettings(
+      ladderOptions("/api/ai/settings", f),
+    ) as LadderController;
+    expect(controller.ladder).toBeDefined();
+
+    const saved = await controller.ladder!.save({ expectedRevision: "rev-1", routes: null });
+    expect(saved).toEqual(ladderResetSnapshot);
+    await controller.ladder!.models("openai");
+    await controller.ladder!.refreshModels("openai");
+
+    expect(calls[0]).toMatchObject({
+      url: "/api/ai/settings/ladder",
+      method: "PUT",
+      body: JSON.stringify({ expectedRevision: "rev-1", routes: null }),
+    });
+    expect(calls[1]).toMatchObject({
+      url: "/api/ai/settings/ladder/models?provider=openai",
+      method: "GET",
+    });
+    expect(calls[2]).toMatchObject({
+      url: "/api/ai/settings/ladder/models",
+      method: "POST",
+      body: JSON.stringify({ provider: "openai" }),
+    });
+    expect(controller.snapshot()).toEqual(ladderResetSnapshot);
+  });
+
+  it("derives ladder endpoints from the API base and honors explicit ladderEndpoints", async () => {
+    const f = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes("/ladder/models")) {
+        return Response.json(providerModelsPayload);
+      }
+      return Response.json(ladderResetSnapshot);
+    });
+    const derived = createAiSettings({
+      apiBase: "/api",
+      fetch: f,
+    } as unknown as Parameters<typeof createAiSettings>[0]) as LadderController;
+    await derived.ladder!.models("openai");
+    expect(f).toHaveBeenLastCalledWith(
+      "/api/ai/settings/ladder/models?provider=openai",
+      expect.anything(),
+    );
+
+    const explicit = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes("/models")) {
+        return Response.json(providerModelsPayload);
+      }
+      return Response.json(ladderResetSnapshot);
+    });
+    const custom = createAiSettings(
+      ladderOptions("/api/ai/settings", explicit, {
+        ladder: "/custom/ladder",
+        models: "/custom/models",
+      }),
+    ) as LadderController;
+    await custom.ladder!.models("openai");
+    await custom.ladder!.save({ expectedRevision: "rev-1", routes: null });
+    expect(explicit.mock.calls.map((call) => String(call[0]))).toEqual([
+      "/custom/models?provider=openai",
+      "/custom/ladder",
+    ]);
+  });
+
+  it("query-encodes the provider id when loading models", async () => {
+    const f = vi.fn(async (input: RequestInfo | URL) => {
+      void input;
+      return Response.json({ ...providerModelsPayload, provider: "open ai" });
+    });
+    const controller = createAiSettings(
+      ladderOptions("/api/ai/settings", f),
+    ) as LadderController;
+
+    await controller.ladder!.models("open ai");
+
+    expect(String(f.mock.calls[0]![0])).toMatch(/\/ladder\/models\?provider=open(%20|\+)ai$/);
+  });
+
+  it("rejects with fixed client-safe errors that expose the HTTP status", async () => {
+    const f = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("SECRET_MODELS_BODY", { status: 500 }))
+      .mockResolvedValueOnce(new Response("SECRET_LADDER_CONFLICT", { status: 409 }))
+      .mockResolvedValueOnce(new Response("SECRET_REFRESH_BODY", { status: 400 }));
+    const controller = createAiSettings(
+      ladderOptions("/api/ai/settings", f),
+    ) as LadderController;
+
+    const modelsError = await controller.ladder!.models("openai").catch((error: unknown) => error);
+    expect(modelsError).toBeInstanceOf(Error);
+    expect((modelsError as { status?: number }).status).toBe(500);
+    expect(String((modelsError as Error).message)).not.toContain("SECRET_MODELS_BODY");
+    expect(String((modelsError as Error).message).length).toBeGreaterThan(0);
+
+    const saveError = await controller
+      .ladder!.save({ expectedRevision: "rev-1", routes: null })
+      .catch((error: unknown) => error);
+    expect((saveError as { status?: number }).status).toBe(409);
+    expect(String((saveError as Error).message)).not.toContain("SECRET_LADDER_CONFLICT");
+
+    const refreshError = await controller.ladder!.refreshModels("openai").catch(
+      (error: unknown) => error,
+    );
+    expect((refreshError as { status?: number }).status).toBe(400);
+    expect(String((refreshError as Error).message)).not.toContain("SECRET_REFRESH_BODY");
+  });
+
+  it("keeps a newer Ladder save and applySnapshot over an older in-flight GET", async () => {
+    const getResolvers: Array<(response: Response) => void> = [];
+    const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/ai/settings" && method === "GET") {
+        return new Promise<Response>((resolve) => {
+          getResolvers.push(resolve);
+        });
+      }
+      return Promise.resolve(Response.json(ladderResetSnapshot));
+    });
+
+    const controller = createAiSettings(
+      ladderOptions("/api/ai/settings", f),
+    ) as LadderController;
+
+    const pendingGet = controller.refresh();
+    const saved = await controller.ladder!.save({
+      expectedRevision: "rev-1",
+      routes: [{ provider: "openai", model: "gpt-6-luna" }],
+    });
+    getResolvers[0]!(Response.json(defaultsSnapshot));
+    await pendingGet;
+    expect(controller.snapshot()).toEqual(saved);
+    expect(saved).toEqual(ladderResetSnapshot);
+
+    const secondGet = controller.refresh();
+    controller.applySnapshot!(ladderSnapshot);
+    getResolvers[1]!(Response.json(defaultsSnapshot));
+    await secondGet;
+    expect(controller.snapshot()).toEqual(ladderSnapshot);
+  });
+
+  it("aborts stale discovery calls on target change and on Solid disposal", async () => {
+    const signals: Array<AbortSignal | undefined> = [];
+    let endpoint = "/api/ai/v1";
+    const f = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      signals.push(init?.signal ?? undefined);
+      return new Promise<Response>(() => {});
+    });
+    const options = {
+      get endpoint() {
+        return endpoint;
+      },
+      fetch: f,
+    } as unknown as Parameters<typeof createAiSettings>[0];
+
+    const controller = createAiSettings(options) as LadderController;
+    void controller.ladder!.models("anthropic").catch(() => undefined);
+    expect(signals[0]?.aborted).toBe(false);
+
+    endpoint = "/api/ai/v2";
+    void controller.ladder!.models("anthropic").catch(() => undefined);
+    await waitFor(() => expect(signals[0]?.aborted).toBe(true));
+    expect(String(f.mock.calls[1]![0])).toBe("/api/ai/v2/ladder/models?provider=anthropic");
+
+    let dispose!: () => void;
+    let rootController!: LadderController;
+    const rootSignals: Array<AbortSignal | undefined> = [];
+    const g = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      rootSignals.push(init?.signal ?? undefined);
+      return new Promise<Response>(() => {});
+    });
+    createRoot((registrar) => {
+      dispose = registrar;
+      rootController = createAiSettings(
+        ladderOptions("/api/ai/settings", g),
+      ) as LadderController;
+    });
+    const pending = rootController.ladder!.models("anthropic").catch(() => undefined);
+    await waitFor(() => expect(rootSignals.length).toBe(1));
+    dispose();
+    await waitFor(() => expect(rootSignals[0]?.aborted).toBe(true));
+    await pending;
+  });
+
+  it("discards a stale-target Ladder write response after the target changes", async () => {
+    let endpoint = "/api/ai/v1";
+    let resolvePut!: (response: Response) => void;
+    const putPromise = new Promise<Response>((resolve) => {
+      resolvePut = resolve;
+    });
+    const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/ai/v1/ladder" && method === "PUT") {
+        return putPromise;
+      }
+      if (url.includes("/ladder/models")) {
+        return Promise.resolve(Response.json(providerModelsPayload));
+      }
+      return Promise.resolve(Response.json(defaultsSnapshot));
+    });
+    const options = {
+      get endpoint() {
+        return endpoint;
+      },
+      fetch: f,
+    } as unknown as Parameters<typeof createAiSettings>[0];
+
+    const controller = createAiSettings(options) as LadderController;
+    const pendingSave = controller
+      .ladder!.save({ expectedRevision: "rev-1", routes: null })
+      .catch(() => undefined);
+
+    endpoint = "/api/ai/v2";
+    void controller.ladder!.models("openai").catch(() => undefined);
+    resolvePut(Response.json(ladderResetSnapshot));
+    await pendingSave;
+
+    expect(controller.snapshot()).toBeUndefined();
+  });
+});
+
+describe("createAiSettings ladder client (client mode)", () => {
+  it("forwards ladder operations to client.ladder", async () => {
+    const { client: ladder, save, models, refreshModels } = ladderClientStub();
+    const client: AiSettingsClient = {
+      get: vi.fn(async () => ladderSnapshot),
+      save: vi.fn(async () => ladderSnapshot),
+      reset: vi.fn(async () => ladderSnapshot),
+      ladder,
+    };
+
+    const controller = createAiSettings({ client }) as LadderController;
+    expect(controller.ladder).toBeDefined();
+
+    await controller.ladder!.models("openai");
+    await controller.ladder!.refreshModels("openai");
+    await controller.ladder!.save({ expectedRevision: "rev-1", routes: null });
+
+    expect(models.mock.calls[0]![0]).toBe("openai");
+    expect(refreshModels.mock.calls[0]![0]).toBe("openai");
+    expect(save.mock.calls[0]![0]).toEqual({ expectedRevision: "rev-1", routes: null });
+    expect(controller.snapshot()).toEqual(ladderResetSnapshot);
+  });
+
+  it("cancels custom model discovery when a reactive client changes", async () => {
+    let finish!: (models: AiProviderModels) => void;
+    const models = vi.fn<AiLadderClient["models"]>(() =>
+      new Promise<AiProviderModels>((resolve) => { finish = resolve; }),
+    );
+    const [client, setClient] = createSignal<AiSettingsClient>({
+      get: async () => ladderSnapshot,
+      save: async () => ladderSnapshot,
+      reset: async () => ladderSnapshot,
+      ladder: ladderClientStub({ models }).client,
+    });
+    const { controller, dispose } = createRoot((dispose) => ({
+      controller: createAiSettings({ get client() { return client(); } }),
+      dispose,
+    }));
+
+    try {
+      const request = controller.ladder!.models("openai");
+      const rejection = expect(request).rejects.toMatchObject({ name: "AbortError" });
+      setClient({ ...client(), ladder: ladderClientStub().client });
+      expect(models.mock.calls[0]?.[1]?.aborted).toBe(true);
+      finish(providerModelsPayload);
+      await rejection;
+      await expect(controller.ladder!.models("openai")).resolves.toEqual(providerModelsPayload);
+    } finally {
+      dispose();
+    }
+  });
+});
+
+describe("AiSettingsPanel ladder integration", () => {
+  it("renders the editor in managed mode and applies the saved snapshot", async () => {
+    const user = userEvent.setup();
+    const f = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/ai/settings/ladder" && method === "PUT") {
+        expect(JSON.parse(String(init?.body))).toEqual({
+          expectedRevision: "rev-1",
+          routes: null,
+        });
+        return Response.json(ladderResetSnapshot);
+      }
+      if (url.includes("/ladder/models")) {
+        return Response.json(providerModelsPayload);
+      }
+      return Response.json(ladderSnapshot);
+    });
+
+    render(() => <AiSettingsPanel endpoint="/api/ai/settings" fetch={f} />);
+    await screen.findByRole("button", { name: "Save ladder" });
+    const list = screen.getByRole("list", { name: "Fallback routes" });
+    expect(within(list).getByRole("combobox", { name: /Model for Anthropic/i })).toHaveTextContent("claude-sonnet-5-5");
+
+    await user.click(screen.getByRole("button", { name: "Reset to defaults" }));
+
+    await waitFor(() =>
+      expect(f).toHaveBeenCalledWith(
+        "/api/ai/settings/ladder",
+        expect.objectContaining({ method: "PUT" }),
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByText("anthropic / claude-haiku-5-5")).toBeInTheDocument(),
+    );
+  });
+
+  it("uses the controlled ladderClient and onLadderSaved props", async () => {
+    const user = userEvent.setup();
+    const { client: ladder, save } = ladderClientStub();
+    const onLadderSaved = vi.fn();
+    const props = {
+      snapshot: ladderSnapshot,
+      ladderClient: ladder,
+      onLadderSaved,
+    } as unknown as AiSettingsPanelProps;
+
+    render(() => <AiSettingsPanel {...props} />);
+
+    await user.click(screen.getByRole("button", { name: "Reset to defaults" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(save.mock.calls[0]![0]).toEqual({
+      expectedRevision: "rev-1",
+      routes: null,
+    });
+    await waitFor(() => expect(onLadderSaved).toHaveBeenCalledWith(ladderResetSnapshot));
+  });
+
+  it("renders the ladder read-only when controlled without a ladderClient and omits it without ladderSettings", () => {
+    const { unmount } = render(() => <AiSettingsPanel snapshot={ladderSnapshot} />);
+    expect(screen.getByText(/claude-sonnet-5-5/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save ladder" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reset to defaults" })).not.toBeInTheDocument();
+    unmount();
+
+    render(() => <AiSettingsPanel snapshot={defaultsSnapshot} />);
+    expect(screen.queryByRole("button", { name: "Save ladder" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/claude-sonnet-5-5/)).not.toBeInTheDocument();
+  });
+
+  it("passes axe with the ladder editor rendered", async () => {
+    const { container } = render(() => <AiSettingsPanel snapshot={ladderSnapshot} />);
+    expect(screen.getByText(/claude-sonnet-5-5/)).toBeInTheDocument();
+    expect(await axe(container)).toHaveNoViolations();
   });
 });

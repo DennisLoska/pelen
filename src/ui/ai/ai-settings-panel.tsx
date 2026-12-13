@@ -9,6 +9,7 @@ import {
   type JSX,
 } from "solid-js";
 import type {
+  AiLadderClient,
   AiModelOverride,
   AiSettingsClient,
   AiSettingsSnapshot,
@@ -34,6 +35,7 @@ import {
   type AiSettingsController,
   type AiSettingsErrorKind,
 } from "./create-ai-settings.js";
+import { FallbackLadderEditor } from "./fallback-ladder-editor.js";
 import { ModelPicker } from "./model-picker.js";
 import { formatCooldownTime, ProviderStatusList } from "./provider-status-list.js";
 
@@ -43,6 +45,10 @@ export interface AiSettingsPanelProps {
   snapshot?: AiSettingsSnapshot;
   /** Custom AI Settings client transport (e.g. tRPC/RPC adapter) used when `snapshot` is omitted. */
   client?: AiSettingsClient;
+  /** Ladder editing and model discovery transport used with a controlled snapshot. */
+  ladderClient?: AiLadderClient;
+  /** Called with the updated controlled snapshot after saving or resetting the Ladder Override. */
+  onLadderSaved?: (snapshot: AiSettingsSnapshot) => void;
   /** AI Settings endpoint URL used when `snapshot` and `client` are omitted. */
   endpoint?: string;
   /**
@@ -65,13 +71,15 @@ export interface AiSettingsPanelProps {
 
 /**
  * Lothendil-inspired AI Settings panel displaying the Active AI Model, a {@link ModelPicker},
- * and a {@link ProviderStatusList}. Supports controlled `snapshot` mode and self-managed
+ * a {@link ProviderStatusList}, and a {@link FallbackLadderEditor} when Ladder settings are present.
+ * Supports controlled `snapshot` mode and self-managed
  * `client`, `endpoint` or API Base mode. The target precedence is `snapshot` > `client` >
  * `endpoint` > `apiBase` > the nearest `PelenApiProvider` (Pelen API Context); with none of
  * them the panel stays inert and never fetches.
  *
  * @remarks In self-managed mode the panel creates its own {@link createAiSettings}
- * controller and loads the AI Settings Snapshot on mount. In controlled mode it only calls the callbacks.
+ * controller and loads the AI Settings Snapshot on mount. In controlled mode it uses the supplied
+ * callbacks and Ladder client.
  * @example
  * ```tsx
  * import { AiSettingsPanel, PelenApiProvider } from "@pelen/kit/ui";
@@ -372,7 +380,7 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
 
                 <Card>
                   <CardHeader>
-                    <CardTitle>Choose a model</CardTitle>
+                    <CardTitle>{snap().ladderSettings === undefined ? "Choose a model" : "Model override"}</CardTitle>
                     <CardDescription>
                       Select a curated quick pick or search the allowed model catalog.
                     </CardDescription>
@@ -389,6 +397,19 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
                     />
                   </CardContent>
                 </Card>
+
+                <Show when={snap().ladderSettings}>
+                  {(state) => (
+                    <FallbackLadderEditor
+                      state={state()}
+                      providers={snap().providers}
+                      activeOverride={snap().override}
+                      client={controller() ? controller()?.ladder : props.ladderClient}
+                      onSaved={controller()?.applySnapshot ?? props.onLadderSaved}
+                      onReload={controller()?.refresh ?? props.onRefresh}
+                    />
+                  )}
+                </Show>
 
                 <Card>
                   <CardHeader>
