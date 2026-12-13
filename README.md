@@ -177,7 +177,7 @@ export const handleChat = createChatHandler(chatOptions);
 
 ### Runtimes
 
-Pelen supports Node, Bun and Deno. Web Entry Points use Web-standard APIs and are checked with edge bundles and a `node:vm` simulation. Local `workerd` checks passed streaming chat and evaluation. On Vercel, use the Node.js runtime. See the [Runtime guide](https://pelen.dev/runtimes#how-support-is-verified) for test coverage.
+Pelen supports Node, Bun and Deno. CI checks the browser UI in a SolidJS app and the other Web Entry Points in edge bundles using a `node:vm` simulation. Streaming chat and evaluation passed local `workerd` checks. On Vercel, use the Node.js runtime. See the [Runtime guide](https://pelen.dev/runtimes#how-support-is-verified) for test coverage.
 
 Filesystem, OS and subprocess features live in three Host Entry Points (`@pelen/kit/ai/fs`, `@pelen/kit/eval/fs`, `@pelen/kit/system/native`) for Node, Bun and Deno. Keep those imports out of edge bundles.
 

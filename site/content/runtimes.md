@@ -21,13 +21,13 @@
 | `@pelen/kit/server` | web | — | ✓ | ✓ | ✓ | ✓ |
 | `@pelen/kit/rpc` | web | — | ✓ | ✓ | ✓ | ✓ |
 | `@pelen/kit/rpc/server` | web | — | ✓ | ✓ | ✓ | ✓ |
-| `@pelen/kit/ui` | web | — | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/ui` | web | — | — | — | — | — |
 | `@pelen/kit/skills` | web | — | ✓ | ✓ | ✓ | ✓ |
 | `@pelen/kit/testing` | web | — | ✓ | ✓ | ✓ | ✓ |
 
 The **Edge bundle** column records bundling without host built-ins. Execution depends on the destination runtime's Web APIs. Keep every Host Entry Point out of edge bundles.
 
-`@pelen/kit/ui` provides SolidJS components for the browser. Its check marks refer to the tooling and bundling environment.
+`@pelen/kit/ui` runs in the browser. The package checks exercise it separately in a SolidJS app, so its row has no server or edge check marks.
 
 ## Environment and credentials
 

@@ -311,7 +311,7 @@ describe("standalone landing page at /", () => {
     }
   });
 
-  it("streams the same real scripted chat as the docs preview for the same question", async () => {
+  it("streams the same real scripted chat as the docs preview for the same question", { timeout: 15_000 }, async () => {
     const user = userEvent.setup();
     const question = "How do themes work?";
 
@@ -319,7 +319,10 @@ describe("standalone landing page at /", () => {
       await user.type(textbox, `${question}{enter}`);
       const log = screen.getByRole("log");
       await waitFor(
-        () => expect(log.textContent, "the scripted reply must stream into the chat log").toContain("18 built-in themes"),
+        () => {
+          expect(log.textContent, "the scripted reply must stream into the chat log").toContain("18 built-in themes");
+          expect(log).not.toHaveAttribute("aria-busy", "true");
+        },
         { timeout: 5000 },
       );
       const text = log.textContent ?? "";

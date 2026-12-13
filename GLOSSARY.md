@@ -172,6 +172,10 @@ The `web` Entry Points, which use only Web-standard APIs (`fetch`, Web Streams, 
 
 _Considered_: Isomorphic core, universal core, edge-safe core.
 
+### Edge bundle
+
+A bundle of Web Entry Points built without host built-ins under the `workerd` or `edge-light` resolution conditions. CI exercises it in a Web API simulation and checks the browser UI separately in a SolidJS app.
+
 ### Host Entry Point
 
 A capability-named `host` Entry Point (`@pelen/kit/ai/fs`, `@pelen/kit/eval/fs`, `@pelen/kit/system/native`) that needs host built-ins and runs on Node, Bun and Deno, never on edge Runtimes.
@@ -306,7 +310,7 @@ _Considered_: Mock transport, fake stream.
 
 ### Testing Kit
 
-The `@pelen/kit/testing` Entry Point: framework-free fakes and assertions that make every pelen seam deterministic while exercising the real Router on any runtime and test runner.
+The `@pelen/kit/testing` Entry Point provides framework-free fakes and assertions for exercising the real Router deterministically on Node, Bun and Deno.
 
 _Considered_: Test utils, mocks package, test harness.
 

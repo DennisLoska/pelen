@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ENTRY_POINTS, publicSpecifier } from "../../scripts/lib/entry-points.mjs";
+import { webConsumerSpecifiers } from "../../scripts/lib/runtime-consumers.mjs";
 
 const doc = readFileSync(resolve(import.meta.dirname, "../../site/content/runtimes.md"), "utf8");
 const header = doc.split("\n").find((line) => line.startsWith("| Entry Point |"));
@@ -29,7 +30,8 @@ describe("Runtimes docs matrix", () => {
     expect([...rows.keys()].sort()).toEqual(ENTRY_POINTS.map(publicSpecifier).sort());
   });
 
-  it("marks web entries for Node, Bun and Deno, and marks the Edge bundle column as bundling only", () => {
+  it("matches the runtime consumers and distinguishes the browser UI", () => {
+    const edgeImports = new Set(webConsumerSpecifiers());
     expect(header, "the runtime matrix must have a header row").toBeDefined();
     // | Entry Point | Kind | Needs | Node | Bun | Deno | Edge bundle |
     expect(header!.split("|").slice(1, -1).map((cell) => cell.trim())).toEqual([
@@ -45,9 +47,9 @@ describe("Runtimes docs matrix", () => {
       const cells = rows.get(publicSpecifier(entry))!;
       expect(cells[1], entry.specifier).toBe(entry.runtime);
       expect(cells[2], entry.specifier).toBe(entry.runtime === "host" ? entry.capabilities!.map((c) => `\`${c}\``).join(", ") : "—");
-      // Every row runs on Node, Bun and Deno. The Edge bundle column only records that a web
-      // Entry Point bundles without host built-ins; it is not a hosted Runtime claim.
-      expect(cells.slice(3), entry.specifier).toEqual(entry.runtime === "host" ? ["✓", "✓", "✓", "—"] : ["✓", "✓", "✓", "✓"]);
+      const runtimeMark = entry.srcDir === "ui" ? "—" : "✓";
+      expect(cells.slice(3, 6), entry.specifier).toEqual([runtimeMark, runtimeMark, runtimeMark]);
+      expect(cells.slice(6), entry.specifier).toEqual([edgeImports.has(publicSpecifier(entry)) ? "✓" : "—"]);
     }
     expect(doc, "the Edge bundle column must be explained as bundling, not hosted support").toMatch(/edge bundle[^.\n]*bundl|bundl[^.\n]*edge bundle/i);
     expect(doc, "Host Entry Points must stay out of edge bundles").toMatch(/Host Entry Point[^.\n]*edge bundle/i);
