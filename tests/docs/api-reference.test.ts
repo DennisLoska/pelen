@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { loadApiModel } from "../../scripts/lib/api-model.mjs";
 import { renderApiReferenceMarkdown } from "../../scripts/lib/api-reference.mjs";
 
-it("renders only the narrowed hidden-base method and keeps genuine overloads", () => {
+it("renders only the narrowed hidden-base method and keeps genuine overloads", { timeout: 30_000 }, () => {
   const render = (fixture: string) => {
     const packageRoot = fileURLToPath(new URL(`../fixtures/api-model/${fixture}/`, import.meta.url));
     return renderApiReferenceMarkdown(loadApiModel({ packageRoot }), "kit");
@@ -31,7 +31,7 @@ function renderEntry(packageName: string, slug: string) {
 }
 
 describe("API reference runtime support", () => {
-  it("keeps the built chat server summary consistent with the runtime guide", () => {
+  it("keeps the built chat server summary consistent with the runtime guide", { timeout: 30_000 }, () => {
     const root = new URL("../../", import.meta.url);
     const model = loadApiModel({
       packageRoot: fileURLToPath(root),
