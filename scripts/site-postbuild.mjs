@@ -7,6 +7,7 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { NOT_FOUND_TITLE, resolveRouteTitle } from "../site/src/lib/route-titles.mjs";
 import { DEFAULT_SITE_URL } from "./extract-api.mjs";
 import {
   apiRoutes,
@@ -86,12 +87,17 @@ writeFileSync(resolve(skillsDir, "pelen-skills.md"), bundle);
 // Static route copies with route-specific canonical metadata so deep links work without server rewrites.
 // Every non-root route is emitted flat as `site/dist/<route>.html` (see `writeRouteHtmlFiles`).
 const components = JSON.parse(readFileSync(resolve(contentDir, "components.json"), "utf8"));
-const allRoutes = [...siteRoutes(components), ...apiRoutes(JSON.parse(readFileSync(apiIndexFile, "utf8")))];
+/** @type {Array<{ slug: string; specifier: string; aliasOf?: string }>} */
+const apiIndex = JSON.parse(readFileSync(apiIndexFile, "utf8"));
+const apiPages = apiIndex.filter((page) => !page.aliasOf);
+const allRoutes = [...siteRoutes(components), ...apiRoutes(apiIndex)];
 const routeFiles = writeRouteHtmlFiles({
   distDir,
   baseHtml: readFileSync(indexHtml, "utf8"),
   siteUrl,
   routes: allRoutes,
+  titleForRoute: (route) => resolveRouteTitle(route, { components, apiPages }),
+  notFoundTitle: NOT_FOUND_TITLE,
 });
 const flatRouteCount = routeFiles.filter((file) => file !== "index.html" && file !== "404.html").length;
 

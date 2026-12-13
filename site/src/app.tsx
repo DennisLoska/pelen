@@ -28,6 +28,7 @@ import {
   canonicalUrl,
   stripBase,
 } from "./lib/site";
+import { DOC_PAGE_TITLES, resolveRouteTitle } from "./lib/route-titles.mjs";
 import { SiteBrand } from "./lib/site-brand";
 import { API_PATHS, apiRoutePages } from "./registry/api";
 import { CATEGORIES, components } from "./registry/content";
@@ -57,23 +58,23 @@ const nav: NavSection[] = [
     title: "Docs",
     items: [
       { href: "/", label: "Overview", icon: IconSparkles, match: "exact" },
-      { href: "/getting-started", label: "Getting started", icon: IconTerminal },
-      { href: "/server", label: "Server", icon: IconServer },
-      { href: "/runtimes", label: "Runtimes", icon: IconServer },
-      { href: "/themes", label: "Themes", icon: IconSun },
-      { href: "/icons", label: "Icons", icon: IconImage },
-      { href: "/ai", label: "AI router", icon: IconSliders },
-      { href: "/agents", label: "Agents & tools", icon: IconBot },
-      { href: "/chat", label: "Chat", icon: IconMessage },
-      { href: "/system", label: "System telemetry", icon: IconCpu },
-      { href: "/eval", label: "Evaluation Lab", icon: IconShield },
-      { href: "/rpc", label: "RPC (tRPC + Zod)", icon: IconLink },
-      { href: "/testing", label: "Testing kit", icon: IconCheck },
-      { href: "/skills", label: "Agent skills", icon: IconWrench },
+      { href: "/getting-started", label: DOC_PAGE_TITLES["/getting-started"], icon: IconTerminal },
+      { href: "/server", label: DOC_PAGE_TITLES["/server"], icon: IconServer },
+      { href: "/runtimes", label: DOC_PAGE_TITLES["/runtimes"], icon: IconServer },
+      { href: "/themes", label: DOC_PAGE_TITLES["/themes"], icon: IconSun },
+      { href: "/icons", label: DOC_PAGE_TITLES["/icons"], icon: IconImage },
+      { href: "/ai", label: DOC_PAGE_TITLES["/ai"], icon: IconSliders },
+      { href: "/agents", label: DOC_PAGE_TITLES["/agents"], icon: IconBot },
+      { href: "/chat", label: DOC_PAGE_TITLES["/chat"], icon: IconMessage },
+      { href: "/system", label: DOC_PAGE_TITLES["/system"], icon: IconCpu },
+      { href: "/eval", label: DOC_PAGE_TITLES["/eval"], icon: IconShield },
+      { href: "/rpc", label: DOC_PAGE_TITLES["/rpc"], icon: IconLink },
+      { href: "/testing", label: DOC_PAGE_TITLES["/testing"], icon: IconCheck },
+      { href: "/skills", label: DOC_PAGE_TITLES["/skills"], icon: IconWrench },
     ],
   },
   {
-    title: "API reference",
+    title: DOC_PAGE_TITLES["/api"],
     items: [
       { href: "/api", label: "Overview", icon: IconCode, match: "exact" },
       ...apiRoutePages.map((page) => ({
@@ -84,7 +85,7 @@ const nav: NavSection[] = [
     ],
   },
   {
-    title: "Components",
+    title: DOC_PAGE_TITLES["/components"],
     items: [{ href: "/components", label: "Browse all", icon: IconCode, match: "exact" }],
   },
   ...CATEGORIES.map((category) => ({
@@ -125,11 +126,10 @@ function Layout(props: ParentProps) {
   createEffect(() => {
     const path = currentPath();
     const isKnown = KNOWN_PATHS.has(path);
-    document.title = !isKnown
-      ? "Not found · pelen"
-      : path === "/"
-        ? "pelen · Open-source TypeScript kit for AI apps"
-        : path.split("/").filter(Boolean).pop() + " · pelen";
+    document.title = resolveRouteTitle(path, {
+      components,
+      apiPages: apiRoutePages,
+    });
 
     const canonicalLink = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
     const ogUrl = document.head.querySelector<HTMLMetaElement>('meta[property="og:url"]');
