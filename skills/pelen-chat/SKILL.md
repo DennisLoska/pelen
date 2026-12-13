@@ -1,11 +1,11 @@
 ---
 name: pelen-chat
-description: Use when implementing streaming SSE or tRPC chat endpoints, MediaPart events, code highlighting, session stores, AI settings services, or client chat transports with @pelen/kit/chat, @pelen/kit/chat/server, and @pelen/kit/rpc.
+description: Use when implementing streaming SSE or tRPC chat endpoints, MediaPart or CustomPart events, code highlighting, session stores, AI settings services, or client chat transports with @pelen/kit/chat, @pelen/kit/chat/server, and @pelen/kit/rpc.
 ---
 
 # @pelen/kit/chat & @pelen/kit/chat/server
 
-`@pelen/kit/chat` defines the isomorphic Chat Protocol (SSE framing, 10 typed Chat Events including `media` / `MediaPart`, pure state reducer, zero-dependency syntax tokenizer `tokenizeCode`, `safeMediaUrl`, and client transports). `@pelen/kit/chat/server` provides `createChatEngine`, `createChatHandler`, `createChatSessionsHandler`, `createAiSettingsService`, `createAiSettingsHandler`, and Hono adapters wired to `@pelen/kit/ai`. `@pelen/kit/rpc` + `@pelen/kit/rpc/server` layer optional typed tRPC v11 + Zod v4 routers over the same services.
+`@pelen/kit/chat` defines the isomorphic Chat Protocol (SSE framing, 11 typed Chat Events including `media` and `custom`, pure state reducer, zero-dependency syntax tokenizer `tokenizeCode`, `safeMediaUrl`, and client transports). `@pelen/kit/chat/server` provides `createChatEngine`, `createChatHandler`, `createChatSessionsHandler`, `createAiSettingsService`, `createAiSettingsHandler`, and Hono adapters wired to `@pelen/kit/ai`. `@pelen/kit/rpc` + `@pelen/kit/rpc/server` layer optional typed tRPC v11 + Zod v4 routers over the same services.
 
 ## When to use
 
@@ -19,7 +19,7 @@ npm install @pelen/kit
 npm install zod @trpc/client @trpc/server
 ```
 
-`@pelen/kit/chat` is isomorphic with zero dependencies. `@pelen/kit/chat/server` runs on Node, Bun, Deno, Cloudflare Workers and Vercel Edge with zero UI or RPC dependencies (Web-standard APIs only; no `nodejs_compat` flag). Serve handlers with `Bun.serve({ idleTimeout: 30, fetch: handleChat })` (Bun's 10 s default idle timeout is shorter than the 15 s chat heartbeat), `Deno.serve(handleChat)`, or a Workers `fetch` export; on Workers build the router with `pelen({ env, providers })` once per `env`, not per request.
+`@pelen/kit/chat` is isomorphic with zero deps. `@pelen/kit/chat/server` is Web-standard (Node, Bun, Deno, Workers, Vercel Edge; no `nodejs_compat`). On Bun use `Bun.serve({ idleTimeout: 30, fetch })` (default 10 s undercuts the 15 s heartbeat); on Workers build the router once per `env`.
 
 ## Core API
 
@@ -27,7 +27,8 @@ npm install zod @trpc/client @trpc/server
 
 Header: `x-pelen-chat: 1` (`CHAT_PROTOCOL_HEADER`, `CHAT_PROTOCOL_VERSION`).
 
-All 10 Chat Event `type` variants:
+All 11 Chat Event `type` variants
+
 1. `session` — `{ type: "session", sessionId, messageId }`
 2. `status` — `{ type: "status", phase, label? }`
 3. `delta` — `{ type: "delta", text }`
@@ -35,9 +36,12 @@ All 10 Chat Event `type` variants:
 5. `tool_call` — `{ type: "tool_call", id, name, args, activityLabel? }`
 6. `tool_result` — `{ type: "tool_result", id, ok, summary?, result? }`
 7. `media` — `{ type: "media", media: MediaPart }` (`type: "media"`, `kind: "image" | "video" | "audio"`, validated `url`, optional `id`, `alt`, `title`, `mimeType`, `poster`, `width`, `height`, `durationSec`, `meta`)
-8. `done` — `{ type: "done", finishReason, route?, usage? }`
-9. `aborted` — `{ type: "aborted" }`
-10. `error` — `{ type: "error", code, message, retryable }`
+8. `custom` — `{ type: "custom", part: CustomPart }`
+9. `done` — `{ type: "done", finishReason, route?, usage? }`
+10. `aborted` — `{ type: "aborted" }`
+11. `error` — `{ type: "error", code, message, retryable }`
+
+`CustomPart` (`{ type: "custom", id, kind, data }`): `id` 1–200 ASCII (`[A-Za-z0-9][A-Za-z0-9._:-]*`); `kind` ≤ 128 ASCII dot-separated lowercase segments (`[a-z][a-z0-9_-]*`, e.g. `demo.job`); ≤ 65,536 UTF-8 bytes compact JSON, ≤ 16 container depth, ≤ 4,096 JSON values; rejects cycles, accessors, non-finite numbers, and `__proto__`/`constructor`/`prototype`. Max 64 distinct IDs per assistant message; same-ID + same-kind updates replace `data` in place (kind conflicts ignored).
 
 Client transports, reducer, syntax highlighting, and media URL sanitization:
 
@@ -80,19 +84,15 @@ const router = pelen().use(openai({ defaultModel: "gpt-6-luna" })).build();
 export const server = createPelenServer({ router, chat: chatFeature(), settings: aiSettingsFeature() });
 ```
 
-Mount `server.fetch` at `/api` with the prefix intact. `chatFeature` shares one engine with sessions unless you pass `sessions: false`. On the same Router, an explicit settings override pins chat unless `route` or `agent.route` is set. Otherwise the fallback ladder applies.
-
-Before deployment set `authorize` to verify each caller. Pelen Server rejects `null` or `undefined` with 401 `unauthorized`. Omitting `authorize` leaves it open with `ctx: undefined` and requires that `Ctx` admit `undefined`. For object principals use `memorySessionStore({ principal: (ctx) => ctx.userId })` or another principal-scoped store. Provide `getOverride` and `setOverride` keyed by principal to avoid sharing the single-tenant default.
+Mount `server.fetch` at `/api` (prefix intact). `chatFeature` shares one engine with sessions unless `sessions: false`, and honors settings overrides unless `route`/`agent.route` is set. Set `authorize` before deployment (returning `null`/`undefined` yields 401; omitting it leaves `ctx: undefined`). Scope `memorySessionStore({ principal: (ctx) => ctx.userId })` and `getOverride`/`setOverride` per principal.
 
 ### Origin Guard
 
-For unsafe methods the Pelen Server first allows exact `csrf.allowedOrigins` matches. With `Sec-Fetch-Site` present only `same-origin` and `none` pass. Otherwise a supplied `Origin` must match the request URL host and any `Host` header. Handle CORS and preflights in the host. Reserve `csrf: false` for token-only APIs.
+Unsafe methods allow exact `csrf.allowedOrigins` matches, `Sec-Fetch-Site` (`same-origin`/`none`), or matching `Origin` + URL/`Host`. Handle CORS/preflights in the host; use `csrf: false` only for token-only APIs.
 
 ### Advanced: low-level handlers
 
-When mounting handlers directly, enforce CSRF protection yourself. Use `createChatSessionsHandler({ engine })` with the same Chat Engine as chat so deletion aborts an active turn. Pass `authorize` to each protected handler.
-
-`createChatEngine` and `createAiSettingsService` power both Fetch/Hono routes and `@pelen/kit/rpc/server`:
+Enforce CSRF yourself when mounting handlers directly. Share one `ChatEngine` with `createChatSessionsHandler({ engine })` so deletion aborts active turns. `createChatEngine` and `createAiSettingsService` power Fetch/Hono routes and `@pelen/kit/rpc/server`:
 
 ```ts
 import { openai, pelen } from "@pelen/kit/ai";
@@ -167,26 +167,49 @@ export const handleAiSettings = createAiSettingsHandler<AuthPrincipal>({
 });
 ```
 
+### Publish and persist Custom Parts
+
+Return `toolCustomResult(data, parts, summary?)` from a tool (compose media via `toolCustomResult(toolMediaResult(data, media), parts, summary)`): media and cards stream after tool guardrails pass; only inner `data` reaches the model. For live updates, call `emitCustomPart` inside `ChatTool.execute(args, { signal, emitCustomPart })` or `onTurnStart` on `createChatEngine` / `createChatHandler` / `chatFeature` (runs after `session`, before the Tool Loop; return a cleanup callback). Stop when `signal.aborted` or `emitCustomPart` returns `false`.
+
+```ts
+import type { Router } from "@pelen/kit/ai";
+import { createChatEngine } from "@pelen/kit/chat/server";
+
+export function createQueuedChat(router: Router) {
+  return createChatEngine({
+    router,
+    onTurnStart({ signal, emitCustomPart }) {
+      if (!emitCustomPart({ type: "custom", id: "request", kind: "app.status", data: { label: "Queued" } })) {
+        return;
+      }
+      const timer = setTimeout(() => {
+        if (!signal.aborted) {
+          emitCustomPart({ type: "custom", id: "request", kind: "app.status", data: { label: "Waiting for reply" } });
+        }
+      }, 500);
+      return () => clearTimeout(timer);
+    },
+  });
+}
+```
+
+Persist optional `StoredChatMessage.displayParts` in custom session stores so reloads restore cards in order; display-only assistant rows are excluded from model history.
+
 ### Optional tRPC v11 Layer (`@pelen/kit/rpc` & `@pelen/kit/rpc/server`)
 
-- Server (`@pelen/kit/rpc/server`): `createPelenRouter({ chat, aiSettings, system })`, `createChatTrpcRouter({ engine })`, `createAiSettingsTrpcRouter({ service })`, `createSystemTrpcRouter({ sampler })`, `createPelenFetchHandler`, `createHonoTrpcRoute`, `zodChatTool`.
-- Client (`@pelen/kit/rpc`): `createPelenClient({ url: "/api/trpc" })`, `trpcChatTransport(client)`, `trpcAiSettingsClient(client)`, `trpcSystemTelemetryClient(client)`, `zodStructuredSchema`, and Zod v4 schemas (`ChatRequestSchema`, `ChatEventSchema`, `MediaPartSchema`, `AiSettingsSnapshotSchema`, `SystemSnapshotSchema`).
+- Server (`@pelen/kit/rpc/server`): `createPelenRouter`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, `createSystemTrpcRouter`, `createPelenFetchHandler`, `createHonoTrpcRoute`, `zodChatTool`.
+- Client (`@pelen/kit/rpc`): `createPelenClient`, `trpcChatTransport`, `trpcAiSettingsClient`, `trpcSystemTelemetryClient`, `zodStructuredSchema`, and Zod v4 schemas (`ChatRequestSchema`, `ChatEventSchema`, `MediaPartSchema`, `CustomPartSchema`, `UiMessagePartSchema`, `AiSettingsSnapshotSchema`, `SystemSnapshotSchema`).
 
 ## Composition rules
 
-- Verify caller identity inside `authorize` using a signed session cookie or verified bearer token; never trust unverified client-supplied headers like `x-user-id`.
-- Implement `ChatSessionStore<Ctx>` (`create`, `load`, `append`, `truncate`, `list`, `delete`, plus optional `principal`) to back sessions with your database while scoping every read/write to the authorized principal.
-- Use `createChatEngine` and `createAiSettingsService` when sharing logic across Fetch handlers and `@pelen/kit/rpc/server` tRPC routers.
-- Pass `agent` (from `defineAgent`) or `tools` (from `defineTool` / `zodChatTool`) into `createChatEngine` / `createChatHandler` to enable guardrails and `toolMediaResult` `media` event emission.
-- Use `onError` for server-side observability; client responses are sanitized via `toChatError` / `SAFE_CHAT_ERROR_MESSAGES`.
-- Pass `route: (ctx) => getOverride(ctx)` to connect saved AI Settings overrides to chat turns, and read snapshot `effectiveStatus` for the active or pinned route's quota scope.
-- Keep `maxToolSteps` bounded so tool loops terminate cleanly with `finishReason: "tool_limit"`.
-- On Cloudflare Workers / Vercel Edge, keep `memorySessionStore()` at module scope for demos and use a durable `ChatSessionStore` (KV, D1, Durable Objects) in production; never import Host Entry Points (`@pelen/kit/ai/fs`) there.
+- Verify caller identity in `authorize` (signed cookie/token); never trust client headers like `x-user-id`.
+- Back `ChatSessionStore<Ctx>` with your DB, scoped to the authorized principal; share `createChatEngine` / `createAiSettingsService` across Fetch and tRPC.
+- Pass `agent` (`defineAgent`) or `tools` (`defineTool`/`zodChatTool`) for guardrails, `toolMediaResult`, and `toolCustomResult`; keep `maxToolSteps` bounded.
+- Use `onError` for observability (clients see sanitized `toChatError` messages); wire `route: (ctx) => getOverride(ctx)` for AI Settings overrides.
+- On Workers/Edge use a durable `ChatSessionStore` in production and never import Host Entry Points (`@pelen/kit/ai/fs`).
 
 ## Anti-patterns
 
-- Trusting unverified client headers like `x-user-id` in `authorize` instead of verifying a signed session cookie or token.
-- Importing `@pelen/kit/chat/server` or `@pelen/kit/rpc/server` in browser bundles; browsers should only import `@pelen/kit/chat` or `@pelen/kit/rpc`.
-- Sharing `memorySessionStore()` without a `principal` resolver when `authorize` returns per-request objects.
-- Returning raw stack traces or upstream provider error bodies inside `mapError` or tool `summarize` outputs.
-- Skipping `safeMediaUrl` when rendering user- or tool-supplied media URLs, or skipping `AbortSignal` propagation in `streamChat` and `ChatTool.execute`.
+- Trusting `x-user-id`, or importing `@pelen/kit/chat/server` / `@pelen/kit/rpc/server` in browser bundles.
+- Sharing `memorySessionStore()` without `principal` when `authorize` returns per-request objects.
+- Leaking raw errors/stacks in `mapError` or `summarize`, skipping `safeMediaUrl`, or ignoring `AbortSignal`.

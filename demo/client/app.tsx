@@ -21,7 +21,9 @@ import {
   type ShellLink,
 } from "@pelen/kit/ui";
 import { createSignal, Show, type ParentProps } from "solid-js";
+import { DEMO_PROPOSAL_PROMPT } from "../chat-card-prompts.js";
 import { ChatProvider, useDemoChat } from "./chat-context.js";
+import { demoChatRenderers } from "./chat-renderers.js";
 import { Assets } from "./pages/assets.js";
 import { Assistant } from "./pages/assistant.js";
 import { Components } from "./pages/components.js";
@@ -111,6 +113,7 @@ function Layout(props: ParentProps) {
         expandHref="/assistant"
         link={RouterLink}
         onNewChat={context.newChat}
+        renderers={demoChatRenderers}
       >
         <ChatPanel
           variant="drawer"
@@ -118,6 +121,7 @@ function Layout(props: ParentProps) {
           composer={context.composer}
           onSend={context.onSend}
           suggestions={[
+            DEMO_PROPOSAL_PROMPT,
             "Show me a code example and generated media asset",
             "Read live host telemetry",
           ]}

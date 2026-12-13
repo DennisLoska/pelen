@@ -25,11 +25,12 @@ import {
   systemFeature,
 } from "@pelen/kit/server";
 import type { SystemSampler } from "@pelen/kit/system/server";
-import { createDemoAgent } from "./agent.js";
+import { createDemoAgent, createDemoCardStreamAdapter } from "./agent.js";
 import { demoAssetResponse } from "./demo-assets.js";
 import { createDemoEvalSetup } from "./eval/setup.js";
 import { detectProviders } from "./providers.js";
 import { createOverrideStore, MOCK_QUICK_PICKS, QUICK_PICKS } from "./settings.js";
+import { demoJobTool } from "./tools.js";
 
 function createDemoPelenRouter(
   chatEngine: ChatEngine<undefined>,
@@ -71,6 +72,8 @@ export function createApp(env: Record<string, string | undefined>): Hono {
   const chatEngine = createChatEngine({
     router: detected.router,
     agent,
+    tools: [...agent.tools, demoJobTool],
+    streamAdapter: createDemoCardStreamAdapter(),
     store,
     route: () => getOverride() ?? undefined,
     onError: logError("chat"),

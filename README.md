@@ -11,9 +11,9 @@
 ## Features
 
 - **LLM router** (`@pelen/kit/ai`): fallback ladders across OpenAI, Anthropic, and OpenCode Go with quota-aware cooldowns, usage ledgers, tools, prompt templates, and agents.
-- **Streaming chat** (`@pelen/kit/chat`, `@pelen/kit/chat/server`): an SSE chat protocol, a pure reducer for clients, and a Fetch-standard handler for every Runtime (Node, Bun, Deno, Cloudflare Workers, Vercel Edge) plus Hono.
+- **Streaming chat** (`@pelen/kit/chat`, `@pelen/kit/chat/server`): an SSE chat protocol with a pure client reducer and `CustomPart` cards that tools can return via `toolCustomResult`. The Fetch-standard handler runs on Node, Bun, Deno, Cloudflare Workers, and Vercel Edge and integrates with Hono.
 - **Themes** (`@pelen/kit/themes`): 18 palettes as plain CSS custom properties, a Tailwind v4 bridge, and a flash-free theme runtime. Works without any JavaScript framework.
-- **SolidJS UI** (`@pelen/kit/ui`): accessible Kobalte-based primitives, `<AppShell>`, a floating chat launcher with a resizable sidebar, AI Settings, and `<EvalLab>`.
+- **SolidJS UI** (`@pelen/kit/ui`): accessible Kobalte-based primitives, `<AppShell>`, a floating chat launcher with a resizable sidebar and Chat Renderer Registry, AI Settings, and `<EvalLab>`.
 - **Evaluation** (`@pelen/kit/eval`): datasets, deterministic and LLM/VLM scorers, a concurrent run engine, confidence intervals, and baseline comparison.
 - **System telemetry** (`@pelen/kit/system`): CPU, memory, and GPU probes with HTTP/SSE handlers and dashboard cards.
 - **Typed RPC** (`@pelen/kit/rpc`): optional tRPC v11 + Zod v4 routers and a typed client.
@@ -330,8 +330,8 @@ Downloadable single-file skills and a combined `pelen-skills.md` bundle are also
 | `@pelen/kit/themes/themes.css` | Standalone CSS custom properties (semantic, chart, and `--syn-*` syntax tokens) for 18 built-in themes: 3 core (`tokyo-night`, `rose-pine`, `light`), 10 Omarchy (`catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `catppuccin-latte`, `flexoki-light`), and 5 editorial (`gallery`, `white-cube`, `atelier`, `parchment`, `obsidian`) | None |
 | `@pelen/kit/themes/tailwind.css` | Tailwind v4 `@theme inline` bridge mapping Semantic Tokens, Chart Tokens, and `--syn-*` syntax tokens | Tailwind CSS v4 |
 | `@pelen/kit/server` | Runtime-agnostic Pelen Server composer with `createPelenServer`, `chatFeature`, `aiSettingsFeature`, `systemFeature`, `evalFeature`, and `chatRoute` | None (Fetch server) |
-| `@pelen/kit/chat` | Isomorphic Chat Protocol (`x-pelen-chat: 1`), SSE codec, pure `reduceChat` reducer, `sseTransport`, `scriptedTransport` | None |
-| `@pelen/kit/chat/server` | Fetch-standard `createChatHandler`, `createChatSessionsHandler`, `createAiSettingsHandler`, `createSSEResponse`, transport-agnostic `createChatEngine` / `createAiSettingsService`, `memorySessionStore`, `createHonoChatRoute` | None (any Runtime) |
+| `@pelen/kit/chat` | Isomorphic Chat Protocol (`x-pelen-chat: 1`), SSE codec, `CustomPart`, pure `reduceChat` reducer, `sseTransport`, `scriptedTransport` | None |
+| `@pelen/kit/chat/server` | Fetch-standard `createChatHandler`, `createChatSessionsHandler`, `createAiSettingsHandler`, `createSSEResponse`, transport-agnostic `createChatEngine` / `createAiSettingsService`, `toolCustomResult`, `memorySessionStore`, `createHonoChatRoute` | None (any Runtime) |
 | `@pelen/kit/system` | Isomorphic system telemetry types, formatters, rolling history (`createTelemetryHistory`), `fetchSystemSnapshot`, `sseSystemTelemetryClient` | None |
 | `@pelen/kit/system/server` | Probe-driven sampler (`createSystemSampler({ probe })`) and Fetch-standard HTTP/SSE handlers (`createSystemHandler`, `createSystemSSEHandler`) | None (any Runtime) |
 | `@pelen/kit/system/native` | Host (Node/Bun/Deno, `os`/`fs`/`child_process`): `createNativeSystemProbe`, `createNativeSystemSampler` | None |
@@ -340,7 +340,7 @@ Downloadable single-file skills and a combined `pelen-skills.md` bundle are also
 | `@pelen/kit/eval/fs` | Host (Node/Bun/Deno, `fs`): `fileEvalStore` | None |
 | `@pelen/kit/rpc` | Isomorphic Zod v4 protocol schemas, typed tRPC client factory (`createPelenClient`), and tRPC adapters (`trpcChatTransport`, `trpcAiSettingsClient`, `trpcSystemTelemetryClient`, `trpcEvalClient`, `zodStructuredSchema`) | `zod@^4`, `@trpc/client@^11` |
 | `@pelen/kit/rpc/server` | tRPC v11 router factories (`createPelenTrpc`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, `createSystemTrpcRouter`, `createEvalTrpcRouter`, `createPelenRouter`), `zodChatTool`, Fetch/Hono adapters (`createPelenFetchHandler`, `createHonoTrpcRoute`) | `zod@^4`, `@trpc/server@^11` |
-| `@pelen/kit/ui` | SolidJS + `@kobalte/core` UI primitives, icons, media/data/system cards, `<AppShell>`, `<ChatLauncher>`, `<ChatSidebar>`, `<ChatPanel>`, `<AiSettingsPanel>`, `<EvalLab>` | `solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority` |
+| `@pelen/kit/ui` | SolidJS + `@kobalte/core` UI primitives, icons, media/data/system cards, `<AppShell>`, `<ChatLauncher>`, `<ChatSidebar>`, `<ChatPanel>`, Chat Renderer Registry, `<AiSettingsPanel>`, `<EvalLab>` | `solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority` |
 | `@pelen/kit/ui/tailwind.css` | `@source` directive scanning compiled `@pelen/kit/ui` utility classes | Tailwind CSS v4 |
 | `@pelen/kit/skills` | Packaged Agent Skills (`PELEN_SKILLS`, `listSkills()`, `getSkill()`) | None |
 | `@pelen/kit/testing` | Framework-free test kit: `testClock`, `scriptedProvider` + `reply.*`/`fail.*`, `createTestRouter`, `expectRoutes`, seam fakes (`inspectableCooldownStore`, `recordingUsageLedger`, `testSessionStore`, `recordingEvalStore`, `scriptedSystemProbe`, `scriptedJudge`, `scriptedScorer`), `runChatTurn` | None (any Runtime and test runner) |
@@ -362,6 +362,8 @@ Provide any combination of provider keys via environment variables (or `demo/.en
 - `ANTHROPIC_API_KEY` — Anthropic
 
 With no API keys set, the demo starts cleanly in deterministic **mock mode** so every chat and AI settings flow works out of the box without credentials.
+
+In the Assistant page or chat drawer, choose **Show me a job proposal** and click **Start job**. The progress card updates in place. Reopen the session from the Assistant page’s session list to see the completed card. The job example runs locally in both mock and live mode.
 
 ---
 
