@@ -526,6 +526,67 @@ describe("FallbackLadderEditor saving", () => {
     expect(alert === document.activeElement || alert.contains(document.activeElement)).toBe(true);
     expect(rowFor("anthropic")).toHaveTextContent(/claude-opus-5-5/);
   });
+
+  it("shows the reload/review action on a same-revision 400 validation error, invokes onReload, and preserves the dirty draft", async () => {
+    const user = userEvent.setup();
+    const [state, setState] = createSignal<AiLadderState>(ladderState);
+    const save = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error("Invalid ladder."), { status: 400 }))
+      .mockResolvedValueOnce(snapshotFor([{ provider: "anthropic", model: "claude-opus-5-5" }], "rev-3"));
+    const client = createClient({ save }).client;
+    let reloadCount = 0;
+    const onReload = vi.fn(async () => {
+      reloadCount += 1;
+      if (reloadCount === 2) {
+        setState({ ...ladderState, revision: "rev-2" });
+      }
+    });
+
+    render(() => (
+      <FallbackLadderEditor
+        state={state()}
+        providers={ladderProviders}
+        activeOverride={null}
+        client={client}
+        onReload={onReload}
+      />
+    ));
+
+    await editModel(user, "anthropic", "claude-opus-5-5");
+    await user.click(screen.getByRole("button", { name: "Save ladder" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/could not be saved|eligible/i);
+    expect(rowFor("anthropic")).toHaveTextContent(/claude-opus-5-5/);
+
+    // Same revision (rev-1): recovery button must still be visible and enabled
+    const reloadButton = screen.getByRole("button", { name: /reload and review latest/i });
+    expect(reloadButton).toBeEnabled();
+
+    // First reload stays on rev-1: invokes onReload and preserves the dirty draft
+    await user.click(reloadButton);
+    expect(onReload).toHaveBeenCalledTimes(1);
+    expect(rowFor("anthropic")).toHaveTextContent(/claude-opus-5-5/);
+
+    // Second reload delivers rev-2: rebases baseRevision while preserving dirty draft and clearing alert
+    await user.click(screen.getByRole("button", { name: /reload and review latest/i }));
+    expect(onReload).toHaveBeenCalledTimes(2);
+    expect(rowFor("anthropic")).toHaveTextContent(/claude-opus-5-5/);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    // Saving again uses the rebased rev-2 revision with the preserved dirty draft
+    await user.click(screen.getByRole("button", { name: "Save ladder" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    expect(save.mock.calls[1]![0]).toEqual({
+      expectedRevision: "rev-2",
+      routes: [
+        { provider: "anthropic", model: "claude-opus-5-5" },
+        { provider: "openai", model: "gpt-6.2-sol" },
+        { provider: "opencode-go", model: "deepseek-v4.1-flash" },
+      ],
+    });
+  });
 });
 
 describe("FallbackLadderEditor read-only mode", () => {

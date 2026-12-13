@@ -185,6 +185,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
   let activeGetController: AbortController | undefined;
   let activeMutationController: AbortController | undefined;
   const ladderRequests = new Set<AbortController>();
+  const supersededSnapshots = new WeakSet<AiSettingsSnapshot>();
 
   const readTarget = () => {
     const client = currentClient();
@@ -237,9 +238,14 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
   };
 
   const applySnapshot = (data: AiSettingsSnapshot): void => {
-    if (disposed) return;
-    if (isAiSettingsSnapshot(data)) publishSnapshot(data);
-    else setFailure("mutate");
+    if (disposed || supersededSnapshots.has(data)) return;
+    mutationSeq += 1;
+    if (isAiSettingsSnapshot(data)) {
+      publishSnapshot(data);
+    } else {
+      latestWriteSeq = ++stateSeq;
+      setFailure("mutate");
+    }
   };
 
   const abortGet = (): void => {
@@ -347,17 +353,26 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
 
   const ladder: AiLadderClient = {
     save(input, callerSignal) {
+      let myWriteSeq = 0;
       return runLadder(
         async (target, signal) => {
+          if (!target.ladder && target.endpoint === undefined) {
+            throw new Error("Ladder editing is unavailable.");
+          }
+          myWriteSeq = ++mutationSeq;
           if (target.ladder) return target.ladder.save(input, signal);
-          if (target.endpoint === undefined) throw new Error("Ladder editing is unavailable.");
-          const endpoint = target.ladderUrl ?? aiSettingsLadderEndpoints(target.endpoint).ladder;
+          const endpoint = target.ladderUrl ?? aiSettingsLadderEndpoints(target.endpoint!).ladder;
           return readLadderJson(endpoint, "PUT", "Could not save the fallback ladder.", signal, input);
         },
         (data) => {
           if (!isAiSettingsSnapshot(data)) throw new Error("Invalid AI settings response.");
-          publishSnapshot(data);
-          return data;
+          if (myWriteSeq === mutationSeq) {
+            publishSnapshot(data);
+            return data;
+          }
+          const stale = { ...data };
+          supersededSnapshots.add(stale);
+          return stale;
         },
         callerSignal,
       );
@@ -509,11 +524,12 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
       setFailure("mutate");
       return false;
     } finally {
-      if (activeMutationController === controller) {
+      const isActive = activeMutationController === controller;
+      if (isActive) {
         activeMutationController = undefined;
       }
       mutating = false;
-      if (!disposed && myMutationSeq === mutationSeq) {
+      if (!disposed && isActive) {
         setSaving(false);
       }
     }

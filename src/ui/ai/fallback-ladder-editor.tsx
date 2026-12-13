@@ -415,7 +415,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
               </div>
             )}
           </Show>
-          <Show when={failure() === "conflict" || (dirty() && canRebase())}>
+          <Show when={failure() === "conflict" || failure() === "invalid" || (dirty() && canRebase())}>
             <Button class="justify-self-start" variant="outline" size="sm"
               disabled={saving() || (!canRebase() && !props.onReload)} onClick={() => void review()}>
               {canRebase() ? "Use latest revision" : "Reload and review latest"}

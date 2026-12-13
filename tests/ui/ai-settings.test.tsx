@@ -1747,6 +1747,93 @@ describe("createAiSettings ladder client (HTTP mode)", () => {
     expect(controller.snapshot()).toEqual(ladderSnapshot);
   });
 
+  it("prevents a delayed Model Override or Ladder write from overwriting a newer committed snapshot", async () => {
+    const rev0OverrideSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "rev-0", saved: null },
+    };
+    const rev1LadderSnapshot: AiSettingsSnapshot = {
+      ...ladderSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "rev-1" },
+    };
+    const rev2OverrideSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "rev-2" },
+    };
+
+    const overrideResolvers: Array<(response: Response) => void> = [];
+    const ladderResolvers: Array<(response: Response) => void> = [];
+    const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/ai/settings" && (method === "PUT" || method === "DELETE")) {
+        return new Promise<Response>((resolve) => {
+          overrideResolvers.push(resolve);
+        });
+      }
+      if (url === "/api/ai/settings/ladder" && method === "PUT") {
+        return new Promise<Response>((resolve) => {
+          ladderResolvers.push(resolve);
+        });
+      }
+      return Promise.resolve(Response.json(defaultsSnapshot));
+    });
+
+    const controller = createAiSettings(
+      ladderOptions("/api/ai/settings", f),
+    ) as LadderController;
+
+    // 1. Model Override save starts first, newer Ladder save completes first, delayed override resolves late
+    const delayedOverride = controller.save({ provider: "openai", model: "gpt-x" });
+    expect(controller.saving()).toBe(true);
+
+    const newerLadder = controller.ladder!.save({
+      expectedRevision: "rev-0",
+      routes: ladderSettings.saved,
+    });
+    ladderResolvers[0]!(Response.json(rev1LadderSnapshot));
+    await newerLadder;
+    expect(controller.snapshot()).toEqual(rev1LadderSnapshot);
+
+    overrideResolvers[0]!(Response.json(rev0OverrideSnapshot));
+    await delayedOverride;
+    expect(controller.snapshot()).toEqual(rev1LadderSnapshot);
+    expect(controller.saving()).toBe(false);
+    expect(controller.error()).toBe(false);
+
+    // 2. Vice versa: Ladder save starts first, newer Model Override save completes first, delayed ladder resolves late
+    const delayedLadder = controller.ladder!.save({
+      expectedRevision: "rev-1",
+      routes: ladderSettings.saved,
+    });
+    const newerOverride = controller.save({ provider: "openai", model: "gpt-x" });
+    overrideResolvers[1]!(Response.json(rev2OverrideSnapshot));
+    await newerOverride;
+    expect(controller.snapshot()).toEqual(rev2OverrideSnapshot);
+
+    ladderResolvers[1]!(Response.json(rev1LadderSnapshot));
+    const staleLadderResult = await delayedLadder;
+    expect(controller.snapshot()).toEqual(rev2OverrideSnapshot);
+    expect(controller.saving()).toBe(false);
+    expect(controller.error()).toBe(false);
+
+    // Forwarding the superseded ladder result to applySnapshot (as AiSettingsPanel onSaved does) must not revert either
+    controller.applySnapshot!(staleLadderResult);
+    expect(controller.snapshot()).toEqual(rev2OverrideSnapshot);
+
+    // 3. Delayed Model Override reset failing after a newer applySnapshot must not overwrite snapshot or set error
+    const delayedReset = controller.reset();
+    expect(controller.saving()).toBe(true);
+    controller.applySnapshot!(rev1LadderSnapshot);
+    expect(controller.snapshot()).toEqual(rev1LadderSnapshot);
+
+    overrideResolvers[2]!(new Response("boom", { status: 500 }));
+    await delayedReset;
+    expect(controller.snapshot()).toEqual(rev1LadderSnapshot);
+    expect(controller.saving()).toBe(false);
+    expect(controller.error()).toBe(false);
+  });
+
   it("aborts stale discovery calls on target change and on Solid disposal", async () => {
     const signals: Array<AbortSignal | undefined> = [];
     let endpoint = "/api/ai/v1";
