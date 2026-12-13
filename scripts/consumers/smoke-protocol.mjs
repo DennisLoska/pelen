@@ -21,11 +21,36 @@ export function chatRequestInit() {
   };
 }
 
-/** Asserts a chat SSE response carries the smoke text and never the canary key. */
+/** Asserts a chat SSE response completes with the smoke text and never leaks the canary key. */
 export async function assertChatResponse(response, label) {
   const body = await response.text();
-  if (response.status !== 200 || !body.includes(`"text":"${SMOKE_TEXT}"`)) {
-    throw new Error(`${label}: chat SSE round-trip failed (status ${response.status})`);
-  }
+  const failure = `${label}: chat SSE round-trip failed`;
   if (body.includes(CANARY_KEY)) throw new Error(`${label}: canary key leaked into a chat response`);
+  if (response.status !== 200) throw new Error(`${failure} (status ${response.status})`);
+
+  const contentType = response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
+  if (contentType !== "text/event-stream") throw new Error(`${failure} (expected text/event-stream content-type)`);
+
+  let deltaText = "";
+  let done = false;
+  for (const frame of body.replaceAll("\r\n", "\n").split("\n\n")) {
+    const data = frame.split("\n")
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice(5).replace(/^ /, ""))
+      .join("\n");
+    if (!data) continue;
+
+    let event;
+    try {
+      event = JSON.parse(data);
+    } catch {
+      throw new Error(`${failure} (invalid SSE data)`);
+    }
+    if (event?.type === "error") throw new Error(`${failure} (error event)`);
+    if (event?.type === "delta" && typeof event.text === "string") deltaText += event.text;
+    if (event?.type === "done") done = true;
+  }
+
+  if (deltaText !== SMOKE_TEXT) throw new Error(`${failure} (unexpected delta text)`);
+  if (!done) throw new Error(`${failure} (missing done event)`);
 }

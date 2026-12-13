@@ -19,13 +19,83 @@ import {
   verifyDenoConsumer,
   withDeadline,
 } from "../../scripts/lib/runtime-consumers.mjs";
-import { CONSUMER_STOP_PACKAGES as COPIED_STOP_PACKAGES } from "../../scripts/consumers/smoke-protocol.mjs";
+import {
+  assertChatResponse,
+  CONSUMER_STOP_PACKAGES as COPIED_STOP_PACKAGES,
+  SMOKE_TEXT,
+} from "../../scripts/consumers/smoke-protocol.mjs";
+
+const EXPECTED_CANARY_KEY = "sk-test-canary-runtime-smoke";
 
 const listenerCount = (events: EventEmitter) =>
   events.listenerCount("unhandledRejection") + events.listenerCount("uncaughtException");
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe("assertChatResponse", () => {
+  const delta = `data: ${JSON.stringify({ type: "delta", text: SMOKE_TEXT })}\n\n`;
+  const done = 'data: {"type":"done","finishReason":"stop"}\n\n';
+  const error = 'data: {"type":"error","code":"internal","message":"failed"}\n\n';
+  const eventStream = (body: string) => new Response(body, {
+    headers: { "content-type": "text/event-stream" },
+  });
+
+  it("accepts a delta followed by done", async () => {
+    await expect(assertChatResponse(eventStream(delta + done), "test")).resolves.toBeUndefined();
+  });
+
+  it("joins delta text across CRLF frames and accepts a case-insensitive content type", async () => {
+    const body = [
+      'data: {"type":"delta",',
+      `data: "text":${JSON.stringify(SMOKE_TEXT.slice(0, 5))}}`,
+      "",
+      `data:${JSON.stringify({ type: "delta", text: SMOKE_TEXT.slice(5) })}`,
+      "",
+    ].join("\r\n") + "\r\n" + done.replaceAll("\n", "\r\n");
+    const response = new Response(body, { headers: { "content-type": "Text/Event-Stream; charset=utf-8" } });
+
+    await expect(assertChatResponse(response, "test")).resolves.toBeUndefined();
+  });
+
+  it("rejects a response with a non-200 status", async () => {
+    const response = new Response(delta + done, { status: 201, headers: { "content-type": "text/event-stream" } });
+
+    await expect(assertChatResponse(response, "test")).rejects.toThrow(/status 201/);
+  });
+
+  it("rejects a JSON response containing the smoke text", async () => {
+    const response = new Response(JSON.stringify({ text: SMOKE_TEXT }), {
+      headers: { "content-type": "application/json" },
+    });
+
+    await expect(assertChatResponse(response, "test")).rejects.toThrow(/content-type/);
+  });
+
+  it.each([
+    { suffix: "without done", body: delta + error },
+    { suffix: "before done", body: delta + error + done },
+    { suffix: "after done", body: delta + done + error },
+  ])("rejects an error event $suffix", async ({ body }) => {
+    await expect(assertChatResponse(eventStream(body), "test")).rejects.toThrow(/error event/);
+  });
+
+  it("rejects a stream missing done", async () => {
+    await expect(assertChatResponse(eventStream(delta), "test")).rejects.toThrow(/missing done/);
+  });
+
+  it("rejects smoke text outside delta events", async () => {
+    const body = `: ${JSON.stringify({ text: SMOKE_TEXT })}\n\n${done}`;
+
+    await expect(assertChatResponse(eventStream(body), "test")).rejects.toThrow(/delta text/);
+  });
+
+  it("rejects a canary key in an SSE comment", async () => {
+    const body = `${delta}${done}: ${EXPECTED_CANARY_KEY}\n\n`;
+
+    await expect(assertChatResponse(eventStream(body), "test")).rejects.toThrow(/canary key leaked/);
+  });
 });
 
 describe("withDeadline", () => {
@@ -234,7 +304,7 @@ describe("verifyDenoConsumer", () => {
         DENO_CONSUMER_TIMEOUT_MS,
       ]);
       // The canary key is set for every run, so only --deny-env can hide it in explicit-env mode.
-      for (const { env } of calls.slice(1)) expect(env?.OPENAI_API_KEY).toBe("sk-test-canary-runtime-smoke");
+      for (const { env } of calls.slice(1)) expect(env?.OPENAI_API_KEY).toBe(EXPECTED_CANARY_KEY);
     } finally {
       await rm(consumerDir, { recursive: true, force: true });
     }
