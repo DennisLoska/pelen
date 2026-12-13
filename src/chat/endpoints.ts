@@ -24,6 +24,17 @@ export interface ChatEndpoints {
 }
 
 /**
+ * AI Settings Ladder Endpoint Helpers: concrete Pelen Server paths for Ladder Override writes and
+ * Eligible Model discovery.
+ */
+export interface AiSettingsLadderEndpoints {
+  /** Ladder Override endpoint, e.g. `"/api/ai/settings/ladder"`. */
+  readonly ladder: string;
+  /** Eligible Model discovery endpoint, e.g. `"/api/ai/settings/ladder/models"`. */
+  readonly models: string;
+}
+
+/**
  * Derives the chat Endpoint Helpers from an API Base (the client-side mount
  * point of a Pelen Server).
  *
@@ -44,5 +55,42 @@ export function chatEndpoints(apiBase?: string): ChatEndpoints {
     chat: joinApiBase(apiBase, "/chat"),
     sessions: joinApiBase(apiBase, "/chat/sessions"),
     aiSettings: joinApiBase(apiBase, "/ai/settings"),
+  };
+}
+
+/**
+ * Derives the Ladder Override and Eligible Model discovery endpoints from an AI Settings endpoint
+ * URL or path.
+ *
+ * @param settingsEndpoint - Non-empty AI Settings endpoint path or absolute URL; trailing slashes
+ *   are ignored.
+ * @returns The Ladder Override and model discovery endpoint URLs.
+ * @remarks Throws a `TypeError` when `settingsEndpoint` is empty, whitespace-only, or contains `?`
+ *   or `#`.
+ * @example
+ * ```ts
+ * import { aiSettingsLadderEndpoints, chatEndpoints } from "@pelen/kit/chat";
+ *
+ * const { aiSettings } = chatEndpoints("/api");
+ * const { ladder, models } = aiSettingsLadderEndpoints(aiSettings);
+ * // ladder: "/api/ai/settings/ladder"
+ * // models: "/api/ai/settings/ladder/models"
+ * ```
+ */
+export function aiSettingsLadderEndpoints(settingsEndpoint: string): AiSettingsLadderEndpoints {
+  if (settingsEndpoint.trim() === "") {
+    throw new TypeError(
+      `settingsEndpoint must not be empty or whitespace-only (received ${JSON.stringify(settingsEndpoint)}).`,
+    );
+  }
+  if (settingsEndpoint.includes("?") || settingsEndpoint.includes("#")) {
+    throw new TypeError(
+      `settingsEndpoint must not contain "?" or "#" (received ${JSON.stringify(settingsEndpoint)}).`,
+    );
+  }
+  const base = settingsEndpoint.replace(/\/+$/, "");
+  return {
+    ladder: `${base}/ladder`,
+    models: `${base}/ladder/models`,
   };
 }

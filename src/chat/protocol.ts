@@ -465,10 +465,96 @@ export interface AiProviderStatus {
 }
 
 /**
+ * Origin of an {@link AiProviderModelOption} shown in Ladder editing UIs.
+ *
+ * @remarks
+ * `"live"`: fetched from live provider discovery. `"stale"`: served from a cached discovery result
+ * after a refresh failed. `"catalog"`: taken from the deployment Catalog. `"saved"`: preserved from
+ * the principal's saved Route Ladder even when discovery did not return it.
+ */
+export type AiProviderModelSource = "live" | "stale" | "catalog" | "saved";
+
+/**
+ * Non-fatal discovery issue encountered while loading Eligible Models for a provider.
+ *
+ * @remarks
+ * `"unconfigured"`: the provider has no credentials. `"unsupported"`: the provider does not expose
+ * live model listing. `"unauthorized"`, `"rate_limited"`, `"timeout"` and `"unavailable"`:
+ * sanitized transport or upstream errors from the discovery request.
+ */
+export type AiProviderModelDiscoveryIssue =
+  | "unconfigured"
+  | "unsupported"
+  | "unauthorized"
+  | "rate_limited"
+  | "timeout"
+  | "unavailable";
+
+/**
+ * Editable Route Ladder state included in an {@link AiSettingsSnapshot} when Ladder editing is enabled.
+ */
+export interface AiLadderState {
+  /** Opaque revision token passed back as `expectedRevision` for optimistic concurrency control. */
+  revision: string;
+  /** Deployment-configured Route Ladder used when no Ladder Override is active. */
+  deployment: readonly AiModelOverride[];
+  /** Saved principal Ladder Override, or `null` when routing uses the deployment Ladder. */
+  saved: readonly AiModelOverride[] | null;
+  /** Whether the saved Ladder Override is no longer valid against the current deployment policy. */
+  invalid: boolean;
+}
+
+/**
+ * Request payload for saving or clearing a principal Ladder Override.
+ */
+export interface AiLadderWrite {
+  /** Revision token from the last {@link AiLadderState} read, used to reject stale writes. */
+  expectedRevision: string;
+  /** Ordered Route Ladder to save, or `null` to reset back to the deployment Ladder. */
+  routes: readonly AiModelOverride[] | null;
+}
+
+/**
+ * Eligible Model entry returned by provider model discovery for Ladder editing UIs.
+ */
+export interface AiProviderModelOption extends AiCatalogModel {
+  /** Origin of this model entry. */
+  source: AiProviderModelSource;
+}
+
+/**
+ * Eligible Model list and discovery metadata for a single configured provider.
+ */
+export interface AiProviderModels {
+  /** Provider ID the model list belongs to. */
+  provider: string;
+  /** Eligible Models available for selection on this provider. */
+  models: readonly AiProviderModelOption[];
+  /** Discovery issues encountered while building `models`, empty when live discovery succeeded. */
+  issues: readonly AiProviderModelDiscoveryIssue[];
+  /** ISO 8601 timestamp of the latest discovery attempt, or `null` when never checked. */
+  checkedAt: string | null;
+}
+
+/**
+ * Client for editing the Route Ladder and querying Eligible Models per provider.
+ */
+export interface AiLadderClient {
+  /** Saves or clears the Ladder Override and resolves to the updated {@link AiSettingsSnapshot}. */
+  save(input: AiLadderWrite, signal?: AbortSignal): Promise<AiSettingsSnapshot>;
+  /** Loads Eligible Models for `provider`; `signal` cancels the request. */
+  models(provider: string, signal?: AbortSignal): Promise<AiProviderModels>;
+  /** Refreshes live model discovery for `provider` and resolves to the updated {@link AiProviderModels}. */
+  refreshModels(provider: string, signal?: AbortSignal): Promise<AiProviderModels>;
+}
+
+/**
  * AI Settings Snapshot: the serializable state that AI Settings UIs render.
  *
  * @remarks
- * Built on the server from the Router status and catalog; it never contains credentials.
+ * Built on the server from the Router status and catalog; it never contains credentials. When the
+ * server enables Ladder editing, `ladderSettings` exposes the deployment and saved Route Ladder
+ * state.
  */
 export interface AiSettingsSnapshot {
   /** Whether routing follows a Model Override or the default Ladder. */
@@ -487,6 +573,8 @@ export interface AiSettingsSnapshot {
   catalog: AiCatalogModel[];
   /** Curated Quick Picks. */
   quickPicks: AiQuickPick[];
+  /** Optional Route Ladder state when the server exposes Ladder editing. */
+  ladderSettings?: AiLadderState;
   /** ISO 8601 time the snapshot was built. */
   updatedAt: string;
 }
@@ -497,7 +585,8 @@ export interface AiSettingsSnapshot {
  * @remarks
  * Implemented by `trpcAiSettingsClient` from `@pelen/kit/rpc`, or by your own code; accepted by
  * `createAiSettings` and `AiSettingsPanel` in `@pelen/kit/ui`. Each method resolves to a fresh
- * {@link AiSettingsSnapshot}.
+ * {@link AiSettingsSnapshot}. Clients that support Ladder editing also expose the optional
+ * `ladder` sub-client.
  */
 export interface AiSettingsClient {
   /** Loads the current snapshot; `signal` cancels the request. */
@@ -506,6 +595,8 @@ export interface AiSettingsClient {
   save(override: AiModelOverride | null, signal?: AbortSignal): Promise<AiSettingsSnapshot>;
   /** Clears the Model Override and resolves to the updated snapshot. */
   reset(signal?: AbortSignal): Promise<AiSettingsSnapshot>;
+  /** Optional {@link AiLadderClient} for editing the Route Ladder and listing Eligible Models. */
+  ladder?: AiLadderClient;
 }
 
 const CHAT_ERROR_CODE_SET: ReadonlySet<string> = new Set(CHAT_ERROR_CODES);
