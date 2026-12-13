@@ -1,0 +1,572 @@
+import { describe, expect, it } from "vitest";
+import { PelenError } from "../../../src/ai/errors.js";
+import type {
+  Router,
+  RouterStatus,
+  StatusOptions,
+} from "../../../src/ai/types.js";
+import type { AiModelOverride } from "../../../src/chat/protocol.js";
+import {
+  AiSettingsError,
+  createAiSettingsService,
+  type AiLadderStore,
+  type StoredAiLadder,
+} from "../../../src/chat/server/index.js";
+
+interface UserCtx {
+  userId: string;
+}
+
+interface FakeRoute {
+  provider: string;
+  model: string;
+}
+
+interface FakeCooldown {
+  key: string;
+  provider: string;
+  model: string;
+  until: number;
+  reason: "rate_limited";
+}
+
+interface FakeLadderState {
+  deployment: FakeRoute[];
+  allow: Record<string, string[]>;
+  catalog: Record<string, string[]>;
+  live: Record<string, string[]>;
+  discoveryDown: boolean;
+  cooldowns: Record<string, FakeCooldown[]>;
+  discoveryCalls: Array<{ provider: string; options?: { refresh?: boolean; signal?: AbortSignal } }>;
+}
+
+const fixedNow = () => new Date("2025-02-03T04:05:06.000Z");
+const fixedCheckedAt = "2025-02-03T04:05:06.000Z";
+const alice: UserCtx = { userId: "alice" };
+const bob: UserCtx = { userId: "bob" };
+
+function cloneRoutes(routes: readonly FakeRoute[] | null): FakeRoute[] | null {
+  return routes === null ? null : routes.map((route) => ({ ...route }));
+}
+
+/**
+ * Minimal revision-guarded store used by the service tests so their red failures point at the
+ * missing `service.ladder` surface rather than at the also-missing `memoryLadderStore` export.
+ */
+function createTestLadderStore(): AiLadderStore<UserCtx> {
+  const states = new Map<string, StoredAiLadder>();
+  const read = ({ userId }: UserCtx): StoredAiLadder => {
+    const state = states.get(userId);
+    return state === undefined
+      ? { revision: "0", routes: null }
+      : { revision: state.revision, routes: cloneRoutes(state.routes) };
+  };
+  return {
+    read: async (ctx) => read(ctx),
+    compareAndSet: async (ctx, input) => {
+      const { revision } = read(ctx);
+      if (input.expectedRevision !== revision) {
+        return { ok: false };
+      }
+      states.set(ctx.userId, {
+        revision: String(Number(revision) + 1),
+        routes: cloneRoutes(input.routes),
+      });
+      return { ok: true, value: read(ctx) };
+    },
+  };
+}
+
+function matchesPattern(pattern: string, model: string): boolean {
+  if (pattern.endsWith("*")) {
+    return model.startsWith(pattern.slice(0, -1));
+  }
+  return pattern === model;
+}
+
+function makeState(patch: Partial<FakeLadderState> = {}): FakeLadderState {
+  return {
+    deployment: [
+      { provider: "alpha", model: "alpha-default" },
+      { provider: "beta", model: "beta-default" },
+    ],
+    allow: { alpha: ["alpha-*"], beta: ["beta-*"] },
+    catalog: { alpha: ["alpha-default"], beta: ["beta-default"] },
+    live: { alpha: ["alpha-default", "alpha-live"], beta: ["beta-default"] },
+    discoveryDown: false,
+    cooldowns: {},
+    discoveryCalls: [],
+    ...patch,
+  };
+}
+
+function makeLadderRouter(state: FakeLadderState): Router {
+  const defaults = new Map<string, string>();
+  for (const route of state.deployment) {
+    if (!defaults.has(route.provider)) {
+      defaults.set(route.provider, route.model);
+    }
+  }
+
+  const status = async (options?: StatusOptions): Promise<RouterStatus> => {
+    const requested = options?.ladder;
+    const routeModel = new Map<string, string>();
+    for (const route of requested ?? []) {
+      routeModel.set(route.provider, route.model);
+    }
+    return {
+      providers: [...defaults.entries()].map(([provider, defaultModel]) => ({
+        provider,
+        configured: true,
+        defaultModel,
+        cooldowns: (state.cooldowns[provider] ?? []).filter(
+          (cooldown) => cooldown.model === (routeModel.get(provider) ?? defaultModel),
+        ),
+        health: "ready" as const,
+      })),
+      ladder:
+        requested !== undefined
+          ? requested.map((route) => route.provider)
+          : state.deployment.map((route) => route.provider),
+    };
+  };
+
+  const ladderSettings = {
+    validateLadder(ladder: readonly FakeRoute[]): void {
+      if (ladder.length === 0) {
+        throw new PelenError("invalid_request");
+      }
+      const deploymentProviders = new Set(state.deployment.map((route) => route.provider));
+      const seen = new Set<string>();
+      for (const route of ladder) {
+        if (seen.has(route.provider)) {
+          throw new PelenError("invalid_request");
+        }
+        seen.add(route.provider);
+        if (!deploymentProviders.has(route.provider)) {
+          throw new PelenError("invalid_request");
+        }
+        const patterns = state.allow[route.provider] ?? [];
+        if (!patterns.some((pattern) => matchesPattern(pattern, route.model))) {
+          throw new PelenError("invalid_request");
+        }
+      }
+    },
+
+    async listProviderModels(
+      provider: string,
+      options?: { refresh?: boolean; signal?: AbortSignal },
+    ) {
+      state.discoveryCalls.push({ provider, ...(options !== undefined ? { options } : {}) });
+      if (!state.deployment.some((route) => route.provider === provider)) {
+        throw new Error(`Provider is outside the deployment Ladder: ${provider}`);
+      }
+      if (state.discoveryDown) {
+        throw new Error("Discovery is unavailable sk-DISCOVERY-SECRET");
+      }
+      return {
+        provider,
+        models: (state.live[provider] ?? []).map((id) => ({
+          provider,
+          id,
+          allowed: true,
+          source: "live" as const,
+        })),
+        issues: [],
+        checkedAt: fixedCheckedAt,
+      };
+    },
+  };
+
+  return {
+    status,
+    listModels: async () => ({
+      models: Object.entries(state.catalog).flatMap(([provider, ids]) =>
+        ids.map((id) => ({ provider, id, allowed: true })),
+      ),
+    }),
+    complete: async () => {
+      throw new Error("unused");
+    },
+    stream: () => {
+      throw new Error("unused");
+    },
+    completeObject: async () => {
+      throw new Error("unused");
+    },
+    ladderSettings,
+  } as unknown as Router;
+}
+
+function makeService(
+  state: FakeLadderState,
+  ladderStore: AiLadderStore<UserCtx> = createTestLadderStore(),
+) {
+  const router = makeLadderRouter(state);
+  const overrides = new Map<string, AiModelOverride>();
+  const service = createAiSettingsService<UserCtx>({
+    router,
+    getOverride: (ctx) => overrides.get(ctx.userId) ?? null,
+    setOverride: (ctx, override) => {
+      if (override === null) {
+        overrides.delete(ctx.userId);
+      } else {
+        overrides.set(ctx.userId, override);
+      }
+    },
+    ladderStore,
+    now: fixedNow,
+  });
+  return { service, router, overrides };
+}
+
+describe("createAiSettingsService ladder configuration", () => {
+  it("throws TypeError when a ladderStore is given for a Router without ladder settings", () => {
+    const bareRouter: Router = {
+      status: async () => ({ providers: [] }),
+      listModels: async () => ({ models: [] }),
+      complete: async () => {
+        throw new Error("unused");
+      },
+      stream: () => {
+        throw new Error("unused");
+      },
+      completeObject: async () => {
+        throw new Error("unused");
+      },
+    };
+
+    expect(() =>
+      createAiSettingsService({
+        router: bareRouter,
+        ladderStore: createTestLadderStore(),
+      }),
+    ).toThrow(TypeError);
+  });
+
+  it("exposes the initial deployment Ladder in the snapshot", async () => {
+    const { service } = makeService(makeState());
+
+    expect(service.ladder).toBeDefined();
+    const snapshot = await service.get(alice);
+
+    expect(snapshot.ladderSettings).toEqual({
+      revision: "0",
+      deployment: [
+        { provider: "alpha", model: "alpha-default" },
+        { provider: "beta", model: "beta-default" },
+      ],
+      saved: null,
+      invalid: false,
+    });
+    expect(snapshot.ladder).toEqual(["alpha", "beta"]);
+    expect(snapshot.effective).toEqual({ provider: "alpha", model: "alpha-default" });
+  });
+});
+
+describe("AiSettingsService.ladder.save", () => {
+  it("saves a live-only discovered model and reports it as the effective route", async () => {
+    const state = makeState();
+    const { service } = makeService(state);
+
+    const snapshot = await service.ladder!.save(alice, {
+      expectedRevision: "0",
+      routes: [{ provider: "alpha", model: "alpha-live" }],
+    });
+
+    // `router.listModels()` never listed alpha-live; discovery did.
+    expect(state.catalog.alpha).not.toContain("alpha-live");
+    expect(snapshot.ladderSettings).toMatchObject({
+      saved: [{ provider: "alpha", model: "alpha-live" }],
+      invalid: false,
+    });
+    expect(snapshot.ladderSettings?.revision).not.toBe("0");
+    expect(snapshot.ladder).toEqual(["alpha"]);
+    expect(snapshot.effective).toEqual({ provider: "alpha", model: "alpha-live" });
+  });
+
+  it("reorders unchanged saved pairs while provider discovery is unavailable", async () => {
+    const state = makeState();
+    const { service } = makeService(state);
+
+    const first = await service.ladder!.save(alice, {
+      expectedRevision: "0",
+      routes: [
+        { provider: "alpha", model: "alpha-live" },
+        { provider: "beta", model: "beta-default" },
+      ],
+    });
+    const revision = first.ladderSettings!.revision;
+    state.discoveryDown = true;
+    state.discoveryCalls.length = 0;
+
+    const reordered = await service.ladder!.save(alice, {
+      expectedRevision: revision,
+      routes: [
+        { provider: "beta", model: "beta-default" },
+        { provider: "alpha", model: "alpha-live" },
+      ],
+    });
+
+    expect(reordered.ladderSettings?.invalid).toBe(false);
+    expect(reordered.ladderSettings?.saved).toEqual([
+      { provider: "beta", model: "beta-default" },
+      { provider: "alpha", model: "alpha-live" },
+    ]);
+    expect(reordered.effective).toEqual({ provider: "beta", model: "beta-default" });
+    expect(state.discoveryCalls).toEqual([]);
+  });
+
+  it("rejects a newly selected model without eligibility evidence and leaves storage untouched", async () => {
+    const state = makeState();
+    const { service } = makeService(state);
+
+    await expect(
+      service.ladder!.save(alice, {
+        expectedRevision: "0",
+        routes: [{ provider: "alpha", model: "alpha-unknown" }],
+      }),
+    ).rejects.toMatchObject({
+      name: "AiSettingsError",
+      code: "invalid_request",
+      status: 400,
+    });
+
+    const after = await service.get(alice);
+    expect(after.ladderSettings).toMatchObject({ revision: "0", saved: null });
+  });
+
+  it("rejects a stale revision with a conflict and does not mutate storage", async () => {
+    const state = makeState();
+    const { service } = makeService(state);
+
+    const first = await service.ladder!.save(alice, {
+      expectedRevision: "0",
+      routes: [{ provider: "alpha", model: "alpha-default" }],
+    });
+    const revision = first.ladderSettings!.revision;
+    expect(revision).not.toBe("0");
+
+    await expect(
+      service.ladder!.save(alice, {
+        expectedRevision: "0",
+        routes: [{ provider: "alpha", model: "alpha-live" }],
+      }),
+    ).rejects.toMatchObject({
+      name: "AiSettingsError",
+      code: "conflict",
+      status: 409,
+    });
+    expect(state.discoveryCalls).toEqual([]);
+
+    const after = await service.get(alice);
+    expect(after.ladderSettings).toMatchObject({
+      revision,
+      saved: [{ provider: "alpha", model: "alpha-default" }],
+    });
+  });
+
+  it("maps store failures to a sanitized unavailable error", async () => {
+    const raw = new Error("ladder database down sk-STORE-SECRET");
+    const failingStore: AiLadderStore<UserCtx> = {
+      read: async () => ({ revision: "0", routes: null }),
+      compareAndSet: async () => {
+        throw raw;
+      },
+    };
+    const { service } = makeService(makeState(), failingStore);
+
+    const error = await service
+      .ladder!.save(alice, {
+        expectedRevision: "0",
+        routes: [{ provider: "alpha", model: "alpha-default" }],
+      })
+      .catch((err: unknown) => err);
+
+    expect(error).toBeInstanceOf(AiSettingsError);
+    expect(error).toMatchObject({ code: "unavailable", status: 503 });
+    expect((error as Error).cause).toBe(raw);
+    expect(String((error as Error).message)).not.toContain("sk-STORE-SECRET");
+    expect(String((error as Error).message)).not.toContain("ladder database down");
+  });
+});
+
+describe("AiSettingsService ladder policy drift", () => {
+  it("keeps an invalid saved Ladder visible, routes on deployment defaults, and accepts repair or reset", async () => {
+    const state = makeState();
+    const { service } = makeService(state);
+
+    const saved = await service.ladder!.save(alice, {
+      expectedRevision: "0",
+      routes: [
+        { provider: "beta", model: "beta-default" },
+        { provider: "alpha", model: "alpha-default" },
+      ],
+    });
+    const savedRoutes = saved.ladderSettings!.saved;
+    const revision = saved.ladderSettings!.revision;
+
+    // Deployment policy changes: beta leaves the Ladder and alpha drives it.
+    state.deployment = [{ provider: "alpha", model: "alpha-default" }];
+    state.allow = { alpha: ["alpha-*"] };
+    state.catalog = { alpha: ["alpha-default"] };
+
+    const drifted = await service.get(alice);
+    expect(drifted.ladderSettings).toMatchObject({
+      revision,
+      saved: savedRoutes,
+      invalid: true,
+    });
+    expect(drifted.ladder).toEqual(["alpha"]);
+    expect(drifted.effective).toEqual({ provider: "alpha", model: "alpha-default" });
+    await expect(service.ladder!.resolveRouting(alice)).resolves.toEqual({});
+
+    const repaired = await service.ladder!.save(alice, {
+      expectedRevision: revision,
+      routes: [{ provider: "alpha", model: "alpha-default" }],
+    });
+    expect(repaired.ladderSettings).toMatchObject({
+      saved: [{ provider: "alpha", model: "alpha-default" }],
+      invalid: false,
+    });
+    await expect(service.ladder!.resolveRouting(alice)).resolves.toEqual({
+      ladder: [{ provider: "alpha", model: "alpha-default" }],
+    });
+
+    const reset = await service.ladder!.save(alice, {
+      expectedRevision: repaired.ladderSettings!.revision,
+      routes: null,
+    });
+    expect(reset.ladderSettings).toMatchObject({ saved: null, invalid: false });
+    expect(reset.ladder).toEqual(["alpha"]);
+    expect(reset.effective).toEqual({ provider: "alpha", model: "alpha-default" });
+  });
+});
+
+describe("AiSettingsService ladder snapshot routing", () => {
+  it("advances the effective route past a cooled-down saved live-only route", async () => {
+    const state = makeState();
+    const { service } = makeService(state);
+
+    await service.ladder!.save(alice, {
+      expectedRevision: "0",
+      routes: [
+        { provider: "alpha", model: "alpha-live" },
+        { provider: "beta", model: "beta-default" },
+      ],
+    });
+    state.cooldowns.alpha = [
+      {
+        key: "alpha/alpha-live",
+        provider: "alpha",
+        model: "alpha-live",
+        until: Date.parse("2025-02-03T05:00:00.000Z"),
+        reason: "rate_limited",
+      },
+    ];
+
+    const snapshot = await service.get(alice);
+    expect(snapshot.ladder).toEqual(["alpha", "beta"]);
+    expect(snapshot.effective).toEqual({ provider: "beta", model: "beta-default" });
+  });
+});
+
+describe("AiSettingsService.ladder.models", () => {
+  it("returns sanitized Eligible Models for a deployment provider", async () => {
+    const { service } = makeService(makeState());
+
+    const models = await service.ladder!.models(alice, "alpha", {});
+    expect(models.provider).toBe("alpha");
+    expect(models.issues).toEqual([]);
+    expect(models.checkedAt).toBe(fixedCheckedAt);
+    expect(models.models.map((entry) => entry.model)).toEqual(["alpha-default", "alpha-live"]);
+    expect(models.models.every((entry) => entry.source === "live")).toBe(true);
+    expect(JSON.stringify(models)).not.toContain("sk-");
+  });
+
+  it("rejects providers outside the deployment Ladder", async () => {
+    const { service } = makeService(makeState());
+
+    for (const provider of ["zeta", "  "]) {
+      await expect(service.ladder!.models(alice, provider, {})).rejects.toMatchObject({
+        name: "AiSettingsError",
+        code: "invalid_request",
+        status: 400,
+      });
+    }
+  });
+
+  it("passes refresh through to provider discovery", async () => {
+    const state = makeState();
+    const { service } = makeService(state);
+
+    await service.ladder!.models(alice, "alpha", { refresh: true });
+    expect(state.discoveryCalls).toHaveLength(1);
+    expect(state.discoveryCalls[0]?.options?.refresh).toBe(true);
+  });
+
+  it("appends the principal's saved model with source \"saved\" when discovery omits it", async () => {
+    const state = makeState();
+    const { service } = makeService(state);
+    await service.ladder!.save(alice, {
+      expectedRevision: "0",
+      routes: [{ provider: "alpha", model: "alpha-live" }],
+    });
+
+    state.live.alpha = ["alpha-default"];
+
+    const models = await service.ladder!.models(alice, "alpha", {});
+    const liveOnly = models.models.filter((entry) => entry.model === "alpha-live");
+    expect(liveOnly).toEqual([
+      expect.objectContaining({ provider: "alpha", model: "alpha-live", source: "saved" }),
+    ]);
+    expect(models.models).toContainEqual(
+      expect.objectContaining({ model: "alpha-default", source: "live" }),
+    );
+  });
+});
+
+describe("AiSettingsService.ladder.resolveRouting", () => {
+  it("returns no override for a principal without a saved Ladder", async () => {
+    const { service } = makeService(makeState());
+    await expect(service.ladder!.resolveRouting(alice)).resolves.toEqual({});
+  });
+
+  it("returns the saved Ladder when it is valid", async () => {
+    const { service } = makeService(makeState());
+    await service.ladder!.save(alice, {
+      expectedRevision: "0",
+      routes: [{ provider: "beta", model: "beta-default" }],
+    });
+
+    const routing = await service.ladder!.resolveRouting(alice);
+    expect(routing).toEqual({ ladder: [{ provider: "beta", model: "beta-default" }] });
+    expect(routing.override).toBeUndefined();
+    await expect(service.ladder!.resolveRouting(bob)).resolves.toEqual({});
+  });
+
+  it("lets a Model Override win over a saved Ladder", async () => {
+    const { service } = makeService(makeState());
+    await service.ladder!.save(alice, {
+      expectedRevision: "0",
+      routes: [{ provider: "beta", model: "beta-default" }],
+    });
+    await service.setOverride(alice, { provider: "alpha", model: "alpha-default" });
+
+    await expect(service.ladder!.resolveRouting(alice)).resolves.toEqual({
+      override: { provider: "alpha", model: "alpha-default" },
+    });
+  });
+
+  it("propagates ladder store read failures", async () => {
+    const failingStore: AiLadderStore<UserCtx> = {
+      read: async () => {
+        throw new Error("ladder store read down sk-READ-SECRET");
+      },
+      compareAndSet: async () => ({ ok: false }),
+    };
+    const { service } = makeService(makeState(), failingStore);
+
+    await expect(service.ladder!.resolveRouting(alice)).rejects.toThrow("sk-READ-SECRET");
+  });
+});

@@ -3,6 +3,7 @@ import type {
   FinishReason,
   Message,
   Route,
+  RouteLadder,
   Router,
   ToolCall,
   ToolDefinition,
@@ -38,6 +39,8 @@ export interface RouterStreamInput {
   tools: readonly ChatToolDefinition[];
   /** Pinned Route: when set, the request targets exactly this provider/model. */
   route?: Route;
+  /** Route Ladder used for automatic routing for this request. */
+  ladder?: RouteLadder;
   /** Aborts the model stream when it fires. */
   signal: AbortSignal;
   /** Called with each non-empty assistant text chunk as it streams. */
@@ -162,6 +165,7 @@ export const defaultRouterStreamAdapter: RouterStreamAdapter = async (input) => 
     ...(input.route !== undefined
       ? { provider: input.route.provider, model: input.route.model }
       : {}),
+    ...(input.ladder !== undefined ? { ladder: input.ladder } : {}),
   };
 
   const turn: ChatModelTurn = { text: "", reasoning: "", toolCalls: [], finish: "stop" };

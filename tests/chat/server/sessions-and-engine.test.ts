@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { createRouter, custom, memoryUsageLedger } from "../../../src/ai/index.js";
-import type { Catalog, Router, RouterStatus, Transport } from "../../../src/ai/types.js";
+import type { Catalog, CompletionRequest, Router, RouterStatus, Transport } from "../../../src/ai/types.js";
 import type {
   AiModelOverride,
   AiSettingsSnapshot,
   ChatEvent,
+  ChatRequest,
   ChatSessionSummary,
   MediaPart,
   UiMessage,
@@ -20,6 +21,7 @@ import {
   createChatSessionsHandler,
   memorySessionStore,
   storedToUiMessages,
+  type ChatEngine,
   type ChatSessionStore,
   type StoredChatMessage,
 } from "../../../src/chat/server/index.js";
@@ -1101,5 +1103,224 @@ describe("createAiSettingsService and buildAiSettingsSnapshot telemetry", () => 
     );
     expect(listModels).not.toHaveBeenCalled();
     expect(status).not.toHaveBeenCalled();
+  });
+});
+
+describe("createChatEngine resolveRouting", () => {
+  const alice: UserCtx = { userId: "alice" };
+  const ladder = [
+    { provider: "alpha", model: "alpha-live" },
+    { provider: "beta", model: "beta-default" },
+  ];
+
+  const echoTool = {
+    name: "echo",
+    description: "Echo the request.",
+    parameters: {},
+    execute: async () => ({ ok: true }),
+  };
+
+  function makeRecordingRouter(
+    requests: CompletionRequest[],
+    withToolRound = false,
+  ): Router {
+    return {
+      status: async () => ({ providers: [] }),
+      listModels: async () => ({ models: [] }),
+      complete: async () => {
+        throw new Error("unused");
+      },
+      completeObject: async () => {
+        throw new Error("unused");
+      },
+      stream(request: CompletionRequest) {
+        requests.push(request);
+        const round = requests.length;
+        const route = { provider: "mock", model: "mock-1" };
+        return (async function* () {
+          if (withToolRound && round === 1) {
+            yield { type: "tool-call" as const, toolCall: { id: "call-1", name: "echo", arguments: "{}" } };
+            yield { type: "finish" as const, route, reason: "tool_calls" as const };
+            return;
+          }
+          yield { type: "start" as const, route };
+          yield { type: "text-delta" as const, text: "done" };
+          yield { type: "finish" as const, route, reason: "stop" as const };
+        })();
+      },
+    };
+  }
+
+  function makeStore() {
+    return memorySessionStore<UserCtx>({ principal: (ctx) => ctx.userId });
+  }
+
+  async function collect(
+    engine: ChatEngine<UserCtx>,
+    ctx: UserCtx,
+    chatRequest: ChatRequest,
+  ): Promise<ChatEvent[]> {
+    const events: ChatEvent[] = [];
+    for await (const event of engine.streamTurn(ctx, chatRequest)) {
+      events.push(event);
+    }
+    return events;
+  }
+
+  it("resolves routing once per turn and forwards the same ladder to both tool rounds", async () => {
+    const requests: CompletionRequest[] = [];
+    const resolveRouting = vi.fn(async () => ({ ladder }));
+    const engine = createChatEngine<UserCtx>({
+      router: makeRecordingRouter(requests, true),
+      store: makeStore(),
+      tools: [echoTool],
+      resolveRouting,
+    });
+
+    const events = await collect(engine, alice, { message: { content: "hi" } });
+
+    expect(events.at(-1)).toMatchObject({ type: "done" });
+    expect(resolveRouting).toHaveBeenCalledTimes(1);
+    expect(resolveRouting).toHaveBeenCalledWith(alice);
+    expect(requests).toHaveLength(2);
+    expect(requests[0]?.ladder).toEqual(ladder);
+    expect(requests[1]?.ladder).toEqual(ladder);
+  });
+
+  it("prefers an explicit route over resolveRouting", async () => {
+    const requests: CompletionRequest[] = [];
+    const resolveRouting = vi.fn(async () => ({ ladder }));
+    const engine = createChatEngine<UserCtx>({
+      router: makeRecordingRouter(requests),
+      store: makeStore(),
+      route: () => ({ provider: "pinned", model: "pinned-1" }),
+      resolveRouting,
+    });
+
+    await collect(engine, alice, { message: { content: "hi" } });
+
+    expect(requests[0]).toMatchObject({ provider: "pinned", model: "pinned-1" });
+    expect(requests[0]?.ladder).toBeUndefined();
+    expect(resolveRouting).not.toHaveBeenCalled();
+  });
+
+  it("prefers an agent route over resolveRouting", async () => {
+    const requests: CompletionRequest[] = [];
+    const resolveRouting = vi.fn(async () => ({ ladder }));
+    const engine = createChatEngine<UserCtx>({
+      router: makeRecordingRouter(requests),
+      store: makeStore(),
+      agent: {
+        name: "routed",
+        systemPrompt: "You are routed.",
+        tools: [],
+        guardrails: { input: [], output: [], tool: [] },
+        route: () => ({ provider: "agent-route", model: "agent-model" }),
+      },
+      resolveRouting,
+    });
+
+    await collect(engine, alice, { message: { content: "hi" } });
+
+    expect(requests[0]).toMatchObject({ provider: "agent-route", model: "agent-model" });
+    expect(requests[0]?.ladder).toBeUndefined();
+    expect(resolveRouting).not.toHaveBeenCalled();
+  });
+
+  it("lets a resolveRouting override win over a resolveRouting ladder", async () => {
+    const requests: CompletionRequest[] = [];
+    const engine = createChatEngine<UserCtx>({
+      router: makeRecordingRouter(requests),
+      store: makeStore(),
+      resolveRouting: async () => ({
+        override: { provider: "pin", model: "pin-1" },
+        ladder,
+      }),
+    });
+
+    await collect(engine, alice, { message: { content: "hi" } });
+
+    expect(requests[0]).toMatchObject({ provider: "pin", model: "pin-1" });
+    expect(requests[0]?.ladder).toBeUndefined();
+  });
+
+  it("forwards a resolveRouting ladder without pinning a route", async () => {
+    const requests: CompletionRequest[] = [];
+    const engine = createChatEngine<UserCtx>({
+      router: makeRecordingRouter(requests),
+      store: makeStore(),
+      resolveRouting: async () => ({ ladder }),
+    });
+
+    await collect(engine, alice, { message: { content: "hi" } });
+
+    expect(requests[0]?.ladder).toEqual(ladder);
+    expect(requests[0]?.provider).toBeUndefined();
+    expect(requests[0]?.model).toBeUndefined();
+  });
+
+  it("falls back to the deployment default when resolveRouting returns nothing", async () => {
+    const requests: CompletionRequest[] = [];
+    const engine = createChatEngine<UserCtx>({
+      router: makeRecordingRouter(requests),
+      store: makeStore(),
+      resolveRouting: async () => ({}),
+    });
+
+    await collect(engine, alice, { message: { content: "hi" } });
+
+    expect(requests[0]?.ladder).toBeUndefined();
+    expect(requests[0]?.provider).toBeUndefined();
+    expect(requests[0]?.model).toBeUndefined();
+  });
+
+  it("reports resolveRouting failures as a sanitized error and releases the session lock", async () => {
+    const requests: CompletionRequest[] = [];
+    const raw = new Error("ladder read failed sk-ROUTE-SECRET");
+    const onError = vi.fn();
+    let fail = true;
+    const resolveRouting = vi.fn(async () => {
+      if (fail) {
+        fail = false;
+        throw raw;
+      }
+      return {};
+    });
+    const store = memorySessionStore<UserCtx>({
+      principal: (ctx) => ctx.userId,
+      idFactory: () => "resolve-fail-1",
+    });
+    const engine = createChatEngine<UserCtx>({
+      router: makeRecordingRouter(requests),
+      store,
+      onError,
+      resolveRouting,
+    });
+    const session = await store.create(alice);
+
+    const failure = await engine
+      .streamTurn(alice, { sessionId: session.id, message: { content: "first" } })
+      .next()
+      .then(
+        () => null,
+        (err: unknown) => err,
+      );
+
+    expect(failure).toBeInstanceOf(ChatEngineError);
+    expect(failure).toMatchObject({ code: "internal", status: 500 });
+    expect(String((failure as Error).message)).not.toContain("sk-ROUTE-SECRET");
+    expect(String((failure as Error).message)).toBe("Something went wrong. Please try again.");
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls[0]?.[0]).toBe(raw);
+    expect(onError.mock.calls[0]?.[1]).toEqual(alice);
+    expect(requests).toHaveLength(0);
+
+    // The failed turn released the session lock, so the next turn can proceed.
+    const events = await collect(engine, alice, {
+      sessionId: session.id,
+      message: { content: "second" },
+    });
+    expect(events.at(-1)).toMatchObject({ type: "done" });
+    expect(requests).toHaveLength(1);
   });
 });

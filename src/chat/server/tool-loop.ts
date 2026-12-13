@@ -5,7 +5,7 @@ import {
   type ToolGuardrail,
 } from "../../ai/agents/guardrails.js";
 import { isToolMediaResult } from "../../ai/tools/define-tool.js";
-import type { Route, Router } from "../../ai/types.js";
+import type { Route, RouteLadder, Router } from "../../ai/types.js";
 import type {
   ChatEvent,
   ChatFinishReason,
@@ -64,6 +64,11 @@ export interface RunToolLoopOptions<Ctx> {
    * @default undefined — the Router walks its configured Routes.
    */
   route?: Route;
+  /**
+   * Route Ladder used for automatic routing in every model turn.
+   * @default undefined — automatic routing uses the deployment Ladder.
+   */
+  ladder?: RouteLadder;
   /**
    * Maximum tool-execution rounds before stopping with `finishReason: "tool_limit"`; must be a
    * non-negative integer.
@@ -351,6 +356,7 @@ export async function runToolLoopInternal<Ctx>(
           ...(o.system !== undefined ? { system: o.system } : {}),
           tools,
           ...(o.route !== undefined ? { route: o.route } : {}),
+          ...(o.ladder !== undefined ? { ladder: o.ladder } : {}),
           signal: o.signal,
           onText: (chunk) => {
             if (chunk.length > 0) {

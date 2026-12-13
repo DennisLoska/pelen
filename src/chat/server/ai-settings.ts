@@ -4,6 +4,11 @@ import {
   AiSettingsError,
   buildAiSettingsSnapshot,
   createAiSettingsService,
+  hasOnlyFields,
+  isLadderId,
+  parseLadderWrite,
+  SERVICE_ERROR_MESSAGES,
+  type AiSettingsService,
   type BuildAiSettingsSnapshotOptions,
 } from "./ai-settings-service.js";
 
@@ -54,18 +59,48 @@ export interface CreateAiSettingsHandlerOptions<Ctx = undefined> {
   onError?: (err: unknown, ctx: Ctx) => void;
 }
 
-/** Fetch-standard AI Settings handler: answers `GET`, `PUT` and `DELETE` with JSON AI Settings Snapshots. */
+/**
+ * Handler options for serving a shared AI Settings Service.
+ *
+ * @typeParam Ctx - Request context returned by `authorize`.
+ */
+export interface CreateAiSettingsServiceHandlerOptions<Ctx = undefined> {
+  /** Service that manages Snapshots, Model Overrides and optional Ladder Overrides. */
+  service: AiSettingsService<Ctx>;
+  /**
+   * Resolves the request context. Return `null` to reject with 401.
+   * @default undefined — every request is authorized with an `undefined` context.
+   */
+  authorize?: (req: Request) => MaybePromise<Ctx | null>;
+  /** Receives original errors for server-side logging, including failures from the Ladder Store. */
+  onError?: (err: unknown, ctx: Ctx) => void;
+  /**
+   * Maximum size of a JSON request body, in bytes.
+   * @default 16_384
+   */
+  maxBodyBytes?: number;
+}
+
+/** Fetch-standard handler for AI Settings requests and JSON responses. */
 export type AiSettingsHandler = (req: Request) => Promise<Response>;
 
+/** Fetch-standard handlers for editing a Ladder Override and listing Eligible Models. */
+export interface AiSettingsLadderHandlers {
+  /** Handles `PUT` requests that replace or reset the Ladder Override. */
+  ladder: AiSettingsHandler;
+  /** Handles `GET` and `POST` requests that list or refresh Eligible Models. */
+  models: AiSettingsHandler;
+}
+
 const MAX_BODY_BYTES = 16_384;
-const ALLOWED_METHODS = "GET, PUT, DELETE";
 const TOO_LARGE = Symbol("too-large");
 
 const ERROR_MESSAGES = {
   methodNotAllowed: "Method not allowed.",
   unauthorized: "Unauthorized.",
   tooLarge: "Request body is too large.",
-  invalidRequest: "Invalid AI settings request.",
+  invalidRequest: SERVICE_ERROR_MESSAGES.invalidRequest,
+  notFound: "AI Settings Ladder editing is unavailable.",
   internal: "Something went wrong. Please try again.",
 } as const;
 
@@ -82,7 +117,7 @@ function jsonError(
   message: string,
   headers?: HeadersInit,
 ): Response {
-  return jsonResponse(status, { error: { code, message, retryable: false } }, headers);
+  return jsonResponse(status, { error: { code, message, retryable: code === "unavailable" } }, headers);
 }
 
 async function readBody(req: Request, maxBytes: number): Promise<string | typeof TOO_LARGE> {
@@ -135,19 +170,93 @@ async function readBody(req: Request, maxBytes: number): Promise<string | typeof
   return text + decoder.decode();
 }
 
+async function readJsonBody(req: Request, maxBytes: number, report: (err: unknown) => void): Promise<unknown> {
+  let raw: string | typeof TOO_LARGE;
+  try {
+    raw = await readBody(req, maxBytes);
+  } catch (error) {
+    report(error);
+    return jsonError(400, "bad_request", ERROR_MESSAGES.invalidRequest);
+  }
+  if (raw === TOO_LARGE) return jsonError(413, "bad_request", ERROR_MESSAGES.tooLarge);
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return jsonError(400, "bad_request", ERROR_MESSAGES.invalidRequest);
+  }
+}
+
+function settingsHandler<Ctx>(
+  opts: Pick<CreateAiSettingsServiceHandlerOptions<Ctx>, "authorize" | "onError">,
+  methods: readonly string[],
+  respond: (req: Request, ctx: Ctx, report: (err: unknown) => void) => Promise<Response>,
+): AiSettingsHandler {
+  const report = (err: unknown, ctx: Ctx): void => {
+    try {
+      const pending: unknown = opts.onError?.(err, ctx);
+      if (
+        pending !== null &&
+        (typeof pending === "object" || typeof pending === "function") &&
+        typeof (pending as PromiseLike<unknown>).then === "function"
+      ) {
+        void Promise.resolve(pending).catch(() => {});
+      }
+    } catch {
+      // Logging errors must never break the response.
+    }
+  };
+
+  return async (req) => {
+    if (!methods.includes(req.method)) {
+      return jsonError(405, "bad_request", ERROR_MESSAGES.methodNotAllowed, {
+        allow: methods.join(", "),
+      });
+    }
+
+    let ctx = undefined as Ctx;
+    try {
+      if (opts.authorize !== undefined) {
+        const authorized = await opts.authorize(req);
+        if (authorized === null) return jsonError(401, "unauthorized", ERROR_MESSAGES.unauthorized);
+        ctx = authorized;
+      }
+    } catch (error) {
+      report(error, ctx);
+      return jsonError(500, "internal", ERROR_MESSAGES.internal);
+    }
+
+    try {
+      return await respond(req, ctx, (error) => report(error, ctx));
+    } catch (error) {
+      if (error instanceof AiSettingsError) {
+        if (error.code === "unavailable") {
+          report(Object.hasOwn(error, "cause") ? error.cause : error, ctx);
+          return jsonError(503, "unavailable", SERVICE_ERROR_MESSAGES.unavailable);
+        }
+        if (error.code === "conflict") {
+          return jsonError(409, "bad_request", SERVICE_ERROR_MESSAGES.conflict);
+        }
+        return jsonError(error.status, "bad_request", error.message);
+      }
+      report(error, ctx);
+      return jsonError(500, "internal", ERROR_MESSAGES.internal);
+    }
+  };
+}
+
 /**
- * Creates a Fetch-standard AI Settings handler over caller-provided Model Override callbacks.
+ * Creates a Fetch-standard AI Settings handler over a service or Model Override callbacks.
  *
  * `GET` returns the current AI Settings Snapshot, `PUT` with an `{ provider, model }` JSON body
  * validates and saves a Model Override, and `DELETE` resets to the defaults; each responds with
  * the resulting snapshot.
  *
  * @typeParam Ctx - Request context returned by `authorize`.
- * @param opts - Router, authorization, override callbacks, Quick Picks, defaults and an optional `onError` callback.
+ * @param opts - Shared service or legacy Router and override callbacks, with HTTP options.
  * @returns An {@link AiSettingsHandler}.
  * @remarks Server-only. Never throws: failures become JSON `{ error }` responses (`405` with an
- * `allow` header, `401` when `authorize` returns `null`, `413` for bodies over 16 KiB, `400` for
- * invalid JSON or an {@link AiSettingsError}, `500` otherwise), all with `cache-control: no-store`.
+ * `allow` header, `401` when `authorize` returns `null`, `413` for oversized bodies, `400` for
+ * invalid input and `503` for Ladder Store failures), all with `cache-control: no-store`.
  * Internal failures are passed to `onError` before the sanitized response is returned.
  * @example
  * ```ts
@@ -171,103 +280,89 @@ async function readBody(req: Request, maxBytes: number): Promise<string | typeof
  */
 export function createAiSettingsHandler<Ctx = undefined>(
   opts: CreateAiSettingsHandlerOptions<Ctx>,
+): AiSettingsHandler;
+export function createAiSettingsHandler<Ctx = undefined>(
+  opts: CreateAiSettingsServiceHandlerOptions<Ctx>,
+): AiSettingsHandler;
+export function createAiSettingsHandler<Ctx = undefined>(
+  opts: CreateAiSettingsHandlerOptions<Ctx> | CreateAiSettingsServiceHandlerOptions<Ctx>,
 ): AiSettingsHandler {
-  const service = createAiSettingsService<Ctx>({
-    router: opts.router,
-    getOverride: opts.getOverride,
-    setOverride: opts.setOverride,
-    ...(opts.quickPicks !== undefined ? { quickPicks: opts.quickPicks } : {}),
-    ...(opts.defaults !== undefined ? { defaults: opts.defaults } : {}),
-    ...(opts.now !== undefined ? { now: opts.now } : {}),
+  const serviceBacked = "service" in opts;
+  const service = serviceBacked ? opts.service : createAiSettingsService<Ctx>(opts);
+  const maxBytes = (serviceBacked ? opts.maxBodyBytes : undefined) ?? MAX_BODY_BYTES;
+  return settingsHandler(opts, ["GET", "PUT", "DELETE"], async (req, ctx, report) => {
+    if (req.method !== "PUT") {
+      try {
+        const snapshot = req.method === "GET" ? await service.get(ctx) : await service.resetOverride(ctx);
+        return jsonResponse(200, snapshot);
+      } catch (error) {
+        if (serviceBacked) throw error;
+        report(error);
+        return jsonError(500, "internal", ERROR_MESSAGES.internal);
+      }
+    }
+
+    const body = await readJsonBody(req, maxBytes, report);
+    if (body instanceof Response) return body;
+    return jsonResponse(200, await service.setOverride(ctx, body as AiModelOverride));
   });
+}
 
-  const report = (err: unknown, ctx: Ctx): void => {
-    try {
-      const pending: unknown = opts.onError?.(err, ctx);
-      if (
-        pending !== null &&
-        (typeof pending === "object" || typeof pending === "function") &&
-        typeof (pending as PromiseLike<unknown>).then === "function"
-      ) {
-        void Promise.resolve(pending).catch(() => {});
+/**
+ * Creates Fetch-standard handlers for saving a Ladder Override and discovering Eligible Models.
+ *
+ * @typeParam Ctx - Request context returned by `authorize`.
+ * @param opts - Shared AI Settings Service, authorization, logging and body size limit.
+ * @returns The Ladder Override and model discovery handlers.
+ * @remarks Both endpoints return 404 after authorization when the service lacks Ladder editing.
+ * Every response uses `cache-control: no-store`.
+ * @example
+ * ```ts
+ * import { createAiSettingsLadderHandlers } from "@pelen/kit/chat/server";
+ * import type { AiSettingsService } from "@pelen/kit/chat/server";
+ *
+ * declare const service: AiSettingsService;
+ * const { ladder, models } = createAiSettingsLadderHandlers({ service });
+ * ```
+ */
+export function createAiSettingsLadderHandlers<Ctx = undefined>(
+  opts: CreateAiSettingsServiceHandlerOptions<Ctx>,
+): AiSettingsLadderHandlers {
+  const maxBytes = opts.maxBodyBytes ?? MAX_BODY_BYTES;
+  const notFound = () => jsonError(404, "bad_request", ERROR_MESSAGES.notFound);
+  const invalidRequest = () => jsonError(400, "bad_request", ERROR_MESSAGES.invalidRequest);
+
+  return {
+    ladder: settingsHandler(opts, ["PUT"], async (req, ctx, report) => {
+      const ladder = opts.service.ladder;
+      if (ladder === undefined) return notFound();
+
+      const body = await readJsonBody(req, maxBytes, report);
+      if (body instanceof Response) return body;
+      const input = parseLadderWrite(body);
+      if (input === null) return invalidRequest();
+
+      return jsonResponse(200, await ladder.save(ctx, input, req.signal));
+    }),
+
+    models: settingsHandler(opts, ["GET", "POST"], async (req, ctx, report) => {
+      const ladder = opts.service.ladder;
+      if (ladder === undefined) return notFound();
+
+      if (req.method === "GET") {
+        const providers = new URL(req.url).searchParams.getAll("provider");
+        const provider = providers[0];
+        if (providers.length !== 1 || !isLadderId(provider)) return invalidRequest();
+        return jsonResponse(200, await ladder.models(ctx, provider, { signal: req.signal }));
       }
-    } catch {
-      // Logging errors must never break the response.
-    }
-  };
 
-  return async (req) => {
-    const method = req.method;
-    if (method !== "GET" && method !== "PUT" && method !== "DELETE") {
-      return jsonError(405, "bad_request", ERROR_MESSAGES.methodNotAllowed, {
-        allow: ALLOWED_METHODS,
-      });
-    }
-
-    let ctx: Ctx;
-    if (opts.authorize !== undefined) {
-      let authorized: Ctx | null;
-      try {
-        authorized = await opts.authorize(req);
-      } catch (err) {
-        report(err, undefined as Ctx);
-        return jsonError(500, "internal", ERROR_MESSAGES.internal);
-      }
-      if (authorized === null) {
-        return jsonError(401, "unauthorized", ERROR_MESSAGES.unauthorized);
-      }
-      ctx = authorized;
-    } else {
-      ctx = undefined as Ctx;
-    }
-
-    if (method === "GET") {
-      try {
-        const snapshot = await service.get(ctx);
-        return jsonResponse(200, snapshot);
-      } catch (err) {
-        report(err, ctx);
-        return jsonError(500, "internal", ERROR_MESSAGES.internal);
-      }
-    }
-
-    if (method === "DELETE") {
-      try {
-        const snapshot = await service.resetOverride(ctx);
-        return jsonResponse(200, snapshot);
-      } catch (err) {
-        report(err, ctx);
-        return jsonError(500, "internal", ERROR_MESSAGES.internal);
-      }
-    }
-
-    let raw: string | typeof TOO_LARGE;
-    try {
-      raw = await readBody(req, MAX_BODY_BYTES);
-    } catch (err) {
-      report(err, ctx);
-      return jsonError(400, "bad_request", ERROR_MESSAGES.invalidRequest);
-    }
-    if (raw === TOO_LARGE) {
-      return jsonError(413, "bad_request", ERROR_MESSAGES.tooLarge);
-    }
-
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      return jsonError(400, "bad_request", ERROR_MESSAGES.invalidRequest);
-    }
-
-    try {
-      const snapshot = await service.setOverride(ctx, parsed as AiModelOverride);
-      return jsonResponse(200, snapshot);
-    } catch (err) {
-      if (err instanceof AiSettingsError) {
-        return jsonError(err.status, "bad_request", err.message);
-      }
-      report(err, ctx);
-      return jsonError(500, "internal", ERROR_MESSAGES.internal);
-    }
+      const body = await readJsonBody(req, maxBytes, report);
+      if (body instanceof Response) return body;
+      if (!hasOnlyFields(body, "provider") || !isLadderId(body.provider)) return invalidRequest();
+      return jsonResponse(200, await ladder.models(ctx, body.provider, {
+        refresh: true,
+        signal: req.signal,
+      }));
+    }),
   };
 }

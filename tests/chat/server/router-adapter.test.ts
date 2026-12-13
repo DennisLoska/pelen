@@ -98,3 +98,58 @@ it.each([false, true])("keeps attachment-only turns valid through Anthropic (his
   expect(body).not.toContain(attachment.secret);
   expect(body).not.toContain(attachment.id);
 });
+
+describe("defaultRouterStreamAdapter ladder forwarding", () => {
+  const ladder = [
+    { provider: "alpha", model: "alpha-live" },
+    { provider: "beta", model: "beta-default" },
+  ];
+
+  it("forwards a Route Ladder onto the CompletionRequest when supplied", async () => {
+    const requests: CompletionRequest[] = [];
+    const stream = vi.fn(function* (request: CompletionRequest) {
+      requests.push(request);
+      yield { type: "start" as const, route: ladder[0]! };
+      yield { type: "text-delta" as const, text: "ok" };
+      yield { type: "finish" as const, route: ladder[0]!, reason: "stop" as const };
+    });
+    const router = { stream } as unknown as Router;
+
+    const turn = await defaultRouterStreamAdapter({
+      router,
+      messages: [],
+      tools: [],
+      ladder,
+      signal: new AbortController().signal,
+      onText: () => {},
+      onReasoning: () => {},
+    });
+
+    expect(turn.text).toBe("ok");
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.ladder).toEqual(ladder);
+    expect(requests[0]?.provider).toBeUndefined();
+    expect(requests[0]?.model).toBeUndefined();
+  });
+
+  it("does not add a ladder key when none is supplied", async () => {
+    const requests: CompletionRequest[] = [];
+    const stream = vi.fn(function* (request: CompletionRequest) {
+      requests.push(request);
+      yield { type: "finish" as const, route: { provider: "p", model: "m" }, reason: "stop" as const };
+    });
+    const router = { stream } as unknown as Router;
+
+    await defaultRouterStreamAdapter({
+      router,
+      messages: [],
+      tools: [],
+      signal: new AbortController().signal,
+      onText: () => {},
+      onReasoning: () => {},
+    });
+
+    expect(requests).toHaveLength(1);
+    expect(Object.prototype.hasOwnProperty.call(requests[0], "ladder")).toBe(false);
+  });
+});
