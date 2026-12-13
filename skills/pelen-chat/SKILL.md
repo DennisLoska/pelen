@@ -19,7 +19,7 @@ npm install @pelen/kit
 npm install zod @trpc/client @trpc/server
 ```
 
-`@pelen/kit/chat` is isomorphic with zero deps. `@pelen/kit/chat/server` is Web-standard (Node, Bun, Deno, Workers, Vercel Edge; no `nodejs_compat`). On Bun use `Bun.serve({ idleTimeout: 30, fetch })` (default 10 s undercuts the 15 s heartbeat); on Workers build the router once per `env`.
+`@pelen/kit/chat` is isomorphic with zero deps. `@pelen/kit/chat/server` is Web-standard (Node, Bun, Deno, Cloudflare Workers, Vercel Edge; no `nodejs_compat`). On Bun use `Bun.serve({ idleTimeout: 30, fetch })` (default 10 s undercuts the 15 s heartbeat); on Workers build the router once per `env`.
 
 ## Core API
 
