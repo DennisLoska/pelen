@@ -726,13 +726,20 @@ export function createAiSettingsService<Ctx = undefined>(
       },
 
       async models(ctx, provider, options) {
-        if (!isLadderId(provider) || !providerOrder(await router.status()).includes(provider)) {
+        if (!isLadderId(provider)) {
           throw invalidRequest();
         }
-        const [discovery, stored] = await Promise.all([
-          settings.listProviderModels(provider, { refresh: options?.refresh, signal: options?.signal }),
-          readStoredLadder(ladderStore, ctx),
-        ]);
+        let discovery;
+        try {
+          discovery = await settings.listProviderModels(provider, {
+            refresh: options?.refresh,
+            signal: options?.signal,
+          });
+        } catch (error) {
+          if (isInvalidLadderError(error)) throw invalidRequest();
+          throw error;
+        }
+        const stored = await readStoredLadder(ladderStore, ctx);
         const models: AiProviderModelOption[] = discovery.models
           .filter((entry) => entry.allowed && entry.provider === provider && isLadderId(entry.id))
           .map((entry) => ({ ...toCatalogModel(entry), source: entry.source }));

@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PelenError } from "../../../src/ai/errors.js";
-import { custom, opencodeGo, pelen } from "../../../src/ai/index.js";
+import { anthropic, custom, opencodeGo, pelen } from "../../../src/ai/index.js";
 import type {
   Router,
   RouterStatus,
@@ -167,7 +167,7 @@ function makeLadderRouter(state: FakeLadderState): Router {
     ) {
       state.discoveryCalls.push({ provider, ...(options !== undefined ? { options } : {}) });
       if (!state.deployment.some((route) => route.provider === provider)) {
-        throw new Error(`Provider is outside the deployment Ladder: ${provider}`);
+        throw new PelenError("invalid_request");
       }
       if (state.discoveryDown) {
         throw new Error("Discovery is unavailable sk-DISCOVERY-SECRET");
@@ -653,6 +653,84 @@ describe("AiSettingsService.ladder.models", () => {
     expect(ok?.label).toBe("Alpha OK");
 
     expect(AiProviderModelsSchema.safeParse(models).success).toBe(true);
+  });
+
+  it("bounds discovery at the provider timeout without calling router.status() when a credential source stalls", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchSpy = vi.fn(async () => {
+        throw new Error("unexpected fetch");
+      });
+      const router = pelen()
+        .use(
+          anthropic({
+            credentialSource: () => new Promise<string>(() => undefined),
+            defaultModel: "claude-sonnet-5-5",
+            timeoutMs: 200,
+            fetch: fetchSpy,
+          }),
+        )
+        .build();
+      const statusSpy = vi.spyOn(router, "status");
+      const service = createAiSettingsService<UserCtx>({
+        router,
+        ladderStore: createTestLadderStore(),
+        now: fixedNow,
+      });
+
+      const controller = new AbortController();
+      let settled = false;
+      const pending = service
+        .ladder!.models(alice, "anthropic", { signal: controller.signal })
+        .finally(() => {
+          settled = true;
+        });
+
+      await vi.advanceTimersByTimeAsync(200);
+      expect(settled).toBe(true);
+      expect(statusSpy).not.toHaveBeenCalled();
+
+      const result = await pending;
+      expect(result.provider).toBe("anthropic");
+      expect(result.issues).toEqual(["timeout"]);
+      expect(result.checkedAt).toBeNull();
+      expect(result.models.length).toBeGreaterThan(0);
+      expect(result.models.every((entry) => entry.source === "catalog")).toBe(true);
+      expect(result.models.map((entry) => entry.model)).toContain("claude-sonnet-5-5");
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rejects unknown and off-ladder providers without calling router.status() or ladderStore.read()", async () => {
+    const router = pelen()
+      .use(
+        anthropic({
+          apiKey: "test-key",
+          defaultModel: "claude-sonnet-5-5",
+        }),
+      )
+      .build();
+    const statusSpy = vi.spyOn(router, "status");
+    const store = createTestLadderStore();
+    const readSpy = vi.spyOn(store, "read");
+    const service = createAiSettingsService<UserCtx>({
+      router,
+      ladderStore: store,
+      now: fixedNow,
+    });
+
+    for (const provider of ["zeta", "  "]) {
+      await expect(service.ladder!.models(alice, provider, {})).rejects.toMatchObject({
+        name: "AiSettingsError",
+        code: "invalid_request",
+        status: 400,
+      });
+    }
+
+    expect(statusSpy).not.toHaveBeenCalled();
+    expect(readSpy).not.toHaveBeenCalled();
   });
 });
 
