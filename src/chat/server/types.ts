@@ -1,4 +1,5 @@
 import type { JsonSchema } from "../../ai/types.js";
+import type { CustomPart } from "../custom-part.js";
 import type { ChatSessionSummary } from "../protocol.js";
 import type { StoredChatMessage, StoredToolCall } from "../stored-types.js";
 
@@ -35,10 +36,27 @@ export interface ChatToolDefinition {
   parameters: JsonSchema;
 }
 
+/**
+ * Publishes a validated {@link CustomPart} onto the active assistant message stream.
+ *
+ * Returns `true` when the part passes canonical validation, respects per-message ID
+ * capacity and kind immutability, and is emitted while the owning scope is still open;
+ * returns `false` otherwise.
+ */
+export type EmitCustomPart = (part: CustomPart) => boolean;
+
 export interface ChatToolExecuteOptions<Ctx> {
   ctx: Ctx;
   signal: AbortSignal;
   toolCallId: string;
+  /**
+   * Execution-scoped emitter for publishing live {@link CustomPart} updates while this
+   * tool call is actively running. Returns `false` if a part is rejected or once execution
+   * returns, settles, throws, or is aborted.
+   *
+   * @default undefined
+   */
+  readonly emitCustomPart?: EmitCustomPart;
 }
 
 /** A server-side tool the Tool Loop may execute on behalf of the model. */

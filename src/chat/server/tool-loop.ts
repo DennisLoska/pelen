@@ -14,13 +14,15 @@ import type {
   MediaPart,
 } from "../protocol.js";
 import { createOutputStreamPipeline, sanitizeToolMediaParts } from "./agent-adapter.js";
+import { createCustomPartEmitter } from "./custom-emitter.js";
+import { isToolCustomResult, toolCustomResult } from "./custom-result.js";
 import { sanitizeChatError } from "./error-map.js";
 import {
   defaultRouterStreamAdapter,
   type ChatModelTurn,
   type RouterStreamAdapter,
 } from "./router-adapter.js";
-import type { ChatTool, StoredChatMessage, StoredToolCall } from "./types.js";
+import type { ChatTool, EmitCustomPart, StoredChatMessage, StoredToolCall } from "./types.js";
 
 export interface RunToolLoopOptions<Ctx> {
   router: Router;
@@ -120,8 +122,26 @@ function finishReasonOf(turn: ChatModelTurn): ChatFinishReason {
  * without tools or `maxToolSteps` rounds have run.
  *
  * Text/reasoning chunks delivered in the same synchronous burst are coalesced into one event.
+ *
+ * @typeParam Ctx Request context passed through to tools and guardrails.
+ * @param o Tool loop configuration, conversation history, router, tools, and event sink.
+ * @returns Produced messages, finish reason, route, usage, and guardrail block status.
+ * @throws {RangeError} When `maxToolSteps` is not a non-negative integer.
+ * @throws {DOMException} With `name: "AbortError"` when `signal` aborts during execution.
  */
 export async function runToolLoop<Ctx>(o: RunToolLoopOptions<Ctx>): Promise<ToolLoopResult> {
+  return runToolLoopInternal(o);
+}
+
+/**
+ * Internal Tool Loop implementation supporting a turn-scoped custom part emitter bridge.
+ *
+ * @internal
+ */
+export async function runToolLoopInternal<Ctx>(
+  o: RunToolLoopOptions<Ctx>,
+  turn?: { emitCustomPart: EmitCustomPart; setDisplayFlush(flush: () => void): void },
+): Promise<ToolLoopResult> {
   const maxToolSteps = o.maxToolSteps ?? DEFAULT_MAX_TOOL_STEPS;
   assertMaxToolSteps(maxToolSteps);
   const adapter = o.adapter ?? defaultRouterStreamAdapter;
@@ -147,6 +167,17 @@ export async function runToolLoop<Ctx>(o: RunToolLoopOptions<Ctx>): Promise<Tool
       o.emit({ type: event.type, text: event.text });
     }
   };
+  let open = true;
+  const turnEmit =
+    turn?.emitCustomPart ??
+    createCustomPartEmitter(
+      () => open && !o.signal.aborted,
+      (event) => {
+        o.emit(event);
+      },
+      flush,
+    );
+  turn?.setDisplayFlush(flush);
   const push = (type: "delta" | "reasoning", text: string): void => {
     if (text.length === 0) {
       return;
@@ -338,24 +369,46 @@ export async function runToolLoop<Ctx>(o: RunToolLoopOptions<Ctx>): Promise<Tool
           summary = truncate(`Unknown tool: ${call.name}`);
           content = summary;
         } else {
+          let active = true;
+          const emitCustomPart: EmitCustomPart = (part) => {
+            if (!active || o.signal.aborted) {
+              return false;
+            }
+            return turnEmit(part);
+          };
           let executed = false;
           let rawValue: unknown;
           try {
-            rawValue = await tool.execute(effectiveArgs, {
+            const maybeResult = tool.execute(effectiveArgs, {
               ctx: o.ctx,
               signal: o.signal,
               toolCallId: call.id,
+              emitCustomPart,
             });
+            const isThenable =
+              ((typeof maybeResult === "object" && maybeResult !== null) ||
+                typeof maybeResult === "function") &&
+              typeof (maybeResult as { then?: unknown }).then === "function";
+            if (isThenable) {
+              rawValue = await maybeResult;
+            } else {
+              active = false;
+              rawValue = maybeResult;
+            }
             executed = true;
           } catch {
             // Never surface tool error messages: they may contain secrets.
             summary = TOOL_FAILED;
             content = TOOL_FAILED;
+          } finally {
+            active = false;
           }
 
           if (executed) {
-            const mediaResult = isToolMediaResult(rawValue) ? rawValue : undefined;
-            let llmPayload: unknown = mediaResult !== undefined ? mediaResult.data : rawValue;
+            const customResult = isToolCustomResult(rawValue) ? rawValue : undefined;
+            const inner = customResult === undefined ? rawValue : customResult.data;
+            const mediaResult = isToolMediaResult(inner) ? inner : undefined;
+            let llmPayload: unknown = mediaResult === undefined ? inner : mediaResult.data;
             const validMedia = mediaResult !== undefined ? sanitizeToolMediaParts(mediaResult.media) : [];
 
             let blockedAfter = false;
@@ -383,25 +436,41 @@ export async function runToolLoop<Ctx>(o: RunToolLoopOptions<Ctx>): Promise<Tool
                 o.emit({ type: "media", media });
                 pendingMedia.push(media);
               }
-              const summaryInput = transformedAfter
-                ? mediaResult !== undefined
-                  ? { ...mediaResult, data: llmPayload }
-                  : llmPayload
-                : rawValue;
-              let custom: string | undefined;
-              try {
-                custom = tool.summarize?.(summaryInput);
-              } catch {
-                custom = undefined;
+              if (customResult !== undefined) {
+                for (const part of customResult.parts) {
+                  if (o.signal.aborted) {
+                    break;
+                  }
+                  turnEmit(part);
+                }
+              }
+              const customSummary =
+                !transformedAfter && customResult !== undefined ? customResult.summary : undefined;
+              let summarized: string | undefined;
+              if (typeof customSummary !== "string") {
+                const transformedInner =
+                  mediaResult !== undefined ? { ...mediaResult, data: llmPayload } : llmPayload;
+                const summaryInput = transformedAfter
+                  ? customResult !== undefined
+                    ? toolCustomResult(transformedInner, customResult.parts)
+                    : transformedInner
+                  : rawValue;
+                try {
+                  summarized = tool.summarize?.(summaryInput);
+                } catch {
+                  summarized = undefined;
+                }
               }
               const mediaSummary =
                 !transformedAfter && mediaResult !== undefined ? mediaResult.summary : undefined;
               summary = truncate(
-                typeof custom === "string"
-                  ? custom
-                  : typeof mediaSummary === "string"
-                    ? mediaSummary
-                    : content,
+                typeof customSummary === "string"
+                  ? customSummary
+                  : typeof summarized === "string"
+                    ? summarized
+                    : typeof mediaSummary === "string"
+                      ? mediaSummary
+                      : content,
               );
             }
           }
@@ -440,5 +509,8 @@ export async function runToolLoop<Ctx>(o: RunToolLoopOptions<Ctx>): Promise<Tool
       pushPartial("", "");
     }
     throw err;
+  } finally {
+    open = false;
+    turn?.setDisplayFlush(() => {});
   }
 }
