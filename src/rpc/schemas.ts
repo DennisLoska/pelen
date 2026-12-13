@@ -4,6 +4,8 @@ import {
   safeAttachmentUrl,
 } from "../chat/attachment-url.js";
 import {
+  MAX_CUSTOM_PARTS_PER_MESSAGE,
+  parseCustomPart,
   safeMediaUrl,
   type AiCatalogModel,
   type AiModelOverride,
@@ -16,7 +18,13 @@ import {
   type ChatEvent,
   type ChatRequest,
   type ChatSessionSummary,
+  type CustomPart,
   type MediaPart,
+  type ReasoningPart,
+  type StoredChatMessage,
+  type TextPart,
+  type ToolPart,
+  type UiMessagePart,
 } from "../chat/index.js";
 
 export { SystemSnapshotSchema, ThemeIdSchema } from "./schemas-system.js";
@@ -51,6 +59,72 @@ export const MediaPartSchema = z.object({
   durationSec: z.number().finite().nonnegative().optional(),
   meta: z.record(z.string().max(MAX_ID_LEN), z.union([z.string().max(1_000), z.number().finite()])).optional(),
 }) satisfies z.ZodType<MediaPart>;
+
+/** Parses Custom Parts with the same canonical validation as the Chat Protocol. */
+export const CustomPartSchema = z.unknown().transform((value, ctx) => {
+  const part = parseCustomPart(value);
+  if (part === null) {
+    ctx.addIssue({ code: "custom", message: "Invalid custom chat part." });
+    return z.NEVER;
+  }
+  return part;
+}) satisfies z.ZodType<CustomPart>;
+
+const TextPartSchema = z.object({
+  type: z.literal("text"),
+  text: z.string(),
+}) satisfies z.ZodType<TextPart>;
+
+const ReasoningPartSchema = z.object({
+  type: z.literal("reasoning"),
+  text: z.string(),
+}) satisfies z.ZodType<ReasoningPart>;
+
+const ToolPartSchema = z.object({
+  type: z.literal("tool"),
+  id: boundedId,
+  name: z.string(),
+  args: z.unknown(),
+  activityLabel: z.string().optional(),
+  status: z.enum(["running", "done", "failed"]),
+  summary: z.string().optional(),
+  result: z.unknown().optional(),
+}) satisfies z.ZodType<ToolPart>;
+
+/** Parses any renderable UI message part, including canonical Custom Parts. */
+export const UiMessagePartSchema = z.union([
+  TextPartSchema,
+  ReasoningPartSchema,
+  ToolPartSchema,
+  MediaPartSchema,
+  CustomPartSchema,
+]) satisfies z.ZodType<UiMessagePart>;
+
+const displayPartsSchema = z.array(UiMessagePartSchema).superRefine((parts, ctx) => {
+  const customIds = new Set<string>();
+  for (let index = 0; index < parts.length; index += 1) {
+    const part = parts[index];
+    if (part?.type !== "custom") {
+      continue;
+    }
+    if (customIds.has(part.id)) {
+      ctx.addIssue({
+        code: "custom",
+        path: [index, "id"],
+        message: `Duplicate custom part id "${part.id}" in displayParts.`,
+      });
+      continue;
+    }
+    customIds.add(part.id);
+    if (customIds.size > MAX_CUSTOM_PARTS_PER_MESSAGE) {
+      ctx.addIssue({
+        code: "custom",
+        path: [index],
+        message: `displayParts may contain at most ${MAX_CUSTOM_PARTS_PER_MESSAGE} custom parts.`,
+      });
+    }
+  }
+});
 
 export const ChatAttachmentRefSchema = z
   .object({
@@ -104,6 +178,10 @@ const ChatUsageSchema = z.object({
   totalTokens: z.number().finite().nonnegative().optional(),
 });
 
+/**
+ * Validates streamed Chat Events across transports, including canonical `"custom"`
+ * part envelopes.
+ */
 export const ChatEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("session"),
@@ -142,6 +220,10 @@ export const ChatEventSchema = z.discriminatedUnion("type", [
     media: MediaPartSchema,
   }),
   z.object({
+    type: z.literal("custom"),
+    part: CustomPartSchema,
+  }),
+  z.object({
     type: z.literal("done"),
     finishReason: z.enum(["stop", "length", "tool_limit"]),
     route: ChatRouteInfoSchema.optional(),
@@ -171,6 +253,10 @@ const StoredToolCallSchema = z.object({
   args: z.unknown(),
 });
 
+/**
+ * Validates persisted chat session message rows, including optional ordered
+ * `displayParts` snapshots containing canonical Custom Parts.
+ */
 export const StoredChatMessageSchema = z.object({
   id: boundedId,
   role: z.enum(["user", "assistant", "tool"]),
@@ -184,7 +270,10 @@ export const StoredChatMessageSchema = z.object({
   clientMessageId: boundedId.optional(),
   attachments: z.array(ChatAttachmentRefSchema).max(MAX_ATTACHMENTS).optional(),
   media: z.array(MediaPartSchema).optional(),
-});
+  displayParts: displayPartsSchema.optional(),
+}) satisfies z.ZodType<StoredChatMessage> & {
+  readonly shape: Record<keyof StoredChatMessage, z.ZodType>;
+};
 
 export const AiModelOverrideSchema = z.object({
   provider: z.string().trim().min(1).max(MAX_ID_LEN),

@@ -5,10 +5,12 @@ export {
   ChatEventSchema,
   ChatRequestSchema,
   ChatSessionSummarySchema,
+  CustomPartSchema,
   MediaPartSchema,
   StoredChatMessageSchema,
   SystemSnapshotSchema,
   ThemeIdSchema,
+  UiMessagePartSchema,
 } from "./schemas.js";
 export {
   EvalArtifactSchema,
