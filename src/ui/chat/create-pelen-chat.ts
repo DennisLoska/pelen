@@ -189,14 +189,12 @@ export function createPelenChat(opts: CreatePelenChatOptions = {}): PelenChat {
     const controller = new AbortController();
     active = controller;
     const { signal } = controller;
-    const transport = opts.transport ?? defaultTransport();
-    const iterator = streamChat(req, { transport, signal })[Symbol.asyncIterator]();
 
     // Resolves with the next event, or `null` once aborted, so stop()/reset()/
     // disposal settle `send()` promptly even when a transport ignores the
     // signal. The abort listener lives only for one step: O(1) memory however
     // long the stream runs.
-    const nextOrAbort = (): Promise<IteratorResult<ChatEvent> | null> =>
+    const nextOrAbort = (iterator: AsyncIterator<ChatEvent>): Promise<IteratorResult<ChatEvent> | null> =>
       new Promise((resolve, reject) => {
         if (signal.aborted) {
           resolve(null);
@@ -216,10 +214,13 @@ export function createPelenChat(opts: CreatePelenChatOptions = {}): PelenChat {
         );
       });
 
+    let iterator: AsyncIterator<ChatEvent> | undefined;
     let finished = false;
     try {
+      const transport = opts.transport ?? defaultTransport();
+      iterator = streamChat(req, { transport, signal })[Symbol.asyncIterator]();
       for (;;) {
-        const result = await nextOrAbort();
+        const result = await nextOrAbort(iterator);
         if (result === null || runId !== generation) {
           break;
         }
@@ -241,8 +242,7 @@ export function createPelenChat(opts: CreatePelenChatOptions = {}): PelenChat {
     } finally {
       if (runId === generation) {
         active = undefined;
-        // A throwing callback ended the loop before a terminal event: never
-        // leave the controller stuck in "streaming".
+        // Transport setup or a callback can throw before a terminal event.
         if (state.status === "streaming") {
           dispatch({ type: "abort" });
         }
@@ -252,7 +252,7 @@ export function createPelenChat(opts: CreatePelenChatOptions = {}): PelenChat {
         // the transport and close the stream without awaiting a possibly hung
         // transport.
         controller.abort();
-        void iterator.return?.(undefined).catch(() => undefined);
+        void iterator?.return?.(undefined).catch(() => undefined);
       }
     }
   };

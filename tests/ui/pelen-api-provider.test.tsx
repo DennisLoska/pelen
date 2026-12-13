@@ -2,6 +2,7 @@ import { render, waitFor } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AiSettingsClient, ChatEvent, ChatTransport } from "../../src/chat/index.js";
+import { messageText, scriptedReply, scriptedTransport } from "../../src/chat/index.js";
 import {
   AiSettingsPanel,
   PelenApiProvider,
@@ -311,6 +312,33 @@ describe("per-request targets (nothing existing changes meaning)", () => {
     await send("two");
     expect(explicit).toHaveBeenCalledTimes(1);
     expect(fetchedUrls()).toEqual(["/p/chat"]);
+  });
+
+  it("accepts another send after a getter transport falls back to an invalid apiBase", async () => {
+    const explicit = scriptedTransport({
+      speed: 0,
+      script: (req) => scriptedReply("Echo: " + req.message.content, { sessionId: "s1", messageId: "m1" }),
+    });
+    let current: ChatTransport | undefined = explicit;
+    let chat!: ReturnType<typeof createPelenChat>;
+    render(() => {
+      chat = createPelenChat({
+        apiBase: "/a?x",
+        get transport() {
+          return current;
+        },
+      });
+      return null;
+    });
+
+    current = undefined;
+    await expect(chat.send("one")).rejects.toThrow(TypeError);
+    expect(chat.status()).toBe("idle");
+
+    current = explicit;
+    await chat.send("two");
+    expect(chat.messages().map(messageText).at(-1)).toBe("Echo: two");
+    expect(chat.status()).toBe("idle");
   });
 
   it("reads a getter createAiSettings endpoint on every request (tenant switch)", async () => {

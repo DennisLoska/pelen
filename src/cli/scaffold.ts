@@ -46,14 +46,15 @@ export async function ensureWritableTarget(dir: string, force: boolean): Promise
   }
 }
 
-type EntryKind = "missing" | "file" | "directory" | "symlink" | "other";
+type EntryKind = "missing" | "file" | "directory" | "symlink" | "hardlink" | "other";
 
 async function entryKind(path: string): Promise<EntryKind> {
   try {
     const stats = await lstat(path);
     if (stats.isSymbolicLink()) return "symlink";
     if (stats.isDirectory()) return "directory";
-    return stats.isFile() ? "file" : "other";
+    if (!stats.isFile()) return "other";
+    return stats.nlink > 1 ? "hardlink" : "file";
   } catch (error) {
     if (errorCode(error) === "ENOENT") return "missing";
     throw error;
@@ -63,7 +64,7 @@ async function entryKind(path: string): Promise<EntryKind> {
 /**
  * Checks every file path before anything is written: each path must stay inside `root`, no existing
  * component below `root` may be a symlink (writes would follow it outside the target), every parent
- * must be a directory and every existing leaf a regular file.
+ * must be a directory and every existing leaf a regular file with a single link.
  */
 async function preflight(root: string, files: readonly { readonly path: string }[]): Promise<string[]> {
   const kinds = new Map<string, EntryKind>();
@@ -95,6 +96,9 @@ async function preflight(root: string, files: readonly { readonly path: string }
         throw new CliUsageError(`Cannot write ${rel}: ${prefix} exists and is not a directory`);
       }
       if (isLeaf && kind === "directory") throw new CliUsageError(`Cannot write ${rel}: it is a directory`);
+      if (isLeaf && kind === "hardlink") {
+        throw new CliUsageError(`Refusing to overwrite a hard-linked file inside the target directory: ${prefix}`);
+      }
       if (isLeaf && kind !== "file") throw new CliUsageError(`Cannot write ${rel}: it exists and is not a regular file`);
     }
     targets.push(target);
@@ -104,15 +108,15 @@ async function preflight(root: string, files: readonly { readonly path: string }
 
 /**
  * Writes rendered Starter App files below `dir`, creating parent directories. Never deletes anything;
- * existing regular files at the same paths are overwritten. Every path is checked before the first
+ * existing single-link regular files are overwritten. Every path is checked before the first
  * write, so a rejected scaffold writes nothing: `dir` itself may be a symlink, but no existing entry
  * below it may be, and existing entries must match the needed type (directory or regular file).
  *
  * @param dir - Target directory.
  * @param files - Files with paths relative to `dir`.
  * @returns Resolves once every file is written.
- * @throws {CliUsageError} When a file path escapes `dir`, passes through a symlink below `dir`, or
- *   conflicts with an existing entry of the wrong type.
+ * @throws {CliUsageError} When a file path escapes `dir`, passes through a symlink below `dir`,
+ *   targets a hard-linked file, or conflicts with an existing entry of the wrong type.
  * @throws {Error} On any other filesystem error.
  *
  * @example

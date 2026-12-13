@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -95,6 +95,20 @@ describe("pelen create", () => {
     expect(await runCli(["create", "x", "--no-install", "--force"], deps())).toBe(0);
     expect(await readFile(join(work, "x", "keep.txt"), "utf8")).toBe("mine");
     expect(await readFile(join(work, "x", "README.md"), "utf8")).not.toBe("old");
+  });
+
+  it("refuses a hard-linked file under --force before writing any template files", async () => {
+    const d = deps();
+    const target = join(work, "app");
+    const outside = join(work, "outside.txt");
+    await mkdir(target);
+    await writeFile(outside, "secret");
+    await link(outside, join(target, "README.md"));
+
+    expect(await runCli(["create", "app", "--force", "--no-install"], d)).toBe(1);
+    expect(d.err.join("\n")).toContain("hard-linked file inside the target directory: README.md");
+    expect(await readFile(outside, "utf8")).toBe("secret");
+    expect(await readdir(target)).toEqual(["README.md"]);
   });
 
   it("installs with the detected package manager and exits 2 on install failure", async () => {
