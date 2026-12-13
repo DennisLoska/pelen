@@ -14,6 +14,7 @@ import {
   type AiLadderStore,
   type StoredAiLadder,
 } from "../../../src/chat/server/index.js";
+import { createAiSettingsLadderHandlers } from "../../../src/chat/server/ai-settings.js";
 import { AiProviderModelsSchema } from "../../../src/rpc/index.js";
 
 interface UserCtx {
@@ -833,5 +834,134 @@ describe("AiSettingsService.ladder.resolveRouting", () => {
     const { service } = makeService(makeState(), failingStore);
 
     await expect(service.ladder!.resolveRouting(alice)).rejects.toThrow("sk-READ-SECRET");
+  });
+});
+
+describe("AI Settings request cancellation", () => {
+  function ladderRequest(signal: AbortSignal): Request {
+    return new Request("http://local/ai/settings/ladder", {
+      method: "PUT",
+      signal,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ expectedRevision: "0", routes: null }),
+    });
+  }
+
+  it("returns a sanitized 499 when the client disconnects during save", async () => {
+    const { service } = makeService(makeState());
+    const controller = new AbortController();
+    const onError = vi.fn();
+
+    vi.spyOn(service.ladder!, "save").mockImplementation(async () => {
+      controller.abort();
+      throw new DOMException("private disconnect details", "AbortError");
+    });
+
+    const { ladder } = createAiSettingsLadderHandlers({
+      service,
+      authorize: () => alice,
+      onError,
+    });
+
+    const response = await ladder(ladderRequest(controller.signal));
+
+    expect(response.status).toBe(499);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.text()).not.toContain("private disconnect details");
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("does not start authorization or save for an already-aborted request", async () => {
+    const { service } = makeService(makeState());
+    const controller = new AbortController();
+    controller.abort();
+
+    const authorize = vi.fn(() => alice);
+    const onError = vi.fn();
+    const save = vi.spyOn(service.ladder!, "save");
+    const { ladder } = createAiSettingsLadderHandlers({
+      service,
+      authorize,
+      onError,
+    });
+
+    const response = await ladder(ladderRequest(controller.signal));
+
+    expect(response.status).toBe(499);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(authorize).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("reports an internal AbortError when the request is still active", async () => {
+    const { service } = makeService(makeState());
+    const controller = new AbortController();
+    const onError = vi.fn();
+    const failure = new DOMException("internal provider timeout", "AbortError");
+
+    vi.spyOn(service.ladder!, "save").mockRejectedValue(failure);
+
+    const { ladder } = createAiSettingsLadderHandlers({
+      service,
+      authorize: () => alice,
+      onError,
+    });
+
+    const response = await ladder(ladderRequest(controller.signal));
+
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain("internal provider timeout");
+    expect(onError).toHaveBeenCalledExactlyOnceWith(failure, alice);
+  });
+
+  it("recognizes the request's own non-DOM abort reason", async () => {
+    const { service } = makeService(makeState());
+    const controller = new AbortController();
+    const reason = new Error("private cancellation reason");
+    const onError = vi.fn();
+
+    vi.spyOn(service.ladder!, "save").mockImplementation(async () => {
+      controller.abort(reason);
+      throw reason;
+    });
+
+    const { ladder } = createAiSettingsLadderHandlers({
+      service,
+      authorize: () => alice,
+      onError,
+    });
+
+    const response = await ladder(ladderRequest(controller.signal));
+
+    expect(response.status).toBe(499);
+    expect(await response.text()).not.toContain(reason.message);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("returns 499 when a wrapped unavailable Ladder Store error is caused by client cancellation", async () => {
+    const controller = new AbortController();
+    const onError = vi.fn();
+    const abortErr = new DOMException("store write aborted", "AbortError");
+    const { service } = makeService(makeState(), {
+      read: async () => ({ revision: "0", routes: null }),
+      compareAndSet: async () => {
+        controller.abort();
+        throw abortErr;
+      },
+    });
+
+    const { ladder } = createAiSettingsLadderHandlers({
+      service,
+      authorize: () => alice,
+      onError,
+    });
+
+    const response = await ladder(ladderRequest(controller.signal));
+
+    expect(response.status).toBe(499);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.text()).not.toContain("store write aborted");
+    expect(onError).not.toHaveBeenCalled();
   });
 });
