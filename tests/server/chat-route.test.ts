@@ -54,6 +54,23 @@ describe("chatRoute", () => {
     expect(notJson.status).toBe(415);
   });
 
+  it("rejects a missing protocol header before authorize when the route is spread", async () => {
+    const authorize = vi.fn(() => null);
+    const engine = createChatEngine({ router: fakeRouter, streamAdapter: fakeAdapter([turn]).adapter });
+    const pelen = createPelenServer({
+      authorize,
+      routes: [{ ...chatRoute({ path: "/copilot", engine }) }],
+    });
+    const res = await pelen(
+      new Request(url("/api/copilot"), { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }),
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: { code: "bad_request", message: "Unsupported chat protocol version.", retryable: false },
+    });
+    expect(authorize).not.toHaveBeenCalled();
+  });
+
   it("declares maxBodyBytes, so a larger declared length gives 413 before authorize", async () => {
     const authorize = vi.fn(() => undefined);
     const engine = createChatEngine({ router: fakeRouter, streamAdapter: fakeAdapter([turn]).adapter });

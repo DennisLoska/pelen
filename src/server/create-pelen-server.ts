@@ -154,7 +154,9 @@ function customRoute<Ctx>(route: PelenRoute<Ctx>, index: number): CompiledRoute 
     methods,
     pattern: path,
     ...(types !== undefined ? { contentTypes: () => types } : {}),
-    chatProtocol: (route as unknown as Record<symbol, unknown>)[CHAT_PROTOCOL_GATE] === true,
+    chatProtocol:
+      (route as unknown as Record<symbol, unknown>)[CHAT_PROTOCOL_GATE] === true ||
+      (handler as unknown as Record<symbol, unknown>)[CHAT_PROTOCOL_GATE] === true,
     maxBodyBytes,
     // Called with the route as `this`, so class- or object-method handlers keep their receiver.
     handler: async (req, rc) => handler.call(route, req, rc as PelenRouteContext<Ctx>),
@@ -192,8 +194,9 @@ function manifestPath(basePath: string, pattern: string): string {
  * later matching routes) → Origin Guard on unsafe methods (403 `unauthorized`, public routes too) →
  * Content-Type (415) → chat protocol header (400, chat routes) → declared `Content-Length` (413) →
  * `authorize`, once (skipped for health and `public` routes; `null` → 401, returned/thrown `Response`
- * → sent with `cache-control: no-store`) → handler. Anything thrown is reported to `onError` and
- * answered with a sanitized 500 `internal`; a `Response` thrown by a handler is returned as-is.
+ * → sent with `cache-control: no-store`) → handler. A `Response` thrown by a Custom Route handler
+ * is returned as-is. Other handler failures are reported to `onError` and answered with a sanitized
+ * 500 `internal`.
  *
  * Every composer-generated body is `{ error: { code, message, retryable } }` with a fixed message,
  * `cache-control: no-store` and `x-content-type-options: nosniff`. Handlers receive the original
@@ -426,7 +429,7 @@ export function createPelenServer<Ctx = undefined>(options?: PelenServerOptions<
       try {
         return await route.handler(req, { ctx, params });
       } catch (err) {
-        if (err instanceof Response) return err;
+        if (route.manifestFeature === "route" && err instanceof Response) return err;
         report(err, { feature: route.reportAs, ...(route.public ? {} : { ctx }), request: req });
         return errorResponse(500, "internal", SERVER_MESSAGES.internal);
       }

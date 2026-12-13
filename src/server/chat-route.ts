@@ -82,8 +82,7 @@ export function chatRoute<Ctx = undefined>(options: ChatRouteOptions<Ctx>): Pele
     contentTypes: ["application/json"],
     maxBodyBytes,
     handler: (req, { ctx }) => {
-      // Defense in depth: the composer gate is keyed on a non-enumerable symbol that an object
-      // spread of this route drops, so the handler re-checks the protocol header itself.
+      // Re-check the protocol in case a wrapper calls this handler without the composer gate.
       if (req.headers.get(CHAT_PROTOCOL_HEADER) !== String(CHAT_PROTOCOL_VERSION)) {
         cancelBody(req);
         return errorResponse(400, "bad_request", SERVER_MESSAGES.protocol);
@@ -100,5 +99,7 @@ export function chatRoute<Ctx = undefined>(options: ChatRouteOptions<Ctx>): Pele
     },
   };
   Object.defineProperty(route, CHAT_PROTOCOL_GATE, { value: true, enumerable: false });
+  // Object spread drops the route's non-enumerable marker but preserves the handler reference.
+  Object.defineProperty(route.handler, CHAT_PROTOCOL_GATE, { value: true, enumerable: false });
   return route;
 }

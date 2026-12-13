@@ -103,6 +103,27 @@ describe("authorize", () => {
     createPelenServer<User | undefined>({});
   });
 
+  it("sanitizes a Response thrown by health.details and reports it as a server error", async () => {
+    const onError = vi.fn();
+    const failure = new Response("internal secret", { status: 418, headers: { "x-secret": "1" } });
+    const pelen = createPelenServer({
+      health: {
+        details: () => {
+          throw failure;
+        },
+      },
+      onError,
+    });
+    const req = new Request(url("/api/health"));
+    const res = await pelen(req);
+    expect(res.status).toBe(500);
+    expect(res.headers.has("x-secret")).toBe(false);
+    const text = await res.text();
+    expect(text).not.toContain("internal secret");
+    expect(JSON.parse(text)).toEqual({ error: { code: "internal", message: "Something went wrong.", retryable: false } });
+    expect(onError).toHaveBeenCalledWith(failure, { feature: "server", request: req });
+  });
+
   it("returns a Response thrown by a Custom Route handler as-is", async () => {
     const teapot = new Response("teapot", { status: 418, headers: { "x-teapot": "1" } });
     const pelen = createPelenServer<User>({
