@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createPelenServer } from "../../src/server/index.js";
-import { compilePattern, normalizeBasePath } from "../../src/server/route-pattern.js";
+import { compilePattern, normalizeBasePath, relativePath } from "../../src/server/route-pattern.js";
 
 describe("route pattern edge cases", () => {
   it("rejects non-string base paths and patterns", () => {
@@ -104,5 +104,34 @@ describe("route pattern hardening (encoded and empty segments)", () => {
   it("still accepts canonical base paths, including encoded ones", () => {
     expect(normalizeBasePath("/caf%C3%A9/")).toBe("/caf%C3%A9");
     expect(normalizeBasePath("/api//")).toBe("/api");
+  });
+});
+
+describe("relativePath decoded Base Path matching", () => {
+  it.each<[string, string, string | null]>([
+    ["/caf%c3%a9/chat", "/caf%C3%A9", "/chat"],
+    ["/caf%C3%A9/chat", "/caf%c3%a9", "/chat"],
+    ["/%61pi/chat", "/api", "/chat"],
+    ["/api/chat", "/%61pi", "/chat"],
+    ["/v1/%61pi/chat", "/v1/api", "/chat"],
+    ["/caf%c3%a9", "/caf%C3%A9", "/"],
+    ["/caf%c3%a9/", "/caf%C3%A9", "/"],
+    ["/caf%c3%a9/items/a%252Fb", "/caf%C3%A9", "/items/a%252Fb"],
+    ["/apix/chat", "/api", null],
+    ["/API/chat", "/api", null],
+    ["/%ZZ/chat", "/api", null],
+    ["/%2F/chat", "/api", null],
+    ["/%5C/chat", "/api", null],
+    ["/%2e/chat", "/api", null],
+    ["/%2e%2e/chat", "/api", null],
+    ["/chat", "", "/chat"],
+  ])("%j under %j -> %j", (pathname, basePath, out) => {
+    expect(relativePath(pathname, basePath)).toBe(out);
+  });
+
+  it("leaves the encoded remainder for the route matcher", () => {
+    const relative = relativePath("/%61pi/items/a%252Fb", "/api");
+    expect(relative).toBe("/items/a%252Fb");
+    expect(compilePattern("/items/:id").match(relative!)).toEqual({ id: "a%2Fb" });
   });
 });

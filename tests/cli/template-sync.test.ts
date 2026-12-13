@@ -41,6 +41,19 @@ describe("Starter App template", () => {
     for (const f of TEMPLATE_FILES) expect(f.content).toBe(readFileSync(resolve(root, "templates/app", f.path), "utf8"));
   });
 
+  it("disables CORS in the source and embedded Vite server configuration", () => {
+    const source = readFileSync(resolve(root, "templates/app/vite.config.ts"), "utf8");
+    const embedded = TEMPLATE_FILES.find((f) => f.path === "vite.config.ts")!.content;
+    expect(embedded).toBe(source);
+    for (const [label, config] of [
+      ["templates/app/vite.config.ts", source],
+      ["embedded vite.config.ts", embedded],
+    ] as const) {
+      expect(config, label).toMatch(/server:\s*\{[^}]*\bcors:\s*false\b/);
+      expect(config, label).toMatch(/server:\s*\{[^}]*\bhost:\s*"127\.0\.0\.1"/);
+    }
+  });
+
   it("keeps Bun's idle timeout above the default chat SSE heartbeat", () => {
     const main = TEMPLATE_FILES.find((f) => f.path === "server/main.ts")!.content;
     const seconds = main.match(/Bun\.serve\(\{[^}]*idleTimeout:\s*(\d+)/)?.[1];

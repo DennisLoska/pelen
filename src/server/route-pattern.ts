@@ -86,6 +86,8 @@ export function normalizeBasePath(input?: string): string {
  * @param basePath - A Base Path returned by {@link normalizeBasePath}.
  * @returns The path below `basePath` (always starting with `/`; `"/"` for the Base Path itself), or
  *   `null` when `pathname` is outside the Base Path (`/apix` is not under `/api`).
+ * @remarks Base Path segments are matched after percent-decoding each segment separately, while the
+ *   returned remainder retains its original encoding for the route matcher.
  *
  * @example
  * ```ts
@@ -96,9 +98,19 @@ export function normalizeBasePath(input?: string): string {
  */
 export function relativePath(pathname: string, basePath: string): string | null {
   if (basePath === "") return pathname;
-  if (pathname === basePath) return "/";
-  if (pathname.startsWith(`${basePath}/`)) return pathname.slice(basePath.length);
-  return null;
+  if (!pathname.startsWith("/")) return null;
+
+  const incoming = pathname.slice(1).split("/");
+  const prefix = basePath.slice(1).split("/");
+  if (incoming.length < prefix.length) return null;
+
+  for (let index = 0; index < prefix.length; index += 1) {
+    const actual = decodeSegment(incoming[index]!);
+    const expected = decodeSegment(prefix[index]!);
+    if (actual === null || expected === null || actual !== expected) return null;
+  }
+
+  return `/${incoming.slice(prefix.length).join("/")}`;
 }
 
 /**
