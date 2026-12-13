@@ -1,4 +1,22 @@
-import { isChatEvent, type ChatEvent } from "./protocol.js";
+import { isChatEvent, parseCustomPart, type ChatEvent } from "./protocol.js";
+
+function getOwnDataProperty(
+  value: unknown,
+  key: string,
+): { readonly found: true; readonly value: unknown } | { readonly found: false } {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return { found: false };
+  }
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor?.enumerable || !Object.hasOwn(descriptor, "value")) {
+      return { found: false };
+    }
+    return { found: true, value: descriptor.value };
+  } catch {
+    return { found: false };
+  }
+}
 
 export const SSE_HEARTBEAT = ": ping\n\n";
 
@@ -13,11 +31,40 @@ export interface SSEParser {
   flush(): SSEMessage[];
 }
 
+/**
+ * Serializes a chat event into a Server-Sent Events (SSE) wire frame.
+ *
+ * When `event` has an own enumerable `type` data property equal to `"custom"`,
+ * validates its own enumerable `part` data property with {@link parseCustomPart}
+ * and serializes only the canonical `{ type: "custom", part }` envelope.
+ *
+ * @param event Event payload to serialize as compact JSON.
+ * @param id Optional SSE event identifier.
+ * @returns The formatted SSE frame ending with a blank line.
+ * @throws {RangeError} When `id` is a string containing CR, LF, or NUL characters.
+ * @throws {TypeError} When a `"custom"` event fails canonical Custom Part validation.
+ * @example
+ * ```ts
+ * import { encodeSSE } from "@pelen/kit/chat";
+ *
+ * const frame = encodeSSE({ type: "delta", text: "Ready" }, 1);
+ * ```
+ */
 export function encodeSSE(event: unknown, id?: number | string): string {
   if (typeof id === "string" && /[\r\n\0]/.test(id)) {
     throw new RangeError("SSE event id must not contain CR, LF, or NUL characters.");
   }
-  const payload = JSON.stringify(event);
+  let wireEvent: unknown = event;
+  const typeProp = getOwnDataProperty(event, "type");
+  if (typeProp.found && typeProp.value === "custom") {
+    const partProp = getOwnDataProperty(event, "part");
+    const part = partProp.found ? parseCustomPart(partProp.value) : null;
+    if (part === null) {
+      throw new TypeError("Invalid custom chat event payload.");
+    }
+    wireEvent = { type: "custom", part };
+  }
+  const payload = JSON.stringify(wireEvent);
   if (id !== undefined) {
     return `id: ${String(id)}\ndata: ${payload}\n\n`;
   }
@@ -133,9 +180,33 @@ export function createSSEParser(): SSEParser {
   };
 }
 
+/**
+ * Parses and validates a JSON-encoded SSE `data` payload as a {@link ChatEvent}.
+ *
+ * For `"custom"` events, validates and clones `part` via {@link parseCustomPart}
+ * and returns a fresh `{ type: "custom", part }` envelope with any extra fields stripped.
+ *
+ * @param data Raw JSON string from an SSE message `data` field.
+ * @returns The validated {@link ChatEvent}, or `null` if parsing or validation fails.
+ * @example
+ * ```ts
+ * import { parseChatEvent } from "@pelen/kit/chat";
+ *
+ * const event = parseChatEvent('{"type":"delta","text":"Ready"}');
+ * ```
+ */
 export function parseChatEvent(data: string): ChatEvent | null {
   try {
     const parsed: unknown = JSON.parse(data);
+    const typeProp = getOwnDataProperty(parsed, "type");
+    if (typeProp.found && typeProp.value === "custom") {
+      const partProp = getOwnDataProperty(parsed, "part");
+      if (!partProp.found) {
+        return null;
+      }
+      const part = parseCustomPart(partProp.value);
+      return part === null ? null : { type: "custom", part };
+    }
     return isChatEvent(parsed) ? parsed : null;
   } catch {
     return null;

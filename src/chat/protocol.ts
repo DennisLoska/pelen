@@ -1,4 +1,31 @@
+import {
+  isCustomPart,
+  MAX_CUSTOM_PART_BYTES,
+  MAX_CUSTOM_PART_DEPTH,
+  MAX_CUSTOM_PART_ID_LEN,
+  MAX_CUSTOM_PART_KIND_LEN,
+  MAX_CUSTOM_PART_NODES,
+  MAX_CUSTOM_PARTS_PER_MESSAGE,
+  parseCustomPart,
+  type ChatJsonValue,
+  type CustomChatEvent,
+  type CustomPart,
+} from "./custom-part.js";
 import { safeMediaUrl } from "./media-url.js";
+
+export {
+  isCustomPart,
+  MAX_CUSTOM_PART_BYTES,
+  MAX_CUSTOM_PART_DEPTH,
+  MAX_CUSTOM_PART_ID_LEN,
+  MAX_CUSTOM_PART_KIND_LEN,
+  MAX_CUSTOM_PART_NODES,
+  MAX_CUSTOM_PARTS_PER_MESSAGE,
+  parseCustomPart,
+  type ChatJsonValue,
+  type CustomChatEvent,
+  type CustomPart,
+};
 
 export const CHAT_PROTOCOL_VERSION = 1 as const;
 export const CHAT_PROTOCOL_HEADER = "x-pelen-chat";
@@ -43,6 +70,7 @@ export type ChatEvent =
   | { type: "tool_call"; id: string; name: string; args: unknown; activityLabel?: string }
   | { type: "tool_result"; id: string; ok: boolean; summary?: string; result?: unknown }
   | { type: "media"; media: MediaPart }
+  | CustomChatEvent
   | { type: "done"; finishReason: ChatFinishReason; route?: ChatRouteInfo; usage?: ChatUsage }
   | { type: "aborted" }
   | { type: "error"; code: ChatErrorCode; message: string; retryable: boolean };
@@ -109,7 +137,7 @@ export interface MediaPart {
   meta?: Record<string, string | number>;
 }
 
-export type UiMessagePart = TextPart | ReasoningPart | ToolPart | MediaPart;
+export type UiMessagePart = TextPart | ReasoningPart | ToolPart | MediaPart | CustomPart;
 
 export interface UiMessage {
   id: string;
@@ -275,12 +303,42 @@ function isMediaPart(v: unknown): v is MediaPart {
   );
 }
 
+/**
+ * Validates whether an unknown value is a well-formed {@link ChatEvent}.
+ *
+ * For `"custom"` events, inspects own enumerable data descriptors for `type` and
+ * `part` without invoking getters, then validates `part` via {@link isCustomPart}.
+ *
+ * @param v Candidate event value to validate.
+ * @returns Whether `v` conforms to the Chat Event protocol.
+ * @example
+ * ```ts
+ * import { isChatEvent } from "@pelen/kit/chat";
+ *
+ * const ok = isChatEvent({ type: "delta", text: "Ready" });
+ * ```
+ */
 export function isChatEvent(v: unknown): v is ChatEvent {
-  if (!isRecord(v) || typeof v.type !== "string") {
+  if (!isRecord(v)) {
     return false;
   }
 
-  switch (v.type) {
+  let typeDescriptor: PropertyDescriptor | undefined;
+  try {
+    typeDescriptor = Object.getOwnPropertyDescriptor(v, "type");
+  } catch {
+    return false;
+  }
+  if (typeDescriptor !== undefined && !Object.hasOwn(typeDescriptor, "value")) {
+    return false;
+  }
+
+  const eventType = typeDescriptor !== undefined ? typeDescriptor.value : v.type;
+  if (typeof eventType !== "string") {
+    return false;
+  }
+
+  switch (eventType) {
     case "session":
       return typeof v.sessionId === "string" && typeof v.messageId === "string";
     case "status":
@@ -303,6 +361,20 @@ export function isChatEvent(v: unknown): v is ChatEvent {
       );
     case "media":
       return isMediaPart(v.media);
+    case "custom": {
+      if (!typeDescriptor?.enumerable) {
+        return false;
+      }
+      try {
+        const partDescriptor = Object.getOwnPropertyDescriptor(v, "part");
+        if (!partDescriptor?.enumerable || !Object.hasOwn(partDescriptor, "value")) {
+          return false;
+        }
+        return isCustomPart(partDescriptor.value);
+      } catch {
+        return false;
+      }
+    }
     case "done":
       return (
         isChatFinishReason(v.finishReason) &&

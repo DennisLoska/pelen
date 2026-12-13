@@ -1,36 +1,8 @@
 import type { JsonSchema } from "../../ai/types.js";
-import type { ChatAttachmentRef, ChatSessionSummary, MediaPart } from "../protocol.js";
+import type { ChatSessionSummary } from "../protocol.js";
+import type { StoredChatMessage, StoredToolCall } from "../stored-types.js";
 
-/** A tool invocation requested by the model and persisted on an assistant message. */
-export interface StoredToolCall {
-  id: string;
-  name: string;
-  args: unknown;
-}
-
-/** One persisted message inside a Chat Session. */
-export interface StoredChatMessage {
-  id: string;
-  role: "user" | "assistant" | "tool";
-  content: string;
-  createdAt: number;
-  /** Reasoning text streamed alongside an assistant message. */
-  reasoning?: string;
-  /** Tool calls requested by an assistant message. */
-  toolCalls?: StoredToolCall[];
-  /** For `role: "tool"`: the id of the tool call this message answers. */
-  toolCallId?: string;
-  /** For `role: "tool"`: the name of the executed tool. */
-  toolName?: string;
-  /** For `role: "tool"`: whether the tool executed successfully. */
-  ok?: boolean;
-  /** For `role: "user"`: optional client-supplied id used to make unacknowledged retries idempotent. */
-  clientMessageId?: string;
-  /** For `role: "user"`: attachment references sent with the message. */
-  attachments?: ChatAttachmentRef[];
-  /** Media items produced or attached alongside the message. */
-  media?: readonly MediaPart[];
-}
+export type { StoredChatMessage, StoredToolCall };
 
 /**
  * Database-agnostic persistence seam for Chat Sessions. Every operation is scoped by the
