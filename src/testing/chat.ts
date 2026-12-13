@@ -3,6 +3,7 @@ import { createChatHandler, type CreateChatHandlerOptions } from "../chat/server
 import { createSSEParser, parseChatEvent, type SSEMessage } from "../chat/sse.js";
 
 const DEFAULT_CHAT_URL = "http://pelen.test/chat";
+const CANCELLATION_TIMEOUT_MS = 100;
 
 type FetchHandler = (req: Request) => Promise<Response>;
 
@@ -19,21 +20,25 @@ function handlerFor<Ctx>(options: CreateChatHandlerOptions<Ctx>): FetchHandler {
 }
 
 /**
- * Yields one macrotask so a server-side turn cancelled by an abort can settle its promise chain
- * (router stream, scripted Transport, trace). Deno can deliver a `MessageChannel` message while that
- * chain is still draining. `AbortSignal.timeout` advances under fake timers, while the ordinary timer
- * keeps the event loop alive in runtimes that unref timeout signals.
+ * Waits for cancellation or the deadline, whichever comes first. With just a zero delay, yields one
+ * macrotask so the server-side turn can settle (Deno can deliver a `MessageChannel` message too early).
+ * `AbortSignal.timeout` advances under fake timers, while the ordinary timer keeps the event loop
+ * alive in runtimes that unref timeout signals.
  */
-function flushMacrotask(): Promise<void> {
+function waitUpTo(ms: number, cancellation?: Promise<void>): Promise<void> {
   return new Promise((resolve) => {
-    const signal = AbortSignal.timeout?.(0);
+    const signal = AbortSignal.timeout?.(ms);
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const finish = (): void => {
+      if (timer === undefined) return;
       clearTimeout(timer);
+      timer = undefined;
       signal?.removeEventListener("abort", finish);
       resolve();
     };
-    const timer = setTimeout(finish, 0);
+    timer = setTimeout(finish, ms);
     signal?.addEventListener("abort", finish);
+    void cancellation?.then(finish);
   });
 }
 
@@ -46,7 +51,7 @@ export interface ChatTurnInit {
   /**
    * Abort signal for the request. When it aborts, `runChatTurn` cancels the SSE response body (as a
    * `fetch` client does, so the abort reaches the Chat Handler even if the runtime stopped forwarding it to
-   * `Request.signal`), waits for cancellation, then yields one macrotask before resolving so
+   * `Request.signal`), waits up to 100 ms for cancellation, then yields one macrotask before resolving so
    * the server-side turn (router stream, Scripted Provider call, trace) settles and `t.verify()` can run
    * immediately. A turn still blocked on something only the test can release (for example a Test Clock
    * created with `autoAdvance: false`) needs that release before `verify()`. @default undefined
@@ -128,7 +133,8 @@ async function collectChatEvents(response: Response, signal?: AbortSignal): Prom
     }
   } finally {
     signal?.removeEventListener("abort", cancel);
-    if (cancellation !== undefined) await cancellation;
+    // A tee's cancellation can stay pending indefinitely while a handler retains the other branch.
+    if (cancellation !== undefined) await waitUpTo(CANCELLATION_TIMEOUT_MS, cancellation);
   }
   collect(parser.flush());
   return events;
@@ -187,7 +193,7 @@ export async function runChatTurn<Ctx = undefined>(
     const streamed = response.headers.get("content-type")?.startsWith("text/event-stream") ?? false;
     events = streamed ? await collectChatEvents(response, init.signal) : [];
   } finally {
-    if (init.signal?.aborted === true) await flushMacrotask();
+    if (init.signal?.aborted === true) await waitUpTo(0);
   }
   let text = "";
   let reasoning = "";
