@@ -90,6 +90,10 @@
       "types": "./dist/chat/server/index.d.ts",
       "import": "./dist/chat/server/index.js"
     },
+    "./chat/fs": {
+      "types": "./dist/chat/fs/index.d.ts",
+      "import": "./dist/chat/fs/index.js"
+    },
     "./system": {
       "types": "./dist/system/index.d.ts",
       "import": "./dist/system/index.js"

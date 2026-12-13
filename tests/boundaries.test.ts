@@ -104,6 +104,7 @@ const PEERS_ALLOWED: Record<string, (name: string, typeOnly: boolean) => boolean
   themes: NONE,
   chat: NONE,
   "chat/server": NONE,
+  "chat/fs": NONE,
   system: NONE,
   "system/server": NONE,
   "system/native": NONE,
@@ -131,6 +132,7 @@ const INTERNAL_ALLOWED: Record<string, readonly string[]> = {
   themes: ["themes"],
   chat: ["chat"],
   "chat/server": ["chat", "chat/server", "ai"],
+  "chat/fs": ["chat", "chat/server", "chat/fs"],
   system: ["system"],
   "system/server": ["system", "system/server"],
   "system/native": ["system", "system/server", "system/native"],
@@ -345,6 +347,39 @@ describe("module boundaries", { timeout: 60_000 }, () => {
     const areas = [...ENTRY_POINTS.map((entry) => entry.srcDir), "cli"].sort();
     expect(Object.keys(PEERS_ALLOWED).sort()).toEqual(areas);
     expect(Object.keys(INTERNAL_ALLOWED).sort()).toEqual(areas);
+  });
+
+  it("classifies ./chat/fs as a filesystem Host Entry Point outside every web area", () => {
+    const entry = ENTRY_POINTS.find((candidate) => candidate.srcDir === "chat/fs");
+    if (entry === undefined) throw new Error("./chat/fs is missing from the Entry Point Manifest");
+
+    expect(entry.specifier).toBe("./chat/fs");
+    expect(entry.runtime).toBe("host");
+    expect(entry.capabilities).toEqual(["fs"]);
+    expect(INTERNAL_ALLOWED["chat/fs"]).toEqual(["chat", "chat/server", "chat/fs"]);
+
+    // Zero peers: the filesystem store may only use host built-ins and kit internals.
+    for (const peer of ["openai", "zod", "@trpc/server", "solid-js", "@kobalte/core"]) {
+      expect(PEERS_ALLOWED["chat/fs"]!(peer, false), peer).toBe(false);
+    }
+
+    const storeFile = resolve(srcRoot, "chat/fs/file-attachment-store.ts");
+    expect(areaOf(storeFile)).toBe("chat/fs");
+    expect(runtimeOfArea(areaOf(storeFile))).toBe("host");
+    expect(isWebFile(storeFile)).toBe(false);
+
+    // No web area may import the host filesystem module, directly or transitively.
+    for (const webEntry of ENTRY_POINTS.filter((candidate) => candidate.runtime === "web")) {
+      expect(INTERNAL_ALLOWED[webEntry.srcDir], webEntry.srcDir).not.toContain("chat/fs");
+    }
+    for (const [area, allowed] of Object.entries(INTERNAL_ALLOWED)) {
+      if (runtimeOfArea(area) === "web") expect(allowed, area).not.toContain("chat/fs");
+    }
+
+    expect(HOST_IMPORT_GUARD.relative.test("chat/fs/index.ts")).toBe(true);
+    expect(HOST_IMPORT_GUARD.relative.test("chat/fs/file-attachment-store.ts")).toBe(true);
+    expect(HOST_IMPORT_GUARD.specifier.test("@pelen/kit/chat/fs")).toBe(true);
+    expect(HOST_IMPORT_GUARD.specifier.test("@pelen/kit/chat/fs/index.js")).toBe(true);
   });
 
   it("keeps source imports within the allowed dependency matrix", () => {
@@ -632,6 +667,8 @@ describe("module boundaries", { timeout: 60_000 }, () => {
       "../../system/native/os-utils.js",
       "../../eval/fs/file-store.js",
       "../../ai/fs/cooldowns/file.js",
+      "../../chat/fs/index.js",
+      "../../chat/fs/file-attachment-store.js",
     ]) {
       expect(isServerForbiddenTarget(from, bad), bad).toBe(true);
     }
