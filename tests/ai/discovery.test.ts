@@ -38,6 +38,7 @@ interface UrlFetchCall {
 interface UrlFetch {
   readonly fetch: typeof globalThis.fetch;
   readonly calls: UrlFetchCall[];
+  readonly waitForCalls: (count: number) => Promise<void>;
 }
 
 function abortRejection(signal: AbortSignal | null | undefined): Promise<Response> {
@@ -55,6 +56,24 @@ function abortRejection(signal: AbortSignal | null | undefined): Promise<Respons
 
 function createUrlFetch(handler: (url: URL) => SyntheticResponse): UrlFetch {
   const calls: UrlFetchCall[] = [];
+  const waiters: { count: number; resolve: () => void }[] = [];
+  const waitForCalls = (count: number): Promise<void> => {
+    if (calls.length >= count) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      waiters.push({ count, resolve });
+    });
+  };
+  const notifyWaiters = (): void => {
+    for (let index = waiters.length - 1; index >= 0; index -= 1) {
+      const waiter = waiters[index];
+      if (waiter !== undefined && calls.length >= waiter.count) {
+        waiters.splice(index, 1);
+        waiter.resolve();
+      }
+    }
+  };
   const fetchImpl: typeof globalThis.fetch = async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const headers = new Headers(
@@ -65,6 +84,7 @@ function createUrlFetch(handler: (url: URL) => SyntheticResponse): UrlFetch {
       method: (init?.method ?? "GET").toUpperCase(),
       headers: Object.fromEntries(headers.entries()),
     });
+    notifyWaiters();
 
     const entry = handler(new URL(url));
     if ("json" in entry) {
@@ -87,7 +107,7 @@ function createUrlFetch(handler: (url: URL) => SyntheticResponse): UrlFetch {
     }
     throw new TypeError(entry.networkError);
   };
-  return { fetch: fetchImpl, calls };
+  return { fetch: fetchImpl, calls, waitForCalls };
 }
 
 function anthropicPage(
@@ -496,9 +516,7 @@ describe("listProviderModels OpenCode Go", () => {
       );
 
       const pending = settings.listProviderModels("opencode-go", { refresh: true });
-      for (let attempt = 0; attempt < 5; attempt += 1) {
-        await vi.advanceTimersByTimeAsync(0);
-      }
+      await fetched.waitForCalls(2);
       expect(fetched.calls).toHaveLength(2);
 
       await vi.advanceTimersByTimeAsync(5_000);
@@ -892,9 +910,7 @@ describe("listProviderModels deadlines and cancellation", () => {
       );
 
       const pending = settings.listProviderModels("anthropic", { refresh: true });
-      for (let attempt = 0; attempt < 5; attempt += 1) {
-        await vi.advanceTimersByTimeAsync(0);
-      }
+      await fetched.waitForCalls(1);
       expect(fetched.calls).toHaveLength(1);
 
       await vi.advanceTimersByTimeAsync(5_000);
@@ -927,9 +943,7 @@ describe("listProviderModels deadlines and cancellation", () => {
       );
 
       const pending = settings.listProviderModels("anthropic", { refresh: true });
-      for (let attempt = 0; attempt < 5; attempt += 1) {
-        await vi.advanceTimersByTimeAsync(0);
-      }
+      await fetched.waitForCalls(1);
       expect(fetched.calls).toHaveLength(1);
 
       await vi.advanceTimersByTimeAsync(250);
