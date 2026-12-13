@@ -5,7 +5,7 @@ import { listSkills } from "@pelen/kit/skills";
 const snippets = [
   "@pelen/kit: quota-aware LLM routing with provider fallback.",
   "@pelen/kit/ai: configure providers, models, and cooldown stores.",
-  "@pelen/kit/themes: Tokyo Night, Rosé Pine, and Light palettes with Tailwind v4.",
+  `@pelen/kit/themes: ${THEMES.length} built-in themes with Tailwind v4.`,
   "@pelen/kit/chat: isomorphic SSE parser, reducer, and streaming protocol.",
   "@pelen/kit/chat/server: Fetch-standard Chat Handler and memory session store.",
   "@pelen/kit/ui: accessible SolidJS primitives and application layouts.",

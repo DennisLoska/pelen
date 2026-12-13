@@ -50,15 +50,20 @@ beforeEach(() => {
 });
 
 describe("site theme", () => {
-  it("defaults the fresh site to Obsidian", () => {
-    expect(SITE_THEME_OPTIONS.defaultPreference).toBe("obsidian");
+  it("defaults the fresh site to Matte Black", () => {
+    expect(SITE_THEME_OPTIONS.defaultPreference).toBe("matte-black");
   });
 
   it.each([
-    { label: "a fresh visit", stored: null, prefersDark: false, theme: "obsidian" },
-    { label: "a stored explicit theme", stored: "rose-pine", prefersDark: true, theme: "rose-pine" },
+    { label: "a fresh visit on a light OS", stored: null, prefersDark: false, theme: "matte-black" },
+    { label: "a fresh visit on a dark OS", stored: null, prefersDark: true, theme: "matte-black" },
+    { label: "an invalid stored preference on a light OS", stored: "not-a-theme", prefersDark: false, theme: "matte-black" },
     { label: "a stored system preference on a light OS", stored: "system", prefersDark: false, theme: "light" },
     { label: "a stored system preference on a dark OS", stored: "system", prefersDark: true, theme: "matte-black" },
+    { label: "a stored legacy dark preference", stored: "dark", prefersDark: false, theme: "matte-black" },
+    { label: "a stored Tokyo Night preference", stored: "tokyo-night", prefersDark: false, theme: "tokyo-night" },
+    { label: "a stored Obsidian preference on a dark OS", stored: "obsidian", prefersDark: true, theme: "obsidian" },
+    { label: "a stored Rosé Pine preference on a dark OS", stored: "rose-pine", prefersDark: true, theme: "rose-pine" },
   ] as const)("applies $label identically before paint and after the runtime starts", ({ stored, prefersDark, theme }) => {
     localStorage.clear();
     if (stored !== null) localStorage.setItem(THEME_STORAGE_KEY, stored);
@@ -78,7 +83,7 @@ describe("site theme", () => {
     }
   });
 
-  it("boots the real site entry onto Obsidian", async () => {
+  it("boots the real site entry onto Matte Black", async () => {
     vi.spyOn(window, "scrollTo").mockImplementation(() => {});
     document.body.innerHTML = '<div id="root"></div>';
     localStorage.clear();
@@ -86,6 +91,6 @@ describe("site theme", () => {
 
     await loadSiteEntry();
 
-    expect(appliedTheme()).toEqual(expectedAppearance("obsidian"));
+    expect(appliedTheme()).toEqual(expectedAppearance("matte-black"));
   });
 });

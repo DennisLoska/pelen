@@ -86,7 +86,7 @@ afterEach(async () => {
 });
 
 describe("ThemeStrip toast theme scoping", () => {
-  it("scopes concurrent toasts from Tokyo Night, Rosé Pine, and Light tiles without theming the outer region or unrelated toasts", async () => {
+  it("scopes concurrent toasts from Matte Black, Rosé Pine, and Light tiles without theming the outer region or unrelated toasts", async () => {
     function SavePreview() {
       const theme = usePreviewTheme();
       const showToast = useTrackedPreviewToast();
@@ -110,7 +110,14 @@ describe("ThemeStrip toast theme scoping", () => {
       </>
     ));
 
-    fireEvent.click(screen.getByRole("button", { name: "Save tokyo-night" }));
+    // Featured tiles render in Matte Black, Rosé Pine, Light order.
+    expect(
+      screen.getAllByRole("button", { name: /^Save / })
+        .map((button) => button.textContent)
+        .filter((label) => label !== "Save global"),
+    ).toEqual(["Save matte-black", "Save rose-pine", "Save light"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Save matte-black" }));
     fireEvent.click(screen.getByRole("button", { name: "Save rose-pine" }));
     fireEvent.click(screen.getByRole("button", { name: "Save light" }));
     fireEvent.click(screen.getByRole("button", { name: "Save global" }));
@@ -130,14 +137,14 @@ describe("ThemeStrip toast theme scoping", () => {
       return item as HTMLElement;
     };
 
-    const tokyo = findToastItem("Saved (tokyo-night)");
+    const matteBlack = findToastItem("Saved (matte-black)");
     const rose = findToastItem("Saved (rose-pine)");
     const light = findToastItem("Saved (light)");
     const globalItem = findToastItem("Saved (global)");
 
-    expect(tokyo).toHaveAttribute("data-theme", "tokyo-night");
-    expect(tokyo).toHaveClass("dark");
-    expect(tokyo.style.colorScheme).toBe("dark");
+    expect(matteBlack).toHaveAttribute("data-theme", "matte-black");
+    expect(matteBlack).toHaveClass("dark");
+    expect(matteBlack.style.colorScheme).toBe("dark");
 
     expect(rose).toHaveAttribute("data-theme", "rose-pine");
     expect(rose).toHaveClass("dark");
@@ -281,11 +288,11 @@ describe("ThemeStrip toast theme scoping", () => {
       render(() => <Toaster />);
       const { unmount: unmountStrip } = render(() => <ThemeStrip preview={ScopedPreview} />);
 
-      fireEvent.click(screen.getByRole("button", { name: "Trigger tokyo-night" }));
-      const tokyo = (await screen.findByText("Toast tokyo-night")).closest(
+      fireEvent.click(screen.getByRole("button", { name: "Trigger matte-black" }));
+      const matteBlack = (await screen.findByText("Toast matte-black")).closest(
         'li[role="status"]',
       ) as HTMLElement;
-      await waitFor(() => expect(tokyo).toHaveAttribute("data-theme", "tokyo-night"));
+      await waitFor(() => expect(matteBlack).toHaveAttribute("data-theme", "matte-black"));
 
       fireEvent.click(screen.getByRole("button", { name: "Trigger light" }));
       const light = (await screen.findByText("Toast light")).closest(
@@ -293,10 +300,10 @@ describe("ThemeStrip toast theme scoping", () => {
       ) as HTMLElement;
       await waitFor(() => expect(light).toHaveAttribute("data-theme", "light"));
 
-      // Earlier toast remains in Tokyo Night while the new toast uses Light.
-      expect(tokyo).toHaveAttribute("data-theme", "tokyo-night");
-      expect(tokyo).toHaveClass("dark");
-      expect(tokyo.style.colorScheme).toBe("dark");
+      // Earlier toast remains in Matte Black while the new toast uses Light.
+      expect(matteBlack).toHaveAttribute("data-theme", "matte-black");
+      expect(matteBlack).toHaveClass("dark");
+      expect(matteBlack.style.colorScheme).toBe("dark");
       expect(light).not.toHaveClass("dark");
       expect(light.style.colorScheme).toBe("light");
 
@@ -395,7 +402,7 @@ describe("ThemeStrip toast theme scoping", () => {
       const buttons = screen.getAllByRole("button", { name: "Copy to clipboard" });
       expect(buttons).toHaveLength(3);
 
-      // Click the Light tile's IconButton (3rd tile: tokyo-night, rose-pine, light)
+      // Click the Light tile's IconButton (3rd tile: matte-black, rose-pine, light)
       fireEvent.click(buttons[2]!);
       await waitFor(() => expect(writeText).toHaveBeenCalledWith("pelen"));
 
@@ -431,10 +438,10 @@ describe("ThemeStrip expandable theme toggle", () => {
     );
   }
 
-  it("renders only the 3 featured themes (tokyo-night, rose-pine, light) by default", () => {
+  it("renders only the 3 featured themes (matte-black, rose-pine, light) by default", () => {
     const { container } = render(() => <ThemeStrip preview={SimplePreview} />);
 
-    expect(getTileIds(container)).toEqual(["tokyo-night", "rose-pine", "light"]);
+    expect(getTileIds(container)).toEqual(["matte-black", "rose-pine", "light"]);
   });
 
   it("expands to all themes with scoped light/dark classes and colorScheme, then collapses back to featured themes", () => {
@@ -466,6 +473,6 @@ describe("ThemeStrip expandable theme toggle", () => {
     const collapseButton = screen.getByRole("button", { name: /featured themes/i });
     fireEvent.click(collapseButton);
 
-    expect(getTileIds(container)).toEqual(["tokyo-night", "rose-pine", "light"]);
+    expect(getTileIds(container)).toEqual(["matte-black", "rose-pine", "light"]);
   });
 });

@@ -1,1 +1,3 @@
-export const SITE_THEME_OPTIONS = { defaultPreference: "obsidian" } as const;
+export const SITE_THEME_OPTIONS = {
+  defaultPreference: "matte-black",
+} as const;
