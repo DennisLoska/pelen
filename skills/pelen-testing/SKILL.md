@@ -5,7 +5,7 @@ description: Use when writing tests for code built on @pelen/kit (fallback ladde
 
 # @pelen/kit/testing
 
-`@pelen/kit/testing` is a framework-free Testing Kit. It runs the real router against Scripted Providers (real `custom()` transports that throw real `PelenError`s), drives cooldowns and retry backoff with a Test Clock, records an Attempt Trace per call, and ships fakes for every pelen seam. It works with Vitest, Jest, `bun:test` and `Deno.test` on Node, Bun and Deno.
+`@pelen/kit/testing` is a framework-free Testing Kit. It runs the real router against Scripted Providers (real `custom()` transports that throw real `PelenError`s), drives cooldowns and retry backoff with a Test Clock, records an Attempt Trace per call, and ships fakes for every pelen seam. It works with Vitest, Jest, `bun:test` and `Deno.test` on Node, Bun and Deno. This web Entry Point also runs on Cloudflare Workers and Vercel Edge.
 
 ## When to use
 

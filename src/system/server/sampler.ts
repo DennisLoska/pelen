@@ -1,8 +1,10 @@
 import type { SystemSnapshot } from "../index.js";
-import { createNativeSystemProbe } from "./probe.js";
-import type { CreateSystemSamplerOptions, SystemSampler } from "./types.js";
+import type { CreateSystemSamplerOptions, SystemProbe, SystemSampler } from "./types.js";
 
 const DEFAULT_MIN_INTERVAL_MS = 1000;
+
+const MISSING_PROBE_MESSAGE =
+  'createSystemSampler requires a probe. On Node/Bun/Deno use createNativeSystemSampler() from "@pelen/kit/system/native"; on edge runtimes pass a custom SystemProbe.';
 
 function abortError(signal: AbortSignal): Error {
   if (signal.reason instanceof Error) {
@@ -41,9 +43,24 @@ function awaitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<
 /**
  * Creates a bounded System Sampler that coalesces concurrent callers onto a single
  * in-flight probe invocation and serves cached snapshots inside `minIntervalMs`.
+ * Runtime-agnostic: the caller supplies the System Probe.
+ *
+ * @param options - Sampler options; `probe` is required.
+ * @returns A coalescing, rate-limited System Sampler.
+ * @throws {TypeError} When `options.probe` is missing or has no `sample` function.
+ * @example
+ * ```ts
+ * import { createSystemSampler, type SystemProbe } from "@pelen/kit/system/server";
+ *
+ * declare const edgeProbe: SystemProbe;
+ * const sampler = createSystemSampler({ probe: edgeProbe, minIntervalMs: 1_000 });
+ * ```
  */
-export function createSystemSampler(options?: CreateSystemSamplerOptions): SystemSampler {
-  const probe = options?.probe ?? createNativeSystemProbe();
+export function createSystemSampler(options: CreateSystemSamplerOptions): SystemSampler {
+  const probe = (options as CreateSystemSamplerOptions | undefined)?.probe as SystemProbe | null | undefined;
+  if (probe === undefined || probe === null || typeof probe.sample !== "function") {
+    throw new TypeError(MISSING_PROBE_MESSAGE);
+  }
   const minIntervalMs = Math.max(
     0,
     Number.isFinite(options?.minIntervalMs) ? (options?.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS) : DEFAULT_MIN_INTERVAL_MS,

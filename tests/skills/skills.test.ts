@@ -3,11 +3,13 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
+import { ENTRY_POINTS } from "../../scripts/lib/entry-points.mjs";
 import { PELEN_SKILLS, getSkill, listSkills } from "../../src/skills/index.js";
 
 const repoRoot = process.cwd();
 const requiredFacts: Record<string, string[]> = {
   pelen: [
+    `${ENTRY_POINTS.length} Entry Points`,
     "pelen-eval",
     "pelen-testing",
     '@import "@pelen/kit/themes/tailwind.css"',
@@ -24,6 +26,10 @@ const requiredFacts: Record<string, string[]> = {
   "pelen-ai": [
     "pelen(",
     "PelenError",
+    "readEnv",
+    "credentialSource",
+    "openCodeAuthFile",
+    "@pelen/kit/ai/fs",
     "fileCooldownStore",
     "cooldowns.json",
     "defineTool",
@@ -32,6 +38,7 @@ const requiredFacts: Record<string, string[]> = {
     "BudgetPolicy",
   ],
   "pelen-chat": [
+    "Cloudflare Workers",
     "session",
     "status",
     "delta",
@@ -107,6 +114,7 @@ const requiredFacts: Record<string, string[]> = {
   "pelen-eval": [
     "@pelen/kit/eval",
     "@pelen/kit/eval/server",
+    "@pelen/kit/eval/fs",
     "EvalStore",
     "EvalTarget",
     "EvalIngestionAdapter",

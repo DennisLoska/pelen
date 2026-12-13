@@ -2,7 +2,27 @@ import { createBuilder } from "./builder.js";
 import { createRouter } from "./router/router.js";
 import type { Router, RouterBuilder, RouterConfig } from "./types.js";
 
+/**
+ * Starts a fluent Router configuration.
+ * @returns A builder that validates the configuration on `build()`.
+ * @example
+ * ```ts
+ * import { openai, pelen } from "@pelen/kit/ai";
+ * const router = pelen().use(openai({ defaultModel: "gpt-5.1-mini" })).build();
+ * ```
+ */
 export function pelen(): RouterBuilder;
+/**
+ * Creates a Router directly from a configuration.
+ * @param config - Providers, routing policy and optional capabilities such as `env` and `clock`.
+ * @returns A Router configured like `createRouter(config)`.
+ * @throws {PelenError} When the configuration is invalid.
+ * @example
+ * ```ts
+ * import { openai, pelen } from "@pelen/kit/ai";
+ * const router = pelen({ providers: [openai({ defaultModel: "gpt-5.1-mini" })] });
+ * ```
+ */
 export function pelen(config: RouterConfig): Router;
 export function pelen(config?: RouterConfig): RouterBuilder | Router {
   return config === undefined ? createBuilder(createRouter) : createRouter(config);
@@ -11,8 +31,8 @@ export function pelen(config?: RouterConfig): RouterBuilder | Router {
 export { createRouter };
 export { opencodeGo, openai, anthropic, openaiCompatible, lmstudio, custom } from "./providers/index.js";
 export { PELEN_VERSION, PELEN_USER_AGENT } from "./providers/opencode-go.js";
-export { memoryCooldownStore, fileCooldownStore } from "./cooldowns/index.js";
-export type { FileCooldownStoreOptions, MemoryCooldownStoreOptions } from "./cooldowns/index.js";
+export { memoryCooldownStore } from "./cooldowns/index.js";
+export type { MemoryCooldownStoreOptions } from "./cooldowns/index.js";
 export { parseRateLimitHeaders } from "./transports/rate-limits.js";
 export type { ProviderRateLimits, RateLimitHeadersInput } from "./transports/rate-limits.js";
 export {
@@ -36,6 +56,8 @@ export type {
 } from "./usage/index.js";
 export { PelenError, ModelNotAllowedError, RoutesExhaustedError } from "./errors.js";
 export type { PelenErrorOptions } from "./errors.js";
+export { readEnv } from "./env.js";
+export type { CredentialSource, CredentialSourceContext, EnvSource } from "./env.js";
 export {
   defineTool,
   isDefinedTool,
@@ -55,13 +77,10 @@ export type {
   ZodLikeSchema,
 } from "./tools/index.js";
 export {
-  loadPromptDir,
-  loadPromptFile,
   parsePromptMarkdown,
   renderPromptTemplate,
 } from "./prompts/index.js";
 export type {
-  LoadPromptFileOptions,
   ParsedPromptMarkdown,
   PromptFrontmatterValue,
   PromptMeta,

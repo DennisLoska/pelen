@@ -1,5 +1,6 @@
 import type { EvalModality, EvalScorerSpec } from "../index.js";
 import type { EvalEngine } from "./engine.js";
+import { readTextCapped } from "./body.js";
 import { EvalEngineError } from "./errors.js";
 import {
   authorizeEvalRequest,
@@ -81,58 +82,17 @@ function decodeSegment(raw: string): string {
   }
 }
 
-async function readTextBounded(req: Request, maxBytes: number): Promise<string> {
-  const contentLengthHeader = req.headers.get("content-length");
-  if (contentLengthHeader !== null) {
-    const declared = Number(contentLengthHeader);
-    if (Number.isFinite(declared) && declared > maxBytes) {
-      await req.body?.cancel().catch(() => {});
-      throw new EvalEngineError({
+function readTextBounded(req: Request, maxBytes: number): Promise<string> {
+  return readTextCapped(
+    req,
+    maxBytes,
+    () =>
+      new EvalEngineError({
         code: "payload_too_large",
         status: 413,
         message: `Request body exceeds maximum allowed size of ${maxBytes} bytes.`,
-      });
-    }
-  }
-
-  if (req.body !== null && typeof req.body.getReader === "function") {
-    const reader = req.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let totalBytes = 0;
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) {
-          break;
-        }
-        if (value) {
-          totalBytes += value.byteLength;
-          if (totalBytes > maxBytes) {
-            await reader.cancel().catch(() => {});
-            throw new EvalEngineError({
-              code: "payload_too_large",
-              status: 413,
-              message: `Request body exceeds maximum allowed size of ${maxBytes} bytes.`,
-            });
-          }
-          chunks.push(value);
-        }
-      }
-    } finally {
-      reader.releaseLock();
-    }
-    return Buffer.concat(chunks, totalBytes).toString("utf8");
-  }
-
-  const text = await req.text();
-  if (Buffer.byteLength(text, "utf8") > maxBytes) {
-    throw new EvalEngineError({
-      code: "payload_too_large",
-      status: 413,
-      message: `Request body exceeds maximum allowed size of ${maxBytes} bytes.`,
-    });
-  }
-  return text;
+      }),
+  );
 }
 
 async function readJsonBody(req: Request, maxBytes: number): Promise<unknown> {

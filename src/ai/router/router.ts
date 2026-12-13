@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-
 import { matchesModel, mergeHeaders, normalizeConfig } from "../config.js";
 import type { NormalizedRouterConfig, NormalizedProviderConfig } from "../config.js";
 import { memoryCooldownStore } from "../cooldowns/memory.js";
@@ -10,6 +8,7 @@ import {
   ModelNotAllowedError,
   RoutesExhaustedError,
 } from "../errors.js";
+import { describeMissingCredential } from "../providers/credentials.js";
 import { createRuntimeProvider } from "../providers/index.js";
 import type { RuntimeProvider } from "../providers/index.js";
 import { buildCatalog } from "../catalog.js";
@@ -175,7 +174,13 @@ class RequestRun {
       const runtime = this.runtimes.get(route.provider)!;
       if (!await this.bounded(() => runtime.isConfigured())) {
         this.skip(route, "unconfigured");
-        if (this.selection.pinned) throw new PelenError("auth", { route });
+        if (this.selection.pinned) {
+          const env = this.config.env;
+          throw new PelenError("auth", {
+            route,
+            hint: describeMissingCredential(runtime.config, env !== undefined ? { env } : undefined),
+          });
+        }
         continue;
       }
       const key = provider.quotaScope?.(route) ?? route.provider;
@@ -199,7 +204,7 @@ class RequestRun {
       : deadline.remainingMs() <= 0 || this.deadline.remainingMs() <= 0
         ? new PelenError("timeout", { route })
         : error instanceof PelenError
-          ? new PelenError(error.code, { route, status: error.status, retryAfterMs: error.retryAfterMs })
+          ? new PelenError(error.code, { route, status: error.status, retryAfterMs: error.retryAfterMs, hint: error.hint })
           : new PelenError("internal", { route });
     if (normalized.code === "unsupported_capability" && isNonResponseFormatCapabilityError(error)) {
       markNonResponseFormatCapabilityError(normalized);
@@ -355,12 +360,29 @@ class RequestRun {
   }
 }
 
+/**
+ * Creates a Router that resolves provider credentials when making requests.
+ * @param input - Providers and routing options. The default clock uses wall time,
+ * and the default Env Source reads the current runtime's environment.
+ * @returns A Router with its own cooldown tracking and provider state.
+ * @throws {PelenError} When the configuration is invalid.
+ * @example
+ * ```ts
+ * import { createRouter, openai } from "@pelen/kit/ai";
+ * import { testClock } from "@pelen/kit/testing";
+ * const router = createRouter({
+ *   providers: [openai({ defaultModel: "gpt-5.1-mini" })],
+ *   env: { OPENAI_API_KEY: "sk-test-example" },
+ *   clock: testClock(),
+ * });
+ * ```
+ */
 export function createRouter(input: RouterConfig): Router {
   const config = normalizeConfig(input);
   // One opaque OpenCode Go default session for this Router's lifetime, shared by
   // every Go registration; never regenerated on retry, fallback, error or call.
   const goDefaults = config.providers.some(provider => provider.kind === "opencode-go")
-    ? { defaultSession: randomUUID() }
+    ? { defaultSession: globalThis.crypto.randomUUID() }
     : undefined;
   const rateLimitsByProvider = new Map<ProviderId, ProviderRateLimits>();
   const providers = config.providers.map(provider => createRuntimeProvider({
@@ -368,6 +390,7 @@ export function createRouter(input: RouterConfig): Router {
     headers: mergeHeaders(config.headers, provider.headers),
   }, {
     ...(provider.kind === "opencode-go" ? goDefaults : {}),
+    ...(config.env !== undefined ? { env: config.env } : {}),
     onRateLimits: (limits) => {
       rateLimitsByProvider.set(provider.id, limits);
     },

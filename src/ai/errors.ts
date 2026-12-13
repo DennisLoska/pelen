@@ -107,6 +107,13 @@ export interface PelenErrorOptions {
   route?: Route;
   status?: number;
   retryAfterMs?: number;
+  /**
+   * Static diagnostic appended to the fixed message as `"<message>. <hint>"`
+   * and exposed as {@link PelenError.hint}. Never include secret values.
+   *
+   * @default undefined
+   */
+  hint?: string;
 }
 
 export class PelenError extends Error {
@@ -114,11 +121,33 @@ export class PelenError extends Error {
   readonly route?: Route;
   readonly status?: number;
   readonly retryAfterMs?: number;
+  /**
+   * Value-free diagnostic (for example which credential sources were
+   * checked), already included in `message`. Declared (not initialized) so
+   * the own property exists only when a hint was given.
+   */
+  declare readonly hint?: string;
 
+  /**
+   * @param code - Stable error code; selects the fixed message.
+   * @param options - Route, HTTP status, retry delay and an optional static `hint`.
+   * @example
+   * ```ts
+   * import { PelenError } from "@pelen/kit/ai";
+   *
+   * const error = new PelenError("auth", { hint: "Checked apiKey." });
+   * error.message; // "Provider authentication failed. Checked apiKey."
+   * ```
+   */
   constructor(code: ErrorCode, options?: PelenErrorOptions) {
-    super(ERROR_MESSAGES[code]);
+    const hint = typeof options?.hint === "string" ? options.hint.trim() : "";
+    super(hint.length > 0 ? `${ERROR_MESSAGES[code]}. ${hint}` : ERROR_MESSAGES[code]);
     this.name = "PelenError";
     this.code = code;
+
+    if (hint.length > 0) {
+      this.hint = hint;
+    }
 
     if (options?.route !== undefined) {
       this.route = copyRoute(options.route);

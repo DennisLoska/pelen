@@ -12,6 +12,7 @@ jobs:
   build:
     name: Build and verify release assets
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     concurrency:
       group: release-build-${{ github.ref }}
       cancel-in-progress: false
@@ -35,6 +36,11 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
+
+      - name: Setup Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
 
       - name: Install dependencies
         run: npm ci
@@ -103,8 +109,11 @@ jobs:
       - name: Run Bun test suite
         run: bun --bun run test:bun
 
-      - name: Verify publishable package (Node + Bun)
-        run: npm run verify:package -- --bun
+      - name: Run Deno test suite
+        run: npm run test:deno
+
+      - name: Verify publishable package (Node, edge, Bun, Deno)
+        run: npm run verify:package -- --runtimes=bun,deno,edge --require-runtimes
 
       - name: Pack tarball
         run: npm pack
