@@ -65,7 +65,10 @@ export function renderApiReferenceMarkdown(model, slug) {
   if (entry.summary) blocks.push(escapeProse(entry.summary));
   const manifestEntry = ENTRY_POINTS.find((item) => publicSpecifier(item) === entry.specifier);
   if (manifestEntry?.srcDir === "ui") {
-    blocks.push("**Runtimes:** Browser (SolidJS)");
+    blocks.push(
+      "**Runtimes:** Browser (SolidJS)",
+      "Use the UI in browser apps. Keep SolidJS and UI dependencies out of server-only bundles. See the [Runtime guide](https://pelen.dev/runtimes).",
+    );
   } else if (manifestEntry) {
     blocks.push("**Runtimes:** Node, Bun, Deno");
     if (manifestEntry.runtime === "web") {
@@ -387,11 +390,11 @@ function memberBlocks(member) {
 }
 
 /**
- * Prose that needs its own block: several paragraphs or fenced code.
+ * Prose that needs its own block: several paragraphs, fenced code, lists, GFM tables, or blockquotes.
  * @param {string} text
  */
 function isBlockProse(text) {
-  return /\n\s*\n|^ {0,3}(`{3,}|~{3,})/m.test(text.trim());
+  return /\n\s*\n|^ {0,3}(?:`{3,}|~{3,}|[-*+]\s+|\d+\.\s+|\||>)/m.test(text.trim());
 }
 
 /**
@@ -405,7 +408,8 @@ function defaultCell(text) {
   const prose = split === -1 ? "" : text.slice(split + 3).trim();
   const wrapped = /^`([^`]+)`$/.exec(value);
   if (wrapped) value = wrapped[1] ?? value;
-  const rendered = /\[[^\]]+\]\([^)]+\)/.test(value) ? markdownCell(value) : codeCell(value);
+  const isLink = !wrapped && /^\[[^\]\n]+\]\((?:\/api\/|https?:\/\/)[^)\s]+\)$/.test(value);
+  const rendered = isLink ? markdownCell(value) : codeCell(value);
   return `${rendered}${prose ? ` — ${markdownCell(prose)}` : ""}`;
 }
 
@@ -517,10 +521,24 @@ function markdownLines(markdown) {
  */
 const RAW_HTML_BLOCK_OPENER = /^( {0,3})<(?=(?:script|pre|style|textarea)(?:[\s>]|$)|!--|\?|![A-Za-z]|!\[CDATA\[)/i;
 
+const CONTAINER_PREFIX = /^[ \t]*(?:(?:>[ \t]*|(?:[-*+]|\d+[.)])[ \t]+(?=\S)))*/;
+const SETEXT_CONTAINER_PREFIX = /^[ \t]*(?:>[ \t]*)*$/;
+
+/**
+ * Splits leading indentation and repeated blockquote/list prefixes from a Markdown line so heading escaping can
+ * inspect nested content while keeping container prefixes verbatim.
+ * @param {string} line
+ */
+function splitContainerPrefix(line) {
+  const prefix = CONTAINER_PREFIX.exec(line)?.[0] ?? "";
+  return { prefix, rest: line.slice(prefix.length) };
+}
+
 /**
  * Doc prose never adds headings to a page or swallows the ones after it: ATX heading markers and setext underlines
- * outside fenced code are escaped, so page anchors stay exactly as simulated by the model, and a leading raw HTML
- * block opener becomes `&lt;` (block structure is parsed before code spans, so a line start is never in one).
+ * outside fenced code (including inside blockquotes and lists) are escaped, so page anchors stay exactly as simulated
+ * by the model, and a leading raw HTML block opener becomes `&lt;` (block structure is parsed before code spans, so a
+ * line start is never in one).
  * @param {string} text
  */
 function escapeProse(text) {
@@ -529,10 +547,17 @@ function escapeProse(text) {
     .map(({ line, inFence }, index) => {
       if (inFence) return line;
       if (RAW_HTML_BLOCK_OPENER.test(line)) return line.replace(RAW_HTML_BLOCK_OPENER, "$1&lt;");
-      if (/^\s*#{1,6}(\s|$)/.test(line)) return line.replace(/#/, "\\#");
+      const { prefix, rest } = splitContainerPrefix(line);
+      if (/^#{1,6}(\s|$)/.test(rest)) return `${prefix}${rest.replace(/#/, "\\#")}`;
       const previous = lines[index - 1];
-      if (/^\s*(=+|-+)\s*$/.test(line) && previous && !previous.inFence && previous.line.trim() !== "") {
-        return line.replace(/[=-]/, (ch) => `\\${ch}`);
+      if (
+        SETEXT_CONTAINER_PREFIX.test(prefix) &&
+        /^(=+|-+)\s*$/.test(rest) &&
+        previous &&
+        !previous.inFence &&
+        splitContainerPrefix(previous.line).rest.trim() !== ""
+      ) {
+        return `${prefix}${rest.replace(/[=-]/, (ch) => `\\${ch}`)}`;
       }
       return line;
     })
