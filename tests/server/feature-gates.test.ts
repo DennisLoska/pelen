@@ -132,6 +132,21 @@ describe("feature body and content-type gates", () => {
     expect(overSmall.status).toBe(413);
   });
 
+  it.each(["/api/eval/runs/r1/cancel", "/api/eval/datasets/d1/import.jsonl"])(
+    "rejects text/plain PUT %s before authorize",
+    async (path) => {
+      const authorize = vi.fn(() => undefined);
+      const { engine } = fakeEvalEngine();
+      const pelen = createPelenServer({ authorize, eval: evalFeature({ engine }) });
+
+      const res = await pelen(
+        new Request(url(path), { method: "PUT", headers: { "content-type": "text/plain" }, body: "x" }),
+      );
+      expect(res.status).toBe(415);
+      expect(authorize).not.toHaveBeenCalled();
+    },
+  );
+
   it("rejects cross-origin unsafe requests before authorize", async () => {
     const spy = vi.fn(() => undefined);
     const { engine } = fakeEvalEngine();

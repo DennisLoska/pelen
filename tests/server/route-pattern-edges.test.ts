@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createPelenServer } from "../../src/server/index.js";
 import { compilePattern, normalizeBasePath } from "../../src/server/route-pattern.js";
 
 describe("route pattern edge cases", () => {
@@ -89,8 +90,15 @@ describe("route pattern hardening (encoded and empty segments)", () => {
     expect(compilePattern("/%64atasets").key).toBe(compilePattern("/datasets").key);
   });
 
-  it.each(["/café", "/a/../b", "/a\\b", "/ápi", "/a//b", "/a/./b"])("rejects basePath %j", (p) => {
+  it.each([
+    "/café", "/a/../b", "/a\\b", "/ápi", "/a//b", "/a/./b",
+    "/api%2F1", "/api%5C1", "/api%ZZ", "/api/.", "/api/..",
+  ])("rejects basePath %j", (p) => {
     expect(() => normalizeBasePath(p)).toThrow(TypeError);
+  });
+
+  it("rejects encoded basePath separators at server construction", () => {
+    expect(() => createPelenServer({ basePath: "/api%2F1" })).toThrow(TypeError);
   });
 
   it("still accepts canonical base paths, including encoded ones", () => {

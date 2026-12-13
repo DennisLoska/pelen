@@ -19,11 +19,11 @@ const CANCEL_RE = /^runs\/[^/]+\/cancel$/;
 const IMPORT_RE = /^datasets\/[^/]+\/import\.jsonl$/;
 
 /**
- * Accepted body media types for an eval sub-route (`rest` = the path after `/eval/`): the run
- * cancel route takes no body check, the JSONL import also accepts NDJSON/JSONL/plain text, and every
- * other POST/PUT is JSON-only.
+ * Eval bodies require JSON except for two POST routes. Run cancellation skips the content-type
+ * check and JSONL import also accepts NDJSON, JSONL and plain text.
  */
-function evalContentTypes(rest: string): readonly string[] | undefined {
+function evalContentTypes(method: string, rest: string): readonly string[] | undefined {
+  if (method !== "POST") return JSON_ONLY;
   if (CANCEL_RE.test(rest)) return undefined;
   if (IMPORT_RE.test(rest)) return JSONL_TYPES;
   return JSON_ONLY;
@@ -106,7 +106,7 @@ export function evalFeature<Ctx = undefined>(options: EvalFeatureOptions): Pelen
             feature: "eval",
             methods: ["GET", "POST", "PUT", "DELETE"],
             pattern: "/eval/*",
-            contentTypes: (_method, params) => evalContentTypes(params["*"] ?? ""),
+            contentTypes: (method, params) => evalContentTypes(method, params["*"] ?? ""),
             maxBodyBytes,
             handler: (req) => handler(req),
           },

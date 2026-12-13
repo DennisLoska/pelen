@@ -42,7 +42,8 @@ function isCanonicalPathname(path: string): boolean {
  * @returns The Base Path without trailing slashes; `"/"` becomes `""` (mounted at the root).
  * @throws {TypeError} When `input` is not a string starting with `/`, contains `?`, `#`, whitespace or
  *   an empty inner segment (`"/a//b"`), or is not a canonical pathname (`"/café"`, `"/a/../b"`,
- *   `"/a\\b"`, `"/a^b"`) across supported runtimes.
+ *   `"/a\\b"`, `"/a^b"`) across supported runtimes. Also throws if a segment has malformed
+ *   percent encoding or contains an encoded path separator.
  *
  * @example
  * ```ts
@@ -65,6 +66,15 @@ export function normalizeBasePath(input?: string): string {
     throw new TypeError(
       `Invalid basePath ${JSON.stringify(input)}: expected a canonical URL pathname without empty segments (percent-encode non-ASCII characters; no ".", ".." or backslash segments).`,
     );
+  }
+  if (normalized !== "") {
+    for (const segment of normalized.slice(1).split("/")) {
+      if (decodeSegment(segment) === null) {
+        throw new TypeError(
+          `Invalid basePath segment ${JSON.stringify(segment)}: malformed percent encoding or encoded path separator.`,
+        );
+      }
+    }
   }
   return normalized;
 }
