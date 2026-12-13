@@ -9,6 +9,7 @@
  */
 import type { Router } from "../ai/types.js";
 import type { AiModelOverride } from "../chat/protocol.js";
+import type { AiChatRouting } from "../chat/server/ai-settings-service.js";
 import type { PelenErrorInfo, PelenFeatureName, PelenHttpMethod, PelenRouteContext } from "./types.js";
 
 type MaybePromise<T> = T | Promise<T>;
@@ -64,11 +65,16 @@ export interface MountEnv {
   /** Reports an error to the server `onError` (throws swallowed). */
   report: (err: unknown, info: PelenErrorInfo<unknown>) => void;
   /**
-   * Set by the settings feature (mounted first) so chat can pin the Model Override: the Router the
-   * settings describe (chat only pins when it uses the same Router instance) and a reader for the
-   * principal's explicit Model Override (`null` when none; never the settings `defaults`).
+   * Set by the settings feature (mounted first) so chat can follow the settings routing: the Router
+   * the settings describe (chat only inherits when it uses the same Router instance), a reader for
+   * the principal's explicit Model Override (`null` when none; never the settings `defaults`), and
+   * an optional Ladder-aware routing resolver when Ladder editing is enabled.
    */
-  settings?: { router: Router; getOverride: (ctx: unknown) => MaybePromise<AiModelOverride | null> };
+  settings?: {
+    router: Router;
+    getOverride: (ctx: unknown) => MaybePromise<AiModelOverride | null>;
+    resolveRouting?: (ctx: unknown) => Promise<AiChatRouting>;
+  };
 }
 
 /**

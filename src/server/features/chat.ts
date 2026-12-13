@@ -98,11 +98,11 @@ function positiveInteger(value: unknown, name: string): void {
  * Two modes:
  * - **Router mode** (default): the feature builds a Chat Engine from the options and the feature's or
  *   the server's `router`. Engine errors go to the server `onError` with `feature: "chat"`. When the
- *   AI settings feature is mounted on the **same Router instance**, and neither `route` nor
- *   `agent.route` is set, chat pins the principal's explicit settings Model Override (the route a
- *   user picks in AI Settings); with no override (settings `defaults` are never pinned) the Router's
- *   fallback ladder decides. If chat and settings use different Routers there is no auto-pin: pass
- *   your own `route` to pin.
+ *   AI settings feature is mounted on the **same Router instance**, and none of `route`,
+ *   `resolveRouting`, or `agent.route` is set, chat follows the principal's explicit settings Model
+ *   Override (or saved Ladder Override when `ladder` is enabled on settings); with no override
+ *   (settings `defaults` are never pinned) the Router's fallback ladder decides. If chat and settings
+ *   use different Routers there is no auto-routing: pass your own `route` or `resolveRouting`.
  * - **Engine mode** (`{ engine }`): reuses your Chat Engine (for example one shared with tRPC). Its
  *   own `onError` keeps engine-internal errors; the server `onError` gets handler errors.
  *
@@ -145,9 +145,10 @@ export function chatFeature<Ctx = undefined>(
 
   const buildEngine = (env: MountEnv): ChatEngine<Ctx> => {
     if (opts.engine !== undefined) return opts.engine;
-    const { router: ownRouter, route, ...rest } = opts;
+    const { router: ownRouter, route, resolveRouting, ...rest } = opts;
     // Strip the feature-only keys so only Chat Engine options reach createChatEngine.
-    const engineOptions: Record<string, unknown> & Omit<CreateChatEngineOptions<Ctx>, "router" | "onError" | "route"> = {
+    const engineOptions: Record<string, unknown> &
+      Omit<CreateChatEngineOptions<Ctx>, "router" | "onError" | "route" | "resolveRouting"> = {
       ...rest,
     };
     for (const key of FEATURE_ONLY_KEYS) delete engineOptions[key];
@@ -156,19 +157,27 @@ export function chatFeature<Ctx = undefined>(
       throw new TypeError("chatFeature() needs a router: pass createPelenServer({ router }) or chatFeature({ router }).");
     }
     const settings = env.settings;
-    // Auto-pin only an explicit Model Override chosen against this same Router: an override for
+    // Inherit settings routing only when targeting this same Router: an override or Ladder for
     // another Router's catalog could name a provider this Router does not have.
-    const pinned =
+    const inheritSettings =
       route === undefined &&
+      resolveRouting === undefined &&
       engineOptions.agent?.route === undefined &&
       settings !== undefined &&
-      settings.router === router
+      settings.router === router;
+    const wiredResolveRouting =
+      inheritSettings && settings.resolveRouting !== undefined
+        ? (ctx: Ctx) => settings.resolveRouting!(ctx)
+        : resolveRouting;
+    const pinned =
+      inheritSettings && settings.resolveRouting === undefined
         ? async (ctx: Ctx) => (await settings.getOverride(ctx)) ?? undefined
         : route;
     return createChatEngine<Ctx>({
       ...engineOptions,
       router,
       ...(pinned !== undefined ? { route: pinned } : {}),
+      ...(wiredResolveRouting !== undefined ? { resolveRouting: wiredResolveRouting } : {}),
       onError: (err, ctx) => env.report(err, { feature: "chat", ctx }),
     });
   };

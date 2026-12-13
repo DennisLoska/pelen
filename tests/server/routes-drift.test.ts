@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chatEndpoints } from "../../src/chat/endpoints.js";
+import { aiSettingsLadderEndpoints, chatEndpoints } from "../../src/chat/endpoints.js";
 import { evalEndpoints } from "../../src/eval/endpoints.js";
 import {
   aiSettingsFeature,
@@ -20,11 +20,12 @@ describe("server manifest vs client Endpoint Helpers", () => {
         basePath,
         router: offlineRouter(),
         chat: chatFeature(),
-        settings: aiSettingsFeature(),
+        settings: aiSettingsFeature({ ladder: true }),
         system: systemFeature({ sampler: fakeSampler() }),
         eval: evalFeature({ engine: fakeEvalEngine().engine }),
       });
       const c = chatEndpoints(basePath);
+      const l = aiSettingsLadderEndpoints(c.aiSettings);
       const s = systemEndpoints(basePath);
       const e = evalEndpoints(basePath);
       // Every Endpoint Helper field must appear here (key sets asserted below), so a new helper
@@ -36,16 +37,23 @@ describe("server manifest vs client Endpoint Helpers", () => {
           ["sessions", `${c.sessions}/:id`],
         ],
         "chat.aiSettings": [["settings", c.aiSettings]],
+        // Ladder routes are optional in the server; mount them with `aiSettingsFeature({ ladder })`.
+        "chat.aiSettingsLadder": [
+          ["settings", l.ladder],
+          ["settings", l.models],
+        ],
         "system.snapshot": [["system", s.snapshot]],
         "system.stream": [["system", s.stream]],
         "eval.base": [["eval", `${e.base}/*`]],
       };
       expect(Object.keys(c).sort()).toEqual(["aiSettings", "chat", "sessions"]);
+      expect(Object.keys(l).sort()).toEqual(["ladder", "models"]);
       expect(Object.keys(s).sort()).toEqual(["snapshot", "stream"]);
       expect(Object.keys(e).sort()).toEqual(["base"]);
       expect(Object.keys(fromHelpers).sort()).toEqual(
         [
           ...Object.keys(c).map((k) => `chat.${k}`),
+          "chat.aiSettingsLadder",
           ...Object.keys(s).map((k) => `system.${k}`),
           ...Object.keys(e).map((k) => `eval.${k}`),
         ].sort(),
