@@ -1,7 +1,8 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { builtinModules } from "node:module";
+import { join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { resolve } from "node:path";
+import * as ts from "typescript";
 import { describe, expect, it } from "vitest";
 import {
   extractModuleSpecifiers,
@@ -18,7 +19,43 @@ const reader = (files: Record<string, string>) => (url: string): string => {
 };
 const base = "file:///pkg/dist/";
 
+function collectAstModuleSpecifiers(file: string, source: string): Set<string> {
+  const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
+  const specifiers = new Set<string>();
+
+  function visit(node: ts.Node): void {
+    let specifier: ts.Node | undefined;
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      specifier = node.moduleSpecifier;
+    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      specifier = node.arguments[0];
+    } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
+      // The extractor's DYNAMIC pattern also matches import("x") in declaration types.
+      specifier = node.argument.literal;
+    }
+    if (specifier && ts.isStringLiteralLike(specifier)) specifiers.add(specifier.text);
+    ts.forEachChild(node, visit);
+  }
+
+  visit(parsed);
+  return specifiers;
+}
+
 describe("extractModuleSpecifiers", () => {
+  it("agrees with the TypeScript AST for every emitted module", { timeout: 30_000 }, () => {
+    const root = resolve(import.meta.dirname, "../..");
+    const files = readdirSync(join(root, "dist"), { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile() && /\.(?:jsx?|[mc]js|d\.[mc]?ts)$/.test(entry.name));
+    expect(files.length, "emitted modules in dist/ after npm run build").toBeGreaterThan(50);
+
+    for (const entry of files) {
+      const file = join(entry.parentPath, entry.name);
+      const source = readFileSync(file, "utf8");
+      expect.soft(new Set(extractModuleSpecifiers(source)), relative(root, file))
+        .toEqual(collectAstModuleSpecifiers(file, source));
+    }
+  });
+
   it("finds static, re-export, side-effect, multiline and dynamic imports", () => {
     const source = [
       'import { a } from "./a.js";',
