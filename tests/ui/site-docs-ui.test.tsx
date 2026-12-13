@@ -343,6 +343,33 @@ describe("inline Markdown in docs chrome", () => {
     expect(html).not.toContain("`");
   });
 
+  it("renderMarkdown drops HTML comment tokens but still escapes all other raw HTML", () => {
+    const html = renderMarkdown(
+      [
+        "<!-- docs-check-ignore SOME_CODE: hidden maintainer note -->",
+        "",
+        "Before <!-- inline note --> after <b>bold</b>.",
+        "",
+        "<div onclick=\"x()\">block</div>",
+        "",
+        "<!-- a --><i>kept</i><!-- b -->",
+      ].join("\n"),
+    );
+    expect(html).not.toContain("docs-check-ignore");
+    expect(html).not.toContain("hidden maintainer note");
+    expect(html).not.toContain("inline note");
+    expect(html).not.toContain("<!--");
+    expect(html).toContain("Before");
+    expect(html).toContain("after");
+    expect(html).toContain("&lt;b&gt;");
+    expect(html).not.toContain("<b>");
+    expect(html).toContain("&lt;div onclick=&quot;x()&quot;&gt;block&lt;/div&gt;");
+    expect(html).not.toContain("<div");
+    // Comments mixed with other markup are not comment-only, so the whole token stays escaped.
+    expect(html).toContain("&lt;!-- a --&gt;&lt;i&gt;kept&lt;/i&gt;&lt;!-- b --&gt;");
+    expect(html.match(/&lt;!--/g)).toHaveLength(2);
+  });
+
   it("DocPage renders inline Markdown in the title and summary with exactly one h1", () => {
     const markdown = [
       "# Evaluation Lab (`pelen/eval`)",

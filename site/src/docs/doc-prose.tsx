@@ -6,6 +6,9 @@ import { assetUrl, createCopyFeedback, ROUTER_BASE } from "../lib/site.js";
 
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
+/** Exactly one HTML comment: no `-->` inside, so `<!-- a --><b>x</b><!-- b -->` does not match. */
+const HTML_COMMENT_ONLY = /^<!--(?:(?!-->)[\s\S])*-->$/;
+
 /** Escapes text for safe interpolation into HTML text and attribute values. */
 export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (ch) => ESCAPES[ch] ?? ch);
@@ -71,8 +74,10 @@ function createDocMarked(options?: RenderMarkdownOptions): Marked {
     gfm: true,
     async: false,
     renderer: {
-      // Docs are trusted repo content, but raw HTML is still never interpreted.
+      // Docs are trusted repo content, but raw HTML is still never interpreted. A token that is
+      // only one HTML comment (e.g. a `docs-check-ignore` marker) is a source note: render nothing.
       html(token: Tokens.HTML | Tokens.Tag): string {
+        if (HTML_COMMENT_ONLY.test(token.text.trim())) return "";
         return escapeHtml(token.text);
       },
       heading(token: Tokens.Heading): string {

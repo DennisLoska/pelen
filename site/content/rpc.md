@@ -70,7 +70,6 @@ export const handleTrpc = createPelenFetchHandler({
 
 `createPelenClient` automatically splits traffic between `httpBatchStreamLink` (for streaming procedures such as `chat.send`, `system.stream`, and `eval.stream`) and `httpBatchLink` (for standard queries and mutations):
 
-<!-- `ts continue`: docs:check compiles this block together with the server block above, so AppRouter is in scope without the import. -->
 ```ts continue
 import {
   createPelenClient,
