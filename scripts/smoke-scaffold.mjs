@@ -6,8 +6,9 @@
 // Usage: node scripts/smoke-scaffold.mjs --runtime <node|bun|deno> --tarball <path|glob> [--keep]
 //
 // Shell-free by design: every child process is spawned with an argument array.
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -17,6 +18,7 @@ import { clearTimeout, setTimeout } from "node:timers";
 const RUNTIMES = ["node", "bun", "deno"];
 const PACKAGE_MANAGER = { node: "npm", bun: "bun", deno: "deno" };
 const SECRET_ENV_KEYS = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENCODE_API_KEY", "OPENCODE_GO_API_KEY"];
+const COMMAND_TIMEOUT_MS = 300_000;
 const START_TIMEOUT_MS = 30_000;
 const STOP_TIMEOUT_MS = 5_000;
 const LISTENING = /http:\/\/127\.0\.0\.1:(\d+)(?:\s|$)/;
@@ -67,28 +69,50 @@ async function resolveTarball(spec) {
   return join(dir, matches[0]);
 }
 
-function runCommand(command, args, options = {}) {
-  const timeout = options.timeout ?? 300_000;
-  const result = spawnSync(command, args, {
-    timeout,
-    cwd: options.cwd,
-    env: options.env ?? process.env,
-    encoding: "utf8",
-    stdio: "inherit",
+/** Track commands and servers together so cancellation also reaches their descendants. */
+const started = new Set();
+let shuttingDown = false;
+
+function startChild(command, args, { cwd, env, stdio }) {
+  if (shuttingDown) throw new Error("Smoke test cancelled");
+  const detached = process.platform !== "win32";
+  const child = spawn(command, args, { cwd, env, stdio, detached });
+  const record = { child, detached, exited: false };
+  started.add(record);
+  child.once("exit", () => {
+    record.exited = true;
   });
-  if (result.error?.code === "ETIMEDOUT") {
-    throw new Error(`Command timed out after ${timeout} ms: ${command} ${args.join(" ")}`);
-  }
-  if (result.signal) {
-    throw new Error(`Command terminated by ${result.signal}: ${command} ${args.join(" ")}`);
-  }
-  if (result.error) {
-    throw new Error(`Failed to execute ${command} ${args.join(" ")}: ${result.error.message}`);
-  }
-  if (result.status !== 0) {
-    throw new Error(`Command failed (exit ${result.status}): ${command} ${args.join(" ")}`);
-  }
-  return result;
+  child.once("close", () => {
+    record.exited = true;
+    // A package manager can exit while descendants in its process group are still alive.
+    if (!groupAlive(record)) started.delete(record);
+  });
+  return record;
+}
+
+async function runCommand(command, args, options = {}) {
+  const timeoutMs = options.timeout ?? COMMAND_TIMEOUT_MS;
+  const label = [command, ...args].join(" ");
+  const record = startChild(command, args, { cwd: options.cwd, env: options.env ?? process.env, stdio: "inherit" });
+  const { child } = record;
+  return new Promise((resolveCommand, reject) => {
+    const timer = setTimeout(() => {
+      // The leader can close before the rest of the group has been terminated.
+      child.off("close", onClose);
+      stopRecord(record).then(() => reject(new Error(`Command timed out after ${timeoutMs} ms: ${label}`)), reject);
+    }, timeoutMs);
+    function onClose(code, signal) {
+      clearTimeout(timer);
+      if (signal) reject(new Error(`Command terminated by ${signal}: ${label}`));
+      else if (code !== 0) reject(new Error(`Command failed (exit ${code}): ${label}`));
+      else resolveCommand();
+    }
+    child.once("error", (error) => {
+      clearTimeout(timer);
+      reject(new Error(`Failed to execute ${label}: ${error.message}`, { cause: error }));
+    });
+    child.once("close", onClose);
+  });
 }
 
 // Copied from scripts/verify-package.mjs: run npm through node + npm-cli.js, never through a shell shim.
@@ -113,7 +137,7 @@ function resolveNpmCommand() {
   return { command: "npm", prefixArgs: [] };
 }
 
-function runNpm(args, options = {}) {
+async function runNpm(args, options = {}) {
   const { command, prefixArgs } = resolveNpmCommand();
   return runCommand(command, [...prefixArgs, ...args], options);
 }
@@ -128,7 +152,7 @@ function scriptCommand(runtime, script) {
   return ["deno", ["task", script]];
 }
 
-function runScript(runtime, script, options) {
+async function runScript(runtime, script, options) {
   const [command, args] = scriptCommand(runtime, script);
   return runCommand(command, args, options);
 }
@@ -163,20 +187,11 @@ async function assertNoCanary(distDir, canary) {
   log(`canary absent from ${files.length} build files`);
 }
 
-/** Children started by this script; teardown kills only these (and their own process groups). */
-const started = [];
-
 function startServer(runtime, cwd, env) {
   const [command, args] = scriptCommand(runtime, "start");
-  const detached = process.platform !== "win32";
-  const child = spawn(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], detached });
-  const record = { child, detached, exited: false, output: "" };
-  started.push(record);
-  const markExited = () => {
-    record.exited = true;
-  };
-  child.once("exit", markExited);
-  child.once("close", markExited);
+  const record = startChild(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+  const { child, detached } = record;
+  record.output = "";
   // Keep collecting diagnostics after startup, through the HTTP checks.
   const capture = (chunk) => {
     record.output += chunk.toString();
@@ -220,10 +235,11 @@ function startServer(runtime, cwd, env) {
   });
 }
 
-function signal(record, name) {
+async function signal(record, name) {
   const { child, detached } = record;
   if (process.platform === "win32" && child.pid !== undefined && !record.exited) {
-    spawnSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
+    const taskkill = spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
+    await once(taskkill, "close");
     return;
   }
   if (detached && child.pid !== undefined) {
@@ -256,16 +272,25 @@ async function waitUntil(predicate, timeoutMs) {
   return predicate();
 }
 
-async function stopStarted() {
-  for (const record of started) {
-    if (!groupAlive(record)) continue;
-    signal(record, "SIGTERM");
+async function stopGroup(record) {
+  if (groupAlive(record)) {
+    await signal(record, "SIGTERM");
     if (!(await waitUntil(() => !groupAlive(record), STOP_TIMEOUT_MS))) {
-      signal(record, "SIGKILL");
+      await signal(record, "SIGKILL");
       await waitUntil(() => !groupAlive(record), STOP_TIMEOUT_MS);
     }
     log(`stopped pid ${record.child.pid}${groupAlive(record) ? " (STILL ALIVE)" : ""}`);
   }
+  if (!groupAlive(record)) started.delete(record);
+}
+
+function stopRecord(record) {
+  // A timeout and a cancellation can request teardown of the same group.
+  return (record.stopping ??= stopGroup(record));
+}
+
+async function stopStarted() {
+  await Promise.all(Array.from(started, stopRecord));
 }
 
 async function fetchOk(url) {
@@ -294,6 +319,7 @@ async function main() {
     }
   }
   async function onSignal(name) {
+    shuttingDown = true;
     try {
       await (teardown ??= cleanup());
     } catch (error) {
@@ -311,7 +337,7 @@ async function main() {
       join(cliHost, "package.json"),
       `${JSON.stringify({ private: true, type: "module", dependencies: { "@pelen/kit": `file:${tarball}` } }, null, 2)}\n`,
     );
-    runNpm(["install", "--no-audit", "--no-fund"], { cwd: cliHost, env });
+    await runNpm(["install", "--no-audit", "--no-fund"], { cwd: cliHost, env });
     const installedKit = join(cliHost, "node_modules", "@pelen", "kit");
     const cli = join(installedKit, "dist", "cli", "index.js");
     // Deno links file: directories. Keep the unpacked kit outside the CLI host's dependency tree.
@@ -320,34 +346,34 @@ async function main() {
       const kitCopy = join(work, "kit-pkg");
       await cp(installedKit, kitCopy, { recursive: true });
       // Deno skips dependencies of linked directories during the app install.
-      runCommand("deno", ["install", "--prod"], { cwd: kitCopy, env });
+      await runCommand("deno", ["install", "--prod"], { cwd: kitCopy, env });
       kitSpec = `file:${kitCopy}`;
     }
 
     log(`running pelen create under ${runtime} (--kit ${kitSpec})`);
     const createArgs = ["create", "app", "--kit", kitSpec, "--runtime", runtime, "--pm", pm, "--no-install"];
-    if (runtime === "node") runCommand(process.execPath, [cli, ...createArgs], { cwd: work, env });
-    else if (runtime === "bun") runCommand("bun", [cli, ...createArgs], { cwd: work, env });
-    else runCommand("deno", ["run", "-A", cli, ...createArgs], { cwd: work, env });
+    if (runtime === "node") await runCommand(process.execPath, [cli, ...createArgs], { cwd: work, env });
+    else if (runtime === "bun") await runCommand("bun", [cli, ...createArgs], { cwd: work, env });
+    else await runCommand("deno", ["run", "-A", cli, ...createArgs], { cwd: work, env });
     const app = join(work, "app");
     if (!existsSync(join(app, "package.json"))) throw new Error("pelen create did not write app/package.json");
 
     log(`installing app dependencies with ${pm}`);
-    if (runtime === "node") runNpm(["install", "--no-audit", "--no-fund"], { cwd: app, env });
-    else runCommand(pm, ["install"], { cwd: app, env });
+    if (runtime === "node") await runNpm(["install", "--no-audit", "--no-fund"], { cwd: app, env });
+    else await runCommand(pm, ["install"], { cwd: app, env });
 
     if (runtime !== "deno") {
       log("typecheck");
-      runScript(runtime, "typecheck", { cwd: app, env });
+      await runScript(runtime, "typecheck", { cwd: app, env });
       log("build (PELEN_CANARY_SECRET set, provider keys unset)");
-      runScript(runtime, "build", { cwd: app, env });
+      await runScript(runtime, "build", { cwd: app, env });
       await assertNoCanary(join(app, "dist"), canary);
     } else {
       log("skipping typecheck and vite build under deno (spec §13.3)");
     }
 
     log("test (in-process smoke)");
-    runScript(runtime, "test", { cwd: app, env });
+    await runScript(runtime, "test", { cwd: app, env });
 
     if (teardown) return;
     log("start on an ephemeral port");
