@@ -55,7 +55,7 @@ Every Entry Point is a strict public subpath export:
 | `@pelen/kit` / `@pelen/kit/ai` | Server (any Runtime) | Quota-aware LLM router (`pelen()`, providers, `memoryCooldownStore`, `UsageLedger`, `defineTool`, `defineAgent`, prompts, guardrails, `readEnv`, `credentialSource`) |
 | `@pelen/kit/ai/fs` | Host (Node / Bun / Deno) | `fileCooldownStore`, `loadPromptFile`, `loadPromptDir`, `openCodeAuthFile` |
 | `@pelen/kit/themes` | Browser / SSR / CSS | 18 themes (core, Omarchy, editorial), Semantic/Chart/Syntax/elevation/motion tokens, `initTheme`, `THEME_INLINE_SCRIPT` |
-| `@pelen/kit/server` | Server (Fetch standard) | `createPelenServer`, `chatFeature`, `aiSettingsFeature`, `systemFeature`, `evalFeature`, `chatRoute` |
+| `@pelen/kit/server` | Server (Fetch standard) | `createPelenServer`, `chatFeature`, `aiSettingsFeature` (with optional `ladder: true \| { store }` auto-wired to `chatFeature` on the same Router), `systemFeature`, `evalFeature`, `chatRoute` |
 | `@pelen/kit/chat` | Isomorphic (Browser / Server) | Chat Protocol SSE framing (`MediaPart`, `CustomPart`), `tokenizeCode`, `safeMediaUrl`, `reduceChat`, `sseTransport`, `scriptedTransport` |
 | `@pelen/kit/chat/server` | Server (any Runtime) | `createChatEngine` and `createChatHandler` with `onTurnStart`, `toolCustomResult`, `createChatSessionsHandler`, `createHonoChatRoute`, `createAiSettingsService`, `createAiSettingsHandler`, `memorySessionStore` |
 | `@pelen/kit/system` | Isomorphic (Browser / Server) | Hardware telemetry types (`SystemSnapshot`), formatters (`formatGib`, `formatBytesPerSec`), `createTelemetryHistory`, `sseSystemTelemetryClient` |
@@ -106,11 +106,11 @@ const router = pelen()
 export const server = createPelenServer({
   router,
   chat: chatFeature(),
-  settings: aiSettingsFeature(),
+  settings: aiSettingsFeature({ ladder: true }),
 });
 ```
 
-Mount `server.fetch` under `/api`. Add `authorize` and per-user settings storage for production. See [low-level handlers](https://pelen.dev/chat) for individual routes.
+Mount `server.fetch` under `/api`. When `chatFeature()` and `aiSettingsFeature({ ladder: true | { store } })` share the same Router instance, `chatFeature` automatically honors both explicit Model Overrides and saved Ladder Overrides unless `route`, `resolveRouting`, or `agent.route` is set. Add `authorize` and per-user settings/ladder storage (`getOverride`, `setOverride`, `ladder: { store }`) for production. See [low-level handlers](https://pelen.dev/chat) for individual routes.
 
 ```tsx
 // app.tsx
@@ -128,7 +128,7 @@ export function Assistant() {
 - Keep Host Entry Points (`@pelen/kit/ai/fs`, `@pelen/kit/eval/fs`, `@pelen/kit/system/native`) out of Cloudflare Workers / Vercel Edge bundles; pass Workers bindings with `pelen({ env, providers })`. On Bun, serve chat with `Bun.serve({ idleTimeout: 30, fetch })` (the 15 s heartbeat outlasts Bun's 10 s default). See https://pelen.dev/runtimes.
 - Keep server code on `@pelen/kit/ai`, `@pelen/kit/server`, `@pelen/kit/chat/server`, `@pelen/kit/system/server`, `@pelen/kit/eval/server`, and `@pelen/kit/rpc/server`; none pulls `solid-js` or `@kobalte/core`.
 - Keep `@trpc/*` and `zod` optional: non-RPC entrypoints never import them, and `@pelen/kit/rpc` client never imports `@trpc/server` at runtime.
-- Keep persistence behind `CooldownStore`, `UsageLedger`, `ChatSessionStore`, `SystemProbe`, `EvalStore`, and AI settings override callbacks so your database stays decoupled.
+- Keep persistence behind `CooldownStore`, `UsageLedger`, `ChatSessionStore`, `AiLadderStore`, `SystemProbe`, `EvalStore`, and AI settings override callbacks so your database stays decoupled.
 - Load `THEME_INLINE_SCRIPT` in `<head>` and import `@pelen/kit/themes/tailwind.css` before `@pelen/kit/ui/tailwind.css`.
 - Resolve provider API keys on the server only: an explicit `apiKey`, an Env Source (`process.env`, `Bun.env`, `Deno.env`, Workers `env` bindings) or a Credential Source (`credentialSource`, such as `openCodeAuthFile()` from `@pelen/kit/ai/fs`); never commit keys or expose them to browser bundles.
 - Contributing to pelen itself: run `npm run build && npm run docs:check` so snippets, model IDs, Entry Point lists and skills stay in sync with the code.

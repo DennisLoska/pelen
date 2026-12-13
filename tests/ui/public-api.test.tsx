@@ -7,6 +7,7 @@ import type {
   ChatRendererProps,
   ChatSidebarProps,
   ChatThreadProps,
+  FallbackLadderEditorProps,
 } from "../../dist/ui/index.js";
 import type { CustomPart } from "../../dist/chat/index.js";
 import { describe, expect, expectTypeOf, it } from "vitest";
@@ -16,10 +17,17 @@ describe("UI public API", () => {
     expect(Object.keys(ui).sort()).toMatchSnapshot();
     expect(Object.keys(ui)).toEqual(expect.arrayContaining([
       "Button", "IconButton", "Badge", "Card", "Input", "Textarea", "Label", "Field", "Select", "Switch", "Checkbox", "Tabs", "Dialog", "Sheet", "Popover", "DropdownMenu", "DropdownMenuCheckboxItem", "DropdownMenuRadioGroup", "DropdownMenuRadioItem", "DropdownMenuGroup", "DropdownMenuGroupLabel", "Tooltip", "Toaster", "toast", "Alert", "EmptyState", "Skeleton", "Spinner", "Separator", "Table", "Kbd",
-      "ThemeSwitcher", "AppShell", "SidebarNav", "MobileTopbar", "PageHeader", "createPelenChat", "Markdown", "ToolCallPill", "ChatActivityIndicator", "AttachmentStrip", "ChatComposer", "createVoiceRecorder", "ChatMessage", "ChatThread", "ChatSessionList", "ChatPanel", "ChatLauncher", "ChatSidebar", "AiSettingsPanel", "ModelPicker", "ProviderStatusList", "createAiSettings", "cn", "createTheme",
+      "ThemeSwitcher", "AppShell", "SidebarNav", "MobileTopbar", "PageHeader", "createPelenChat", "Markdown", "ToolCallPill", "ChatActivityIndicator", "AttachmentStrip", "ChatComposer", "createVoiceRecorder", "ChatMessage", "ChatThread", "ChatSessionList", "ChatPanel", "ChatLauncher", "ChatSidebar", "AiSettingsPanel", "FallbackLadderEditor", "ModelPicker", "ProviderStatusList", "createAiSettings", "cn", "createTheme",
       "ICON_CATALOG", "CodeBlock", "AudioPlayer", "VideoPlayer", "ImageViewer", "MediaCard", "AssetGrid", "DataTable", "SequenceCard", "ProgressBar", "BarChart", "CompareBar", "DiffView", "computeLineDiff", "MetricCard", "createSystemTelemetry", "SystemStatusStrip", "HardwareCard", "Sparkline", "CpuCard", "GpuCard", "RamCard", "DiskCard",
       "createEvalLab", "EvalArtifactPreview", "EvalHumanReviewForm", "EvalOverview", "EvalCaseInspector", "EvalRunLaunchDialog", "EvalDatasetWorkspace", "EvalScorerStudio", "EvalRunWorkspace", "EvalCompareView", "EvalLab",
     ]));
+  });
+
+  it("exports the Fallback Ladder Editor and its props contract", () => {
+    expect(typeof ui.FallbackLadderEditor).toBe("function");
+    expectTypeOf<FallbackLadderEditorProps>().toHaveProperty("state");
+    expectTypeOf<FallbackLadderEditorProps>().toHaveProperty("providers");
+    expectTypeOf<FallbackLadderEditorProps>().toHaveProperty("activeOverride");
   });
 
   it("publishes the renderer contract on each chat surface", () => {

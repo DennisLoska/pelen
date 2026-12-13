@@ -101,6 +101,17 @@ const structured = await router.completeObject({
   },
 });
 const status = await router.status(); // includes observed rateLimits and usage budget status
+const customLadder = [
+  { provider: "anthropic", model: "claude-sonnet-5-5" },
+  { provider: "openai", model: "gpt-6-luna" },
+] as const;
+router.ladderSettings?.validateLadder(customLadder);
+const discovered = await router.ladderSettings?.listProviderModels("openai");
+const ladderStatus = await router.status({ ladder: customLadder });
+const ladderReply = await router.complete({
+  messages: [{ role: "user", content: "Summarize." }],
+  ladder: customLadder,
+});
 const cost = estimateUsageCostUsd("gpt-6-luna", 1_000, 500, { ...DEFAULT_MODEL_PRICING, "gpt-6-luna": yourContractPricing });
 const budgetCheck = evaluateProviderBudget(budget, "openai", cost, cost);
 const rateLimits = parseRateLimitHeaders(new Headers());
@@ -167,6 +178,7 @@ Cooldown & usage persistence:
 - `memoryUsageLedger()` / custom `UsageLedger` (`record`, `summary`) + `BudgetPolicy` (`providerCapsUsd`, `totalCapUsd`, `mode: "warn" | "enforce"`) + `DEFAULT_MODEL_PRICING`, `estimateUsageCostUsd`, `evaluateProviderBudget`.
 - Error classes: `PelenError` (`.code`, `.route`, `.status`, `.retryAfterMs`, `.hint`, `.toJSON()`; `hint` names the checked key sources, never values), `ModelNotAllowedError`, `RoutesExhaustedError`.
 - Helper exports: `isDefinedTool`, `isToolMediaResult`, `runInputGuardrails`, `runOutputGuardrails`, `runToolGuardrails`; `loadPromptFile`/`loadPromptDir` live in `@pelen/kit/ai/fs`.
+- Route Ladders & discovery: pass a per-request `RouteLadder` via `RequestOptions.ladder` (works on `complete`, `stream`, `completeObject`) or inspect its order via `StatusOptions.ladder`. Use `router.ladderSettings.validateLadder(ladder)` to enforce deployment provider/allowlist boundaries and `router.ladderSettings.listProviderModels(provider, { refresh?, signal? })` to discover Eligible Models (server-side cached per provider/credential hash, coalesced, with non-fatal `issues`: `"unconfigured" | "unsupported" | "unauthorized" | "rate_limited" | "timeout" | "unavailable"` and graceful fallback to stale cache or deployment Catalog without mutating generation cooldowns).
 - Known Models: `KNOWN_MODELS`, `getKnownModel`, `findKnownModels`, `isCurrentModelId`, `listKnownModels`, `KNOWN_MODEL_PATTERNS`; `ModelId<P>` completes only current IDs while any string compiles.
 
 ## Composition rules

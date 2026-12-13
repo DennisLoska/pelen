@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
-import type { StoredChatMessage as ClientStoredChatMessage } from "../dist/chat/index.js";
+import type { RouteLadder, RouterLadderSettings } from "../dist/ai/index.js";
+import type { AiLadderClient, StoredChatMessage as ClientStoredChatMessage } from "../dist/chat/index.js";
 import type { StoredChatMessage as ServerStoredChatMessage } from "../dist/chat/server/index.js";
 
 describe("public package API", () => {
@@ -304,6 +305,46 @@ describe("public package API", () => {
       "systemFeature",
     ]);
   }, 30_000); // cold parallel import of every dist Entry Point
+
+  it("exports the fallback ladder surfaces from the built package", async () => {
+    const [chat, chatServer, rpc] = await Promise.all([
+      import("../dist/chat/index.js"),
+      import("../dist/chat/server/index.js"),
+      import("../dist/rpc/index.js"),
+    ]);
+
+    expect(typeof chat.aiSettingsLadderEndpoints).toBe("function");
+    expect(chat.aiSettingsLadderEndpoints("/api/ai/settings")).toEqual({
+      ladder: "/api/ai/settings/ladder",
+      models: "/api/ai/settings/ladder/models",
+    });
+
+    expect(typeof chatServer.memoryLadderStore).toBe("function");
+    expect(typeof chatServer.createAiSettingsLadderHandlers).toBe("function");
+
+    for (const name of [
+      "AiProviderModelSourceSchema",
+      "AiProviderModelDiscoveryIssueSchema",
+      "AiLadderStateSchema",
+      "AiLadderWriteSchema",
+      "AiProviderModelsInputSchema",
+      "AiProviderModelOptionSchema",
+      "AiProviderModelsSchema",
+    ] as const) {
+      expect(rpc[name], `@pelen/kit/rpc must export ${name}`).toBeDefined();
+      expect(typeof rpc[name].safeParse, `@pelen/kit/rpc ${name} must be a Zod schema`).toBe("function");
+    }
+  }, 30_000);
+
+  it("exports the fallback ladder types from the built declarations", () => {
+    expectTypeOf<RouteLadder>().toMatchTypeOf<readonly { provider: string; model: string }[]>();
+    expectTypeOf<RouteLadder[number]["model"]>().toEqualTypeOf<string>();
+    expectTypeOf<RouterLadderSettings["validateLadder"]>().toBeFunction();
+    expectTypeOf<RouterLadderSettings["listProviderModels"]>().toBeFunction();
+    expectTypeOf<AiLadderClient["save"]>().toBeFunction();
+    expectTypeOf<AiLadderClient["models"]>().toBeFunction();
+    expectTypeOf<AiLadderClient["refreshModels"]>().toBeFunction();
+  });
 
   it("exports Host Entry Point surfaces", async () => {
     const [ai, aiFs] = await Promise.all([

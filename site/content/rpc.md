@@ -19,6 +19,7 @@ import { anthropic, openai, pelen } from "@pelen/kit/ai";
 import {
   createAiSettingsService,
   createChatEngine,
+  memoryLadderStore,
   memorySessionStore,
 } from "@pelen/kit/chat/server";
 import { createEvalEngine, memoryEvalStore } from "@pelen/kit/eval/server";
@@ -39,8 +40,12 @@ const router = pelen()
   .fallback("anthropic", "openai")
   .build();
 
-const chatEngine = createChatEngine({ router, store: memorySessionStore() });
-const aiSettingsService = createAiSettingsService({ router });
+const aiSettingsService = createAiSettingsService({ router, ladderStore: memoryLadderStore() });
+const chatEngine = createChatEngine({
+  router,
+  store: memorySessionStore(),
+  resolveRouting: aiSettingsService.ladder!.resolveRouting,
+});
 const systemSampler = createNativeSystemSampler();
 const evalEngine = createEvalEngine({ store: memoryEvalStore(), router });
 
@@ -92,7 +97,7 @@ export const systemClient = trpcSystemTelemetryClient(trpc);
 export const evalClient = trpcEvalClient(trpc.eval);
 ```
 
-Because `trpcChatTransport`, `trpcAiSettingsClient`, `trpcSystemTelemetryClient`, and `trpcEvalClient` implement the exact same interfaces as Pelen's SSE/HTTP transports, `<ChatPanel>`, `<AiSettingsPanel>`, `<SystemStatusStrip>`, and `<EvalLab>` work unchanged.
+Because `trpcChatTransport`, `trpcAiSettingsClient` (which exposes `ladder.save`, `ladder.models`, and `ladder.refreshModels` matching `aiSettings.ladder.*`), `trpcSystemTelemetryClient`, and `trpcEvalClient` implement the exact same interfaces as Pelen's SSE/HTTP transports, `<ChatPanel>`, `<AiSettingsPanel>` (including `<FallbackLadderEditor>`), `<SystemStatusStrip>`, and `<EvalLab>` work unchanged.
 
 ## Zod v4 helpers for AI tools & structured output
 
@@ -140,7 +145,7 @@ const ReleaseNotes = zodStructuredSchema(
 `@pelen/kit/rpc` also exports reusable Zod v4 schemas for every core contract:
 
 - `ChatRequestSchema`, `ChatEventSchema`, `ChatAttachmentRefSchema`, `ChatSessionSummarySchema`, `StoredChatMessageSchema`, `MediaPartSchema`
-- `AiModelOverrideSchema`, `AiSettingsSnapshotSchema`
+- `AiModelOverrideSchema`, `AiSettingsSnapshotSchema`, `AiLadderStateSchema`, `AiLadderWriteSchema`, `AiProviderModelsInputSchema`, `AiProviderModelOptionSchema`, `AiProviderModelsSchema`, `AiProviderModelSourceSchema`, `AiProviderModelDiscoveryIssueSchema`
 - `SystemSnapshotSchema`
 - `EvalDatasetSchema`, `EvalCaseSchema`, `EvalArtifactSchema`, `EvalScorerSpecSchema`, `EvalRunSchema`, `EvalEventSchema`, `EvalHumanReviewSchema`, and procedure input schemas
 - `ThemeIdSchema`

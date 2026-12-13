@@ -6,6 +6,7 @@ import {
   openai,
   opencodeGo,
   pelen,
+  PelenError,
   type Completion,
   type Message,
   type ProviderConfig,
@@ -82,7 +83,20 @@ function buildMockAnswer(userPrompt: string, toolSummary: string): string {
     .join("\n");
 }
 
+const DEMO_FALLBACK_PROMPT = "demo fallback";
+
+function isDemoFallbackPrompt(messages: readonly Message[]): boolean {
+  const lastUser = [...messages].reverse().find(msg => msg.role === "user");
+  return extractMessageText(lastUser).trim() === DEMO_FALLBACK_PROMPT;
+}
+
 function createMockTransport(): Transport {
+  const throwIfPrimaryFallbackDemo = (req: TransportRequest): void => {
+    if (req.route.provider === "mock" && isDemoFallbackPrompt(req.request.messages)) {
+      throw new PelenError("provider_unavailable", "Simulated primary outage for demo fallback.");
+    }
+  };
+
   const planTurn = (req: TransportRequest): {
     toolCall?: { id: string; name: string; arguments: string };
     text: string;
@@ -113,6 +127,7 @@ function createMockTransport(): Transport {
 
   return {
     async complete(req: TransportRequest): Promise<Completion> {
+      throwIfPrimaryFallbackDemo(req);
       const planned = planTurn(req);
       if (planned.toolCall) {
         return {
@@ -133,6 +148,7 @@ function createMockTransport(): Transport {
     },
 
     async *stream(req: TransportRequest): AsyncGenerator<StreamEvent> {
+      throwIfPrimaryFallbackDemo(req);
       yield { type: "start", route: req.route };
       const planned = planTurn(req);
       if (planned.toolCall) {
@@ -180,15 +196,23 @@ export function detectProviders(env: Record<string, string | undefined>): Detect
   }
 
   if (!configs.length) {
+    const mockTransport = createMockTransport();
     const mockProvider = custom({
       id: "mock",
       defaultModel: MOCK_MODELS[0]!.id,
       models: MOCK_MODELS,
-      transport: createMockTransport(),
+      transport: mockTransport,
+    });
+    const mockBackupProvider = custom({
+      id: "mock-backup",
+      defaultModel: MOCK_MODELS[0]!.id,
+      models: MOCK_MODELS,
+      transport: mockTransport,
     });
     const router = pelen({
-      providers: [mockProvider],
-      fallback: ["mock"],
+      providers: [mockProvider, mockBackupProvider],
+      fallback: ["mock", "mock-backup"],
+      policy: { cooldownOn: ["rate_limited"] },
       cooldowns: memoryCooldownStore(),
       usage,
       pricing: DEMO_PRICING,

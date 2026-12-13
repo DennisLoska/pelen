@@ -44,7 +44,7 @@ Import the Tailwind v4 bridges in your app CSS:
 - Code & media: `CodeBlock` (uses `tokenizeCode` + `--syn-*` tokens + copy button), `AudioPlayer` (playback controls + waveform + seek), `VideoPlayer` (HTML5 video player with `safeArtifactUrl` sanitization, playback rate, scrub bar, and ±1 frame stepping), `ImageViewer` (zoom/pan lightbox), `MediaCard`, `AssetGrid`.
 - Data, metrics & comparison: `DataTable` (sortable, searchable, density toggle, sticky header, mobile card stack), `SequenceCard` (vertical/horizontal step timeline from `SequenceSnapshot`), `MetricCard` (KPI headline with semantic delta badge, subtitle, and inline `Sparkline`), `BarChart` (horizontal/vertical SVG chart with grouped series and dashed threshold line), `DiffView` (unified/split line diff for text or pretty-printed JSON), `CompareBar` (centered diverging delta bar).
 - Hardware telemetry (`@pelen/kit/system` + `@pelen/kit/ui`): `createSystemTelemetry` (wraps `sseSystemTelemetryClient` or `trpcSystemTelemetryClient`), `SystemStatusStrip` (`"compact"` | `"bar"`), `HardwareCard`, `Sparkline`, `CpuCard`, `GpuCard`, `RamCard`, `DiskCard`.
-- AI Settings: `AiSettingsPanel` (accepts `endpoint`, `client` / `AiSettingsClient`, or static `snapshot`), `ModelPicker`, `ProviderStatusList`, `createAiSettings`.
+- AI Settings: `AiSettingsPanel` (accepts `endpoint`, `client`, or controlled `snapshot` + `ladderClient`/`onLadderSaved`; auto-renders `<FallbackLadderEditor>` when `ladderSettings` is present), `FallbackLadderEditor` (reorder providers, pick an Eligible Model per provider, save/reset Ladder Override), `ModelPicker`, `ProviderStatusList`, `createAiSettings` (with `ladder` and `applySnapshot`).
 - Evaluation Lab (`@pelen/kit/eval` + `@pelen/kit/ui`): `createEvalLab` (reactive controller wrapping `EvalClient` from `createEvalClient` or `trpcEvalClient`) and `EvalLab` (5-tab workspace: Overview, Datasets, Scorers, Runs, Compare, plus optional embedded Eval Copilot sidebar via `copilotTransport`).
 
 ### Pelen API Context
@@ -202,12 +202,12 @@ export function JobChatDrawer(props: { chat: PelenChat; open: boolean; onClose: 
 
 ## Composition rules
 
-- Pass `variant="drawer"` to `<ChatPanel>` inside `<ChatSidebar>`, `variant="page"` for full-page `/chat` routes, and `variant="panel"` for embedded cards.
-- Hide `<ChatLauncher hidden={isFullChatRoute()} ... />` on dedicated full-page chat routes.
-- Pass your router's link component via `link` (`ShellLink`) on `<AppShell>` and `<ChatSidebar>` for client-side navigation.
+- Pass `variant="drawer"` to `<ChatPanel>` inside `<ChatSidebar>`, `"page"` on `/chat` routes, and `"panel"` for cards.
+- Hide `<ChatLauncher hidden={isFullChatRoute()} ... />` on full-page chat routes.
+- Pass your router's link via `link` (`ShellLink`) on `<AppShell>` and `<ChatSidebar>`.
 - Mount `<Toaster />` once near the root when calling `toast(...)`.
-- Adapt `createVoiceRecorder()` into a `ComposerVoice` object (`{ state: voice.state(), elapsedMs: voice.elapsedMs(), levels: voice.levels(), onToggle: () => void voice.toggle(), onCancel: () => voice.cancel() }`) for `<ChatComposer>` / `<ChatPanel>`'s `composer.voice` prop.
-- Share one `createSystemTelemetry(...)` controller across `<SystemStatusStrip>`, `<CpuCard>`, `<GpuCard>`, `<RamCard>`, and `<DiskCard>` so the page holds a single SSE/tRPC stream.
+- Adapt `createVoiceRecorder()` into `ComposerVoice` for `<ChatComposer>` / `<ChatPanel>`'s `composer.voice` prop (`state`, `elapsedMs`, `levels`, `onToggle`, `onCancel`).
+- Share one `createSystemTelemetry(...)` controller across telemetry cards so the page holds one stream.
 
 ## Anti-patterns
 

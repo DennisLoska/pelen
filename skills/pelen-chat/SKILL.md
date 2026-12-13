@@ -49,6 +49,7 @@ Client transports, reducer, syntax highlighting, and media URL sanitization:
 
 ```ts
 import {
+  aiSettingsLadderEndpoints,
   initialChatState,
   reduceChat,
   safeMediaUrl,
@@ -60,6 +61,7 @@ import {
 } from "@pelen/kit/chat";
 
 const live = sseTransport({ url: "/api/chat" });
+const ladderUrls = aiSettingsLadderEndpoints("/api/ai/settings"); // { ladder, models }
 const demo = scriptedTransport({
   script: scriptedReply("Hello from scripted mode!", { chunkSize: 6 }),
   speed: 1,
@@ -86,7 +88,7 @@ const router = pelen().use(openai({ defaultModel: "gpt-6-luna" })).build();
 export const server = createPelenServer({ router, chat: chatFeature(), settings: aiSettingsFeature() });
 ```
 
-Mount `server.fetch` at `/api` (prefix intact). `chatFeature` shares one engine with sessions unless `sessions: false`, and honors settings overrides unless `route`/`agent.route` is set. Set `authorize` before deployment (returning `null`/`undefined` yields 401; omitting it leaves `ctx: undefined`). Scope `memorySessionStore({ principal: (ctx) => ctx.userId })` and `getOverride`/`setOverride` per principal.
+Mount `server.fetch` at `/api` (prefix intact). `chatFeature` shares one engine with sessions unless `sessions: false`, and honors settings overrides (plus saved Ladder Overrides when `aiSettingsFeature({ ladder: true | { store } })` is enabled) unless `route`, `resolveRouting`, or `agent.route` is set. Set `authorize` before deployment (returning `null`/`undefined` yields 401; omitting it leaves `ctx: undefined`). Scope `memorySessionStore({ principal: (ctx) => ctx.userId })`, a custom `AiLadderStore<Ctx>`, and `getOverride`/`setOverride` per principal.
 
 ### Origin Guard
 
@@ -100,12 +102,15 @@ Enforce CSRF yourself when mounting handlers directly. Share one `ChatEngine` wi
 import { openai, pelen } from "@pelen/kit/ai";
 import {
   createAiSettingsHandler,
+  createAiSettingsLadderHandlers,
   createAiSettingsService,
   createChatEngine,
   createChatHandler,
   createChatSessionsHandler,
   createHonoChatRoute,
+  memoryLadderStore,
   memorySessionStore,
+  type AiLadderStore,
   type ChatSessionStore,
   type ChatTool,
 } from "@pelen/kit/chat/server";
@@ -119,6 +124,19 @@ declare function verifySessionCookie(req: Request): Promise<{ id: string; role: 
 const router = pelen().use(openai({ defaultModel: "gpt-6-luna" })).build();
 const store: ChatSessionStore<AuthPrincipal> = memorySessionStore({
   principal: (ctx) => ctx.userId,
+});
+const ladderStore: AiLadderStore<AuthPrincipal> = memoryLadderStore<AuthPrincipal>();
+// Local-dev only; persist overrides and a principal-keyed AiLadderStore in your DB in production.
+const devOverrides = new Map<string, { provider: string; model: string }>();
+export const aiSettingsService = createAiSettingsService<AuthPrincipal>({
+  router,
+  getOverride: (ctx) => devOverrides.get(ctx.userId) ?? null,
+  setOverride: (ctx, next) => {
+    if (next === null) devOverrides.delete(ctx.userId);
+    else devOverrides.set(ctx.userId, next);
+  },
+  ladderStore,
+  quickPicks: [{ id: "fast", label: "Fast", provider: "openai", model: "gpt-6-luna", capabilities: ["tools"] }],
 });
 
 const lookupTool: ChatTool<AuthPrincipal> = {
@@ -134,38 +152,25 @@ const engine = createChatEngine<AuthPrincipal>({
   store,
   tools: [lookupTool],
   maxToolSteps: 6,
+  resolveRouting: aiSettingsService.ladder!.resolveRouting,
 });
 
 const authorize = async (req: Request): Promise<AuthPrincipal | null> => {
   const user = await verifySessionCookie(req);
   return user ? { userId: user.id } : null;
 };
+const adminAuthorize = async (req: Request): Promise<AuthPrincipal | null> => {
+  const user = await verifySessionCookie(req);
+  return user && user.role === "admin" ? { userId: user.id } : null;
+};
 
 export const handleChat = createChatHandler({ engine, authorize });
 export const honoChat = createHonoChatRoute({ engine, authorize });
 export const handleSessions = createChatSessionsHandler({ engine, authorize });
-
-// Local-dev only; persist overrides per authenticated principal in your DB in production.
-const devOverrides = new Map<string, { provider: string; model: string }>();
-const aiSettingsOptions = {
-  router,
-  getOverride: (ctx: AuthPrincipal) => devOverrides.get(ctx.userId) ?? null,
-  setOverride: (ctx: AuthPrincipal, next: { provider: string; model: string } | null) => {
-    if (next === null) devOverrides.delete(ctx.userId);
-    else devOverrides.set(ctx.userId, next);
-  },
-  quickPicks: [{ id: "fast", label: "Fast", provider: "openai", model: "gpt-6-luna", capabilities: ["tools" as const] }],
-};
-
-// Transport-neutral service (pass `{ service: aiSettingsService }` to `createAiSettingsTrpcRouter`):
-export const aiSettingsService = createAiSettingsService<AuthPrincipal>(aiSettingsOptions);
-
-export const handleAiSettings = createAiSettingsHandler<AuthPrincipal>({
-  ...aiSettingsOptions,
-  authorize: async (req) => {
-    const user = await verifySessionCookie(req);
-    return user && user.role === "admin" ? { userId: user.id } : null;
-  },
+export const handleAiSettings = createAiSettingsHandler({ service: aiSettingsService, authorize: adminAuthorize });
+export const handleAiSettingsLadder = createAiSettingsLadderHandlers({
+  service: aiSettingsService,
+  authorize: adminAuthorize,
 });
 ```
 
@@ -199,16 +204,17 @@ Persist optional `StoredChatMessage.displayParts` in custom session stores so re
 
 ### Optional tRPC v11 Layer (`@pelen/kit/rpc` & `@pelen/kit/rpc/server`)
 
-- Server (`@pelen/kit/rpc/server`): `createPelenRouter`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, `createSystemTrpcRouter`, `createPelenFetchHandler`, `createHonoTrpcRoute`, `zodChatTool`.
-- Client (`@pelen/kit/rpc`): `createPelenClient`, `trpcChatTransport`, `trpcAiSettingsClient`, `trpcSystemTelemetryClient`, `zodStructuredSchema`, and Zod v4 schemas (`ChatRequestSchema`, `ChatEventSchema`, `MediaPartSchema`, `CustomPartSchema`, `UiMessagePartSchema`, `AiSettingsSnapshotSchema`, `SystemSnapshotSchema`).
+- Server: `createPelenRouter`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter` (`get`, `save`, `reset`, `ladder.{save,models,refreshModels}`), `createSystemTrpcRouter`, `createPelenFetchHandler`, `createHonoTrpcRoute`, `zodChatTool`.
+- Client: `createPelenClient`, `trpcChatTransport`, `trpcAiSettingsClient` (with `ladder: AiLadderClient`), `trpcSystemTelemetryClient`, `zodStructuredSchema`, Zod v4 schemas (`ChatRequestSchema`, `ChatEventSchema`, `MediaPartSchema`, `CustomPartSchema`, `UiMessagePartSchema`, `AiSettingsSnapshotSchema`, `AiLadderStateSchema`, `AiLadderWriteSchema`, `AiProviderModelsInputSchema`, `AiProviderModelOptionSchema`, `AiProviderModelsSchema`, `AiProviderModelSourceSchema`, `AiProviderModelDiscoveryIssueSchema`, `SystemSnapshotSchema`).
+- Ladder types (`@pelen/kit/chat`): `AiLadderState`, `AiLadderWrite`, `AiProviderModels`, `AiLadderClient`, `aiSettingsLadderEndpoints`. `AiSettingsService.ladder` backs both HTTP and tRPC.
 
 ## Composition rules
 
-- Verify caller identity in `authorize` (signed cookie/token); never trust client headers like `x-user-id`.
-- Back `ChatSessionStore<Ctx>` with your DB, scoped to the authorized principal; share `createChatEngine` / `createAiSettingsService` across Fetch and tRPC.
+- Verify identity in `authorize` (signed cookie/token); never trust `x-user-id`.
+- Back `ChatSessionStore<Ctx>` and `AiLadderStore<Ctx>` with your DB per principal; share `createChatEngine` / `createAiSettingsService` across Fetch and tRPC.
 - Pass `agent` (`defineAgent`) or `tools` (`defineTool`/`zodChatTool`) for guardrails, `toolMediaResult`, and `toolCustomResult`; keep `maxToolSteps` bounded.
-- Use `onError` for observability (clients see sanitized `toChatError` messages); wire `route: (ctx) => getOverride(ctx)` for AI Settings overrides.
-- On Workers/Edge use a durable `ChatSessionStore` in production and never import Host Entry Points (`@pelen/kit/ai/fs`). See `https://pelen.dev/docs/api/ai-fs.md` for the filesystem helpers available on Node, Bun and Deno.
+- Log raw errors in `onError` (`toChatError` sanitizes client text); wire `resolveRouting: aiSettingsService.ladder.resolveRouting` (or `route` for overrides only).
+- On Workers/Edge use a durable `ChatSessionStore` and omit Host Entry Points (`@pelen/kit/ai/fs`, `https://pelen.dev/docs/api/ai-fs.md`).
 
 ## Anti-patterns
 
