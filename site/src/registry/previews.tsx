@@ -63,6 +63,7 @@ import {
   MobileTopbar,
   ModelPicker,
   PageHeader,
+  PelenApiProvider,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -103,7 +104,9 @@ import {
   VideoPlayer,
   buttonVariants,
   cn,
+  pelenEndpoints,
   toast,
+  usePelenApi,
   type ComposerAttachment,
   type DataTableColumn,
   type ShellLink,
@@ -990,6 +993,17 @@ export function DemoSystemTelemetry() {
   );
 }
 
+function ApiEndpoints() {
+  const endpoints = pelenEndpoints(usePelenApi()?.apiBase);
+  return (
+    <div class="grid gap-2 text-sm">
+      <code>POST {endpoints.chat}</code>
+      <code>GET {endpoints.aiSettings}</code>
+      <code>GET {endpoints.stream}</code>
+    </div>
+  );
+}
+
 export const previews: Record<string, Component> = {
   "button": Actions,
   "badge": Statuses,
@@ -1055,4 +1069,9 @@ export const previews: Record<string, Component> = {
   "diff-view": DiffViewPreview,
   "compare-bar": CompareBarPreview,
   "eval-lab": DemoEvalLab,
+  "pelen-api-provider": () => (
+    <PelenApiProvider apiBase="/api">
+      <ApiEndpoints />
+    </PelenApiProvider>
+  ),
 };

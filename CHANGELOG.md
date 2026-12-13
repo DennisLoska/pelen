@@ -6,7 +6,7 @@ All notable changes to `@pelen/kit` are documented here. Releases are published 
 
 ### Breaking changes
 
-`@pelen/kit` is runtime-agnostic: every `web` Entry Point (the Web-standard Core) runs on Node 22+, Bun, Deno, Cloudflare Workers (no `compatibility_flags` needed) and Vercel Edge. Filesystem, OS and subprocess features moved to three Host Entry Points that run on Node, Bun and Deno. The package now publishes 17 Entry Points (14 `web`, 3 `host`). See [Runtimes](https://pelen.dev/runtimes) and [ADR-0015](docs/adr/0015-web-standard-core-and-capability-named-host-entry-points.md).
+`@pelen/kit` is runtime-agnostic: every `web` Entry Point (the Web-standard Core) runs on Node 22+, Bun, Deno, Cloudflare Workers (no `compatibility_flags` needed) and Vercel Edge. Filesystem, OS and subprocess features moved to three Host Entry Points that run on Node, Bun and Deno. The package now publishes 18 Entry Points (15 `web`, 3 `host`). See [Runtimes](https://pelen.dev/runtimes) and [ADR-0015](docs/adr/0015-web-standard-core-and-capability-named-host-entry-points.md).
 
 | Before | After |
 | --- | --- |
@@ -22,6 +22,10 @@ All notable changes to `@pelen/kit` are documented here. Releases are published 
 - `@pelen/kit/ai`, `@pelen/kit/chat/server`, `@pelen/kit/system/server`, `@pelen/kit/eval/server` and `@pelen/kit/rpc/server` are Web-standard: none imports `node:*` built-ins or references Node globals, so Cloudflare Workers no longer need `nodejs_compat`.
 
 ### Added
+
+- The [Pelen Server](https://pelen.dev/server) `web` Entry Point (`@pelen/kit/server`) exports `createPelenServer`, `chatFeature`, `aiSettingsFeature`, `systemFeature`, `evalFeature` and `chatRoute` ([ADR-0017](docs/adr/0017-pelen-server-composer-entry-point.md), #84). Features and Custom Routes share `authorize`, `onError`, uniform `{ error: { code, message, retryable } }` JSON errors and a built-in Origin Guard for CSRF protection. Omitting `authorize` leaves the server open. Returning `null` or `undefined` rejects the request with HTTP 401. The `/health` and `/version` endpoints are public.
+- Endpoint Helpers `chatEndpoints`, `systemEndpoints`, `evalEndpoints` and `pelenEndpoints` default to the `/api` API Base. SolidJS apps can share that base through `PelenApiProvider` and `usePelenApi` in `@pelen/kit/ui` (#84).
+- The Scaffold CLI (`pelen create <dir>`) generates a Vite, SolidJS, Tailwind v4 and Hono Starter App with Offline Mode for Node, Bun and Deno. The demo server (`demo/server`) now uses `createPelenServer` (#84).
 
 - `@pelen/kit/testing` runs the real router with scripted providers and a Test Clock on every supported Runtime. Inject a `Clock` into the router and share its time source with in-memory cooldown and chat session stores.
 

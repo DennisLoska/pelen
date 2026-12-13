@@ -1,9 +1,35 @@
 import type { SystemSnapshot, SystemTelemetryClient } from "./types.js";
 
+import { systemEndpoints } from "./endpoints.js";
+
+/** Options for {@link sseSystemTelemetryClient}. */
 export interface SseSystemTelemetryClientOptions {
+  /**
+   * Extra request headers sent with the stream request and with one-shot `snapshotEndpoint`
+   * requests. The stream request sets `accept: text/event-stream` unless provided here.
+   *
+   * @default undefined
+   */
   headers?: HeadersInit;
+  /**
+   * Fetch `credentials` mode for every request. Omitted from the request when unset, so the
+   * Fetch default (`"same-origin"`) applies.
+   *
+   * @default undefined
+   */
   credentials?: RequestCredentials;
+  /**
+   * Fetch implementation used for every request.
+   *
+   * @default globalThis.fetch
+   */
   fetch?: typeof globalThis.fetch;
+  /**
+   * System Snapshot URL for one-shot `snapshot()` calls. When unset, `snapshot()` opens the
+   * stream endpoint and resolves with its first System Snapshot.
+   *
+   * @default undefined
+   */
   snapshotEndpoint?: string;
 }
 
@@ -150,22 +176,53 @@ async function fetchSnapshotWith(
   return payload;
 }
 
-/** Fetches a single System Snapshot JSON payload from `endpoint`. */
+/**
+ * Fetches a single System Snapshot JSON payload.
+ *
+ * @param endpoint - System Snapshot URL. Defaults to `systemEndpoints().snapshot` (`"/api/system"`).
+ * @default "/api/system"
+ * @param init - Extra `RequestInit`; `accept: application/json` is added unless set.
+ * @returns The validated System Snapshot.
+ * @throws {Error} When the response is not OK or the payload is not a System Snapshot.
+ * @example
+ * ```ts
+ * import { fetchSystemSnapshot } from "@pelen/kit/system";
+ *
+ * const snapshot = await fetchSystemSnapshot(); // GET "/api/system"
+ * console.log(snapshot.cpu.usagePercent);
+ * ```
+ */
 export async function fetchSystemSnapshot(
-  endpoint: string,
+  endpoint?: string,
   init?: RequestInit,
 ): Promise<SystemSnapshot> {
-  return fetchSnapshotWith(defaultFetch, endpoint, init);
+  return fetchSnapshotWith(defaultFetch, endpoint ?? systemEndpoints().snapshot, init);
 }
 
 /**
  * Creates a `SystemTelemetryClient` consuming an SSE endpoint emitting
  * `event: snapshot\ndata: <SystemSnapshot JSON>\n\n` frames.
+ *
+ * @param endpoint - System Snapshot SSE stream URL. Defaults to `systemEndpoints().stream`
+ *   (`"/api/system/stream"`).
+ * @default "/api/system/stream"
+ * @param opts - Headers, credentials, fetch and an optional `snapshotEndpoint` for one-shot
+ *   `snapshot()` reads (without it, `snapshot()` reads the first stream frame).
+ * @returns A client exposing `stream()` and `snapshot()`.
+ * @example
+ * ```ts
+ * import { sseSystemTelemetryClient, systemEndpoints } from "@pelen/kit/system";
+ *
+ * const client = sseSystemTelemetryClient(undefined, {
+ *   snapshotEndpoint: systemEndpoints().snapshot,
+ * }); // streams from "/api/system/stream"
+ * ```
  */
 export function sseSystemTelemetryClient(
-  endpoint: string,
+  endpoint?: string,
   opts?: SseSystemTelemetryClientOptions,
 ): SystemTelemetryClient {
+  const streamEndpoint = endpoint ?? systemEndpoints().stream;
   const getFetch = (): FetchFn => opts?.fetch ?? defaultFetch;
 
   async function* stream(signal?: AbortSignal): AsyncIterable<SystemSnapshot> {
@@ -176,7 +233,7 @@ export function sseSystemTelemetryClient(
 
     let response: Response;
     try {
-      response = await getFetch()(endpoint, {
+      response = await getFetch()(streamEndpoint, {
         method: "GET",
         headers,
         ...(opts?.credentials !== undefined ? { credentials: opts.credentials } : {}),

@@ -12,6 +12,7 @@ export default defineConfig(
       "site/generated/**",
       "demo/dist/**",
       "demo/node_modules/**",
+      "templates/**",
     ],
   },
   js.configs.recommended,

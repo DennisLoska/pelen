@@ -3,9 +3,11 @@ import {
   createTelemetryHistory,
   fetchSystemSnapshot,
   sseSystemTelemetryClient,
+  systemEndpoints,
   type SystemSnapshot,
   type SystemTelemetryClient,
 } from "../../system/index.js";
+import { usePelenApi } from "../api/pelen-api.js";
 
 /** Options for {@link createSystemTelemetry}. */
 export interface CreateSystemTelemetryOptions {
@@ -15,6 +17,13 @@ export interface CreateSystemTelemetryOptions {
   endpoint?: string;
   /** SSE endpoint consumed via `sseSystemTelemetryClient`. */
   sseEndpoint?: string;
+  /**
+   * API Base whose system stream/snapshot endpoints are used when `client`, `sseEndpoint`
+   * and `endpoint` are omitted. Without it (and outside a `PelenApiProvider`) the controller
+   * stays inert and never fetches.
+   * @default The nearest `PelenApiProvider` apiBase, else none (no fetch)
+   */
+  apiBase?: string;
   /** Polling interval in milliseconds when not streaming. @default 2000 */
   intervalMs?: number;
   /** Maximum number of historical snapshots kept in memory. @default 60 */
@@ -51,7 +60,10 @@ function toError(err: unknown): Error {
   return err instanceof Error ? err : new Error(String(err));
 }
 
-function resolveClient(opts: CreateSystemTelemetryOptions): SystemTelemetryClient | undefined {
+function resolveClient(
+  opts: CreateSystemTelemetryOptions,
+  apiBase: string | undefined,
+): SystemTelemetryClient | undefined {
   if (opts.client) return opts.client;
   if (opts.sseEndpoint) {
     return sseSystemTelemetryClient(opts.sseEndpoint, {
@@ -73,12 +85,38 @@ function resolveClient(opts: CreateSystemTelemetryOptions): SystemTelemetryClien
       },
     };
   }
+  if (apiBase !== undefined) {
+    const eps = systemEndpoints(apiBase);
+    return sseSystemTelemetryClient(eps.stream, {
+      ...(opts.headers !== undefined ? { headers: opts.headers } : {}),
+      ...(opts.credentials !== undefined ? { credentials: opts.credentials } : {}),
+      ...(opts.fetch !== undefined ? { fetch: opts.fetch } : {}),
+      snapshotEndpoint: eps.snapshot,
+    });
+  }
   return undefined;
 }
 
 /**
  * Creates a reactive hardware telemetry controller supporting both SSE/AsyncIterable
  * streaming clients and periodic polling, with bounded history and strict cleanup.
+ *
+ * The source resolves once at creation: `client` > `sseEndpoint` > `endpoint` > `apiBase` >
+ * the nearest `PelenApiProvider` (Pelen API Context). With none of them the controller
+ * stays inert and never fetches.
+ *
+ * @param opts - {@link CreateSystemTelemetryOptions}.
+ * @default {}
+ * @returns The reactive {@link SystemTelemetryController}.
+ * @throws {TypeError} When the resolved API Base contains `?` or `#`.
+ * @example
+ * ```ts
+ * import { createSystemTelemetry } from "@pelen/kit/ui";
+ *
+ * // Streams "/api/system/stream", falling back to "/api/system" for snapshots.
+ * const telemetry = createSystemTelemetry({ apiBase: "/api" });
+ * telemetry.snapshot();
+ * ```
  */
 export function createSystemTelemetry(
   opts: CreateSystemTelemetryOptions = {},
@@ -88,7 +126,8 @@ export function createSystemTelemetry(
       ? opts.intervalMs
       : 2000;
   const historyBuffer = createTelemetryHistory(opts.historyLength ?? 60);
-  const resolvedClient = resolveClient(opts);
+  const api = usePelenApi();
+  const resolvedClient = resolveClient(opts, opts.apiBase ?? api?.apiBase);
 
   const [snapshot, setSnapshot] = createSignal<SystemSnapshot | undefined>(undefined);
   const [history, setHistory] = createSignal<SystemSnapshot[]>([]);

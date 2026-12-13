@@ -1,9 +1,11 @@
 import { createSignal, getOwner, onCleanup, type Accessor } from "solid-js";
-import type {
-  AiModelOverride,
-  AiSettingsClient,
-  AiSettingsSnapshot,
+import {
+  chatEndpoints,
+  type AiModelOverride,
+  type AiSettingsClient,
+  type AiSettingsSnapshot,
 } from "../../chat/index.js";
+import { usePelenApi } from "../api/pelen-api.js";
 import { isAiSettingsSnapshot } from "./validate-snapshot.js";
 
 /** Options for {@link createAiSettings}. */
@@ -15,6 +17,8 @@ export type CreateAiSettingsOptions =
       fetch?: typeof fetch;
       /** Optional client transport; takes precedence over `endpoint` when provided. */
       client?: AiSettingsClient;
+      /** Not used in endpoint mode (`endpoint` wins). */
+      apiBase?: undefined;
     }
   | {
       /** Client transport implementing `get`, `save`, and `reset` for AI Settings Snapshots. */
@@ -23,6 +27,21 @@ export type CreateAiSettingsOptions =
       endpoint?: string;
       /** Optional custom `fetch` implementation (unused when `client` is provided). */
       fetch?: typeof fetch;
+      /** Not used in client mode (`client` wins). */
+      apiBase?: undefined;
+    }
+  | {
+      /**
+       * API Base whose AI Settings endpoint (`chatEndpoints(apiBase).aiSettings`) is used.
+       * @default The nearest `PelenApiProvider` apiBase, else `"/api"`
+       */
+      apiBase?: string;
+      /** Custom `fetch` implementation. @default globalThis.fetch */
+      fetch?: typeof fetch;
+      /** Not used in API Base mode. */
+      client?: undefined;
+      /** Not used in API Base mode. */
+      endpoint?: undefined;
     };
 
 /** Reactive AI Settings controller returned by {@link createAiSettings}. */
@@ -77,15 +96,37 @@ export function getAiSettingsInternalActions(
 /**
  * Creates a reactive controller for a Fetch-standard AI Settings endpoint (`GET` / `PUT` / `DELETE`).
  * Cleans up in-flight requests on reactive disposal and never exposes raw response text on errors.
+ *
+ * The target is read on every request: `opts.client`, else `opts.endpoint`, else the AI Settings
+ * endpoint of `apiBase`, the nearest `PelenApiProvider` (Pelen API Context) or `"/api"`. Only that
+ * API Base fallback resolves once at creation (the context is only readable there), so getter-backed
+ * `client`/`endpoint` options (e.g. a tenant switch) take effect on the next request.
+ * The controller never fetches on creation; it requests only on `refresh()`, `save()` or `reset()`.
+ *
+ * @param opts - {@link CreateAiSettingsOptions}; omit to use the Pelen API Context or `"/api"`.
+ * @returns The reactive {@link AiSettingsController}.
+ * @throws {TypeError} When the resolved API Base contains `?` or `#`.
+ * @example
+ * ```ts
+ * import { createAiSettings } from "@pelen/kit/ui";
+ *
+ * const settings = createAiSettings({ apiBase: "/api" }); // "/api/ai/settings"
+ * void settings.refresh();
+ * ```
  */
-export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsController {
+export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsController {
+  // Only the API Base fallback needs the Pelen API Context, which is readable at creation only.
+  // `client` and `endpoint` are read per request, as before API Base defaults existed.
+  const fallbackEndpoint = chatEndpoints(opts?.apiBase ?? usePelenApi()?.apiBase).aiSettings;
+  const currentClient = (): AiSettingsClient | undefined => opts?.client;
+  const currentEndpoint = (): string => opts?.endpoint ?? fallbackEndpoint;
   const [snapshot, setSnapshot] = createSignal<AiSettingsSnapshot | undefined>(undefined);
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal(false);
   const [errorKind, setErrorKind] = createSignal<AiSettingsErrorKind | undefined>(undefined);
   const [saving, setSaving] = createSignal(false);
 
-  const fetchImpl: typeof fetch = opts.fetch ?? ((input, init) => globalThis.fetch(input, init));
+  const fetchImpl: typeof fetch = opts?.fetch ?? ((input, init) => globalThis.fetch(input, init));
 
   let disposed = false;
   let refreshSeq = 0;
@@ -142,17 +183,14 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
 
     try {
       let data: unknown;
-      if (opts.client) {
-        data = await opts.client.get(controller.signal);
+      const client = currentClient();
+      if (client) {
+        data = await client.get(controller.signal);
         if (!isCurrentRefresh()) {
           return false;
         }
       } else {
-        if (opts.endpoint === undefined) {
-          setFailure("load");
-          return false;
-        }
-        const response = await fetchImpl(opts.endpoint, {
+        const response = await fetchImpl(currentEndpoint(), {
           method: "GET",
           headers: { accept: "application/json" },
           signal: controller.signal,
@@ -213,23 +251,19 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
 
     try {
       let data: unknown;
-      if (opts.client) {
+      const client = currentClient();
+      if (client) {
         data =
           action.kind === "save"
-            ? await opts.client.save(
+            ? await client.save(
                 { provider: action.override.provider, model: action.override.model },
                 controller.signal,
               )
-            : await opts.client.reset(controller.signal);
+            : await client.reset(controller.signal);
         if (!isCurrentMutation()) {
           return false;
         }
       } else {
-        if (opts.endpoint === undefined) {
-          latestWriteSeq = ++stateSeq;
-          setFailure("mutate");
-          return false;
-        }
         const method = action.kind === "save" ? "PUT" : "DELETE";
         const body =
           action.kind === "save"
@@ -239,7 +273,7 @@ export function createAiSettings(opts: CreateAiSettingsOptions): AiSettingsContr
         if (body !== undefined) {
           headers["content-type"] = "application/json";
         }
-        const response = await fetchImpl(opts.endpoint, {
+        const response = await fetchImpl(currentEndpoint(), {
           method,
           headers,
           ...(body !== undefined ? { body } : {}),

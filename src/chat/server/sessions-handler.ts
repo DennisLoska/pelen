@@ -1,35 +1,71 @@
 import { SAFE_CHAT_ERROR_MESSAGES, type SafeChatError } from "./error-map.js";
 import { storedToUiMessages } from "./message-mapper.js";
+import type { ChatEngine } from "./chat-engine.js";
 import type { ChatSessionStore } from "./types.js";
 
 type MaybePromise<T> = T | Promise<T>;
 
 /**
- * Options for `createChatSessionsHandler`.
+ * Options shared by both `createChatSessionsHandler` variants (store mode and engine mode).
  *
  * Security note for cookie-authenticated deployments: `DELETE /:id` mutates server state.
  * Because browsers attach cookies automatically on cross-site requests, enforce CSRF
  * protection (for example by checking the `Origin` / `Sec-Fetch-Site` headers or validating
  * a CSRF token) inside `authorize` or upstream middleware before authorizing requests.
  */
-export interface CreateChatSessionsHandlerOptions<Ctx = undefined> {
-  store: ChatSessionStore<Ctx>;
+interface ChatSessionsHandlerCommonOptions<Ctx = undefined> {
   /**
    * Resolves the request context. Return `null` to reject with 401, or return/throw a `Response`
-   * to send a custom auth response (for example 401 or 403). Defaults to `undefined` ctx.
+   * to send a custom auth response (for example 401 or 403).
    *
    * Every handler-produced or forwarded auth response has `cache-control: no-store` applied so
    * private session metadata and auth rejections are never cached by intermediaries.
+   *
+   * @default undefined (every request is authorized with an `undefined` ctx)
    */
   authorize?: (req: Request) => MaybePromise<Ctx | Response | null>;
   /**
    * Optional mount path prefix stripped before routing (`/` for list, `/:id` for get/delete).
-   * Example: `"/api/sessions"`. Defaults to `"/"`.
+   * Example: `"/api/sessions"`.
+   *
+   * @default "/"
    */
   basePath?: string;
-  /** Receives the original (unsanitized) error for server-side logging. */
+  /**
+   * Receives the original (unsanitized) error for server-side logging. Throws are swallowed.
+   *
+   * @default undefined
+   */
   onError?: (err: unknown, ctx: Ctx) => void;
 }
+
+/**
+ * Options for `createChatSessionsHandler`. Provide exactly one of `store` (direct
+ * `ChatSessionStore` access) or `engine` (routes go through a Chat Engine).
+ *
+ * Security note for cookie-authenticated deployments: `DELETE /:id` mutates server state.
+ * Because browsers attach cookies automatically on cross-site requests, enforce CSRF
+ * protection (for example by checking the `Origin` / `Sec-Fetch-Site` headers or validating
+ * a CSRF token) inside `authorize` or upstream middleware before authorizing requests.
+ */
+export type CreateChatSessionsHandlerOptions<Ctx = undefined> = ChatSessionsHandlerCommonOptions<Ctx> &
+  (
+    | {
+        /** Session store read and written directly by the routes. */
+        store: ChatSessionStore<Ctx>;
+        /** Must be omitted when `store` is set. */
+        engine?: undefined;
+      }
+    | {
+        /**
+         * Chat Engine whose `listSessions` / `getSession` / `deleteSession` back the routes;
+         * deletes go through its session locks and abort an active turn for that Chat Session.
+         */
+        engine: ChatEngine<Ctx>;
+        /** Must be omitted when `engine` is set. */
+        store?: undefined;
+      }
+  );
 
 export type ChatSessionsHandler = (req: Request) => Promise<Response>;
 
@@ -97,7 +133,18 @@ type ParsedRoute =
   | { kind: "not_found" }
   | { kind: "bad_request" };
 
-function parseSessionRoute(urlString: string, prefix: string): ParsedRoute {
+function decodePrefixSegment(raw: string | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const value = decodeURIComponent(raw);
+    if (value.includes("/") || value.includes("\\") || value === "." || value === "..") return null;
+    return value;
+  } catch {
+    return null;
+  }
+}
+
+function parseSessionRoute(urlString: string, prefix: readonly (string | null)[]): ParsedRoute {
   let pathname: string;
   try {
     pathname = new URL(urlString).pathname;
@@ -105,28 +152,17 @@ function parseSessionRoute(urlString: string, prefix: string): ParsedRoute {
     return { kind: "bad_request" };
   }
 
-  let relative: string;
-  if (prefix.length > 0) {
-    if (pathname === prefix || pathname === `${prefix}/`) {
-      return { kind: "list" };
-    }
-    if (!pathname.startsWith(`${prefix}/`)) {
-      return { kind: "not_found" };
-    }
-    relative = pathname.slice(prefix.length + 1);
-  } else {
-    relative = pathname.startsWith("/") ? pathname.slice(1) : pathname;
-  }
-
-  if (relative.length > 1 && relative.endsWith("/")) {
-    relative = relative.slice(0, -1);
-  }
-  if (relative.length === 0) {
-    return { kind: "list" };
-  }
-  if (relative.includes("/")) {
+  // Match decoded literals but leave the ID encoded until its own validation below.
+  const parts = pathname.split("/");
+  if (parts[0] === "") parts.shift();
+  else if (prefix.length > 0) return { kind: "not_found" };
+  if (!prefix.every((value, i) => value !== null && decodePrefixSegment(parts[i]) === value)) {
     return { kind: "not_found" };
   }
+  if (parts.at(-1) === "") parts.pop();
+  const relative = parts[prefix.length];
+  if (relative === undefined) return { kind: "list" };
+  if (parts.length > prefix.length + 1) return { kind: "not_found" };
 
   let id: string;
   try {
@@ -155,11 +191,28 @@ function parseSessionRoute(urlString: string, prefix: string): ParsedRoute {
  * - `GET /` -> `{ sessions: ChatSessionSummary[] }`
  * - `GET /:id` -> `{ id, messages: UiMessage[] }` (or `404`)
  * - `DELETE /:id` -> `{ deleted: true }` (or `404`)
+ *
+ * Pass either a `store` (direct `ChatSessionStore` access) or an `engine` (a Chat Engine, so
+ * deletes share its session locks and abort an in-flight turn). Error bodies are always
+ * sanitized `{ error: { code, message, retryable } }`; the original error goes to `onError`.
+ *
+ * @param opts - Store or engine, plus optional `authorize`, `basePath`, and `onError`.
+ * @returns A Fetch-standard `(req: Request) => Promise<Response>` handler.
+ *
+ * @example
+ * ```ts
+ * import { createChatEngine, createChatSessionsHandler, memorySessionStore } from "@pelen/kit/chat/server";
+ * import type { Router } from "@pelen/kit/ai";
+ *
+ * declare const router: Router;
+ * const engine = createChatEngine({ router, store: memorySessionStore() });
+ * const handleSessions = createChatSessionsHandler({ engine, basePath: "/api/chat/sessions" });
+ * ```
  */
 export function createChatSessionsHandler<Ctx = undefined>(
   opts: CreateChatSessionsHandlerOptions<Ctx>,
 ): ChatSessionsHandler {
-  const prefix = normalizeBasePath(opts.basePath);
+  const prefix = normalizeBasePath(opts.basePath).split("/").slice(1).map(decodePrefixSegment);
 
   const reportError = (err: unknown, ctx: Ctx): void => {
     try {
@@ -214,18 +267,30 @@ export function createChatSessionsHandler<Ctx = undefined>(
     }
 
     try {
+      const engine = opts.engine;
       if (route.kind === "list") {
-        const sessions = await opts.store.list(ctx);
+        const sessions =
+          engine !== undefined ? await engine.listSessions(ctx) : await opts.store.list(ctx);
         return jsonResponse(200, { sessions });
       }
       if (method === "GET") {
+        if (engine !== undefined) {
+          const session = await engine.getSession(ctx, route.id);
+          if (session === null) {
+            return badRequest(404, SESSION_MESSAGES.notFound);
+          }
+          return jsonResponse(200, session);
+        }
         const stored = await opts.store.load(ctx, route.id);
         if (stored === null) {
           return badRequest(404, SESSION_MESSAGES.notFound);
         }
         return jsonResponse(200, { id: route.id, messages: storedToUiMessages(stored) });
       }
-      const deleted = await opts.store.delete(ctx, route.id);
+      const deleted =
+        engine !== undefined
+          ? await engine.deleteSession(ctx, route.id)
+          : await opts.store.delete(ctx, route.id);
       if (!deleted) {
         return badRequest(404, SESSION_MESSAGES.notFound);
       }

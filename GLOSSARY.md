@@ -150,7 +150,7 @@ _Considered_: Output strategy, schema mode, capability ladder.
 
 ### Entry Point
 
-A public subpath export of the `@pelen/kit` package (`@pelen/kit`, `@pelen/kit/ai`, `@pelen/kit/ai/fs`, `@pelen/kit/themes`, `@pelen/kit/chat`, `@pelen/kit/chat/server`, `@pelen/kit/system`, `@pelen/kit/system/server`, `@pelen/kit/system/native`, `@pelen/kit/eval`, `@pelen/kit/eval/server`, `@pelen/kit/eval/fs`, `@pelen/kit/rpc`, `@pelen/kit/rpc/server`, `@pelen/kit/ui`, `@pelen/kit/skills`, `@pelen/kit/testing`), classified as `web` or `host` by the Entry Point Manifest.
+A public subpath export of the `@pelen/kit` package (`@pelen/kit`, `@pelen/kit/ai`, `@pelen/kit/ai/fs`, `@pelen/kit/themes`, `@pelen/kit/chat`, `@pelen/kit/chat/server`, `@pelen/kit/system`, `@pelen/kit/system/server`, `@pelen/kit/system/native`, `@pelen/kit/eval`, `@pelen/kit/eval/server`, `@pelen/kit/eval/fs`, `@pelen/kit/server`, `@pelen/kit/rpc`, `@pelen/kit/rpc/server`, `@pelen/kit/ui`, `@pelen/kit/skills`, `@pelen/kit/testing`), classified as `web` or `host` by the Entry Point Manifest.
 
 _Considered_: Module, subpackage.
 
@@ -288,7 +288,7 @@ _Considered_: Chat endpoint, chat controller.
 
 ### Chat Sessions Handler
 
-A Fetch-standard `(req: Request) => Promise<Response>` server function (`createChatSessionsHandler`) exposing principal-scoped session listing, loading, and deletion over a Chat Session Store.
+A Fetch-standard `(req: Request) => Promise<Response>` server function (`createChatSessionsHandler`) exposing principal-scoped session listing, loading, and deletion over either a Chat Session Store (`{ store }`) or a Chat Engine (`{ engine }`), whose deletes abort an active turn.
 
 _Considered_: Sessions endpoint, history handler, session REST controller.
 
@@ -736,3 +736,75 @@ _Considered_: Allowlist, ignore list.
 The weekly drift workflow's deduplicated `docs-drift` issue for drift found on `main` or on the live pelen.dev.
 
 _Considered_: Drift ticket.
+
+### Pelen Server
+
+The Fetch-standard handler returned by `createPelenServer` (`@pelen/kit/server`) that mounts every enabled Pelen Feature and Custom Route under one Base Path behind one `authorize`, one `onError`, the Origin Guard and a uniform `{ error: { code, message, retryable } }` body. It is callable as `(req: Request) => Promise<Response>` and also exposes `.fetch`, `.basePath` and a `.routes` manifest.
+
+_Considered_: Server composer, app server, pelen app, API gateway.
+
+### Pelen Feature
+
+An opaque mountable unit created by a feature factory (`chatFeature`, `aiSettingsFeature`, `systemFeature`, `evalFeature`) that fills one keyed slot of a Pelen Server. Omitting the slot leaves its routes unmounted.
+
+_Considered_: Plugin, module, server feature flag.
+
+### Base Path
+
+The server-side mount prefix of a Pelen Server (default `/api`). Every feature route, health endpoint and Custom Route lives under it.
+
+_Considered_: Prefix, mount point, route root.
+
+### API Base
+
+The client-side path or absolute URL where a Pelen Server is mounted (default `/api`). Clients derive their endpoints from it through the Endpoint Helpers.
+
+_Considered_: Base URL, API root, endpoint prefix.
+
+### Endpoint Helpers
+
+The `chatEndpoints`, `systemEndpoints` and `evalEndpoints` functions in the chat, system and eval client Entry Points map an API Base to Pelen Server routes. `pelenEndpoints` in `@pelen/kit/ui` combines all three.
+
+_Considered_: Route constants, URL builders, client routes.
+
+### Pelen API Context
+
+The SolidJS context supplied by `<PelenApiProvider apiBase>` (read with `usePelenApi`) that gives pelen UI controllers below it a default API Base.
+
+_Considered_: API provider, client context, endpoint context.
+
+### Origin Guard
+
+The built-in CSRF protection of a Pelen Server. For unsafe methods it first allows exact `csrf.allowedOrigins` matches, then decides by `Sec-Fetch-Site` when present. Otherwise it allows requests without `Origin` and checks any supplied `Origin` against the request URL host and the `Host` header when present. Rejections return 403.
+
+_Considered_: CSRF middleware, same-origin check, CORS (CORS is a different, host-owned concern).
+
+### Custom Route
+
+An extra Fetch handler mounted under a Pelen Server's Base Path (through `routes` or the `chatRoute` helper) behind the same Origin Guard, gates, `authorize` and error handling. Used for tRPC, extra chat engines and app-specific endpoints.
+
+_Considered_: Extra route, escape hatch, middleware.
+
+### Health Endpoint
+
+The public `GET {basePath}/health` route of a Pelen Server (with `GET {basePath}/version`), returning `status`, the `@pelen/kit` version, the mounted Pelen Features and optional app-supplied public details.
+
+_Considered_: Status endpoint, liveness probe, ping.
+
+### Scaffold CLI
+
+The `pelen` binary shipped in `@pelen/kit` whose `create` command generates a Starter App (`npx @pelen/kit create my-app`, `bunx --bun @pelen/kit create my-app`, `deno run -A npm:@pelen/kit create my-app`).
+
+_Considered_: Generator, create-app, project template tool.
+
+### Starter App
+
+The Vite + SolidJS + Tailwind v4 + Hono application generated by the Scaffold CLI, wired with a Pelen Server, `AppShell`, the chat launcher and sidebar, a theme picker, `.env.example` and a smoke test.
+
+_Considered_: Template app, boilerplate, example app.
+
+### Offline Mode
+
+The Starter App behaviour when no provider API key is configured: a `custom()` provider streams a canned reply so the app builds, starts and passes its smoke test with zero secrets.
+
+_Considered_: Mock mode, demo mode, keyless mode.

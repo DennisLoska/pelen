@@ -19,6 +19,7 @@ export const ENTRY_POINTS = Object.freeze([
   { specifier: "./eval", srcDir: "eval", runtime: "web" },
   { specifier: "./eval/server", srcDir: "eval/server", runtime: "web" },
   { specifier: "./eval/fs", srcDir: "eval/fs", runtime: "host", capabilities: ["fs"] },
+  { specifier: "./server", srcDir: "server", runtime: "web" },
   { specifier: "./rpc", srcDir: "rpc", runtime: "web" },
   { specifier: "./rpc/server", srcDir: "rpc/server", runtime: "web" },
   { specifier: "./ui", srcDir: "ui", runtime: "web" },

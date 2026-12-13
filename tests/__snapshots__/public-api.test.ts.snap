@@ -123,6 +123,7 @@ exports[`public package API > exports stable entrypoint surfaces 4`] = `
   "CHAT_PROTOCOL_VERSION",
   "MAX_HIGHLIGHT_CHARS",
   "SSE_HEARTBEAT",
+  "chatEndpoints",
   "createSSEParser",
   "encodeSSE",
   "initialChatState",
@@ -172,6 +173,7 @@ exports[`public package API > exports stable entrypoint surfaces 6`] = `
   "formatPercent",
   "formatTempC",
   "sseSystemTelemetryClient",
+  "systemEndpoints",
 ]
 `;
 
@@ -194,6 +196,7 @@ exports[`public package API > exports stable entrypoint surfaces 8`] = `
   "createEvalClient",
   "createEvalSSEParser",
   "encodeEvalSSE",
+  "evalEndpoints",
   "initialEvalRunStreamState",
   "isEvalArtifact",
   "isEvalEvent",
@@ -360,5 +363,16 @@ exports[`public package API > exports stable entrypoint surfaces 13`] = `
   "testClock",
   "testSessionStore",
   "traceRouter",
+]
+`;
+
+exports[`public package API > exports stable entrypoint surfaces 14`] = `
+[
+  "aiSettingsFeature",
+  "chatFeature",
+  "chatRoute",
+  "createPelenServer",
+  "evalFeature",
+  "systemFeature",
 ]
 `;

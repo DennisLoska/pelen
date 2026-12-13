@@ -91,7 +91,7 @@ describe("createAiSettingsHandler", () => {
     for (const model of ["missing", "gpt-denied"]) {
       const response = await handler(request("PUT", JSON.stringify({ provider: "openai", model })));
       expect(response.status).toBe(400);
-      expect(await response.json()).toEqual({ error: { code: "bad_request", message: "Unknown or disallowed model." } });
+      expect(await response.json()).toEqual({ error: { code: "bad_request", message: "Unknown or disallowed model.", retryable: false } });
     }
     expect(setOverride).not.toHaveBeenCalled();
   });
@@ -102,7 +102,7 @@ describe("createAiSettingsHandler", () => {
     for (const body of ["{", JSON.stringify({ provider: "openai" }), JSON.stringify({ provider: 3, model: "gpt-x" }), JSON.stringify({ provider: "openai", model: null })]) {
       const response = await handler(request("PUT", body));
       expect(response.status).toBe(400);
-      expect(await response.json()).toEqual({ error: { code: "bad_request", message: "Invalid AI settings request." } });
+      expect(await response.json()).toEqual({ error: { code: "bad_request", message: "Invalid AI settings request.", retryable: false } });
     }
     expect(setOverride).not.toHaveBeenCalled();
   });
@@ -166,7 +166,7 @@ describe("createAiSettingsHandler", () => {
     ]) {
       const res = await handler(request("PUT", payload));
       expect(res.status).toBe(400);
-      expect(await res.json()).toEqual({ error: { code: "bad_request", message: "Invalid AI settings request." } });
+      expect(await res.json()).toEqual({ error: { code: "bad_request", message: "Invalid AI settings request.", retryable: false } });
     }
 
     let cancelled = false;
@@ -346,6 +346,171 @@ describe("createAiSettingsHandler", () => {
     expect(headerRes.status).toBe(413);
     expect(headerCancelCalled).toBe(true);
     expect(setOverride).not.toHaveBeenCalled();
+  });
+
+  it("adds retryable to every error body and reports internal errors via onError with ctx", async () => {
+    const errors: Array<[unknown, unknown]> = [];
+    const handler = createAiSettingsHandler<{ userId: string }>({
+      router: makeRouter(),
+      authorize: () => ({ userId: "u1" }),
+      getOverride: () => { throw new Error("store down sk-test-SECRET"); },
+      setOverride: () => {},
+      onError: (err, ctx) => errors.push([err, ctx]),
+    });
+    const response = await handler(request("GET"));
+    expect(response.status).toBe(500);
+    const text = await response.text();
+    expect(text).not.toContain("SECRET");
+    expect(JSON.parse(text)).toEqual({ error: { code: "internal", message: "Something went wrong. Please try again.", retryable: false } });
+    expect(errors).toHaveLength(1);
+    expect(errors[0]![1]).toEqual({ userId: "u1" });
+  });
+
+  it("reports authorize throws to onError with an undefined ctx", async () => {
+    const errors: unknown[] = [];
+    const handler = createAiSettingsHandler({
+      router: makeRouter(),
+      authorize: () => { throw new Error("boom"); },
+      getOverride: () => null,
+      setOverride: () => {},
+      onError: (e) => errors.push(e),
+    });
+    expect((await handler(request("GET"))).status).toBe(500);
+    expect(errors).toHaveLength(1);
+  });
+
+  it("does not report client validation errors (AiSettingsError) to onError", async () => {
+    const onError = vi.fn();
+    const handler = createAiSettingsHandler({ router: makeRouter(), getOverride: () => null, setOverride: () => {}, onError });
+    const response = await handler(request("PUT", JSON.stringify({ provider: "nope", model: "nope" })));
+    expect(response.status).toBe(400);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  const INTERNAL_BODY = { error: { code: "internal", message: "Something went wrong. Please try again.", retryable: false } };
+
+  it("reports a throwing setOverride on PUT to onError and returns a sanitized 500", async () => {
+    const raw = new Error("put store down sk-test-SECRET");
+    const onError = vi.fn();
+    const handler = createAiSettingsHandler({
+      router: makeRouter(),
+      getOverride: () => null,
+      setOverride: () => { throw raw; },
+      onError,
+    });
+    const response = await handler(request("PUT", JSON.stringify(defaultModel)));
+    expect(response.status).toBe(500);
+    const text = await response.text();
+    expect(text).not.toContain("SECRET");
+    expect(text).not.toContain("put store down");
+    expect(JSON.parse(text)).toEqual(INTERNAL_BODY);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith(raw, undefined);
+  });
+
+  it("reports a throwing setOverride on DELETE to onError and returns a sanitized 500", async () => {
+    const raw = new Error("delete store down sk-test-SECRET");
+    const onError = vi.fn();
+    const handler = createAiSettingsHandler<{ userId: string }>({
+      router: makeRouter(),
+      authorize: () => ({ userId: "u2" }),
+      getOverride: () => null,
+      setOverride: async () => { throw raw; },
+      onError,
+    });
+    const response = await handler(request("DELETE"));
+    expect(response.status).toBe(500);
+    const text = await response.text();
+    expect(text).not.toContain("SECRET");
+    expect(text).not.toContain("delete store down");
+    expect(JSON.parse(text)).toEqual(INTERNAL_BODY);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith(raw, { userId: "u2" });
+  });
+
+  it("reports request body stream failures on PUT to onError and returns a sanitized 400", async () => {
+    const raw = new Error("body pull failed sk-test-SECRET");
+    const onError = vi.fn();
+    const setOverride = vi.fn();
+    const handler = createAiSettingsHandler({ router: makeRouter(), getOverride: () => null, setOverride, onError });
+    const body = new ReadableStream<Uint8Array>({
+      pull() {
+        throw raw;
+      },
+    });
+    const response = await handler(new Request("http://local/ai-settings", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body,
+      duplex: "half",
+    } as RequestInit));
+    expect(response.status).toBe(400);
+    const text = await response.text();
+    expect(text).not.toContain("SECRET");
+    expect(text).not.toContain("body pull failed");
+    expect(JSON.parse(text)).toEqual({ error: { code: "bad_request", message: "Invalid AI settings request.", retryable: false } });
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls[0]![0]).toBe(raw);
+    expect(setOverride).not.toHaveBeenCalled();
+  });
+
+  it("still returns the sanitized response when onError itself throws", async () => {
+    const onError = vi.fn(() => { throw new Error("logger down sk-test-SECRET"); });
+    const handler = createAiSettingsHandler({
+      router: makeRouter(),
+      getOverride: () => null,
+      setOverride: () => { throw new Error("store down sk-test-SECRET"); },
+      onError,
+    });
+    for (const req of [request("PUT", JSON.stringify(defaultModel)), request("DELETE")]) {
+      const response = await handler(req);
+      expect(response.status).toBe(500);
+      const text = await response.text();
+      expect(text).not.toContain("SECRET");
+      expect(JSON.parse(text)).toEqual(INTERNAL_BODY);
+    }
+    expect(onError).toHaveBeenCalledTimes(2);
+  });
+
+  it("contains async onError rejections and returns a sanitized 500", async () => {
+    let reported = false;
+    const handler = createAiSettingsHandler({
+      router: makeRouter(),
+      getOverride: () => { throw new Error("store down"); },
+      setOverride: () => {},
+      onError: async () => {
+        reported = true;
+        throw new Error("logger down");
+      },
+    });
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      const response = await handler(request("GET"));
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual(INTERNAL_BODY);
+      expect(reported).toBe(true);
+      // Allow Node to report any rejection left unhandled after the microtasks drain.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+  });
+
+  it("enforces the 16 KiB cap on streamed bodies without Content-Length", async () => {
+    const big = new TextEncoder().encode(JSON.stringify({ provider: "x", model: "y".repeat(20_000) }));
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(big.slice(0, 10_000));
+        controller.enqueue(big.slice(10_000));
+        controller.close();
+      },
+    });
+    const handler = createAiSettingsHandler({ router: makeRouter(), getOverride: () => null, setOverride: () => {} });
+    const response = await handler(new Request("http://local/ai-settings", { method: "PUT", body, duplex: "half" } as RequestInit));
+    expect(response.status).toBe(413);
+    expect(await response.json()).toEqual({ error: { code: "bad_request", message: "Request body is too large.", retryable: false } });
   });
 });
 

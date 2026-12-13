@@ -60,6 +60,9 @@
     "access": "public"
   },
   "types": "./dist/index.d.ts",
+  "bin": {
+    "pelen": "./dist/cli/index.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -111,6 +114,10 @@
       "types": "./dist/eval/fs/index.d.ts",
       "import": "./dist/eval/fs/index.js"
     },
+    "./server": {
+      "types": "./dist/server/index.d.ts",
+      "import": "./dist/server/index.js"
+    },
     "./rpc": {
       "types": "./dist/rpc/index.d.ts",
       "import": "./dist/rpc/index.js"
@@ -145,9 +152,10 @@
     "test:coverage": "npm run build && vitest run --coverage",
     "test:runtimes": "npm run build && bun test ./tests/runtimes/bun.runtime.test.mjs && deno test --no-check --no-prompt tests/runtimes/deno.runtime.test.mjs",
     "clean": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\"",
-    "build": "npm run clean && node scripts/build-skills.mjs --check && tsc -p tsconfig.build.json && node scripts/build-themes.mjs && node scripts/build-ui.mjs && tsc -p tsconfig.ui.json",
+    "build": "npm run clean && node scripts/build-skills.mjs --check && node scripts/build-template.mjs --check && tsc -p tsconfig.build.json && node scripts/build-themes.mjs && node scripts/build-ui.mjs && tsc -p tsconfig.ui.json",
     "skills:write": "node scripts/build-skills.mjs --write",
     "build:testing": "tsc -p tsconfig.testing.json",
+    "template:write": "node scripts/build-template.mjs --write",
     "build:check-themes": "node scripts/build-themes.mjs --check",
     "docs:check": "node scripts/docs-check.mjs",
     "verify:package": "npm run build && node scripts/verify-package.mjs",

@@ -11,6 +11,7 @@ import { GITHUB_URL } from "../lib/site";
 const modules = [
   { name: "@pelen/kit/ai", path: "/ai", description: "Quota-aware provider routing, fallback, agents, tools, and budgets." },
   { name: "@pelen/kit/themes", path: "/themes", description: "18 built-in palettes (core, Omarchy, editorial) and syntax tokens." },
+  { name: "@pelen/kit/server", path: "/server", description: "One Fetch handler for chat, settings, telemetry, evaluations, and custom routes." },
   { name: "@pelen/kit/chat", path: "/chat", description: "Streaming chat protocol, syntax highlighter, and Fetch-standard handler." },
   { name: "@pelen/kit/system", path: "/system", description: "Live host CPU, RAM, GPU, and disk telemetry over HTTP and SSE." },
   { name: "@pelen/kit/eval", path: "/eval", description: "Multimodal evaluation datasets, 15 scorers, Hard-Fail gates, and EvalLab." },

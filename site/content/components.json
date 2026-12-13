@@ -574,5 +574,14 @@
     "description": "Complete reactive SolidJS evaluation workspace with Overview, Datasets, Scorers, Runs, and Compare tabs, live SSE run streaming, multimodal artifact inspection, human review, and optional Eval Copilot sidebar.",
     "usage": "import { createEvalClient } from \"@pelen/kit/eval\";\nimport { sseTransport } from \"@pelen/kit/chat\";\nimport { EvalLab } from \"@pelen/kit/ui\";\n\nexport function EvaluationWorkspace() {\n  const client = createEvalClient({ baseUrl: \"/api/eval\" });\n  return (\n    <EvalLab\n      client={client}\n      copilotTransport={sseTransport({ url: \"/api/eval/copilot\" })}\n      title=\"Evaluation Lab\"\n    />\n  );\n}",
     "propsInterface": "EvalLabProps"
+  },
+  {
+    "slug": "pelen-api-provider",
+    "name": "PelenApiProvider",
+    "export": "PelenApiProvider",
+    "category": "layout",
+    "description": "Provides the Pelen API Context so chat, AI settings and telemetry controllers share one apiBase.",
+    "usage": "import { PelenApiProvider, pelenEndpoints, usePelenApi } from \"@pelen/kit/ui\";\n\nfunction ChatEndpoint() {\n  const endpoints = pelenEndpoints(usePelenApi()?.apiBase);\n  return <code>{endpoints.chat}</code>;\n}\n\nexport function App() {\n  return (\n    <PelenApiProvider apiBase=\"/api\">\n      <ChatEndpoint />\n    </PelenApiProvider>\n  );\n}",
+    "propsInterface": "PelenApiProviderProps"
   }
 ]

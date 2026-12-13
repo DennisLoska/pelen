@@ -233,6 +233,46 @@ describe("release and documentation workflows", () => {
     );
   });
 
+  it("scaffolds the Starter App from the packed tarball under node, bun and deno without secrets", () => {
+    const ci = readWorkflow(".github/workflows/ci.yml");
+    const job = ci.jobs?.scaffold;
+    expect(job, "expected a scaffold job").toBeDefined();
+    expect(job?.["timeout-minutes"]).toBe(15);
+    expect(job?.strategy?.matrix?.runtime).toEqual(["node", "bun", "deno"]);
+    expect(job?.strategy?.["fail-fast"]).toBe(false);
+    expect(JSON.stringify(job)).not.toContain("secrets.");
+
+    const steps = job?.steps ?? [];
+    const idx = (run: string) => steps.findIndex((step) => step.run?.trim() === run);
+    const smokeIdx = steps.findIndex((step) =>
+      step.run
+        ?.trim()
+        .startsWith(
+          "node scripts/smoke-scaffold.mjs --runtime ${{ matrix.runtime }} --tarball ",
+        ),
+    );
+
+    expect(idx("npm ci"), "expected npm ci in scaffold job").toBeGreaterThanOrEqual(0);
+    expect(idx("npm run build"), "expected npm run build after npm ci").toBeGreaterThan(
+      idx("npm ci"),
+    );
+    expect(idx("npm pack"), "expected npm pack after npm run build").toBeGreaterThan(
+      idx("npm run build"),
+    );
+    expect(
+      smokeIdx,
+      "expected smoke-scaffold step after npm pack",
+    ).toBeGreaterThan(idx("npm pack"));
+    expect(
+      steps.find((step) => step.uses?.startsWith("oven-sh/setup-bun"))?.if,
+      "expected setup-bun gated to the bun matrix leg",
+    ).toBe("matrix.runtime == 'bun'");
+    expect(
+      steps.find((step) => step.uses?.startsWith("denoland/setup-deno"))?.if,
+      "expected setup-deno gated to the deno matrix leg",
+    ).toBe("matrix.runtime == 'deno'");
+  });
+
   it("builds on site-affecting PRs/pushes and deploys Cloudflare Pages strictly from main with zero PR secret access", () => {
     const pages = readWorkflow(".github/workflows/pages.yml");
     const expectedPaths = [
@@ -401,6 +441,15 @@ describe("release and documentation workflows", () => {
 
     expect(deployScript).not.toMatch(/\bshell\s*:/);
     expect(deployScript).not.toContain(".cmd");
+
+    const smokeScript = readRepoFile("scripts/smoke-scaffold.mjs");
+
+    expect(smokeScript).not.toMatch(/\bshell\s*:/);
+    expect(smokeScript).not.toContain(".cmd");
+    expect(smokeScript).toContain("PELEN_CANARY_SECRET");
+    expect(smokeScript).toMatch(/await\s+assertNoCanary\(/);
+    expect(smokeScript).toMatch(/await\s+fetchOk\([^)\n]*\/api\/health/);
+    expect(smokeScript).not.toContain("--prefer-offline");
   });
 
   it("packages and publishes npm and GitHub release assets with split least-privilege build and publish jobs", () => {
@@ -625,6 +674,11 @@ describe("release and documentation workflows", () => {
       "createHonoChatRoute(chatOptions)",
       "https://pelen.dev/runtimes",
       "CHANGELOG.md",
+      "@pelen/kit/server",
+      "createPelenServer",
+      "npx @pelen/kit create my-app",
+      "chatFeature",
+      "PelenApiProvider",
     ]);
     expect(readme).not.toContain("nodejs_compat");
     expect(readme).toContain(`${ENTRY_POINTS.length} TypeScript/ESM Entry Points`);

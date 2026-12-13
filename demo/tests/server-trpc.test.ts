@@ -242,10 +242,8 @@ describe("demo Hono + tRPC v11 full-stack server", () => {
         origin: "https://evil.example",
       },
     });
-    expect(sessionsCollectionCrossOrigin.status).toBe(403);
-    expect(await sessionsCollectionCrossOrigin.json()).toMatchObject({
-      error: { code: "unauthorized" },
-    });
+    expect(sessionsCollectionCrossOrigin.status).toBe(405);
+    expect(sessionsCollectionCrossOrigin.headers.get("allow")).toBe("GET");
 
     const trpcSameOrigin = await app.request("http://localhost:5173/api/trpc/chat.deleteSession", {
       method: "POST",

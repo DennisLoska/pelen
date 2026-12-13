@@ -41,6 +41,7 @@ const slugs = [
   "gpu-card", "ram-card", "disk-card",
   "metric-card", "progress-bar", "bar-chart", "video-player", "diff-view", "compare-bar",
   "eval-lab",
+  "pelen-api-provider",
 ];
 
 describe("site docs", () => {
@@ -82,9 +83,32 @@ describe("site docs", () => {
     }
   });
 
+  it("documents the Pelen Server page with the runtime table and Origin Guard", () => {
+    const doc = readFileSync(resolve(repoRoot, "site/content/server.md"), "utf8");
+    for (const s of [
+      "# Server",
+      "createPelenServer",
+      "chatFeature",
+      "aiSettingsFeature",
+      "systemFeature",
+      "evalFeature",
+      "chatRoute",
+      "Origin Guard",
+      "allowedOrigins",
+      "Bun.serve",
+      "Deno.serve",
+      "@hono/node-server",
+      "SolidStart",
+      "PelenApiProvider",
+      "retryable",
+    ]) {
+      expect(doc).toContain(s);
+    }
+  });
+
   it("generates fixed docs routes followed by every component route", () => {
     expect(siteRoutes(components as never)).toEqual([
-      "/", "/getting-started", "/runtimes", "/themes", "/icons", "/ai", "/agents", "/chat", "/system", "/eval", "/rpc", "/testing",
+      "/", "/getting-started", "/server", "/runtimes", "/themes", "/icons", "/ai", "/agents", "/chat", "/system", "/eval", "/rpc", "/testing",
       "/components", "/skills",
       ...components.map((component) => `/components/${component.slug}`),
     ]);
@@ -130,6 +154,7 @@ describe("site docs", () => {
     expect(docs.map((doc) => doc.slug)).toEqual([
       "index",
       "getting-started",
+      "server",
       "runtimes",
       "themes",
       "icons",

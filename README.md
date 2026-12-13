@@ -26,37 +26,98 @@ Every Entry Point except the three Host Entry Points runs on Node, Bun, Deno, Cl
 
 ---
 
-## Install
-
-```bash
-npm install @pelen/kit
-```
-
-```bash
-bun add @pelen/kit
-# or: pnpm add @pelen/kit
-# or: yarn add @pelen/kit
-```
-
-If you use the SolidJS + Tailwind v4 UI components (`@pelen/kit/ui`), install the optional UI peer dependencies:
-
-```bash
-npm install solid-js @kobalte/core clsx tailwind-merge class-variance-authority
-```
-
-If you use the tRPC v11 + Zod v4 RPC layer (`@pelen/kit/rpc`, `@pelen/kit/rpc/server`), install the optional RPC peer dependencies:
-
-```bash
-npm install zod@^4 @trpc/server@^11 @trpc/client@^11
-```
-
-Server-only (Node, Bun, Deno, Workers, Vercel Edge), React, and plain CSS consumers do **not** need `solid-js` or `@kobalte/core`, and non-RPC consumers do **not** need `zod` or `@trpc/*`.
-
----
-
 ## Quick Start
 
-### Server-Only (Node.js / Bun / Deno)
+### Create an app
+
+```bash
+npx @pelen/kit create my-app && cd my-app && npm run dev
+```
+
+The Starter App includes a themed SolidJS shell, streaming chat and AI settings. In **Offline Mode**, the server streams a canned reply until you add a provider key from `.env.example` to `.env`.
+
+| Runtime | Create and start |
+| --- | --- |
+| Bun | `bunx --bun @pelen/kit create my-app && cd my-app && bun run dev` |
+| Deno | `deno run -A npm:@pelen/kit create my-app && cd my-app && deno task dev` |
+
+Plain `bunx` follows the Node shebang. Use `--bun` as above or append `--runtime bun` to generate Bun scripts.
+
+### Add to an existing app
+
+Install `@pelen/kit` and set `OPENAI_API_KEY` on the server. One [Pelen Server](https://pelen.dev/server) serves chat, sessions and settings under `/api`.
+
+```ts
+import { openai, pelen as buildRouter } from "@pelen/kit/ai";
+import { aiSettingsFeature, chatFeature, createPelenServer } from "@pelen/kit/server";
+
+const router = buildRouter().use(openai({ defaultModel: "gpt-6-luna" })).build();
+
+export const pelen = createPelenServer({
+  router,
+  chat: chatFeature(),
+  settings: aiSettingsFeature(),
+});
+```
+
+In Hono, mount it with `app.all("/api/*", (c) => pelen(c.req.raw))`. This example is open for local development. Before deployment, add `authorize` to authenticate callers and keep the **Origin Guard** enabled for cookie-based sessions. For multiple users, store settings overrides per principal.
+
+### SolidJS + Tailwind v4
+
+Import Tailwind v4 and the two `@pelen/kit` stylesheets in your main CSS file:
+
+```css
+@import "tailwindcss";
+@import "@pelen/kit/themes/tailwind.css";
+@import "@pelen/kit/ui/tailwind.css";
+@source "./";
+```
+
+Compose `<AppShell>`, `<ChatLauncher>`, `<ChatSidebar>`, and `<ChatPanel>`:
+
+```tsx
+import { createSignal } from "solid-js";
+import {
+  AppShell,
+  ChatLauncher,
+  ChatPanel,
+  ChatSidebar,
+  PelenApiProvider,
+  createPelenChat,
+} from "@pelen/kit/ui";
+
+export function App() {
+  return (
+    <PelenApiProvider apiBase="/api">
+      <Workspace />
+    </PelenApiProvider>
+  );
+}
+
+function Workspace() {
+  const [chatOpen, setChatOpen] = createSignal(false);
+  const chat = createPelenChat();
+
+  return (
+    <AppShell
+      brand={<span class="font-semibold">My App</span>}
+      nav={[{ label: "Overview", href: "/" }]}
+      currentPath="/"
+    >
+      <div class="p-6">Main content</div>
+
+      <ChatLauncher open={chatOpen()} onOpen={() => setChatOpen(true)} />
+      <ChatSidebar open={chatOpen()} onClose={() => setChatOpen(false)}>
+        <ChatPanel chat={chat} variant="drawer" />
+      </ChatSidebar>
+    </AppShell>
+  );
+}
+```
+
+The child component reads the provider’s API Base when it creates the controller. An explicit `createPelenChat({ transport: sseTransport({ url }) })` still works.
+
+### Low-level handlers (advanced)
 
 Compose providers with a fallback Ladder and expose a Fetch-standard streaming chat endpoint:
 
@@ -142,53 +203,6 @@ export default {
 
 Keys resolve from an explicit `apiKey`, then the Env Source (`env`, or `Deno.env` / `process.env` / `Bun.env`), then an optional `credentialSource`. See [Runtimes](https://pelen.dev/runtimes) for the runtime matrix, Deno permissions, per-Runtime servers and the 0.1 migration table.
 
-### SolidJS + Tailwind v4
-
-Import Tailwind v4 and the two `@pelen/kit` stylesheets in your main CSS file:
-
-```css
-@import "tailwindcss";
-@import "@pelen/kit/themes/tailwind.css";
-@import "@pelen/kit/ui/tailwind.css";
-@source "./";
-```
-
-Compose `<AppShell>`, `<ChatLauncher>`, `<ChatSidebar>`, and `<ChatPanel>`:
-
-```tsx
-import { createSignal } from "solid-js";
-import { sseTransport } from "@pelen/kit/chat";
-import {
-  AppShell,
-  ChatLauncher,
-  ChatPanel,
-  ChatSidebar,
-  createPelenChat,
-} from "@pelen/kit/ui";
-
-export function App() {
-  const [chatOpen, setChatOpen] = createSignal(false);
-  const chat = createPelenChat({
-    transport: sseTransport({ url: "/api/chat" }),
-  });
-
-  return (
-    <AppShell
-      brand={<span class="font-semibold">My App</span>}
-      nav={[{ label: "Overview", href: "/" }]}
-      currentPath="/"
-    >
-      <div class="p-6">Main content</div>
-
-      <ChatLauncher open={chatOpen()} onOpen={() => setChatOpen(true)} />
-      <ChatSidebar open={chatOpen()} onClose={() => setChatOpen(false)}>
-        <ChatPanel chat={chat} variant="drawer" />
-      </ChatSidebar>
-    </AppShell>
-  );
-}
-```
-
 ### React / Plain CSS
 
 Use `@pelen/kit/themes` and `@pelen/kit/chat` in React or framework-free apps without pulling `solid-js`:
@@ -229,6 +243,34 @@ Every GitHub Release publishes standalone `pelen-themes.css` and versioned `pele
   </body>
 </html>
 ```
+
+---
+
+## Install
+
+```bash
+npm install @pelen/kit
+```
+
+```bash
+bun add @pelen/kit
+# or: pnpm add @pelen/kit
+# or: yarn add @pelen/kit
+```
+
+If you use the SolidJS + Tailwind v4 UI components (`@pelen/kit/ui`), install the optional UI peer dependencies:
+
+```bash
+npm install solid-js @kobalte/core clsx tailwind-merge class-variance-authority
+```
+
+If you use the tRPC v11 + Zod v4 RPC layer (`@pelen/kit/rpc`, `@pelen/kit/rpc/server`), install the optional RPC peer dependencies:
+
+```bash
+npm install zod@^4 @trpc/server@^11 @trpc/client@^11
+```
+
+Server-only (Node, Bun, Deno, Workers, Vercel Edge), React, and plain CSS consumers do **not** need `solid-js` or `@kobalte/core`, and non-RPC consumers do **not** need `zod` or `@trpc/*`.
 
 ---
 
@@ -278,7 +320,7 @@ Downloadable single-file skills and a combined `pelen-skills.md` bundle are also
 
 ## Entry Points
 
-`@pelen/kit` publishes 17 TypeScript/ESM Entry Points (plus 3 CSS subpaths). 14 are `web` (every Runtime); the 3 Host Entry Points need Node, Bun or Deno:
+`@pelen/kit` publishes 18 TypeScript/ESM Entry Points (plus 3 CSS subpaths). 15 are `web` (every Runtime); the 3 Host Entry Points need Node, Bun or Deno:
 
 | Specifier | Purpose | Peer Requirements |
 | --- | --- | --- |
@@ -287,6 +329,7 @@ Downloadable single-file skills and a combined `pelen-skills.md` bundle are also
 | `@pelen/kit/themes` | Palette definitions (`THEMES`, `PALETTES`, `--syn-*` syntax tokens), theme runtime (`initTheme`, `setTheme`, `getTheme`), and `THEME_INLINE_SCRIPT` | None |
 | `@pelen/kit/themes/themes.css` | Standalone CSS custom properties (semantic, chart, and `--syn-*` syntax tokens) for 18 built-in themes: 3 core (`tokyo-night`, `rose-pine`, `light`), 10 Omarchy (`catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `catppuccin-latte`, `flexoki-light`), and 5 editorial (`gallery`, `white-cube`, `atelier`, `parchment`, `obsidian`) | None |
 | `@pelen/kit/themes/tailwind.css` | Tailwind v4 `@theme inline` bridge mapping Semantic Tokens, Chart Tokens, and `--syn-*` syntax tokens | Tailwind CSS v4 |
+| `@pelen/kit/server` | Runtime-agnostic Pelen Server composer with `createPelenServer`, `chatFeature`, `aiSettingsFeature`, `systemFeature`, `evalFeature`, and `chatRoute` | None (Fetch server) |
 | `@pelen/kit/chat` | Isomorphic Chat Protocol (`x-pelen-chat: 1`), SSE codec, pure `reduceChat` reducer, `sseTransport`, `scriptedTransport` | None |
 | `@pelen/kit/chat/server` | Fetch-standard `createChatHandler`, `createChatSessionsHandler`, `createAiSettingsHandler`, `createSSEResponse`, transport-agnostic `createChatEngine` / `createAiSettingsService`, `memorySessionStore`, `createHonoChatRoute` | None (any Runtime) |
 | `@pelen/kit/system` | Isomorphic system telemetry types, formatters, rolling history (`createTelemetryHistory`), `fetchSystemSnapshot`, `sseSystemTelemetryClient` | None |
@@ -331,7 +374,7 @@ npm run typecheck      # TypeScript check across library and site
 npm run lint           # ESLint across library, tests, site, and demo
 npm run test           # Build + full Vitest suite (node + jsdom/Solid projects)
 npm run test:deno      # Build + node Vitest project under Deno (bun --bun run test:bun for Bun)
-npm run build          # Build dist/ (ai, ai/fs, themes, chat, system, system/native, eval, eval/fs, rpc, ui, skills, testing)
+npm run build          # Build dist/ (ai, ai/fs, themes, chat, system, system/native, eval, eval/fs, server, rpc, ui, skills, testing, cli)
 npm run verify:package # Pack tarball and verify server-only (Node/Bun), React/plain, Solid/TW4, site, and Runtime consumers
                        # (Bun-only, Deno, edge; --runtimes=bun,deno,edge, --require-runtimes, --runtime-only, --bun)
 npm run test:runtimes  # Run Testing Kit conformance tests under Bun and Deno

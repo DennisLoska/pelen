@@ -4,6 +4,7 @@ import {
   initialChatState,
   messageText,
   reduceChat,
+  sseTransport,
   streamChat,
   type ChatAction,
   type ChatAttachmentRef,
@@ -14,11 +15,21 @@ import {
   type ChatTransport,
   type UiMessage,
 } from "../../chat/index.js";
+import { usePelenApi } from "../api/pelen-api.js";
 
 /** Options for {@link createPelenChat}. */
 export interface CreatePelenChatOptions {
-  /** Chat Transport used to stream assistant replies (e.g. `sseTransport` or `scriptedTransport`). */
-  transport: ChatTransport;
+  /**
+   * Chat Transport used to stream assistant replies (e.g. `sseTransport` or `scriptedTransport`).
+   * Takes precedence over `apiBase` and the Pelen API Context.
+   * @default sseTransport({ apiBase })
+   */
+  transport?: ChatTransport;
+  /**
+   * API Base for the default `sseTransport` (ignored when `transport` is given).
+   * @default The nearest `PelenApiProvider` apiBase, else `"/api"`
+   */
+  apiBase?: string;
   /** Chat Session to continue; adopted from the first `session` event when omitted. */
   sessionId?: string;
   /** Messages to seed the conversation with. */
@@ -90,12 +101,57 @@ function defaultIdFactory(): string {
   return `msg-${Date.now().toString(36)}-${fallbackIdCounter.toString(36)}`;
 }
 
+// Inspect the descriptor without evaluating a getter that may depend on browser APIs.
+function hasTransportGetter(options: object): boolean {
+  let current: object | null = options;
+  while (current !== null && current !== Object.prototype) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, "transport");
+    if (descriptor !== undefined) return typeof descriptor.get === "function";
+    current = Object.getPrototypeOf(current) as object | null;
+  }
+  return false;
+}
+
 /**
  * Creates a reactive chat controller backed by a Solid store and the pure
  * `reduceChat` reducer from `pelen/chat`. Must be called inside a reactive
  * owner (component or `createRoot`) for disposal to abort in-flight streams.
+ *
+ * Without a `transport`, it streams over `sseTransport` to the API Base from
+ * `opts.apiBase`, else the nearest `PelenApiProvider` (Pelen API Context), else `"/api"`.
+ * The context and API Base are read once at creation; `opts.transport` is read on every
+ * `send()`/`retry()`, so a getter-backed transport can switch between runs.
+ *
+ * @param opts - {@link CreatePelenChatOptions}.
+ * @default {}
+ * @returns The reactive {@link PelenChat} controller.
+ * @throws {TypeError} When the resolved API Base contains `?` or `#` (default transport only).
+ * @example
+ * ```tsx
+ * import { createPelenChat, PelenApiProvider } from "@pelen/kit/ui";
+ *
+ * const Chat = () => {
+ *   const chat = createPelenChat(); // POSTs to "/v1/chat" below the provider
+ *   return <button onClick={() => void chat.send("Hello")}>Send</button>;
+ * };
+ * const App = () => (
+ *   <PelenApiProvider apiBase="/v1">
+ *     <Chat />
+ *   </PelenApiProvider>
+ * );
+ * ```
  */
-export function createPelenChat(opts: CreatePelenChatOptions): PelenChat {
+export function createPelenChat(opts: CreatePelenChatOptions = {}): PelenChat {
+  // Only the default transport needs the Pelen API Context, which is readable at creation only.
+  // `opts.transport` itself is read per run, as before API Base defaults existed.
+  const fallbackApiBase = opts.apiBase ?? usePelenApi()?.apiBase ?? "/api";
+  let fallbackTransport: ChatTransport | undefined;
+  const defaultTransport = (): ChatTransport =>
+    (fallbackTransport ??= sseTransport({ apiBase: fallbackApiBase }));
+  if (!hasTransportGetter(opts) && opts.transport === undefined) {
+    // Validate the API Base eagerly so a bad base throws at creation, not on first send.
+    defaultTransport();
+  }
   const idFactory = opts.idFactory ?? defaultIdFactory;
   const [state, setState] = createStore<ChatState>(
     initialChatState({
@@ -144,13 +200,12 @@ export function createPelenChat(opts: CreatePelenChatOptions): PelenChat {
     const controller = new AbortController();
     active = controller;
     const { signal } = controller;
-    const iterator = streamChat(req, { transport: opts.transport, signal })[Symbol.asyncIterator]();
 
     // Resolves with the next event, or `null` once aborted, so stop()/reset()/
     // disposal settle `send()` promptly even when a transport ignores the
     // signal. The abort listener lives only for one step: O(1) memory however
     // long the stream runs.
-    const nextOrAbort = (): Promise<IteratorResult<ChatEvent> | null> =>
+    const nextOrAbort = (iterator: AsyncIterator<ChatEvent>): Promise<IteratorResult<ChatEvent> | null> =>
       new Promise((resolve, reject) => {
         if (signal.aborted) {
           resolve(null);
@@ -170,10 +225,13 @@ export function createPelenChat(opts: CreatePelenChatOptions): PelenChat {
         );
       });
 
+    let iterator: AsyncIterator<ChatEvent> | undefined;
     let finished = false;
     try {
+      const transport = opts.transport ?? defaultTransport();
+      iterator = streamChat(req, { transport, signal })[Symbol.asyncIterator]();
       for (;;) {
-        const result = await nextOrAbort();
+        const result = await nextOrAbort(iterator);
         if (result === null || runId !== generation) {
           break;
         }
@@ -195,8 +253,7 @@ export function createPelenChat(opts: CreatePelenChatOptions): PelenChat {
     } finally {
       if (runId === generation) {
         active = undefined;
-        // A throwing callback ended the loop before a terminal event: never
-        // leave the controller stuck in "streaming".
+        // Transport setup or a callback can throw before a terminal event.
         if (state.status === "streaming") {
           dispatch({ type: "abort" });
         }
@@ -206,7 +263,7 @@ export function createPelenChat(opts: CreatePelenChatOptions): PelenChat {
         // the transport and close the stream without awaiting a possibly hung
         // transport.
         controller.abort();
-        void iterator.return?.(undefined).catch(() => undefined);
+        void iterator?.return?.(undefined).catch(() => undefined);
       }
     }
   };

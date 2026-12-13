@@ -30,9 +30,11 @@ const entryOf = (path: string): EntryPointSpec => {
   if (entry === undefined) throw new Error(`No Entry Point owns ${toPosix(relative(root, path))}`);
   return entry;
 };
-const areaOf = (path: string): string => entryOf(path).srcDir;
-const runtimeOfArea = (area: string) => ENTRY_POINTS.find((entry) => entry.srcDir === area)!.runtime;
-const isWebFile = (path: string): boolean => entryOf(path).runtime === "web";
+// The scaffold bin is a host-only area outside the public Entry Point Manifest.
+const areaOf = (path: string): string =>
+  toPosix(relative(srcRoot, path)).startsWith("cli/") ? "cli" : entryOf(path).srcDir;
+const runtimeOfArea = (area: string) => area === "cli" ? "host" : ENTRY_POINTS.find((entry) => entry.srcDir === area)!.runtime;
+const isWebFile = (path: string): boolean => runtimeOfArea(areaOf(path)) === "web";
 
 /** Prefix-only built-ins (`node:sqlite`, `node:test`) stay prefix-only: bare `sqlite`/`test` are npm packages. Mirrors scripts/lib/import-graph.mjs. */
 const BUILTIN_SPECIFIERS = new Set(
@@ -119,6 +121,8 @@ const PEERS_ALLOWED: Record<string, (name: string, typeOnly: boolean) => boolean
     ),
   skills: NONE,
   testing: NONE,
+  server: NONE,
+  cli: NONE,
 };
 const INTERNAL_ALLOWED: Record<string, readonly string[]> = {
   "index.ts": ["ai"],
@@ -138,17 +142,30 @@ const INTERNAL_ALLOWED: Record<string, readonly string[]> = {
   ui: ["ui", "themes", "chat", "system", "eval"],
   skills: ["skills"],
   testing: ["testing", "ai", "chat", "chat/server", "system", "system/server", "eval", "eval/server"],
+  server: ["server", "chat", "chat/server", "ai", "system", "system/server", "eval", "eval/server"],
+  cli: ["cli"],
 };
 
 const HOST_IMPORT_GUARD = hostImportGuard();
+
+// src/server imports only leaf modules: never another area's `index.ts` barrel (client or server),
+// never host-specific probe/file-store modules.
+const isServerForbiddenTarget = (from: string, specifier: string): boolean => {
+  if (!specifier.startsWith(".")) return false;
+  const target = resolve(dirname(from), specifier.replace(/\.js$/, ".ts"));
+  const rel = relative(resolve(root, "src"), target).replaceAll("\\", "/");
+  if (areaOf(target) === "server") return false;
+  return rel === "index.ts" || rel.endsWith("/index.ts") || HOST_IMPORT_GUARD.relative.test(rel);
+};
+
 const unionPattern = (...patterns: RegExp[]): RegExp =>
   new RegExp(patterns.map((pattern) => `(?:${pattern.source})`).join("|"));
 const FORBIDDEN_RPC_CLIENT_SPECIFIER = unionPattern(
-  /^(?:node:|(?:@trpc\/server|openai|@pelen\/kit\/ai|@pelen\/kit\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/,
+  /^(?:node:|(?:@trpc\/server|openai|@pelen\/kit\/ai|@pelen\/kit\/server|@pelen\/kit\/(?:chat|system|eval|rpc)\/server)(?:\/|$))/,
   HOST_IMPORT_GUARD.specifier,
 );
 const FORBIDDEN_RPC_CLIENT_REL = unionPattern(
-  /^(?:ai|rpc\/server|chat\/server|system\/server|eval\/server)(?:\/|$)/,
+  /^(?:ai|server|rpc\/server|chat\/server|system\/server|eval\/server)(?:\/|$)/,
   HOST_IMPORT_GUARD.relative,
 );
 
@@ -325,7 +342,7 @@ const collectViolations = (): Violation[] => {
 // Each case builds a TypeScript program; CI runners under coverage need more than the 5 s default.
 describe("module boundaries", { timeout: 60_000 }, () => {
   it("covers every manifest area in the dependency matrix", () => {
-    const areas = ENTRY_POINTS.map((entry) => entry.srcDir).sort();
+    const areas = [...ENTRY_POINTS.map((entry) => entry.srcDir), "cli"].sort();
     expect(Object.keys(PEERS_ALLOWED).sort()).toEqual(areas);
     expect(Object.keys(INTERNAL_ALLOWED).sort()).toEqual(areas);
   });
@@ -344,6 +361,7 @@ describe("module boundaries", { timeout: 60_000 }, () => {
           }
           if (area === "index.ts") expect(specifier).toBe("./ai/index.js");
         } else if (isBuiltinSpecifier(specifier)) {
+          if (area === "cli") expect(specifier, label).toMatch(/^node:/);
           continue; // host areas may; web areas are checked by the strict Node-usage test below
         } else {
           expect(PEERS_ALLOWED[area]!(specifier, typeOnly), label).toBe(true);
@@ -580,6 +598,57 @@ describe("module boundaries", { timeout: 60_000 }, () => {
     expect(collectViolations().map(violationKey), "web-area Node usage: use Web APIs or a Host Entry Point").toEqual([]);
   }, 120_000);
 
+  it("keeps src/server on leaf modules: no area barrels, no host-specific modules", () => {
+    const serverFiles = files.filter((f) => areaOf(f) === "server");
+    let checkedCrossArea = 0;
+    expect(serverFiles.length).toBeGreaterThan(0);
+    for (const file of serverFiles) {
+      for (const { specifier } of importDetailsOf(file)) {
+        const label = `${relative(root, file)} -> ${specifier}`;
+        expect(isServerForbiddenTarget(file, specifier), label).toBe(false);
+        const target = resolveInternal(file, specifier);
+        if (target !== undefined && target !== "server") checkedCrossArea += 1;
+      }
+    }
+    expect(checkedCrossArea).toBeGreaterThan(0);
+  });
+
+  it("flags barrels and host-specific targets in the src/server rule", () => {
+    const from = resolve(root, "src/server/features/sample.ts");
+    for (const bad of [
+      "../../chat/index.js",
+      "../../chat/server/index.js",
+      "../../ai/index.js",
+      "../../system/index.js",
+      "../../system/server/index.js",
+      "../../eval/index.js",
+      "../../eval/server/index.js",
+      "../../rpc/index.js",
+      "../../themes/index.js",
+      "../../system/native/probe.js",
+      "../../system/native/linux.js",
+      "../../system/native/macos.js",
+      "../../system/native/gpu.js",
+      "../../system/native/os-utils.js",
+      "../../eval/fs/file-store.js",
+      "../../ai/fs/cooldowns/file.js",
+    ]) {
+      expect(isServerForbiddenTarget(from, bad), bad).toBe(true);
+    }
+    for (const ok of [
+      "../types.js",
+      "../index.js",
+      "../../chat/protocol.js",
+      "../../chat/server/handler.js",
+      "../../system/server/http.js",
+      "../../eval/server/http.js",
+      "../../eval/server/engine.js",
+      "../../ai/types.js",
+    ]) {
+      expect(isServerForbiddenTarget(from, ok), ok).toBe(false);
+    }
+  });
+
   it("keeps server and skills bundles free of UI peer imports", () => {
     const distRoot = resolve(root, "dist");
     const distFiles = collect(distRoot, [".js", ".d.ts"]).filter(
@@ -589,6 +658,7 @@ describe("module boundaries", { timeout: 60_000 }, () => {
     let checkedDtsFiles = 0;
     let checkedSkillsJsFiles = 0;
     let checkedSkillsDtsFiles = 0;
+    let checkedCliJsFiles = 0;
 
     for (const file of distFiles) {
       const rel = relative(distRoot, file).replaceAll("\\", "/");
@@ -597,9 +667,12 @@ describe("module boundaries", { timeout: 60_000 }, () => {
       if (isJs) checkedJsFiles += 1;
       if (isDts) checkedDtsFiles += 1;
 
-      if (rel.startsWith("skills/")) {
-        if (isJs) checkedSkillsJsFiles += 1;
-        if (isDts) checkedSkillsDtsFiles += 1;
+      // skills/ and cli/ embed docs and Starter App sources that mention UI peers as text, so
+      // they are checked by import specifier instead of by content.
+      if (rel.startsWith("skills/") || rel.startsWith("cli/")) {
+        if (rel.startsWith("skills/") && isJs) checkedSkillsJsFiles += 1;
+        if (rel.startsWith("skills/") && isDts) checkedSkillsDtsFiles += 1;
+        if (rel.startsWith("cli/") && isJs) checkedCliJsFiles += 1;
         for (const specifier of importsOf(file)) {
           expect(specifier, `${rel} -> ${specifier}`).not.toMatch(/^(?:solid-js|@kobalte)(?:\/|$)/);
         }
@@ -613,6 +686,7 @@ describe("module boundaries", { timeout: 60_000 }, () => {
     expect(checkedDtsFiles).toBeGreaterThan(0);
     expect(checkedSkillsJsFiles).toBeGreaterThan(0);
     expect(checkedSkillsDtsFiles).toBeGreaterThan(0);
+    expect(checkedCliJsFiles).toBeGreaterThan(0);
   });
 
   it("extracts import type nodes and external module references", () => {
@@ -706,7 +780,7 @@ describe("module boundaries", { timeout: 60_000 }, () => {
     ]) {
       expect(specifier).toMatch(FORBIDDEN_RPC_CLIENT_SPECIFIER);
     }
-    for (const rel of ["chat/server/index.js", "rpc/server/x.js", "ai/index.js", "system/native/index.js", "eval/fs/index.js"]) {
+    for (const rel of ["server/index.js", "chat/server/index.js", "rpc/server/x.js", "ai/index.js", "system/native/index.js", "eval/fs/index.js"]) {
       expect(rel).toMatch(FORBIDDEN_RPC_CLIENT_REL);
     }
     for (const allowed of ["@pelen/kit/chat", "@pelen/kit/system", "@pelen/kit/eval", "@pelen/kit/themes"]) {
@@ -765,6 +839,7 @@ describe("module boundaries", { timeout: 60_000 }, () => {
       "@pelen/kit/system/server",
       "@pelen/kit/eval/server",
       "@pelen/kit/rpc/server",
+      "@pelen/kit/server",
     ]) {
       expect(forbidden, `${forbidden} should be forbidden`).toMatch(FORBIDDEN_RPC_CLIENT_SPECIFIER);
     }

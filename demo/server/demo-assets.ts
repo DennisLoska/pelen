@@ -128,3 +128,19 @@ export function getDemoAsset(name: string): DemoAssetPayload | undefined {
   }
   return DEMO_ASSETS[name];
 }
+
+/** Builds the HTTP response for a demo asset, or a uniform 404 body. */
+export function demoAssetResponse(name: string): Response {
+  const asset = getDemoAsset(name);
+  if (!asset) {
+    return new Response(JSON.stringify({ error: { code: "not_found", message: "Asset not found.", retryable: false } }), {
+      status: 404,
+      headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+    });
+  }
+  const payload = typeof asset.body === "string" ? asset.body : new Uint8Array(asset.body);
+  return new Response(payload, {
+    status: 200,
+    headers: { "content-type": asset.contentType, ...asset.headers },
+  });
+}

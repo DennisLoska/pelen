@@ -15,3 +15,4 @@ export {
   sseSystemTelemetryClient,
   type SseSystemTelemetryClientOptions,
 } from "./client.js";
+export { systemEndpoints, type SystemEndpoints } from "./endpoints.js";

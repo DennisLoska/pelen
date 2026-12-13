@@ -1,0 +1,3 @@
+# Starter App sources are embedded byte-for-byte into the generated CLI module; keep both LF.
+templates/** text eol=lf
+src/cli/template.ts text eol=lf
