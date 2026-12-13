@@ -4,6 +4,8 @@ All notable changes to `@pelen/kit` are documented here. Releases are published 
 
 ## Unreleased
 
+## 0.2.0 (2026-12-13)
+
 ### Breaking changes
 
 `@pelen/kit` is runtime-agnostic: every `web` Entry Point (the Web-standard Core) runs on Node 22+, Bun, Deno, Cloudflare Workers (no `compatibility_flags` needed) and Vercel Edge. Filesystem, OS and subprocess features moved to three Host Entry Points that run on Node, Bun and Deno. The package now publishes 18 Entry Points (15 `web`, 3 `host`). See [Runtimes](https://pelen.dev/runtimes) and [ADR-0015](docs/adr/0015-web-standard-core-and-capability-named-host-entry-points.md).
@@ -50,3 +52,7 @@ All notable changes to `@pelen/kit` are documented here. Releases are published 
 - `tests/boundaries.test.ts` fails on any `node:*`/built-in import or Node global in a `web` Entry Point (`src/ai/env.ts` is the sole env-global exemption).
 - `npm run verify:package` installs the packed tarball into Bun-only, Deno and edge (Web-globals-only) consumers; select them with `--runtimes=bun,deno,edge`, fail on a missing binary with `--require-runtimes`, skip the standard consumers with `--runtime-only`. `npm run test:deno` and `bun --bun run test:bun` run the Node test project on Deno and Bun.
 - On Bun, serve chat with `Bun.serve({ idleTimeout: 30, fetch })`: Bun's default 10-second idle timeout is shorter than the 15-second chat heartbeat.
+
+### Known issues
+
+- Standalone v0.1.0 chat, sessions, and AI settings handlers (`createChatHandler`, `createChatSessionsHandler`, `createAiSettingsHandler`) still admit requests when `authorize` returns `undefined` ([#120](https://github.com/DennisLoska/pelen/issues/120)). Workaround: return `null` for unauthorized callers, or use `createPelenServer` from `@pelen/kit/server` (which rejects both `null` and `undefined` with HTTP 401).
