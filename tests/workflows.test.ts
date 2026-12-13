@@ -285,6 +285,7 @@ describe("release and documentation workflows", () => {
 
     const ciIdx = buildSteps.findIndex((step) => step.run?.trim() === "npm ci");
     const buildIdx = buildSteps.findIndex((step) => step.run?.trim() === "npm run build");
+    const docsIdx = buildSteps.findIndex((step) => step.run?.trim() === "npm run docs:check -- --format github");
     const siteBuildIdx = buildSteps.findIndex(
       (step) =>
         step.run?.trim() === "npm run site:build" &&
@@ -303,10 +304,11 @@ describe("release and documentation workflows", () => {
 
     expect(ciIdx, "expected npm ci in pages build job").toBeGreaterThanOrEqual(0);
     expect(buildIdx, "expected npm run build after npm ci").toBeGreaterThan(ciIdx);
+    expect(docsIdx, "expected docs:check after building the package").toBeGreaterThan(buildIdx);
     expect(
       siteBuildIdx,
-      "expected npm run site:build with PELEN_BASE=/ and PELEN_SITE_URL=https://pelen.dev/ after npm run build",
-    ).toBeGreaterThan(buildIdx);
+      "expected npm run site:build with PELEN_BASE=/ and PELEN_SITE_URL=https://pelen.dev/ after docs:check",
+    ).toBeGreaterThan(docsIdx);
     expect(
       uploadIdx,
       "expected actions/upload-artifact uploading site-dist from site/dist with if-no-files-found=error",

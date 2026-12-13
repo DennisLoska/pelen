@@ -155,7 +155,10 @@ describe("values", () => {
   it("derives Entry Points from package.json#exports only", () => {
     const pkg = JSON.parse(readFileSync("package.json", "utf8")) as { exports: Record<string, unknown> };
     const eps = entryPointsFromExports(pkg.exports);
-    expect(eps.ts).toHaveLength(14);
+    const typedKeys = Object.entries(pkg.exports)
+      .filter(([, value]) => value !== null && typeof value === "object" && "types" in value && typeof value.types === "string")
+      .map(([key]) => key);
+    expect(eps.ts.map((e) => e.key)).toEqual(typedKeys);
     expect(eps.ts.map((e) => e.specifier)).toContain("@pelen/kit/testing");
     expect(eps.css.map((e) => e.specifier)).toEqual([
       "@pelen/kit/themes/themes.css", "@pelen/kit/themes/tailwind.css", "@pelen/kit/ui/tailwind.css",
