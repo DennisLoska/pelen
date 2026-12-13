@@ -21,7 +21,7 @@ import {
   type NavSection,
   type ShellLink,
 } from "@pelen/kit/ui";
-import { createEffect, type ParentProps } from "solid-js";
+import { createEffect, Show, type ParentProps } from "solid-js";
 import {
   GITHUB_URL,
   PELEN_VERSION,
@@ -122,8 +122,9 @@ const KNOWN_PATHS = new Set<string>([
 
 function Layout(props: ParentProps) {
   const location = useLocation();
+  const currentPath = () => stripBase(location.pathname);
   createEffect(() => {
-    const path = stripBase(location.pathname);
+    const path = currentPath();
     const isKnown = KNOWN_PATHS.has(path);
     document.title = !isKnown
       ? "Not found · pelen"
@@ -169,6 +170,17 @@ function Layout(props: ParentProps) {
     if (!location.hash) window.scrollTo(0, 0);
   });
   return (
+    <>
+      <Show when={currentPath() === "/"} fallback={<DocsLayout currentPath={currentPath()}>{props.children}</DocsLayout>}>
+        {props.children}
+      </Show>
+      <Toaster />
+    </>
+  );
+}
+
+function DocsLayout(props: ParentProps<{ currentPath: string }>) {
+  return (
     <AppShell
       brand={
         <A href="/" class="flex items-center gap-2 text-lg font-bold tracking-tight">
@@ -181,7 +193,7 @@ function Layout(props: ParentProps) {
           </Badge>
         </A>
       }
-      currentPath={stripBase(location.pathname)}
+      currentPath={props.currentPath}
       link={Link}
       nav={nav}
       footer={
@@ -199,7 +211,6 @@ function Layout(props: ParentProps) {
       }
     >
       <div class="mx-auto max-w-7xl px-4 py-10 sm:px-8 lg:px-12">{props.children}</div>
-      <Toaster />
     </AppShell>
   );
 }

@@ -1,51 +1,286 @@
 import { A } from "@solidjs/router";
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, ThemeSwitcher, buttonVariants } from "@pelen/kit/ui";
-import { For } from "solid-js";
+import {
+  IconArrowRight,
+  IconCheck,
+  IconChevronDown,
+  IconCode,
+  IconCopy,
+  IconCpu,
+  IconExternalLink,
+  IconGitBranch,
+  IconLink,
+  IconMenu,
+  IconMessage,
+  IconServer,
+  IconShield,
+  IconSun,
+  IconWrench,
+  IconX,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  ThemeSwitcher,
+} from "@pelen/kit/ui";
+import { createSignal, createUniqueId, For, Show } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import markdown from "../../content/index.md?raw";
-import { InstallTabs } from "../docs/install-tabs";
 import { CopyMarkdownButton } from "../docs/copy-markdown-button";
 import { DocProse, splitDoc } from "../docs/doc-prose";
+import { installCommand, InstallTabs } from "../docs/install-tabs";
+import { assetUrl, createCopyFeedback, GITHUB_URL, PELEN_VERSION } from "../lib/site";
 import { DemoAiSettings, DemoChatPanel } from "../registry/previews";
-import { GITHUB_URL } from "../lib/site";
+import { githubMark, runtimeMarks } from "./landing-marks";
+import "./landing.css";
 
-const modules = [
-  { name: "@pelen/kit/ai", path: "/ai", description: "Quota-aware provider routing, fallback, agents, tools, and budgets." },
-  { name: "@pelen/kit/themes", path: "/themes", description: "18 built-in palettes (core, Omarchy, editorial) and syntax tokens." },
-  { name: "@pelen/kit/server", path: "/server", description: "One Fetch handler for chat, settings, telemetry, evaluations, and custom routes." },
-  { name: "@pelen/kit/chat", path: "/chat", description: "Streaming chat protocol, syntax highlighter, and Fetch-standard handler." },
-  { name: "@pelen/kit/system", path: "/system", description: "Live host CPU, RAM, GPU, and disk telemetry over HTTP and SSE." },
-  { name: "@pelen/kit/eval", path: "/eval", description: "Multimodal evaluation datasets, 15 scorers, Hard-Fail gates, and EvalLab." },
-  { name: "@pelen/kit/rpc", path: "/rpc", description: "Optional tRPC v11 + Zod v4 router, Fetch/Hono adapters, and typed client." },
-  { name: "@pelen/kit/ui", path: "/components", description: "64+ accessible SolidJS components, 68 icons, media, eval, and chat surfaces." },
-  { name: "@pelen/kit/skills", path: "/skills", description: "7 packaged agent skills teaching coding agents to build with the kit." },
-  { name: "@pelen/kit/testing", path: "/testing", description: "Framework-free test kit: Test Clock, Scripted Providers, attempt traces, and seam fakes for Node, Bun, and Deno." },
+const navLinks = [
+  { label: "Docs", path: "/getting-started" },
+  { label: "Components", path: "/components" },
+  { label: "Themes", path: "/themes" },
+  { label: "API reference", path: "/api" },
 ];
 
+const modules = [
+  { title: "AI router", entry: "ai", path: "/ai", icon: IconGitBranch, description: "Route requests across providers with fallbacks, quota tracking, agents, and tools." },
+  { title: "Streaming chat", entry: "chat", path: "/chat", icon: IconMessage, description: "Stream replies over SSE with a Fetch handler and a composable chat protocol." },
+  { title: "UI components", entry: "ui", path: "/components", icon: IconCode, description: "Build with accessible SolidJS primitives, chat panels, and AI settings." },
+  { title: "Themes", entry: "themes", path: "/themes", icon: IconSun, description: "18 built-in palettes with syntax tokens and Tailwind v4 integration." },
+  { title: "App server", entry: "server", path: "/server", icon: IconServer, description: "Serve chat, settings, telemetry, evaluations, and custom routes from one Fetch handler." },
+  { title: "Evaluation Lab", entry: "eval", path: "/eval", icon: IconShield, description: "Score multimodal datasets, compare baselines, and catch regressions." },
+  { title: "System telemetry", entry: "system", path: "/system", icon: IconCpu, description: "Stream host CPU, memory, GPU, and disk metrics to your app." },
+  { title: "Typed RPC", entry: "rpc", path: "/rpc", icon: IconLink, description: "Share typed contracts between your client and server with tRPC and Zod." },
+  { title: "Testing kit", entry: "testing", path: "/testing", icon: IconCheck, description: "Test provider fallbacks and chat turns with a test clock and scripted providers." },
+  { title: "Agent skills", entry: "skills", path: "/skills", icon: IconWrench, description: "Give coding agents the guides and examples they need to work with Pelen." },
+];
+
+function Brand() {
+  return (
+    <A href="/" class="landing-brand" aria-label="pelen home">
+      <img src={assetUrl("images/pelen-mark.svg")} width={38} height={34} alt="" />
+      <span>pelen</span>
+    </A>
+  );
+}
+
+function LandingHeader() {
+  const [expanded, setExpanded] = createSignal(false);
+  const navId = createUniqueId();
+  let toggle!: HTMLButtonElement;
+
+  return (
+    <header
+      class="landing-header"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && expanded()) {
+          setExpanded(false);
+          toggle.focus();
+        }
+      }}
+    >
+      <div class="landing-inner landing-header-inner">
+        <Brand />
+        <button
+          ref={(button) => { toggle = button; }}
+          type="button"
+          class="landing-menu-button"
+          aria-label="Navigation menu"
+          aria-expanded={expanded()}
+          aria-controls={navId}
+          onClick={() => setExpanded(!expanded())}
+        >
+          <Show when={expanded()} fallback={<IconMenu size={23} />}><IconX size={23} /></Show>
+        </button>
+        <nav id={navId} class="landing-nav" classList={{ "is-open": expanded() }} aria-label="Main">
+          <div class="landing-nav-links">
+            <For each={navLinks}>
+              {(link) => <A href={link.path} onClick={() => setExpanded(false)}>{link.label}</A>}
+            </For>
+          </div>
+          <a
+            class="landing-github"
+            href={GITHUB_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => {
+              if (expanded()) toggle.focus();
+              setExpanded(false);
+            }}
+          >
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true">
+              <path d={githubMark} />
+            </svg>
+            GitHub
+            <IconExternalLink size={14} />
+          </a>
+        </nav>
+      </div>
+    </header>
+  );
+}
+
+function LandingHero() {
+  const command = installCommand("npm", "@pelen/kit");
+  const copiedMessage = "Install command copied.";
+  const [feedback, setFeedback] = createSignal("");
+  const { copy } = createCopyFeedback(2500, (isCopied) => {
+    if (!isCopied) setFeedback((message) => message === copiedMessage ? "" : message);
+  });
+  let copying = false;
+
+  async function copyCommand() {
+    if (copying) return;
+    copying = true;
+    setFeedback("");
+    try {
+      await copy(command, copiedMessage, ({ variant }) => {
+        setFeedback(variant === "success" ? copiedMessage : "Couldn't copy. Select the command to copy it manually.");
+      });
+    } finally {
+      copying = false;
+    }
+  }
+
+  return (
+    <section class="landing-hero" aria-labelledby="landing-title">
+      <img
+        class="landing-hero-art"
+        src={assetUrl("images/pelen-mountain-hero.webp")}
+        width={1962}
+        height={801}
+        alt=""
+        loading="eager"
+        fetchpriority="high"
+      />
+      <div class="landing-inner landing-hero-inner">
+        <p class="landing-eyebrow">Open source <span aria-hidden="true">/</span> v{PELEN_VERSION}</p>
+        <h1 id="landing-title">The full-stack kit<br /> for <em>AI apps</em><span>.</span></h1>
+        <p class="landing-hero-description">
+          Build with TypeScript and SolidJS. Get quota‑aware AI routing, streaming chat, and accessible UI in one package.
+        </p>
+        <div class="landing-actions">
+          <A href="/getting-started" class="landing-primary">
+            Get started <IconArrowRight size={19} />
+          </A>
+          <button
+            type="button"
+            class="landing-command"
+            aria-label={`Copy ${command}`}
+            onClick={() => void copyCommand()}
+          >
+            <span class="landing-prompt" aria-hidden="true">$</span>
+            <code>{command}</code>
+            <Show when={feedback() === copiedMessage} fallback={<IconCopy size={17} />}>
+              <IconCheck size={17} />
+            </Show>
+          </button>
+        </div>
+        <p class="landing-copy-status" role="status">{feedback()}</p>
+      </div>
+    </section>
+  );
+}
+
+function RuntimeBand() {
+  return (
+    <section class="landing-runtimes" aria-labelledby="landing-runtime-title">
+      <div class="landing-inner landing-runtime-inner">
+        <h2 id="landing-runtime-title" class="landing-eyebrow">Runs on</h2>
+        <ul class="landing-runtime-list">
+          <For each={runtimeMarks}>
+            {(runtime) => (
+              <li>
+                <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor" aria-hidden="true">
+                  <path d={runtime.path} />
+                </svg>
+                {runtime.name}
+              </li>
+            )}
+          </For>
+        </ul>
+      </div>
+    </section>
+  );
+}
+
 export function Home() {
-  return <article class="grid gap-12">
-    <section class="grid gap-6 border-b border-border pb-10">
-      <div class="flex flex-wrap items-center justify-between gap-3"><Badge variant="outline">Open source · TypeScript + SolidJS</Badge><CopyMarkdownButton docPath="docs/index.md" /></div>
-      <h1 class="max-w-4xl text-4xl font-extrabold tracking-tight sm:text-6xl">Build AI apps.<br /><span class="text-primary">Skip the boilerplate.</span></h1>
-      <p class="max-w-2xl text-lg leading-relaxed text-muted-foreground">{splitDoc(markdown).summary.replaceAll("`", "")}</p>
-      <div class="flex flex-wrap items-center gap-3">
-        <A href="/getting-started" class={buttonVariants()}>Get started →</A>
-        <a href={GITHUB_URL} class={buttonVariants({ variant: "outline" })} target="_blank" rel="noopener noreferrer">GitHub ↗</a>
-        <ThemeSwitcher />
-      </div>
-      <InstallTabs class="max-w-lg" />
-    </section>
-    <section class="grid gap-4">
-      <h2 class="text-2xl font-bold tracking-tight">One package, clean subpath boundaries</h2>
-      <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        <For each={modules}>{module => <A href={module.path} class="group block rounded-xl focus-visible:ring-2 focus-visible:ring-ring"><Card class="h-full group-hover:border-primary transition-colors"><CardHeader><CardTitle class="font-mono text-base text-primary">{module.name} →</CardTitle><CardDescription>{module.description}</CardDescription></CardHeader></Card></A>}</For>
-      </div>
-    </section>
-    <section class="grid gap-4">
-      <div><h2 class="text-2xl font-bold tracking-tight">Try it live</h2><p class="mt-1 text-sm text-muted-foreground">Everything here runs locally in your browser, without a backend or API keys.</p></div>
-      <DemoChatPanel />
-      <DemoAiSettings />
-      <Card><CardContent class="flex flex-wrap items-center gap-3 pt-6"><Button>Primary</Button><Button variant="outline">Outline</Button><Badge variant="success">Ready</Badge><Badge variant="warning">Cooldown</Badge></CardContent></Card>
-    </section>
-    <DocProse markdown={splitDoc(markdown).body} />
-  </article>;
+  return (
+    <div class="landing">
+      <LandingHeader />
+      <main>
+        <LandingHero />
+        <RuntimeBand />
+        <section class="landing-inner landing-modules" aria-labelledby="landing-modules-title">
+          <div class="landing-modules-intro">
+            <p class="landing-eyebrow">The toolkit</p>
+            <h2 id="landing-modules-title">One package.<br /> <em>Pick what you need.</em></h2>
+            <p>Start with a single import. Add more of the stack as your app grows.</p>
+          </div>
+          <ul class="landing-module-list">
+            <For each={modules}>
+              {(module) => (
+                <li>
+                  <A href={module.path} class="landing-module">
+                    <Dynamic component={module.icon} size={22} />
+                    <div>
+                      <h3>{module.title}</h3>
+                      <code>@pelen/kit/{module.entry}</code>
+                      <p>{module.description}</p>
+                    </div>
+                    <IconArrowRight size={17} />
+                  </A>
+                </li>
+              )}
+            </For>
+          </ul>
+        </section>
+        <section class="landing-examples" aria-labelledby="landing-demo-title">
+          <div class="landing-inner">
+            <div class="landing-examples-intro">
+              <h2 id="landing-demo-title">Try it <em>live.</em></h2>
+              <p>Send a message, change model settings, or try a theme. The examples run in your browser without API keys.</p>
+            </div>
+            <Tabs defaultValue="chat" class="landing-preview gap-4 rounded-xl border border-border bg-background p-3 text-foreground sm:p-5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <TabsList>
+                  <TabsTrigger value="chat">Streaming chat</TabsTrigger>
+                  <TabsTrigger value="settings">AI settings</TabsTrigger>
+                </TabsList>
+                <ThemeSwitcher />
+              </div>
+              <TabsContent value="chat" forceMount class="mt-0 min-w-0"><DemoChatPanel /></TabsContent>
+              <TabsContent value="settings" forceMount class="mt-0 min-w-0"><DemoAiSettings /></TabsContent>
+            </Tabs>
+          </div>
+        </section>
+        <section class="landing-inner landing-setup" aria-labelledby="landing-setup-title">
+          <div class="landing-setup-intro">
+            <div>
+              <h2 id="landing-setup-title">Install <em>Pelen.</em></h2>
+              <p>Choose your package manager and follow the setup guide.</p>
+              <A href="/getting-started" class="landing-text-link">Read the setup guide <IconArrowRight size={17} /></A>
+            </div>
+            <div class="landing-light-controls" data-theme="light"><InstallTabs /></div>
+          </div>
+          <details class="landing-overview">
+            <summary>
+              Package overview <IconChevronDown size={20} />
+            </summary>
+            <div class="landing-light-controls landing-overview-content" data-theme="light">
+              <CopyMarkdownButton docPath="docs/index.md" />
+              <DocProse markdown={splitDoc(markdown).body} />
+            </div>
+          </details>
+        </section>
+      </main>
+      <footer class="landing-footer">
+        <div class="landing-inner landing-footer-inner">
+          <Brand />
+          <div class="landing-footer-links">
+            <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer">GitHub <IconExternalLink size={14} /></a>
+            <a href={assetUrl("llms.txt")} rel="external">llms.txt <IconExternalLink size={14} /></a>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
 }

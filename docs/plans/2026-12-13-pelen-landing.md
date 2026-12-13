@@ -1,0 +1,19 @@
+# Pelen landing page Implementation Plan
+
+> **For agentic workers:** REQUIRED SKILL: invoke the dispatch skill via the skill tool to implement this plan task-by-task. Execution is subagent-driven only: never execute inline. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Give developers an illustrated introduction to Pelen, a one-click install command and direct paths to the guides and live examples.
+
+**Architecture:** Keep the router, metadata, theme state and single Toaster shared. Render the overview at `/` at full width and keep the App Shell around all other routes. Scope the illustration and editorial styling to the landing page, leaving the Theme Switcher in control of live examples and documentation.
+
+**Tech Stack:** SolidJS, Solid Router, CSS, local WebP, public `@pelen/kit` imports and Vitest.
+
+---
+
+### Task 1 — Standalone overview
+
+- [x] Add landing tests to the UI suite. Check the link to `/getting-started`, mobile navigation disclosure and copying `npm install @pelen/kit` with success and failure feedback. Confirm the new behavior fails on the previous homepage with `npx vitest run --project ui tests/ui/landing-page.test.tsx`.
+- [x] Branch on the base-stripped path in `site/src/app.tsx`. Keep the existing route list and the single Toaster across both layouts. Use the existing GitHub and base-aware asset helpers in `site/src/lib/site.ts`.
+- [x] Convert the 1962 × 801 mountain print to `site/public/images/pelen-mountain-hero.webp`. In `site/src/routes/home.tsx` and its scoped stylesheet, place the title and controls over the empty paper at left. At small widths put the landscape below the copy so the hiker remains visible.
+- [x] Provide keyboard-accessible navigation, install feedback, a runtime strip, module links, themed live examples, package manager tabs, and the existing overview Markdown. Verify that navigation from the home page to guides and back restores the correct layout.
+- [x] Run `npm run test` (including `npm run build`), `npm run lint`, `npm run typecheck`, `npm run docs:check` and `npm run site:build`. Inspect the 1440, 1280 and 390 pixel layouts for text contrast, cropping and overflow. Verify the page at `/` and under a URL prefix.
