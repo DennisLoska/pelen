@@ -1,10 +1,12 @@
 # pelen
 
-`pelen` is an open-source, opinionated full-stack TypeScript + SolidJS kit for building AI-enabled web apps quickly. One package gives you a quota-aware LLM router with declarative agents and guardrails, 18 built-in core, Omarchy, and editorial themes, a streaming chat protocol with a Fetch-standard server handler, live system telemetry, a multimodal evaluation workbench (`@pelen/kit/eval`), an optional tRPC v11 + Zod v4 bridge, an accessible SolidJS UI kit with 68 icons, and agent skills that teach coding agents how to use all of it.
+Build full-stack AI web apps in TypeScript and SolidJS from one package. `pelen` combines a quota-aware LLM router, a unified Fetch server, streaming SSE chat, live hardware telemetry, a multimodal evaluation workbench (`@pelen/kit/eval`), an optional tRPC v11 + Zod v4 bridge, 18 built-in themes, an accessible SolidJS UI kit with 68 icons, and packaged agent skills.
+
+Start with [Getting started](getting-started.md) to scaffold an app or mount `/api`, then explore [Server](server.md) and [Runtimes](runtimes.md) for deployment architecture.
 
 ## Entry Points
 
-The package has 18 Entry Points. The 15 web Entry Points use Web-standard APIs. They include `@pelen/kit/ui`, which runs in SolidJS browser apps. Three Host Entry Points require Node, Bun or Deno. See [Runtimes](https://pelen.dev/runtimes) for the checks that cover each entry.
+The package publishes 18 Entry Points: 15 Web-standard Core entries (including `@pelen/kit/ui` for SolidJS browser apps) and 3 Host Entry Points for Node, Bun, and Deno. See [Runtimes](https://pelen.dev/runtimes) for runtime and edge-bundle checks.
 
 | Entry Point | Runs on | What you get |
 | --- | --- | --- |
@@ -25,23 +27,24 @@ The package has 18 Entry Points. The 15 web Entry Points use Web-standard APIs. 
 
 ## Design principles
 
-- **Strict boundaries.** Server code never pulls `solid-js` or `@kobalte/core`; the UI never imports the router. Every Entry Point is a public subpath export. Web Entry Points use Web-standard APIs. Filesystem, OS and subprocess features live in three Host Entry Points. See [Runtimes](/runtimes) for the matrix and edge bundle coverage.
-- **Bring your own database.** Persistence sits behind small interfaces (`CooldownStore`, `UsageLedger`, `ChatSessionStore`, `EvalStore`, AI Settings override callbacks) with in-memory and file defaults.
-- **No secret leaks.** API keys are resolved on the server from an explicit `apiKey`, an Env Source (`process.env`, `Bun.env`, `Deno.env` or Workers `env` bindings) or a Credential Source such as `openCodeAuthFile()`. Keys are never embedded in client bundles, and raw provider errors are never forwarded to chat or eval clients.
-- **Themeable by default.** Every component uses Semantic Tokens such as `bg-card` and `text-muted-foreground`, so all 18 built-in themes work without extra CSS.
+- **Strict boundaries.** Server code never pulls `solid-js` or `@kobalte/core`, and UI code never imports the router. Every Entry Point is a public subpath: Web Entry Points use Web-standard APIs, while filesystem, OS, and subprocess features live in three Host Entry Points. See [Runtimes](/runtimes) for the matrix and edge-bundle coverage.
+- **Bring your own database.** Persistence sits behind small interfaces (`CooldownStore`, `UsageLedger`, `ChatSessionStore`, `EvalStore`, and AI Settings override callbacks) with in-memory and file defaults.
+- **No secret leaks.** API keys resolve on the server from an explicit `apiKey`, an Env Source (`process.env`, `Bun.env`, `Deno.env`, or Workers `env` bindings), or a Credential Source such as `openCodeAuthFile()`. Keys never enter client bundles, and raw provider errors never reach chat or eval clients.
+- **Themeable by default.** Components style against Semantic Tokens (`bg-card`, `text-muted-foreground`), so all 18 built-in themes work with no extra CSS.
 
 ## Where to go next
 
-- [Getting started](getting-started.md) covers the Starter App, installation and the pre-paint script.
-- [Server](server.md) covers routing, authentication, the Origin Guard and runtime adapters.
-- [Themes](themes.md): 18 palettes, semantic/chart/syntax tokens, and the theme runtime.
+- [Getting started](getting-started.md): scaffold the Starter App, install `@pelen/kit`, and wire the pre-paint script.
+- [Server](server.md): mount features, configure `authorize`, keep the Origin Guard enabled, and adapt to your host.
+- [Runtimes](runtimes.md): runtime matrix, environment resolution, Deno permissions, and Host Entry Points.
+- [Themes](themes.md): 18 built-in themes, Semantic/Chart/Syntax Tokens, and the theme runtime.
 - [Icons](icons.md): searchable gallery of all 68 geometric icons.
 - [AI router](ai.md): providers, fallback ladders, and cooldowns.
 - [Agents & tools](agents.md): `defineAgent`, `defineTool`, prompt templates, guardrails, and budgets.
-- [Chat](chat.md): the protocol, the server handler, and transports.
+- [Chat](chat.md): Chat Protocol v1, Fetch handlers, and transports.
 - [System telemetry](system.md): host CPU, GPU, RAM, and disk probes and cards.
 - [Evaluation Lab](eval.md): datasets, 15 scorers, Hard-Fail Invariant, live SSE runs, and `<EvalLab>`.
 - [RPC](rpc.md): optional tRPC v11 + Zod v4 server and client bridge.
 - [Components](components.md): every `@pelen/kit/ui` component with live previews.
 - [Testing kit](testing.md): Scripted Providers, the Test Clock, seam fakes, and route assertions against the real router.
-- [Skills](skills.md): agent skills for Claude Code, Codex, OpenCode, and others.
+- [Skills](skills.md): agent skills for Claude Code, Codex, OpenCode, and other coding agents.

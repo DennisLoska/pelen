@@ -20,7 +20,7 @@ const health = await pelen(new Request("http://localhost/api/health"));
 console.log(await health.json());
 ```
 
-`pelen(request)` and `pelen.fetch(request)` call the same handler. `pelen.basePath` defaults to `/api`, strips trailing slashes and accepts `/` for a root mount. Forward the full request path from your host. The open default allows every caller to use your provider keys and change settings. Use it only for local development.
+`pelen(request)` and `pelen.fetch(request)` invoke the same handler. `pelen.basePath` defaults to `/api`, strips trailing slashes, and accepts `/` for a root mount. Forward the full request path from your host. Leaving `authorize` unset is open to all callers and meant for local development only.
 
 ## Routes
 
@@ -133,9 +133,9 @@ Add public fields with `health: { details: () => ({ mode: "offline" }) }`. The t
 
 ## Errors and streaming
 
-Composer errors use the JSON shape `{ error: { code, message, retryable } }`. Messages are sanitized. For example, an unexpected exception returns a 500 with `code: "internal"`. Features can add codes, so handle unknown values. `onError(err, info)` receives the raw server-side error, the feature name and, when available, the principal and request. Redact sensitive details before logging. A supplied Chat Engine retains its own internal error callback. You control the contents of any custom `Response`.
+Composer errors return `{ error: { code, message, retryable } }` with sanitized messages (for example, an unexpected exception returns `500` with `code: "internal"`). Features may add codes, so handle unknown values gracefully. `onError(err, info)` receives the raw server-side error, feature name, and (when available) principal and request; redact sensitive details before logging. A supplied Chat Engine keeps its own error callback, and custom `Response` values pass through as-is.
 
-Send JSON and `x-pelen-chat: 1` for chat turns. `sseTransport` sets both headers. Once the stream starts, handle errors as [Chat Events](chat.md). The server sends SSE keep-alive comments every 15 seconds on chat, system and evaluation streams. Set `heartbeatMs` in milliseconds or use `0` to disable them. Forward streaming bodies without buffering.
+Send JSON with `x-pelen-chat: 1` for chat turns (`sseTransport` sets both). Once streaming starts, handle errors as [Chat Events](chat.md). Chat, system, and evaluation streams emit SSE keep-alive comments every 15 seconds (`heartbeatMs`, or `0` to disable). Forward streaming bodies without buffering.
 
 ## Custom Routes
 

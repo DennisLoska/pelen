@@ -20,9 +20,9 @@ deno run -A npm:@pelen/kit create my-app && cd my-app && deno task dev
 
 Plain `bunx` honors the Node shebang. Use `--bun` to run the CLI with Bun, or append `--runtime bun` to select Bun for the generated start and test scripts.
 
-Open the URL Vite prints and send a message from the chat sidebar. The Starter App includes a SolidJS `AppShell`, a theme picker, Tailwind v4, a Hono server with chat, sessions and AI settings under `/api`, and a smoke test.
+Open the Vite URL and send a message from the chat sidebar. The Starter App includes a SolidJS `AppShell`, a theme picker, Tailwind v4, a Hono server with chat, sessions, and AI settings under `/api`, and a smoke test.
 
-With no keys, **Offline Mode** streams a canned reply that echoes your prompt. Check `GET /api/health` for `mode`. To switch to live chat, copy `.env.example` to `.env` and set one or more of `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and `OPENCODE_API_KEY`. Keep keys on the server and never prefix them with `VITE_`.
+With no keys set, **Offline Mode** streams a canned reply echoing your prompt (`GET /api/health` reports `mode`). For live models, copy `.env.example` to `.env` and set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `OPENCODE_API_KEY`. Keep keys server-side and never prefix them with `VITE_`.
 
 ## Mount on an existing server
 
@@ -127,7 +127,7 @@ export default defineConfig({
 
 ## Pre-paint script
 
-Add the inline theme script to `<head>` so the saved theme applies before the first paint (no flash of the wrong theme). In Vite, inject it with a tiny HTML transform:
+Inline the theme script in `<head>` so the saved theme applies before first paint with no flash of the wrong theme. In Vite, inject it with a small HTML transform:
 
 ```ts
 // vite.config.ts
@@ -224,7 +224,7 @@ Keys come from `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` in the server environmen
 }
 ```
 
-For Python, Go, or static HTML backends, download `pelen-themes.css` from the GitHub release assets, link it in `<head>`, and set `data-theme="tokyo-night"`, `"rose-pine"`, or `"light"` on `<html>`.
+For Python, Go, or static HTML backends, download `pelen-themes.css` from the GitHub release assets, link it in `<head>`, and set `data-theme` on `<html>`. Choose from 18 built-in themes, including `matte-black`, `tokyo-night`, and `light`.
 
 ## Next steps
 

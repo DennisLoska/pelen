@@ -55,7 +55,7 @@ describe("Runtimes docs matrix", () => {
     expect(doc, "Host Entry Points must stay out of edge bundles").toMatch(/Host Entry Point[^.\n]*edge bundle/i);
   });
 
-  it("documents per-runtime servers and the migration table", () => {
+  it("documents per-runtime servers and host features", () => {
     for (const needle of ["Bun.serve", "Deno.serve", "--allow-env=OPENAI_API_KEY", "export default {", "export const runtime = \"nodejs\"", "pelen({ env", "createNativeSystemSampler", "openCodeAuthFile", "fileEvalStore"]) {
       expect(doc, needle).toContain(needle);
     }
@@ -63,18 +63,15 @@ describe("Runtimes docs matrix", () => {
     expect(doc).not.toContain("nodejs_compat");
   });
 
-  it("lists every CHANGELOG migration row and links the CHANGELOG", () => {
+  it("keeps historical 0.1 migration rows in CHANGELOG.md and drops the obsolete section from runtimes.md", () => {
     const changelog = readFileSync(resolve(import.meta.dirname, "../../CHANGELOG.md"), "utf8");
-    const migrationRows = (text: string): string[] => {
-      const start = text.indexOf("| Before | After |");
-      expect(start, "expected a Before/After migration table").toBeGreaterThanOrEqual(0);
-      const lines = text.slice(start).split("\n");
-      return lines.slice(2, lines.findIndex((line) => !line.startsWith("|"))).filter((line) => line.length > 0);
-    };
-    const expected = migrationRows(changelog.slice(changelog.indexOf("### Breaking changes")));
-    expect(expected.length).toBeGreaterThan(0);
-    expect(migrationRows(doc.slice(doc.indexOf("## Migrating from 0.1")))).toEqual(expected);
-    expect(doc).toContain("https://github.com/DennisLoska/pelen/blob/main/CHANGELOG.md");
+    const start = changelog.indexOf("| Before | After |", changelog.indexOf("### Breaking changes"));
+    expect(start, "expected a Before/After migration table in CHANGELOG.md").toBeGreaterThanOrEqual(0);
+    const lines = changelog.slice(start).split("\n");
+    const rowsInChangelog = lines.slice(2, lines.findIndex((line) => !line.startsWith("|"))).filter((line) => line.length > 0);
+    expect(rowsInChangelog.length).toBeGreaterThan(0);
+    expect(doc).not.toContain("## Migrating from 0.1");
+    expect(doc).not.toContain("| Before | After |");
   });
 
   const block = (heading: string): string => doc.slice(doc.indexOf(heading)).match(/```ts\n([\s\S]*?)```/)![1]!;

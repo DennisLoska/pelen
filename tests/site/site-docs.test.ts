@@ -275,6 +275,64 @@ describe("site docs", () => {
     expect(prepaintSection).toMatch(/plugins:\s*\[[^\]]*pelenPrepaint\(\)[^\]]*\]/);
   });
 
+  it("lists both client and server Entry Points for chat, system, eval, and rpc in the README features", () => {
+    const readme = readFileSync(resolve(repoRoot, "README.md"), "utf8");
+    const start = readme.indexOf("## Features");
+    expect(start, "README.md must keep a ## Features section").toBeGreaterThanOrEqual(0);
+
+    const nextHeading = readme.indexOf("\n## ", start + 1);
+    const features = readme.slice(start, nextHeading === -1 ? undefined : nextHeading);
+
+    for (const area of ["chat", "system", "eval", "rpc"]) {
+      expect(features, `README Features must describe @pelen/kit/${area}`).toContain(`@pelen/kit/${area}`);
+      expect(features, `README Features must describe @pelen/kit/${area}/server`).toContain(
+        `@pelen/kit/${area}/server`,
+      );
+    }
+  });
+
+  it("describes the full 18-theme catalog in getting started instead of only the three core themes", () => {
+    const startDoc = readFileSync(resolve(repoRoot, "site/content/getting-started.md"), "utf8");
+    expect(startDoc).toContain("18 built-in themes");
+    expect(startDoc).toContain("matte-black");
+    expect(startDoc).not.toMatch(/data-theme="tokyo-night"[^.\n]*"rose-pine"[^.\n]*"light"/);
+  });
+
+  it("drops obsolete 0.1 to 0.2 migration references from README, runtimes, and the pelen skill", () => {
+    for (const path of ["README.md", "site/content/runtimes.md", "skills/pelen/SKILL.md"]) {
+      const source = readFileSync(resolve(repoRoot, path), "utf8");
+      expect(source, `${path} must not instruct readers to migrate from 0.1`).not.toMatch(
+        /upgrading from 0\.1|migrating from 0\.1|0\.1 migration table|moved (?:to Host Entry Points )?in 0\.2/i,
+      );
+    }
+  });
+
+  it("keeps the pre-paint script size claim and storage migration guidance while defaulting dark to matte-black in README", () => {
+    const readme = readFileSync(resolve(repoRoot, "README.md"), "utf8");
+    expect(readme).toContain("under 800 bytes");
+    expect(readme).toContain("storageKey");
+    expect(readme).toMatch(/legacyKeys:\s*\[/);
+    expect(readme).toContain('data-theme="matte-black"');
+    expect(readme).not.toContain('data-theme="tokyo-night"');
+  });
+
+  it("documents matte-black as the default dark theme and keeps legacy storage key guidance in the themes guide", () => {
+    const themesDoc = readFileSync(resolve(repoRoot, "site/content/themes.md"), "utf8");
+    const rows = themesDoc.split(/\r?\n/);
+    const themeRow = (id: string) => rows.find((line) => line.startsWith("|") && line.includes(id));
+
+    const matteBlack = themeRow("matte-black");
+    expect(matteBlack, "themes.md must list matte-black in the theme catalog and mark it the default dark theme").toBeDefined();
+    expect(matteBlack!).toMatch(/default/i);
+
+    const tokyoNight = themeRow("tokyo-night");
+    expect(tokyoNight, "themes.md must keep tokyo-night in the theme catalog").toBeDefined();
+    expect(tokyoNight!, "tokyo-night must no longer claim the default dark theme").not.toMatch(/default/i);
+
+    expect(themesDoc).toContain("localStorage");
+    expect(themesDoc).toContain("legacyKeys");
+  });
+
   it("provides preview theme context, portal scoping, and single-Toaster toast scoping in ThemeStrip and previews", () => {
     const stripSource = readFileSync(resolve(repoRoot, "site/src/docs/theme-strip.tsx"), "utf8");
     const previewsSource = readFileSync(resolve(repoRoot, "site/src/registry/previews.tsx"), "utf8");

@@ -25,13 +25,16 @@ npm install @pelen/kit
 
 ## Features
 
-- **LLM router.** Route across OpenAI, Anthropic, and OpenCode Go with quota-aware fallbacks, usage ledgers, tools, and agents.
-- **Streaming chat.** Use an SSE protocol and Fetch handlers with a composable assistant, server-side sessions, and custom tool cards.
-- **SolidJS UI and themes.** Build with accessible primitives, an app shell, chat and AI settings panels, 18 CSS palettes, and Tailwind v4 integration.
-- **Evaluation and telemetry.** Score multimodal datasets, compare baselines, and stream CPU, memory, and GPU metrics.
-- **Typed RPC, testing, and agent skills.** Share tRPC contracts, exercise the real router with scripted providers and a test clock, and give coding agents working examples.
+- **LLM router (`@pelen/kit/ai`).** Route across OpenAI, Anthropic, and OpenCode Go with quota-aware fallbacks, usage ledgers, tools, and agents.
+- **Pelen Server (`@pelen/kit/server`).** Mount chat, sessions, AI settings, telemetry, and evaluations behind one Fetch handler with unified `authorize` and Origin Guard.
+- **Streaming chat (`@pelen/kit/chat`, `@pelen/kit/chat/server`).** Isomorphic SSE protocol and transports paired with Fetch handlers, server-side sessions, AI settings, and custom tool cards.
+- **SolidJS UI (`@pelen/kit/ui`) and themes (`@pelen/kit/themes`).** Accessible primitives, an app shell, chat and AI settings panels, 18 built-in themes, and Tailwind v4 integration.
+- **System telemetry (`@pelen/kit/system`, `@pelen/kit/system/server`).** Telemetry clients and rolling history paired with probe-driven samplers and HTTP/SSE handlers.
+- **Evaluation (`@pelen/kit/eval`, `@pelen/kit/eval/server`).** Multimodal dataset clients and statistics paired with deterministic/LLM scorers, a concurrent run engine, and SSE handlers.
+- **Typed RPC (`@pelen/kit/rpc`, `@pelen/kit/rpc/server`).** Shared Zod v4 schemas and typed tRPC clients paired with tRPC v11 router factories and Fetch/Hono adapters.
+- **Testing Kit (`@pelen/kit/testing`) and Agent Skills (`@pelen/kit/skills`).** Exercise the real router with scripted providers and a test clock, and ship ready-made skills for coding agents.
 
-`openai` is the only hard dependency. UI and RPC peers are optional. See the [Entry Points](#entry-points) and [Runtime guide](https://pelen.dev/runtimes). Upgrading from 0.1? See [CHANGELOG.md](CHANGELOG.md).
+`openai` is the only hard dependency; UI and RPC peers are optional. See [Entry Points](#entry-points), [Runtimes](https://pelen.dev/runtimes), and [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -126,9 +129,9 @@ function Workspace() {
 
 The child component reads the provider’s API Base when it creates the controller. An explicit `createPelenChat({ transport: sseTransport({ url }) })` still works.
 
-### Low-level handlers (advanced)
+### Low-level handlers
 
-Compose providers with a fallback Ladder and expose a Fetch-standard streaming chat endpoint:
+For custom routing outside `createPelenServer`, compose providers with a fallback Ladder and expose a Fetch-standard streaming chat endpoint:
 
 ```ts
 import { anthropic, openai, opencodeGo, pelen } from "@pelen/kit/ai";
@@ -171,9 +174,9 @@ export const handleChat = createChatHandler(chatOptions);
 // app.post("/api/chat", createHonoChatRoute(chatOptions));
 ```
 
-> **Production auth note:** Leaving `authorize` unset is only appropriate for local development. Production deployments **must** supply `authorize` to authenticate callers and isolate chat sessions by principal (using `memorySessionStore({ principal: (ctx) => ctx.userId })` for a single process or a database-backed `ChatSessionStore` for multi-instance deployments).
+> **Production auth note:** Leaving `authorize` unset is for local development only. Production deployments must supply `authorize` to authenticate callers and isolate chat sessions by principal (using `memorySessionStore({ principal: (ctx) => ctx.userId })` for a single process or a database-backed `ChatSessionStore` across instances).
 
-`createChatHandler` returns a Fetch-standard `(req: Request) => Promise<Response>` for Node.js 22.13+, Bun and Deno. Use `Bun.serve({ idleTimeout: 30, fetch: handleChat })` to keep Bun's idle timeout above the 15 s chat heartbeat, or `Deno.serve(handleChat)` on Deno. You can also pass the same `chatOptions` directly to Hono via `app.post("/api/chat", createHonoChatRoute(chatOptions))`. `fileCooldownStore()` and `openCodeAuthFile()` come from the Host Entry Point `@pelen/kit/ai/fs` (Node, Bun, Deno).
+`createChatHandler` returns a Fetch-standard `(req: Request) => Promise<Response>` for Node.js 22.13+, Bun, and Deno. Set `Bun.serve({ idleTimeout: 30, fetch: handleChat })` so Bun stays open past the 15 s chat heartbeat, use `Deno.serve(handleChat)` on Deno, or mount `chatOptions` in Hono with `app.post("/api/chat", createHonoChatRoute(chatOptions))`. `fileCooldownStore()` and `openCodeAuthFile()` come from the Host Entry Point `@pelen/kit/ai/fs` (Node, Bun, Deno).
 
 ### Runtimes
 
@@ -212,7 +215,7 @@ export default {
 };
 ```
 
-Keys resolve from an explicit `apiKey`, then the Env Source (`env`, or `Deno.env` / `process.env` / `Bun.env`), then an optional `credentialSource`. See [Runtimes](https://pelen.dev/runtimes) for the runtime matrix, Deno permissions, per-Runtime servers and the 0.1 migration table.
+Keys resolve from an explicit `apiKey`, then the Env Source (`env`, or `Deno.env` / `process.env` / `Bun.env`), then an optional `credentialSource`. See [Runtimes](https://pelen.dev/runtimes) for the runtime matrix, Deno permissions, and per-Runtime servers.
 
 ### React / Plain CSS
 
@@ -244,7 +247,7 @@ Every GitHub Release publishes standalone `pelen-themes.css` and versioned `pele
 
 ```html
 <!doctype html>
-<html lang="en" data-theme="tokyo-night" class="dark">
+<html lang="en" data-theme="matte-black" class="dark">
   <head>
     <meta charset="utf-8" />
     <link rel="stylesheet" href="./pelen-themes.css" />
@@ -285,9 +288,9 @@ Server-only, React, and plain CSS consumers do **not** need `solid-js` or `@koba
 
 ---
 
-## Pre-paint Script
+## Pre-paint script
 
-Prevent a flash of wrong theme on page load by inlining `THEME_INLINE_SCRIPT` (under 800 bytes, zero dependencies) into `<head>` before your stylesheet renders:
+Prevent a flash of the wrong theme on load by inlining `THEME_INLINE_SCRIPT` (under 800 bytes, zero dependencies) into `<head>` before your stylesheet renders:
 
 ```ts
 import { THEME_INLINE_SCRIPT, themeInlineScript } from "@pelen/kit/themes";
@@ -295,11 +298,11 @@ import { THEME_INLINE_SCRIPT, themeInlineScript } from "@pelen/kit/themes";
 // Default key ("pelen-theme") and default preference ("system"):
 const html = `<script>${THEME_INLINE_SCRIPT}</script>`;
 
-// Or customize storage key / legacy migration keys:
+// Or customize storage key, legacy migration keys, and default preference:
 const customHtml = `<script>${themeInlineScript({
   storageKey: "my-app-theme",
   legacyKeys: ["old-theme-key"],
-  defaultPreference: "tokyo-night",
+  defaultPreference: "matte-black",
 })}</script>`;
 ```
 
@@ -358,23 +361,21 @@ Downloadable single-file skills and a combined `pelen-skills.md` bundle are also
 
 ---
 
-## Local Reference Demo
+## Local reference demo
 
-Run the self-contained reference application (`demo/`, with its own `demo/package.json`) to evaluate `<AppShell>`, themes, `<ChatSidebar>`, `<ChatPanel>`, `<AiSettingsPanel>`, and streaming chat locally:
+Run the self-contained reference app (`demo/`, with its own `demo/package.json`) to try `<AppShell>`, themes, `<ChatSidebar>`, `<ChatPanel>`, `<AiSettingsPanel>`, and streaming chat locally:
 
 ```bash
 npm run demo
 ```
 
-Provide any combination of provider keys via environment variables (or `demo/.env`) to talk to live models:
+Set any combination of provider keys in your environment or `demo/.env` to talk to live models:
 
 - `OPENCODE_API_KEY` — OpenCode Go
 - `OPENAI_API_KEY` — OpenAI
 - `ANTHROPIC_API_KEY` — Anthropic
 
-With no API keys set, the demo starts cleanly in deterministic **mock mode** so every chat and AI settings flow works out of the box without credentials.
-
-In the Assistant page or chat drawer, choose **Show me a job proposal** and click **Start job**. The progress card updates in place. Reopen the session from the Assistant page’s session list to see the completed card. The job example runs locally in both mock and live mode.
+Without API keys, the demo runs in deterministic **mock mode** so chat and AI settings work out of the box. In the Assistant page or chat drawer, pick **Show me a job proposal** and click **Start job** to watch a progress card update in place and restore from the session list.
 
 ---
 
@@ -402,9 +403,9 @@ npm run docs:check     # Check README, site pages and skills against the built p
 **Docs stay in sync.** Every TypeScript snippet in this README, the pelen.dev pages and the packaged skills is type-checked against the built package, and model IDs, Entry Point lists and documented counts are checked against the code. `docs:check` runs in CI and weekly against pelen.dev (see ADR 0016).
 
 
-### Deploying and releasing (maintainers)
+### Deploying and releasing
 
-`https://pelen.dev` deploys automatically from `main`, and releases are cut by pushing a `vX.Y.Z` tag (npm Trusted Publishing, no tokens). Step-by-step runbooks live in the repo-local agent skills [`.agents/skills/pelen-site-deploy`](./.agents/skills/pelen-site-deploy/SKILL.md) and [`.agents/skills/pelen-release`](./.agents/skills/pelen-release/SKILL.md).
+Maintainer runbooks live in the repo-local skills [`.agents/skills/pelen-site-deploy`](./.agents/skills/pelen-site-deploy/SKILL.md) and [`.agents/skills/pelen-release`](./.agents/skills/pelen-release/SKILL.md). `https://pelen.dev` deploys automatically from `main`, and releases publish via `vX.Y.Z` tags using npm Trusted Publishing.
 
 ---
 
