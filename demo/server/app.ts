@@ -3,6 +3,8 @@ import {
   createAiSettingsService,
   createChatEngine,
   createUsageService,
+  defaultRouterStreamAdapter,
+  memoryAttachmentStore,
   memoryLadderStore,
   memorySessionStore,
   type AiSettingsService,
@@ -90,8 +92,13 @@ export function createApp(env: Record<string, string | undefined>): Hono {
     router: detected.router,
     agent,
     tools: [...agent.tools, demoJobTool],
-    streamAdapter: createDemoCardStreamAdapter(),
+    streamAdapter: createDemoCardStreamAdapter(defaultRouterStreamAdapter, detected.mode),
     store,
+    attachments: {
+      // Fixed principal for the local single-user demo; multi-user deployments must derive this from `authorize`.
+      principal: () => "local-demo",
+      store: memoryAttachmentStore(),
+    },
     resolveRouting: aiSettingsService.ladder!.resolveRouting,
     onError: logError("chat"),
   });

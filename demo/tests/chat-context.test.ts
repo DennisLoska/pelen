@@ -1,4 +1,4 @@
-import type { ChatSessionSummary, ToolPart, UiMessage } from "@pelen/kit/chat";
+import type { ChatAttachmentRef, ChatSessionSummary, ToolPart, UiMessage } from "@pelen/kit/chat";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 interface Deferred<T> {
@@ -26,6 +26,8 @@ const mocks = vi.hoisted(() => {
   const stopSpy = vi.fn();
   const resetSpy = vi.fn();
   const sendSpy = vi.fn();
+  const uploadsAddSpy = vi.fn();
+  const createChatOptions: Record<string, unknown>[] = [];
   const recorderStartSpy = vi.fn();
   const recorderStopSpy = vi.fn();
   const recorderCancelSpy = vi.fn();
@@ -34,6 +36,8 @@ const mocks = vi.hoisted(() => {
   let recorderStateValue: "idle" | "recording" | "transcribing" = "idle";
   let chatSessionIdValue: string | undefined;
   let chatStatusValue: "idle" | "streaming" | "error" = "idle";
+  let uploadsCanSendValue = true;
+  let uploadsReadyRefsValue: ChatAttachmentRef[] = [];
 
   return {
     toastMock,
@@ -44,6 +48,8 @@ const mocks = vi.hoisted(() => {
     stopSpy,
     resetSpy,
     sendSpy,
+    uploadsAddSpy,
+    createChatOptions,
     recorderStartSpy,
     recorderStopSpy,
     recorderCancelSpy,
@@ -57,6 +63,10 @@ const mocks = vi.hoisted(() => {
     set chatSessionIdValue(v: string | undefined) { chatSessionIdValue = v; },
     get chatStatusValue() { return chatStatusValue; },
     set chatStatusValue(v: "idle" | "streaming" | "error") { chatStatusValue = v; },
+    get uploadsCanSendValue() { return uploadsCanSendValue; },
+    set uploadsCanSendValue(v: boolean) { uploadsCanSendValue = v; },
+    get uploadsReadyRefsValue() { return uploadsReadyRefsValue; },
+    set uploadsReadyRefsValue(v: ChatAttachmentRef[]) { uploadsReadyRefsValue = v; },
   };
 });
 
@@ -85,14 +95,28 @@ vi.mock("solid-js/web", () => ({
 
 vi.mock("@pelen/kit/ui", () => ({
   toast: (...args: unknown[]) => mocks.toastMock(...args),
-  createPelenChat: (opts: { onSession?: (id: string) => void }) => {
+  createPelenChat: (opts: {
+    onSession?: (id: string) => void;
+    uploads?: unknown;
+  }) => {
     mocks.lastOnSession = opts.onSession;
+    mocks.createChatOptions.push(opts as unknown as Record<string, unknown>);
     return {
       messages: () => [],
       status: () => mocks.chatStatusValue,
       statusLabel: () => undefined,
       activityLabel: () => undefined,
       sessionId: () => mocks.chatSessionIdValue,
+      uploads: {
+        attachments: () => [],
+        canSend: () => mocks.uploadsCanSendValue,
+        accept: () => "image/png",
+        add: (...args: unknown[]) => mocks.uploadsAddSpy(...args),
+        remove: () => {},
+        retry: () => {},
+        clear: () => {},
+        readyRefs: () => mocks.uploadsReadyRefsValue,
+      },
       send: (...args: unknown[]) => mocks.sendSpy(...args),
       stop: () => mocks.stopSpy(),
       retry: async () => {},
@@ -164,6 +188,8 @@ describe("createDemoChat race-condition, attachment, and voice regressions", () 
     mocks.stopSpy.mockReset();
     mocks.resetSpy.mockReset();
     mocks.sendSpy.mockReset().mockResolvedValue(undefined);
+    mocks.uploadsAddSpy.mockReset();
+    mocks.createChatOptions.length = 0;
     mocks.recorderStartSpy.mockReset().mockImplementation(async () => {
       mocks.recorderStateValue = "recording";
     });
@@ -175,6 +201,8 @@ describe("createDemoChat race-condition, attachment, and voice regressions", () 
     mocks.recorderStateValue = "idle";
     mocks.chatSessionIdValue = undefined;
     mocks.chatStatusValue = "idle";
+    mocks.uploadsCanSendValue = true;
+    mocks.uploadsReadyRefsValue = [];
     mocks.lastOnSession = undefined;
 
     vi.stubGlobal(
@@ -394,104 +422,103 @@ describe("createDemoChat race-condition, attachment, and voice regressions", () 
     });
   });
 
-  it("binds pending attachments exclusively via onSession and revokes orphaned pending URLs on newChat/selectSession", async () => {
-    let seq = 0;
-    vi.spyOn(URL, "createObjectURL").mockImplementation(() => `blob:http://localhost/ctx-${++seq}`);
-    const revokeObjectURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
-    mocks.getSessionMock.mockResolvedValue({ id: "sess-existing", messages: [] });
-
+  it("enables managed uploads and hands finished voice recordings to the uploads controller", async () => {
     await createRoot(async (dispose) => {
       const ctx = createDemoChat();
       await flush();
 
-      // Case 1: Send without session event -> pending URLs are revoked on newChat.
-      ctx.composer.onAttach?.([new File(["img"], "orphan.png", { type: "image/png" })]);
-      await ctx.onSend("first unsaved");
-      expect(revokeObjectURL).not.toHaveBeenCalled();
+      // Managed uploads are enabled on the shared chat controller and passed to ChatPanel.
+      expect(mocks.createChatOptions[0]?.uploads).toBe(true);
 
-      ctx.newChat();
-      expect(revokeObjectURL).toHaveBeenCalledTimes(1);
-      expect(revokeObjectURL).toHaveBeenCalledWith("blob:http://localhost/ctx-1");
+      // A finished recording is converted and routed through the managed uploader.
+      mocks.recorderStopSpy.mockResolvedValueOnce(
+        new Blob(["voice-bytes"], { type: "audio/webm;codecs=opus" }),
+      );
+      vi.stubGlobal("MediaRecorder", class FakeMediaRecorder {});
+      vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn() } });
 
-      // Case 2: Send without session event -> pending URLs are revoked on selectSession (not bound to loaded session).
-      ctx.composer.onAttach?.([new File(["img"], "orphan2.png", { type: "image/png" })]);
-      await ctx.onSend("second unsaved");
-      expect(revokeObjectURL).toHaveBeenCalledTimes(1);
-
-      ctx.selectSession("sess-existing");
+      ctx.composer.voice?.onToggle();
       await flush();
-      expect(revokeObjectURL).toHaveBeenCalledTimes(2);
-      expect(revokeObjectURL).toHaveBeenCalledWith("blob:http://localhost/ctx-2");
-
-      // Case 3: When server emits onSession during send, pending URLs bind to that session and survive until deleteSession.
-      ctx.newChat();
-      mocks.sendSpy.mockImplementationOnce(async () => {
-        mocks.lastOnSession?.("sess-created");
-      });
-      ctx.composer.onAttach?.([new File(["img"], "bound.png", { type: "image/png" })]);
-      await ctx.onSend("saved turn");
-      expect(revokeObjectURL).toHaveBeenCalledTimes(2);
-
-      // Switching away must NOT revoke the bound session's blob URL.
-      ctx.newChat();
-      expect(revokeObjectURL).toHaveBeenCalledTimes(2);
-
-      // Deleting the bound session revokes its blob URL.
-      mocks.deleteSessionMock.mockResolvedValue({ deleted: true });
-      ctx.deleteSession("sess-created");
+      expect(ctx.composer.voice?.state).toBe("recording");
+      ctx.composer.voice?.onToggle();
       await flush();
-      expect(revokeObjectURL).toHaveBeenCalledTimes(3);
-      expect(revokeObjectURL).toHaveBeenCalledWith("blob:http://localhost/ctx-3");
+
+      expect(mocks.uploadsAddSpy).toHaveBeenCalledTimes(1);
+      const files = mocks.uploadsAddSpy.mock.calls[0]![0] as File[];
+      expect(files).toHaveLength(1);
+      expect(files[0]?.type).toBe("audio/webm");
+      expect(files[0]?.name).toMatch(/^voice-note-\d+\.webm$/);
 
       dispose();
     });
   });
 
-  it("separates attachment-free card/renderer sends from composer submissions and preserves pending draft and attachments", async () => {
-    let seq = 0;
-    vi.spyOn(URL, "createObjectURL").mockImplementation(() => `blob:http://localhost/card-${++seq}`);
-    const revokeObjectURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
-
+  it("keeps card/renderer sends attachment-free while composer submissions forward managed refs and clear the draft", async () => {
     await createRoot(async (dispose) => {
       const ctx = createDemoChat();
       await flush();
 
-      ctx.composer.onAttach?.([
-        new File(["draft"], "notes.txt", { type: "text/plain" }),
-        new File(["img"], "preview.png", { type: "image/png" }),
-      ]);
       ctx.composer.onInput?.("My pending draft");
       expect(ctx.composer.value).toBe("My pending draft");
-      expect(ctx.composer.attachments?.map(item => item.name)).toEqual(["notes.txt", "preview.png"]);
 
-      // Card/renderer send through ChatPanel passes 1 argument: sends text only, leaves draft & attachments intact.
+      // Card/renderer send through ChatPanel passes 1 argument: sends text only, leaves the draft intact.
       await ctx.onPanelSend("Start the example job");
-      expect(mocks.sendSpy).toHaveBeenNthCalledWith(1, "Start the example job", undefined);
+      expect(mocks.sendSpy).toHaveBeenNthCalledWith(1, "Start the example job", []);
       expect(ctx.composer.value).toBe("My pending draft");
-      expect(ctx.composer.attachments?.map(item => item.name)).toEqual(["notes.txt", "preview.png"]);
-      expect(revokeObjectURL).not.toHaveBeenCalled();
 
-      // Direct chat.send also bypasses pending composer attachments and preserves draft state.
+      // Direct chat.send also bypasses the pending composer draft.
       await ctx.chat.send("Direct follow-up");
       expect(mocks.sendSpy).toHaveBeenNthCalledWith(2, "Direct follow-up", undefined);
       expect(ctx.composer.value).toBe("My pending draft");
-      expect(ctx.composer.attachments?.map(item => item.name)).toEqual(["notes.txt", "preview.png"]);
-      expect(revokeObjectURL).not.toHaveBeenCalled();
 
-      // Composer submission passes 2 arguments: consumes pending attachments and clears the draft.
-      await ctx.onPanelSend("My pending draft", undefined);
-      expect(mocks.sendSpy).toHaveBeenNthCalledWith(3, "My pending draft", [
-        { id: expect.any(String), name: "notes.txt", mimeType: "text/plain", size: 5 },
+      // Composer submission passes 2 arguments: forwards canonical managed refs and clears the draft.
+      const refs: ChatAttachmentRef[] = [
         {
-          id: expect.any(String),
-          name: "preview.png",
+          id: `att_${"a".repeat(32)}`,
+          name: "pixel.png",
           mimeType: "image/png",
-          size: 3,
-          url: "blob:http://localhost/card-1",
+          size: 33,
+          url: `/api/chat/attachments/att_${"a".repeat(32)}`,
         },
-      ]);
+      ];
+      await ctx.onPanelSend("My pending draft", refs);
+      expect(mocks.sendSpy).toHaveBeenNthCalledWith(3, "My pending draft", refs);
       expect(ctx.composer.value).toBe("");
-      expect(ctx.composer.attachments).toEqual([]);
+
+      dispose();
+    });
+  });
+
+  it("gates draft clearing and voice cancellation on accepted composer submissions", async () => {
+    await createRoot(async (dispose) => {
+      const ctx = createDemoChat();
+      await flush();
+
+      ctx.composer.onInput?.("Pending message");
+      ctx.composer.voice?.onToggle();
+      await flush();
+      expect(ctx.composer.voice?.state).toBe("recording");
+
+      // 1. Blocked while managed uploads are not ready: draft and voice stay intact.
+      mocks.uploadsCanSendValue = false;
+      await ctx.onSend("Pending message");
+      expect(mocks.sendSpy).not.toHaveBeenCalled();
+      expect(ctx.composer.value).toBe("Pending message");
+      expect(mocks.recorderCancelSpy).not.toHaveBeenCalled();
+
+      // 2. Empty text with no ready attachments: ignored, draft and voice stay intact.
+      mocks.uploadsCanSendValue = true;
+      await ctx.onSend("   ");
+      expect(mocks.sendSpy).not.toHaveBeenCalled();
+      expect(ctx.composer.value).toBe("Pending message");
+      expect(mocks.recorderCancelSpy).not.toHaveBeenCalled();
+
+      // 3. Accepted submission clears draft and cancels active voice capture.
+      await ctx.onSend("Pending message");
+      expect(mocks.sendSpy).toHaveBeenCalledTimes(1);
+      expect(mocks.sendSpy).toHaveBeenCalledWith("Pending message", undefined);
+      expect(ctx.composer.value).toBe("");
+      expect(mocks.recorderCancelSpy).toHaveBeenCalledTimes(1);
 
       dispose();
     });

@@ -8,7 +8,7 @@ import {
   type PelenChat,
 } from "@pelen/kit/ui";
 import { createContext, createEffect, createSignal, on, onCleanup, onMount, useContext, type ParentProps } from "solid-js";
-import { createAttachments } from "./attachments.js";
+import { voiceAttachmentFile } from "./attachments.js";
 import { chatTransport, pelenClient } from "./trpc.js";
 
 function isAbortError(err: unknown): boolean {
@@ -38,7 +38,6 @@ export function createDemoChat() {
   const [ready, setReady] = createSignal(false);
   const [sessions, setSessions] = createSignal<ChatSessionSummary[]>([]);
   const [sessionsLoading, setSessionsLoading] = createSignal(true);
-  const files = createAttachments();
   const [draft, setDraft] = createSignal("");
 
   let disposed = false;
@@ -52,6 +51,11 @@ export function createDemoChat() {
   let voiceErrored = false;
   let voiceCancelled = false;
 
+  const controller = createPelenChat({
+    transport: chatTransport,
+    uploads: true,
+  });
+
   const cancelPendingSelect = (): number => {
     sessionOpSeq += 1;
     selectAbort?.abort();
@@ -60,17 +64,6 @@ export function createDemoChat() {
   };
 
   const recorder = createVoiceRecorder({
-    onAudio(blob) {
-      if (disposed) {
-        return;
-      }
-      const ext = blob.type.includes("ogg") ? "ogg" : blob.type.includes("mp4") ? "m4a" : "webm";
-      const file = new File([blob], `voice-note-${Date.now()}.${ext}`, {
-        type: blob.type || "audio/webm",
-      });
-      files.add([file]);
-      toast({ title: "Voice clip attached", variant: "success" });
-    },
     onError() {
       voiceErrored = true;
       voiceSimulated = false;
@@ -95,14 +88,14 @@ export function createDemoChat() {
       const seq = voiceSessionSeq;
       const wasSimulated = voiceSimulated;
       const clip = await recorder.stop();
-      if (
-        !disposed
-        && seq === voiceSessionSeq
-        && wasSimulated
-        && !voiceCancelled
-        && !voiceErrored
-        && clip === null
-      ) {
+      if (disposed || seq !== voiceSessionSeq || voiceCancelled || voiceErrored) {
+        return;
+      }
+      if (clip !== null) {
+        controller.uploads?.add([voiceAttachmentFile(clip)]);
+        return;
+      }
+      if (wasSimulated) {
         setDraft(previous => (previous ? `${previous} ` : "") + "Show me host telemetry and a demo asset.");
       }
       return;
@@ -124,13 +117,6 @@ export function createDemoChat() {
     onToggle: () => { void handleVoiceToggle(); },
     onCancel: cancelVoice,
   };
-
-  const controller = createPelenChat({
-    transport: chatTransport,
-    onSession: (id) => {
-      files.bindSession(id);
-    },
-  });
 
   const refreshSessions = async (): Promise<void> => {
     const seq = ++refreshSeq;
@@ -190,7 +176,6 @@ export function createDemoChat() {
   const clearDraft = (): void => {
     cancelVoice();
     setDraft("");
-    files.clear();
   };
 
   const selectSession = async (id: string): Promise<void> => {
@@ -205,7 +190,6 @@ export function createDemoChat() {
     selectAbort = abortController;
     controller.stop();
     clearDraft();
-    files.revokePending();
     try {
       const loaded = await pelenClient.chat.getSession.query({ id }, { signal: abortController.signal });
       if (selectAbort === abortController) {
@@ -241,9 +225,7 @@ export function createDemoChat() {
       controller.stop();
       controller.reset();
       clearDraft();
-      files.revokePending();
     }
-    files.revokeSession(id);
     setSessions(previous => previous.filter(session => session.id !== id));
     try {
       await pelenClient.chat.deleteSession.mutate({ id });
@@ -263,8 +245,35 @@ export function createDemoChat() {
     cancelPendingSelect();
     controller.stop();
     clearDraft();
-    files.revokePending();
     controller.reset();
+  };
+
+  const canAcceptSubmission = (
+    text: string,
+    attachments: ChatAttachmentRef[] | undefined,
+    source: "composer" | "direct",
+  ): boolean => {
+    if (!ready() || controller.status() === "streaming") {
+      return false;
+    }
+    const hasText = text.trim().length > 0;
+    const uploads = controller.uploads;
+    if (source === "composer") {
+      if (uploads !== undefined && !uploads.canSend()) {
+        return false;
+      }
+      const hasAttachments =
+        (attachments !== undefined && attachments.length > 0)
+        || (attachments === undefined && (uploads?.readyRefs().length ?? 0) > 0);
+      return hasText || hasAttachments;
+    }
+    if (attachments === undefined) {
+      if (uploads !== undefined && !uploads.canSend()) {
+        return false;
+      }
+      return hasText || (uploads?.readyRefs().length ?? 0) > 0;
+    }
+    return hasText || attachments.length > 0;
   };
 
   const submit = async (
@@ -272,15 +281,13 @@ export function createDemoChat() {
     attachments: ChatAttachmentRef[] | undefined,
     source: "composer" | "direct",
   ): Promise<void> => {
-    if (!ready() || controller.status() === "streaming") {
+    if (!canAcceptSubmission(text, attachments, source)) {
       return;
     }
     cancelPendingSelect();
     if (source === "composer") {
-      attachments ??= files.attachments().length > 0 ? files.toRefs() : undefined;
       cancelVoice();
       setDraft("");
-      files.commit(controller.sessionId());
     }
     await controller.send(text, attachments);
     if (!disposed) {
@@ -296,18 +303,14 @@ export function createDemoChat() {
     send: (text, attachments) => submit(text, attachments, "direct"),
   };
 
-  // ChatPanel passes one argument for renderer sends and two for composer submissions and suggestions.
+  // ChatPanel passes one argument for renderer follow-ups (text-only) and two for composer submissions and suggestions.
   const onPanelSend: NonNullable<ChatPanelProps["onSend"]> = (...args) =>
-    args.length === 1 ? chat.send(...args) : onSend(...args);
+    args.length === 1 ? submit(args[0], [], "direct") : onSend(...args);
 
   const composer: NonNullable<ChatPanelProps["composer"]> = {
     get disabled() { return !ready(); },
     get value() { return draft(); },
     onInput: setDraft,
-    allowAttachments: true,
-    onAttach: files.add,
-    get attachments() { return files.attachments(); },
-    onRemoveAttachment: files.remove,
     voice,
   };
 
