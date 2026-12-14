@@ -8,6 +8,7 @@ import {
   UsageServiceError,
   type UsageService,
 } from "../../src/chat/server/index.js";
+import { USAGE_SERVICE_ERROR_MESSAGES } from "../../src/chat/server/usage-service.js";
 import { isUsageSnapshot } from "../../src/chat/usage.js";
 import { scriptedProvider } from "../../src/testing/index.js";
 
@@ -291,5 +292,39 @@ describe("createUsageHandler error mapping", () => {
     expect(seen).toHaveLength(1);
     expect(seen[0]?.err).toBe(failure);
     expect(seen[0]?.ctx).toBeUndefined();
+  });
+
+  it("sanitizes UsageServiceError('internal') messages and passes the original error to onError", async () => {
+    const sensitive = new UsageServiceError("internal", "secret-db-password-123");
+    const seen: { err: unknown; ctx: unknown }[] = [];
+    const ctx = { tenant: "acme" };
+    const handler = createUsageHandler<{ tenant: string }>({
+      service: {
+        async get() {
+          throw sensitive;
+        },
+      },
+      authorize: () => ctx,
+      onError: (err, reportedCtx) => {
+        seen.push({ err, ctx: reportedCtx });
+      },
+    });
+
+    const response = await handler(new Request(USAGE_URL));
+
+    expect(response.status).toBe(500);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const text = await response.text();
+    expect(text).not.toContain("secret-db-password-123");
+    expect(JSON.parse(text)).toEqual({
+      error: {
+        code: "internal",
+        message: USAGE_SERVICE_ERROR_MESSAGES.internal,
+        retryable: false,
+      },
+    });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.err).toBe(sensitive);
+    expect(seen[0]?.ctx).toBe(ctx);
   });
 });

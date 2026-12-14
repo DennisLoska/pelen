@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createRouter } from "../../src/ai/router/router.js";
 import type { Router } from "../../src/ai/types.js";
@@ -212,6 +212,70 @@ describe("createUsageService tenant scoping through resolveQuery", () => {
       "bad_request",
       "internal",
     );
+  });
+
+  it("rejects non-plain resolveQuery objects and tags before querying the ledger", async () => {
+    const querySpy = vi.fn(async (): Promise<UsageReport> => {
+      throw new Error("ledger must not be queried for non-plain resolveQuery results");
+    });
+    const spyLedger: QueryableUsageLedger = {
+      async record() {},
+      async summary() {
+        return { requests: 0, inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0 };
+      },
+      query: querySpy,
+    };
+    const router = usageRouter(spyLedger);
+
+    class ScopedQuery {
+      get sessionId(): string {
+        return "session-a";
+      }
+    }
+
+    class ScopedTags {
+      get tenant(): string {
+        return "a";
+      }
+    }
+
+    const nonPlainResults: readonly unknown[] = [
+      new ScopedQuery(),
+      [],
+      new Date(),
+      { tags: new ScopedTags() },
+      { tags: ["tenant"] },
+    ];
+
+    for (const result of nonPlainResults) {
+      const service = createUsageService({
+        router,
+        resolveQuery: () => result as UsageQuery,
+      });
+      await expectUsageError(service.get(undefined), "internal");
+    }
+
+    expect(querySpy).not.toHaveBeenCalled();
+  });
+
+  it("accepts null-prototype effective query objects and tags", async () => {
+    const ledger = await seededLedger();
+    const router = usageRouter(ledger);
+    const service = createUsageService<{ tenant: string }>({
+      router,
+      resolveQuery: (ctx) => {
+        const tags = Object.create(null) as Record<string, string>;
+        tags.tenant = ctx.tenant;
+        const effective = Object.create(null) as Record<string, unknown>;
+        effective.scope = "chat";
+        effective.tags = tags;
+        return effective as UsageQuery;
+      },
+    });
+
+    const tenantA = await service.get({ tenant: "a" });
+    expect(tenantA.totals.requests).toBe(1);
+    expect(tenantA.byProvider?.map((row) => row.key)).toEqual(["openai"]);
   });
 });
 

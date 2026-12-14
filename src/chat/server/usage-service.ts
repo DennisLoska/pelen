@@ -135,6 +135,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!isRecord(value)) {
+    return false;
+  }
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
 function isNonNegativeFinite(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
@@ -221,7 +229,7 @@ function validatePublicQuery(raw: unknown): UsageSnapshotQuery {
 }
 
 function validateEffectiveQuery(raw: unknown): UsageQuery {
-  if (!isRecord(raw)) {
+  if (!isPlainObject(raw)) {
     throw new UsageServiceError("internal");
   }
   for (const key of Object.keys(raw)) {
@@ -284,7 +292,7 @@ function validateEffectiveQuery(raw: unknown): UsageQuery {
 
   let tags: Readonly<Record<string, string>> | undefined;
   if (Object.hasOwn(raw, "tags") && raw.tags !== undefined) {
-    if (!isRecord(raw.tags)) {
+    if (!isPlainObject(raw.tags)) {
       throw new UsageServiceError("internal");
     }
     const keys = Object.keys(raw.tags);

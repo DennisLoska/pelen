@@ -245,6 +245,12 @@ export function createUsageHandler<Ctx = undefined>(
         const mapped = ERROR_STATUS_BY_CODE[err.code];
         if (err.code === "internal") {
           reportError(err, ctx);
+          return jsonError(
+            mapped.status,
+            err.code,
+            USAGE_SERVICE_ERROR_MESSAGES.internal,
+            mapped.retryable,
+          );
         }
         return jsonError(mapped.status, err.code, err.message, mapped.retryable);
       }
