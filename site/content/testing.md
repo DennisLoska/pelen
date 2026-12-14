@@ -30,7 +30,41 @@ test("falls down the ladder, then recovers when the cooldown expires", async () 
 });
 ```
 
-`createTestRouter()` builds the real `createRouter()` with production defaults (policy, timeouts, ladder order) and wires a Test Clock, an inspectable cooldown store, a recording usage ledger and an Attempt Recorder. Usage is always recorded in `t.usage.records`, while without an explicit `usage` ledger or `budget` policy `router.status()` omits `usage` for providers with zero recorded requests (matching production `createRouter()`); passing `usage` or `budget` explicitly exposes empty usage summaries. `t.verify()` fails when a script recorded a violation, a traced call is still pending, a scripted call never settled, or a script still has unconsumed outcomes.
+`createTestRouter()` builds the real `createRouter()` with production defaults (policy, timeouts, ladder order) and wires a Test Clock, an inspectable cooldown store, a default `recordingUsageLedger()`, and an Attempt Recorder. `t.verify()` fails when a script recorded a violation, a traced call is still pending, a scripted call never settled, or a script still has unconsumed outcomes.
+
+### Default usage ledger and `router.status()`
+
+`createTestRouter()` attaches `recordingUsageLedger()` implicitly by default so usage is always recorded in `rig.usage.records`, while `rig.router.status()` matches production `createRouter()` and omits an empty provider `usage` block before any requests complete. Passing `usage` (for example `usage: recordingUsageLedger()`) or `budget` explicitly exposes an empty provider `usage` block (zero requests, tokens, and estimated spend) in `rig.router.status()` even before requests complete.
+
+`recordingUsageLedger()` implements `QueryableUsageLedger`, so tests can assert against raw records (`rig.usage.records`, `rig.usage.forProvider(id)`), run scoped/windowed queries (`rig.usage.query(...)`), exercise the Router's query and cost-estimation facade (`rig.router.usage`), and reset state between phases (`rig.usage.clear()`):
+
+```ts
+import { createTestRouter, reply, scriptedProvider } from "@pelen/kit/testing";
+
+const rig = createTestRouter({
+  providers: [
+    scriptedProvider("openai", [reply.text("ok", { usage: { inputTokens: 120, outputTokens: 30 } })], {
+      defaultModel: "gpt-6-luna",
+    }),
+  ],
+});
+
+// Without an explicit usage ledger or budget, status() omits empty usage blocks until requests run.
+const before = await rig.router.status();
+console.log(before.providers[0]?.usage); // undefined
+
+await rig.router.complete({
+  messages: [{ role: "user", content: "hi" }],
+  attribution: { scope: "chat" },
+});
+
+const ledgerReport = await rig.usage.query({ scope: "chat" });
+const routerReport = await rig.router.usage?.query({ scope: "chat" });
+console.log(ledgerReport.totals.totalTokens, routerReport?.totals.requests); // 150 1
+
+rig.usage.clear();
+rig.verify();
+```
 
 Scripted Providers are recognized by their transport, so spread copies such as `{ ...scriptedProvider("openai"), timeoutMs: 5 }` still work with `t.provider("openai")`, `verify()`, and strict mode. Any caller-supplied `cooldowns` store must use the rig clock: `inspectableCooldownStore({ now: clock.now })`.
 
@@ -104,7 +138,7 @@ When you pass handler options, the handler is cached per options object. For a m
 | Seam | Fake |
 | --- | --- |
 | `CooldownStore` | `inspectableCooldownStore({ now, seed, failOn })` with `writes`, `active()` |
-| `UsageLedger` | `recordingUsageLedger()` with `records`, `forProvider()` |
+| `UsageLedger` | `recordingUsageLedger()` (attached by default on `createTestRouter()`) with `records`, `forProvider()`, `query()`, and `clear()` |
 | `ChatSessionStore` | `testSessionStore({ now })`: the real memory store with ids `session-1`, `session-2`, ... |
 | `SystemProbe` | `scriptedSystemProbe(snapshots)` and the `systemSnapshot()` fixture |
 | `EvalStore` | `recordingEvalStore(memoryEvalStore())` |
