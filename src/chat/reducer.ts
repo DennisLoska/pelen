@@ -466,57 +466,78 @@ export function reduceChat(
     }
 
     case "tool_result": {
+      let targetMsgIndex = -1;
+      let targetPartIndex = -1;
+      let fallbackMsgIndex = -1;
+      let fallbackPartIndex = -1;
       for (let i = state.messages.length - 1; i >= 0; i -= 1) {
         const msg = state.messages[i];
         if (!msg || msg.role !== "assistant") {
           continue;
         }
-        const partIndex = msg.parts.findIndex(
-          (part) => part.type === "tool" && part.id === input.id,
-        );
-        if (partIndex === -1) {
-          continue;
-        }
-        const existing = msg.parts[partIndex];
-        if (!existing || existing.type !== "tool") {
-          continue;
-        }
-        const updatedPart: UiMessagePart = {
-          ...existing,
-          status: input.ok ? "done" : "failed",
-          ...(input.summary !== undefined ? { summary: input.summary } : {}),
-          ...(input.result !== undefined ? { result: input.result } : {}),
-        };
-        const nextParts = [
-          ...msg.parts.slice(0, partIndex),
-          updatedPart,
-          ...msg.parts.slice(partIndex + 1),
-        ];
-        const nextMessages = [
-          ...state.messages.slice(0, i),
-          { ...msg, parts: nextParts },
-          ...state.messages.slice(i + 1),
-        ];
-        let nextActivityLabel: string | undefined;
-        for (let p = nextParts.length - 1; p >= 0; p -= 1) {
-          const part = nextParts[p];
-          if (part && part.type === "tool" && part.status === "running") {
-            nextActivityLabel = part.activityLabel;
+        for (let j = msg.parts.length - 1; j >= 0; j -= 1) {
+          const part = msg.parts[j];
+          if (!part || part.type !== "tool" || part.id !== input.id) {
+            continue;
+          }
+          if (part.status === "running") {
+            targetMsgIndex = i;
+            targetPartIndex = j;
             break;
           }
+          if (fallbackMsgIndex === -1) {
+            fallbackMsgIndex = i;
+            fallbackPartIndex = j;
+          }
         }
-        const next: ChatState = {
-          ...state,
-          messages: nextMessages,
-        };
-        if (nextActivityLabel !== undefined) {
-          next.activityLabel = nextActivityLabel;
-        } else {
-          delete next.activityLabel;
+        if (targetMsgIndex !== -1) {
+          break;
         }
-        return next;
       }
-      return state;
+      const msgIndex = targetMsgIndex !== -1 ? targetMsgIndex : fallbackMsgIndex;
+      const partIndex = targetMsgIndex !== -1 ? targetPartIndex : fallbackPartIndex;
+      if (msgIndex === -1 || partIndex === -1) {
+        return state;
+      }
+      const msg = state.messages[msgIndex];
+      const existing = msg?.parts[partIndex];
+      if (!msg || !existing || existing.type !== "tool") {
+        return state;
+      }
+      const updatedPart: UiMessagePart = {
+        ...existing,
+        status: input.ok ? "done" : "failed",
+        ...(input.summary !== undefined ? { summary: input.summary } : {}),
+        ...(input.result !== undefined ? { result: input.result } : {}),
+      };
+      const nextParts = [
+        ...msg.parts.slice(0, partIndex),
+        updatedPart,
+        ...msg.parts.slice(partIndex + 1),
+      ];
+      const nextMessages = [
+        ...state.messages.slice(0, msgIndex),
+        { ...msg, parts: nextParts },
+        ...state.messages.slice(msgIndex + 1),
+      ];
+      let nextActivityLabel: string | undefined;
+      for (let p = nextParts.length - 1; p >= 0; p -= 1) {
+        const part = nextParts[p];
+        if (part && part.type === "tool" && part.status === "running") {
+          nextActivityLabel = part.activityLabel;
+          break;
+        }
+      }
+      const next: ChatState = {
+        ...state,
+        messages: nextMessages,
+      };
+      if (nextActivityLabel !== undefined) {
+        next.activityLabel = nextActivityLabel;
+      } else {
+        delete next.activityLabel;
+      }
+      return next;
     }
 
     case "status": {

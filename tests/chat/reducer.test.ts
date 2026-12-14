@@ -305,3 +305,148 @@ describe("chat reducer active message tracking", () => {
     });
   });
 });
+
+describe("chat reducer duplicate tool call ID correlation", () => {
+  it("matches the latest running tool part when consecutive rounds reuse the same tool call id", () => {
+    let state = reduceChat(initialChatState(), {
+      type: "session",
+      sessionId: "s1",
+      messageId: "m1",
+    });
+    state = reduceChat(state, {
+      type: "tool_call",
+      id: "gemini-call-0",
+      name: "weather",
+      args: { city: "Paris" },
+    });
+    state = reduceChat(state, {
+      type: "tool_result",
+      id: "gemini-call-0",
+      ok: true,
+      summary: "first",
+      result: { city: "Paris", temp: 18 },
+    });
+    state = reduceChat(state, {
+      type: "tool_call",
+      id: "gemini-call-0",
+      name: "weather",
+      args: { city: "Oslo" },
+    });
+    state = reduceChat(state, {
+      type: "tool_result",
+      id: "gemini-call-0",
+      ok: true,
+      summary: "second",
+      result: { city: "Oslo", temp: -3 },
+    });
+    state = reduceChat(state, delta("Done."));
+    state = reduceChat(state, { type: "done", finishReason: "stop" });
+
+    expect(state.messages[0]?.parts).toEqual([
+      {
+        type: "tool",
+        id: "gemini-call-0",
+        name: "weather",
+        args: { city: "Paris" },
+        status: "done",
+        summary: "first",
+        result: { city: "Paris", temp: 18 },
+      },
+      {
+        type: "tool",
+        id: "gemini-call-0",
+        name: "weather",
+        args: { city: "Oslo" },
+        status: "done",
+        summary: "second",
+        result: { city: "Oslo", temp: -3 },
+      },
+      { type: "text", text: "Done." },
+    ]);
+  });
+
+  it("matches the latest running tool part even when an earlier same-id round failed", () => {
+    let state = reduceChat(initialChatState(), {
+      type: "session",
+      sessionId: "s1",
+      messageId: "m1",
+    });
+    state = reduceChat(state, { type: "tool_call", id: "gemini-call-0", name: "lookup", args: { try: 1 } });
+    state = reduceChat(state, { type: "tool_result", id: "gemini-call-0", ok: false, summary: "failed first" });
+    state = reduceChat(state, { type: "tool_call", id: "gemini-call-0", name: "lookup", args: { try: 2 } });
+    state = reduceChat(state, { type: "tool_result", id: "gemini-call-0", ok: true, summary: "ok second" });
+
+    expect(state.messages[0]?.parts).toEqual([
+      {
+        type: "tool",
+        id: "gemini-call-0",
+        name: "lookup",
+        args: { try: 1 },
+        status: "failed",
+        summary: "failed first",
+      },
+      {
+        type: "tool",
+        id: "gemini-call-0",
+        name: "lookup",
+        args: { try: 2 },
+        status: "done",
+        summary: "ok second",
+      },
+    ]);
+  });
+
+  it("falls back to updating the latest matching tool part when a duplicate tool_result arrives after completion", () => {
+    let state = reduceChat(initialChatState(), {
+      type: "session",
+      sessionId: "s1",
+      messageId: "m1",
+    });
+    state = reduceChat(state, { type: "tool_call", id: "gemini-call-0", name: "weather", args: { city: "Paris" } });
+    state = reduceChat(state, { type: "tool_result", id: "gemini-call-0", ok: true, summary: "first" });
+    state = reduceChat(state, { type: "tool_call", id: "gemini-call-0", name: "weather", args: { city: "Oslo" } });
+    state = reduceChat(state, { type: "tool_result", id: "gemini-call-0", ok: true, summary: "second" });
+    state = reduceChat(state, { type: "tool_result", id: "gemini-call-0", ok: true, summary: "second-updated" });
+
+    expect(state.messages[0]?.parts).toEqual([
+      {
+        type: "tool",
+        id: "gemini-call-0",
+        name: "weather",
+        args: { city: "Paris" },
+        status: "done",
+        summary: "first",
+      },
+      {
+        type: "tool",
+        id: "gemini-call-0",
+        name: "weather",
+        args: { city: "Oslo" },
+        status: "done",
+        summary: "second-updated",
+      },
+    ]);
+  });
+
+  it("prefers a running match in a newer assistant message over a completed match in an earlier message", () => {
+    let state = reduceChat(initialChatState(), {
+      type: "session",
+      sessionId: "s1",
+      messageId: "a1",
+    });
+    state = reduceChat(state, { type: "tool_call", id: "gemini-call-0", name: "weather", args: { city: "Paris" } });
+    state = reduceChat(state, { type: "tool_result", id: "gemini-call-0", ok: true, summary: "turn 1" });
+    state = reduceChat(state, { type: "done", finishReason: "stop" });
+    state = reduceChat(state, { type: "user_message", id: "u2", content: "Again", createdAt: 2 });
+    state = reduceChat(state, { type: "session", sessionId: "s1", messageId: "a2" });
+    state = reduceChat(state, { type: "tool_call", id: "gemini-call-0", name: "weather", args: { city: "Oslo" } });
+    state = reduceChat(state, { type: "tool_result", id: "gemini-call-0", ok: true, summary: "turn 2" });
+
+    expect(state.messages[0]?.parts).toEqual([
+      expect.objectContaining({ id: "gemini-call-0", status: "done", summary: "turn 1" }),
+    ]);
+    expect(state.messages[2]?.parts).toEqual([
+      expect.objectContaining({ id: "gemini-call-0", status: "done", summary: "turn 2" }),
+    ]);
+  });
+});

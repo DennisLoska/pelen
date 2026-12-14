@@ -25,7 +25,7 @@ npm install @pelen/kit
 
 ## Features
 
-- **LLM router (`@pelen/kit/ai`).** Route across OpenAI, Anthropic, and OpenCode Go with quota-aware fallbacks, usage ledgers, tools, and agents.
+- **LLM router (`@pelen/kit/ai`).** Route across OpenAI, Anthropic, Google Gemini (`gemini()`), and OpenCode Go with quota-aware fallbacks, usage ledgers, tools, and agents.
 - **Pelen Server (`@pelen/kit/server`).** Mount chat, sessions, AI settings, telemetry, and evaluations behind one Fetch handler with unified `authorize` and Origin Guard.
 - **Streaming chat (`@pelen/kit/chat`, `@pelen/kit/chat/server`).** Isomorphic SSE protocol and transports paired with Fetch handlers, server-side sessions, AI settings, and custom tool cards.
 - **SolidJS UI (`@pelen/kit/ui`) and themes (`@pelen/kit/themes`).** Accessible primitives, an app shell, chat and AI settings panels, 18 built-in themes, and Tailwind v4 integration.
@@ -134,7 +134,7 @@ The child component reads the provider’s API Base when it creates the controll
 For custom routing outside `createPelenServer`, compose providers with a fallback Ladder and expose a Fetch-standard streaming chat endpoint:
 
 ```ts
-import { anthropic, openai, opencodeGo, pelen } from "@pelen/kit/ai";
+import { anthropic, gemini, openai, opencodeGo, pelen } from "@pelen/kit/ai";
 import { fileCooldownStore, openCodeAuthFile } from "@pelen/kit/ai/fs";
 import {
   createChatHandler,
@@ -149,7 +149,8 @@ const router = pelen()
   .use(opencodeGo({ defaultModel: "gpt-6-luna", credentialSource: openCodeAuthFile() }))
   .use(openai({ defaultModel: "gpt-6.2-sol" }))
   .use(anthropic({ defaultModel: "claude-sonnet-5-5" }))
-  .fallback("opencode-go", "openai", "anthropic")
+  .use(gemini({ defaultModel: "gemini-4-hydrogen" }))
+  .fallback("opencode-go", "openai", "anthropic", "gemini")
   .cooldowns(fileCooldownStore())
   .timeout(30_000)
   .build();

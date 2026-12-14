@@ -6,6 +6,7 @@ import {
   anthropic,
   createRuntimeProvider,
   custom,
+  gemini,
   lmstudio,
   openai,
   openaiCompatible,
@@ -13,6 +14,7 @@ import {
 } from "../../../src/ai/providers/index.js";
 import type { StreamEvent, Transport } from "../../../src/ai/types.js";
 import type { CompletionRequest, ProviderConfig, Route } from "../../../src/ai/types.js";
+import { GoogleGeminiTransport } from "../../../src/ai/transports/google-gemini.js";
 import { createRecordingFetch } from "../helpers/fetch.js";
 import type { RecordedRequest, SyntheticResponse } from "../helpers/fetch.js";
 
@@ -126,6 +128,7 @@ describe("provider factories", () => {
       { config: opencodeGo({ defaultModel: "deepseek-v4.1-flash" }), expectedId: "opencode-go" },
       { config: openai({ defaultModel: "gpt-test" }), expectedId: "openai" },
       { config: anthropic({ defaultModel: "claude-test" }), expectedId: "anthropic" },
+      { config: gemini({ defaultModel: "gemini-4-hydrogen" }), expectedId: "gemini" },
       {
         config: openaiCompatible({ defaultModel: "compatible-test", baseURL: "https://compatible.invalid/v1" }),
         expectedId: "openai-compatible",
@@ -177,6 +180,50 @@ describe("provider factories", () => {
     });
     expect(customConfig.kind).toBe("custom");
     expect(customConfig.transport).toBe(transport);
+  });
+
+  it("creates a Gemini provider without resolving credentials or mutating the input", () => {
+    const credentialSource = vi.fn(async () => "fake-google-key");
+    const config = {
+      id: "research",
+      defaultModel: "gemini-4-hydrogen",
+      allow: ["gemini-*"],
+      baseURL: "https://proxy.example/v1beta",
+      credentialSource,
+    };
+
+    const created = gemini(config);
+
+    expect(created).toEqual({ ...config, kind: "gemini" });
+    expect(created.id).toBe("research");
+    expect(created.defaultModel).toBe("gemini-4-hydrogen");
+    expect(created.allow).toEqual(["gemini-*"]);
+    expect(created.baseURL).toBe("https://proxy.example/v1beta");
+    expect(created.credentialSource).toBe(credentialSource);
+    expect(config).not.toHaveProperty("kind");
+    expect(credentialSource).not.toHaveBeenCalled();
+  });
+
+  it("keeps the Gemini discriminant when an untyped input carries another kind", () => {
+    const hostile = { kind: "openai", defaultModel: "gemini-4-hydrogen" };
+
+    const created = gemini(hostile as unknown as Parameters<typeof gemini>[0]);
+
+    expect(created.kind).toBe("gemini");
+  });
+
+  it("wires the Gemini runtime transport and its single discovery adapter", async () => {
+    const runtime = createRuntimeProvider(
+      gemini({ defaultModel: "gemini-4-hydrogen", apiKey: "fake-google-key" }),
+    );
+    const route: Route = { provider: "gemini", model: "gemini-4-hydrogen" };
+
+    await expect(runtime.transportFor(route)).resolves.toBeInstanceOf(GoogleGeminiTransport);
+
+    const adapters = runtime.discoveryAdapters("fake-google-key");
+    expect(adapters).toHaveLength(1);
+    expect(adapters[0]!()).toBeInstanceOf(GoogleGeminiTransport);
+    expect(runtime.discoveryAdapters(undefined)).toEqual([]);
   });
 
   it("respects explicit provider ids", () => {
@@ -363,6 +410,7 @@ describe("provider factories", () => {
       opencodeGo({ defaultModel: "deepseek-v4.1-flash" }),
       openai({ defaultModel: "gpt-test" }),
       anthropic({ defaultModel: "claude-test" }),
+      gemini({ defaultModel: "gemini-4-hydrogen" }),
       openaiCompatible({ defaultModel: "compatible-test", baseURL: "https://compatible.invalid/v1" }),
       lmstudio({ defaultModel: "local-model" }),
       custom({ id: "custom-provider", defaultModel: "custom-model", transport }),

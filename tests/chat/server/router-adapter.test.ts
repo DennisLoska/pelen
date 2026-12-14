@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { AnthropicMessagesTransport } from "../../../src/ai/transports/anthropic-messages.js";
 import type { CompletionRequest, Router, StreamEvent } from "../../../src/ai/types.js";
-import { defaultRouterStreamAdapter } from "../../../src/chat/server/router-adapter.js";
+import {
+  defaultRouterStreamAdapter,
+  streamRouterTurnInternal,
+} from "../../../src/chat/server/router-adapter.js";
 
 describe("defaultRouterStreamAdapter", () => {
   it("maps streamed text, reasoning, tool calls, route, usage and forwards options", async () => {
@@ -17,6 +20,44 @@ describe("defaultRouterStreamAdapter", () => {
     expect(onText).toHaveBeenCalledWith("hello"); expect(onReasoning).toHaveBeenCalledWith("think");
     expect(result).toMatchObject({ text: "hello", reasoning: "think", toolCalls: [{ id: "t", name: "search", args: { q: "x" } }], finish: "length", route, usage });
     expect(stream).toHaveBeenCalledWith(expect.objectContaining({ signal: controller.signal, tools: [{ name: "search", description: "s", inputSchema: {} }], provider: "p", model: "pinned" }));
+  });
+
+  it("drops streamed tool calls and replay metadata when the finish reason is content_filter", async () => {
+    const route = { provider: "google", model: "gemini-4-hydrogen" };
+    const events: StreamEvent[] = [
+      { type: "start", route },
+      {
+        type: "tool-call",
+        toolCall: {
+          id: "gemini-call-0",
+          name: "dangerous",
+          arguments: '{"cmd":"rm"}',
+          providerMetadata: { gemini: { thoughtSignature: "sig-blocked" } },
+        },
+      },
+      { type: "finish", route, reason: "content_filter" },
+    ];
+    const stream = vi.fn(function* () {
+      for (const event of events) yield event;
+    });
+    const router = { stream } as unknown as Router;
+    const input = {
+      router,
+      messages: [],
+      tools: [],
+      signal: new AbortController().signal,
+      onText: () => {},
+      onReasoning: () => {},
+    };
+
+    const internal = await streamRouterTurnInternal(input);
+    expect(internal.turn.finish).toBe("content_filter");
+    expect(internal.turn.toolCalls).toEqual([]);
+    expect(internal.toolCallMetadata).toEqual([]);
+
+    const turn = await defaultRouterStreamAdapter(input);
+    expect(turn.finish).toBe("content_filter");
+    expect(turn.toolCalls).toEqual([]);
   });
 });
 

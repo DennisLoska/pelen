@@ -17,9 +17,14 @@ import type {
 export type ProviderId = string;
 
 /**
- * Wire Protocol a Transport speaks: OpenAI Chat Completions or Anthropic Messages.
+ * Wire Protocol supported by OpenCode Go: OpenAI Chat Completions or Anthropic Messages.
  */
-export type Protocol = "openai-chat" | "anthropic-messages";
+export type OpenCodeGoProtocol = "openai-chat" | "anthropic-messages";
+
+/**
+ * Wire Protocol a Transport speaks: OpenAI Chat Completions, Anthropic Messages or Google Gemini.
+ */
+export type Protocol = OpenCodeGoProtocol | "google-gemini";
 
 /**
  * Machine-readable failure category carried by every {@link PelenError}.
@@ -107,9 +112,10 @@ export interface ModelCapabilities {
   /** Whether the Model accepts file input. */
   files?: boolean;
   /**
-   * Whether the OpenAI Chat Transport forwards `temperature`; when unset, it is dropped for OpenAI
-   * reasoning Models (the GPT-6 and o-series families) and forwarded otherwise. The Anthropic Messages
-   * Transport ignores this flag and always sends `temperature` when set.
+   * Whether the OpenAI Chat or Google Gemini Transport forwards `temperature`; when unset, OpenAI
+   * drops it for reasoning Models (the GPT-6 and o-series families) and forwards it otherwise, while
+   * Google Gemini forwards it unless explicitly set to `false`. The Anthropic Messages Transport
+   * ignores this flag and always sends `temperature` when set.
    */
   temperature?: boolean;
   /** Whether {@link RequestOptions.promptCacheKey} is forwarded; when unset, it is forwarded. */
@@ -531,8 +537,8 @@ export interface SharedProviderConfig {
   /**
    * Extra headers sent with every request to this Provider.
    *
-   * @remarks `authorization`, `x-api-key` and `x-opencode-session` are reserved and dropped.
    * @default undefined — no extra headers.
+   * @remarks `authorization`, `x-api-key`, `x-goog-api-key` and `x-opencode-session` are reserved and dropped.
    */
   headers?: HeadersInit;
   /**
@@ -623,7 +629,7 @@ export interface OpenCodeGoConfig extends SharedProviderConfig {
    * @default undefined — Protocols come from `models`, else `claude-*` Models use
    * `anthropic-messages` and all others `openai-chat`.
    */
-  protocols?: Readonly<Record<string, Protocol>>;
+  protocols?: Readonly<Record<string, OpenCodeGoProtocol>>;
   /**
    * Whether a Model without an explicit Protocol fails instead of being inferred from its name.
    * @default false
@@ -677,6 +683,26 @@ export interface AnthropicConfig extends SharedProviderConfig {
 }
 
 /**
+ * Config for the Google Gemini Provider, created by {@link gemini}.
+ */
+export interface GeminiConfig extends SharedProviderConfig {
+  /** Provider kind discriminant. */
+  readonly kind: "gemini";
+  /** Model used when a request names none. Completes current Gemini Known Model IDs; any string is accepted. */
+  readonly defaultModel: ModelId<"gemini">;
+  /**
+   * Google Gemini API key.
+   * @default undefined — use `GEMINI_API_KEY`, then `GOOGLE_API_KEY` from the Env Source, then `credentialSource`.
+   */
+  readonly apiKey?: string;
+  /**
+   * API base URL.
+   * @default "https://generativelanguage.googleapis.com/v1beta"
+   */
+  readonly baseURL?: string;
+}
+
+/**
  * Config for an OpenAI-compatible server, created by {@link openaiCompatible} or {@link lmstudio}.
  */
 export interface CompatibleConfig extends SharedProviderConfig {
@@ -710,6 +736,7 @@ export type ProviderConfig =
   | OpenCodeGoConfig
   | OpenAIConfig
   | AnthropicConfig
+  | GeminiConfig
   | CompatibleConfig
   | CustomProviderConfig;
 
@@ -802,7 +829,7 @@ export interface RouterConfig {
 export interface RouterBuilder {
   /**
    * Registers a Provider; call once per Provider.
-   * @param provider - Provider config, usually from {@link openai}, {@link anthropic} or {@link opencodeGo}.
+   * @param provider - Provider config, usually from {@link openai}, {@link anthropic}, {@link gemini} or {@link opencodeGo}.
    * @returns The builder.
    */
   use(provider: ProviderConfig): RouterBuilder;
@@ -1022,6 +1049,24 @@ export interface ToolDefinition {
 }
 
 /**
+ * Server-side replay metadata attached to a {@link ToolCall} emitted by Google Gemini.
+ */
+export interface GeminiToolCallMetadata {
+  /** Opaque thought signature echoed when replaying a Gemini tool-call turn. */
+  readonly thoughtSignature?: string;
+  /** Wire-level function call ID returned by Gemini; omitted when {@link ToolCall.id} was synthesized locally. */
+  readonly wireId?: string;
+}
+
+/**
+ * Provider-specific server-side replay metadata attached to a {@link ToolCall}.
+ */
+export interface ToolCallProviderMetadata {
+  /** Google Gemini tool-call replay metadata. */
+  readonly gemini?: GeminiToolCallMetadata;
+}
+
+/**
  * Tool call emitted by the Model.
  */
 export interface ToolCall {
@@ -1031,6 +1076,8 @@ export interface ToolCall {
   name: string;
   /** Tool arguments as a JSON string, not yet parsed or validated. */
   arguments: string;
+  /** Optional provider-specific metadata preserved for multi-turn tool replay. */
+  readonly providerMetadata?: ToolCallProviderMetadata;
 }
 
 /**
@@ -1106,6 +1153,7 @@ export interface CompletionRequest extends RequestOptions {
   /**
    * Sampling temperature. The OpenAI Chat Transport (OpenAI, OpenAI-compatible and OpenCode Go
    * `openai-chat` Models) drops it when {@link ModelCapabilities.temperature} disables it; the
+   * Google Gemini Transport omits it when {@link ModelCapabilities.temperature} is `false`; the
    * Anthropic Messages Transport (Anthropic and OpenCode Go `anthropic-messages` Models) always
    * sends it, and a custom {@link Transport} receives it unchanged.
    */
@@ -1123,7 +1171,7 @@ export interface CompletionRequest extends RequestOptions {
 export interface Usage {
   /** Prompt tokens. */
   inputTokens?: number;
-  /** Generated tokens. */
+  /** Generated tokens (for Google Gemini, includes `reasoningTokens` billed at the output rate). */
   outputTokens?: number;
   /** Total tokens. */
   totalTokens?: number;

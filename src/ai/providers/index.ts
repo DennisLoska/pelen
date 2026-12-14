@@ -2,6 +2,7 @@ import { mergeHeaders, providerId } from "../config.js";
 import type { EnvSource } from "../env.js";
 import { PelenError } from "../errors.js";
 import { AnthropicMessagesTransport } from "../transports/anthropic-messages.js";
+import { GoogleGeminiTransport } from "../transports/google-gemini.js";
 import { OpenAIChatTransport } from "../transports/openai-chat.js";
 import type { ProviderRateLimits } from "../transports/rate-limits.js";
 import type { Protocol, ProviderConfig, ProviderId, Route, Transport } from "../types.js";
@@ -9,6 +10,7 @@ import { DEFAULT_ANTHROPIC_BASE_URL, anthropic } from "./anthropic.js";
 import { DEFAULT_LMSTUDIO_BASE_URL, lmstudio, openaiCompatible } from "./compatible.js";
 import { describeMissingCredential, resolveCredential } from "./credentials.js";
 import { custom } from "./custom.js";
+import { DEFAULT_GEMINI_BASE_URL, gemini } from "./gemini.js";
 import { DEFAULT_OPENAI_BASE_URL, openai } from "./openai.js";
 import {
   DEFAULT_OPENCODE_GO_ANTHROPIC_BASE_URL,
@@ -20,12 +22,14 @@ import {
 
 export {
   DEFAULT_ANTHROPIC_BASE_URL,
+  DEFAULT_GEMINI_BASE_URL,
   DEFAULT_LMSTUDIO_BASE_URL,
   DEFAULT_OPENAI_BASE_URL,
   DEFAULT_OPENCODE_GO_ANTHROPIC_BASE_URL,
   DEFAULT_OPENCODE_GO_OPENAI_BASE_URL,
   anthropic,
   custom,
+  gemini,
   lmstudio,
   openai,
   openaiCompatible,
@@ -91,24 +95,35 @@ export function createRuntimeProvider(
     }
 
     const onRateLimits = generation === undefined ? undefined : runtimeOptions?.onRateLimits;
-    const init = {
+    const baseInit = {
       apiKey,
       baseURL,
       ...(config.fetch !== undefined ? { fetch: config.fetch } : {}),
       ...(Object.keys(headers).length > 0 ? { headers } : {}),
       ...(config.models !== undefined ? { models: config.models } : {}),
-      ...(config.kind === "opencode-go" ? { providerKind: config.kind } : {}),
       ...(onRateLimits !== undefined ? { onRateLimits } : {}),
     };
-    if (protocol === "anthropic-messages") {
-      return new AnthropicMessagesTransport({
-        ...init,
-        ...(config.kind === "anthropic" && config.anthropicVersion !== undefined
-          ? { anthropicVersion: config.anthropicVersion }
-          : {}),
-      });
+    switch (protocol) {
+      case "google-gemini":
+        return new GoogleGeminiTransport(baseInit);
+      case "anthropic-messages":
+        return new AnthropicMessagesTransport({
+          ...baseInit,
+          ...(config.kind === "opencode-go" ? { providerKind: config.kind } : {}),
+          ...(config.kind === "anthropic" && config.anthropicVersion !== undefined
+            ? { anthropicVersion: config.anthropicVersion }
+            : {}),
+        });
+      case "openai-chat":
+        return new OpenAIChatTransport({
+          ...baseInit,
+          ...(config.kind === "opencode-go" ? { providerKind: config.kind } : {}),
+        });
+      default: {
+        const unreachable: never = protocol;
+        return unreachable;
+      }
     }
-    return new OpenAIChatTransport(init);
   }
 
   function adapterFor(
@@ -123,6 +138,8 @@ export function createRuntimeProvider(
         return adapter(apiKey, nonEmpty(config.baseURL) ?? DEFAULT_OPENAI_BASE_URL, protocol, generation);
       case "anthropic":
         return adapter(apiKey, nonEmpty(config.baseURL) ?? DEFAULT_ANTHROPIC_BASE_URL, protocol, generation);
+      case "gemini":
+        return adapter(apiKey, nonEmpty(config.baseURL) ?? DEFAULT_GEMINI_BASE_URL, protocol, generation);
       case "opencode-go": {
         const baseURL = protocol === "anthropic-messages"
           ? nonEmpty(config.anthropicBaseURL) ?? DEFAULT_OPENCODE_GO_ANTHROPIC_BASE_URL
@@ -156,7 +173,17 @@ export function createRuntimeProvider(
           () => adapterFor(apiKey, "anthropic-messages"),
         ];
       }
-      return [() => adapterFor(apiKey, config.kind === "anthropic" ? "anthropic-messages" : "openai-chat")];
+      return [
+        () =>
+          adapterFor(
+            apiKey,
+            config.kind === "anthropic"
+              ? "anthropic-messages"
+              : config.kind === "gemini"
+                ? "google-gemini"
+                : "openai-chat",
+          ),
+      ];
     },
 
     async transportFor(route: Route, options?: { session?: string }): Promise<Transport> {
@@ -164,9 +191,13 @@ export function createRuntimeProvider(
       if (config.kind === "openai-compatible" && nonEmpty(config.baseURL) === undefined) {
         throw new PelenError("configuration", { route });
       }
-      const protocol = config.kind === "opencode-go"
+      const protocol: Protocol = config.kind === "opencode-go"
         ? resolveOpenCodeProtocol(config, route.model)
-        : config.kind === "anthropic" ? "anthropic-messages" : "openai-chat";
+        : config.kind === "anthropic"
+          ? "anthropic-messages"
+          : config.kind === "gemini"
+            ? "google-gemini"
+            : "openai-chat";
       const apiKey = await credential();
       if (apiKey === undefined) {
         throw new PelenError("auth", {
