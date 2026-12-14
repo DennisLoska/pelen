@@ -968,6 +968,7 @@ describe("AI Settings request cancellation", () => {
   function realModelsHandlers(
     fetchImpl: typeof fetch,
     onError: (err: unknown, ctx: UserCtx) => void,
+    ladderStore: AiLadderStore<UserCtx> = createTestLadderStore(),
   ) {
     const router = pelen()
       .use(
@@ -981,7 +982,7 @@ describe("AI Settings request cancellation", () => {
       .build();
     const service = createAiSettingsService<UserCtx>({
       router,
-      ladderStore: createTestLadderStore(),
+      ladderStore,
       now: fixedNow,
     });
     return createAiSettingsLadderHandlers({
@@ -991,22 +992,74 @@ describe("AI Settings request cancellation", () => {
     });
   }
 
-  it("returns 499 when the client disconnects during real GET model discovery", async () => {
+  it("returns 499 without writing when the client disconnects during live model discovery on PUT save", async () => {
     const controller = new AbortController();
     const onError = vi.fn();
+    const store = createTestLadderStore();
+    const compareAndSetSpy = vi.spyOn(store, "compareAndSet");
+    let releaseFetch!: () => void;
+    const fetchGate = new Promise<void>((resolve) => {
+      releaseFetch = resolve;
+    });
+    const fetchSpy = vi.fn(async () => {
+      controller.abort();
+      await fetchGate;
+      return new Response(JSON.stringify({ data: [{ id: "claude-live-only" }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+
+    const { ladder } = realModelsHandlers(fetchSpy, onError, store);
+
+    try {
+      const response = await ladder(
+        new Request("http://local/api/ai/settings/ladder", {
+          method: "PUT",
+          signal: controller.signal,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            expectedRevision: "0",
+            routes: [{ provider: "anthropic", model: "claude-live-only" }],
+          }),
+        }),
+      );
+
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(response.status).toBe(499);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(await response.json()).toEqual({
+        error: { code: "bad_request", message: "Request cancelled.", retryable: false },
+      });
+      expect(compareAndSetSpy).not.toHaveBeenCalled();
+      expect(onError).not.toHaveBeenCalled();
+    } finally {
+      releaseFetch();
+    }
+  });
+
+  it("returns 499 without reading the ladder store when the client disconnects during real GET model discovery", async () => {
+    const controller = new AbortController();
+    const onError = vi.fn();
+    const store = createTestLadderStore();
+    const readSpy = vi.spyOn(store, "read");
     let releaseFetch!: () => void;
     const fetchGate = new Promise<void>((resolve) => {
       releaseFetch = resolve;
     });
 
-    const { models } = realModelsHandlers(async () => {
-      controller.abort();
-      await fetchGate;
-      return new Response(JSON.stringify({ data: [] }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
-    }, onError);
+    const { models } = realModelsHandlers(
+      async () => {
+        controller.abort();
+        await fetchGate;
+        return new Response(JSON.stringify({ data: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+      onError,
+      store,
+    );
 
     try {
       const response = await models(
@@ -1021,6 +1074,7 @@ describe("AI Settings request cancellation", () => {
       expect(await response.json()).toEqual({
         error: { code: "bad_request", message: "Request cancelled.", retryable: false },
       });
+      expect(readSpy).not.toHaveBeenCalled();
       expect(onError).not.toHaveBeenCalled();
     } finally {
       releaseFetch();

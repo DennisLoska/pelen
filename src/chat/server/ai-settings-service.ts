@@ -708,6 +708,7 @@ export function createAiSettingsService<Ctx = undefined>(
             ) return;
 
             const discovery = await settings.listProviderModels(provider, { signal });
+            signal?.throwIfAborted();
             if (!discovery.models.some((entry) => entry.allowed && entry.provider === provider && entry.id === model)) {
               throw invalidRequest();
             }
@@ -739,6 +740,7 @@ export function createAiSettingsService<Ctx = undefined>(
           if (isInvalidLadderError(error)) throw invalidRequest();
           throw error;
         }
+        options?.signal?.throwIfAborted();
         const stored = await readStoredLadder(ladderStore, ctx);
         const models: AiProviderModelOption[] = discovery.models
           .filter((entry) => entry.allowed && entry.provider === provider && isLadderId(entry.id))
