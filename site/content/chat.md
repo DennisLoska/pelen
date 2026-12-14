@@ -125,6 +125,7 @@ Built-in defaults:
 - A bounded tool loop (`maxToolSteps`, default `8`) ending with `finishReason: "tool_limit"`.
 - Request size and message length limits, per-session turn locking, heartbeats, and abort propagation.
 - Sanitized errors so upstream provider bodies never reach clients (`toChatError`, `SAFE_CHAT_ERROR_MESSAGES`, or a custom `mapError`).
+- Consistent authorization: standalone Chat (`createChatHandler`), Chat Sessions (`createChatSessionsHandler`), and AI Settings (`createAiSettingsHandler`, `createAiSettingsLadderHandlers`) handlers accept anonymous requests when `authorize` is omitted, while a configured `authorize` callback rejects both `null` and `undefined` with HTTP 401 (including a missing session lookup).
 - `route: (ctx) => …` for a saved Model Override, or `resolveRouting: aiSettingsService.ladder.resolveRouting` to apply both Model Overrides and saved Ladder Overrides per turn.
 
 Outside HTTP/SSE (such as `@pelen/kit/rpc/server`, WebSockets, or workers), call `createChatEngine(options)` directly. It exposes `streamTurn(ctx, request, signal?)`, `listSessions(ctx)`, `getSession(ctx, id)`, and `deleteSession(ctx, id)` with optional `agent?: AgentDefinition<Ctx>` support and typed `ChatEngineError` codes.
@@ -157,6 +158,8 @@ To expose session history over HTTP without wiring routes by hand, use `createCh
 ## AI Settings endpoint
 
 `createAiSettingsHandler` serves the AI Settings Snapshot (`GET`), saves a Model Override (`PUT`), and resets to Deployment Defaults (`DELETE`). `<AiSettingsPanel endpoint="/api/ai/settings" />` talks to it directly. For non-HTTP callers (such as `@pelen/kit/rpc/server`), `createAiSettingsService({ router, getOverride?, setOverride?, ladderStore?, quickPicks?, defaults? })` provides the transport-agnostic `get(ctx)`, `setOverride(ctx, override)`, `resetOverride(ctx)`, and optional `ladder` (`save`, `models`, `resolveRouting`) methods.
+
+Both `createAiSettingsHandler` and `createAiSettingsLadderHandlers` accept anonymous requests when `authorize` is omitted, and reject both `null` and `undefined` from a configured `authorize` callback with HTTP 401. When a request is already aborted or fails due to a confirmed client disconnect, these handlers return a sanitized HTTP 499 (`cache-control: no-store`) and bypass `onError`, whereas internal abort errors while the request remains active follow normal error handling (`onError` and HTTP 500).
 
 To enable editable Route Ladders, pass an `AiLadderStore<Ctx>` (or `memoryLadderStore()` for single-process development) to `createAiSettingsService`, mount `createAiSettingsLadderHandlers({ service, authorize })` at the URLs from `aiSettingsLadderEndpoints("/api/ai/settings")` (`PUT /api/ai/settings/ladder` and `GET`/`POST /api/ai/settings/ladder/models`), and wire `resolveRouting: service.ladder!.resolveRouting` into `createChatEngine`:
 

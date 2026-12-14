@@ -4,6 +4,26 @@ All notable changes to `@pelen/kit` are documented here. Releases are published 
 
 ## Unreleased
 
+### Security
+
+- Standalone Chat, Chat Sessions, and AI Settings handlers (`createChatHandler`, `createChatSessionsHandler`, `createAiSettingsHandler`, `createAiSettingsLadderHandlers`) now reject `undefined` returned from a configured `authorize` callback with HTTP 401 (matching `null` and `createPelenServer`), while omitted `authorize` and `public: true` `chatRoute` mounts preserve open `ctx: undefined` behavior (#120).
+- Added optional `csrf.allowedHosts` to `PelenCsrfOptions` and `createOriginGuard` to enforce exact `host` or `host:port` authorities across all HTTP methods (including `GET`, `HEAD`, and `OPTIONS`) for DNS rebinding protection (#123).
+- Disabled Vite dev-server CORS (`server.cors: false`) in the Starter App template (`templates/app/vite.config.ts`) and regenerated `src/cli/template.ts` (#125).
+- Matched Pelen Server `basePath` prefixes segment-wise on percent-decoded segments so uppercase and lowercase hex escapes match consistently while encoded path separators and malformed segments remain invalid (#126).
+- Validated `createOriginGuard` options shape at runtime, rejecting `null`, arrays, primitives, functions, and non-plain instances with `TypeError` (#127).
+
+### Fixed
+
+- Validated external `CooldownStore.get()` results in the Router's protected cooldown wrapper so `null` or malformed entries emit `cooldown-store-error` and fall back to local cooldowns instead of throwing `TypeError` (#91).
+- Isolated in-flight calls across `attemptRecorder().clear()`, preventing late pre-clear events from leaking into post-clear traces or `unattributed`, marking cross-generation overlaps `concurrent`, and rejecting retired pre-clear traces in `expectRoutes()` (#94).
+- Matched production `router.status()` usage reporting in `createTestRouter()` by omitting empty provider `usage` blocks unless `usage` or `budget` is passed explicitly, while keeping `t.usage.records` populated (#95).
+- Aligned `scriptedJudge` with `Router.completeObject()` by wrapping fallback-eligible `fail.*` outcomes (`rate_limited`, `provider_unavailable`, `timeout`) into `RoutesExhaustedError` carrying one failed attempt, while retaining individual errors for explicit `Error` entries, terminal failures, `invalid_output`, aborts, and request `timeoutMs` (#97).
+- Reserved blocking `KNOWN_MODELS_STALE` errors in `npm run docs:check` for `--live` / weekly drift runs, emitting a non-blocking warning in default PR checks (#106).
+- Reconciled overlapping `FallbackLadderEditor` saves and faster Model Override writes in `createAiSettings` so `AiSettingsPanel` and `FallbackLadderEditor` converge on the same revision without reverting newer writes (#144).
+- Returned sanitized HTTP 499 (`cache-control: no-store`) and bypassed `onError` on confirmed client disconnect or already-aborted requests in AI Settings handlers, while keeping normal error handling for internal aborts on active requests (#145).
+- Added provider-qualified `aria-label` attributes (`Refresh models for <provider>`) to per-provider refresh buttons in `FallbackLadderEditor` (#148).
+- Stopped Anthropic `listModels` pagination before `last_id` validation when the 10-page or 1,000-model discovery cap is reached (#149).
+
 ## 0.2.0 (2026-12-13)
 
 ### Breaking changes

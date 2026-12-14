@@ -370,13 +370,13 @@ _Considered_: Model fixture.
 
 ### Attempt Trace
 
-The per-call record of attempts, skips, cooldowns and fallbacks, reconstructed from Router events and registered against the call's results for `expectRoutes`. One trace is a Call Trace (`CallTrace`): `pending` until the call settles, and flagged `concurrent` when it overlapped another call.
+The per-call record of attempts, skips, cooldowns and fallbacks, reconstructed from Router events and registered against the call's results for `expectRoutes`. One trace is a Call Trace (`CallTrace`): `pending` until the call settles, and flagged `concurrent` when it overlapped another call (including a post-clear call overlapping a retired pre-clear call). Retired pre-clear traces are rejected by `expectRoutes`.
 
 _Considered_: Call log, route history.
 
 ### Attempt Recorder
 
-The `RouterHooks` consumer (`attemptRecorder()`) that builds Attempt Traces and flags calls that overlap.
+The `RouterHooks` consumer (`attemptRecorder()`) that builds Attempt Traces and flags calls that overlap. Calling `clear()` clears visible `calls` and `unattributed` while isolating pre-clear in-flight calls until settled, discarding Router events and marking overlapping post-clear calls `concurrent` while retired calls remain open.
 
 _Considered_: Event recorder, spy hooks.
 
@@ -388,7 +388,7 @@ _Considered_: Route pattern, route selector.
 
 ### Test Router
 
-`createTestRouter()`: the real Router wired to a Test Clock, an inspectable cooldown store, a recording usage ledger and an Attempt Recorder, with strict Script violation surfacing and `verify()`.
+`createTestRouter()`: the real Router wired to a Test Clock, an inspectable cooldown store, a recording usage ledger and an Attempt Recorder, with strict Script violation surfacing and `verify()`. Its default recording usage ledger records usage in `usage.records` while omitting empty `usage` summaries from `router.status()` unless `usage` or `budget` is passed explicitly, matching production `createRouter()`.
 
 _Considered_: Router mock, test harness.
 
@@ -797,7 +797,7 @@ _Considered_: Plugin, module, server feature flag.
 
 ### Base Path
 
-The server-side mount prefix of a Pelen Server (default `/api`). Every feature route, health endpoint and Custom Route lives under it.
+The server-side mount prefix of a Pelen Server (default `/api`). Every feature route, health endpoint and Custom Route lives under it. Matching compares segments after percent-decoding each segment so uppercase and lowercase hex escapes match the same route while encoded path separators and malformed segments remain invalid.
 
 _Considered_: Prefix, mount point, route root.
 
@@ -821,7 +821,7 @@ _Considered_: API provider, client context, endpoint context.
 
 ### Origin Guard
 
-The built-in CSRF protection of a Pelen Server. For unsafe methods it first allows exact `csrf.allowedOrigins` matches, then decides by `Sec-Fetch-Site` when present. Otherwise it allows requests without `Origin` and checks any supplied `Origin` against the request URL host and the `Host` header when present. Rejections return 403.
+The built-in CSRF and allowed-host protection of a Pelen Server. When `csrf.allowedHosts` is configured, it validates the request URL authority and `Host` header (ignoring `X-Forwarded-Host`) on every HTTP method including `GET`, `HEAD`, and `OPTIONS`. After that check passes (or when `allowedHosts` is omitted), safe methods pass and unsafe methods first allow exact `csrf.allowedOrigins` matches, then decide by `Sec-Fetch-Site` when present, otherwise allowing requests without `Origin` and checking any supplied `Origin` against the request URL host and `Host` header when present. Rejections return 403; `csrf: false` disables both checks.
 
 _Considered_: CSRF middleware, same-origin check, CORS (CORS is a different, host-owned concern).
 
