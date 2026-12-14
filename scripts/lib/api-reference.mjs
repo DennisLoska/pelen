@@ -490,10 +490,9 @@ function markdownCell(text) {
 }
 
 const CONTAINER_PREFIX = /^[ \t]*(?:(?:>[ \t]*|(?:[-*+]|\d+[.)])[ \t]+(?=\S)))*/;
-const SETEXT_CONTAINER_PREFIX = /^[ \t]*(?:>[ \t]*)*$/;
 
 /**
- * Splits leading indentation and repeated blockquote/list prefixes from a Markdown line so fence tracking and heading
+ * Splits leading indentation and repeated blockquote/list prefixes from a Markdown line so heading and raw HTML
  * escaping can inspect nested content while keeping container prefixes verbatim.
  * @param {string} line
  */
@@ -540,17 +539,12 @@ function findLineSequence(haystack, needle, from) {
 }
 
 /**
- * Lines of a Markdown document, flagged when inside a CommonMark code block (fenced or indented, including blocks
- * nested inside blockquotes or list items).
- * @param {string} markdown
- * @returns {{ line: string, inFence: boolean }[]}
+ * Walks block tokens from `marked.lexer` with exact 0-based `[startLine, endLine]` coordinates in `normalized`
+ * (including blocks nested inside blockquotes and list items).
+ * @param {string} normalized
+ * @param {(token: MarkedToken, startLine: number, endLine: number) => void} visit
  */
-export function markdownLines(markdown) {
-  const normalized = markdown.replace(/\r\n?/g, "\n");
-  const lines = normalized.split("\n");
-  /** @type {boolean[]} */
-  const inFence = new Array(lines.length).fill(false);
-
+function walkMarkdownTokens(normalized, visit) {
   /**
    * Aligns blockquote child tokens against `raw` line-by-line so lazy continuations and blank quote lines never drift.
    * @param {string} raw
@@ -581,12 +575,9 @@ export function markdownLines(markdown) {
    * @param {number} tokenStart
    */
   function walkToken(token, tokenStart) {
-    if (token.type === "code") {
-      const trimmed = token.raw.replace(/\n+$/, "");
-      const end = tokenStart + countNewlines(trimmed);
-      for (let i = tokenStart; i <= end && i < inFence.length; i++) inFence[i] = true;
-      return;
-    }
+    const trimmed = token.raw.replace(/\n+$/, "");
+    const tokenEnd = tokenStart + countNewlines(trimmed);
+    visit(token, tokenStart, tokenEnd);
     if (token.type === "blockquote" && Array.isArray(token.tokens)) {
       walkBlockquote(token.raw, token.tokens, tokenStart);
       return;
@@ -616,6 +607,25 @@ export function markdownLines(markdown) {
   }
 
   walkTokens(marked.lexer(normalized), 0);
+}
+
+/**
+ * Lines of a Markdown document, flagged when inside a CommonMark code block (fenced or indented, including blocks
+ * nested inside blockquotes or list items).
+ * @param {string} markdown
+ * @returns {{ line: string, inFence: boolean }[]}
+ */
+export function markdownLines(markdown) {
+  const normalized = markdown.replace(/\r\n?/g, "\n");
+  const lines = normalized.split("\n");
+  /** @type {boolean[]} */
+  const inFence = new Array(lines.length).fill(false);
+
+  walkMarkdownTokens(normalized, (token, startLine, endLine) => {
+    if (token.type !== "code") return;
+    for (let i = startLine; i <= endLine && i < inFence.length; i++) inFence[i] = true;
+  });
+
   return lines.map((line, index) => ({ line, inFence: inFence[index] ?? false }));
 }
 
@@ -626,46 +636,57 @@ export function markdownLines(markdown) {
 const RAW_HTML_BLOCK_OPENER = /^<(?=(?:script|pre|style|textarea)(?:[\s>]|$)|!--|\?|![A-Za-z]|!\[CDATA\[)/i;
 
 /**
- * Neutralizes a CommonMark type 1-5 raw HTML block opener at line start or after container prefixes so neither the
- * fence lexer nor downstream renderers let an unclosed `<script>`, `<!--`, etc. swallow following blocks. Indented code
- * blocks keep their original line verbatim because `escapeProse` preserves `inFence` lines untouched.
- * @param {string} line
- */
-function escapeRawHtmlBlockOpener(line) {
-  const { prefix, rest } = splitContainerPrefix(line);
-  return RAW_HTML_BLOCK_OPENER.test(rest) ? `${prefix}&lt;${rest.slice(1)}` : line;
-}
-
-/**
- * Doc prose never adds headings to a page or swallows the ones after it: raw HTML block openers are neutralized before
- * lexing so an unclosed `<script>` or `<!--` cannot swallow a subsequent fenced code block, and ATX heading markers,
- * setext underlines, and raw HTML block openers outside fenced/indented code (including inside blockquotes and lists)
- * are escaped so page anchors stay exactly as simulated by the model.
+ * Doc prose never adds headings to a page or swallows the ones after it: we repeatedly lex with `marked.lexer` until a
+ * fixed point, escaping only lexed CommonMark type 1-5 raw HTML block openers and ATX/setext headings (including those
+ * nested in blockquotes or lists) while leaving fenced code, indented code, and inline code spans untouched.
  * @param {string} text
  */
 function escapeProse(text) {
-  const rawLines = text.trim().replace(/\r\n?/g, "\n").split("\n");
-  const lexed = markdownLines(rawLines.map(escapeRawHtmlBlockOpener).join("\n"));
-  return rawLines
-    .map((line, index) => {
-      if (lexed[index]?.inFence) return line;
-      const escapedHtml = escapeRawHtmlBlockOpener(line);
-      if (escapedHtml !== line) return escapedHtml;
-      const { prefix, rest } = splitContainerPrefix(line);
-      if (/^#{1,6}(\s|$)/.test(rest)) return `${prefix}${rest.replace(/#/, "\\#")}`;
-      const previous = rawLines[index - 1];
-      if (
-        SETEXT_CONTAINER_PREFIX.test(prefix) &&
-        /^(=+|-+)\s*$/.test(rest) &&
-        previous !== undefined &&
-        !lexed[index - 1]?.inFence &&
-        splitContainerPrefix(previous).rest.trim() !== ""
-      ) {
-        return `${prefix}${rest.replace(/[=-]/, (ch) => `\\${ch}`)}`;
+  const lines = text.trim().replace(/\r\n?/g, "\n").split("\n");
+  for (let pass = 0; pass <= lines.length; pass += 1) {
+    let changed = false;
+    walkMarkdownTokens(lines.join("\n"), (token, startLine, endLine) => {
+      if (token.type === "html") {
+        const firstTokenLine = token.raw.split("\n", 1)[0]?.trimStart() ?? "";
+        if (!RAW_HTML_BLOCK_OPENER.test(firstTokenLine)) return;
+        const line = lines[startLine];
+        if (line === undefined) return;
+        const { prefix, rest } = splitContainerPrefix(line);
+        if (!RAW_HTML_BLOCK_OPENER.test(rest)) return;
+        const next = `${prefix}&lt;${rest.slice(1)}`;
+        if (next !== line) {
+          lines[startLine] = next;
+          changed = true;
+        }
+        return;
       }
-      return line;
-    })
-    .join("\n");
+      if (token.type === "heading") {
+        if (startLine === endLine) {
+          const line = lines[startLine];
+          if (line === undefined) return;
+          const { prefix, rest } = splitContainerPrefix(line);
+          if (!/^#{1,6}(?:\s|$)/.test(rest)) return;
+          const next = `${prefix}${rest.replace(/#/, "\\#")}`;
+          if (next !== line) {
+            lines[startLine] = next;
+            changed = true;
+          }
+          return;
+        }
+        const line = lines[endLine];
+        if (line === undefined) return;
+        const { prefix, rest } = splitContainerPrefix(line);
+        if (!/^(=+|-+)\s*$/.test(rest)) return;
+        const next = `${prefix}${rest.replace(/[=-]/, (ch) => `\\${ch}`)}`;
+        if (next !== line) {
+          lines[endLine] = next;
+          changed = true;
+        }
+      }
+    });
+    if (!changed) break;
+  }
+  return lines.join("\n");
 }
 
 /**

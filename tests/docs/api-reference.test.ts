@@ -482,4 +482,29 @@ describe("nested headings in doc prose", () => {
     expect(renderedOrderedList).toContain("    \\## Runner");
     expect(collectHeadings(pairBodySlice(renderedOrderedList))).toEqual([]);
   });
+
+  it("preserves 4-space continuation lines inside multiline inline code spans and escapes ATX+setext chains", () => {
+    const inlineCodeSpan = "Use `<head>\n    <script>example()</script></head>` here.";
+    const renderedInline = renderPairSymbol({ body: inlineCodeSpan });
+    expect(renderedInline).toContain(inlineCodeSpan);
+    expect(renderedInline).not.toContain("&lt;script>");
+    expect(collectHeadings(pairBodySlice(renderedInline))).toEqual([]);
+
+    const quotedInlineCodeSpan = "> Use `<head>\n>     <script>example()</script></head>` here.";
+    const renderedQuoted = renderPairSymbol({ body: quotedInlineCodeSpan });
+    expect(renderedQuoted).toContain(quotedInlineCodeSpan);
+    expect(renderedQuoted).not.toContain("&lt;script>");
+    expect(collectHeadings(pairBodySlice(renderedQuoted))).toEqual([]);
+
+    const listInlineCodeSpan = "- Use `<head>\n      <script>example()</script></head>` here.";
+    const renderedList = renderPairSymbol({ body: listInlineCodeSpan });
+    expect(renderedList).toContain(listInlineCodeSpan);
+    expect(renderedList).not.toContain("&lt;script>");
+    expect(collectHeadings(pairBodySlice(renderedList))).toEqual([]);
+
+    const atxAboveBreak = "## Foo\n---";
+    const renderedAtxBreak = renderPairSymbol({ body: atxAboveBreak });
+    expect(renderedAtxBreak).toContain("\\## Foo\n\\---");
+    expect(collectHeadings(pairBodySlice(renderedAtxBreak))).toEqual([]);
+  });
 });
