@@ -215,6 +215,83 @@ describe("Chat Engine multi-step usage accounting", () => {
     });
     expect(done.usage?.estimatedCostUsd).toBe(9.25);
   });
+
+  it("marks usage costIncomplete when a later tool-loop step omits usage", async () => {
+    let call = 0;
+    const engine = createChatEngine({
+      router: fakeRouter,
+      store: memorySessionStore(),
+      tools: [lookupTool],
+      streamAdapter: async () => {
+        call += 1;
+        if (call === 1) {
+          return {
+            text: "",
+            reasoning: "",
+            toolCalls: [{ id: "call-1", name: "lookup", args: { q: "pelen" } }],
+            finish: "tool_calls",
+            route: { provider: "openai", model: "model-a" },
+            usage: {
+              inputTokens: 1_000_000,
+              outputTokens: 1_000_000,
+              totalTokens: 2_000_000,
+              cachedInputTokens: 500_000,
+              estimatedCostUsd: 9.25,
+            },
+          };
+        }
+        return {
+          text: "done",
+          reasoning: "",
+          toolCalls: [],
+          finish: "stop",
+          route: { provider: "openai", model: "model-b" },
+        };
+      },
+    });
+
+    const done = doneOf(await drain(engine.streamTurn(undefined, { message: { content: "hi" } })));
+
+    expect(done.usage).toEqual({
+      inputTokens: 1_000_000,
+      outputTokens: 1_000_000,
+      totalTokens: 2_000_000,
+      cachedInputTokens: 500_000,
+      estimatedCostUsd: 9.25,
+      costIncomplete: true,
+    });
+  });
+
+  it("leaves usage undefined when no tool-loop step reports usage", async () => {
+    let call = 0;
+    const engine = createChatEngine({
+      router: fakeRouter,
+      store: memorySessionStore(),
+      tools: [lookupTool],
+      streamAdapter: async () => {
+        call += 1;
+        if (call === 1) {
+          return {
+            text: "",
+            reasoning: "",
+            toolCalls: [{ id: "call-1", name: "lookup", args: { q: "pelen" } }],
+            finish: "tool_calls",
+            route: { provider: "openai", model: "model-a" },
+          };
+        }
+        return {
+          text: "done",
+          reasoning: "",
+          toolCalls: [],
+          finish: "stop",
+          route: { provider: "openai", model: "model-b" },
+        };
+      },
+    });
+
+    const done = doneOf(await drain(engine.streamTurn(undefined, { message: { content: "hi" } })));
+    expect(done.usage).toBeUndefined();
+  });
 });
 
 describe("Chat Engine usage attribution precedence", () => {

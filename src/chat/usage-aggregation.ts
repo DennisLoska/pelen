@@ -19,6 +19,21 @@ function isNonNegativeFinite(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
+function addFinite(a: number, b: number): number {
+  const sum = a + b;
+  return Number.isFinite(sum) ? sum : Number.MAX_VALUE;
+}
+
+function effectiveTotalTokens(usage: ChatUsage): number | undefined {
+  if (usage.totalTokens !== undefined) {
+    return usage.totalTokens;
+  }
+  if (usage.inputTokens !== undefined || usage.outputTokens !== undefined) {
+    return addFinite(usage.inputTokens ?? 0, usage.outputTokens ?? 0);
+  }
+  return undefined;
+}
+
 function hasPositiveTokens(usage: ChatUsage): boolean {
   return (
     (isNonNegativeFinite(usage.inputTokens) && usage.inputTokens > 0) ||
@@ -52,32 +67,37 @@ export function cloneChatRoute(route: ChatRouteInfo | undefined): ChatRouteInfo 
 
 /**
  * Returns a fresh copy of a {@link ChatUsage} containing only finite non-negative numeric fields
- * and an optional boolean `costIncomplete` flag, or `undefined` when absent.
+ * and an optional boolean `costIncomplete` flag, or `undefined` when absent or empty.
  */
 export function cloneChatUsage(usage: ChatUsage | undefined): ChatUsage | undefined {
   if (usage === undefined) {
     return undefined;
   }
   const copy: ChatUsage = {};
+  let hasField = false;
   for (const key of NUMERIC_USAGE_KEYS) {
     const value = usage[key];
     if (isNonNegativeFinite(value)) {
       copy[key] = value;
+      hasField = true;
     }
   }
   if (typeof usage.costIncomplete === "boolean") {
     copy.costIncomplete = usage.costIncomplete;
+    hasField = true;
   }
-  return copy;
+  return hasField ? copy : undefined;
 }
 
 /**
  * Immutably merges two {@link ChatUsage} records.
  *
- * Sums only finite non-negative reported counts, preserves explicit zeros, never folds
- * `cachedInputTokens` into `totalTokens`, and sets `costIncomplete: true` when either side marks
- * `costIncomplete: true` or mixes priced and unpriced turns that carry tokens. Returns `undefined`
- * when neither input carries any reported usage.
+ * Sums only finite non-negative reported counts (clamping overflowing sums to finite numbers),
+ * preserves explicit zeros, derives each side's `inputTokens + outputTokens` contribution when
+ * summing `totalTokens` across mixed turns, never folds `cachedInputTokens` into `totalTokens`,
+ * and sets `costIncomplete: true` when either side marks `costIncomplete: true` or mixes priced
+ * and unpriced turns that carry tokens. Returns `undefined` when neither input carries any
+ * reported usage.
  */
 export function mergeChatUsage(
   total: ChatUsage | undefined,
@@ -95,14 +115,29 @@ export function mergeChatUsage(
 
   const merged: ChatUsage = {};
   for (const key of NUMERIC_USAGE_KEYS) {
+    if (key === "totalTokens") {
+      continue;
+    }
     const a = left[key];
     const b = right[key];
     if (a !== undefined && b !== undefined) {
-      merged[key] = a + b;
+      merged[key] = addFinite(a, b);
     } else if (a !== undefined) {
       merged[key] = a;
     } else if (b !== undefined) {
       merged[key] = b;
+    }
+  }
+
+  if (left.totalTokens !== undefined || right.totalTokens !== undefined) {
+    const leftTotal = effectiveTotalTokens(left);
+    const rightTotal = effectiveTotalTokens(right);
+    if (leftTotal !== undefined && rightTotal !== undefined) {
+      merged.totalTokens = addFinite(leftTotal, rightTotal);
+    } else if (leftTotal !== undefined) {
+      merged.totalTokens = leftTotal;
+    } else if (rightTotal !== undefined) {
+      merged.totalTokens = rightTotal;
     }
   }
 

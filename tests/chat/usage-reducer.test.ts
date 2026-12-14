@@ -10,6 +10,7 @@ import {
   type ChatUsage,
   type UiMessage,
 } from "../../src/chat/index.js";
+import { cloneChatUsage, mergeChatUsage } from "../../src/chat/usage-aggregation.js";
 
 const ROUTE: ChatRouteInfo = { provider: "anthropic", model: "claude-sonnet-4-5" };
 
@@ -441,5 +442,111 @@ describe("reduceChat session usage", () => {
     expect(state.messages[0]?.usage).toEqual(firstUsage);
     expect(state.messages[0]?.route).toEqual(ROUTE);
     expect(state.sessionUsage?.inputTokens).toBe(100);
+  });
+
+  it("derives effective totalTokens when mixed turns omit totalTokens on one side", () => {
+    let state = reduceChat(initialChatState(), { type: "user_message", id: "u1", content: "one" });
+    state = completeTurn(state, {
+      messageId: "a1",
+      usage: {
+        inputTokens: 100,
+        outputTokens: 20,
+        totalTokens: 120,
+        estimatedCostUsd: 0.25,
+      },
+      route: ROUTE,
+    });
+    state = reduceChat(state, { type: "user_message", id: "u2", content: "two" });
+    state = completeTurn(state, {
+      messageId: "a2",
+      usage: {
+        inputTokens: 200,
+        outputTokens: 50,
+        cachedInputTokens: 30,
+        estimatedCostUsd: 0.5,
+      },
+      route: ROUTE,
+    });
+
+    expect(state.sessionUsage).toEqual({
+      inputTokens: 300,
+      outputTokens: 70,
+      totalTokens: 370,
+      cachedInputTokens: 30,
+      estimatedCostUsd: 0.75,
+    });
+
+    // Reverse order: first turn omits totalTokens, second turn supplies totalTokens.
+    const reverse = mergeChatUsage(
+      { inputTokens: 200, outputTokens: 50, cachedInputTokens: 30 },
+      { inputTokens: 100, outputTokens: 20, totalTokens: 120 },
+    );
+    expect(reverse).toEqual({
+      inputTokens: 300,
+      outputTokens: 70,
+      totalTokens: 370,
+      cachedInputTokens: 30,
+    });
+
+    // Neither side supplies totalTokens: do not fabricate totalTokens.
+    const neither = mergeChatUsage(
+      { inputTokens: 100, outputTokens: 20 },
+      { inputTokens: 200, outputTokens: 50 },
+    );
+    expect(neither).toEqual({
+      inputTokens: 300,
+      outputTokens: 70,
+    });
+    expect(neither?.totalTokens).toBeUndefined();
+  });
+
+  it("clamps overflowing numeric sums to finite values", () => {
+    const huge: ChatUsage = {
+      inputTokens: Number.MAX_VALUE,
+      outputTokens: Number.MAX_VALUE,
+      totalTokens: Number.MAX_VALUE,
+      cachedInputTokens: Number.MAX_VALUE,
+      estimatedCostUsd: Number.MAX_VALUE,
+    };
+
+    const merged = mergeChatUsage(huge, huge);
+    expect(merged).toBeDefined();
+    expect(isChatUsage(merged)).toBe(true);
+    expect(Number.isFinite(merged?.inputTokens)).toBe(true);
+    expect(Number.isFinite(merged?.outputTokens)).toBe(true);
+    expect(Number.isFinite(merged?.totalTokens)).toBe(true);
+    expect(Number.isFinite(merged?.cachedInputTokens)).toBe(true);
+    expect(Number.isFinite(merged?.estimatedCostUsd)).toBe(true);
+
+    // Overflow during derived input + output totalTokens fallback stays finite too.
+    const mixedHuge = mergeChatUsage(
+      { totalTokens: 10 },
+      { inputTokens: Number.MAX_VALUE, outputTokens: Number.MAX_VALUE },
+    );
+    expect(mixedHuge).toBeDefined();
+    expect(isChatUsage(mixedHuge)).toBe(true);
+    expect(Number.isFinite(mixedHuge?.totalTokens)).toBe(true);
+  });
+
+  it("returns undefined from cloneChatUsage when all supplied fields are invalid or empty", () => {
+    expect(cloneChatUsage({})).toBeUndefined();
+    expect(
+      cloneChatUsage({
+        inputTokens: -1,
+        outputTokens: Number.NaN,
+        totalTokens: Number.POSITIVE_INFINITY,
+        cachedInputTokens: -5,
+        estimatedCostUsd: Number.NEGATIVE_INFINITY,
+      }),
+    ).toBeUndefined();
+
+    let state = reduceChat(initialChatState(), { type: "user_message", id: "u1", content: "hi" });
+    state = completeTurn(state, {
+      messageId: "a1",
+      usage: { inputTokens: -1, outputTokens: Number.NaN },
+    });
+    expect("usage" in lastAssistant(state)).toBe(false);
+    expect(state.usage).toBeUndefined();
+    expect(state.sessionUsage).toBeUndefined();
   });
 });

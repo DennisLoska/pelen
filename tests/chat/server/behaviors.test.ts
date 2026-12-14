@@ -175,7 +175,7 @@ describe("runToolLoop edge cases", () => {
     const tool: ChatTool<undefined> = { name: "x", description: "", parameters: {}, execute: () => ({ big: 1n }), summarize: () => { throw new Error("nope"); } };
     const s = base(adapter, { tools: [tool], system: "s", route: { provider: "b", model: "2" } });
     const result = await s.run();
-    expect(result).toMatchObject({ finishReason: "length", route: { provider: "b", model: "2" }, usage: { inputTokens: 3, outputTokens: 3, totalTokens: 2 } });
+    expect(result).toMatchObject({ finishReason: "length", route: { provider: "b", model: "2" }, usage: { inputTokens: 3, outputTokens: 3, totalTokens: 7 } });
     expect(s.events.map((e) => e.type)).toEqual(["delta", "reasoning", "tool_call", "tool_result", "delta"]);
     expect(s.events[3]).toMatchObject({ ok: true, summary: "[unserializable result]" });
     expect(result.produced[0]).toMatchObject({ reasoning: "rr", toolCalls: [{ id: "x" }] });

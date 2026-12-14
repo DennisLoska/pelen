@@ -264,6 +264,7 @@ export async function runToolLoopInternal<Ctx>(
   const pendingMedia: MediaPart[] = [];
   let pendingAssistantId = o.assistantMessageId;
   let usage: ChatUsage | undefined;
+  let hadUnreportedStep = false;
   let route: ChatRouteInfo | undefined;
   let rounds = 0;
 
@@ -335,13 +336,17 @@ export async function runToolLoopInternal<Ctx>(
     }
   };
 
-  const result = (finishReason: ChatFinishReason, blocked?: boolean): ToolLoopResult => ({
-    produced,
-    finishReason,
-    ...(route !== undefined ? { route } : {}),
-    ...(usage !== undefined ? { usage } : {}),
-    ...(blocked === true ? { blocked: true } : {}),
-  });
+  const result = (finishReason: ChatFinishReason, blocked?: boolean): ToolLoopResult => {
+    const finalUsage =
+      usage !== undefined && hadUnreportedStep ? { ...usage, costIncomplete: true } : usage;
+    return {
+      produced,
+      finishReason,
+      ...(route !== undefined ? { route } : {}),
+      ...(finalUsage !== undefined ? { usage: finalUsage } : {}),
+      ...(blocked === true ? { blocked: true } : {}),
+    };
+  };
 
   try {
     while (true) {
@@ -406,7 +411,12 @@ export async function runToolLoopInternal<Ctx>(
       }
       flush();
 
-      usage = addUsage(usage, turn.usage);
+      const stepUsage = addUsage(undefined, turn.usage);
+      if (stepUsage === undefined) {
+        hadUnreportedStep = true;
+      } else {
+        usage = addUsage(usage, stepUsage);
+      }
       if (turn.route !== undefined) {
         route = { provider: turn.route.provider, model: turn.route.model };
       }
