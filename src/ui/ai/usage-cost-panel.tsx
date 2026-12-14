@@ -16,7 +16,6 @@ import {
   Card,
   CardContent,
   CardDescription,
-  CardFooter,
   CardHeader,
   CardTitle,
 } from "../primitives/card.js";
@@ -545,41 +544,11 @@ export function UsageCostPanel(props: UsageCostPanelProps): JSX.Element {
                         )}
                       </Show>
                     </CardContent>
-                    <CardFooter class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
-                      <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-                        <span>Estimated using configured rates</span>
-                        <span>
-                          Updated{" "}
-                          <time datetime={formatUpdatedIso(snap().generatedAt)}>
-                            {formatUpdatedTime(snap().generatedAt)}
-                          </time>
-                        </span>
-                      </div>
-                      <Show when={unpriced() > 0 || unreported() > 0 || snap().truncated}>
-                        <div class="flex flex-wrap items-center gap-1.5">
-                          <Show when={unpriced() > 0}>
-                            <Badge variant="warning">
-                              Incomplete pricing: {formatTokenCount(unpriced(), { compact: false })}{" "}
-                              unpriced
-                            </Badge>
-                          </Show>
-                          <Show when={unreported() > 0}>
-                            <Badge variant="secondary">
-                              {formatTokenCount(unreported(), { compact: false })} unreported token
-                              counts
-                            </Badge>
-                          </Show>
-                          <Show when={snap().truncated}>
-                            <Badge variant="warning">History truncated</Badge>
-                          </Show>
-                        </div>
-                      </Show>
-                    </CardFooter>
                   </Card>
                 </Show>
 
-                <Show when={snap().totals.requests === 0}>
-                  <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
+                  <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span>Estimated using configured rates</span>
                     <span>
                       Updated{" "}
@@ -588,7 +557,26 @@ export function UsageCostPanel(props: UsageCostPanelProps): JSX.Element {
                       </time>
                     </span>
                   </div>
-                </Show>
+                  <Show when={unpriced() > 0 || unreported() > 0 || snap().truncated}>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <Show when={unpriced() > 0}>
+                        <Badge variant="warning">
+                          Incomplete pricing: {formatTokenCount(unpriced(), { compact: false })}{" "}
+                          unpriced
+                        </Badge>
+                      </Show>
+                      <Show when={unreported() > 0}>
+                        <Badge variant="secondary">
+                          {formatTokenCount(unreported(), { compact: false })} unreported token
+                          counts
+                        </Badge>
+                      </Show>
+                      <Show when={snap().truncated}>
+                        <Badge variant="warning">History truncated</Badge>
+                      </Show>
+                    </div>
+                  </Show>
+                </div>
               </div>
             );
           }}

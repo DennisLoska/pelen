@@ -24,13 +24,23 @@ export type UsageScope = "chat" | "eval" | (string & {});
 
 /**
  * Metadata attached to a Router request and recorded alongside its usage entry.
+ *
+ * @remarks
+ * Never store secrets, credentials, or raw prompt text in `scope`, `sessionId`, or `tags`:
+ * attribution metadata is persisted in Usage Ledgers and may be returned in usage queries and
+ * snapshots.
+ *
+ * Values are trimmed during normalization and bounded: `scope` and tag keys must be at most
+ * 64 characters, `sessionId` and tag values must be at most 256 characters, and at most 16 tags
+ * are retained (forbidden keys `__proto__`, `constructor`, and `prototype` are ignored). Empty
+ * or overlong values are dropped rather than truncated to avoid cross-principal collisions.
  */
 export interface UsageAttribution {
-  /** High-level Usage Scope (for example `"chat"` or `"eval"`). */
+  /** High-level Usage Scope (for example `"chat"` or `"eval"`); trimmed, max 64 characters, dropped if overlong. */
   readonly scope?: UsageScope;
-  /** Session identifier associated with the request. */
+  /** Session identifier associated with the request; trimmed, max 256 characters, dropped if overlong. */
   readonly sessionId?: string;
-  /** Additional string key-value tags recorded with the request. */
+  /** Additional string key-value tags recorded with the request (at most 16 entries; keys max 64 chars, values max 256 chars, overlong entries dropped). */
   readonly tags?: Readonly<Record<string, string>>;
 }
 

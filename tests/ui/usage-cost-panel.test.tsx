@@ -105,6 +105,28 @@ describe("UsageCostPanel states", () => {
     expect(container.textContent).not.toContain("Across retained usage");
   });
 
+  it("discloses retention truncation on an empty snapshot with zero requests", async () => {
+    const emptyTruncated: UsageSnapshot = {
+      generatedAt: NOW,
+      query: {},
+      truncated: true,
+      totals: {
+        requests: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        totalTokens: 0,
+        estimatedCostUsd: 0,
+      },
+    };
+    const { client } = clientReturning(emptyTruncated);
+    const { container } = render(() => <UsageCostPanel client={client} />);
+
+    await waitFor(() => expect(container.textContent).toMatch(/no (usage|requests|activity)/i));
+    expect(container.textContent).toContain("History truncated");
+    expect(container.textContent).toContain("Estimated using configured rates");
+    expect(container.textContent).toMatch(/updated/i);
+  });
+
   it("renders KPIs, breakdowns and footer metadata for a complete report", async () => {
     const { container } = await renderComplete();
 
