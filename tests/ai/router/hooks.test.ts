@@ -45,11 +45,11 @@ function failingStore(): CooldownStore {
   };
 }
 
-function storeReturning(value: unknown): CooldownStore {
+function storeReturning(value: unknown, listed: readonly unknown[] = []): CooldownStore {
   return {
     get: async () => value as never,
     set: async () => undefined,
-    list: async () => [] as never,
+    list: async () => listed as never,
   };
 }
 
@@ -331,6 +331,8 @@ describe("router hooks", () => {
 });
 
 describe("router cooldown store resilience", () => {
+  const futureUntil = (): number => Date.now() + 60_000;
+
   it.each<[string, unknown]>([
     ["null", null],
     ["false", false],
@@ -338,15 +340,44 @@ describe("router cooldown store resilience", () => {
     ["string", "bad"],
     ["empty object", {}],
     ["bad key", { key: 12 }],
+    ["empty key", { key: "", provider: "primary", until: futureUntil(), reason: "rate_limited" }],
     [
       "wrong key",
-      { key: "other", provider: "primary", until: Date.now() + 60_000, reason: "rate_limited" },
+      { key: "other", provider: "primary", until: futureUntil(), reason: "rate_limited" },
+    ],
+    ["missing provider and reason", { key: "primary", until: futureUntil() }],
+    ["missing provider", { key: "primary", until: futureUntil(), reason: "rate_limited" }],
+    [
+      "empty provider",
+      { key: "primary", provider: "", until: futureUntil(), reason: "rate_limited" },
     ],
     [
-      "non-finite until",
+      "non-string provider",
+      { key: "primary", provider: 123, until: futureUntil(), reason: "rate_limited" },
+    ],
+    ["missing reason", { key: "primary", provider: "primary", until: futureUntil() }],
+    [
+      "invalid reason",
+      { key: "primary", provider: "primary", until: futureUntil(), reason: "auth" },
+    ],
+    [
+      "non-finite until (NaN)",
       { key: "primary", provider: "primary", until: Number.NaN, reason: "rate_limited" },
     ],
-  ])("ignores a malformed external Cooldown entry (%s)", async (_label, value) => {
+    [
+      "non-finite until (Infinity)",
+      {
+        key: "primary",
+        provider: "primary",
+        until: Number.POSITIVE_INFINITY,
+        reason: "rate_limited",
+      },
+    ],
+    [
+      "non-numeric until",
+      { key: "primary", provider: "primary", until: "9999999999999", reason: "rate_limited" },
+    ],
+  ])("ignores a malformed external Cooldown entry in get() (%s)", async (_label, value) => {
     const primary = fakeTransport({ completions: [{ text: "ok" }] });
     const recorded = recordHooks();
     const router = createRouter({
@@ -358,7 +389,62 @@ describe("router cooldown store resilience", () => {
     const completion = await router.complete(REQUEST);
 
     expect(completion.text).toBe("ok");
+    expect(primary.completionRequests).toHaveLength(1);
+    expect(recorded.events).not.toContainEqual(expect.objectContaining({ type: "route-skipped" }));
     expect(recorded.events).toContainEqual({ type: "cooldown-store-error", operation: "get" });
+  });
+
+  it.each<[string, unknown]>([
+    ["missing provider and reason", { key: "primary", until: futureUntil() }],
+    ["missing provider", { key: "primary", until: futureUntil(), reason: "rate_limited" }],
+    [
+      "empty provider",
+      { key: "primary", provider: "", until: futureUntil(), reason: "rate_limited" },
+    ],
+    [
+      "non-string provider",
+      { key: "primary", provider: 123, until: futureUntil(), reason: "rate_limited" },
+    ],
+    ["missing reason", { key: "primary", provider: "primary", until: futureUntil() }],
+    [
+      "invalid reason",
+      { key: "primary", provider: "primary", until: futureUntil(), reason: "auth" },
+    ],
+    [
+      "non-finite until (NaN)",
+      { key: "primary", provider: "primary", until: Number.NaN, reason: "rate_limited" },
+    ],
+    [
+      "non-finite until (Infinity)",
+      {
+        key: "primary",
+        provider: "primary",
+        until: Number.POSITIVE_INFINITY,
+        reason: "rate_limited",
+      },
+    ],
+    ["empty key", { key: "", provider: "primary", until: futureUntil(), reason: "rate_limited" }],
+  ])("rejects a malformed external Cooldown entry in list() (%s)", async (_label, value) => {
+    const valid = {
+      key: "secondary",
+      provider: "secondary",
+      until: Date.now() + 60_000,
+      reason: "timeout" as const,
+    };
+    const recorded = recordHooks();
+    const router = createRouter({
+      providers: [
+        providerFor("primary", fakeTransport({})),
+        providerFor("secondary", fakeTransport({})),
+      ],
+      cooldowns: storeReturning(undefined, [value, valid]),
+      hooks: recorded.hooks,
+    });
+
+    const status = await router.status();
+
+    expect(status.providers.flatMap((entry) => entry.cooldowns)).toEqual([valid]);
+    expect(recorded.events).toContainEqual({ type: "cooldown-store-error", operation: "list" });
   });
 
   it("preserves a valid local cooldown when the external store returns null", async () => {

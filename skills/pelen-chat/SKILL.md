@@ -77,7 +77,7 @@ Mount `server.fetch` at `/api` (prefix intact); Base Path matches segments after
 
 ### Origin Guard
 
-With `csrf.allowedHosts`, Origin Guard checks `req.url` and `Host` (ignoring `X-Forwarded-Host`) on every method (including `GET`, `HEAD`, `OPTIONS`): host-only matches any port, `host:port` matches effective HTTP `80`/HTTPS `443`, hostnames are case-insensitive, IPv6 is bracketed, `[]` rejects all, and invalid config/entries/wildcards/schemes throw `TypeError`. Afterward, safe methods pass and unsafe methods enforce exact `csrf.allowedOrigins`, `Sec-Fetch-Site` (`same-origin`/`none`), or matching `Origin` + URL/`Host` (403). Handle CORS/preflights in the host; `csrf: false` disables both checks (token-only APIs).
+With `csrf.allowedHosts`, Origin Guard checks `req.url` and `Host` (ignoring `X-Forwarded-Host`) on all methods (`GET`/`HEAD`/`OPTIONS` too): host-only matches any port, `host:port` matches HTTP `80`/HTTPS `443`, case-insensitive hosts, bracketed IPv6, `[]` rejects all, invalid config/entries/wildcards/schemes throw `TypeError`; proxies must validate or preserve original `Host`. Then safe methods pass; unsafe methods check exact `csrf.allowedOrigins`, `Sec-Fetch-Site` (`same-origin`/`none`), or `Origin` + URL/`Host` (403). Host owns CORS/preflights; `csrf: false` disables both checks (token-only APIs).
 
 ### Advanced: low-level handlers
 

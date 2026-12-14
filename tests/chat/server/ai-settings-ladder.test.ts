@@ -964,4 +964,142 @@ describe("AI Settings request cancellation", () => {
     expect(await response.text()).not.toContain("store write aborted");
     expect(onError).not.toHaveBeenCalled();
   });
+
+  function realModelsHandlers(
+    fetchImpl: typeof fetch,
+    onError: ReturnType<typeof vi.fn>,
+  ) {
+    const router = pelen()
+      .use(
+        anthropic({
+          apiKey: "test-key",
+          defaultModel: "claude-sonnet-5-5",
+          timeoutMs: 200,
+          fetch: fetchImpl,
+        }),
+      )
+      .build();
+    const service = createAiSettingsService<UserCtx>({
+      router,
+      ladderStore: createTestLadderStore(),
+      now: fixedNow,
+    });
+    return createAiSettingsLadderHandlers({
+      service,
+      authorize: () => alice,
+      onError,
+    });
+  }
+
+  it("returns 499 when the client disconnects during real GET model discovery", async () => {
+    const controller = new AbortController();
+    const onError = vi.fn();
+    let releaseFetch!: () => void;
+    const fetchGate = new Promise<void>((resolve) => {
+      releaseFetch = resolve;
+    });
+
+    const { models } = realModelsHandlers(async () => {
+      controller.abort();
+      await fetchGate;
+      return new Response(JSON.stringify({ data: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }, onError);
+
+    try {
+      const response = await models(
+        new Request("http://local/api/ai/settings/ladder/models?provider=anthropic", {
+          method: "GET",
+          signal: controller.signal,
+        }),
+      );
+
+      expect(response.status).toBe(499);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(await response.json()).toEqual({
+        error: { code: "bad_request", message: "Request cancelled.", retryable: false },
+      });
+      expect(onError).not.toHaveBeenCalled();
+    } finally {
+      releaseFetch();
+    }
+  });
+
+  it("returns 499 when the client disconnects during real POST model discovery", async () => {
+    const controller = new AbortController();
+    const onError = vi.fn();
+    let releaseFetch!: () => void;
+    const fetchGate = new Promise<void>((resolve) => {
+      releaseFetch = resolve;
+    });
+
+    const { models } = realModelsHandlers(async () => {
+      controller.abort();
+      await fetchGate;
+      return new Response(JSON.stringify({ data: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }, onError);
+
+    try {
+      const response = await models(
+        new Request("http://local/api/ai/settings/ladder/models", {
+          method: "POST",
+          signal: controller.signal,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ provider: "anthropic" }),
+        }),
+      );
+
+      expect(response.status).toBe(499);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(await response.json()).toEqual({
+        error: { code: "bad_request", message: "Request cancelled.", retryable: false },
+      });
+      expect(onError).not.toHaveBeenCalled();
+    } finally {
+      releaseFetch();
+    }
+  });
+
+  it("returns normal discovery fallback on 200 when an internal provider abort happens on an active request", async () => {
+    const onError = vi.fn();
+    const { models } = realModelsHandlers(async () => {
+      throw new DOMException("upstream provider abort", "AbortError");
+    }, onError);
+
+    const getRes = await models(
+      new Request("http://local/api/ai/settings/ladder/models?provider=anthropic", {
+        method: "GET",
+        signal: new AbortController().signal,
+      }),
+    );
+
+    expect(getRes.status).toBe(200);
+    expect(getRes.headers.get("cache-control")).toBe("no-store");
+    const getBody = await getRes.json() as { provider: string; issues: string[]; checkedAt: string | null };
+    expect(getBody.provider).toBe("anthropic");
+    expect(getBody.issues).toEqual(["timeout"]);
+    expect(getBody.checkedAt).toBeNull();
+
+    const postRes = await models(
+      new Request("http://local/api/ai/settings/ladder/models", {
+        method: "POST",
+        signal: new AbortController().signal,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider: "anthropic" }),
+      }),
+    );
+
+    expect(postRes.status).toBe(200);
+    expect(postRes.headers.get("cache-control")).toBe("no-store");
+    const postBody = await postRes.json() as { provider: string; issues: string[]; checkedAt: string | null };
+    expect(postBody.provider).toBe("anthropic");
+    expect(postBody.issues).toEqual(["timeout"]);
+    expect(postBody.checkedAt).toBeNull();
+    expect(onError).not.toHaveBeenCalled();
+  });
 });

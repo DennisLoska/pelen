@@ -321,6 +321,7 @@ export function createAiSettingsHandler<Ctx = undefined>(
     if (req.method !== "PUT") {
       try {
         const snapshot = req.method === "GET" ? await service.get(ctx) : await service.resetOverride(ctx);
+        if (req.signal.aborted) return cancelledResponse();
         return jsonResponse(200, snapshot);
       } catch (error) {
         if (serviceBacked || requestCancelled(req, error)) throw error;
@@ -332,7 +333,9 @@ export function createAiSettingsHandler<Ctx = undefined>(
     const body = await readJsonBody(req, maxBytes, report);
     if (body instanceof Response) return body;
     if (req.signal.aborted) return cancelledResponse();
-    return jsonResponse(200, await service.setOverride(ctx, body as AiModelOverride));
+    const snapshot = await service.setOverride(ctx, body as AiModelOverride);
+    if (req.signal.aborted) return cancelledResponse();
+    return jsonResponse(200, snapshot);
   });
 }
 
@@ -373,7 +376,9 @@ export function createAiSettingsLadderHandlers<Ctx = undefined>(
       const input = parseLadderWrite(body);
       if (input === null) return invalidRequest();
 
-      return jsonResponse(200, await ladder.save(ctx, input, req.signal));
+      const snapshot = await ladder.save(ctx, input, req.signal);
+      if (req.signal.aborted) return cancelledResponse();
+      return jsonResponse(200, snapshot);
     }),
 
     models: settingsHandler(opts, ["GET", "POST"], async (req, ctx, report) => {
@@ -384,17 +389,21 @@ export function createAiSettingsLadderHandlers<Ctx = undefined>(
         const providers = new URL(req.url).searchParams.getAll("provider");
         const provider = providers[0];
         if (providers.length !== 1 || !isLadderId(provider)) return invalidRequest();
-        return jsonResponse(200, await ladder.models(ctx, provider, { signal: req.signal }));
+        const result = await ladder.models(ctx, provider, { signal: req.signal });
+        if (req.signal.aborted) return cancelledResponse();
+        return jsonResponse(200, result);
       }
 
       const body = await readJsonBody(req, maxBytes, report);
       if (body instanceof Response) return body;
       if (req.signal.aborted) return cancelledResponse();
       if (!hasOnlyFields(body, "provider") || !isLadderId(body.provider)) return invalidRequest();
-      return jsonResponse(200, await ladder.models(ctx, body.provider, {
+      const result = await ladder.models(ctx, body.provider, {
         refresh: true,
         signal: req.signal,
-      }));
+      });
+      if (req.signal.aborted) return cancelledResponse();
+      return jsonResponse(200, result);
     }),
   };
 }

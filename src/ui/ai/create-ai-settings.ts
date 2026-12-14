@@ -189,6 +189,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
   let snapshotVersion = 0;
   let activeGetController: AbortController | undefined;
   let activeMutationController: AbortController | undefined;
+  let activeMutationSupersededRevisions: Set<string> | undefined;
   const ladderRequests = new Set<AbortController>();
   const ladderResults = new WeakSet<AiSettingsSnapshot>();
 
@@ -226,10 +227,23 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
     const ladder = [...ladderRequests];
     activeGetController = undefined;
     activeMutationController = undefined;
+    activeMutationSupersededRevisions = undefined;
     ladderRequests.clear();
     get?.abort();
     mutation?.abort();
     for (const request of ladder) request.abort();
+  };
+
+  const recordSupersededLadderRevision = (
+    expectedRevision: string,
+    committed: AiSettingsSnapshot,
+  ): void => {
+    if (
+      committed.ladderSettings !== undefined &&
+      committed.ladderSettings.revision !== expectedRevision
+    ) {
+      activeMutationSupersededRevisions?.add(expectedRevision);
+    }
   };
 
   const syncTarget = (): typeof activeTarget => {
@@ -492,6 +506,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
           const result = { ...data };
           ladderResults.add(result);
           detach();
+          recordSupersededLadderRevision(input.expectedRevision, result);
           commitWrite(result, myWriteSeq);
           return result;
         }
@@ -529,6 +544,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
             const result = { ...reconciled };
             ladderResults.add(result);
             detach();
+            recordSupersededLadderRevision(input.expectedRevision, result);
             commitReconciled(result);
             return result;
           }
@@ -627,7 +643,9 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
       return false;
     }
     const controller = new AbortController();
+    const supersededLadderRevisions = new Set<string>();
     activeMutationController = controller;
+    activeMutationSupersededRevisions = supersededLadderRevisions;
     const myWriteSeq = ++writeSeq;
     abortGet();
     setLoading(false);
@@ -638,6 +656,11 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
       syncTarget();
       return activeMutationController === controller && myWriteSeq > committedWriteSeq;
     };
+
+    const isStaleLadderRevision = (candidate: AiSettingsSnapshot): boolean =>
+      candidate.ladderSettings !== undefined &&
+      supersededLadderRevisions.has(candidate.ladderSettings.revision) &&
+      snapshot()?.ladderSettings?.revision !== candidate.ladderSettings.revision;
 
     try {
       let data: unknown;
@@ -685,7 +708,25 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
         setFailure("mutate");
         return false;
       }
-      commitWrite(data, myWriteSeq);
+      let resolved: AiSettingsSnapshot = data;
+      if (isStaleLadderRevision(resolved)) {
+        for (;;) {
+          const supersededCount = supersededLadderRevisions.size;
+          const reconciled = await readSettingsSnapshot(target, controller.signal);
+          if (!isCurrentMutation()) {
+            return false;
+          }
+          if (reconciled.ladderSettings !== undefined && !isStaleLadderRevision(reconciled)) {
+            resolved = reconciled;
+            break;
+          }
+          if (supersededCount === supersededLadderRevisions.size) {
+            setFailure("mutate");
+            return false;
+          }
+        }
+      }
+      commitWrite(resolved, myWriteSeq);
       return true;
     } catch {
       if (!isCurrentMutation()) {
@@ -696,6 +737,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
     } finally {
       if (activeMutationController === controller) {
         activeMutationController = undefined;
+        activeMutationSupersededRevisions = undefined;
         setSaving(false);
       }
     }

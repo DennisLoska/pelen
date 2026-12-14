@@ -62,7 +62,7 @@ function notify<T>(
   }
 }
 
-function cooldownReason(code: ErrorCode): code is Cooldown["reason"] {
+function cooldownReason(code: unknown): code is Cooldown["reason"] {
   return code === "rate_limited" || code === "provider_unavailable" || code === "timeout";
 }
 
@@ -76,7 +76,17 @@ function longer(a: Cooldown | undefined, b: Cooldown | undefined, now: number): 
 }
 
 function wellFormed(entry: unknown): entry is Cooldown {
-  return typeof entry === "object" && entry !== null && typeof (entry as { key?: unknown }).key === "string";
+  if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return false;
+  const candidate = entry as Record<string, unknown>;
+  return (
+    typeof candidate.key === "string" &&
+    candidate.key.length > 0 &&
+    typeof candidate.provider === "string" &&
+    candidate.provider.length > 0 &&
+    typeof candidate.until === "number" &&
+    Number.isFinite(candidate.until) &&
+    cooldownReason(candidate.reason)
+  );
 }
 
 function protectedStore(external: CooldownStore, emit: (event: RouterEvent) => void, clock: Clock): CooldownStore {
@@ -87,11 +97,7 @@ function protectedStore(external: CooldownStore, emit: (event: RouterEvent) => v
       try {
         const candidate: unknown = await external.get(key);
         if (candidate !== undefined) {
-          if (
-            wellFormed(candidate) &&
-            candidate.key === key &&
-            Number.isFinite(candidate.until)
-          ) {
+          if (wellFormed(candidate) && candidate.key === key) {
             stored = candidate;
           } else {
             emit({ type: "cooldown-store-error", operation: "get" });

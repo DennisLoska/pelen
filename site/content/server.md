@@ -131,7 +131,7 @@ After the authority check passes (or when `allowedHosts` is omitted), safe metho
 3. With neither header the request passes, allowing non-browser clients.
 4. Otherwise, `Origin` must be a valid HTTP(S) origin whose host and port match the request URL and the `Host` header when present. This comparison ignores the scheme for TLS-terminating proxies. Malformed or `null` origins fail.
 
-Rejections return 403. If a proxy rewrites `Host`, list the trusted browser origin in `csrf.allowedOrigins` and the backend authority in `csrf.allowedHosts` if needed:
+Rejections return 403. If a proxy rewrites `Host`, list the trusted browser origin in `csrf.allowedOrigins`. Allowlisting a rewritten backend authority in `csrf.allowedHosts` cannot protect against DNS rebinding if the proxy accepts arbitrary incoming `Host` headers: configure a trusted proxy or adapter to validate the original incoming authority before rewriting `Host`, or preserve the original `Host` for the guard:
 
 ```ts
 import { createPelenServer } from "@pelen/kit/server";
