@@ -664,6 +664,101 @@ describe("G6 client exposure", () => {
       "site/vite.config.ts",
       'const __PELEN_VERSION__ = JSON.stringify("0.3.0");\nconst ANTHROPIC_API_KEY = JSON.stringify("x");\nexport default { define: { __PELEN_VERSION__, ANTHROPIC_API_KEY } };\n',
     ],
+    // Regex character classes before define must never corrupt block brace matching.
+    [
+      "site/vite.config.ts",
+      'if (u) /[/*]/.test(u);\nexport default { define: { __A__: "}", __V__: JSON.stringify(process.env.MY_KEY) } };\n/* trailing */\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'if (u) /[//]/.test(u); export default { define: { __A__: "}", __V__: JSON.stringify(process.env.MY_KEY) } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'const re = /[/*]/;\nexport default { define: { /* } */ __A__: "}", __V__: JSON.stringify(process.env.MY_KEY) } };\n/* trailing */\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'foo(u) /[/*]/.test(u);\nexport default { define: { __A__: "}", __V__: JSON.stringify(process.env.MY_KEY) } };\n/* trailing */\n',
+    ],
+    // Computed getters, setters, async and generator methods must fail closed as dynamic entries.
+    [
+      "site/vite.config.ts",
+      'export default { define: { get [name]() { return "1"; } } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { define: { __OK__: "1", get ["__OPENAI_API_" + "KEY__"]() { return "1"; } } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { define: { set [name](v) {} } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { define: { async [k]() { return "1"; } } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { define: { *[k]() { yield "1"; } } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { define: { __OK__: "1", async /* c */ * /* c */ [k]() { yield "1"; } } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { define: { get /* c */ [name]() { return "1"; } } };\n',
+    ],
+    // Logical assignment operators on config.define / config.envPrefix must be flagged.
+    [
+      "demo/vite.config.ts",
+      'const config = {}; config.define ??= { __X__: "1" }; export default config;\n',
+    ],
+    [
+      "demo/vite.config.ts",
+      'const config = {}; config.define ||= { __X__: "1" }; export default config;\n',
+    ],
+    [
+      "demo/vite.config.ts",
+      'const config = {}; config.define &&= { __X__: "1" }; export default config;\n',
+    ],
+    [
+      "demo/vite.config.ts",
+      'const config = {}; config.envPrefix ??= "PUBLIC_"; export default config;\n',
+    ],
+    [
+      "demo/vite.config.ts",
+      'const config = {}; config.envPrefix ||= "PUBLIC_"; export default config;\n',
+    ],
+    [
+      "demo/vite.config.ts",
+      'const config = {}; config.envPrefix &&= "PUBLIC_"; export default config;\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'const config = {}; config.define ??= { __X__: "1" }; export default config;\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'const config = {}; config.define ||= { __X__: "1" }; export default config;\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'const config = {}; config.define &&= { __X__: "1" }; export default config;\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'const config = {}; config.envPrefix ??= "PUBLIC_"; export default config;\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'const config = {}; config.envPrefix ||= "PUBLIC_"; export default config;\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'const config = {}; config.envPrefix &&= "PUBLIC_"; export default config;\n',
+    ],
   ])("flags %s", (file, content) => {
     const root = makeTree({ [file]: content });
     expect(guardrails.checkClientExposure(root, [file])).toEqual([
@@ -752,6 +847,27 @@ describe("G6 client exposure", () => {
     const root = makeTree({
       "site/vite.config.ts":
         'const __PELEN_VERSION__ = JSON.stringify("0.3.0");\nexport default { define: { __PELEN_VERSION__ } };\n',
+    });
+    expect(guardrails.checkClientExposure(root, ["site/vite.config.ts"])).toEqual([]);
+  });
+
+  it("allows static modifier-named properties with array values and regex character classes before safe define", () => {
+    const root = makeTree({
+      "site/vite.config.ts": [
+        "if (u) /[/*]/.test(u);",
+        "const slash = /[//]/.test(u);",
+        "export default {",
+        "  define: {",
+        '    __PELEN_BRACE__: "}",',
+        "    get: [1, 2],",
+        "    set: [3, 4],",
+        "    async: [5, 6],",
+        "    getValue: [7, 8],",
+        "  },",
+        "};",
+        "/* trailing */",
+        "",
+      ].join("\n"),
     });
     expect(guardrails.checkClientExposure(root, ["site/vite.config.ts"])).toEqual([]);
   });

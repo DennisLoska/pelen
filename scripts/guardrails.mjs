@@ -217,14 +217,14 @@ const QUOTE = String.raw`["'\x60]`;
 const configProp = (name) => new RegExp(
   String.raw`(?<![A-Za-z0-9_$"'])(?:(["'])${name}\1|${name})${GAP}:` +
   String.raw`|[{,]${GAP}${name}${GAP}[,}]|\[${GAP}${QUOTE}${name}${QUOTE}${GAP}\]` +
-  String.raw`|\.${GAP}${name}${GAP}=(?!=)`,
+  String.raw`|\.${GAP}${name}${GAP}(?:\?\?|\|\||&&)?=(?!=)`,
 );
 const ENV_PREFIX_PROP = configProp("envPrefix");
 const DEFINE_PROP = configProp("define");
 const DEFINE_KEY = new RegExp(String.raw`(?<![A-Za-z0-9_$"'])(?:(["'])define\1|define)${GAP}:${GAP}`, "g");
 const DEFINE_INDIRECT = new RegExp(
   String.raw`[{,]${GAP}define${GAP}[,}]|\[${GAP}${QUOTE}define${QUOTE}${GAP}\]` +
-  String.raw`|\.${GAP}define${GAP}=(?!=)`,
+  String.raw`|\.${GAP}define${GAP}(?:\?\?|\|\||&&)?=(?!=)`,
 );
 const DQ_STRING = String.raw`"((?:\\.|[^"\\\r\n])*)"`;
 const SQ_STRING = String.raw`'((?:\\.|[^'\\\r\n])*)'`;
@@ -265,12 +265,14 @@ function hasUnsafeEnvRead(block) {
 }
 
 const blank = (text) => text.replace(/[^\r\n]/g, " ");
-const BLOCK_COMMENT = /\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
 const LEX_COMMENT = /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/y;
 const LEX_STRING = /"(?:\\[\s\S]|[^"\\\n])*"?|'(?:\\[\s\S]|[^'\\\n])*'?/y;
 const LEX_REGEX = /\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\/[\w$]*/y;
 const LEX_WORD = /[\w$]+/y;
 const REGEX_PREFIX_WORD = /^(?:return|typeof|instanceof|in|of|new|delete|void|throw|case|do|else|yield|await)$/;
+const CONTROL_PAREN_WORD = /^(?:if|while|for|with)$/;
+const ENTRY_SKIP = /(?:\s|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$))+/y;
+const ENTRY_MODIFIER = /(?:(?:get|set|async)(?![\w$])|\*)/y;
 
 function templateEnd(source, index) {
   for (index++; index < source.length; index++) {
@@ -281,13 +283,16 @@ function templateEnd(source, index) {
   return source.length;
 }
 
-// Small JavaScript lexer. It tells regex literals such as /\/*$/ and /^https?:\/\// from comments.
+// Small JavaScript lexer. It tells regex literals such as /\/*$/, /[/*]/ and /^https?:\/\// from comments.
 // A nested run lexes one template interpolation and stops after its closing brace.
 function lexJs(source, start = 0, nested = false) {
   const tokens = [];
   let index = start;
   let depth = 0;
   let regexAllowed = true;
+  let prevCode = "";
+  let controlParen = false;
+  const parenRegex = [];
   const match = (pattern) => {
     pattern.lastIndex = index;
     return pattern.exec(source)?.[0];
@@ -309,13 +314,21 @@ function lexJs(source, start = 0, nested = false) {
     }
     tokens.push({ kind, text });
     index += text.length;
-    // A slash after a value divides. Anywhere else it opens a regex literal.
+    // A slash after a value divides. Anywhere else (including after `if (...)`) it opens a regex literal.
     if (kind === "literal") {
       regexAllowed = false;
+      controlParen = false;
+      prevCode = "literal";
     } else if (word) {
       regexAllowed = REGEX_PREFIX_WORD.test(word);
+      controlParen =
+        (prevCode !== "." && CONTROL_PAREN_WORD.test(word)) || (controlParen && word === "await");
+      prevCode = word;
     } else if (kind === "code" && /\S/.test(text)) {
-      regexAllowed = !")]".includes(text);
+      if (text === "(") parenRegex.push(controlParen);
+      controlParen = false;
+      regexAllowed = text === ")" ? (parenRegex.pop() ?? false) : text !== "]";
+      prevCode = text;
       if (text === "{") depth++;
       if (text === "}" && depth-- === 0 && nested) break;
     }
@@ -324,15 +337,6 @@ function lexJs(source, start = 0, nested = false) {
 }
 
 // Same-length views of a config: `code` keeps what G6 reads, `shape` keeps only the structure.
-function rawViews(source) {
-  const token =
-    /(?<!\\)\/\/[^\n]*|(?<!\\)\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\x60(?:\\.|[^\x60\\])*\x60/g;
-  return {
-    code: source,
-    shape: source.replace(token, (match) => (match[0] === "/" ? match : blank(match))),
-  };
-}
-
 function lexedViews(source) {
   let code = "";
   let shape = "";
@@ -347,12 +351,27 @@ function lexedViews(source) {
 function hasDynamicEntry(shape) {
   let depth = 0;
   let entryStart = true;
-  for (const char of shape) {
-    if (/\s/.test(char)) continue;
-    if (entryStart && (char === "[" || char === ".")) return true;
+  for (let index = 0; index < shape.length;) {
+    ENTRY_SKIP.lastIndex = index;
+    const skipped = ENTRY_SKIP.exec(shape);
+    if (skipped) {
+      index += skipped[0].length;
+      continue;
+    }
+    if (entryStart) {
+      ENTRY_MODIFIER.lastIndex = index;
+      const modifier = ENTRY_MODIFIER.exec(shape);
+      if (modifier) {
+        index += modifier[0].length;
+        continue;
+      }
+      if (shape[index] === "[" || shape[index] === ".") return true;
+      entryStart = false;
+    }
+    const char = shape[index++];
     if ("{[(".includes(char)) depth++;
-    if ("}])".includes(char)) depth--;
-    entryStart = depth === 0 && char === ",";
+    else if ("}])".includes(char)) depth--;
+    else if (depth === 0 && char === ",") entryStart = true;
   }
   return false;
 }
@@ -362,26 +381,28 @@ function unsafeDefineIn({ code, shape }) {
   if (DEFINE_INDIRECT.test(code)) return true;
   for (const match of code.matchAll(DEFINE_KEY)) {
     const start = match.index + match[0].length;
-    if (shape[start] !== "{") return true;
-    let end = start;
+    if ((shape ?? code)[start] !== "{") return true;
+    // Lex raw blocks starting at `{` so comments or regexes before `define:` cannot corrupt brace matching.
+    const localShape = shape ? shape.slice(start) : lexedViews(code.slice(start)).shape;
+    let offset = 0;
     let depth = 0;
     do {
-      if (shape[end] === "{") depth++;
-      if (shape[end] === "}") depth--;
-    } while (depth > 0 && ++end < shape.length);
+      if (localShape[offset] === "{") depth++;
+      if (localShape[offset] === "}") depth--;
+    } while (depth > 0 && ++offset < localShape.length);
     if (depth !== 0) return true;
-    const block = code.slice(start + 1, end);
+    const block = code.slice(start + 1, start + offset);
     const keys = [...block.matchAll(DEFINE_ENTRY_KEY)];
-    if (keys.some((match) => match.slice(1).some((key) => key && SECRET_NAME.test(key)))) return true;
-    // Comment prose is not structure. Blanking it inside one block cannot erase another block.
-    const entries = shape.slice(start + 1, end).replace(BLOCK_COMMENT, blank);
+    if (keys.some((entry) => entry.slice(1).some((key) => key && SECRET_NAME.test(key)))) return true;
+    const entries = localShape.slice(1, offset);
     if (hasDynamicEntry(entries) || hasUnsafeEnvRead(block)) return true;
   }
   return false;
 }
 
 // The raw text catches whatever the lexer misreads. The lexed text sees through comments and literals.
-const unsafeSiteDefine = (source) => [rawViews(source), lexedViews(source)].some(unsafeDefineIn);
+const unsafeSiteDefine = (source) =>
+  [{ code: source, shape: null }, lexedViews(source)].some(unsafeDefineIn);
 
 export function checkClientExposure(repoRoot, files) {
   const violations = [];
