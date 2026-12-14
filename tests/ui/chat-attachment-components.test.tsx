@@ -754,6 +754,11 @@ describe("UserAttachmentList media rendering", () => {
     expect(container.querySelector('img[src="/diagram.png"]')).not.toBeNull();
     expect(container.querySelector("audio")).toHaveAttribute("src", "/voice.wav");
     expect(container.querySelector("video")).toHaveAttribute("src", "/clip.mp4");
+    expect(screen.getByText("clip.mp4")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Play video" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mute video" })).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: "Seek clip.mp4" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Playback rate" })).toBeInTheDocument();
     expect(screen.getByText("notes.pdf")).toBeInTheDocument();
     expect(container.querySelector('img[src^="javascript:"]')).toBeNull();
     expect(screen.getByText("evil.png")).toBeInTheDocument();
@@ -962,6 +967,71 @@ describe("UserAttachmentList media rendering", () => {
     await user.click(buttons[1]!);
     const reopened = await screen.findByRole("dialog");
     expect(within(reopened).getByText("2 / 2")).toBeInTheDocument();
+  });
+
+  it("renders uploaded video attachments with VideoPlayer controls and transitions to Attachment unavailable on error while keeping siblings stable", async () => {
+    const user = userEvent.setup();
+    const { container } = render(() => (
+      <ChatMessage
+        message={userMessage([
+          { id: "img1", name: "still.png", mimeType: "image/png", size: 10, url: "/still.png" },
+          {
+            id: "vid1",
+            name: "demo-clip.mp4",
+            mimeType: "video/mp4",
+            size: 4096,
+            url: "/api/chat/attachments/att_00000000000000000000000000000001",
+          },
+          { id: "aud1", name: "narration.wav", mimeType: "audio/wav", size: 11, url: "/narration.wav" },
+        ])}
+      />
+    ));
+
+    const imgEl = container.querySelector('img[src="/still.png"]')!;
+    const audioEl = container.querySelector('audio[src="/narration.wav"]')!;
+    const videoEl = container.querySelector("video")!;
+    expect(videoEl).toHaveAttribute(
+      "src",
+      "/api/chat/attachments/att_00000000000000000000000000000001",
+    );
+    expect(screen.getByText("demo-clip.mp4")).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: "Seek demo-clip.mp4" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "-1 frame" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "+1 frame" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Playback rate" })).toBeInTheDocument();
+
+    // Exercise interactive VideoPlayer mute toggle before erroring.
+    const muteButton = screen.getByRole("button", { name: "Mute video" });
+    await user.click(muteButton);
+    expect(screen.getByRole("button", { name: "Unmute video" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Play video" })).toBeInTheDocument();
+
+    fireEvent.error(videoEl);
+    await waitFor(() =>
+      expect(screen.getByRole("status", { name: "demo-clip.mp4: Attachment unavailable" })).toBeInTheDocument(),
+    );
+
+    expect(container.querySelector("video")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Play video" })).toBeNull();
+    expect(screen.queryByRole("slider", { name: "Seek demo-clip.mp4" })).toBeNull();
+    expect(container.querySelector('img[src="/still.png"]')).toBe(imgEl);
+    expect(container.querySelector('audio[src="/narration.wav"]')).toBe(audioEl);
+  });
+
+  it("falls back to file chip for video URLs unsupported by VideoPlayer", () => {
+    const { container } = render(() => (
+      <ChatMessage
+        message={userMessage([
+          { id: "blob-vid", name: "local.mp4", mimeType: "video/mp4", size: 2048, url: "blob:http://localhost/local-clip" },
+          { id: "bad-vid", name: "evil.mp4", mimeType: "video/mp4", size: 128, url: "javascript:alert(1)" },
+        ])}
+      />
+    ));
+
+    expect(container.querySelector("video")).toBeNull();
+    expect(screen.queryByText(/invalid or unsafe video source URL/i)).toBeNull();
+    expect(screen.getByText("local.mp4")).toBeInTheDocument();
+    expect(screen.getByText("evil.mp4")).toBeInTheDocument();
   });
 });
 

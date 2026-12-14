@@ -4,6 +4,7 @@ import { cn } from "../cn.js";
 import { IconAlert, IconFile } from "../icons.js";
 import { AudioPlayer } from "../media/audio-player.js";
 import { ImageViewer, type ImageViewerItem } from "../media/image-viewer.js";
+import { VideoPlayer } from "../media/video-player.js";
 import {
   groupAssistantParts,
   type GroupedAssistantSegment,
@@ -99,8 +100,8 @@ function classifyAttachmentMedia(att: ChatAttachmentRef): ClassifiedAttachmentMe
         return { kind: "image", src };
       }
     } else if (att.mimeType.startsWith("video/")) {
-      const src = safeMediaUrl(att.url, { allowBlob: true });
-      if (src !== null) {
+      const src = safeMediaUrl(att.url, { allowBlob: false });
+      if (src !== null && !src.includes("\\")) {
         return { kind: "video", src };
       }
     } else if (att.mimeType.startsWith("audio/")) {
@@ -113,7 +114,7 @@ function classifyAttachmentMedia(att: ChatAttachmentRef): ClassifiedAttachmentMe
   return { kind: "file" };
 }
 
-/** Visual renderer for user message attachments (image thumbnails + lightbox, video, inline audio, file chips). */
+/** Visual renderer for user message attachments (image thumbnails + lightbox, VideoPlayer, inline AudioPlayer, file chips). */
 export function UserAttachmentList(props: { attachments: readonly ChatAttachmentRef[] }): JSX.Element {
   const [activeViewerKey, setActiveViewerKey] = createSignal<string | null>(null);
   const [failedKeys, setFailedKeys] = createSignal<ReadonlySet<string>>(new Set());
@@ -282,14 +283,11 @@ export function UserAttachmentList(props: { attachments: readonly ChatAttachment
                     </Match>
                     <Match when={videoSrc()}>
                       {(src) => (
-                        <video
+                        <VideoPlayer
                           src={src()}
-                          controls
-                          playsinline
-                          preload="metadata"
-                          aria-label={att.name}
+                          title={att.name}
                           onError={() => markFailed(failureKey())}
-                          class="max-h-48 max-w-full rounded-lg bg-black/20"
+                          class="w-full max-w-sm [&_video]:max-h-48"
                         />
                       )}
                     </Match>
