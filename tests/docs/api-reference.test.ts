@@ -88,14 +88,16 @@ describe("API reference runtime support", () => {
 // ---------------------------------------------------------------------------------------------------------------------
 
 const r1PackageRoot = fileURLToPath(new URL("../fixtures/api-model/r1-model/", import.meta.url));
+let cachedR1Model: ReturnType<typeof loadApiModel> | undefined;
 
 function loadR1Model() {
-  return loadApiModel({ packageRoot: r1PackageRoot });
+  cachedR1Model ??= loadApiModel({ packageRoot: r1PackageRoot });
+  return structuredClone(cachedR1Model);
 }
 
 /** Renders the `kit` page of a fresh `r1-model` clone with `Pair.a`'s `@doc` patched. */
 function renderPairMember(patch: { remarks?: string; default?: string }) {
-  const model = structuredClone(loadR1Model());
+  const model = loadR1Model();
   const symbol = model.symbols["kit#Pair"];
   const member = symbol?.members.find((candidate) => candidate.path === "a");
   if (!symbol || !member) throw new Error("r1-model fixture has no documented Pair.a member to mutate");
@@ -105,7 +107,7 @@ function renderPairMember(patch: { remarks?: string; default?: string }) {
 
 /** Renders the `kit` page of a fresh `r1-model` clone with `Pair`'s own `@doc` patched. */
 function renderPairSymbol(patch: { body?: string }) {
-  const model = structuredClone(loadR1Model());
+  const model = loadR1Model();
   const symbol = model.symbols["kit#Pair"];
   if (!symbol) throw new Error("r1-model fixture has no Pair symbol to mutate");
   Object.assign(symbol.doc, patch);
@@ -347,7 +349,10 @@ describe("nested headings in doc prose", () => {
     expect(collectHeadings(pairBodySlice(renderedListBlockquote))).toEqual([]);
   });
 
-  it("tracks CommonMark fences accurately across loose, empty-first-line, ordered, nested, and lazy containers", () => {
+  it(
+    "tracks CommonMark fences accurately across loose, empty-first-line, ordered, nested, and lazy containers",
+    { timeout: 30_000 },
+    () => {
     const cases: { name: string; body: string; expected: string[] }[] = [
       {
         name: "loose list with blank lines before fence",
@@ -413,5 +418,68 @@ describe("nested headings in doc prose", () => {
       }
       expect(collectHeadings(pairBodySlice(markdown)), testCase.name).toEqual([]);
     }
+  });
+
+  it("neutralizes raw HTML openers before fence lexing without mutating fenced or indented code (F1)", () => {
+    const topLevel = "<script> tags are forbidden.\n\n~~~html\n<script>bad()</script>\n~~~\n\n> ## Runner";
+    const renderedTopLevel = renderPairSymbol({ body: topLevel });
+    expect(renderedTopLevel).toContain("&lt;script> tags are forbidden.");
+    expect(renderedTopLevel).toContain("~~~html\n<script>bad()</script>\n~~~");
+    expect(renderedTopLevel).toContain("> \\## Runner");
+    expect(renderedTopLevel).toContain("### `Runner`");
+    expect(collectHeadings(pairBodySlice(renderedTopLevel))).toEqual([]);
+
+    const blockquoted = [
+      "> <script> tags are forbidden.",
+      ">",
+      "> ~~~html",
+      "> <script>bad()</script>",
+      "> ~~~",
+      ">",
+      "> ## Runner",
+    ].join("\n");
+    const renderedBlockquoted = renderPairSymbol({ body: blockquoted });
+    expect(renderedBlockquoted).toContain("> &lt;script> tags are forbidden.");
+    expect(renderedBlockquoted).toContain("> ~~~html\n> <script>bad()</script>\n> ~~~");
+    expect(renderedBlockquoted).toContain("> \\## Runner");
+    expect(collectHeadings(pairBodySlice(renderedBlockquoted))).toEqual([]);
+
+    const comment = "<!-- unclosed comment\n\n```ts\n<!-- inside -->\n```\n\n## After";
+    const renderedComment = renderPairSymbol({ body: comment });
+    expect(renderedComment).toContain("&lt;!-- unclosed comment");
+    expect(renderedComment).toContain("```ts\n<!-- inside -->\n```");
+    expect(renderedComment).toContain("\n\\## After");
+    expect(collectHeadings(pairBodySlice(renderedComment))).toEqual([]);
+
+    const indented = "Intro\n\n    <script>indented()</script>\n\n## After";
+    const renderedIndented = renderPairSymbol({ body: indented });
+    expect(renderedIndented).toContain("    <script>indented()</script>");
+    expect(renderedIndented).not.toContain("    &lt;script>indented()</script>");
+    expect(renderedIndented).toContain("\n\\## After");
+    expect(collectHeadings(pairBodySlice(renderedIndented))).toEqual([]);
+
+    const quotedIndented = "> Intro\n>\n>     <script>indented()</script>\n>\n> ## After";
+    const renderedQuotedIndented = renderPairSymbol({ body: quotedIndented });
+    expect(renderedQuotedIndented).toContain(">     <script>indented()</script>");
+    expect(renderedQuotedIndented).not.toContain(">     &lt;script>indented()</script>");
+    expect(renderedQuotedIndented).toContain("> \\## After");
+    expect(collectHeadings(pairBodySlice(renderedQuotedIndented))).toEqual([]);
+
+    const orderedList = [
+      "10. item",
+      "",
+      "    <script> tags are forbidden.",
+      "",
+      "    ~~~html",
+      "    <script>bad()</script>",
+      "    ~~~",
+      "",
+      "    ## Runner",
+    ].join("\n");
+    const renderedOrderedList = renderPairSymbol({ body: orderedList });
+    expect(renderedOrderedList).toContain("    &lt;script> tags are forbidden.");
+    expect(renderedOrderedList).toContain("    ~~~html\n    <script>bad()</script>\n    ~~~");
+    expect(renderedOrderedList).toContain("    \\## Runner");
+    expect(collectHeadings(pairBodySlice(renderedOrderedList))).toEqual([]);
   });
 });

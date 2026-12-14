@@ -623,30 +623,43 @@ export function markdownLines(markdown) {
  * Line-start openers of raw HTML blocks that only end at a matching terminator (CommonMark types 1-5: `<script`,
  * `<pre`, `<style`, `<textarea`, `<!--`, `<?`, `<!X`, `<![CDATA[`). Left alone, they swallow the rest of the page.
  */
-const RAW_HTML_BLOCK_OPENER = /^( {0,3})<(?=(?:script|pre|style|textarea)(?:[\s>]|$)|!--|\?|![A-Za-z]|!\[CDATA\[)/i;
+const RAW_HTML_BLOCK_OPENER = /^<(?=(?:script|pre|style|textarea)(?:[\s>]|$)|!--|\?|![A-Za-z]|!\[CDATA\[)/i;
 
 /**
- * Doc prose never adds headings to a page or swallows the ones after it: ATX heading markers and setext underlines
- * outside fenced code (including inside blockquotes and lists) are escaped, so page anchors stay exactly as simulated
- * by the model, and a leading raw HTML block opener becomes `&lt;` (block structure is parsed before code spans, so a
- * line start is never in one).
+ * Neutralizes a CommonMark type 1-5 raw HTML block opener at line start or after container prefixes so neither the
+ * fence lexer nor downstream renderers let an unclosed `<script>`, `<!--`, etc. swallow following blocks. Indented code
+ * blocks keep their original line verbatim because `escapeProse` preserves `inFence` lines untouched.
+ * @param {string} line
+ */
+function escapeRawHtmlBlockOpener(line) {
+  const { prefix, rest } = splitContainerPrefix(line);
+  return RAW_HTML_BLOCK_OPENER.test(rest) ? `${prefix}&lt;${rest.slice(1)}` : line;
+}
+
+/**
+ * Doc prose never adds headings to a page or swallows the ones after it: raw HTML block openers are neutralized before
+ * lexing so an unclosed `<script>` or `<!--` cannot swallow a subsequent fenced code block, and ATX heading markers,
+ * setext underlines, and raw HTML block openers outside fenced/indented code (including inside blockquotes and lists)
+ * are escaped so page anchors stay exactly as simulated by the model.
  * @param {string} text
  */
 function escapeProse(text) {
-  const lines = markdownLines(text.trim());
-  return lines
-    .map(({ line, inFence }, index) => {
-      if (inFence) return line;
-      if (RAW_HTML_BLOCK_OPENER.test(line)) return line.replace(RAW_HTML_BLOCK_OPENER, "$1&lt;");
+  const rawLines = text.trim().replace(/\r\n?/g, "\n").split("\n");
+  const lexed = markdownLines(rawLines.map(escapeRawHtmlBlockOpener).join("\n"));
+  return rawLines
+    .map((line, index) => {
+      if (lexed[index]?.inFence) return line;
+      const escapedHtml = escapeRawHtmlBlockOpener(line);
+      if (escapedHtml !== line) return escapedHtml;
       const { prefix, rest } = splitContainerPrefix(line);
       if (/^#{1,6}(\s|$)/.test(rest)) return `${prefix}${rest.replace(/#/, "\\#")}`;
-      const previous = lines[index - 1];
+      const previous = rawLines[index - 1];
       if (
         SETEXT_CONTAINER_PREFIX.test(prefix) &&
         /^(=+|-+)\s*$/.test(rest) &&
-        previous &&
-        !previous.inFence &&
-        splitContainerPrefix(previous.line).rest.trim() !== ""
+        previous !== undefined &&
+        !lexed[index - 1]?.inFence &&
+        splitContainerPrefix(previous).rest.trim() !== ""
       ) {
         return `${prefix}${rest.replace(/[=-]/, (ch) => `\\${ch}`)}`;
       }
