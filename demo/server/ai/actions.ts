@@ -78,10 +78,13 @@ export async function proposeBacklogTriage(deps: ActionDeps) {
   const todos = openTodos(deps.todoRepo);
   const result = await generate(deps, "triage-planner", zodStructuredSchema(triageSchema, "ai_triage"), { todos });
   const ids = new Set(todos.map((todo) => todo.id));
-  result.changes = result.changes.filter(
-    ({ todoId, patch }) =>
-      Object.keys(patch).length && patch.status !== "done" && patch.status !== "archived" && ids.delete(todoId),
-  );
+  const validProjectIds = new Set(deps.todoRepo.listProjects().map((project) => project.id));
+  result.changes = result.changes.filter(({ todoId, patch }) => {
+    if (patch.projectId != null && !validProjectIds.has(patch.projectId)) {
+      delete patch.projectId;
+    }
+    return Object.keys(patch).length > 0 && patch.status !== "done" && patch.status !== "archived" && ids.delete(todoId);
+  });
   return result;
 }
 

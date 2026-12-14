@@ -10,11 +10,24 @@ const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"] as const;
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const BAD_HOST_CHARS = /[\s/?#@\\]/;
 const AUTHORITY_RE = /^(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(?::([0-9]+))?$/i;
+const CANONICAL_IPV4_RE = /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/;
+const DNS_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const STRICT_ORIGIN_RE = /^https?:\/\/[^/\s?#@\\]+$/i;
 
 interface ParsedAuthority {
   readonly hostname: string;
   readonly port: number | undefined;
+}
+
+function isCanonicalNonIpv6Host(host: string): boolean {
+  if (CANONICAL_IPV4_RE.test(host)) {
+    return host.split(".").every((octet) => Number(octet) <= 255);
+  }
+  if (host.length === 0 || host.length > 253) return false;
+  const labels = host.split(".");
+  if (labels.some((label) => !DNS_LABEL_RE.test(label))) return false;
+  const lastLabel = labels[labels.length - 1]!;
+  return !/^\d+$/.test(lastLabel);
 }
 
 function parseHostAuthority(raw: string): ParsedAuthority | null {
@@ -44,11 +57,18 @@ function parseHostAuthority(raw: string): ParsedAuthority | null {
   } catch {
     return null;
   }
+  if (!rawHost.startsWith("[")) {
+    const loweredRawHost = rawHost.toLowerCase();
+    if (hostname !== loweredRawHost || !isCanonicalNonIpv6Host(loweredRawHost)) {
+      return null;
+    }
+  }
   return { hostname, port };
 }
 
 function parseStrictOrigin(raw: string): string | null {
   if (!STRICT_ORIGIN_RE.test(raw)) return null;
+  if (!parseHostAuthority(raw.replace(/^https?:\/\//i, ""))) return null;
   try {
     const parsed = new URL(raw);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
@@ -170,7 +190,9 @@ export function createOriginGuardMiddleware(
     if (target.protocol !== "http:" && target.protocol !== "https:") {
       return reject();
     }
-    const targetAuth = parseHostAuthority(target.host);
+    const rawTargetHost = /^https?:\/\/([^/?#]+)/i.exec(c.req.url)?.[1];
+    if (!rawTargetHost) return reject();
+    const targetAuth = parseHostAuthority(rawTargetHost);
     if (!targetAuth) return reject();
     const defaultPort = target.protocol === "https:" ? 443 : 80;
     const targetPort = targetAuth.port ?? defaultPort;
@@ -179,13 +201,14 @@ export function createOriginGuardMiddleware(
     }
 
     const hostHeader = c.req.header("host");
-    let headerAuth: ParsedAuthority | null = null;
-    let headerPort: number | undefined;
     if (hostHeader !== undefined) {
-      headerAuth = parseHostAuthority(hostHeader);
+      const headerAuth = parseHostAuthority(hostHeader);
       if (!headerAuth) return reject();
-      headerPort = headerAuth.port ?? defaultPort;
+      const headerPort = headerAuth.port ?? defaultPort;
       if (!allowedHostSet.has(headerAuth.hostname) && !allowedHostSet.has(`${headerAuth.hostname}:${headerPort}`)) {
+        return reject();
+      }
+      if (headerAuth.hostname !== targetAuth.hostname || headerPort !== targetPort) {
         return reject();
       }
     }
@@ -194,9 +217,7 @@ export function createOriginGuardMiddleware(
     if (originHeader !== undefined) {
       const origin = parseStrictOrigin(originHeader);
       if (!origin) return reject();
-      const sameOrigin =
-        origin === target.origin &&
-        (headerAuth === null || (headerAuth.hostname === targetAuth.hostname && headerPort === targetPort));
+      const sameOrigin = origin === target.origin;
       if (!allowedOriginSet.has(origin) && !sameOrigin) {
         return reject();
       }

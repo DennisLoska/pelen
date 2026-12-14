@@ -48,6 +48,7 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
 
 const distDir = resolve(import.meta.dirname, "../dist");
 const distPrefix = distDir.endsWith(sep) ? distDir : `${distDir}${sep}`;
+const assetsPrefix = `${resolve(distDir, "assets")}${sep}`;
 
 async function readConfinedFile(candidate: string): Promise<{ bytes: Uint8Array; contentType: string } | null> {
   const resolved = resolve(candidate);
@@ -115,7 +116,7 @@ async function handleStatic(c: Context): Promise<Response> {
 
   const direct = await readConfinedFile(candidate);
   if (direct) {
-    const cacheControl = relPath.startsWith("assets/") ? "public, max-age=31536000, immutable" : "no-cache";
+    const cacheControl = candidate.startsWith(assetsPrefix) ? "public, max-age=31536000, immutable" : "no-cache";
     return buildStaticResponse(direct, c.req.method, cacheControl);
   }
 
@@ -138,6 +139,7 @@ const announce = (actual: number) => redactor.logInfo(`pelenloth listening on ht
 
 app.on(["GET", "HEAD"], "*", handleStatic);
 
+const SHUTDOWN_TIMEOUT_MS = 2_000;
 let stopServer: (() => void | Promise<void>) | undefined;
 let shuttingDown = false;
 
@@ -145,9 +147,19 @@ function registerShutdown() {
   const shutdown = async () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await stopServer?.();
+      await Promise.race([
+        Promise.resolve().then(() => stopServer?.()),
+        new Promise<void>((resolveTimeout) => {
+          timer = setTimeout(resolveTimeout, SHUTDOWN_TIMEOUT_MS);
+          timer.unref?.();
+        }),
+      ]);
+    } catch (err) {
+      redactor.logError("pelen:shutdown", err);
     } finally {
+      if (timer !== undefined) clearTimeout(timer);
       close();
     }
     process.exit(0);
@@ -158,16 +170,37 @@ function registerShutdown() {
 
 registerShutdown();
 
-if (g.Bun) {
-  // Bun's 10-second default idle timeout expires before the 15-second chat SSE heartbeat.
-  const server = g.Bun.serve({ hostname, port, idleTimeout: 60, fetch: app.fetch });
-  stopServer = () => server.stop?.();
-  announce(server.port);
-} else if (g.Deno) {
-  const server = g.Deno.serve({ hostname, port, onListen: ({ port: actual }) => announce(actual) }, app.fetch);
-  stopServer = () => server.shutdown?.();
-} else {
-  const { serve } = await import("@hono/node-server");
-  const server = serve({ fetch: app.fetch, hostname, port }, (info) => announce(info.port));
-  stopServer = () => new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+try {
+  if (g.Bun) {
+    // Bun's 10-second default idle timeout expires before the 15-second chat SSE heartbeat.
+    const server = g.Bun.serve({ hostname, port, idleTimeout: 60, fetch: app.fetch });
+    stopServer = () => server.stop?.(true);
+    announce(server.port);
+  } else if (g.Deno) {
+    const server = g.Deno.serve({ hostname, port, onListen: ({ port: actual }) => announce(actual) }, app.fetch);
+    stopServer = () => server.shutdown?.();
+  } else {
+    const { serve } = await import("@hono/node-server");
+    const server = serve({ fetch: app.fetch, hostname, port }, (info) => announce(info.port));
+    server.on("error", (err) => {
+      redactor.logError("pelen:server", err);
+      close();
+      if (!shuttingDown) {
+        process.exit(1);
+      }
+    });
+    const nodeServer = server as typeof server & {
+      closeIdleConnections?: () => void;
+      closeAllConnections?: () => void;
+    };
+    stopServer = () =>
+      new Promise<void>((resolveClose) => {
+        nodeServer.close(() => resolveClose());
+        nodeServer.closeIdleConnections?.();
+        nodeServer.closeAllConnections?.();
+      });
+  }
+} catch (err) {
+  close();
+  throw err;
 }
