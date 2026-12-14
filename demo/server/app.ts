@@ -1,27 +1,7 @@
 import { Hono } from "hono";
-import {
-  createAiSettingsService,
-  createChatEngine,
-  createUsageService,
-  defaultRouterStreamAdapter,
-  memoryAttachmentStore,
-  memoryLadderStore,
-  memorySessionStore,
-  type AiSettingsService,
-  type ChatEngine,
-  type UsageService,
-} from "@pelen/kit/chat/server";
-import type { EvalEngine } from "@pelen/kit/eval/server";
-import {
-  createAiSettingsTrpcRouter,
-  createChatTrpcRouter,
-  createEvalTrpcRouter,
-  createPelenFetchHandler,
-  createPelenRouter,
-  createSystemTrpcRouter,
-  createUsageTrpcRouter,
-} from "@pelen/kit/rpc/server";
-import { createNativeSystemSampler } from "@pelen/kit/system/native";
+import { fileAttachmentStore } from "@pelen/kit/chat/fs";
+import { createAiSettingsService, createChatEngine, createUsageService } from "@pelen/kit/chat/server";
+import { createPelenFetchHandler } from "@pelen/kit/rpc/server";
 import {
   aiSettingsFeature,
   chatFeature,
@@ -31,132 +11,204 @@ import {
   systemFeature,
   usageFeature,
 } from "@pelen/kit/server";
+import { createNativeSystemSampler } from "@pelen/kit/system/native";
 import type { SystemSampler } from "@pelen/kit/system/server";
-import { createDemoAgent, createDemoCardStreamAdapter } from "./agent.js";
-import { demoAssetResponse } from "./demo-assets.js";
-import { createDemoEvalSetup } from "./eval/setup.js";
-import { detectProviders } from "./providers.js";
-import { createOverrideStore, MOCK_QUICK_PICKS, QUICK_PICKS } from "./settings.js";
-import { demoJobTool } from "./tools.js";
+import { DEMO_SENTINEL } from "../shared/sentinel.ts";
+import { createPelenlothAgent } from "./ai/agent.ts";
+import { createPelenlothRouter, type AppEnv } from "./ai/router.ts";
+import { renderVelocityPng } from "./artifacts/velocity-png.ts";
+import { openDatabase } from "./db/database.ts";
+import {
+  createSqliteChatSessionStore,
+  createSqliteLadderStore,
+  createSqliteOverrideStore,
+} from "./db/pelen-stores.ts";
+import { createTodoRepo } from "./db/todo-repo.ts";
+import { createPelenlothEval } from "./eval/setup.ts";
+import { buildOriginGuardConfig } from "./security/origin-guard.ts";
+import { createRedactor } from "./security/redact.ts";
+import { createAppTrpcRouter } from "./trpc.ts";
 
-function createDemoPelenRouter(
-  chatEngine: ChatEngine<undefined>,
-  aiSettingsService: AiSettingsService<undefined>,
-  usageService: UsageService<undefined>,
-  systemSampler: SystemSampler,
-  evalEngine: EvalEngine,
-) {
-  return createPelenRouter({
-    chat: createChatTrpcRouter({ engine: chatEngine }),
-    aiSettings: createAiSettingsTrpcRouter({ service: aiSettingsService }),
-    usage: createUsageTrpcRouter({ service: usageService }),
-    system: createSystemTrpcRouter({ sampler: systemSampler }),
-    eval: createEvalTrpcRouter({ engine: evalEngine }),
-  });
+export const DEMO_BASELINE_SENTINEL = DEMO_SENTINEL;
+
+export interface PelenlothApp {
+  app: Hono;
+  close: () => void;
 }
 
-export type DemoPelenRouter = ReturnType<typeof createDemoPelenRouter>;
+/**
+ * Builds the unified Pelenloth HTTP app:
+ * - GET /api/artifacts/velocity.png (pure-TS PNG velocity chart)
+ * - GET/POST /api/trpc/* (typed tRPC v11 API sharing runtime services)
+ * - ALL /api/* (Pelen Server: health, chat, sessions, attachments, settings, usage, system, eval, eval/copilot)
+ */
+export async function createApp(env: AppEnv = process.env): Promise<PelenlothApp> {
+  if (!DEMO_BASELINE_SENTINEL) {
+    throw new Error("Missing demo baseline sentinel.");
+  }
+  const redactor = createRedactor(env);
+  const originGuard = buildOriginGuardConfig(env);
+  const db = await openDatabase(env.PELENLOTH_DB_PATH);
+  try {
+    const todoRepo = createTodoRepo(db, { redactor });
+    const { router, mode, activeProviders, prompts, defaultJudgeRoute } = await createPelenlothRouter({
+      db,
+      env,
+      redactor,
+    });
+    const agent = createPelenlothAgent({ todoRepo, router, prompts });
+    const evalCtx = createPelenlothEval({ db, router, todoRepo, prompts, defaultJudgeRoute });
+    await evalCtx.seedEvalWorkspace();
 
-export function createApp(env: Record<string, string | undefined>): Hono {
-  const app = new Hono();
-  const detected = detectProviders(env);
-  const store = memorySessionStore<undefined>();
-  const sampler = createNativeSystemSampler({ minIntervalMs: 1_000 });
-  const agent = createDemoAgent({ liveMode: detected.mode === "live", sampler });
-  const { getOverride, setOverride } = createOverrideStore();
-  const quickPicks = detected.mode === "live"
-    ? QUICK_PICKS.filter(pick => detected.providers.includes(pick.provider))
-    : MOCK_QUICK_PICKS;
+    const sessionStore = createSqliteChatSessionStore<undefined>(db, { redactor });
+    const ladderStore = createSqliteLadderStore<undefined>(db);
+    const overrideStore = createSqliteOverrideStore<undefined>(db);
+    const attachmentStore = fileAttachmentStore({
+      directory: env.PELENLOTH_ATTACHMENTS_DIR?.trim() || "./data/attachments",
+    });
+    const systemSampler = createNativeSystemSampler();
 
-  const logError = (scope: string) => (err: unknown) => {
-    console.error(`[${scope}] request failed:`, err instanceof Error ? err.name : "unknown");
-  };
+    const aiSettingsService = createAiSettingsService({
+      router,
+      getOverride: overrideStore.getOverride,
+      setOverride: overrideStore.setOverride,
+      ladderStore,
+    });
+    const usageService = createUsageService({ router });
+    const ladderService = aiSettingsService.ladder;
 
-  const evalSetup = createDemoEvalSetup({
-    router: detected.router,
-    mode: detected.mode,
-    onError: logError("eval"),
-  });
-
-  const ladderStore = memoryLadderStore<undefined>();
-
-  const aiSettingsService = createAiSettingsService({
-    router: detected.router,
-    getOverride,
-    setOverride,
-    ladderStore,
-    quickPicks,
-  });
-
-  const chatEngine = createChatEngine({
-    router: detected.router,
-    agent,
-    tools: [...agent.tools, demoJobTool],
-    streamAdapter: createDemoCardStreamAdapter(defaultRouterStreamAdapter, detected.mode),
-    store,
-    attachments: {
-      // Fixed principal for the local single-user demo; multi-user deployments must derive this from `authorize`.
-      principal: () => "local-demo",
-      store: memoryAttachmentStore(),
-    },
-    resolveRouting: aiSettingsService.ladder!.resolveRouting,
-    onError: logError("chat"),
-  });
-
-  const usageService = createUsageService<undefined>({
-    router: detected.router,
-  });
-
-  const pelenRouter = createDemoPelenRouter(
-    chatEngine,
-    aiSettingsService,
-    usageService,
-    sampler,
-    evalSetup.engine,
-  );
-  const trpc = createPelenFetchHandler({
-    router: pelenRouter,
-    endpoint: "/api/trpc",
-    onError: ({ error }) => logError("trpc")(error),
-  });
-
-  const pelen = createPelenServer({
-    router: detected.router,
-    onError: (err, info) => logError(info.feature)(err),
-    health: { details: () => ({ mode: detected.mode, providers: detected.providers }) },
-    chat: chatFeature({ engine: chatEngine }),
-    settings: aiSettingsFeature<undefined>({
-      getOverride,
-      setOverride,
-      quickPicks,
-      ladder: { store: ladderStore },
-    }),
-    usage: usageFeature({ service: usageService }),
-    system: systemFeature({ sampler, intervalMs: 2_000 }),
-    eval: evalFeature({ engine: evalSetup.engine }),
-    routes: [
-      chatRoute({ path: "/eval/copilot", engine: evalSetup.copilotChatEngine }),
-      {
-        method: ["GET", "POST"],
-        path: "/trpc/*",
-        contentTypes: ["application/json"],
-        handler: req => trpc(req),
+    const chatEngine = createChatEngine<undefined>({
+      router,
+      store: sessionStore,
+      attachments: { store: attachmentStore, principal: () => "local", basePath: "/api/chat/attachments" },
+      agent,
+      maxToolSteps: 6,
+      resolveRouting: ladderService
+        ? (ctx) => ladderService.resolveRouting(ctx)
+        : async (ctx) => {
+            const override = await overrideStore.getOverride(ctx);
+            return override ? { override } : {};
+          },
+      onTurnStart({ emitCustomPart }) {
+        emitCustomPart({
+          type: "custom",
+          id: "turn-status",
+          kind: "pelenloth.status",
+          data: { state: "thinking", mode },
+        });
       },
-      {
-        method: "GET",
-        path: "/demo-assets/:name",
-        public: true,
-        handler: (_req, { params }) => demoAssetResponse(params.name!),
-      },
-    ],
-  });
+      onError: (err) => redactor.logError("pelen:chat", err),
+    });
 
-  app.all("/api/*", async c => {
-    if (c.req.path.startsWith("/api/eval") || c.req.path.includes("eval.")) {
-      await evalSetup.ready();
+    const evalCopilotEngine = createChatEngine({
+      router,
+      agent: evalCtx.copilotAgent,
+      maxToolSteps: 6,
+      onError: (err) => redactor.logError("pelen:eval-copilot", err),
+    });
+
+    const trpcRouter = createAppTrpcRouter({
+      router,
+      mode,
+      activeProviders,
+      prompts,
+      todoRepo,
+      chatEngine,
+      aiSettingsService,
+      usageService,
+      systemSampler,
+      evalEngine: evalCtx.engine,
+      ingestTodosIntoDataset: evalCtx.ingestTodosIntoDataset,
+      redactor,
+    });
+
+    const trpcHandler = createPelenFetchHandler({
+      router: trpcRouter,
+      endpoint: "/api/trpc",
+      onError: ({ path, error }) => redactor.logError(`pelen:trpc:${path ?? "unknown"}`, error),
+    });
+
+    const pelen = createPelenServer({
+      basePath: "/api",
+      router,
+      csrf: {
+        allowedOrigins: originGuard.allowedOrigins,
+        ...(originGuard.allowedHosts !== undefined ? { allowedHosts: originGuard.allowedHosts } : {}),
+      },
+      onError: (err, info) => redactor.logError(`pelen:${info.feature}`, err),
+      chat: chatFeature({ engine: chatEngine }),
+      settings: aiSettingsFeature({
+        ladder: { store: ladderStore },
+        getOverride: overrideStore.getOverride,
+        setOverride: overrideStore.setOverride,
+      }),
+      usage: usageFeature({ service: usageService }),
+      system: systemFeature({ sampler: systemSampler }),
+      eval: evalFeature({ engine: evalCtx.engine }),
+      health: {
+        details: () => ({
+          mode,
+          activeProviders,
+          dbPath: db.filename,
+          todoCount: todoRepo.listTodos().length,
+        }),
+      },
+      routes: [
+        chatRoute({ path: "/eval/copilot", engine: evalCopilotEngine }),
+        {
+          method: ["GET", "POST"],
+          path: "/trpc/*",
+          public: true,
+          contentTypes: ["application/json"],
+          handler: (req) => trpcHandler(req),
+        },
+        {
+          method: "GET",
+          path: "/artifacts/velocity.png",
+          public: true,
+          handler: () => {
+            const png = renderVelocityPng(todoRepo.getAnalytics());
+            const body = new Uint8Array(png.byteLength);
+            body.set(png);
+            return new Response(body, {
+              status: 200,
+              headers: {
+                "Content-Type": "image/png",
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+              },
+            });
+          },
+        },
+      ],
+    });
+
+    const app = new Hono();
+
+    app.onError((err, c) => {
+      redactor.logError("pelen:hono", err);
+      return c.json(
+        { error: { code: "internal", message: "Internal server error.", retryable: false } },
+        500,
+      );
+    });
+
+    app.all("/api", (c) => pelen(c.req.raw));
+    app.all("/api/*", (c) => pelen(c.req.raw));
+
+    let closed = false;
+    function close() {
+      if (closed) return;
+      closed = true;
+      const disposable = systemSampler as SystemSampler & { stop?: () => void; dispose?: () => void };
+      disposable.stop?.();
+      disposable.dispose?.();
+      db.close();
     }
-    return pelen(c.req.raw);
-  });
 
-  return app;
+    return { app, close };
+  } catch (error) {
+    db.close();
+    throw error;
+  }
 }
