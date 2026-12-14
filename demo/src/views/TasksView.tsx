@@ -41,39 +41,37 @@ function Metrics(props: { store: Workspace }) {
 }
 
 function Tile(props: TaskProps & { task: Todo; index: number }) {
-  const task = props.task;
-  const store = props.store;
-  const project = () => store.project(task.projectId);
-  const move = (offset: number) => store.update(task.id, { status: lanes[props.index + offset] });
+  const project = () => props.store.project(props.task.projectId);
+  const move = (offset: number) => props.store.update(props.task.id, { status: lanes[props.index + offset] });
   return (
     <article class="task-tile">
       <div class="flex items-center justify-between gap-2">
-        <Priority value={task.priority} />
-        <Show when={task.aiPlan.length}><Badge variant="outline" class="ml-auto gap-1"><IconSparkles size={12} />Plan</Badge></Show>
-        <Checkbox class="quick-action" checked={task.status === "done"} disabled={store.busy(task.id)}
-          label={<span class="sr-only">Complete {task.title}</span>}
-          onChange={done => done ? store.complete(task.id) : store.update(task.id, { status: "todo" })} />
+        <Priority value={props.task.priority} />
+        <Show when={props.task.aiPlan.length}><Badge variant="outline" class="ml-auto gap-1"><IconSparkles size={12} />Plan</Badge></Show>
+        <Checkbox class="quick-action" checked={props.task.status === "done"} disabled={props.store.busy(props.task.id)}
+          label={<span class="sr-only">Complete {props.task.title}</span>}
+          onChange={done => done ? props.store.complete(props.task.id) : props.store.update(props.task.id, { status: "todo" })} />
       </div>
       <button class="task-title text-left text-sm leading-snug font-semibold [overflow-wrap:anywhere]"
-        classList={{ "line-through": task.status === "done" }} onClick={() => props.inspect(task.id)}>{task.title}</button>
+        classList={{ "line-through": props.task.status === "done" }} onClick={() => props.inspect(props.task.id)}>{props.task.title}</button>
       <Show when={project()}>{p =>
         <span class="inline-flex max-w-full items-center gap-1.5 justify-self-start rounded-full bg-muted px-2 py-1 text-xs">
           <span class="size-2 shrink-0 rounded-full" style={{ background: "var(" + p().colorToken + ")" }} />
           <span class="truncate">{p().name}</span>
         </span>
       }</Show>
-      <TaskMeta task={task} />
+      <TaskMeta task={props.task} />
       <div class="flex items-center justify-between border-t border-border pt-2">
-        <Button class="quick-action h-7 gap-1 px-1 text-xs" variant="ghost" size="sm" loading={store.busy(task.id)}
-          onClick={async () => { if (await store.breakdown(task.id)) props.inspect(task.id); }}><IconSparkles size={13} />Break down</Button>
+        <Button class="quick-action h-7 gap-1 px-1 text-xs" variant="ghost" size="sm" loading={props.store.busy(props.task.id)}
+          onClick={async () => { if (await props.store.breakdown(props.task.id)) props.inspect(props.task.id); }}><IconSparkles size={13} />Break down</Button>
         <div class="quick-action flex">
           <For each={[-1, 1]}>{offset => {
-            const destination = lanes[props.index + offset];
-            const label = "Move to " + statusLabels[destination];
-            return <Show when={destination}>
-              <Button variant="ghost" class="size-7 p-0" title={label} aria-label={label} disabled={store.busy(task.id)}
-                onClick={() => move(offset)}>{offset < 0 ? <IconArrowLeft size={14} /> : <IconArrowRight size={14} />}</Button>
-            </Show>;
+            const destination = () => lanes[props.index + offset];
+            return <Show when={destination()}>{dest => {
+              const label = () => "Move to " + statusLabels[dest()];
+              return <Button variant="ghost" class="size-7 p-0" title={label()} aria-label={label()} disabled={props.store.busy(props.task.id)}
+                onClick={() => move(offset)}>{offset < 0 ? <IconArrowLeft size={14} /> : <IconArrowRight size={14} />}</Button>;
+            }}</Show>;
           }}</For>
         </div>
       </div>

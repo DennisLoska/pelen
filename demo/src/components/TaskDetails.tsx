@@ -43,7 +43,14 @@ export function Plan(props: { title: string; summary?: string | null; steps: AiP
 }
 
 export function Changes(props: { before: unknown; after: unknown }) {
-  return <DiffView format="json" mode="unified" before={JSON.stringify(props.before, null, 2)} after={JSON.stringify(props.after, null, 2)} />;
+  return (
+    <DiffView
+      format="json"
+      mode="unified"
+      before={JSON.stringify(props.before ?? null, null, 2) ?? ""}
+      after={JSON.stringify(props.after ?? null, null, 2) ?? ""}
+    />
+  );
 }
 
 export function ActivityLog(props: { events: TodoActivity[] }) {

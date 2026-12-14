@@ -53,6 +53,7 @@ function Workspace() {
   };
   const [path, setPath] = createSignal(location.pathname);
   const [chatOpen, setChatOpen] = createSignal(false);
+  const hideChat = () => path() === "/chat" || path() === "/eval";
   const [selected, setSelected] = createSignal<string>();
   const [applied, setApplied] = createSignal(new Set<string>());
   const renderers = createPelenlothRenderers(store,
@@ -79,6 +80,9 @@ function Workspace() {
   createEffect(() => {
     const current = navigation.find(item => item.href === path());
     document.title = (current?.label ?? "Tasks") + " · Pelenloth";
+  });
+  createEffect(() => {
+    if (hideChat() && chatOpen()) closeChat();
   });
   createEffect(on(chat.status, (status, previous) => {
     if (previous === "streaming" && status !== "streaming") void store.refreshTodos();
@@ -162,8 +166,8 @@ function Workspace() {
           <Match when={path() === "/system"}><SystemView store={store} telemetry={telemetry} /></Match>
         </Switch>
       </Suspense>
-      <ChatLauncher hidden={path() === "/chat"} open={chatOpen()} onOpen={() => setChatOpen(true)} />
-      <ChatSidebar open={chatOpen() && path() !== "/chat"} onClose={closeChat} title="Pelenloth AI"
+      <ChatLauncher hidden={hideChat()} open={chatOpen()} onOpen={() => setChatOpen(true)} />
+      <ChatSidebar open={chatOpen() && !hideChat()} onClose={closeChat} title="Pelenloth AI"
         expandHref="/chat" link={Link} onNewChat={() => { recorder.cancel(); chat.reset(); }}>
         <ChatPanel chat={chat} variant="drawer" showUsage renderers={renderers} onAction={onChatAction}
           composer={{ voice, placeholder: "Ask about your tasks…" }} />
