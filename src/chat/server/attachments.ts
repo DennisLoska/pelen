@@ -138,7 +138,9 @@ export interface ChatAttachmentOptions<Ctx = undefined> {
    */
   limits?: ChatAttachmentLimits;
   /**
-   * Normalized root-relative URL prefix used to build canonical attachment URLs (`<basePath>/<id>`).
+   * Canonical root-relative URL prefix used to build canonical attachment URLs (`<basePath>/<id>`).
+   * Must already be in canonical `URL.pathname` form (percent-encode non-ASCII characters yourself,
+   * for example `"/caf%C3%A9"` rather than `"/café"`).
    * @default "/api/chat/attachments"
    */
   basePath?: string;
@@ -226,6 +228,21 @@ function resolveAllowedMimeTypes(raw: readonly string[] | undefined): readonly s
   return Object.freeze([...normalizedSet]);
 }
 
+// Require printable ASCII without spaces and reject raw characters URL parsers encode or normalize.
+// Node 22 preserves "^" in pathnames, while newer versions encode it as "%5E".
+const NON_CANONICAL_PATH_CHAR_RE = /[^\x21-\x7e]|["<>\\^`{}]/;
+
+function isCanonicalPathname(path: string): boolean {
+  if (NON_CANONICAL_PATH_CHAR_RE.test(path)) {
+    return false;
+  }
+  try {
+    return new URL(`http://pelen.invalid${path}`).pathname === path;
+  } catch {
+    return false;
+  }
+}
+
 function hasDisallowedBasePathChar(value: string): boolean {
   for (let index = 0; index < value.length; index += 1) {
     const code = value.charCodeAt(index);
@@ -242,7 +259,13 @@ function hasDisallowedBasePathChar(value: string): boolean {
   return false;
 }
 
-/** Validates and normalizes a root-relative Chat Attachment base path. */
+/**
+ * Validates and normalizes a canonical root-relative Chat Attachment base path.
+ *
+ * Requires `raw` to already be in canonical `URL.pathname` form (percent-encode non-ASCII
+ * characters yourself: `"/caf%C3%A9"`, not `"/café"`), matching `createPelenServer`'s `basePath`
+ * contract.
+ */
 export function normalizeAttachmentBasePath(raw: string | undefined): string {
   if (raw === undefined) {
     return DEFAULT_ATTACHMENT_BASE_PATH;
@@ -257,6 +280,12 @@ export function normalizeAttachmentBasePath(raw: string | undefined): string {
   let normalized = raw;
   while (normalized.length > 1 && normalized.endsWith("/")) {
     normalized = normalized.slice(0, -1);
+  }
+
+  if (!isCanonicalPathname(normalized)) {
+    throw new TypeError(
+      'Chat attachment basePath must be a canonical URL pathname (percent-encode non-ASCII characters; no ".", ".." or non-canonical characters).',
+    );
   }
 
   if (normalized !== "/") {

@@ -169,18 +169,21 @@ function createHarness() {
   const fetchHandler = createPelenFetchHandler({
     router: appRouter,
     endpoint: "/api/trpc",
-    createContext: (): UserCtx => alice,
+    createContext: ({ req }): UserCtx => ({ userId: req.headers.get("x-user") ?? "alice" }),
   });
-  const client = createPelenClient<typeof appRouter>({
-    url: `${ORIGIN}/api/trpc`,
-    fetch: async (input, init) => fetchHandler(new Request(input, init)),
-  });
+  const createClientFor = (userId?: string) =>
+    createPelenClient<typeof appRouter>({
+      url: `${ORIGIN}/api/trpc`,
+      ...(userId !== undefined ? { headers: { "x-user": userId } } : {}),
+      fetch: async (input, init) => fetchHandler(new Request(input, init)),
+    });
+  const client = createClientFor();
   const attachmentHandler = createChatAttachmentsHandler<UserCtx>({
     engine,
     authorize: (request) => ({ userId: request.headers.get("x-user") ?? "alice" }),
   });
 
-  return { engine, sessions, calls, chatRouter, client, attachmentHandler };
+  return { engine, sessions, calls, chatRouter, client, createClientFor, attachmentHandler };
 }
 
 function sessionIdOf(events: readonly ChatEvent[]): string {
@@ -421,5 +424,123 @@ describe("tRPC chat procedures share the engine attachment service", () => {
     expect((afterDelete as TRPCError).message).toBe(UNAVAILABLE_MESSAGE);
 
     expect(harness.calls).toHaveLength(0);
+  });
+
+  it("distinguishes attachment-unavailable NOT_FOUND from missing session in trpcChatTransport", async () => {
+    const harness = createHarness();
+    const aliceTransport = trpcChatTransport(harness.client);
+    const bobTransport = trpcChatTransport(harness.createClientFor("bob"));
+
+    const ghostRef: ChatAttachmentRef = {
+      id: `att_${"0".repeat(32)}`,
+      name: "gone.png",
+      mimeType: "image/png",
+      size: 10,
+    };
+    const missingAttachmentEvents = await collect(
+      aliceTransport(
+        { message: { content: "ghost", attachments: [ghostRef] } },
+        new AbortController().signal,
+      ),
+    );
+    expect(missingAttachmentEvents).toEqual([
+      {
+        type: "error",
+        code: "bad_request",
+        message: UNAVAILABLE_MESSAGE,
+        retryable: false,
+      },
+    ]);
+
+    const png = validAttachmentFixture("image/png");
+    const pngRef = await upload(harness.attachmentHandler, png);
+
+    const foreignAttachmentEvents = await collect(
+      bobTransport(
+        { message: { content: "steal", attachments: [pngRef] } },
+        new AbortController().signal,
+      ),
+    );
+    expect(foreignAttachmentEvents).toEqual([
+      {
+        type: "error",
+        code: "bad_request",
+        message: UNAVAILABLE_MESSAGE,
+        retryable: false,
+      },
+    ]);
+
+    const removed = await harness.attachmentHandler(
+      new Request(`${ORIGIN}${pngRef.url}`, { method: "DELETE", headers: { "x-user": "alice" } }),
+    );
+    expect(removed.status).toBe(204);
+
+    const deletedAttachmentEvents = await collect(
+      aliceTransport(
+        { message: { content: "removed", attachments: [pngRef] } },
+        new AbortController().signal,
+      ),
+    );
+    expect(deletedAttachmentEvents).toEqual([
+      {
+        type: "error",
+        code: "bad_request",
+        message: UNAVAILABLE_MESSAGE,
+        retryable: false,
+      },
+    ]);
+
+    const missingSessionEvents = await collect(
+      aliceTransport(
+        { sessionId: "missing-session", message: { content: "hello" } },
+        new AbortController().signal,
+      ),
+    );
+    expect(missingSessionEvents).toEqual([
+      {
+        type: "error",
+        code: "bad_request",
+        message: "Chat session not found.",
+        retryable: false,
+      },
+    ]);
+
+    expect(harness.calls).toHaveLength(0);
+  });
+
+  it("maps unknown NOT_FOUND server messages to session not found without echoing them", async () => {
+    const customChatRouter = createChatTrpcRouter<UserCtx>({
+      engine: {
+        ...createHarness().engine,
+        streamTurn(): AsyncGenerator<ChatEvent, void, void> {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "internal-secret-path:/var/private/blob",
+          });
+        },
+      },
+    });
+    const appRouter = createPelenRouter({ chat: customChatRouter });
+    const fetchHandler = createPelenFetchHandler({
+      router: appRouter,
+      endpoint: "/api/trpc",
+      createContext: (): UserCtx => alice,
+    });
+    const client = createPelenClient<typeof appRouter>({
+      url: `${ORIGIN}/api/trpc`,
+      fetch: async (input, init) => fetchHandler(new Request(input, init)),
+    });
+
+    const events = await collect(
+      trpcChatTransport(client)({ message: { content: "hi" } }, new AbortController().signal),
+    );
+    expect(events).toEqual([
+      {
+        type: "error",
+        code: "bad_request",
+        message: "Chat session not found.",
+        retryable: false,
+      },
+    ]);
   });
 });

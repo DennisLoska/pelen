@@ -188,7 +188,7 @@ describe("createChatAttachmentsHandler construction", () => {
     }
   });
 
-  it("rejects invalid basePath values", () => {
+  it("rejects invalid and non-canonical basePath values", () => {
     const engine = makeEngine();
     const invalid = [
       "",
@@ -198,13 +198,48 @@ describe("createChatAttachmentsHandler construction", () => {
       "/chat/../attachments",
       "/chat?x=1",
       "/chat#fragment",
+      "/chat attachments",
+      "/café",
+      "/café/attachments",
+      "/a^b",
+      "/a<b",
+      '/a"b',
+      "/a`b",
+      "/a{b}",
     ];
     for (const basePath of invalid) {
       expect(
         () => createChatAttachmentsHandler({ engine, authorize: () => ALICE, basePath }),
-        basePath,
+        `handler:${basePath}`,
+      ).toThrow(TypeError);
+      expect(
+        () => makeEngine({ principal: (ctx) => ctx.user, basePath }),
+        `engine:${basePath}`,
       ).toThrow(TypeError);
     }
+  });
+
+  it("serves a canonical percent-encoded non-ASCII basePath consistently", async () => {
+    const { store } = countingStore();
+    const handler = createChatAttachmentsHandler<Ctx>({
+      engine: makeEngine({ principal: (ctx) => ctx.user, store, basePath: "/caf%C3%A9/" }),
+      authorize: () => ALICE,
+      basePath: "/caf%C3%A9",
+    });
+    const png = validAttachmentFixture("image/png");
+
+    const res = await handler(
+      uploadRequest(png.bytes, png.mimeType, png.name, { url: `${ORIGIN}/café` }),
+    );
+    expect(res.status).toBe(201);
+    const ref = (await res.json()) as ChatAttachmentRef;
+    expect(ref.url).toBe(`/caf%C3%A9/${ref.id}`);
+    expect(res.headers.get("location")).toBe(`/caf%C3%A9/${ref.id}`);
+
+    expect((await handler(get(`/caf%C3%A9/${ref.id}`))).status).toBe(200);
+    expect((await handler(get(`/café/${ref.id}`))).status).toBe(200);
+    expect((await handler(head(`/caf%C3%A9/${ref.id}`))).status).toBe(200);
+    expect((await handler(remove(`/caf%C3%A9/${ref.id}`))).status).toBe(204);
   });
 
   it("rejects a basePath that disagrees with the engine's configured attachment basePath", () => {

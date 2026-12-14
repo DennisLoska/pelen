@@ -117,6 +117,9 @@ function isAbortLike(err: unknown): boolean {
   return false;
 }
 
+const ATTACHMENT_UNAVAILABLE_MESSAGE =
+  "This attachment is unavailable. It may have been removed or expired.";
+
 const TRPC_CHAT_ERROR_MAP: Readonly<
   Record<string, { code: ChatErrorCode; message: string; retryable: boolean }>
 > = {
@@ -139,6 +142,14 @@ const TRPC_CHAT_ERROR_MAP: Readonly<
 function mapTrpcErrorToChatEvent(err: unknown): Extract<ChatEvent, { type: "error" }> {
   if (isTRPCClientError(err)) {
     const data = err.data as { code?: unknown } | undefined;
+    if (data?.code === "NOT_FOUND" && err.message === ATTACHMENT_UNAVAILABLE_MESSAGE) {
+      return {
+        type: "error",
+        code: "bad_request",
+        message: ATTACHMENT_UNAVAILABLE_MESSAGE,
+        retryable: false,
+      };
+    }
     const mapped = typeof data?.code === "string" ? TRPC_CHAT_ERROR_MAP[data.code] : undefined;
     if (mapped !== undefined) {
       return { type: "error", ...mapped };
