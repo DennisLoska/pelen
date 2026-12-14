@@ -213,6 +213,12 @@ describe("G3 zero tests in demo/", () => {
     { devDependencies: { vitest: "^3.0.0" } },
     { devDependencies: { uvu: "^0.5.0" } },
     { devDependencies: { tap: "^20.0.0" } },
+    { devDependencies: { jasmine: "^5.0.0" } },
+    { devDependencies: { "jasmine-core": "^5.0.0" } },
+    { devDependencies: { karma: "^6.0.0" } },
+    { devDependencies: { "karma-jasmine": "^5.0.0" } },
+    { devDependencies: { puppeteer: "^24.0.0" } },
+    { dependencies: { "puppeteer-core": "^24.0.0" } },
     { devDependencies: { "@playwright/test": "^1.0.0" } },
     { devDependencies: { "@solidjs/testing-library": "^0.8.0" } },
     { devDependencies: { "solid-testing-library": "^0.3.0" } },
@@ -484,6 +490,115 @@ describe("G6 client exposure", () => {
       "site/vite.config.ts",
       'export default { define: { __VALUE__: JSON.stringify(process.env.MY_KEY) } };\n',
     ],
+    // Regex literals that look like comment openers must never hide a later property.
+    [
+      "demo/vite.config.ts",
+      'const u = base.replace(/\\/*$/, "/");\nexport default { define: { __X__: "1" } };\n/* trailing */\n',
+    ],
+    [
+      "demo/vite.config.ts",
+      'const u = base.replace(/\\/*$/, "/");\nexport default { envPrefix: "PUBLIC_" };\n/* trailing */\n',
+    ],
+    [
+      "demo/vite.config.ts",
+      'const ok = /^https?:\\/\\//.test(u); export default { define: { __X__: "1" } };\n',
+    ],
+    [
+      "demo/vite.config.ts",
+      'const ok = /^https?:\\/\\//.test(u); export default { envPrefix: "PUBLIC_" };\n',
+    ],
+    ["demo/vite.config.ts", "export default { define /* c */ : { __X__: '1' } };\n"],
+    ["demo/vite.config.ts", 'export default { ["define"]: { __X__: "1" } };\n'],
+    ["demo/vite.config.ts", "export default { ['define']: { __X__: '1' } };\n"],
+    ["demo/vite.config.ts", 'const config = {}; config["define"] = {}; export default config;\n'],
+    ["demo/vite.config.ts", 'export default { ["envPrefix"]: "PUBLIC_" };\n'],
+    [
+      "site/vite.config.ts",
+      'const u = base.replace(/\\/*$/, "/");\nexport default { define: { __OPENAI_API_KEY__: JSON.stringify("x") } };\n/* trailing */\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'const u = base.replace(/\\/*$/, "/");\nexport default { envPrefix: "PUBLIC_" };\n/* trailing */\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'const ok = /^https?:\\/\\//.test(u); export default { define: { __V__: JSON.stringify(process.env.MY_KEY) } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'const ok = /^https?:\\/\\//.test(u); export default { envPrefix: "PUBLIC_" };\n',
+    ],
+    // Needs regex-aware comment stripping: the raw text alone is fooled by the brace in the comment.
+    [
+      "site/vite.config.ts",
+      'const u = base.replace(/\\/*$/, "/");\nexport default { define: { /* } */ __SECRET_TOKEN__: "1" } };\n/* trailing */\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'const u = base.replace(/\\/*$/, "/");\nexport default { define: { /* } */ __V__: process /* c */ .env /* c */ .MY_KEY } };\n/* trailing */\n',
+    ],
+    // Needs the raw text: a regex literal after ")" is not recognisable without a full parser.
+    [
+      "site/vite.config.ts",
+      'if (u) /\\/*$/.test(u);\nexport default { define: { __V__: JSON.stringify(process.env.MY_KEY) } };\n/* trailing */\n',
+    ],
+    // A brace inside a regex literal must not close the define block early.
+    [
+      "site/vite.config.ts",
+      'export default { define: { __A__: "x}".replace(/}/, ""), __V__: JSON.stringify(process.env.MY_KEY) } };\n',
+    ],
+    // Template literals: quotes inside the template never turn an interpolation into a string.
+    [
+      "site/vite.config.ts",
+      'export default { define: { __K__: `"${process.env.OPENAI_API_KEY}"` } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __K__: `'${process.env.OPENAI_API_KEY}'` } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { define: { __K__: `${ok ? `"${process.env.OPENAI_API_KEY}"` : ""}` } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { define: { __K__: `"${process /* c */ .env}"` } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { define: { __K__: "a" + process.env.OPENAI_API_KEY + " :" } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __K__: JSON.stringify(process.env[name]) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __K__: JSON.stringify(env.OPENAI_API_KEY) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __K__: JSON.stringify(env?.OPENAI_API_KEY) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { define: { __K__: JSON.stringify(env["OPENAI_API_KEY"]) } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { define: { __K__: `"${env.OPENAI_API_KEY}"` } };\n',
+    ],
+    // Computed keys and spreads cannot be checked statically, so they fail closed.
+    ["site/vite.config.ts", 'export default { define: { [name]: "1" } };\n'],
+    [
+      "site/vite.config.ts",
+      'export default { define: { __OK__: "1", ["__OPENAI_API_" + "KEY__"]: "1" } };\n',
+    ],
+    ["site/vite.config.ts", "export default { define: { ...secrets } };\n"],
+    ["site/vite.config.ts", 'export default { define: { __OK__: "1", ...secrets } };\n'],
+    ["site/vite.config.ts", 'export default { define: { __OK__: "1", /* c */ ...secrets } };\n'],
+    ["site/vite.config.ts", 'export default { ["define"]: { __X__: "1" } };\n'],
+    ["site/vite.config.ts", "export default { ['define']: { __X__: '1' } };\n"],
   ])("flags %s", (file, content) => {
     const root = makeTree({ [file]: content });
     expect(guardrails.checkClientExposure(root, [file])).toEqual([
@@ -520,6 +635,52 @@ describe("G6 client exposure", () => {
         "site/src/x.ts",
       ]),
     ).toEqual([]);
+  });
+
+  it("allows regex literals, comments and static define entries without false positives", () => {
+    const root = makeTree({
+      "demo/vite.config.ts": [
+        'import { defineConfig } from "vite";',
+        "// It's fine to mention {braces}, [brackets] and ...dots in comments.",
+        'const url = (process.env.DEMO_URL ?? "http://127.0.0.1/").replace(/\\/*$/, "/");',
+        "const secure = /^https?:\\/\\//.test(url);",
+        "/* block comment */",
+        "export default defineConfig({ plugins: [], server: { host: url, strictPort: secure } });",
+        "",
+      ].join("\n"),
+      "site/vite.config.ts": [
+        'import { defineConfig, loadEnv } from "vite";',
+        'const env = loadEnv("production", process.cwd(), "");',
+        'const siteUrl = (process.env.PELEN_SITE_URL || "https://pelen.dev/").replace(/\\/+$/, "") + "/";',
+        'const base = (env.PELEN_BASE ?? "/").replace(/\\/*$/, "/");',
+        "const secure = /^https?:\\/\\//.test(siteUrl);",
+        "const token = process.env.DEPLOY_TOKEN; // server-side only, outside the client replacements",
+        "export default defineConfig({",
+        "  base,",
+        "  define: {",
+        "    // Don't inline secrets here, [really], ...ever.",
+        '    "process.env.NODE_ENV": JSON.stringify("production"),',
+        '    "process.env": {},',
+        "    __PELEN_SITE_URL__: JSON.stringify(siteUrl),",
+        "    __PELEN_BASE__: JSON.stringify(env.PELEN_BASE),",
+        "    __PELEN_TITLE__: `\"${process.env.PELEN_TITLE}\"`,",
+        '    __PELEN_ELLIPSIS__: JSON.stringify("..."),',
+        "    __PELEN_MATRIX__: JSON.stringify([1, [2, 3]]),",
+        "    __PELEN_SECURE__: String(secure && /^[a-z]{2}$/.test(base)),",
+        "    /* block comment */",
+        "  },",
+        "  plugins: [token ? [] : []],",
+        "});",
+        "",
+      ].join("\n"),
+    });
+    expect(
+      guardrails.checkClientExposure(root, ["demo/vite.config.ts", "site/vite.config.ts"]),
+    ).toEqual([]);
+  });
+
+  it("passes the real site/vite.config.ts", () => {
+    expect(guardrails.checkClientExposure(repoRoot, ["site/vite.config.ts"])).toEqual([]);
   });
 });
 
@@ -594,23 +755,69 @@ describe("G7 built bundle", () => {
     ).toEqual([]);
   });
 
-  it("allows sqlite specifier prose in docs and prerendered HTML while flagging JS/MJS/CJS and keys/canaries everywhere", () => {
-    const cleanDocs = makeTree({
+  it.each(["demo/dist", "out", "site/dist/nested", "site/dist-preview"])(
+    "flags sqlite specifiers in every text asset of %s",
+    (bundlePath) => {
+      const root = makeTree({
+        [`${bundlePath}/index.html`]: '<script type="module">import("node:sqlite")</script>',
+        [`${bundlePath}/assets/a.js.map`]: '{"sourcesContent":["import \\"node:sqlite\\";"]}',
+        [`${bundlePath}/a.css`]: '.x::after { content: "node:sqlite"; }',
+        [`${bundlePath}/assets/b.js`]: 'import("bun:sqlite");',
+        [`${bundlePath}/assets/c.mjs`]: 'import "bun:sqlite";',
+        [`${bundlePath}/assets/d.cjs`]: 'require("node:sqlite");',
+        [`${bundlePath}/meta.json`]: '{"driver":"bun:sqlite"}',
+        [`${bundlePath}/notes.txt`]: "Uses node:sqlite.",
+        [`${bundlePath}/clean.js`]: "export {};",
+      });
+      const violations = guardrails.checkBundle(join(root, bundlePath), { env: {} });
+      expect(violations.every((entry) => entry.rule === "G7")).toBe(true);
+      expect(violations.map((entry) => entry.file.split(`/${bundlePath}/`).pop()).sort()).toEqual([
+        "a.css",
+        "assets/a.js.map",
+        "assets/b.js",
+        "assets/c.mjs",
+        "assets/d.cjs",
+        "index.html",
+        "meta.json",
+        "notes.txt",
+      ]);
+    },
+  );
+
+  it("allows sqlite specifier prose in site/dist docs while flagging scripts and keys/canaries everywhere", () => {
+    const siteDist = (files: Record<string, string>): string =>
+      join(
+        makeTree(
+          Object.fromEntries(
+            Object.entries(files).map(([path, content]) => [`site/dist/${path}`, content]),
+          ),
+        ),
+        "site/dist",
+      );
+
+    const cleanDocs = siteDist({
       "llms-full.txt": "Connect with node:sqlite or bun:sqlite when running locally.\n",
       "guide.md": "Use node:sqlite (or bun:sqlite) behind the adapter.\n",
       "docs/index.html": "<p>Supports <code>node:sqlite</code> and <code>bun:sqlite</code>.</p>\n",
     });
     expect(guardrails.checkBundle(cleanDocs, { env: {} })).toEqual([]);
+    expect(guardrails.checkBundle(`${cleanDocs}/`, { env: {} })).toEqual([]);
 
-    const dirtyScripts = makeTree({
+    const dirtyScripts = siteDist({
+      "guide.md": "Use node:sqlite behind the adapter.\n",
+      "assets/index.js": 'import("node:sqlite");',
       "assets/worker.mjs": 'import "node:sqlite";',
       "assets/legacy.cjs": 'require("bun:sqlite");',
     });
     const scriptViolations = guardrails.checkBundle(dirtyScripts, { env: {} });
-    expect(scriptViolations).toHaveLength(2);
     expect(scriptViolations.every((entry) => entry.rule === "G7")).toBe(true);
+    expect(scriptViolations.map((entry) => entry.file.split("/").pop()).sort()).toEqual([
+      "index.js",
+      "legacy.cjs",
+      "worker.mjs",
+    ]);
 
-    const dirtyDocs = makeTree({
+    const dirtyDocs = siteDist({
       "guide.md": `Leaked ${fakeKeys.openai}`,
       "llms-full.txt": `Marker ${["pelen", "canary", "docs"].join("-")}`,
       "docs/index.html": `<p>${fakeKeys.google}</p>`,
@@ -643,6 +850,30 @@ describe("runStaticGuardrails on fixtures", () => {
     expect(result.violations).toEqual([]);
     expect(result.ok).toBe(true);
     expect(result.skipped).toEqual(["G1"]);
+  });
+
+  it("skips only top-level build and dependency directories outside a Git checkout", () => {
+    const leak = `export const value = "${fakeKeys.google}";\n`;
+    const root = makeTree(
+      cleanRepo({
+        "demo/src/generated/a.ts": leak,
+        "demo/src/dist/b.ts": leak,
+        "demo/server/coverage/c.ts": leak,
+        "site/src/node_modules/d.ts": leak,
+        "demo/node_modules/pkg/e.js": leak,
+        "demo/dist/f.js": leak,
+        "site/dist/g.js": leak,
+        "site/generated/h.ts": leak,
+      }),
+    );
+    const result = guardrails.runStaticGuardrails(root);
+    expect(result.skipped).toEqual(["G1"]);
+    expect(result.violations.map((entry) => `${entry.rule} ${entry.file}`).sort()).toEqual([
+      "G5 demo/server/coverage/c.ts",
+      "G5 demo/src/dist/b.ts",
+      "G5 demo/src/generated/a.ts",
+      "G5 site/src/node_modules/d.ts",
+    ]);
   });
 
   it("aggregates violations across rules", () => {
@@ -789,6 +1020,12 @@ describe("V2 tarball content scan", () => {
     expect(verifyPackage).toMatch(/from\s+["']\.\/guardrails\.mjs["']/);
     expect(verifyPackage).toContain("packedPaths.filter(isForbiddenPackagePath)");
     expect(verifyPackage).toContain("scanPackedEntries(");
+    expect(verifyPackage).toContain("readTarballEntries(");
+    expect(verifyPackage).toContain("readDemoSentinel(");
+    expect(verifyPackage).toMatch(
+      /const leaks = scanPackedEntries\(\s*readTarballEntries\([^)]*\),\s*\{\s*sentinel: readDemoSentinel\([^)]*\),?\s*\}\s*,?\s*\);/,
+    );
+    expect(verifyPackage).toMatch(/if \(leaks\.length > 0\) \{(?:(?!\n {4}\})[\s\S])*?\bthrow new Error\(/);
     expect(verifyPackage).not.toContain("function isForbiddenPath(");
     expect(verifyPackage).not.toContain("const FORBIDDEN_PREFIXES");
   });

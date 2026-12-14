@@ -67,8 +67,12 @@ function readManifest(path) {
 
 export function listRepoFiles(repoRoot) {
   if (!existsSync(join(repoRoot, ".git"))) {
-    const ignore = new Set([".git", "node_modules", "dist", "coverage", "generated"]);
-    return { tracked: null, candidates: [...walk(repoRoot, (_file, name) => ignore.has(name))] };
+    // Root-relative paths only: nested src/generated/ or src/dist/ directories hold real sources.
+    const ignore = new Set([
+      ".git", "node_modules", "dist", "coverage",
+      "demo/node_modules", "demo/dist", "site/dist", "site/generated",
+    ]);
+    return { tracked: null, candidates: [...walk(repoRoot, (file) => ignore.has(file))] };
   }
 
   // Include new, unignored files in local source checks, but apply G1 only to the index.
@@ -115,7 +119,7 @@ export function checkEnvExamples(repoRoot, files) {
 }
 
 const TEST_DEPENDENCY =
-  /^(?:vitest|vitest-axe|jest|mocha|ava|uvu|tap|playwright|cypress|jsdom|happy-dom)$|^@(?:playwright|vitest|jest)\/|testing-library/i;
+  /^(?:vitest|vitest-axe|jest|mocha|ava|uvu|tap|playwright|cypress|jsdom|happy-dom)$|^(?:jasmine|karma|puppeteer)(?:-|$)|^@(?:playwright|vitest|jest)\/|testing-library/i;
 
 export function checkDemoZeroTests(repoRoot) {
   const violations = [];
@@ -206,56 +210,161 @@ export function checkSourceSecrets(repoRoot, files) {
   return violations;
 }
 
-const JS_STRING_OR_COMMENT =
-  /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60(?:\\.|[^\x60\\])*\x60|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
+// G6 reads Vite configs as text. Checks run on the raw source so nothing can be erased before it is
+// inspected. GAP lets a comment sit between two tokens without hiding the pair.
+const GAP = String.raw`(?:\s|\/\*(?:[^*]|\*(?!\/))*\*\/|\/\/[^\n]*)*`;
+const QUOTE = String.raw`["'\x60]`;
+const configProp = (name) => new RegExp(
+  String.raw`(?<![A-Za-z0-9_$"'])(?:(["'])${name}\1|${name})${GAP}:` +
+  String.raw`|[{,]${GAP}${name}${GAP}[,}]|\[${GAP}${QUOTE}${name}${QUOTE}${GAP}\]`,
+);
+const ENV_PREFIX_PROP = configProp("envPrefix");
+const DEFINE_PROP = configProp("define");
+const DEFINE_KEY = new RegExp(String.raw`(?<![A-Za-z0-9_$"'])(?:(["'])define\1|define)${GAP}:${GAP}`, "g");
+const DEFINE_INDIRECT = new RegExp(
+  String.raw`[{,]${GAP}define${GAP}[,}]|\[${GAP}${QUOTE}define${QUOTE}${GAP}\]`,
+);
+const DEFINE_ENTRY_KEY = new RegExp(
+  String.raw`(?:^|[,{])${GAP}(?:(["'])([\w.-]+)\1|([\w.-]+))${GAP}:`, "g",
+);
+const PROPERTY_READ =
+  String.raw`${GAP}(?:\??\.${GAP}([A-Za-z_$][\w$]*)|(?:\?\.)?${GAP}\[${GAP}${QUOTE}([^"'\x60\r\n$]+)${QUOTE}${GAP}\])`;
+const PROCESS_ENV_READ = new RegExp(
+  String.raw`(?<![\w$])process${GAP}(?:\??\.${GAP}env(?![\w$])|(?:\?\.)?${GAP}\[${GAP}${QUOTE}env${QUOTE}${GAP}\])` +
+  `(?:${PROPERTY_READ})?`,
+  "g",
+);
+const ENV_PROPERTY_READ = new RegExp(String.raw`(?<![\w$])env${PROPERTY_READ}`, "g");
+// A quoted "process.env" key names a replacement target. It does not read the environment.
+const PROCESS_ENV_KEY = /(["'])(?:[\w$]+\.)*process\.env\1(?=\s*:)/g;
 
-function stripJsComments(source) {
-  return source.replace(JS_STRING_OR_COMMENT, (token) =>
-    token.startsWith("//") || token.startsWith("/*") ? " " : token,
-  );
+// String and template bodies are scanned too, so quotes around "${process.env.X}" hide nothing.
+function hasUnsafeEnvRead(block) {
+  const text = block.replace(PROCESS_ENV_KEY, "");
+  for (const [, dotted, quoted] of text.matchAll(PROCESS_ENV_READ)) {
+    const prop = dotted ?? quoted;
+    if (!prop || SECRET_NAME.test(prop)) return true;
+  }
+  for (const [, dotted, quoted] of text.matchAll(ENV_PROPERTY_READ)) {
+    if (SECRET_NAME.test(dotted ?? quoted)) return true;
+  }
+  return false;
 }
 
-const ENV_PREFIX_PROP = /(?<![A-Za-z0-9_$"'])(?:(["'])envPrefix\1|envPrefix)\s*:|[{,]\s*envPrefix\s*[,}]/;
-const DEFINE_PROP = /(?<![A-Za-z0-9_$"'])(?:(["'])define\1|define)\s*:|[{,]\s*define\s*[,}]/;
-const DEFINE_KEY = /(?<![A-Za-z0-9_$"'])(?:(["'])define\1|define)\s*:/g;
-const DEFINE_SHORTHAND = /[{,]\s*define\s*[,}]/;
+const blank = (text) => text.replace(/[^\r\n]/g, " ");
+const BLOCK_COMMENT = /\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
+const LEX_COMMENT = /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/y;
+const LEX_STRING = /"(?:\\[\s\S]|[^"\\\n])*"?|'(?:\\[\s\S]|[^'\\\n])*'?/y;
+const LEX_REGEX = /\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\/[\w$]*/y;
+const LEX_WORD = /[\w$]+/y;
+const REGEX_PREFIX_WORD = /^(?:return|typeof|instanceof|in|of|new|delete|void|throw|case|do|else|yield|await)$/;
 
-function hasUnsafeEnvRead(block) {
-  const scan =
-    /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\bprocess\s*(?:\??\.\s*env\b|(?:\?\.)?\s*\[\s*(["'])env\1\s*\])(?:\s*\??\.\s*([A-Za-z_$]\w*)|\s*(?:\?\.)?\s*\[\s*(["'\x60])([^"'\x60\r\n$]+)\3\s*\])?/g;
-  for (const match of block.matchAll(scan)) {
-    if (match[0].startsWith('"') || match[0].startsWith("'")) continue;
-    const prop = match[2] ?? match[4];
-    if (!prop || SECRET_NAME.test(prop)) return true;
+function templateEnd(source, index) {
+  for (index++; index < source.length; index++) {
+    if (source[index] === "\\") index++;
+    else if (source[index] === "\x60") return index + 1;
+    else if (source.startsWith("${", index)) index = lexJs(source, index + 2, true).end - 1;
+  }
+  return source.length;
+}
+
+// Small JavaScript lexer. It tells regex literals such as /\/*$/ and /^https?:\/\// from comments.
+// A nested run lexes one template interpolation and stops after its closing brace.
+function lexJs(source, start = 0, nested = false) {
+  const tokens = [];
+  let index = start;
+  let depth = 0;
+  let regexAllowed = true;
+  const match = (pattern) => {
+    pattern.lastIndex = index;
+    return pattern.exec(source)?.[0];
+  };
+  while (index < source.length) {
+    let kind = "code";
+    let text;
+    let word;
+    if ((text = match(LEX_COMMENT))) {
+      kind = "comment";
+    } else if ((text = match(LEX_STRING)) || (regexAllowed && (text = match(LEX_REGEX)))) {
+      kind = "literal";
+    } else if (source[index] === "\x60") {
+      kind = "literal";
+      text = source.slice(index, templateEnd(source, index));
+    } else {
+      word = match(LEX_WORD);
+      text = word ?? source[index];
+    }
+    tokens.push({ kind, text });
+    index += text.length;
+    // A slash after a value divides. Anywhere else it opens a regex literal.
+    if (kind === "literal") {
+      regexAllowed = false;
+    } else if (word) {
+      regexAllowed = REGEX_PREFIX_WORD.test(word);
+    } else if (kind === "code" && /\S/.test(text)) {
+      regexAllowed = !")]".includes(text);
+      if (text === "{") depth++;
+      if (text === "}" && depth-- === 0 && nested) break;
+    }
+  }
+  return { tokens, end: index };
+}
+
+// Same-length views of a config: `code` keeps what G6 reads, `shape` keeps only the structure.
+function rawViews(source) {
+  const literal = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\x60(?:\\.|[^\x60\\])*\x60/g;
+  return { code: source, shape: source.replace(literal, blank) };
+}
+
+function lexedViews(source) {
+  let code = "";
+  let shape = "";
+  for (const { kind, text } of lexJs(source).tokens) {
+    code += kind === "comment" ? blank(text) : text;
+    shape += kind === "code" ? text : blank(text);
+  }
+  return { code, shape };
+}
+
+// Computed keys and spreads at the top level of a define object cannot be checked statically.
+function hasDynamicEntry(shape) {
+  let depth = 0;
+  let entryStart = true;
+  for (const char of shape) {
+    if (/\s/.test(char)) continue;
+    if (entryStart && (char === "[" || char === ".")) return true;
+    if ("{[(".includes(char)) depth++;
+    if ("}])".includes(char)) depth--;
+    entryStart = depth === 0 && char === ",";
   }
   return false;
 }
 
 // Walk balanced object literals so nested values cannot hide later define entries.
-function unsafeSiteDefine(source) {
-  const stripped = stripJsComments(source);
-  if (DEFINE_SHORTHAND.test(stripped)) return true;
-  for (const match of stripped.matchAll(DEFINE_KEY)) {
-    let cursor = match.index + match[0].length;
-    while (cursor < stripped.length && /\s/.test(stripped[cursor])) cursor++;
-    if (stripped[cursor] !== "{") return true;
-    const start = cursor + 1;
-    const tokens = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60(?:\\.|[^\x60\\])*\x60|[{}]/g;
-    tokens.lastIndex = start;
-    let depth = 1;
-    let token;
-    while ((token = tokens.exec(stripped))) {
-      if (token[0] === "{") depth++;
-      if (token[0] === "}" && --depth === 0) break;
-    }
+function unsafeDefineIn({ code, shape }) {
+  if (DEFINE_INDIRECT.test(code)) return true;
+  for (const match of code.matchAll(DEFINE_KEY)) {
+    const start = match.index + match[0].length;
+    if (shape[start] !== "{") return true;
+    let end = start;
+    let depth = 0;
+    do {
+      if (shape[end] === "{") depth++;
+      if (shape[end] === "}") depth--;
+    } while (depth > 0 && ++end < shape.length);
     if (depth !== 0) return true;
-    const block = stripped.slice(start, token.index);
-    const keys = block.matchAll(/(?:^|[,{])\s*(?:(["'])([\w.-]+)\1|([\w.-]+))\s*:/g);
-    if ([...keys].some(([, , quoted, bare]) => SECRET_NAME.test(quoted ?? bare))) return true;
-    if (hasUnsafeEnvRead(block)) return true;
+    const block = code.slice(start + 1, end);
+    const keys = [...block.matchAll(DEFINE_ENTRY_KEY)];
+    if (keys.some(([, , quoted, bare]) => SECRET_NAME.test(quoted ?? bare))) return true;
+    // Comment prose is not structure. Blanking it inside one block cannot erase another block.
+    const entries = shape.slice(start + 1, end).replace(BLOCK_COMMENT, blank);
+    if (hasDynamicEntry(entries) || hasUnsafeEnvRead(block)) return true;
   }
   return false;
 }
+
+// The raw text catches whatever the lexer misreads. The lexed text sees through comments and literals.
+const unsafeSiteDefine = (source) => [rawViews(source), lexedViews(source)].some(unsafeDefineIn);
 
 export function checkClientExposure(repoRoot, files) {
   const violations = [];
@@ -264,11 +373,10 @@ export function checkClientExposure(repoRoot, files) {
       violations.push(violation("G6", file, "Do not expose secret variables through VITE_."));
     }
     if (!/^(?:demo|site)\/vite\.config\.[cm]?[jt]s$/.test(file)) continue;
-    const stripped = stripJsComments(text);
-    if (ENV_PREFIX_PROP.test(stripped)) {
+    if (ENV_PREFIX_PROP.test(text)) {
       violations.push(violation("G6", file, "Do not override Vite envPrefix."));
     }
-    if (file.startsWith("demo/") ? DEFINE_PROP.test(stripped) : unsafeSiteDefine(stripped)) {
+    if (file.startsWith("demo/") ? DEFINE_PROP.test(text) : unsafeSiteDefine(text)) {
       violations.push(violation("G6", file, "Unsafe Vite define configuration."));
     }
   }
@@ -284,6 +392,8 @@ export function checkBundle(bundleDir, { canaries = [], env = process.env } = {}
   ];
   const leaked = (text) => secrets.some((value) => text.includes(value));
   const safePath = (file) => leaked(file) ? "[redacted path]" : toPosix(file);
+  // Only the docs site ships prose that names the SQLite modules. Every other bundle fails closed.
+  const docsSite = /\/site\/dist$/.test(toPosix(resolve(bundleDir)));
   const violations = [];
   let found = false;
   if (lstatSync(bundleDir, { throwIfNoEntry: false })?.isDirectory()) {
@@ -297,7 +407,7 @@ export function checkBundle(bundleDir, { canaries = [], env = process.env } = {}
       if (keyShape(text) || leaked(text)) {
         violations.push(violation("G7", file, "Possible credential or canary in browser output."));
       }
-      if (/\.(?:js|mjs|cjs)$/i.test(relative) && /(?:node|bun):sqlite/.test(text)) {
+      if ((!docsSite || /\.(?:js|mjs|cjs)$/i.test(relative)) && /(?:node|bun):sqlite/.test(text)) {
         violations.push(violation("G7", file, "Server-only SQLite module in browser output."));
       }
     }
