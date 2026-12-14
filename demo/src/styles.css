@@ -1,0 +1,63 @@
+@import "tailwindcss";
+@import "@pelen/kit/themes/tailwind.css";
+@import "@pelen/kit/ui/tailwind.css";
+@source "./";
+
+@layer base {
+  html {
+    background: var(--background);
+    color: var(--foreground);
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+  button:enabled, summary { cursor: pointer; }
+  button:focus-visible, summary:focus-visible, a:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 3px;
+  }
+}
+
+@layer components {
+  .workspace {
+    @apply mx-auto flex w-full max-w-[108rem] flex-col gap-5 px-4 pt-5 pb-24 md:px-6 lg:gap-6 lg:px-8 lg:pt-8;
+  }
+  .page-heading {
+    @apply flex flex-wrap items-center justify-between gap-3;
+  }
+  .page-heading h1 {
+    @apply text-2xl font-semibold tracking-tight sm:text-3xl;
+  }
+  .panel {
+    @apply min-w-0 rounded-xl border border-border bg-card p-4 text-card-foreground shadow-xs sm:p-5;
+  }
+  .panel-heading {
+    @apply flex flex-wrap items-center justify-between gap-3 text-base font-semibold tracking-tight;
+  }
+  .eyebrow {
+    @apply text-[0.6875rem] font-semibold tracking-widest text-muted-foreground uppercase;
+  }
+  .controls {
+    @apply flex flex-wrap items-center gap-2;
+  }
+  .field {
+    @apply grid min-w-0 gap-1.5 text-sm font-medium;
+  }
+  .capture {
+    background: radial-gradient(ellipse at 100% 0%, color-mix(in srgb, var(--primary) 12%, transparent), transparent 62%), var(--card);
+  }
+  .board {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(13rem, 1fr));
+    @apply snap-x gap-3 overflow-x-auto pb-5;
+  }
+  .task-tile {
+    @apply relative grid min-w-0 gap-3 rounded-lg border border-border bg-card p-3 text-card-foreground shadow-xs transition-colors hover:border-primary/60 focus-within:border-primary;
+  }
+  .task-tile .task-title::after {
+    content: "";
+    @apply absolute inset-0 rounded-lg;
+  }
+  .task-tile .quick-action { @apply relative z-10; }
+}

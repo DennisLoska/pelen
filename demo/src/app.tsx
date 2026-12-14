@@ -1,0 +1,182 @@
+import { createEffect, createSignal, lazy, Match, on, onCleanup, Show, Suspense, Switch } from "solid-js";
+import {
+  AppShell, Badge, Button, ChatLauncher, ChatPanel, ChatSidebar, createPelenChat, createSystemTelemetry,
+  createVoiceRecorder, IconCheck, IconCpu, IconGitBranch, IconMessage, IconMonitor, IconSliders,
+  IconSparkles, PelenApiProvider, SystemStatusStrip, ThemeSwitcher, toast, Toaster,
+  type ChatRenderAction, type ComposerVoice, type NavItem, type ShellLink,
+} from "@pelen/kit/ui";
+import type { AiTriageChange, Todo } from "../shared/types.ts";
+import { createPelenlothRenderers } from "./components/ChatRenderers.tsx";
+import { createWorkspaceStore, errorMessage } from "./lib/trpc.ts";
+import { TasksView } from "./views/TasksView.tsx";
+import { ChatView } from "./views/ChatView.tsx";
+
+const InsightsView = lazy(() => import("./views/InsightsView.tsx").then(m => ({ default: m.InsightsView })));
+const EvalView = lazy(() => import("./views/EvalView.tsx").then(m => ({ default: m.EvalView })));
+const SettingsView = lazy(() => import("./views/SettingsView.tsx").then(m => ({ default: m.SettingsView })));
+const SystemView = lazy(() => import("./views/SystemView.tsx").then(m => ({ default: m.SystemView })));
+
+const navigation: NavItem[] = [
+  { href: "/", label: "Tasks", icon: IconCheck, match: "exact" },
+  { href: "/chat", label: "AI Copilot", icon: IconMessage },
+  { href: "/insights", label: "Insights", icon: IconMonitor },
+  { href: "/eval", label: "Evaluations", icon: IconGitBranch },
+  { href: "/settings", label: "Settings", icon: IconSliders },
+  { href: "/system", label: "System", icon: IconCpu },
+];
+
+function Workspace() {
+  const store = createWorkspaceStore();
+  const chat = createPelenChat({ uploads: true });
+  const telemetry = createSystemTelemetry();
+  const recorder = createVoiceRecorder({
+    mimeType: "audio/webm",
+    onAudio(blob) {
+      const type = blob.type.split(";")[0];
+      const extension = type.split("/")[1] || "webm";
+      chat.uploads?.add([new File([blob], "voice-" + Date.now() + "." + extension, { type })]);
+    },
+    onError: error => toast({ title: "Recording failed", description: errorMessage(error), variant: "destructive" }),
+  });
+  const voice: ComposerVoice = {
+    get state() { return recorder.state(); },
+    get elapsedMs() { return recorder.elapsedMs(); },
+    get levels() { return recorder.levels(); },
+    onToggle() {
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder !== "function") {
+        toast({ title: "Voice recording is unavailable in this browser", variant: "warning" });
+        return;
+      }
+      void recorder.toggle();
+    },
+    onCancel: recorder.cancel,
+  };
+  const [path, setPath] = createSignal(location.pathname);
+  const [chatOpen, setChatOpen] = createSignal(false);
+  const [selected, setSelected] = createSignal<string>();
+  const [applied, setApplied] = createSignal(new Set<string>());
+  const renderers = createPelenlothRenderers(store,
+    id => chat.messages().some(message => message.id === id && message.status === "streaming"),
+    id => applied().has(id));
+
+  function closeChat() {
+    recorder.cancel();
+    setChatOpen(false);
+  }
+
+  function changePage() {
+    closeChat();
+    setSelected(undefined);
+    setPath(location.pathname);
+    window.scrollTo(0, 0);
+  }
+  function navigate(href: string) {
+    if (location.pathname !== href) history.pushState(null, "", href);
+    changePage();
+  }
+  window.addEventListener("popstate", changePage);
+  onCleanup(() => window.removeEventListener("popstate", changePage));
+  createEffect(() => {
+    const current = navigation.find(item => item.href === path());
+    document.title = (current?.label ?? "Tasks") + " · Pelenloth";
+  });
+  createEffect(on(chat.status, (status, previous) => {
+    if (previous === "streaming" && status !== "streaming") void store.refreshTodos();
+  }));
+
+  const Link: ShellLink = props => (
+    <a href={props.href} class={props.class} aria-current={props["aria-current"]} onClick={event => {
+      if (event.defaultPrevented || event.button || event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return;
+      props.onClick?.(event);
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      navigate(props.href);
+    }}>{props.children}</a>
+  );
+
+  function inspect(id: string) {
+    if (!store.find(id)) {
+      toast({ title: "Task unavailable", description: "Refresh the workspace or check if the task was deleted.", variant: "warning" });
+      return;
+    }
+    if (path() !== "/") navigate("/");
+    else closeChat();
+    setSelected(id);
+  }
+
+  function ask(task: Todo) {
+    setSelected(undefined);
+    setChatOpen(true);
+    if (chat.status() === "streaming") {
+      toast({ title: "Wait for the current response to finish", variant: "info" });
+      return;
+    }
+    void chat.send('Break down the task "' + task.title + '" (' + task.id + ') into steps and identify the first action.', []);
+  }
+
+  async function onChatAction(action: ChatRenderAction) {
+    if (action.name === "apply-triage") {
+      const plan = action.data as { id: string; changes: AiTriageChange[] };
+      if (!applied().has(plan.id) && await store.applyTriage(plan.changes)) {
+        setApplied(previous => new Set(previous).add(plan.id));
+      }
+      return;
+    }
+    const id = action.data;
+    if (typeof id !== "string") return;
+    switch (action.name) {
+      case "open-todo":
+        // Newly streamed cards may arrive before the end-of-turn refresh.
+        if (!store.find(id)) await store.refreshTodos();
+        inspect(id);
+        break;
+      case "complete-todo": await store.complete(id); break;
+      case "breakdown-todo": if (await store.breakdown(id)) inspect(id); break;
+    }
+  }
+
+  return (
+    <AppShell
+      brand={<div class="controls flex-nowrap">
+        <span class="grid size-7 place-items-center rounded-lg bg-primary text-primary-foreground"><IconSparkles size={18} /></span>
+        <span class="tracking-tight">Pelenloth</span>
+        <Show when={store.meta()}>{meta => <Badge variant="outline" class="text-[0.65rem]">{meta().mode}</Badge>}</Show>
+      </div>}
+      nav={navigation} currentPath={path()} link={Link}
+      footer={<div class="grid gap-3">
+        <SystemStatusStrip telemetry={telemetry} variant="compact" onClick={() => navigate("/system")} />
+        <ThemeSwitcher align="start" />
+      </div>}
+    >
+      <Show when={store.error()}>{message =>
+        <div role="alert" class="controls border-b border-border bg-card p-3 text-sm text-destructive">
+          {message()}<Button size="sm" variant="outline" onClick={() => store.refreshAll()}>Retry</Button>
+        </div>
+      }</Show>
+      <Suspense fallback={<p role="status" class="p-6 text-muted-foreground">Loading workspace…</p>}>
+        <Switch fallback={<TasksView store={store} inspect={inspect} selected={selected()} close={() => setSelected(undefined)} ask={ask} />}>
+          <Match when={path() === "/chat"}><ChatView chat={chat} renderers={renderers} onAction={onChatAction} voice={voice} /></Match>
+          <Match when={path() === "/insights"}><InsightsView store={store} inspect={inspect} /></Match>
+          <Match when={path() === "/eval"}><EvalView /></Match>
+          <Match when={path() === "/settings"}><SettingsView store={store} /></Match>
+          <Match when={path() === "/system"}><SystemView store={store} telemetry={telemetry} /></Match>
+        </Switch>
+      </Suspense>
+      <ChatLauncher hidden={path() === "/chat"} open={chatOpen()} onOpen={() => setChatOpen(true)} />
+      <ChatSidebar open={chatOpen() && path() !== "/chat"} onClose={closeChat} title="Pelenloth AI"
+        expandHref="/chat" link={Link} onNewChat={() => { recorder.cancel(); chat.reset(); }}>
+        <ChatPanel chat={chat} variant="drawer" showUsage renderers={renderers} onAction={onChatAction}
+          composer={{ voice, placeholder: "Ask about your tasks…" }} />
+      </ChatSidebar>
+    </AppShell>
+  );
+}
+
+export function App() {
+  return (
+    <PelenApiProvider apiBase="/api">
+      <Workspace />
+      <Toaster />
+    </PelenApiProvider>
+  );
+}
