@@ -3,6 +3,7 @@ import type { Cooldown, ErrorCode, Route } from "../ai/types.js";
 import { PelenAssertionError } from "./errors.js";
 import {
   cooldownDurations,
+  isRetiredTrace,
   isSyntheticTrace,
   overlappingCalls,
   syntheticTrace,
@@ -276,6 +277,15 @@ function resolveTrace(source: TraceSource): ResolvedTrace {
     throw new PelenAssertionError({ message: NO_TRACE, operator: "expectRoutes", actual: source, expected: "a value returned or thrown by a traced Router" });
   }
   const { trace } = resolved;
+  if (isRetiredTrace(trace)) {
+    throw new PelenAssertionError({
+      message: "cannot assert routes on a call that was still in flight when attemptRecorder().clear() was called",
+      operator: "expectRoutes",
+      actual: "retired",
+      expected: "a call from the current recording",
+      trace,
+    });
+  }
   if (trace.concurrent) {
     throw new PelenAssertionError({
       message: concurrencyMessage(trace),
@@ -306,7 +316,7 @@ function resolveTrace(source: TraceSource): ResolvedTrace {
  * @param source - What to inspect (see {@link TraceSource}).
  * @returns Chainable route assertions.
  * @throws {@link PelenAssertionError} When no trace is known for `source`, `source` is an empty attempt
- * array, the call overlapped others, or the call is still pending (an unconsumed stream).
+ * array, the call was retired by `clear()`, the call overlapped others, or the call is still pending (an unconsumed stream).
  * @example
  * ```ts
  * import { createTestRouter, expectRoutes, fail, reply, scriptedProvider } from "@pelen/kit/testing";

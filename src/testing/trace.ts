@@ -131,6 +131,7 @@ interface TraceState {
   readonly startedAt: number;
   readonly synthetic: boolean;
   generation: number;
+  retired: boolean;
   readonly attempts: AttemptRecord[];
   readonly cooldowns: Cooldown[];
   readonly cooldownSetAt: (number | undefined)[];
@@ -157,6 +158,13 @@ interface RecorderInternals {
 const states = new WeakMap<object, TraceState>();
 const registry = new WeakMap<object, CallTrace>();
 const recorders = new WeakMap<object, RecorderInternals>();
+const retiredTraces = new WeakSet<CallTrace>();
+
+function retire(state: TraceState): void {
+  state.retired = true;
+  delete state.pending;
+  if (state.view !== undefined) retiredTraces.add(state.view);
+}
 
 function copyRoute(route: Route): Route {
   return Object.freeze({ provider: route.provider, model: route.model });
@@ -198,6 +206,7 @@ function viewOf(state: TraceState): CallTrace {
   });
   states.set(view, state);
   state.view = view;
+  if (state.retired) retiredTraces.add(view);
   return view;
 }
 
@@ -208,6 +217,7 @@ function newState(id: number, method: TracedMethod, startedAt: number, synthetic
     startedAt,
     synthetic,
     generation: 0,
+    retired: false,
     attempts: [],
     cooldowns: [],
     cooldownSetAt: [],
@@ -267,15 +277,15 @@ function linkOverlap(a: TraceState, b: TraceState): void {
 }
 
 function enter(internals: RecorderInternals, state: TraceState): void {
-  if (state.generation !== internals.generation) {
-    for (const other of internals.inFlight) linkOverlap(other, state);
-    internals.retired.add(state);
-    return;
-  }
   // Link only the entering call against those already in flight (and unsettled retired calls):
   // each pair is linked exactly once.
   for (const other of internals.inFlight) linkOverlap(other, state);
   for (const retired of internals.retired) linkOverlap(retired, state);
+  if (state.retired || state.generation !== internals.generation) {
+    retire(state);
+    internals.retired.add(state);
+    return;
+  }
   internals.inFlight.add(state);
 }
 
@@ -286,6 +296,7 @@ function leave(internals: RecorderInternals, state: TraceState): void {
 
 function succeed(internals: RecorderInternals, state: TraceState): void {
   if (state.status !== "pending") return;
+  if (state.retired || state.generation !== internals.generation) retire(state);
   if (state.pending !== undefined) {
     state.attempts.push(Object.freeze({ route: state.pending.route, outcome: "succeeded", attempt: state.pending.attempt }));
     delete state.pending;
@@ -296,6 +307,7 @@ function succeed(internals: RecorderInternals, state: TraceState): void {
 
 function failWith(internals: RecorderInternals, state: TraceState, error: unknown): void {
   if (state.status !== "pending") return;
+  if (state.retired || state.generation !== internals.generation) retire(state);
   const code: ErrorCode = error instanceof PelenError ? error.code : "internal";
   if (state.pending !== undefined) {
     if (code !== "routes_exhausted") {
@@ -343,6 +355,15 @@ export function traceOf(value: unknown): CallTrace | undefined {
  */
 export function isSyntheticTrace(trace: CallTrace): boolean {
   return states.get(trace)?.synthetic ?? false;
+}
+
+/**
+ * Whether a trace belonged to an unsettled call retired by `attemptRecorder().clear()` (internal).
+ * @param trace - Call Trace.
+ * @returns `true` for retired traces.
+ */
+export function isRetiredTrace(trace: CallTrace): boolean {
+  return retiredTraces.has(trace);
 }
 
 /** A traced call that overlapped another, as reported by {@link overlappingCalls}. */
@@ -506,7 +527,11 @@ export function attemptRecorder(options: AttemptRecorderOptions = {}): AttemptRe
     clear() {
       internals.generation += 1;
       for (const state of internals.inFlight) {
+        retire(state);
         internals.retired.add(state);
+      }
+      for (const state of internals.calls) {
+        if (state.status === "pending") retire(state);
       }
       internals.inFlight.clear();
       internals.calls.length = 0;

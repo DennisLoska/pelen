@@ -280,6 +280,106 @@ describe("attemptRecorder + traceRouter", () => {
     expect(() => expectRoutes(postStream)).toThrow(PelenAssertionError);
   });
 
+  it("rejects retired unstarted pre-clear streams in expectRoutes after collectStream", async () => {
+    const { recorder, router } = setup(
+      scriptedProvider("primary", [fail.rateLimited()]),
+      scriptedProvider("backup", [reply.stream(["from-backup"])]),
+    );
+
+    const oldStream = router.stream(ask);
+    recorder.clear();
+
+    const collected = await collectStream(oldStream);
+    expect(collected.text).toBe("from-backup");
+    expect(traceOf(collected)?.status).toBe("succeeded");
+    expect(traceOf(collected)?.attempts).toEqual([]);
+    expect(() => expectRoutes(collected).toHaveAttempted([])).toThrow(PelenAssertionError);
+    expect(() => expectRoutes(collected).not.toHaveFailedWith("primary", "rate_limited")).toThrow(PelenAssertionError);
+    expect(() => expectRoutes(oldStream)).toThrow(PelenAssertionError);
+  });
+
+  it("clears pending state on retired in-flight calls so failover never fabricates a primary success", async () => {
+    const clock = testClock();
+    const recorder = attemptRecorder({ now: clock.now });
+    const router = traceRouter(
+      createRouter({
+        providers: [
+          scriptedProvider("primary", () => {
+            recorder.clear();
+            return fail.rateLimited();
+          }),
+          scriptedProvider("backup", [reply.text("from-backup")]),
+        ],
+        clock,
+        hooks: recorder.hooks,
+      }),
+      recorder,
+    );
+
+    const result = await router.complete(ask);
+    expect(result.text).toBe("from-backup");
+    expect(traceOf(result)?.status).toBe("succeeded");
+    expect(traceOf(result)?.attempts).toEqual([]);
+    expect(() => expectRoutes(result).toHaveSucceededOn("primary")).toThrow(PelenAssertionError);
+    expect(() => expectRoutes(result).toHaveSucceededOn("backup")).toThrow(PelenAssertionError);
+  });
+
+  it("clears pending state on retired in-flight calls that fail after clear()", async () => {
+    const clock = testClock();
+    const recorder = attemptRecorder({ now: clock.now });
+    const router = traceRouter(
+      createRouter({
+        providers: [
+          scriptedProvider("primary", () => {
+            recorder.clear();
+            return fail.rateLimited();
+          }),
+          scriptedProvider("backup", [fail.error("invalid_request")]),
+        ],
+        clock,
+        hooks: recorder.hooks,
+      }),
+      recorder,
+    );
+
+    const error = await router.complete(ask).catch((caught: unknown) => caught);
+    expect(traceOf(error)?.status).toBe("failed");
+    expect(traceOf(error)?.attempts).toEqual([]);
+    expect(() => expectRoutes(error).toHaveFailedWith("primary", "invalid_request")).toThrow(PelenAssertionError);
+  });
+
+  it("links two concurrent retired pre-clear streams to each other", async () => {
+    const { recorder, router } = setup(scriptedProvider("primary", [reply.stream(["a"]), reply.stream(["b"])]));
+
+    const firstStream = router.stream(ask);
+    const secondStream = router.stream(ask);
+    recorder.clear();
+
+    const firstIterator = firstStream[Symbol.asyncIterator]();
+    const secondIterator = secondStream[Symbol.asyncIterator]();
+
+    expect(traceOf(firstStream)?.concurrent).toBe(true);
+    expect(traceOf(secondStream)?.concurrent).toBe(true);
+    expect(overlappingCalls(traceOf(firstStream)!)).toEqual([{ id: 2, method: "stream", status: "pending" }]);
+    expect(overlappingCalls(traceOf(secondStream)!)).toEqual([{ id: 1, method: "stream", status: "pending" }]);
+
+    await firstIterator.return!();
+    await secondIterator.return!();
+
+    expect(() => expectRoutes(firstStream)).toThrow(PelenAssertionError);
+    expect(() => expectRoutes(secondStream)).toThrow(PelenAssertionError);
+  });
+
+  it("keeps calls settled before clear() assertable via expectRoutes", async () => {
+    const { recorder, router } = setup(scriptedProvider("primary", [reply.text("before-clear")]));
+
+    const beforeClearResult = await router.complete(ask);
+    recorder.clear();
+
+    expect(recorder.calls).toEqual([]);
+    expectRoutes(beforeClearResult).toHaveAttempted(["primary"]).toHaveSucceededOn("primary");
+  });
+
   it("preserves same-generation ambiguity after clear", async () => {
     const { recorder, router } = setup(scriptedProvider("primary", [reply.stream(["one"]), reply.stream(["two"])]));
 
