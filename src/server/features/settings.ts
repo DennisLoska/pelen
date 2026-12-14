@@ -212,7 +212,7 @@ export function aiSettingsFeature<Ctx = undefined>(
       const onError = (err: unknown, ctx: Ctx): void => env.report(err, { feature: "settings", ctx });
       const handler = createAiSettingsHandler<Ctx>({
         service,
-        authorize,
+        ...(env.hasAuthorization ? { authorize } : {}),
         onError,
         maxBodyBytes: SETTINGS_MAX_BODY_BYTES,
       });
@@ -230,7 +230,7 @@ export function aiSettingsFeature<Ctx = undefined>(
         const endpoints = aiSettingsLadderEndpoints(SETTINGS_PATH);
         const { ladder, models } = createAiSettingsLadderHandlers<Ctx>({
           service,
-          authorize,
+          ...(env.hasAuthorization ? { authorize } : {}),
           onError,
           maxBodyBytes: SETTINGS_MAX_BODY_BYTES,
         });

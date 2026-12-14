@@ -120,7 +120,7 @@ export const modelIdsGate = {
       const entry = `KNOWN_MODELS.${k.provider}["${k.id}"]`;
       findings.push({
         gate: "model-ids",
-        severity: "error",
+        severity: ctx.live === true ? "error" : "warning",
         code: "KNOWN_MODELS_STALE",
         file: tablePath,
         ...(idx >= 0 ? { line: start + idx + 1 } : {}),

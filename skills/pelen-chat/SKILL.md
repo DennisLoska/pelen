@@ -5,11 +5,11 @@ description: Use when implementing streaming SSE or tRPC chat endpoints, MediaPa
 
 # @pelen/kit/chat & @pelen/kit/chat/server
 
-`@pelen/kit/chat` defines the isomorphic Chat Protocol (SSE framing, 11 typed Chat Events including `media` and `custom`, pure state reducer, zero-dependency syntax tokenizer `tokenizeCode`, `safeMediaUrl`, and client transports). `@pelen/kit/chat/server` provides `createChatEngine`, `createChatHandler`, `createChatSessionsHandler`, `createAiSettingsService`, `createAiSettingsHandler`, and Hono adapters wired to `@pelen/kit/ai`. `@pelen/kit/rpc` + `@pelen/kit/rpc/server` layer optional typed tRPC v11 + Zod v4 routers over the same services.
+`@pelen/kit/chat` defines the isomorphic Chat Protocol (SSE framing, 11 typed Chat Events including `media` and `custom`, pure reducer, `tokenizeCode`, `safeMediaUrl`, client transports). `@pelen/kit/chat/server` provides `createChatEngine`, `createChatHandler`, `createChatSessionsHandler`, `createAiSettingsService`, `createAiSettingsHandler`, and Hono adapters wired to `@pelen/kit/ai`. `@pelen/kit/rpc` and `@pelen/kit/rpc/server` layer optional tRPC v11 + Zod v4 routers over the same services.
 
 ## When to use
 
-Use this skill when building `/api/chat`, `/api/chat/sessions`, `/api/ai/settings`, or `/api/trpc` endpoints, integrating Hono or Fetch servers, persisting histories behind `ChatSessionStore`, emitting rich `MediaPart` tool outputs, syntax-highlighting fenced code blocks, or driving server-free previews with `scriptedTransport`.
+Use for `/api/chat`, `/api/chat/sessions`, `/api/ai/settings`, or `/api/trpc` endpoints, Hono/Fetch servers, `ChatSessionStore` persistence, `MediaPart`/`CustomPart` tool outputs, fenced code highlighting, or server-free `scriptedTransport` previews.
 
 API reference: `https://pelen.dev/docs/api/chat.md` and `https://pelen.dev/docs/api/chat-server.md`.
 
@@ -48,31 +48,16 @@ All 11 Chat Event `type` variants
 Client transports, reducer, syntax highlighting, and media URL sanitization:
 
 ```ts
-import {
-  aiSettingsLadderEndpoints,
-  initialChatState,
-  reduceChat,
-  safeMediaUrl,
-  scriptedReply,
-  scriptedTransport,
-  sseTransport,
-  streamChat,
-  tokenizeCode,
-} from "@pelen/kit/chat";
+import { aiSettingsLadderEndpoints, initialChatState, reduceChat, safeMediaUrl, scriptedReply, scriptedTransport, sseTransport, streamChat, tokenizeCode } from "@pelen/kit/chat";
 
 const live = sseTransport({ url: "/api/chat" });
 const ladderUrls = aiSettingsLadderEndpoints("/api/ai/settings"); // { ladder, models }
-const demo = scriptedTransport({
-  script: scriptedReply("Hello from scripted mode!", { chunkSize: 6 }),
-  speed: 1,
-});
-
+const demo = scriptedTransport({ script: scriptedReply("Hello!", { chunkSize: 6 }), speed: 1 });
 const tokens = tokenizeCode("const ok = true;", "ts");
 const safeUrl = safeMediaUrl("https://cdn.example.com/plot.png"); // rejects javascript:/data:text/html
 
 let state = initialChatState();
-const controller = new AbortController();
-for await (const event of streamChat({ message: { content: "Hi" } }, { transport: live, signal: controller.signal })) {
+for await (const event of streamChat({ message: { content: "Hi" } }, { transport: live, signal: new AbortController().signal })) {
   state = reduceChat(state, event);
 }
 ```
@@ -88,95 +73,48 @@ const router = pelen().use(openai({ defaultModel: "gpt-6-luna" })).build();
 export const server = createPelenServer({ router, chat: chatFeature(), settings: aiSettingsFeature() });
 ```
 
-Mount `server.fetch` at `/api` (prefix intact). `chatFeature` shares one engine with sessions unless `sessions: false`, and honors settings overrides (plus saved Ladder Overrides when `aiSettingsFeature({ ladder: true | { store } })` is enabled) unless `route`, `resolveRouting`, or `agent.route` is set. Set `authorize` before deployment (returning `null`/`undefined` yields 401; omitting it leaves `ctx: undefined`). Scope `memorySessionStore({ principal: (ctx) => ctx.userId })`, a custom `AiLadderStore<Ctx>`, and `getOverride`/`setOverride` per principal.
+Mount `server.fetch` at `/api` (prefix intact); Base Path matches segments after percent-decoding (upper/lowercase hex escapes match; encoded separators/malformed segments stay invalid). `chatFeature` shares one engine with sessions unless `sessions: false`, honoring overrides (and saved Ladder Overrides when `aiSettingsFeature({ ladder: true | { store } })` is enabled) unless `route`/`resolveRouting`/`agent.route` is set. Omitting `authorize` runs open (`ctx: undefined`); configured `authorize` rejects `null`/`undefined` with 401; `public: true` Custom Routes skip `authorize` while Origin Guard still applies. Scope `memorySessionStore({ principal: (ctx) => ctx.userId })`, `AiLadderStore<Ctx>`, and `getOverride`/`setOverride` per principal.
 
 ### Origin Guard
 
-Unsafe methods allow exact `csrf.allowedOrigins` matches, `Sec-Fetch-Site` (`same-origin`/`none`), or matching `Origin` + URL/`Host`. Handle CORS/preflights in the host; use `csrf: false` only for token-only APIs.
+With `csrf.allowedHosts`, Origin Guard checks `req.url` and `Host` (ignoring `X-Forwarded-Host`) on all methods (`GET`/`HEAD`/`OPTIONS` too): host-only matches any port, `host:port` matches HTTP `80`/HTTPS `443`, case-insensitive hosts, bracketed IPv6, `[]` rejects all, invalid config/entries/wildcards/schemes throw `TypeError`; proxies must validate or preserve original `Host`. Then safe methods pass; unsafe methods check exact `csrf.allowedOrigins`, `Sec-Fetch-Site` (`same-origin`/`none`), or `Origin` + URL/`Host` (403). Host owns CORS/preflights; `csrf: false` disables both checks (token-only APIs).
 
 ### Advanced: low-level handlers
 
-Enforce CSRF yourself when mounting handlers directly. Share one `ChatEngine` with `createChatSessionsHandler({ engine })` so deletion aborts active turns. `createChatEngine` and `createAiSettingsService` power Fetch/Hono routes and `@pelen/kit/rpc/server`:
+Enforce CSRF yourself on direct handlers. Standalone Chat (`createChatHandler`), Chat Sessions (`createChatSessionsHandler`), and AI Settings (`createAiSettingsHandler`, `createAiSettingsLadderHandlers`) handlers accept anonymous requests when `authorize` is omitted and reject both `null` and `undefined` with 401 when configured. AI Settings handlers return sanitized HTTP 499 (`cache-control: no-store`) and skip `onError` on confirmed client disconnect or already-aborted requests, while internal aborts on active requests follow normal error handling. Share one `ChatEngine` with `createChatSessionsHandler({ engine })` so deletion aborts active turns:
 
 ```ts
 import { openai, pelen } from "@pelen/kit/ai";
-import {
-  createAiSettingsHandler,
-  createAiSettingsLadderHandlers,
-  createAiSettingsService,
-  createChatEngine,
-  createChatHandler,
-  createChatSessionsHandler,
-  createHonoChatRoute,
-  memoryLadderStore,
-  memorySessionStore,
-  type AiLadderStore,
-  type ChatSessionStore,
-  type ChatTool,
-} from "@pelen/kit/chat/server";
+import { createAiSettingsHandler, createAiSettingsLadderHandlers, createAiSettingsService, createChatEngine, createChatHandler, createChatSessionsHandler, createHonoChatRoute, memoryLadderStore, memorySessionStore, type ChatSessionStore, type ChatTool } from "@pelen/kit/chat/server";
 
-interface AuthPrincipal {
-  userId: string;
-}
-
-declare function verifySessionCookie(req: Request): Promise<{ id: string; role: "user" | "admin" } | null>;
+type Principal = { userId: string };
+declare function verifySession(req: Request): Promise<{ id: string; role: "user" | "admin" } | null>;
+declare function loadOverride(id: string): { provider: string; model: string } | null;
+declare function saveOverride(id: string, next: { provider: string; model: string } | null): void;
 
 const router = pelen().use(openai({ defaultModel: "gpt-6-luna" })).build();
-const store: ChatSessionStore<AuthPrincipal> = memorySessionStore({
-  principal: (ctx) => ctx.userId,
-});
-const ladderStore: AiLadderStore<AuthPrincipal> = memoryLadderStore<AuthPrincipal>();
-// Local-dev only; persist overrides and a principal-keyed AiLadderStore in your DB in production.
-const devOverrides = new Map<string, { provider: string; model: string }>();
-export const aiSettingsService = createAiSettingsService<AuthPrincipal>({
+const store: ChatSessionStore<Principal> = memorySessionStore({ principal: (c) => c.userId });
+export const aiSettingsService = createAiSettingsService<Principal>({
   router,
-  getOverride: (ctx) => devOverrides.get(ctx.userId) ?? null,
-  setOverride: (ctx, next) => {
-    if (next === null) devOverrides.delete(ctx.userId);
-    else devOverrides.set(ctx.userId, next);
-  },
-  ladderStore,
-  quickPicks: [{ id: "fast", label: "Fast", provider: "openai", model: "gpt-6-luna", capabilities: ["tools"] }],
+  getOverride: (c) => loadOverride(c.userId),
+  setOverride: (c, next) => saveOverride(c.userId, next),
+  ladderStore: memoryLadderStore<Principal>(),
 });
-
-const lookupTool: ChatTool<AuthPrincipal> = {
-  name: "lookup_status",
-  description: "Return system health",
-  parameters: { type: "object", properties: {} },
-  execute: async () => ({ healthy: true }),
-  summarize: () => "System healthy",
-};
-
-const engine = createChatEngine<AuthPrincipal>({
-  router,
-  store,
-  tools: [lookupTool],
-  maxToolSteps: 6,
-  resolveRouting: aiSettingsService.ladder!.resolveRouting,
-});
-
-const authorize = async (req: Request): Promise<AuthPrincipal | null> => {
-  const user = await verifySessionCookie(req);
-  return user ? { userId: user.id } : null;
-};
-const adminAuthorize = async (req: Request): Promise<AuthPrincipal | null> => {
-  const user = await verifySessionCookie(req);
-  return user && user.role === "admin" ? { userId: user.id } : null;
-};
+const lookupTool: ChatTool<Principal> = { name: "lookup_status", parameters: { type: "object", properties: {} }, execute: async () => ({ ok: true }) };
+const engine = createChatEngine<Principal>({ router, store, tools: [lookupTool], maxToolSteps: 6, resolveRouting: aiSettingsService.ladder!.resolveRouting });
+const authorize = async (req: Request): Promise<Principal | null> => { const u = await verifySession(req); return u ? { userId: u.id } : null; };
+const adminAuth = async (req: Request): Promise<Principal | null> => { const u = await verifySession(req); return u?.role === "admin" ? { userId: u.id } : null; };
 
 export const handleChat = createChatHandler({ engine, authorize });
 export const honoChat = createHonoChatRoute({ engine, authorize });
 export const handleSessions = createChatSessionsHandler({ engine, authorize });
-export const handleAiSettings = createAiSettingsHandler({ service: aiSettingsService, authorize: adminAuthorize });
-export const handleAiSettingsLadder = createAiSettingsLadderHandlers({
-  service: aiSettingsService,
-  authorize: adminAuthorize,
-});
+export const handleAiSettings = createAiSettingsHandler({ service: aiSettingsService, authorize: adminAuth });
+export const handleAiSettingsLadder = createAiSettingsLadderHandlers({ service: aiSettingsService, authorize: adminAuth });
 ```
 
 ### Publish and persist Custom Parts
 
-Return `toolCustomResult(data, parts, summary?)` from a tool (compose media via `toolCustomResult(toolMediaResult(data, media), parts, summary)`): media and cards stream after tool guardrails pass; only inner `data` reaches the model. Live updates reach clients before result guardrails run. Send only client-safe data with `emitCustomPart` inside `ChatTool.execute(args, { signal, emitCustomPart })` or `onTurnStart` on `createChatEngine` / `createChatHandler` / `chatFeature` (runs after `session`, before the Tool Loop; return a cleanup callback). Stop when `signal.aborted` or `emitCustomPart` returns `false`.
+Return `toolCustomResult(data, parts, summary?)` from a tool (compose media with `toolMediaResult(data, media)`): media and cards stream after tool guardrails pass; only inner `data` reaches the model. Send client-safe live updates with `emitCustomPart` inside `ChatTool.execute(args, { signal, emitCustomPart })` or `onTurnStart` (runs after `session`, before the Tool Loop; return cleanup). Stop when `signal.aborted` or `emitCustomPart` returns `false`.
 
 ```ts
 import type { Router } from "@pelen/kit/ai";
@@ -186,21 +124,15 @@ export function createQueuedChat(router: Router) {
   return createChatEngine({
     router,
     onTurnStart({ signal, emitCustomPart }) {
-      if (!emitCustomPart({ type: "custom", id: "request", kind: "app.status", data: { label: "Queued" } })) {
-        return;
-      }
-      const timer = setTimeout(() => {
-        if (!signal.aborted) {
-          emitCustomPart({ type: "custom", id: "request", kind: "app.status", data: { label: "Waiting for reply" } });
-        }
-      }, 500);
+      if (!emitCustomPart({ type: "custom", id: "req", kind: "app.status", data: { label: "Queued" } })) return;
+      const timer = setTimeout(() => { if (!signal.aborted) emitCustomPart({ type: "custom", id: "req", kind: "app.status", data: { label: "Waiting" } }); }, 500);
       return () => clearTimeout(timer);
     },
   });
 }
 ```
 
-Persist optional `StoredChatMessage.displayParts` in custom session stores so reloads restore cards in order; display-only assistant rows are excluded from model history.
+Persist `StoredChatMessage.displayParts` in custom session stores to restore cards in order; display-only assistant rows are excluded from model history.
 
 ### Optional tRPC v11 Layer (`@pelen/kit/rpc` & `@pelen/kit/rpc/server`)
 
@@ -211,13 +143,13 @@ Persist optional `StoredChatMessage.displayParts` in custom session stores so re
 ## Composition rules
 
 - Verify identity in `authorize` (signed cookie/token); never trust `x-user-id`.
-- Back `ChatSessionStore<Ctx>` and `AiLadderStore<Ctx>` with your DB per principal; share `createChatEngine` / `createAiSettingsService` across Fetch and tRPC.
+- Back `ChatSessionStore<Ctx>` and `AiLadderStore<Ctx>` per principal in your DB; share `createChatEngine`/`createAiSettingsService` across Fetch and tRPC.
 - Pass `agent` (`defineAgent`) or `tools` (`defineTool`/`zodChatTool`) for guardrails, `toolMediaResult`, and `toolCustomResult`; keep `maxToolSteps` bounded.
-- Log raw errors in `onError` (`toChatError` sanitizes client text); wire `resolveRouting: aiSettingsService.ladder.resolveRouting` (or `route` for overrides only).
-- For Workers, build the router once per `env` and use a durable `ChatSessionStore`. Keep Host Entry Points (`@pelen/kit/ai/fs`, `https://pelen.dev/docs/api/ai-fs.md`, Node/Bun/Deno) out of edge bundles.
+- Log raw errors in `onError` (`toChatError` sanitizes client text); wire `resolveRouting: aiSettingsService.ladder.resolveRouting` (or `route` for overrides).
+- On Workers, build the router per `env` with a durable `ChatSessionStore`, and keep Host Entry Points (`@pelen/kit/ai/fs`, `https://pelen.dev/docs/api/ai-fs.md`, Node/Bun/Deno) out of edge bundles.
 
 ## Anti-patterns
 
-- Trusting `x-user-id`, or importing `@pelen/kit/chat/server` / `@pelen/kit/rpc/server` in browser bundles.
+- Trusting `x-user-id` or importing `@pelen/kit/chat/server`/`@pelen/kit/rpc/server` in browser bundles.
 - Sharing `memorySessionStore()` without `principal` when `authorize` returns per-request objects.
-- Leaking raw errors/stacks in `mapError` or `summarize`, skipping `safeMediaUrl`, or ignoring `AbortSignal`.
+- Leaking raw errors/stacks in `mapError`/`summarize`, skipping `safeMediaUrl`, or ignoring `AbortSignal`.

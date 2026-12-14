@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { PelenError } from "../../src/ai/errors.js";
+import { PelenError, RoutesExhaustedError } from "../../src/ai/errors.js";
 import type { StructuredSchema } from "../../src/ai/types.js";
 import type { EvalCase, EvalScorerSpec } from "../../src/eval/types.js";
 import type { EvalScorerContext } from "../../src/eval/server/scorers/types.js";
@@ -116,9 +116,45 @@ describe("scriptedJudge", () => {
     const result = await judge.completeObject({ ...judgeRequest, provider: "anthropic", model: "judge-model", modes: ["prompt"] });
     expect(result.mode).toBe("prompt");
     expect(result.completion).toMatchObject({ route: { provider: "anthropic", model: "judge-model" }, usage: { inputTokens: 5, outputTokens: 1 } });
-    await expect(judge.completeObject(judgeRequest)).rejects.toMatchObject({ code: "rate_limited" });
-    await expect(judge.completeObject(judgeRequest)).rejects.toMatchObject({ code: "rate_limited" });
+    await expect(judge.completeObject(judgeRequest)).rejects.toMatchObject({
+      code: "routes_exhausted",
+      attempts: [{ route: { provider: "scripted-judge", model: "test-judge" }, outcome: "failed", code: "rate_limited" }],
+    });
+    await expect(judge.completeObject(judgeRequest)).rejects.toBeInstanceOf(RoutesExhaustedError);
     expect(judge.calls.map((call) => call.outcome)).toEqual(["reply.object", "fail.rateLimited", "fail.rateLimited"]);
+  });
+
+  it.each([
+    ["rate_limited", fail.rateLimited()],
+    ["provider_unavailable", fail.unavailable()],
+    ["timeout", fail.timeout()],
+  ] as const)("wraps fallback-eligible scripted failures (%s)", async (code, outcome) => {
+    const judge = scriptedJudge([outcome]);
+    const request = { ...judgeRequest, provider: "custom-judge", model: "judge-model" };
+
+    const error = await judge.completeObject(request).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(RoutesExhaustedError);
+    expect(error).toMatchObject({
+      code: "routes_exhausted",
+      attempts: [{ route: { provider: "custom-judge", model: "judge-model" }, outcome: "failed", code }],
+    });
+    expect(judge.calls[0]?.outcome).toBe(outcome.kind);
+  });
+
+  it.each([
+    ["auth", fail.auth()],
+    ["policy", fail.policy()],
+    ["invalid_output", fail.invalidOutput()],
+  ] as const)("preserves terminal scripted failures (%s)", async (code, outcome) => {
+    const judge = scriptedJudge([outcome]);
+    await expect(judge.completeObject(judgeRequest)).rejects.toMatchObject({ code });
+  });
+
+  it("propagates an explicit Error entry unchanged", async () => {
+    const error = new PelenError("rate_limited");
+    const judge = scriptedJudge([error]);
+    await expect(judge.completeObject(judgeRequest)).rejects.toBe(error);
   });
 
   it("asks script functions per call", async () => {

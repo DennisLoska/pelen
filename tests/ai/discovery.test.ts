@@ -381,6 +381,85 @@ describe("listProviderModels Anthropic", () => {
     ).toBe("Claude Haiku 5.5");
     recording.assertExhausted();
   });
+
+  it("returns ten pages without requiring a cursor after the final allowed page", async () => {
+    const recording = createRecordingFetch(
+      Array.from({ length: 10 }, (_unused, index) =>
+        anthropicPage([{ id: `claude-page-${index}` }], {
+          hasMore: true,
+          // The tenth page is the last allowed one, so it never needs a cursor.
+          ...(index < 9 ? { lastId: `claude-page-${index}` } : {}),
+        }),
+      ),
+    );
+    const settings = settingsOf(
+      buildRouter([
+        anthropic({
+          apiKey: "sk-ant-ten-pages",
+          defaultModel: "claude-sonnet-5-5",
+          fetch: recording.fetch,
+        }),
+      ]),
+    );
+
+    const result = await settings.listProviderModels("anthropic", { refresh: true });
+
+    expect(recording.requests).toHaveLength(10);
+    expect(result.issues).toEqual([]);
+    expect(result.models).toHaveLength(10);
+    expect(result.models.map((model) => model.id)).toEqual(
+      Array.from({ length: 10 }, (_unused, index) => `claude-page-${index}`),
+    );
+    expect(result.models.every((model) => model.source === "live")).toBe(true);
+    recording.assertExhausted();
+  });
+
+  it("returns the first 1000 items without validating an unused cursor", async () => {
+    const items = Array.from({ length: 1_001 }, (_unused, index) => ({ id: `item-${index}` }));
+    const recording = createRecordingFetch([anthropicPage(items, { hasMore: true })]);
+    const settings = settingsOf(
+      buildRouter([
+        anthropic({
+          apiKey: "sk-ant-item-cap",
+          defaultModel: "claude-sonnet-5-5",
+          fetch: recording.fetch,
+        }),
+      ]),
+    );
+
+    const result = await settings.listProviderModels("anthropic", { refresh: true });
+
+    expect(recording.requests).toHaveLength(1);
+    expect(result.issues).toEqual([]);
+    expect(result.models).toHaveLength(1_000);
+    const ids = result.models.map((model) => model.id);
+    expect(ids).toContain("item-0");
+    expect(ids).toContain("item-999");
+    expect(ids).not.toContain("item-1000");
+    expect(result.models.every((model) => model.source === "live")).toBe(true);
+    recording.assertExhausted();
+  });
+
+  it("still rejects a missing cursor on an intermediate page", async () => {
+    const recording = createRecordingFetch([
+      anthropicPage([{ id: "claude-page-0" }], { hasMore: true }),
+    ]);
+    const settings = settingsOf(
+      buildRouter([
+        anthropic({
+          apiKey: "sk-ant-intermediate",
+          defaultModel: "claude-sonnet-5-5",
+          fetch: recording.fetch,
+        }),
+      ]),
+    );
+
+    const result = await settings.listProviderModels("anthropic", { refresh: true });
+
+    expect(recording.requests).toHaveLength(1);
+    expect(result.issues.length).toBeGreaterThan(0);
+    recording.assertExhausted();
+  });
 });
 
 describe("listProviderModels OpenCode Go", () => {

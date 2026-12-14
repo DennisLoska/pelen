@@ -22,7 +22,7 @@ export default defineConfig(({ mode }) => {
     plugins: [solid(), tailwindcss(), devServer({ entry: "server/dev.ts", exclude: [/^(?!\/api\/).*/] }), prepaint],
     resolve: { dedupe: ["solid-js", "@kobalte/core"] },
     // Loopback only. Vite's Host header check also blocks DNS-rebinding requests in dev.
-    server: { host: "127.0.0.1" },
+    server: { host: "127.0.0.1", cors: false },
     build: { outDir: "dist" },
   };
 });

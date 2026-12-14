@@ -85,14 +85,18 @@ export interface PelenErrorInfo<Ctx> {
 }
 
 /**
- * Options for the Pelen Server Origin Guard (CSRF protection on unsafe methods).
+ * Options for the Pelen Server Origin Guard (CSRF protection on unsafe methods and optional
+ * allowed-host enforcement on every HTTP method).
  *
  * @example
  * ```ts
  * import type { PelenCsrfOptions } from "@pelen/kit/server";
  *
  * // Vite dev proxy with `changeOrigin: true` rewrites Host, so list the browser origin explicitly.
- * const csrf: PelenCsrfOptions = { allowedOrigins: ["https://example.com"] };
+ * const csrf: PelenCsrfOptions = {
+ *   allowedOrigins: ["https://example.com"],
+ *   allowedHosts: ["localhost:3000"],
+ * };
  * ```
  */
 export interface PelenCsrfOptions {
@@ -102,6 +106,15 @@ export interface PelenCsrfOptions {
    * @default []
    */
   allowedOrigins?: readonly string[];
+  /**
+   * Exact request authorities (`host` or `host:port`) accepted on every HTTP method (including
+   * `GET`, `HEAD`, and `OPTIONS`). A host without a port matches any port; an explicit port
+   * matches the request's effective HTTP (`80`) or HTTPS (`443`) port. Accepts hostnames, IPv4
+   * addresses, or bracketed IPv6 addresses. An empty array rejects every request; wildcards or URL
+   * components throw a `TypeError` at construction.
+   * @default undefined
+   */
+  allowedHosts?: readonly string[];
 }
 
 /**
@@ -247,9 +260,10 @@ export interface PelenRouteContext<Ctx> {
 
 /**
  * A Custom Route mounted under `basePath` behind the same guards as the built-in features: method
- * check, Origin Guard (unsafe methods), Content-Type, declared length and `authorize` (unless
- * `public`). Custom Routes match before feature routes, so one can shadow part of a feature wildcard
- * (e.g. `POST /eval/copilot` inside `/eval/*`).
+ * check, Origin Guard (`allowedHosts` on every method when configured, CSRF on unsafe methods),
+ * Content-Type, declared length and `authorize` (unless `public`). Custom Routes match before
+ * feature routes, so one can shadow part of a feature wildcard (e.g. `POST /eval/copilot` inside
+ * `/eval/*`).
  *
  * @typeParam Ctx - The principal type resolved by `authorize`.
  *
@@ -278,8 +292,7 @@ export interface PelenRoute<Ctx = undefined> {
    */
   handler: (req: Request, route: PelenRouteContext<Ctx>) => MaybePromise<Response>;
   /**
-   * Skip `authorize` (the Origin Guard still applies to unsafe methods); the handler gets
-   * `ctx: undefined`.
+   * Skip `authorize` (the Origin Guard still applies); the handler gets `ctx: undefined`.
    * @default false
    */
   public?: boolean;
@@ -341,7 +354,8 @@ interface PelenServerBaseOptions<Ctx> {
    */
   onError?: (err: unknown, info: PelenErrorInfo<Ctx>) => void;
   /**
-   * Origin Guard for unsafe methods; `false` disables it (token-auth-only APIs).
+   * Origin Guard (CSRF protection on unsafe methods and optional `allowedHosts` enforcement on
+   * every method); `false` disables it (token-auth-only APIs).
    * @default {}
    */
   csrf?: false | PelenCsrfOptions;

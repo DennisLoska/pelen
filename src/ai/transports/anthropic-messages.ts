@@ -1271,7 +1271,7 @@ export class AnthropicMessagesTransport implements Transport {
         });
       }
 
-      if (payload.has_more !== true) break;
+      if (payload.has_more !== true || page === 9 || itemCount >= 1_000) break;
       const next = payload.last_id;
       if (typeof next !== "string" || next.trim().length === 0 || seenCursors.has(next)) {
         throw new PelenError("invalid_output");

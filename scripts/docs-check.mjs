@@ -65,7 +65,10 @@ export async function main(argv, io = {}) {
     if (!registry.some((g) => g.id === id)) return fail(`unknown gate "${id}". Known gates: ${registry.map((g) => g.id).join(", ")}`);
   }
   try {
-    const ctx = (io.createContext ?? createRepoContext)(io.cwd ?? scriptRoot, now ? { now } : {});
+    const ctx = (io.createContext ?? createRepoContext)(io.cwd ?? scriptRoot, {
+      ...(now === undefined ? {} : { now }),
+      live: values.live === true,
+    });
     let report = await runDocsCheck(ctx, { gates: /** @type {any} */ (gates), registry });
     if (values["prune-baseline"]) {
       const { baseline, removed } = pruneBaseline(ctx.baseline(), report.findings);

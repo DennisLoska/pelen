@@ -11,6 +11,7 @@ import {
   type AiSettingsService,
   type BuildAiSettingsSnapshotOptions,
 } from "./ai-settings-service.js";
+import { isAbortError } from "./tool-loop.js";
 
 export { buildAiSettingsSnapshot, type BuildAiSettingsSnapshotOptions };
 
@@ -25,11 +26,11 @@ export interface CreateAiSettingsHandlerOptions<Ctx = undefined> {
   /** Router whose status and model catalog the snapshots describe. */
   router: Router;
   /**
-   * Resolves the request context; return `null` to reject with 401.
+   * Resolves the request context; return `null` or `undefined` to reject with 401.
    *
    * @default undefined — every request is authorized with an `undefined` context.
    */
-  authorize?: (req: Request) => MaybePromise<Ctx | null>;
+  authorize?: (req: Request) => MaybePromise<Ctx | null | undefined>;
   /** Called to load the persisted Model Override for a context. */
   getOverride: (ctx: Ctx) => MaybePromise<AiModelOverride | null>;
   /** Called to persist a validated Model Override, or `null` to clear it. */
@@ -49,9 +50,10 @@ export interface CreateAiSettingsHandlerOptions<Ctx = undefined> {
   /**
    * Receives the original (unsanitized) error for server-side logging. `AiSettingsError`
    * validation rejections (unknown or disallowed models), malformed JSON bodies (answered with
-   * 400) and oversized bodies (answered with 413) are not reported. Errors thrown by
-   * `authorize` (reported with an `undefined` ctx), `GET` and `DELETE` failures, request body
-   * stream read failures (answered with 400) and other unexpected `PUT` failures are reported.
+   * 400), oversized bodies (answered with 413) and confirmed client cancellations (answered with
+   * 499) are not reported. Errors thrown by `authorize` (reported with an `undefined` ctx), `GET`
+   * and `DELETE` failures, request body stream read failures (answered with 400), internal abort
+   * failures while the request remains active and other unexpected `PUT` failures are reported.
    * Throws from `onError` itself are swallowed.
    *
    * @default undefined
@@ -68,11 +70,15 @@ export interface CreateAiSettingsServiceHandlerOptions<Ctx = undefined> {
   /** Service that manages Snapshots, Model Overrides and optional Ladder Overrides. */
   service: AiSettingsService<Ctx>;
   /**
-   * Resolves the request context. Return `null` to reject with 401.
+   * Resolves the request context. Return `null` or `undefined` to reject with 401.
    * @default undefined — every request is authorized with an `undefined` context.
    */
-  authorize?: (req: Request) => MaybePromise<Ctx | null>;
-  /** Receives original errors for server-side logging, including failures from the Ladder Store. */
+  authorize?: (req: Request) => MaybePromise<Ctx | null | undefined>;
+  /**
+   * Receives original errors for server-side logging, including failures from the Ladder Store and
+   * internal abort failures while the request remains active. Confirmed client cancellations
+   * (answered with 499) bypass `onError`.
+   */
   onError?: (err: unknown, ctx: Ctx) => void;
   /**
    * Maximum size of a JSON request body, in bytes.
@@ -118,6 +124,14 @@ function jsonError(
   headers?: HeadersInit,
 ): Response {
   return jsonResponse(status, { error: { code, message, retryable: code === "unavailable" } }, headers);
+}
+
+function requestCancelled(req: Request, error: unknown): boolean {
+  return req.signal.aborted && (isAbortError(error) || error === req.signal.reason);
+}
+
+function cancelledResponse(): Response {
+  return jsonError(499, "bad_request", "Request cancelled.");
 }
 
 async function readBody(req: Request, maxBytes: number): Promise<string | typeof TOO_LARGE> {
@@ -175,6 +189,7 @@ async function readJsonBody(req: Request, maxBytes: number, report: (err: unknow
   try {
     raw = await readBody(req, maxBytes);
   } catch (error) {
+    if (requestCancelled(req, error)) return cancelledResponse();
     report(error);
     return jsonError(400, "bad_request", ERROR_MESSAGES.invalidRequest);
   }
@@ -207,6 +222,8 @@ function settingsHandler<Ctx>(
   };
 
   return async (req) => {
+    if (req.signal.aborted) return cancelledResponse();
+
     if (!methods.includes(req.method)) {
       return jsonError(405, "bad_request", ERROR_MESSAGES.methodNotAllowed, {
         allow: methods.join(", "),
@@ -217,20 +234,28 @@ function settingsHandler<Ctx>(
     try {
       if (opts.authorize !== undefined) {
         const authorized = await opts.authorize(req);
-        if (authorized === null) return jsonError(401, "unauthorized", ERROR_MESSAGES.unauthorized);
+        if (authorized === null || authorized === undefined) {
+          return jsonError(401, "unauthorized", ERROR_MESSAGES.unauthorized);
+        }
         ctx = authorized;
       }
     } catch (error) {
+      if (requestCancelled(req, error)) return cancelledResponse();
       report(error, ctx);
       return jsonError(500, "internal", ERROR_MESSAGES.internal);
     }
 
+    if (req.signal.aborted) return cancelledResponse();
+
     try {
       return await respond(req, ctx, (error) => report(error, ctx));
     } catch (error) {
+      if (requestCancelled(req, error)) return cancelledResponse();
       if (error instanceof AiSettingsError) {
         if (error.code === "unavailable") {
-          report(Object.hasOwn(error, "cause") ? error.cause : error, ctx);
+          const cause = Object.hasOwn(error, "cause") ? error.cause : error;
+          if (requestCancelled(req, cause)) return cancelledResponse();
+          report(cause, ctx);
           return jsonError(503, "unavailable", SERVICE_ERROR_MESSAGES.unavailable);
         }
         if (error.code === "conflict") {
@@ -255,9 +280,11 @@ function settingsHandler<Ctx>(
  * @param opts - Shared service or legacy Router and override callbacks, with HTTP options.
  * @returns An {@link AiSettingsHandler}.
  * @remarks Server-only. Never throws: failures become JSON `{ error }` responses (`405` with an
- * `allow` header, `401` when `authorize` returns `null`, `413` for oversized bodies, `400` for
- * invalid input and `503` for Ladder Store failures), all with `cache-control: no-store`.
- * Internal failures are passed to `onError` before the sanitized response is returned.
+ * `allow` header, `401` when `authorize` returns `null` or `undefined`, `413` for oversized bodies,
+ * `400` for invalid input, `499` for confirmed client cancellations and `503` for Ladder Store
+ * failures), all with `cache-control: no-store`. Confirmed client cancellations bypass `onError`,
+ * while internal failures (including internal abort failures while the request remains active) are
+ * passed to `onError` before the sanitized response is returned.
  * @example
  * ```ts
  * import { createAiSettingsHandler } from "@pelen/kit/chat/server";
@@ -294,9 +321,10 @@ export function createAiSettingsHandler<Ctx = undefined>(
     if (req.method !== "PUT") {
       try {
         const snapshot = req.method === "GET" ? await service.get(ctx) : await service.resetOverride(ctx);
+        if (req.signal.aborted) return cancelledResponse();
         return jsonResponse(200, snapshot);
       } catch (error) {
-        if (serviceBacked) throw error;
+        if (serviceBacked || requestCancelled(req, error)) throw error;
         report(error);
         return jsonError(500, "internal", ERROR_MESSAGES.internal);
       }
@@ -304,7 +332,10 @@ export function createAiSettingsHandler<Ctx = undefined>(
 
     const body = await readJsonBody(req, maxBytes, report);
     if (body instanceof Response) return body;
-    return jsonResponse(200, await service.setOverride(ctx, body as AiModelOverride));
+    if (req.signal.aborted) return cancelledResponse();
+    const snapshot = await service.setOverride(ctx, body as AiModelOverride);
+    if (req.signal.aborted) return cancelledResponse();
+    return jsonResponse(200, snapshot);
   });
 }
 
@@ -315,7 +346,9 @@ export function createAiSettingsHandler<Ctx = undefined>(
  * @param opts - Shared AI Settings Service, authorization, logging and body size limit.
  * @returns The Ladder Override and model discovery handlers.
  * @remarks Both endpoints return 404 after authorization when the service lacks Ladder editing.
- * Every response uses `cache-control: no-store`.
+ * Confirmed client cancellations return a sanitized HTTP 499 (`cache-control: no-store`) and
+ * bypass `onError`, while internal abort failures while the request remains active follow normal
+ * error handling. Every response uses `cache-control: no-store`.
  * @example
  * ```ts
  * import { createAiSettingsLadderHandlers } from "@pelen/kit/chat/server";
@@ -339,10 +372,13 @@ export function createAiSettingsLadderHandlers<Ctx = undefined>(
 
       const body = await readJsonBody(req, maxBytes, report);
       if (body instanceof Response) return body;
+      if (req.signal.aborted) return cancelledResponse();
       const input = parseLadderWrite(body);
       if (input === null) return invalidRequest();
 
-      return jsonResponse(200, await ladder.save(ctx, input, req.signal));
+      const snapshot = await ladder.save(ctx, input, req.signal);
+      if (req.signal.aborted) return cancelledResponse();
+      return jsonResponse(200, snapshot);
     }),
 
     models: settingsHandler(opts, ["GET", "POST"], async (req, ctx, report) => {
@@ -353,16 +389,21 @@ export function createAiSettingsLadderHandlers<Ctx = undefined>(
         const providers = new URL(req.url).searchParams.getAll("provider");
         const provider = providers[0];
         if (providers.length !== 1 || !isLadderId(provider)) return invalidRequest();
-        return jsonResponse(200, await ladder.models(ctx, provider, { signal: req.signal }));
+        const result = await ladder.models(ctx, provider, { signal: req.signal });
+        if (req.signal.aborted) return cancelledResponse();
+        return jsonResponse(200, result);
       }
 
       const body = await readJsonBody(req, maxBytes, report);
       if (body instanceof Response) return body;
+      if (req.signal.aborted) return cancelledResponse();
       if (!hasOnlyFields(body, "provider") || !isLadderId(body.provider)) return invalidRequest();
-      return jsonResponse(200, await ladder.models(ctx, body.provider, {
+      const result = await ladder.models(ctx, body.provider, {
         refresh: true,
         signal: req.signal,
-      }));
+      });
+      if (req.signal.aborted) return cancelledResponse();
+      return jsonResponse(200, result);
     }),
   };
 }

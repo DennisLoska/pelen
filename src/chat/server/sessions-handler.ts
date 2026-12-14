@@ -17,15 +17,15 @@ type MaybePromise<T> = T | Promise<T>;
  */
 interface ChatSessionsHandlerCommonOptions<Ctx = undefined> {
   /**
-   * Resolves the request context. Return `null` to reject with 401, or return/throw a `Response`
-   * to send a custom auth response (for example 401 or 403).
+   * Resolves the request context. Return `null` or `undefined` to reject with 401, or
+   * return/throw a `Response` to send a custom auth response (for example 401 or 403).
    *
    * Every handler-produced or forwarded auth response has `cache-control: no-store` applied so
    * private session metadata and auth rejections are never cached by intermediaries.
    *
    * @default undefined — every request is authorized with an `undefined` context.
    */
-  authorize?: (req: Request) => MaybePromise<Ctx | Response | null>;
+  authorize?: (req: Request) => MaybePromise<Ctx | Response | null | undefined>;
   /**
    * Mount path prefix stripped before routing (`/` for list, `/:id` for get/delete), for example `"/api/sessions"`.
    * @default "/"
@@ -207,7 +207,7 @@ function parseSessionRoute(urlString: string, prefix: readonly (string | null)[]
  * @param opts - Store or engine, authorization, mount path and error logging.
  * @returns A {@link ChatSessionsHandler}.
  * @remarks Server-only. Errors become JSON `{ error }` responses (`400` invalid ids,
- * `401` when `authorize` returns `null`, `404`, `405` with an `allow` header, `500` for
+ * `401` when `authorize` returns `null` or `undefined`, `404`, `405` with an `allow` header, `500` for
  * storage failures), all with `cache-control: no-store`.
  *
  * @example
@@ -269,7 +269,7 @@ export function createChatSessionsHandler<Ctx = undefined>(
 
     let ctx: Ctx;
     if (opts.authorize !== undefined) {
-      let authorized: Ctx | Response | null;
+      let authorized: Ctx | Response | null | undefined;
       try {
         authorized = await opts.authorize(req);
       } catch (err) {
@@ -282,7 +282,7 @@ export function createChatSessionsHandler<Ctx = undefined>(
       if (authorized instanceof Response) {
         return withNoStore(authorized);
       }
-      if (authorized === null) {
+      if (authorized === null || authorized === undefined) {
         return jsonError(401, {
           code: "unauthorized",
           message: SAFE_CHAT_ERROR_MESSAGES.unauthorized,

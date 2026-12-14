@@ -30,7 +30,7 @@ test("falls down the ladder, then recovers when the cooldown expires", async () 
 });
 ```
 
-`createTestRouter()` builds the real `createRouter()` with production defaults (policy, timeouts, ladder order) and wires a Test Clock, an inspectable cooldown store, a recording usage ledger and an Attempt Recorder. `t.verify()` fails when a script recorded a violation, a traced call is still pending, a scripted call never settled, or a script still has unconsumed outcomes.
+`createTestRouter()` builds the real `createRouter()` with production defaults (policy, timeouts, ladder order) and wires a Test Clock, an inspectable cooldown store, a recording usage ledger and an Attempt Recorder. Usage is always recorded in `t.usage.records`, while without an explicit `usage` ledger or `budget` policy `router.status()` omits `usage` for providers with zero recorded requests (matching production `createRouter()`); passing `usage` or `budget` explicitly exposes empty usage summaries. `t.verify()` fails when a script recorded a violation, a traced call is still pending, a scripted call never settled, or a script still has unconsumed outcomes.
 
 Scripted Providers are recognized by their transport, so spread copies such as `{ ...scriptedProvider("openai"), timeoutMs: 5 }` still work with `t.provider("openai")`, `verify()`, and strict mode. Any caller-supplied `cooldowns` store must use the rig clock: `inspectableCooldownStore({ now: clock.now })`.
 
@@ -74,7 +74,7 @@ The status-carrying builders (`fail.rateLimited`, `unavailable`, `auth`, `policy
 - an empty attempt array;
 - `toHaveSetCooldown` on a plain attempt array or an untraced `RoutesExhaustedError`, and `toHaveExhaustedRoutes` on a plain attempt array.
 
-Attempt Traces come from router hooks and require non-overlapping calls. When building your own `createRouter({ hooks: recorder.hooks })` instead of `createTestRouter()`, pair `attemptRecorder()` with `traceRouter(router, recorder)`. Overlapping calls are rejected by `expectRoutes`; await calls sequentially or assert on `provider.calls`.
+Attempt Traces come from router hooks and require non-overlapping calls. When building your own `createRouter({ hooks: recorder.hooks })` instead of `createTestRouter()`, pair `attemptRecorder()` with `traceRouter(router, recorder)`. Overlapping calls are rejected by `expectRoutes`; await calls sequentially or assert on `provider.calls`. Calling `attemptRecorder().clear()` clears visible `calls` and `unattributed`: pre-clear in-flight calls remain isolated until settled, overlapping post-clear calls are marked `concurrent` and events are discarded while retired calls remain open, and retired pre-clear traces are rejected by `expectRoutes()`.
 
 ## Stream cuts
 
@@ -112,7 +112,7 @@ When you pass handler options, the handler is cached per options object. For a m
 
 `recordingEvalStore` returns a plain object with one recording method per `EvalStore` method: replace a method to stub it (stubbed calls are recorded by your spy, not by `calls`).
 
-`scriptedJudge` behaves like the router's `completeObject`: Script Outcome text goes through the router's JSON extraction (a single fenced JSON code block is unwrapped) and your `schema.validate`, so bad output raises `invalid_output`. An aborted `request.signal` rejects with `aborted`, and `request.timeoutMs` (real time, not the Test Clock) rejects a pending call with `timeout`.
+`scriptedJudge` behaves like the router's `completeObject`: Script Outcome text goes through the router's JSON extraction (a single fenced JSON code block is unwrapped) and your `schema.validate`, so bad output raises `invalid_output`. Fallback-eligible `fail.*` outcomes (`rate_limited`, `provider_unavailable`, `timeout`) exhaust the simulated route and reject with `RoutesExhaustedError` carrying one failed attempt (matching `Router.completeObject()`). Explicit `Error` entries, terminal failures, `invalid_output`, an aborted `request.signal` (`aborted`), and `request.timeoutMs` (real time, not the Test Clock, rejecting a pending call with `timeout`) retain their individual error semantics.
 
 ## Runners
 

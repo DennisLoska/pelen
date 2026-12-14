@@ -98,7 +98,12 @@ export interface AttemptRecorder {
    * @throws {@link PelenAssertionError} When no traced call has started yet.
    */
   last(): CallTrace;
-  /** Forgets every trace and unattributed event. */
+  /**
+   * Forgets every trace and unattributed event and retires any pre-clear calls so their late
+   * events (including pre-clear streams iterated later) cannot leak into subsequent traces.
+   * While retired pre-clear calls remain unsettled, Router events are discarded and any
+   * overlapping post-clear calls are marked `concurrent`.
+   */
   clear(): void;
 }
 
@@ -125,6 +130,8 @@ interface TraceState {
   readonly method: TracedMethod;
   readonly startedAt: number;
   readonly synthetic: boolean;
+  generation: number;
+  retired: boolean;
   readonly attempts: AttemptRecord[];
   readonly cooldowns: Cooldown[];
   readonly cooldownSetAt: (number | undefined)[];
@@ -143,12 +150,21 @@ interface RecorderInternals {
   readonly calls: TraceState[];
   readonly unattributed: RouterEvent[];
   readonly inFlight: Set<TraceState>;
+  readonly retired: Set<TraceState>;
+  generation: number;
   nextId: number;
 }
 
 const states = new WeakMap<object, TraceState>();
 const registry = new WeakMap<object, CallTrace>();
 const recorders = new WeakMap<object, RecorderInternals>();
+const retiredTraces = new WeakSet<CallTrace>();
+
+function retire(state: TraceState): void {
+  state.retired = true;
+  delete state.pending;
+  if (state.view !== undefined) retiredTraces.add(state.view);
+}
 
 function copyRoute(route: Route): Route {
   return Object.freeze({ provider: route.provider, model: route.model });
@@ -190,6 +206,7 @@ function viewOf(state: TraceState): CallTrace {
   });
   states.set(view, state);
   state.view = view;
+  if (state.retired) retiredTraces.add(view);
   return view;
 }
 
@@ -199,6 +216,8 @@ function newState(id: number, method: TracedMethod, startedAt: number, synthetic
     method,
     startedAt,
     synthetic,
+    generation: 0,
+    retired: false,
     attempts: [],
     cooldowns: [],
     cooldownSetAt: [],
@@ -245,33 +264,50 @@ function internalsOf(recorder: AttemptRecorder): RecorderInternals {
 
 function open(internals: RecorderInternals, method: TracedMethod): TraceState {
   const state = newState(internals.nextId++, method, internals.now(), false);
+  state.generation = internals.generation;
   internals.calls.push(state);
   viewOf(state);
   return state;
 }
 
+function linkOverlap(a: TraceState, b: TraceState): void {
+  a.concurrent = b.concurrent = true;
+  a.overlaps.add(b);
+  b.overlaps.add(a);
+}
+
 function enter(internals: RecorderInternals, state: TraceState): void {
-  // Link only the entering call against those already in flight: each pair is linked exactly once.
-  for (const other of internals.inFlight) {
-    other.concurrent = state.concurrent = true;
-    other.overlaps.add(state);
-    state.overlaps.add(other);
+  // Link only the entering call against those already in flight (and unsettled retired calls):
+  // each pair is linked exactly once.
+  for (const other of internals.inFlight) linkOverlap(other, state);
+  for (const retired of internals.retired) linkOverlap(retired, state);
+  if (state.retired || state.generation !== internals.generation) {
+    retire(state);
+    internals.retired.add(state);
+    return;
   }
   internals.inFlight.add(state);
 }
 
+function leave(internals: RecorderInternals, state: TraceState): void {
+  internals.inFlight.delete(state);
+  internals.retired.delete(state);
+}
+
 function succeed(internals: RecorderInternals, state: TraceState): void {
   if (state.status !== "pending") return;
+  if (state.retired || state.generation !== internals.generation) retire(state);
   if (state.pending !== undefined) {
     state.attempts.push(Object.freeze({ route: state.pending.route, outcome: "succeeded", attempt: state.pending.attempt }));
     delete state.pending;
   }
   state.status = "succeeded";
-  internals.inFlight.delete(state);
+  leave(internals, state);
 }
 
 function failWith(internals: RecorderInternals, state: TraceState, error: unknown): void {
   if (state.status !== "pending") return;
+  if (state.retired || state.generation !== internals.generation) retire(state);
   const code: ErrorCode = error instanceof PelenError ? error.code : "internal";
   if (state.pending !== undefined) {
     if (code !== "routes_exhausted") {
@@ -281,7 +317,7 @@ function failWith(internals: RecorderInternals, state: TraceState, error: unknow
   }
   state.status = "failed";
   state.error = Object.freeze({ code });
-  internals.inFlight.delete(state);
+  leave(internals, state);
 }
 
 /**
@@ -319,6 +355,15 @@ export function traceOf(value: unknown): CallTrace | undefined {
  */
 export function isSyntheticTrace(trace: CallTrace): boolean {
   return states.get(trace)?.synthetic ?? false;
+}
+
+/**
+ * Whether a trace belonged to an unsettled call retired by `attemptRecorder().clear()` (internal).
+ * @param trace - Call Trace.
+ * @returns `true` for retired traces.
+ */
+export function isRetiredTrace(trace: CallTrace): boolean {
+  return retiredTraces.has(trace);
 }
 
 /** A traced call that overlapped another, as reported by {@link overlappingCalls}. */
@@ -440,9 +485,12 @@ export function attemptRecorder(options: AttemptRecorderOptions = {}): AttemptRe
     calls: [],
     unattributed: [],
     inFlight: new Set(),
+    retired: new Set(),
+    generation: 0,
     nextId: 1,
   };
   const record = (event: RouterEvent): void => {
+    if (internals.retired.size > 0) return;
     const only = internals.inFlight.size === 1 ? internals.inFlight.values().next().value : undefined;
     if (only !== undefined) apply(only, event, internals.now());
     else internals.unattributed.push(event);
@@ -477,9 +525,17 @@ export function attemptRecorder(options: AttemptRecorderOptions = {}): AttemptRe
       return viewOf(state);
     },
     clear() {
+      internals.generation += 1;
+      for (const state of internals.inFlight) {
+        retire(state);
+        internals.retired.add(state);
+      }
+      for (const state of internals.calls) {
+        if (state.status === "pending") retire(state);
+      }
+      internals.inFlight.clear();
       internals.calls.length = 0;
       internals.unattributed.length = 0;
-      internals.inFlight.clear();
     },
   };
   recorders.set(recorder, internals);

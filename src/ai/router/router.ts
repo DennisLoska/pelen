@@ -29,6 +29,7 @@ import {
   memoryUsageLedger,
 } from "../usage/index.js";
 import type { ProviderPricingTable, UsageLedger } from "../usage/index.js";
+import { implicitUsageLedger, type UsageDefaults } from "../usage/ledger.js";
 import { cancellable, checkDeadline, createAttemptDeadline, requestDeadline } from "./deadline.js";
 import type { Deadline } from "./deadline.js";
 import { selectRoutes, validateLadder } from "./selection.js";
@@ -61,7 +62,7 @@ function notify<T>(
   }
 }
 
-function cooldownReason(code: ErrorCode): code is Cooldown["reason"] {
+function cooldownReason(code: unknown): code is Cooldown["reason"] {
   return code === "rate_limited" || code === "provider_unavailable" || code === "timeout";
 }
 
@@ -75,7 +76,17 @@ function longer(a: Cooldown | undefined, b: Cooldown | undefined, now: number): 
 }
 
 function wellFormed(entry: unknown): entry is Cooldown {
-  return typeof entry === "object" && entry !== null && typeof (entry as { key?: unknown }).key === "string";
+  if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return false;
+  const candidate = entry as Record<string, unknown>;
+  return (
+    typeof candidate.key === "string" &&
+    candidate.key.length > 0 &&
+    typeof candidate.provider === "string" &&
+    candidate.provider.length > 0 &&
+    typeof candidate.until === "number" &&
+    Number.isFinite(candidate.until) &&
+    cooldownReason(candidate.reason)
+  );
 }
 
 function protectedStore(external: CooldownStore, emit: (event: RouterEvent) => void, clock: Clock): CooldownStore {
@@ -83,7 +94,18 @@ function protectedStore(external: CooldownStore, emit: (event: RouterEvent) => v
   return {
     async get(key) {
       let stored: Cooldown | undefined;
-      try { stored = await external.get(key); } catch { emit({ type: "cooldown-store-error", operation: "get" }); }
+      try {
+        const candidate: unknown = await external.get(key);
+        if (candidate !== undefined) {
+          if (wellFormed(candidate) && candidate.key === key) {
+            stored = candidate;
+          } else {
+            emit({ type: "cooldown-store-error", operation: "get" });
+          }
+        }
+      } catch {
+        emit({ type: "cooldown-store-error", operation: "get" });
+      }
       return longer(await local.get(key), stored, clock.now());
     },
     async set(entry) {
@@ -407,6 +429,7 @@ class RequestRun {
  */
 export function createRouter(input: RouterConfig): Router {
   const config = normalizeConfig(input);
+  const defaults: RouterConfig & UsageDefaults = input;
   // One opaque OpenCode Go default session for this Router's lifetime, shared by
   // every Go registration; never regenerated on retry, fallback, error or call.
   const goDefaults = config.providers.some(provider => provider.kind === "opencode-go")
@@ -432,7 +455,7 @@ export function createRouter(input: RouterConfig): Router {
     emit({ type: "fallback", event });
   };
   const cooldowns = protectedStore(config.cooldowns ?? memoryCooldownStore({ now: () => config.clock.now() }), emit, config.clock);
-  const usageLedger: UsageLedger = config.usage ?? memoryUsageLedger();
+  const usageLedger: UsageLedger = config.usage ?? defaults[implicitUsageLedger] ?? memoryUsageLedger();
   const exposeEmptyUsage = config.usage !== undefined || config.budget !== undefined;
   const effectivePricing: ProviderPricingTable =
     config.pricing !== undefined

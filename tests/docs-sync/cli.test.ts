@@ -35,7 +35,7 @@ async function run(argv: string[], registry: Gate[], files: Record<string, strin
   const code = await main(argv, {
     stdout, stderr, registry,
     createContext: (_root, opts) => {
-      const ctx = createMemoryContext({ files, ...(opts.now ? { now: opts.now } : {}) });
+      const ctx = createMemoryContext({ files, ...(opts.now ? { now: opts.now } : {}), ...(opts.live !== undefined ? { live: opts.live } : {}) });
       if (hold) hold.ctx = ctx;
       return ctx;
     },
@@ -135,6 +135,34 @@ describe("docs:check CLI", () => {
     const g = gate("model-ids", (ctx) => [finding({ message: ctx.now.toISOString() })]);
     const r = await run(["--json", "--now", "2027-01-22"], [g]);
     expect((JSON.parse(r.stdout) as DocsCheckReport).findings[0]!.message).toBe("2027-01-22T00:00:00.000Z");
+  });
+
+  it.each([
+    [false, 0, "warning"],
+    [true, 1, "error"],
+  ] as const)("passes live=%s to model checks and returns exit code %i", async (live, expectedCode, severity) => {
+    const modelGate = gate("model-ids", (ctx) => [
+      finding({
+        code: "KNOWN_MODELS_STALE",
+        severity: ctx.live === true ? "error" : "warning",
+        subject: "anthropic/claude-opus-4-5",
+      }),
+    ]);
+    const liveGate = gate("site-live", [], false);
+    const args = ["--json", "--now", "2027-01-22"];
+
+    if (live) args.push("--live");
+
+    const result = await run(args, [modelGate, liveGate]);
+    const report = JSON.parse(result.stdout) as DocsCheckReport;
+
+    expect(result.code).toBe(expectedCode);
+    expect(report.ok).toBe(!live);
+    expect(report.findings[0]).toMatchObject({
+      code: "KNOWN_MODELS_STALE",
+      severity,
+    });
+    expect(liveGate.calls).toHaveLength(live ? 1 : 0);
   });
 
   it("keeps the fingerprint stable when only line numbers move", async () => {

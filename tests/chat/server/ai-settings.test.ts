@@ -148,6 +148,33 @@ describe("createAiSettingsHandler", () => {
     expect(await response.json()).toMatchObject({ error: { code: "unauthorized" } });
   });
 
+  it.each(["sync", "async"] as const)(
+    "rejects a %s undefined authorization result before reading settings",
+    async (mode) => {
+      const getOverride = vi.fn(() => null);
+      const setOverride = vi.fn();
+      const authorize = vi.fn(() =>
+        mode === "sync" ? undefined : Promise.resolve(undefined),
+      );
+      const handler = createAiSettingsHandler({
+        router: makeRouter(),
+        authorize,
+        getOverride,
+        setOverride,
+      });
+
+      const response = await handler(request("GET"));
+
+      expect(response.status).toBe(401);
+      expect(await response.json()).toMatchObject({
+        error: { code: "unauthorized", retryable: false },
+      });
+      expect(authorize).toHaveBeenCalledTimes(1);
+      expect(getOverride).not.toHaveBeenCalled();
+      expect(setOverride).not.toHaveBeenCalled();
+    },
+  );
+
   it("never serializes provider secrets or secret property names", async () => {
     const handler = createAiSettingsHandler({ router: makeRouter(), getOverride: () => null, setOverride: () => {}, now: fixedNow });
     const body = await (await handler(request("GET"))).json();
@@ -969,6 +996,49 @@ describe("createAiSettingsLadderHandlers", () => {
     ).toBe(401);
   });
 
+  it.each(["sync", "async"] as const)(
+    "rejects a %s undefined authorization result before saving or reading the Ladder",
+    async (mode) => {
+      const save = vi.fn<AiLadderService["save"]>(async () => BASE_SNAPSHOT);
+      const modelsSpy = vi.fn<AiLadderService["models"]>(
+        async () => ({ provider: "alpha", models: [], issues: [], checkedAt: null }),
+      );
+      const authorize = vi.fn(() =>
+        mode === "sync" ? undefined : Promise.resolve(undefined),
+      );
+      const { ladder, models } = createAiSettingsLadderHandlers({
+        service: stubSettingsService({ save, models: modelsSpy }),
+        authorize,
+      });
+
+      const ladderRes = await ladder(
+        ladderRequest(
+          "PUT",
+          JSON.stringify({
+            expectedRevision: "0",
+            routes: [{ provider: "alpha", model: "alpha-1" }],
+          }),
+        ),
+      );
+      expect(ladderRes.status).toBe(401);
+      expect(await ladderRes.json()).toMatchObject({
+        error: { code: "unauthorized", retryable: false },
+      });
+      expect(save).not.toHaveBeenCalled();
+      expect(authorize).toHaveBeenCalledTimes(1);
+
+      const modelsRes = await models(
+        modelsRequest("GET", "http://local/ai-settings/ladder/models?provider=alpha"),
+      );
+      expect(modelsRes.status).toBe(401);
+      expect(await modelsRes.json()).toMatchObject({
+        error: { code: "unauthorized", retryable: false },
+      });
+      expect(modelsSpy).not.toHaveBeenCalled();
+      expect(authorize).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it("lists Eligible Models on GET, forwards the request signal, and sets no-store", async () => {
     const modelsSpy = vi.fn<AiLadderService["models"]>(
       async () => ({
@@ -1056,5 +1126,127 @@ describe("createAiSettingsLadderHandlers", () => {
     expect(await response.json()).toMatchObject({
       error: { code: "bad_request", message: "Unknown provider.", retryable: false },
     });
+  });
+});
+
+describe("AI Settings request cancellation", () => {
+  it("suppresses request cancellation during a streamed settings body read", async () => {
+    const controller = new AbortController();
+    const onError = vi.fn();
+    const setOverride = vi.fn();
+    const handler = createAiSettingsHandler({
+      router: makeRouter(),
+      getOverride: () => null,
+      setOverride,
+      onError,
+    });
+
+    const body = new ReadableStream<Uint8Array>({
+      pull(stream) {
+        controller.abort();
+        stream.error(new DOMException("body disconnected", "AbortError"));
+      },
+    });
+
+    const response = await handler(new Request("http://local/ai-settings", {
+      method: "PUT",
+      body,
+      signal: controller.signal,
+      duplex: "half",
+    } as RequestInit));
+
+    expect(response.status).toBe(499);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(onError).not.toHaveBeenCalled();
+    expect(setOverride).not.toHaveBeenCalled();
+  });
+
+  it("keeps reporting unrelated errors after the request aborts", async () => {
+    const controller = new AbortController();
+    const failure = new Error("storage failure");
+    const onError = vi.fn();
+
+    const handler = createAiSettingsHandler({
+      router: makeRouter(),
+      getOverride: () => {
+        controller.abort();
+        throw failure;
+      },
+      setOverride: () => {},
+      onError,
+    });
+
+    const response = await handler(new Request("http://local/ai-settings", {
+      signal: controller.signal,
+    }));
+
+    expect(response.status).toBe(500);
+    expect(onError).toHaveBeenCalledExactlyOnceWith(failure, undefined);
+  });
+
+  it("returns 499 without reporting when legacy GET rejects due to client cancellation", async () => {
+    const controller = new AbortController();
+    const onError = vi.fn();
+
+    const handler = createAiSettingsHandler({
+      router: makeRouter(),
+      getOverride: () => {
+        controller.abort();
+        throw new DOMException("client disconnected", "AbortError");
+      },
+      setOverride: () => {},
+      onError,
+    });
+
+    const response = await handler(new Request("http://local/ai-settings", {
+      signal: controller.signal,
+    }));
+
+    expect(response.status).toBe(499);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("returns 499 without reporting or running handler when request aborts during authorize", async () => {
+    const onError = vi.fn();
+    const getOverride = vi.fn(() => null);
+
+    const throwingController = new AbortController();
+    const throwingHandler = createAiSettingsHandler({
+      router: makeRouter(),
+      authorize: () => {
+        throwingController.abort();
+        throw new DOMException("auth aborted", "AbortError");
+      },
+      getOverride,
+      setOverride: () => {},
+      onError,
+    });
+
+    const thrownRes = await throwingHandler(new Request("http://local/ai-settings", {
+      signal: throwingController.signal,
+    }));
+    expect(thrownRes.status).toBe(499);
+    expect(onError).not.toHaveBeenCalled();
+    expect(getOverride).not.toHaveBeenCalled();
+
+    const resolvingController = new AbortController();
+    const resolvingHandler = createAiSettingsHandler({
+      router: makeRouter(),
+      authorize: () => {
+        resolvingController.abort();
+        return { userId: "alice" };
+      },
+      getOverride,
+      setOverride: () => {},
+      onError,
+    });
+
+    const resolvedRes = await resolvingHandler(new Request("http://local/ai-settings", {
+      signal: resolvingController.signal,
+    }));
+    expect(resolvedRes.status).toBe(499);
+    expect(onError).not.toHaveBeenCalled();
+    expect(getOverride).not.toHaveBeenCalled();
   });
 });

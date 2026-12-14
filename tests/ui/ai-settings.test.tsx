@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
-import { createRoot, createSignal } from "solid-js";
+import { createEffect, createRoot, createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { describe, expect, it, vi } from "vitest";
 import type {
@@ -1813,6 +1813,9 @@ describe("createAiSettings ladder client (HTTP mode)", () => {
 
     ladderResolvers[1]!(Response.json(rev1LadderSnapshot));
     const staleLadderResult = await delayedLadder;
+    expect(staleLadderResult.ladderSettings?.revision).toBe("rev-2");
+    expect(staleLadderResult.ladderSettings).toEqual(controller.snapshot()?.ladderSettings);
+    expect(staleLadderResult.override).toEqual(rev2OverrideSnapshot.override);
     expect(controller.snapshot()).toEqual(rev2OverrideSnapshot);
     expect(controller.saving()).toBe(false);
     expect(controller.error()).toBe(false);
@@ -1832,6 +1835,727 @@ describe("createAiSettings ladder client (HTTP mode)", () => {
     expect(controller.snapshot()).toEqual(rev1LadderSnapshot);
     expect(controller.saving()).toBe(false);
     expect(controller.error()).toBe(false);
+  });
+
+  it("returns the accepted revision for the editor's next ladder save", async () => {
+    const revBaseOverrideSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "base" },
+    };
+    const revOlderLadderSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "older" },
+    };
+    const revAuthoritativeOverrideSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "authoritative" },
+    };
+
+    let getCount = 0;
+    const ladderResolvers: Array<(response: Response) => void> = [];
+    const overrideResolvers: Array<(response: Response) => void> = [];
+    const ladderBodies: string[] = [];
+    const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/ai/settings/ladder" && method === "PUT") {
+        ladderBodies.push(String(init?.body));
+        if (ladderBodies.length === 1) {
+          return new Promise<Response>((resolve) => {
+            ladderResolvers.push(resolve);
+          });
+        }
+        return Promise.resolve(Response.json(revAuthoritativeOverrideSnapshot));
+      }
+      if (url === "/api/ai/settings" && method === "PUT") {
+        return new Promise<Response>((resolve) => {
+          overrideResolvers.push(resolve);
+        });
+      }
+      return Promise.resolve(
+        Response.json(
+          getCount++ === 0 ? revBaseOverrideSnapshot : revAuthoritativeOverrideSnapshot,
+        ),
+      );
+    });
+
+    const controller = createAiSettings(
+      ladderOptions("/api/ai/settings", f),
+    ) as LadderController;
+    await controller.refresh();
+    expect(controller.snapshot()).toEqual(revBaseOverrideSnapshot);
+
+    const delayedLadder = controller.ladder!.save({
+      expectedRevision: "base",
+      routes: ladderSettings.saved,
+    });
+    const fasterOverride = controller.save({ provider: "openai", model: "gpt-x" });
+    overrideResolvers[0]!(Response.json(revAuthoritativeOverrideSnapshot));
+    await fasterOverride;
+    expect(controller.snapshot()).toEqual(revAuthoritativeOverrideSnapshot);
+
+    ladderResolvers[0]!(Response.json(revOlderLadderSnapshot));
+    const result = await delayedLadder;
+    expect(result.ladderSettings?.revision).toBe("authoritative");
+    expect(result).toEqual(revAuthoritativeOverrideSnapshot);
+    expect(controller.snapshot()).toEqual(revAuthoritativeOverrideSnapshot);
+
+    const nextResult = await controller.ladder!.save({
+      expectedRevision: result.ladderSettings!.revision,
+      routes: null,
+    });
+    expect(JSON.parse(ladderBodies[1]!)).toEqual({
+      expectedRevision: "authoritative",
+      routes: null,
+    });
+    expect(nextResult).toEqual(revAuthoritativeOverrideSnapshot);
+  });
+
+  it("reconciles an accepted override that predates the ladder commit", async () => {
+    const initialOverrideSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "base" },
+    };
+    const committedOverrideSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "base" },
+      updatedAt: "2026-12-13T10:01:00.000Z",
+    };
+    const committedLadderSnapshot: AiSettingsSnapshot = {
+      ...ladderSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "committed" },
+    };
+    const authoritativeSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "committed" },
+      updatedAt: "2026-12-13T10:02:00.000Z",
+    };
+
+    let getCount = 0;
+    const ladderResolvers: Array<(response: Response) => void> = [];
+    const overrideResolvers: Array<(response: Response) => void> = [];
+    const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/ai/settings/ladder" && method === "PUT") {
+        return new Promise<Response>((resolve) => {
+          ladderResolvers.push(resolve);
+        });
+      }
+      if (url === "/api/ai/settings" && method === "PUT") {
+        return new Promise<Response>((resolve) => {
+          overrideResolvers.push(resolve);
+        });
+      }
+      // The first GET loads the initial snapshot, later GETs are the reconciliation read.
+      return Promise.resolve(
+        Response.json(getCount++ === 0 ? initialOverrideSnapshot : authoritativeSnapshot),
+      );
+    });
+
+    const controller = createAiSettings(
+      ladderOptions("/api/ai/settings", f),
+    ) as LadderController;
+    await controller.refresh();
+    expect(controller.snapshot()).toEqual(initialOverrideSnapshot);
+
+    const pendingLadder = controller.ladder!.save({
+      expectedRevision: "base",
+      routes: ladderSettings.saved,
+    });
+    const fasterOverride = controller.save({ provider: "openai", model: "gpt-x" });
+    overrideResolvers[0]!(Response.json(committedOverrideSnapshot));
+    await fasterOverride;
+    expect(controller.snapshot()).toEqual(committedOverrideSnapshot);
+
+    ladderResolvers[0]!(Response.json(committedLadderSnapshot));
+    const result = await pendingLadder;
+
+    expect(result).toEqual(authoritativeSnapshot);
+    expect(controller.snapshot()).toEqual(authoritativeSnapshot);
+    expect(f).toHaveBeenCalledTimes(4);
+  });
+
+  it("rejects when reconciling an accepted override that predates the ladder commit fails", async () => {
+    const initialOverrideSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "base" },
+    };
+    const committedOverrideSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "base" },
+      updatedAt: "2026-12-13T10:01:00.000Z",
+    };
+    const committedLadderSnapshot: AiSettingsSnapshot = {
+      ...ladderSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "committed" },
+    };
+
+    let getCount = 0;
+    const ladderResolvers: Array<(response: Response) => void> = [];
+    const overrideResolvers: Array<(response: Response) => void> = [];
+    const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/ai/settings/ladder" && method === "PUT") {
+        return new Promise<Response>((resolve) => {
+          ladderResolvers.push(resolve);
+        });
+      }
+      if (url === "/api/ai/settings" && method === "PUT") {
+        return new Promise<Response>((resolve) => {
+          overrideResolvers.push(resolve);
+        });
+      }
+      if (getCount++ === 0) {
+        return Promise.resolve(Response.json(initialOverrideSnapshot));
+      }
+      return Promise.resolve(new Response(null, { status: 500 }));
+    });
+
+    const controller = createAiSettings(
+      ladderOptions("/api/ai/settings", f),
+    ) as LadderController;
+    await controller.refresh();
+
+    const pendingLadder = controller.ladder!.save({
+      expectedRevision: "base",
+      routes: ladderSettings.saved,
+    });
+    const fasterOverride = controller.save({ provider: "openai", model: "gpt-x" });
+    overrideResolvers[0]!(Response.json(committedOverrideSnapshot));
+    await fasterOverride;
+
+    ladderResolvers[0]!(Response.json(committedLadderSnapshot));
+    await expect(pendingLadder).rejects.toThrow("Could not reconcile the saved fallback ladder.");
+    expect(controller.snapshot()).toEqual(committedOverrideSnapshot);
+    expect(f).toHaveBeenCalledTimes(4);
+  });
+
+  it("does not abort ladder reconciliation when a concurrent refresh starts and keeps the reconciled snapshot", async () => {
+    const initialOverrideSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "base" },
+    };
+    const committedOverrideSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "base" },
+      updatedAt: "2026-12-13T10:01:00.000Z",
+    };
+    const committedLadderSnapshot: AiSettingsSnapshot = {
+      ...ladderSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "committed" },
+    };
+    const authoritativeSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "committed" },
+      updatedAt: "2026-12-13T10:02:00.000Z",
+    };
+
+    let getCount = 0;
+    const ladderResolvers: Array<(response: Response) => void> = [];
+    const overrideResolvers: Array<(response: Response) => void> = [];
+    const getSignals: Array<AbortSignal | undefined> = [];
+    const getResolvers: Array<(response: Response) => void> = [];
+    const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/ai/settings/ladder" && method === "PUT") {
+        return new Promise<Response>((resolve) => {
+          ladderResolvers.push(resolve);
+        });
+      }
+      if (url === "/api/ai/settings" && method === "PUT") {
+        return new Promise<Response>((resolve) => {
+          overrideResolvers.push(resolve);
+        });
+      }
+      if (getCount++ === 0) {
+        return Promise.resolve(Response.json(initialOverrideSnapshot));
+      }
+      getSignals.push(init?.signal ?? undefined);
+      return new Promise<Response>((resolve) => {
+        getResolvers.push(resolve);
+      });
+    });
+
+    const controller = createAiSettings(
+      ladderOptions("/api/ai/settings", f),
+    ) as LadderController;
+    await controller.refresh();
+
+    const pendingLadder = controller.ladder!.save({
+      expectedRevision: "base",
+      routes: ladderSettings.saved,
+    });
+    const fasterOverride = controller.save({ provider: "openai", model: "gpt-x" });
+    overrideResolvers[0]!(Response.json(committedOverrideSnapshot));
+    await fasterOverride;
+
+    ladderResolvers[0]!(Response.json(committedLadderSnapshot));
+    await waitFor(() => expect(getResolvers.length).toBe(1));
+    expect(getSignals[0]?.aborted).toBe(false);
+
+    // Concurrent controller.refresh() must not abort the reconciliation GET
+    const concurrentRefresh = controller.refresh();
+    await waitFor(() => expect(getResolvers.length).toBe(2));
+    expect(getSignals[0]?.aborted).toBe(false);
+    expect(getSignals[1]?.aborted).toBe(false);
+
+    // Reconciliation GET resolves with authoritative snapshot
+    getResolvers[0]!(Response.json(authoritativeSnapshot));
+    const result = await pendingLadder;
+    expect(result).toEqual(authoritativeSnapshot);
+    expect(controller.snapshot()).toEqual(authoritativeSnapshot);
+
+    // Older concurrent refresh resolving late with stale snapshot must not overwrite
+    getResolvers[1]!(Response.json(initialOverrideSnapshot));
+    await concurrentRefresh;
+    expect(controller.snapshot()).toEqual(authoritativeSnapshot);
+    expect(controller.loading()).toBe(false);
+    expect(controller.error()).toBe(false);
+  });
+
+  it("aborts the in-flight reconciliation GET when ladder.save callerSignal aborts without setting controller error", async () => {
+    const initialOverrideSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "base" },
+    };
+    const committedOverrideSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "base" },
+      updatedAt: "2026-12-13T10:01:00.000Z",
+    };
+    const committedLadderSnapshot: AiSettingsSnapshot = {
+      ...ladderSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "committed" },
+    };
+
+    let getCount = 0;
+    const ladderResolvers: Array<(response: Response) => void> = [];
+    const overrideResolvers: Array<(response: Response) => void> = [];
+    let reconcileSignal: AbortSignal | undefined;
+    const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/ai/settings/ladder" && method === "PUT") {
+        return new Promise<Response>((resolve) => {
+          ladderResolvers.push(resolve);
+        });
+      }
+      if (url === "/api/ai/settings" && method === "PUT") {
+        return new Promise<Response>((resolve) => {
+          overrideResolvers.push(resolve);
+        });
+      }
+      if (getCount++ === 0) {
+        return Promise.resolve(Response.json(initialOverrideSnapshot));
+      }
+      reconcileSignal = init?.signal ?? undefined;
+      return new Promise<Response>(() => {});
+    });
+
+    const controller = createAiSettings(
+      ladderOptions("/api/ai/settings", f),
+    ) as LadderController;
+    await controller.refresh();
+
+    const callerAbort = new AbortController();
+    const pendingLadder = controller.ladder!.save(
+      { expectedRevision: "base", routes: ladderSettings.saved },
+      callerAbort.signal,
+    );
+    const fasterOverride = controller.save({ provider: "openai", model: "gpt-x" });
+    overrideResolvers[0]!(Response.json(committedOverrideSnapshot));
+    await fasterOverride;
+
+    ladderResolvers[0]!(Response.json(committedLadderSnapshot));
+    await waitFor(() => expect(reconcileSignal).toBeDefined());
+    expect(reconcileSignal?.aborted).toBe(false);
+
+    const rejection = expect(pendingLadder).rejects.toMatchObject({ name: "AbortError" });
+    callerAbort.abort();
+    expect(reconcileSignal?.aborted).toBe(true);
+    await rejection;
+    expect(controller.error()).toBe(false);
+    expect(controller.loading()).toBe(false);
+    expect(controller.snapshot()).toEqual(committedOverrideSnapshot);
+  });
+
+  it("leaves controller error false when a ladder reconciliation GET fails", async () => {
+    const initialOverrideSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "base" },
+    };
+    const committedOverrideSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "base" },
+      updatedAt: "2026-12-13T10:01:00.000Z",
+    };
+    const committedLadderSnapshot: AiSettingsSnapshot = {
+      ...ladderSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "committed" },
+    };
+
+    let getCount = 0;
+    const ladderResolvers: Array<(response: Response) => void> = [];
+    const overrideResolvers: Array<(response: Response) => void> = [];
+    const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/ai/settings/ladder" && method === "PUT") {
+        return new Promise<Response>((resolve) => {
+          ladderResolvers.push(resolve);
+        });
+      }
+      if (url === "/api/ai/settings" && method === "PUT") {
+        return new Promise<Response>((resolve) => {
+          overrideResolvers.push(resolve);
+        });
+      }
+      if (getCount++ === 0) {
+        return Promise.resolve(Response.json(initialOverrideSnapshot));
+      }
+      return Promise.resolve(new Response("RECONCILE_SECRET_ERR", { status: 500 }));
+    });
+
+    const controller = createAiSettings(
+      ladderOptions("/api/ai/settings", f),
+    ) as LadderController;
+    await controller.refresh();
+
+    const pendingLadder = controller.ladder!.save({
+      expectedRevision: "base",
+      routes: ladderSettings.saved,
+    });
+    const fasterOverride = controller.save({ provider: "openai", model: "gpt-x" });
+    overrideResolvers[0]!(Response.json(committedOverrideSnapshot));
+    await fasterOverride;
+
+    ladderResolvers[0]!(Response.json(committedLadderSnapshot));
+    await expect(pendingLadder).rejects.toThrow("Could not reconcile the saved fallback ladder.");
+    expect(controller.error()).toBe(false);
+    expect(controller.loading()).toBe(false);
+    expect(controller.snapshot()).toEqual(committedOverrideSnapshot);
+  });
+
+  it("avoids returning stale expectedRevision when an override commits in the same microtask turn as ladder.save", async () => {
+    const initialOverrideSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "base" },
+    };
+    const committedOverrideSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "base" },
+      updatedAt: "2026-12-13T10:01:00.000Z",
+    };
+    const committedLadderSnapshot: AiSettingsSnapshot = {
+      ...ladderSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "committed" },
+    };
+    const authoritativeSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "committed" },
+      updatedAt: "2026-12-13T10:02:00.000Z",
+    };
+
+    let getCount = 0;
+    let resolveLadder!: (snapshot: AiSettingsSnapshot) => void;
+    let resolveOverride!: (snapshot: AiSettingsSnapshot) => void;
+    const client: AiSettingsClient = {
+      get: vi.fn(async () => (getCount++ === 0 ? initialOverrideSnapshot : authoritativeSnapshot)),
+      save: vi.fn(
+        () =>
+          new Promise<AiSettingsSnapshot>((resolve) => {
+            resolveOverride = resolve;
+          }),
+      ),
+      reset: vi.fn(async () => initialOverrideSnapshot),
+      ladder: {
+        save: vi.fn(
+          () =>
+            new Promise<AiSettingsSnapshot>((resolve) => {
+              resolveLadder = resolve;
+            }),
+        ),
+        models: vi.fn(async () => providerModelsPayload),
+        refreshModels: vi.fn(async () => providerModelsPayload),
+      },
+    };
+
+    const controller = createAiSettings({ client }) as LadderController;
+    await controller.refresh();
+
+    const pendingLadder = controller.ladder!.save({
+      expectedRevision: "base",
+      routes: ladderSettings.saved,
+    });
+    const pendingOverride = controller.save({ provider: "openai", model: "gpt-x" });
+
+    // Resolve both in the same turn: ladder resolves first, override commits in the following microtask
+    resolveLadder(committedLadderSnapshot);
+    resolveOverride(committedOverrideSnapshot);
+
+    const [ladderResult] = await Promise.all([pendingLadder, pendingOverride]);
+    expect(ladderResult.ladderSettings?.revision).toBe("committed");
+    expect(controller.snapshot()?.ladderSettings?.revision).toBe("committed");
+    expect(controller.snapshot()).toEqual(authoritativeSnapshot);
+    expect(controller.error()).toBe(false);
+    expect(controller.saving()).toBe(false);
+  });
+
+  it("reconciles a concurrent override reset that settles with a stale pre-commit ladder revision after ladder.save commits", async () => {
+    const initialSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "base" },
+    };
+    const committedLadderSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "committed" },
+      updatedAt: "2026-12-13T10:01:00.000Z",
+    };
+    const staleResetSnapshot: AiSettingsSnapshot = {
+      ...defaultsSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "base" },
+      updatedAt: "2026-12-13T10:01:30.000Z",
+    };
+    const authoritativeResetSnapshot: AiSettingsSnapshot = {
+      ...defaultsSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "committed" },
+      updatedAt: "2026-12-13T10:02:00.000Z",
+    };
+
+    let getCount = 0;
+    const ladderResolvers: Array<(response: Response) => void> = [];
+    const resetResolvers: Array<(response: Response) => void> = [];
+    const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/ai/settings/ladder" && method === "PUT") {
+        return new Promise<Response>((resolve) => {
+          ladderResolvers.push(resolve);
+        });
+      }
+      if (url === "/api/ai/settings" && method === "DELETE") {
+        return new Promise<Response>((resolve) => {
+          resetResolvers.push(resolve);
+        });
+      }
+      return Promise.resolve(
+        Response.json(getCount++ === 0 ? initialSnapshot : authoritativeResetSnapshot),
+      );
+    });
+
+    const controller = createAiSettings(
+      ladderOptions("/api/ai/settings", f),
+    ) as LadderController;
+    await controller.refresh();
+
+    const pendingLadder = controller.ladder!.save({
+      expectedRevision: "base",
+      routes: ladderSettings.saved,
+    });
+    const pendingReset = controller.reset();
+
+    ladderResolvers[0]!(Response.json(committedLadderSnapshot));
+    const ladderResult = await pendingLadder;
+    expect(ladderResult.ladderSettings?.revision).toBe("committed");
+    expect(controller.snapshot()?.ladderSettings?.revision).toBe("committed");
+
+    resetResolvers[0]!(Response.json(staleResetSnapshot));
+    await pendingReset;
+
+    expect(ladderResult.ladderSettings?.revision).toBe("committed");
+    expect(controller.snapshot()?.ladderSettings?.revision).toBe("committed");
+    expect(controller.snapshot()).toEqual(authoritativeResetSnapshot);
+    expect(controller.error()).toBe(false);
+    expect(controller.saving()).toBe(false);
+  });
+
+  it("preserves the committed ladder revision and reports mutate failure if override reconciliation fails or remains stale", async () => {
+    const initialSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "base" },
+    };
+    const committedLadderSnapshot: AiSettingsSnapshot = {
+      ...ladderSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "committed" },
+    };
+    const staleOverrideSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "base" },
+      updatedAt: "2026-12-13T10:01:00.000Z",
+    };
+
+    for (const reconcileResponse of [
+      () => new Response(null, { status: 500 }),
+      () => Response.json(staleOverrideSnapshot),
+    ]) {
+      let getCount = 0;
+      const ladderResolvers: Array<(response: Response) => void> = [];
+      const overrideResolvers: Array<(response: Response) => void> = [];
+      const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (url === "/api/ai/settings/ladder" && method === "PUT") {
+          return new Promise<Response>((resolve) => {
+            ladderResolvers.push(resolve);
+          });
+        }
+        if (url === "/api/ai/settings" && method === "PUT") {
+          return new Promise<Response>((resolve) => {
+            overrideResolvers.push(resolve);
+          });
+        }
+        return Promise.resolve(
+          getCount++ === 0 ? Response.json(initialSnapshot) : reconcileResponse(),
+        );
+      });
+
+      const controller = createAiSettings(
+        ladderOptions("/api/ai/settings", f),
+      ) as LadderController;
+      await controller.refresh();
+
+      const pendingLadder = controller.ladder!.save({
+        expectedRevision: "base",
+        routes: ladderSettings.saved,
+      });
+      const pendingOverride = controller.save({ provider: "openai", model: "gpt-x" });
+
+      ladderResolvers[0]!(Response.json(committedLadderSnapshot));
+      const ladderResult = await pendingLadder;
+
+      overrideResolvers[0]!(Response.json(staleOverrideSnapshot));
+      await pendingOverride;
+
+      expect(ladderResult.ladderSettings?.revision).toBe("committed");
+      expect(controller.snapshot()?.ladderSettings?.revision).toBe("committed");
+      expect(controller.snapshot()).toEqual(committedLadderSnapshot);
+      expect(controller.error()).toBe(true);
+      expect(controller.saving()).toBe(false);
+    }
+  });
+
+  it("resolves ladder.save when a synchronous createEffect watching snapshot disposes the root on commit", async () => {
+    const committedLadderSnapshot: AiSettingsSnapshot = {
+      ...ladderResetSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "rev-2" },
+    };
+    const f = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/ai/settings/ladder" && method === "PUT") {
+        return Response.json(committedLadderSnapshot);
+      }
+      return Response.json(ladderSnapshot);
+    });
+
+    let disposedByEffect = false;
+    let controller!: LadderController;
+    const disposeRoot = createRoot((dispose) => {
+      controller = createAiSettings(
+        ladderOptions("/api/ai/settings", f),
+      ) as LadderController;
+      createEffect(() => {
+        if (controller.snapshot()?.ladderSettings?.revision === "rev-2") {
+          disposedByEffect = true;
+          dispose();
+        }
+      });
+      return dispose;
+    });
+
+    try {
+      await controller.refresh();
+      const saved = await controller.ladder!.save({ expectedRevision: "rev-1", routes: null });
+      expect(disposedByEffect).toBe(true);
+      expect(saved).toEqual(committedLadderSnapshot);
+      expect(controller.snapshot()).toEqual(committedLadderSnapshot);
+    } finally {
+      disposeRoot();
+    }
+  });
+
+  it("resolves ladder.save when a synchronous createEffect watching snapshot switches target on reconciled commit", async () => {
+    const initialOverrideSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "base" },
+    };
+    const committedOverrideSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "base" },
+      updatedAt: "2026-12-13T10:01:00.000Z",
+    };
+    const committedLadderSnapshot: AiSettingsSnapshot = {
+      ...ladderSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "committed" },
+    };
+    const authoritativeSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "committed" },
+      updatedAt: "2026-12-13T10:02:00.000Z",
+    };
+
+    let getCount = 0;
+    const ladderResolvers: Array<(response: Response) => void> = [];
+    const overrideResolvers: Array<(response: Response) => void> = [];
+    const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/ai/v1/ladder" && method === "PUT") {
+        return new Promise<Response>((resolve) => {
+          ladderResolvers.push(resolve);
+        });
+      }
+      if (url === "/api/ai/v1" && method === "PUT") {
+        return new Promise<Response>((resolve) => {
+          overrideResolvers.push(resolve);
+        });
+      }
+      if (getCount++ === 0) {
+        return Promise.resolve(Response.json(initialOverrideSnapshot));
+      }
+      return Promise.resolve(Response.json(authoritativeSnapshot));
+    });
+
+    const [endpoint, setEndpoint] = createSignal("/api/ai/v1");
+    let switchedByEffect = false;
+    let controller!: LadderController;
+    const disposeRoot = createRoot((dispose) => {
+      controller = createAiSettings({
+        get endpoint() {
+          return endpoint();
+        },
+        fetch: f,
+      }) as LadderController;
+      createEffect(() => {
+        if (controller.snapshot()?.ladderSettings?.revision === "committed") {
+          switchedByEffect = true;
+          setEndpoint("/api/ai/v2");
+        }
+      });
+      return dispose;
+    });
+
+    try {
+      await controller.refresh();
+      const pendingLadder = controller.ladder!.save({
+        expectedRevision: "base",
+        routes: ladderSettings.saved,
+      });
+      const fasterOverride = controller.save({ provider: "openai", model: "gpt-x" });
+      overrideResolvers[0]!(Response.json(committedOverrideSnapshot));
+      await fasterOverride;
+
+      ladderResolvers[0]!(Response.json(committedLadderSnapshot));
+      const saved = await pendingLadder;
+      expect(switchedByEffect).toBe(true);
+      expect(saved).toEqual(authoritativeSnapshot);
+      expect(controller.snapshot()).toEqual(authoritativeSnapshot);
+    } finally {
+      disposeRoot();
+    }
   });
 
   it("commits a pending Model Override after a newer Ladder save fails", async () => {
@@ -2026,6 +2750,104 @@ describe("createAiSettings ladder client (HTTP mode)", () => {
     await pendingSave;
 
     expect(controller.snapshot()).toBeUndefined();
+  });
+
+  it("cleanly rejects and detaches without unhandled rejections when apiBase becomes invalid while a ladder request is in flight", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+
+    try {
+      let apiBase = "/api";
+      let resolveSave!: (response: Response) => void;
+      const savePromise = new Promise<Response>((resolve) => {
+        resolveSave = resolve;
+      });
+      const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (url === "/api/ai/settings/ladder" && method === "PUT" && f.mock.calls.length === 1) {
+          return savePromise;
+        }
+        if (url.includes("/ladder/models")) {
+          return Promise.resolve(Response.json(providerModelsPayload));
+        }
+        return Promise.resolve(Response.json(ladderResetSnapshot));
+      });
+
+      const controller = createAiSettings({
+        get apiBase() {
+          return apiBase;
+        },
+        fetch: f,
+      });
+
+      const callerController = new AbortController();
+      const removeListenerSpy = vi.spyOn(callerController.signal, "removeEventListener");
+
+      const pendingSave = controller.ladder!.save(
+        { expectedRevision: "rev-1", routes: null },
+        callerController.signal,
+      );
+
+      apiBase = "/api?bad";
+      resolveSave(Response.json(ladderResetSnapshot));
+
+      await expect(pendingSave).rejects.toThrow(TypeError);
+      expect(removeListenerSpy).toHaveBeenCalledWith("abort", expect.any(Function));
+
+      // Also cover syncTarget() throwing inside withLadderAbort's fulfillment handler
+      apiBase = "/api";
+      let resolveModels!: (response: Response) => void;
+      const modelsPromise = new Promise<Response>((resolve) => {
+        resolveModels = resolve;
+      });
+      let modelsReadsAfterStart = 0;
+      let flipOnFulfillmentSync = false;
+      const fulfillmentFetch = vi.fn((input: RequestInfo | URL) => {
+        if (String(input).includes("/ladder/models") && fulfillmentFetch.mock.calls.length === 1) {
+          return modelsPromise;
+        }
+        return Promise.resolve(Response.json(providerModelsPayload));
+      });
+      const fulfillmentController = createAiSettings({
+        get apiBase() {
+          if (flipOnFulfillmentSync) {
+            modelsReadsAfterStart += 1;
+            // Read 1 is syncTarget() inside providerModels; read 2 is syncTarget() inside withLadderAbort's fulfillment callback.
+            if (modelsReadsAfterStart >= 2) return "/api?bad";
+          }
+          return apiBase;
+        },
+        fetch: fulfillmentFetch,
+      });
+      const fulfillmentCaller = new AbortController();
+      const fulfillmentRemoveSpy = vi.spyOn(fulfillmentCaller.signal, "removeEventListener");
+      const pendingModels = fulfillmentController.ladder!.models("openai", fulfillmentCaller.signal);
+      flipOnFulfillmentSync = true;
+      resolveModels(Response.json(providerModelsPayload));
+
+      await expect(pendingModels).rejects.toThrow(TypeError);
+      expect(fulfillmentRemoveSpy).toHaveBeenCalledWith("abort", expect.any(Function));
+
+      // Subsequent valid requests on both controllers still succeed
+      flipOnFulfillmentSync = false;
+      apiBase = "/api";
+      await expect(controller.ladder!.models("openai")).resolves.toEqual(providerModelsPayload);
+      await expect(
+        controller.ladder!.save({ expectedRevision: "rev-1", routes: null }),
+      ).resolves.toEqual(ladderResetSnapshot);
+      await expect(fulfillmentController.ladder!.models("openai")).resolves.toEqual(
+        providerModelsPayload,
+      );
+
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
   });
 });
 

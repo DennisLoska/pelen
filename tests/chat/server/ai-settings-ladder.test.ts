@@ -14,6 +14,7 @@ import {
   type AiLadderStore,
   type StoredAiLadder,
 } from "../../../src/chat/server/index.js";
+import { createAiSettingsLadderHandlers } from "../../../src/chat/server/ai-settings.js";
 import { AiProviderModelsSchema } from "../../../src/rpc/index.js";
 
 interface UserCtx {
@@ -833,5 +834,326 @@ describe("AiSettingsService.ladder.resolveRouting", () => {
     const { service } = makeService(makeState(), failingStore);
 
     await expect(service.ladder!.resolveRouting(alice)).rejects.toThrow("sk-READ-SECRET");
+  });
+});
+
+describe("AI Settings request cancellation", () => {
+  function ladderRequest(signal: AbortSignal): Request {
+    return new Request("http://local/ai/settings/ladder", {
+      method: "PUT",
+      signal,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ expectedRevision: "0", routes: null }),
+    });
+  }
+
+  it("returns a sanitized 499 when the client disconnects during save", async () => {
+    const { service } = makeService(makeState());
+    const controller = new AbortController();
+    const onError = vi.fn();
+
+    vi.spyOn(service.ladder!, "save").mockImplementation(async () => {
+      controller.abort();
+      throw new DOMException("private disconnect details", "AbortError");
+    });
+
+    const { ladder } = createAiSettingsLadderHandlers({
+      service,
+      authorize: () => alice,
+      onError,
+    });
+
+    const response = await ladder(ladderRequest(controller.signal));
+
+    expect(response.status).toBe(499);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.text()).not.toContain("private disconnect details");
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("does not start authorization or save for an already-aborted request", async () => {
+    const { service } = makeService(makeState());
+    const controller = new AbortController();
+    controller.abort();
+
+    const authorize = vi.fn(() => alice);
+    const onError = vi.fn();
+    const save = vi.spyOn(service.ladder!, "save");
+    const { ladder } = createAiSettingsLadderHandlers({
+      service,
+      authorize,
+      onError,
+    });
+
+    const response = await ladder(ladderRequest(controller.signal));
+
+    expect(response.status).toBe(499);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(authorize).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("reports an internal AbortError when the request is still active", async () => {
+    const { service } = makeService(makeState());
+    const controller = new AbortController();
+    const onError = vi.fn();
+    const failure = new DOMException("internal provider timeout", "AbortError");
+
+    vi.spyOn(service.ladder!, "save").mockRejectedValue(failure);
+
+    const { ladder } = createAiSettingsLadderHandlers({
+      service,
+      authorize: () => alice,
+      onError,
+    });
+
+    const response = await ladder(ladderRequest(controller.signal));
+
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain("internal provider timeout");
+    expect(onError).toHaveBeenCalledExactlyOnceWith(failure, alice);
+  });
+
+  it("recognizes the request's own non-DOM abort reason", async () => {
+    const { service } = makeService(makeState());
+    const controller = new AbortController();
+    const reason = new Error("private cancellation reason");
+    const onError = vi.fn();
+
+    vi.spyOn(service.ladder!, "save").mockImplementation(async () => {
+      controller.abort(reason);
+      throw reason;
+    });
+
+    const { ladder } = createAiSettingsLadderHandlers({
+      service,
+      authorize: () => alice,
+      onError,
+    });
+
+    const response = await ladder(ladderRequest(controller.signal));
+
+    expect(response.status).toBe(499);
+    expect(await response.text()).not.toContain(reason.message);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("returns 499 when a wrapped unavailable Ladder Store error is caused by client cancellation", async () => {
+    const controller = new AbortController();
+    const onError = vi.fn();
+    const abortErr = new DOMException("store write aborted", "AbortError");
+    const { service } = makeService(makeState(), {
+      read: async () => ({ revision: "0", routes: null }),
+      compareAndSet: async () => {
+        controller.abort();
+        throw abortErr;
+      },
+    });
+
+    const { ladder } = createAiSettingsLadderHandlers({
+      service,
+      authorize: () => alice,
+      onError,
+    });
+
+    const response = await ladder(ladderRequest(controller.signal));
+
+    expect(response.status).toBe(499);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.text()).not.toContain("store write aborted");
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  function realModelsHandlers(
+    fetchImpl: typeof fetch,
+    onError: (err: unknown, ctx: UserCtx) => void,
+    ladderStore: AiLadderStore<UserCtx> = createTestLadderStore(),
+  ) {
+    const router = pelen()
+      .use(
+        anthropic({
+          apiKey: "test-key",
+          defaultModel: "claude-sonnet-5-5",
+          timeoutMs: 200,
+          fetch: fetchImpl,
+        }),
+      )
+      .build();
+    const service = createAiSettingsService<UserCtx>({
+      router,
+      ladderStore,
+      now: fixedNow,
+    });
+    return createAiSettingsLadderHandlers({
+      service,
+      authorize: () => alice,
+      onError,
+    });
+  }
+
+  it("returns 499 without writing when the client disconnects during live model discovery on PUT save", async () => {
+    const controller = new AbortController();
+    const onError = vi.fn();
+    const store = createTestLadderStore();
+    const compareAndSetSpy = vi.spyOn(store, "compareAndSet");
+    let releaseFetch!: () => void;
+    const fetchGate = new Promise<void>((resolve) => {
+      releaseFetch = resolve;
+    });
+    const fetchSpy = vi.fn(async () => {
+      controller.abort();
+      await fetchGate;
+      return new Response(JSON.stringify({ data: [{ id: "claude-live-only" }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+
+    const { ladder } = realModelsHandlers(fetchSpy, onError, store);
+
+    try {
+      const response = await ladder(
+        new Request("http://local/api/ai/settings/ladder", {
+          method: "PUT",
+          signal: controller.signal,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            expectedRevision: "0",
+            routes: [{ provider: "anthropic", model: "claude-live-only" }],
+          }),
+        }),
+      );
+
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(response.status).toBe(499);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(await response.json()).toEqual({
+        error: { code: "bad_request", message: "Request cancelled.", retryable: false },
+      });
+      expect(compareAndSetSpy).not.toHaveBeenCalled();
+      expect(onError).not.toHaveBeenCalled();
+    } finally {
+      releaseFetch();
+    }
+  });
+
+  it("returns 499 without reading the ladder store when the client disconnects during real GET model discovery", async () => {
+    const controller = new AbortController();
+    const onError = vi.fn();
+    const store = createTestLadderStore();
+    const readSpy = vi.spyOn(store, "read");
+    let releaseFetch!: () => void;
+    const fetchGate = new Promise<void>((resolve) => {
+      releaseFetch = resolve;
+    });
+
+    const { models } = realModelsHandlers(
+      async () => {
+        controller.abort();
+        await fetchGate;
+        return new Response(JSON.stringify({ data: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+      onError,
+      store,
+    );
+
+    try {
+      const response = await models(
+        new Request("http://local/api/ai/settings/ladder/models?provider=anthropic", {
+          method: "GET",
+          signal: controller.signal,
+        }),
+      );
+
+      expect(response.status).toBe(499);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(await response.json()).toEqual({
+        error: { code: "bad_request", message: "Request cancelled.", retryable: false },
+      });
+      expect(readSpy).not.toHaveBeenCalled();
+      expect(onError).not.toHaveBeenCalled();
+    } finally {
+      releaseFetch();
+    }
+  });
+
+  it("returns 499 when the client disconnects during real POST model discovery", async () => {
+    const controller = new AbortController();
+    const onError = vi.fn();
+    let releaseFetch!: () => void;
+    const fetchGate = new Promise<void>((resolve) => {
+      releaseFetch = resolve;
+    });
+
+    const { models } = realModelsHandlers(async () => {
+      controller.abort();
+      await fetchGate;
+      return new Response(JSON.stringify({ data: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }, onError);
+
+    try {
+      const response = await models(
+        new Request("http://local/api/ai/settings/ladder/models", {
+          method: "POST",
+          signal: controller.signal,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ provider: "anthropic" }),
+        }),
+      );
+
+      expect(response.status).toBe(499);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(await response.json()).toEqual({
+        error: { code: "bad_request", message: "Request cancelled.", retryable: false },
+      });
+      expect(onError).not.toHaveBeenCalled();
+    } finally {
+      releaseFetch();
+    }
+  });
+
+  it("returns normal discovery fallback on 200 when an internal provider abort happens on an active request", async () => {
+    const onError = vi.fn();
+    const { models } = realModelsHandlers(async () => {
+      throw new DOMException("upstream provider abort", "AbortError");
+    }, onError);
+
+    const getRes = await models(
+      new Request("http://local/api/ai/settings/ladder/models?provider=anthropic", {
+        method: "GET",
+        signal: new AbortController().signal,
+      }),
+    );
+
+    expect(getRes.status).toBe(200);
+    expect(getRes.headers.get("cache-control")).toBe("no-store");
+    const getBody = await getRes.json() as { provider: string; issues: string[]; checkedAt: string | null };
+    expect(getBody.provider).toBe("anthropic");
+    expect(getBody.issues).toEqual(["timeout"]);
+    expect(getBody.checkedAt).toBeNull();
+
+    const postRes = await models(
+      new Request("http://local/api/ai/settings/ladder/models", {
+        method: "POST",
+        signal: new AbortController().signal,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider: "anthropic" }),
+      }),
+    );
+
+    expect(postRes.status).toBe(200);
+    expect(postRes.headers.get("cache-control")).toBe("no-store");
+    const postBody = await postRes.json() as { provider: string; issues: string[]; checkedAt: string | null };
+    expect(postBody.provider).toBe("anthropic");
+    expect(postBody.issues).toEqual(["timeout"]);
+    expect(postBody.checkedAt).toBeNull();
+    expect(onError).not.toHaveBeenCalled();
   });
 });

@@ -81,7 +81,12 @@ export interface AiSettingsController {
   save(o: AiModelOverride): Promise<void>;
   /** Clears the active Model Override via `DELETE` and updates the snapshot from the response. */
   reset(): Promise<void>;
-  /** Ladder Override and Eligible Model operations when the transport supports them. */
+  /**
+   * Ladder Override and Eligible Model operations when the transport supports them.
+   *
+   * A successful ladder save returns the accepted AI Settings Snapshot used by the controller
+   * so an overlapping Model Override cannot leave an editor with a different acknowledged revision.
+   */
   readonly ladder?: AiLadderClient;
   /** Applies a valid AI Settings Snapshot and supersedes older pending refreshes. */
   applySnapshot(snapshot: AiSettingsSnapshot): void;
@@ -132,6 +137,8 @@ export function getAiSettingsInternalActions(
  * @remarks Throws a `TypeError` when the resolved API Base contains `?` or `#`.
  * AI Settings loading and Model Override failures set `error()` to `true`.
  * Ladder operations reject on failure, with a numeric `status` on HTTP response errors.
+ * A successful ladder save returns the accepted AI Settings Snapshot used by the controller
+ * so an overlapping Model Override cannot leave an editor with a different acknowledged revision.
  * @example
  * ```ts
  * import { createAiSettings } from "@pelen/kit/ui";
@@ -179,8 +186,10 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
   let disposed = false;
   let writeSeq = 0;
   let committedWriteSeq = 0;
+  let snapshotVersion = 0;
   let activeGetController: AbortController | undefined;
   let activeMutationController: AbortController | undefined;
+  let activeMutationSupersededRevisions: Set<string> | undefined;
   const ladderRequests = new Set<AbortController>();
   const ladderResults = new WeakSet<AiSettingsSnapshot>();
 
@@ -218,10 +227,23 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
     const ladder = [...ladderRequests];
     activeGetController = undefined;
     activeMutationController = undefined;
+    activeMutationSupersededRevisions = undefined;
     ladderRequests.clear();
     get?.abort();
     mutation?.abort();
     for (const request of ladder) request.abort();
+  };
+
+  const recordSupersededLadderRevision = (
+    expectedRevision: string,
+    committed: AiSettingsSnapshot,
+  ): void => {
+    if (
+      committed.ladderSettings !== undefined &&
+      committed.ladderSettings.revision !== expectedRevision
+    ) {
+      activeMutationSupersededRevisions?.add(expectedRevision);
+    }
   };
 
   const syncTarget = (): typeof activeTarget => {
@@ -254,7 +276,13 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
 
   const commitWrite = (data: AiSettingsSnapshot, seq: number): void => {
     committedWriteSeq = seq;
+    snapshotVersion += 1;
     clearError();
+    setSnapshot(data);
+  };
+
+  const commitReconciled = (data: AiSettingsSnapshot): void => {
+    snapshotVersion += 1;
     setSnapshot(data);
   };
 
@@ -277,38 +305,97 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
     createEffect(syncTarget);
   }
 
-  const runLadder = async <T, R>(
-    request: (target: typeof activeTarget, signal: AbortSignal) => Promise<T>,
-    accept: (data: T) => R,
+  const withLadderAbort = <R>(
+    run: (
+      target: typeof activeTarget,
+      signal: AbortSignal,
+      detach: () => void,
+    ) => Promise<R>,
     callerSignal?: AbortSignal,
   ): Promise<R> => {
-    const target = syncTarget();
-    const controller = new AbortController();
-    const { signal } = controller;
-    const abort = () => controller.abort();
-    if (disposed || callerSignal?.aborted) abort();
-    signal.throwIfAborted();
+    let target: typeof activeTarget;
+    let controller: AbortController;
+    let signal: AbortSignal;
+    let abort: () => void;
+    try {
+      target = syncTarget();
+      controller = new AbortController();
+      ({ signal } = controller);
+      abort = () => controller.abort();
+      if (disposed || callerSignal?.aborted) abort();
+      signal.throwIfAborted();
+    } catch (error) {
+      return Promise.reject(error);
+    }
     callerSignal?.addEventListener("abort", abort, { once: true });
     ladderRequests.add(controller);
-    let cancel!: () => void;
-    const cancelled = new Promise<never>((_, reject) => {
-      cancel = () => reject(signal.reason);
-      signal.addEventListener("abort", cancel, { once: true });
+
+    return new Promise<R>((resolve, reject) => {
+      let settled = false;
+      let detached = false;
+      const detach = (): void => {
+        if (detached) return;
+        detached = true;
+        ladderRequests.delete(controller);
+        callerSignal?.removeEventListener("abort", abort);
+        signal.removeEventListener("abort", onAbort);
+      };
+      const resolveOnce = (value: R): void => {
+        if (settled) return;
+        settled = true;
+        detach();
+        resolve(value);
+      };
+      const rejectOnce = (error: unknown): void => {
+        if (settled) return;
+        settled = true;
+        detach();
+        reject(error);
+      };
+      const onAbort = (): void => rejectOnce(signal.reason);
+      signal.addEventListener("abort", onAbort, { once: true });
+
+      let pending: Promise<R>;
+      try {
+        pending = Promise.resolve(run(target, signal, detach));
+      } catch (error) {
+        rejectOnce(error);
+        return;
+      }
+
+      pending.then(
+        (value) => {
+          if (settled) return;
+          try {
+            if (!detached) {
+              syncTarget();
+              if (signal.aborted) {
+                rejectOnce(signal.reason);
+                return;
+              }
+            }
+            resolveOnce(value);
+          } catch (syncError) {
+            rejectOnce(syncError);
+          }
+        },
+        (error) => {
+          if (settled) return;
+          try {
+            if (!detached) {
+              syncTarget();
+              if (signal.aborted) {
+                rejectOnce(signal.reason);
+                return;
+              }
+            }
+            rejectOnce(error);
+          } catch (syncError) {
+            rejectOnce(syncError);
+          }
+        },
+      );
     });
-    try {
-      const data = await Promise.race([request(target, signal), cancelled]);
-      syncTarget();
-      signal.throwIfAborted();
-      return accept(data);
-    } catch (error) {
-      syncTarget();
-      signal.throwIfAborted();
-      throw error;
-    } finally {
-      ladderRequests.delete(controller);
-      callerSignal?.removeEventListener("abort", abort);
-      signal.removeEventListener("abort", cancel);
-    }
   };
 
   const readLadderJson = async (
@@ -335,51 +422,140 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
   };
 
   const providerModels = (provider: string, refresh: boolean, callerSignal?: AbortSignal) =>
-    runLadder(
-      async (target, signal) => {
-        if (target.ladder) {
-          return refresh ? target.ladder.refreshModels(provider, signal) : target.ladder.models(provider, signal);
-        }
+    withLadderAbort(async (target, signal) => {
+      let data: unknown;
+      if (target.ladder) {
+        data = refresh
+          ? await target.ladder.refreshModels(provider, signal)
+          : await target.ladder.models(provider, signal);
+      } else {
         if (target.endpoint === undefined) throw new Error("Model discovery is unavailable.");
         const endpoint = target.modelsUrl ?? aiSettingsLadderEndpoints(target.endpoint).models;
-        if (refresh) {
-          return readLadderJson(endpoint, "POST", "Could not refresh provider models.", signal, { provider });
-        }
-        return readLadderJson(
-          `${endpoint}?provider=${encodeURIComponent(provider)}`,
-          "GET",
-          "Could not load provider models.",
-          signal,
-        );
-      },
-      (data) => {
-        if (!isAiProviderModels(data, provider)) throw new Error("Invalid provider models response.");
-        return data;
-      },
-      callerSignal,
-    );
+        data = refresh
+          ? await readLadderJson(endpoint, "POST", "Could not refresh provider models.", signal, {
+              provider,
+            })
+          : await readLadderJson(
+              `${endpoint}?provider=${encodeURIComponent(provider)}`,
+              "GET",
+              "Could not load provider models.",
+              signal,
+            );
+      }
+      syncTarget();
+      signal.throwIfAborted();
+      if (!isAiProviderModels(data, provider)) throw new Error("Invalid provider models response.");
+      return data;
+    }, callerSignal);
+
+  const readSettingsSnapshot = async (
+    target: typeof activeTarget,
+    signal: AbortSignal,
+  ): Promise<AiSettingsSnapshot> => {
+    let data: unknown;
+    if (target.client) {
+      data = await target.client.get(signal);
+    } else {
+      const response = await fetchImpl(target.endpoint, {
+        method: "GET",
+        headers: { accept: "application/json" },
+        signal,
+      });
+      if (!response.ok) {
+        throw new Error("Could not reconcile the saved fallback ladder.");
+      }
+      data = await response.json();
+    }
+    if (!isAiSettingsSnapshot(data)) {
+      throw new Error("Could not reconcile the saved fallback ladder.");
+    }
+    return data;
+  };
 
   const ladder: AiLadderClient = {
-    save(input, callerSignal) {
-      let myWriteSeq = 0;
-      return runLadder(
-        async (target, signal) => {
-          myWriteSeq = ++writeSeq;
-          if (target.ladder) return target.ladder.save(input, signal);
-          if (target.endpoint === undefined) throw new Error("Ladder editing is unavailable.");
+    save(input, callerSignal): Promise<AiSettingsSnapshot> {
+      return withLadderAbort(async (target, signal, detach): Promise<AiSettingsSnapshot> => {
+        const myWriteSeq = ++writeSeq;
+
+        let data: unknown;
+        if (target.ladder) {
+          data = await target.ladder.save(input, signal);
+        } else {
+          if (target.endpoint === undefined) {
+            throw new Error("Ladder editing is unavailable.");
+          }
           const endpoint = target.ladderUrl ?? aiSettingsLadderEndpoints(target.endpoint).ladder;
-          return readLadderJson(endpoint, "PUT", "Could not save the fallback ladder.", signal, input);
-        },
-        (data) => {
-          if (!isAiSettingsSnapshot(data)) throw new Error("Invalid AI settings response.");
+          data = await readLadderJson(
+            endpoint,
+            "PUT",
+            "Could not save the fallback ladder.",
+            signal,
+            input,
+          );
+        }
+
+        syncTarget();
+        signal.throwIfAborted();
+
+        if (!isAiSettingsSnapshot(data)) {
+          throw new Error("Invalid AI settings response.");
+        }
+
+        if (myWriteSeq > committedWriteSeq) {
           // The panel can forward this response to applySnapshot after another write has committed.
           const result = { ...data };
           ladderResults.add(result);
-          if (myWriteSeq > committedWriteSeq) commitWrite(result, myWriteSeq);
+          detach();
+          recordSupersededLadderRevision(input.expectedRevision, result);
+          commitWrite(result, myWriteSeq);
           return result;
-        },
-        callerSignal,
-      );
+        }
+
+        while (
+          snapshot()?.ladderSettings?.revision === input.expectedRevision &&
+          data.ladderSettings !== undefined &&
+          data.ladderSettings.revision !== input.expectedRevision
+        ) {
+          const writeAtReconcileStart = committedWriteSeq;
+          const versionAtReconcileStart = snapshotVersion;
+          let reconciled: AiSettingsSnapshot;
+          try {
+            reconciled = await readSettingsSnapshot(target, signal);
+          } catch {
+            syncTarget();
+            signal.throwIfAborted();
+            if (snapshot()?.ladderSettings?.revision === input.expectedRevision) {
+              throw new Error("Could not reconcile the saved fallback ladder.");
+            }
+            break;
+          }
+
+          syncTarget();
+          signal.throwIfAborted();
+
+          if (
+            writeAtReconcileStart === committedWriteSeq &&
+            (versionAtReconcileStart === snapshotVersion ||
+              snapshot()?.ladderSettings?.revision === input.expectedRevision)
+          ) {
+            if (reconciled.ladderSettings?.revision === input.expectedRevision) {
+              throw new Error("Could not reconcile the saved fallback ladder.");
+            }
+            const result = { ...reconciled };
+            ladderResults.add(result);
+            detach();
+            recordSupersededLadderRevision(input.expectedRevision, result);
+            commitReconciled(result);
+            return result;
+          }
+        }
+
+        const current = snapshot();
+        const result = { ...(current !== undefined ? current : data) };
+        ladderResults.add(result);
+        detach();
+        return result;
+      }, callerSignal);
     },
     models: (provider, signal) => providerModels(provider, false, signal),
     refreshModels: (provider, signal) => providerModels(provider, true, signal),
@@ -393,14 +569,19 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
     abortGet();
     const controller = new AbortController();
     activeGetController = controller;
-    // A write that commits during this read makes its response stale.
+    // A write or reconciliation that commits during this read makes its response stale.
     const writeAtStart = committedWriteSeq;
+    const versionAtStart = snapshotVersion;
     setLoading(true);
     clearError();
 
     const isCurrentRefresh = (): boolean => {
       syncTarget();
-      return activeGetController === controller && writeAtStart === committedWriteSeq;
+      return (
+        activeGetController === controller &&
+        writeAtStart === committedWriteSeq &&
+        versionAtStart === snapshotVersion
+      );
     };
 
     try {
@@ -433,6 +614,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
         setFailure("load");
         return false;
       }
+      snapshotVersion += 1;
       clearError();
       setSnapshot(data);
       return true;
@@ -461,7 +643,9 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
       return false;
     }
     const controller = new AbortController();
+    const supersededLadderRevisions = new Set<string>();
     activeMutationController = controller;
+    activeMutationSupersededRevisions = supersededLadderRevisions;
     const myWriteSeq = ++writeSeq;
     abortGet();
     setLoading(false);
@@ -472,6 +656,11 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
       syncTarget();
       return activeMutationController === controller && myWriteSeq > committedWriteSeq;
     };
+
+    const isStaleLadderRevision = (candidate: AiSettingsSnapshot): boolean =>
+      candidate.ladderSettings !== undefined &&
+      supersededLadderRevisions.has(candidate.ladderSettings.revision) &&
+      snapshot()?.ladderSettings?.revision !== candidate.ladderSettings.revision;
 
     try {
       let data: unknown;
@@ -519,7 +708,25 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
         setFailure("mutate");
         return false;
       }
-      commitWrite(data, myWriteSeq);
+      let resolved: AiSettingsSnapshot = data;
+      if (isStaleLadderRevision(resolved)) {
+        for (;;) {
+          const supersededCount = supersededLadderRevisions.size;
+          const reconciled = await readSettingsSnapshot(target, controller.signal);
+          if (!isCurrentMutation()) {
+            return false;
+          }
+          if (reconciled.ladderSettings !== undefined && !isStaleLadderRevision(reconciled)) {
+            resolved = reconciled;
+            break;
+          }
+          if (supersededCount === supersededLadderRevisions.size) {
+            setFailure("mutate");
+            return false;
+          }
+        }
+      }
+      commitWrite(resolved, myWriteSeq);
       return true;
     } catch {
       if (!isCurrentMutation()) {
@@ -530,6 +737,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
     } finally {
       if (activeMutationController === controller) {
         activeMutationController = undefined;
+        activeMutationSupersededRevisions = undefined;
         setSaving(false);
       }
     }

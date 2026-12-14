@@ -190,3 +190,28 @@ describe("feature ctx threading", () => {
     }
   });
 });
+
+describe("open Pelen Server", () => {
+  it("keeps chat, sessions and settings open when authorize is omitted", async () => {
+    const { adapter } = fakeAdapter([turn]);
+    const pelen = createPelenServer({
+      router: offlineRouter(),
+      chat: chatFeature({ streamAdapter: adapter }),
+      settings: aiSettingsFeature(),
+    });
+
+    const post = await pelen(chatPost("/api/chat", { headers: chatHeaders }));
+    expect(post.status).toBe(200);
+    const streamed = await post.text();
+    expect(streamed).toContain("session");
+
+    const sessions = await pelen(new Request(url("/api/chat/sessions")));
+    expect(sessions.status).toBe(200);
+    const sessionsBody = (await sessions.json()) as { sessions: unknown[] };
+    expect(Array.isArray(sessionsBody.sessions)).toBe(true);
+
+    const settings = await pelen(new Request(url("/api/ai/settings")));
+    expect(settings.status).toBe(200);
+    expect((await settings.json()) as { source?: string }).toMatchObject({ source: "defaults" });
+  });
+});

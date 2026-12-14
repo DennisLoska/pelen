@@ -13,6 +13,25 @@ describe("createChatHandler", () => {
     const { adapter } = fakeAdapter([turn()]); const ok = createChatHandler({ router: fakeRouter, streamAdapter: adapter }); const res = await ok(req(body())); const events = await readSSE(res); const id = (events[0] as { sessionId: string }).sessionId; const foreign = createChatHandler({ router: fakeRouter, streamAdapter: adapter, authorize: () => "a" }); const started = await foreign(req(body())); await readSSE(started); const sid = "unknown"; const missing = await foreign(req(body(sid))); expect(missing.status).toBe(404);
     expect(id).toBeTruthy();
   });
+  it.each(["sync", "async"] as const)(
+    "rejects a %s undefined authorization result before inference",
+    async (mode) => {
+      const authorize = vi.fn(() =>
+        mode === "sync" ? undefined : Promise.resolve(undefined),
+      );
+      const { adapter, calls } = fakeAdapter([turn()]);
+      const handler = createChatHandler({ router: fakeRouter, authorize, streamAdapter: adapter });
+
+      const res = await handler(req(body()));
+
+      expect(res.status).toBe(401);
+      expect(await res.json()).toMatchObject({
+        error: { code: "unauthorized", retryable: false },
+      });
+      expect(authorize).toHaveBeenCalledTimes(1);
+      expect(calls).toHaveLength(0);
+    },
+  );
   it("validates JSON, schema, body size and message length", async () => { const h = createChatHandler({ router: fakeRouter, limits: { maxBodyBytes: 20, maxMessageChars: 2 } }); expect((await h(new Request("http://x", { method: "POST", headers: { "content-type": "application/json" }, body: "{" }))).status).toBe(400); expect((await h(req(body(), { "content-length": "100" }))).status).toBe(413); });
   it("enforces maxBodyBytes on pre-built engine handlers and rejects limits.maxMessageChars", async () => {
     const { adapter } = fakeAdapter([turn("ok")]);

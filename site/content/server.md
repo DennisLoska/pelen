@@ -20,7 +20,7 @@ const health = await pelen(new Request("http://localhost/api/health"));
 console.log(await health.json());
 ```
 
-`pelen(request)` and `pelen.fetch(request)` invoke the same handler. `pelen.basePath` defaults to `/api`, strips trailing slashes, and accepts `/` for a root mount. Forward the full request path from your host. Leaving `authorize` unset is open to all callers and meant for local development only.
+`pelen(request)` and `pelen.fetch(request)` invoke the same handler. `pelen.basePath` defaults to `/api`, strips trailing slashes, and accepts `/` for a root mount. Base Path matching compares path segments after percent-decoding each segment, so uppercase and lowercase hex escapes match the same route while encoded path separators and malformed segments remain invalid. Forward the full request path from your host. Leaving `authorize` unset is open to all callers and meant for local development only.
 
 ## Routes
 
@@ -81,7 +81,7 @@ When chat and settings use the same Router instance, chat in router mode honors 
 
 When supplied, the server calls `authorize(request)` once per matched, non-public request after the Origin Guard and request checks. It passes the result as `ctx` to chat callbacks, session storage, settings callbacks and Custom Routes. TypeScript requires `authorize` in `PelenServerOptions<Ctx>` when `Ctx` excludes `undefined`.
 
-Omitting `authorize` leaves the server open with `ctx: undefined`. When supplied, returning `null` or `undefined` rejects the request with a uniform 401 `unauthorized`. Returning or throwing a `Response` from `authorize` sends your response with `Cache-Control: no-store`.
+Omitting `authorize` runs an open server with `ctx: undefined`. A configured `authorize` callback must return an identity: returning either `null` or `undefined` rejects the request with a uniform 401 `unauthorized` (so a missing session lookup is rejected safely). Returning or throwing a `Response` from `authorize` sends your response with `Cache-Control: no-store`.
 
 The default session store accepts string principals or `undefined`. Object principals need a stable key, for example `memorySessionStore({ principal: (ctx) => ctx.userId })`. Here the host verifies the session and supplies persistent override storage.
 
@@ -114,16 +114,37 @@ Use a shared, principal-scoped `ChatSessionStore` when multiple processes serve 
 
 ## Origin Guard
 
-The built-in **Origin Guard** checks unsafe methods, including `DELETE`, even on public and custom routes. With the guard enabled the first applicable rule wins.
+The built-in **Origin Guard** protects every matched route, including public and Custom Routes.
+
+When `csrf.allowedHosts` is configured, the guard enforces the request authority on **every** HTTP method (including `GET`, `HEAD`, and `OPTIONS`) before checking whether the method is unsafe, defending both reads and writes against DNS rebinding:
+
+- Each entry is an exact `host` or `host:port` authority (hostname, IPv4 address, or bracketed IPv6 literal such as `[::1]` or `[::1]:3000`). Hostnames are compared case-insensitively.
+- A host-only entry matches any port. An explicit `host:port` entry matches the request's effective port (defaulting to `80` for HTTP and `443` for HTTPS).
+- The guard validates both the `req.url` authority and the `Host` header when present (requiring them to agree) and ignores `X-Forwarded-Host`.
+- An empty `allowedHosts: []` array rejects every request.
+- Invalid `csrf` options (anything other than `false`, `undefined`, or a plain object), invalid `allowedHosts` entries (schemes, paths, wildcards, userinfo, or malformed ports), and invalid `allowedOrigins` entries (anything other than an exact `http://` or `https://` origin) throw `TypeError` at construction time.
+
+After the authority check passes (or when `allowedHosts` is omitted), safe methods (`GET`, `HEAD`, `OPTIONS`) pass. For unsafe methods, including `DELETE`, the first applicable rule wins:
 
 1. An `Origin` matching `csrf.allowedOrigins` exactly passes. Use canonical HTTP(S) origins such as `https://app.example.com` without paths, wildcards or trailing slashes.
 2. If `Sec-Fetch-Site` is present, only `same-origin` and `none` pass. Both `same-site` and `cross-site` fail.
 3. With neither header the request passes, allowing non-browser clients.
 4. Otherwise, `Origin` must be a valid HTTP(S) origin whose host and port match the request URL and the `Host` header when present. This comparison ignores the scheme for TLS-terminating proxies. Malformed or `null` origins fail.
 
-Rejections return 403. If a proxy rewrites `Host`, add the trusted browser origin to `csrf: { allowedOrigins: ["https://app.example.com"] }`. The guard ignores `X-Forwarded-Host`. Validate allowed hosts at your proxy to address DNS rebinding.
+Rejections return 403. If a proxy rewrites `Host`, list the trusted browser origin in `csrf.allowedOrigins`. Allowlisting a rewritten backend authority in `csrf.allowedHosts` cannot protect against DNS rebinding if the proxy accepts arbitrary incoming `Host` headers: configure a trusted proxy or adapter to validate the original incoming authority before rewriting `Host`, or preserve the original `Host` for the guard:
 
-Use `csrf: false` only for token-authenticated APIs that never accept ambient browser credentials such as cookies. Your host handles CORS headers and `OPTIONS` preflights before dispatch. The server returns 405 with `Allow` for unsupported methods on known paths.
+```ts
+import { createPelenServer } from "@pelen/kit/server";
+
+export const guarded = createPelenServer({
+  csrf: {
+    allowedHosts: ["app.example.com", "localhost:3000", "[::1]:3000"],
+    allowedOrigins: ["https://app.example.com"],
+  },
+});
+```
+
+Use `csrf: false` to disable both host and cross-origin checks only for token-authenticated APIs that never accept ambient browser credentials such as cookies. Your host handles CORS headers and `OPTIONS` preflights before dispatch. The server returns 405 with `Allow` for unsupported methods on known paths.
 
 ## Health Endpoint
 
@@ -139,7 +160,7 @@ Send JSON with `x-pelen-chat: 1` for chat turns (`sseTransport` sets both). Once
 
 ## Custom Routes
 
-The server matches health routes first, then Custom Routes in array order, then features. Each Custom Route declares a `method` or method list and a `path` relative to the Base Path. Handlers receive `(request, { ctx, params })`. Validate decoded `:name` and trailing `/*` parameters before use. A `public: true` route skips `authorize` and receives `ctx: undefined`.
+The server matches health routes first, then Custom Routes in array order, then features. Each Custom Route declares a `method` or method list and a `path` relative to the Base Path. Handlers receive `(request, { ctx, params })`. Validate decoded `:name` and trailing `/*` parameters before use. A `public: true` route skips `authorize` and receives `ctx: undefined`, while the Origin Guard still applies.
 
 Use `contentTypes` to restrict POST, PUT and PATCH bodies. For a plain Custom Route, `maxBodyBytes` limits declared `Content-Length` (default 1 MiB). Enforce a limit while reading streamed bodies too.
 

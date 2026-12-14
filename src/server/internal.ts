@@ -57,6 +57,8 @@ export interface MountEnv {
   router: Router | undefined;
   /** SSE heartbeat interval in milliseconds. */
   heartbeatMs: number;
+  /** Whether the Pelen Server was configured with an `authorize` callback. */
+  hasAuthorization: boolean;
   /**
    * Reads the principal from the request state recorded by the composer for every dispatched route
    * (`ctx` is `undefined` on public routes); throws if the request was not dispatched by the composer.
