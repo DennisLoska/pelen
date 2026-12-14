@@ -450,6 +450,7 @@ function toChip(entry: UploadEntry): ComposerAttachment {
     ...(entry.ref !== undefined ? { ref: cloneRef(entry.ref) } : {}),
     ...(entry.progress !== undefined ? { progress: entry.progress } : {}),
     ...(entry.error !== undefined ? { error: entry.error } : {}),
+    ...(!entry.retryable ? { retryable: false } : {}),
   };
 }
 

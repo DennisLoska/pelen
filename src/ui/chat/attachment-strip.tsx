@@ -26,6 +26,8 @@ export interface ComposerAttachment {
   progress?: number;
   /** Client-safe validation or upload error message when `status` is `"error"`. */
   error?: string;
+  /** Whether a failed attachment can be retried; set `false` for non-retryable rejections to hide the retry button. @default true */
+  retryable?: boolean;
 }
 
 /** Props for {@link AttachmentStrip}. */
@@ -179,7 +181,9 @@ export function AttachmentStrip(props: AttachmentStripProps): JSX.Element {
                   </Match>
                   <Match when={att.status === "error"}>{null}</Match>
                 </Switch>
-                <Show when={att.status === "error" ? props.onRetry : undefined}>
+                <Show
+                  when={att.status === "error" && att.retryable !== false ? props.onRetry : undefined}
+                >
                   {(onRetry) => (
                     <button
                       type="button"

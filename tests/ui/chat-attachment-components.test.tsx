@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
 import { createSignal } from "solid-js";
+import { createStore, reconcile } from "solid-js/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   scriptedReply,
@@ -221,6 +222,49 @@ describe("AttachmentStrip error recovery", () => {
     ));
     expect(screen.queryByRole("button", { name: "Retry ready.pdf" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Retry queued.pdf" })).toBeNull();
+  });
+
+  it("hides retry for non-retryable error chips while showing retry for retryable ones", () => {
+    render(() => (
+      <AttachmentStrip
+        attachments={[
+          {
+            id: "pre-1",
+            name: "bad.exe",
+            size: 128,
+            mimeType: "application/x-msdownload",
+            status: "error",
+            error: "Unsupported file type.",
+            retryable: false,
+          },
+          {
+            id: "net-1",
+            name: "photo.png",
+            size: 128,
+            mimeType: "image/png",
+            status: "error",
+            error: "503 Service Unavailable",
+            retryable: true,
+          },
+          {
+            id: "net-2",
+            name: "notes.pdf",
+            size: 128,
+            mimeType: "application/pdf",
+            status: "error",
+            error: "Network error",
+          },
+        ]}
+        onRetry={vi.fn()}
+        onRemove={vi.fn()}
+      />
+    ));
+
+    expect(screen.getByText("Unsupported file type.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry bad.exe" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove bad.exe" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry photo.png" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry notes.pdf" })).toBeInTheDocument();
   });
 });
 
@@ -452,6 +496,32 @@ describe("ChatPanel managed attachment auto-binding", () => {
     await user.click(screen.getByRole("button", { name: "Retry broken.png" }));
     expect(["uploading", "queued"]).toContain(chat.uploads!.attachments()[0]?.status);
     expect(calls).toHaveLength(2);
+  });
+
+  it("hides Retry on pre-validation error chips while showing Retry on network/server error chips", async () => {
+    const { upload, calls } = deferredUploads();
+    const { transport } = recordingTransport();
+    const chat = createPelenChat({ transport, uploads: { upload } });
+
+    render(() => <ChatPanel chat={chat} />);
+
+    chat.uploads!.add([
+      makeFile("malware.exe", "application/x-msdownload"),
+      makeFile("retryable.png", "image/png"),
+    ]);
+    expect(calls).toHaveLength(1);
+    calls[0]!.reject(new Error("503 Service Unavailable"));
+    await flush();
+
+    const chips = chat.uploads!.attachments();
+    expect(chips[0]?.status).toBe("error");
+    expect(chips[0]?.retryable).toBe(false);
+    expect(chips[1]?.status).toBe("error");
+    expect(chips[1]?.retryable).not.toBe(false);
+
+    expect(screen.queryByRole("button", { name: "Retry malware.exe" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove malware.exe" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry retryable.png" })).toBeInTheDocument();
   });
 
   it("sends renderer follow-ups text-only and preserves pending draft attachments", async () => {
@@ -774,6 +844,84 @@ describe("UserAttachmentList media rendering", () => {
     // Failing the currently open image closes the lightbox.
     fireEvent.error(container.querySelector('img[src="/second.png"]')!);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("recovers media and lightbox when a reconciled Solid store updates attachment fields in place", async () => {
+    const user = userEvent.setup();
+    const [state, setState] = createStore<{ message: UiMessage }>({
+      message: userMessage([
+        { id: "img1", name: "photo.png", mimeType: "image/png", size: 10, url: "/broken.png" },
+        { id: "vid1", name: "clip.mp4", mimeType: "video/mp4", size: 12, url: "/clip.mp4" },
+        { id: "img2", name: "second.png", mimeType: "image/png", size: 10, url: "/second.png" },
+        { id: "doc1", name: "report.pdf", mimeType: "application/pdf", size: 100 },
+      ]),
+    });
+
+    const { container } = render(() => <ChatMessage message={state.message} />);
+
+    const videoEl = container.querySelector("video")!;
+    const secondImgEl = container.querySelector('img[src="/second.png"]')!;
+    expect(screen.getByText("100 B")).toBeInTheDocument();
+
+    fireEvent.error(container.querySelector('img[src="/broken.png"]')!);
+    await waitFor(() => expect(screen.getByText("Attachment unavailable")).toBeInTheDocument());
+    expect(container.querySelector("video")).toBe(videoEl);
+    expect(container.querySelector('img[src="/second.png"]')).toBe(secondImgEl);
+
+    setState(
+      "message",
+      reconcile(
+        userMessage([
+          { id: "img1", name: "photo.png", mimeType: "image/png", size: 10, url: "/fixed.png" },
+          { id: "vid1", name: "clip.mp4", mimeType: "video/mp4", size: 12, url: "/clip.mp4" },
+          { id: "img2", name: "second.png", mimeType: "image/png", size: 10, url: "/second.png" },
+          { id: "doc1", name: "report.pdf", mimeType: "application/pdf", size: 2048 },
+        ]),
+      ),
+    );
+
+    await waitFor(() => expect(container.querySelector('img[src="/fixed.png"]')).not.toBeNull());
+    expect(screen.queryByText("Attachment unavailable")).toBeNull();
+    expect(screen.getByText("2.0 KB")).toBeInTheDocument();
+    expect(container.querySelector("video")).toBe(videoEl);
+    expect(container.querySelector('img[src="/second.png"]')).toBe(secondImgEl);
+
+    await user.click(screen.getByRole("button", { name: "View photo.png" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("1 / 2")).toBeInTheDocument();
+    expect(within(dialog).getByAltText("photo.png")).toHaveAttribute("src", "/fixed.png");
+  });
+
+  it("navigates Next and Previous cleanly for duplicate image attachment refs in ImageViewer", async () => {
+    const user = userEvent.setup();
+    render(() => (
+      <ChatMessage
+        message={userMessage([
+          { id: "dup", name: "dup.png", mimeType: "image/png", size: 10, url: "/dup.png" },
+          { id: "dup", name: "dup.png", mimeType: "image/png", size: 10, url: "/dup.png" },
+        ])}
+      />
+    ));
+
+    const buttons = screen.getAllByRole("button", { name: "View dup.png" });
+    expect(buttons).toHaveLength(2);
+
+    await user.click(buttons[0]!);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("1 / 2")).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "Next image" }));
+    await waitFor(() => expect(within(dialog).getByText("2 / 2")).toBeInTheDocument());
+
+    await user.click(within(dialog).getByRole("button", { name: "Previous image" }));
+    await waitFor(() => expect(within(dialog).getByText("1 / 2")).toBeInTheDocument());
+
+    await user.click(within(dialog).getByRole("button", { name: "Close image viewer" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await user.click(buttons[1]!);
+    const reopened = await screen.findByRole("dialog");
+    expect(within(reopened).getByText("2 / 2")).toBeInTheDocument();
   });
 });
 

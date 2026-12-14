@@ -74,6 +74,23 @@ function mediaFailureKey(att: ChatAttachmentRef): string {
   return `${att.id}\0${att.url ?? ""}`;
 }
 
+function mediaViewerKey(failureKey: string, index: number): string {
+  return `${failureKey}\0${index}`;
+}
+
+function isSameClassifiedMedia(
+  prev: ClassifiedAttachmentMedia,
+  next: ClassifiedAttachmentMedia,
+): boolean {
+  if (prev.kind !== next.kind) {
+    return false;
+  }
+  if (prev.kind === "file" || next.kind === "file") {
+    return true;
+  }
+  return prev.src === next.src;
+}
+
 function classifyAttachmentMedia(att: ChatAttachmentRef): ClassifiedAttachmentMedia {
   if (att.url) {
     if (att.mimeType.startsWith("image/")) {
@@ -140,21 +157,25 @@ export function UserAttachmentList(props: { attachments: readonly ChatAttachment
     const images: ImageViewerItem[] = [];
     const keys: string[] = [];
     const indexByKey = new Map<string, number>();
-    for (const att of props.attachments) {
+    for (
+      let attachmentIndex = 0;
+      attachmentIndex < props.attachments.length;
+      attachmentIndex += 1
+    ) {
+      const att = props.attachments[attachmentIndex]!;
       const media = classifyAttachmentMedia(att);
       if (media.kind !== "image") {
         continue;
       }
-      const key = mediaFailureKey(att);
-      if (failed.has(key)) {
+      const failKey = mediaFailureKey(att);
+      if (failed.has(failKey)) {
         continue;
       }
+      const viewerKey = mediaViewerKey(failKey, attachmentIndex);
       const index = images.length;
       images.push({ url: media.src, alt: att.name, title: att.name });
-      keys.push(key);
-      if (!indexByKey.has(key)) {
-        indexByKey.set(key, index);
-      }
+      keys.push(viewerKey);
+      indexByKey.set(viewerKey, index);
     }
     return { images, keys, indexByKey };
   });
@@ -198,10 +219,30 @@ export function UserAttachmentList(props: { attachments: readonly ChatAttachment
     <>
       <ul class="mt-1.5 flex flex-wrap items-start gap-2" aria-label="Attachments">
         <For each={props.attachments}>
-          {(att) => {
-            const failureKey = mediaFailureKey(att);
-            const media = classifyAttachmentMedia(att);
-            const isFailed = createMemo(() => media.kind !== "file" && failedKeys().has(failureKey));
+          {(att, index) => {
+            const failureKey = createMemo(() => mediaFailureKey(att));
+            const viewerKey = createMemo(() => mediaViewerKey(failureKey(), index()));
+            const media = createMemo(
+              () => classifyAttachmentMedia(att),
+              undefined,
+              { equals: isSameClassifiedMedia },
+            );
+            const isFailed = createMemo(
+              () => media().kind !== "file" && failedKeys().has(failureKey()),
+            );
+            const size = createMemo(() => formatBytes(att.size));
+            const imageSrc = () => {
+              const current = media();
+              return current.kind === "image" ? current.src : undefined;
+            };
+            const videoSrc = () => {
+              const current = media();
+              return current.kind === "video" ? current.src : undefined;
+            };
+            const audioSrc = () => {
+              const current = media();
+              return current.kind === "audio" ? current.src : undefined;
+            };
 
             return (
               <li class="max-w-full">
@@ -222,64 +263,59 @@ export function UserAttachmentList(props: { attachments: readonly ChatAttachment
                   }
                 >
                   <Switch>
-                    <Match when={media.kind === "image" ? media : undefined}>
-                      {(img) => (
+                    <Match when={imageSrc()}>
+                      {(src) => (
                         <button
                           type="button"
                           aria-label={`View ${att.name}`}
-                          onClick={() => openImage(failureKey)}
+                          onClick={() => openImage(viewerKey())}
                           class="block cursor-zoom-in overflow-hidden rounded-lg border border-primary-foreground/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <img
-                            src={img().src}
+                            src={src()}
                             alt={att.name}
-                            onError={() => markFailed(failureKey)}
+                            onError={() => markFailed(failureKey())}
                             class="h-24 w-24 object-cover"
                           />
                         </button>
                       )}
                     </Match>
-                    <Match when={media.kind === "video" ? media : undefined}>
-                      {(vid) => (
+                    <Match when={videoSrc()}>
+                      {(src) => (
                         <video
-                          src={vid().src}
+                          src={src()}
                           controls
                           playsinline
                           preload="metadata"
                           aria-label={att.name}
-                          onError={() => markFailed(failureKey)}
+                          onError={() => markFailed(failureKey())}
                           class="max-h-48 max-w-full rounded-lg bg-black/20"
                         />
                       )}
                     </Match>
-                    <Match when={media.kind === "audio" ? media : undefined}>
-                      {(aud) => (
+                    <Match when={audioSrc()}>
+                      {(src) => (
                         <AudioPlayer
-                          src={aud().src}
+                          src={src()}
                           variant="inline"
                           title={att.name}
-                          onError={() => markFailed(failureKey)}
+                          onError={() => markFailed(failureKey())}
                           class="min-w-[220px] bg-background/95 text-foreground"
                         />
                       )}
                     </Match>
-                    <Match when={media.kind === "file"}>
-                      {(() => {
-                        const size = formatBytes(att.size);
-                        return (
-                          <span class="inline-flex max-w-[220px] items-center gap-1.5 rounded-md bg-primary-foreground/15 px-2 py-1 text-xs">
-                            <IconFile size={12} class="shrink-0" />
-                            <span class="truncate" title={att.name}>
-                              {att.name}
-                            </span>
-                            <Show when={size}>
-                              {(formatted) => (
-                                <span class="shrink-0 opacity-75 tabular-nums">{formatted()}</span>
-                              )}
-                            </Show>
-                          </span>
-                        );
-                      })()}
+                    <Match when={media().kind === "file"}>
+                      <span class="inline-flex max-w-[220px] items-center gap-1.5 rounded-md bg-primary-foreground/15 px-2 py-1 text-xs">
+                        <IconFile size={12} class="shrink-0" />
+                        <span class="truncate" title={att.name}>
+                          {att.name}
+                        </span>
+                        <Show when={size()}>
+                          {(formatted) => (
+                            <span class="shrink-0 opacity-75 tabular-nums">{formatted()}</span>
+                          )}
+                        </Show>
+                      </span>
                     </Match>
                   </Switch>
                 </Show>
