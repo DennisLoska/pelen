@@ -50,6 +50,7 @@ export function createDemoChat() {
   let voiceSimulated = false;
   let voiceErrored = false;
   let voiceCancelled = false;
+  let voiceStopping = false;
 
   const controller = createPelenChat({
     transport: chatTransport,
@@ -77,26 +78,35 @@ export function createDemoChat() {
     voiceSessionSeq += 1;
     voiceCancelled = true;
     voiceSimulated = false;
+    voiceStopping = false;
     recorder.cancel();
   };
 
   const handleVoiceToggle = async (): Promise<void> => {
-    if (disposed) {
+    if (disposed || voiceStopping) {
       return;
     }
     if (recorder.state() === "recording") {
+      voiceStopping = true;
       const seq = voiceSessionSeq;
       const wasSimulated = voiceSimulated;
-      const clip = await recorder.stop();
-      if (disposed || seq !== voiceSessionSeq || voiceCancelled || voiceErrored) {
-        return;
-      }
-      if (clip !== null) {
-        controller.uploads?.add([voiceAttachmentFile(clip)]);
-        return;
-      }
-      if (wasSimulated) {
-        setDraft(previous => (previous ? `${previous} ` : "") + "Show me host telemetry and a demo asset.");
+      voiceSimulated = false;
+      try {
+        const clip = await recorder.stop();
+        if (disposed || seq !== voiceSessionSeq || voiceCancelled || voiceErrored) {
+          return;
+        }
+        if (clip !== null) {
+          controller.uploads?.add([voiceAttachmentFile(clip)]);
+          return;
+        }
+        if (wasSimulated) {
+          setDraft(previous => (previous ? `${previous} ` : "") + "Show me host telemetry and a demo asset.");
+        }
+      } finally {
+        if (seq === voiceSessionSeq) {
+          voiceStopping = false;
+        }
       }
       return;
     }
@@ -175,6 +185,7 @@ export function createDemoChat() {
 
   const clearDraft = (): void => {
     cancelVoice();
+    controller.uploads?.clear();
     setDraft("");
   };
 

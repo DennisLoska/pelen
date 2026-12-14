@@ -1,9 +1,9 @@
-const SUPPORTED_AUDIO_EXTENSIONS: Readonly<Record<string, string>> = {
-  "audio/webm": "webm",
-  "audio/ogg": "ogg",
-  "audio/wav": "wav",
-  "audio/mpeg": "mp3",
-};
+const SUPPORTED_AUDIO_EXTENSIONS = new Map<string, string>([
+  ["audio/webm", "webm"],
+  ["audio/ogg", "ogg"],
+  ["audio/wav", "wav"],
+  ["audio/mpeg", "mp3"],
+]);
 
 /**
  * Converts a recorded voice `Blob` into a `File` for managed chat uploads.
@@ -21,7 +21,7 @@ export function voiceAttachmentFile(blob: Blob, now: number = Date.now()): File 
 
   const semi = rawType.indexOf(";");
   const baseType = (semi === -1 ? rawType : rawType.slice(0, semi)).trim().toLowerCase();
-  const ext = SUPPORTED_AUDIO_EXTENSIONS[baseType];
+  const ext = SUPPORTED_AUDIO_EXTENSIONS.get(baseType);
   if (ext !== undefined) {
     return new File([blob], `voice-note-${now}.${ext}`, { type: baseType });
   }

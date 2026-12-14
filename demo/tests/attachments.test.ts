@@ -465,6 +465,11 @@ describe("demo client voice conversion and managed uploads", () => {
     // Unsupported recorder MIME types stay visible so client validation can reject them.
     const unsupported = voiceAttachmentFile(new Blob(["mp4"], { type: "audio/mp4;codecs=mp4a.40.2" }), 7);
     expect(unsupported.type).toBe("audio/mp4;codecs=mp4a.40.2");
+
+    // Prototype property names must never match supported audio extensions.
+    const proto = voiceAttachmentFile(new Blob(["x"], { type: "constructor" }), 99);
+    expect(proto.name).toBe("voice-note-99.audio");
+    expect(proto.type).toBe("constructor");
   });
 
   it("uploads managed attachments through the demo app, snapshots canonical refs and reloads them", async () => {

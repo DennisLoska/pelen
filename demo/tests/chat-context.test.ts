@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => {
   const resetSpy = vi.fn();
   const sendSpy = vi.fn();
   const uploadsAddSpy = vi.fn();
+  const uploadsClearSpy = vi.fn();
   const createChatOptions: Record<string, unknown>[] = [];
   const recorderStartSpy = vi.fn();
   const recorderStopSpy = vi.fn();
@@ -49,6 +50,7 @@ const mocks = vi.hoisted(() => {
     resetSpy,
     sendSpy,
     uploadsAddSpy,
+    uploadsClearSpy,
     createChatOptions,
     recorderStartSpy,
     recorderStopSpy,
@@ -114,7 +116,7 @@ vi.mock("@pelen/kit/ui", () => ({
         add: (...args: unknown[]) => mocks.uploadsAddSpy(...args),
         remove: () => {},
         retry: () => {},
-        clear: () => {},
+        clear: () => mocks.uploadsClearSpy(),
         readyRefs: () => mocks.uploadsReadyRefsValue,
       },
       send: (...args: unknown[]) => mocks.sendSpy(...args),
@@ -189,6 +191,7 @@ describe("createDemoChat race-condition, attachment, and voice regressions", () 
     mocks.resetSpy.mockReset();
     mocks.sendSpy.mockReset().mockResolvedValue(undefined);
     mocks.uploadsAddSpy.mockReset();
+    mocks.uploadsClearSpy.mockReset();
     mocks.createChatOptions.length = 0;
     mocks.recorderStartSpy.mockReset().mockImplementation(async () => {
       mocks.recorderStateValue = "recording";
@@ -592,6 +595,96 @@ describe("createDemoChat race-condition, attachment, and voice regressions", () 
       pendingDisposeStop.resolve(null);
       await flush();
       expect(ctx.composer.value).toBe("");
+    });
+  });
+
+  it("guards concurrent voice stop clicks so uploads.add and simulated fallback run at most once", async () => {
+    await createRoot(async (dispose) => {
+      const ctx = createDemoChat();
+      await flush();
+
+      // 1. Real media capture: double-clicking Stop while recorder.stop() is pending adds only one file.
+      vi.stubGlobal("MediaRecorder", class FakeMediaRecorder {});
+      vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn() } });
+      const pendingClip = deferred<Blob | null>();
+      mocks.recorderStopSpy.mockImplementation(async () => {
+        const clip = await pendingClip.promise;
+        mocks.recorderStateValue = "idle";
+        return clip;
+      });
+
+      ctx.composer.voice?.onToggle();
+      await flush();
+      expect(ctx.composer.voice?.state).toBe("recording");
+
+      ctx.composer.voice?.onToggle();
+      ctx.composer.voice?.onToggle();
+
+      pendingClip.resolve(new Blob(["voice-bytes"], { type: "audio/webm;codecs=opus" }));
+      await flush();
+
+      expect(mocks.recorderStopSpy).toHaveBeenCalledTimes(1);
+      expect(mocks.uploadsAddSpy).toHaveBeenCalledTimes(1);
+
+      // 2. Simulated fallback: double-clicking Stop while recorder.stop() is pending appends text only once.
+      vi.stubGlobal("MediaRecorder", undefined);
+      mocks.recorderStopSpy.mockClear();
+      const pendingSim = deferred<Blob | null>();
+      mocks.recorderStopSpy.mockImplementation(async () => {
+        const clip = await pendingSim.promise;
+        mocks.recorderStateValue = "idle";
+        return clip;
+      });
+
+      ctx.composer.voice?.onToggle();
+      await flush();
+      expect(ctx.composer.voice?.state).toBe("recording");
+
+      ctx.composer.voice?.onToggle();
+      ctx.composer.voice?.onToggle();
+
+      pendingSim.resolve(null);
+      await flush();
+
+      expect(mocks.recorderStopSpy).toHaveBeenCalledTimes(1);
+      expect(ctx.composer.value).toBe("Show me host telemetry and a demo asset.");
+
+      dispose();
+    });
+  });
+
+  it("clears pending managed uploads immediately when selectSession starts, even if getSession fails, returns null, or is aborted", async () => {
+    const req1 = deferred<{ id: string; messages: UiMessage[] } | null>();
+    const req2 = deferred<{ id: string; messages: UiMessage[] } | null>();
+    const req3 = deferred<{ id: string; messages: UiMessage[] } | null>();
+
+    mocks.getSessionMock
+      .mockReturnValueOnce(req1.promise)
+      .mockReturnValueOnce(req2.promise)
+      .mockReturnValueOnce(req3.promise);
+
+    await createRoot(async (dispose) => {
+      const ctx = createDemoChat();
+      await flush();
+
+      // 1. Cleared immediately before query resolves (and when aborted by next selectSession).
+      ctx.selectSession("sess-aborted");
+      expect(mocks.uploadsClearSpy).toHaveBeenCalledTimes(1);
+
+      // 2. Cleared immediately even when query fails.
+      ctx.selectSession("sess-fails");
+      expect(mocks.uploadsClearSpy).toHaveBeenCalledTimes(2);
+      req1.reject(new DOMException("Aborted", "AbortError"));
+      req2.reject(new Error("boom"));
+      await flush();
+
+      // 3. Cleared immediately even when query resolves null.
+      ctx.selectSession("sess-null");
+      expect(mocks.uploadsClearSpy).toHaveBeenCalledTimes(3);
+      req3.resolve(null);
+      await flush();
+
+      dispose();
     });
   });
 });
