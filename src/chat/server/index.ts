@@ -93,3 +93,8 @@ export type {
   ChatAttachmentLimits,
   ChatAttachmentOptions,
 } from "./attachments.js";
+export {
+  createChatAttachmentsHandler,
+  type ChatAttachmentsHandler,
+  type CreateChatAttachmentsHandlerOptions,
+} from "./attachments-handler.js";

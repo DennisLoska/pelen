@@ -152,9 +152,21 @@ describe("@pelen/kit/server dist closure", () => {
   });
 
   it.each([
-    ["server/create-pelen-server.js", /^(?:chat\/server|system|eval)\//, ["server/create-pelen-server.js", "chat/protocol.js", "server/origin-guard.js"]],
-    ["server/features/chat.js", /^(?:system|eval)\//, ["chat/server/handler.js", "chat/server/sessions-handler.js", "chat/server/chat-engine.js"]],
-    ["server/features/settings.js", /^(?:system|eval)\/|^chat\/server\/(?:handler|sessions-handler)\.js$/, ["chat/server/ai-settings.js"]],
+    [
+      "server/create-pelen-server.js",
+      /^(?:chat\/server\/(?!origin-guard\.js$)|system\/|eval\/)/,
+      ["server/create-pelen-server.js", "chat/protocol.js", "server/origin-guard.js", "chat/server/origin-guard.js"],
+    ],
+    [
+      "server/features/chat.js",
+      /^(?:system|eval)\//,
+      ["chat/server/handler.js", "chat/server/sessions-handler.js", "chat/server/attachments-handler.js", "chat/server/chat-engine.js"],
+    ],
+    [
+      "server/features/settings.js",
+      /^(?:system|eval)\/|^chat\/server\/(?:handler|sessions-handler|attachments-handler)\.js$/,
+      ["chat/server/ai-settings.js"],
+    ],
     ["server/features/system.js", /^(?:chat|eval|ai)\//, ["system/server/http.js", "system/server/sse.js"]],
     ["server/features/eval.js", /^(?:chat|system)\//, ["eval/server/http.js"]],
   ])("%s closure excludes other features (graph-level tree-shake proof)", (entry, forbidden, required) => {

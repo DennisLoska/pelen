@@ -242,7 +242,8 @@ function hasDisallowedBasePathChar(value: string): boolean {
   return false;
 }
 
-function normalizeBasePath(raw: string | undefined): string {
+/** Validates and normalizes a root-relative Chat Attachment base path. */
+export function normalizeAttachmentBasePath(raw: string | undefined): string {
   if (raw === undefined) {
     return DEFAULT_ATTACHMENT_BASE_PATH;
   }
@@ -357,7 +358,7 @@ export function resolveChatAttachmentService<Ctx = undefined>(
   }
 
   const allowedMimeTypes = resolveAllowedMimeTypes(rawLimits?.allowedMimeTypes);
-  const basePath = normalizeBasePath(options.basePath);
+  const basePath = normalizeAttachmentBasePath(options.basePath);
   const store =
     options.store !== undefined ? assertValidStore(options.store) : memoryAttachmentStore();
   const principalFn = options.principal;

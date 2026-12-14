@@ -5,6 +5,11 @@
  */
 import type { Router } from "../../ai/types.js";
 import {
+  normalizeAttachmentBasePath,
+  type ResolvedChatAttachmentService,
+} from "../../chat/server/attachments.js";
+import { handleAuthorizedAttachmentRequest } from "../../chat/server/attachments-handler.js";
+import {
   chatEngineControls,
   createChatEngine,
   type ChatEngine,
@@ -145,13 +150,34 @@ export function chatFeature<Ctx = undefined>(
 
   const buildEngine = (env: MountEnv): ChatEngine<Ctx> => {
     if (opts.engine !== undefined) return opts.engine;
-    const { router: ownRouter, route, resolveRouting, ...rest } = opts;
+    const { router: ownRouter, route, resolveRouting, attachments, ...rest } = opts;
     // Strip the feature-only keys so only Chat Engine options reach createChatEngine.
     const engineOptions: Record<string, unknown> &
-      Omit<CreateChatEngineOptions<Ctx>, "router" | "onError" | "route" | "resolveRouting"> = {
+      Omit<
+        CreateChatEngineOptions<Ctx>,
+        "router" | "onError" | "route" | "resolveRouting" | "attachments"
+      > = {
       ...rest,
     };
     for (const key of FEATURE_ONLY_KEYS) delete engineOptions[key];
+    const expectedAttachmentBasePath = `${env.basePath}/chat/attachments`;
+    let resolvedAttachments = attachments;
+    if (
+      attachments !== undefined &&
+      attachments !== null &&
+      typeof attachments === "object" &&
+      !Array.isArray(attachments)
+    ) {
+      if (attachments.basePath !== undefined) {
+        const normalized = normalizeAttachmentBasePath(attachments.basePath);
+        if (normalized !== expectedAttachmentBasePath) {
+          throw new TypeError(
+            `chatFeature: attachments.basePath (${JSON.stringify(normalized)}) must match the mounted attachment route "${expectedAttachmentBasePath}".`,
+          );
+        }
+      }
+      resolvedAttachments = { ...attachments, basePath: expectedAttachmentBasePath };
+    }
     const router = ownRouter ?? env.router;
     if (router === undefined) {
       throw new TypeError("chatFeature() needs a router: pass createPelenServer({ router }) or chatFeature({ router }).");
@@ -176,6 +202,7 @@ export function chatFeature<Ctx = undefined>(
     return createChatEngine<Ctx>({
       ...engineOptions,
       router,
+      ...(resolvedAttachments !== undefined ? { attachments: resolvedAttachments } : {}),
       ...(pinned !== undefined ? { route: pinned } : {}),
       ...(wiredResolveRouting !== undefined ? { resolveRouting: wiredResolveRouting } : {}),
       onError: (err, ctx) => env.report(err, { feature: "chat", ctx }),
@@ -205,6 +232,55 @@ export function chatFeature<Ctx = undefined>(
           handler: (req) => chatHandler(req),
         },
       ];
+      const attachmentService = chatEngineControls(engine)?.attachments as
+        | ResolvedChatAttachmentService<Ctx>
+        | undefined;
+      if (attachmentService !== undefined) {
+        const expectedAttachmentBasePath = `${env.basePath}/chat/attachments`;
+        if (attachmentService.basePath !== expectedAttachmentBasePath) {
+          throw new TypeError(
+            `chatFeature: engine attachment basePath (${JSON.stringify(attachmentService.basePath)}) must match the mounted attachment route "${expectedAttachmentBasePath}".`,
+          );
+        }
+        const reportAttachmentError = (err: unknown, ctx: Ctx | undefined): void =>
+          env.report(err, { feature: "chat", ctx });
+        routes.push(
+          {
+            feature: "chat",
+            methods: ["POST"],
+            pattern: "/chat/attachments",
+            contentTypes: () => attachmentService.limits.allowedMimeTypes,
+            maxBodyBytes: attachmentService.limits.maxFileBytes,
+            handler: (req) =>
+              handleAuthorizedAttachmentRequest({
+                service: attachmentService,
+                ctx: ctxOf(req),
+                request: req,
+                action: "upload",
+                onError: reportAttachmentError,
+              }),
+          },
+          {
+            feature: "chat",
+            methods: ["GET", "HEAD", "DELETE"],
+            pattern: "/chat/attachments/:id",
+            maxBodyBytes: SESSIONS_MAX_BODY_BYTES,
+            handler: (req, route) => {
+              const method = req.method.toUpperCase();
+              const action =
+                method === "HEAD" ? "head" : method === "DELETE" ? "delete" : "get";
+              return handleAuthorizedAttachmentRequest({
+                service: attachmentService,
+                ctx: ctxOf(req),
+                request: req,
+                action,
+                id: route.params.id,
+                onError: reportAttachmentError,
+              });
+            },
+          },
+        );
+      }
       const features: PelenFeatureName[] = ["chat"];
       if (sessions) {
         const sessionsHandler = createChatSessionsHandler<Ctx>({
