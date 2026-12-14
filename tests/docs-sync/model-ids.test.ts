@@ -81,10 +81,69 @@ describe("model-ids gate", () => {
     const table = readFileSync("src/ai/models.ts", "utf8");
     const expectedLine = table.split("\n").findIndex((l) => /^\s*"claude-opus-4-5"\s*:\s*\{/.test(l)) + 1;
     const out = await scan({ "src/ai/models.ts": table }, new Date("2027-01-22T00:00:00Z"));
-    expect(out.map(pick)).toEqual([{ gate: "model-ids", severity: "error", code: "KNOWN_MODELS_STALE", file: "src/ai/models.ts", line: expectedLine, column: undefined }]);
+    expect(out.map(pick)).toEqual([{ gate: "model-ids", severity: "warning", code: "KNOWN_MODELS_STALE", file: "src/ai/models.ts", line: expectedLine, column: undefined }]);
     expect(out[0]!.subject).toBe("anthropic/claude-opus-4-5");
     expect(out[0]!.fix).toContain('lifecycle: "retired"');
     expect(await scan({ "src/ai/models.ts": table }, new Date("2027-01-21T00:00:00Z"))).toEqual([]);
+  });
+
+  it.each([
+    [false, "warning"],
+    [true, "error"],
+  ] as const)("uses live=%s to select retirement diagnostic severity", async (live, severity) => {
+    const table = [
+      "export const KNOWN_MODELS = {",
+      "  openai: {",
+      '    "gpt-6-luna": { lifecycle: "deprecated", retiresOn: "2026-01-01" },',
+      "  },",
+      "};",
+      "",
+    ].join("\n");
+
+    const stale = {
+      provider: "openai",
+      id: "gpt-6-luna",
+      lifecycle: "deprecated" as const,
+      replacement: "gpt-6.2-sol",
+      retiresOn: "2026-01-01",
+    };
+
+    const ctx = createMemoryContext({
+      files: { "src/ai/models.ts": table },
+      now: new Date("2026-01-01T00:00:00Z"),
+      live,
+      config: {
+        modelIds: {
+          ...modelIds,
+          registry: async () => ({
+            ...registry,
+            list: () => [stale],
+          }),
+        },
+      },
+    });
+
+    const findings = await findingsOf("model-ids", ctx);
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({
+      severity,
+      code: "KNOWN_MODELS_STALE",
+      subject: "openai/gpt-6-luna",
+      line: 3,
+    });
+  });
+
+  it("keeps deterministic model errors blocking in ordinary checks", async () => {
+    const findings = await scan({
+      "docs/a.md": md(["Use gpt-4o-mini."]),
+    });
+    expect(findings).toContainEqual(
+      expect.objectContaining({
+        severity: "error",
+        code: "MODEL_DEPRECATED",
+      }),
+    );
   });
 
   it("locates a stale entry in its own provider block and names that provider in the fix (H1)", async () => {

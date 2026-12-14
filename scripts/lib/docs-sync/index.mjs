@@ -265,19 +265,20 @@ function parseBaseline(path, text) {
 
 /**
  * @param {{
- *   repoRoot: string; now: Date; fs: import("./index.d.mts").FsView;
+ *   repoRoot: string; now: Date; live: boolean; fs: import("./index.d.mts").FsView;
  *   packageJson: DocsSyncContext["packageJson"]; config: import("./index.d.mts").DocsSyncConfig;
  *   api?: import("./index.d.mts").ApiModel; importDist: DocsSyncContext["importDist"];
  *   fetch?: DocsSyncContext["fetch"]; exec?: DocsSyncContext["exec"]; sleep: DocsSyncContext["sleep"];
  * }} parts
  * @returns {DocsSyncContext}
  */
-function buildContext({ repoRoot, now, fs, packageJson, config, api, importDist, fetch, exec, sleep }) {
+function buildContext({ repoRoot, now, live, fs, packageJson, config, api, importDist, fetch, exec, sleep }) {
   /** @type {Map<string, unknown>} */ const memo = new Map();
   /** @type {DocsSyncContext} */
   const ctx = {
     repoRoot,
     now,
+    live,
     fs,
     packageJson,
     config,
@@ -330,6 +331,7 @@ export function createMemoryContext(opts) {
   return buildContext({
     repoRoot: opts.repoRoot ?? process.cwd(),
     now: opts.now ?? new Date(),
+    live: opts.live === true,
     fs,
     packageJson: opts.packageJson ?? { exports: {} },
     config: { ...DOCS_SYNC_CONFIG, ...opts.config },
@@ -387,6 +389,7 @@ export function createRepoContext(repoRoot, opts = {}) {
   return buildContext({
     repoRoot,
     now: opts.now ?? new Date(),
+    live: opts.live === true,
     fs,
     packageJson,
     config: opts.config ?? DOCS_SYNC_CONFIG,

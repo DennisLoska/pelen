@@ -169,6 +169,8 @@ export interface DocsSyncConfig {
 export interface DocsSyncContext {
   repoRoot: string;
   now: Date;
+  /** Whether this invocation explicitly enables live drift checks. */
+  live: boolean;
   fs: FsView;
   packageJson: { name?: string; exports: Record<string, unknown> };
   config: DocsSyncConfig;
@@ -232,6 +234,8 @@ export interface DocsProgram {
 /** Options for the real repository context. */
 export interface RepoContextOptions {
   now?: Date;
+  /** Enable live drift checks. Defaults to false. */
+  live?: boolean;
   config?: DocsSyncConfig;
   fetch?: typeof fetch;
   exec?: (cmd: readonly string[]) => Promise<ExecResult>;
@@ -243,6 +247,8 @@ export interface MemoryContextOptions {
   packageJson?: { name?: string; exports: Record<string, unknown> };
   config?: Partial<DocsSyncConfig>;
   now?: Date;
+  /** Enable live drift checks. Defaults to false. */
+  live?: boolean;
   /** Default process.cwd(): TS lib/@types/solid-js resolve from its node_modules. */
   repoRoot?: string;
   api?: ApiModel;
