@@ -1,6 +1,6 @@
 // @ts-check
 import { groupedHomeSymbols, loadApiModel, typesEntries } from "../api-model.mjs";
-import { isBlockProse, renderApiReferenceMarkdown } from "../api-reference.mjs";
+import { isBlockProse, markdownLines, renderApiReferenceMarkdown } from "../api-reference.mjs";
 import { DocsConfigError } from "./errors.mjs";
 import { markedFenceKeys, scanFences } from "./fences.mjs";
 import { matchesAnyGlob } from "./glob.mjs";
@@ -222,7 +222,9 @@ function generatedEntryText(model, entry, exclude) {
   }
 
   /** @type {Set<number>} */ const fenced = new Set();
-  for (const b of scanFences(markdown)) for (let l = b.fenceLine; l <= b.endLine; l++) fenced.add(l);
+  markdownLines(markdown).forEach(({ inFence }, index) => {
+    if (inFence) fenced.add(index + 1);
+  });
 
   let iconsHeading = -1;
   /** @type {Map<string, { start: number; end: number }>} */ const sections = new Map();

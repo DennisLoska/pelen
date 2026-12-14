@@ -574,4 +574,126 @@ describe("model-ids gate", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("does not let list-prefixed or blockquoted fences in excluded remarks suppress subsequent export findings (F4)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pelen-api-model-ids-container-fences-"));
+    try {
+      mkdirSync(join(dir, "dist/ai"), { recursive: true });
+      mkdirSync(join(dir, "src/ai"), { recursive: true });
+      const pkg = {
+        name: "@fixture/api-model-ids-container-fences",
+        version: "0.0.0",
+        exports: {
+          ".": { types: "./dist/index.d.ts" },
+          "./ai": { types: "./dist/ai/index.d.ts" },
+        },
+      };
+      writeFileSync(join(dir, "package.json"), JSON.stringify(pkg, null, 2));
+      writeFileSync(join(dir, "dist/index.d.ts"), 'export * from "./ai/index.js";\n');
+      writeFileSync(join(dir, "dist/ai/index.d.ts"), 'export * from "./models.js";\nexport * from "./router.js";\n');
+      const modelsDtsLines = [
+        "/** Excluded symbol with container-nested fences in member remarks. */",
+        "export interface AExcludedConfig {",
+        "  /**",
+        "   * Legacy list-fenced remark.",
+        "   * @remarks",
+        "   * 10. ~~~md",
+        '   *     const legacy = "gpt-4o";',
+        "   *     ~~~",
+        "   */",
+        "  listFenced: string;",
+        "  /**",
+        "   * Legacy blockquoted-fenced remark.",
+        "   * @remarks",
+        "   * > ~~~md",
+        '   * > const legacyQuote = "o3-mini";',
+        "   * > ~~~",
+        "   */",
+        "  quoteFenced: string;",
+        "}",
+        "//# sourceMappingURL=models.d.ts.map",
+        "",
+      ];
+      writeFileSync(join(dir, "dist/ai/models.d.ts"), modelsDtsLines.join("\n"));
+      writeFileSync(
+        join(dir, "dist/ai/models.d.ts.map"),
+        JSON.stringify({
+          version: 3,
+          file: "models.d.ts",
+          sourceRoot: "",
+          sources: ["../../src/ai/models.ts"],
+          names: [],
+          mappings: Array.from({ length: modelsDtsLines.length }, () => "AAAA").join(";"),
+        }),
+      );
+      writeFileSync(
+        join(dir, "dist/ai/router.d.ts"),
+        [
+          'import type { AExcludedConfig } from "./models.js";',
+          "/**",
+          " * Non-excluded export following AExcludedConfig alphabetically.",
+          " * @example",
+          " * ```ts",
+          ' * const retired = "claude-3-5-sonnet-latest";',
+          " * ```",
+          " */",
+          "export interface RouteConfig extends AExcludedConfig {",
+          "  /**",
+          "   * Active member following inherited excluded member blocks.",
+          "   * @remarks",
+          "   * - Deprecated option: gpt-5-mini.",
+          "   */",
+          "  activeField: string;",
+          "}",
+          "",
+        ].join("\n"),
+      );
+
+      const model = loadApiModel({ packageRoot: dir, entries: typesEntries(pkg, dir) });
+      const rendered = renderApiReferenceMarkdown(model, "ai");
+      const renderedLines = rendered.split("\n");
+      expect(rendered).toContain("**Remarks · `listFenced`**");
+      expect(rendered).toContain("**Remarks · `quoteFenced`**");
+      expect(rendered).toContain("10. ~~~md");
+      expect(rendered).toContain("> ~~~md");
+      const activeLineIdx = renderedLines.findIndex((l) => l.includes("gpt-5-mini"));
+      const retiredLineIdx = renderedLines.findIndex((l) => l.includes("claude-3-5-sonnet-latest"));
+      expect(activeLineIdx).toBeGreaterThan(0);
+      expect(retiredLineIdx).toBeGreaterThan(activeLineIdx);
+
+      const ctx = createMemoryContext({
+        files: {},
+        repoRoot: dir,
+        packageJson: pkg,
+        now: new Date("2026-12-10T00:00:00Z"),
+        config: {
+          corpus: [generatedApiReference({ id: "api-reference" })],
+          modelIds,
+        },
+      });
+
+      const out = await findingsOf("model-ids", ctx);
+      expect(out.map((f) => [f.code, f.file, f.subject, f.line, f.column])).toEqual([
+        [
+          "MODEL_DEPRECATED",
+          "site/generated/docs/api/ai.md",
+          "gpt-5-mini",
+          activeLineIdx + 1,
+          renderedLines[activeLineIdx]!.indexOf("gpt-5-mini") + 1,
+        ],
+        [
+          "MODEL_RETIRED",
+          "site/generated/docs/api/ai.md",
+          "claude-3-5-sonnet-latest",
+          retiredLineIdx + 1,
+          renderedLines[retiredLineIdx]!.indexOf("claude-3-5-sonnet-latest") + 1,
+        ],
+      ]);
+      for (const finding of out) {
+        expect(renderedLines[finding.line! - 1]).toContain(finding.subject!);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
