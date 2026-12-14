@@ -187,6 +187,60 @@ describe("createUsageHandler error mapping", () => {
     });
   });
 
+  it("returns 401 unauthorized when authorize returns undefined synchronously", async () => {
+    let called = false;
+    const service: UsageService<{ tenant: string }> = {
+      async get() {
+        called = true;
+        throw new Error("must not be called");
+      },
+    };
+    const handler = createUsageHandler<{ tenant: string }>({
+      service,
+      authorize: () => undefined,
+    });
+
+    const response = await handler(new Request(USAGE_URL));
+
+    expect(called).toBe(false);
+    expect(response.status).toBe(401);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await jsonOf(response)).toEqual({
+      error: {
+        code: "unauthorized",
+        message: USAGE_SERVICE_ERROR_MESSAGES.unauthorized,
+        retryable: false,
+      },
+    });
+  });
+
+  it("returns 401 unauthorized when authorize resolves undefined asynchronously", async () => {
+    let called = false;
+    const service: UsageService<{ tenant: string }> = {
+      async get() {
+        called = true;
+        throw new Error("must not be called");
+      },
+    };
+    const handler = createUsageHandler<{ tenant: string }>({
+      service,
+      authorize: async () => undefined,
+    });
+
+    const response = await handler(new Request(USAGE_URL));
+
+    expect(called).toBe(false);
+    expect(response.status).toBe(401);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await jsonOf(response)).toEqual({
+      error: {
+        code: "unauthorized",
+        message: USAGE_SERVICE_ERROR_MESSAGES.unauthorized,
+        retryable: false,
+      },
+    });
+  });
+
   it.each([
     { code: "forbidden", status: 403 },
     { code: "unsupported_usage_query", status: 400 },

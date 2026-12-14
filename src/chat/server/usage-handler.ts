@@ -44,10 +44,10 @@ export interface CreateUsageHandlerOptions<Ctx = undefined> {
   /** Usage Service that computes client-safe Usage Snapshots. */
   service: UsageService<Ctx>;
   /**
-   * Resolves the request context; return `null` to reject with `401`.
+   * Resolves the request context; return `null` or `undefined` to reject with `401`.
    * @default undefined — every request is authorized with an `undefined` context.
    */
-  authorize?: (req: Request) => MaybePromise<Ctx | null>;
+  authorize?: (req: Request) => MaybePromise<Ctx | null | undefined>;
   /**
    * Receives unexpected raw errors for server-side logging.
    *
@@ -219,14 +219,14 @@ export function createUsageHandler<Ctx = undefined>(
 
     let ctx: Ctx | undefined = undefined;
     if (options.authorize !== undefined) {
-      let authorized: Ctx | null;
+      let authorized: Ctx | null | undefined;
       try {
         authorized = await options.authorize(req);
       } catch (err) {
         reportError(err, undefined);
         return jsonError(500, "internal", USAGE_SERVICE_ERROR_MESSAGES.internal, false);
       }
-      if (authorized === null) {
+      if (authorized === null || authorized === undefined) {
         return jsonError(401, "unauthorized", USAGE_SERVICE_ERROR_MESSAGES.unauthorized, false);
       }
       ctx = authorized;

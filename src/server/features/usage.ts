@@ -202,7 +202,7 @@ export function usageFeature<Ctx = undefined>(
         env.report(err, { feature: "usage", ctx });
       const handler = createUsageHandler<Ctx>({
         service,
-        authorize,
+        ...(env.hasAuthorization ? { authorize } : {}),
         onError,
       });
 

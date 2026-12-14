@@ -98,13 +98,14 @@ export const aiSettings = createAiSettingsService<Principal>({ router, getOverri
 export const usage = createUsageService<Principal>({ router, resolveQuery: (c, q) => ({ ...q, tags: { user: c.userId } }) });
 const tool: ChatTool<Principal> = { name: "lookup_status", parameters: { type: "object", properties: {} }, execute: async () => ({ ok: true }) };
 const engine = createChatEngine<Principal>({ router, store, tools: [tool], maxToolSteps: 6, resolveRouting: aiSettings.ladder!.resolveRouting, usageAttribution: (c, { sessionId }) => ({ scope: "chat", sessionId, tags: { user: c.userId } }) });
-const auth = async (req: Request): Promise<Principal | null> => { const u = await verifySession(req); return u ? { userId: u.id } : null; };
+const auth = async (req: Request) => { const u = await verifySession(req); return u ? { userId: u.id } : null; };
+const adminAuth = async (req: Request) => { const u = await verifySession(req); return u?.role === "admin" ? { userId: u.id } : null; };
 
 export const handleChat = createChatHandler({ engine, authorize: auth });
 export const honoChat = createHonoChatRoute({ engine, authorize: auth });
 export const handleSessions = createChatSessionsHandler({ engine, authorize: auth });
-export const handleAiSettings = createAiSettingsHandler({ service: aiSettings, authorize: auth });
-export const handleAiSettingsLadder = createAiSettingsLadderHandlers({ service: aiSettings, authorize: auth });
+export const handleAiSettings = createAiSettingsHandler({ service: aiSettings, authorize: adminAuth });
+export const handleAiSettingsLadder = createAiSettingsLadderHandlers({ service: aiSettings, authorize: adminAuth });
 export const handleUsage = createUsageHandler({ service: usage, authorize: auth });
 ```
 

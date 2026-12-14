@@ -511,7 +511,7 @@ export function createRouter(input: RouterConfig): Router {
       typeof usage?.outputTokens === "number" &&
       Number.isFinite(usage.outputTokens) &&
       usage.outputTokens >= 0;
-    const tokensReported = hasInputTokens || hasOutputTokens;
+    const tokensReported = hasInputTokens && hasOutputTokens;
     const inputTokens = hasInputTokens ? usage!.inputTokens! : 0;
     const outputTokens = hasOutputTokens ? usage!.outputTokens! : 0;
     const cachedInputTokens =

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { memoryUsageLedger } from "../../src/ai/index.js";
-import type { UsageBreakdownRow } from "../../src/ai/index.js";
+import { createRouter, custom, memoryUsageLedger } from "../../src/ai/index.js";
+import type { UsageBreakdownRow, UsageRecord } from "../../src/ai/index.js";
+import { fakeTransport } from "./helpers/fake-transport.js";
 
 const T0 = Date.UTC(2026, 0, 1);
 const at = (index: number): number => T0 + index * 1_000;
@@ -356,5 +357,125 @@ describe("memoryUsageLedger eviction and truncation", () => {
     });
 
     expect((await ledger.query()).truncated).not.toBe(true);
+  });
+});
+
+describe("router partial token usage reporting", () => {
+  const REQUEST = { messages: [{ role: "user" as const, content: "ping" }] };
+
+  it.each([
+    {
+      label: "input-only zero",
+      usage: { inputTokens: 0 },
+      expectedInput: 0,
+      expectedOutput: 0,
+      expectedCost: 0,
+    },
+    {
+      label: "input-only positive",
+      usage: { inputTokens: 100 },
+      expectedInput: 100,
+      expectedOutput: 0,
+      expectedCost: 0.001,
+    },
+    {
+      label: "output-only zero",
+      usage: { outputTokens: 0 },
+      expectedInput: 0,
+      expectedOutput: 0,
+      expectedCost: 0,
+    },
+    {
+      label: "output-only positive",
+      usage: { outputTokens: 50 },
+      expectedInput: 0,
+      expectedOutput: 50,
+      expectedCost: 0.001,
+    },
+  ])(
+    "marks $label provider usage as tokensReported: false while preserving available counts",
+    async ({ usage, expectedInput, expectedOutput, expectedCost }) => {
+      const inner = memoryUsageLedger();
+      const recorded: UsageRecord[] = [];
+      const ledger = {
+        async record(entry: UsageRecord) {
+          recorded.push(entry);
+          await inner.record(entry);
+        },
+        summary: inner.summary.bind(inner),
+        query: inner.query.bind(inner),
+      };
+      const transport = fakeTransport({
+        completions: [{ text: "ok", usage }],
+      });
+      const router = createRouter({
+        providers: [custom({ id: "openai", defaultModel: "priced-model", transport })],
+        pricing: {
+          "priced-model": { inputPerMillionUsd: 10, outputPerMillionUsd: 20 },
+        },
+        usage: ledger,
+        clock: { now: () => at(10) },
+      });
+
+      await router.complete(REQUEST);
+
+      expect(recorded).toHaveLength(1);
+      expect(recorded[0]).toMatchObject({
+        inputTokens: expectedInput,
+        outputTokens: expectedOutput,
+        tokensReported: false,
+        pricingKnown: true,
+      });
+      expect(recorded[0]!.estimatedCostUsd).toBeCloseTo(expectedCost, 10);
+
+      const report = await router.usage!.query();
+      expect(report.totals.requests).toBe(1);
+      expect(report.totals.inputTokens).toBe(expectedInput);
+      expect(report.totals.outputTokens).toBe(expectedOutput);
+      expect(report.totals.totalTokens).toBe(expectedInput + expectedOutput);
+      expect(report.totals.unreportedRequests).toBe(1);
+      expect(report.totals.unpricedRequests).toBe(0);
+      expect(report.totals.estimatedCostUsd).toBeCloseTo(expectedCost, 10);
+    },
+  );
+
+  it("treats explicit { inputTokens: 0, outputTokens: 0 } as fully reported", async () => {
+    const inner = memoryUsageLedger();
+    const recorded: UsageRecord[] = [];
+    const ledger = {
+      async record(entry: UsageRecord) {
+        recorded.push(entry);
+        await inner.record(entry);
+      },
+      summary: inner.summary.bind(inner),
+      query: inner.query.bind(inner),
+    };
+    const transport = fakeTransport({
+      completions: [{ text: "ok", usage: { inputTokens: 0, outputTokens: 0 } }],
+    });
+    const router = createRouter({
+      providers: [custom({ id: "openai", defaultModel: "priced-model", transport })],
+      pricing: {
+        "priced-model": { inputPerMillionUsd: 10, outputPerMillionUsd: 20 },
+      },
+      usage: ledger,
+      clock: { now: () => at(10) },
+    });
+
+    await router.complete(REQUEST);
+
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({
+      inputTokens: 0,
+      outputTokens: 0,
+      tokensReported: true,
+      pricingKnown: true,
+      estimatedCostUsd: 0,
+    });
+
+    const report = await router.usage!.query();
+    expect(report.totals.requests).toBe(1);
+    expect(report.totals.unreportedRequests).toBe(0);
+    expect(report.totals.unpricedRequests).toBe(0);
   });
 });

@@ -256,13 +256,16 @@ describe("usageFeature authorization and query handling", () => {
     expect(resolveQuery).toHaveBeenCalledWith({ tenant: "a" }, { scope: "chat" });
   });
 
-  it("denies with 401 without touching resolveQuery or the ledger", async () => {
+  it.each([
+    ["null", (): { userId: string } | null | undefined => null],
+    ["undefined", (): { userId: string } | null | undefined => undefined],
+  ] as const)("denies with 401 when authorize returns %s without touching resolveQuery or the ledger", async (_label, authorizeImpl) => {
     const base = await seededRouter(1);
     const query = vi.fn(async () => {
       throw new Error("the ledger must not be queried for a denied request");
     });
     const router = withUsage(base, { ...(base.usage as RouterUsage), query });
-    const authorize = vi.fn(() => null);
+    const authorize = vi.fn(authorizeImpl);
     const resolveQuery = vi.fn((_ctx: { userId: string }, filter: UsageSnapshotQuery) => filter);
     const pelen = createPelenServer<{ userId: string }>({
       router,
@@ -277,6 +280,39 @@ describe("usageFeature authorization and query handling", () => {
     expect(authorize).toHaveBeenCalledTimes(1);
     expect(resolveQuery).not.toHaveBeenCalled();
     expect(query).not.toHaveBeenCalled();
+  });
+
+  it("denies with 401 in service mode when authorize returns null or undefined without invoking service.get", async () => {
+    for (const denied of [null, undefined] as const) {
+      const get = vi.fn(async () => {
+        throw new Error("service.get must not be called for a denied request");
+      });
+      const service: UsageService<{ userId: string }> = { get };
+      const pelen = createPelenServer<{ userId: string }>({
+        authorize: () => denied,
+        usage: usageFeature<{ userId: string }>({ service }),
+      });
+
+      const res = await pelen(new Request(url(USAGE_PATH)));
+
+      expect(res.status).toBe(401);
+      expect(await errorOf(res)).toMatchObject({ code: "unauthorized", retryable: false });
+      expect(get).not.toHaveBeenCalled();
+    }
+  });
+
+  it("serves 200 on an open server with no authorize configured in both router and service modes", async () => {
+    const router = await seededRouter(1);
+    const routerServer = createPelenServer({ router, usage: usageFeature() });
+    const routerRes = await routerServer(new Request(url(USAGE_PATH)));
+    expect(routerRes.status).toBe(200);
+    expect((await snapshotOf(routerRes)).totals.requests).toBe(1);
+
+    const { service, calls } = stubService();
+    const serviceServer = createPelenServer({ usage: usageFeature({ service }) });
+    const serviceRes = await serviceServer(new Request(url(USAGE_PATH)));
+    expect(serviceRes.status).toBe(200);
+    expect(calls).toEqual([{ ctx: undefined, query: {} }]);
   });
 
   it.each(["?foo=bar", "?since=abc", "?since=200&until=100", "?scope=chat&scope=eval", "?provider="])(
