@@ -186,6 +186,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
   let disposed = false;
   let writeSeq = 0;
   let committedWriteSeq = 0;
+  let snapshotVersion = 0;
   let activeGetController: AbortController | undefined;
   let activeMutationController: AbortController | undefined;
   const ladderRequests = new Set<AbortController>();
@@ -261,7 +262,13 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
 
   const commitWrite = (data: AiSettingsSnapshot, seq: number): void => {
     committedWriteSeq = seq;
+    snapshotVersion += 1;
     clearError();
+    setSnapshot(data);
+  };
+
+  const commitReconciled = (data: AiSettingsSnapshot): void => {
+    snapshotVersion += 1;
     setSnapshot(data);
   };
 
@@ -366,12 +373,37 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
       callerSignal,
     );
 
+  const readSettingsSnapshot = async (
+    target: typeof activeTarget,
+    signal: AbortSignal,
+  ): Promise<AiSettingsSnapshot> => {
+    let data: unknown;
+    if (target.client) {
+      data = await target.client.get(signal);
+    } else {
+      const response = await fetchImpl(target.endpoint, {
+        method: "GET",
+        headers: { accept: "application/json" },
+        signal,
+      });
+      if (!response.ok) {
+        throw Object.assign(new Error("Could not reconcile the saved fallback ladder."), {
+          status: response.status,
+        });
+      }
+      data = await response.json();
+    }
+    if (!isAiSettingsSnapshot(data)) {
+      throw new Error("Could not reconcile the saved fallback ladder.");
+    }
+    return data;
+  };
+
   const ladder: AiLadderClient = {
     save(input, callerSignal) {
-      let myWriteSeq = 0;
       return runLadder(
-        async (target, signal) => {
-          myWriteSeq = ++writeSeq;
+        async (target, signal): Promise<AiSettingsSnapshot> => {
+          const myWriteSeq = ++writeSeq;
 
           let data: unknown;
           if (target.ladder) {
@@ -393,35 +425,61 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
           syncTarget();
           signal.throwIfAborted();
 
-          if (
-            isAiSettingsSnapshot(data) &&
-            myWriteSeq <= committedWriteSeq &&
+          if (!isAiSettingsSnapshot(data)) {
+            throw new Error("Invalid AI settings response.");
+          }
+
+          if (myWriteSeq > committedWriteSeq) {
+            // The panel can forward this response to applySnapshot after another write has committed.
+            const result = { ...data };
+            ladderResults.add(result);
+            commitWrite(result, myWriteSeq);
+            return result;
+          }
+
+          while (
             snapshot()?.ladderSettings?.revision === input.expectedRevision &&
             data.ladderSettings !== undefined &&
             data.ladderSettings.revision !== input.expectedRevision
           ) {
-            const refreshed = await runRefresh();
+            const writeAtReconcileStart = committedWriteSeq;
+            const versionAtReconcileStart = snapshotVersion;
+            let reconciled: AiSettingsSnapshot;
+            try {
+              reconciled = await readSettingsSnapshot(target, signal);
+            } catch {
+              syncTarget();
+              signal.throwIfAborted();
+              if (snapshot()?.ladderSettings?.revision === input.expectedRevision) {
+                throw new Error("Could not reconcile the saved fallback ladder.");
+              }
+              break;
+            }
+
             syncTarget();
             signal.throwIfAborted();
-            if (!refreshed && snapshot()?.ladderSettings?.revision === input.expectedRevision) {
-              throw new Error("Could not reconcile the saved fallback ladder.");
+
+            if (
+              writeAtReconcileStart === committedWriteSeq &&
+              (versionAtReconcileStart === snapshotVersion ||
+                snapshot()?.ladderSettings?.revision === input.expectedRevision)
+            ) {
+              if (reconciled.ladderSettings?.revision === input.expectedRevision) {
+                throw new Error("Could not reconcile the saved fallback ladder.");
+              }
+              const result = { ...reconciled };
+              ladderResults.add(result);
+              commitReconciled(result);
+              return result;
             }
           }
 
-          return data;
-        },
-        (data) => {
-          if (!isAiSettingsSnapshot(data)) {
-            throw new Error("Invalid AI settings response.");
-          }
-          // The panel can forward this response to applySnapshot after another write has committed.
           const current = snapshot();
-          const superseded = myWriteSeq <= committedWriteSeq;
-          const result = { ...(superseded && current !== undefined ? current : data) };
+          const result = { ...(current !== undefined ? current : data) };
           ladderResults.add(result);
-          if (!superseded) commitWrite(result, myWriteSeq);
           return result;
         },
+        (result) => result,
         callerSignal,
       );
     },
@@ -437,14 +495,19 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
     abortGet();
     const controller = new AbortController();
     activeGetController = controller;
-    // A write that commits during this read makes its response stale.
+    // A write or reconciliation that commits during this read makes its response stale.
     const writeAtStart = committedWriteSeq;
+    const versionAtStart = snapshotVersion;
     setLoading(true);
     clearError();
 
     const isCurrentRefresh = (): boolean => {
       syncTarget();
-      return activeGetController === controller && writeAtStart === committedWriteSeq;
+      return (
+        activeGetController === controller &&
+        writeAtStart === committedWriteSeq &&
+        versionAtStart === snapshotVersion
+      );
     };
 
     try {
@@ -477,6 +540,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
         setFailure("load");
         return false;
       }
+      snapshotVersion += 1;
       clearError();
       setSnapshot(data);
       return true;
