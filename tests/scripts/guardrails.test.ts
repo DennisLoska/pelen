@@ -511,7 +511,12 @@ describe("G6 client exposure", () => {
     ["demo/vite.config.ts", 'export default { ["define"]: { __X__: "1" } };\n'],
     ["demo/vite.config.ts", "export default { ['define']: { __X__: '1' } };\n"],
     ["demo/vite.config.ts", 'const config = {}; config["define"] = {}; export default config;\n'],
+    ["demo/vite.config.ts", 'const config = {}; config.define = { __X__: "1" }; export default config;\n'],
+    ["demo/vite.config.ts", 'const config = {}; config.envPrefix = "PUBLIC_"; export default config;\n'],
     ["demo/vite.config.ts", 'export default { ["envPrefix"]: "PUBLIC_" };\n'],
+    ["site/vite.config.ts", 'const config = {}; config.define = { __X__: "1" }; export default config;\n'],
+    ["site/vite.config.ts", 'const config = {}; config /* c */ .define /* c */ = { __X__: "1" }; export default config;\n'],
+    ["site/vite.config.ts", 'const config = {}; config.envPrefix = "PUBLIC_"; export default config;\n'],
     [
       "site/vite.config.ts",
       'const u = base.replace(/\\/*$/, "/");\nexport default { define: { __OPENAI_API_KEY__: JSON.stringify("x") } };\n/* trailing */\n',
@@ -587,6 +592,57 @@ describe("G6 client exposure", () => {
     [
       "site/vite.config.ts",
       'export default { define: { __K__: `"${env.OPENAI_API_KEY}"` } };\n',
+    ],
+    // Dynamic bracket reads on env must fail closed.
+    [
+      "site/vite.config.ts",
+      "export default { define: { __K__: JSON.stringify(env[name]) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __K__: JSON.stringify(env?.[name]) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { define: { __K__: JSON.stringify(env["OPENAI_" + "API_KEY"]) } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __K__: JSON.stringify(env[`${name}`]) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { define: { __K__: `"${env[name]}"` } };\n',
+    ],
+    // Arbitrary quoted keys and getter syntax inside define must be inspected.
+    [
+      "site/vite.config.ts",
+      'export default { define: { "globalThis[\'OPENAI_API_KEY\']": JSON.stringify("x") } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { 'globalThis[\"OPENAI_API_KEY\"]': JSON.stringify('x') } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { define: { "window[\\"SECRET_TOKEN\\"]": JSON.stringify("x") } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { define: { get OPENAI_API_KEY() { return JSON.stringify("x"); } } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { define: { __OK__: "1", get SECRET_TOKEN() { return JSON.stringify("x"); } } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { define: { get "globalThis[\'OPENAI_API_KEY\']"() { return JSON.stringify("x"); } } };\n',
+    ],
+    // A single backtick in a comment before define must not break rawViews template blanking.
+    [
+      "site/vite.config.ts",
+      'if (u) /\\/*$/.test(u);\n// note: `\nexport default { define: { __A__: `}`, __V__: JSON.stringify(process.env.MY_KEY) } };\n/* trailing */\n',
     ],
     // Computed keys and spreads cannot be checked statically, so they fail closed.
     ["site/vite.config.ts", 'export default { define: { [name]: "1" } };\n'],
@@ -672,6 +728,10 @@ describe("G6 client exposure", () => {
         '    "process.env": {},',
         "    __PELEN_SITE_URL__: JSON.stringify(siteUrl),",
         "    __PELEN_BASE__: JSON.stringify(env.PELEN_BASE),",
+        '    __PELEN_PUBLIC_TITLE__: JSON.stringify(env["PUBLIC_TITLE"]),',
+        '    __PELEN_OPT_TITLE__: JSON.stringify(env?.["PUBLIC_TITLE"]),',
+        '    "globalThis[\'__PELEN_VERSION__\']": JSON.stringify("0.3.0"),',
+        '    get __PELEN_GETTER__() { return JSON.stringify("0.3.0"); },',
         "    __PELEN_TITLE__: `\"${process.env.PELEN_TITLE}\"`,",
         '    __PELEN_ELLIPSIS__: JSON.stringify("..."),',
         "    __PELEN_MATRIX__: JSON.stringify([1, [2, 3]]),",
@@ -694,6 +754,41 @@ describe("G6 client exposure", () => {
         'const __PELEN_VERSION__ = JSON.stringify("0.3.0");\nexport default { define: { __PELEN_VERSION__ } };\n',
     });
     expect(guardrails.checkClientExposure(root, ["site/vite.config.ts"])).toEqual([]);
+  });
+
+  it("allows equality checks on config.define/config.envPrefix and single backticks in comments before define", () => {
+    const lineCommentRoot = makeTree({
+      "demo/vite.config.ts":
+        'const config = { plugins: [] };\nif (config.define === undefined && config.envPrefix == null) {}\nexport default config;\n',
+      "site/vite.config.ts": [
+        "// note: single ` backtick before define",
+        "export default {",
+        "  define: {",
+        '    __PELEN_TITLE__: `"${process.env.PELEN_TITLE}"`,',
+        "  },",
+        "};",
+        "",
+      ].join("\n"),
+    });
+    expect(
+      guardrails.checkClientExposure(lineCommentRoot, [
+        "demo/vite.config.ts",
+        "site/vite.config.ts",
+      ]),
+    ).toEqual([]);
+
+    const blockCommentRoot = makeTree({
+      "site/vite.config.ts": [
+        "/* note: single ` backtick before define */",
+        "export default {",
+        "  define: {",
+        '    __PELEN_TITLE__: `"${process.env.PELEN_TITLE}"`,',
+        "  },",
+        "};",
+        "",
+      ].join("\n"),
+    });
+    expect(guardrails.checkClientExposure(blockCommentRoot, ["site/vite.config.ts"])).toEqual([]);
   });
 
   it("handles 80-slash comment dividers before define without catastrophic backtracking", () => {

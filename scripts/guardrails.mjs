@@ -216,26 +216,37 @@ const GAP = String.raw`(?:\s|\/\*(?:[^*]|\*(?!\/))*\*\/|\/\/[^\n]*(?:\n|$))*`;
 const QUOTE = String.raw`["'\x60]`;
 const configProp = (name) => new RegExp(
   String.raw`(?<![A-Za-z0-9_$"'])(?:(["'])${name}\1|${name})${GAP}:` +
-  String.raw`|[{,]${GAP}${name}${GAP}[,}]|\[${GAP}${QUOTE}${name}${QUOTE}${GAP}\]`,
+  String.raw`|[{,]${GAP}${name}${GAP}[,}]|\[${GAP}${QUOTE}${name}${QUOTE}${GAP}\]` +
+  String.raw`|\.${GAP}${name}${GAP}=(?!=)`,
 );
 const ENV_PREFIX_PROP = configProp("envPrefix");
 const DEFINE_PROP = configProp("define");
 const DEFINE_KEY = new RegExp(String.raw`(?<![A-Za-z0-9_$"'])(?:(["'])define\1|define)${GAP}:${GAP}`, "g");
 const DEFINE_INDIRECT = new RegExp(
-  String.raw`[{,]${GAP}define${GAP}[,}]|\[${GAP}${QUOTE}define${QUOTE}${GAP}\]`,
+  String.raw`[{,]${GAP}define${GAP}[,}]|\[${GAP}${QUOTE}define${QUOTE}${GAP}\]` +
+  String.raw`|\.${GAP}define${GAP}=(?!=)`,
 );
+const DQ_STRING = String.raw`"((?:\\.|[^"\\\r\n])*)"`;
+const SQ_STRING = String.raw`'((?:\\.|[^'\\\r\n])*)'`;
 const DEFINE_ENTRY_KEY = new RegExp(
-  String.raw`(?:^|[,{])${GAP}(?:(["'])([\w$.-]+)\1${GAP}:|([\w$.-]+)${GAP}(?::|(?=[,}]|$)))`,
+  String.raw`(?:^|[,{])${GAP}(?:` +
+    String.raw`(?:${DQ_STRING}|${SQ_STRING})${GAP}:` +
+    String.raw`|get(?![\w$])${GAP}(?:${DQ_STRING}|${SQ_STRING}|([\w$.-]+))${GAP}\(` +
+    String.raw`|([\w$.-]+)${GAP}(?::|(?=[,}]|$))` +
+  String.raw`)`,
   "g",
 );
 const PROPERTY_READ =
-  String.raw`${GAP}(?:\??\.${GAP}([A-Za-z_$][\w$]*)|(?:\?\.${GAP})?\[${GAP}${QUOTE}([^"'\x60\r\n$]+)${QUOTE}${GAP}\])`;
+  String.raw`${GAP}(?:\??\.${GAP}([A-Za-z_$][\w$]*)|(?:\?\.${GAP})?\[${GAP}${QUOTE}([^"'\x60\r\n$\\]+)${QUOTE}${GAP}\])`;
 const PROCESS_ENV_READ = new RegExp(
   String.raw`(?<![\w$])process${GAP}(?:\??\.${GAP}env(?![\w$])|(?:\?\.${GAP})?\[${GAP}${QUOTE}env${QUOTE}${GAP}\])` +
   `(?:${PROPERTY_READ})?`,
   "g",
 );
-const ENV_PROPERTY_READ = new RegExp(String.raw`(?<![\w$])env${PROPERTY_READ}`, "g");
+const ENV_PROPERTY_READ = new RegExp(
+  String.raw`(?<![\w$])env${GAP}(?:\??\.${GAP}([A-Za-z_$][\w$]*)|(?:\?\.${GAP})?\[(?:${GAP}(["'\x60])([^"'\x60\r\n$\\]+)\2${GAP}\])?)`,
+  "g",
+);
 // A quoted "process.env" key names a replacement target. It does not read the environment.
 const PROCESS_ENV_KEY = /(["'])(?:[\w$]+\.)*process\.env\1(?=\s*:)/g;
 
@@ -246,8 +257,9 @@ function hasUnsafeEnvRead(block) {
     const prop = dotted ?? quoted;
     if (!prop || SECRET_NAME.test(prop)) return true;
   }
-  for (const [, dotted, quoted] of text.matchAll(ENV_PROPERTY_READ)) {
-    if (SECRET_NAME.test(dotted ?? quoted)) return true;
+  for (const [, dotted, , quoted] of text.matchAll(ENV_PROPERTY_READ)) {
+    const prop = dotted ?? quoted;
+    if (!prop || SECRET_NAME.test(prop)) return true;
   }
   return false;
 }
@@ -313,8 +325,12 @@ function lexJs(source, start = 0, nested = false) {
 
 // Same-length views of a config: `code` keeps what G6 reads, `shape` keeps only the structure.
 function rawViews(source) {
-  const literal = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\x60(?:\\.|[^\x60\\])*\x60/g;
-  return { code: source, shape: source.replace(literal, blank) };
+  const token =
+    /(?<!\\)\/\/[^\n]*|(?<!\\)\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\x60(?:\\.|[^\x60\\])*\x60/g;
+  return {
+    code: source,
+    shape: source.replace(token, (match) => (match[0] === "/" ? match : blank(match))),
+  };
 }
 
 function lexedViews(source) {
@@ -356,7 +372,7 @@ function unsafeDefineIn({ code, shape }) {
     if (depth !== 0) return true;
     const block = code.slice(start + 1, end);
     const keys = [...block.matchAll(DEFINE_ENTRY_KEY)];
-    if (keys.some(([, , quoted, bare]) => SECRET_NAME.test(quoted ?? bare))) return true;
+    if (keys.some((match) => match.slice(1).some((key) => key && SECRET_NAME.test(key)))) return true;
     // Comment prose is not structure. Blanking it inside one block cannot erase another block.
     const entries = shape.slice(start + 1, end).replace(BLOCK_COMMENT, blank);
     if (hasDynamicEntry(entries) || hasUnsafeEnvRead(block)) return true;
