@@ -1,5 +1,5 @@
 import { For, Match, Show, Switch, type JSX } from "solid-js";
-import { safeMediaUrl } from "../../chat/index.js";
+import { safeMediaUrl, type ChatAttachmentRef } from "../../chat/index.js";
 import { cn } from "../cn.js";
 import { IconAlert, IconAudio, IconPaperclip, IconVideo, IconX } from "../icons.js";
 import { Spinner } from "../primitives/spinner.js";
@@ -20,6 +20,12 @@ export interface ComposerAttachment {
   previewUrl?: string;
   /** Optional persisted or remote URL preserved into sent attachment references. */
   url?: string;
+  /** Canonical server-issued Chat Attachment Reference populated once the upload is `"ready"`. */
+  ref?: ChatAttachmentRef;
+  /** Upload progress fraction in `[0, 1]` while uploading, or `1` once `"ready"`. */
+  progress?: number;
+  /** Client-safe validation or upload error message when `status` is `"error"`. */
+  error?: string;
 }
 
 /** Props for {@link AttachmentStrip}. */

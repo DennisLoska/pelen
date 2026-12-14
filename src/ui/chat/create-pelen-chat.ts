@@ -17,6 +17,14 @@ import {
   type UiMessage,
 } from "../../chat/index.js";
 import { usePelenApi } from "../api/pelen-api.js";
+import {
+  createChatUploads,
+  type ChatUploadOptions,
+  type ChatUploads,
+  type InternalChatUploads,
+} from "./chat-uploads.js";
+
+export type { ChatUploadOptions, ChatUploads };
 
 /** Options for {@link createPelenChat}. */
 export interface CreatePelenChatOptions {
@@ -27,10 +35,17 @@ export interface CreatePelenChatOptions {
    */
   transport?: ChatTransport;
   /**
-   * API Base for the default `sseTransport` (ignored when `transport` is given).
+   * API Base for the default `sseTransport` (ignored for chat streaming when `transport` is given)
+   * and for managed uploads when `uploads.apiBase` is omitted.
    * @default undefined — uses the nearest {@link PelenApiProvider} or `"/api"`.
    */
   apiBase?: string;
+  /**
+   * Enables a managed draft attachment upload controller (`chat.uploads`). Pass `true` for
+   * defaults or a {@link ChatUploadOptions} object to customize limits, endpoint, or handlers.
+   * @default undefined — managed uploads are disabled and `chat.uploads` is `undefined`.
+   */
+  uploads?: true | ChatUploadOptions;
   /**
    * Chat Session to continue; adopted from the first `session` event when omitted.
    * @default undefined — the server assigns a Chat Session on the first send.
@@ -63,6 +78,8 @@ export interface PelenChat {
   sessionId: Accessor<string | undefined>;
   /** Aggregated token usage and estimated cost across completed assistant messages in this Chat Session, if any. */
   sessionUsage?: Accessor<ChatUsage | undefined>;
+  /** Managed draft upload controller, present only when `uploads` is enabled in {@link CreatePelenChatOptions}. */
+  uploads?: ChatUploads;
   /** Sends a user message and streams the reply. Ignored while a reply is streaming. */
   send(text: string, attachments?: ChatAttachmentRef[]): Promise<void>;
   /** Aborts the in-flight reply and marks it `"aborted"`. */
@@ -176,6 +193,26 @@ export function createPelenChat(opts: CreatePelenChatOptions = {}): PelenChat {
     // Validate the API Base eagerly so a bad base throws at creation, not on first send.
     defaultTransport();
   }
+  const internalUploads: InternalChatUploads | undefined =
+    opts.uploads === undefined
+      ? undefined
+      : createChatUploads(
+          opts.uploads === true ? {} : opts.uploads,
+          (opts.uploads === true ? undefined : opts.uploads.apiBase) ?? fallbackApiBase,
+        );
+  const publicUploads: ChatUploads | undefined =
+    internalUploads === undefined
+      ? undefined
+      : {
+          attachments: internalUploads.attachments,
+          canSend: internalUploads.canSend,
+          accept: internalUploads.accept,
+          add: internalUploads.add,
+          remove: internalUploads.remove,
+          retry: internalUploads.retry,
+          clear: internalUploads.clear,
+          readyRefs: internalUploads.readyRefs,
+        };
   const idFactory = opts.idFactory ?? defaultIdFactory;
   const [state, setState] = createStore<ChatState>(
     initialChatState({
@@ -292,23 +329,81 @@ export function createPelenChat(opts: CreatePelenChatOptions = {}): PelenChat {
     }
   };
 
+  const refsMatchQueue = (
+    submitted: readonly ChatAttachmentRef[],
+    ready: readonly ChatAttachmentRef[],
+  ): boolean => {
+    if (submitted.length !== ready.length || ready.length === 0) {
+      return false;
+    }
+    for (let i = 0; i < ready.length; i += 1) {
+      const s = submitted[i]!;
+      const r = ready[i]!;
+      if (
+        s.id !== r.id ||
+        s.name !== r.name ||
+        s.mimeType !== r.mimeType ||
+        s.size !== r.size ||
+        s.url !== r.url
+      ) {
+        return false;
+      }
+    }
+    return true;
+  };
+
   const send = async (text: string, attachments?: ChatAttachmentRef[]): Promise<void> => {
     if (isBusy()) {
       return;
     }
-    if (text.trim().length === 0 && (attachments === undefined || attachments.length === 0)) {
+    let resolvedAttachments: ChatAttachmentRef[] | undefined = attachments;
+    if (internalUploads !== undefined) {
+      if (attachments === undefined) {
+        if (!internalUploads.canSend()) {
+          return;
+        }
+        const ready = internalUploads.readyRefs();
+        if (text.trim().length === 0 && ready.length === 0) {
+          return;
+        }
+        resolvedAttachments = ready.length > 0 ? internalUploads.consume() : undefined;
+      } else if (attachments.length === 0) {
+        if (text.trim().length === 0) {
+          return;
+        }
+      } else {
+        const ready = internalUploads.readyRefs();
+        if (refsMatchQueue(attachments, ready)) {
+          if (!internalUploads.canSend()) {
+            return;
+          }
+          resolvedAttachments = internalUploads.consume();
+        }
+      }
+    } else if (text.trim().length === 0 && (attachments === undefined || attachments.length === 0)) {
       return;
     }
     const id = idFactory();
+    const messageAttachments =
+      resolvedAttachments !== undefined
+        ? resolvedAttachments.map((a) => ({ ...a }))
+        : undefined;
+    const requestAttachments =
+      resolvedAttachments !== undefined
+        ? resolvedAttachments.map((a) => ({ ...a }))
+        : undefined;
     dispatch({
       type: "user_message",
       id,
       content: text,
-      ...(attachments !== undefined ? { attachments } : {}),
+      ...(messageAttachments !== undefined ? { attachments: messageAttachments } : {}),
     });
     await run({
       ...(state.sessionId !== undefined ? { sessionId: state.sessionId } : {}),
-      message: { content: text, ...(attachments !== undefined ? { attachments } : {}) },
+      message: {
+        content: text,
+        ...(requestAttachments !== undefined ? { attachments: requestAttachments } : {}),
+      },
       clientMessageId: id,
     }, id);
   };
@@ -378,18 +473,23 @@ export function createPelenChat(opts: CreatePelenChatOptions = {}): PelenChat {
 
   const reset = (): void => {
     invalidate();
+    internalUploads?.discard();
     acknowledgedTurns.clear();
     dispatch({ type: "reset" });
   };
 
   const loadSession = (id: string, messages: UiMessage[]): void => {
     invalidate();
+    internalUploads?.discard();
     acknowledgeHistory(id, messages);
     dispatch({ type: "load", sessionId: id, messages });
   };
 
   if (getOwner()) {
-    onCleanup(invalidate);
+    onCleanup(() => {
+      invalidate();
+      internalUploads?.discard();
+    });
   }
 
   return {
@@ -399,6 +499,7 @@ export function createPelenChat(opts: CreatePelenChatOptions = {}): PelenChat {
     activityLabel: () => state.activityLabel,
     sessionId: () => state.sessionId,
     sessionUsage: () => state.sessionUsage,
+    ...(publicUploads !== undefined ? { uploads: publicUploads } : {}),
     send,
     stop,
     retry,
