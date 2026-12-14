@@ -184,7 +184,8 @@ export function createGeminiStreamNormalizer(
       const candidateFinishReason = nonEmptyString(candidate.finishReason);
       if (
         candidateFinishReason !== undefined &&
-        candidateFinishReason !== "FINISH_REASON_UNSPECIFIED"
+        candidateFinishReason !== "FINISH_REASON_UNSPECIFIED" &&
+        (rawFinishReason === undefined || !CONTENT_FILTER_FINISH_REASONS.has(rawFinishReason))
       ) {
         rawFinishReason = candidateFinishReason;
       }

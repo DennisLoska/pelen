@@ -317,6 +317,12 @@ export function normalizeGeminiModelId(model: string, route?: Route): string {
     throw new PelenError("invalid_request", route !== undefined ? { route } : undefined);
   }
 
+  try {
+    encodeURIComponent(normalized);
+  } catch {
+    throw new PelenError("invalid_request", route !== undefined ? { route } : undefined);
+  }
+
   return normalized;
 }
 

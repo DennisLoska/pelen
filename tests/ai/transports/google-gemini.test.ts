@@ -591,22 +591,30 @@ describe("GoogleGeminiTransport HTTP operations", () => {
     ["gemini?x", "query"],
     ["gemini\\x", "backslash"],
     ["gemini\nx", "control char"],
+    ["gemini-\ud800", "unpaired high surrogate"],
+    ["gemini-\udfff", "unpaired low surrogate"],
   ])("rejects the malformed model ID %s (%s) before fetch", async (model) => {
     const { transport, stub } = setup([jsonEntry(basicCompletion)]);
     const error = await transport
       .complete(requestFor({ messages: [{ role: "user", content: "hi" }] }, { route: { provider: "google", model } }))
       .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(PelenError);
     expect(codeOf(error)).toBe("invalid_request");
     expect(stub.requests).toHaveLength(0);
   });
 
-  it("rejects a malformed model ID for streaming before fetch", async () => {
+  it.each([
+    ["bad/id", "slash"],
+    ["gemini-\ud800", "unpaired high surrogate"],
+    ["gemini-\udfff", "unpaired low surrogate"],
+  ])("rejects a malformed model ID %s (%s) for streaming before fetch", async (model) => {
     const { transport, stub } = setup([sseEntry([])]);
     const { error } = await drain(
       transport.stream(
-        requestFor({ messages: [{ role: "user", content: "hi" }] }, { route: { provider: "google", model: "bad/id" } }),
+        requestFor({ messages: [{ role: "user", content: "hi" }] }, { route: { provider: "google", model } }),
       ),
     );
+    expect(error).toBeInstanceOf(PelenError);
     expect(codeOf(error)).toBe("invalid_request");
     expect(stub.requests).toHaveLength(0);
   });
@@ -1641,6 +1649,20 @@ describe("GoogleGeminiTransport.listModels", () => {
     expect(models.map((model) => model.id)).toEqual(["gemini-4-hydrogen"]);
     expect(models[0]?.name).toBe("Gemini 4 Hydrogen");
     expect(models[0]?.protocol).toBe("google-gemini");
+  });
+
+  it("skips listed models whose JSON name contains an unpaired surrogate while keeping valid models", async () => {
+    const { transport } = setup([
+      textEntry(
+        '{"models":[{"name":"models/gemini-\\ud800","displayName":"Broken Surrogate","supportedGenerationMethods":["generateContent"]},{"name":"models/gemini-4-hydrogen","displayName":"Gemini 4 Hydrogen","supportedGenerationMethods":["generateContent"]}]}',
+        { headers: { "content-type": "application/json" } },
+      ),
+    ]);
+
+    const models = await transport.listModels({ signal: new AbortController().signal });
+
+    expect(models.map((model) => model.id)).toEqual(["gemini-4-hydrogen"]);
+    expect(models[0]?.name).toBe("Gemini 4 Hydrogen");
   });
 
   it("throws invalid_output on a repeated continuation token", async () => {

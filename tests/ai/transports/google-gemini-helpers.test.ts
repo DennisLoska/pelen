@@ -144,6 +144,19 @@ describe("Gemini request translation", () => {
     expect(normalizeGeminiModelId("gemini-2.5-flash")).toBe("gemini-2.5-flash");
     for (const model of ["", " ", "models/", "models/models/x", "../x", "a/b", "a\\b", "a?b", "a#b"]) expect(() => normalizeGeminiModelId(model)).toThrowError(expect.objectContaining({ code: "invalid_request" }));
   });
+  it("rejects unpaired UTF-16 surrogates with PelenError invalid_request instead of URIError", () => {
+    for (const model of ["models/gemini-\ud800", "gemini-\udfff", "gemini-\udc00\ud800"]) {
+      let caught: unknown;
+      try {
+        normalizeGeminiModelId(model, route);
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(PelenError);
+      expect(caught).not.toBeInstanceOf(URIError);
+      expect(caught).toMatchObject({ code: "invalid_request", route });
+    }
+  });
   it("translates system messages, multimodal parts and generation settings", () => {
     const built = buildGeminiRequest(request([
       { role: "system", content: "first" }, { role: "system", content: "second" },
@@ -492,6 +505,47 @@ describe("Gemini helper edge cases", () => {
     expect(() =>
       normalizeGeminiCompletion({ promptFeedback: { blockReason: "BLOCK_REASON_UNSPECIFIED" } }, request()),
     ).toThrowError(expect.objectContaining({ code: "invalid_output" }));
+  });
+
+  it("preserves content_filter finishReason precedence when later SSE frames emit STOP or MAX_TOKENS", () => {
+    const sameFrame = createGeminiStreamNormalizer(route);
+    sameFrame.pushFrame({
+      candidates: [
+        {
+          content: { parts: [{ functionCall: { name: "lookup", args: { q: "x" } } }] },
+          finishReason: "SAFETY",
+        },
+      ],
+    });
+    sameFrame.pushFrame({
+      candidates: [{ finishReason: "STOP" }],
+    });
+    expect(sameFrame.finish().finishReason).toBe("content_filter");
+
+    const multiFrame = createGeminiStreamNormalizer(route);
+    multiFrame.pushFrame({
+      candidates: [
+        {
+          content: { parts: [{ functionCall: { name: "lookup", args: { q: "x" } } }] },
+        },
+      ],
+    });
+    multiFrame.pushFrame({
+      candidates: [{ finishReason: "SAFETY" }],
+    });
+    multiFrame.pushFrame({
+      candidates: [{ finishReason: "STOP" }],
+    });
+    expect(multiFrame.finish().finishReason).toBe("content_filter");
+
+    const maxTokensTrailing = createGeminiStreamNormalizer(route);
+    maxTokensTrailing.pushFrame({
+      candidates: [{ finishReason: "RECITATION" }],
+    });
+    maxTokensTrailing.pushFrame({
+      candidates: [{ finishReason: "MAX_TOKENS" }],
+    });
+    expect(maxTokensTrailing.finish().finishReason).toBe("content_filter");
   });
 
   it("preserves wireId and thoughtSignature verbatim across normalization and replay", () => {

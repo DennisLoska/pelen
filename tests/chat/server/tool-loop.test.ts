@@ -276,6 +276,75 @@ describe("runToolLoop Gemini tool replay continuity", () => {
     fetch.assertExhausted();
   });
 
+  it("keeps content_filter precedence and executes zero tools when a trailing STOP frame follows SAFETY", async () => {
+    const sse = [
+      sseData({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  functionCall: { name: "weather", args: { city: "Paris" } },
+                  thoughtSignature: "opaque-signature-1",
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      sseData({
+        candidates: [
+          {
+            content: { parts: [] },
+            finishReason: "SAFETY",
+          },
+        ],
+      }),
+      sseData({
+        candidates: [
+          {
+            content: { parts: [] },
+            finishReason: "STOP",
+          },
+        ],
+      }),
+    ];
+    const fetch = createRecordingFetch([{ sse }, { sse }]);
+    const router = pelen({
+      env: {},
+      providers: [gemini({ defaultModel: "gemini-4-hydrogen", apiKey: "fake-google-key", fetch: fetch.fetch })],
+    });
+
+    const streamReasons: string[] = [];
+    for await (const event of router.stream({ messages: [{ role: "user", content: "Weather in Paris?" }] })) {
+      if (event.type === "finish") {
+        streamReasons.push(event.reason);
+      }
+    }
+    expect(streamReasons).toEqual(["content_filter"]);
+
+    const execute = vi.fn(async () => ({ temperature: 18 }));
+    const events: ChatEvent[] = [];
+    let id = 0;
+
+    const result = await runToolLoop({
+      router,
+      ctx: undefined,
+      messages: [user],
+      tools: [{ name: "weather", description: "Weather", parameters: {}, execute }],
+      signal: new AbortController().signal,
+      emit: (event) => events.push(event),
+      newId: () => `id-${++id}`,
+    });
+
+    expect(result.finishReason).toBe("stop");
+    expect(execute).not.toHaveBeenCalled();
+    expect(events.filter((e) => e.type === "tool_call" || e.type === "tool_result")).toEqual([]);
+    expect(result.produced).toEqual([]);
+    expect(fetch.requests).toHaveLength(2);
+    fetch.assertExhausted();
+  });
+
   it("correlates two consecutive ID-less Gemini tool rounds cleanly through reduceChat and storedToUiMessages", async () => {
     const fetch = createRecordingFetch([
       geminiFrame([
