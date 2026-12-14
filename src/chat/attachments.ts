@@ -332,6 +332,9 @@ async function readBoundedText(
         throw createAbortError(signal);
       }
       const { value, done } = await reader.read();
+      if (signal?.aborted) {
+        throw createAbortError(signal);
+      }
       if (done) {
         finished = true;
         text += decoder.decode();

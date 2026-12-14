@@ -38,12 +38,14 @@ describe("Pelen API Context", () => {
       chat: "/api/chat",
       sessions: "/api/chat/sessions",
       aiSettings: "/api/ai/settings",
+      attachments: "/api/chat/attachments",
       usage: "/api/ai/usage",
       snapshot: "/api/system",
       stream: "/api/system/stream",
       eval: "/api/eval",
     });
     expect(pelenEndpoints("/x/").eval).toBe("/x/eval");
+    expect(pelenEndpoints("/x/").attachments).toBe("/x/chat/attachments");
   });
 
   it("supplies apiBase to usePelenApi (default /api)", () => {

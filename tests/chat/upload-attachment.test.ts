@@ -389,6 +389,37 @@ describe("uploadChatAttachment response handling", () => {
 
     expect(error).not.toBeInstanceOf(ChatAttachmentUploadError);
   });
+
+  it("propagates abort natively when aborted mid-body while reading the 201 response", async () => {
+    const controller = new AbortController();
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(streamController) {
+        streamController.enqueue(new TextEncoder().encode('{"id":'));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const fetch = vi.fn<typeof globalThis.fetch>(
+      async () =>
+        new Response(body, {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+
+    const pending = capture(() =>
+      uploadChatAttachment(makeFile(), { fetch, signal: controller.signal }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    controller.abort();
+
+    const error = await pending;
+    expect(cancelled).toBe(true);
+    expect(error).not.toBeInstanceOf(ChatAttachmentUploadError);
+    expect((error as Error).name).toBe("AbortError");
+  });
 });
 
 describe("deleteChatAttachment", () => {
@@ -504,6 +535,37 @@ describe("deleteChatAttachment", () => {
       deleteChatAttachment(MANAGED_ID, { fetch, signal: new AbortController().signal }),
     );
 
+    expect(error).not.toBeInstanceOf(ChatAttachmentUploadError);
+    expect((error as Error).name).toBe("AbortError");
+  });
+
+  it("propagates abort natively when aborted mid-body while reading an error response", async () => {
+    const controller = new AbortController();
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(streamController) {
+        streamController.enqueue(new TextEncoder().encode('{"error":'));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const fetch = vi.fn<typeof globalThis.fetch>(
+      async () =>
+        new Response(body, {
+          status: 503,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+
+    const pending = capture(() =>
+      deleteChatAttachment(MANAGED_ID, { fetch, signal: controller.signal }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    controller.abort();
+
+    const error = await pending;
+    expect(cancelled).toBe(true);
     expect(error).not.toBeInstanceOf(ChatAttachmentUploadError);
     expect((error as Error).name).toBe("AbortError");
   });

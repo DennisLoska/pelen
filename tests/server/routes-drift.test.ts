@@ -19,7 +19,7 @@ describe("server manifest vs client Endpoint Helpers", () => {
       const pelen = createPelenServer({
         basePath,
         router: offlineRouter(),
-        chat: chatFeature(),
+        chat: chatFeature({ attachments: { principal: () => "user-1" } }),
         settings: aiSettingsFeature({ ladder: true }),
         system: systemFeature({ sampler: fakeSampler() }),
         eval: evalFeature({ engine: fakeEvalEngine().engine }),
@@ -37,6 +37,11 @@ describe("server manifest vs client Endpoint Helpers", () => {
           ["sessions", `${c.sessions}/:id`],
         ],
         "chat.aiSettings": [["settings", c.aiSettings]],
+        // Attachment routes are optional in the server; mount them with `chatFeature({ attachments })`.
+        "chat.attachments": [
+          ["chat", c.attachments],
+          ["chat", `${c.attachments}/:id`],
+        ],
         // Ladder routes are optional in the server; mount them with `aiSettingsFeature({ ladder })`.
         "chat.aiSettingsLadder": [
           ["settings", l.ladder],
@@ -46,7 +51,7 @@ describe("server manifest vs client Endpoint Helpers", () => {
         "system.stream": [["system", s.stream]],
         "eval.base": [["eval", `${e.base}/*`]],
       };
-      expect(Object.keys(c).sort()).toEqual(["aiSettings", "chat", "sessions"]);
+      expect(Object.keys(c).sort()).toEqual(["aiSettings", "attachments", "chat", "sessions"]);
       expect(Object.keys(l).sort()).toEqual(["ladder", "models"]);
       expect(Object.keys(s).sort()).toEqual(["snapshot", "stream"]);
       expect(Object.keys(e).sort()).toEqual(["base"]);
