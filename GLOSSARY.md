@@ -56,7 +56,7 @@ _Considered_: Cascade override, default-model override.
 
 ### Ladder Store
 
-A database-agnostic persistence seam (`AiLadderStore`, with in-memory default `memoryLadderStore`) that persists a principal's Route Ladder. `read(ctx)` loads the saved ladder and revision, and `compareAndSet(ctx, input)` applies an update against the expected revision.
+A database-agnostic persistence seam (`AiLadderStore`) that persists a principal's Route Ladder. Ladder editing is disabled by default until a store is supplied; `memoryLadderStore` is an opt-in, single-tenant in-memory implementation that shares one state across all principals, while multi-tenant apps supply a custom principal-keyed `AiLadderStore`. `read(ctx)` loads the saved ladder and revision, and `compareAndSet(ctx, input)` applies an update against the expected revision.
 
 _Considered_: Ladder repository, route store, ladder persistence backend.
 

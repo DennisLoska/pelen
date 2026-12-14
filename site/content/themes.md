@@ -86,7 +86,7 @@ const customTag = `<script>${themeInlineScript({
 })}</script>`;
 ```
 
-Pass the same `storageKey` and `legacyKeys` options to `initTheme()` so the script and runtime migrate `localStorage` consistently.
+Pass the same `storageKey`, `legacyKeys`, and `defaultPreference` options to `initTheme()` so the pre-paint script and runtime agree on both `localStorage` migration and the default theme on first paint.
 
 ## Runtime API
 
