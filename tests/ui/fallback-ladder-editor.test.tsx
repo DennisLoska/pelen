@@ -255,6 +255,17 @@ describe("FallbackLadderEditor discovery", () => {
     expect(models).toHaveBeenCalledTimes(1);
   });
 
+  it("exposes a separate accessible refresh action for each provider", () => {
+    const { client } = createClient();
+    renderEditor({ client });
+
+    expect(
+      screen.getByRole("button", { name: "Refresh models for Anthropic" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Refresh models for OpenAI" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Refresh models" })).not.toBeInTheDocument();
+  });
+
   it("keeps the refreshed options when an older discovery request completes late", async () => {
     const user = userEvent.setup();
     let finish!: (models: AiProviderModels) => void;
@@ -267,7 +278,7 @@ describe("FallbackLadderEditor discovery", () => {
     const row = rowFor("anthropic");
     const select = within(row).getByRole("combobox", { name: "Model for Anthropic" });
     select.focus();
-    await user.click(within(row).getByRole("button", { name: "Refresh models" }));
+    await user.click(within(row).getByRole("button", { name: "Refresh models for Anthropic" }));
     expect(refreshModels).toHaveBeenCalledTimes(1);
     expect(models.mock.calls[0]?.[1]?.aborted).toBe(true);
     finish({ ...modelsFor("anthropic"), models: [] });

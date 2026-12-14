@@ -81,7 +81,12 @@ export interface AiSettingsController {
   save(o: AiModelOverride): Promise<void>;
   /** Clears the active Model Override via `DELETE` and updates the snapshot from the response. */
   reset(): Promise<void>;
-  /** Ladder Override and Eligible Model operations when the transport supports them. */
+  /**
+   * Ladder Override and Eligible Model operations when the transport supports them.
+   *
+   * A successful ladder save returns the accepted AI Settings Snapshot used by the controller
+   * so an overlapping Model Override cannot leave an editor with a different acknowledged revision.
+   */
   readonly ladder?: AiLadderClient;
   /** Applies a valid AI Settings Snapshot and supersedes older pending refreshes. */
   applySnapshot(snapshot: AiSettingsSnapshot): void;
@@ -132,6 +137,8 @@ export function getAiSettingsInternalActions(
  * @remarks Throws a `TypeError` when the resolved API Base contains `?` or `#`.
  * AI Settings loading and Model Override failures set `error()` to `true`.
  * Ladder operations reject on failure, with a numeric `status` on HTTP response errors.
+ * A successful ladder save returns the accepted AI Settings Snapshot used by the controller
+ * so an overlapping Model Override cannot leave an editor with a different acknowledged revision.
  * @example
  * ```ts
  * import { createAiSettings } from "@pelen/kit/ui";
@@ -365,17 +372,54 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
       return runLadder(
         async (target, signal) => {
           myWriteSeq = ++writeSeq;
-          if (target.ladder) return target.ladder.save(input, signal);
-          if (target.endpoint === undefined) throw new Error("Ladder editing is unavailable.");
-          const endpoint = target.ladderUrl ?? aiSettingsLadderEndpoints(target.endpoint).ladder;
-          return readLadderJson(endpoint, "PUT", "Could not save the fallback ladder.", signal, input);
+
+          let data: unknown;
+          if (target.ladder) {
+            data = await target.ladder.save(input, signal);
+          } else {
+            if (target.endpoint === undefined) {
+              throw new Error("Ladder editing is unavailable.");
+            }
+            const endpoint = target.ladderUrl ?? aiSettingsLadderEndpoints(target.endpoint).ladder;
+            data = await readLadderJson(
+              endpoint,
+              "PUT",
+              "Could not save the fallback ladder.",
+              signal,
+              input,
+            );
+          }
+
+          syncTarget();
+          signal.throwIfAborted();
+
+          if (
+            isAiSettingsSnapshot(data) &&
+            myWriteSeq <= committedWriteSeq &&
+            snapshot()?.ladderSettings?.revision === input.expectedRevision &&
+            data.ladderSettings !== undefined &&
+            data.ladderSettings.revision !== input.expectedRevision
+          ) {
+            const refreshed = await runRefresh();
+            syncTarget();
+            signal.throwIfAborted();
+            if (!refreshed && snapshot()?.ladderSettings?.revision === input.expectedRevision) {
+              throw new Error("Could not reconcile the saved fallback ladder.");
+            }
+          }
+
+          return data;
         },
         (data) => {
-          if (!isAiSettingsSnapshot(data)) throw new Error("Invalid AI settings response.");
+          if (!isAiSettingsSnapshot(data)) {
+            throw new Error("Invalid AI settings response.");
+          }
           // The panel can forward this response to applySnapshot after another write has committed.
-          const result = { ...data };
+          const current = snapshot();
+          const superseded = myWriteSeq <= committedWriteSeq;
+          const result = { ...(superseded && current !== undefined ? current : data) };
           ladderResults.add(result);
-          if (myWriteSeq > committedWriteSeq) commitWrite(result, myWriteSeq);
+          if (!superseded) commitWrite(result, myWriteSeq);
           return result;
         },
         callerSignal,

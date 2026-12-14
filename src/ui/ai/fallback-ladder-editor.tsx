@@ -370,6 +370,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                         />
                       </div>
                       <Button variant="outline" size="sm" class="h-9 justify-self-start"
+                        aria-label={`Refresh models for ${providerName(provider)}`}
                         loading={info()?.refreshing} disabled={saving()}
                         onClick={() => void loadModels(provider, true)}>Refresh models</Button>
                     </div>
