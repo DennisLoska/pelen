@@ -4,7 +4,7 @@
 // `runCommand`, `repoRoot`, the TypeScript specifier extractor) is passed in
 // explicitly so this module stays free of verify-package state.
 /* global Request, URL, setTimeout, clearTimeout, setInterval, clearInterval -- Web-standard globals (Node >= 18) */
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -483,7 +483,11 @@ export async function verifyDenoConsumer(consumerDir, tarballPath, pkg, { repoRo
     await writeFile(join(consumerDir, "entries.json"), JSON.stringify(webConsumerSpecifiers()), "utf8");
     // Pre-create a read-only File Attachment Store fixture from the host so Deno stays under `--deny-write`.
     attachmentFixtureDir = await mkdtemp(join(tmpdir(), "pelen-deno-att-"));
-    const { fileAttachmentStore } = await import(pathToFileURL(join(repoRoot, "dist/chat/fs/index.js")).href);
+    const installedChatFsPath = join(consumerDir, "node_modules/@pelen/kit/dist/chat/fs/index.js");
+    const chatFsModulePath = await access(installedChatFsPath)
+      .then(() => installedChatFsPath)
+      .catch(() => join(repoRoot, "dist/chat/fs/index.js"));
+    const { fileAttachmentStore } = await import(pathToFileURL(chatFsModulePath).href);
     const fixtureStore = fileAttachmentStore({ directory: attachmentFixtureDir });
     const storedFixture = await fixtureStore.put(DENO_ATTACHMENT_PRINCIPAL, {
       name: "pixel.png",

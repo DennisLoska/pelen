@@ -792,7 +792,13 @@ try {
   });
   const attStat = await fileAttStore.stat("smoke-user", storedAtt.id);
   const foreignStat = await fileAttStore.stat("other-user", storedAtt.id);
-  if (!attStat || attStat.size !== pngBytes.byteLength || foreignStat !== null) {
+  if (
+    !attStat ||
+    attStat.name !== "pixel.png" ||
+    attStat.mimeType !== "image/png" ||
+    attStat.size !== pngBytes.byteLength ||
+    foreignStat !== null
+  ) {
     throw new Error("Installed package @pelen/kit/chat/fs stat smoke failed");
   }
   const attStream = await fileAttStore.read("smoke-user", storedAtt.id);

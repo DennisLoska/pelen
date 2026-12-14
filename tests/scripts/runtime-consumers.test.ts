@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { access, mkdtemp, readFile, rm } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
@@ -375,6 +375,39 @@ describe("verifyDenoConsumer", () => {
       ]);
       // The canary key is set for every run, so only --deny-env can hide it in explicit-env mode.
       for (const { env } of calls.slice(1)) expect(env?.OPENAI_API_KEY).toBe(EXPECTED_CANARY_KEY);
+    } finally {
+      await rm(consumerDir, { recursive: true, force: true });
+    }
+  });
+
+  it("prefers the installed tarball's dist/chat/fs/index.js when seeding the attachment fixture", async () => {
+    const consumerDir = await mkdtemp(join(tmpdir(), "pelen-deno-consumer-installed-test-"));
+    try {
+      const installedChatFsDir = join(consumerDir, "node_modules/@pelen/kit/dist/chat/fs");
+      const calls: { command: string; args: readonly string[] }[] = [];
+      const runCommand = (command: string, args: readonly string[]) => {
+        calls.push({ command, args });
+        return { stdout: "" };
+      };
+      const runNpm = vi.fn();
+      await mkdir(installedChatFsDir, { recursive: true });
+      await writeFile(
+        join(installedChatFsDir, "index.js"),
+        `export function fileAttachmentStore() {
+  return {
+    async put() {
+      return { id: "att_0123456789abcdef0123456789abcdef" };
+    },
+  };
+}
+`,
+        "utf8",
+      );
+      const pkg = { devDependencies: { zod: "^4.0.0", "@trpc/server": "^11.0.0", "@trpc/client": "^11.0.0" } };
+      await verifyDenoConsumer(consumerDir, "/tmp/pelen-kit.tgz", pkg, { repoRoot: process.cwd(), runNpm, runCommand });
+
+      const attachmentArgs = calls[1]!.args.slice(DENO_BASE_FLAGS.length + 3);
+      expect(attachmentArgs[1]).toBe("--attachment-id=att_0123456789abcdef0123456789abcdef");
     } finally {
       await rm(consumerDir, { recursive: true, force: true });
     }

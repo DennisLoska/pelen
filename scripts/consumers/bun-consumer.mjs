@@ -77,7 +77,13 @@ try {
   });
   const meta = await fileAttStore.stat("bun-user", stored.id);
   const foreign = await fileAttStore.stat("other-user", stored.id);
-  if (!meta || meta.size !== pngBytes.byteLength || foreign !== null) {
+  if (
+    !meta ||
+    meta.name !== "pixel.png" ||
+    meta.mimeType !== "image/png" ||
+    meta.size !== pngBytes.byteLength ||
+    foreign !== null
+  ) {
     throw new Error("Bun consumer: @pelen/kit/chat/fs stat check failed");
   }
   const stream = await fileAttStore.read("bun-user", stored.id);
