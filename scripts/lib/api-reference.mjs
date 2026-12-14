@@ -5,10 +5,12 @@
 //   - apiReferencePages: every page in `package.json#exports` order (alias entries have no own page).
 // Heading anchors come from the model (`ApiSymbol.anchor`), which simulates DocProse heading ids; the renderer
 // re-checks them after rendering and throws on drift instead of recomputing them.
+import { marked } from "marked";
 import { groupedHomeSymbols, headingSlug } from "./api-model.mjs";
 import { ENTRY_POINTS, publicSpecifier } from "./entry-points.mjs";
 import { codeCell } from "./site-docs.mjs";
 
+/** @typedef {import("marked").Token} MarkedToken */
 /** @typedef {import("./api-model.d.mts").ApiDoc} ApiDoc */
 /** @typedef {import("./api-model.d.mts").ApiEntry} ApiEntry */
 /** @typedef {import("./api-model.d.mts").ApiGroup} ApiGroup */
@@ -501,96 +503,120 @@ function splitContainerPrefix(line) {
 }
 
 /**
- * CommonMark column width of a prefix string (tabs advance to the next 4-column tab stop).
+ * Counts `\n` characters in `text`.
  * @param {string} text
  */
-function columnWidth(text) {
-  let width = 0;
-  for (const ch of text) width += ch === "\t" ? 4 - (width % 4) : 1;
-  return width;
-}
-
-/**
- * Strips `count` leading blockquote markers (`>` with optional surrounding spaces/tabs) from `line`, returning `null`
- * if the line exits the blockquote (fewer than `count` leading `>` markers).
- * @param {string} line
- * @param {number} count
- */
-function stripQuoteMarkers(line, count) {
-  let pos = 0;
-  for (let i = 0; i < count; i++) {
-    const match = /^[ \t]*>[ \t]?/.exec(line.slice(pos));
-    if (!match) return null;
-    pos += match[0].length;
+function countNewlines(text) {
+  let count = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) count += 1;
   }
-  return line.slice(pos);
+  return count;
 }
 
 /**
- * Lines of a Markdown document, flagged when inside a fenced code block (including fences nested inside blockquotes or
- * list items).
+ * Normalizes horizontal whitespace on a line so `marked`'s tab-expanded blockquote tokens match raw source lines.
+ * @param {string} line
+ */
+function normalizeQuoteLine(line) {
+  return line.replace(/[ \t]+/g, " ").trim();
+}
+
+/**
+ * Finds the first index `>= from` in `haystack` where `needle` matches line-for-line, or `-1`.
+ * @param {readonly string[]} haystack
+ * @param {readonly string[]} needle
+ * @param {number} from
+ */
+function findLineSequence(haystack, needle, from) {
+  const limit = haystack.length - needle.length;
+  outer: for (let i = from; i <= limit; i++) {
+    for (let j = 0; j < needle.length; j++) {
+      if (haystack[i + j] !== needle[j]) continue outer;
+    }
+    return i;
+  }
+  return -1;
+}
+
+/**
+ * Lines of a Markdown document, flagged when inside a CommonMark code block (fenced or indented, including blocks
+ * nested inside blockquotes or list items).
  * @param {string} markdown
  * @returns {{ line: string, inFence: boolean }[]}
  */
-function markdownLines(markdown) {
-  /** @type {{ line: string, inFence: boolean }[]} */
-  const out = [];
-  /** @type {{ char: string, length: number, quoteDepth: number, minIndent: number, maxCloseIndent: number } | null} */
-  let fence = null;
-  for (const line of markdown.split("\n")) {
-    if (fence) {
-      const content = stripQuoteMarkers(line, fence.quoteDepth);
-      const leading = content === null ? "" : (/^[ \t]*/.exec(content)?.[0] ?? "");
-      const exitedContainer =
-        content === null || (fence.minIndent > 0 && content.trim() !== "" && columnWidth(leading) < fence.minIndent);
-      if (!exitedContainer) {
-        out.push({ line, inFence: true });
-        const close = /^([ \t]*)(`{3,}|~{3,})[ \t\r]*$/.exec(content);
-        const closeRun = close?.[2] ?? "";
-        if (
-          close &&
-          closeRun[0] === fence.char &&
-          closeRun.length >= fence.length &&
-          columnWidth(close[1] ?? "") <= fence.maxCloseIndent
-        ) {
-          fence = null;
-        }
-        continue;
-      }
-      fence = null;
-    }
+export function markdownLines(markdown) {
+  const normalized = markdown.replace(/\r\n?/g, "\n");
+  const lines = normalized.split("\n");
+  /** @type {boolean[]} */
+  const inFence = new Array(lines.length).fill(false);
 
-    const { prefix, rest } = splitContainerPrefix(line);
-    const open = /^(`{3,}|~{3,})/.exec(rest);
-    const run = open?.[1] ?? "";
-    const char = run[0] ?? "";
-    if (open && !(char === "`" && rest.slice(run.length).includes("`"))) {
-      let quoteDepth = 0;
-      for (const ch of prefix) {
-        if (ch === ">") quoteDepth += 1;
-      }
-      let afterLastQuote = prefix;
-      if (quoteDepth > 0) {
-        let afterIdx = prefix.lastIndexOf(">") + 1;
-        if (prefix[afterIdx] === " " || prefix[afterIdx] === "\t") afterIdx += 1;
-        afterLastQuote = prefix.slice(afterIdx);
-      }
-      const hasList = /\S/.test(afterLastQuote);
-      const width = columnWidth(afterLastQuote);
-      fence = {
-        char,
-        length: run.length,
-        quoteDepth,
-        minIndent: hasList ? width : Math.max(0, width - 3),
-        maxCloseIndent: width + 3,
-      };
-      out.push({ line, inFence: true });
-      continue;
+  /**
+   * Aligns blockquote child tokens against `raw` line-by-line so lazy continuations and blank quote lines never drift.
+   * @param {string} raw
+   * @param {readonly MarkedToken[]} children
+   * @param {number} tokenStart
+   */
+  function walkBlockquote(raw, children, tokenStart) {
+    const bqLines = raw
+      .replace(/\n+$/, "")
+      .split("\n")
+      .map((line) => normalizeQuoteLine(line.replace(/^ {0,3}>/, "")));
+    let offset = 0;
+    for (const child of children) {
+      if (child.type === "space") continue;
+      const needle = child.raw
+        .replace(/\n+$/, "")
+        .split("\n")
+        .map(normalizeQuoteLine);
+      const found = findLineSequence(bqLines, needle, offset);
+      const childOffset = found >= 0 ? found : offset;
+      walkToken(child, tokenStart + childOffset);
+      offset = childOffset + needle.length;
     }
-
-    out.push({ line, inFence: false });
   }
-  return out;
+
+  /**
+   * @param {MarkedToken} token
+   * @param {number} tokenStart
+   */
+  function walkToken(token, tokenStart) {
+    if (token.type === "code") {
+      const trimmed = token.raw.replace(/\n+$/, "");
+      const end = tokenStart + countNewlines(trimmed);
+      for (let i = tokenStart; i <= end && i < inFence.length; i++) inFence[i] = true;
+      return;
+    }
+    if (token.type === "blockquote" && Array.isArray(token.tokens)) {
+      walkBlockquote(token.raw, token.tokens, tokenStart);
+      return;
+    }
+    if (token.type === "list" && Array.isArray(token.items)) {
+      let itemCursor = 0;
+      for (const item of token.items) {
+        const itemRaw = typeof item.raw === "string" ? item.raw : "";
+        const pos = itemRaw.length > 0 ? token.raw.indexOf(itemRaw, itemCursor) : -1;
+        const itemStart = pos >= 0 ? tokenStart + countNewlines(token.raw.slice(0, pos)) : tokenStart;
+        if (pos >= 0) itemCursor = pos + itemRaw.length;
+        if (Array.isArray(item.tokens)) walkTokens(item.tokens, itemStart);
+      }
+    }
+  }
+
+  /**
+   * @param {readonly MarkedToken[]} tokens
+   * @param {number} startLine
+   */
+  function walkTokens(tokens, startLine) {
+    let line = startLine;
+    for (const token of tokens) {
+      walkToken(token, line);
+      line += countNewlines(token.raw);
+    }
+  }
+
+  walkTokens(marked.lexer(normalized), 0);
+  return lines.map((line, index) => ({ line, inFence: inFence[index] ?? false }));
 }
 
 /**

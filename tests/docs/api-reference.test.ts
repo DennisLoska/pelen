@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import { marked, type Token } from "marked";
 import { describe, expect, it } from "vitest";
 import { loadApiModel } from "../../scripts/lib/api-model.mjs";
 import { renderApiReferenceMarkdown } from "../../scripts/lib/api-reference.mjs";
@@ -290,5 +291,127 @@ describe("nested headings in doc prose", () => {
     const markdown = renderPairSymbol({ body: nested });
     expect(markdown).toContain("```md\n    ```\n## Still inside top-level fence\n```");
     expect(markdown).toContain("\n\\## After top-level fence");
+  });
+
+  function collectHeadings(markdown: string): string[] {
+    const found: string[] = [];
+    const walk = (tokens: readonly Token[] | undefined) => {
+      for (const token of tokens ?? []) {
+        if (token.type === "heading") found.push(token.raw);
+        if ("tokens" in token && Array.isArray(token.tokens)) walk(token.tokens);
+        if (token.type === "list") {
+          for (const item of token.items) walk(item.tokens);
+        }
+      }
+    };
+    walk(marked.lexer(markdown));
+    return found;
+  }
+
+  function pairBodySlice(markdown: string): string {
+    const start = markdown.indexOf("### `Pair`");
+    const end = markdown.indexOf("**Members**", start);
+    if (start === -1 || end === -1) throw new Error("missing Pair section");
+    const afterSig = markdown.indexOf("```\n\n", start);
+    return markdown.slice(afterSig + 5, end);
+  }
+
+  it("does not let a 4-space literal fence prematurely close a 1-3 space indented fence (F1)", () => {
+    const tilde = "Intro\n\n ~~~md\n    ~~~\n# literal\n ~~~\n## After";
+    const renderedTilde = renderPairSymbol({ body: tilde });
+    expect(renderedTilde).toContain(" ~~~md\n    ~~~\n# literal\n ~~~\n\\## After");
+    expect(collectHeadings(pairBodySlice(renderedTilde))).toEqual([]);
+
+    const backtick = "Example:\n\n  ```md\n    ```\n  ## still code\n  ```\n## After fence";
+    const renderedBacktick = renderPairSymbol({ body: backtick });
+    expect(renderedBacktick).toContain("  ```md\n    ```\n  ## still code\n  ```\n\\## After fence");
+    expect(collectHeadings(pairBodySlice(renderedBacktick))).toEqual([]);
+  });
+
+  it("does not open a fence from a top-level 4-space indented code block (F2)", () => {
+    const indented = "Example:\n\n    ```ts\n\n ## Real heading";
+    const markdown = renderPairSymbol({ body: indented });
+    expect(markdown).toContain("    ```ts\n\n \\## Real heading");
+    expect(collectHeadings(pairBodySlice(markdown))).toEqual([]);
+  });
+
+  it("closes fences when exiting list continuation lines or list-wrapped blockquotes (F3)", () => {
+    const continuation = "- item\n  ~~~md\n  code\n- ## Next";
+    const renderedContinuation = renderPairSymbol({ body: continuation });
+    expect(renderedContinuation).toContain("- item\n  ~~~md\n  code\n- \\## Next");
+    expect(collectHeadings(pairBodySlice(renderedContinuation))).toEqual([]);
+
+    const listBlockquote = "- > ```ts\n  > const x = 1;\n> ## Outside heading";
+    const renderedListBlockquote = renderPairSymbol({ body: listBlockquote });
+    expect(renderedListBlockquote).toContain("- > ```ts\n  > const x = 1;\n> \\## Outside heading");
+    expect(collectHeadings(pairBodySlice(renderedListBlockquote))).toEqual([]);
+  });
+
+  it("tracks CommonMark fences accurately across loose, empty-first-line, ordered, nested, and lazy containers", () => {
+    const cases: { name: string; body: string; expected: string[] }[] = [
+      {
+        name: "loose list with blank lines before fence",
+        body: "- para 1\n\n  ~~~md\n  # code\n  ~~~\n\n- ## Next",
+        expected: ["  ~~~md\n  # code\n  ~~~", "- \\## Next"],
+      },
+      {
+        name: "empty-first-line list item followed directly by fence",
+        body: "-\n  ~~~md\n  # code\n  ~~~\n- ## Next",
+        expected: ["-\n  ~~~md\n  # code\n  ~~~\n- \\## Next"],
+      },
+      {
+        name: "empty-first-line list item separated by blank line from fence",
+        body: "-\n\n  ~~~md\n  # code\n  ~~~\n- ## Next",
+        expected: ["-\n\n  ~~~md\n  # code\n  ~~~\n- \\## Next"],
+      },
+      {
+        name: "nested lists with continuation-line fence",
+        body: "- outer\n  - inner\n    ~~~md\n    # code\n    ~~~\n  - ## Next inner\n- ## Next outer",
+        expected: ["    ~~~md\n    # code\n    ~~~", "  - \\## Next inner", "- \\## Next outer"],
+      },
+      {
+        name: "blockquote containing list containing fence",
+        body: "> - ```ts\n>   # code\n>   ```\n> - ## Next\n## Outside",
+        expected: ["> - ```ts\n>   # code\n>   ```", "> - \\## Next", "\n\\## Outside"],
+      },
+      {
+        name: "2-digit ordered list fence",
+        body: "10. ~~~md\n    # code\n    ~~~\n11. ## Next",
+        expected: ["10. ~~~md\n    # code\n    ~~~\n11. \\## Next"],
+      },
+      {
+        name: "unclosed fence inside blockquote",
+        body: "> ```ts\n> # code\n## Outside heading",
+        expected: ["> ```ts\n> # code\n\\## Outside heading"],
+      },
+      {
+        name: "blockquote with lazy list continuation, blank quote line, and fence",
+        body: "> - item 1\nlazy line\n>\n>   ```ts\n>   # code\n>   ```\n> - ## After",
+        expected: [">   ```ts\n>   # code\n>   ```", "> - \\## After"],
+      },
+      {
+        name: "nested blockquote lazy continuation before outer fence",
+        body: "> > ```ts\n> > # c1\n> > ```\n> > para\nlazy\n>\n> ```ts\n> # c2\n> ```\n> ## After",
+        expected: ["> > ```ts\n> > # c1\n> > ```", "> ```ts\n> # c2\n> ```", "> \\## After"],
+      },
+      {
+        name: "raw HTML and setext headings inside vs outside fence",
+        body: "```html\n<script>alert(1)</script>\n```\n<script>bad</script>\n> Title\n> ===\n- Title\n  ---",
+        expected: [
+          "```html\n<script>alert(1)</script>\n```",
+          "&lt;script>bad</script>",
+          "> Title\n> \\===",
+          "- Title\n  \\---",
+        ],
+      },
+    ];
+
+    for (const testCase of cases) {
+      const markdown = renderPairSymbol({ body: testCase.body });
+      for (const snippet of testCase.expected) {
+        expect(markdown, testCase.name).toContain(snippet);
+      }
+      expect(collectHeadings(pairBodySlice(markdown)), testCase.name).toEqual([]);
+    }
   });
 });
