@@ -1,0 +1,641 @@
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { gzipSync } from "node:zlib";
+import { afterEach, describe, expect, it } from "vitest";
+
+interface Violation {
+  rule: string;
+  file: string;
+  message: string;
+}
+interface PackedEntry {
+  path: string;
+  data: Buffer;
+}
+interface BundleOptions {
+  canaries?: string[];
+  env?: Record<string, string | undefined>;
+}
+interface GuardrailsModule {
+  KEY_SHAPES: { name: string; pattern: RegExp }[];
+  PACKAGE_FORBIDDEN_PREFIXES: string[];
+  checkTrackedSecrets(trackedFiles: string[]): Violation[];
+  checkEnvExamples(repoRoot: string, files: string[]): Violation[];
+  checkDemoZeroTests(repoRoot: string): Violation[];
+  checkNpmExclusion(repoRoot: string): Violation[];
+  checkSourceSecrets(repoRoot: string, files: string[]): Violation[];
+  checkClientExposure(repoRoot: string, files: string[]): Violation[];
+  checkBundle(bundleDir: string, options?: BundleOptions): Violation[];
+  runStaticGuardrails(repoRoot?: string): {
+    ok: boolean;
+    violations: Violation[];
+    skipped: string[];
+  };
+  runBundleGuardrails(
+    bundleDir: string,
+    options?: BundleOptions,
+  ): { ok: boolean; violations: Violation[] };
+  isForbiddenPackagePath(filePath: string): boolean;
+  readDemoSentinel(repoRoot?: string): string;
+  readTarballEntries(tgz: Buffer): PackedEntry[];
+  scanPackedEntries(entries: PackedEntry[], options: { sentinel: string }): Violation[];
+}
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const scriptPath = join(repoRoot, "scripts/guardrails.mjs");
+const guardrails = (await import(
+  pathToFileURL(scriptPath).href
+)) as GuardrailsModule;
+
+const body = "a1B2".repeat(6);
+const fakeKeys = {
+  anthropic: ["sk", "ant", body].join("-"),
+  openai: ["sk", body].join("-"),
+  google: `AIza${body}`,
+  github: ["ghp", body].join("_"),
+  githubPat: ["github", "pat", body].join("_"),
+  privateKey: ["-----BEGIN", "RSA PRIVATE KEY-----"].join(" "),
+} as const;
+type FakeKeyName = keyof typeof fakeKeys;
+const FIXTURE_SENTINEL = "fixture-demo-sentinel-0001";
+
+const tempDirs: string[] = [];
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function makeTree(files: Record<string, string | Buffer>): string {
+  const root = mkdtempSync(join(tmpdir(), "pelen-guardrails-"));
+  tempDirs.push(root);
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), content);
+  }
+  return root;
+}
+
+const demoPackage = (extra: Record<string, unknown> = {}): string =>
+  JSON.stringify({
+    name: "pelen-demo",
+    private: true,
+    scripts: { dev: "vite", build: "vite build", typecheck: "tsc --noEmit" },
+    dependencies: { hono: "^4.0.0" },
+    ...extra,
+  });
+
+const cleanRepo = (overrides: Record<string, string> = {}): Record<string, string> => ({
+  "package.json": JSON.stringify({
+    name: "@pelen/kit",
+    files: ["dist", "skills", "README.md", "dist/**/*.js"],
+  }),
+  "demo/package.json": demoPackage(),
+  "demo/.env.example": "ANTHROPIC_API_KEY=\nOPENAI_API_KEY=\nDEMO_HOST=127.0.0.1\n",
+  "demo/shared/sentinel.ts": `export const DEMO_SENTINEL = "${FIXTURE_SENTINEL}";\n`,
+  "demo/server/app.ts":
+    'import { DEMO_SENTINEL } from "../shared/sentinel.ts";\nexport const baseline = DEMO_SENTINEL;\n',
+  "demo/src/main.tsx":
+    'import { DEMO_SENTINEL } from "../shared/sentinel.ts";\ndocument.documentElement.dataset.pelenDemo = DEMO_SENTINEL;\n',
+  "demo/vite.config.ts":
+    'import { defineConfig } from "vite";\nexport default defineConfig({ plugins: [] });\n',
+  ...overrides,
+});
+
+function tarball(files: Record<string, string | Buffer>): Buffer {
+  const blocks: Buffer[] = [];
+  for (const [path, content] of Object.entries(files)) {
+    const data = Buffer.isBuffer(content) ? content : Buffer.from(content);
+    const header = Buffer.alloc(512);
+    header.write(`package/${path}`, 0, 100, "utf8");
+    header.write("0000644\0", 100);
+    header.write("0000000\0", 108);
+    header.write("0000000\0", 116);
+    header.write(`${data.length.toString(8).padStart(11, "0")}\0`, 124);
+    header.write("00000000000\0", 136);
+    header.write("        ", 148);
+    header.write("0", 156);
+    header.write("ustar\u000000", 257);
+    let sum = 0;
+    for (const byte of header) sum += byte;
+    header.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148);
+    blocks.push(header, data, Buffer.alloc((512 - (data.length % 512)) % 512));
+  }
+  blocks.push(Buffer.alloc(1024));
+  return gzipSync(Buffer.concat(blocks));
+}
+
+const expectG7 = (violations: Violation[]) => {
+  expect(violations.length).toBeGreaterThan(0);
+  expect(violations.every((entry) => entry.rule === "G7")).toBe(true);
+};
+
+describe("G1 tracked secrets and runtime state", () => {
+  it.each([
+    ".env",
+    "demo/.env",
+    "demo/.env.local",
+    "site/.env.production",
+    "demo/data/pelenloth.db",
+    "demo/app.sqlite",
+    "demo/app.sqlite3",
+    "x/app.db-wal",
+    "x/app.db-shm",
+    "x/app.db-journal",
+    "auth.json",
+    "demo/server/auth.json",
+    "demo/data/.gitkeep",
+    "demo/attachments/a.png",
+    "demo/.verify/shot.png",
+  ])("flags %s", (file) => {
+    expect(guardrails.checkTrackedSecrets([file])).toEqual([
+      expect.objectContaining({ rule: "G1", file }),
+    ]);
+  });
+
+  it("allows example env files and ordinary sources", () => {
+    expect(
+      guardrails.checkTrackedSecrets([
+        ".env.example",
+        "demo/.env.example",
+        "demo/server/db/database.ts",
+        "src/index.ts",
+      ]),
+    ).toEqual([]);
+  });
+});
+
+describe("G2 example env files", () => {
+  it("flags secret-named variables that carry a value and ignores comments, empties and non-secret names", () => {
+    const root = makeTree({
+      "demo/.env.example":
+        "OPENAI_API_KEY=abc\nDEMO_HOST=127.0.0.1\nexport GITHUB_TOKEN='x'\nGIT_AUTHOR_NAME=Pelen\n# SESSION_SECRET=commented\n",
+      "site/env.example": 'SESSION_SECRET=\nOPENCODE_AUTH_FILE=""\n',
+    });
+    const violations = guardrails.checkEnvExamples(root, [
+      "demo/.env.example",
+      "site/env.example",
+      "demo/README.md",
+    ]);
+    expect(violations.map((entry) => entry.file)).toEqual([
+      "demo/.env.example:1",
+      "demo/.env.example:3",
+    ]);
+    expect(violations.every((entry) => entry.rule === "G2")).toBe(true);
+  });
+});
+
+describe("G3 zero tests in demo/", () => {
+  it.each([
+    "demo/tests/a.ts",
+    "demo/src/__tests__/a.tsx",
+    "demo/e2e/flow.ts",
+    "demo/server/usage.test.ts",
+    "demo/src/app.spec.tsx",
+    "demo/vitest.config.ts",
+    "demo/jest.config.js",
+    "demo/playwright.config.ts",
+  ])("flags %s", (file) => {
+    const root = makeTree(cleanRepo({ [file]: "export {};\n" }));
+    expect(guardrails.checkDemoZeroTests(root)).toEqual([
+      expect.objectContaining({ rule: "G3", file }),
+    ]);
+  });
+
+  it.each([
+    { scripts: { test: "vitest run" } },
+    { scripts: { "test:watch": "vitest" } },
+    { devDependencies: { vitest: "^3.0.0" } },
+    { devDependencies: { "@playwright/test": "^1.0.0" } },
+    { devDependencies: { "@solidjs/testing-library": "^0.8.0" } },
+    { dependencies: { "@testing-library/dom": "^10.0.0" } },
+  ])("flags demo/package.json %j", (extra) => {
+    const root = makeTree(cleanRepo({ "demo/package.json": demoPackage(extra) }));
+    expect(guardrails.checkDemoZeroTests(root)).toEqual([
+      expect.objectContaining({ rule: "G3", file: "demo/package.json" }),
+    ]);
+  });
+
+  it("passes a clean demo and ignores node_modules and dist", () => {
+    const root = makeTree(
+      cleanRepo({
+        "demo/node_modules/vitest/x.test.js": "",
+        "demo/dist/a.test.js": "",
+      }),
+    );
+    expect(guardrails.checkDemoZeroTests(root)).toEqual([]);
+  });
+});
+
+describe("G4 npm publish exclusion", () => {
+  const withFiles = (files: unknown): Record<string, string> =>
+    cleanRepo({
+      "package.json": JSON.stringify({ name: "@pelen/kit", files }),
+    });
+
+  it.each([
+    ["demo"],
+    ["demo/dist"],
+    ["./site/"],
+    ["."],
+    ["*"],
+    ["**/*.js"],
+    [".env"],
+  ])("flags files entry %s", (entry) => {
+    const violations = guardrails.checkNpmExclusion(makeTree(withFiles(["dist", entry])));
+    expect(violations).toEqual([expect.objectContaining({ rule: "G4", file: "package.json" })]);
+  });
+
+  it("flags a missing files allowlist", () => {
+    const root = makeTree(cleanRepo({ "package.json": JSON.stringify({ name: "@pelen/kit" }) }));
+    expect(guardrails.checkNpmExclusion(root)).toEqual([
+      expect.objectContaining({ rule: "G4", file: "package.json" }),
+    ]);
+  });
+
+  it.each([
+    { private: false },
+    { publishConfig: { access: "public" } },
+    { bin: { demo: "x.js" } },
+  ])("flags demo/package.json %j", (extra) => {
+    const root = makeTree(cleanRepo({ "demo/package.json": demoPackage(extra) }));
+    expect(guardrails.checkNpmExclusion(root)).toEqual([
+      expect.objectContaining({ rule: "G4", file: "demo/package.json" }),
+    ]);
+  });
+
+  it("flags a missing or malformed sentinel", () => {
+    const missingExport = makeTree(
+      cleanRepo({ "demo/shared/sentinel.ts": "export const OTHER = 1;\n" }),
+    );
+    expect(guardrails.checkNpmExclusion(missingExport)).toEqual([
+      expect.objectContaining({ rule: "G4", file: "demo/shared/sentinel.ts" }),
+    ]);
+
+    const malformed = makeTree(
+      cleanRepo({ "demo/shared/sentinel.ts": 'export const DEMO_SENTINEL = "short";\n' }),
+    );
+    expect(guardrails.checkNpmExclusion(malformed)).toEqual([
+      expect.objectContaining({ rule: "G4", file: "demo/shared/sentinel.ts" }),
+    ]);
+  });
+
+  it("flags unwired entry points", () => {
+    const unwired = makeTree(
+      cleanRepo({
+        "demo/server/app.ts": "export {};\n",
+        "demo/src/main.tsx": "export {};\n",
+      }),
+    );
+    const violations = guardrails.checkNpmExclusion(unwired);
+    expect(violations).toHaveLength(2);
+    expect(violations.map((entry) => entry.file).sort()).toEqual([
+      "demo/server/app.ts",
+      "demo/src/main.tsx",
+    ]);
+    expect(violations.every((entry) => entry.rule === "G4")).toBe(true);
+  });
+
+  it("passes the clean fixture, including scoped dist globs", () => {
+    expect(guardrails.checkNpmExclusion(makeTree(cleanRepo()))).toEqual([]);
+  });
+});
+
+describe("G5 key shapes in demo/ and site/", () => {
+  it("exports all six key shapes", () => {
+    expect(Array.isArray(guardrails.KEY_SHAPES)).toBe(true);
+    expect(guardrails.KEY_SHAPES).toHaveLength(6);
+    for (const shape of guardrails.KEY_SHAPES) {
+      expect(typeof shape.name).toBe("string");
+      expect(shape.name.length).toBeGreaterThan(0);
+      expect(shape.pattern).toBeInstanceOf(RegExp);
+    }
+    for (const key of Object.values(fakeKeys)) {
+      expect(guardrails.KEY_SHAPES.some(({ pattern }) => pattern.test(key))).toBe(true);
+    }
+  });
+
+  it.each(Object.keys(fakeKeys) as FakeKeyName[])(
+    "flags a %s shaped value without echoing it",
+    (name) => {
+      const key = fakeKeys[name];
+      const root = makeTree({ "demo/server/x.ts": `const value = "${key}";\n` });
+      const violations = guardrails.checkSourceSecrets(root, ["demo/server/x.ts"]);
+      expect(violations).toEqual([
+        expect.objectContaining({ rule: "G5", file: "demo/server/x.ts" }),
+      ]);
+      expect(JSON.stringify(violations)).not.toContain(key);
+    },
+  );
+
+  it("flags key shapes under site/ without echoing them", () => {
+    const root = makeTree({ "site/src/x.ts": `const value = "${fakeKeys.google}";\n` });
+    const violations = guardrails.checkSourceSecrets(root, ["site/src/x.ts"]);
+    expect(violations).toEqual([expect.objectContaining({ rule: "G5", file: "site/src/x.ts" })]);
+    expect(JSON.stringify(violations)).not.toContain(fakeKeys.google);
+  });
+
+  it("ignores hyphenated words, redactor regex sources and files outside demo/ and site/", () => {
+    const root = makeTree({
+      "demo/prompts/a.md":
+        "See task-breakdown-prompt-template-v1 and risk-assessment-summary-table.\n",
+      "demo/server/security/redact.ts":
+        "const shapes = [/sk-ant-[A-Za-z0-9_-]{16,}/g, /-----BEGIN [A-Z ]*PRIVATE KEY-----/g];\n",
+      "tests/x.ts": `const value = "${fakeKeys.openai}";\n`,
+    });
+    expect(
+      guardrails.checkSourceSecrets(root, [
+        "demo/prompts/a.md",
+        "demo/server/security/redact.ts",
+        "tests/x.ts",
+      ]),
+    ).toEqual([]);
+  });
+});
+
+describe("G6 client exposure", () => {
+  it.each([
+    ["demo/.env.example", "VITE_OPENAI_API_KEY=\n"],
+    ["site/src/x.ts", "export const token = import.meta.env.VITE_AUTH_TOKEN;\n"],
+    ["site/src/y.ts", "export const secret = import.meta.env.VITE_SESSION_SECRET;\n"],
+    ["demo/src/y.ts", "export const password = import.meta.env.VITE_DB_PASSWORD;\n"],
+    ["demo/vite.config.ts", "export default { define: { __KEY__: '1' } };\n"],
+    ["demo/vite.config.ts", 'export default { envPrefix: "PUBLIC_" };\n'],
+    ["site/vite.config.ts", 'export default { envPrefix: "PUBLIC_" };\n'],
+    [
+      "site/vite.config.ts",
+      'export default { define: { __OPENAI_API_KEY__: JSON.stringify("x") } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { define: { __VALUE__: JSON.stringify(process.env.MY_KEY) } };\n',
+    ],
+  ])("flags %s", (file, content) => {
+    const root = makeTree({ [file]: content });
+    expect(guardrails.checkClientExposure(root, [file])).toEqual([
+      expect.objectContaining({ rule: "G6", file }),
+    ]);
+  });
+
+  it("allows non-secret VITE_ names, defineConfig, and non-secret site define values", () => {
+    const root = makeTree(
+      cleanRepo({
+        "demo/src/x.ts": "export const title = import.meta.env.VITE_PUBLIC_TITLE;\n",
+        "site/src/x.ts": "export const title = import.meta.env.VITE_PUBLIC_TITLE;\n",
+        "site/vite.config.ts": [
+          'import { defineConfig } from "vite";',
+          "export default defineConfig({",
+          "  define: {",
+          '    __PELEN_VERSION__: JSON.stringify("0.3.0"),',
+          '    __PELEN_SITE_URL__: JSON.stringify("https://pelen.dev/"),',
+          "  },",
+          "  plugins: [],",
+          "});",
+          "",
+        ].join("\n"),
+      }),
+    );
+    expect(
+      guardrails.checkClientExposure(root, [
+        "demo/vite.config.ts",
+        "demo/src/x.ts",
+        "site/vite.config.ts",
+        "site/src/x.ts",
+      ]),
+    ).toEqual([]);
+  });
+});
+
+describe("G7 built bundle", () => {
+  const bundle = (content: string): string =>
+    makeTree({ "index.html": "<html></html>", "assets/index.js": content });
+
+  it("passes a clean bundle", () => {
+    const dir = bundle("console.log('task-breakdown-prompt-template-v1');");
+    expect(guardrails.checkBundle(dir, { env: {} })).toEqual([]);
+    expect(guardrails.runBundleGuardrails(dir, { env: {} })).toEqual({
+      ok: true,
+      violations: [],
+    });
+  });
+
+  const dirtyCases: [string, string, BundleOptions][] = [
+    ["a key shape", fakeKeys.anthropic, {}],
+    ["the canary variable name", "PELEN_CANARY_SECRET", {}],
+    ["a pelen-canary marker", ["pelen", "canary", "anything"].join("-"), {}],
+    [
+      "an explicit canary",
+      "custom-canary-value-0001",
+      { canaries: ["custom-canary-value-0001"] },
+    ],
+    [
+      "a secret-named env value",
+      "local-secret-value-123",
+      { env: { OPENAI_API_KEY: "local-secret-value-123" } },
+    ],
+    ["node:sqlite", 'import("node:sqlite")', {}],
+    ["bun:sqlite", 'import("bun:sqlite")', {}],
+  ];
+
+  it.each(dirtyCases)("flags %s", (_label, content, options) => {
+    const violations = guardrails.checkBundle(bundle(`const leaked = "${content}";`), {
+      env: {},
+      ...options,
+    });
+    expectG7(violations);
+  });
+
+  it("scans HTML, JS, and CSS bundle assets", () => {
+    const html = makeTree({
+      "index.html": `<script>const leaked = "${fakeKeys.google}";</script>`,
+    });
+    const htmlViolations = guardrails.checkBundle(html, { env: {} });
+    expectG7(htmlViolations);
+    expect(htmlViolations.some((entry) => entry.file.endsWith("/index.html"))).toBe(true);
+
+    const css = makeTree({
+      "assets/index.css": `.x::after { content: "${["pelen", "canary", "css"].join("-")}"; }`,
+    });
+    const cssViolations = guardrails.checkBundle(css, { env: {} });
+    expectG7(cssViolations);
+    expect(cssViolations.some((entry) => entry.file.endsWith("/assets/index.css"))).toBe(true);
+
+    const js = makeTree({ "assets/index.js": 'const db = "bun:sqlite";' });
+    expectG7(guardrails.checkBundle(js, { env: {} }));
+  });
+
+  it("ignores short or non-secret-named env values", () => {
+    const dir = bundle('const text = "short-value and Pelenloth Dev";');
+    expect(
+      guardrails.checkBundle(dir, {
+        env: {
+          API_KEY: "short-value",
+          GIT_AUTHOR_NAME: "Pelenloth Dev",
+          HOME_TITLE: "short-value and Pelenloth Dev",
+        },
+      }),
+    ).toEqual([]);
+  });
+
+  it("allows sqlite specifier prose in docs while still flagging keys and canaries", () => {
+    const cleanDocs = makeTree({
+      "llms-full.txt": "Connect with node:sqlite or bun:sqlite when running locally.\n",
+      "guide.md": "Use node:sqlite (or bun:sqlite) behind the adapter.\n",
+    });
+    expect(guardrails.checkBundle(cleanDocs, { env: {} })).toEqual([]);
+
+    const dirtyDocs = makeTree({
+      "guide.md": `Leaked ${fakeKeys.openai}`,
+      "llms-full.txt": `Marker ${["pelen", "canary", "docs"].join("-")}`,
+    });
+    const violations = guardrails.checkBundle(dirtyDocs, { env: {} });
+    expect(violations).toHaveLength(2);
+    expect(violations.every((entry) => entry.rule === "G7")).toBe(true);
+    expect(
+      violations.map((entry) => entry.file.split("/").pop()).sort(),
+    ).toEqual(["guide.md", "llms-full.txt"]);
+    expect(JSON.stringify(violations)).not.toContain(fakeKeys.openai);
+  });
+
+  it("fails on a missing or empty bundle directory", () => {
+    const empty = makeTree({});
+    const emptyResult = guardrails.runBundleGuardrails(empty, { env: {} });
+    expect(emptyResult.ok).toBe(false);
+    expect(emptyResult.violations).toEqual([expect.objectContaining({ rule: "G7" })]);
+
+    const missingResult = guardrails.runBundleGuardrails(join(empty, "missing"), { env: {} });
+    expect(missingResult.ok).toBe(false);
+    expect(missingResult.violations).toEqual([expect.objectContaining({ rule: "G7" })]);
+  });
+});
+
+describe("runStaticGuardrails on fixtures", () => {
+  it("passes a clean checkout-less tree and reports G1 as skipped", () => {
+    const result = guardrails.runStaticGuardrails(makeTree(cleanRepo()));
+    expect(result.violations).toEqual([]);
+    expect(result.ok).toBe(true);
+    expect(result.skipped).toEqual(["G1"]);
+  });
+
+  it("aggregates violations across rules", () => {
+    const root = makeTree(
+      cleanRepo({
+        "demo/server/usage.test.ts": "",
+        "demo/server/x.ts": `const value = "${fakeKeys.google}";\n`,
+      }),
+    );
+    const result = guardrails.runStaticGuardrails(root);
+    expect(result.ok).toBe(false);
+    const rules = result.violations.map((entry) => entry.rule);
+    expect(rules).toEqual(expect.arrayContaining(["G3", "G5"]));
+  });
+});
+
+describe("CLI", () => {
+  const run = (args: string[]) =>
+    spawnSync("node", [scriptPath, ...args], { encoding: "utf8" });
+
+  it("exits 0 for a clean bundle and 1 for a leaking one without echoing the secret", () => {
+    const clean = makeTree({ "index.js": "export {};" });
+    const dirty = makeTree({ "index.js": `const leaked = "${fakeKeys.openai}";` });
+    expect(run(["--require-bundle", "--bundle", clean]).status).toBe(0);
+    const failed = run(["--require-bundle", "--bundle", dirty]);
+    expect(failed.status).toBe(1);
+    expect(failed.stderr).toContain("G7");
+    expect(failed.stdout + failed.stderr).not.toContain(fakeKeys.openai);
+  });
+
+  it("exits 2 on usage errors", () => {
+    expect(run(["--require-bundle"]).status).toBe(2);
+    expect(run(["--nope"]).status).toBe(2);
+  });
+});
+
+describe("V1 forbidden package paths", () => {
+  it.each([
+    "demo/package.json",
+    "demo/server/app.ts",
+    "site/index.html",
+    "src/index.ts",
+    "tests/a.test.ts",
+    "dist/data/app.db",
+    "dist/x.sqlite",
+    "dist/x.sqlite3",
+    "dist/x.db-wal",
+    "dist/x.db-shm",
+    "dist/x.db-journal",
+    ".env",
+    "dist/.env.local",
+    "dist/auth.json",
+    "pelen-kit-1.0.0.tgz",
+    "dist/a.test.js",
+    "dist\\a.spec.mjs",
+  ])("forbids %s", (file) => {
+    expect(guardrails.isForbiddenPackagePath(file)).toBe(true);
+  });
+
+  it.each([
+    "dist/index.js",
+    "dist/demo/index.js",
+    "README.md",
+    "package.json",
+    "skills/pelen/SKILL.md",
+  ])("allows %s", (file) => {
+    expect(guardrails.isForbiddenPackagePath(file)).toBe(false);
+  });
+
+  it("lists demo/ and site/ as forbidden prefixes", () => {
+    expect(guardrails.PACKAGE_FORBIDDEN_PREFIXES).toEqual(
+      expect.arrayContaining(["demo/", "site/", "src/", "tests/"]),
+    );
+  });
+});
+
+describe("V2 tarball content scan", () => {
+  it("reads entries and strips the package/ prefix", () => {
+    const entries = guardrails.readTarballEntries(
+      tarball({ "dist/index.js": "export {};", "README.md": "# kit" }),
+    );
+    expect(entries.map((entry) => entry.path)).toEqual(["dist/index.js", "README.md"]);
+    expect(entries[0]?.data.toString("utf8")).toBe("export {};");
+  });
+
+  it("flags the Demo Sentinel and key shapes, and skips binary entries", () => {
+    const entries = guardrails.readTarballEntries(
+      tarball({
+        "dist/index.js": `export const leaked = "${FIXTURE_SENTINEL}";`,
+        "README.md": `token ${fakeKeys.github}`,
+        "dist/logo.bin": Buffer.concat([
+          Buffer.from([0, 1, 2]),
+          Buffer.from(FIXTURE_SENTINEL),
+        ]),
+        "dist/clean.js": "export const ok = true;",
+      }),
+    );
+    const violations = guardrails.scanPackedEntries(entries, { sentinel: FIXTURE_SENTINEL });
+    expect(violations.map((entry) => `${entry.rule} ${entry.file}`)).toEqual([
+      "V2 dist/index.js",
+      "V2 README.md",
+    ]);
+    expect(JSON.stringify(violations)).not.toContain(fakeKeys.github);
+    expect(JSON.stringify(violations)).not.toContain(FIXTURE_SENTINEL);
+  });
+
+  it("reads the real Demo Sentinel and rejects a malformed fixture", () => {
+    expect(guardrails.readDemoSentinel(repoRoot)).toMatch(/^pelen-demo-sentinel-[0-9a-f]{12}$/);
+    const malformed = makeTree({
+      "demo/shared/sentinel.ts": 'export const DEMO_SENTINEL = "short";\n',
+    });
+    expect(() => guardrails.readDemoSentinel(malformed)).toThrow();
+  });
+
+  it("finds verify-package wired to the shared helpers without duplicates", () => {
+    const verifyPackage = readFileSync(join(repoRoot, "scripts/verify-package.mjs"), "utf8");
+    expect(verifyPackage).toMatch(/from\s+["']\.\/guardrails\.mjs["']/);
+    expect(verifyPackage).toContain("isForbiddenPackagePath");
+    expect(verifyPackage).toContain("scanPackedEntries");
+    expect(verifyPackage).not.toContain("function isForbiddenPath(");
+    expect(verifyPackage).not.toContain("const FORBIDDEN_PREFIXES");
+  });
+});

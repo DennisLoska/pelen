@@ -14,3 +14,13 @@ site/generated/
 demo/.env
 demo/node_modules/
 demo/dist/
+
+# Pelenloth runtime state and Verification Evidence
+demo/.env.*
+!demo/.env.example
+demo/data/
+demo/*.db*
+demo/**/*.sqlite*
+demo/attachments/
+demo/.verify/
+demo/bun.lock*

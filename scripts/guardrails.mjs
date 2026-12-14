@@ -1,0 +1,401 @@
+#!/usr/bin/env node
+import { execFileSync } from "node:child_process";
+import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
+
+const scriptPath = fileURLToPath(import.meta.url);
+const defaultRepoRoot = resolve(dirname(scriptPath), "..");
+
+// Avoid matching the "sk-" inside words such as "task-breakdown".
+export const KEY_SHAPES = [
+  { name: "anthropic", pattern: /(?<![A-Za-z0-9_-])sk-ant-[A-Za-z0-9_-]{16,}/ },
+  { name: "openai", pattern: /(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{16,}/ },
+  { name: "google", pattern: /(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{20,}/ },
+  { name: "github", pattern: /(?<![A-Za-z0-9_-])ghp_[A-Za-z0-9]{20,}/ },
+  { name: "githubPat", pattern: /(?<![A-Za-z0-9_-])github_pat_[A-Za-z0-9_]{20,}/ },
+  { name: "privateKey", pattern: /(?<![A-Za-z0-9_-])-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
+];
+
+export const PACKAGE_FORBIDDEN_PREFIXES = [
+  "demo/", "site/", "src/", "tests/", "docs/", "scripts/", "templates/", "coverage/", ".github/", ".git/",
+];
+
+const SECRET_NAME = /(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH(?!OR))/i;
+const DATABASE = /(?:\.db|\.sqlite3?|-wal|-shm|-journal)$/i;
+const TEST_FILE = /\.(?:test|spec)\.[^/]+$/;
+const DEMO_STATE = /^demo\/(?:data|attachments|\.verify)\//;
+const SENTINEL_PATH = "demo/shared/sentinel.ts";
+const SENTINEL_FORMAT = /^pelen-demo-sentinel-[0-9a-f]{12}$/;
+const toPosix = (file) => file.replaceAll("\\", "/");
+const keyShape = (text) => KEY_SHAPES.find(({ pattern }) => pattern.test(text));
+
+function violation(rule, file, message) {
+  return { rule, file: keyShape(file) ? "[redacted path]" : file, message };
+}
+
+function* walk(root, ignore = new Set(), directory = "") {
+  for (const entry of readdirSync(join(root, directory), { withFileTypes: true })) {
+    const file = directory ? directory + "/" + entry.name : entry.name;
+    if (entry.isDirectory()) {
+      if (!ignore.has(entry.name)) yield* walk(root, ignore, file);
+    } else if (entry.isFile()) {
+      yield file;
+    }
+  }
+}
+
+function readText(path) {
+  // A tracked path may have been deleted locally or may point outside the checkout.
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return null;
+  const bytes = readFileSync(path);
+  return bytes.includes(0) ? null : bytes.toString("utf8");
+}
+
+function readManifest(path) {
+  const text = readText(path);
+  try {
+    const pkg = JSON.parse(text);
+    return pkg && typeof pkg === "object" && !Array.isArray(pkg) ? pkg : null;
+  } catch {
+    return null;
+  }
+}
+
+export function listRepoFiles(repoRoot) {
+  if (!existsSync(join(repoRoot, ".git"))) {
+    const ignore = new Set([".git", "node_modules", "dist", "coverage", "generated"]);
+    return { tracked: null, candidates: [...walk(repoRoot, ignore)] };
+  }
+
+  // Include new, unignored files in local source checks, but apply G1 only to the index.
+  function gitFiles(...args) {
+    return execFileSync("git", ["ls-files", "-z", ...args], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      maxBuffer: 64 * 1024 * 1024,
+    }).split("\0").filter(Boolean);
+  }
+  const tracked = gitFiles();
+  return { tracked, candidates: [...tracked, ...gitFiles("--others", "--exclude-standard")] };
+}
+
+function sensitivePath(file, allowExample) {
+  return DATABASE.test(file) || file.split("/").some((part) =>
+    part === "auth.json" || (/^\.env(?:\.|$)/.test(part) && !(allowExample && part === ".env.example")),
+  );
+}
+
+export function checkTrackedSecrets(trackedFiles) {
+  return trackedFiles.map(toPosix)
+    .filter((file) => sensitivePath(file, true) || DEMO_STATE.test(file))
+    .map((file) => violation("G1", file, "Do not track credentials, databases or demo runtime state."));
+}
+
+export function checkEnvExamples(repoRoot, files) {
+  const violations = [];
+  for (const file of files.map(toPosix)) {
+    if (!/(?:^|\/|\.)env\.example$/.test(file)) continue;
+    const text = readText(join(repoRoot, file));
+    if (text === null) continue;
+    text.split(/\r?\n/).forEach((line, index) => {
+      const match = /^\s*(?:export\s+)?([A-Za-z_]\w*)\s*=(.*)$/.exec(line);
+      if (!match || !SECRET_NAME.test(match[1])) return;
+      const value = match[2].trim();
+      if (!/^(?:''|"")?\s*(?:#.*)?$/.test(value)) {
+        violations.push(violation("G2", file + ":" + (index + 1), "Leave credential values empty."));
+      }
+    });
+  }
+  return violations;
+}
+
+const TEST_DEPENDENCY =
+  /^(?:vitest|vitest-axe|jest|mocha|ava|playwright|cypress|jsdom|happy-dom|@solidjs\/testing-library)$|^@(?:playwright|testing-library|vitest|jest)\//;
+
+export function checkDemoZeroTests(repoRoot) {
+  const violations = [];
+  const root = join(repoRoot, "demo");
+  const ignored = new Set(["node_modules", "dist", "data", ".verify", "attachments"]);
+  if (existsSync(root)) {
+    for (const file of walk(root, ignored)) {
+      if (TEST_FILE.test(file) || /(?:^|\/)(?:tests|__tests__|e2e)\//.test(file) ||
+          /(?:^|\/)(?:vitest|jest|playwright)\.config\.[^/]+$/.test(file)) {
+        violations.push(violation("G3", "demo/" + file, "Keep tests and test runner configs outside demo/."));
+      }
+    }
+  }
+  const pkg = readManifest(join(root, "package.json"));
+  if (pkg) {
+    const fields = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
+    const testScript = Object.keys(pkg.scripts ?? {}).some((name) => /^(?:pre|post)?test/.test(name));
+    const testDep = fields.some((field) => Object.keys(pkg[field] ?? {}).some((name) => TEST_DEPENDENCY.test(name)));
+    if (testScript || testDep) {
+      violations.push(violation("G3", "demo/package.json", "Remove test scripts and testing dependencies."));
+    }
+  }
+  return violations;
+}
+
+function unsafePublishEntry(entry) {
+  if (typeof entry !== "string") return true;
+  if (entry.startsWith("!")) return false;
+  const parts = toPosix(entry).replace(/^(?:\.\/)+/, "").split("/");
+  const [first] = parts;
+  return !first || first === "demo" || first === "site" || first.startsWith(".") ||
+    /[*?[{(]/.test(first) || parts.includes("..");
+}
+
+function sentinelLiteral(repoRoot) {
+  const text = readText(join(repoRoot, SENTINEL_PATH)) ?? "";
+  return /^\s*export\s+const\s+DEMO_SENTINEL\s*=\s*(["'])([\w-]{16,})\1\s*;?\s*$/m.exec(text)?.[2];
+}
+
+export function readDemoSentinel(repoRoot = defaultRepoRoot) {
+  const value = sentinelLiteral(repoRoot);
+  if (!SENTINEL_FORMAT.test(value)) throw new Error("Missing or malformed Demo Sentinel in " + SENTINEL_PATH);
+  return value;
+}
+
+export function checkNpmExclusion(repoRoot) {
+  const violations = [];
+  const pkg = readManifest(join(repoRoot, "package.json"));
+  if (!Array.isArray(pkg?.files) || pkg.files.some(unsafePublishEntry)) {
+    violations.push(violation("G4", "package.json", "Use a scoped files allowlist excluding demo/, site/ and dotfiles."));
+  }
+  const demo = readManifest(join(repoRoot, "demo/package.json"));
+  if (demo?.private !== true || "publishConfig" in demo || "bin" in demo) {
+    violations.push(violation("G4", "demo/package.json", "Keep demo private without publishConfig or bin."));
+  }
+
+  // Static checks accept namespaced markers. The release scanner requires the exact Pelen format.
+  const marker = sentinelLiteral(repoRoot);
+  if (!marker || !/^[\w-]+-demo-sentinel-[0-9a-f]+$/.test(marker) ||
+      (marker.startsWith("pelen-") && !SENTINEL_FORMAT.test(marker))) {
+    violations.push(violation("G4", SENTINEL_PATH, "Export a valid Demo Sentinel literal."));
+  }
+  const sentinelImport = /\bimport\s*\{[^}]*\bDEMO_SENTINEL\b[^}]*\}\s*from\s*["'][^"']*\/sentinel(?:\.[jt]s)?["']/;
+  for (const file of ["demo/server/app.ts", "demo/src/main.tsx"]) {
+    const source = readText(join(repoRoot, file)) ?? "";
+    if (!sentinelImport.test(source) || !/\bDEMO_SENTINEL\b/.test(source.replace(sentinelImport, ""))) {
+      violations.push(violation("G4", file, "Import and use DEMO_SENTINEL in this entry point."));
+    }
+  }
+  return violations;
+}
+
+function* clientSources(repoRoot, files) {
+  for (const file of files.map(toPosix)) {
+    if (!/^(?:demo|site)\//.test(file) || /\/(?:node_modules|dist|generated)\//.test(file)) continue;
+    if (DEMO_STATE.test(file) || sensitivePath(file, true)) continue;
+    const text = readText(join(repoRoot, file));
+    if (text !== null) yield { file, text };
+  }
+}
+
+// Skip regex literals in expression position, without exempting other values on the same line.
+const REGEX_LITERAL = /(^|[=(:,[!]|=>|\breturn)\s*\/(?![/*])(?:\\.|[^/\\\r\n])+\/[dgimsuvy]*/gm;
+
+export function checkSourceSecrets(repoRoot, files) {
+  const violations = [];
+  for (const { file, text } of clientSources(repoRoot, files)) {
+    const source = /\.[cm]?[jt]sx?$/.test(file) ? text.replace(REGEX_LITERAL, "$1") : text;
+    const shape = keyShape(source);
+    if (shape) violations.push(violation("G5", file, "Possible credential of type " + shape.name + "."));
+  }
+  return violations;
+}
+
+// Walk balanced object literals so nested values cannot hide later define entries.
+function unsafeSiteDefine(source) {
+  for (const match of source.matchAll(/\bdefine\s*:\s*\{/g)) {
+    const start = match.index + match[0].length;
+    const tokens = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60(?:\\.|[^\x60\\])*\x60|\/\/[^\n]*|\/\*[\s\S]*?\*\/|[{}]/g;
+    tokens.lastIndex = start;
+    let depth = 1;
+    let token;
+    while ((token = tokens.exec(source))) {
+      if (token[0] === "{") depth++;
+      if (token[0] === "}" && --depth === 0) break;
+    }
+    const block = source.slice(start, token?.index);
+    const keys = block.matchAll(/(?:^|[,{])\s*["']?([\w.-]+)["']?\s*:/g);
+    const reads = block.matchAll(/\bprocess\s*\.\s*env\s*(?:\.\s*|\[\s*["'])(\w+)/g);
+    if ([...keys, ...reads].some(([, name]) => SECRET_NAME.test(name))) return true;
+  }
+  return false;
+}
+
+export function checkClientExposure(repoRoot, files) {
+  const violations = [];
+  for (const { file, text } of clientSources(repoRoot, files)) {
+    if (/VITE_[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)/.test(text)) {
+      violations.push(violation("G6", file, "Do not expose secret variables through VITE_."));
+    }
+    if (!/^(?:demo|site)\/vite\.config\.[cm]?[jt]s$/.test(file)) continue;
+    if (/\benvPrefix\s*:/.test(text)) {
+      violations.push(violation("G6", file, "Do not override Vite envPrefix."));
+    }
+    if (file.startsWith("demo/") ? /\bdefine\s*:/.test(text) : unsafeSiteDefine(text)) {
+      violations.push(violation("G6", file, "Unsafe Vite define configuration."));
+    }
+  }
+  return violations;
+}
+
+export function checkBundle(bundleDir, { canaries = [], env = process.env } = {}) {
+  const secrets = [
+    "PELEN_CANARY_SECRET", "pelen-canary-", ...canaries.filter(Boolean),
+    ...Object.entries(env)
+      .filter(([name, value]) => SECRET_NAME.test(name) && typeof value === "string" && value.length >= 12)
+      .map(([, value]) => value),
+  ];
+  const leaked = (text) => secrets.some((value) => text.includes(value));
+  const safePath = (file) => leaked(file) ? "[redacted path]" : toPosix(file);
+  const violations = [];
+  let found = false;
+  if (lstatSync(bundleDir, { throwIfNoEntry: false })?.isDirectory()) {
+    for (const relative of walk(bundleDir)) {
+      found = true;
+      const path = join(bundleDir, relative);
+      const text = readFileSync(path, "utf8");
+      const file = safePath(path);
+      if (keyShape(text) || leaked(text)) {
+        violations.push(violation("G7", file, "Possible credential or canary in browser output."));
+      }
+      if (!/\.(?:md|txt)$/i.test(relative) && /(?:node|bun):sqlite/.test(text)) {
+        violations.push(violation("G7", file, "Server-only SQLite module in browser output."));
+      }
+    }
+  }
+  if (!found) violations.push(violation("G7", safePath(bundleDir), "Bundle directory is missing or empty."));
+  return violations;
+}
+
+export function runBundleGuardrails(bundleDir, options) {
+  const violations = checkBundle(bundleDir, options);
+  return { ok: violations.length === 0, violations };
+}
+
+export function runStaticGuardrails(repoRoot = defaultRepoRoot) {
+  const { tracked, candidates } = listRepoFiles(repoRoot);
+  const violations = [
+    ...checkTrackedSecrets(tracked ?? []),
+    ...checkEnvExamples(repoRoot, candidates),
+    ...checkDemoZeroTests(repoRoot),
+    ...checkNpmExclusion(repoRoot),
+    ...checkSourceSecrets(repoRoot, candidates),
+    ...checkClientExposure(repoRoot, candidates),
+  ];
+  return { ok: violations.length === 0, violations, skipped: tracked === null ? ["G1"] : [] };
+}
+
+export function isForbiddenPackagePath(filePath) {
+  const file = toPosix(filePath).replace(/^(?:\.\/)+/, "");
+  return PACKAGE_FORBIDDEN_PREFIXES.some((prefix) => file.startsWith(prefix)) ||
+    sensitivePath(file, false) || file.endsWith(".tgz") || TEST_FILE.test(file);
+}
+
+function tarString(bytes) {
+  const end = bytes.indexOf(0);
+  return bytes.toString("utf8", 0, end === -1 ? bytes.length : end);
+}
+
+// PAX record lengths count bytes (including the length and newline), not UTF-16 characters.
+function paxPath(data) {
+  let path;
+  for (let offset = 0; offset < data.length;) {
+    const space = data.indexOf(32, offset);
+    const length = Number(data.toString("ascii", offset, space));
+    const end = offset + length;
+    if (space < 0 || !Number.isSafeInteger(length) || end <= space + 1 || end > data.length || data[end - 1] !== 10) {
+      throw new Error("Invalid PAX record in package tarball.");
+    }
+    const field = data.toString("utf8", space + 1, end - 1);
+    if (field.startsWith("path=")) path = field.slice(5);
+    offset = end;
+  }
+  return path;
+}
+
+export function readTarballEntries(tgz) {
+  const tar = gunzipSync(tgz);
+  const entries = [];
+  let longPath;
+  for (let offset = 0; offset + 512 <= tar.length;) {
+    const header = tar.subarray(offset, offset + 512);
+    if (header.every((byte) => byte === 0)) return entries;
+    const octal = tarString(header.subarray(124, 136)).trim();
+    if (!/^[0-7]+$/.test(octal)) throw new Error("Invalid package tar entry size.");
+    const size = Number.parseInt(octal, 8);
+    const start = offset + 512;
+    offset = start + Math.ceil(size / 512) * 512;
+    if (offset > tar.length) throw new Error("Truncated package tar entry.");
+    const data = tar.subarray(start, start + size);
+    const type = header.toString("ascii", 156, 157);
+    if (type === "x") {
+      longPath = paxPath(data) ?? longPath;
+    } else if (type === "L") {
+      longPath = tarString(data);
+    } else {
+      if (type === "0" || type === "\0") {
+        const name = tarString(header.subarray(0, 100));
+        const prefix = tarString(header.subarray(345, 500));
+        const path = longPath ?? (prefix ? prefix + "/" + name : name);
+        entries.push({ path: path.replace(/^(?:\.\/)?package\//, ""), data });
+      }
+      longPath = undefined;
+    }
+  }
+  throw new Error("Package tarball is missing its end marker.");
+}
+
+export function scanPackedEntries(entries, { sentinel }) {
+  const violations = [];
+  for (const { path, data } of entries) {
+    if (data.includes(0)) continue;
+    const text = data.toString("utf8");
+    const file = path.includes(sentinel) ? "[redacted path]" : path;
+    if (text.includes(sentinel)) violations.push(violation("V2", file, "Demo Sentinel in package content."));
+    const shape = keyShape(text);
+    if (shape) violations.push(violation("V2", file, "Possible credential of type " + shape.name + "."));
+  }
+  return violations;
+}
+
+function main(args) {
+  let bundle;
+  const canaries = [];
+  for (let index = 0; index < args.length; index++) {
+    const flag = args[index];
+    if (flag === "--require-bundle") continue;
+    if (flag !== "--bundle" && flag !== "--canary") return 2;
+    const value = args[++index];
+    if (!value || value.startsWith("--")) return 2;
+    if (flag === "--canary") canaries.push(value);
+    else if (bundle) return 2;
+    else bundle = value;
+  }
+  if (args.length && !bundle) return 2;
+
+  const result = bundle ? runBundleGuardrails(bundle, { canaries }) : runStaticGuardrails();
+  for (const rule of result.skipped ?? []) console.log(rule + " skipped outside a Git checkout.");
+  for (const { rule, file, message } of result.violations) console.error(rule + " " + file + ": " + message);
+  if (result.ok) console.log("Guardrails passed.");
+  return result.ok ? 0 : 1;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === scriptPath) {
+  try {
+    process.exitCode = main(process.argv.slice(2));
+    if (process.exitCode === 2) {
+      console.error("Usage: node scripts/guardrails.mjs [--require-bundle --bundle <dir> [--canary <value>]...]");
+    }
+  } catch {
+    // Filesystem errors can include sensitive paths. Never forward raw exception text.
+    console.error("Guardrails could not read the repository or bundle.");
+    process.exitCode = 1;
+  }
+}
