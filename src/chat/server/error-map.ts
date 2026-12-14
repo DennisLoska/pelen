@@ -53,15 +53,29 @@ const AI_CODE_MAP: Readonly<Record<ErrorCode, ChatErrorCode>> = {
 
 const MAX_MESSAGE_CHARS = 500;
 const CHAT_ERROR_CODE_SET: ReadonlySet<string> = new Set(CHAT_ERROR_CODES);
+const UNSUPPORTED_CAPABILITY_MESSAGE =
+  "The selected model cannot process this attachment format. Choose a compatible model or start a message without it.";
 
 function safe(code: ChatErrorCode): SafeChatError {
   return { code, message: SAFE_CHAT_ERROR_MESSAGES[code], retryable: RETRYABLE[code] };
+}
+
+function unsupportedCapabilityError(): SafeChatError {
+  return {
+    code: "bad_request",
+    message: UNSUPPORTED_CAPABILITY_MESSAGE,
+    retryable: false,
+  };
 }
 
 function isRateLimitAttempt(attempt: AttemptFailure): boolean {
   return attempt.outcome === "failed"
     ? attempt.code === "rate_limited"
     : attempt.reason === "cooldown";
+}
+
+function isUnsupportedCapabilityAttempt(attempt: AttemptFailure): boolean {
+  return attempt.outcome === "failed" && attempt.code === "unsupported_capability";
 }
 
 function hasName(err: unknown, name: string): boolean {
@@ -73,11 +87,14 @@ function hasName(err: unknown, name: string): boolean {
  *
  * Only error classes, codes and HTTP statuses are inspected; `message` and `cause` are never read
  * into the output. A {@link RoutesExhaustedError} whose every attempt was rate-limited or on
- * Cooldown maps to `"rate_limited"`; provider auth failures map to `"unavailable"` so end users
- * are never told they are unauthorized; unknown values map to `"internal"`.
+ * Cooldown maps to `"rate_limited"`; a direct `"unsupported_capability"` failure or a
+ * {@link RoutesExhaustedError} whose every attempt failed with `"unsupported_capability"` maps to
+ * a non-retryable `"bad_request"` with a fixed attachment-format message; provider auth failures
+ * map to `"unavailable"` so end users are never told they are unauthorized; unknown values map to
+ * `"internal"`.
  *
  * @param err - Any thrown or rejected value.
- * @returns A {@link SafeChatError} with a message from {@link SAFE_CHAT_ERROR_MESSAGES}.
+ * @returns A {@link SafeChatError} with a fixed client-safe message.
  * @example
  * ```ts
  * import { toChatError } from "@pelen/kit/chat/server";
@@ -96,6 +113,9 @@ function hasName(err: unknown, name: string): boolean {
 export function toChatError(err: unknown): SafeChatError {
   if (err instanceof RoutesExhaustedError) {
     const attempts = err.attempts;
+    if (attempts.length > 0 && attempts.every(isUnsupportedCapabilityAttempt)) {
+      return unsupportedCapabilityError();
+    }
     return attempts.length > 0 && attempts.every(isRateLimitAttempt)
       ? safe("rate_limited")
       : safe("unavailable");
@@ -103,6 +123,9 @@ export function toChatError(err: unknown): SafeChatError {
   if (err instanceof PelenError) {
     if (err.status === 401 || err.status === 403) {
       return safe("unavailable");
+    }
+    if (err.code === "unsupported_capability") {
+      return unsupportedCapabilityError();
     }
     return safe(AI_CODE_MAP[err.code] ?? "internal");
   }
