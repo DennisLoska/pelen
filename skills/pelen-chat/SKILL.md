@@ -97,7 +97,7 @@ const store: ChatSessionStore<Principal> = memorySessionStore({ principal: (c) =
 export const aiSettings = createAiSettingsService<Principal>({ router, getOverride: (c) => loadOverride(c.userId), setOverride: (c, n) => saveOverride(c.userId, n), ladderStore: memoryLadderStore<Principal>() });
 export const usage = createUsageService<Principal>({ router, resolveQuery: (c, q) => ({ ...q, tags: { user: c.userId } }) });
 const tool: ChatTool<Principal> = { name: "lookup_status", parameters: { type: "object", properties: {} }, execute: async () => ({ ok: true }) };
-const engine = createChatEngine<Principal>({ router, store, tools: [tool], maxToolSteps: 6, resolveRouting: aiSettings.ladder!.resolveRouting });
+const engine = createChatEngine<Principal>({ router, store, tools: [tool], maxToolSteps: 6, resolveRouting: aiSettings.ladder!.resolveRouting, usageAttribution: (c, { sessionId }) => ({ scope: "chat", sessionId, tags: { user: c.userId } }) });
 const auth = async (req: Request): Promise<Principal | null> => { const u = await verifySession(req); return u ? { userId: u.id } : null; };
 
 export const handleChat = createChatHandler({ engine, authorize: auth });

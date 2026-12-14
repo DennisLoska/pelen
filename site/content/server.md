@@ -100,8 +100,14 @@ export const tenantUsageServer = createPelenServer<TenantPrincipal>({
   }),
 });
 
-// Service mode: reuse a pre-built UsageService (for example shared with tRPC).
-const usageService = createUsageService<TenantPrincipal>({ router });
+// Service mode: reuse a pre-built, tenant-scoped UsageService (for example shared with tRPC).
+const usageService = createUsageService<TenantPrincipal>({
+  router,
+  resolveQuery: (ctx, query) => ({
+    ...query,
+    tags: { tenant: ctx.tenantId },
+  }),
+});
 export const sharedUsageServer = createPelenServer<TenantPrincipal>({
   authorize: verifyTenant,
   usage: usageFeature<TenantPrincipal>({ service: usageService }),
