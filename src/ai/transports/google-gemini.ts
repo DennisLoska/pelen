@@ -117,8 +117,11 @@ function normalizeListedModelId(value: unknown): string | undefined {
   if (raw === undefined) {
     return undefined;
   }
-  const stripped = stripModelsPrefix(raw).trim();
-  return stripped.length > 0 ? stripped : undefined;
+  try {
+    return normalizeGeminiModelId(raw);
+  } catch {
+    return undefined;
+  }
 }
 
 function isRedirectResponse(response: Response): boolean {
@@ -368,6 +371,20 @@ export class GoogleGeminiTransport implements Transport {
     let started = false;
     let sseStarted = false;
 
+    function* emit(event: StreamEvent): Generator<StreamEvent> {
+      if (!started) {
+        if (signal.aborted) {
+          throw new PelenError("aborted", { route: routeCopy });
+        }
+        started = true;
+        yield { type: "start", route: routeCopy };
+      }
+      if (signal.aborted) {
+        throw new PelenError("aborted", { route: routeCopy });
+      }
+      yield event;
+    }
+
     try {
       if (signal.aborted) {
         throw new PelenError("aborted", { route: routeCopy });
@@ -405,6 +422,7 @@ export class GoogleGeminiTransport implements Transport {
           throw classifyGeminiFailure({
             ...(httpStatus !== undefined ? { status: httpStatus } : {}),
             payload,
+            retryAfterHeader: response.headers.get("retry-after"),
             route: routeCopy,
             signal,
           });
@@ -412,16 +430,8 @@ export class GoogleGeminiTransport implements Transport {
 
         const events = normalizer.pushFrame(payload);
 
-        if (!started) {
-          started = true;
-          yield { type: "start", route: routeCopy };
-        }
-
         for (const event of events) {
-          if (signal.aborted) {
-            throw new PelenError("aborted", { route: routeCopy });
-          }
-          yield event;
+          yield* emit(event);
         }
       }
 
@@ -435,22 +445,15 @@ export class GoogleGeminiTransport implements Transport {
       }
 
       for (const event of end.events) {
-        if (signal.aborted) {
-          throw new PelenError("aborted", { route: routeCopy });
-        }
-        yield event;
+        yield* emit(event);
       }
 
-      if (signal.aborted) {
-        throw new PelenError("aborted", { route: routeCopy });
-      }
-
-      yield {
+      yield* emit({
         type: "finish",
         route: routeCopy,
         reason: end.finishReason,
         ...(end.usage !== undefined ? { usage: end.usage } : {}),
-      };
+      });
     } catch (error) {
       throw mapGeminiTransportError(error, { route: routeCopy, signal });
     } finally {

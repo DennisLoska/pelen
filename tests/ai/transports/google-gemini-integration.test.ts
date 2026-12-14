@@ -962,6 +962,45 @@ describe("Google Gemini Router integration", () => {
       recording.assertExhausted();
     });
 
+    it("falls back when a leading usageMetadata-only frame is followed by an SSE 503 error", async () => {
+      const recording = createRecordingFetch([
+        {
+          sse: [
+            sseData({ usageMetadata: { promptTokenCount: 10 } }),
+            sseData(errorJson(503, { rpcStatus: "UNAVAILABLE" })),
+          ],
+        },
+      ]);
+      const secondary = fakeTransport({
+        streamScripts: [
+          [
+            { type: "start" },
+            { type: "text-delta", text: "secondary after metadata" },
+            { type: "finish", reason: "stop" },
+          ],
+        ],
+      });
+      const router = createRouter({
+        env: {},
+        providers: [
+          geminiProvider(recording.fetch),
+          custom({ id: "secondary", defaultModel: "secondary-default", transport: secondary }),
+        ],
+      });
+
+      const { events, error } = await drain(router.stream({ messages: MESSAGES }));
+
+      expect(error).toBeUndefined();
+      expect(
+        events.some((event) => event.type === "start" && event.route.provider === GEMINI_PROVIDER_ID),
+      ).toBe(false);
+      expect(events.flatMap((event) => (event.type === "text-delta" ? [event.text] : []))).toEqual([
+        "secondary after metadata",
+      ]);
+      expect(secondary.streamRequests).toHaveLength(1);
+      recording.assertExhausted();
+    });
+
     it("cuts a stream after output and never calls the secondary route", async () => {
       const recording = createRecordingFetch([
         {

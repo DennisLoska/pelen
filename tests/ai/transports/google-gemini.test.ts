@@ -174,10 +174,13 @@ function textEntry(
     });
 }
 
-function sseEntry(frames: readonly unknown[]): StubEntry {
+function sseEntry(
+  frames: readonly unknown[],
+  options: { headers?: Record<string, string> } = {},
+): StubEntry {
   return textEntry(
     frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(""),
-    { headers: { "content-type": "text/event-stream" } },
+    { headers: { "content-type": "text/event-stream", ...options.headers } },
   );
 }
 
@@ -1246,6 +1249,93 @@ describe("GoogleGeminiTransport.stream failures and cancellation", () => {
     expect(finishesOf(collected)).toHaveLength(0);
   });
 
+  it("defers start past leading zero-event frames so pre-output RPC errors and EOF emit zero start events", async () => {
+    const cases: Array<{
+      name: string;
+      entry: StubEntry;
+      request: CompletionRequest;
+      expectedCode: string;
+    }> = [
+      {
+        name: "usageMetadata-only frame followed by RPC 429",
+        entry: sseEntry([
+          { usageMetadata: { promptTokenCount: 10 } },
+          { error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "quota" } },
+        ]),
+        request: { messages: [{ role: "user", content: "hi" }] },
+        expectedCode: "rate_limited",
+      },
+      {
+        name: "usageMetadata-only frame followed by unexpected EOF",
+        entry: sseEntry([{ usageMetadata: { promptTokenCount: 10 } }]),
+        request: { messages: [{ role: "user", content: "hi" }] },
+        expectedCode: "provider_unavailable",
+      },
+      {
+        name: "buffered <think> prefix in strip mode followed by RPC 503",
+        entry: sseEntry([
+          { candidates: [{ content: { parts: [{ text: "<thi" }] } }] },
+          { error: { code: 503, status: "UNAVAILABLE", message: "overloaded" } },
+        ]),
+        request: { messages: [{ role: "user", content: "hi" }], reasoning: "strip" },
+        expectedCode: "provider_unavailable",
+      },
+      {
+        name: "buffered <think> prefix in strip mode followed by unexpected EOF",
+        entry: sseEntry([
+          { candidates: [{ content: { parts: [{ text: "<thi" }] } }] },
+        ]),
+        request: { messages: [{ role: "user", content: "hi" }], reasoning: "strip" },
+        expectedCode: "provider_unavailable",
+      },
+      {
+        name: "zero-output MALFORMED_FUNCTION_CALL",
+        entry: sseEntry([{ candidates: [{ finishReason: "MALFORMED_FUNCTION_CALL" }] }]),
+        request: { messages: [{ role: "user", content: "hi" }] },
+        expectedCode: "invalid_output",
+      },
+    ];
+
+    for (const testCase of cases) {
+      const { transport } = setup([testCase.entry]);
+      const { collected, error } = await drain(transport.stream(requestFor(testCase.request)));
+      expect(codeOf(error), testCase.name).toBe(testCase.expectedCode);
+      expect(startsOf(collected), testCase.name).toHaveLength(0);
+      expect(collected, testCase.name).toHaveLength(0);
+    }
+  });
+
+  it("applies max(Retry-After header, RetryInfo.retryDelay) to SSE error frames", async () => {
+    const { transport } = setup([
+      sseEntry(
+        [
+          {
+            error: {
+              code: 429,
+              status: "RESOURCE_EXHAUSTED",
+              message: "quota exceeded",
+              details: [
+                {
+                  "@type": "type.googleapis.com/google.rpc.RetryInfo",
+                  retryDelay: "5s",
+                },
+              ],
+            },
+          },
+        ],
+        { headers: { "retry-after": "120" } },
+      ),
+    ]);
+
+    const { collected, error } = await drain(
+      transport.stream(requestFor({ messages: [{ role: "user", content: "hi" }] })),
+    );
+    expect(error).toBeInstanceOf(PelenError);
+    expect((error as PelenError).code).toBe("rate_limited");
+    expect((error as PelenError).retryAfterMs).toBe(120_000);
+    expect(collected).toHaveLength(0);
+  });
+
   it("treats empty and truncated streams without a terminal reason as provider_unavailable", async () => {
     const cases: StubEntry[] = [
       rawSseEntry([]),
@@ -1496,6 +1586,61 @@ describe("GoogleGeminiTransport.listModels", () => {
     expect(models[0]?.name).toBe("Configured Name");
     expect(models[0]?.protocol).toBe("google-gemini");
     expect(models[0]?.capabilities?.tools).toBe(false);
+  });
+
+  it("skips malformed discovered model IDs while keeping valid models", async () => {
+    const { transport } = setup([
+      jsonEntry({
+        models: [
+          {
+            name: "models/a/b",
+            displayName: "Nested Slash",
+            supportedGenerationMethods: ["generateContent"],
+          },
+          {
+            name: "models/../secret",
+            displayName: "Path Traversal",
+            supportedGenerationMethods: ["generateContent"],
+          },
+          {
+            name: "models/models/x",
+            displayName: "Double Prefix",
+            supportedGenerationMethods: ["generateContent"],
+          },
+          {
+            name: "models/a?b",
+            displayName: "Query Char",
+            supportedGenerationMethods: ["generateContent"],
+          },
+          {
+            name: "models/a#b",
+            displayName: "Fragment Char",
+            supportedGenerationMethods: ["generateContent"],
+          },
+          {
+            name: "models/",
+            displayName: "Prefix Only",
+            supportedGenerationMethods: ["generateContent"],
+          },
+          {
+            name: "   ",
+            displayName: "Blank",
+            supportedGenerationMethods: ["generateContent"],
+          },
+          {
+            name: "models/gemini-4-hydrogen",
+            displayName: "Gemini 4 Hydrogen",
+            supportedGenerationMethods: ["generateContent"],
+          },
+        ],
+      }),
+    ]);
+
+    const models = await transport.listModels({ signal: new AbortController().signal });
+
+    expect(models.map((model) => model.id)).toEqual(["gemini-4-hydrogen"]);
+    expect(models[0]?.name).toBe("Gemini 4 Hydrogen");
+    expect(models[0]?.protocol).toBe("google-gemini");
   });
 
   it("throws invalid_output on a repeated continuation token", async () => {
