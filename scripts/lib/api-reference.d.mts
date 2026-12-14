@@ -15,3 +15,6 @@ export function renderApiReferenceMarkdown(model: ApiModel, slug: string): strin
 export function renderApiIndexMarkdown(model: ApiModel): string;
 export function isBlockProse(text: string): boolean;
 export function markdownLines(markdown: string): { line: string; inFence: boolean }[];
+export function markdownHeadings(
+  markdown: string,
+): { depth: number; text: string; startLine: number; endLine: number; topLevel: boolean }[];

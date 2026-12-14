@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import { marked, type Token } from "marked";
 import { describe, expect, it } from "vitest";
 import { loadApiModel } from "../../scripts/lib/api-model.mjs";
-import { renderApiReferenceMarkdown } from "../../scripts/lib/api-reference.mjs";
+import { markdownHeadings, renderApiReferenceMarkdown } from "../../scripts/lib/api-reference.mjs";
 
 it("renders only the narrowed hidden-base method and keeps genuine overloads", { timeout: 30_000 }, () => {
   const render = (fixture: string) => {
@@ -105,13 +105,21 @@ function renderPairMember(patch: { remarks?: string; default?: string }) {
   return renderApiReferenceMarkdown(model, "kit");
 }
 
-/** Renders the `kit` page of a fresh `r1-model` clone with `Pair`'s own `@doc` patched. */
-function renderPairSymbol(patch: { body?: string }) {
+/** Renders the `kit` page of a fresh `r1-model` clone with one symbol's `@doc` patched. */
+function renderPatchedSymbol(
+  symbolId: string,
+  patch: Partial<ReturnType<typeof loadR1Model>["symbols"][string]["doc"]>,
+) {
   const model = loadR1Model();
-  const symbol = model.symbols["kit#Pair"];
-  if (!symbol) throw new Error("r1-model fixture has no Pair symbol to mutate");
+  const symbol = model.symbols[symbolId];
+  if (!symbol) throw new Error(`r1-model fixture has no ${symbolId} symbol to mutate`);
   Object.assign(symbol.doc, patch);
   return renderApiReferenceMarkdown(model, "kit");
+}
+
+/** Renders the `kit` page of a fresh `r1-model` clone with `Pair`'s own `@doc` patched. */
+function renderPairSymbol(patch: Partial<ReturnType<typeof loadR1Model>["symbols"][string]["doc"]>) {
+  return renderPatchedSymbol("kit#Pair", patch);
 }
 
 /** Cells of the members table row of `path` (cell 0 is the member, cell 3 the description). */
@@ -506,5 +514,79 @@ describe("nested headings in doc prose", () => {
     const renderedAtxBreak = renderPairSymbol({ body: atxAboveBreak });
     expect(renderedAtxBreak).toContain("\\## Foo\n\\---");
     expect(collectHeadings(pairBodySlice(renderedAtxBreak))).toEqual([]);
+  });
+
+  it("re-lexes immediately after neutralizing an HTML opener so recovered fences stay intact (F1)", () => {
+    const body = "<script> forbidden\n\n~~~html\n</script>\n## literal\n~~~";
+    const markdown = renderPairSymbol({ body });
+    expect(markdown).toContain("&lt;script> forbidden");
+    expect(markdown).toContain("~~~html\n</script>\n## literal\n~~~");
+    expect(markdown).not.toContain("\\## literal");
+    expect(markdown).toContain("### `Runner`");
+    expect(collectHeadings(pairBodySlice(markdown))).toEqual([]);
+  });
+
+  it("neutralizes bare EOF CommonMark type 1 HTML openers so subsequent sections are not swallowed (F2)", () => {
+    for (const [body, expected] of [
+      ["<script", "&lt;script"],
+      ["<pre   ", "&lt;pre"],
+    ] as const) {
+      const markdown = renderPairSymbol({ body });
+      expect(markdown, body).toContain(expected);
+      expect(markdown, body).toContain("**Members**");
+      expect(markdown, body).toContain("### `Runner`");
+      expect(collectHeadings(pairBodySlice(markdown)), body).toEqual([]);
+      const headings = markdownHeadings(markdown);
+      expect(headings.some((h) => h.depth === 3 && h.text === "`Runner`"), body).toBe(true);
+    }
+  });
+
+  it("ignores heading-like lines inside type 6 HTML blocks and multiline link definitions (F3)", () => {
+    const baselineHeadings = markdownHeadings(renderApiReferenceMarkdown(loadR1Model(), "kit")).map(
+      ({ depth, text, topLevel }) => ({ depth, text, topLevel }),
+    );
+    const cases = [
+      "<div>\n## Contents\n</div>",
+      "<div>\n## Interfaces\n</div>",
+      '[a]: https://example.com "x\n## Interfaces\ny"',
+    ];
+    for (const body of cases) {
+      const markdown = renderPairSymbol({ body });
+      expect(markdown, body).toContain(body);
+      expect(
+        markdownHeadings(markdown).map(({ depth, text, topLevel }) => ({ depth, text, topLevel })),
+        body,
+      ).toEqual(baselineHeadings);
+    }
+  });
+
+  it("escapes prefixed and bulleted prose in its final Markdown context so setext headings cannot form (F4)", () => {
+    const baselineHeadings = markdownHeadings(renderApiReferenceMarkdown(loadR1Model(), "kit")).map(
+      ({ depth, text, topLevel }) => ({ depth, text, topLevel }),
+    );
+    const htmlWithSetext = "<div>\n---\n</div>";
+
+    const deprecatedMd = renderPairSymbol({ deprecated: htmlWithSetext });
+    expect(deprecatedMd).toContain("**Deprecated** \u2014 <div>\n\\---\n</div>");
+    expect(
+      markdownHeadings(deprecatedMd).map(({ depth, text, topLevel }) => ({ depth, text, topLevel })),
+    ).toEqual(baselineHeadings);
+    expect(collectHeadings(deprecatedMd)).toHaveLength(baselineHeadings.length);
+
+    const returnsMd = renderPatchedSymbol("kit#choose", { returnsDoc: htmlWithSetext });
+    expect(returnsMd).toContain("**Returns** `(() => string) | number` \u2014 <div>\n\\---\n</div>");
+    expect(
+      markdownHeadings(returnsMd).map(({ depth, text, topLevel }) => ({ depth, text, topLevel })),
+    ).toEqual(baselineHeadings);
+    expect(collectHeadings(returnsMd)).toHaveLength(baselineHeadings.length);
+
+    const throwsMd = renderPairSymbol({
+      throws: [{ text: htmlWithSetext }, { text: "`Error` \u2014 <div>\n---\n</div>" }],
+    });
+    expect(throwsMd).toContain("- `Error` \u2014 <div>\n  \\---\n  </div>");
+    expect(
+      markdownHeadings(throwsMd).map(({ depth, text, topLevel }) => ({ depth, text, topLevel })),
+    ).toEqual(baselineHeadings);
+    expect(collectHeadings(throwsMd)).toHaveLength(baselineHeadings.length);
   });
 });

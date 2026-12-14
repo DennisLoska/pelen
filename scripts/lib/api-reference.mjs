@@ -191,13 +191,10 @@ function assertAnchors(markdown, groups, ids, model, slug) {
   const assign = createSlugger();
   /** @type {Map<string, string>} */
   const byHeading = new Map();
-  for (const { line, inFence } of markdownLines(markdown)) {
-    if (inFence) continue;
-    const heading = /^(#{2,6}) (.+)$/.exec(line);
-    if (!heading) continue;
-    const text = heading[2] ?? "";
-    if (byHeading.has(text)) throw new Error(`api-reference: duplicate heading ${text} on ${slug}`);
-    byHeading.set(text, assign(text));
+  for (const heading of markdownHeadings(markdown)) {
+    if (heading.depth === 1 && heading.startLine === 0 && heading.topLevel) continue;
+    if (byHeading.has(heading.text)) throw new Error(`api-reference: duplicate heading ${heading.text} on ${slug}`);
+    byHeading.set(heading.text, assign(heading.text));
   }
   for (const group of groups) {
     if (byHeading.get(group.title) !== ids.groups.get(group.title)) {
@@ -259,7 +256,8 @@ function symbolSection(symbol, model) {
   if (doc.summary) blocks.push(escapeProse(doc.summary));
   if (doc.body) blocks.push(escapeProse(doc.body));
   if (doc.deprecated !== undefined) {
-    blocks.push(doc.deprecated ? `**Deprecated** — ${escapeProse(doc.deprecated)}` : "**Deprecated**");
+    const deprecated = doc.deprecated.trim();
+    blocks.push(deprecated ? escapeProse(`**Deprecated** — ${deprecated}`) : "**Deprecated**");
   }
   if (doc.experimental) blocks.push("**Experimental** — this API may change in a minor release.");
   if (doc.internal) blocks.push("**Internal** — not covered by semantic versioning; avoid depending on it.");
@@ -292,8 +290,12 @@ function symbolSection(symbol, model) {
   if (props) blocks.push(`**Props** ${typeLink(model, props.type, symbol.home)}`);
 
   if (symbol.returnKind === "value" && symbol.returns) {
-    const returnsDoc = symbol.returns.doc ?? doc.returnsDoc;
-    blocks.push(`**Returns** ${inlineCode(symbol.returns.type)}${returnsDoc ? ` — ${escapeProse(returnsDoc)}` : ""}`);
+    const returnsText = (symbol.returns.doc ?? doc.returnsDoc)?.trim() ?? "";
+    blocks.push(
+      returnsText
+        ? escapeProse(`**Returns** ${inlineCode(symbol.returns.type)} — ${returnsText}`)
+        : `**Returns** ${inlineCode(symbol.returns.type)}`,
+    );
   }
 
   if (doc.throws.length > 0) {
@@ -313,7 +315,7 @@ function symbolSection(symbol, model) {
   const examples = doc.examples.filter((example) => example.blocks.length > 0);
   examples.forEach((example, index) => {
     const label = examples.length > 1 ? `**Example ${index + 1}**` : "**Example**";
-    blocks.push(example.title ? `${label} — ${escapeProse(oneLine(example.title))}` : label);
+    blocks.push(example.title ? escapeProse(`${label} — ${oneLine(example.title)}`) : label);
     for (const block of example.blocks) blocks.push(fenced(block.lang, block.code));
   });
 
@@ -385,7 +387,7 @@ function memberBlocks(member) {
   const examples = doc.examples.filter((example) => example.blocks.length > 0);
   examples.forEach((example, index) => {
     const label = `**${examples.length > 1 ? `Example ${index + 1}` : "Example"} · ${path}**`;
-    blocks.push(example.title ? `${label} — ${escapeProse(oneLine(example.title))}` : label);
+    blocks.push(example.title ? escapeProse(`${label} — ${oneLine(example.title)}`) : label);
     for (const block of example.blocks) blocks.push(fenced(block.lang, block.code));
   });
   return blocks;
@@ -439,7 +441,9 @@ function table(header, rows) {
 
 /** @param {string[]} items */
 function bullets(items) {
-  return items.map((item) => `- ${escapeProse(item).replace(/\n/g, "\n  ")}`).join("\n");
+  return escapeProse(
+    items.map((item) => `- ${item.trim().replace(/\r\n?/g, "\n").replace(/\n/g, "\n  ")}`).join("\n"),
+  );
 }
 
 /**
@@ -542,7 +546,7 @@ function findLineSequence(haystack, needle, from) {
  * Walks block tokens from `marked.lexer` with exact 0-based `[startLine, endLine]` coordinates in `normalized`
  * (including blocks nested inside blockquotes and list items).
  * @param {string} normalized
- * @param {(token: MarkedToken, startLine: number, endLine: number) => void} visit
+ * @param {(token: MarkedToken, startLine: number, endLine: number, topLevel: boolean) => void} visit
  */
 function walkMarkdownTokens(normalized, visit) {
   /**
@@ -565,7 +569,7 @@ function walkMarkdownTokens(normalized, visit) {
         .map(normalizeQuoteLine);
       const found = findLineSequence(bqLines, needle, offset);
       const childOffset = found >= 0 ? found : offset;
-      walkToken(child, tokenStart + childOffset);
+      walkToken(child, tokenStart + childOffset, false);
       offset = childOffset + needle.length;
     }
   }
@@ -573,11 +577,12 @@ function walkMarkdownTokens(normalized, visit) {
   /**
    * @param {MarkedToken} token
    * @param {number} tokenStart
+   * @param {boolean} topLevel
    */
-  function walkToken(token, tokenStart) {
+  function walkToken(token, tokenStart, topLevel) {
     const trimmed = token.raw.replace(/\n+$/, "");
     const tokenEnd = tokenStart + countNewlines(trimmed);
-    visit(token, tokenStart, tokenEnd);
+    visit(token, tokenStart, tokenEnd, topLevel);
     if (token.type === "blockquote" && Array.isArray(token.tokens)) {
       walkBlockquote(token.raw, token.tokens, tokenStart);
       return;
@@ -589,7 +594,7 @@ function walkMarkdownTokens(normalized, visit) {
         const pos = itemRaw.length > 0 ? token.raw.indexOf(itemRaw, itemCursor) : -1;
         const itemStart = pos >= 0 ? tokenStart + countNewlines(token.raw.slice(0, pos)) : tokenStart;
         if (pos >= 0) itemCursor = pos + itemRaw.length;
-        if (Array.isArray(item.tokens)) walkTokens(item.tokens, itemStart);
+        if (Array.isArray(item.tokens)) walkTokens(item.tokens, itemStart, false);
       }
     }
   }
@@ -597,16 +602,17 @@ function walkMarkdownTokens(normalized, visit) {
   /**
    * @param {readonly MarkedToken[]} tokens
    * @param {number} startLine
+   * @param {boolean} topLevel
    */
-  function walkTokens(tokens, startLine) {
+  function walkTokens(tokens, startLine, topLevel) {
     let line = startLine;
     for (const token of tokens) {
-      walkToken(token, line);
+      walkToken(token, line, topLevel);
       line += countNewlines(token.raw);
     }
   }
 
-  walkTokens(marked.lexer(normalized), 0);
+  walkTokens(marked.lexer(normalized), 0, true);
 }
 
 /**
@@ -630,6 +636,31 @@ export function markdownLines(markdown) {
 }
 
 /**
+ * Heading tokens of a Markdown document in document order, as lexed by `marked.lexer`
+ * (including headings nested inside blockquotes or list items).
+ * @param {string} markdown
+ * @returns {{ depth: number, text: string, startLine: number, endLine: number, topLevel: boolean }[]}
+ */
+export function markdownHeadings(markdown) {
+  const normalized = markdown.replace(/\r\n?/g, "\n");
+  /** @type {{ depth: number, text: string, startLine: number, endLine: number, topLevel: boolean }[]} */
+  const headings = [];
+
+  walkMarkdownTokens(normalized, (token, startLine, endLine, topLevel) => {
+    if (token.type !== "heading") return;
+    headings.push({
+      depth: token.depth,
+      text: token.text,
+      startLine,
+      endLine,
+      topLevel,
+    });
+  });
+
+  return headings;
+}
+
+/**
  * Line-start openers of raw HTML blocks that only end at a matching terminator (CommonMark types 1-5: `<script`,
  * `<pre`, `<style`, `<textarea`, `<!--`, `<?`, `<!X`, `<![CDATA[`). Left alone, they swallow the rest of the page.
  */
@@ -645,7 +676,8 @@ function escapeProse(text) {
   const lines = text.trim().replace(/\r\n?/g, "\n").split("\n");
   for (let pass = 0; pass <= lines.length; pass += 1) {
     let changed = false;
-    walkMarkdownTokens(lines.join("\n"), (token, startLine, endLine) => {
+    walkMarkdownTokens(`${lines.join("\n")}\n`, (token, startLine, endLine) => {
+      if (changed) return;
       if (token.type === "html") {
         const firstTokenLine = token.raw.split("\n", 1)[0]?.trimStart() ?? "";
         if (!RAW_HTML_BLOCK_OPENER.test(firstTokenLine)) return;

@@ -696,4 +696,98 @@ describe("model-ids gate", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("ignores heading-like lines inside type 6 HTML blocks when computing excluded symbol sections (F3)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pelen-api-model-ids-html-headings-"));
+    try {
+      mkdirSync(join(dir, "dist/ai"), { recursive: true });
+      mkdirSync(join(dir, "src/ai"), { recursive: true });
+      const pkg = {
+        name: "@fixture/api-model-ids-html-headings",
+        version: "0.0.0",
+        exports: {
+          ".": { types: "./dist/index.d.ts" },
+          "./ai": { types: "./dist/ai/index.d.ts" },
+        },
+      };
+      writeFileSync(join(dir, "package.json"), JSON.stringify(pkg, null, 2));
+      writeFileSync(join(dir, "dist/index.d.ts"), 'export * from "./ai/index.js";\n');
+      writeFileSync(join(dir, "dist/ai/index.d.ts"), 'export * from "./models.js";\nexport * from "./router.js";\n');
+      const modelsDtsLines = [
+        "/**",
+        " * Excluded symbol with HTML block containing heading-like lines.",
+        " *",
+        " * <div>",
+        " * ## Notes",
+        " * Uses gpt-4o.",
+        " * </div>",
+        " *",
+        " * <div>",
+        " * ### `OtherSymbol`",
+        " * Uses o3-mini.",
+        " * </div>",
+        " */",
+        "export declare function aExcludedHtml(): void;",
+        "//# sourceMappingURL=models.d.ts.map",
+        "",
+      ];
+      writeFileSync(join(dir, "dist/ai/models.d.ts"), modelsDtsLines.join("\n"));
+      writeFileSync(
+        join(dir, "dist/ai/models.d.ts.map"),
+        JSON.stringify({
+          version: 3,
+          file: "models.d.ts",
+          sourceRoot: "",
+          sources: ["../../src/ai/models.ts"],
+          names: [],
+          mappings: Array.from({ length: modelsDtsLines.length }, () => "AAAA").join(";"),
+        }),
+      );
+      writeFileSync(
+        join(dir, "dist/ai/router.d.ts"),
+        [
+          "/**",
+          " * Non-excluded export following aExcludedHtml alphabetically.",
+          " * @example",
+          " * ```ts",
+          ' * const deprecated = "gpt-5-mini";',
+          " * ```",
+          " */",
+          "export declare function OtherSymbol(): void;",
+          "",
+        ].join("\n"),
+      );
+
+      const model = loadApiModel({ packageRoot: dir, entries: typesEntries(pkg, dir) });
+      const rendered = renderApiReferenceMarkdown(model, "ai");
+      const renderedLines = rendered.split("\n");
+      const gptLineIdx = renderedLines.findIndex((l) => l.includes("gpt-5-mini"));
+      expect(gptLineIdx).toBeGreaterThan(0);
+
+      const ctx = createMemoryContext({
+        files: {},
+        repoRoot: dir,
+        packageJson: pkg,
+        now: new Date("2026-12-10T00:00:00Z"),
+        config: {
+          corpus: [generatedApiReference({ id: "api-reference" })],
+          modelIds,
+        },
+      });
+
+      const out = await findingsOf("model-ids", ctx);
+      expect(out.map((f) => [f.code, f.file, f.subject, f.line, f.column])).toEqual([
+        [
+          "MODEL_DEPRECATED",
+          "site/generated/docs/api/ai.md",
+          "gpt-5-mini",
+          gptLineIdx + 1,
+          renderedLines[gptLineIdx]!.indexOf("gpt-5-mini") + 1,
+        ],
+      ]);
+      expect(renderedLines[out[0]!.line! - 1]).toContain("gpt-5-mini");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
