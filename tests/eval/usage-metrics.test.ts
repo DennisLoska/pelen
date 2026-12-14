@@ -432,5 +432,72 @@ describe("computeRunMetrics usage totals", () => {
       6,
     );
     expect(metrics.combinedUsage?.costIncomplete).toBeUndefined();
+    expect(metrics.targetUsage).toMatchObject({
+      inputTokens: 75_000 * 10 + 75_000 * 20,
+      outputTokens: 75_000 * 5 + 75_000 * 10,
+      cachedInputTokens: 75_000 * 2,
+    });
+    expect(metrics.targetUsage?.costUsd).toBeCloseTo(75_000 * 0.001 + 75_000 * 0.002, 6);
+    expect(metrics.targetUsage?.costIncomplete).toBeUndefined();
+  });
+
+  it("preserves target costIncomplete across targetUsage and combinedUsage even with a priced judge", () => {
+    const partialZeroTarget = makeResult({
+      caseId: "case-partial-zero",
+      output: makeOutput({
+        inputTokens: 0,
+        costIncomplete: true,
+      }),
+      scorerResults: [
+        makeScorerResult({ usage: { inputTokens: 100, outputTokens: 20, costUsd: 0.002 } }),
+      ],
+    });
+
+    const caseUsage = computeCaseUsage(partialZeroTarget);
+    expect(caseUsage.targetUsage).toEqual({ inputTokens: 0, costIncomplete: true });
+    expect(caseUsage.combinedUsage).toMatchObject({
+      inputTokens: 100,
+      outputTokens: 20,
+      costUsd: 0.002,
+      costIncomplete: true,
+    });
+
+    const partialMetrics = computeRunMetrics([partialZeroTarget]);
+    expect(partialMetrics.targetUsage).toEqual({ inputTokens: 0, costIncomplete: true });
+    expect(partialMetrics.scorerUsage).toEqual({
+      inputTokens: 100,
+      outputTokens: 20,
+      costUsd: 0.002,
+    });
+    expect(partialMetrics.combinedUsage).toMatchObject({
+      inputTokens: 100,
+      outputTokens: 20,
+      costUsd: 0.002,
+      costIncomplete: true,
+    });
+
+    const unpricedZeroTarget = makeResult({
+      caseId: "case-unpriced-zero",
+      output: makeOutput({
+        inputTokens: 0,
+        outputTokens: 0,
+        costIncomplete: true,
+      }),
+      scorerResults: [
+        makeScorerResult({ usage: { inputTokens: 50, outputTokens: 10, costUsd: 0.001 } }),
+      ],
+    });
+    const unpricedMetrics = computeRunMetrics([unpricedZeroTarget]);
+    expect(unpricedMetrics.targetUsage).toEqual({
+      inputTokens: 0,
+      outputTokens: 0,
+      costIncomplete: true,
+    });
+    expect(unpricedMetrics.combinedUsage).toMatchObject({
+      inputTokens: 50,
+      outputTokens: 10,
+      costUsd: 0.001,
+      costIncomplete: true,
+    });
   });
 });

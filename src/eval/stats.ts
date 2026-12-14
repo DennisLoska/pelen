@@ -50,7 +50,9 @@ function sanitizeUsageEntry(value: EvalUsageMetrics | undefined): EvalUsageMetri
     (inputTokens !== undefined && inputTokens > 0) ||
     (outputTokens !== undefined && outputTokens > 0) ||
     (cachedInputTokens !== undefined && cachedInputTokens > 0);
-  const costIncomplete = explicitIncomplete || (costUsd === undefined && hasPositiveTokens);
+  const hasPartialBillableTokens = (inputTokens !== undefined) !== (outputTokens !== undefined);
+  const costIncomplete =
+    explicitIncomplete || (costUsd === undefined && (hasPositiveTokens || hasPartialBillableTokens));
 
   return {
     ...(inputTokens !== undefined ? { inputTokens } : {}),
@@ -74,6 +76,7 @@ function extractTargetOutputUsage(
       ? { cachedInputTokens: output.cachedInputTokens }
       : {}),
     ...(output.costUsd !== undefined ? { costUsd: output.costUsd } : {}),
+    ...(output.costIncomplete === true ? { costIncomplete: true } : {}),
   });
 }
 
@@ -306,8 +309,9 @@ interface ScorerAccumulator {
  *
  * Pass rate, mean score, latency percentiles and the Wilson interval cover evaluated cases only.
  * Legacy `tokens` and `costUsd` remain target-output totals for backward compatibility; optional
- * `scorerUsage` and `combinedUsage` add Eval Scorer and combined target-plus-scorer totals when
- * reported, dropping non-finite or negative values and clamping overflowing sums.
+ * `targetUsage`, `scorerUsage` and `combinedUsage` add Eval Target, Eval Scorer and combined
+ * target-plus-scorer totals when reported, dropping non-finite or negative values and clamping
+ * overflowing sums.
  *
  * @param results - Per-case results evaluated so far.
  * @param scorers - Eval Scorers of the run; listed scorers appear in `byScorer` even without results.
@@ -347,6 +351,7 @@ export function computeRunMetrics(
   let costUsd = 0;
 
   const latencies: number[] = [];
+  const targetUsageAcc = createUsageAccumulator();
   const scorerUsageAcc = createUsageAccumulator();
   const combinedUsageAcc = createUsageAccumulator();
   const scorerMap = new Map<string, ScorerAccumulator>();
@@ -391,6 +396,7 @@ export function computeRunMetrics(
     }
 
     const caseUsage = computeCaseUsage(result);
+    appendUsage(targetUsageAcc, caseUsage.targetUsage);
     appendUsage(scorerUsageAcc, caseUsage.scorerUsage);
     appendUsage(combinedUsageAcc, caseUsage.combinedUsage);
 
@@ -434,6 +440,7 @@ export function computeRunMetrics(
   );
 
   const passRate = evaluatedCount > 0 ? passCount / evaluatedCount : 0;
+  const targetUsage = finalizeUsage(targetUsageAcc);
   const scorerUsage = finalizeUsage(scorerUsageAcc);
   const combinedUsage = finalizeUsage(combinedUsageAcc);
 
@@ -456,6 +463,7 @@ export function computeRunMetrics(
       total: safeAdd(inputTokens, outputTokens),
     },
     costUsd,
+    ...(targetUsage !== undefined ? { targetUsage } : {}),
     ...(scorerUsage !== undefined ? { scorerUsage } : {}),
     ...(combinedUsage !== undefined ? { combinedUsage } : {}),
     byScorer,

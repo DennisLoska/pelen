@@ -153,6 +153,10 @@ export function EvalOverview(props: EvalOverviewProps): JSX.Element {
     return `p95 ${formatLatency(m.latencyMs.p95)} · mean ${formatLatency(m.latencyMs.mean)}`;
   });
 
+  const usableTargetUsage = createMemo<EvalUsageMetrics | undefined>(() =>
+    mergeEvalUsage(metrics()?.targetUsage),
+  );
+
   const usableScorerUsage = createMemo<EvalUsageMetrics | undefined>(() =>
     mergeEvalUsage(metrics()?.scorerUsage),
   );
@@ -162,8 +166,12 @@ export function EvalOverview(props: EvalOverviewProps): JSX.Element {
     if (!m) return undefined;
     const explicitCombined = mergeEvalUsage(m.combinedUsage);
     if (explicitCombined !== undefined) return explicitCombined;
+    const target = usableTargetUsage();
     const scorer = usableScorerUsage();
-    if (scorer === undefined) return undefined;
+    if (target === undefined && scorer === undefined) return undefined;
+    if (target !== undefined) {
+      return mergeEvalUsage(target, scorer);
+    }
     return mergeEvalUsage(
       {
         ...(isUsableNonNegative(m.tokens?.input) ? { inputTokens: m.tokens.input } : {}),
@@ -194,7 +202,27 @@ export function EvalOverview(props: EvalOverviewProps): JSX.Element {
     const scorer = usableScorerUsage();
     const combined = resolvedCombinedUsage();
     if (scorer !== undefined) {
-      const targetCost = formatCostUsd(m.costUsd);
+      const target = usableTargetUsage();
+      let targetCost: string;
+      if (target !== undefined) {
+        if (isUsableNonNegative(target.costUsd)) {
+          targetCost = `${target.costIncomplete ? "~" : ""}${formatCostUsd(target.costUsd)}`;
+        } else if (target.costIncomplete) {
+          targetCost = "unpriced";
+        } else {
+          targetCost = formatCostUsd(undefined);
+        }
+      } else if (
+        m.costUsd === 0 &&
+        combined?.costIncomplete === true &&
+        !scorer.costIncomplete &&
+        isUsableNonNegative(m.tokens?.total) &&
+        m.tokens.total > 0
+      ) {
+        targetCost = "unpriced";
+      } else {
+        targetCost = formatCostUsd(m.costUsd);
+      }
       const judgeCost = isUsableNonNegative(scorer.costUsd)
         ? `${scorer.costIncomplete ? "~" : ""}${formatCostUsd(scorer.costUsd)}`
         : "unpriced";

@@ -228,6 +228,29 @@ describe("Eval Protocol usage validation", () => {
       costUsd: "0.5" as unknown as number,
     };
     expect(isEvalEvent({ ...base, result: stringCost })).toBe(false);
+
+    const validIncomplete = makeCaseResult();
+    validIncomplete.output = { ...validIncomplete.output!, costIncomplete: true };
+    expect(isEvalEvent({ ...base, result: validIncomplete })).toBe(true);
+
+    const badIncompleteTarget = makeCaseResult();
+    badIncompleteTarget.output = {
+      ...badIncompleteTarget.output!,
+      costIncomplete: "yes" as unknown as boolean,
+    };
+    expect(isEvalEvent({ ...base, result: badIncompleteTarget })).toBe(false);
+  });
+
+  it("validates targetUsage alongside scorerUsage and combinedUsage on run metrics", () => {
+    const base = makeRunSummaryEvent();
+
+    const validTarget = makeMetrics();
+    validTarget.targetUsage = { inputTokens: 40, outputTokens: 8, costIncomplete: true };
+    expect(isEvalEvent({ ...base, metrics: validTarget })).toBe(true);
+
+    const badTarget = makeMetrics();
+    badTarget.targetUsage = { inputTokens: -1 };
+    expect(isEvalEvent({ ...base, metrics: badTarget })).toBe(false);
   });
 
   it("rejects malformed scorerUsage and combinedUsage on run metrics", () => {

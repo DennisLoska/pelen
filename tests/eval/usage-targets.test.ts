@@ -227,6 +227,67 @@ describe("createRouterPromptTarget usage accounting", () => {
     const output = await target.execute(makeCase(), makeCtx());
 
     expect(output.costUsd).toBe(0);
+    expect(output.costIncomplete).toBeUndefined();
+  });
+
+  it("applies bare-model options.pricing overrides to models/-prefixed Gemini routes", async () => {
+    const { router, estimate } = makePromptRouter({
+      completion: makeCompletion({
+        provider: "gemini",
+        model: "models/gemini-4-hydrogen",
+        usage: { inputTokens: 1_000_000, outputTokens: 500_000 },
+      }),
+      estimate: () => 9.99,
+    });
+
+    const target = createRouterPromptTarget({
+      id: "gemini-override",
+      name: "Gemini override",
+      router,
+      pricing: { "gemini-4-hydrogen": { inputPerMillionUsd: 0, outputPerMillionUsd: 0 } },
+    });
+
+    const output = await target.execute(makeCase(), makeCtx());
+
+    expect(output.costUsd).toBe(0);
+    expect(output.costIncomplete).toBeUndefined();
+    expect(estimate).not.toHaveBeenCalled();
+  });
+
+  it("preserves costIncomplete: true for partial zero-token reports and unpriced zero-token completions", async () => {
+    const partialZero = makePromptRouter({
+      completion: makeCompletion({
+        model: "gpt-4o",
+        usage: { inputTokens: 0 },
+      }),
+    });
+    const partialZeroTarget = createRouterPromptTarget({
+      id: "partial-zero",
+      name: "Partial zero",
+      router: partialZero.router,
+    });
+    const partialOut = await partialZeroTarget.execute(makeCase(), makeCtx());
+    expect(partialOut.inputTokens).toBe(0);
+    expect(partialOut.outputTokens).toBeUndefined();
+    expect(partialOut.costUsd).toBeUndefined();
+    expect(partialOut.costIncomplete).toBe(true);
+
+    const unpricedZero = makePromptRouter({
+      completion: makeCompletion({
+        model: "mystery-model",
+        usage: { inputTokens: 0, outputTokens: 0 },
+      }),
+    });
+    const unpricedZeroTarget = createRouterPromptTarget({
+      id: "unpriced-zero",
+      name: "Unpriced zero",
+      router: unpricedZero.router,
+    });
+    const unpricedOut = await unpricedZeroTarget.execute(makeCase(), makeCtx());
+    expect(unpricedOut.inputTokens).toBe(0);
+    expect(unpricedOut.outputTokens).toBe(0);
+    expect(unpricedOut.costUsd).toBeUndefined();
+    expect(unpricedOut.costIncomplete).toBe(true);
   });
 
   it("leaves costUsd undefined for a model with unknown pricing", async () => {
@@ -451,6 +512,58 @@ describe("createStructuredTarget usage accounting", () => {
       expect.objectContaining({ inputTokens: 100, outputTokens: 50, cachedInputTokens: 25 }),
     );
   });
+
+  it("applies bare-model options.pricing overrides to models/-prefixed Gemini routes", async () => {
+    const { router, estimate } = makeStructuredRouter({
+      completion: makeCompletion({
+        provider: "gemini",
+        model: "models/gemini-4-hydrogen",
+        usage: { inputTokens: 1_000_000, outputTokens: 500_000 },
+      }),
+      value: { label: "ok" },
+      estimate: () => 9.99,
+    });
+
+    const target = createStructuredTarget<{ label: string }>({
+      id: "structured-gemini-override",
+      name: "Structured gemini override",
+      router,
+      pricing: { "gemini-4-hydrogen": { inputPerMillionUsd: 0, outputPerMillionUsd: 0 } },
+      schemaName: "ticket_label",
+      jsonSchema: JSON_SCHEMA,
+    });
+
+    const output = await target.execute(makeCase(), makeCtx());
+
+    expect(output.costUsd).toBe(0);
+    expect(output.costIncomplete).toBeUndefined();
+    expect(estimate).not.toHaveBeenCalled();
+  });
+
+  it("preserves costIncomplete: true for partial token reports on structured targets", async () => {
+    const { router } = makeStructuredRouter({
+      completion: makeCompletion({
+        model: "gpt-4o",
+        usage: { inputTokens: 0 },
+      }),
+      value: { label: "partial" },
+    });
+
+    const target = createStructuredTarget<{ label: string }>({
+      id: "structured-partial",
+      name: "Structured partial",
+      router,
+      schemaName: "ticket_label",
+      jsonSchema: JSON_SCHEMA,
+    });
+
+    const output = await target.execute(makeCase(), makeCtx());
+
+    expect(output.inputTokens).toBe(0);
+    expect(output.outputTokens).toBeUndefined();
+    expect(output.costUsd).toBeUndefined();
+    expect(output.costIncomplete).toBe(true);
+  });
 });
 
 describe("createPassthroughTarget cachedInputTokens sanitization", () => {
@@ -493,5 +606,24 @@ describe("createPassthroughTarget cachedInputTokens sanitization", () => {
       makeCtx(),
     );
     expect(invalidOutput.cachedInputTokens).toBeUndefined();
+
+    const incompleteOutput = await target.execute(
+      makeCase({
+        input: {
+          prompt: "p",
+          variables: {
+            output: {
+              text: "ok",
+              latencyMs: 5,
+              inputTokens: 0,
+              costIncomplete: true,
+            },
+          },
+        },
+      }),
+      makeCtx(),
+    );
+    expect(incompleteOutput.costIncomplete).toBe(true);
+    expect(incompleteOutput.inputTokens).toBe(0);
   });
 });

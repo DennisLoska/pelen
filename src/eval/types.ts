@@ -534,6 +534,8 @@ export interface EvalTargetOutput {
   cachedInputTokens?: number;
   /** Estimated cost in US dollars. */
   costUsd?: number;
+  /** True when token counts or pricing coverage were missing or partial for this target output. */
+  costIncomplete?: boolean;
   /** Provider that served the request. */
   provider?: string;
   /** Model that served the request. */
@@ -660,6 +662,8 @@ export interface EvalRunMetrics {
   };
   /** Legacy target-output cost in US dollars preserved for historical compatibility. */
   costUsd: number;
+  /** Aggregate token usage and estimated cost across Eval Target outputs, omitted when no target reported usage. */
+  targetUsage?: EvalUsageMetrics;
   /** Aggregate token usage and estimated cost across Eval Scorers, omitted when no scorer reported usage. */
   scorerUsage?: EvalUsageMetrics;
   /** Combined token usage and estimated cost across Eval Target outputs and Eval Scorers, omitted when neither reported usage. */

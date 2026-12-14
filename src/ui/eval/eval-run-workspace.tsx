@@ -67,23 +67,26 @@ function resolveRunUsageDisplay(
   metrics: EvalRunMetrics | undefined,
 ): { costUsd?: number; tokens?: number; costIncomplete?: boolean } | undefined {
   if (metrics === undefined) return undefined;
+  const usableTargetUsage = mergeEvalUsage(metrics.targetUsage);
   const usableScorerUsage = mergeEvalUsage(metrics.scorerUsage);
   const combined =
     mergeEvalUsage(metrics.combinedUsage) ??
-    (usableScorerUsage !== undefined
-      ? mergeEvalUsage(
-          {
-            ...(isUsableNonNegative(metrics.tokens?.input)
-              ? { inputTokens: metrics.tokens.input }
-              : {}),
-            ...(isUsableNonNegative(metrics.tokens?.output)
-              ? { outputTokens: metrics.tokens.output }
-              : {}),
-            ...(isUsableNonNegative(metrics.costUsd) ? { costUsd: metrics.costUsd } : {}),
-          },
-          usableScorerUsage,
-        )
-      : undefined);
+    (usableTargetUsage !== undefined
+      ? mergeEvalUsage(usableTargetUsage, usableScorerUsage)
+      : usableScorerUsage !== undefined
+        ? mergeEvalUsage(
+            {
+              ...(isUsableNonNegative(metrics.tokens?.input)
+                ? { inputTokens: metrics.tokens.input }
+                : {}),
+              ...(isUsableNonNegative(metrics.tokens?.output)
+                ? { outputTokens: metrics.tokens.output }
+                : {}),
+              ...(isUsableNonNegative(metrics.costUsd) ? { costUsd: metrics.costUsd } : {}),
+            },
+            usableScorerUsage,
+          )
+        : undefined);
   if (combined !== undefined) {
     const costUsd = isUsableNonNegative(combined.costUsd) ? combined.costUsd : undefined;
     const tokens = sumUsageTokens(combined);

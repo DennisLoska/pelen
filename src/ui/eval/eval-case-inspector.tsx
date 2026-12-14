@@ -86,6 +86,9 @@ function formatUsageSegment(label: string, usage: EvalUsageMetrics | undefined):
   if (tokens !== undefined) {
     return `${label} ${formatTokenCount(tokens)} tok${usage.costIncomplete ? " (unpriced)" : ""}`;
   }
+  if (usage.costIncomplete) {
+    return `${label} unpriced`;
+  }
   return undefined;
 }
 
@@ -342,11 +345,27 @@ export function EvalCaseInspector(props: EvalCaseInspectorProps): JSX.Element {
             </Show>
             <Show when={combinedUsage()}>
               {(usage) => (
-                <CostBadge
-                  {...(usage().costUsd !== undefined ? { costUsd: usage().costUsd } : {})}
-                  {...(combinedTokens() !== undefined ? { tokens: combinedTokens() } : {})}
-                  {...(usage().costIncomplete ? { costIncomplete: true } : {})}
-                />
+                <Show
+                  when={isUsableNonNegative(usage().costUsd) || combinedTokens() !== undefined}
+                  fallback={
+                    <Show when={usage().costIncomplete}>
+                      <Badge
+                        variant="outline"
+                        title="Partial estimate; pricing incomplete"
+                        aria-label="Partial estimate; pricing incomplete"
+                        class="whitespace-nowrap font-mono text-[11px] text-muted-foreground"
+                      >
+                        Unpriced
+                      </Badge>
+                    </Show>
+                  }
+                >
+                  <CostBadge
+                    {...(usage().costUsd !== undefined ? { costUsd: usage().costUsd } : {})}
+                    {...(combinedTokens() !== undefined ? { tokens: combinedTokens() } : {})}
+                    {...(usage().costIncomplete ? { costIncomplete: true } : {})}
+                  />
+                </Show>
               )}
             </Show>
             <Show when={usageBreakdown()}>

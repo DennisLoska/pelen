@@ -28,7 +28,8 @@ function isNonNegativeFinite(value: unknown): value is number {
 /**
  * Extracts normalized token counts and estimated USD cost from a Router completion.
  *
- * Pricing precedence for the serving route's exact `model` ID is:
+ * Pricing precedence for the serving route's `model` ID (exact key first, then bare ID for a
+ * single `models/` prefix) is:
  * 1. Own-property lookup in `options.pricing`
  * 2. `options.router.usage.estimate(model, usage)`
  * 3. Built-in `DEFAULT_MODEL_PRICING`
@@ -69,7 +70,7 @@ export function extractCompletionUsage(
   let costIncomplete = false;
 
   if (hasCompleteBillableTokens) {
-    if (options.pricing !== undefined && Object.hasOwn(options.pricing, model)) {
+    if (options.pricing !== undefined) {
       const resolved = resolveUsageCostUsd(
         model,
         inputTokens,

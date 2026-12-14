@@ -379,6 +379,7 @@ const TARGET_OUTPUT_KEYS: ReadonlySet<string> = new Set([
   "outputTokens",
   "cachedInputTokens",
   "costUsd",
+  "costIncomplete",
   "provider",
   "model",
   "metadata",
@@ -418,6 +419,7 @@ function toTargetOutputUsage(usage: EvalUsageMetrics | undefined): {
   outputTokens?: number;
   cachedInputTokens?: number;
   costUsd?: number;
+  costIncomplete?: boolean;
 } {
   if (usage === undefined) {
     return {};
@@ -429,6 +431,7 @@ function toTargetOutputUsage(usage: EvalUsageMetrics | undefined): {
       ? { cachedInputTokens: usage.cachedInputTokens }
       : {}),
     ...(usage.costUsd !== undefined ? { costUsd: usage.costUsd } : {}),
+    ...(usage.costIncomplete === true ? { costIncomplete: true } : {}),
   };
 }
 
@@ -461,6 +464,7 @@ function normalizeTargetOutput(
       ? { cachedInputTokens: candidate.cachedInputTokens }
       : {}),
     ...(isNonNegativeFiniteNumber(candidate.costUsd) ? { costUsd: candidate.costUsd } : {}),
+    ...(candidate.costIncomplete === true ? { costIncomplete: true } : {}),
     ...(typeof candidate.provider === "string" ? { provider: candidate.provider } : {}),
     ...(typeof candidate.model === "string" ? { model: candidate.model } : {}),
     ...(isRecord(candidate.metadata) ? { metadata: structuredClone(candidate.metadata) } : {}),

@@ -277,6 +277,9 @@ function isEvalTargetOutput(value: unknown): value is EvalTargetOutput {
   if (value.costUsd !== undefined && !isNonNegativeNumber(value.costUsd)) {
     return false;
   }
+  if (value.costIncomplete !== undefined && typeof value.costIncomplete !== "boolean") {
+    return false;
+  }
   if (value.provider !== undefined && typeof value.provider !== "string") {
     return false;
   }
@@ -427,6 +430,9 @@ function isEvalRunMetrics(value: unknown): value is EvalRunMetrics {
     !isNonNegativeNumber(value.costUsd) ||
     !isRecord(value.byScorer)
   ) {
+    return false;
+  }
+  if (value.targetUsage !== undefined && !isEvalUsageMetrics(value.targetUsage)) {
     return false;
   }
   if (value.scorerUsage !== undefined && !isEvalUsageMetrics(value.scorerUsage)) {

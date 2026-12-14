@@ -1,13 +1,16 @@
-import { render } from "@solidjs/testing-library";
+import { render, screen } from "@solidjs/testing-library";
 import { describe, expect, it } from "vitest";
 import type {
   EvalCase,
   EvalCaseResult,
+  EvalRun,
+  EvalRunMetrics,
   EvalScorerResult,
   EvalTargetOutput,
 } from "../../src/eval/index.js";
 import { formatTokenCount } from "../../src/ui/ai/format-usage.js";
 import { EvalCaseInspector } from "../../src/ui/eval/eval-case-inspector.js";
+import { EvalOverview } from "../../src/ui/eval/eval-overview.js";
 
 function evalCaseWithExpected(expected: EvalCase["expected"]): EvalCase {
   return {
@@ -264,5 +267,156 @@ describe("EvalCaseInspector target, judge and combined usage", () => {
     const text = usageText(caseHeader(container));
     expect(text).toContain("$0.020");
     expect(text).toMatch(/partial|incomplete|~/i);
+  });
+
+  it("shows unpriced target indicator when target output marks costIncomplete without costUsd", () => {
+    const withJudge = render(() => (
+      <EvalCaseInspector
+        result={caseResult(
+          { text: "ok", latencyMs: 12, inputTokens: 0, costIncomplete: true },
+          [judge("sc-judge", "Quality Judge", { inputTokens: 100, outputTokens: 20, costUsd: 0.002 })],
+        )}
+      />
+    ));
+    const judgeText = usageText(caseHeader(withJudge.container));
+    expect(judgeText).toContain("~$0.0020");
+    expect(judgeText).toContain("Target 0 tok (unpriced)");
+    expect(judgeText).toContain("Judge $0.0020");
+    withJudge.unmount();
+
+    const targetOnly = render(() => (
+      <EvalCaseInspector
+        result={caseResult({ text: "ok", latencyMs: 12, costIncomplete: true })}
+      />
+    ));
+    const targetOnlyText = usageText(caseHeader(targetOnly.container));
+    expect(targetOnlyText).toContain("Unpriced");
+    expect(targetOnlyText).not.toContain("$0.00");
+  });
+});
+
+function overviewRun(metrics: Partial<EvalRunMetrics>): EvalRun {
+  return {
+    id: "run-overview-1",
+    datasetId: "ds-1",
+    datasetRevision: 1,
+    targetId: "target-1",
+    scorerIds: ["sc-judge"],
+    status: "completed",
+    config: { concurrency: 4, passThreshold: 0.85, caseTimeoutMs: 15_000 },
+    metrics: {
+      totalCases: 1,
+      passCount: 1,
+      failCount: 0,
+      errorCount: 0,
+      passRate: 1,
+      wilson95: { lower: 0.2, upper: 1 },
+      averageScore: 1,
+      latencyMs: { p50: 100, p95: 100, mean: 100 },
+      tokens: { input: 500, output: 200, total: 700 },
+      costUsd: 0,
+      byScorer: {},
+      ...metrics,
+    },
+    label: "Overview Cost Run",
+    createdAt: "2026-12-14T09:00:00.000Z",
+    startedAt: "2026-12-14T09:00:01.000Z",
+    completedAt: "2026-12-14T09:00:10.000Z",
+  };
+}
+
+function overviewCostCardText(): string {
+  const card = screen.getByText("Total Cost").closest<HTMLElement>("[data-tone]");
+  if (card === null) {
+    throw new Error("expected a Total Cost metric card");
+  }
+  return card.textContent ?? "";
+}
+
+describe("EvalOverview target cost subtitle", () => {
+  it("renders Target unpriced (never Target $0.00) when target is unpriced and judge is priced", () => {
+    const run = overviewRun({
+      costUsd: 0,
+      targetUsage: { inputTokens: 500, outputTokens: 200, costIncomplete: true },
+      scorerUsage: { inputTokens: 100, outputTokens: 20, costUsd: 0.002 },
+      combinedUsage: {
+        inputTokens: 600,
+        outputTokens: 220,
+        costUsd: 0.002,
+        costIncomplete: true,
+      },
+    });
+
+    render(() => <EvalOverview runs={[run]} selectedRun={run} />);
+
+    const text = overviewCostCardText();
+    expect(text).toContain("~$0.0020");
+    expect(text).toContain("Target unpriced");
+    expect(text).not.toContain("Target $0.00");
+    expect(text).toContain("Judge $0.0020");
+    expect(text).toContain("partial estimate");
+  });
+
+  it("renders Target ~$0.0010 when target is partially priced alongside a priced judge", () => {
+    const run = overviewRun({
+      costUsd: 0.001,
+      targetUsage: { inputTokens: 500, outputTokens: 200, costUsd: 0.001, costIncomplete: true },
+      scorerUsage: { inputTokens: 100, outputTokens: 20, costUsd: 0.002 },
+      combinedUsage: {
+        inputTokens: 600,
+        outputTokens: 220,
+        costUsd: 0.003,
+        costIncomplete: true,
+      },
+    });
+
+    render(() => <EvalOverview runs={[run]} selectedRun={run} />);
+
+    const text = overviewCostCardText();
+    expect(text).toContain("~$0.0030");
+    expect(text).toContain("Target ~$0.0010");
+    expect(text).toContain("Judge $0.0020");
+    expect(text).toContain("partial estimate");
+  });
+
+  it("renders Target $0.00 when target has genuinely zero-cost pricing alongside a priced judge", () => {
+    const run = overviewRun({
+      tokens: { input: 100, output: 50, total: 150 },
+      costUsd: 0,
+      targetUsage: { inputTokens: 100, outputTokens: 50, costUsd: 0 },
+      scorerUsage: { inputTokens: 100, outputTokens: 20, costUsd: 0.002 },
+      combinedUsage: { inputTokens: 200, outputTokens: 70, costUsd: 0.002 },
+    });
+
+    render(() => <EvalOverview runs={[run]} selectedRun={run} />);
+
+    const text = overviewCostCardText();
+    expect(text).toContain("$0.0020");
+    expect(text).not.toContain("~$0.0020");
+    expect(text).toContain("Target $0.00");
+    expect(text).toContain("Judge $0.0020");
+    expect(text).not.toContain("partial estimate");
+  });
+
+  it("renders Target unpriced on legacy metrics without targetUsage when costUsd is 0 with positive tokens and incomplete combined cost", () => {
+    const run = overviewRun({
+      tokens: { input: 500, output: 200, total: 700 },
+      costUsd: 0,
+      scorerUsage: { inputTokens: 100, outputTokens: 20, costUsd: 0.002 },
+      combinedUsage: {
+        inputTokens: 600,
+        outputTokens: 220,
+        costUsd: 0.002,
+        costIncomplete: true,
+      },
+    });
+
+    render(() => <EvalOverview runs={[run]} selectedRun={run} />);
+
+    const text = overviewCostCardText();
+    expect(text).toContain("Target unpriced");
+    expect(text).not.toContain("Target $0.00");
+    expect(text).toContain("Judge $0.0020");
+    expect(text).toContain("partial estimate");
   });
 });

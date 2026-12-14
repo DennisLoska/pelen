@@ -619,17 +619,23 @@ function evalCaseResult(extra: Draft = {}): Draft {
 }
 
 describe("Eval usage schemas", () => {
-  it("retains cachedInputTokens on EvalTargetOutput", () => {
+  it("retains cachedInputTokens and costIncomplete on EvalTargetOutput", () => {
     expect(EvalTargetOutputSchema.parse(evalTargetOutput())).toEqual(evalTargetOutput());
+    expect(EvalTargetOutputSchema.parse(evalTargetOutput({ costIncomplete: true }))).toEqual(
+      evalTargetOutput({ costIncomplete: true }),
+    );
     expect(EvalTargetOutputSchema.parse({ latencyMs: 1 })).toEqual({ latencyMs: 1 });
   });
 
-  it("rejects invalid EvalTargetOutput cached tokens and costs", () => {
+  it("rejects invalid EvalTargetOutput cached tokens, costs and costIncomplete", () => {
     expect(
       EvalTargetOutputSchema.safeParse({ latencyMs: 1, cachedInputTokens: -1 }).success,
     ).toBe(false);
     expect(
       EvalTargetOutputSchema.safeParse({ latencyMs: 1, cachedInputTokens: Number.NaN }).success,
+    ).toBe(false);
+    expect(
+      EvalTargetOutputSchema.safeParse({ latencyMs: 1, costIncomplete: "yes" }).success,
     ).toBe(false);
     expect(EvalTargetOutputSchema.safeParse({ latencyMs: -1 }).success).toBe(false);
   });
@@ -656,8 +662,9 @@ describe("Eval usage schemas", () => {
     ).toBe(false);
   });
 
-  it("retains scorerUsage and combinedUsage on EvalRunMetrics", () => {
+  it("retains targetUsage, scorerUsage and combinedUsage on EvalRunMetrics", () => {
     const modern = evalMetrics({
+      targetUsage: evalUsage({ inputTokens: 100, outputTokens: 20, cachedInputTokens: 40, costUsd: 0.01 }),
       scorerUsage: evalUsage(),
       combinedUsage: evalUsage({
         inputTokens: 150,
@@ -676,6 +683,10 @@ describe("Eval usage schemas", () => {
   });
 
   it("rejects invalid EvalRunMetrics usage", () => {
+    expect(
+      EvalRunMetricsSchema.safeParse(evalMetrics({ targetUsage: evalUsage({ inputTokens: -1 }) }))
+        .success,
+    ).toBe(false);
     expect(
       EvalRunMetricsSchema.safeParse(evalMetrics({ scorerUsage: evalUsage({ cachedInputTokens: -1 }) }))
         .success,
