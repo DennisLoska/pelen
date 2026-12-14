@@ -606,6 +606,7 @@ export function createChatEngine<Ctx = undefined>(
     signal?: AbortSignal,
   ): Promise<ResolvedTurnConfig<Ctx> | null> {
     let lock: ActiveTurnLock | undefined;
+    let hydrationSignal: AbortSignal | undefined;
     try {
       let sessionId: string;
       let history: StoredChatMessage[];
@@ -657,6 +658,7 @@ export function createChatEngine<Ctx = undefined>(
               ? linkAbortSignals(signal, lock.entry.controller.signal)
               : undefined;
           const prepSignal = prepLinked?.signal ?? lock.entry.controller.signal;
+          hydrationSignal = prepSignal;
           try {
             const hydrated = await hydrateAttachments(
               attachmentService,
@@ -680,6 +682,7 @@ export function createChatEngine<Ctx = undefined>(
         cursor = { keepCount: 0, reuseLatestUser: false };
 
         if (attachmentService !== undefined) {
+          hydrationSignal = signal;
           const hydrated = await hydrateAttachments(
             attachmentService,
             ctx,
@@ -768,7 +771,12 @@ export function createChatEngine<Ctx = undefined>(
     } catch (err) {
       const wasDeleted = lock?.entry.deleted === true;
       lock?.release();
-      if ((signal?.aborted || wasDeleted) && isAbortError(err)) {
+      const isExpectedAbort =
+        (signal?.aborted === true && (isAbortError(err) || err === signal.reason)) ||
+        (hydrationSignal?.aborted === true &&
+          (isAbortError(err) || err === hydrationSignal.reason)) ||
+        (wasDeleted && isAbortError(err));
+      if (isExpectedAbort) {
         return null;
       }
       if (err instanceof ChatEngineError) {

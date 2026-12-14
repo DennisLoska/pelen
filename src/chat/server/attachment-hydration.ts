@@ -191,6 +191,7 @@ export async function hydrateAttachments<Ctx>(
       );
 
       const rawMeta = await service.store.stat(principal, ref.id, signal);
+      throwIfAborted(signal);
       const meta = assertAuthoritativeMetadata(
         rawMeta,
         ref.id,
@@ -241,6 +242,7 @@ export async function hydrateAttachments<Ctx>(
       );
 
       const rawMeta = await service.store.stat(principal, attachment.id, signal);
+      throwIfAborted(signal);
       const meta = assertAuthoritativeMetadata(
         rawMeta,
         attachment.id,
@@ -279,6 +281,14 @@ export async function hydrateAttachments<Ctx>(
   for (const [id, meta] of uniqueMeta) {
     throwIfAborted(signal);
     const stream = await service.store.read(principal, id, signal);
+    if (signal?.aborted && stream !== null) {
+      try {
+        await stream.cancel(createAbortError(signal));
+      } catch {
+        // Best-effort cancellation on abort.
+      }
+    }
+    throwIfAborted(signal);
     if (stream === null) {
       throw new AttachmentSetupError(404, "not_found", ATTACHMENT_UNAVAILABLE_MESSAGE);
     }

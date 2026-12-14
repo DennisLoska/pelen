@@ -102,6 +102,13 @@ interface AttachmentCounts {
   delete: number;
 }
 
+type StatOverride = (
+  inner: ChatAttachmentStore,
+  principal: string,
+  id: string,
+  signal: AbortSignal | undefined,
+) => Promise<StoredChatAttachment | null>;
+
 type ReadOverride = (
   inner: ChatAttachmentStore,
   principal: string,
@@ -171,11 +178,13 @@ function instrumentedAttachments(inner: ChatAttachmentStore = memoryAttachmentSt
   inner: ChatAttachmentStore;
   counts: AttachmentCounts;
   openStreams: OpenStreamState;
+  setStatOverride(override: StatOverride | undefined): void;
   setReadOverride(override: ReadOverride | undefined): void;
   reset(): void;
 } {
   const counts: AttachmentCounts = { put: 0, stat: 0, read: 0, delete: 0 };
   const openStreams: OpenStreamState = { open: 0, max: 0 };
+  let statOverride: StatOverride | undefined;
   let readOverride: ReadOverride | undefined;
 
   const store: ChatAttachmentStore = {
@@ -185,7 +194,9 @@ function instrumentedAttachments(inner: ChatAttachmentStore = memoryAttachmentSt
     },
     async stat(principal, id, signal) {
       counts.stat += 1;
-      return inner.stat(principal, id, signal);
+      return statOverride
+        ? statOverride(inner, principal, id, signal)
+        : inner.stat(principal, id, signal);
     },
     async read(principal, id, signal) {
       counts.read += 1;
@@ -205,6 +216,9 @@ function instrumentedAttachments(inner: ChatAttachmentStore = memoryAttachmentSt
     inner,
     counts,
     openStreams,
+    setStatOverride(override) {
+      statOverride = override;
+    },
     setReadOverride(override) {
       readOverride = override;
     },
@@ -377,6 +391,7 @@ function configuredEngine(options: {
   streamAdapter?: RouterStreamAdapter;
   agent?: Parameters<typeof createChatEngine<UserCtx>>[0]["agent"];
   tools?: Parameters<typeof createChatEngine<UserCtx>>[0]["tools"];
+  onError?: (err: unknown, ctx: UserCtx) => void;
 }): ChatEngine<UserCtx> {
   return createChatEngine<UserCtx>({
     router: options.router ?? fakeRouter,
@@ -385,6 +400,7 @@ function configuredEngine(options: {
     ...(options.streamAdapter !== undefined ? { streamAdapter: options.streamAdapter } : {}),
     ...(options.agent !== undefined ? { agent: options.agent } : {}),
     ...(options.tools !== undefined ? { tools: options.tools } : {}),
+    ...(options.onError !== undefined ? { onError: options.onError } : {}),
   } as unknown as Parameters<typeof createChatEngine<UserCtx>>[0]);
 }
 
@@ -959,24 +975,38 @@ describe("attachment hydration budgets and reads", () => {
     const imageRef = canonicalRef(image.stored);
     const otherRef = canonicalRef(other.stored);
     const size = image.stored.size;
+    const maxSingle = Math.max(image.stored.size, other.stored.size);
+    const combinedMessageBytes = image.stored.size + other.stored.size;
 
-    const cases: Array<[string, Record<string, unknown>, ChatAttachmentRef[], boolean]> = [
+    const cases: Array<[string, Record<string, unknown>, ChatAttachmentRef[], boolean, string]> = [
       [
         "maxAttachmentsPerMessage",
         { maxAttachmentsPerMessage: 1 },
         [imageRef, otherRef],
         false,
+        "Too many attachments on this message.",
       ],
-      ["maxMessageBytes", { maxFileBytes: 1, maxMessageBytes: 1, maxHydrationBytes: 1 }, [imageRef], false],
+      [
+        "maxMessageBytes",
+        {
+          maxFileBytes: maxSingle,
+          maxMessageBytes: combinedMessageBytes - 1,
+          maxHydrationBytes: combinedMessageBytes,
+        },
+        [imageRef, otherRef],
+        false,
+        "Combined attachments exceed the maximum message size.",
+      ],
       [
         "maxHydrationBytes",
         { maxFileBytes: size, maxMessageBytes: size, maxHydrationBytes: 2 * size - 1 },
         [imageRef],
         true,
+        "Attachments exceed the maximum size for this turn.",
       ],
     ];
 
-    for (const [label, limits, refs, seedHistory] of cases) {
+    for (const [label, limits, refs, seedHistory, expectedMessage] of cases) {
       const sessionId = await seedSession(sessions.inner, alice, seedHistory
         ? [
             { id: "h1", role: "user", content: "history", createdAt: 1, attachments: [imageRef] },
@@ -998,6 +1028,7 @@ describe("attachment hydration budgets and reads", () => {
       });
 
       expectEngineError(outcome.error, 400);
+      expect((outcome.error as ChatEngineError).safeError.message, label).toBe(expectedMessage);
       expect(attachments.counts.read, label).toBe(0);
       expect(requests, label).toHaveLength(0);
       expect(sessions.counts.append, label).toBe(0);
@@ -1053,16 +1084,24 @@ describe("attachment hydration budgets and reads", () => {
       combined.set(extra, bytes.byteLength);
       return combined;
     };
-    const corrupt = (): Uint8Array => new TextEncoder().encode("<html>not an image</html>");
+    const corrupt = (length: number): Uint8Array => {
+      const html = new TextEncoder().encode("<html>not an image</html>");
+      const padded = new Uint8Array(length);
+      padded.fill(0x20);
+      padded.set(html.subarray(0, Math.min(html.byteLength, length)));
+      return padded;
+    };
 
-    const overrides: Array<[string, (inner: ChatAttachmentStore) => ReadableStream<Uint8Array> | null]> = [
-      ["short stream", () => streamOf(short(image.fixture.bytes))],
-      ["oversized stream", () => streamOf(oversized(image.fixture.bytes))],
-      ["disappeared after stat", () => null],
-      ["corrupt signature", () => streamOf(corrupt())],
+    const overrides: Array<
+      [string, 400 | 404, (inner: ChatAttachmentStore) => ReadableStream<Uint8Array> | null]
+    > = [
+      ["short stream", 400, () => streamOf(short(image.fixture.bytes))],
+      ["oversized stream", 400, () => streamOf(oversized(image.fixture.bytes))],
+      ["disappeared after stat", 404, () => null],
+      ["corrupt signature", 400, () => streamOf(corrupt(image.fixture.bytes.byteLength))],
     ];
 
-    for (const [label, makeStream] of overrides) {
+    for (const [label, expectedStatus, makeStream] of overrides) {
       const engine = configuredEngine({
         attachments: { principal: (ctx: UserCtx) => ctx.userId, store: attachments.store },
         store: sessions.store,
@@ -1079,7 +1118,7 @@ describe("attachment hydration budgets and reads", () => {
 
       expect(outcome.error, label).toBeInstanceOf(ChatEngineError);
       const engineError = outcome.error as ChatEngineError;
-      expect([400, 404], label).toContain(engineError.status);
+      expect(engineError.status, label).toBe(expectedStatus);
       expect(engineError.safeError.code, label).toBe("bad_request");
       expect(requests, label).toHaveLength(0);
       expect(sessions.counts.create, label).toBe(0);
@@ -1153,6 +1192,121 @@ describe("attachment hydration cancellation and Tool Loop sharing", () => {
     expect(await sessions.inner.load(alice, sessionId)).toHaveLength(1);
 
     attachments.setReadOverride(undefined);
+    const followUp = await collectTurn(engine, alice, { sessionId, message: { content: "after" } });
+    expect(followUp.at(-1)).toMatchObject({ type: "done" });
+    expect((await sessions.inner.load(alice, sessionId))!.length).toBeGreaterThan(1);
+  });
+
+  it("treats aborting hydration with a custom Error reason as a clean abort without 500 or onError", async () => {
+    const attachments = instrumentedAttachments();
+    const sessions = instrumentedSessions();
+    const image = await seedAttachment(attachments.inner, "alice", "image/png");
+    const sessionId = await seedSession(sessions.inner, alice, [
+      { id: "u1", role: "user", content: "earlier", createdAt: 1 },
+    ]);
+    const { router, requests } = capturingRouter();
+    const reportedErrors: unknown[] = [];
+    const engine = configuredEngine({
+      attachments: { principal: (ctx: UserCtx) => ctx.userId, store: attachments.store },
+      store: sessions.store,
+      router,
+      onError: (err) => {
+        reportedErrors.push(err);
+      },
+    });
+    sessions.reset();
+
+    let started: () => void = () => {};
+    const startedPromise = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let cancelled = 0;
+    attachments.setReadOverride(async () => {
+      let pulls = 0;
+      return new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulls += 1;
+          if (pulls === 1) {
+            started();
+            controller.enqueue(image.fixture.bytes.slice(0, Math.min(8, image.fixture.bytes.byteLength)));
+            return;
+          }
+          return new Promise<void>(() => {});
+        },
+        cancel() {
+          cancelled += 1;
+        },
+      });
+    });
+
+    const controller = new AbortController();
+    const pending = settleTurn(
+      engine,
+      alice,
+      { sessionId, message: { content: "new", attachments: [canonicalRef(image.stored)] } },
+      controller.signal,
+    );
+    await startedPromise;
+    controller.abort(new Error("boom"));
+    const outcome = await pending;
+
+    expect(outcome.error).toBeUndefined();
+    expect(outcome.events).toEqual([{ type: "aborted" }]);
+    expect(reportedErrors).toEqual([]);
+    expect(cancelled).toBe(1);
+    expect(requests).toHaveLength(0);
+    expect(sessions.counts.append).toBe(0);
+    expect(sessions.counts.truncate).toBe(0);
+    expect(await sessions.inner.load(alice, sessionId)).toHaveLength(1);
+
+    attachments.setReadOverride(undefined);
+    const followUp = await collectTurn(engine, alice, { sessionId, message: { content: "after" } });
+    expect(followUp.at(-1)).toMatchObject({ type: "done" });
+    expect((await sessions.inner.load(alice, sessionId))!.length).toBeGreaterThan(1);
+  });
+
+  it("treats aborting during stat when the store returns null as a clean abort instead of 404", async () => {
+    const attachments = instrumentedAttachments();
+    const sessions = instrumentedSessions();
+    const image = await seedAttachment(attachments.inner, "alice", "image/png");
+    const sessionId = await seedSession(sessions.inner, alice, [
+      { id: "u1", role: "user", content: "earlier", createdAt: 1 },
+    ]);
+    const { router, requests } = capturingRouter();
+    const reportedErrors: unknown[] = [];
+    const engine = configuredEngine({
+      attachments: { principal: (ctx: UserCtx) => ctx.userId, store: attachments.store },
+      store: sessions.store,
+      router,
+      onError: (err) => {
+        reportedErrors.push(err);
+      },
+    });
+    sessions.reset();
+
+    const controller = new AbortController();
+    attachments.setStatOverride(async (_inner, _principal, _id, signal) => {
+      controller.abort(new DOMException("Timed out", "TimeoutError"));
+      expect(signal?.aborted).toBe(true);
+      return null;
+    });
+
+    const outcome = await settleTurn(
+      engine,
+      alice,
+      { sessionId, message: { content: "new", attachments: [canonicalRef(image.stored)] } },
+      controller.signal,
+    );
+
+    expect(outcome.error).toBeUndefined();
+    expect(outcome.events).toEqual([{ type: "aborted" }]);
+    expect(reportedErrors).toEqual([]);
+    expect(attachments.counts.read).toBe(0);
+    expect(requests).toHaveLength(0);
+    expect(sessions.counts.append).toBe(0);
+    expect(sessions.counts.truncate).toBe(0);
+
+    attachments.setStatOverride(undefined);
     const followUp = await collectTurn(engine, alice, { sessionId, message: { content: "after" } });
     expect(followUp.at(-1)).toMatchObject({ type: "done" });
     expect((await sessions.inner.load(alice, sessionId))!.length).toBeGreaterThan(1);
