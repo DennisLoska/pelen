@@ -256,6 +256,70 @@ describe("createRouterPromptTarget usage accounting", () => {
     expect(output.cachedInputTokens).toBeUndefined();
     expect(output.costUsd).toBeUndefined();
   });
+
+  it("preserves reported counts and omits costUsd when only outputTokens or inputTokens is reported", async () => {
+    const outputOnlyRouter = makePromptRouter({
+      completion: makeCompletion({
+        model: "gpt-4o",
+        usage: { outputTokens: 500 },
+      }),
+      estimate: () => 0.99,
+    });
+    const outputOnlyTarget = createRouterPromptTarget({
+      id: "output-only",
+      name: "Output only",
+      router: outputOnlyRouter.router,
+      pricing: { "gpt-4o": { inputPerMillionUsd: 2.5, outputPerMillionUsd: 10 } },
+    });
+
+    const outputOnly = await outputOnlyTarget.execute(makeCase(), makeCtx());
+    expect(outputOnly.inputTokens).toBeUndefined();
+    expect(outputOnly.outputTokens).toBe(500);
+    expect(outputOnly.costUsd).toBeUndefined();
+    expect(outputOnlyRouter.estimate).not.toHaveBeenCalled();
+
+    const inputOnlyRouter = makePromptRouter({
+      completion: makeCompletion({
+        model: "gpt-4o",
+        usage: { inputTokens: 1000 },
+      }),
+      estimate: () => 0.99,
+    });
+    const inputOnlyTarget = createRouterPromptTarget({
+      id: "input-only",
+      name: "Input only",
+      router: inputOnlyRouter.router,
+    });
+
+    const inputOnly = await inputOnlyTarget.execute(makeCase(), makeCtx());
+    expect(inputOnly.inputTokens).toBe(1000);
+    expect(inputOnly.outputTokens).toBeUndefined();
+    expect(inputOnly.costUsd).toBeUndefined();
+    expect(inputOnlyRouter.estimate).not.toHaveBeenCalled();
+  });
+
+  it("omits costUsd and drops invalid cachedInputTokens when cachedInputTokens is invalid", async () => {
+    const { router, estimate } = makePromptRouter({
+      completion: makeCompletion({
+        model: "gpt-4o",
+        usage: { inputTokens: 1000, outputTokens: 500, cachedInputTokens: -10 },
+      }),
+      estimate: () => 0.42,
+    });
+    const target = createRouterPromptTarget({
+      id: "invalid-cached",
+      name: "Invalid cached",
+      router,
+      pricing: { "gpt-4o": { inputPerMillionUsd: 2.5, outputPerMillionUsd: 10 } },
+    });
+
+    const output = await target.execute(makeCase(), makeCtx());
+    expect(output.inputTokens).toBe(1000);
+    expect(output.outputTokens).toBe(500);
+    expect(output.cachedInputTokens).toBeUndefined();
+    expect(output.costUsd).toBeUndefined();
+    expect(estimate).not.toHaveBeenCalled();
+  });
 });
 
 describe("createStructuredTarget usage accounting", () => {

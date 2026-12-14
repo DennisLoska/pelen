@@ -379,4 +379,58 @@ describe("computeRunMetrics usage totals", () => {
     expectCleanUsage(overflowing.scorerUsage);
     expectCleanUsage(overflowing.combinedUsage);
   });
+
+  it("folds scorer and combined usage across large runs without overflowing the call stack", () => {
+    const count = 150_000;
+    const evenCase = makeResult({
+      caseId: "case-even",
+      output: makeOutput({
+        inputTokens: 10,
+        outputTokens: 5,
+        cachedInputTokens: 2,
+        costUsd: 0.001,
+      }),
+      scorerResults: [
+        makeScorerResult({ usage: { inputTokens: 4, outputTokens: 1, costUsd: 0.0005 } }),
+      ],
+    });
+    const oddCase = makeResult({
+      caseId: "case-odd",
+      output: makeOutput({
+        inputTokens: 20,
+        outputTokens: 10,
+        costUsd: 0.002,
+      }),
+      scorerResults: [
+        makeScorerResult({ usage: { inputTokens: 6, outputTokens: 3, costUsd: 0.0015 } }),
+      ],
+    });
+
+    const results = Array.from({ length: count }, (_, idx) => (idx % 2 === 0 ? evenCase : oddCase));
+    const metrics = computeRunMetrics(results);
+
+    expect(metrics.totalCases).toBe(count);
+    expect(metrics.tokens).toEqual({
+      input: 75_000 * 10 + 75_000 * 20,
+      output: 75_000 * 5 + 75_000 * 10,
+      total: 75_000 * 15 + 75_000 * 30,
+    });
+    expect(metrics.costUsd).toBeCloseTo(75_000 * 0.001 + 75_000 * 0.002, 6);
+    expect(metrics.scorerUsage).toMatchObject({
+      inputTokens: 75_000 * 4 + 75_000 * 6,
+      outputTokens: 75_000 * 1 + 75_000 * 3,
+    });
+    expect(metrics.scorerUsage?.costUsd).toBeCloseTo(75_000 * 0.0005 + 75_000 * 0.0015, 6);
+    expect(metrics.scorerUsage?.costIncomplete).toBeUndefined();
+    expect(metrics.combinedUsage).toMatchObject({
+      inputTokens: 75_000 * 14 + 75_000 * 26,
+      outputTokens: 75_000 * 6 + 75_000 * 13,
+      cachedInputTokens: 75_000 * 2,
+    });
+    expect(metrics.combinedUsage?.costUsd).toBeCloseTo(
+      75_000 * 0.0015 + 75_000 * 0.0035,
+      6,
+    );
+    expect(metrics.combinedUsage?.costIncomplete).toBeUndefined();
+  });
 });

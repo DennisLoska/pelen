@@ -248,6 +248,73 @@ describe("createLlmJudgeScorer usage accounting", () => {
     expect(result.passed).toBe(false);
     expect(result.usage).toBeUndefined();
   });
+
+  it("preserves partial token counts, omits costUsd and marks costIncomplete when input or output tokens are missing or invalid", async () => {
+    const spec = makeSpec("llm_judge", {
+      config: { route: { provider: "openai", model: "gpt-4o" } },
+    });
+
+    let estimateCalls = 0;
+    const estimate: UsageEstimate = () => {
+      estimateCalls += 1;
+      return 0.05;
+    };
+
+    const outputOnly = await createLlmJudgeScorer({
+      router: makeJudgeRouter(() => ({ score: 0.8, usage: { outputTokens: 250 } }), estimate),
+    })(makeCtx(spec));
+    expect(outputOnly.usage).toEqual({ outputTokens: 250, costIncomplete: true });
+
+    const inputOnly = await createLlmJudgeScorer({
+      router: makeJudgeRouter(() => ({ score: 0.8, usage: { inputTokens: 400 } }), estimate),
+    })(makeCtx(spec));
+    expect(inputOnly.usage).toEqual({ inputTokens: 400, costIncomplete: true });
+
+    const zeroInputOnly = await createLlmJudgeScorer({
+      router: makeJudgeRouter(() => ({ score: 0.8, usage: { inputTokens: 0 } }), estimate),
+    })(makeCtx(spec));
+    expect(zeroInputOnly.usage).toEqual({ inputTokens: 0, costIncomplete: true });
+
+    const invalidInput = await createLlmJudgeScorer({
+      router: makeJudgeRouter(
+        () => ({ score: 0.8, usage: { inputTokens: Number.NaN, outputTokens: 120 } }),
+        estimate,
+      ),
+    })(makeCtx(spec));
+    expect(invalidInput.usage).toEqual({ outputTokens: 120, costIncomplete: true });
+
+    const invalidCached = await createLlmJudgeScorer({
+      router: makeJudgeRouter(
+        () => ({
+          score: 0.8,
+          usage: { inputTokens: 100, outputTokens: 50, cachedInputTokens: -1 },
+        }),
+        estimate,
+      ),
+    })(makeCtx(spec));
+    expect(invalidCached.usage).toEqual({
+      inputTokens: 100,
+      outputTokens: 50,
+      costIncomplete: true,
+    });
+
+    expect(estimateCalls).toBe(0);
+  });
+
+  it("computes complete zero cost without costIncomplete when both inputTokens and outputTokens are 0", async () => {
+    const spec = makeSpec("llm_judge", {
+      config: { route: { provider: "openai", model: "gpt-4o" } },
+    });
+    const result = await createLlmJudgeScorer({
+      router: makeJudgeRouter(() => ({
+        score: 0.9,
+        usage: { inputTokens: 0, outputTokens: 0 },
+      })),
+    })(makeCtx(spec));
+
+    expect(result.usage).toEqual({ inputTokens: 0, outputTokens: 0, costUsd: 0 });
+    expect(result.usage?.costIncomplete).toBeUndefined();
+  });
 });
 
 describe("createJudgePanelScorer usage accounting", () => {

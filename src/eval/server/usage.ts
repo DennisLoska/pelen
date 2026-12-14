@@ -33,8 +33,10 @@ function isNonNegativeFinite(value: unknown): value is number {
  * 2. `options.router.usage.estimate(model, usage)`
  * 3. Built-in `DEFAULT_MODEL_PRICING`
  *
- * Known `$0` rates stay `0`; models with no pricing entry leave `costUsd` undefined and set
- * `costIncomplete: true` whenever token counts were reported.
+ * Cost is only computed when both `inputTokens` and `outputTokens` are valid finite non-negative
+ * numbers and any supplied `cachedInputTokens` is also valid. Partial or invalid token reports
+ * preserve valid counts, omit `costUsd`, and set `costIncomplete: true`. Known `$0` rates stay
+ * `0`; models with no pricing entry leave `costUsd` undefined and set `costIncomplete: true`.
  */
 export function extractCompletionUsage(
   completion: Pick<Completion, "usage" | "route">,
@@ -49,6 +51,8 @@ export function extractCompletionUsage(
   const outputTokens = isNonNegativeFinite(rawUsage.outputTokens)
     ? rawUsage.outputTokens
     : undefined;
+  const hasInvalidCachedInputTokens =
+    rawUsage.cachedInputTokens !== undefined && !isNonNegativeFinite(rawUsage.cachedInputTokens);
   const cachedInputTokens = isNonNegativeFinite(rawUsage.cachedInputTokens)
     ? rawUsage.cachedInputTokens
     : undefined;
@@ -58,19 +62,18 @@ export function extractCompletionUsage(
   }
 
   const model = completion.route.model;
-  const hasBillableTokens = inputTokens !== undefined || outputTokens !== undefined;
+  const hasAnyBillableTokens = inputTokens !== undefined || outputTokens !== undefined;
+  const hasCompleteBillableTokens =
+    inputTokens !== undefined && outputTokens !== undefined && !hasInvalidCachedInputTokens;
   let costUsd: number | undefined;
   let costIncomplete = false;
 
-  if (hasBillableTokens) {
-    const safeInput = inputTokens ?? 0;
-    const safeOutput = outputTokens ?? 0;
-
+  if (hasCompleteBillableTokens) {
     if (options.pricing !== undefined && Object.hasOwn(options.pricing, model)) {
       const resolved = resolveUsageCostUsd(
         model,
-        safeInput,
-        safeOutput,
+        inputTokens,
+        outputTokens,
         options.pricing,
         cachedInputTokens,
       );
@@ -81,8 +84,8 @@ export function extractCompletionUsage(
 
     if (costUsd === undefined && typeof options.router?.usage?.estimate === "function") {
       const estimated = options.router.usage.estimate(model, {
-        inputTokens: safeInput,
-        outputTokens: safeOutput,
+        inputTokens,
+        outputTokens,
         ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
       });
       if (isNonNegativeFinite(estimated)) {
@@ -93,8 +96,8 @@ export function extractCompletionUsage(
     if (costUsd === undefined) {
       const resolved = resolveUsageCostUsd(
         model,
-        safeInput,
-        safeOutput,
+        inputTokens,
+        outputTokens,
         DEFAULT_MODEL_PRICING,
         cachedInputTokens,
       );
@@ -106,7 +109,7 @@ export function extractCompletionUsage(
     if (costUsd === undefined) {
       costIncomplete = true;
     }
-  } else if (cachedInputTokens !== undefined && cachedInputTokens > 0) {
+  } else if (hasAnyBillableTokens || (cachedInputTokens !== undefined && cachedInputTokens > 0)) {
     costIncomplete = true;
   }
 

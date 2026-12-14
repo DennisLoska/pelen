@@ -77,6 +77,82 @@ function extractTargetOutputUsage(
   });
 }
 
+interface UsageAccumulator {
+  inputTokens: number | undefined;
+  outputTokens: number | undefined;
+  cachedInputTokens: number | undefined;
+  costUsd: number | undefined;
+  costIncomplete: boolean;
+  hasAny: boolean;
+}
+
+function createUsageAccumulator(): UsageAccumulator {
+  return {
+    inputTokens: undefined,
+    outputTokens: undefined,
+    cachedInputTokens: undefined,
+    costUsd: undefined,
+    costIncomplete: false,
+    hasAny: false,
+  };
+}
+
+function appendUsage(acc: UsageAccumulator, raw: EvalUsageMetrics | undefined): void {
+  const entry = sanitizeUsageEntry(raw);
+  if (entry === undefined) {
+    return;
+  }
+  acc.hasAny = true;
+  if (entry.inputTokens !== undefined) {
+    acc.inputTokens =
+      acc.inputTokens === undefined
+        ? entry.inputTokens
+        : safeAdd(acc.inputTokens, entry.inputTokens);
+  }
+  if (entry.outputTokens !== undefined) {
+    acc.outputTokens =
+      acc.outputTokens === undefined
+        ? entry.outputTokens
+        : safeAdd(acc.outputTokens, entry.outputTokens);
+  }
+  if (entry.cachedInputTokens !== undefined) {
+    acc.cachedInputTokens =
+      acc.cachedInputTokens === undefined
+        ? entry.cachedInputTokens
+        : safeAdd(acc.cachedInputTokens, entry.cachedInputTokens);
+  }
+  if (entry.costUsd !== undefined) {
+    acc.costUsd = acc.costUsd === undefined ? entry.costUsd : safeAdd(acc.costUsd, entry.costUsd);
+  }
+  if (entry.costIncomplete === true) {
+    acc.costIncomplete = true;
+  }
+}
+
+function finalizeUsage(acc: UsageAccumulator): EvalUsageMetrics | undefined {
+  if (!acc.hasAny) {
+    return undefined;
+  }
+
+  return {
+    ...(acc.inputTokens !== undefined ? { inputTokens: acc.inputTokens } : {}),
+    ...(acc.outputTokens !== undefined ? { outputTokens: acc.outputTokens } : {}),
+    ...(acc.cachedInputTokens !== undefined ? { cachedInputTokens: acc.cachedInputTokens } : {}),
+    ...(acc.costUsd !== undefined ? { costUsd: acc.costUsd } : {}),
+    ...(acc.costIncomplete ? { costIncomplete: true } : {}),
+  };
+}
+
+function mergeEvalUsageIterable(
+  values: Iterable<EvalUsageMetrics | undefined>,
+): EvalUsageMetrics | undefined {
+  const acc = createUsageAccumulator();
+  for (const raw of values) {
+    appendUsage(acc, raw);
+  }
+  return finalizeUsage(acc);
+}
+
 /**
  * Merges one or more {@link EvalUsageMetrics} records into a single finite, non-negative total.
  *
@@ -101,54 +177,7 @@ function extractTargetOutputUsage(
 export function mergeEvalUsage(
   ...values: readonly (EvalUsageMetrics | undefined)[]
 ): EvalUsageMetrics | undefined {
-  let inputTokens: number | undefined;
-  let outputTokens: number | undefined;
-  let cachedInputTokens: number | undefined;
-  let costUsd: number | undefined;
-  let costIncomplete = false;
-  let hasAny = false;
-
-  for (const raw of values) {
-    const entry = sanitizeUsageEntry(raw);
-    if (entry === undefined) {
-      continue;
-    }
-    hasAny = true;
-    if (entry.inputTokens !== undefined) {
-      inputTokens =
-        inputTokens === undefined ? entry.inputTokens : safeAdd(inputTokens, entry.inputTokens);
-    }
-    if (entry.outputTokens !== undefined) {
-      outputTokens =
-        outputTokens === undefined
-          ? entry.outputTokens
-          : safeAdd(outputTokens, entry.outputTokens);
-    }
-    if (entry.cachedInputTokens !== undefined) {
-      cachedInputTokens =
-        cachedInputTokens === undefined
-          ? entry.cachedInputTokens
-          : safeAdd(cachedInputTokens, entry.cachedInputTokens);
-    }
-    if (entry.costUsd !== undefined) {
-      costUsd = costUsd === undefined ? entry.costUsd : safeAdd(costUsd, entry.costUsd);
-    }
-    if (entry.costIncomplete === true) {
-      costIncomplete = true;
-    }
-  }
-
-  if (!hasAny) {
-    return undefined;
-  }
-
-  return {
-    ...(inputTokens !== undefined ? { inputTokens } : {}),
-    ...(outputTokens !== undefined ? { outputTokens } : {}),
-    ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
-    ...(costUsd !== undefined ? { costUsd } : {}),
-    ...(costIncomplete ? { costIncomplete: true } : {}),
-  };
+  return mergeEvalUsageIterable(values);
 }
 
 /**
@@ -176,7 +205,11 @@ export function computeCaseUsage(result: EvalCaseResult): {
   combinedUsage?: EvalUsageMetrics;
 } {
   const targetUsage = extractTargetOutputUsage(result.output);
-  const scorerUsage = mergeEvalUsage(...result.scorerResults.map((sr) => sr.usage));
+  const scorerAcc = createUsageAccumulator();
+  for (const sr of result.scorerResults) {
+    appendUsage(scorerAcc, sr.usage);
+  }
+  const scorerUsage = finalizeUsage(scorerAcc);
   const combinedUsage = mergeEvalUsage(targetUsage, scorerUsage);
 
   return {
@@ -314,8 +347,8 @@ export function computeRunMetrics(
   let costUsd = 0;
 
   const latencies: number[] = [];
-  const scorerUsages: EvalUsageMetrics[] = [];
-  const combinedUsages: EvalUsageMetrics[] = [];
+  const scorerUsageAcc = createUsageAccumulator();
+  const combinedUsageAcc = createUsageAccumulator();
   const scorerMap = new Map<string, ScorerAccumulator>();
 
   if (scorers !== undefined) {
@@ -358,12 +391,8 @@ export function computeRunMetrics(
     }
 
     const caseUsage = computeCaseUsage(result);
-    if (caseUsage.scorerUsage !== undefined) {
-      scorerUsages.push(caseUsage.scorerUsage);
-    }
-    if (caseUsage.combinedUsage !== undefined) {
-      combinedUsages.push(caseUsage.combinedUsage);
-    }
+    appendUsage(scorerUsageAcc, caseUsage.scorerUsage);
+    appendUsage(combinedUsageAcc, caseUsage.combinedUsage);
 
     for (const sr of result.scorerResults) {
       let acc = scorerMap.get(sr.scorerId);
@@ -405,8 +434,8 @@ export function computeRunMetrics(
   );
 
   const passRate = evaluatedCount > 0 ? passCount / evaluatedCount : 0;
-  const scorerUsage = mergeEvalUsage(...scorerUsages);
-  const combinedUsage = mergeEvalUsage(...combinedUsages);
+  const scorerUsage = finalizeUsage(scorerUsageAcc);
+  const combinedUsage = finalizeUsage(combinedUsageAcc);
 
   return {
     totalCases: resolvedTotalCases,
