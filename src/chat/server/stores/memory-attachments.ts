@@ -134,7 +134,7 @@ function createClonedByteStream(
           return;
         }
         const nextOffset = Math.min(offset + STREAM_CHUNK_BYTES, source.byteLength);
-        const chunk = source.slice(offset, nextOffset);
+        const chunk = new Uint8Array(source.subarray(offset, nextOffset));
         offset = nextOffset;
         controller.enqueue(chunk);
       },
@@ -198,7 +198,7 @@ export function memoryAttachmentStore(
         throw new TypeError("Chat attachment input bytes must be a Uint8Array.");
       }
 
-      const bytes = input.bytes.slice();
+      const bytes = new Uint8Array(input.bytes);
       if (totalEntries + 1 > maxEntries) {
         throw new ChatAttachmentCapacityError(
           `Chat attachment store entry limit (${maxEntries}) exceeded.`,

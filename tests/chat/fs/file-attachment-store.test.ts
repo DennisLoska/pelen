@@ -8,6 +8,7 @@
  * partially trusted or removed.
  */
 
+import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import {
@@ -21,12 +22,15 @@ import {
   stat,
   symlink,
   truncate,
+  unlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isManagedAttachmentId } from "../../../src/chat/attachment-policy.js";
+import { createFileAttachmentStoreForTest } from "../../../src/chat/fs/file-attachment-store.js";
+import * as chatFsExports from "../../../src/chat/fs/index.js";
 import { fileAttachmentStore } from "../../../src/chat/fs/index.js";
 import type {
   ChatAttachmentStore,
@@ -188,6 +192,51 @@ async function getFileHandlePrototype(root: string): Promise<InspectableFileHand
   await handle.close();
   await rm(probePath, { force: true });
   return proto;
+}
+
+/**
+ * Intercepts only the 16-byte plain `Uint8Array` calls from `generateAttachmentId()`,
+ * passing other callers (such as Deno's `node:crypto.randomBytes`, which passes a `Buffer`)
+ * through to the real `crypto.getRandomValues`, and restores the descriptor cleanly across
+ * Node, Bun and Deno.
+ */
+async function withScriptedAttachmentIdBytes<T>(
+  fillByteForCall: (callIndex: number) => number,
+  run: (getCallCount: () => number) => Promise<T>,
+): Promise<T> {
+  const ownDescriptor = Object.getOwnPropertyDescriptor(globalThis.crypto, "getRandomValues");
+  const original = globalThis.crypto.getRandomValues.bind(globalThis.crypto);
+  let idCallCount = 0;
+
+  const replacement: typeof globalThis.crypto.getRandomValues = (array) => {
+    if (
+      array instanceof Uint8Array &&
+      !Buffer.isBuffer(array) &&
+      array.byteLength === 16
+    ) {
+      const fillByte = fillByteForCall(idCallCount);
+      idCallCount += 1;
+      array.fill(fillByte);
+      return array;
+    }
+    return original(array);
+  };
+
+  Object.defineProperty(globalThis.crypto, "getRandomValues", {
+    value: replacement,
+    configurable: true,
+    writable: true,
+  });
+
+  try {
+    return await run(() => idCallCount);
+  } finally {
+    if (ownDescriptor !== undefined) {
+      Object.defineProperty(globalThis.crypto, "getRandomValues", ownDescriptor);
+    } else {
+      Reflect.deleteProperty(globalThis.crypto, "getRandomValues");
+    }
+  }
 }
 
 describe("fileAttachmentStore persistence", () => {
@@ -411,6 +460,68 @@ describe("fileAttachmentStore corruption hardening", () => {
     await expect(store.delete(OWNER, directoryId), "directory delete").rejects.toThrow();
     expect((await lstat(decoy)).isDirectory(), "non-regular path must survive").toBe(true);
   });
+
+  it("fails closed on symlinks when O_NOFOLLOW is unavailable (lstat + handle identity fallback)", async () => {
+    const root = await makeRoot();
+    const directory = join(root, "attachments");
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const store = createFileAttachmentStoreForTest({ directory, now: CLOCK }, { noFollowFlag: 0 });
+
+    const symlinkedId = attachmentId("no-nofollow-symlink");
+    const target = join(root, "outside-valid.asset");
+    const symlinkPath = join(directory, `${symlinkedId}.asset`);
+    await writeFile(target, containerBytes(metadataFor(symlinkedId), TEXT_PAYLOAD));
+    await symlink(target, symlinkPath);
+
+    await expect(store.stat(OWNER, symlinkedId), "symlink stat").rejects.toThrow(/regular file/i);
+    await expect(store.read(OWNER, symlinkedId), "symlink read").rejects.toThrow(/regular file/i);
+    await expect(store.delete(OWNER, symlinkedId), "symlink delete").rejects.toThrow(/regular file/i);
+    expect((await lstat(symlinkPath)).isSymbolicLink(), "symlink entry must survive").toBe(true);
+    expect(existsSync(target), "symlink target must survive").toBe(true);
+
+    // Regular containers still work cleanly when O_NOFOLLOW is unavailable.
+    const stored = await store.put(OWNER, uploadOf("regular.png"));
+    expect(await store.stat(OWNER, stored.id)).toEqual(stored);
+    expect(await drainStream(await store.read(OWNER, stored.id))).toEqual(TEXT_PAYLOAD);
+    expect(await store.delete(OWNER, stored.id)).toBe(true);
+  });
+
+  it("fails closed and closes handle on TOCTOU symlink swap between lstat and open when O_NOFOLLOW is unavailable", async () => {
+    const root = await makeRoot();
+    const directory = join(root, "attachments");
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+
+    const swappedId = attachmentId("no-nofollow-toctou");
+    const containerPath = join(directory, `${swappedId}.asset`);
+    const outsideTarget = join(root, "outside-swap-target.asset");
+    await writeFile(outsideTarget, containerBytes(metadataFor(swappedId), TEXT_PAYLOAD));
+
+    const openedHandles: InspectableFileHandle[] = [];
+    const store = createFileAttachmentStoreForTest(
+      { directory, now: CLOCK },
+      {
+        noFollowFlag: 0,
+        open: (async (path, flags, mode) => {
+          if (path === containerPath) {
+            // Simulate a race replacing the regular file with a symlink after lstat succeeded.
+            await unlink(containerPath);
+            await symlink(outsideTarget, containerPath);
+          }
+          const handle = await open(path, flags, mode);
+          openedHandles.push(handle as unknown as InspectableFileHandle);
+          return handle;
+        }) as typeof open,
+      },
+    );
+
+    for (const op of ["stat", "read", "delete"] as const) {
+      await rm(containerPath, { force: true });
+      await writeFile(containerPath, containerBytes(metadataFor(swappedId), TEXT_PAYLOAD));
+      await expect(store[op](OWNER, swappedId), `TOCTOU ${op}`).rejects.toThrow(/regular file/i);
+      expect(openedHandles.at(-1)?.fd, `TOCTOU ${op} must close handle`).toBe(-1);
+      expect(existsSync(outsideTarget), `TOCTOU ${op} must not delete target`).toBe(true);
+    }
+  });
 });
 
 describe("fileAttachmentStore input validation", () => {
@@ -484,20 +595,19 @@ describe("fileAttachmentStore write hygiene", () => {
   it("retries with a fresh ID on EEXIST collision without overwriting the existing container", async () => {
     const { store, directory } = await freshStore();
     const sequence = [0x11, 0x11, 0x22];
-    let callIndex = 0;
-    const randomSpy = vi.spyOn(globalThis.crypto, "getRandomValues").mockImplementation((array) => {
-      const fillByte = sequence[callIndex] ?? 0xff;
-      callIndex += 1;
-      new Uint8Array(array.buffer, array.byteOffset, array.byteLength).fill(fillByte);
-      return array;
-    });
-
     const firstPayload = Uint8Array.from([1, 2, 3, 4]);
     const secondPayload = Uint8Array.from([5, 6, 7, 8, 9]);
-    const first = await store.put(OWNER, uploadOf("first.png", firstPayload));
-    const second = await store.put(OWNER, uploadOf("second.png", secondPayload));
 
-    expect(randomSpy).toHaveBeenCalledTimes(3);
+    const { first, second, idCalls } = await withScriptedAttachmentIdBytes(
+      (callIndex) => sequence[callIndex] ?? 0xff,
+      async (getCallCount) => {
+        const firstEntry = await store.put(OWNER, uploadOf("first.png", firstPayload));
+        const secondEntry = await store.put(OWNER, uploadOf("second.png", secondPayload));
+        return { first: firstEntry, second: secondEntry, idCalls: getCallCount() };
+      },
+    );
+
+    expect(idCalls).toBe(3);
     expect(first.id).toBe(`att_${"11".repeat(16)}`);
     expect(second.id).toBe(`att_${"22".repeat(16)}`);
     expect(await store.stat(OWNER, first.id)).toEqual(first);
@@ -509,19 +619,20 @@ describe("fileAttachmentStore write hygiene", () => {
 
   it("rejects after exhausting 8 EEXIST ID collision attempts with zero temp leftovers", async () => {
     const { store, directory } = await freshStore();
-    const randomSpy = vi.spyOn(globalThis.crypto, "getRandomValues").mockImplementation((array) => {
-      new Uint8Array(array.buffer, array.byteOffset, array.byteLength).fill(0xaa);
-      return array;
-    });
-
     const firstPayload = Uint8Array.from([9, 8, 7]);
-    const first = await store.put(OWNER, uploadOf("existing.png", firstPayload));
 
-    await expect(store.put(OWNER, uploadOf("colliding.png", Uint8Array.from([1])))).rejects.toThrow(
-      /unique/i,
+    const { first, idCalls } = await withScriptedAttachmentIdBytes(
+      () => 0xaa,
+      async (getCallCount) => {
+        const firstEntry = await store.put(OWNER, uploadOf("existing.png", firstPayload));
+        await expect(
+          store.put(OWNER, uploadOf("colliding.png", Uint8Array.from([1]))),
+        ).rejects.toThrow(/unique/i);
+        return { first: firstEntry, idCalls: getCallCount() };
+      },
     );
 
-    expect(randomSpy).toHaveBeenCalledTimes(9);
+    expect(idCalls).toBe(9);
     expect(await store.stat(OWNER, first.id)).toEqual(first);
     expect(await drainStream(await store.read(OWNER, first.id))).toEqual(firstPayload);
     expect(await readdir(directory)).toEqual([`${first.id}.asset`]);
@@ -540,7 +651,7 @@ describe("fileAttachmentStore write hygiene", () => {
     let seenTempFile = false;
     let abortedMidWrite = false;
     const abortedDescriptor = Object.getOwnPropertyDescriptor(AbortSignal.prototype, "aborted")!;
-    vi.spyOn(midFlight.signal, "aborted", "get").mockImplementation(() => {
+    const abortedSpy = vi.spyOn(midFlight.signal, "aborted", "get").mockImplementation(() => {
       if (!abortedMidWrite && existsSync(directory)) {
         const current = readdirSync(directory);
         if (current.some((entry) => entry.endsWith(".tmp"))) {
@@ -553,14 +664,18 @@ describe("fileAttachmentStore write hygiene", () => {
       return Boolean(abortedDescriptor.get!.call(midFlight.signal));
     });
 
-    await expect(
-      store.put(
-        OWNER,
-        { name: "big.png", mimeType: "image/png", bytes: new Uint8Array(256 * 1024) },
-        midFlight.signal,
-      ),
-      "mid-write abort",
-    ).rejects.toThrow();
+    try {
+      await expect(
+        store.put(
+          OWNER,
+          { name: "big.png", mimeType: "image/png", bytes: new Uint8Array(256 * 1024) },
+          midFlight.signal,
+        ),
+        "mid-write abort",
+      ).rejects.toThrow();
+    } finally {
+      abortedSpy.mockRestore();
+    }
     expect(seenTempFile, "abort must occur after temp file creation").toBe(true);
     expect(await readdir(directory)).toEqual([]);
 
@@ -585,89 +700,95 @@ describe("fileAttachmentStore write hygiene", () => {
 
     const openedHandles: InspectableFileHandle[] = [];
     const origStat = handleProto.stat;
-    vi.spyOn(handleProto, "stat").mockImplementation(function (this: InspectableFileHandle) {
+    const statSpy = vi.spyOn(handleProto, "stat").mockImplementation(function (
+      this: InspectableFileHandle,
+    ) {
       openedHandles.push(this);
       return origStat.call(this);
     });
 
-    // 1. Abort an active stream.
-    const abortController = new AbortController();
-    const abortedStream = await store.read(OWNER, large.id, abortController.signal);
-    expect(abortedStream).not.toBeNull();
-    const abortedHandle = openedHandles.at(-1)!;
-    expect(abortedHandle.fd).toBeGreaterThanOrEqual(0);
-    abortController.abort();
-    await drainStream(abortedStream!).catch(() => null);
-    await new Promise<void>((resolve) => {
-      setImmediate(resolve);
-    });
-    expect(abortedHandle.fd).toBe(-1);
-
-    // 2. Cancel mid-stream via reader.cancel() on a multi-chunk payload.
-    const midCancelStream = await store.read(OWNER, large.id);
-    expect(midCancelStream).not.toBeNull();
-    const midCancelHandle = openedHandles.at(-1)!;
-    expect(midCancelHandle.fd).toBeGreaterThanOrEqual(0);
-    const midReader = midCancelStream!.getReader();
-    const firstChunk = await midReader.read();
-    expect(firstChunk.done).toBe(false);
-    expect(firstChunk.value).toEqual(largePayload.subarray(0, firstChunk.value!.byteLength));
-    await midReader.cancel("stop-early");
-    await midReader.closed;
-    expect(midCancelHandle.fd).toBe(-1);
-
-    // 3. Cancel immediately after reading the final chunk while closeHandle() is pending
-    //    (must close the handle cleanly without triggering ERR_INVALID_STATE).
-    const unhandledRejections: unknown[] = [];
-    const onUnhandled = (reason: unknown): void => {
-      unhandledRejections.push(reason);
-    };
-    process.on("unhandledRejection", onUnhandled);
     try {
-      const finalCancelStream = await store.read(OWNER, small.id);
-      expect(finalCancelStream).not.toBeNull();
-      const finalHandle = openedHandles.at(-1)!;
-      expect(finalHandle.fd).toBeGreaterThanOrEqual(0);
-      let releaseClose!: () => void;
-      const closeGate = new Promise<void>((resolve) => {
-        releaseClose = resolve;
-      });
-      const origClose = finalHandle.close.bind(finalHandle);
-      finalHandle.close = async (): Promise<void> => {
-        await closeGate;
-        await origClose();
-      };
-
-      const finalReader = finalCancelStream!.getReader();
-      const onlyChunk = await finalReader.read();
-      expect(onlyChunk.done).toBe(false);
-      expect(onlyChunk.value).toEqual(TEXT_PAYLOAD);
-      const cancelPromise = finalReader.cancel("done-after-final-chunk");
-      releaseClose();
-      await cancelPromise;
-      await finalReader.closed;
+      // 1. Abort an active stream.
+      const abortController = new AbortController();
+      const abortedStream = await store.read(OWNER, large.id, abortController.signal);
+      expect(abortedStream).not.toBeNull();
+      const abortedHandle = openedHandles.at(-1)!;
+      expect(abortedHandle.fd).toBeGreaterThanOrEqual(0);
+      abortController.abort();
+      await drainStream(abortedStream!).catch(() => null);
       await new Promise<void>((resolve) => {
         setImmediate(resolve);
       });
-      expect(finalHandle.fd).toBe(-1);
-      expect(unhandledRejections).toEqual([]);
+      expect(abortedHandle.fd).toBe(-1);
+
+      // 2. Cancel mid-stream via reader.cancel() on a multi-chunk payload.
+      const midCancelStream = await store.read(OWNER, large.id);
+      expect(midCancelStream).not.toBeNull();
+      const midCancelHandle = openedHandles.at(-1)!;
+      expect(midCancelHandle.fd).toBeGreaterThanOrEqual(0);
+      const midReader = midCancelStream!.getReader();
+      const firstChunk = await midReader.read();
+      expect(firstChunk.done).toBe(false);
+      expect(firstChunk.value).toEqual(largePayload.subarray(0, firstChunk.value!.byteLength));
+      await midReader.cancel("stop-early");
+      await midReader.closed;
+      expect(midCancelHandle.fd).toBe(-1);
+
+      // 3. Cancel immediately after reading the final chunk while closeHandle() is pending
+      //    (must close the handle cleanly without triggering ERR_INVALID_STATE).
+      const unhandledRejections: unknown[] = [];
+      const onUnhandled = (reason: unknown): void => {
+        unhandledRejections.push(reason);
+      };
+      process.on("unhandledRejection", onUnhandled);
+      try {
+        const finalCancelStream = await store.read(OWNER, small.id);
+        expect(finalCancelStream).not.toBeNull();
+        const finalHandle = openedHandles.at(-1)!;
+        expect(finalHandle.fd).toBeGreaterThanOrEqual(0);
+        let releaseClose!: () => void;
+        const closeGate = new Promise<void>((resolve) => {
+          releaseClose = resolve;
+        });
+        const origClose = finalHandle.close.bind(finalHandle);
+        finalHandle.close = async (): Promise<void> => {
+          await closeGate;
+          await origClose();
+        };
+
+        const finalReader = finalCancelStream!.getReader();
+        const onlyChunk = await finalReader.read();
+        expect(onlyChunk.done).toBe(false);
+        expect(onlyChunk.value).toEqual(TEXT_PAYLOAD);
+        const cancelPromise = finalReader.cancel("done-after-final-chunk");
+        releaseClose();
+        await cancelPromise;
+        await finalReader.closed;
+        await new Promise<void>((resolve) => {
+          setImmediate(resolve);
+        });
+        expect(finalHandle.fd).toBe(-1);
+        expect(unhandledRejections).toEqual([]);
+      } finally {
+        process.off("unhandledRejection", onUnhandled);
+      }
+
+      // 4. Truncate the container file mid-stream and confirm error + handle closure.
+      const truncStream = await store.read(OWNER, large.id);
+      expect(truncStream).not.toBeNull();
+      const truncHandle = openedHandles.at(-1)!;
+      expect(truncHandle.fd).toBeGreaterThanOrEqual(0);
+      const truncReader = truncStream!.getReader();
+      const initialChunk = await truncReader.read();
+      expect(initialChunk.done).toBe(false);
+      await truncate(join(directory, `${large.id}.asset`), 100);
+      await expect(truncReader.read()).rejects.toThrow(/corrupt/i);
+      expect(truncHandle.fd).toBe(-1);
+
+      expect(await store.delete(OWNER, small.id)).toBe(true);
     } finally {
-      process.off("unhandledRejection", onUnhandled);
+      statSpy.mockRestore();
     }
-
-    // 4. Truncate the container file mid-stream and confirm error + handle closure.
-    const truncStream = await store.read(OWNER, large.id);
-    expect(truncStream).not.toBeNull();
-    const truncHandle = openedHandles.at(-1)!;
-    expect(truncHandle.fd).toBeGreaterThanOrEqual(0);
-    const truncReader = truncStream!.getReader();
-    const initialChunk = await truncReader.read();
-    expect(initialChunk.done).toBe(false);
-    await truncate(join(directory, `${large.id}.asset`), 100);
-    await expect(truncReader.read()).rejects.toThrow(/corrupt/i);
-    expect(truncHandle.fd).toBe(-1);
-
-    expect(await store.delete(OWNER, small.id)).toBe(true);
   });
 
   it.skipIf(process.platform === "win32")("restricts directory and container permissions", async () => {
@@ -677,6 +798,45 @@ describe("fileAttachmentStore write hygiene", () => {
     expect((await stat(directory)).mode & 0o777).toBe(0o700);
     expect((await stat(join(directory, `${stored.id}.asset`))).mode & 0o777).toBe(0o600);
   });
+
+  it("copies Node Buffer inputs independently and isolates read chunks from caller mutation", async () => {
+    const { store } = await freshStore();
+    const backing = Buffer.alloc(20_000);
+    for (let index = 0; index < backing.byteLength; index += 1) {
+      backing[index] = (index * 29 + 3) & 0xff;
+    }
+    const callerBuffer = backing.subarray(16, 16 + 18_000);
+    const expected = Uint8Array.from(callerBuffer);
+
+    const putPromise = store.put(OWNER, {
+      name: "buffer.png",
+      mimeType: "image/png",
+      bytes: callerBuffer,
+    });
+    // Mutate synchronously while put() is in flight to catch Buffer.prototype.slice aliasing.
+    callerBuffer.fill(0xff);
+    backing.fill(0xee);
+
+    const stored = await putPromise;
+    expect(stored.size).toBe(expected.byteLength);
+
+    const firstStream = await store.read(OWNER, stored.id);
+    expect(firstStream).not.toBeNull();
+    const firstReader = firstStream!.getReader();
+    const collectedChunks: Uint8Array[] = [];
+    for (;;) {
+      const { done, value } = await firstReader.read();
+      if (done) {
+        break;
+      }
+      collectedChunks.push(Uint8Array.from(value));
+      value.fill(0x00);
+    }
+    expect(collectedChunks.length).toBeGreaterThan(1);
+    expect(Buffer.concat(collectedChunks)).toEqual(Buffer.from(expected));
+
+    expect(await drainStream(await store.read(OWNER, stored.id))).toEqual(expected);
+  });
 });
 
 describe("fileAttachmentStore options", () => {
@@ -684,5 +844,9 @@ describe("fileAttachmentStore options", () => {
     for (const directory of ["", " ", "   ", "\t\n "]) {
       expect(() => fileAttachmentStore({ directory }), JSON.stringify(directory)).toThrow();
     }
+  });
+
+  it("keeps internal test hooks out of the public @pelen/kit/chat/fs barrel", () => {
+    expect(Object.keys(chatFsExports)).toEqual(["fileAttachmentStore"]);
   });
 });

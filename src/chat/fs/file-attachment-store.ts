@@ -5,8 +5,8 @@
  */
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { constants as fsConstants } from "node:fs";
-import { chmod, link, mkdir, open, unlink, type FileHandle } from "node:fs/promises";
+import { constants as fsConstants, type BigIntStats } from "node:fs";
+import { chmod, link, lstat, mkdir, open, unlink, type FileHandle } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { isManagedAttachmentId } from "../attachment-policy.js";
 import {
@@ -30,10 +30,7 @@ const CORRUPT_RECORD_MESSAGE = "Chat attachment container is corrupt or invalid.
 const NON_REGULAR_RECORD_MESSAGE = "Chat attachment container path must be a regular file.";
 const VALIDATION_PLACEHOLDER_ID = "att_00000000000000000000000000000000";
 
-const OPEN_READ_FLAGS =
-  fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
-const OPEN_TEMP_FLAGS =
-  fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | (fsConstants.O_NOFOLLOW ?? 0);
+const DEFAULT_NO_FOLLOW_FLAG = fsConstants.O_NOFOLLOW ?? 0;
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
@@ -55,11 +52,42 @@ export interface FileAttachmentStoreOptions {
   now?: () => number;
 }
 
+/** @internal Internal filesystem hooks for testing the no-`O_NOFOLLOW` fallback path. */
+export interface FileAttachmentStoreInternalHooks {
+  readonly noFollowFlag?: number;
+  readonly open?: typeof open;
+  readonly lstat?: typeof lstat;
+}
+
 interface VerifiedContainer {
   readonly handle: FileHandle;
   readonly path: string;
   readonly meta: StoredChatAttachment;
   readonly payloadOffset: number;
+}
+
+function sameFileIdentity(
+  entryStat: { readonly dev: number | bigint; readonly ino: number | bigint },
+  handleStat: { readonly dev: number | bigint; readonly ino: number | bigint },
+): boolean {
+  if (
+    (typeof entryStat.dev !== "bigint" && !Number.isInteger(entryStat.dev)) ||
+    (typeof entryStat.ino !== "bigint" && !Number.isInteger(entryStat.ino)) ||
+    typeof entryStat.dev !== typeof handleStat.dev ||
+    typeof entryStat.ino !== typeof handleStat.ino
+  ) {
+    return false;
+  }
+  return entryStat.dev === handleStat.dev && entryStat.ino === handleStat.ino;
+}
+
+function statByteSize(size: number | bigint): number {
+  if (typeof size === "bigint") {
+    return size >= 0n && size <= BigInt(Number.MAX_SAFE_INTEGER)
+      ? Number(size)
+      : Number.POSITIVE_INFINITY;
+  }
+  return size;
 }
 
 function getFsErrorCode(error: unknown): string | undefined {
@@ -371,6 +399,21 @@ function createFilePayloadStream(
  * ```
  */
 export function fileAttachmentStore(options: FileAttachmentStoreOptions): ChatAttachmentStore {
+  return createFileAttachmentStore(options);
+}
+
+/** @internal Creates a {@link fileAttachmentStore} with optional internal hooks for testing. */
+export function createFileAttachmentStoreForTest(
+  options: FileAttachmentStoreOptions,
+  hooks: FileAttachmentStoreInternalHooks = {},
+): ChatAttachmentStore {
+  return createFileAttachmentStore(options, hooks);
+}
+
+function createFileAttachmentStore(
+  options: FileAttachmentStoreOptions,
+  hooks: FileAttachmentStoreInternalHooks = {},
+): ChatAttachmentStore {
   if (typeof options.directory !== "string" || options.directory.trim().length === 0) {
     throw new TypeError("File attachment store directory must be a non-empty, non-whitespace string.");
   }
@@ -381,6 +424,12 @@ export function fileAttachmentStore(options: FileAttachmentStoreOptions): ChatAt
   const rootDir = resolve(options.directory);
   const rootPrefix = rootDir.endsWith(sep) ? rootDir : `${rootDir}${sep}`;
   const now = options.now ?? ((): number => Date.now());
+  const noFollowFlag = hooks.noFollowFlag ?? DEFAULT_NO_FOLLOW_FLAG;
+  const hasNoFollow = noFollowFlag !== 0;
+  const openFn = hooks.open ?? open;
+  const lstatFn = hooks.lstat ?? lstat;
+  const openReadFlags = fsConstants.O_RDONLY | noFollowFlag | (fsConstants.O_NONBLOCK ?? 0);
+  const openTempFlags = fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | noFollowFlag;
 
   function resolveContainerPath(id: string): string {
     const candidate = resolve(rootDir, `${id}.asset`);
@@ -409,9 +458,25 @@ export function fileAttachmentStore(options: FileAttachmentStoreOptions): ChatAt
     }
 
     const filePath = resolveContainerPath(id);
+    let entryStat: BigIntStats | undefined;
+    if (!hasNoFollow) {
+      try {
+        entryStat = await lstatFn(filePath, { bigint: true });
+      } catch (error) {
+        if (getFsErrorCode(error) === "ENOENT") {
+          return null;
+        }
+        throw error;
+      }
+      if (entryStat.isSymbolicLink() || !entryStat.isFile()) {
+        throw new Error(NON_REGULAR_RECORD_MESSAGE);
+      }
+      throwIfAborted(signal);
+    }
+
     let handle: FileHandle;
     try {
-      handle = await open(filePath, OPEN_READ_FLAGS);
+      handle = await openFn(filePath, openReadFlags);
     } catch (error) {
       const code = getFsErrorCode(error);
       if (code === "ENOENT") {
@@ -425,11 +490,21 @@ export function fileAttachmentStore(options: FileAttachmentStoreOptions): ChatAt
 
     try {
       throwIfAborted(signal);
-      const st = await handle.stat();
-      if (!st.isFile()) {
-        throw new Error(NON_REGULAR_RECORD_MESSAGE);
+      let fileSize: number;
+      if (entryStat !== undefined) {
+        const st = await handle.stat({ bigint: true });
+        if (!st.isFile() || !sameFileIdentity(entryStat, st)) {
+          throw new Error(NON_REGULAR_RECORD_MESSAGE);
+        }
+        fileSize = statByteSize(st.size);
+      } else {
+        const st = await handle.stat();
+        if (!st.isFile()) {
+          throw new Error(NON_REGULAR_RECORD_MESSAGE);
+        }
+        fileSize = statByteSize(st.size);
       }
-      if (!Number.isSafeInteger(st.size) || st.size < HEADER_BYTES) {
+      if (!Number.isSafeInteger(fileSize) || fileSize < HEADER_BYTES) {
         throw new Error(CORRUPT_RECORD_MESSAGE);
       }
 
@@ -446,7 +521,7 @@ export function fileAttachmentStore(options: FileAttachmentStoreOptions): ChatAt
       if (
         metaLength === 0 ||
         metaLength > MAX_METADATA_BYTES ||
-        HEADER_BYTES + metaLength > st.size
+        HEADER_BYTES + metaLength > fileSize
       ) {
         throw new Error(CORRUPT_RECORD_MESSAGE);
       }
@@ -473,7 +548,7 @@ export function fileAttachmentStore(options: FileAttachmentStoreOptions): ChatAt
       }
 
       const payloadOffset = HEADER_BYTES + metaLength;
-      if (st.size !== payloadOffset + parsed.size) {
+      if (fileSize !== payloadOffset + parsed.size) {
         throw new Error(CORRUPT_RECORD_MESSAGE);
       }
 
@@ -533,7 +608,7 @@ export function fileAttachmentStore(options: FileAttachmentStoreOptions): ChatAt
         );
       }
 
-      const payload = bytes.slice();
+      const payload = new Uint8Array(bytes);
       const principalSha256 = sha256Digest(principal).toString("hex");
 
       let dirReady = false;
@@ -562,7 +637,7 @@ export function fileAttachmentStore(options: FileAttachmentStoreOptions): ChatAt
         let collision = false;
 
         try {
-          handle = await open(tempPath, OPEN_TEMP_FLAGS, FILE_MODE);
+          handle = await openFn(tempPath, openTempFlags, FILE_MODE);
           tempCreated = true;
 
           await writeChunked(handle, headerAndMeta, signal);

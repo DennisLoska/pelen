@@ -126,6 +126,45 @@ describe("memoryAttachmentStore capacity", () => {
       expect(() => memoryAttachmentStore({ maxEntries: value }), `maxEntries ${String(value)}`).toThrow(RangeError);
     }
   });
+
+  it("copies Node Buffer inputs independently and isolates read chunks from caller mutation", async () => {
+    const store = memoryAttachmentStore({ now: CLOCK });
+    const backing = Buffer.alloc(20_000);
+    for (let index = 0; index < backing.byteLength; index += 1) {
+      backing[index] = (index * 31 + 7) & 0xff;
+    }
+    const callerBuffer = backing.subarray(16, 16 + 18_000);
+    const expected = Uint8Array.from(callerBuffer);
+
+    const stored = await store.put("alice", {
+      name: "buffer.png",
+      mimeType: "image/png",
+      bytes: callerBuffer,
+    });
+
+    // Mutate the caller's Buffer after put(); stored bytes must remain untouched.
+    callerBuffer.fill(0xff);
+    backing.fill(0xee);
+
+    const firstStream = await store.read("alice", stored.id);
+    expect(firstStream).not.toBeNull();
+    const firstReader = firstStream!.getReader();
+    const collectedChunks: Uint8Array[] = [];
+    for (;;) {
+      const { done, value } = await firstReader.read();
+      if (done) {
+        break;
+      }
+      collectedChunks.push(Uint8Array.from(value));
+      // Mutate every returned chunk in place to ensure no aliasing with stored bytes.
+      value.fill(0x00);
+    }
+    expect(collectedChunks.length).toBeGreaterThan(1);
+    expect(Buffer.concat(collectedChunks)).toEqual(Buffer.from(expected));
+
+    // A subsequent read must still return the exact original payload.
+    expect(await drainStream(await store.read("alice", stored.id))).toEqual(expected);
+  });
 });
 
 describe("attachment policy", () => {
