@@ -376,6 +376,12 @@ A Fetch-standard `(req: Request) => Promise<Response>` server function (`createC
 
 _Considered_: Sessions endpoint, history handler, session REST controller.
 
+### Chat Attachments Handler
+
+A Fetch-standard `(req: Request) => Promise<Response>` server function (`createChatAttachmentsHandler` from `@pelen/kit/chat/server`) exposing principal-scoped binary Chat Attachment routes (`POST /chat/attachments` and `GET`, `HEAD`, `DELETE /chat/attachments/:id`) backed by a Chat Engine's Chat Attachment Store, enforcing `authorize`, container signature validation, hardened download headers, single byte-range reads, and the built-in Origin Guard on unsafe methods.
+
+_Considered_: Attachments endpoint, media upload handler, asset controller.
+
 ### Chat Transport
 
 A client-side function `(req, signal) => AsyncIterable<ChatEvent>` supplying Chat Events to `createPelenChat` or `streamChat`.

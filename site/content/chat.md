@@ -155,6 +155,54 @@ Preserve the optional `StoredChatMessage.displayParts` field in custom stores. I
 
 To expose session history over HTTP without wiring routes by hand, use `createChatSessionsHandler({ store, authorize, basePath?, onError? })`. It returns a Fetch-standard `(req: Request) => Promise<Response>` serving `GET /` (`{ sessions }`), `GET /:id` (`{ id, messages }`), and `DELETE /:id` (`{ deleted: true }`), with `cache-control: no-store` on every response.
 
+## Managed attachments & multimodal hydration
+
+Chat Attachments (images, audio, and video) stay out of `ChatSessionStore`, Chat Events, and JSON payloads behind the database-agnostic `ChatAttachmentStore` seam (`put`, `stat`, `read`, `delete`). Enabling `attachments` on `createChatEngine` or `chatFeature` adds principal-scoped binary storage and turn-time Attachment Hydration across reloads and regenerations:
+
+- **Stores:** `memoryAttachmentStore({ maxBytes?, maxEntries?, now? })` from `@pelen/kit/chat/server` (Web-standard Core; defaults 64 MiB / 256 entries, throws `ChatAttachmentCapacityError` when full) and `fileAttachmentStore({ directory, now? })` from the `@pelen/kit/chat/fs` Host Entry Point (Node, Bun, Deno; atomic single-file `PELENAT1` containers, constant-time principal checks, symlink rejection).
+- **HTTP routes:** `chatFeature({ attachments })` mounts `POST /chat/attachments` and `GET`/`HEAD`/`DELETE /chat/attachments/:id` under the Pelen Server `authorize` and Origin Guard. Outside Pelen Server, mount `createChatAttachmentsHandler({ engine, authorize, basePath?, allowedOrigins?, onError? })`.
+- **Validation & security:** Uploads validate `Content-Type` against `ALLOWED_ATTACHMENT_MIME_TYPES` (`image/{jpeg,png,gif,webp}`, `audio/{mpeg,wav,ogg,webm}`, `video/{mp4,webm}` — narrowable via `limits.allowedMimeTypes`, never widened to SVG/HTML), `X-Pelen-Filename`, bounded streaming byte caps, and binary container magic bytes. Unsafe methods (`POST`, `DELETE`) enforce the built-in Origin Guard before reading request bodies. Downloads serve single byte-`Range` (`206`/`416`) streams with `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store`, `Content-Security-Policy: default-src 'none'; sandbox`, and `Cross-Origin-Resource-Policy: same-origin`. Missing and foreign-principal IDs return identical `404` responses.
+- **Attachment Hydration Budget (`ChatAttachmentLimits`):** Defaults are `maxFileBytes` 10 MiB, `maxAttachmentsPerMessage` 4, `maxMessageBytes` 20 MiB, `maxHydrationBytes` 32 MiB, and `maxHydrationAttachments` 16. Each unique managed ID (`att_<32 hex>`) is read once per turn into multimodal `@pelen/kit/ai` `ContentPart`s and reused across Tool Loop steps. Deleting a session preserves attachments so shared references remain valid.
+- **Provider capability behavior:** OpenAI (`openai-chat`) accepts images plus `audio/wav` and `audio/mpeg` (`input_audio`); Anthropic (`anthropic-messages`) accepts images and PDFs. Unsupported formats raise `PelenError("unsupported_capability")`, which `toChatError` translates into a client-safe `bad_request` message without silently stripping media or leaking upstream error bodies.
+- **Client helpers (`@pelen/kit/chat`):** Use `uploadChatAttachment(file, options?)`, `deleteChatAttachment(id, options?)`, `ChatAttachmentUploadError`, `DEFAULT_ATTACHMENT_ACCEPT`, and `chatEndpoints(apiBase?).attachments`, or pass `uploads: true` to `createPelenChat` in `@pelen/kit/ui`.
+
+```ts
+import { openai, pelen } from "@pelen/kit/ai";
+import { uploadChatAttachment, deleteChatAttachment, chatEndpoints } from "@pelen/kit/chat";
+import {
+  createChatAttachmentsHandler,
+  createChatEngine,
+  memoryAttachmentStore,
+  memorySessionStore,
+} from "@pelen/kit/chat/server";
+
+type Principal = { userId: string };
+declare function verifySession(req: Request): Promise<Principal | null>;
+
+const router = pelen().use(openai({ defaultModel: "gpt-6.2-sol" })).build();
+const engine = createChatEngine<Principal>({
+  router,
+  store: memorySessionStore({ principal: (ctx) => ctx.userId }),
+  attachments: {
+    principal: (ctx) => ctx.userId,
+    store: memoryAttachmentStore({ maxBytes: 32 * 1024 * 1024 }),
+    limits: { maxFileBytes: 5 * 1024 * 1024, maxAttachmentsPerMessage: 4 },
+  },
+});
+
+export const handleAttachments = createChatAttachmentsHandler<Principal>({
+  engine,
+  authorize: verifySession,
+});
+
+export const endpoints = chatEndpoints("/api"); // endpoints.attachments === "/api/chat/attachments"
+
+export async function roundTripUpload(file: File): Promise<void> {
+  const ref = await uploadChatAttachment(file, { url: endpoints.attachments });
+  await deleteChatAttachment(ref.id, { url: endpoints.attachments });
+}
+```
+
 ## AI Settings endpoint
 
 `createAiSettingsHandler` serves the AI Settings Snapshot (`GET`), saves a Model Override (`PUT`), and resets to Deployment Defaults (`DELETE`). `<AiSettingsPanel endpoint="/api/ai/settings" />` talks to it directly. For non-HTTP callers (such as `@pelen/kit/rpc/server`), `createAiSettingsService({ router, getOverride?, setOverride?, ladderStore?, quickPicks?, defaults? })` provides the transport-agnostic `get(ctx)`, `setOverride(ctx, override)`, `resetOverride(ctx)`, and optional `ladder` (`save`, `models`, `resolveRouting`) methods.

@@ -292,8 +292,8 @@
     "name": "AttachmentStrip",
     "export": "AttachmentStrip",
     "category": "chat",
-    "description": "Row of removable file pills with size, upload status, and optional image thumbnails.",
-    "usage": "import { createSignal } from \"solid-js\";\nimport { AttachmentStrip, type ComposerAttachment } from \"@pelen/kit/ui\";\n\nexport function Attachments() {\n  const [files, setFiles] = createSignal<ComposerAttachment[]>([\n    { id: \"1\", name: \"report.pdf\", size: 482_133, mimeType: \"application/pdf\", status: \"ready\" },\n  ]);\n  return <AttachmentStrip attachments={files()} onRemove={(id) => setFiles((all) => all.filter((f) => f.id !== id))} />;\n}",
+    "description": "Row of removable file pills with size, upload status, fractional progress, client-safe error text, retry buttons, and optional image thumbnails.",
+    "usage": "import { createSignal } from \"solid-js\";\nimport { AttachmentStrip, type ComposerAttachment } from \"@pelen/kit/ui\";\n\nexport function Attachments() {\n  const [files, setFiles] = createSignal<ComposerAttachment[]>([\n    { id: \"1\", name: \"photo.png\", size: 482_133, mimeType: \"image/png\", status: \"ready\" },\n  ]);\n  return (\n    <AttachmentStrip\n      attachments={files()}\n      onRetry={(id) => console.log(\"retry\", id)}\n      onRemove={(id) => setFiles((all) => all.filter((f) => f.id !== id))}\n    />\n  );\n}",
     "propsInterface": "AttachmentStripProps"
   },
   {
@@ -301,7 +301,7 @@
     "name": "ChatComposer",
     "export": "ChatComposer",
     "category": "chat",
-    "description": "Single-row chat input with an auto-growing textarea, file attachments, a pluggable microphone control, and a send/stop button.",
+    "description": "Single-row chat input with an auto-growing textarea, file attachments with retry support, a pluggable microphone control, and a send/stop button.",
     "usage": "import { createSignal } from \"solid-js\";\nimport { ChatComposer } from \"@pelen/kit/ui\";\n\nexport function Composer() {\n  const [recording, setRecording] = createSignal(false);\n  return (\n    <ChatComposer\n      onSend={(text) => console.log(\"send\", text)}\n      allowAttachments\n      onAttach={(files) => console.log(\"attach\", files)}\n      voice={{ state: recording() ? \"recording\" : \"idle\", elapsedMs: 0, onToggle: () => setRecording((r) => !r) }}\n    />\n  );\n}",
     "propsInterface": "ChatComposerProps"
   },
@@ -310,7 +310,7 @@
     "name": "ChatMessage",
     "export": "ChatMessage",
     "category": "chat",
-    "description": "Renders one chat message: user bubbles, assistant Markdown, reasoning disclosure, tool calls, plus copy and retry actions.",
+    "description": "Renders one chat message: user bubbles with resilient attachment previews (falling back to Attachment unavailable on load errors), assistant Markdown, reasoning disclosure, tool calls, plus copy and retry actions.",
     "usage": "import { ChatMessage } from \"@pelen/kit/ui\";\n\nexport function Message() {\n  return (\n    <ChatMessage\n      message={{\n        id: \"m1\",\n        role: \"assistant\",\n        status: \"done\",\n        createdAt: Date.now(),\n        parts: [{ type: \"text\", text: \"Hello! How can I **help** today?\" }],\n      }}\n    />\n  );\n}",
     "propsInterface": "ChatMessageProps"
   },
@@ -337,7 +337,7 @@
     "name": "ChatPanel",
     "export": "ChatPanel",
     "category": "chat",
-    "description": "Complete chat surface wiring a createPelenChat controller to a ChatThread and ChatComposer, with header, notice, empty state, and suggestions.",
+    "description": "Complete chat surface wiring a createPelenChat controller (including managed chat.uploads when enabled) to a ChatThread and ChatComposer, with header, notice, empty state, and suggestions.",
     "usage": "import { createPelenChat, ChatPanel } from \"@pelen/kit/ui\";\nimport { sseTransport } from \"@pelen/kit/chat\";\n\n// Demos and tests can swap in scriptedTransport({ script }) from @pelen/kit/chat, which needs no backend.\nconst transport = sseTransport({ url: \"/api/chat\" });\n\nexport function Assistant() {\n  const chat = createPelenChat({ transport });\n  return <ChatPanel chat={chat} title=\"Assistant\" suggestions={[\"What can you do?\"]} class=\"h-[480px]\" />;\n}",
     "propsInterface": "ChatPanelProps"
   },
@@ -445,7 +445,7 @@
     "name": "AudioPlayer",
     "export": "AudioPlayer",
     "category": "media",
-    "description": "Accessible waveform audio player with play/pause, scrubbing, playback rate cycling, mute toggle, and safeMediaUrl validation.",
+    "description": "Accessible waveform audio player with play/pause, scrubbing, playback rate cycling, mute toggle, error callback forwarding, and safeMediaUrl validation.",
     "usage": "import { AudioPlayer } from \"@pelen/kit/ui\";\n\nexport function VoiceClip() {\n  return (\n    <AudioPlayer\n      src=\"/audio/narration.wav\"\n      title=\"Scene 01 narration\"\n      subtitle=\"48 kHz · stereo\"\n      durationSec={18}\n    />\n  );\n}",
     "propsInterface": "AudioPlayerProps"
   },
@@ -571,7 +571,7 @@
     "name": "VideoPlayer",
     "export": "VideoPlayer",
     "category": "media",
-    "description": "Themed HTML5 video player with safeArtifactUrl validation, scrub timeline, playback speed selector (0.5x–2x), mute toggle, and ±1 frame stepping controls.",
+    "description": "Themed HTML5 video player with safeArtifactUrl validation, scrub timeline, playback speed selector (0.5x–2x), mute toggle, ±1 frame stepping controls, and error callback forwarding.",
     "usage": "import { VideoPlayer } from \"@pelen/kit/ui\";\n\nexport function TransitionClip() {\n  return (\n    <VideoPlayer\n      src=\"/media/transition-clip.mp4\"\n      poster=\"/media/transition-poster.png\"\n      title=\"Scene 04 transition\"\n      subtitle=\"24 fps · 1080p\"\n      fps={24}\n      durationSec={6}\n    />\n  );\n}",
     "propsInterface": "VideoPlayerProps"
   },

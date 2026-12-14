@@ -4,8 +4,10 @@
 // `runCommand`, `repoRoot`, the TypeScript specifier extractor) is passed in
 // explicitly so this module stays free of verify-package state.
 /* global Request, URL, setTimeout, clearTimeout, setInterval, clearInterval -- Web-standard globals (Node >= 18) */
-import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import vm from "node:vm";
 import { CANARY_KEY } from "../consumers/canary.mjs";
 import { CONSUMER_STOP_PACKAGES, assertChatResponse, chatRequestInit } from "../consumers/smoke-protocol.mjs";
@@ -460,7 +462,17 @@ export const DENO_BASE_FLAGS = [
  * detects the canary key from `Deno.env`). Every failure is reported as
  * `Deno consumer: …`.
  */
+const DENO_ATTACHMENT_FIXTURE_BYTES = new Uint8Array([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+  0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+  0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+  0x89,
+]);
+const DENO_ATTACHMENT_PRINCIPAL = "deno-smoke-user";
+
 export async function verifyDenoConsumer(consumerDir, tarballPath, pkg, { repoRoot, runNpm, runCommand }) {
+  let attachmentFixtureDir;
   try {
     await writeRuntimeConsumerPackage(consumerDir, tarballPath, pkg, "pelen-deno-consumer");
     runNpm(["install", "--no-audit", "--no-fund"], { cwd: consumerDir, timeoutMs: CONSUMER_INSTALL_TIMEOUT_MS });
@@ -469,6 +481,20 @@ export async function verifyDenoConsumer(consumerDir, tarballPath, pkg, { repoRo
     // Types `walkImportGraph` (its JSDoc imports `./import-graph.d.mts`) for `deno check`.
     await cp(join(repoRoot, "scripts/lib/import-graph.d.mts"), join(consumerDir, "import-graph.d.mts"));
     await writeFile(join(consumerDir, "entries.json"), JSON.stringify(webConsumerSpecifiers()), "utf8");
+    // Pre-create a read-only File Attachment Store fixture from the host so Deno stays under `--deny-write`.
+    attachmentFixtureDir = await mkdtemp(join(tmpdir(), "pelen-deno-att-"));
+    const { fileAttachmentStore } = await import(pathToFileURL(join(repoRoot, "dist/chat/fs/index.js")).href);
+    const fixtureStore = fileAttachmentStore({ directory: attachmentFixtureDir });
+    const storedFixture = await fixtureStore.put(DENO_ATTACHMENT_PRINCIPAL, {
+      name: "pixel.png",
+      mimeType: "image/png",
+      bytes: DENO_ATTACHMENT_FIXTURE_BYTES,
+    });
+    const attachmentArgs = [
+      `--attachment-dir=${attachmentFixtureDir}`,
+      `--attachment-id=${storedFixture.id}`,
+      `--attachment-principal=${DENO_ATTACHMENT_PRINCIPAL}`,
+    ];
     // The key is present in both runs, so only `--deny-env` hides it in explicit-env mode.
     const env = { ...process.env, DENO_NO_UPDATE_CHECK: "1", OPENAI_API_KEY: CANARY_KEY };
     runCommand("deno", ["check", "--no-remote", "deno-consumer.ts"], {
@@ -476,11 +502,15 @@ export async function verifyDenoConsumer(consumerDir, tarballPath, pkg, { repoRo
       env,
       timeoutMs: DENO_CHECK_TIMEOUT_MS,
     });
-    runCommand("deno", [...DENO_BASE_FLAGS, "--deny-env", "deno-consumer.ts", "--mode=explicit-env"], {
-      cwd: consumerDir,
-      env,
-      timeoutMs: DENO_CONSUMER_TIMEOUT_MS,
-    });
+    runCommand(
+      "deno",
+      [...DENO_BASE_FLAGS, "--deny-env", "deno-consumer.ts", "--mode=explicit-env", ...attachmentArgs],
+      {
+        cwd: consumerDir,
+        env,
+        timeoutMs: DENO_CONSUMER_TIMEOUT_MS,
+      },
+    );
     runCommand("deno", [...DENO_BASE_FLAGS, "--allow-env=OPENAI_API_KEY", "deno-consumer.ts", "--mode=detected-env"], {
       cwd: consumerDir,
       env,
@@ -488,5 +518,9 @@ export async function verifyDenoConsumer(consumerDir, tarballPath, pkg, { repoRo
     });
   } catch (error) {
     throw prefixError("Deno consumer", error);
+  } finally {
+    if (attachmentFixtureDir !== undefined) {
+      await rm(attachmentFixtureDir, { recursive: true, force: true });
+    }
   }
 }

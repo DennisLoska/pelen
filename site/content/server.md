@@ -31,6 +31,8 @@ console.log(await health.json());
 | GET | `/health` | Public status, version, mounted features and optional details |
 | GET | `/version` | Public package version |
 | POST | `/chat` | Stream a chat turn over SSE |
+| POST | `/chat/attachments` | Upload a binary Chat Attachment and issue a canonical `ChatAttachmentRef` (mounted when `attachments` is enabled) |
+| GET, HEAD, DELETE | `/chat/attachments/:id` | Stream (with single byte `Range`), probe, or delete a principal-owned Chat Attachment (mounted when `attachments` is enabled) |
 | GET | `/chat/sessions` | List the caller’s sessions |
 | GET, DELETE | `/chat/sessions/:id` | Load a session or delete it and abort its active turn |
 | GET, PUT, DELETE | `/ai/settings` | Read the snapshot, set a Model Override or reset it |
@@ -71,7 +73,7 @@ The evaluation handler matches the following paths under `/eval`. Use IDs withou
 
 A **Pelen Feature** goes in its matching options slot. Omit a slot to remove its routes. With no features or Custom Routes, `createPelenServer()` serves only health and version.
 
-- `chat: chatFeature()` builds a Chat Engine from the shared Router. Pass `chatFeature({ engine })` to reuse an existing engine or `chatFeature({ sessions: false })` to omit the session management endpoints.
+- `chat: chatFeature()` builds a Chat Engine from the shared Router. Pass `chatFeature({ engine })` to reuse an existing engine, `chatFeature({ sessions: false })` to omit session management endpoints, or `chatFeature({ attachments: { principal, store?, limits? } })` to mount the binary `/chat/attachments` and `/chat/attachments/:id` routes under the server's `authorize` and Origin Guard. In engine mode, attachment routes mount automatically whenever the engine has `attachments` enabled (and fail fast at mount time if the engine's attachment `basePath` disagrees with `${basePath}/chat/attachments`).
 - `settings: aiSettingsFeature()` uses the shared Router’s catalog. The default in-memory override is single-tenant, shared by all users and lost on restart. Supply both storage callbacks for per-user settings. Pass `ladder: true` (in-memory) or `ladder: { store }` (a principal-scoped `AiLadderStore` from `@pelen/kit/chat/server`) to enable editable Route Ladders, add `ladderSettings` to snapshots, and mount the `/ai/settings/ladder` and `/ai/settings/ladder/models` routes.
 - `usage: usageFeature()` mounts read-only usage reporting at `GET {basePath}/ai/usage` as an independent feature so you can authorize spend metrics separately from chat and AI settings (omit the slot when callers should not see usage, or mount it on an admin server). In **router mode** (default), it builds a `UsageService` from the feature's or server's `router`, accepting optional `resolveQuery(ctx, query)` for tenant/principal scoping and `includeBudget` (defaults to `true` when `resolveQuery` is omitted, and `false` when `resolveQuery` is provided so deployment-wide Budget Policy state is never leaked to scoped tenants unless opted in). In **service mode**, pass `usageFeature({ service })` to reuse an existing `UsageService` (for example one shared with `createUsageTrpcRouter`). Invalid filters return `400` (`bad_request` or `unsupported_usage_query`), missing usage reporting returns `503` (`usage_unavailable`), and unsupported methods return `405` with `Allow: GET`.
 - `system: systemFeature({ sampler })` takes a sampler from `createSystemSampler` in `@pelen/kit/system/server`. Enable it only for callers allowed to see host data.
@@ -139,6 +141,7 @@ export const server = createPelenServer<User>({
   authorize: verifySession,
   chat: chatFeature<User>({
     store: memorySessionStore<User>({ principal: (ctx) => ctx.userId }),
+    attachments: { principal: (ctx) => ctx.userId },
   }),
   settings: aiSettingsFeature<User>({ getOverride, setOverride }),
   onError: (err, info) => {
@@ -268,7 +271,7 @@ Use the `pelen` handler from the first example. Keep the Base Path intact.
 
 ## Client defaults
 
-Match the client **API Base** to the public mount path or absolute URL. The **Endpoint Helpers** `chatEndpoints`, `usageEndpoints`, `systemEndpoints` and `evalEndpoints` come from their respective client Entry Points. `pelenEndpoints` combines them in `@pelen/kit/ui`. All default to `/api`, ignore trailing slashes and reject queries and fragments. `createEvalClient()` uses `/api/eval` by default.
+Match the client **API Base** to the public mount path or absolute URL. The **Endpoint Helpers** `chatEndpoints` (`chat`, `sessions`, `aiSettings`, `attachments`), `usageEndpoints`, `systemEndpoints` and `evalEndpoints` come from their respective client Entry Points. `pelenEndpoints` combines them in `@pelen/kit/ui`. All default to `/api`, ignore trailing slashes and reject queries and fragments. `createEvalClient()` uses `/api/eval` by default.
 
 ```tsx
 import { ChatPanel, PelenApiProvider, createPelenChat, pelenEndpoints, usePelenApi } from "@pelen/kit/ui";

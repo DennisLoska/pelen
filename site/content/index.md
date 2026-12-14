@@ -6,7 +6,7 @@ Start with [Getting started](getting-started.md) to scaffold an app or mount `/a
 
 ## Entry Points
 
-The package publishes 18 Entry Points: 15 Web-standard Core entries (including `@pelen/kit/ui` for SolidJS browser apps) and 3 Host Entry Points for Node, Bun, and Deno. See [Runtimes](https://pelen.dev/runtimes) for runtime and edge-bundle checks.
+The package publishes 19 Entry Points: 15 Web-standard Core entries (including `@pelen/kit/ui` for SolidJS browser apps) and 4 Host Entry Points for Node, Bun, and Deno. See [Runtimes](https://pelen.dev/runtimes) for runtime and edge-bundle checks.
 
 | Entry Point | Runs on | What you get |
 | --- | --- | --- |
@@ -14,8 +14,9 @@ The package publishes 18 Entry Points: 15 Web-standard Core entries (including `
 | `@pelen/kit/ai/fs` | Node, Bun, Deno (Host Entry Point) | `fileCooldownStore`, `loadPromptFile`, `loadPromptDir`, and the `openCodeAuthFile` Credential Source. |
 | `@pelen/kit/themes` | Anywhere | 18 built-in core + Omarchy + editorial themes with `--syn-*` syntax tokens, a Tailwind v4 bridge, and a FOUC-free theme runtime. Zero dependencies. |
 | `@pelen/kit/server` | Node, Bun, Deno | `createPelenServer` mounts chat, sessions, AI settings, telemetry, evaluations and Custom Routes behind one `authorize` callback. |
-| `@pelen/kit/chat` | Browser and server | Chat Protocol v1 (SSE), syntax tokenizer (`tokenizeCode`), media URL validation, pure `reduceChat` reducer, `sseTransport`, and `scriptedTransport`. |
-| `@pelen/kit/chat/server` | Node, Bun, Deno | `createChatEngine`, `createChatHandler`, `createAiSettingsService`, `createAiSettingsHandler`, `createSSEResponse`, and `memorySessionStore`. |
+| `@pelen/kit/chat` | Browser and server | Chat Protocol v1 (SSE), syntax tokenizer (`tokenizeCode`), media URL validation, pure `reduceChat` reducer, `sseTransport`, `scriptedTransport`, `uploadChatAttachment`, and `deleteChatAttachment`. |
+| `@pelen/kit/chat/server` | Node, Bun, Deno | `createChatEngine`, `createChatHandler`, `createChatSessionsHandler`, `createChatAttachmentsHandler`, `createAiSettingsService`, `createAiSettingsHandler`, `createSSEResponse`, `memorySessionStore`, and `memoryAttachmentStore`. |
+| `@pelen/kit/chat/fs` | Node, Bun, Deno (Host Entry Point) | Atomic filesystem-backed `fileAttachmentStore({ directory })`. |
 | `@pelen/kit/system` / `@pelen/kit/system/server` | Browser, Node, Bun, Deno | Live CPU, RAM, GPU, and disk telemetry snapshots, probe-driven coalescing sampler, and Fetch HTTP/SSE handlers. |
 | `@pelen/kit/system/native` | Node, Bun, Deno (Host Entry Point) | Native System Probe (`createNativeSystemProbe`) and `createNativeSystemSampler`. |
 | `@pelen/kit/eval` / `@pelen/kit/eval/server` | Browser, Node, Bun, Deno | Multimodal evaluation datasets, 15 deterministic/technical/LLM-judge scorers, Hard-Fail Invariant, live Eval Protocol SSE, baseline comparison, Human Review concordance, and AI Curation Copilot. |
@@ -27,8 +28,8 @@ The package publishes 18 Entry Points: 15 Web-standard Core entries (including `
 
 ## Design principles
 
-- **Strict boundaries.** Server code never pulls `solid-js` or `@kobalte/core`, and UI code never imports the router. Every Entry Point is a public subpath: Web Entry Points use Web-standard APIs, while filesystem, OS, and subprocess features live in three Host Entry Points. See [Runtimes](/runtimes) for the matrix and edge-bundle coverage.
-- **Bring your own database.** Persistence sits behind small interfaces (`CooldownStore`, `UsageLedger`, `ChatSessionStore`, `EvalStore`, and AI Settings override callbacks) with in-memory and file defaults.
+- **Strict boundaries.** Server code never pulls `solid-js` or `@kobalte/core`, and UI code never imports the router. Every Entry Point is a public subpath: Web Entry Points use Web-standard APIs, while filesystem, OS, and subprocess features live in four Host Entry Points. See [Runtimes](/runtimes) for the matrix and edge-bundle coverage.
+- **Bring your own database.** Persistence sits behind small interfaces (`CooldownStore`, `UsageLedger`, `ChatSessionStore`, `ChatAttachmentStore`, `EvalStore`, and AI Settings override callbacks) with in-memory and file defaults.
 - **No secret leaks.** API keys resolve on the server from an explicit `apiKey`, an Env Source (`process.env`, `Bun.env`, `Deno.env`, or Workers `env` bindings), or a Credential Source such as `openCodeAuthFile()`. Keys never enter client bundles, and raw provider errors never reach chat or eval clients.
 - **Themeable by default.** Components style against Semantic Tokens (`bg-card`, `text-muted-foreground`), so all 18 built-in themes work with no extra CSS.
 

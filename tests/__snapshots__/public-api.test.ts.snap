@@ -126,9 +126,12 @@ exports[`public package API > exports stable entrypoint surfaces 3`] = `
 
 exports[`public package API > exports stable entrypoint surfaces 4`] = `
 [
+  "ALLOWED_ATTACHMENT_MIME_TYPES",
   "CHAT_ERROR_CODES",
   "CHAT_PROTOCOL_HEADER",
   "CHAT_PROTOCOL_VERSION",
+  "ChatAttachmentUploadError",
+  "DEFAULT_ATTACHMENT_ACCEPT",
   "MAX_CUSTOM_PARTS_PER_MESSAGE",
   "MAX_CUSTOM_PART_BYTES",
   "MAX_CUSTOM_PART_DEPTH",
@@ -141,6 +144,7 @@ exports[`public package API > exports stable entrypoint surfaces 4`] = `
   "chatEndpoints",
   "createSSEParser",
   "createUsageClient",
+  "deleteChatAttachment",
   "encodeSSE",
   "initialChatState",
   "isChatEvent",
@@ -157,6 +161,7 @@ exports[`public package API > exports stable entrypoint surfaces 4`] = `
   "sseTransport",
   "streamChat",
   "tokenizeCode",
+  "uploadChatAttachment",
   "usageEndpoints",
 ]
 `;
@@ -164,6 +169,7 @@ exports[`public package API > exports stable entrypoint surfaces 4`] = `
 exports[`public package API > exports stable entrypoint surfaces 5`] = `
 [
   "AiSettingsError",
+  "ChatAttachmentCapacityError",
   "ChatEngineError",
   "ChatSessionNotFoundError",
   "SAFE_CHAT_ERROR_MESSAGES",
@@ -172,6 +178,7 @@ exports[`public package API > exports stable entrypoint surfaces 5`] = `
   "createAiSettingsHandler",
   "createAiSettingsLadderHandlers",
   "createAiSettingsService",
+  "createChatAttachmentsHandler",
   "createChatEngine",
   "createChatHandler",
   "createChatSessionsHandler",
@@ -182,6 +189,7 @@ exports[`public package API > exports stable entrypoint surfaces 5`] = `
   "defaultRouterStreamAdapter",
   "isAbortError",
   "isToolCustomResult",
+  "memoryAttachmentStore",
   "memoryLadderStore",
   "memorySessionStore",
   "runToolLoop",
@@ -425,5 +433,11 @@ exports[`public package API > exports stable entrypoint surfaces 14`] = `
   "evalFeature",
   "systemFeature",
   "usageFeature",
+]
+`;
+
+exports[`public package API > exports the managed Chat Attachment runtime surfaces 1`] = `
+[
+  "fileAttachmentStore",
 ]
 `;

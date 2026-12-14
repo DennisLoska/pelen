@@ -1,7 +1,27 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
-import type { RouteLadder, RouterLadderSettings } from "../dist/ai/index.js";
-import type { AiLadderClient, StoredChatMessage as ClientStoredChatMessage } from "../dist/chat/index.js";
-import type { StoredChatMessage as ServerStoredChatMessage } from "../dist/chat/server/index.js";
+import type { ContentPart, ModelCapabilities, RouteLadder, RouterLadderSettings } from "../dist/ai/index.js";
+import type {
+  AiLadderClient,
+  ChatAttachmentRef,
+  ChatEndpoints,
+  DeleteChatAttachmentOptions,
+  StoredChatMessage as ClientStoredChatMessage,
+  UploadChatAttachmentOptions,
+} from "../dist/chat/index.js";
+import type { FileAttachmentStoreOptions } from "../dist/chat/fs/index.js";
+import type {
+  ChatAttachmentLimits,
+  ChatAttachmentOptions,
+  ChatAttachmentStore,
+  ChatAttachmentUploadInput,
+  ChatAttachmentsHandler,
+  CreateChatAttachmentsHandlerOptions,
+  MemoryAttachmentStoreOptions,
+  RouterStreamInput,
+  StoredChatAttachment,
+  StoredChatMessage as ServerStoredChatMessage,
+} from "../dist/chat/server/index.js";
+import type { ChatUploadOptions, ChatUploads, ComposerAttachment } from "../dist/ui/index.js";
 
 describe("public package API", () => {
   it("exports stable entrypoint surfaces", async () => {
@@ -404,6 +424,123 @@ describe("public package API", () => {
     ]);
     expect(Object.keys(systemServer)).not.toContain("createNativeSystemProbe");
   }, 30_000);
+
+  it("exports the managed Chat Attachment runtime surfaces", async () => {
+    const [chat, chatServer, chatFs] = await Promise.all([
+      import("../dist/chat/index.js"),
+      import("../dist/chat/server/index.js"),
+      import("../dist/chat/fs/index.js"),
+    ]);
+
+    expect(Object.keys(chat)).toEqual(
+      expect.arrayContaining([
+        "uploadChatAttachment",
+        "deleteChatAttachment",
+        "ChatAttachmentUploadError",
+        "DEFAULT_ATTACHMENT_ACCEPT",
+        "ALLOWED_ATTACHMENT_MIME_TYPES",
+      ]),
+    );
+    expect(typeof chat.uploadChatAttachment).toBe("function");
+    expect(typeof chat.deleteChatAttachment).toBe("function");
+    expect(typeof chat.ChatAttachmentUploadError).toBe("function");
+    expect(chat.ALLOWED_ATTACHMENT_MIME_TYPES.length).toBeGreaterThan(0);
+    expect(chat.DEFAULT_ATTACHMENT_ACCEPT).toBe(chat.ALLOWED_ATTACHMENT_MIME_TYPES.join(","));
+
+    expect(Object.keys(chatServer)).toEqual(
+      expect.arrayContaining([
+        "memoryAttachmentStore",
+        "ChatAttachmentCapacityError",
+        "createChatAttachmentsHandler",
+      ]),
+    );
+    expect(typeof chatServer.memoryAttachmentStore).toBe("function");
+    expect(typeof chatServer.createChatAttachmentsHandler).toBe("function");
+    expect(typeof chatServer.ChatAttachmentCapacityError).toBe("function");
+    const capacityError = new chatServer.ChatAttachmentCapacityError("over capacity");
+    expect(capacityError).toBeInstanceOf(Error);
+    expect(capacityError.code).toBe("capacity_exceeded");
+
+    expect(Object.keys(chatFs).sort()).toMatchSnapshot();
+    expect(Object.keys(chatFs).sort()).toEqual(["fileAttachmentStore"]);
+    expect(Object.keys(chatServer)).not.toContain("fileAttachmentStore");
+  }, 30_000);
+
+  it("exports managed Chat Attachment types from the built declarations", () => {
+    expectTypeOf<ChatAttachmentStore["put"]>().toBeFunction();
+    expectTypeOf<ChatAttachmentStore["stat"]>().toBeFunction();
+    expectTypeOf<ChatAttachmentStore["read"]>().toBeFunction();
+    expectTypeOf<ChatAttachmentStore["delete"]>().toBeFunction();
+
+    expectTypeOf<ChatAttachmentUploadInput["name"]>().toEqualTypeOf<string>();
+    expectTypeOf<ChatAttachmentUploadInput["mimeType"]>().toEqualTypeOf<string>();
+    expectTypeOf<ChatAttachmentUploadInput["bytes"]>().toEqualTypeOf<Uint8Array>();
+
+    expectTypeOf<StoredChatAttachment["id"]>().toEqualTypeOf<string>();
+    expectTypeOf<StoredChatAttachment["name"]>().toEqualTypeOf<string>();
+    expectTypeOf<StoredChatAttachment["mimeType"]>().toEqualTypeOf<string>();
+    expectTypeOf<StoredChatAttachment["size"]>().toEqualTypeOf<number>();
+    expectTypeOf<StoredChatAttachment["createdAt"]>().toEqualTypeOf<number>();
+
+    expectTypeOf<ChatAttachmentLimits["maxFileBytes"]>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<ChatAttachmentLimits["maxAttachmentsPerMessage"]>().toEqualTypeOf<
+      number | undefined
+    >();
+    expectTypeOf<ChatAttachmentLimits["allowedMimeTypes"]>().toEqualTypeOf<
+      readonly string[] | undefined
+    >();
+
+    expectTypeOf<ChatAttachmentOptions["principal"]>().toBeFunction();
+    expectTypeOf<ChatAttachmentOptions["store"]>().toEqualTypeOf<ChatAttachmentStore | undefined>();
+    expectTypeOf<ChatAttachmentOptions["limits"]>().toEqualTypeOf<
+      ChatAttachmentLimits | undefined
+    >();
+    expectTypeOf<ChatAttachmentOptions["basePath"]>().toEqualTypeOf<string | undefined>();
+
+    expectTypeOf<MemoryAttachmentStoreOptions["maxBytes"]>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<MemoryAttachmentStoreOptions["maxEntries"]>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<MemoryAttachmentStoreOptions["now"]>().toEqualTypeOf<
+      (() => number) | undefined
+    >();
+
+    expectTypeOf<CreateChatAttachmentsHandlerOptions["authorize"]>().toBeFunction();
+    expectTypeOf<CreateChatAttachmentsHandlerOptions["basePath"]>().toEqualTypeOf<
+      string | undefined
+    >();
+    expectTypeOf<CreateChatAttachmentsHandlerOptions["allowedOrigins"]>().toEqualTypeOf<
+      readonly string[] | undefined
+    >();
+    expectTypeOf<ChatAttachmentsHandler>().toEqualTypeOf<
+      (request: Request) => Promise<Response>
+    >();
+    expectTypeOf<RouterStreamInput["attachmentParts"]>().toEqualTypeOf<
+      ReadonlyMap<string, ContentPart> | undefined
+    >();
+
+    expectTypeOf<FileAttachmentStoreOptions["directory"]>().toEqualTypeOf<string>();
+    expectTypeOf<FileAttachmentStoreOptions["now"]>().toEqualTypeOf<(() => number) | undefined>();
+
+    expectTypeOf<UploadChatAttachmentOptions["url"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<UploadChatAttachmentOptions["apiBase"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<UploadChatAttachmentOptions["signal"]>().toEqualTypeOf<AbortSignal | undefined>();
+    expectTypeOf<DeleteChatAttachmentOptions["signal"]>().toEqualTypeOf<
+      AbortSignal | undefined
+    >();
+    expectTypeOf<ChatEndpoints["attachments"]>().toEqualTypeOf<string>();
+
+    expectTypeOf<ChatUploadOptions["url"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<ChatUploadOptions["maxFileBytes"]>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<NonNullable<ChatUploadOptions["upload"]>>().toBeFunction();
+    expectTypeOf<ChatUploads["attachments"]>().toEqualTypeOf<() => ComposerAttachment[]>();
+    expectTypeOf<ChatUploads["canSend"]>().toEqualTypeOf<() => boolean>();
+    expectTypeOf<ComposerAttachment["ref"]>().toEqualTypeOf<ChatAttachmentRef | undefined>();
+    expectTypeOf<ComposerAttachment["progress"]>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<ComposerAttachment["error"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<ComposerAttachment["retryable"]>().toEqualTypeOf<boolean | undefined>();
+
+    expectTypeOf<ModelCapabilities["audioInput"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<ModelCapabilities["videoInput"]>().toEqualTypeOf<boolean | undefined>();
+  });
 
   it("exports identical StoredChatMessage types from chat and chat/server", () => {
     expectTypeOf<ClientStoredChatMessage>().toEqualTypeOf<ServerStoredChatMessage>();

@@ -321,6 +321,7 @@ describe("deno-consumer.ts", () => {
     const specifiers = [...source.matchAll(/^import\s[^;]*?\sfrom\s"([^"]+)";/gms)].map((match) => match[1] ?? "");
     expect(specifiers.filter((specifier) => specifier.includes("@pelen/kit"))).toEqual([
       "npm:@pelen/kit/ai",
+      "npm:@pelen/kit/chat/fs",
       "npm:@pelen/kit/chat/server",
     ]);
     expect(specifiers.filter((specifier) => specifier.startsWith("node:"))).toEqual([]);
@@ -343,10 +344,29 @@ describe("verifyDenoConsumer", () => {
 
       expect(runNpm).toHaveBeenCalledTimes(1);
       await access(join(consumerDir, "import-graph.d.mts"));
-      expect(calls.map(({ command, args }) => [command, ...args])).toEqual([
-        ["deno", "check", "--no-remote", "deno-consumer.ts"],
-        ["deno", ...DENO_BASE_FLAGS, "--deny-env", "deno-consumer.ts", "--mode=explicit-env"],
-        ["deno", ...DENO_BASE_FLAGS, "--allow-env=OPENAI_API_KEY", "deno-consumer.ts", "--mode=detected-env"],
+      expect(calls).toHaveLength(3);
+      expect([calls[0]!.command, ...calls[0]!.args]).toEqual(["deno", "check", "--no-remote", "deno-consumer.ts"]);
+      expect([calls[1]!.command, ...calls[1]!.args.slice(0, DENO_BASE_FLAGS.length + 3)]).toEqual([
+        "deno",
+        ...DENO_BASE_FLAGS,
+        "--deny-env",
+        "deno-consumer.ts",
+        "--mode=explicit-env",
+      ]);
+      const attachmentArgs = calls[1]!.args.slice(DENO_BASE_FLAGS.length + 3);
+      expect(attachmentArgs).toEqual([
+        expect.stringMatching(/^--attachment-dir=/),
+        expect.stringMatching(/^--attachment-id=att_[0-9a-f]{32}$/),
+        "--attachment-principal=deno-smoke-user",
+      ]);
+      const attachmentDir = attachmentArgs[0]!.slice("--attachment-dir=".length);
+      await expect(access(attachmentDir)).rejects.toThrow();
+      expect([calls[2]!.command, ...calls[2]!.args]).toEqual([
+        "deno",
+        ...DENO_BASE_FLAGS,
+        "--allow-env=OPENAI_API_KEY",
+        "deno-consumer.ts",
+        "--mode=detected-env",
       ]);
       expect(calls.map(({ timeoutMs }) => timeoutMs)).toEqual([
         DENO_CHECK_TIMEOUT_MS,

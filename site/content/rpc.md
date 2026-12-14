@@ -110,6 +110,43 @@ void usageSnapshot;
 
 `trpcChatTransport`, `trpcAiSettingsClient` (exposing `ladder.save`, `ladder.models`, and `ladder.refreshModels`), `trpcUsageClient`, `trpcSystemTelemetryClient`, and `trpcEvalClient` implement the same interfaces as Pelen's SSE/HTTP transports, so `<ChatPanel>`, `<AiSettingsPanel>` (including `<FallbackLadderEditor>`), `<UsageCostPanel>`, `<SystemStatusStrip>`, and `<EvalLab>` work unchanged.
 
+## Chat attachments with tRPC
+
+Binary uploads, ranged downloads, and deletions always stay on the Fetch attachment routes (`/api/chat/attachments` and `/api/chat/attachments/:id`) rather than embedding base64 blobs inside tRPC JSON payloads. Configure `attachments` once on the shared `ChatEngine` used by `createChatTrpcRouter({ engine })` and either `chatFeature({ engine })` or `createChatAttachmentsHandler({ engine, authorize })`. Clients upload files through `uploadChatAttachment` (or `createPelenChat({ transport: trpcChatTransport(trpc), uploads: true })`) and send only the compact canonical `ChatAttachmentRef`s through `chat.send`; the shared engine verifies principal ownership and hydrates multimodal model inputs identically across tRPC and SSE.
+
+```ts
+import type { Router } from "@pelen/kit/ai";
+import {
+  createChatAttachmentsHandler,
+  createChatEngine,
+  memoryAttachmentStore,
+  memorySessionStore,
+} from "@pelen/kit/chat/server";
+import { createChatTrpcRouter, createPelenRouter } from "@pelen/kit/rpc/server";
+
+type Principal = { userId: string };
+declare const router: Router;
+declare function verifySession(req: Request): Promise<Principal | null>;
+
+const sharedEngine = createChatEngine<Principal>({
+  router,
+  store: memorySessionStore({ principal: (ctx) => ctx.userId }),
+  attachments: {
+    principal: (ctx) => ctx.userId,
+    store: memoryAttachmentStore(),
+  },
+});
+
+export const handleChatAttachments = createChatAttachmentsHandler<Principal>({
+  engine: sharedEngine,
+  authorize: verifySession,
+});
+
+export const rpcRouter = createPelenRouter({
+  chat: createChatTrpcRouter<Principal>({ engine: sharedEngine }),
+});
+```
+
 ## Zod helpers
 
 ### `zodChatTool`
