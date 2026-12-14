@@ -1,46 +1,79 @@
 import { createApp, type PelenlothApp } from "./app.ts";
 
-let instancePromise: Promise<PelenlothApp> | undefined;
-let activeClose: (() => void) | undefined;
-let disposed = false;
+const DEV_SERVER_STATE_KEY = Symbol.for("pelen.demo.devServer");
 
-function closeActive() {
-  disposed = true;
-  const close = activeClose;
-  activeClose = undefined;
-  instancePromise = undefined;
+interface DevServerState {
+  generation: number;
+  instancePromise: Promise<PelenlothApp> | undefined;
+  activeClose: (() => void) | undefined;
+  exitHookRegistered: boolean;
+}
+
+const globalState = globalThis as typeof globalThis & {
+  [key: symbol]: DevServerState | undefined;
+};
+
+function getDevServerState(): DevServerState {
+  const existing = globalState[DEV_SERVER_STATE_KEY];
+  if (existing) return existing;
+  const created: DevServerState = {
+    generation: 0,
+    instancePromise: undefined,
+    activeClose: undefined,
+    exitHookRegistered: false,
+  };
+  globalState[DEV_SERVER_STATE_KEY] = created;
+  return created;
+}
+
+function closeActive(state: DevServerState): void {
+  state.generation += 1;
+  const close = state.activeClose;
+  state.activeClose = undefined;
+  state.instancePromise = undefined;
   close?.();
 }
 
-const onBeforeExit = () => closeActive();
-const onSignal = () => closeActive();
+const state = getDevServerState();
+closeActive(state);
+const moduleGeneration = state.generation;
 
-process.once("beforeExit", onBeforeExit);
-process.once("SIGINT", onSignal);
-process.once("SIGTERM", onSignal);
+if (!state.exitHookRegistered) {
+  state.exitHookRegistered = true;
+  process.once("exit", () => {
+    state.exitHookRegistered = false;
+    closeActive(state);
+  });
+}
 
 import.meta.hot?.dispose(() => {
-  process.off("beforeExit", onBeforeExit);
-  process.off("SIGINT", onSignal);
-  process.off("SIGTERM", onSignal);
-  closeActive();
+  if (state.generation === moduleGeneration) {
+    closeActive(state);
+  }
 });
 
 function getInstance(): Promise<PelenlothApp> {
-  instancePromise ??= createApp(process.env)
+  if (state.instancePromise) {
+    return state.instancePromise;
+  }
+  const generation = state.generation;
+  const pending = createApp(process.env)
     .then((instance) => {
-      if (disposed) {
+      if (state.generation !== generation) {
         instance.close();
-      } else {
-        activeClose = instance.close;
+        throw new Error("Dev server instance closed before initialization completed.");
       }
+      state.activeClose = instance.close;
       return instance;
     })
-    .catch((error) => {
-      instancePromise = undefined;
+    .catch((error: unknown) => {
+      if (state.instancePromise === pending) {
+        state.instancePromise = undefined;
+      }
       throw error;
     });
-  return instancePromise;
+  state.instancePromise = pending;
+  return pending;
 }
 
 // Entry for @hono/vite-dev-server (`dev` script); handles /api/* only. vite.config.ts loads .env into process.env.
