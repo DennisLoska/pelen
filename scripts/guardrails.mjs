@@ -212,7 +212,7 @@ export function checkSourceSecrets(repoRoot, files) {
 
 // G6 reads Vite configs as text. Checks run on the raw source so nothing can be erased before it is
 // inspected. GAP lets a comment sit between two tokens without hiding the pair.
-const GAP = String.raw`(?:\s|\/\*(?:[^*]|\*(?!\/))*\*\/|\/\/[^\n]*)*`;
+const GAP = String.raw`(?:\s|\/\*(?:[^*]|\*(?!\/))*\*\/|\/\/[^\n]*(?:\n|$))*`;
 const QUOTE = String.raw`["'\x60]`;
 const configProp = (name) => new RegExp(
   String.raw`(?<![A-Za-z0-9_$"'])(?:(["'])${name}\1|${name})${GAP}:` +
@@ -225,12 +225,13 @@ const DEFINE_INDIRECT = new RegExp(
   String.raw`[{,]${GAP}define${GAP}[,}]|\[${GAP}${QUOTE}define${QUOTE}${GAP}\]`,
 );
 const DEFINE_ENTRY_KEY = new RegExp(
-  String.raw`(?:^|[,{])${GAP}(?:(["'])([\w.-]+)\1|([\w.-]+))${GAP}:`, "g",
+  String.raw`(?:^|[,{])${GAP}(?:(["'])([\w$.-]+)\1${GAP}:|([\w$.-]+)${GAP}(?::|(?=[,}]|$)))`,
+  "g",
 );
 const PROPERTY_READ =
-  String.raw`${GAP}(?:\??\.${GAP}([A-Za-z_$][\w$]*)|(?:\?\.)?${GAP}\[${GAP}${QUOTE}([^"'\x60\r\n$]+)${QUOTE}${GAP}\])`;
+  String.raw`${GAP}(?:\??\.${GAP}([A-Za-z_$][\w$]*)|(?:\?\.${GAP})?\[${GAP}${QUOTE}([^"'\x60\r\n$]+)${QUOTE}${GAP}\])`;
 const PROCESS_ENV_READ = new RegExp(
-  String.raw`(?<![\w$])process${GAP}(?:\??\.${GAP}env(?![\w$])|(?:\?\.)?${GAP}\[${GAP}${QUOTE}env${QUOTE}${GAP}\])` +
+  String.raw`(?<![\w$])process${GAP}(?:\??\.${GAP}env(?![\w$])|(?:\?\.${GAP})?\[${GAP}${QUOTE}env${QUOTE}${GAP}\])` +
   `(?:${PROPERTY_READ})?`,
   "g",
 );

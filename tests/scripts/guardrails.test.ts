@@ -599,6 +599,15 @@ describe("G6 client exposure", () => {
     ["site/vite.config.ts", 'export default { define: { __OK__: "1", /* c */ ...secrets } };\n'],
     ["site/vite.config.ts", 'export default { ["define"]: { __X__: "1" } };\n'],
     ["site/vite.config.ts", "export default { ['define']: { __X__: '1' } };\n"],
+    // Shorthand secret keys in site define must be caught even without a trailing colon.
+    [
+      "site/vite.config.ts",
+      "const OPENAI_API_KEY = JSON.stringify(process.env.OPENAI_API_KEY);\nexport default { define: { OPENAI_API_KEY } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      'const __PELEN_VERSION__ = JSON.stringify("0.3.0");\nconst ANTHROPIC_API_KEY = JSON.stringify("x");\nexport default { define: { __PELEN_VERSION__, ANTHROPIC_API_KEY } };\n',
+    ],
   ])("flags %s", (file, content) => {
     const root = makeTree({ [file]: content });
     expect(guardrails.checkClientExposure(root, [file])).toEqual([
@@ -677,6 +686,42 @@ describe("G6 client exposure", () => {
     expect(
       guardrails.checkClientExposure(root, ["demo/vite.config.ts", "site/vite.config.ts"]),
     ).toEqual([]);
+  });
+
+  it("allows safe shorthand keys in site define", () => {
+    const root = makeTree({
+      "site/vite.config.ts":
+        'const __PELEN_VERSION__ = JSON.stringify("0.3.0");\nexport default { define: { __PELEN_VERSION__ } };\n',
+    });
+    expect(guardrails.checkClientExposure(root, ["site/vite.config.ts"])).toEqual([]);
+  });
+
+  it("handles 80-slash comment dividers before define without catastrophic backtracking", () => {
+    const divider = "/".repeat(80);
+    const root = makeTree({
+      "demo/vite.config.ts": `export default {\n  ${divider}\n  define: { __X__: "1" },\n};\n`,
+      "site/vite.config.ts": `export default {\n  ${divider}\n  define: { __PELEN_VERSION__: JSON.stringify("0.3.0") },\n};\n`,
+    });
+    const dirtySiteRoot = makeTree({
+      "site/vite.config.ts": `export default {\n  ${divider}\n  define: { __OPENAI_API_KEY__: JSON.stringify("x") },\n};\n`,
+    });
+
+    const start = performance.now();
+    const demoViolations = guardrails.checkClientExposure(root, ["demo/vite.config.ts"]);
+    const cleanSiteViolations = guardrails.checkClientExposure(root, ["site/vite.config.ts"]);
+    const dirtySiteViolations = guardrails.checkClientExposure(dirtySiteRoot, [
+      "site/vite.config.ts",
+    ]);
+    const elapsedMs = performance.now() - start;
+
+    expect(demoViolations).toEqual([
+      expect.objectContaining({ rule: "G6", file: "demo/vite.config.ts" }),
+    ]);
+    expect(cleanSiteViolations).toEqual([]);
+    expect(dirtySiteViolations).toEqual([
+      expect.objectContaining({ rule: "G6", file: "site/vite.config.ts" }),
+    ]);
+    expect(elapsedMs).toBeLessThan(500);
   });
 
   it("passes the real site/vite.config.ts", () => {
