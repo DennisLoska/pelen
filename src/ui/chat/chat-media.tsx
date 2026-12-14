@@ -68,6 +68,7 @@ export function AssistantImageGallery(props: {
 type ClassifiedAttachmentMedia =
   | { kind: "image"; src: string }
   | { kind: "video"; src: string }
+  | { kind: "blob-video"; src: string }
   | { kind: "audio"; src: string }
   | { kind: "file" };
 
@@ -100,9 +101,11 @@ function classifyAttachmentMedia(att: ChatAttachmentRef): ClassifiedAttachmentMe
         return { kind: "image", src };
       }
     } else if (att.mimeType.startsWith("video/")) {
-      const src = safeMediaUrl(att.url, { allowBlob: false });
+      const src = safeMediaUrl(att.url, { allowBlob: true });
       if (src !== null && !src.includes("\\")) {
-        return { kind: "video", src };
+        return src.toLowerCase().startsWith("blob:")
+          ? { kind: "blob-video", src }
+          : { kind: "video", src };
       }
     } else if (att.mimeType.startsWith("audio/")) {
       const src = safeMediaUrl(att.url, { allowBlob: true });
@@ -240,6 +243,10 @@ export function UserAttachmentList(props: { attachments: readonly ChatAttachment
               const current = media();
               return current.kind === "video" ? current.src : undefined;
             };
+            const blobVideoSrc = () => {
+              const current = media();
+              return current.kind === "blob-video" ? current.src : undefined;
+            };
             const audioSrc = () => {
               const current = media();
               return current.kind === "audio" ? current.src : undefined;
@@ -288,6 +295,19 @@ export function UserAttachmentList(props: { attachments: readonly ChatAttachment
                           title={att.name}
                           onError={() => markFailed(failureKey())}
                           class="w-full max-w-sm [&_video]:max-h-48"
+                        />
+                      )}
+                    </Match>
+                    <Match when={blobVideoSrc()}>
+                      {(src) => (
+                        <video
+                          src={src()}
+                          controls
+                          playsinline
+                          preload="metadata"
+                          aria-label={att.name}
+                          onError={() => markFailed(failureKey())}
+                          class="max-h-48 max-w-full rounded-lg bg-black/20"
                         />
                       )}
                     </Match>

@@ -349,11 +349,19 @@ export function createPelenChat(opts: CreatePelenChatOptions = {}): PelenChat {
           return;
         }
       } else {
+        const readyIds = new Set(internalUploads.readyRefs().map((ref) => ref.id));
         const submittedIds = new Set<string>();
         for (const attachment of attachments) {
-          submittedIds.add(attachment.id);
+          if (readyIds.has(attachment.id)) {
+            submittedIds.add(attachment.id);
+          }
         }
-        internalUploads.consume(submittedIds);
+        if (submittedIds.size > 0) {
+          if (!internalUploads.canSend()) {
+            return;
+          }
+          internalUploads.consume(submittedIds);
+        }
       }
     } else if (text.trim().length === 0 && (attachments === undefined || attachments.length === 0)) {
       return;

@@ -1018,20 +1018,102 @@ describe("UserAttachmentList media rendering", () => {
     expect(container.querySelector('audio[src="/narration.wav"]')).toBe(audioEl);
   });
 
-  it("falls back to file chip for video URLs unsupported by VideoPlayer", () => {
+  it("renders https:// video attachments with VideoPlayer controls and transitions to Attachment unavailable on error", async () => {
     const { container } = render(() => (
       <ChatMessage
         message={userMessage([
-          { id: "blob-vid", name: "local.mp4", mimeType: "video/mp4", size: 2048, url: "blob:http://localhost/local-clip" },
+          {
+            id: "https-vid",
+            name: "remote-clip.mp4",
+            mimeType: "video/mp4",
+            size: 8192,
+            url: "https://cdn.example.com/media/remote-clip.mp4",
+          },
+        ])}
+      />
+    ));
+
+    const videoEl = container.querySelector("video")!;
+    expect(videoEl).toHaveAttribute("src", "https://cdn.example.com/media/remote-clip.mp4");
+    expect(screen.getByText("remote-clip.mp4")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Play video" })).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: "Seek remote-clip.mp4" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Playback rate" })).toBeInTheDocument();
+
+    fireEvent.error(videoEl);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("status", { name: "remote-clip.mp4: Attachment unavailable" }),
+      ).toBeInTheDocument(),
+    );
+    expect(container.querySelector("video")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Play video" })).toBeNull();
+  });
+
+  it("renders validated blob: video attachments with native video controls and Attachment unavailable fallback on error", async () => {
+    const { container } = render(() => (
+      <ChatMessage
+        message={userMessage([
+          { id: "img1", name: "keep.png", mimeType: "image/png", size: 10, url: "/keep.png" },
+          {
+            id: "blob-vid",
+            name: "local.mp4",
+            mimeType: "video/mp4",
+            size: 2048,
+            url: "blob:http://localhost/local-clip",
+          },
+          {
+            id: "upper-blob-vid",
+            name: "upper.mp4",
+            mimeType: "video/mp4",
+            size: 1024,
+            url: "BLOB:http://localhost/upper-clip",
+          },
+        ])}
+      />
+    ));
+
+    const imgEl = container.querySelector('img[src="/keep.png"]')!;
+    const videos = container.querySelectorAll("video");
+    expect(videos).toHaveLength(2);
+    expect(videos[0]).toHaveAttribute("src", "blob:http://localhost/local-clip");
+    expect(videos[0]).toHaveAttribute("controls");
+    expect(videos[0]).toHaveAttribute("preload", "metadata");
+    expect(videos[0]).toHaveAttribute("aria-label", "local.mp4");
+    expect(videos[1]).toHaveAttribute("src", "BLOB:http://localhost/upper-clip");
+    expect(videos[1]).toHaveAttribute("controls");
+    expect(screen.queryByText(/invalid or unsafe video source URL/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Play video" })).toBeNull();
+
+    fireEvent.error(videos[0]!);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("status", { name: "local.mp4: Attachment unavailable" }),
+      ).toBeInTheDocument(),
+    );
+    expect(container.querySelector('video[src="blob:http://localhost/local-clip"]')).toBeNull();
+    expect(container.querySelector('video[src="BLOB:http://localhost/upper-clip"]')).toBe(
+      videos[1],
+    );
+    expect(container.querySelector('img[src="/keep.png"]')).toBe(imgEl);
+  });
+
+  it("falls back to inert file chips for unsafe or backslash video URLs", () => {
+    const { container } = render(() => (
+      <ChatMessage
+        message={userMessage([
           { id: "bad-vid", name: "evil.mp4", mimeType: "video/mp4", size: 128, url: "javascript:alert(1)" },
+          { id: "slash-vid", name: "slash.mp4", mimeType: "video/mp4", size: 256, url: "/clips\\slash.mp4" },
+          { id: "https-slash-vid", name: "remote-slash.mp4", mimeType: "video/mp4", size: 512, url: "https://cdn.example.com/a\\b.mp4" },
         ])}
       />
     ));
 
     expect(container.querySelector("video")).toBeNull();
     expect(screen.queryByText(/invalid or unsafe video source URL/i)).toBeNull();
-    expect(screen.getByText("local.mp4")).toBeInTheDocument();
     expect(screen.getByText("evil.mp4")).toBeInTheDocument();
+    expect(screen.getByText("slash.mp4")).toBeInTheDocument();
+    expect(screen.getByText("remote-slash.mp4")).toBeInTheDocument();
   });
 });
 

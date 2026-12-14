@@ -546,7 +546,117 @@ describe("managed chat uploads", () => {
       dispose();
     });
 
-    it("consumes only submitted ready entries when sending a subset and preserves unsent entries", async () => {
+    it("blocks explicit send referencing managed ready refs while another upload is uploading or queued", async () => {
+      const { upload, calls } = deferredUploads();
+      const { transport, requests } = recordingTransport();
+      const fetchSpy = deleteFetch();
+      const { chat, dispose } = mount({
+        transport,
+        uploads: { upload, fetch: fetchSpy, concurrency: 1 },
+      });
+      const first = makeFile("a.png", "image/png");
+      const second = makeFile("b.png", "image/png");
+      const third = makeFile("c.png", "image/png");
+      uploadsOf(chat).add([first, second, third]);
+      const refA = canonicalRef(first);
+      calls[0]!.resolve(refA);
+      await flush();
+      expect(statuses(chat)).toEqual(["ready", "uploading", "queued"]);
+      expect(uploadsOf(chat).canSend()).toBe(false);
+
+      await chat.send("partial readyRefs", uploadsOf(chat).readyRefs());
+      await chat.send("partial subset", [refA]);
+      expect(transport).not.toHaveBeenCalled();
+      expect(requests).toHaveLength(0);
+      expect(chat.messages()).toHaveLength(0);
+      expect(chips(chat).map((chip) => chip.name)).toEqual(["a.png", "b.png", "c.png"]);
+      expect(statuses(chat)).toEqual(["ready", "uploading", "queued"]);
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+      expect(fetchSpy).not.toHaveBeenCalled();
+      dispose();
+    });
+
+    it("blocks explicit send referencing managed ready refs while another upload has failed", async () => {
+      const { upload, calls } = deferredUploads();
+      const { transport, requests } = recordingTransport();
+      const fetchSpy = deleteFetch();
+      const { chat, dispose } = mount({
+        transport,
+        uploads: { upload, fetch: fetchSpy },
+      });
+      const first = makeFile("a.png", "image/png");
+      const second = makeFile("b.png", "image/png");
+      uploadsOf(chat).add([first, second]);
+      const refA = canonicalRef(first);
+      calls[0]!.resolve(refA);
+      calls[1]!.reject(new Error("network down"));
+      await flush();
+      expect(statuses(chat)).toEqual(["ready", "error"]);
+      expect(uploadsOf(chat).canSend()).toBe(false);
+
+      await chat.send("partial readyRefs", uploadsOf(chat).readyRefs());
+      await chat.send("partial subset", [refA]);
+      expect(transport).not.toHaveBeenCalled();
+      expect(requests).toHaveLength(0);
+      expect(chat.messages()).toHaveLength(0);
+      expect(chips(chat).map((chip) => chip.name)).toEqual(["a.png", "b.png"]);
+      expect(statuses(chat)).toEqual(["ready", "error"]);
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+      expect(fetchSpy).not.toHaveBeenCalled();
+      dispose();
+    });
+
+    it("allows independent external ref and empty-array sends while managed uploads are uploading or failed", async () => {
+      const { upload, calls } = deferredUploads();
+      const { transport, requests } = recordingTransport();
+      const fetchSpy = deleteFetch();
+      const { chat, dispose } = mount({
+        transport,
+        uploads: { upload, fetch: fetchSpy },
+      });
+      const first = makeFile("a.png", "image/png");
+      const second = makeFile("b.png", "image/png");
+      uploadsOf(chat).add([first, second]);
+      const refA = canonicalRef(first);
+      calls[0]!.resolve(refA);
+      await flush();
+      expect(statuses(chat)).toEqual(["ready", "uploading"]);
+      expect(uploadsOf(chat).canSend()).toBe(false);
+
+      const externalRef: ChatAttachmentRef = {
+        id: "ext-attachment-1",
+        name: "external.png",
+        mimeType: "image/png",
+        size: 16,
+        url: "https://cdn.example.com/external.png",
+      };
+
+      await chat.send("external while uploading", [externalRef]);
+      await chat.send("text-only while uploading", []);
+      expect(transport).toHaveBeenCalledTimes(2);
+      expect(requests[0]?.message.attachments).toEqual([externalRef]);
+      expect(requests[1]?.message.attachments ?? []).toEqual([]);
+      expect(statuses(chat)).toEqual(["ready", "uploading"]);
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      calls[1]!.reject(new Error("upload failed"));
+      await flush();
+      expect(statuses(chat)).toEqual(["ready", "error"]);
+      expect(uploadsOf(chat).canSend()).toBe(false);
+
+      await chat.send("external while failed", [externalRef]);
+      await chat.send("text-only while failed", []);
+      expect(transport).toHaveBeenCalledTimes(4);
+      expect(requests[2]?.message.attachments).toEqual([externalRef]);
+      expect(requests[3]?.message.attachments ?? []).toEqual([]);
+      expect(statuses(chat)).toEqual(["ready", "error"]);
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+      expect(fetchSpy).not.toHaveBeenCalled();
+      dispose();
+    });
+
+    it("consumes only submitted ready entries when sending a subset once all queue items are ready", async () => {
       const { upload, calls } = deferredUploads();
       const { transport, requests } = recordingTransport();
       const fetchSpy = deleteFetch();
@@ -564,7 +674,10 @@ describe("managed chat uploads", () => {
       calls[0]!.resolve(refA);
       calls[1]!.resolve(refB);
       await flush();
-      expect(statuses(chat)).toEqual(["ready", "ready", "uploading"]);
+      calls[2]!.resolve(refC);
+      await flush();
+      expect(statuses(chat)).toEqual(["ready", "ready", "ready"]);
+      expect(uploadsOf(chat).canSend()).toBe(true);
       const previewA = chips(chat)[0]!.previewUrl;
       const previewB = chips(chat)[1]!.previewUrl;
       const previewC = chips(chat)[2]!.previewUrl;
@@ -573,15 +686,9 @@ describe("managed chat uploads", () => {
       expect(transport).toHaveBeenCalledTimes(1);
       expect(requests[0]?.message.attachments).toEqual([refA]);
       expect(chips(chat).map((chip) => chip.name)).toEqual(["b.png", "c.png"]);
-      expect(statuses(chat)).toEqual(["ready", "uploading"]);
+      expect(statuses(chat)).toEqual(["ready", "ready"]);
       expect(revokeObjectURL).toHaveBeenCalledTimes(1);
       expect(revokeObjectURL).toHaveBeenCalledWith(previewA);
-      expect(fetchSpy).not.toHaveBeenCalled();
-
-      // The in-flight unsent upload must remain valid and resolve cleanly.
-      calls[2]!.resolve(refC);
-      await flush();
-      expect(statuses(chat)).toEqual(["ready", "ready"]);
       expect(fetchSpy).not.toHaveBeenCalled();
 
       // Reset deletes only the unsent ready drafts, never the submitted refA.
