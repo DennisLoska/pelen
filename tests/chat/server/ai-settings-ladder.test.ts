@@ -967,7 +967,7 @@ describe("AI Settings request cancellation", () => {
 
   function realModelsHandlers(
     fetchImpl: typeof fetch,
-    onError: ReturnType<typeof vi.fn>,
+    onError: (err: unknown, ctx: UserCtx) => void,
   ) {
     const router = pelen()
       .use(
