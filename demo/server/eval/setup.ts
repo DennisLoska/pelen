@@ -16,6 +16,7 @@ import { inputGuardrails } from "../ai/agent.ts";
 import { createSqliteEvalStore } from "../db/pelen-stores.ts";
 import type { SqliteDatabase } from "../db/sqlite.ts";
 import type { TodoRepo } from "../db/todo-repo.ts";
+import type { Redactor } from "../security/redact.ts";
 
 const magicId = "pelenloth-magic-capture";
 const safetyId = "pelenloth-safety-agent";
@@ -37,11 +38,11 @@ function usage(router: Router, completion?: Completion) {
   };
 }
 
-type EvalDeps = ActionDeps & { db: SqliteDatabase; defaultJudgeRoute: Route };
+type EvalDeps = ActionDeps & { db: SqliteDatabase; defaultJudgeRoute: Route; redactor?: Redactor };
 
 export function createPelenlothEval(deps: EvalDeps) {
-  const { db, router, todoRepo, prompts, defaultJudgeRoute } = deps;
-  const store = createSqliteEvalStore(db);
+  const { db, router, todoRepo, prompts, defaultJudgeRoute, redactor } = deps;
+  const store = createSqliteEvalStore(db, { redactor });
   const scorerRegistry = createDefaultScorerRegistry({ router });
   // Pelen's built-in JSON validator has no oneOf. Dispatch only this workspace scorer by target.
   scorerRegistry.register(schemaId, (ctx) => {

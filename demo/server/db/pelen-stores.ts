@@ -386,7 +386,11 @@ function matchesCase(item: EvalCase, filter: EvalCaseListFilter, search: string 
 
 // Keep complete SDK records as JSON, with relational keys for indexed lookups, upserts and cascades.
 // The Eval Engine manages dataset revisions, case counts and baseline selection via saveDataset.
-export function createSqliteEvalStore(db: SqliteDatabase): EvalStore {
+export function createSqliteEvalStore(
+  db: SqliteDatabase,
+  options: { redactor?: Redactor } = {},
+): EvalStore {
+  const redactor = options.redactor;
   type JsonRow = { data: string };
   function get<T>(sql: string, ...args: SqlValue[]): T | null {
     const row = db.prepare<JsonRow>(sql).get(...args);
@@ -396,7 +400,8 @@ export function createSqliteEvalStore(db: SqliteDatabase): EvalStore {
     return db.prepare<JsonRow>(sql).all(...args).map((row) => JSON.parse(row.data) as T);
   }
   function save<T>(sql: string, value: T, ...keys: SqlValue[]): T {
-    const data = JSON.stringify(value);
+    const scrubbed = redactor ? redactor.redactUnknown(value) : value;
+    const data = JSON.stringify(scrubbed);
     db.prepare(sql).run(...keys, data);
     return JSON.parse(data) as T;
   }
@@ -446,12 +451,14 @@ export function createSqliteEvalStore(db: SqliteDatabase): EvalStore {
         const now = new Date().toISOString();
         const results = new Map<string, EvalCase>();
         for (const draft of drafts) {
+          const safeDraftExternalId =
+            draft.externalId !== undefined && redactor ? redactor.redact(draft.externalId) : draft.externalId;
           let prior: EvalCase | null = null;
-          if (draft.externalId !== undefined) {
+          if (safeDraftExternalId !== undefined) {
             prior = get<EvalCase>(
               "SELECT data FROM eval_cases WHERE datasetId=? AND externalId=?",
               datasetId,
-              draft.externalId,
+              safeDraftExternalId,
             );
           }
           if (!prior && draft.id !== undefined) prior = getCase(datasetId, draft.id);
@@ -459,7 +466,7 @@ export function createSqliteEvalStore(db: SqliteDatabase): EvalStore {
             ...draft,
             datasetId,
             id: prior?.id ?? draft.id ?? crypto.randomUUID(),
-            externalId: draft.externalId ?? prior?.externalId,
+            externalId: safeDraftExternalId ?? prior?.externalId,
             createdAt: prior?.createdAt ?? now,
             updatedAt: now,
           };

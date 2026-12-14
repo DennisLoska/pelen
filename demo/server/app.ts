@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { Hono } from "hono";
 import { fileAttachmentStore } from "@pelen/kit/chat/fs";
 import { createAiSettingsService, createChatEngine, createUsageService } from "@pelen/kit/chat/server";
@@ -25,11 +26,12 @@ import {
 } from "./db/pelen-stores.ts";
 import { createTodoRepo } from "./db/todo-repo.ts";
 import { createPelenlothEval } from "./eval/setup.ts";
-import { buildOriginGuardConfig } from "./security/origin-guard.ts";
+import { buildOriginGuardConfig, createOriginGuardMiddleware } from "./security/origin-guard.ts";
 import { createRedactor } from "./security/redact.ts";
 import { createAppTrpcRouter } from "./trpc.ts";
 
 export const DEMO_BASELINE_SENTINEL = DEMO_SENTINEL;
+const DEFAULT_ATTACHMENTS_DIR = resolve(import.meta.dirname, "../data/attachments");
 
 export interface PelenlothApp {
   app: Hono;
@@ -48,6 +50,7 @@ export async function createApp(env: AppEnv = process.env): Promise<PelenlothApp
   }
   const redactor = createRedactor(env);
   const originGuard = buildOriginGuardConfig(env);
+  const originGuardMiddleware = createOriginGuardMiddleware(env);
   const db = await openDatabase(env.PELENLOTH_DB_PATH);
   try {
     const todoRepo = createTodoRepo(db, { redactor });
@@ -57,14 +60,14 @@ export async function createApp(env: AppEnv = process.env): Promise<PelenlothApp
       redactor,
     });
     const agent = createPelenlothAgent({ todoRepo, router, prompts });
-    const evalCtx = createPelenlothEval({ db, router, todoRepo, prompts, defaultJudgeRoute });
+    const evalCtx = createPelenlothEval({ db, router, todoRepo, prompts, defaultJudgeRoute, redactor });
     await evalCtx.seedEvalWorkspace();
 
     const sessionStore = createSqliteChatSessionStore<undefined>(db, { redactor });
     const ladderStore = createSqliteLadderStore<undefined>(db);
     const overrideStore = createSqliteOverrideStore<undefined>(db);
     const attachmentStore = fileAttachmentStore({
-      directory: env.PELENLOTH_ATTACHMENTS_DIR?.trim() || "./data/attachments",
+      directory: env.PELENLOTH_ATTACHMENTS_DIR?.trim() || DEFAULT_ATTACHMENTS_DIR,
     });
     const systemSampler = createNativeSystemSampler();
 
@@ -147,6 +150,8 @@ export async function createApp(env: AppEnv = process.env): Promise<PelenlothApp
       eval: evalFeature({ engine: evalCtx.engine }),
       health: {
         details: () => ({
+          ok: true,
+          baseline: DEMO_SENTINEL,
           mode,
           activeProviders,
           dbPath: db.filename,
@@ -192,6 +197,9 @@ export async function createApp(env: AppEnv = process.env): Promise<PelenlothApp
         500,
       );
     });
+
+    app.use("/api", originGuardMiddleware);
+    app.use("/api/*", originGuardMiddleware);
 
     app.all("/api", (c) => pelen(c.req.raw));
     app.all("/api/*", (c) => pelen(c.req.raw));

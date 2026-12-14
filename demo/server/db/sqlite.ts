@@ -151,18 +151,25 @@ export async function openSqlite(dbPath: string): Promise<SqliteDatabase> {
     const mod = (await import(/* @vite-ignore */ bunSpecifier)) as BunSqliteModule;
     raw = new mod.Database(dbPath, { create: true, strict: true });
   } else {
+    const isDeno = "Deno" in globalThis && (globalThis as { Deno?: unknown }).Deno !== undefined;
+    if (!isDeno) {
+      const nodeVersion = process.versions?.node;
+      const [majorStr, minorStr] = (nodeVersion ?? "").split(".");
+      const major = Number(majorStr);
+      const minor = Number(minorStr);
+      if (!Number.isInteger(major) || !Number.isInteger(minor) || major < 22 || (major === 22 && minor < 13)) {
+        throw new Error("Pelenloth demo requires Node >= 22.13 (node:sqlite) or Bun");
+      }
+    }
     const nodeSpecifier = "node:sqlite";
     let mod: NodeSqliteModule;
     try {
       mod = (await import(/* @vite-ignore */ nodeSpecifier)) as NodeSqliteModule;
     } catch (cause) {
-      throw new Error(
-        "Failed to load built-in node:sqlite. Run Pelenloth on Node.js >= 22.13.0 or Bun.",
-        { cause },
-      );
+      throw new Error("Pelenloth demo requires Node >= 22.13 (node:sqlite) or Bun", { cause });
     }
     if (typeof mod.DatabaseSync !== "function") {
-      throw new Error("Built-in node:sqlite DatabaseSync is unavailable. Upgrade to Node.js >= 22.13.0.");
+      throw new Error("Pelenloth demo requires Node >= 22.13 (node:sqlite) or Bun");
     }
     raw = new mod.DatabaseSync(dbPath);
   }

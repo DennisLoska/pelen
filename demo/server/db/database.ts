@@ -1,6 +1,9 @@
+import { resolve } from "node:path";
 import type { AiPlanStep, Todo, TodoCreateInput } from "../../shared/types.ts";
 import { openSqlite, type SqliteDatabase } from "./sqlite.ts";
 import { createTodoRepo, insertTodo, localDate } from "./todo-repo.ts";
+
+const DEFAULT_DB_PATH = resolve(import.meta.dirname, "../../data/pelenloth.db");
 
 const schema = `
   CREATE TABLE IF NOT EXISTS projects (
@@ -77,10 +80,9 @@ const schema = `
   );
 `;
 
-export async function openDatabase(
-  dbPath = process.env.PELENLOTH_DB_PATH || "./data/pelenloth.db",
-): Promise<SqliteDatabase> {
-  const db = await openSqlite(dbPath);
+export async function openDatabase(dbPath?: string): Promise<SqliteDatabase> {
+  const resolvedPath = dbPath?.trim() || DEFAULT_DB_PATH;
+  const db = await openSqlite(resolvedPath);
   try {
     db.transaction(() => {
       db.exec(schema);

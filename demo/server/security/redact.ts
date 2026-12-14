@@ -15,6 +15,7 @@ const KEY_SHAPE_PATTERNS: readonly (readonly [RegExp, string])[] = [
   [/\bsk-[A-Za-z0-9_-]{12,}\b/g, REDACTED],
   [/\bAIza[0-9A-Za-z_-]{16,}\b/g, REDACTED],
   [/\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g, REDACTED],
+  [/(?<![A-Za-z0-9_-])xoxb-[A-Za-z0-9-]{10,}/g, REDACTED],
   [/(\bBearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, `$1${REDACTED}`],
 ];
 

@@ -1,3 +1,5 @@
+import type { MiddlewareHandler } from "hono";
+
 export interface OriginGuardConfig {
   allowedHosts: string[] | undefined;
   allowedOrigins: string[];
@@ -5,6 +7,65 @@ export interface OriginGuardConfig {
 }
 
 const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"] as const;
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+const BAD_HOST_CHARS = /[\s/?#@\\]/;
+const AUTHORITY_RE = /^(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(?::([0-9]+))?$/i;
+const STRICT_ORIGIN_RE = /^https?:\/\/[^/\s?#@\\]+$/i;
+
+interface ParsedAuthority {
+  readonly hostname: string;
+  readonly port: number | undefined;
+}
+
+function parseHostAuthority(raw: string): ParsedAuthority | null {
+  if (
+    raw.length === 0 ||
+    BAD_HOST_CHARS.test(raw) ||
+    raw.includes(",") ||
+    raw.includes("*") ||
+    raw.includes("%")
+  ) {
+    return null;
+  }
+  const match = AUTHORITY_RE.exec(raw);
+  if (!match) return null;
+  const rawHost = match[1]!;
+  const rawPort = match[2];
+  let port: number | undefined;
+  if (rawPort !== undefined) {
+    port = Number(rawPort);
+    if (String(port) !== rawPort || !Number.isInteger(port) || port < 1 || port > 65535) {
+      return null;
+    }
+  }
+  let hostname: string;
+  try {
+    hostname = new URL(`http://${rawHost}/`).hostname;
+  } catch {
+    return null;
+  }
+  return { hostname, port };
+}
+
+function parseStrictOrigin(raw: string): string | null {
+  if (!STRICT_ORIGIN_RE.test(raw)) return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (
+      parsed.username !== "" ||
+      parsed.password !== "" ||
+      parsed.pathname !== "/" ||
+      parsed.search !== "" ||
+      parsed.hash !== ""
+    ) {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
 
 function parseCsv(value: string | undefined): string[] {
   if (!value) return [];
@@ -82,5 +143,70 @@ export function buildOriginGuardConfig(
     allowedHosts,
     allowedOrigins: [...origins],
     viteAllowedHosts,
+  };
+}
+
+export function createOriginGuardMiddleware(
+  env: Record<string, string | undefined> = process.env,
+): MiddlewareHandler {
+  const config = buildOriginGuardConfig(env);
+  const allowedOriginSet = new Set(config.allowedOrigins);
+  const allowedHostSet = new Set<string>();
+  for (const rawHost of config.allowedHosts ?? []) {
+    const parsed = parseHostAuthority(rawHost);
+    if (!parsed) continue;
+    allowedHostSet.add(parsed.port === undefined ? parsed.hostname : `${parsed.hostname}:${parsed.port}`);
+  }
+
+  return async (c, next) => {
+    const reject = () => c.json({ error: "origin_not_allowed" }, 403);
+
+    let target: URL;
+    try {
+      target = new URL(c.req.url);
+    } catch {
+      return reject();
+    }
+    if (target.protocol !== "http:" && target.protocol !== "https:") {
+      return reject();
+    }
+    const targetAuth = parseHostAuthority(target.host);
+    if (!targetAuth) return reject();
+    const defaultPort = target.protocol === "https:" ? 443 : 80;
+    const targetPort = targetAuth.port ?? defaultPort;
+    if (!allowedHostSet.has(targetAuth.hostname) && !allowedHostSet.has(`${targetAuth.hostname}:${targetPort}`)) {
+      return reject();
+    }
+
+    const hostHeader = c.req.header("host");
+    let headerAuth: ParsedAuthority | null = null;
+    let headerPort: number | undefined;
+    if (hostHeader !== undefined) {
+      headerAuth = parseHostAuthority(hostHeader);
+      if (!headerAuth) return reject();
+      headerPort = headerAuth.port ?? defaultPort;
+      if (!allowedHostSet.has(headerAuth.hostname) && !allowedHostSet.has(`${headerAuth.hostname}:${headerPort}`)) {
+        return reject();
+      }
+    }
+
+    const originHeader = c.req.header("origin");
+    if (originHeader !== undefined) {
+      const origin = parseStrictOrigin(originHeader);
+      if (!origin) return reject();
+      const sameOrigin =
+        origin === target.origin &&
+        (headerAuth === null || (headerAuth.hostname === targetAuth.hostname && headerPort === targetPort));
+      if (!allowedOriginSet.has(origin) && !sameOrigin) {
+        return reject();
+      }
+    } else if (!SAFE_METHODS.has(c.req.method.toUpperCase())) {
+      const fetchSite = c.req.header("sec-fetch-site");
+      if (fetchSite !== undefined && fetchSite !== "same-origin" && fetchSite !== "none") {
+        return reject();
+      }
+    }
+
+    await next();
   };
 }
