@@ -1,11 +1,13 @@
 import type { ModelPricing, ProviderPricingTable } from "./types.js";
 
 const ONE_MILLION = 1_000_000;
+const MODELS_PREFIX = "models/";
 
 /**
  * Built-in prices for common OpenAI, Anthropic and Google Gemini Models, used for usage cost estimates.
  *
- * @remarks Frozen. Keys are exact Model IDs; Models missing from the table are estimated at `0`.
+ * @remarks Frozen. Keys are bare Model IDs; {@link estimateUsageCostUsd} checks exact keys first and
+ * falls back from a single `models/` prefix to the bare ID. Models missing from the table are estimated at `0`.
  * Pass {@link RouterConfig.pricing} to add or override entries.
  */
 export const DEFAULT_MODEL_PRICING: ProviderPricingTable = Object.freeze({
@@ -125,7 +127,16 @@ function lookupPricing(
   model: string,
   pricing: ProviderPricingTable,
 ): ModelPricing | undefined {
-  return Object.hasOwn(pricing, model) ? pricing[model] : undefined;
+  if (Object.hasOwn(pricing, model)) {
+    return pricing[model];
+  }
+  if (model.startsWith(MODELS_PREFIX)) {
+    const bare = model.slice(MODELS_PREFIX.length);
+    if (bare.length > 0 && !bare.includes("/") && Object.hasOwn(pricing, bare)) {
+      return pricing[bare];
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -134,12 +145,13 @@ function lookupPricing(
  * Unknown Models return `0`. When `cachedInputTokens` is provided, it is treated
  * as the cached subset of `inputTokens` billed at `cachedInputPerMillionUsd`.
  *
- * @param model - Exact Model ID to look up in `pricing`.
+ * @param model - Model ID to look up in `pricing` (exact key first, then bare ID for a single `models/` prefix).
  * @param inputTokens - Input tokens, including cached ones.
  * @param outputTokens - Output tokens.
  * @param pricing - Price table; defaults to {@link DEFAULT_MODEL_PRICING}.
  * @param cachedInputTokens - Cached subset of `inputTokens`, capped at `inputTokens`.
  * @returns Estimated cost in US dollars, never negative.
+ * @remarks Exact keys in `pricing` take precedence; if absent and `model` has a single `models/` prefix (as used by Google Gemini resource names), the bare Model ID is checked as a fallback.
  * @example
  * ```ts
  * import { DEFAULT_MODEL_PRICING, estimateUsageCostUsd } from "@pelen/kit/ai";

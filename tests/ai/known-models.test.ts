@@ -15,7 +15,7 @@ import {
   type KnownModelId,
   type ModelId,
 } from "../../src/ai/models.js";
-import { DEFAULT_MODEL_PRICING } from "../../src/ai/usage/pricing.js";
+import { DEFAULT_MODEL_PRICING, estimateUsageCostUsd } from "../../src/ai/usage/pricing.js";
 
 const ids = (provider: "openai" | "anthropic" | "opencode-go" | "gemini", lifecycle?: "current" | "deprecated" | "retired") =>
   listKnownModels({ provider, ...(lifecycle ? { lifecycle } : {}) }).map((m) => m.id);
@@ -156,6 +156,31 @@ describe("Known Models", () => {
   it("does not invent prices for unpriced Gemini models", () => {
     expect(DEFAULT_MODEL_PRICING["gemini-4-carbon"]).toBeUndefined();
     expect(DEFAULT_MODEL_PRICING["gemini-2.0-flash"]).toBeUndefined();
+  });
+
+  it("resolves single models/ prefix in estimateUsageCostUsd against bare pricing keys", () => {
+    const bareCost = estimateUsageCostUsd("gemini-4-hydrogen", 1_000_000, 1_000_000, DEFAULT_MODEL_PRICING, 200_000);
+    const prefixedCost = estimateUsageCostUsd("models/gemini-4-hydrogen", 1_000_000, 1_000_000, DEFAULT_MODEL_PRICING, 200_000);
+    expect(bareCost).toBeGreaterThan(0);
+    expect(prefixedCost).toBe(bareCost);
+  });
+
+  it("prefers an explicit models/-prefixed pricing override over the bare key", () => {
+    const pricing = {
+      ...DEFAULT_MODEL_PRICING,
+      "models/gemini-4-hydrogen": {
+        inputPerMillionUsd: 10,
+        outputPerMillionUsd: 20,
+        cachedInputPerMillionUsd: 5,
+      },
+    };
+    const cost = estimateUsageCostUsd("models/gemini-4-hydrogen", 1_000_000, 1_000_000, pricing, 200_000);
+    expect(cost).toBeCloseTo(29, 10);
+  });
+
+  it("does not match malformed double-prefixed or empty models/ IDs in estimateUsageCostUsd", () => {
+    expect(estimateUsageCostUsd("models/models/gemini-4-hydrogen", 1_000_000, 1_000_000)).toBe(0);
+    expect(estimateUsageCostUsd("models/", 1_000_000, 1_000_000)).toBe(0);
   });
 
   it("names only Known Models in DEFAULT_MODEL_PRICING", () => {
