@@ -326,6 +326,12 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
         callerSignal?.removeEventListener("abort", abort);
         signal.removeEventListener("abort", onAbort);
       };
+      const resolveOnce = (value: R): void => {
+        if (settled) return;
+        settled = true;
+        detach();
+        resolve(value);
+      };
       const rejectOnce = (error: unknown): void => {
         if (settled) return;
         settled = true;
@@ -335,30 +341,44 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
       const onAbort = (): void => rejectOnce(signal.reason);
       signal.addEventListener("abort", onAbort, { once: true });
 
-      run(target, signal, detach).then(
+      let pending: Promise<R>;
+      try {
+        pending = Promise.resolve(run(target, signal, detach));
+      } catch (error) {
+        rejectOnce(error);
+        return;
+      }
+
+      pending.then(
         (value) => {
           if (settled) return;
-          if (!detached) {
-            syncTarget();
-            if (signal.aborted) {
-              rejectOnce(signal.reason);
-              return;
+          try {
+            if (!detached) {
+              syncTarget();
+              if (signal.aborted) {
+                rejectOnce(signal.reason);
+                return;
+              }
             }
-            detach();
+            resolveOnce(value);
+          } catch (syncError) {
+            rejectOnce(syncError);
           }
-          settled = true;
-          resolve(value);
         },
         (error) => {
           if (settled) return;
-          if (!detached) {
-            syncTarget();
-            if (signal.aborted) {
-              rejectOnce(signal.reason);
-              return;
+          try {
+            if (!detached) {
+              syncTarget();
+              if (signal.aborted) {
+                rejectOnce(signal.reason);
+                return;
+              }
             }
+            rejectOnce(error);
+          } catch (syncError) {
+            rejectOnce(syncError);
           }
-          rejectOnce(error);
         },
       );
     });

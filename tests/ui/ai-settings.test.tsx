@@ -2608,6 +2608,104 @@ describe("createAiSettings ladder client (HTTP mode)", () => {
 
     expect(controller.snapshot()).toBeUndefined();
   });
+
+  it("cleanly rejects and detaches without unhandled rejections when apiBase becomes invalid while a ladder request is in flight", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+
+    try {
+      let apiBase = "/api";
+      let resolveSave!: (response: Response) => void;
+      const savePromise = new Promise<Response>((resolve) => {
+        resolveSave = resolve;
+      });
+      const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (url === "/api/ai/settings/ladder" && method === "PUT" && f.mock.calls.length === 1) {
+          return savePromise;
+        }
+        if (url.includes("/ladder/models")) {
+          return Promise.resolve(Response.json(providerModelsPayload));
+        }
+        return Promise.resolve(Response.json(ladderResetSnapshot));
+      });
+
+      const controller = createAiSettings({
+        get apiBase() {
+          return apiBase;
+        },
+        fetch: f,
+      });
+
+      const callerController = new AbortController();
+      const removeListenerSpy = vi.spyOn(callerController.signal, "removeEventListener");
+
+      const pendingSave = controller.ladder!.save(
+        { expectedRevision: "rev-1", routes: null },
+        callerController.signal,
+      );
+
+      apiBase = "/api?bad";
+      resolveSave(Response.json(ladderResetSnapshot));
+
+      await expect(pendingSave).rejects.toThrow(TypeError);
+      expect(removeListenerSpy).toHaveBeenCalledWith("abort", expect.any(Function));
+
+      // Also cover syncTarget() throwing inside withLadderAbort's fulfillment handler
+      apiBase = "/api";
+      let resolveModels!: (response: Response) => void;
+      const modelsPromise = new Promise<Response>((resolve) => {
+        resolveModels = resolve;
+      });
+      let modelsReadsAfterStart = 0;
+      let flipOnFulfillmentSync = false;
+      const fulfillmentFetch = vi.fn((input: RequestInfo | URL) => {
+        if (String(input).includes("/ladder/models") && fulfillmentFetch.mock.calls.length === 1) {
+          return modelsPromise;
+        }
+        return Promise.resolve(Response.json(providerModelsPayload));
+      });
+      const fulfillmentController = createAiSettings({
+        get apiBase() {
+          if (flipOnFulfillmentSync) {
+            modelsReadsAfterStart += 1;
+            // Read 1 is syncTarget() inside providerModels; read 2 is syncTarget() inside withLadderAbort's fulfillment callback.
+            if (modelsReadsAfterStart >= 2) return "/api?bad";
+          }
+          return apiBase;
+        },
+        fetch: fulfillmentFetch,
+      });
+      const fulfillmentCaller = new AbortController();
+      const fulfillmentRemoveSpy = vi.spyOn(fulfillmentCaller.signal, "removeEventListener");
+      const pendingModels = fulfillmentController.ladder!.models("openai", fulfillmentCaller.signal);
+      flipOnFulfillmentSync = true;
+      resolveModels(Response.json(providerModelsPayload));
+
+      await expect(pendingModels).rejects.toThrow(TypeError);
+      expect(fulfillmentRemoveSpy).toHaveBeenCalledWith("abort", expect.any(Function));
+
+      // Subsequent valid requests on both controllers still succeed
+      flipOnFulfillmentSync = false;
+      apiBase = "/api";
+      await expect(controller.ladder!.models("openai")).resolves.toEqual(providerModelsPayload);
+      await expect(
+        controller.ladder!.save({ expectedRevision: "rev-1", routes: null }),
+      ).resolves.toEqual(ladderResetSnapshot);
+      await expect(fulfillmentController.ladder!.models("openai")).resolves.toEqual(
+        providerModelsPayload,
+      );
+
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
 });
 
 describe("createAiSettings ladder client (client mode)", () => {
