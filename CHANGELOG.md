@@ -4,6 +4,11 @@ All notable changes to `@pelen/kit` are documented here. Releases are published 
 
 ## Unreleased
 
+### Added
+
+- Managed chat attachments and multimodal hydration pipeline across `@pelen/kit/ai`, `@pelen/kit/chat`, `@pelen/kit/chat/server`, `@pelen/kit/chat/fs`, `@pelen/kit/server`, `@pelen/kit/rpc`, `@pelen/kit/rpc/server`, and `@pelen/kit/ui`. The package now publishes 19 Entry Points (15 `web`, 4 `host`) with the new Host Entry Point `@pelen/kit/chat/fs` (`fileAttachmentStore`). See [ADR-0022](docs/adr/0022-chat-attachment-store-and-multimodal-hydration.md).
+- Principal-scoped `ChatAttachmentStore` (`memoryAttachmentStore` in `@pelen/kit/chat/server`, atomic `fileAttachmentStore` in `@pelen/kit/chat/fs`), Fetch-standard `createChatAttachmentsHandler` (and `chatFeature({ attachments })` in `@pelen/kit/server`), client upload/delete helpers (`uploadChatAttachment`, `deleteChatAttachment`, `ChatAttachmentUploadError`), Attachment Hydration Budget limits (`ChatAttachmentLimits`), and multimodal provider serialization (OpenAI images + `input_audio`; Anthropic images + PDFs; Google Gemini images, audio, video, and files with `audioInput`/`videoInput` capability guards).
+
 ### Security
 
 - Standalone Chat, Chat Sessions, and AI Settings handlers (`createChatHandler`, `createChatSessionsHandler`, `createAiSettingsHandler`, `createAiSettingsLadderHandlers`) now reject `undefined` returned from a configured `authorize` callback with HTTP 401 (matching `null` and `createPelenServer`), while omitted `authorize` and `public: true` `chatRoute` mounts preserve open `ctx: undefined` behavior (#120).
