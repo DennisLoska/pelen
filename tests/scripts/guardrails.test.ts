@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -140,6 +140,8 @@ describe("G1 tracked secrets and runtime state", () => {
     "demo/data/pelenloth.db",
     "demo/app.sqlite",
     "demo/app.sqlite3",
+    "demo/app.sqlite.bak",
+    "demo/app.sqlite_backup",
     "x/app.db-wal",
     "x/app.db-shm",
     "x/app.db-journal",
@@ -193,6 +195,8 @@ describe("G3 zero tests in demo/", () => {
     "demo/e2e/flow.ts",
     "demo/server/usage.test.ts",
     "demo/src/app.spec.tsx",
+    "demo/src/data/fixture.test.ts",
+    "demo/src/attachments/upload.spec.ts",
     "demo/vitest.config.ts",
     "demo/jest.config.js",
     "demo/playwright.config.ts",
@@ -207,8 +211,11 @@ describe("G3 zero tests in demo/", () => {
     { scripts: { test: "vitest run" } },
     { scripts: { "test:watch": "vitest" } },
     { devDependencies: { vitest: "^3.0.0" } },
+    { devDependencies: { uvu: "^0.5.0" } },
+    { devDependencies: { tap: "^20.0.0" } },
     { devDependencies: { "@playwright/test": "^1.0.0" } },
     { devDependencies: { "@solidjs/testing-library": "^0.8.0" } },
+    { devDependencies: { "solid-testing-library": "^0.3.0" } },
     { dependencies: { "@testing-library/dom": "^10.0.0" } },
   ])("flags demo/package.json %j", (extra) => {
     const root = makeTree(cleanRepo({ "demo/package.json": demoPackage(extra) }));
@@ -217,11 +224,14 @@ describe("G3 zero tests in demo/", () => {
     ]);
   });
 
-  it("passes a clean demo and ignores node_modules and dist", () => {
+  it("passes a clean demo and ignores top-level runtime/build directories", () => {
     const root = makeTree(
       cleanRepo({
         "demo/node_modules/vitest/x.test.js": "",
         "demo/dist/a.test.js": "",
+        "demo/data/b.test.ts": "",
+        "demo/attachments/c.spec.ts": "",
+        "demo/.verify/d.test.ts": "",
       }),
     );
     expect(guardrails.checkDemoZeroTests(root)).toEqual([]);
@@ -336,12 +346,61 @@ describe("G5 key shapes in demo/ and site/", () => {
     expect(JSON.stringify(violations)).not.toContain(fakeKeys.google);
   });
 
+  it("flags a private key header immediately after \\n inside a JS/JSON string literal", () => {
+    const root = makeTree({
+      "demo/server/pem.json": `{"pem":"\\n${fakeKeys.privateKey}\\n"}\n`,
+    });
+    const violations = guardrails.checkSourceSecrets(root, ["demo/server/pem.json"]);
+    expect(violations).toEqual([
+      expect.objectContaining({ rule: "G5", file: "demo/server/pem.json" }),
+    ]);
+    expect(JSON.stringify(violations)).not.toContain(fakeKeys.privateKey);
+  });
+
+  it("flags literal key shapes even inside regex literals or across division slashes", () => {
+    const root = makeTree({
+      "demo/server/re.ts": `const re = /${fakeKeys.anthropic}/;\n`,
+      "demo/server/div.ts": `const ratio = a / b; const k = "${fakeKeys.openai}"; const z = c / d;\n`,
+    });
+    const violations = guardrails.checkSourceSecrets(root, [
+      "demo/server/re.ts",
+      "demo/server/div.ts",
+    ]);
+    expect(violations.map((entry) => entry.file).sort()).toEqual([
+      "demo/server/div.ts",
+      "demo/server/re.ts",
+    ]);
+    expect(violations.every((entry) => entry.rule === "G5")).toBe(true);
+  });
+
+  it("scans tracked files under dist/ and generated/ and only sniffs the first 8000 bytes for binary", () => {
+    const padding = "a".repeat(8100);
+    const root = makeTree({
+      "demo/dist/leaked.js": `export const k = "${fakeKeys.openai}";\n`,
+      "site/generated/leaked.ts": `export const g = "${fakeKeys.google}";\n`,
+      "demo/server/late-nul.ts": Buffer.concat([
+        Buffer.from(`// ${padding}\nconst k = "${fakeKeys.github}";\n`),
+        Buffer.from([0]),
+      ]),
+    });
+    const violations = guardrails.checkSourceSecrets(root, [
+      "demo/dist/leaked.js",
+      "site/generated/leaked.ts",
+      "demo/server/late-nul.ts",
+    ]);
+    expect(violations.map((entry) => entry.file).sort()).toEqual([
+      "demo/dist/leaked.js",
+      "demo/server/late-nul.ts",
+      "site/generated/leaked.ts",
+    ]);
+  });
+
   it("ignores hyphenated words, redactor regex sources and files outside demo/ and site/", () => {
     const root = makeTree({
       "demo/prompts/a.md":
         "See task-breakdown-prompt-template-v1 and risk-assessment-summary-table.\n",
       "demo/server/security/redact.ts":
-        "const shapes = [/sk-ant-[A-Za-z0-9_-]{16,}/g, /-----BEGIN [A-Z ]*PRIVATE KEY-----/g];\n",
+        "const shapes = [/sk-ant-[A-Za-z0-9_-]{16,}/g, /sk-[A-Za-z0-9_-]{16,}/g, /AIza[0-9A-Za-z_-]{20,}/g, /ghp_[A-Za-z0-9]{20,}/g, /github_pat_[A-Za-z0-9_]{20,}/g, /-----BEGIN [A-Z ]*PRIVATE KEY-----/g];\n",
       "tests/x.ts": `const value = "${fakeKeys.openai}";\n`,
     });
     expect(
@@ -360,12 +419,66 @@ describe("G6 client exposure", () => {
     ["site/src/x.ts", "export const token = import.meta.env.VITE_AUTH_TOKEN;\n"],
     ["site/src/y.ts", "export const secret = import.meta.env.VITE_SESSION_SECRET;\n"],
     ["demo/src/y.ts", "export const password = import.meta.env.VITE_DB_PASSWORD;\n"],
+    ["demo/dist/leaked.js", "export const key = import.meta.env.VITE_API_KEY;\n"],
+    ["site/generated/leaked.ts", "export const tok = import.meta.env.VITE_AUTH_TOKEN;\n"],
     ["demo/vite.config.ts", "export default { define: { __KEY__: '1' } };\n"],
+    ["demo/vite.config.ts", 'export default { "define": { __X__: "1" } };\n'],
+    ["demo/vite.config.ts", "export default { 'define': { __X__: '1' } };\n"],
+    ["demo/vite.config.ts", "const define = {}; export default { define };\n"],
+    ["demo/vite.config.ts", "const define = {}; export default { define, plugins: [] };\n"],
     ["demo/vite.config.ts", 'export default { envPrefix: "PUBLIC_" };\n'],
+    ["demo/vite.config.ts", 'export default { "envPrefix": "PUBLIC_" };\n'],
+    ["demo/vite.config.ts", "export default { 'envPrefix': 'PUBLIC_' };\n"],
+    ["demo/vite.config.ts", 'const envPrefix = "PUBLIC_"; export default { envPrefix };\n'],
     ["site/vite.config.ts", 'export default { envPrefix: "PUBLIC_" };\n'],
+    ["site/vite.config.ts", 'export default { "envPrefix": "PUBLIC_" };\n'],
+    ["site/vite.config.ts", "export default { 'envPrefix': 'PUBLIC_' };\n"],
+    ["site/vite.config.ts", 'const envPrefix = "PUBLIC_"; export default { envPrefix };\n'],
+    ["site/vite.config.ts", "const define = {}; export default { define };\n"],
+    ["site/vite.config.ts", "const define = {}; export default { define, plugins: [] };\n"],
     [
       "site/vite.config.ts",
       'export default { define: { __OPENAI_API_KEY__: JSON.stringify("x") } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { "define": { __OPENAI_API_KEY__: JSON.stringify("x") } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { 'define': { __VALUE__: JSON.stringify(process.env.MY_KEY) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { define: { /* comment */ __OPENAI_API_KEY__: JSON.stringify("x") } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { define: { __OK__: "1",\n  // line comment\n  __SECRET_TOKEN__: JSON.stringify("x") } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __V__: JSON.stringify(process /* c */ .env /* c */ .MY_KEY) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { define: { "process.env": process.env } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __ENV__: JSON.stringify(process.env) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __VALUE__: JSON.stringify(process.env?.MY_KEY) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { define: { __VALUE__: JSON.stringify(process.env["MY_KEY"]) } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { define: { __VALUE__: JSON.stringify(process.env?.["MY_TOKEN"]) } };\n',
     ],
     [
       "site/vite.config.ts",
@@ -385,10 +498,13 @@ describe("G6 client exposure", () => {
         "site/src/x.ts": "export const title = import.meta.env.VITE_PUBLIC_TITLE;\n",
         "site/vite.config.ts": [
           'import { defineConfig } from "vite";',
+          'const base = process.env.PELEN_BASE ?? "/";',
           "export default defineConfig({",
+          "  base,",
           "  define: {",
           '    __PELEN_VERSION__: JSON.stringify("0.3.0"),',
-          '    __PELEN_SITE_URL__: JSON.stringify("https://pelen.dev/"),',
+          '    __PELEN_SITE_URL__: JSON.stringify(process.env.PELEN_SITE_URL || "https://pelen.dev/"),',
+          '    __PELEN_BASE__: JSON.stringify(process.env?.PELEN_BASE ?? "/"),',
           "  },",
           "  plugins: [],",
           "});",
@@ -478,24 +594,35 @@ describe("G7 built bundle", () => {
     ).toEqual([]);
   });
 
-  it("allows sqlite specifier prose in docs while still flagging keys and canaries", () => {
+  it("allows sqlite specifier prose in docs and prerendered HTML while flagging JS/MJS/CJS and keys/canaries everywhere", () => {
     const cleanDocs = makeTree({
       "llms-full.txt": "Connect with node:sqlite or bun:sqlite when running locally.\n",
       "guide.md": "Use node:sqlite (or bun:sqlite) behind the adapter.\n",
+      "docs/index.html": "<p>Supports <code>node:sqlite</code> and <code>bun:sqlite</code>.</p>\n",
     });
     expect(guardrails.checkBundle(cleanDocs, { env: {} })).toEqual([]);
+
+    const dirtyScripts = makeTree({
+      "assets/worker.mjs": 'import "node:sqlite";',
+      "assets/legacy.cjs": 'require("bun:sqlite");',
+    });
+    const scriptViolations = guardrails.checkBundle(dirtyScripts, { env: {} });
+    expect(scriptViolations).toHaveLength(2);
+    expect(scriptViolations.every((entry) => entry.rule === "G7")).toBe(true);
 
     const dirtyDocs = makeTree({
       "guide.md": `Leaked ${fakeKeys.openai}`,
       "llms-full.txt": `Marker ${["pelen", "canary", "docs"].join("-")}`,
+      "docs/index.html": `<p>${fakeKeys.google}</p>`,
     });
     const violations = guardrails.checkBundle(dirtyDocs, { env: {} });
-    expect(violations).toHaveLength(2);
+    expect(violations).toHaveLength(3);
     expect(violations.every((entry) => entry.rule === "G7")).toBe(true);
     expect(
       violations.map((entry) => entry.file.split("/").pop()).sort(),
-    ).toEqual(["guide.md", "llms-full.txt"]);
+    ).toEqual(["guide.md", "index.html", "llms-full.txt"]);
     expect(JSON.stringify(violations)).not.toContain(fakeKeys.openai);
+    expect(JSON.stringify(violations)).not.toContain(fakeKeys.google);
   });
 
   it("fails on a missing or empty bundle directory", () => {
@@ -550,6 +677,26 @@ describe("CLI", () => {
     expect(run(["--require-bundle"]).status).toBe(2);
     expect(run(["--nope"]).status).toBe(2);
   });
+
+  it("executes when invoked through a symlinked path", () => {
+    const linkDir = makeTree({});
+    const symlinkPath = join(linkDir, "guardrails-link.mjs");
+    symlinkSync(scriptPath, symlinkPath);
+    const clean = makeTree({ "index.js": "export {};" });
+    const dirty = makeTree({ "index.js": `const leaked = "${fakeKeys.openai}";` });
+
+    const passed = spawnSync("node", [symlinkPath, "--require-bundle", "--bundle", clean], {
+      encoding: "utf8",
+    });
+    expect(passed.status).toBe(0);
+    expect(passed.stdout).toContain("Guardrails passed.");
+
+    const failed = spawnSync("node", [symlinkPath, "--require-bundle", "--bundle", dirty], {
+      encoding: "utf8",
+    });
+    expect(failed.status).toBe(1);
+    expect(failed.stderr).toContain("G7");
+  });
 });
 
 describe("V1 forbidden package paths", () => {
@@ -562,6 +709,8 @@ describe("V1 forbidden package paths", () => {
     "dist/data/app.db",
     "dist/x.sqlite",
     "dist/x.sqlite3",
+    "dist/x.sqlite.bak",
+    "dist/x.sqlite_backup",
     "dist/x.db-wal",
     "dist/x.db-shm",
     "dist/x.db-journal",
@@ -601,7 +750,7 @@ describe("V2 tarball content scan", () => {
     expect(entries[0]?.data.toString("utf8")).toBe("export {};");
   });
 
-  it("flags the Demo Sentinel and key shapes, and skips binary entries", () => {
+  it("flags the Demo Sentinel and key shapes, skips binary entries, and only sniffs the first 8000 bytes", () => {
     const entries = guardrails.readTarballEntries(
       tarball({
         "dist/index.js": `export const leaked = "${FIXTURE_SENTINEL}";`,
@@ -610,6 +759,10 @@ describe("V2 tarball content scan", () => {
           Buffer.from([0, 1, 2]),
           Buffer.from(FIXTURE_SENTINEL),
         ]),
+        "dist/late-nul.js": Buffer.concat([
+          Buffer.from(`// ${"a".repeat(8100)}\nexport const x = "${FIXTURE_SENTINEL}";\n`),
+          Buffer.from([0]),
+        ]),
         "dist/clean.js": "export const ok = true;",
       }),
     );
@@ -617,6 +770,7 @@ describe("V2 tarball content scan", () => {
     expect(violations.map((entry) => `${entry.rule} ${entry.file}`)).toEqual([
       "V2 dist/index.js",
       "V2 README.md",
+      "V2 dist/late-nul.js",
     ]);
     expect(JSON.stringify(violations)).not.toContain(fakeKeys.github);
     expect(JSON.stringify(violations)).not.toContain(FIXTURE_SENTINEL);
@@ -633,8 +787,8 @@ describe("V2 tarball content scan", () => {
   it("finds verify-package wired to the shared helpers without duplicates", () => {
     const verifyPackage = readFileSync(join(repoRoot, "scripts/verify-package.mjs"), "utf8");
     expect(verifyPackage).toMatch(/from\s+["']\.\/guardrails\.mjs["']/);
-    expect(verifyPackage).toContain("isForbiddenPackagePath");
-    expect(verifyPackage).toContain("scanPackedEntries");
+    expect(verifyPackage).toContain("packedPaths.filter(isForbiddenPackagePath)");
+    expect(verifyPackage).toContain("scanPackedEntries(");
     expect(verifyPackage).not.toContain("function isForbiddenPath(");
     expect(verifyPackage).not.toContain("const FORBIDDEN_PREFIXES");
   });

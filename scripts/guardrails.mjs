@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
@@ -15,7 +15,7 @@ export const KEY_SHAPES = [
   { name: "google", pattern: /(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{20,}/ },
   { name: "github", pattern: /(?<![A-Za-z0-9_-])ghp_[A-Za-z0-9]{20,}/ },
   { name: "githubPat", pattern: /(?<![A-Za-z0-9_-])github_pat_[A-Za-z0-9_]{20,}/ },
-  { name: "privateKey", pattern: /(?<![A-Za-z0-9_-])-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
+  { name: "privateKey", pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
 ];
 
 export const PACKAGE_FORBIDDEN_PREFIXES = [
@@ -23,7 +23,7 @@ export const PACKAGE_FORBIDDEN_PREFIXES = [
 ];
 
 const SECRET_NAME = /(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH(?!OR))/i;
-const DATABASE = /(?:\.db|\.sqlite3?|-wal|-shm|-journal)$/i;
+const DATABASE = /(?:\.db|\.sqlite[^/]*|-wal|-shm|-journal)$/i;
 const TEST_FILE = /\.(?:test|spec)\.[^/]+$/;
 const DEMO_STATE = /^demo\/(?:data|attachments|\.verify)\//;
 const SENTINEL_PATH = "demo/shared/sentinel.ts";
@@ -35,22 +35,24 @@ function violation(rule, file, message) {
   return { rule, file: keyShape(file) ? "[redacted path]" : file, message };
 }
 
-function* walk(root, ignore = new Set(), directory = "") {
+function* walk(root, shouldIgnore = () => false, directory = "") {
   for (const entry of readdirSync(join(root, directory), { withFileTypes: true })) {
     const file = directory ? directory + "/" + entry.name : entry.name;
     if (entry.isDirectory()) {
-      if (!ignore.has(entry.name)) yield* walk(root, ignore, file);
+      if (!shouldIgnore(file, entry.name)) yield* walk(root, shouldIgnore, file);
     } else if (entry.isFile()) {
       yield file;
     }
   }
 }
 
+const isBinary = (bytes) => bytes.subarray(0, 8000).includes(0);
+
 function readText(path) {
   // A tracked path may have been deleted locally or may point outside the checkout.
   if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return null;
   const bytes = readFileSync(path);
-  return bytes.includes(0) ? null : bytes.toString("utf8");
+  return isBinary(bytes) ? null : bytes.toString("utf8");
 }
 
 function readManifest(path) {
@@ -66,7 +68,7 @@ function readManifest(path) {
 export function listRepoFiles(repoRoot) {
   if (!existsSync(join(repoRoot, ".git"))) {
     const ignore = new Set([".git", "node_modules", "dist", "coverage", "generated"]);
-    return { tracked: null, candidates: [...walk(repoRoot, ignore)] };
+    return { tracked: null, candidates: [...walk(repoRoot, (_file, name) => ignore.has(name))] };
   }
 
   // Include new, unignored files in local source checks, but apply G1 only to the index.
@@ -113,14 +115,14 @@ export function checkEnvExamples(repoRoot, files) {
 }
 
 const TEST_DEPENDENCY =
-  /^(?:vitest|vitest-axe|jest|mocha|ava|playwright|cypress|jsdom|happy-dom|@solidjs\/testing-library)$|^@(?:playwright|testing-library|vitest|jest)\//;
+  /^(?:vitest|vitest-axe|jest|mocha|ava|uvu|tap|playwright|cypress|jsdom|happy-dom)$|^@(?:playwright|vitest|jest)\/|testing-library/i;
 
 export function checkDemoZeroTests(repoRoot) {
   const violations = [];
   const root = join(repoRoot, "demo");
-  const ignored = new Set(["node_modules", "dist", "data", ".verify", "attachments"]);
+  const topLevelIgnored = new Set(["node_modules", "dist", "data", ".verify", "attachments"]);
   if (existsSync(root)) {
-    for (const file of walk(root, ignored)) {
+    for (const file of walk(root, (rel) => topLevelIgnored.has(rel))) {
       if (TEST_FILE.test(file) || /(?:^|\/)(?:tests|__tests__|e2e)\//.test(file) ||
           /(?:^|\/)(?:vitest|jest|playwright)\.config\.[^/]+$/.test(file)) {
         violations.push(violation("G3", "demo/" + file, "Keep tests and test runner configs outside demo/."));
@@ -188,42 +190,69 @@ export function checkNpmExclusion(repoRoot) {
 
 function* clientSources(repoRoot, files) {
   for (const file of files.map(toPosix)) {
-    if (!/^(?:demo|site)\//.test(file) || /\/(?:node_modules|dist|generated)\//.test(file)) continue;
+    if (!/^(?:demo|site)\//.test(file)) continue;
     if (DEMO_STATE.test(file) || sensitivePath(file, true)) continue;
     const text = readText(join(repoRoot, file));
     if (text !== null) yield { file, text };
   }
 }
 
-// Skip regex literals in expression position, without exempting other values on the same line.
-const REGEX_LITERAL = /(^|[=(:,[!]|=>|\breturn)\s*\/(?![/*])(?:\\.|[^/\\\r\n])+\/[dgimsuvy]*/gm;
-
 export function checkSourceSecrets(repoRoot, files) {
   const violations = [];
   for (const { file, text } of clientSources(repoRoot, files)) {
-    const source = /\.[cm]?[jt]sx?$/.test(file) ? text.replace(REGEX_LITERAL, "$1") : text;
-    const shape = keyShape(source);
+    const shape = keyShape(text);
     if (shape) violations.push(violation("G5", file, "Possible credential of type " + shape.name + "."));
   }
   return violations;
 }
 
+const JS_STRING_OR_COMMENT =
+  /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60(?:\\.|[^\x60\\])*\x60|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
+
+function stripJsComments(source) {
+  return source.replace(JS_STRING_OR_COMMENT, (token) =>
+    token.startsWith("//") || token.startsWith("/*") ? " " : token,
+  );
+}
+
+const ENV_PREFIX_PROP = /(?<![A-Za-z0-9_$"'])(?:(["'])envPrefix\1|envPrefix)\s*:|[{,]\s*envPrefix\s*[,}]/;
+const DEFINE_PROP = /(?<![A-Za-z0-9_$"'])(?:(["'])define\1|define)\s*:|[{,]\s*define\s*[,}]/;
+const DEFINE_KEY = /(?<![A-Za-z0-9_$"'])(?:(["'])define\1|define)\s*:/g;
+const DEFINE_SHORTHAND = /[{,]\s*define\s*[,}]/;
+
+function hasUnsafeEnvRead(block) {
+  const scan =
+    /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\bprocess\s*(?:\??\.\s*env\b|(?:\?\.)?\s*\[\s*(["'])env\1\s*\])(?:\s*\??\.\s*([A-Za-z_$]\w*)|\s*(?:\?\.)?\s*\[\s*(["'\x60])([^"'\x60\r\n$]+)\3\s*\])?/g;
+  for (const match of block.matchAll(scan)) {
+    if (match[0].startsWith('"') || match[0].startsWith("'")) continue;
+    const prop = match[2] ?? match[4];
+    if (!prop || SECRET_NAME.test(prop)) return true;
+  }
+  return false;
+}
+
 // Walk balanced object literals so nested values cannot hide later define entries.
 function unsafeSiteDefine(source) {
-  for (const match of source.matchAll(/\bdefine\s*:\s*\{/g)) {
-    const start = match.index + match[0].length;
-    const tokens = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60(?:\\.|[^\x60\\])*\x60|\/\/[^\n]*|\/\*[\s\S]*?\*\/|[{}]/g;
+  const stripped = stripJsComments(source);
+  if (DEFINE_SHORTHAND.test(stripped)) return true;
+  for (const match of stripped.matchAll(DEFINE_KEY)) {
+    let cursor = match.index + match[0].length;
+    while (cursor < stripped.length && /\s/.test(stripped[cursor])) cursor++;
+    if (stripped[cursor] !== "{") return true;
+    const start = cursor + 1;
+    const tokens = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60(?:\\.|[^\x60\\])*\x60|[{}]/g;
     tokens.lastIndex = start;
     let depth = 1;
     let token;
-    while ((token = tokens.exec(source))) {
+    while ((token = tokens.exec(stripped))) {
       if (token[0] === "{") depth++;
       if (token[0] === "}" && --depth === 0) break;
     }
-    const block = source.slice(start, token?.index);
-    const keys = block.matchAll(/(?:^|[,{])\s*["']?([\w.-]+)["']?\s*:/g);
-    const reads = block.matchAll(/\bprocess\s*\.\s*env\s*(?:\.\s*|\[\s*["'])(\w+)/g);
-    if ([...keys, ...reads].some(([, name]) => SECRET_NAME.test(name))) return true;
+    if (depth !== 0) return true;
+    const block = stripped.slice(start, token.index);
+    const keys = block.matchAll(/(?:^|[,{])\s*(?:(["'])([\w.-]+)\1|([\w.-]+))\s*:/g);
+    if ([...keys].some(([, , quoted, bare]) => SECRET_NAME.test(quoted ?? bare))) return true;
+    if (hasUnsafeEnvRead(block)) return true;
   }
   return false;
 }
@@ -235,10 +264,11 @@ export function checkClientExposure(repoRoot, files) {
       violations.push(violation("G6", file, "Do not expose secret variables through VITE_."));
     }
     if (!/^(?:demo|site)\/vite\.config\.[cm]?[jt]s$/.test(file)) continue;
-    if (/\benvPrefix\s*:/.test(text)) {
+    const stripped = stripJsComments(text);
+    if (ENV_PREFIX_PROP.test(stripped)) {
       violations.push(violation("G6", file, "Do not override Vite envPrefix."));
     }
-    if (file.startsWith("demo/") ? /\bdefine\s*:/.test(text) : unsafeSiteDefine(text)) {
+    if (file.startsWith("demo/") ? DEFINE_PROP.test(stripped) : unsafeSiteDefine(stripped)) {
       violations.push(violation("G6", file, "Unsafe Vite define configuration."));
     }
   }
@@ -260,12 +290,14 @@ export function checkBundle(bundleDir, { canaries = [], env = process.env } = {}
     for (const relative of walk(bundleDir)) {
       found = true;
       const path = join(bundleDir, relative);
-      const text = readFileSync(path, "utf8");
+      const bytes = readFileSync(path);
+      if (isBinary(bytes)) continue;
+      const text = bytes.toString("utf8");
       const file = safePath(path);
       if (keyShape(text) || leaked(text)) {
         violations.push(violation("G7", file, "Possible credential or canary in browser output."));
       }
-      if (!/\.(?:md|txt)$/i.test(relative) && /(?:node|bun):sqlite/.test(text)) {
+      if (/\.(?:js|mjs|cjs)$/i.test(relative) && /(?:node|bun):sqlite/.test(text)) {
         violations.push(violation("G7", file, "Server-only SQLite module in browser output."));
       }
     }
@@ -355,7 +387,7 @@ export function readTarballEntries(tgz) {
 export function scanPackedEntries(entries, { sentinel }) {
   const violations = [];
   for (const { path, data } of entries) {
-    if (data.includes(0)) continue;
+    if (isBinary(data)) continue;
     const text = data.toString("utf8");
     const file = path.includes(sentinel) ? "[redacted path]" : path;
     if (text.includes(sentinel)) violations.push(violation("V2", file, "Demo Sentinel in package content."));
@@ -387,7 +419,16 @@ function main(args) {
   return result.ok ? 0 : 1;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === scriptPath) {
+function isDirectInvocation() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(scriptPath);
+  } catch {
+    return false;
+  }
+}
+
+if (isDirectInvocation()) {
   try {
     process.exitCode = main(process.argv.slice(2));
     if (process.exitCode === 2) {
