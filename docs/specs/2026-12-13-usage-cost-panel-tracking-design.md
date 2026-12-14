@@ -5,7 +5,7 @@
 - **Branch:** `feat/usage-cost-panel-tracking`
 - **Risk Tier:** `T2` (standard; delegated design and plan drafts)
 - **Related Issues:** Fixes `#54`, `#104`; documents `#95`
-- **Related ADRs:** ADR-0016, ADR-0017, ADR-0020, ADR-0021
+- **Related ADRs:** ADR-0016, ADR-0017, ADR-0020, ADR-0022
 
 ---
 
@@ -283,7 +283,7 @@ export interface RouterUsage {
 - **Issue `#95`**:
   - Keep `createTestRouter()`'s default `recordingUsageLedger()` attachment (avoiding breaking changes to test inspectability), extend `recordingUsageLedger()` to delegate `query()` to its inner `memoryUsageLedger()` (including clean reset on `clear()`), ensure `instrumentRouter` forwards `router.usage`, add regression test coverage, and document why `createTestRouter().status()` exposes an empty `usage` block in `src/testing/rig.ts` TSDoc, `site/content/testing.md`, and `skills/pelen-testing/SKILL.md`.
 - **Docs, Skills, Components Catalog & ADR**:
-  - Update `site/content/components.json` (`UsageCostPanel`, `CostBadge`), `site/content/{ai,agents,chat,eval,server,rpc,testing}.md`, `skills/pelen-{ai,chat,eval,testing,ui}/SKILL.md`, `skills/pelen/SKILL.md`, `src/skills/data.ts`, `GLOSSARY.md`, and `docs/adr/0021-scoped-usage-accounting-and-reporting.md`.
+  - Update `site/content/components.json` (`UsageCostPanel`, `CostBadge`), `site/content/{ai,agents,chat,eval,server,rpc,testing}.md`, `skills/pelen-{ai,chat,eval,testing,ui}/SKILL.md`, `skills/pelen/SKILL.md`, `src/skills/data.ts`, `GLOSSARY.md`, and `docs/adr/0022-scoped-usage-accounting-and-reporting.md`.
 
 ---
 

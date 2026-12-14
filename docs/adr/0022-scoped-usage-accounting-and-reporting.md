@@ -1,4 +1,4 @@
-# ADR-0021: Scoped Usage Accounting and Independent Usage Reporting
+# ADR-0022: Scoped Usage Accounting and Independent Usage Reporting
 
 `@pelen/kit` extends `UsageRecord` with optional `UsageAttribution` and pricing coverage metadata, adds an optional `query()` method to `UsageLedger` (exposed via `Router.usage`), defines client-safe `UsageSnapshot` types and `usageEndpoints()` in `@pelen/kit/chat`, and serves read-only usage reports through a dedicated `UsageService` (`@pelen/kit/chat/server`), `usageFeature()` (`@pelen/kit/server` at `GET {basePath}/ai/usage`), and `createUsageTrpcRouter()` (`@pelen/kit/rpc/server`).
 

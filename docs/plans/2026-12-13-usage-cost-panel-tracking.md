@@ -12,7 +12,7 @@
 
 **Specification:** `docs/specs/2026-12-13-usage-cost-panel-tracking-design.md`
 
-**Architecture decision:** `docs/adr/0021-scoped-usage-accounting-and-reporting.md`
+**Architecture decision:** `docs/adr/0022-scoped-usage-accounting-and-reporting.md`
 
 **Risk tier:** T2
 
@@ -66,7 +66,7 @@ Paths are relative to the repository root. Brace groups enumerate individual fil
 | Chat UI | — | `src/ui/chat/create-pelen-chat.ts`, `src/ui/chat/{chat-renderers,chat-sidebar,chat-panel,chat-thread,chat-message}.tsx` | Reactive session totals and inherited opt-in visibility |
 | Eval UI | — | `src/ui/eval/{eval-case-inspector,eval-overview,eval-run-workspace,eval-compare-view}.tsx` | Finite rendering, combined usage and signed comparisons |
 | Demo | `demo/client/pages/usage.tsx` | `demo/server/app.ts`, `demo/server/eval/setup.ts`, `demo/client/{app.tsx,trpc.ts}`, `demo/client/pages/assistant.tsx` | Shared accounting service, navigation, transport and Chat opt-in |
-| Documentation | — | `site/content/{ai,agents,chat,eval,server,rpc,testing}.md`, `site/content/components.json`, `skills/pelen-{ai,chat,eval,testing,ui}/SKILL.md`, `skills/pelen/SKILL.md`, `src/skills/data.ts`, `GLOSSARY.md`, `docs/adr/0021-scoped-usage-accounting-and-reporting.md` | Consumer documentation, issue examples, component catalog and generated skills |
+| Documentation | — | `site/content/{ai,agents,chat,eval,server,rpc,testing}.md`, `site/content/components.json`, `skills/pelen-{ai,chat,eval,testing,ui}/SKILL.md`, `skills/pelen/SKILL.md`, `src/skills/data.ts`, `GLOSSARY.md`, `docs/adr/0022-scoped-usage-accounting-and-reporting.md` | Consumer documentation, issue examples, component catalog and generated skills |
 | Public API | — | `tests/public-api.test.ts`, `tests/__snapshots__/public-api.test.ts.snap` | Explicit export assertions and reviewed runtime export snapshots |
 
 Each task below names its new tests. The existing `tests/boundaries.test.ts` and `tests/server/runtime-agnostic.test.ts` remain enforcement gates throughout.
@@ -644,7 +644,7 @@ npx vitest run --project ui tests/ui/chat-usage.test.tsx tests/ui/eval-case-usag
 - Modify `site/content/agents.md`, `site/content/ai.md`, `site/content/chat.md`, `site/content/eval.md`, `site/content/server.md`, `site/content/rpc.md`, `site/content/testing.md`, `site/content/components.json`.
 - Modify `skills/pelen-ai/SKILL.md`, `skills/pelen-chat/SKILL.md`, `skills/pelen-eval/SKILL.md`, `skills/pelen-testing/SKILL.md`, `skills/pelen-ui/SKILL.md`, `skills/pelen/SKILL.md`.
 - Regenerate `src/skills/data.ts`.
-- Synchronize `GLOSSARY.md`, `docs/adr/0021-scoped-usage-accounting-and-reporting.md`.
+- Synchronize `GLOSSARY.md`, `docs/adr/0022-scoped-usage-accounting-and-reporting.md`.
 - Modify `tests/public-api.test.ts`, `tests/__snapshots__/public-api.test.ts.snap`.
 - Verify `tests/boundaries.test.ts`, `tests/server/runtime-agnostic.test.ts`.
 
@@ -700,7 +700,7 @@ declare const glmPricing: ModelPricing;
 - [ ] Resolve `#95` documentation in `site/content/testing.md` and `skills/pelen-testing/SKILL.md`. Explain `rig.router.status()` versus `rig.usage`, the default recording ledger, empty usage, filtering, `clear()` and `rig.verify()`.
 - [ ] Add `CostBadge` and `UsageCostPanel` to `site/content/components.json` following the existing catalog schema. Include public imports, descriptions, documented props, usage examples and supported states. Update `skills/pelen-ui/SKILL.md` with both components, controller precedence, formatting thresholds, session opt-in and Eval behavior.
 - [ ] Update `skills/pelen/SKILL.md` with a cross-entry-point setup using one Router and Usage Service. Keep the listed Entry Point count at 18.
-- [ ] Reconcile the existing Usage Attribution, Usage Scope, Usage Snapshot, Usage Service and Usage Cost Panel glossary entries with implemented names. Document Cost Badge and coverage semantics where needed. Keep ADR-0021 accepted and synchronized with the final public contract.
+- [ ] Reconcile the existing Usage Attribution, Usage Scope, Usage Snapshot, Usage Service and Usage Cost Panel glossary entries with implemented names. Document Cost Badge and coverage semantics where needed. Keep ADR-0022 accepted and synchronized with the final public contract.
 - [ ] Regenerate embedded skills exclusively through `npm run skills:write`. Do not hand-edit generated documentation, declarations or API Reference pages.
 
 ### Green — Public API and verification
