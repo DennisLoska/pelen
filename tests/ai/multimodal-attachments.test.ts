@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { PelenError } from "../../src/ai/errors.js";
+import { isNonResponseFormatCapabilityError, PelenError } from "../../src/ai/errors.js";
 import { createRouter, custom } from "../../src/ai/index.js";
 import { AnthropicMessagesTransport } from "../../src/ai/transports/anthropic-messages.js";
 import { OpenAIChatTransport } from "../../src/ai/transports/openai-chat.js";
@@ -9,11 +9,12 @@ import type {
   ContentPart,
   ModelCapabilities,
   Route,
+  StreamEvent,
   StructuredSchema,
   Transport,
   TransportRequest,
 } from "../../src/ai/types.js";
-import { createRecordingFetch } from "./helpers/fetch.js";
+import { createRecordingFetch, sseData } from "./helpers/fetch.js";
 import type { RecordedRequest, RecordingFetch, SyntheticResponse } from "./helpers/fetch.js";
 
 const API_KEY = "synthetic-key";
@@ -110,6 +111,36 @@ function openaiCompletionResponse(text = "Hello"): SyntheticResponse {
       usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
     },
   };
+}
+
+function openaiStreamResponse(text = "Hello"): SyntheticResponse {
+  return {
+    sse: [
+      sseData({
+        id: "chatcmpl-stream",
+        object: "chat.completion.chunk",
+        created: 1,
+        model: "gpt-4.1",
+        choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: null }],
+      }),
+      sseData({
+        id: "chatcmpl-stream",
+        object: "chat.completion.chunk",
+        created: 1,
+        model: "gpt-4.1",
+        choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+      }),
+      sseData("[DONE]"),
+    ],
+  };
+}
+
+async function collectStream(events: AsyncIterable<StreamEvent>): Promise<StreamEvent[]> {
+  const collected: StreamEvent[] = [];
+  for await (const event of events) {
+    collected.push(event);
+  }
+  return collected;
 }
 
 function anthropicMessageResponse(): SyntheticResponse {
@@ -226,11 +257,90 @@ describe("OpenAIChatTransport multimodal audio mapping", () => {
     ]);
     recording.assertExhausted();
   });
+
+  it("strips semicolon MIME parameters on audio/wav and audio/mpeg", async () => {
+    const { transport, recording } = openaiSetup([
+      openaiCompletionResponse(),
+      openaiCompletionResponse(),
+    ]);
+
+    await transport.complete(
+      requestFor(
+        {
+          messages: [
+            { role: "user", content: [base64File("audio/wav; codecs=pcm", "UklGRg==")] },
+          ],
+        },
+        openaiRoute,
+      ),
+    );
+    await transport.complete(
+      requestFor(
+        {
+          messages: [
+            { role: "user", content: [base64File("audio/mpeg; rate=44100", "SUQz")] },
+          ],
+        },
+        openaiRoute,
+      ),
+    );
+
+    expect(userParts(recording, 0)).toEqual([
+      { type: "input_audio", input_audio: { data: "UklGRg==", format: "wav" } },
+    ]);
+    expect(userParts(recording, 1)).toEqual([
+      { type: "input_audio", input_audio: { data: "SUQz", format: "mp3" } },
+    ]);
+    recording.assertExhausted();
+  });
+
+  it("maps base64 audio/wav and audio/mpeg to input_audio parts in transport.stream()", async () => {
+    const { transport, recording } = openaiSetup([
+      openaiStreamResponse("wav ok"),
+      openaiStreamResponse("mp3 ok"),
+    ]);
+
+    const wavEvents = await collectStream(
+      transport.stream(
+        requestFor(
+          {
+            messages: [{ role: "user", content: [base64File("audio/wav", "UklGRg==")] }],
+          },
+          openaiRoute,
+        ),
+      ),
+    );
+    const mp3Events = await collectStream(
+      transport.stream(
+        requestFor(
+          {
+            messages: [{ role: "user", content: [base64File("audio/mpeg", "SUQz")] }],
+          },
+          openaiRoute,
+        ),
+      ),
+    );
+
+    expect(userParts(recording, 0)).toEqual([
+      { type: "input_audio", input_audio: { data: "UklGRg==", format: "wav" } },
+    ]);
+    expect(userParts(recording, 1)).toEqual([
+      { type: "input_audio", input_audio: { data: "SUQz", format: "mp3" } },
+    ]);
+    expect(wavEvents.some((event) => event.type === "text-delta" && event.text === "wav ok")).toBe(
+      true,
+    );
+    expect(mp3Events.some((event) => event.type === "text-delta" && event.text === "mp3 ok")).toBe(
+      true,
+    );
+    recording.assertExhausted();
+  });
 });
 
 describe("OpenAIChatTransport rejects unsupported audio and video before fetch", () => {
   const unsupported: readonly { readonly label: string; readonly part: ContentPart }[] = [
     { label: "audio/ogg", part: base64File("audio/ogg", "T2dnUw==") },
+    { label: "audio/ogg with MIME parameter", part: base64File("audio/ogg; codecs=opus", "T2dnUw==") },
     { label: "audio/webm", part: base64File("audio/webm", "GkXfow==") },
     {
       label: "URL-only audio/wav",
@@ -241,6 +351,7 @@ describe("OpenAIChatTransport rejects unsupported audio and video before fetch",
       },
     },
     { label: "video/mp4", part: base64File("video/mp4", "AAAAIGZ0eXA=") },
+    { label: "video/mp4 with MIME parameter", part: base64File("video/mp4; codecs=avc1", "AAAAIGZ0eXA=") },
     { label: "video/webm", part: base64File("video/webm", "GkXfo59C") },
   ];
 
@@ -257,6 +368,29 @@ describe("OpenAIChatTransport rejects unsupported audio and video before fetch",
 
       expect(error).toBeInstanceOf(PelenError);
       expect((error as PelenError).code).toBe("unsupported_capability");
+      expect((error as PelenError).route).toEqual(openaiRoute);
+      expect(isNonResponseFormatCapabilityError(error)).toBe(true);
+      expect(recording.requests).toHaveLength(0);
+    },
+  );
+
+  it.each(unsupported)(
+    "rejects $label in transport.stream() with unsupported_capability without calling fetch",
+    async ({ part }) => {
+      const { transport, recording } = openaiSetup([]);
+
+      const error = await capture(
+        collectStream(
+          transport.stream(
+            requestFor({ messages: [{ role: "user", content: [part] }] }, openaiRoute),
+          ),
+        ),
+      );
+
+      expect(error).toBeInstanceOf(PelenError);
+      expect((error as PelenError).code).toBe("unsupported_capability");
+      expect((error as PelenError).route).toEqual(openaiRoute);
+      expect(isNonResponseFormatCapabilityError(error)).toBe(true);
       expect(recording.requests).toHaveLength(0);
     },
   );
@@ -394,6 +528,29 @@ describe("AnthropicMessagesTransport multimodal attachments", () => {
 
       expect(error).toBeInstanceOf(PelenError);
       expect((error as PelenError).code).toBe("unsupported_capability");
+      expect((error as PelenError).route).toEqual(anthropicRoute);
+      expect(isNonResponseFormatCapabilityError(error)).toBe(true);
+      expect(recording.requests).toHaveLength(0);
+    },
+  );
+
+  it.each(rejected)(
+    "rejects $label in transport.stream() with unsupported_capability without calling fetch",
+    async ({ part }) => {
+      const { transport, recording } = anthropicSetup([]);
+
+      const error = await capture(
+        collectStream(
+          transport.stream(
+            requestFor({ messages: [{ role: "user", content: [part] }] }, anthropicRoute),
+          ),
+        ),
+      );
+
+      expect(error).toBeInstanceOf(PelenError);
+      expect((error as PelenError).code).toBe("unsupported_capability");
+      expect((error as PelenError).route).toEqual(anthropicRoute);
+      expect(isNonResponseFormatCapabilityError(error)).toBe(true);
       expect(recording.requests).toHaveLength(0);
     },
   );
@@ -411,5 +568,85 @@ describe("ModelCapabilities multimodal flags", () => {
 
     expect(capabilities.audioInput).toBe(true);
     expect(capabilities.videoInput).toBe(false);
+  });
+
+  it("preserves audioInput and videoInput in router.ladderSettings.listProviderModels() for declared and discovered models", async () => {
+    const noopTransport: Transport = {
+      complete() {
+        throw new Error("unexpected complete");
+      },
+      stream() {
+        throw new Error("unexpected stream");
+      },
+    };
+    const liveTransport: Transport = {
+      ...noopTransport,
+      async listModels() {
+        return [
+          {
+            id: "live-mm",
+            name: "Live Multimodal",
+            capabilities: { images: true, audioInput: true, videoInput: true },
+          },
+        ];
+      },
+    };
+
+    const router = createRouter({
+      providers: [
+        custom({
+          id: "declared",
+          defaultModel: "declared-mm",
+          models: [
+            {
+              id: "declared-mm",
+              name: "Declared Multimodal",
+              capabilities: { images: true, files: true, audioInput: true, videoInput: false },
+            },
+          ],
+          transport: noopTransport,
+        }),
+        custom({
+          id: "discovered",
+          defaultModel: "live-mm",
+          transport: liveTransport,
+        }),
+      ],
+    });
+
+    const { ladderSettings } = router;
+    if (ladderSettings === undefined) {
+      throw new Error("expected router.ladderSettings to be defined");
+    }
+
+    const declaredCatalog = await ladderSettings.listProviderModels("declared");
+    expect(declaredCatalog.models).toEqual([
+      expect.objectContaining({
+        id: "declared-mm",
+        provider: "declared",
+        source: "catalog",
+        capabilities: { images: true, files: true, audioInput: true, videoInput: false },
+      }),
+    ]);
+
+    const discoveredCatalog = await ladderSettings.listProviderModels("discovered");
+    expect(discoveredCatalog.models).toEqual([
+      expect.objectContaining({
+        id: "live-mm",
+        provider: "discovered",
+        source: "live",
+        capabilities: { images: true, audioInput: true, videoInput: true },
+      }),
+    ]);
+
+    const catalog = await router.listModels({ refresh: true });
+    const declaredRouterModel = catalog.models.find(
+      (model) => model.provider === "declared" && model.id === "declared-mm",
+    );
+    const discoveredRouterModel = catalog.models.find(
+      (model) => model.provider === "discovered" && model.id === "live-mm",
+    );
+    expect(declaredRouterModel?.capabilities).toEqual(declaredCatalog.models[0]?.capabilities);
+    expect(discoveredRouterModel?.capabilities).toEqual(discoveredCatalog.models[0]?.capabilities);
   });
 });

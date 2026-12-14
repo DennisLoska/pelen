@@ -30,9 +30,18 @@ const STALE_MS = 900_000;
 const REFRESH_INTERVAL_MS = 5_000;
 const MAX_RETRY_AFTER_MS = 60_000;
 const NON_CHAT_MODEL = /^(?:text-embedding|whisper|tts|dall-e|gpt-image|omni-moderation|text-moderation|babbage|davinci|sora)-/;
-const CAPABILITY_KEYS = [
-  "jsonSchema", "jsonObject", "tools", "images", "files", "temperature", "promptCacheKey",
-] as const satisfies readonly (keyof ModelCapabilities)[];
+const CAPABILITY_RECORD: Record<keyof ModelCapabilities, true> = {
+  jsonSchema: true,
+  jsonObject: true,
+  tools: true,
+  images: true,
+  files: true,
+  audioInput: true,
+  videoInput: true,
+  temperature: true,
+  promptCacheKey: true,
+};
+const CAPABILITY_KEYS = Object.keys(CAPABILITY_RECORD) as readonly (keyof ModelCapabilities)[];
 
 const SHA256_CONSTANTS = [
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
