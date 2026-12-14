@@ -7,6 +7,10 @@
 const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 /** Must be a multiple of 3 so every chunk aligns on base64 triplet boundaries. */
 const BASE64_CHUNK_BYTES = 24_576;
+/** Initial capacity for the owned byte accumulator before doubling up to the byte limit. */
+const INITIAL_BUFFER_BYTES = 8_192;
+
+type StreamReadResult = Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>>;
 
 function createAbortError(signal?: AbortSignal): Error {
   if (signal?.reason instanceof Error) {
@@ -21,12 +25,12 @@ function createAbortError(signal?: AbortSignal): Error {
   return error;
 }
 
-async function cancelQuietly(
+function cancelReaderBestEffort(
   reader: ReadableStreamDefaultReader<Uint8Array>,
   reason: unknown,
-): Promise<void> {
+): void {
   try {
-    await reader.cancel(reason);
+    void reader.cancel(reason).catch(() => undefined);
   } catch {
     // Best-effort cancellation on error or abort.
   }
@@ -36,14 +40,15 @@ async function cancelQuietly(
  * Drains a binary `ReadableStream` into one contiguous `Uint8Array` with strict byte-cap
  * and cancellation enforcement.
  *
- * Checks abort status and cumulative byte limits before retaining each chunk, cancels the
- * upstream reader on overflow, abort or length mismatch, and always releases the reader lock.
+ * Checks abort status and cumulative byte limits before copying each non-empty chunk into a
+ * bounded owned buffer, initiates best-effort cancellation without awaiting an unbounded
+ * upstream `cancel()` promise, and always releases the reader lock.
  *
  * @param stream - Source byte stream.
  * @param maxBytes - Maximum bytes permitted from the stream (non-negative safe integer).
  * @param signal - Optional cancellation signal.
  * @param expectedBytes - Optional exact byte count the stream must yield.
- * @returns Resolves to the concatenated bytes.
+ * @returns Resolves to an exact-sized independently owned `Uint8Array`.
  */
 export async function readAttachmentBytes(
   stream: ReadableStream<Uint8Array>,
@@ -60,21 +65,63 @@ export async function readAttachmentBytes(
 
   const reader = stream.getReader();
   let finished = false;
-  let abortCancelPromise: Promise<void> | undefined;
-  let rejectOnAbort: ((reason: Error) => void) | undefined;
+  let cancelInitiated = false;
+  let listenerRegistered = false;
+  let rejectActiveRead: ((reason: Error) => void) | undefined;
+
+  const cancelOnce = (reason: unknown): void => {
+    if (!cancelInitiated) {
+      cancelInitiated = true;
+      cancelReaderBestEffort(reader, reason);
+    }
+  };
 
   const onAbort = (): void => {
     const error = createAbortError(signal);
-    if (abortCancelPromise === undefined) {
-      abortCancelPromise = cancelQuietly(reader, error);
+    cancelOnce(error);
+    const rejectStep = rejectActiveRead;
+    rejectActiveRead = undefined;
+    rejectStep?.(error);
+  };
+
+  const readNext = (): Promise<StreamReadResult> => {
+    if (signal === undefined) {
+      return reader.read();
     }
-    rejectOnAbort?.(error);
+    if (signal.aborted) {
+      return Promise.reject(createAbortError(signal));
+    }
+    return new Promise<StreamReadResult>((resolve, reject) => {
+      let settled = false;
+      const finishResolve = (value: StreamReadResult): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        rejectActiveRead = undefined;
+        resolve(value);
+      };
+      const finishReject = (reason: unknown): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        rejectActiveRead = undefined;
+        reject(reason);
+      };
+      rejectActiveRead = finishReject;
+      try {
+        reader.read().then(finishResolve, finishReject);
+      } catch (error) {
+        finishReject(error);
+      }
+    });
   };
 
   try {
     if (signal?.aborted) {
       const error = createAbortError(signal);
-      await cancelQuietly(reader, error);
+      cancelOnce(error);
       finished = true;
       throw error;
     }
@@ -82,22 +129,19 @@ export async function readAttachmentBytes(
       const error = new RangeError(
         `Expected attachment size (${expectedBytes} bytes) exceeds limit (${maxBytes} bytes).`,
       );
-      await cancelQuietly(reader, error);
+      cancelOnce(error);
       finished = true;
       throw error;
     }
 
-    const abortPromise =
-      signal === undefined
-        ? undefined
-        : new Promise<never>((_, reject) => {
-            rejectOnAbort = reject;
-            signal.addEventListener("abort", onAbort, { once: true });
-          });
-    // Prevent unhandled rejection if the stream completes or fails before the race awaits it.
-    abortPromise?.catch(() => undefined);
+    if (signal !== undefined) {
+      signal.addEventListener("abort", onAbort, { once: true });
+      listenerRegistered = true;
+    }
 
-    const chunks: Uint8Array[] = [];
+    const capacityLimit =
+      expectedBytes !== undefined ? Math.min(maxBytes, expectedBytes) : maxBytes;
+    let buffer: Uint8Array | undefined;
     let total = 0;
 
     for (;;) {
@@ -105,11 +149,7 @@ export async function readAttachmentBytes(
         throw createAbortError(signal);
       }
 
-      const readPromise = reader.read();
-      const result =
-        abortPromise === undefined
-          ? await readPromise
-          : await Promise.race([readPromise, abortPromise]);
+      const result = await readNext();
 
       if (signal?.aborted) {
         throw createAbortError(signal);
@@ -123,6 +163,9 @@ export async function readAttachmentBytes(
       if (!(chunk instanceof Uint8Array)) {
         throw new TypeError("Attachment stream yielded a non-Uint8Array chunk.");
       }
+      if (chunk.byteLength === 0) {
+        continue;
+      }
 
       const nextTotal = total + chunk.byteLength;
       if (nextTotal > maxBytes) {
@@ -134,10 +177,25 @@ export async function readAttachmentBytes(
         );
       }
 
-      if (chunk.byteLength > 0) {
-        chunks.push(chunk);
-        total = nextTotal;
+      if (buffer === undefined) {
+        const initialCapacity = Math.min(
+          capacityLimit,
+          Math.max(INITIAL_BUFFER_BYTES, nextTotal),
+        );
+        buffer = new Uint8Array(initialCapacity);
+      } else if (nextTotal > buffer.byteLength) {
+        const doubled =
+          buffer.byteLength > capacityLimit - buffer.byteLength
+            ? capacityLimit
+            : buffer.byteLength * 2;
+        const nextCapacity = Math.min(capacityLimit, Math.max(doubled, nextTotal));
+        const grown = new Uint8Array(nextCapacity);
+        grown.set(buffer.subarray(0, total), 0);
+        buffer = grown;
       }
+
+      buffer.set(chunk, total);
+      total = nextTotal;
     }
 
     if (expectedBytes !== undefined && total !== expectedBytes) {
@@ -146,32 +204,28 @@ export async function readAttachmentBytes(
       );
     }
 
-    if (chunks.length === 0) {
+    if (buffer === undefined || total === 0) {
       return new Uint8Array(0);
     }
-    if (chunks.length === 1) {
-      return chunks[0]!.slice();
+    if (buffer.byteLength === total) {
+      return buffer;
     }
-
-    const out = new Uint8Array(total);
-    let offset = 0;
-    for (const chunk of chunks) {
-      out.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    return out;
+    return buffer.slice(0, total);
   } catch (error) {
     if (!finished) {
-      if (abortCancelPromise !== undefined) {
-        await abortCancelPromise;
-      } else {
-        await cancelQuietly(reader, error);
-      }
+      cancelOnce(error);
     }
     throw error;
   } finally {
-    signal?.removeEventListener("abort", onAbort);
-    reader.releaseLock();
+    rejectActiveRead = undefined;
+    if (listenerRegistered) {
+      signal?.removeEventListener("abort", onAbort);
+    }
+    try {
+      reader.releaseLock();
+    } catch {
+      // Best-effort lock release when an upstream cancel or read is still pending.
+    }
   }
 }
 

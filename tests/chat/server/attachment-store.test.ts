@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   ALLOWED_ATTACHMENT_MIME_TYPES,
   DEFAULT_ATTACHMENT_ACCEPT,
@@ -438,6 +438,199 @@ describe("readAttachmentBytes", () => {
 
     await expect(readAttachmentBytes(stream, 1_024, controller.signal)).rejects.toThrow();
     expect(cancelled).toBe(true);
+  });
+
+  it("handles thousands of empty and 1-byte slab views without retaining slabs or racing per chunk", async () => {
+    const emptyCount = 4_000;
+    const dataCount = 2_000;
+    const expected = new Uint8Array(dataCount);
+    const chunks: Uint8Array[] = [];
+
+    for (let index = 0; index < dataCount; index += 1) {
+      chunks.push(new Uint8Array(0));
+      chunks.push(new Uint8Array(0));
+      const byte = (index * 17 + 3) & 0xff;
+      expected[index] = byte;
+      // 1-byte view into a large parent ArrayBuffer slab.
+      const slab = new Uint8Array(new ArrayBuffer(65_536), 4_096, 1);
+      slab[0] = byte;
+      chunks.push(slab);
+    }
+    expect(chunks.length).toBe(emptyCount + dataCount);
+
+    const controller = new AbortController();
+    const addSpy = vi.spyOn(controller.signal, "addEventListener");
+    const removeSpy = vi.spyOn(controller.signal, "removeEventListener");
+    const raceSpy = vi.spyOn(Promise, "race");
+
+    try {
+      const result = await readAttachmentBytes(chunkedStream(chunks), dataCount, controller.signal);
+
+      expect(result).toEqual(expected);
+      expect(result.byteOffset).toBe(0);
+      expect(result.buffer.byteLength).toBe(result.byteLength);
+      expect(raceSpy).not.toHaveBeenCalled();
+
+      const abortAdds = addSpy.mock.calls.filter(([type]) => type === "abort");
+      const abortRemoves = removeSpy.mock.calls.filter(([type]) => type === "abort");
+      expect(abortAdds).toHaveLength(1);
+      expect(abortRemoves).toHaveLength(1);
+      expect(abortRemoves[0]![1]).toBe(abortAdds[0]![1]);
+    } finally {
+      raceSpy.mockRestore();
+      addSpy.mockRestore();
+      removeSpy.mockRestore();
+    }
+  });
+
+  it("returns an exact-sized independently owned buffer for a single slab view", async () => {
+    const parent = new ArrayBuffer(65_536);
+    const view = new Uint8Array(parent, 128, 4);
+    view.set([10, 20, 30, 40]);
+
+    const result = await readAttachmentBytes(chunkedStream([view]), 16_384);
+    view.fill(0xff);
+
+    expect(result).toEqual(Uint8Array.from([10, 20, 30, 40]));
+    expect(result.byteOffset).toBe(0);
+    expect(result.buffer.byteLength).toBe(4);
+  });
+
+  async function settleWithin<T>(promise: Promise<T>, timeoutMs = 250): Promise<
+    { status: "resolved"; value: T } | { status: "rejected"; reason: unknown } | { status: "timeout" }
+  > {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        promise.then(
+          (value) => ({ status: "resolved" as const, value }),
+          (reason: unknown) => ({ status: "rejected" as const, reason }),
+        ),
+        new Promise<{ status: "timeout" }>((resolve) => {
+          timer = setTimeout(() => resolve({ status: "timeout" }), timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
+    }
+  }
+
+  it("rejects promptly on overflow even when stream cancel() never settles", async () => {
+    let cancelled = false;
+    let index = 0;
+    const chunks = [fixtureBytes("aaaa"), fixtureBytes("bbbb")];
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (index < chunks.length) {
+          controller.enqueue(chunks[index]!);
+          index += 1;
+          return;
+        }
+        controller.close();
+      },
+      cancel() {
+        cancelled = true;
+        return new Promise<void>(() => {});
+      },
+    });
+
+    const outcome = await settleWithin(readAttachmentBytes(stream, 6));
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status === "rejected") {
+      expect(outcome.reason).toBeInstanceOf(RangeError);
+    }
+    expect(cancelled).toBe(true);
+  });
+
+  it("rejects promptly on expectedBytes overflow even when stream cancel() never settles", async () => {
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(fixtureBytes("aaaa"));
+      },
+      cancel() {
+        cancelled = true;
+        return new Promise<void>(() => {});
+      },
+    });
+
+    const outcome = await settleWithin(readAttachmentBytes(stream, 4, undefined, 8));
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status === "rejected") {
+      expect(outcome.reason).toBeInstanceOf(RangeError);
+    }
+    expect(cancelled).toBe(true);
+  });
+
+  it("rejects promptly on pre-aborted and mid-stream abort even when pull() stalls and cancel() never settles", async () => {
+    // Pre-aborted case
+    const preController = new AbortController();
+    const preReason = new Error("pre-aborted");
+    preController.abort(preReason);
+    let preCancelled = false;
+    const preStream = new ReadableStream<Uint8Array>({
+      pull() {
+        return new Promise<void>(() => {});
+      },
+      cancel() {
+        preCancelled = true;
+        return new Promise<void>(() => {});
+      },
+    });
+
+    const preOutcome = await settleWithin(readAttachmentBytes(preStream, 1_024, preController.signal));
+    expect(preOutcome.status).toBe("rejected");
+    if (preOutcome.status === "rejected") {
+      expect(preOutcome.reason).toBe(preReason);
+    }
+    expect(preCancelled).toBe(true);
+
+    // Mid-stream abort while pull() stalls and cancel() never resolves
+    const midController = new AbortController();
+    const midReason = new Error("mid-stream-abort");
+    let firstChunkDelivered: () => void = () => {};
+    const delivered = new Promise<void>((resolve) => {
+      firstChunkDelivered = resolve;
+    });
+    let pulls = 0;
+    let midCancelled = false;
+    const midStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        if (pulls === 1) {
+          controller.enqueue(fixtureBytes("aa"));
+          firstChunkDelivered();
+          return;
+        }
+        return new Promise<void>(() => {});
+      },
+      cancel() {
+        midCancelled = true;
+        return new Promise<void>(() => {});
+      },
+    });
+
+    const addSpy = vi.spyOn(midController.signal, "addEventListener");
+    const removeSpy = vi.spyOn(midController.signal, "removeEventListener");
+    try {
+      const pending = readAttachmentBytes(midStream, 1_024, midController.signal);
+      await delivered;
+      midController.abort(midReason);
+
+      const midOutcome = await settleWithin(pending);
+      expect(midOutcome.status).toBe("rejected");
+      if (midOutcome.status === "rejected") {
+        expect(midOutcome.reason).toBe(midReason);
+      }
+      expect(midCancelled).toBe(true);
+      expect(addSpy).toHaveBeenCalledTimes(1);
+      expect(removeSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      addSpy.mockRestore();
+      removeSpy.mockRestore();
+    }
   });
 });
 

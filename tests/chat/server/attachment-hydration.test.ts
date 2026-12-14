@@ -1036,6 +1036,121 @@ describe("attachment hydration budgets and reads", () => {
     }
   });
 
+  it("enforces maxAttachmentsPerMessage and authoritative maxMessageBytes on historical messages including regenerate", async () => {
+    const attachments = instrumentedAttachments();
+    const sessions = instrumentedSessions();
+    const image = await seedAttachment(attachments.inner, "alice", "image/png");
+    const other = await seedAttachment(attachments.inner, "alice", "audio/mpeg");
+    const imageRef = canonicalRef(image.stored);
+    const otherRef = canonicalRef(other.stored);
+    const maxSingle = Math.max(image.stored.size, other.stored.size);
+    const combinedMessageBytes = image.stored.size + other.stored.size;
+
+    // Seed with understated ref.size (1 byte) to verify authoritative store.stat() sizes are enforced.
+    const historicalMessages: StoredChatMessage[] = [
+      {
+        id: "h1",
+        role: "user",
+        content: "earlier with two attachments",
+        createdAt: 1,
+        attachments: [
+          { ...imageRef, size: 1 },
+          { ...otherRef, size: 1 },
+        ],
+      },
+      { id: "h2", role: "assistant", content: "earlier reply", createdAt: 2 },
+    ];
+
+    const budgetCases: Array<[string, Record<string, unknown>, string, boolean]> = [
+      [
+        "historical maxAttachmentsPerMessage",
+        { maxAttachmentsPerMessage: 1, maxHydrationAttachments: 16 },
+        "Too many attachments on this message.",
+        true,
+      ],
+      [
+        "historical maxMessageBytes",
+        {
+          maxFileBytes: maxSingle,
+          maxMessageBytes: combinedMessageBytes - 1,
+          maxHydrationBytes: combinedMessageBytes * 2,
+          maxAttachmentsPerMessage: 4,
+          maxHydrationAttachments: 16,
+        },
+        "Combined attachments exceed the maximum message size.",
+        false,
+      ],
+    ];
+
+    for (const [label, limits, expectedMessage, expectZeroStats] of budgetCases) {
+      const sessionId = await seedSession(sessions.inner, alice, historicalMessages);
+      const before = (await sessions.inner.load(alice, sessionId))!;
+
+      const turnVariants: Array<[string, ChatRequest]> = [
+        ["follow-up", { sessionId, message: { content: "follow up" } }],
+        ["regenerate", { sessionId, regenerate: true, message: { content: "" } }],
+      ];
+
+      for (const [variant, request] of turnVariants) {
+        const tag = `${label} (${variant})`;
+        const { router, requests } = capturingRouter();
+        const engine = configuredEngine({
+          attachments: { principal: (ctx: UserCtx) => ctx.userId, store: attachments.store, limits },
+          store: sessions.store,
+          router,
+        });
+        attachments.reset();
+        sessions.reset();
+
+        const outcome = await settleTurn(engine, alice, request);
+
+        expectEngineError(outcome.error, 400);
+        const engineError = outcome.error as ChatEngineError;
+        expect(engineError.code, tag).toBe("invalid_request");
+        expect(engineError.safeError.message, tag).toBe(expectedMessage);
+        if (expectZeroStats) {
+          expect(attachments.counts.stat, tag).toBe(0);
+        }
+        expect(attachments.counts.read, tag).toBe(0);
+        expect(requests, tag).toHaveLength(0);
+        expect(sessions.counts.append, tag).toBe(0);
+        expect(sessions.counts.truncate, tag).toBe(0);
+        expect(await sessions.inner.load(alice, sessionId), tag).toEqual(before);
+      }
+    }
+
+    // Separate historical messages that each fit within per-message limits still succeed.
+    const separateSessionId = await seedSession(sessions.inner, alice, [
+      { id: "s1", role: "user", content: "msg 1", createdAt: 1, attachments: [imageRef] },
+      { id: "a1", role: "assistant", content: "reply 1", createdAt: 2 },
+      { id: "s2", role: "user", content: "msg 2", createdAt: 3, attachments: [otherRef] },
+      { id: "a2", role: "assistant", content: "reply 2", createdAt: 4 },
+    ]);
+    const { router: okRouter, requests: okRequests } = capturingRouter();
+    const okEngine = configuredEngine({
+      attachments: {
+        principal: (ctx: UserCtx) => ctx.userId,
+        store: attachments.store,
+        limits: {
+          maxFileBytes: maxSingle,
+          maxAttachmentsPerMessage: 1,
+          maxMessageBytes: maxSingle,
+          maxHydrationAttachments: 2,
+          maxHydrationBytes: combinedMessageBytes,
+        },
+      },
+      store: sessions.store,
+      router: okRouter,
+    });
+    const okEvents = await collectTurn(okEngine, alice, {
+      sessionId: separateSessionId,
+      regenerate: true,
+      message: { content: "" },
+    });
+    expect(okEvents.at(-1)).toMatchObject({ type: "done" });
+    expect(okRequests).toHaveLength(1);
+  });
+
   it("reads multiple attachments strictly sequentially", async () => {
     const attachments = instrumentedAttachments();
     const sessions = instrumentedSessions();
@@ -1310,6 +1425,143 @@ describe("attachment hydration cancellation and Tool Loop sharing", () => {
     const followUp = await collectTurn(engine, alice, { sessionId, message: { content: "after" } });
     expect(followUp.at(-1)).toMatchObject({ type: "done" });
     expect((await sessions.inner.load(alice, sessionId))!.length).toBeGreaterThan(1);
+  });
+
+  it("rejects promptly and releases the session lock on abort even when store.read() cancel() never settles", async () => {
+    const settleWithin = async <T>(
+      promise: Promise<T>,
+      timeoutMs = 250,
+    ): Promise<{ timedOut: false; value: T } | { timedOut: true }> => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          promise.then((value) => ({ timedOut: false as const, value })),
+          new Promise<{ timedOut: true }>((resolve) => {
+            timer = setTimeout(() => resolve({ timedOut: true }), timeoutMs);
+          }),
+        ]);
+      } finally {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+        }
+      }
+    };
+
+    const attachments = instrumentedAttachments();
+    const sessions = instrumentedSessions();
+    const image = await seedAttachment(attachments.inner, "alice", "image/png");
+    const sessionId = await seedSession(sessions.inner, alice, [
+      { id: "u1", role: "user", content: "earlier", createdAt: 1 },
+    ]);
+    const { router, requests } = capturingRouter();
+    const reportedErrors: unknown[] = [];
+    const engine = configuredEngine({
+      attachments: { principal: (ctx: UserCtx) => ctx.userId, store: attachments.store },
+      store: sessions.store,
+      router,
+      onError: (err) => {
+        reportedErrors.push(err);
+      },
+    });
+
+    // Case 1: abort during readAttachmentBytes while pull() stalls and cancel() never settles.
+    let started: () => void = () => {};
+    const startedPromise = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let readCancelled = 0;
+    attachments.setReadOverride(async () => {
+      let pulls = 0;
+      return new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulls += 1;
+          if (pulls === 1) {
+            started();
+            controller.enqueue(image.fixture.bytes.slice(0, Math.min(8, image.fixture.bytes.byteLength)));
+            return;
+          }
+          return new Promise<void>(() => {});
+        },
+        cancel() {
+          readCancelled += 1;
+          return new Promise<void>(() => {});
+        },
+      });
+    });
+
+    const controller1 = new AbortController();
+    const pending1 = settleTurn(
+      engine,
+      alice,
+      { sessionId, message: { content: "new", attachments: [canonicalRef(image.stored)] } },
+      controller1.signal,
+    );
+    await startedPromise;
+    controller1.abort(new Error("client-aborted-mid-read"));
+
+    const raced1 = await settleWithin(pending1);
+    expect(raced1.timedOut).toBe(false);
+    if (!raced1.timedOut) {
+      expect(raced1.value.error).toBeUndefined();
+      expect(raced1.value.events).toEqual([{ type: "aborted" }]);
+    }
+    expect(readCancelled).toBe(1);
+    expect(reportedErrors).toEqual([]);
+    expect(requests).toHaveLength(0);
+
+    // Session lock must already be released.
+    attachments.setReadOverride(undefined);
+    const followUp1 = await collectTurn(engine, alice, { sessionId, message: { content: "after-1" } });
+    expect(followUp1.at(-1)).toMatchObject({ type: "done" });
+
+    // Case 2: signal aborts while store.read() is pending, then store.read() returns a stream whose cancel() never settles.
+    let resolveRead: () => void = () => {};
+    const readEntered = new Promise<void>((resolve) => {
+      resolveRead = resolve;
+    });
+    let releaseRead: () => void = () => {};
+    const readGate = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    let postReadCancelled = 0;
+    attachments.setReadOverride(async () => {
+      resolveRead();
+      await readGate;
+      return new ReadableStream<Uint8Array>({
+        pull() {
+          return new Promise<void>(() => {});
+        },
+        cancel() {
+          postReadCancelled += 1;
+          return new Promise<void>(() => {});
+        },
+      });
+    });
+
+    const controller2 = new AbortController();
+    const pending2 = settleTurn(
+      engine,
+      alice,
+      { sessionId, message: { content: "new-2", attachments: [canonicalRef(image.stored)] } },
+      controller2.signal,
+    );
+    await readEntered;
+    controller2.abort(new Error("aborted-during-store-read"));
+    releaseRead();
+
+    const raced2 = await settleWithin(pending2);
+    expect(raced2.timedOut).toBe(false);
+    if (!raced2.timedOut) {
+      expect(raced2.value.error).toBeUndefined();
+      expect(raced2.value.events).toEqual([{ type: "aborted" }]);
+    }
+    expect(postReadCancelled).toBe(1);
+    expect(reportedErrors).toEqual([]);
+
+    // Session lock must again be released immediately.
+    attachments.setReadOverride(undefined);
+    const followUp2 = await collectTurn(engine, alice, { sessionId, message: { content: "after-2" } });
+    expect(followUp2.at(-1)).toMatchObject({ type: "done" });
   });
 
   it("shares one hydrated attachment map across every Tool Loop step with a single read", async () => {

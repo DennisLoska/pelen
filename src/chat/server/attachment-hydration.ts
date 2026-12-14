@@ -230,6 +230,25 @@ export async function hydrateAttachments<Ctx>(
       continue;
     }
 
+    let managedCount = 0;
+    for (const attachment of message.attachments) {
+      if (isManagedAttachmentId(attachment.id)) {
+        managedCount += 1;
+        if (managedCount > limits.maxAttachmentsPerMessage) {
+          throw new AttachmentSetupError(
+            400,
+            "invalid_request",
+            "Too many attachments on this message.",
+          );
+        }
+      }
+    }
+    if (managedCount === 0) {
+      continue;
+    }
+
+    let messageBytes = 0;
+
     for (const attachment of message.attachments) {
       if (!isManagedAttachmentId(attachment.id)) {
         continue;
@@ -263,6 +282,12 @@ export async function hydrateAttachments<Ctx>(
         uniqueMeta.set(meta.id, meta);
       }
 
+      messageBytes = addBytesWithinLimit(
+        messageBytes,
+        meta.size,
+        limits.maxMessageBytes,
+        "Combined attachments exceed the maximum message size.",
+      );
       hydrationBytes = addBytesWithinLimit(
         hydrationBytes,
         meta.size,
@@ -283,7 +308,7 @@ export async function hydrateAttachments<Ctx>(
     const stream = await service.store.read(principal, id, signal);
     if (signal?.aborted && stream !== null) {
       try {
-        await stream.cancel(createAbortError(signal));
+        void stream.cancel(createAbortError(signal)).catch(() => undefined);
       } catch {
         // Best-effort cancellation on abort.
       }
