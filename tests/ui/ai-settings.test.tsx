@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
-import { createRoot, createSignal } from "solid-js";
+import { createEffect, createRoot, createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { describe, expect, it, vi } from "vitest";
 import type {
@@ -2292,6 +2292,127 @@ describe("createAiSettings ladder client (HTTP mode)", () => {
 
     const [ladderResult] = await Promise.all([pendingLadder, pendingOverride]);
     expect(ladderResult.ladderSettings?.revision).toBe("committed");
+  });
+
+  it("resolves ladder.save when a synchronous createEffect watching snapshot disposes the root on commit", async () => {
+    const committedLadderSnapshot: AiSettingsSnapshot = {
+      ...ladderResetSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "rev-2" },
+    };
+    const f = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/ai/settings/ladder" && method === "PUT") {
+        return Response.json(committedLadderSnapshot);
+      }
+      return Response.json(ladderSnapshot);
+    });
+
+    let disposedByEffect = false;
+    let controller!: LadderController;
+    const disposeRoot = createRoot((dispose) => {
+      controller = createAiSettings(
+        ladderOptions("/api/ai/settings", f),
+      ) as LadderController;
+      createEffect(() => {
+        if (controller.snapshot()?.ladderSettings?.revision === "rev-2") {
+          disposedByEffect = true;
+          dispose();
+        }
+      });
+      return dispose;
+    });
+
+    try {
+      await controller.refresh();
+      const saved = await controller.ladder!.save({ expectedRevision: "rev-1", routes: null });
+      expect(disposedByEffect).toBe(true);
+      expect(saved).toEqual(committedLadderSnapshot);
+      expect(controller.snapshot()).toEqual(committedLadderSnapshot);
+    } finally {
+      disposeRoot();
+    }
+  });
+
+  it("resolves ladder.save when a synchronous createEffect watching snapshot switches target on reconciled commit", async () => {
+    const initialOverrideSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "base" },
+    };
+    const committedOverrideSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "base" },
+      updatedAt: "2026-12-13T10:01:00.000Z",
+    };
+    const committedLadderSnapshot: AiSettingsSnapshot = {
+      ...ladderSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "committed" },
+    };
+    const authoritativeSnapshot: AiSettingsSnapshot = {
+      ...overrideSnapshot,
+      ladderSettings: { ...ladderSettings, revision: "committed" },
+      updatedAt: "2026-12-13T10:02:00.000Z",
+    };
+
+    let getCount = 0;
+    const ladderResolvers: Array<(response: Response) => void> = [];
+    const overrideResolvers: Array<(response: Response) => void> = [];
+    const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/ai/v1/ladder" && method === "PUT") {
+        return new Promise<Response>((resolve) => {
+          ladderResolvers.push(resolve);
+        });
+      }
+      if (url === "/api/ai/v1" && method === "PUT") {
+        return new Promise<Response>((resolve) => {
+          overrideResolvers.push(resolve);
+        });
+      }
+      if (getCount++ === 0) {
+        return Promise.resolve(Response.json(initialOverrideSnapshot));
+      }
+      return Promise.resolve(Response.json(authoritativeSnapshot));
+    });
+
+    const [endpoint, setEndpoint] = createSignal("/api/ai/v1");
+    let switchedByEffect = false;
+    let controller!: LadderController;
+    const disposeRoot = createRoot((dispose) => {
+      controller = createAiSettings({
+        get endpoint() {
+          return endpoint();
+        },
+        fetch: f,
+      }) as LadderController;
+      createEffect(() => {
+        if (controller.snapshot()?.ladderSettings?.revision === "committed") {
+          switchedByEffect = true;
+          setEndpoint("/api/ai/v2");
+        }
+      });
+      return dispose;
+    });
+
+    try {
+      await controller.refresh();
+      const pendingLadder = controller.ladder!.save({
+        expectedRevision: "base",
+        routes: ladderSettings.saved,
+      });
+      const fasterOverride = controller.save({ provider: "openai", model: "gpt-x" });
+      overrideResolvers[0]!(Response.json(committedOverrideSnapshot));
+      await fasterOverride;
+
+      ladderResolvers[0]!(Response.json(committedLadderSnapshot));
+      const saved = await pendingLadder;
+      expect(switchedByEffect).toBe(true);
+      expect(saved).toEqual(authoritativeSnapshot);
+      expect(controller.snapshot()).toEqual(authoritativeSnapshot);
+    } finally {
+      disposeRoot();
+    }
   });
 
   it("commits a pending Model Override after a newer Ladder save fails", async () => {
