@@ -61,6 +61,14 @@ function expectTokens(text: string, value: number): void {
   expect(text).toMatch(pattern);
 }
 
+/** Element text plus descendant `title` and `aria-label` disclosures. */
+function textWithLabels(element: HTMLElement): string {
+  const labels = Array.from(element.querySelectorAll("[title], [aria-label]")).map(
+    (node) => `${node.getAttribute("title") ?? ""} ${node.getAttribute("aria-label") ?? ""}`,
+  );
+  return [element.textContent ?? "", ...labels].join(" ");
+}
+
 function createRunClient(initialRun: EvalRun) {
   const state = { run: initialRun };
   const client = {
@@ -119,6 +127,46 @@ describe("EvalOverview usage metrics", () => {
     const text = costCard().textContent ?? "";
     expect(text).toContain(formatCostUsd(0.042));
     expect(text).toMatch(/partial|incomplete|~/i);
+  });
+
+  it("discloses an unpriced target-only run from combinedUsage instead of rendering $0.00", () => {
+    const run = runWith(
+      baseMetrics({
+        tokens: { input: 200, output: 50, total: 250 },
+        costUsd: 0,
+        combinedUsage: { inputTokens: 200, outputTokens: 50, costIncomplete: true },
+      }),
+    );
+    render(() => <EvalOverview runs={[run]} selectedRun={run} />);
+
+    const text = costCard().textContent ?? "";
+    expect(text).not.toContain("$0.00");
+    expect(text).toContain("—");
+    expectTokens(text, 250);
+    expect(text).toMatch(/partial|incomplete/i);
+    expect(text).not.toMatch(/judge/i);
+  });
+
+  it("discloses a partially priced target-only run from combinedUsage without judge breakdown", () => {
+    const run = runWith(
+      baseMetrics({
+        tokens: { input: 200, output: 50, total: 250 },
+        costUsd: 0.015,
+        combinedUsage: {
+          inputTokens: 200,
+          outputTokens: 50,
+          costUsd: 0.015,
+          costIncomplete: true,
+        },
+      }),
+    );
+    render(() => <EvalOverview runs={[run]} selectedRun={run} />);
+
+    const text = costCard().textContent ?? "";
+    expect(text).toContain(`~${formatCostUsd(0.015)}`);
+    expectTokens(text, 250);
+    expect(text).toMatch(/partial|incomplete/i);
+    expect(text).not.toMatch(/judge/i);
   });
 });
 
@@ -197,6 +245,70 @@ describe("EvalRunWorkspace run usage summary", () => {
       expect(text).toContain(formatCostUsd(0.5));
       expectTokens(text, 30_000);
     });
+    dispose();
+  });
+
+  it("discloses an unpriced target-only run from combinedUsage instead of rendering $0.00", async () => {
+    const run = runWith(
+      baseMetrics({
+        tokens: { input: 200, output: 50, total: 250 },
+        costUsd: 0,
+        combinedUsage: { inputTokens: 200, outputTokens: 50, costIncomplete: true },
+      }),
+    );
+    const { client } = createRunClient(run);
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client });
+    });
+    await lab.refresh();
+    await lab.selectRun(run.id);
+
+    const { container } = render(() => <EvalRunWorkspace controller={lab} />);
+
+    const cost = container.querySelector<HTMLElement>("[data-eval-run-cost]");
+    expect(cost).not.toBeNull();
+    const visible = cost?.textContent ?? "";
+    const disclosed = textWithLabels(cost!);
+    expect(visible).not.toContain("$0.00");
+    expect(disclosed).not.toContain("$0.00");
+    expectTokens(visible, 250);
+    expect(disclosed).toMatch(/partial|incomplete/i);
+    dispose();
+  });
+
+  it("discloses a partially priced target-only run from combinedUsage", async () => {
+    const run = runWith(
+      baseMetrics({
+        tokens: { input: 200, output: 50, total: 250 },
+        costUsd: 0.015,
+        combinedUsage: {
+          inputTokens: 200,
+          outputTokens: 50,
+          costUsd: 0.015,
+          costIncomplete: true,
+        },
+      }),
+    );
+    const { client } = createRunClient(run);
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client });
+    });
+    await lab.refresh();
+    await lab.selectRun(run.id);
+
+    const { container } = render(() => <EvalRunWorkspace controller={lab} />);
+
+    const cost = container.querySelector<HTMLElement>("[data-eval-run-cost]");
+    expect(cost).not.toBeNull();
+    const visible = cost?.textContent ?? "";
+    const disclosed = textWithLabels(cost!);
+    expect(visible).toContain(`~${formatCostUsd(0.015)}`);
+    expectTokens(visible, 250);
+    expect(disclosed).toMatch(/partial|incomplete/i);
     dispose();
   });
 });

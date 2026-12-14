@@ -67,28 +67,31 @@ function resolveRunUsageDisplay(
   metrics: EvalRunMetrics | undefined,
 ): { costUsd?: number; tokens?: number; costIncomplete?: boolean } | undefined {
   if (metrics === undefined) return undefined;
-  if (metrics.scorerUsage !== undefined) {
-    const combined =
-      metrics.combinedUsage ??
-      mergeEvalUsage(
-        {
-          ...(isUsableNonNegative(metrics.tokens?.input)
-            ? { inputTokens: metrics.tokens.input }
-            : {}),
-          ...(isUsableNonNegative(metrics.tokens?.output)
-            ? { outputTokens: metrics.tokens.output }
-            : {}),
-          ...(isUsableNonNegative(metrics.costUsd) ? { costUsd: metrics.costUsd } : {}),
-        },
-        metrics.scorerUsage,
-      );
-    const costUsd = isUsableNonNegative(combined?.costUsd) ? combined.costUsd : undefined;
+  const usableScorerUsage = mergeEvalUsage(metrics.scorerUsage);
+  const combined =
+    mergeEvalUsage(metrics.combinedUsage) ??
+    (usableScorerUsage !== undefined
+      ? mergeEvalUsage(
+          {
+            ...(isUsableNonNegative(metrics.tokens?.input)
+              ? { inputTokens: metrics.tokens.input }
+              : {}),
+            ...(isUsableNonNegative(metrics.tokens?.output)
+              ? { outputTokens: metrics.tokens.output }
+              : {}),
+            ...(isUsableNonNegative(metrics.costUsd) ? { costUsd: metrics.costUsd } : {}),
+          },
+          usableScorerUsage,
+        )
+      : undefined);
+  if (combined !== undefined) {
+    const costUsd = isUsableNonNegative(combined.costUsd) ? combined.costUsd : undefined;
     const tokens = sumUsageTokens(combined);
     if (costUsd === undefined && tokens === undefined) return undefined;
     return {
       ...(costUsd !== undefined ? { costUsd } : {}),
       ...(tokens !== undefined ? { tokens } : {}),
-      ...(combined?.costIncomplete ? { costIncomplete: true } : {}),
+      ...(combined.costIncomplete ? { costIncomplete: true } : {}),
     };
   }
   const costUsd = isUsableNonNegative(metrics.costUsd) ? metrics.costUsd : undefined;
