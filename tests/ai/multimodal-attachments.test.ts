@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { isNonResponseFormatCapabilityError, PelenError } from "../../src/ai/errors.js";
 import { createRouter, custom } from "../../src/ai/index.js";
 import { AnthropicMessagesTransport } from "../../src/ai/transports/anthropic-messages.js";
+import { GoogleGeminiTransport } from "../../src/ai/transports/google-gemini.js";
 import { OpenAIChatTransport } from "../../src/ai/transports/openai-chat.js";
 import type {
   CompletionRequest,
@@ -20,9 +21,11 @@ import type { RecordedRequest, RecordingFetch, SyntheticResponse } from "./helpe
 const API_KEY = "synthetic-key";
 const OPENAI_BASE_URL = "https://provider.invalid/v1";
 const ANTHROPIC_BASE_URL = "https://anthropic.invalid/v1";
+const GEMINI_BASE_URL = "https://gemini.invalid/v1beta";
 
 const openaiRoute: Route = { provider: "openai", model: "gpt-4.1" };
 const anthropicRoute: Route = { provider: "anthropic", model: "claude-sonnet-5-5" };
+const geminiRoute: Route = { provider: "gemini", model: "gemini-4-hydrogen" };
 
 function openaiSetup(responses: readonly SyntheticResponse[]): {
   transport: OpenAIChatTransport;
@@ -48,6 +51,39 @@ function anthropicSetup(responses: readonly SyntheticResponse[]): {
     fetch: recording.fetch,
   });
   return { transport, recording };
+}
+
+function geminiSetup(
+  responses: readonly SyntheticResponse[],
+  capabilities?: ModelCapabilities,
+): {
+  transport: GoogleGeminiTransport;
+  recording: RecordingFetch;
+} {
+  const recording = createRecordingFetch(responses);
+  const transport = new GoogleGeminiTransport({
+    apiKey: API_KEY,
+    baseURL: GEMINI_BASE_URL,
+    fetch: recording.fetch,
+    ...(capabilities !== undefined
+      ? { models: [{ id: geminiRoute.model, capabilities }] }
+      : {}),
+  });
+  return { transport, recording };
+}
+
+function geminiCompletionResponse(text = "Hello"): SyntheticResponse {
+  return {
+    json: {
+      candidates: [
+        {
+          content: { role: "model", parts: [{ text }] },
+          finishReason: "STOP",
+        },
+      ],
+      usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 2, totalTokenCount: 5 },
+    },
+  };
 }
 
 function requestFor(request: CompletionRequest, route: Route): TransportRequest {
@@ -648,5 +684,153 @@ describe("ModelCapabilities multimodal flags", () => {
     );
     expect(declaredRouterModel?.capabilities).toEqual(declaredCatalog.models[0]?.capabilities);
     expect(discoveredRouterModel?.capabilities).toEqual(discoveredCatalog.models[0]?.capabilities);
+  });
+});
+
+describe("GoogleGeminiTransport audioInput and videoInput capability guards", () => {
+  it("serializes base64 audio and video files when audioInput/videoInput are allowed or omitted", async () => {
+    const { transport, recording } = geminiSetup([geminiCompletionResponse()]);
+    const content: readonly ContentPart[] = [
+      base64File("audio/mpeg", "SUQz"),
+      base64File("video/mp4", "AAAAIGZ0eXA="),
+    ];
+
+    await transport.complete(
+      requestFor({ messages: [{ role: "user", content }] }, geminiRoute),
+    );
+
+    const body = bodyOf(requestAt(recording.requests, 0));
+    expect(body.contents).toEqual([
+      {
+        role: "user",
+        parts: [
+          { inlineData: { mimeType: "audio/mpeg", data: "SUQz" } },
+          { inlineData: { mimeType: "video/mp4", data: "AAAAIGZ0eXA=" } },
+        ],
+      },
+    ]);
+    recording.assertExhausted();
+  });
+
+  const guardedCases: readonly {
+    readonly label: string;
+    readonly part: ContentPart;
+    readonly capabilities: ModelCapabilities;
+  }[] = [
+    {
+      label: "audio/wav when audioInput is false",
+      part: base64File("audio/wav", "UklGRg=="),
+      capabilities: { files: true, audioInput: false, videoInput: true },
+    },
+    {
+      label: "mixed-case AUDIO/MPEG with MIME parameters when audioInput is false",
+      part: base64File(" AUDIO/MPEG; rate=44100 ", "SUQz"),
+      capabilities: { files: true, audioInput: false },
+    },
+    {
+      label: "URL audio/ogg when audioInput is false",
+      part: {
+        type: "file",
+        source: { type: "url", url: "https://files.invalid/clip.ogg" },
+        mediaType: "audio/ogg",
+      },
+      capabilities: { audioInput: false },
+    },
+    {
+      label: "video/mp4 when videoInput is false",
+      part: base64File("video/mp4", "AAAAIGZ0eXA="),
+      capabilities: { files: true, audioInput: true, videoInput: false },
+    },
+    {
+      label: "mixed-case VIDEO/WEBM with MIME parameters when videoInput is false",
+      part: base64File(" VIDEO/WEBM; codecs=vp9 ", "GkXfo59C"),
+      capabilities: { files: true, videoInput: false },
+    },
+    {
+      label: "URL video/mp4 when videoInput is false",
+      part: {
+        type: "file",
+        source: { type: "url", url: "https://files.invalid/clip.mp4" },
+        mediaType: "video/mp4",
+      },
+      capabilities: { videoInput: false },
+    },
+  ];
+
+  it.each(guardedCases)(
+    "rejects $label with marked unsupported_capability before fetch in complete()",
+    async ({ part, capabilities }) => {
+      const { transport, recording } = geminiSetup([], capabilities);
+
+      const error = await capture(
+        transport.complete(
+          requestFor({ messages: [{ role: "user", content: [part] }] }, geminiRoute),
+        ),
+      );
+
+      expect(error).toBeInstanceOf(PelenError);
+      expect((error as PelenError).code).toBe("unsupported_capability");
+      expect((error as PelenError).route).toEqual(geminiRoute);
+      expect(isNonResponseFormatCapabilityError(error)).toBe(true);
+      expect(recording.requests).toHaveLength(0);
+    },
+  );
+
+  it.each(guardedCases)(
+    "rejects $label with marked unsupported_capability before fetch in stream()",
+    async ({ part, capabilities }) => {
+      const { transport, recording } = geminiSetup([], capabilities);
+
+      const error = await capture(
+        collectStream(
+          transport.stream(
+            requestFor({ messages: [{ role: "user", content: [part] }] }, geminiRoute),
+          ),
+        ),
+      );
+
+      expect(error).toBeInstanceOf(PelenError);
+      expect((error as PelenError).code).toBe("unsupported_capability");
+      expect((error as PelenError).route).toEqual(geminiRoute);
+      expect(isNonResponseFormatCapabilityError(error)).toBe(true);
+      expect(recording.requests).toHaveLength(0);
+    },
+  );
+
+  it("still allows PDFs and opposite media types when only one of audioInput/videoInput is false", async () => {
+    const { transport, recording } = geminiSetup([geminiCompletionResponse()], {
+      files: true,
+      audioInput: false,
+      videoInput: true,
+    });
+
+    await transport.complete(
+      requestFor(
+        {
+          messages: [
+            {
+              role: "user",
+              content: [
+                base64File("application/pdf", "JVBERi0="),
+                base64File("video/mp4", "AAAAIGZ0eXA="),
+              ],
+            },
+          ],
+        },
+        geminiRoute,
+      ),
+    );
+
+    const body = bodyOf(requestAt(recording.requests, 0));
+    expect(body.contents).toEqual([
+      {
+        role: "user",
+        parts: [
+          { inlineData: { mimeType: "application/pdf", data: "JVBERi0=" } },
+          { inlineData: { mimeType: "video/mp4", data: "AAAAIGZ0eXA=" } },
+        ],
+      },
+    ]);
+    recording.assertExhausted();
   });
 });

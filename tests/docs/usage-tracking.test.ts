@@ -187,11 +187,11 @@ describe("usage reporting is documented across the public Entry Points", () => {
     expect(text).toContain("trpcUsageClient");
   });
 
-  it("skills/pelen/SKILL.md mentions usageFeature and keeps 18 Entry Points", () => {
+  it("skills/pelen/SKILL.md mentions usageFeature and keeps the Entry Point count", () => {
     const text = read("skills/pelen/SKILL.md");
 
     expect(text).toContain("usageFeature");
-    expect(prose(text)).toContain("18 Entry Points");
+    expect(prose(text)).toContain(`${ENTRY_POINTS.length} Entry Points`);
 
     for (const entry of ENTRY_POINTS) {
       expect(text, `skills/pelen/SKILL.md must keep the ${publicSpecifier(entry)} Entry Point`).toContain(

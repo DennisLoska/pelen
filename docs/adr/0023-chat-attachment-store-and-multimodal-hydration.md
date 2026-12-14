@@ -1,4 +1,4 @@
-# ADR-0021: Database-Agnostic Chat Attachment Store and Multimodal Hydration
+# ADR-0023: Database-Agnostic Chat Attachment Store and Multimodal Hydration
 
 `@pelen/kit` keeps chat media bytes (images, audio, video) out of Chat Sessions, Chat Events, and tRPC JSON payloads by introducing an opt-in, principal-scoped `ChatAttachmentStore` seam in `@pelen/kit/chat/server` (with a Web-standard `memoryAttachmentStore` default and a capability-named `@pelen/kit/chat/fs` Host Entry Point `fileAttachmentStore` per ADR-0015), bounded raw-binary Fetch routes for upload/fetch/delete, and turn-time Attachment Hydration inside `ChatEngine` into existing `@pelen/kit/ai` `image` and `file` `ContentPart`s.
 

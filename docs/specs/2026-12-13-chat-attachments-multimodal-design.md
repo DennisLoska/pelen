@@ -4,7 +4,7 @@
 - **Branch:** `feat/chat-attachments-multimodal`
 - **Status:** `auto-approve: true` ("full auto / full approval mode")
 - **Risk tier:** `T3` (escalated from `T2` at Phase 1 intake: new HTTP upload/fetch routes with principal authorization, Origin Guard CSRF boundary, and new Host Entry Point)
-- **ADR:** [ADR-0021](../adr/0021-chat-attachment-store-and-multimodal-hydration.md)
+- **ADR:** [ADR-0023](../adr/0023-chat-attachment-store-and-multimodal-hydration.md)
 
 ## Overview
 

@@ -6,11 +6,11 @@
 
 **Auto-approved:** auto-approve: true
 
-**Architecture:** Implement ADR-0021 using opaque Chat Attachment References and an injected Chat Attachment Store. Keep binary data on Fetch routes and in storage. Resolve authoritative metadata and hydrate effective user-message history into existing AI `ContentPart`s once per turn, before session mutation. Share the resolved attachment service between the Chat Engine and HTTP handlers. Isolate filesystem access in the new `@pelen/kit/chat/fs` Host Entry Point.
+**Architecture:** Implement ADR-0023 using opaque Chat Attachment References and an injected Chat Attachment Store. Keep binary data on Fetch routes and in storage. Resolve authoritative metadata and hydrate effective user-message history into existing AI `ContentPart`s once per turn, before session mutation. Share the resolved attachment service between the Chat Engine and HTTP handlers. Isolate filesystem access in the new `@pelen/kit/chat/fs` Host Entry Point.
 
 **Tech Stack:** Strict TypeScript, Web Crypto, Fetch, Web Streams, SolidJS, Kobalte, Tailwind v4, Zod v4, tRPC v11, Hono, OpenAI Chat, Anthropic Messages, Node filesystem APIs, Vitest, jsdom, Bun, Deno, and the existing edge runtime consumer.
 
-**Design:** [Approved design spec](../specs/2026-12-13-chat-attachments-multimodal-design.md) · [ADR-0021](../adr/0021-chat-attachment-store-and-multimodal-hydration.md) · [Glossary](../../GLOSSARY.md)
+**Design:** [Approved design spec](../specs/2026-12-13-chat-attachments-multimodal-design.md) · [ADR-0023](../adr/0023-chat-attachment-store-and-multimodal-hydration.md) · [Glossary](../../GLOSSARY.md)
 
 **Risk tier:** T3. The new authenticated binary routes, Origin Guard boundary, filesystem storage, and resource limits require full verification and review.
 
