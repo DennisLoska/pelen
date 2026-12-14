@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import { defineAgent } from "../../src/ai/agents/define-agent.js";
 import type { ModelPricing } from "../../src/ai/usage/types.js";
 import type { ChatEvent } from "../../src/chat/protocol.js";
+import { initialChatState, reduceChat } from "../../src/chat/reducer.js";
 import { createChatEngine } from "../../src/chat/server/chat-engine.js";
+import { storedToUiMessages } from "../../src/chat/server/message-mapper.js";
 import type { RouterStreamAdapter } from "../../src/chat/server/router-adapter.js";
 import { defaultRouterStreamAdapter } from "../../src/chat/server/router-adapter.js";
 import { memorySessionStore } from "../../src/chat/server/stores/memory.js";
@@ -291,6 +293,128 @@ describe("Chat Engine multi-step usage accounting", () => {
 
     const done = doneOf(await drain(engine.streamTurn(undefined, { message: { content: "hi" } })));
     expect(done.usage).toBeUndefined();
+  });
+
+  it("persists a minimal accounting-bearing assistant row when a completed turn has usage but empty output", async () => {
+    const t = createTestRouter({
+      providers: [
+        scriptedProvider(
+          "openai",
+          [
+            reply.text("redacted", {
+              usage: { inputTokens: 1_000_000, outputTokens: 500_000, totalTokens: 1_500_000 },
+            }),
+            reply.text("follow-up", {
+              usage: { inputTokens: 100_000, outputTokens: 50_000, totalTokens: 150_000 },
+            }),
+          ],
+          { defaultModel: "model-a" },
+        ),
+      ],
+      pricing: PRICING,
+    });
+    const store = memorySessionStore();
+    const seenHistory: StoredChatMessage[][] = [];
+    const agent = defineAgent({
+      name: "scrubbed",
+      systemPrompt: "Be concise.",
+      guardrails: {
+        output: [
+          {
+            name: "empty-transform",
+            check: (text) =>
+              text === "redacted" ? { action: "transform", value: "" } : { action: "allow" },
+          },
+        ],
+      },
+    });
+    const engine = createChatEngine({
+      router: t.router,
+      store,
+      agent,
+      streamAdapter: async (input) => {
+        seenHistory.push([...input.messages]);
+        return defaultRouterStreamAdapter(input);
+      },
+    });
+
+    const events = await drain(engine.streamTurn(undefined, { message: { content: "hi" } }));
+    const session = events.find(
+      (event): event is Extract<ChatEvent, { type: "session" }> => event.type === "session",
+    );
+    expect(session).toBeDefined();
+    const done = doneOf(events);
+    expect(done.usage).toEqual({
+      inputTokens: 1_000_000,
+      outputTokens: 500_000,
+      totalTokens: 1_500_000,
+      estimatedCostUsd: 6,
+    });
+    expect(done.route).toEqual({ provider: "openai", model: "model-a" });
+
+    const rows = (await store.load(undefined, session!.sessionId)) as StoredChatMessage[];
+    const assistantRows = rows.filter((row) => row.role === "assistant");
+    expect(assistantRows).toHaveLength(1);
+    expect(assistantRows[0]).toMatchObject({
+      id: session!.messageId,
+      role: "assistant",
+      content: "",
+      usage: done.usage,
+      route: { provider: "openai", model: "model-a" },
+    });
+
+    const summaries = await store.list(undefined);
+    expect(summaries.find((summary) => summary.id === session!.sessionId)?.usage).toEqual(done.usage);
+
+    const ui = storedToUiMessages(rows);
+    expect(ui).toHaveLength(2);
+    expect(ui[1]).toMatchObject({
+      id: session!.messageId,
+      role: "assistant",
+      parts: [],
+      status: "done",
+      usage: done.usage,
+      route: { provider: "openai", model: "model-a" },
+    });
+    const hydrated = reduceChat(initialChatState(), {
+      type: "load",
+      sessionId: session!.sessionId,
+      messages: ui,
+    });
+    expect(hydrated.sessionUsage).toEqual(done.usage);
+
+    // Follow-up turn must exclude the empty accounting-only assistant row from modelHistory.
+    await drain(
+      engine.streamTurn(undefined, {
+        sessionId: session!.sessionId,
+        message: { content: "next" },
+      }),
+    );
+    expect(seenHistory[1]?.some((row) => row.role === "assistant")).toBe(false);
+  });
+
+  it("does not persist an empty assistant row on a completed empty turn without usage", async () => {
+    const store = memorySessionStore();
+    const engine = createChatEngine({
+      router: fakeRouter,
+      store,
+      streamAdapter: async () => ({
+        text: "",
+        reasoning: "",
+        toolCalls: [],
+        finish: "stop",
+        route: { provider: "openai", model: "model-a" },
+      }),
+    });
+
+    const events = await drain(engine.streamTurn(undefined, { message: { content: "hi" } }));
+    const sessionId = sessionIdOf(events);
+    const done = doneOf(events);
+    expect(done.usage).toBeUndefined();
+
+    const rows = (await store.load(undefined, sessionId)) as StoredChatMessage[];
+    expect(rows.some((row) => row.role === "assistant")).toBe(false);
+    expect((await store.list(undefined))[0]?.usage).toBeUndefined();
   });
 });
 

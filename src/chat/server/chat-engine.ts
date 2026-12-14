@@ -697,6 +697,7 @@ export function createChatEngine<Ctx = undefined>(
     let cleanup: (() => void) | undefined;
     let flushDisplay: () => void = () => {};
     let projection = initialChatState();
+    let assistantMessageId: string | undefined;
 
     function rowsForPersistence(
       terminal: ChatEvent,
@@ -719,7 +720,19 @@ export function createChatEngine<Ctx = undefined>(
         }
         const firstAssistant = rows.findIndex((row) => row.role === "assistant");
         if (firstAssistant === -1) {
-          return rows;
+          if (completedUsage === undefined) {
+            return rows;
+          }
+          return [
+            ...rows,
+            {
+              id: assistantMessageId ?? newId(),
+              role: "assistant",
+              content: "",
+              createdAt: now(),
+              ...accounting,
+            },
+          ];
         }
         const persisted = [...rows];
         persisted[firstAssistant] = { ...rows[firstAssistant]!, ...accounting };
@@ -777,6 +790,7 @@ export function createChatEngine<Ctx = undefined>(
       }
 
       const messageId = newId();
+      assistantMessageId = messageId;
       let messages: StoredChatMessage[];
       if (chatRequest.regenerate === true || reuseLatestUser) {
         if (keepCount < history.length) {
@@ -845,8 +859,9 @@ export function createChatEngine<Ctx = undefined>(
         (row) =>
           !(
             row.role === "assistant" &&
-            row.displayParts !== undefined &&
+            (row.displayParts !== undefined || row.usage !== undefined) &&
             !row.content &&
+            !row.reasoning &&
             !row.toolCalls?.length &&
             !row.media?.length
           ),
