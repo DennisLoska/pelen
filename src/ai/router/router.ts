@@ -83,7 +83,22 @@ function protectedStore(external: CooldownStore, emit: (event: RouterEvent) => v
   return {
     async get(key) {
       let stored: Cooldown | undefined;
-      try { stored = await external.get(key); } catch { emit({ type: "cooldown-store-error", operation: "get" }); }
+      try {
+        const candidate: unknown = await external.get(key);
+        if (candidate !== undefined) {
+          if (
+            wellFormed(candidate) &&
+            candidate.key === key &&
+            Number.isFinite(candidate.until)
+          ) {
+            stored = candidate;
+          } else {
+            emit({ type: "cooldown-store-error", operation: "get" });
+          }
+        }
+      } catch {
+        emit({ type: "cooldown-store-error", operation: "get" });
+      }
       return longer(await local.get(key), stored, clock.now());
     },
     async set(entry) {

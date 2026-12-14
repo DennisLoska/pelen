@@ -45,6 +45,14 @@ function failingStore(): CooldownStore {
   };
 }
 
+function storeReturning(value: unknown): CooldownStore {
+  return {
+    get: async () => value as never,
+    set: async () => undefined,
+    list: async () => [] as never,
+  };
+}
+
 function recordHooks(): {
   events: RouterEvent[];
   fallbacks: FallbackEvent[];
@@ -319,5 +327,54 @@ describe("router hooks", () => {
     ]);
     expect(hooks.fallbacks).toHaveLength(1);
     expect(hooks.fallbacks[0]?.reason).toBe("provider_unavailable");
+  });
+});
+
+describe("router cooldown store resilience", () => {
+  it.each<[string, unknown]>([
+    ["null", null],
+    ["false", false],
+    ["number", 42],
+    ["string", "bad"],
+    ["empty object", {}],
+    ["bad key", { key: 12 }],
+    [
+      "wrong key",
+      { key: "other", provider: "primary", until: Date.now() + 60_000, reason: "rate_limited" },
+    ],
+    [
+      "non-finite until",
+      { key: "primary", provider: "primary", until: Number.NaN, reason: "rate_limited" },
+    ],
+  ])("ignores a malformed external Cooldown entry (%s)", async (_label, value) => {
+    const primary = fakeTransport({ completions: [{ text: "ok" }] });
+    const recorded = recordHooks();
+    const router = createRouter({
+      providers: [providerFor("primary", primary)],
+      cooldowns: storeReturning(value),
+      hooks: recorded.hooks,
+    });
+
+    const completion = await router.complete(REQUEST);
+
+    expect(completion.text).toBe("ok");
+    expect(recorded.events).toContainEqual({ type: "cooldown-store-error", operation: "get" });
+  });
+
+  it("preserves a valid local cooldown when the external store returns null", async () => {
+    const primary = fakeTransport({ completions: [{ error: new PelenError("rate_limited") }] });
+    const secondary = fakeTransport({
+      completions: [{ text: "first" }, { text: "second" }],
+    });
+    const router = createRouter({
+      providers: [providerFor("primary", primary), providerFor("secondary", secondary)],
+      cooldowns: storeReturning(null),
+    });
+
+    await expect(router.complete(REQUEST)).resolves.toMatchObject({ text: "first" });
+    await expect(router.complete(REQUEST)).resolves.toMatchObject({ text: "second" });
+
+    expect(primary.completionRequests).toHaveLength(1);
+    expect(secondary.completionRequests).toHaveLength(2);
   });
 });
