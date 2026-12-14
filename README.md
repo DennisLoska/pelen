@@ -183,7 +183,7 @@ export const handleChat = createChatHandler(chatOptions);
 
 Pelen supports Node, Bun and Deno. CI checks the browser UI in a SolidJS app and the other Web Entry Points in edge bundles using a `node:vm` simulation. Streaming chat and evaluation passed local `workerd` checks. On Vercel, use the Node.js runtime. See the [Runtime guide](https://pelen.dev/runtimes#how-support-is-verified) for test coverage.
 
-Filesystem, OS and subprocess features live in three Host Entry Points (`@pelen/kit/ai/fs`, `@pelen/kit/eval/fs`, `@pelen/kit/system/native`) for Node, Bun and Deno. Keep those imports out of edge bundles.
+Filesystem, OS and subprocess features live in four Host Entry Points (`@pelen/kit/ai/fs`, `@pelen/kit/chat/fs`, `@pelen/kit/eval/fs`, `@pelen/kit/system/native`) for Node, Bun and Deno. Keep those imports out of edge bundles.
 
 On Cloudflare Workers, pass bindings with `pelen({ env, providers })` and use `memoryCooldownStore()` or a custom `CooldownStore`; `fileCooldownStore()` lives in `@pelen/kit/ai/fs` for Node, Bun and Deno. Exercise this example in your target Worker configuration before deploying.
 
@@ -335,7 +335,7 @@ Downloadable single-file skills and a combined `pelen-skills.md` bundle are also
 
 ## Entry Points
 
-`@pelen/kit` publishes 18 TypeScript/ESM Entry Points (plus 3 CSS subpaths). 15 use Web-standard APIs. The 3 Host Entry Points need Node, Bun or Deno.
+`@pelen/kit` publishes 19 TypeScript/ESM Entry Points (plus 3 CSS subpaths). 15 use Web-standard APIs. The 4 Host Entry Points need Node, Bun or Deno.
 
 | Specifier | Purpose | Peer Requirements |
 | --- | --- | --- |
@@ -345,8 +345,9 @@ Downloadable single-file skills and a combined `pelen-skills.md` bundle are also
 | `@pelen/kit/themes/themes.css` | Standalone CSS custom properties (semantic, chart, and `--syn-*` syntax tokens) for 18 built-in themes: 3 core (`tokyo-night`, `rose-pine`, `light`), 10 Omarchy (`catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `catppuccin-latte`, `flexoki-light`), and 5 editorial (`gallery`, `white-cube`, `atelier`, `parchment`, `obsidian`) | None |
 | `@pelen/kit/themes/tailwind.css` | Tailwind v4 `@theme inline` bridge mapping Semantic Tokens, Chart Tokens, and `--syn-*` syntax tokens | Tailwind CSS v4 |
 | `@pelen/kit/server` | Runtime-agnostic Pelen Server composer with `createPelenServer`, `chatFeature`, `aiSettingsFeature`, `systemFeature`, `evalFeature`, and `chatRoute` | None (Fetch server) |
-| `@pelen/kit/chat` | Isomorphic Chat Protocol (`x-pelen-chat: 1`), SSE codec, `CustomPart`, pure `reduceChat` reducer, `sseTransport`, `scriptedTransport` | None |
-| `@pelen/kit/chat/server` | Fetch-standard `createChatHandler`, `createChatSessionsHandler`, `createAiSettingsHandler`, `createSSEResponse`, transport-agnostic `createChatEngine` / `createAiSettingsService`, `toolCustomResult`, `memorySessionStore`, `createHonoChatRoute` | None |
+| `@pelen/kit/chat` | Isomorphic Chat Protocol (`x-pelen-chat: 1`), SSE codec, `CustomPart`, pure `reduceChat` reducer, `sseTransport`, `scriptedTransport`, `uploadChatAttachment`, `deleteChatAttachment` | None |
+| `@pelen/kit/chat/server` | Fetch-standard `createChatHandler`, `createChatSessionsHandler`, `createChatAttachmentsHandler`, `createAiSettingsHandler`, `createSSEResponse`, transport-agnostic `createChatEngine` / `createAiSettingsService`, `toolCustomResult`, `memorySessionStore`, `memoryAttachmentStore`, `createHonoChatRoute` | None |
+| `@pelen/kit/chat/fs` | Host (Node/Bun/Deno, `fs`): `fileAttachmentStore` | None |
 | `@pelen/kit/system` | Isomorphic system telemetry types, formatters, rolling history (`createTelemetryHistory`), `fetchSystemSnapshot`, `sseSystemTelemetryClient` | None |
 | `@pelen/kit/system/server` | Probe-driven sampler (`createSystemSampler({ probe })`) and Fetch-standard HTTP/SSE handlers (`createSystemHandler`, `createSystemSSEHandler`) | None |
 | `@pelen/kit/system/native` | Host (Node/Bun/Deno, `os`/`fs`/`child_process`): `createNativeSystemProbe`, `createNativeSystemSampler` | None |
@@ -389,7 +390,7 @@ npm run typecheck      # TypeScript check across library and site
 npm run lint           # ESLint across library, tests, site, and demo
 npm run test           # Build + full Vitest suite (node + jsdom/Solid projects)
 npm run test:deno      # Build + node Vitest project under Deno (bun --bun run test:bun for Bun)
-npm run build          # Build dist/ (ai, ai/fs, themes, chat, system, system/native, eval, eval/fs, server, rpc, ui, skills, testing, cli)
+npm run build          # Build dist/ (ai, ai/fs, themes, chat, chat/fs, system, system/native, eval, eval/fs, server, rpc, ui, skills, testing, cli)
 npm run docs:coverage  # TSDoc gate over dist/*.d.ts (after npm run build)
 npm run verify:package # Pack tarball and verify server-only (Node/Bun), React/plain, Solid/TW4, site, and Runtime consumers
                        # (Bun-only, Deno, edge bundle + node:vm simulation; --runtimes=bun,deno,edge, --require-runtimes, --runtime-only, --bun)

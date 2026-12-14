@@ -1,8 +1,10 @@
 import { render, screen } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
+import { createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { describe, expect, it, vi } from "vitest";
 import { scriptedReply, scriptedTransport } from "../../src/chat/index.js";
+import type { ComposerAttachment } from "../../src/ui/chat/attachment-strip.js";
 import { ChatPanel } from "../../src/ui/chat/chat-panel.js";
 import { ChatSessionList } from "../../src/ui/chat/chat-session-list.js";
 import { ChatSidebar } from "../../src/ui/chat/chat-sidebar.js";
@@ -73,13 +75,25 @@ describe("ChatPanel", () => {
       }),
     });
 
-    const attachments = [
-      { id: "a-ready", name: "spec.png", size: 512, mimeType: "image/png", status: "ready" as const, previewUrl: "blob:http://localhost/spec" },
-      { id: "a-uploading", name: "pending.pdf", size: 1024, mimeType: "application/pdf", status: "uploading" as const },
-      { id: "a-error", name: "failed.txt", size: 64, mimeType: "text/plain", status: "error" as const },
-    ];
+    const readyAttachment: ComposerAttachment = {
+      id: "a-ready",
+      name: "spec.png",
+      size: 512,
+      mimeType: "image/png",
+      status: "ready",
+      previewUrl: "blob:http://localhost/spec",
+    };
+    const [attachments, setAttachments] = createSignal<ComposerAttachment[]>([
+      readyAttachment,
+      { id: "a-uploading", name: "pending.pdf", size: 1024, mimeType: "application/pdf", status: "uploading" },
+      { id: "a-error", name: "failed.txt", size: 64, mimeType: "text/plain", status: "error" },
+    ]);
 
-    render(() => <ChatPanel chat={chat} composer={{ attachments }} />);
+    render(() => <ChatPanel chat={chat} composer={{ get attachments() { return attachments(); } }} />);
+
+    // Sending is gated while any attachment is uploading or failed.
+    expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
+    setAttachments([readyAttachment]);
 
     // Attachment-only submit
     await user.click(screen.getByRole("button", { name: "Send message" }));
@@ -104,11 +118,30 @@ describe("ChatPanel", () => {
     const chat = makeChat();
     const sendSpy = vi.spyOn(chat, "send");
     const onSend = vi.fn();
-    render(() => <ChatPanel chat={chat} onSend={onSend} suggestions={["Summarize"]}
-      composer={{ attachments: [
-        { id: "r1", name: "notes.md", size: 128, mimeType: "text/markdown", status: "ready", previewUrl: "blob:private" },
-        { id: "r2", name: "pending.md", size: 256, mimeType: "text/markdown", status: "uploading" },
-      ] }} />);
+    const readyNote: ComposerAttachment = {
+      id: "r1",
+      name: "notes.md",
+      size: 128,
+      mimeType: "text/markdown",
+      status: "ready",
+      previewUrl: "blob:private",
+    };
+    const [attachments, setAttachments] = createSignal<ComposerAttachment[]>([
+      readyNote,
+      { id: "r2", name: "pending.md", size: 256, mimeType: "text/markdown", status: "uploading" },
+    ]);
+    render(() => (
+      <ChatPanel
+        chat={chat}
+        onSend={onSend}
+        suggestions={["Summarize"]}
+        composer={{ get attachments() { return attachments(); } }}
+      />
+    ));
+    await user.click(screen.getByRole("button", { name: "Summarize" }));
+    expect(onSend).not.toHaveBeenCalled();
+
+    setAttachments([readyNote]);
     await user.click(screen.getByRole("button", { name: "Summarize" }));
     expect(onSend).toHaveBeenCalledExactlyOnceWith("Summarize", [
       { id: "r1", name: "notes.md", mimeType: "text/markdown", size: 128 },

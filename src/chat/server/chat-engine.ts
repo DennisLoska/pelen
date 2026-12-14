@@ -1,9 +1,10 @@
 import type { AgentDefinition } from "../../ai/agents/define-agent.js";
 import { runInputGuardrails, type GuardrailVerdict } from "../../ai/agents/guardrails.js";
-import type { Route, RouteLadder, Router } from "../../ai/types.js";
+import type { ContentPart, Route, RouteLadder, Router } from "../../ai/types.js";
 import type { UsageAttribution } from "../../ai/usage/types.js";
 import { safeAttachmentUrl } from "../attachment-url.js";
 import type {
+  ChatAttachmentRef,
   ChatEvent,
   ChatRequest,
   ChatSessionSummary,
@@ -18,6 +19,13 @@ import {
   type ChatToolLike,
 } from "./agent-adapter.js";
 import type { AiChatRouting } from "./ai-settings-service.js";
+import { hydrateAttachments } from "./attachment-hydration.js";
+import {
+  AttachmentSetupError,
+  resolveChatAttachmentService,
+  type ChatAttachmentOptions,
+  type ResolvedChatAttachmentService,
+} from "./attachments.js";
 import { createCustomPartEmitter } from "./custom-emitter.js";
 import { SAFE_CHAT_ERROR_MESSAGES, sanitizeChatError, toChatError, type SafeChatError } from "./error-map.js";
 import { storedToUiMessages } from "./message-mapper.js";
@@ -146,6 +154,15 @@ export interface CreateChatEngineOptions<Ctx = undefined> {
     | UsageAttribution
     | ((ctx: Ctx, info: { sessionId: string }) => MaybePromise<UsageAttribution | undefined>);
   /**
+   * Enables managed Chat Attachments and turn-time Attachment Hydration.
+   *
+   * When set, submitted attachments are validated against the principal's
+   * {@link ChatAttachmentStore}, persisted as canonical attachment references, and hydrated into
+   * multimodal content parts before each turn mutates the session.
+   * @default undefined — attachments remain legacy text summaries without store hydration.
+   */
+  attachments?: ChatAttachmentOptions<Ctx>;
+  /**
    * Maximum user message length in characters.
    * @default 32000
    */
@@ -223,6 +240,7 @@ export interface PreparedChatTurn {
 
 interface ChatEngineControls<Ctx> {
   prepareTurn(ctx: Ctx, request: ChatRequest, signal?: AbortSignal): Promise<PreparedChatTurn>;
+  readonly attachments?: ResolvedChatAttachmentService<Ctx>;
 }
 
 interface ActiveTurnEntry {
@@ -251,6 +269,8 @@ interface ResolvedTurnConfig<Ctx> {
   keepCount: number;
   reuseLatestUser: boolean;
   lock: ActiveTurnLock;
+  canonicalRefs?: ChatAttachmentRef[];
+  attachmentParts?: ReadonlyMap<string, ContentPart>;
 }
 
 const engineControls = new WeakMap<object, ChatEngineControls<unknown>>();
@@ -285,6 +305,23 @@ function defaultId(): string {
 
 function internalError(): SafeChatError {
   return { code: "internal", message: SAFE_CHAT_ERROR_MESSAGES.internal, retryable: false };
+}
+
+function toAttachmentEngineError(err: AttachmentSetupError): ChatEngineError {
+  return new ChatEngineError(err.code, err.status, {
+    code: err.status === 500 ? "internal" : "bad_request",
+    message: err.safeMessage,
+    retryable: false,
+  });
+}
+
+function abortedPreparedTurn(): PreparedChatTurn {
+  return {
+    async run(emit) {
+      emit({ type: "aborted" });
+    },
+    release() {},
+  };
 }
 
 function findLastUserIndex(history: readonly StoredChatMessage[]): number {
@@ -426,7 +463,9 @@ function linkAbortSignals(
  * @param opts - Router, store, prompt, tools and limits.
  * @returns A {@link ChatEngine}.
  * @remarks Server-only. Throws a `RangeError` when the effective `maxToolSteps` is not a
- * non-negative integer. The engine reports non-abort Router failures to `onError` and emits
+ * non-negative integer or when `attachments.limits` violates numeric bounds, and a `TypeError`
+ * when `attachments` has an invalid `principal`, `store`, `allowedMimeTypes` or `basePath`. The
+ * engine reports non-abort Router failures to `onError` and emits
  * a sanitized `error` event. A thrown or rejected `execute` becomes a `tool_result` with
  * `ok: false` and a fixed message. The loop can continue without reporting that exception
  * to `onError`. Custom error mappers and Guardrail reasons must supply client-safe text.
@@ -465,6 +504,8 @@ export function createChatEngine<Ctx = undefined>(
   if (!Number.isInteger(maxToolSteps) || maxToolSteps < 0) {
     throw new RangeError("maxToolSteps must be a non-negative integer");
   }
+  const attachmentService =
+    opts.attachments !== undefined ? resolveChatAttachmentService(opts.attachments) : undefined;
 
   /** Active turns keyed by principal scope and session ID; at most one turn mutates a session. */
   const activeSessions = new Map<string | symbol, Map<string, ActiveTurnEntry>>();
@@ -562,11 +603,16 @@ export function createChatEngine<Ctx = undefined>(
   async function resolveSessionAndConfig(
     ctx: Ctx,
     chatRequest: ChatRequest,
-  ): Promise<Omit<ResolvedTurnConfig<Ctx>, "keepCount" | "reuseLatestUser">> {
+    signal?: AbortSignal,
+  ): Promise<ResolvedTurnConfig<Ctx> | null> {
     let lock: ActiveTurnLock | undefined;
+    let hydrationSignal: AbortSignal | undefined;
     try {
       let sessionId: string;
       let history: StoredChatMessage[];
+      let cursor: { keepCount: number; reuseLatestUser: boolean };
+      let canonicalRefs: ChatAttachmentRef[] | undefined;
+      let attachmentParts: ReadonlyMap<string, ContentPart> | undefined;
 
       if (chatRequest.sessionId !== undefined) {
         const requestedId = chatRequest.sessionId;
@@ -599,7 +645,58 @@ export function createChatEngine<Ctx = undefined>(
         }
         sessionId = requestedId;
         history = loaded;
+        cursor = resolveHistoryCursor(history, chatRequest);
+
+        if (attachmentService !== undefined) {
+          const effectiveHistory = history.slice(0, cursor.keepCount);
+          const incomingAttachments =
+            chatRequest.regenerate === true || cursor.reuseLatestUser
+              ? undefined
+              : chatRequest.message.attachments;
+          const prepLinked =
+            signal !== undefined
+              ? linkAbortSignals(signal, lock.entry.controller.signal)
+              : undefined;
+          const prepSignal = prepLinked?.signal ?? lock.entry.controller.signal;
+          hydrationSignal = prepSignal;
+          try {
+            const hydrated = await hydrateAttachments(
+              attachmentService,
+              ctx,
+              effectiveHistory,
+              incomingAttachments,
+              prepSignal,
+            );
+            canonicalRefs = hydrated.canonicalRefs;
+            attachmentParts = hydrated.attachmentParts;
+          } finally {
+            prepLinked?.dispose();
+          }
+          if (signal?.aborted || lock.entry.deleted) {
+            lock.release();
+            return null;
+          }
+        }
       } else {
+        history = [];
+        cursor = { keepCount: 0, reuseLatestUser: false };
+
+        if (attachmentService !== undefined) {
+          hydrationSignal = signal;
+          const hydrated = await hydrateAttachments(
+            attachmentService,
+            ctx,
+            history,
+            chatRequest.message.attachments,
+            signal,
+          );
+          canonicalRefs = hydrated.canonicalRefs;
+          attachmentParts = hydrated.attachmentParts;
+          if (signal?.aborted) {
+            return null;
+          }
+        }
+
         const scope = lockScopeOf(ctx);
         // For the memory store, create and pin without an await between them.
         sessionId = memory?.create(scope) ?? (await store.create(ctx)).id;
@@ -612,7 +709,6 @@ export function createChatEngine<Ctx = undefined>(
           });
         }
         lock = acquired;
-        history = [];
       }
 
       const system =
@@ -657,11 +753,40 @@ export function createChatEngine<Ctx = undefined>(
             ? { ...opts.agent.usageAttribution, sessionId }
             : { scope: "chat", sessionId };
 
-      return { ctx, chatRequest, sessionId, history, system, tools, route, ladder, attribution, lock };
+      return {
+        ctx,
+        chatRequest,
+        sessionId,
+        history,
+        system,
+        tools,
+        route,
+        ladder,
+        attribution,
+        ...cursor,
+        lock,
+        ...(canonicalRefs !== undefined ? { canonicalRefs } : {}),
+        ...(attachmentParts !== undefined && attachmentParts.size > 0 ? { attachmentParts } : {}),
+      };
     } catch (err) {
+      const wasDeleted = lock?.entry.deleted === true;
       lock?.release();
+      const isExpectedAbort =
+        (signal?.aborted === true && (isAbortError(err) || err === signal.reason)) ||
+        (hydrationSignal?.aborted === true &&
+          (isAbortError(err) || err === hydrationSignal.reason)) ||
+        (wasDeleted && isAbortError(err));
+      if (isExpectedAbort) {
+        return null;
+      }
       if (err instanceof ChatEngineError) {
         throw err;
+      }
+      if (err instanceof AttachmentSetupError) {
+        if (err.status === 500) {
+          reportError(err.cause ?? err, ctx);
+        }
+        throw toAttachmentEngineError(err);
       }
       reportError(err, ctx);
       throw new ChatEngineError("internal", 500, internalError());
@@ -798,6 +923,8 @@ export function createChatEngine<Ctx = undefined>(
         }
         messages = history.slice(0, keepCount);
       } else {
+        const persistedAttachments =
+          turn.canonicalRefs !== undefined ? turn.canonicalRefs : chatRequest.message.attachments;
         const userMessage: StoredChatMessage = {
           id: newId(),
           role: "user",
@@ -806,9 +933,7 @@ export function createChatEngine<Ctx = undefined>(
           ...(chatRequest.clientMessageId !== undefined
             ? { clientMessageId: chatRequest.clientMessageId }
             : {}),
-          ...(chatRequest.message.attachments !== undefined
-            ? { attachments: chatRequest.message.attachments }
-            : {}),
+          ...(persistedAttachments !== undefined ? { attachments: persistedAttachments } : {}),
         };
         await store.append(ctx, sessionId, [userMessage]);
         messages = [...history, userMessage];
@@ -894,6 +1019,9 @@ export function createChatEngine<Ctx = undefined>(
           setDisplayFlush(flush) {
             flushDisplay = flush;
           },
+          ...(turn.attachmentParts !== undefined && turn.attachmentParts.size > 0
+            ? { attachmentParts: turn.attachmentParts }
+            : {}),
         },
       );
 
@@ -964,12 +1092,7 @@ export function createChatEngine<Ctx = undefined>(
 
     // An already-aborted turn must never touch persistence (no create, truncate, or append).
     if (signal?.aborted) {
-      return {
-        async run(emit) {
-          emit({ type: "aborted" });
-        },
-        release() {},
-      };
+      return abortedPreparedTurn();
     }
 
     let effectiveRequest = chatRequest;
@@ -1003,18 +1126,16 @@ export function createChatEngine<Ctx = undefined>(
       }
     }
 
-    const resolved = await resolveSessionAndConfig(ctx, effectiveRequest);
-    let cursor: { keepCount: number; reuseLatestUser: boolean };
-    try {
-      cursor = resolveHistoryCursor(resolved.history, effectiveRequest);
-    } catch (err) {
-      resolved.lock.release();
-      throw err;
+    if (signal?.aborted) {
+      return abortedPreparedTurn();
     }
 
-    const turnConfig: ResolvedTurnConfig<Ctx> = { ...resolved, ...cursor };
+    const turnConfig = await resolveSessionAndConfig(ctx, effectiveRequest, signal);
+    if (turnConfig === null) {
+      return abortedPreparedTurn();
+    }
     return {
-      release: resolved.lock.release,
+      release: turnConfig.lock.release,
       run: (emit, runSignal) => executeTurn(turnConfig, emit, runSignal),
     };
   }
@@ -1109,6 +1230,9 @@ export function createChatEngine<Ctx = undefined>(
     },
   };
 
-  engineControls.set(engine, { prepareTurn } as ChatEngineControls<unknown>);
+  engineControls.set(engine, {
+    prepareTurn,
+    ...(attachmentService !== undefined ? { attachments: attachmentService } : {}),
+  } as ChatEngineControls<unknown>);
   return engine;
 }

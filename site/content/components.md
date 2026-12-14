@@ -60,6 +60,24 @@ export function WorkspaceApp() {
 }
 ```
 
+## Managed Chat Uploads & Media Fallbacks
+
+Pass `uploads: true` (or a `ChatUploadOptions` object) to `createPelenChat(...)` to expose `chat.uploads`: a reactive queue (`concurrency: 2` by default) that pre-validates MIME types and sizes, uploads files via `uploadChatAttachment`, tracks `progress`, `error`, and `retryable` state on each `ComposerAttachment`, aborts in-flight uploads on remove/reset/session switch, and cleans up unsent ready assets via `deleteChatAttachment`.
+
+`<ChatPanel chat={chat} />` auto-binds `chat.uploads` to `<ChatComposer>` and `<AttachmentStrip>` whenever external attachment props are omitted (blocking send while any attachment is `queued`, `uploading`, or `error`, and wiring `onRetryAttachment` / `onRetry` for retryable failures). In `<ChatMessage>`, uploaded user images (with `<ImageViewer>` lightbox), `<AudioPlayer>`, and `<VideoPlayer>` render from canonical attachment URLs and fall back to an accessible `"Attachment unavailable"` chip if loading fails (`onError`).
+
+```tsx
+import { ChatPanel, createPelenChat } from "@pelen/kit/ui";
+
+export function UploadEnabledChat() {
+  const chat = createPelenChat({
+    apiBase: "/api",
+    uploads: { maxAttachmentsPerMessage: 4 },
+  });
+  return <ChatPanel chat={chat} title="Multimodal assistant" />;
+}
+```
+
 ## Chat Renderer Registry
 
 `ChatSidebar`, `ChatPanel`, `ChatThread`, and `ChatMessage` accept `ChatRendererProps`. Use `renderers` for Custom Parts keyed by kind and `toolRenderers` for inline tool parts keyed by tool name. Use `renderMedia` for sanitized media segments and return `null` or `undefined` to use the built-in view. A nested panel inherits its sidebar's options through context, and its own registry keys take precedence.

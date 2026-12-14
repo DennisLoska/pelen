@@ -185,6 +185,16 @@ function toWirePart(
         throw new PelenError("invalid_request", { route });
       }
 
+      const normalizedMime = mimeType.split(";", 1)[0]!.trim().toLowerCase();
+      if (
+        (normalizedMime.startsWith("audio/") && capabilities?.audioInput === false) ||
+        (normalizedMime.startsWith("video/") && capabilities?.videoInput === false)
+      ) {
+        throw markNonResponseFormatCapabilityError(
+          new PelenError("unsupported_capability", { route }),
+        );
+      }
+
       if (part.source.type === "base64") {
         if (part.source.data.trim().length === 0) {
           throw new PelenError("invalid_request", { route });

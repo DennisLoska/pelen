@@ -51,6 +51,12 @@ function mapChatEngineError(err: ChatEngineError): TRPCError {
  * `listSessions`, `getSession({ id })` and `deleteSession({ id })`, which resolves to
  * `{ deleted }`.
  *
+ * Binary attachment uploads, retrieval and deletion stay on the authenticated Fetch attachment
+ * routes (`createChatAttachmentsHandler` from `@pelen/kit/chat/server`, or `chatFeature` in
+ * `@pelen/kit/server`) rather than tRPC procedures. Share one Chat Engine instance between those
+ * Fetch attachment routes and `createChatTrpcRouter` so `send` accepts metadata-only Chat
+ * Attachment References (`ChatAttachmentRef`) and hydrates their bytes inside the engine.
+ *
  * @typeParam Ctx - Chat Engine context type.
  * @param opts - Chat Engine and optional shared root instance.
  * @returns The Chat RPC Router, to mount as `chat` in {@link createPelenRouter}.
@@ -72,6 +78,34 @@ function mapChatEngineError(err: ChatEngineError): TRPCError {
  * });
  *
  * export const appRouter = createPelenRouter({ chat: createChatTrpcRouter({ engine }) });
+ * ```
+ * @example Sharing a Chat Engine with authenticated Fetch attachment routes
+ * ```ts
+ * import { anthropic, pelen } from "@pelen/kit/ai";
+ * import {
+ *   createChatAttachmentsHandler,
+ *   createChatEngine,
+ *   memoryAttachmentStore,
+ *   memorySessionStore,
+ * } from "@pelen/kit/chat/server";
+ * import { createChatTrpcRouter, createPelenRouter } from "@pelen/kit/rpc/server";
+ *
+ * interface UserCtx {
+ *   userId: string;
+ * }
+ * declare function authorize(request: Request): Promise<UserCtx | null>;
+ *
+ * const engine = createChatEngine<UserCtx>({
+ *   router: pelen().use(anthropic({ defaultModel: "claude-sonnet-5-5" })).build(),
+ *   store: memorySessionStore({ principal: (ctx) => ctx.userId }),
+ *   attachments: {
+ *     principal: (ctx) => ctx.userId,
+ *     store: memoryAttachmentStore(),
+ *   },
+ * });
+ *
+ * export const appRouter = createPelenRouter({ chat: createChatTrpcRouter({ engine }) });
+ * export const attachments = createChatAttachmentsHandler({ engine, authorize });
  * ```
  */
 export function createChatTrpcRouter<Ctx extends object | undefined = undefined>(

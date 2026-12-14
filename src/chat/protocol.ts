@@ -199,9 +199,16 @@ export type ChatEvent =
       retryable: boolean;
     };
 
-/** Reference to a file attached to a chat message. */
+/**
+ * Reference to a file attached to a chat message.
+ *
+ * @remarks
+ * Managed attachments uploaded via `uploadChatAttachment` carry a server-issued managed ID
+ * (`att_<32 hex>`) and canonical download `url`. Legacy client-supplied metadata-only references
+ * remain accepted when no attachment store is configured.
+ */
 export interface ChatAttachmentRef {
-  /** Client-assigned attachment ID. */
+  /** Server-issued managed ID (`att_<32 hex>`) for uploaded attachments, or a legacy client-assigned ID. */
   id: string;
   /** Original file name shown in the UI. */
   name: string;
@@ -209,7 +216,7 @@ export interface ChatAttachmentRef {
   mimeType: string;
   /** File size in bytes. */
   size: number;
-  /** Uploaded file URL; the server rejects URLs that fail its safe-URL check. */
+  /** Canonical managed attachment download URL or uploaded file URL; the server rejects URLs that fail its safe-URL check. */
   url?: string;
 }
 

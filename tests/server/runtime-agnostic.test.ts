@@ -152,9 +152,21 @@ describe("@pelen/kit/server dist closure", () => {
   });
 
   it.each([
-    ["server/create-pelen-server.js", /^(?:chat\/server|system|eval)\//, ["server/create-pelen-server.js", "chat/protocol.js", "server/origin-guard.js"]],
-    ["server/features/chat.js", /^(?:system|eval)\//, ["chat/server/handler.js", "chat/server/sessions-handler.js", "chat/server/chat-engine.js"]],
-    ["server/features/settings.js", /^(?:system|eval)\/|^chat\/server\/(?:handler|sessions-handler)\.js$/, ["chat/server/ai-settings.js"]],
+    [
+      "server/create-pelen-server.js",
+      /^(?:chat\/server\/(?!origin-guard\.js$)|system\/|eval\/)/,
+      ["server/create-pelen-server.js", "chat/protocol.js", "server/origin-guard.js", "chat/server/origin-guard.js"],
+    ],
+    [
+      "server/features/chat.js",
+      /^(?:system|eval)\//,
+      ["chat/server/handler.js", "chat/server/sessions-handler.js", "chat/server/attachments-handler.js", "chat/server/chat-engine.js"],
+    ],
+    [
+      "server/features/settings.js",
+      /^(?:system|eval)\/|^chat\/server\/(?:handler|sessions-handler|attachments-handler)\.js$/,
+      ["chat/server/ai-settings.js"],
+    ],
     ["server/features/system.js", /^(?:chat|eval|ai)\//, ["system/server/http.js", "system/server/sse.js"]],
     ["server/features/eval.js", /^(?:chat|system)\//, ["eval/server/http.js"]],
   ])("%s closure excludes other features (graph-level tree-shake proof)", (entry, forbidden, required) => {
@@ -162,5 +174,40 @@ describe("@pelen/kit/server dist closure", () => {
     expect(files).toEqual(expect.arrayContaining(required));
     expect(computed).toEqual([]);
     expect(files.filter((f) => forbidden.test(f))).toEqual([]);
+  });
+});
+
+describe("@pelen/kit/chat/fs isolation from the server runtime", () => {
+  it("forbids the File Attachment Store in src/server and dist/server", () => {
+    const guard = hostImportGuard();
+
+    // The host import guard must classify every chat/fs module as host-specific so the
+    // src/server leaf-module rule (tests/boundaries.test.ts) rejects a synthetic import.
+    for (const resolved of [
+      "chat/fs/index.js",
+      "chat/fs/index.d.ts",
+      "chat/fs/file-attachment-store.js",
+      "chat/fs/file-attachment-store.d.ts",
+    ]) {
+      expect(HOST_SPECIFIC.test(resolved), resolved).toBe(true);
+      expect(guard.relative.test(resolved), resolved).toBe(true);
+    }
+
+    // Resolve the specifier the way a dist/server file would, one level up from server/.
+    const fromServer = relative(dist, resolve(dist, "chat/fs/file-attachment-store.js")).replaceAll("\\", "/");
+    expect(fromServer).toBe("chat/fs/file-attachment-store.js");
+    expect(HOST_SPECIFIC.test(fromServer), fromServer).toBe(true);
+
+    expect(guard.specifier.test("@pelen/kit/chat/fs"), "@pelen/kit/chat/fs").toBe(true);
+    expect(guard.specifier.test("@pelen/kit/chat/fs/index.js"), "@pelen/kit/chat/fs/index.js").toBe(true);
+  });
+
+  it("never reaches chat/fs from the server dist closure", () => {
+    for (const entry of ["server/index.js", "server/index.d.ts"]) {
+      const { files, computed } = closure(entry);
+      expect(files.length, entry).toBeGreaterThan(0);
+      expect(computed, entry).toEqual([]);
+      expect(files.filter((file) => file.startsWith("chat/fs/")), entry).toEqual([]);
+    }
   });
 });

@@ -17,6 +17,7 @@
 //   detects the key from `Deno.env`, then serves the chat handler with no
 //   explicit Env Source (the router reads the key itself).
 import { readEnv } from "npm:@pelen/kit/ai";
+import { fileAttachmentStore } from "npm:@pelen/kit/chat/fs";
 import { createChatHandler, memorySessionStore } from "npm:@pelen/kit/chat/server";
 import { CANARY_KEY } from "./canary.mjs";
 import { resolveExportTarget, walkImportGraph } from "./import-graph.mjs";
@@ -31,6 +32,9 @@ const modeArg = Deno.args.find((arg) => arg.startsWith("--mode="))?.slice("--mod
 if (!MODES.includes(modeArg as Mode)) throw new Error(`Deno consumer: expected --mode=${MODES.join("|")}, got ${modeArg}`);
 const mode = modeArg as Mode;
 const label = `deno ${mode}`;
+const attachmentDir = Deno.args.find((arg) => arg.startsWith("--attachment-dir="))?.slice("--attachment-dir=".length);
+const attachmentId = Deno.args.find((arg) => arg.startsWith("--attachment-id="))?.slice("--attachment-id=".length);
+const attachmentPrincipal = Deno.args.find((arg) => arg.startsWith("--attachment-principal="))?.slice("--attachment-principal=".length);
 
 const NPM_PREFIX = "npm:";
 const readText = (url: string) => Deno.readTextFileSync(new URL(url));
@@ -123,5 +127,41 @@ try {
   await server.shutdown();
 }
 let checks: string[] = [];
-if (mode === "explicit-env") ({ checks } = await runRuntimeSmoke({ label }));
+if (mode === "explicit-env") {
+  ({ checks } = await runRuntimeSmoke({ label }));
+  if (!attachmentDir || !attachmentId || !attachmentPrincipal) {
+    throw new Error(`${label}: expected --attachment-dir, --attachment-id and --attachment-principal args`);
+  }
+  const expectedBytes = new Uint8Array([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+    0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89,
+  ]);
+  const fileStore = fileAttachmentStore({ directory: attachmentDir });
+  const meta = await fileStore.stat(attachmentPrincipal, attachmentId);
+  const foreign = await fileStore.stat("foreign-principal", attachmentId);
+  if (
+    !meta ||
+    meta.name !== "pixel.png" ||
+    meta.mimeType !== "image/png" ||
+    meta.size !== expectedBytes.byteLength ||
+    foreign !== null
+  ) {
+    throw new Error(`${label}: @pelen/kit/chat/fs read-only stat check failed`);
+  }
+  const stream = await fileStore.read(attachmentPrincipal, attachmentId);
+  if (stream === null) {
+    throw new Error(`${label}: @pelen/kit/chat/fs read-only stream missing`);
+  }
+  const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+  if (
+    bytes.byteLength !== expectedBytes.byteLength ||
+    bytes.some((byte, index) => byte !== expectedBytes[index])
+  ) {
+    throw new Error(`${label}: @pelen/kit/chat/fs read-only payload mismatch`);
+  }
+  checks.push("chat/fs (read-only)");
+}
 console.log(`Deno consumer (${mode}): ${summary}Deno.serve round-trip${checks.length > 0 ? `; ${checks.join(", ")}` : ""}.`);

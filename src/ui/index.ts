@@ -185,6 +185,8 @@ export {
 } from "./shell/sidebar-nav.js";
 export {
   createPelenChat,
+  type ChatUploadOptions,
+  type ChatUploads,
   type CreatePelenChatOptions,
   type PelenChat,
 } from "./chat/create-pelen-chat.js";

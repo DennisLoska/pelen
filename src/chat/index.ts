@@ -10,6 +10,17 @@
  */
 
 export * from "./protocol.js";
+export {
+  ALLOWED_ATTACHMENT_MIME_TYPES,
+  DEFAULT_ATTACHMENT_ACCEPT,
+} from "./attachment-policy.js";
+export {
+  ChatAttachmentUploadError,
+  deleteChatAttachment,
+  uploadChatAttachment,
+  type DeleteChatAttachmentOptions,
+  type UploadChatAttachmentOptions,
+} from "./attachments.js";
 export type { StoredChatMessage, StoredToolCall } from "./stored-types.js";
 export * from "./media-url.js";
 export * from "./endpoints.js";

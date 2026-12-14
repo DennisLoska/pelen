@@ -315,11 +315,13 @@ describe("ChatMessage and ChatThread rich media & calm tool visibility", () => {
     const thumb = container.querySelector('img[src="/user-photo.png"]');
     expect(thumb).not.toBeNull();
 
-    // Video renders compact <video controls>
+    // Video renders VideoPlayer with playback controls
     const video = container.querySelector("video");
     expect(video).not.toBeNull();
-    expect(video).toHaveAttribute("controls");
     expect(video?.getAttribute("src")).toBe("/user-clip.mp4");
+    expect(screen.getByRole("button", { name: "Play video" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mute video" })).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: "Seek demo.mp4" })).toBeInTheDocument();
 
     // Audio renders inline AudioPlayer
     const inlineAudio = container.querySelector('[data-variant="inline"]');

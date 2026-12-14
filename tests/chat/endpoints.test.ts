@@ -36,26 +36,65 @@ describe("chatEndpoints", () => {
   it.each([
     [
       undefined,
-      { chat: "/api/chat", sessions: "/api/chat/sessions", aiSettings: "/api/ai/settings" },
+      {
+        chat: "/api/chat",
+        sessions: "/api/chat/sessions",
+        aiSettings: "/api/ai/settings",
+        attachments: "/api/chat/attachments",
+      },
     ],
-    ["/api", { chat: "/api/chat", sessions: "/api/chat/sessions", aiSettings: "/api/ai/settings" }],
-    ["/api/", { chat: "/api/chat", sessions: "/api/chat/sessions", aiSettings: "/api/ai/settings" }],
+    [
+      "/api",
+      {
+        chat: "/api/chat",
+        sessions: "/api/chat/sessions",
+        aiSettings: "/api/ai/settings",
+        attachments: "/api/chat/attachments",
+      },
+    ],
+    [
+      "/api/",
+      {
+        chat: "/api/chat",
+        sessions: "/api/chat/sessions",
+        aiSettings: "/api/ai/settings",
+        attachments: "/api/chat/attachments",
+      },
+    ],
     [
       "/v1/pelen//",
       {
         chat: "/v1/pelen/chat",
         sessions: "/v1/pelen/chat/sessions",
         aiSettings: "/v1/pelen/ai/settings",
+        attachments: "/v1/pelen/chat/attachments",
       },
     ],
-    ["", { chat: "/chat", sessions: "/chat/sessions", aiSettings: "/ai/settings" }],
-    ["/", { chat: "/chat", sessions: "/chat/sessions", aiSettings: "/ai/settings" }],
+    [
+      "",
+      {
+        chat: "/chat",
+        sessions: "/chat/sessions",
+        aiSettings: "/ai/settings",
+        attachments: "/chat/attachments",
+      },
+    ],
+    [
+      "/",
+      {
+        chat: "/chat",
+        sessions: "/chat/sessions",
+        aiSettings: "/ai/settings",
+        attachments: "/chat/attachments",
+      },
+    ],
     [
       "https://api.example.com/api/",
       {
         chat: "https://api.example.com/api/chat",
         sessions: "https://api.example.com/api/chat/sessions",
         aiSettings: "https://api.example.com/api/ai/settings",
+        attachments: "https://api.example.com/api/chat/attachments",
       },
     ],
   ])("derives endpoints from apiBase %j", (apiBase, expected) => {
@@ -67,8 +106,13 @@ describe("chatEndpoints", () => {
     expect(() => chatEndpoints(apiBase)).toThrow(TypeError);
   });
 
-  it("still returns exactly the chat, sessions and aiSettings keys", () => {
-    expect(Object.keys(chatEndpoints("/api")).sort()).toEqual(["aiSettings", "chat", "sessions"]);
+  it("still returns exactly the chat, sessions, aiSettings and attachments keys", () => {
+    expect(Object.keys(chatEndpoints("/api")).sort()).toEqual([
+      "aiSettings",
+      "attachments",
+      "chat",
+      "sessions",
+    ]);
   });
 });
 

@@ -174,7 +174,7 @@ _Considered_: Output strategy, schema mode, capability ladder.
 
 ### Entry Point
 
-A public subpath export of the `@pelen/kit` package (`@pelen/kit`, `@pelen/kit/ai`, `@pelen/kit/ai/fs`, `@pelen/kit/themes`, `@pelen/kit/chat`, `@pelen/kit/chat/server`, `@pelen/kit/system`, `@pelen/kit/system/server`, `@pelen/kit/system/native`, `@pelen/kit/eval`, `@pelen/kit/eval/server`, `@pelen/kit/eval/fs`, `@pelen/kit/server`, `@pelen/kit/rpc`, `@pelen/kit/rpc/server`, `@pelen/kit/ui`, `@pelen/kit/skills`, `@pelen/kit/testing`), classified as `web` or `host` by the Entry Point Manifest.
+A public subpath export of the `@pelen/kit` package (`@pelen/kit`, `@pelen/kit/ai`, `@pelen/kit/ai/fs`, `@pelen/kit/themes`, `@pelen/kit/chat`, `@pelen/kit/chat/server`, `@pelen/kit/chat/fs`, `@pelen/kit/system`, `@pelen/kit/system/server`, `@pelen/kit/system/native`, `@pelen/kit/eval`, `@pelen/kit/eval/server`, `@pelen/kit/eval/fs`, `@pelen/kit/server`, `@pelen/kit/rpc`, `@pelen/kit/rpc/server`, `@pelen/kit/ui`, `@pelen/kit/skills`, `@pelen/kit/testing`), classified as `web` or `host` by the Entry Point Manifest.
 
 _Considered_: Module, subpackage.
 
@@ -202,7 +202,7 @@ A bundle of Web Entry Points built without host built-ins under the `workerd` or
 
 ### Host Entry Point
 
-A capability-named `host` Entry Point (`@pelen/kit/ai/fs`, `@pelen/kit/eval/fs`, `@pelen/kit/system/native`) that needs host built-ins and runs on Node, Bun and Deno, never on edge Runtimes.
+A capability-named `host` Entry Point (`@pelen/kit/ai/fs`, `@pelen/kit/chat/fs`, `@pelen/kit/eval/fs`, `@pelen/kit/system/native`) that needs host built-ins and runs on Node, Bun and Deno, never on edge Runtimes.
 
 _Considered_: Node entry point, platform adapter, native subpath.
 
@@ -296,6 +296,62 @@ The database-agnostic persistence seam (`ChatSessionStore`) for creating, loadin
 
 _Considered_: Chat repository, history store.
 
+### Chat Attachment
+
+An image, audio recording, or video supplied by a user as part of a chat message. A Chat Attachment is owned by a principal and may be referenced by multiple messages belonging to that principal.
+
+_Avoid_: Assistant media, Chat Event payload.
+
+_Considered_: Chat asset, uploaded media.
+
+### Chat Attachment Reference
+
+The identifier and display metadata (`ChatAttachmentRef`) for a Chat Attachment carried by a chat message, optionally including its canonical retrieval URL.
+
+_Avoid_: Attachment bytes, public URL, access token.
+
+_Considered_: Attachment descriptor, asset reference.
+
+### Chat Attachment Store
+
+The principal-scoped, storage-agnostic persistence seam (`ChatAttachmentStore`) for storing, inspecting, streaming, and deleting Chat Attachment metadata and bytes.
+
+_Avoid_: Chat Session Store, media cache.
+
+_Considered_: Asset store, upload repository.
+
+### Stored Chat Attachment
+
+The authoritative metadata (`StoredChatAttachment`) of a Chat Attachment held by a Chat Attachment Store, including its identifier, display name, media type, byte size, and creation time.
+
+_Avoid_: Chat Attachment Reference, uploaded file body.
+
+_Considered_: Attachment record, asset metadata.
+
+### Attachment Hydration
+
+The turn-time resolution of managed Chat Attachment References into multimodal `@pelen/kit/ai` content parts across effective Chat Session history.
+
+_Avoid_: URL expansion, transcript restoration.
+
+_Considered_: Attachment resolution, media materialization.
+
+### Attachment Hydration Budget
+
+The configured upper bound on attachment occurrence count and aggregate raw byte size allowed to hydrate into a single model turn.
+
+_Avoid_: Upload limit, token quota.
+
+_Considered_: Media input budget, attachment context limit.
+
+### File Attachment Store
+
+A Chat Attachment Store (`fileAttachmentStore`) that persists Chat Attachment metadata and bytes on a host filesystem, exported from the `@pelen/kit/chat/fs` Host Entry Point.
+
+_Avoid_: File Session Store, public uploads directory.
+
+_Considered_: Filesystem attachment store, disk attachment store.
+
 ### Router Stream Adapter
 
 The server-side seam (`RouterStreamAdapter`) through which the Tool Loop streams one model turn from a `@pelen/kit/ai` Router and receives the assembled text, reasoning, and tool calls.
@@ -319,6 +375,12 @@ _Considered_: Chat endpoint, chat controller.
 A Fetch-standard `(req: Request) => Promise<Response>` server function (`createChatSessionsHandler`) exposing principal-scoped session listing, loading, and deletion over either a Chat Session Store (`{ store }`) or a Chat Engine (`{ engine }`), whose deletes abort an active turn.
 
 _Considered_: Sessions endpoint, history handler, session REST controller.
+
+### Chat Attachments Handler
+
+A Fetch-standard `(req: Request) => Promise<Response>` server function (`createChatAttachmentsHandler` from `@pelen/kit/chat/server`) exposing principal-scoped binary Chat Attachment routes (`POST /chat/attachments` and `GET`, `HEAD`, `DELETE /chat/attachments/:id`) backed by a Chat Engine's Chat Attachment Store, enforcing `authorize`, container signature validation, hardened download headers, single byte-range reads, and the built-in Origin Guard on unsafe methods.
+
+_Considered_: Attachments endpoint, media upload handler, asset controller.
 
 ### Chat Transport
 

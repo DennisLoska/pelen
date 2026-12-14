@@ -96,8 +96,13 @@ describe("usageEndpoints", () => {
     expect(() => usageEndpoints("/api#hash")).toThrow(TypeError);
   });
 
-  it("keeps chatEndpoints limited to its original keys", () => {
-    expect(Object.keys(chatEndpoints("/api")).sort()).toEqual(["aiSettings", "chat", "sessions"]);
+  it("keeps usage out of chatEndpoints", () => {
+    expect(Object.keys(chatEndpoints("/api")).sort()).toEqual([
+      "aiSettings",
+      "attachments",
+      "chat",
+      "sessions",
+    ]);
   });
 });
 

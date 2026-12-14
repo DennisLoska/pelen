@@ -114,6 +114,16 @@ export interface ModelCapabilities {
   /** Whether the Model accepts file input. */
   files?: boolean;
   /**
+   * Whether the Model accepts audio input.
+   * @default undefined — omitted values are unspecified.
+   */
+  audioInput?: boolean;
+  /**
+   * Whether the Model accepts video input.
+   * @default undefined — omitted values are unspecified.
+   */
+  videoInput?: boolean;
+  /**
    * Whether the OpenAI Chat or Google Gemini Transport forwards `temperature`; when unset, OpenAI
    * drops it for reasoning Models (the GPT-6 and o-series families) and forwards it otherwise, while
    * Google Gemini forwards it unless explicitly set to `false`. The Anthropic Messages Transport

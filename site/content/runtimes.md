@@ -1,6 +1,6 @@
 # Runtimes
 
-`@pelen/kit` runs on Node 22.13+, Bun 1.2+ and Deno 2.1+. The Web-standard Core uses APIs such as `fetch`, Web Streams and `AbortSignal`. Three Host Entry Points add filesystem, OS and subprocess features. The Entry Point Manifest records each classification and the matrix below is checked against it.
+`@pelen/kit` runs on Node 22.13+, Bun 1.2+ and Deno 2.1+. The Web-standard Core uses APIs such as `fetch`, Web Streams and `AbortSignal`. Four Host Entry Points add filesystem, OS and subprocess features. The Entry Point Manifest records each classification and the matrix below is checked against it.
 
 ## Runtime matrix
 
@@ -12,6 +12,7 @@
 | `@pelen/kit/themes` | web | — | ✓ | ✓ | ✓ | ✓ |
 | `@pelen/kit/chat` | web | — | ✓ | ✓ | ✓ | ✓ |
 | `@pelen/kit/chat/server` | web | — | ✓ | ✓ | ✓ | ✓ |
+| `@pelen/kit/chat/fs` | host | `fs` | ✓ | ✓ | ✓ | — |
 | `@pelen/kit/system` | web | — | ✓ | ✓ | ✓ | ✓ |
 | `@pelen/kit/system/server` | web | — | ✓ | ✓ | ✓ | ✓ |
 | `@pelen/kit/system/native` | host | `os`, `fs`, `child_process` | ✓ | ✓ | ✓ | — |
@@ -204,9 +205,10 @@ A memory-backed store only shares sessions within a single process. Use a durabl
 
 ## Host features
 
-These three Host Entry Points run on Node, Bun, and Deno:
+These four Host Entry Points run on Node, Bun, and Deno:
 
 - `@pelen/kit/ai/fs`: `fileCooldownStore()`, `loadPromptFile()`, `loadPromptDir()`, and `openCodeAuthFile()` (pass it to `opencodeGo()` as `credentialSource: openCodeAuthFile()`).
+- `@pelen/kit/chat/fs`: `fileAttachmentStore({ directory })` (atomic `PELENAT1` container files with constant-time principal isolation; use `memoryAttachmentStore()` or a durable object-store adapter on edge Runtimes).
 - `@pelen/kit/eval/fs`: `fileEvalStore({ dir })`.
 - `@pelen/kit/system/native`: `createNativeSystemProbe()` and `createNativeSystemSampler()`.
 
@@ -224,7 +226,7 @@ const router = pelen()
 const handleSystem = createSystemHandler({ sampler: createNativeSystemSampler() });
 ```
 
-On Deno, Host Entry Points need the matching permissions, for example `--allow-read --allow-write --allow-env` for `fileCooldownStore()` and `--allow-read --allow-env=HOME,USERPROFILE` for the default `openCodeAuthFile()` path. The native sampler needs:
+On Deno, Host Entry Points need the matching permissions, for example `--allow-read --allow-write --allow-env` for `fileCooldownStore()`, `--allow-read --allow-write` (or `--allow-read` for read-only access) for `fileAttachmentStore({ directory })`, and `--allow-read --allow-env=HOME,USERPROFILE` for the default `openCodeAuthFile()` path. The native sampler needs:
 
 - `--allow-sys` always: without it, `sample()` rejects with `NotCapable` on `cpus`.
 - `--allow-run --allow-env` for metrics read from subprocesses: GPUs (`nvidia-smi`, `rocm-smi`) on every platform, and on macOS also memory, swap and disks (`sysctl`, `vm_stat`, `iostat`, `df`). Without them those probes are skipped: `gpus` and macOS `disks` are empty and macOS memory falls back to `node:os` figures.

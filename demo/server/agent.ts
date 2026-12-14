@@ -42,10 +42,21 @@ export const demoProposalTool = zodChatTool({
     ),
 });
 
+function base64DecodedByteLength(data: string): number {
+  if (data.length === 0) {
+    return 0;
+  }
+  const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+  return Math.max(0, Math.floor((data.length * 3) / 4) - padding);
+}
+
 /**
- * Scripts the proposal and example job turns locally.
+ * Scripts the proposal and example job turns locally, and in mock mode acknowledges hydrated
+ * Chat Attachments deterministically without invoking the mock provider.
  *
  * @param fallback - Adapter used for other prompts. Defaults to the router's stream adapter.
+ * @param mode - `"mock"` acknowledges hydrated attachment parts locally; `"live"` forwards all
+ * non-card turns unchanged to `fallback`.
  * @returns A stream adapter that runs the demo tool calls deterministically.
  * @throws The signal's abort reason if a model round starts after the signal was aborted.
  * @example
@@ -66,6 +77,7 @@ export const demoProposalTool = zodChatTool({
  */
 export function createDemoCardStreamAdapter(
   fallback: RouterStreamAdapter = defaultRouterStreamAdapter,
+  mode: "mock" | "live" = "live",
 ): RouterStreamAdapter {
   return async (options) => {
     options.signal.throwIfAborted();
@@ -74,23 +86,44 @@ export function createDemoCardStreamAdapter(
       userIndex -= 1;
     }
     const user = options.messages[userIndex];
-    if (user?.content !== DEMO_PROPOSAL_PROMPT && user?.content !== DEMO_START_PROMPT) {
-      return fallback(options);
+    if (user?.content === DEMO_PROPOSAL_PROMPT || user?.content === DEMO_START_PROMPT) {
+      const proposal = user.content === DEMO_PROPOSAL_PROMPT;
+      const name = proposal ? demoProposalTool.name : demoJobTool.name;
+      const id = `${user.id}-${name}`;
+      const hasResult = options.messages.slice(userIndex + 1).some(
+        message => message.role === "tool" && message.toolCallId === id,
+      );
+      if (!hasResult) {
+        return { text: "", reasoning: "", toolCalls: [{ id, name, args: {} }], finish: "tool_calls" };
+      }
+
+      const text = proposal ? "The proposal is ready." : "The example job finished.";
+      options.onText(text);
+      return { text, reasoning: "", toolCalls: [], finish: "stop" };
     }
 
-    const proposal = user.content === DEMO_PROPOSAL_PROMPT;
-    const name = proposal ? demoProposalTool.name : demoJobTool.name;
-    const id = `${user.id}-${name}`;
-    const hasResult = options.messages.slice(userIndex + 1).some(
-      message => message.role === "tool" && message.toolCallId === id,
-    );
-    if (!hasResult) {
-      return { text: "", reasoning: "", toolCalls: [{ id, name, args: {} }], finish: "tool_calls" };
+    if (mode === "mock" && user !== undefined && options.attachmentParts !== undefined) {
+      const hydrated = (user.attachments ?? []).flatMap((attachment) => {
+        const part = options.attachmentParts?.get(attachment.id);
+        return part !== undefined ? [{ attachment, part }] : [];
+      });
+      if (hydrated.length > 0) {
+        const lines = hydrated.map(({ attachment, part }) => {
+          const mediaType = part.type === "text"
+            ? attachment.mimeType
+            : (part.mediaType ?? attachment.mimeType);
+          const bytes = part.type !== "text" && part.source.type === "base64"
+            ? base64DecodedByteLength(part.source.data)
+            : attachment.size;
+          return `- ${part.type} (${mediaType}, ${bytes} bytes)`;
+        });
+        const text = `Mock mode hydrated ${hydrated.length} ${hydrated.length === 1 ? "attachment" : "attachments"}:\n${lines.join("\n")}`;
+        options.onText(text);
+        return { text, reasoning: "", toolCalls: [], finish: "stop" };
+      }
     }
 
-    const text = proposal ? "The proposal is ready." : "The example job finished.";
-    options.onText(text);
-    return { text, reasoning: "", toolCalls: [], finish: "stop" };
+    return fallback(options);
   };
 }
 

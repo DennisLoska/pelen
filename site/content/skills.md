@@ -6,7 +6,7 @@
 
 | Skill | Teaches |
 | --- | --- |
-| `pelen` | All 18 Entry Points, [runtime compatibility](/runtimes), installation, optional peers, Tailwind v4 setup, and full-stack composition rules. |
+| `pelen` | All 19 Entry Points, [runtime compatibility](/runtimes), installation, optional peers, Tailwind v4 setup, and full-stack composition rules. |
 | `pelen-themes` | Palettes, Semantic and Chart Tokens, the Tailwind v4 bridge, and the pre-paint script. |
 | `pelen-ai` | The router builder, Env Sources, Credential Sources, provider ladders, cooldown stores, and structured output. |
 | `pelen-chat` | Chat Protocol v1, `createChatHandler`, `ChatSessionStore`, `createAiSettingsHandler`, and transports. |

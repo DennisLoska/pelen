@@ -2,8 +2,8 @@
 // Imports only web Entry Points and uses Web APIs only (no `node:*`, no
 // `process`, no `Buffer`). The canned OpenAI fetch never touches the network
 // and only accepts the fake `CANARY_KEY`.
-import { createRouter, memoryCooldownStore, openai, readEnv } from "@pelen/kit/ai";
-import { createChatHandler, memorySessionStore } from "@pelen/kit/chat/server";
+import { createRouter, custom, memoryCooldownStore, openai, readEnv } from "@pelen/kit/ai";
+import { createChatEngine, createChatHandler, memoryAttachmentStore, memorySessionStore } from "@pelen/kit/chat/server";
 import { createEvalEngine, createEvalHandler, memoryEvalStore } from "@pelen/kit/eval/server";
 import { createPelenServer, evalFeature } from "@pelen/kit/server";
 import { createSystemHandler, createSystemSampler } from "@pelen/kit/system/server";
@@ -102,6 +102,84 @@ export async function runRuntimeSmoke({ label, env = { OPENAI_API_KEY: CANARY_KE
     label,
   );
   checks.push("chat SSE");
+
+  const attStore = memoryAttachmentStore();
+  const pngBytes = new Uint8Array([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+    0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89,
+  ]);
+  const storedAtt = await attStore.put("smoke-user", {
+    name: "pixel.png",
+    mimeType: "image/png",
+    bytes: pngBytes,
+  });
+  let hydratedImageCount = 0;
+  const attRouter = createRouter({
+    providers: [
+      custom({
+        id: "att-smoke",
+        defaultModel: "mock",
+        transport: {
+          async complete({ route }) {
+            return { route, text: SMOKE_TEXT, toolCalls: [], finishReason: "stop" };
+          },
+          async *stream({ route, request }) {
+            for (const msg of request.messages) {
+              if (Array.isArray(msg.content)) {
+                for (const part of msg.content) {
+                  if (
+                    part.type === "image" &&
+                    part.mediaType === "image/png" &&
+                    part.source.type === "base64" &&
+                    part.source.data.length > 0
+                  ) {
+                    hydratedImageCount += 1;
+                  }
+                }
+              }
+            }
+            yield { type: "start", route };
+            yield { type: "text-delta", text: SMOKE_TEXT };
+            yield { type: "finish", route, reason: "stop" };
+          },
+        },
+      }),
+    ],
+    cooldowns: memoryCooldownStore(),
+  });
+  const attEngine = createChatEngine({
+    router: attRouter,
+    store: memorySessionStore({ principal: (ctx) => ctx }),
+    attachments: { principal: (ctx) => ctx, store: attStore },
+  });
+  const attEvents = [];
+  for await (const event of attEngine.streamTurn("smoke-user", {
+    message: {
+      content: "Describe this pixel.",
+      attachments: [
+        {
+          id: storedAtt.id,
+          name: storedAtt.name,
+          mimeType: storedAtt.mimeType,
+          size: storedAtt.size,
+          url: `/api/chat/attachments/${storedAtt.id}`,
+        },
+      ],
+    },
+  })) {
+    attEvents.push(event);
+  }
+  if (
+    hydratedImageCount !== 1 ||
+    !attEvents.some((event) => event.type === "delta" && event.text === SMOKE_TEXT) ||
+    !attEvents.some((event) => event.type === "done")
+  ) {
+    throw new Error(`${label}: attachment hydration smoke failed (hydrated=${hydratedImageCount})`);
+  }
+  checks.push("chat attachments");
 
   // {"name":""} = 11 bytes + 26 × "é" (52) + "a" (1) = 64 bytes exactly.
   const engine = createEvalEngine({ store: memoryEvalStore() });

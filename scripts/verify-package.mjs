@@ -40,6 +40,10 @@ const REQUIRED_FILES = [
   "dist/chat/index.d.ts",
   "dist/chat/server/index.js",
   "dist/chat/server/index.d.ts",
+  "dist/chat/fs/index.js",
+  "dist/chat/fs/index.d.ts",
+  "dist/chat/fs/index.js.map",
+  "dist/chat/fs/index.d.ts.map",
   "dist/system/index.js",
   "dist/system/index.d.ts",
   "dist/system/index.js.map",
@@ -548,6 +552,9 @@ function runConsumerScript(consumerDir, packageName, binRelPath, args) {
 }
 
 const SERVER_SMOKE_SOURCE = `import { readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { z } from "zod";
 import {
   pelen,
@@ -572,13 +579,16 @@ import {
 } from "@pelen/kit/chat";
 import {
   createAiSettingsService,
+  createChatAttachmentsHandler,
   createChatEngine,
   createChatHandler,
   createChatSessionsHandler,
   createSSEResponse,
+  memoryAttachmentStore,
   memorySessionStore,
   toChatError,
 } from "@pelen/kit/chat/server";
+import { fileAttachmentStore } from "@pelen/kit/chat/fs";
 import { formatBytesPerSec, formatGib } from "@pelen/kit/system";
 import {
   createSystemHandler,
@@ -763,6 +773,73 @@ if (
 }
 if (toChatError(new Error("secret")).code !== "internal") {
   throw new Error("Installed package @pelen/kit/chat/server error map smoke failed");
+}
+
+const attDir = await mkdtemp(join(tmpdir(), "pelen-chat-fs-smoke-"));
+try {
+  const fileAttStore = fileAttachmentStore({ directory: attDir });
+  const pngBytes = new Uint8Array([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+    0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89,
+  ]);
+  const storedAtt = await fileAttStore.put("smoke-user", {
+    name: "pixel.png",
+    mimeType: "image/png",
+    bytes: pngBytes,
+  });
+  const attStat = await fileAttStore.stat("smoke-user", storedAtt.id);
+  const foreignStat = await fileAttStore.stat("other-user", storedAtt.id);
+  if (
+    !attStat ||
+    attStat.name !== "pixel.png" ||
+    attStat.mimeType !== "image/png" ||
+    attStat.size !== pngBytes.byteLength ||
+    foreignStat !== null
+  ) {
+    throw new Error("Installed package @pelen/kit/chat/fs stat smoke failed");
+  }
+  const attStream = await fileAttStore.read("smoke-user", storedAtt.id);
+  if (!attStream) {
+    throw new Error("Installed package @pelen/kit/chat/fs read smoke failed");
+  }
+  const readBytes = new Uint8Array(await new Response(attStream).arrayBuffer());
+  if (
+    readBytes.byteLength !== pngBytes.byteLength ||
+    readBytes.some((byte, index) => byte !== pngBytes[index])
+  ) {
+    throw new Error("Installed package @pelen/kit/chat/fs read bytes mismatch");
+  }
+  const attEngine = createChatEngine({
+    router,
+    store: memorySessionStore({ principal: (ctx) => ctx }),
+    attachments: { principal: (ctx) => ctx, store: memoryAttachmentStore() },
+  });
+  const attHandler = createChatAttachmentsHandler({
+    engine: attEngine,
+    authorize: () => "smoke-user",
+  });
+  const uploadRes = await attHandler(
+    new Request("http://localhost/api/chat/attachments", {
+      method: "POST",
+      headers: {
+        "content-type": "image/png",
+        "x-pelen-filename": "pixel.png",
+      },
+      body: pngBytes,
+    }),
+  );
+  if (uploadRes.status !== 201) {
+    throw new Error(\`Installed package createChatAttachmentsHandler upload failed: \${uploadRes.status}\`);
+  }
+  const deletedAtt = await fileAttStore.delete("smoke-user", storedAtt.id);
+  if (!deletedAtt || (await fileAttStore.stat("smoke-user", storedAtt.id)) !== null) {
+    throw new Error("Installed package @pelen/kit/chat/fs delete smoke failed");
+  }
+} finally {
+  await rm(attDir, { recursive: true, force: true });
 }
 
 if (!formatGib(1024 ** 3).includes("1.0") || !formatBytesPerSec(1024 ** 2).includes("MB/s")) {
@@ -1049,9 +1126,13 @@ import type { CredentialSource, Router as AiRouter } from "@pelen/kit/ai";
 import { fileCooldownStore, openCodeAuthFile } from "@pelen/kit/ai/fs";
 import type { FileCooldownStoreOptions } from "@pelen/kit/ai/fs";
 import {
+  ALLOWED_ATTACHMENT_MIME_TYPES,
   CHAT_PROTOCOL_HEADER,
   CHAT_PROTOCOL_VERSION,
+  ChatAttachmentUploadError,
+  DEFAULT_ATTACHMENT_ACCEPT,
   createSSEParser,
+  deleteChatAttachment,
   encodeSSE,
   initialChatState,
   isChatEvent,
@@ -1064,34 +1145,48 @@ import {
   sseTransport,
   streamChat,
   tokenizeCode,
+  uploadChatAttachment,
 } from "@pelen/kit/chat";
 import type {
   AiSettingsSnapshot,
+  ChatAttachmentRef,
   ChatEvent,
   ChatRequest,
   ChatState,
   ChatTransport,
+  DeleteChatAttachmentOptions,
   MediaPart,
   SSEMessage,
   UiMessage,
+  UploadChatAttachmentOptions,
 } from "@pelen/kit/chat";
 import {
+  ChatAttachmentCapacityError,
   createAiSettingsHandler,
   createAiSettingsService,
+  createChatAttachmentsHandler,
   createChatEngine,
   createChatHandler,
   createChatSessionsHandler,
   createHonoChatRoute,
   createSSEResponse,
+  memoryAttachmentStore,
   memorySessionStore,
 } from "@pelen/kit/chat/server";
 import type {
   AiSettingsService,
+  ChatAttachmentLimits,
+  ChatAttachmentOptions,
+  ChatAttachmentStore,
+  ChatAttachmentsHandler,
   ChatEngine,
   ChatSessionStore,
   ChatTool,
   SafeChatError,
+  StoredChatAttachment,
 } from "@pelen/kit/chat/server";
+import { fileAttachmentStore } from "@pelen/kit/chat/fs";
+import type { FileAttachmentStoreOptions } from "@pelen/kit/chat/fs";
 import { formatBytesPerSec, formatGib, createTelemetryHistory } from "@pelen/kit/system";
 import type { SystemSnapshot } from "@pelen/kit/system";
 import {
@@ -1260,6 +1355,15 @@ async function checkTypes(): Promise<void> {
 void checkTypes;
 
 const chatStore: ChatSessionStore<string> = memorySessionStore<string>({ principal: (user) => user });
+const attLimits: ChatAttachmentLimits = { maxFileBytes: 1_048_576, allowedMimeTypes: ["image/png"] };
+const memAttStore: ChatAttachmentStore = memoryAttachmentStore({ maxBytes: 4_194_304, maxEntries: 16 });
+const fileAttOpts: FileAttachmentStoreOptions = { directory: "/tmp/pelen-chat-fs-typecheck" };
+const fileAttStore: ChatAttachmentStore = fileAttachmentStore(fileAttOpts);
+const attOpts: ChatAttachmentOptions<string> = {
+  principal: (user) => user,
+  store: memAttStore,
+  limits: attLimits,
+};
 const chatTool: ChatTool<string> = {
   name: "echo",
   description: "Echo input",
@@ -1269,8 +1373,31 @@ const chatTool: ChatTool<string> = {
 const chatEngine: ChatEngine<string> = createChatEngine({
   router,
   store: chatStore,
+  attachments: attOpts,
   tools: [chatTool],
 });
+const chatAttachmentsHandler: ChatAttachmentsHandler = createChatAttachmentsHandler({
+  engine: chatEngine,
+  authorize: () => "user",
+});
+const attCapErr = new ChatAttachmentCapacityError("full");
+const attUploadErr = new ChatAttachmentUploadError("failed", 415, "unsupported_media_type", false);
+const attUploadOpts: UploadChatAttachmentOptions = { apiBase: "/api" };
+const attDeleteOpts: DeleteChatAttachmentOptions = { apiBase: "/api" };
+const attRefCheck: ChatAttachmentRef | null = null;
+const storedAttCheck: StoredChatAttachment | null = null;
+void fileAttStore;
+void chatAttachmentsHandler;
+void attCapErr;
+void attUploadErr;
+void attUploadOpts;
+void attDeleteOpts;
+void attRefCheck;
+void storedAttCheck;
+void ALLOWED_ATTACHMENT_MIME_TYPES;
+void DEFAULT_ATTACHMENT_ACCEPT;
+void uploadChatAttachment;
+void deleteChatAttachment;
 const chatSessionsHandler: (req: Request) => Promise<Response> = createChatSessionsHandler({
   store: chatStore,
   authorize: () => "user",

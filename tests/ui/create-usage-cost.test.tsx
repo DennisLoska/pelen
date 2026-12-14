@@ -387,7 +387,7 @@ describe("createUsageCost target precedence", () => {
     dispose();
   });
 
-  it("adds usage to pelenEndpoints while chatEndpoints keeps exactly three keys", () => {
+  it("adds usage to pelenEndpoints while chatEndpoints keeps its four chat keys without usage", () => {
     expect(pelenEndpoints("/api").usage).toBe("/api/ai/usage");
     expect(pelenEndpoints("/v1/").usage).toBe("/v1/ai/usage");
 
@@ -395,7 +395,9 @@ describe("createUsageCost target precedence", () => {
       chat: "/api/chat",
       sessions: "/api/chat/sessions",
       aiSettings: "/api/ai/settings",
+      attachments: "/api/chat/attachments",
     });
-    expect(Object.keys(chatEndpoints("/api"))).toHaveLength(3);
+    expect("usage" in chatEndpoints("/api")).toBe(false);
+    expect(Object.keys(chatEndpoints("/api"))).toHaveLength(4);
   });
 });

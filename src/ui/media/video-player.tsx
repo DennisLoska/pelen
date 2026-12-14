@@ -46,6 +46,8 @@ export interface VideoPlayerProps {
   loop?: boolean;
   /** When set, renders a safe download link with this filename. */
   downloadName?: string;
+  /** Called when the underlying `<video>` element fires a native `error` event. */
+  onError?: () => void;
   /** Additional classes merged onto the root container. */
   class?: string;
 }
@@ -304,6 +306,10 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                 syncVideoProps(e.currentTarget);
               }}
               onDurationChange={(e) => syncDuration(e.currentTarget)}
+              onError={() => {
+                setPlaying(false);
+                props.onError?.();
+              }}
               class="block max-h-96 w-full object-contain"
             />
           </div>

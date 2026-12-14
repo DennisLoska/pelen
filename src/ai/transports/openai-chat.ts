@@ -152,6 +152,12 @@ function toTextParts(parts: readonly ContentPart[], route: Route): ChatCompletio
   return textParts;
 }
 
+function normalizeMediaType(mediaType: string): string {
+  const semi = mediaType.indexOf(";");
+  const base = semi === -1 ? mediaType : mediaType.slice(0, semi);
+  return base.trim().toLowerCase();
+}
+
 function toUserContentPart(part: ContentPart, route: Route): ChatCompletionContentPart {
   switch (part.type) {
     case "text":
@@ -169,7 +175,22 @@ function toUserContentPart(part: ContentPart, route: Route): ChatCompletionConte
     }
 
     case "file": {
-      if (part.source.type === "url") {
+      if (part.source.type !== "base64") {
+        throw markNonResponseFormatCapabilityError(
+          new PelenError("unsupported_capability", { route }),
+        );
+      }
+      const mediaType = normalizeMediaType(part.mediaType);
+      if (mediaType === "audio/wav" || mediaType === "audio/mpeg") {
+        return {
+          type: "input_audio",
+          input_audio: {
+            data: part.source.data,
+            format: mediaType === "audio/wav" ? "wav" : "mp3",
+          },
+        };
+      }
+      if (mediaType.startsWith("audio/") || mediaType.startsWith("video/")) {
         throw markNonResponseFormatCapabilityError(
           new PelenError("unsupported_capability", { route }),
         );

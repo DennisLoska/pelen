@@ -35,12 +35,12 @@ describe("demo page accessibility & regression guards", () => {
     expect(source).toContain('status !== "streaming"');
   });
 
-  it("binds pending attachments exclusively via createPelenChat onSession in chat-context.tsx", () => {
+  it("delegates managed attachments to createPelenChat instead of local blob bookkeeping in chat-context.tsx", () => {
     const source = readFileSync(join(demoRoot, "client", "chat-context.tsx"), "utf8");
-    expect(source).toMatch(/createPelenChat\(\{[\s\S]*onSession:/);
-    expect(source).toContain("files.revokePending()");
-    // Must not bind session inside createEffect or after await controller.send
-    expect(source).not.toMatch(/createEffect\([\s\S]*files\.bindSession/);
-    expect(source).not.toMatch(/await controller\.send[\s\S]*files\.bindSession/);
+    expect(source).toMatch(/createPelenChat\(\{[\s\S]*?uploads:\s*true/);
+    expect(source).toContain("voiceAttachmentFile");
+    expect(source).not.toContain("bindSession");
+    expect(source).not.toContain("revokeSession");
+    expect(source).not.toContain("revokePending");
   });
 });

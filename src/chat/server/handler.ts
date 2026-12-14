@@ -9,6 +9,7 @@ import {
   type ChatRequest,
 } from "../protocol.js";
 import type { ChatToolLike } from "./agent-adapter.js";
+import type { ChatAttachmentOptions } from "./attachments.js";
 import {
   chatEngineControls,
   ChatEngineError,
@@ -122,6 +123,12 @@ interface CreateChatHandlerRouterOptions<Ctx = undefined> {
   usageAttribution?:
     | UsageAttribution
     | ((ctx: Ctx, info: { sessionId: string }) => MaybePromise<UsageAttribution | undefined>);
+  /**
+   * Enables managed Chat Attachments and turn-time Attachment Hydration on the handler's Chat
+   * Engine.
+   * @default undefined — attachments remain legacy text summaries without store hydration.
+   */
+  attachments?: ChatAttachmentOptions<Ctx>;
   /**
    * Request body and message size limits.
    * @default undefined — bodies are capped at 1_000_000 bytes and messages at 32_000 characters.
@@ -249,14 +256,17 @@ function isAttachment(v: unknown): v is ChatAttachmentRef {
     typeof v.name === "string" &&
     typeof v.mimeType === "string" &&
     typeof v.size === "number" &&
-    Number.isFinite(v.size) &&
+    Number.isSafeInteger(v.size) &&
     v.size >= 0 &&
     (v.url === undefined ||
       (typeof v.url === "string" && safeAttachmentUrl(v.url, v.mimeType) !== null))
   );
 }
 
-function parseChatRequest(v: unknown): ChatRequest | null {
+function parseChatRequest(
+  v: unknown,
+  preserveExactAttachmentUrl: boolean,
+): ChatRequest | null {
   if (!isRecord(v) || !isRecord(v.message) || typeof v.message.content !== "string") {
     return null;
   }
@@ -279,14 +289,18 @@ function parseChatRequest(v: unknown): ChatRequest | null {
       ...(attachments !== undefined
         ? {
             attachments: (attachments as ChatAttachmentRef[]).map((a) => {
-              const safeUrl =
-                a.url !== undefined ? safeAttachmentUrl(a.url, a.mimeType) : null;
+              const url =
+                a.url === undefined
+                  ? null
+                  : preserveExactAttachmentUrl
+                    ? a.url
+                    : safeAttachmentUrl(a.url, a.mimeType);
               return {
                 id: a.id,
                 name: a.name,
                 mimeType: a.mimeType,
                 size: a.size,
-                ...(safeUrl !== null ? { url: safeUrl } : {}),
+                ...(url !== null ? { url } : {}),
               };
             }),
           }
@@ -370,6 +384,7 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
           ...(opts.usageAttribution !== undefined
             ? { usageAttribution: opts.usageAttribution }
             : {}),
+          ...(opts.attachments !== undefined ? { attachments: opts.attachments } : {}),
           ...(opts.limits?.maxMessageChars !== undefined
             ? { maxMessageChars: opts.limits.maxMessageChars }
             : {}),
@@ -436,7 +451,7 @@ export function createChatHandler<Ctx = undefined>(opts: CreateChatHandlerOption
     } catch {
       return badRequest(400, HTTP_MESSAGES.invalidJson);
     }
-    const chatRequest = parseChatRequest(json);
+    const chatRequest = parseChatRequest(json, controls.attachments !== undefined);
     if (chatRequest === null) {
       return badRequest(400, HTTP_MESSAGES.invalidRequest);
     }

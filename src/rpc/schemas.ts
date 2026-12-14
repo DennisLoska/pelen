@@ -222,7 +222,7 @@ export const ChatAttachmentRefSchema = z
     id: boundedId,
     name: z.string().min(1).max(MAX_SHORT_TEXT_LEN),
     mimeType: z.string().min(1).max(MAX_ID_LEN),
-    size: z.number().finite().nonnegative(),
+    size: z.number().finite().int().nonnegative(),
     url: z.string().min(1).max(MAX_ATTACHMENT_DATA_IMAGE_URL_LEN).optional(),
   })
   .superRefine((attachment, ctx) => {

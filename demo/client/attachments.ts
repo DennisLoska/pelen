@@ -1,157 +1,31 @@
-import type { ChatAttachmentRef } from "@pelen/kit/chat";
-import type { ComposerAttachment } from "@pelen/kit/ui";
-import { createSignal, onCleanup } from "solid-js";
+const SUPPORTED_AUDIO_EXTENSIONS = new Map<string, string>([
+  ["audio/webm", "webm"],
+  ["audio/ogg", "ogg"],
+  ["audio/wav", "wav"],
+  ["audio/mpeg", "mp3"],
+]);
 
-function collectBlobUrls(items: readonly ComposerAttachment[]): string[] {
-  const urls = new Set<string>();
-  for (const item of items) {
-    if (item.previewUrl?.startsWith("blob:")) {
-      urls.add(item.previewUrl);
-    }
-    if (item.url?.startsWith("blob:")) {
-      urls.add(item.url);
-    }
+/**
+ * Converts a recorded voice `Blob` into a `File` for managed chat uploads.
+ *
+ * Normalizes MIME parameters (for example `"audio/webm;codecs=opus"` -> `"audio/webm"`) for
+ * supported audio formats and derives a matching filename extension. Unsupported MIME strings
+ * are preserved on the returned `File` so the managed upload controller surfaces client
+ * validation errors cleanly.
+ */
+export function voiceAttachmentFile(blob: Blob, now: number = Date.now()): File {
+  const rawType = blob.type.trim();
+  if (rawType.length === 0) {
+    return new File([blob], `voice-note-${now}.webm`, { type: "audio/webm" });
   }
-  return [...urls];
-}
 
-function revokeUrl(url: string): void {
-  if (url.startsWith("blob:")) {
-    URL.revokeObjectURL(url);
+  const semi = rawType.indexOf(";");
+  const baseType = (semi === -1 ? rawType : rawType.slice(0, semi)).trim().toLowerCase();
+  const ext = SUPPORTED_AUDIO_EXTENSIONS.get(baseType);
+  if (ext !== undefined) {
+    return new File([blob], `voice-note-${now}.${ext}`, { type: baseType });
   }
-}
 
-export function createAttachments() {
-  const [attachments, setAttachments] = createSignal<ComposerAttachment[]>([]);
-  const sessionBlobUrls = new Map<string, Set<string>>();
-  const pendingBlobUrls = new Set<string>();
-
-  const revokeAttachment = (attachment: ComposerAttachment): void => {
-    for (const url of collectBlobUrls([attachment])) {
-      revokeUrl(url);
-    }
-  };
-
-  const add = (files: File[]): void => {
-    const next = files.map((file): ComposerAttachment => {
-      const mimeType = file.type || "application/octet-stream";
-      const isImage = mimeType.startsWith("image/");
-      const isPlayableMedia = isImage || mimeType.startsWith("audio/") || mimeType.startsWith("video/");
-      const objectUrl = isPlayableMedia ? URL.createObjectURL(file) : undefined;
-      return {
-        id: crypto.randomUUID(),
-        name: file.name,
-        size: file.size,
-        mimeType,
-        status: "ready",
-        ...(isImage && objectUrl !== undefined ? { previewUrl: objectUrl } : {}),
-        ...(objectUrl !== undefined ? { url: objectUrl } : {}),
-      };
-    });
-    setAttachments(previous => [...previous, ...next]);
-  };
-
-  const remove = (id: string): void => {
-    const attachment = attachments().find(item => item.id === id);
-    if (attachment) {
-      revokeAttachment(attachment);
-    }
-    setAttachments(previous => previous.filter(item => item.id !== id));
-  };
-
-  const clear = (): void => {
-    attachments().forEach(revokeAttachment);
-    setAttachments([]);
-  };
-
-  const toRefs = (): ChatAttachmentRef[] =>
-    attachments().map(({ id, name, size, mimeType, url, previewUrl }) => {
-      const mediaUrl = url ?? previewUrl;
-      return {
-        id,
-        name,
-        size,
-        mimeType,
-        ...(mediaUrl !== undefined ? { url: mediaUrl } : {}),
-      };
-    });
-
-  const bindSession = (sessionId: string, urls?: readonly string[]): void => {
-    const targetUrls = urls ?? [...pendingBlobUrls];
-    if (targetUrls.length === 0) {
-      return;
-    }
-    let bucket = sessionBlobUrls.get(sessionId);
-    if (!bucket) {
-      bucket = new Set<string>();
-      sessionBlobUrls.set(sessionId, bucket);
-    }
-    for (const url of targetUrls) {
-      if (url.startsWith("blob:")) {
-        bucket.add(url);
-        pendingBlobUrls.delete(url);
-      }
-    }
-  };
-
-  const detach = (): string[] => {
-    const urls = collectBlobUrls(attachments());
-    for (const url of urls) {
-      pendingBlobUrls.add(url);
-    }
-    setAttachments([]);
-    return urls;
-  };
-
-  const commit = (sessionId?: string): string[] => {
-    const urls = detach();
-    if (sessionId) {
-      bindSession(sessionId, urls);
-    }
-    return urls;
-  };
-
-  const revokePending = (): void => {
-    for (const url of pendingBlobUrls) {
-      revokeUrl(url);
-    }
-    pendingBlobUrls.clear();
-  };
-
-  const revokeSession = (sessionId: string): void => {
-    const bucket = sessionBlobUrls.get(sessionId);
-    if (!bucket) {
-      return;
-    }
-    for (const url of bucket) {
-      revokeUrl(url);
-    }
-    sessionBlobUrls.delete(sessionId);
-  };
-
-  const disposeAll = (): void => {
-    clear();
-    revokePending();
-    for (const bucket of sessionBlobUrls.values()) {
-      for (const url of bucket) {
-        revokeUrl(url);
-      }
-    }
-    sessionBlobUrls.clear();
-  };
-
-  onCleanup(disposeAll);
-
-  return {
-    attachments,
-    add,
-    remove,
-    toRefs,
-    clear,
-    detach,
-    commit,
-    bindSession,
-    revokePending,
-    revokeSession,
-  };
+  const fallbackExt = baseType === "audio/mp4" ? "m4a" : "audio";
+  return new File([blob], `voice-note-${now}.${fallbackExt}`, { type: rawType });
 }
