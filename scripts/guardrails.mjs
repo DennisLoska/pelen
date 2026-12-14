@@ -268,7 +268,10 @@ const blank = (text) => text.replace(/[^\r\n]/g, " ");
 const LEX_COMMENT = /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/y;
 const LEX_STRING = /"(?:\\[\s\S]|[^"\\\n])*"?|'(?:\\[\s\S]|[^'\\\n])*'?/y;
 const LEX_REGEX = /\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\/[\w$]*/y;
+const LEX_NUMBER =
+  /(?:0[xX][\da-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*(?:\.\d[\d_]*|\.(?!\d))?(?:[eE][+-]?\d[\d_]*)?|\.\d[\d_]*(?:[eE][+-]?\d[\d_]*)?)n?/y;
 const LEX_WORD = /[\w$]+/y;
+const LEX_OP = /\.\.\.|\+\+|--/y;
 const REGEX_PREFIX_WORD = /^(?:return|typeof|instanceof|in|of|new|delete|void|throw|case|do|else|yield|await)$/;
 const CONTROL_PAREN_WORD = /^(?:if|while|for|with)$/;
 const ENTRY_SKIP = /(?:\s|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$))+/y;
@@ -292,6 +295,7 @@ function lexJs(source, start = 0, nested = false) {
   let regexAllowed = true;
   let prevCode = "";
   let controlParen = false;
+  let sawNewline = false;
   const parenRegex = [];
   const match = (pattern) => {
     pattern.lastIndex = index;
@@ -300,6 +304,7 @@ function lexJs(source, start = 0, nested = false) {
   while (index < source.length) {
     let kind = "code";
     let text;
+    let num;
     let word;
     if ((text = match(LEX_COMMENT))) {
       kind = "comment";
@@ -308,29 +313,53 @@ function lexJs(source, start = 0, nested = false) {
     } else if (source[index] === "\x60") {
       kind = "literal";
       text = source.slice(index, templateEnd(source, index));
+    } else if ((num = match(LEX_NUMBER))) {
+      text = num;
+    } else if ((word = match(LEX_WORD))) {
+      text = word;
     } else {
-      word = match(LEX_WORD);
-      text = word ?? source[index];
+      text = match(LEX_OP) ?? source[index];
     }
     tokens.push({ kind, text });
     index += text.length;
     // A slash after a value divides. Anywhere else (including after `if (...)`) it opens a regex literal.
-    if (kind === "literal") {
+    if (kind === "comment") {
+      if (/[\r\n]/.test(text)) sawNewline = true;
+    } else if (kind === "literal") {
       regexAllowed = false;
       controlParen = false;
       prevCode = "literal";
+      sawNewline = false;
+    } else if (num) {
+      regexAllowed = false;
+      controlParen = false;
+      prevCode = "number";
+      sawNewline = false;
     } else if (word) {
-      regexAllowed = REGEX_PREFIX_WORD.test(word);
+      regexAllowed = prevCode !== "." && REGEX_PREFIX_WORD.test(word);
       controlParen =
         (prevCode !== "." && CONTROL_PAREN_WORD.test(word)) || (controlParen && word === "await");
       prevCode = word;
-    } else if (kind === "code" && /\S/.test(text)) {
+      sawNewline = false;
+    } else if (/\S/.test(text)) {
       if (text === "(") parenRegex.push(controlParen);
       controlParen = false;
-      regexAllowed = text === ")" ? (parenRegex.pop() ?? false) : text !== "]";
+      if (text === ")") {
+        regexAllowed = parenRegex.pop() ?? false;
+      } else if (text === "]") {
+        regexAllowed = false;
+      } else if (text === "++" || text === "--" || text === "!") {
+        // Postfix `++`/`--` and TypeScript non-null `!` stay in value position on the same line.
+        regexAllowed = regexAllowed || sawNewline;
+      } else {
+        regexAllowed = true;
+      }
       prevCode = text;
+      sawNewline = false;
       if (text === "{") depth++;
       if (text === "}" && depth-- === 0 && nested) break;
+    } else if (/[\r\n]/.test(text)) {
+      sawNewline = true;
     }
   }
   return { tokens, end: index };
@@ -346,6 +375,55 @@ function lexedViews(source) {
   }
   return { code, shape };
 }
+
+// Non-regex structural shape: blanks comments, strings and template text (preserving `${...}`).
+function scanRawShape(source, start = 0, nested = false) {
+  let shape = "";
+  let index = start;
+  let depth = 0;
+  const match = (pattern) => {
+    pattern.lastIndex = index;
+    return pattern.exec(source)?.[0];
+  };
+  while (index < source.length) {
+    let text;
+    if ((text = match(LEX_COMMENT)) || (text = match(LEX_STRING))) {
+      shape += blank(text);
+      index += text.length;
+    } else if (source[index] === "\x60") {
+      shape += " ";
+      index++;
+      while (index < source.length) {
+        const ch = source[index];
+        if (ch === "\\") {
+          const esc = source.slice(index, index + 2);
+          shape += blank(esc);
+          index += esc.length;
+        } else if (ch === "\x60") {
+          shape += " ";
+          index++;
+          break;
+        } else if (source.startsWith("${", index)) {
+          shape += "${";
+          const inner = scanRawShape(source, index + 2, true);
+          shape += inner.shape;
+          index = inner.end;
+        } else {
+          shape += ch === "\r" || ch === "\n" ? ch : " ";
+          index++;
+        }
+      }
+    } else {
+      const ch = source[index++];
+      shape += ch;
+      if (ch === "{") depth++;
+      else if (ch === "}" && depth-- === 0 && nested) break;
+    }
+  }
+  return { shape, end: index };
+}
+
+const rawBlockShape = (source) => scanRawShape(source).shape;
 
 // Computed keys and spreads at the top level of a define object cannot be checked statically.
 function hasDynamicEntry(shape) {
@@ -370,32 +448,41 @@ function hasDynamicEntry(shape) {
     }
     const char = shape[index++];
     if ("{[(".includes(char)) depth++;
-    else if ("}])".includes(char)) depth--;
-    else if (depth === 0 && char === ",") entryStart = true;
+    else if ("}])".includes(char)) {
+      if (--depth < 0) return true;
+    } else if (depth === 0 && char === ",") entryStart = true;
   }
-  return false;
+  return depth !== 0;
 }
 
 // Walk balanced object literals so nested values cannot hide later define entries.
+function unsafeDefineBlock(code, start, localShape) {
+  let offset = 0;
+  let depth = 0;
+  do {
+    if (localShape[offset] === "{") depth++;
+    if (localShape[offset] === "}") depth--;
+  } while (depth > 0 && ++offset < localShape.length);
+  if (depth !== 0) return true;
+  const block = code.slice(start + 1, start + offset);
+  const keys = [...block.matchAll(DEFINE_ENTRY_KEY)];
+  if (keys.some((entry) => entry.slice(1).some((key) => key && SECRET_NAME.test(key)))) return true;
+  const entries = localShape.slice(1, offset);
+  return hasDynamicEntry(entries) || hasUnsafeEnvRead(block);
+}
+
 function unsafeDefineIn({ code, shape }) {
   if (DEFINE_INDIRECT.test(code)) return true;
   for (const match of code.matchAll(DEFINE_KEY)) {
     const start = match.index + match[0].length;
     if ((shape ?? code)[start] !== "{") return true;
-    // Lex raw blocks starting at `{` so comments or regexes before `define:` cannot corrupt brace matching.
-    const localShape = shape ? shape.slice(start) : lexedViews(code.slice(start)).shape;
-    let offset = 0;
-    let depth = 0;
-    do {
-      if (localShape[offset] === "{") depth++;
-      if (localShape[offset] === "}") depth--;
-    } while (depth > 0 && ++offset < localShape.length);
-    if (depth !== 0) return true;
-    const block = code.slice(start + 1, start + offset);
-    const keys = [...block.matchAll(DEFINE_ENTRY_KEY)];
-    if (keys.some((entry) => entry.slice(1).some((key) => key && SECRET_NAME.test(key)))) return true;
-    const entries = localShape.slice(1, offset);
-    if (hasDynamicEntry(entries) || hasUnsafeEnvRead(block)) return true;
+    // Inspect each block with both lexed and non-regex shapes so neither can hide an entry.
+    const localCode = code.slice(start);
+    const shapes = [
+      shape ? shape.slice(start) : lexedViews(localCode).shape,
+      rawBlockShape(localCode),
+    ];
+    if (shapes.some((localShape) => unsafeDefineBlock(code, start, localShape))) return true;
   }
   return false;
 }

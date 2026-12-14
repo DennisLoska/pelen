@@ -759,6 +759,70 @@ describe("G6 client exposure", () => {
       "site/vite.config.ts",
       'const config = {}; config.envPrefix &&= "PUBLIC_"; export default config;\n',
     ],
+    // Division after postfix ++/--, keyword property reads, TS non-null !, and trailing-dot numbers
+    // must never be misclassified as regex literals that hide later entries or spreads.
+    [
+      "site/vite.config.ts",
+      "export default { define: { __A__: a++ / (function() { return 1 / 2; })(), __V__: JSON.stringify(process.env.MY_KEY) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __A__: (a++ / 2) + 1 / 2, ...extra } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __A__: obj.in / 2 + 1 / 2, __V__: JSON.stringify(process.env.MY_KEY) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __A__: x! / 2 + 1 / 2, __V__: JSON.stringify(process.env.MY_KEY) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __A__: 1. / 2 + 1 / 2, __V__: JSON.stringify(process.env.MY_KEY) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __A__: obj.in / (function() { return 1 / 2; })(), __V__: JSON.stringify(process.env.MY_KEY) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __A__: (obj.return / 2) + 1 / 2, ...extra } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __A__: x! / (function() { return 1 / 2; })(), __V__: JSON.stringify(process.env.MY_KEY) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __A__: 1. / (function() { return 1 / 2; })(), __V__: JSON.stringify(process.env.MY_KEY) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __A__: (a-- / 2) + 1 / 2, ...extra } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __A__: (1. / 2) + 1 / 2, ...extra } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __A__: (x! / 2) + 1 / 2, ...extra } };\n",
+    ],
+    // Non-regex rawBlockShape catches divisions after `}` even when the lexer allows a regex literal.
+    [
+      "site/vite.config.ts",
+      "export default { define: { __A__: ({ a: 1 } / (function() { return 1 / 2; })()), __V__: JSON.stringify(process.env.MY_KEY) } };\n",
+    ],
+    // Unbalanced delimiters in define entries must fail closed.
+    [
+      "site/vite.config.ts",
+      'export default { define: { __A__: (1 + 2, __B__: "ok" } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { define: { __A__: 1 + 2), __B__: "ok" } };\n',
+    ],
   ])("flags %s", (file, content) => {
     const root = makeTree({ [file]: content });
     expect(guardrails.checkClientExposure(root, [file])).toEqual([
@@ -933,6 +997,25 @@ describe("G6 client exposure", () => {
       expect.objectContaining({ rule: "G6", file: "site/vite.config.ts" }),
     ]);
     expect(elapsedMs).toBeLessThan(500);
+  });
+
+  it("allows safe divisions after postfix ops, keyword properties, non-null assertions, and trailing-dot numbers", () => {
+    const root = makeTree({
+      "site/vite.config.ts": [
+        "export default {",
+        "  define: {",
+        "    __A__: a++ / (function() { return 1 / 2; })(),",
+        "    __B__: (a-- / 2) + 1 / 2,",
+        "    __C__: obj.in / 2 + obj.of / 2 + obj.return / 2,",
+        "    __D__: x! / 2 + arr[0]! / 2 + fn()! / 2,",
+        "    __E__: 1. / 2 + 0.5 / 2,",
+        "    __F__: String(!/^[a-z]{2}$/.test(base) && x !== /^[a-z]+$/.source),",
+        "  },",
+        "};",
+        "",
+      ].join("\n"),
+    });
+    expect(guardrails.checkClientExposure(root, ["site/vite.config.ts"])).toEqual([]);
   });
 
   it("passes the real site/vite.config.ts", () => {
