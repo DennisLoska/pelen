@@ -122,7 +122,7 @@ When `csrf.allowedHosts` is configured, the guard enforces the request authority
 - A host-only entry matches any port. An explicit `host:port` entry matches the request's effective port (defaulting to `80` for HTTP and `443` for HTTPS).
 - The guard validates both the `req.url` authority and the `Host` header when present (requiring them to agree) and ignores `X-Forwarded-Host`.
 - An empty `allowedHosts: []` array rejects every request.
-- Invalid `csrf` options (anything other than `false`, `undefined`, or a plain object) and invalid `allowedHosts` or `allowedOrigins` entries (wildcards, schemes, paths, userinfo, or malformed ports) throw `TypeError` at construction time.
+- Invalid `csrf` options (anything other than `false`, `undefined`, or a plain object), invalid `allowedHosts` entries (schemes, paths, wildcards, userinfo, or malformed ports), and invalid `allowedOrigins` entries (anything other than an exact `http://` or `https://` origin) throw `TypeError` at construction time.
 
 After the authority check passes (or when `allowedHosts` is omitted), safe methods (`GET`, `HEAD`, `OPTIONS`) pass. For unsafe methods, including `DELETE`, the first applicable rule wins:
 
