@@ -96,6 +96,10 @@ function nonEmptyString(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+function nonBlankRawString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
+}
+
 function parsePlainJsonObject(raw: string): Record<string, unknown> | undefined {
   let parsed: unknown;
   try {
@@ -398,8 +402,8 @@ export function buildGeminiRequest(
 
             const args = parseToolCallArgs(call.arguments, route);
             const geminiMeta = call.providerMetadata?.gemini;
-            const wireId = nonEmptyString(geminiMeta?.wireId);
-            const thoughtSignature = nonEmptyString(geminiMeta?.thoughtSignature);
+            const wireId = nonBlankRawString(geminiMeta?.wireId);
+            const thoughtSignature = nonBlankRawString(geminiMeta?.thoughtSignature);
 
             parts.push({
               functionCall: {

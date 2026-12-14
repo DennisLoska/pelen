@@ -458,4 +458,134 @@ describe("Gemini helper edge cases", () => {
     expect(end.usage).toEqual({ inputTokens: 10, outputTokens: 6, reasoningTokens: 2, totalTokens: 16 });
     expect(end.toolCalls).toEqual([{ id: "gemini-call-0", name: "lookup", arguments: '{"q":"x"}', providerMetadata: { gemini: { thoughtSignature: "sig" } } }]);
   });
+
+  it("ignores FINISH_REASON_UNSPECIFIED and BLOCK_REASON_UNSPECIFIED proto3 sentinels", () => {
+    const truncated = createGeminiStreamNormalizer(route);
+    truncated.pushFrame({
+      candidates: [{ content: { parts: [{ text: "partial" }] }, finishReason: "FINISH_REASON_UNSPECIFIED" }],
+    });
+    const truncatedEnd = truncated.finish();
+    expect(truncatedEnd.hasTerminalSignal).toBe(false);
+    expect(truncatedEnd.finishReason).toBe("unknown");
+
+    const preserved = createGeminiStreamNormalizer(route);
+    preserved.pushFrame({
+      candidates: [{ content: { parts: [{ text: "done" }] }, finishReason: "STOP" }],
+    });
+    preserved.pushFrame({
+      candidates: [{ finishReason: "FINISH_REASON_UNSPECIFIED" }],
+      usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 2 },
+    });
+    const preservedEnd = preserved.finish();
+    expect(preservedEnd.hasTerminalSignal).toBe(true);
+    expect(preservedEnd.finishReason).toBe("stop");
+
+    const unblocked = createGeminiStreamNormalizer(route);
+    unblocked.pushFrame({
+      promptFeedback: { blockReason: "BLOCK_REASON_UNSPECIFIED" },
+    });
+    const unblockedEnd = unblocked.finish();
+    expect(unblockedEnd.promptBlocked).toBe(false);
+    expect(unblockedEnd.hasTerminalSignal).toBe(false);
+    expect(unblockedEnd.finishReason).toBe("unknown");
+
+    expect(() =>
+      normalizeGeminiCompletion({ promptFeedback: { blockReason: "BLOCK_REASON_UNSPECIFIED" } }, request()),
+    ).toThrowError(expect.objectContaining({ code: "invalid_output" }));
+  });
+
+  it("preserves wireId and thoughtSignature verbatim across normalization and replay", () => {
+    const normalized = normalizeGeminiCompletion(
+      {
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  functionCall: { id: " wire-1 ", name: "lookup", args: { q: "x" } },
+                  thoughtSignature: " sig-with-space\n",
+                },
+                {
+                  functionCall: { id: "   ", name: "plain", args: {} },
+                  thoughtSignature: " \t\n ",
+                },
+              ],
+            },
+            finishReason: "STOP",
+          },
+        ],
+      },
+      request(),
+    );
+
+    expect(normalized.toolCalls).toEqual([
+      {
+        id: " wire-1 ",
+        name: "lookup",
+        arguments: '{"q":"x"}',
+        providerMetadata: {
+          gemini: {
+            wireId: " wire-1 ",
+            thoughtSignature: " sig-with-space\n",
+          },
+        },
+      },
+      {
+        id: "gemini-call-1",
+        name: "plain",
+        arguments: "{}",
+      },
+    ]);
+
+    const replayed = buildGeminiRequest(
+      request([
+        {
+          role: "assistant",
+          toolCalls: [
+            ...normalized.toolCalls,
+            {
+              id: "blank-meta",
+              name: "blank",
+              arguments: "{}",
+              providerMetadata: {
+                gemini: {
+                  wireId: "   ",
+                  thoughtSignature: " \n ",
+                },
+              },
+            },
+          ],
+        },
+        { role: "tool", toolCallId: " wire-1 ", content: "ok-1" },
+        { role: "tool", toolCallId: "gemini-call-1", content: "ok-2" },
+        { role: "tool", toolCallId: "blank-meta", content: "ok-3" },
+      ]),
+    );
+
+    expect(replayed.contents).toEqual([
+      {
+        role: "model",
+        parts: [
+          {
+            functionCall: { name: "lookup", args: { q: "x" }, id: " wire-1 " },
+            thoughtSignature: " sig-with-space\n",
+          },
+          {
+            functionCall: { name: "plain", args: {} },
+          },
+          {
+            functionCall: { name: "blank", args: {} },
+          },
+        ],
+      },
+      {
+        role: "user",
+        parts: [
+          { functionResponse: { name: "lookup", id: " wire-1 ", response: { result: "ok-1" } } },
+          { functionResponse: { name: "plain", response: { result: "ok-2" } } },
+          { functionResponse: { name: "blank", response: { result: "ok-3" } } },
+        ],
+      },
+    ]);
+  });
 });

@@ -35,6 +35,10 @@ function nonEmptyString(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+function nonBlankRawString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
+}
+
 function nonNegativeInteger(value: unknown): number | undefined {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
     return undefined;
@@ -152,11 +156,11 @@ export function createGeminiStreamNormalizer(
         }
       }
 
-      if (
-        isRecord(payload.promptFeedback) &&
-        nonEmptyString(payload.promptFeedback.blockReason) !== undefined
-      ) {
-        promptBlocked = true;
+      if (isRecord(payload.promptFeedback)) {
+        const blockReason = nonEmptyString(payload.promptFeedback.blockReason);
+        if (blockReason !== undefined && blockReason !== "BLOCK_REASON_UNSPECIFIED") {
+          promptBlocked = true;
+        }
       }
 
       if (payload.candidates === undefined) {
@@ -178,7 +182,10 @@ export function createGeminiStreamNormalizer(
       }
 
       const candidateFinishReason = nonEmptyString(candidate.finishReason);
-      if (candidateFinishReason !== undefined) {
+      if (
+        candidateFinishReason !== undefined &&
+        candidateFinishReason !== "FINISH_REASON_UNSPECIFIED"
+      ) {
         rawFinishReason = candidateFinishReason;
       }
 
@@ -250,7 +257,7 @@ export function createGeminiStreamNormalizer(
             throw new PelenError("invalid_output", { route: routeCopy });
           }
 
-          const wireId = nonEmptyString(rawId);
+          const wireId = nonBlankRawString(rawId);
           const callIndex = nextCallIndex;
           nextCallIndex += 1;
           const callId = wireId ?? `gemini-call-${callIndex}`;
@@ -260,7 +267,7 @@ export function createGeminiStreamNormalizer(
           }
           seenCallIds.add(callId);
 
-          const thoughtSignature = nonEmptyString(part.thoughtSignature);
+          const thoughtSignature = nonBlankRawString(part.thoughtSignature);
           const geminiMeta: GeminiToolCallMetadata = {
             ...(wireId !== undefined ? { wireId } : {}),
             ...(thoughtSignature !== undefined ? { thoughtSignature } : {}),
