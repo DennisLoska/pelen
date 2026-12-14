@@ -487,30 +487,107 @@ function markdownCell(text) {
     .trim();
 }
 
+const CONTAINER_PREFIX = /^[ \t]*(?:(?:>[ \t]*|(?:[-*+]|\d+[.)])[ \t]+(?=\S)))*/;
+const SETEXT_CONTAINER_PREFIX = /^[ \t]*(?:>[ \t]*)*$/;
+
 /**
- * Lines of a Markdown document, flagged when inside a fenced code block.
+ * Splits leading indentation and repeated blockquote/list prefixes from a Markdown line so fence tracking and heading
+ * escaping can inspect nested content while keeping container prefixes verbatim.
+ * @param {string} line
+ */
+function splitContainerPrefix(line) {
+  const prefix = CONTAINER_PREFIX.exec(line)?.[0] ?? "";
+  return { prefix, rest: line.slice(prefix.length) };
+}
+
+/**
+ * CommonMark column width of a prefix string (tabs advance to the next 4-column tab stop).
+ * @param {string} text
+ */
+function columnWidth(text) {
+  let width = 0;
+  for (const ch of text) width += ch === "\t" ? 4 - (width % 4) : 1;
+  return width;
+}
+
+/**
+ * Strips `count` leading blockquote markers (`>` with optional surrounding spaces/tabs) from `line`, returning `null`
+ * if the line exits the blockquote (fewer than `count` leading `>` markers).
+ * @param {string} line
+ * @param {number} count
+ */
+function stripQuoteMarkers(line, count) {
+  let pos = 0;
+  for (let i = 0; i < count; i++) {
+    const match = /^[ \t]*>[ \t]?/.exec(line.slice(pos));
+    if (!match) return null;
+    pos += match[0].length;
+  }
+  return line.slice(pos);
+}
+
+/**
+ * Lines of a Markdown document, flagged when inside a fenced code block (including fences nested inside blockquotes or
+ * list items).
  * @param {string} markdown
  * @returns {{ line: string, inFence: boolean }[]}
  */
 function markdownLines(markdown) {
   /** @type {{ line: string, inFence: boolean }[]} */
   const out = [];
-  /** @type {{ char: string, length: number } | null} */
+  /** @type {{ char: string, length: number, quoteDepth: number, minIndent: number, maxCloseIndent: number } | null} */
   let fence = null;
   for (const line of markdown.split("\n")) {
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line);
     if (fence) {
-      out.push({ line, inFence: true });
-      if (marker && marker[1]?.[0] === fence.char && (marker[1]?.length ?? 0) >= fence.length && line.trim() === marker[1]) {
-        fence = null;
+      const content = stripQuoteMarkers(line, fence.quoteDepth);
+      const leading = content === null ? "" : (/^[ \t]*/.exec(content)?.[0] ?? "");
+      const exitedContainer =
+        content === null || (fence.minIndent > 0 && content.trim() !== "" && columnWidth(leading) < fence.minIndent);
+      if (!exitedContainer) {
+        out.push({ line, inFence: true });
+        const close = /^([ \t]*)(`{3,}|~{3,})[ \t\r]*$/.exec(content);
+        const closeRun = close?.[2] ?? "";
+        if (
+          close &&
+          closeRun[0] === fence.char &&
+          closeRun.length >= fence.length &&
+          columnWidth(close[1] ?? "") <= fence.maxCloseIndent
+        ) {
+          fence = null;
+        }
+        continue;
       }
-      continue;
+      fence = null;
     }
-    if (marker) {
-      fence = { char: marker[1]?.[0] ?? "`", length: marker[1]?.length ?? 3 };
+
+    const { prefix, rest } = splitContainerPrefix(line);
+    const open = /^(`{3,}|~{3,})/.exec(rest);
+    const run = open?.[1] ?? "";
+    const char = run[0] ?? "";
+    if (open && !(char === "`" && rest.slice(run.length).includes("`"))) {
+      let quoteDepth = 0;
+      for (const ch of prefix) {
+        if (ch === ">") quoteDepth += 1;
+      }
+      let afterLastQuote = prefix;
+      if (quoteDepth > 0) {
+        let afterIdx = prefix.lastIndexOf(">") + 1;
+        if (prefix[afterIdx] === " " || prefix[afterIdx] === "\t") afterIdx += 1;
+        afterLastQuote = prefix.slice(afterIdx);
+      }
+      const hasList = /\S/.test(afterLastQuote);
+      const width = columnWidth(afterLastQuote);
+      fence = {
+        char,
+        length: run.length,
+        quoteDepth,
+        minIndent: hasList ? width : Math.max(0, width - 3),
+        maxCloseIndent: width + 3,
+      };
       out.push({ line, inFence: true });
       continue;
     }
+
     out.push({ line, inFence: false });
   }
   return out;
@@ -521,19 +598,6 @@ function markdownLines(markdown) {
  * `<pre`, `<style`, `<textarea`, `<!--`, `<?`, `<!X`, `<![CDATA[`). Left alone, they swallow the rest of the page.
  */
 const RAW_HTML_BLOCK_OPENER = /^( {0,3})<(?=(?:script|pre|style|textarea)(?:[\s>]|$)|!--|\?|![A-Za-z]|!\[CDATA\[)/i;
-
-const CONTAINER_PREFIX = /^[ \t]*(?:(?:>[ \t]*|(?:[-*+]|\d+[.)])[ \t]+(?=\S)))*/;
-const SETEXT_CONTAINER_PREFIX = /^[ \t]*(?:>[ \t]*)*$/;
-
-/**
- * Splits leading indentation and repeated blockquote/list prefixes from a Markdown line so heading escaping can
- * inspect nested content while keeping container prefixes verbatim.
- * @param {string} line
- */
-function splitContainerPrefix(line) {
-  const prefix = CONTAINER_PREFIX.exec(line)?.[0] ?? "";
-  return { prefix, rest: line.slice(prefix.length) };
-}
 
 /**
  * Doc prose never adds headings to a page or swallows the ones after it: ATX heading markers and setext underlines

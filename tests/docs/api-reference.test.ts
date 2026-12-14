@@ -206,4 +206,89 @@ describe("nested headings in doc prose", () => {
     expect(markdown).toContain("- [Interfaces](#interfaces) (3)");
     expect(markdown).toContain("| `a` (required) | `number` | \u2014 | First value. |");
   });
+
+  it("leaves code inside blockquoted fenced code blocks untouched and escapes headings after", () => {
+    const nested = [
+      "> ```sh",
+      "> # install",
+      "> ---",
+      "> > ```",
+      "> # still in fence",
+      "> ```",
+      "> ## After quoted fence",
+      "> After title",
+      "> ---",
+      "",
+      "> ~~~sh",
+      "> # tilde install",
+      "> ~~~",
+      "> ## After tilde fence",
+    ].join("\n");
+    const markdown = renderPairSymbol({ body: nested });
+    expect(markdown).toContain("> ```sh\n> # install\n> ---\n> > ```\n> # still in fence\n> ```");
+    expect(markdown).toContain("> \\## After quoted fence");
+    expect(markdown).toContain("> \\---");
+    expect(markdown).toContain("> ~~~sh\n> # tilde install\n> ~~~");
+    expect(markdown).toContain("> \\## After tilde fence");
+  });
+
+  it("closes a blockquoted fence when lines exit the blockquote", () => {
+    const nested = [
+      "> ```sh",
+      "> # install",
+      "",
+      "## Outside heading",
+      "",
+      "> > ```sh",
+      "> > # inner",
+      "> ## Outer quoted heading",
+    ].join("\n");
+    const markdown = renderPairSymbol({ body: nested });
+    expect(markdown).toContain("> ```sh\n> # install\n\n\\## Outside heading");
+    expect(markdown).toContain("> > ```sh\n> > # inner\n> \\## Outer quoted heading");
+  });
+
+  it("leaves code inside list-nested and 4+-space indented fenced code blocks untouched and escapes headings after", () => {
+    const nested = [
+      "- ```md",
+      "  ## list code",
+      "  ---",
+      "  ```",
+      "- ## After list fence",
+      "",
+      "  - ```md",
+      "    ## indented list code",
+      "    ---",
+      "    ```",
+      "  - ## After indented list fence",
+      "",
+      "- outer",
+      "  - inner",
+      "    ```md",
+      "    ## deep list code",
+      "    ---",
+      "    ```",
+      "  - ## After deep list fence",
+    ].join("\n");
+    const markdown = renderPairSymbol({ body: nested });
+    expect(markdown).toContain("- ```md\n  ## list code\n  ---\n  ```");
+    expect(markdown).toContain("- \\## After list fence");
+    expect(markdown).toContain("  - ```md\n    ## indented list code\n    ---\n    ```");
+    expect(markdown).toContain("  - \\## After indented list fence");
+    expect(markdown).toContain("    ```md\n    ## deep list code\n    ---\n    ```");
+    expect(markdown).toContain("  - \\## After deep list fence");
+  });
+
+  it("does not let 4-space indented backticks close a top-level fence", () => {
+    const nested = [
+      "```md",
+      "    ```",
+      "## Still inside top-level fence",
+      "```",
+      "## After top-level fence",
+    ].join("\n");
+    const markdown = renderPairSymbol({ body: nested });
+    expect(markdown).toContain("```md\n    ```\n## Still inside top-level fence\n```");
+    expect(markdown).toContain("\n\\## After top-level fence");
+  });
 });
