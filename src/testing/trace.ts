@@ -98,7 +98,10 @@ export interface AttemptRecorder {
    * @throws {@link PelenAssertionError} When no traced call has started yet.
    */
   last(): CallTrace;
-  /** Forgets every trace and unattributed event. */
+  /**
+   * Forgets every trace and unattributed event and retires any pre-clear calls so their late
+   * events (including pre-clear streams iterated later) cannot leak into subsequent traces.
+   */
   clear(): void;
 }
 
@@ -125,6 +128,7 @@ interface TraceState {
   readonly method: TracedMethod;
   readonly startedAt: number;
   readonly synthetic: boolean;
+  generation: number;
   readonly attempts: AttemptRecord[];
   readonly cooldowns: Cooldown[];
   readonly cooldownSetAt: (number | undefined)[];
@@ -143,6 +147,8 @@ interface RecorderInternals {
   readonly calls: TraceState[];
   readonly unattributed: RouterEvent[];
   readonly inFlight: Set<TraceState>;
+  readonly retired: Set<TraceState>;
+  generation: number;
   nextId: number;
 }
 
@@ -199,6 +205,7 @@ function newState(id: number, method: TracedMethod, startedAt: number, synthetic
     method,
     startedAt,
     synthetic,
+    generation: 0,
     attempts: [],
     cooldowns: [],
     cooldownSetAt: [],
@@ -245,12 +252,17 @@ function internalsOf(recorder: AttemptRecorder): RecorderInternals {
 
 function open(internals: RecorderInternals, method: TracedMethod): TraceState {
   const state = newState(internals.nextId++, method, internals.now(), false);
+  state.generation = internals.generation;
   internals.calls.push(state);
   viewOf(state);
   return state;
 }
 
 function enter(internals: RecorderInternals, state: TraceState): void {
+  if (state.generation !== internals.generation) {
+    internals.retired.add(state);
+    return;
+  }
   // Link only the entering call against those already in flight: each pair is linked exactly once.
   for (const other of internals.inFlight) {
     other.concurrent = state.concurrent = true;
@@ -260,6 +272,11 @@ function enter(internals: RecorderInternals, state: TraceState): void {
   internals.inFlight.add(state);
 }
 
+function leave(internals: RecorderInternals, state: TraceState): void {
+  internals.inFlight.delete(state);
+  internals.retired.delete(state);
+}
+
 function succeed(internals: RecorderInternals, state: TraceState): void {
   if (state.status !== "pending") return;
   if (state.pending !== undefined) {
@@ -267,7 +284,7 @@ function succeed(internals: RecorderInternals, state: TraceState): void {
     delete state.pending;
   }
   state.status = "succeeded";
-  internals.inFlight.delete(state);
+  leave(internals, state);
 }
 
 function failWith(internals: RecorderInternals, state: TraceState, error: unknown): void {
@@ -281,7 +298,7 @@ function failWith(internals: RecorderInternals, state: TraceState, error: unknow
   }
   state.status = "failed";
   state.error = Object.freeze({ code });
-  internals.inFlight.delete(state);
+  leave(internals, state);
 }
 
 /**
@@ -440,9 +457,12 @@ export function attemptRecorder(options: AttemptRecorderOptions = {}): AttemptRe
     calls: [],
     unattributed: [],
     inFlight: new Set(),
+    retired: new Set(),
+    generation: 0,
     nextId: 1,
   };
   const record = (event: RouterEvent): void => {
+    if (internals.retired.size > 0) return;
     const only = internals.inFlight.size === 1 ? internals.inFlight.values().next().value : undefined;
     if (only !== undefined) apply(only, event, internals.now());
     else internals.unattributed.push(event);
@@ -477,9 +497,13 @@ export function attemptRecorder(options: AttemptRecorderOptions = {}): AttemptRe
       return viewOf(state);
     },
     clear() {
+      internals.generation += 1;
+      for (const state of internals.inFlight) {
+        internals.retired.add(state);
+      }
+      internals.inFlight.clear();
       internals.calls.length = 0;
       internals.unattributed.length = 0;
-      internals.inFlight.clear();
     },
   };
   recorders.set(recorder, internals);

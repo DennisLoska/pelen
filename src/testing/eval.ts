@@ -1,4 +1,5 @@
-import { PelenError } from "../ai/errors.js";
+import { DEFAULT_ROUTING_POLICY } from "../ai/config.js";
+import { PelenError, RoutesExhaustedError } from "../ai/errors.js";
 import { cancellable, checkDeadline, requestDeadline } from "../ai/router/deadline.js";
 import type { Deadline } from "../ai/router/deadline.js";
 import { MODES, validateOutput } from "../ai/structured/structured.js";
@@ -172,7 +173,11 @@ function signalDeadline(signal: AbortSignal | undefined): Deadline {
  * clamped, and a call that timed out never records a late answer). An invalid `timeoutMs` (not finite
  * or `<= 0`) or `modes` (empty or unknown) rejects with `PelenError("invalid_request")` without
  * consuming an entry. Without a signal or `timeoutMs`, `fail.hang()` never settles.
- * An `Error` entry (or one returned by a script function) is thrown as is.
+ * An `Error` entry (or one returned by a script function) is thrown as is. Fallback-eligible
+ * `fail.*` outcomes (`rate_limited`, `provider_unavailable`, `timeout` under the Router's default
+ * policy) are wrapped in {@link RoutesExhaustedError} with the failed attempt, matching the real
+ * Router; terminal failures (`auth`, `policy`, `invalid_output`, etc.), validation errors, and
+ * caller cancellation or `request.timeoutMs` expiry are thrown directly.
  *
  * @param script - Plain values, `reply.*`/`fail.*` outcomes, `Error`s, or a function.
  * @param options - Default route and exhaustion policy.
@@ -226,6 +231,7 @@ export function scriptedJudge(script: JudgeScript, options: ScriptedJudgeOptions
         call.outcome = "error";
         throw error;
       }
+      let scriptedFailure = false;
       try {
         // An already-aborted signal rejects before an entry is consumed.
         checkDeadline(deadline, signal, route);
@@ -237,6 +243,7 @@ export function scriptedJudge(script: JudgeScript, options: ScriptedJudgeOptions
         // If the deadline fired, `cancellable` already rejected the call: a late answer is never recorded.
         checkDeadline(deadline, signal, route);
         if (entry instanceof Error) throw entry;
+        scriptedFailure = isScriptOutcome(entry) && entry.kind.startsWith("fail.");
         call.outcome = isScriptOutcome(entry) ? entry.kind : "value";
         const completion: Completion = isScriptOutcome(entry)
           ? await cancellable(() => renderComplete(entry, { route, request: rest, signal: deadline.signal, headers: {} }), deadline.signal)
@@ -248,6 +255,17 @@ export function scriptedJudge(script: JudgeScript, options: ScriptedJudgeOptions
         if (call.outcome === "pending") call.outcome = "error";
         // Caller abort wins over timeout; both carry the route, like the Router's `failure()`.
         checkDeadline(deadline, signal, route);
+        if (
+          scriptedFailure &&
+          error instanceof PelenError &&
+          error.code !== "aborted" &&
+          error.code !== "invalid_output" &&
+          error.code !== "model_not_allowed" &&
+          error.code !== "routes_exhausted" &&
+          DEFAULT_ROUTING_POLICY.fallbackOn.includes(error.code)
+        ) {
+          throw new RoutesExhaustedError([{ route, outcome: "failed", code: error.code }]);
+        }
         throw error;
       } finally {
         deadline.dispose();

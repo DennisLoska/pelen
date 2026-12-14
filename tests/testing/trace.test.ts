@@ -183,6 +183,77 @@ describe("attemptRecorder + traceRouter", () => {
     expect(recorder.unattributed.length).toBeGreaterThan(0);
   });
 
+  it("isolates late pre-clear events from the next visible call", async () => {
+    const { recorder, router } = setup(scriptedProvider("primary", [reply.stream(["old"]), reply.stream(["new"])]));
+
+    const oldStream = router.stream(ask);
+    const oldIterator = oldStream[Symbol.asyncIterator]();
+    await oldIterator.next();
+
+    recorder.clear();
+    expect(recorder.calls).toEqual([]);
+    expect(recorder.unattributed).toEqual([]);
+
+    const newStream = router.stream(ask);
+    const newIterator = newStream[Symbol.asyncIterator]();
+
+    recorder.hooks.onEvent?.({
+      type: "attempt-failed",
+      route: { provider: "retired", model: "old-model" },
+      code: "timeout",
+    });
+
+    expect(recorder.calls).toHaveLength(1);
+    expect(recorder.last().events).toEqual([]);
+    expect(recorder.unattributed).toEqual([]);
+
+    await oldIterator.return!();
+    await newIterator.next();
+    await newIterator.return!();
+
+    expect(recorder.last().events.some((event) => "route" in event && event.route.provider === "retired")).toBe(false);
+  });
+
+  it("keeps an unstarted pre-clear stream isolated when iteration begins later", async () => {
+    const { recorder, router } = setup(scriptedProvider("primary", [reply.stream(["old"]), reply.text("new")]));
+
+    const oldStream = router.stream(ask);
+    recorder.clear();
+
+    const iterator = oldStream[Symbol.asyncIterator]();
+    await iterator.next();
+    await iterator.return!();
+
+    expect(recorder.calls).toEqual([]);
+    expect(recorder.unattributed).toEqual([]);
+
+    const result = await router.complete(ask);
+    expect(traceOf(result)?.status).toBe("succeeded");
+    expect(recorder.calls).toHaveLength(1);
+    expect(recorder.last().concurrent).toBe(false);
+  });
+
+  it("preserves same-generation ambiguity after clear", async () => {
+    const { recorder, router } = setup(scriptedProvider("primary", [reply.stream(["one"]), reply.stream(["two"])]));
+
+    recorder.clear();
+
+    const first = router.stream(ask)[Symbol.asyncIterator]();
+    const second = router.stream(ask)[Symbol.asyncIterator]();
+
+    recorder.hooks.onEvent?.({
+      type: "attempt-start",
+      route: primaryRoute,
+      attempt: 1,
+    });
+
+    expect(recorder.unattributed).toHaveLength(1);
+    expect(recorder.calls.every((call) => call.concurrent)).toBe(true);
+
+    await first.return!();
+    await second.return!();
+  });
+
   it("links overlapping calls in linear time per call so large fan-outs stay fast", async () => {
     const count = 1_000;
     const { router } = setup(scriptedProvider("primary", [reply.text("ok")], { whenExhausted: "repeat-last" }));

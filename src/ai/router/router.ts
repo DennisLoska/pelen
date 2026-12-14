@@ -29,6 +29,7 @@ import {
   memoryUsageLedger,
 } from "../usage/index.js";
 import type { ProviderPricingTable, UsageLedger } from "../usage/index.js";
+import { implicitUsageLedger, type UsageDefaults } from "../usage/ledger.js";
 import { cancellable, checkDeadline, createAttemptDeadline, requestDeadline } from "./deadline.js";
 import type { Deadline } from "./deadline.js";
 import { selectRoutes, validateLadder } from "./selection.js";
@@ -422,6 +423,7 @@ class RequestRun {
  */
 export function createRouter(input: RouterConfig): Router {
   const config = normalizeConfig(input);
+  const defaults: RouterConfig & UsageDefaults = input;
   // One opaque OpenCode Go default session for this Router's lifetime, shared by
   // every Go registration; never regenerated on retry, fallback, error or call.
   const goDefaults = config.providers.some(provider => provider.kind === "opencode-go")
@@ -447,7 +449,7 @@ export function createRouter(input: RouterConfig): Router {
     emit({ type: "fallback", event });
   };
   const cooldowns = protectedStore(config.cooldowns ?? memoryCooldownStore({ now: () => config.clock.now() }), emit, config.clock);
-  const usageLedger: UsageLedger = config.usage ?? memoryUsageLedger();
+  const usageLedger: UsageLedger = config.usage ?? defaults[implicitUsageLedger] ?? memoryUsageLedger();
   const exposeEmptyUsage = config.usage !== undefined || config.budget !== undefined;
   const effectivePricing: ProviderPricingTable =
     config.pricing !== undefined

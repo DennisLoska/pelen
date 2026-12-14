@@ -1,5 +1,6 @@
 import { createRouter } from "../ai/router/router.js";
 import type { ProviderConfig, ProviderId, Router, RouterConfig } from "../ai/types.js";
+import { implicitUsageLedger } from "../ai/usage/ledger.js";
 import { testClock, type TestClock } from "./clock.js";
 import { PelenAssertionError, PelenScriptError } from "./errors.js";
 import { scriptedProviderOf, type ScriptedProvider } from "./provider.js";
@@ -29,7 +30,13 @@ export interface TestRouterOptions extends Omit<RouterConfig, "providers" | "clo
    * @default inspectableCooldownStore({ now: clock.now })
    */
   readonly cooldowns?: InspectableCooldownStore;
-  /** Usage ledger. @default recordingUsageLedger() */
+  /**
+   * Usage ledger. Passing an explicit ledger exposes empty provider usage in `router.status()`,
+   * matching `createRouter({ usage })`; the default ledger remains inspectable via `t.usage` and
+   * exposes provider usage in `router.status()` only after requests have been recorded (or when
+   * `budget` is configured).
+   * @default recordingUsageLedger()
+   */
   readonly usage?: RecordingUsageLedger;
   /**
    * Rethrow a new script violation when the Router masks it as an `internal` error on the same Route.
@@ -99,7 +106,14 @@ export function createTestRouter(options: TestRouterOptions): TestRouter {
   }
   const scripted = [...new Set(scriptedById.values())];
   const violations = (): readonly PelenScriptError[] => scripted.flatMap((provider) => provider.violations);
-  const base = createRouter({ ...config, providers, clock, cooldowns, usage, hooks: trace.hooks });
+  const base = createRouter({
+    ...config,
+    providers,
+    clock,
+    cooldowns,
+    ...(usageOption === undefined ? { [implicitUsageLedger]: usage } : { usage }),
+    hooks: trace.hooks,
+  });
   const router = instrumentRouter(base, trace, strict ? { violations } : {});
 
   return {

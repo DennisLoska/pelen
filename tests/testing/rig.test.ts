@@ -7,7 +7,7 @@ import { PelenAssertionError, PelenScriptError } from "../../src/testing/errors.
 import { fail, reply } from "../../src/testing/outcomes.js";
 import { scriptedProvider } from "../../src/testing/provider.js";
 import { createTestRouter } from "../../src/testing/rig.js";
-import { inspectableCooldownStore } from "../../src/testing/stores.js";
+import { inspectableCooldownStore, recordingUsageLedger } from "../../src/testing/stores.js";
 
 const ask: CompletionRequest = { messages: [{ role: "user", content: "hi" }] };
 
@@ -60,6 +60,44 @@ describe("createTestRouter", () => {
     expect(t.provider("openai").calls).toHaveLength(1);
     expect(() => t.provider("missing")).toThrow(PelenScriptError);
     t.verify();
+  });
+
+  it("omits empty implicit usage while retaining recorded usage inspection", async () => {
+    const t = createTestRouter({
+      providers: [
+        scriptedProvider("primary", [reply.text("ok", { usage: { inputTokens: 3, outputTokens: 2 } })]),
+        scriptedProvider("backup", []),
+      ],
+    });
+
+    const before = await t.router.status();
+    expect(before.providers[0]).not.toHaveProperty("usage");
+    expect(before.providers[1]).not.toHaveProperty("usage");
+
+    await t.router.complete(ask);
+
+    expect(t.usage.records).toHaveLength(1);
+    expect(t.usage.records[0]).toMatchObject({ provider: "primary", inputTokens: 3, outputTokens: 2 });
+
+    const after = await t.router.status();
+    expect(after.providers[0]?.usage).toMatchObject({ requests: 1 });
+    expect(after.providers[1]).not.toHaveProperty("usage");
+  });
+
+  it("exposes empty usage when a ledger is explicitly configured", async () => {
+    const usage = recordingUsageLedger();
+    const t = createTestRouter({ providers: [scriptedProvider("primary", [reply.text("ok")])], usage });
+
+    expect(t.usage).toBe(usage);
+    expect((await t.router.status()).providers[0]?.usage).toMatchObject({ requests: 0 });
+  });
+
+  it("retains explicit usage semantics when an implicit ledger is reused", async () => {
+    const first = createTestRouter({ providers: [scriptedProvider("primary", [reply.text("one")])] });
+    const second = createTestRouter({ providers: [scriptedProvider("primary", [reply.text("two")])], usage: first.usage });
+
+    expect((await first.router.status()).providers[0]).not.toHaveProperty("usage");
+    expect((await second.router.status()).providers[0]?.usage).toMatchObject({ requests: 0 });
   });
 
   it("uses caller-supplied clock and stores", async () => {
