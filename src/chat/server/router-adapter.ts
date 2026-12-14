@@ -9,6 +9,7 @@ import type {
   ToolCallProviderMetadata,
   ToolDefinition,
 } from "../../ai/types.js";
+import type { UsageAttribution } from "../../ai/usage/types.js";
 import type { ChatUsage } from "../protocol.js";
 import type { ChatToolDefinition, StoredChatMessage, StoredToolCall } from "./types.js";
 
@@ -42,6 +43,8 @@ export interface RouterStreamInput {
   route?: Route;
   /** Route Ladder used for automatic routing for this request. */
   ladder?: RouteLadder;
+  /** Usage Attribution forwarded to the Router's Usage Ledger for this model call. */
+  attribution?: UsageAttribution;
   /** Aborts the model stream when it fires. */
   signal: AbortSignal;
   /** Called with each non-empty assistant text chunk as it streams. */
@@ -197,6 +200,7 @@ export async function streamRouterTurnInternal(
       ? { provider: input.route.provider, model: input.route.model }
       : {}),
     ...(input.ladder !== undefined ? { ladder: input.ladder } : {}),
+    ...(input.attribution !== undefined ? { attribution: input.attribution } : {}),
   };
 
   const turn: ChatModelTurn = { text: "", reasoning: "", toolCalls: [], finish: "stop" };
@@ -234,6 +238,19 @@ export async function streamRouterTurnInternal(
           if (event.usage.inputTokens !== undefined) usage.inputTokens = event.usage.inputTokens;
           if (event.usage.outputTokens !== undefined) usage.outputTokens = event.usage.outputTokens;
           if (event.usage.totalTokens !== undefined) usage.totalTokens = event.usage.totalTokens;
+          if (event.usage.cachedInputTokens !== undefined) {
+            usage.cachedInputTokens = event.usage.cachedInputTokens;
+          }
+          const hasTokens =
+            event.usage.inputTokens !== undefined || event.usage.outputTokens !== undefined;
+          if (hasTokens && typeof input.router.usage?.estimate === "function") {
+            const estimated = input.router.usage.estimate(event.route.model, event.usage);
+            if (estimated !== undefined) {
+              usage.estimatedCostUsd = estimated;
+            } else {
+              usage.costIncomplete = true;
+            }
+          }
           turn.usage = usage;
         }
         break;

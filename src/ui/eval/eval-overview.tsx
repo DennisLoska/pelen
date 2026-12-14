@@ -1,10 +1,13 @@
 import { createMemo, For, Show, type JSX } from "solid-js";
-import type {
-  EvalConcordanceMetrics,
-  EvalDataset,
-  EvalRun,
-  EvalRunStreamState,
+import {
+  mergeEvalUsage,
+  type EvalConcordanceMetrics,
+  type EvalDataset,
+  type EvalRun,
+  type EvalRunStreamState,
+  type EvalUsageMetrics,
 } from "../../eval/index.js";
+import { formatCostUsd, formatTokenCount } from "../ai/format-usage.js";
 import { cn } from "../cn.js";
 import { BarChart, type BarChartItem } from "../data/bar-chart.js";
 import { MetricCard } from "../data/metric-card.js";
@@ -42,12 +45,20 @@ export interface EvalOverviewProps {
   class?: string;
 }
 
-function formatUsd(costUsd: number | undefined): string {
-  if (costUsd === undefined || !Number.isFinite(costUsd)) return "—";
-  if (costUsd === 0) return "$0.00";
-  if (costUsd < 0.01) return `$${costUsd.toFixed(4)}`;
-  if (costUsd < 1) return `$${costUsd.toFixed(3)}`;
-  return `$${costUsd.toFixed(2)}`;
+function isUsableNonNegative(value: number | undefined): value is number {
+  return value !== undefined && Number.isFinite(value) && value >= 0;
+}
+
+function sumUsageTokens(usage: EvalUsageMetrics | undefined): number | undefined {
+  if (usage === undefined) return undefined;
+  const hasInput = isUsableNonNegative(usage.inputTokens);
+  const hasOutput = isUsableNonNegative(usage.outputTokens);
+  if (!hasInput && !hasOutput) return undefined;
+  if (hasInput && hasOutput) {
+    const sum = usage.inputTokens! + usage.outputTokens!;
+    return Number.isFinite(sum) ? sum : Number.MAX_VALUE;
+  }
+  return hasInput ? usage.inputTokens : usage.outputTokens;
 }
 
 function passRateTone(passRate: number | undefined, threshold: number): HardwareTone {
@@ -59,6 +70,11 @@ function passRateTone(passRate: number | undefined, threshold: number): Hardware
 
 /**
  * Eval Lab overview dashboard composing KPI `MetricCard`s, outcome `ProgressBar`, scorer `BarChart`, and recent Eval Runs list.
+ *
+ * The Total Cost card prefers `combinedUsage` whenever present (including target-only runs with
+ * unpriced or partially priced usage), breaks out target and judge spend when Eval Scorer usage
+ * is present, and retains the historical `metrics.costUsd` and `metrics.tokens` fallback when
+ * neither `combinedUsage` nor `scorerUsage` is recorded.
  *
  * @example
  * ```tsx
@@ -137,11 +153,108 @@ export function EvalOverview(props: EvalOverviewProps): JSX.Element {
     return `p95 ${formatLatency(m.latencyMs.p95)} · mean ${formatLatency(m.latencyMs.mean)}`;
   });
 
+  const usableTargetUsage = createMemo<EvalUsageMetrics | undefined>(() =>
+    mergeEvalUsage(metrics()?.targetUsage),
+  );
+
+  const usableScorerUsage = createMemo<EvalUsageMetrics | undefined>(() =>
+    mergeEvalUsage(metrics()?.scorerUsage),
+  );
+
+  const resolvedCombinedUsage = createMemo<EvalUsageMetrics | undefined>(() => {
+    const m = metrics();
+    if (!m) return undefined;
+    const explicitCombined = mergeEvalUsage(m.combinedUsage);
+    if (explicitCombined !== undefined) return explicitCombined;
+    const target = usableTargetUsage();
+    const scorer = usableScorerUsage();
+    if (target === undefined && scorer === undefined) return undefined;
+    if (target !== undefined) {
+      return mergeEvalUsage(target, scorer);
+    }
+    return mergeEvalUsage(
+      {
+        ...(isUsableNonNegative(m.tokens?.input) ? { inputTokens: m.tokens.input } : {}),
+        ...(isUsableNonNegative(m.tokens?.output) ? { outputTokens: m.tokens.output } : {}),
+        ...(isUsableNonNegative(m.costUsd) ? { costUsd: m.costUsd } : {}),
+      },
+      scorer,
+    );
+  });
+
+  const costValue = createMemo(() => {
+    const m = metrics();
+    if (!m) return formatCostUsd(undefined);
+    const combined = resolvedCombinedUsage();
+    if (combined !== undefined) {
+      if (!isUsableNonNegative(combined.costUsd)) {
+        return formatCostUsd(undefined);
+      }
+      const formatted = formatCostUsd(combined.costUsd);
+      return combined.costIncomplete ? `~${formatted}` : formatted;
+    }
+    return formatCostUsd(m.costUsd);
+  });
+
   const costSubtitle = createMemo(() => {
     const m = metrics();
     if (!m) return "No token usage recorded";
-    const total = Number.isFinite(m.tokens.total) ? m.tokens.total : 0;
-    return `${total.toLocaleString()} total tokens`;
+    const scorer = usableScorerUsage();
+    const combined = resolvedCombinedUsage();
+    if (scorer !== undefined) {
+      const target = usableTargetUsage();
+      let targetCost: string;
+      if (target !== undefined) {
+        if (isUsableNonNegative(target.costUsd)) {
+          targetCost = `${target.costIncomplete ? "~" : ""}${formatCostUsd(target.costUsd)}`;
+        } else if (target.costIncomplete) {
+          targetCost = "unpriced";
+        } else {
+          targetCost = formatCostUsd(undefined);
+        }
+      } else if (
+        m.costUsd === 0 &&
+        combined?.costIncomplete === true &&
+        !scorer.costIncomplete &&
+        isUsableNonNegative(m.tokens?.total) &&
+        m.tokens.total > 0
+      ) {
+        targetCost = "unpriced";
+      } else {
+        targetCost = formatCostUsd(m.costUsd);
+      }
+      const judgeCost = isUsableNonNegative(scorer.costUsd)
+        ? `${scorer.costIncomplete ? "~" : ""}${formatCostUsd(scorer.costUsd)}`
+        : "unpriced";
+      const parts = [`Target ${targetCost}`, `Judge ${judgeCost}`];
+      if (combined?.costIncomplete) {
+        parts.push("partial estimate");
+      }
+      const combinedTokens = sumUsageTokens(combined);
+      if (combinedTokens !== undefined) {
+        parts.push(`${formatTokenCount(combinedTokens)} tok`);
+      }
+      return parts.join(" \u00b7 ");
+    }
+    if (combined !== undefined) {
+      const combinedTokens = sumUsageTokens(combined);
+      if (combined.costIncomplete) {
+        const parts: string[] = [];
+        if (!isUsableNonNegative(combined.costUsd)) {
+          parts.push("Unpriced");
+        }
+        parts.push("Partial estimate");
+        if (combinedTokens !== undefined) {
+          parts.push(`${formatTokenCount(combinedTokens, { compact: false })} total tokens`);
+        }
+        return parts.join(" \u00b7 ");
+      }
+      if (combinedTokens === undefined) return "No token usage recorded";
+      return `${formatTokenCount(combinedTokens, { compact: false })} total tokens`;
+    }
+    const total = isUsableNonNegative(m.tokens?.total) ? m.tokens.total : undefined;
+    if (total === undefined) return "No token usage recorded";
+    return `${formatTokenCount(total, { compact: false })} total tokens`;
   });
 
   const concordanceValue = createMemo(() => {
@@ -232,7 +345,7 @@ export function EvalOverview(props: EvalOverviewProps): JSX.Element {
           />
           <MetricCard
             label="Total Cost"
-            value={formatUsd(metrics()?.costUsd)}
+            value={costValue()}
             subtitle={costSubtitle()}
           />
           <MetricCard
