@@ -45,6 +45,8 @@ export interface ChatComposerProps {
   attachments?: ComposerAttachment[];
   /** Called when an attachment's remove button is pressed. */
   onRemoveAttachment?: (id: string) => void;
+  /** Called when a failed attachment's retry button is pressed. */
+  onRetryAttachment?: (id: string) => void;
   /** Built-in microphone control; replaced by `micSlot` when both are given. */
   voice?: ComposerVoice;
   /** Custom microphone control replacing all built-in voice controls. */
@@ -96,7 +98,7 @@ function resolveVoiceLevels(
  * Enter sends, Shift+Enter inserts a newline, Escape stops while streaming.
  *
  * @remarks The composer is uncontrolled unless `value` is set; an uncontrolled composer clears itself after sending.
- * Sending is possible when the trimmed text is non-empty or at least one attachment is `"ready"`.
+ * Sending is possible only when every attachment is `"ready"` and either the trimmed text is non-empty or at least one attachment is `"ready"`.
  * @example
  * ```tsx
  * import { ChatComposer, createVoiceRecorder } from "@pelen/kit/ui";
@@ -124,10 +126,17 @@ function resolveVoiceLevels(
 export function ChatComposer(props: ChatComposerProps): JSX.Element {
   const [internal, setInternal] = createSignal("");
   const text = (): string => (props.value !== undefined ? props.value : internal());
+  const allAttachmentsReady = (): boolean =>
+    (props.attachments ?? []).every((attachment) => attachment.status === "ready");
   const hasReadyAttachments = (): boolean =>
     (props.attachments ?? []).some((attachment) => attachment.status === "ready");
   const canSend = (): boolean =>
-    !props.streaming && !props.disabled && (text().trim().length > 0 || hasReadyAttachments());
+    !props.streaming &&
+    !props.disabled &&
+    allAttachmentsReady() &&
+    (text().trim().length > 0 || hasReadyAttachments());
+  const showAttach = (): boolean =>
+    props.allowAttachments === true || (props.allowAttachments !== false && Boolean(props.onAttach));
   const micSlot = children(() => props.micSlot);
   const hasMicSlot = (): boolean => {
     const slot = micSlot();
@@ -220,6 +229,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
         <AttachmentStrip
           attachments={props.attachments ?? []}
           {...(props.onRemoveAttachment ? { onRemove: props.onRemoveAttachment } : {})}
+          {...(props.onRetryAttachment ? { onRetry: props.onRetryAttachment } : {})}
         />
       </Show>
       <div
@@ -228,7 +238,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
           activeRecordingVoice() ? "border-destructive/50" : "border-input",
         )}
       >
-        <Show when={props.allowAttachments || props.onAttach}>
+        <Show when={showAttach()}>
           <input
             ref={(el) => (fileInputEl = el)}
             type="file"
@@ -245,7 +255,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
           when={activeRecordingVoice()}
           fallback={
             <>
-              <Show when={props.allowAttachments || props.onAttach}>
+              <Show when={showAttach()}>
                 <IconButton
                   label="Attach files"
                   variant="ghost"

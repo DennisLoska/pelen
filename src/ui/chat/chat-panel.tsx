@@ -119,6 +119,44 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
   const hasStreamingAssistant = (): boolean =>
     chat().messages().some((m) => m.role === "assistant" && m.status === "streaming");
 
+  const hasExternalAttachmentProps = (): boolean => {
+    const composer = props.composer;
+    if (composer === undefined) {
+      return false;
+    }
+    return (
+      composer.attachments !== undefined ||
+      composer.onAttach !== undefined ||
+      composer.onRemoveAttachment !== undefined ||
+      composer.onRetryAttachment !== undefined
+    );
+  };
+  const managedUploads = () => {
+    const uploads = chat().uploads;
+    return uploads !== undefined && !hasExternalAttachmentProps() ? uploads : undefined;
+  };
+  const attachmentsReady = (): boolean => {
+    const uploads = managedUploads();
+    if (uploads !== undefined) {
+      return uploads.canSend();
+    }
+    return (props.composer?.attachments ?? []).every((attachment) => attachment.status === "ready");
+  };
+  const managedComposerProps = createMemo(() => {
+    const uploads = managedUploads();
+    if (uploads === undefined) {
+      return {};
+    }
+    return {
+      allowAttachments: props.composer?.allowAttachments ?? true,
+      accept: props.composer?.accept ?? uploads.accept(),
+      attachments: uploads.attachments(),
+      onAttach: uploads.add,
+      onRemoveAttachment: uploads.remove,
+      onRetryAttachment: uploads.retry,
+    };
+  });
+
   const header = children(() => props.header);
   const title = children(() => (header() != null ? undefined : props.title));
   const notice = children(() => props.notice);
@@ -139,8 +177,9 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
                 <li>
                   <button
                     type="button"
+                    disabled={streaming() || Boolean(props.composer?.disabled) || !attachmentsReady()}
                     onClick={() => handleSend(suggestion)}
-                    class="rounded-full border border-border bg-background px-3 py-1.5 text-sm text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    class="rounded-full border border-border bg-background px-3 py-1.5 text-sm text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {suggestion}
                   </button>
@@ -153,10 +192,27 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
     );
   };
 
-  const readyAttachmentRefs = (): ChatAttachmentRef[] =>
-    (props.composer?.attachments ?? [])
+  const readyAttachmentRefs = (): ChatAttachmentRef[] => {
+    const uploads = managedUploads();
+    if (uploads !== undefined) {
+      return uploads.readyRefs();
+    }
+    return (props.composer?.attachments ?? [])
       .filter((attachment) => attachment.status === "ready")
       .map((attachment) => {
+        if (attachment.ref !== undefined) {
+          const safeRefUrl =
+            attachment.ref.url !== undefined
+              ? safeMediaUrl(attachment.ref.url, { allowBlob: false, allowDataImage: false }) ?? undefined
+              : undefined;
+          return {
+            id: attachment.ref.id,
+            name: attachment.ref.name,
+            mimeType: attachment.ref.mimeType,
+            size: attachment.ref.size,
+            ...(safeRefUrl !== undefined ? { url: safeRefUrl } : {}),
+          };
+        }
         const rawUrl = attachment.url ?? attachment.previewUrl ?? "";
         const safeUrl =
           rawUrl.length > 0
@@ -173,8 +229,12 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
           ...(safeUrl !== undefined ? { url: safeUrl } : {}),
         };
       });
+  };
 
   const handleSend = (text: string): void => {
+    if (streaming() || props.composer?.disabled || !attachmentsReady()) {
+      return;
+    }
     const refs = readyAttachmentRefs();
     const attachments = refs.length > 0 ? refs : undefined;
     if (props.onSend) {
@@ -192,8 +252,15 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
     const content = text.trim();
     if (content.length === 0 || streaming()) return false;
     const send = props.onSend;
-    if (send === undefined) await chat().send(content);
-    else await send(content);
+    if (send === undefined) {
+      if (chat().uploads !== undefined) {
+        await chat().send(content, []);
+      } else {
+        await chat().send(content);
+      }
+    } else {
+      await send(content);
+    }
     return true;
   };
   return (
@@ -247,6 +314,7 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
         <div class="shrink-0 p-3">
           <ChatComposer
             {...(props.composer ?? {})}
+            {...managedComposerProps()}
             streaming={streaming()}
             onSend={handleSend}
             onStop={() => chat().stop()}

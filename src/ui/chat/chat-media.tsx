@@ -1,7 +1,7 @@
-import { createMemo, createSignal, For, Match, Show, Switch, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Match, Show, Switch, type JSX } from "solid-js";
 import { safeMediaUrl, type ChatAttachmentRef } from "../../chat/index.js";
 import { cn } from "../cn.js";
-import { IconFile } from "../icons.js";
+import { IconAlert, IconFile } from "../icons.js";
 import { AudioPlayer } from "../media/audio-player.js";
 import { ImageViewer, type ImageViewerItem } from "../media/image-viewer.js";
 import {
@@ -65,47 +65,107 @@ export function AssistantImageGallery(props: {
 }
 
 type ResolvedUserAttachment =
-  | { kind: "image"; att: ChatAttachmentRef; src: string; imageIndex: number }
-  | { kind: "video"; att: ChatAttachmentRef; src: string }
-  | { kind: "audio"; att: ChatAttachmentRef; src: string }
+  | { kind: "image"; att: ChatAttachmentRef; src: string; imageIndex: number; failureKey: string }
+  | { kind: "video"; att: ChatAttachmentRef; src: string; failureKey: string }
+  | { kind: "audio"; att: ChatAttachmentRef; src: string; failureKey: string }
+  | { kind: "unavailable"; att: ChatAttachmentRef }
   | { kind: "file"; att: ChatAttachmentRef };
+
+function mediaFailureKey(att: ChatAttachmentRef): string {
+  return `${att.id}\0${att.url ?? ""}`;
+}
 
 /** Visual renderer for user message attachments (image thumbnails + lightbox, video, inline audio, file chips). */
 export function UserAttachmentList(props: { attachments: readonly ChatAttachmentRef[] }): JSX.Element {
   const [viewerOpen, setViewerOpen] = createSignal(false);
   const [viewerIndex, setViewerIndex] = createSignal(0);
+  const [failedKeys, setFailedKeys] = createSignal<ReadonlySet<string>>(new Set());
+
+  createEffect(() => {
+    const activeKeys = new Set(props.attachments.map((att) => mediaFailureKey(att)));
+    setFailedKeys((prev) => {
+      if (prev.size === 0) {
+        return prev;
+      }
+      let changed = false;
+      const next = new Set<string>();
+      for (const key of prev) {
+        if (activeKeys.has(key)) {
+          next.add(key);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  });
+
+  const markFailed = (key: string): void => {
+    setFailedKeys((prev) => {
+      if (prev.has(key)) {
+        return prev;
+      }
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+  };
 
   const resolved = createMemo<{
     items: ResolvedUserAttachment[];
     viewerImages: ImageViewerItem[];
   }>(() => {
+    const failed = failedKeys();
     const items: ResolvedUserAttachment[] = [];
     const viewerImages: ImageViewerItem[] = [];
     for (const att of props.attachments) {
+      const failureKey = mediaFailureKey(att);
       if (att.mimeType.startsWith("image/") && att.url) {
         const src = safeMediaUrl(att.url, { allowBlob: true, allowDataImage: true });
         if (src !== null) {
+          if (failed.has(failureKey)) {
+            items.push({ kind: "unavailable", att });
+            continue;
+          }
           const imageIndex = viewerImages.length;
           viewerImages.push({ url: src, alt: att.name, title: att.name });
-          items.push({ kind: "image", att, src, imageIndex });
+          items.push({ kind: "image", att, src, imageIndex, failureKey });
           continue;
         }
       } else if (att.mimeType.startsWith("video/") && att.url) {
         const src = safeMediaUrl(att.url, { allowBlob: true });
         if (src !== null) {
-          items.push({ kind: "video", att, src });
+          if (failed.has(failureKey)) {
+            items.push({ kind: "unavailable", att });
+            continue;
+          }
+          items.push({ kind: "video", att, src, failureKey });
           continue;
         }
       } else if (att.mimeType.startsWith("audio/") && att.url) {
         const src = safeMediaUrl(att.url, { allowBlob: true });
         if (src !== null) {
-          items.push({ kind: "audio", att, src });
+          if (failed.has(failureKey)) {
+            items.push({ kind: "unavailable", att });
+            continue;
+          }
+          items.push({ kind: "audio", att, src, failureKey });
           continue;
         }
       }
       items.push({ kind: "file", att });
     }
     return { items, viewerImages };
+  });
+
+  createEffect(() => {
+    const count = resolved().viewerImages.length;
+    if (count === 0) {
+      setViewerOpen(false);
+      setViewerIndex(0);
+    } else if (viewerIndex() >= count) {
+      setViewerIndex(count - 1);
+    }
   });
 
   const openImage = (index: number): void => {
@@ -131,6 +191,7 @@ export function UserAttachmentList(props: { attachments: readonly ChatAttachment
                       <img
                         src={img().src}
                         alt={img().att.name}
+                        onError={() => markFailed(img().failureKey)}
                         class="h-24 w-24 object-cover"
                       />
                     </button>
@@ -144,6 +205,7 @@ export function UserAttachmentList(props: { attachments: readonly ChatAttachment
                       playsinline
                       preload="metadata"
                       aria-label={vid().att.name}
+                      onError={() => markFailed(vid().failureKey)}
                       class="max-h-48 max-w-full rounded-lg bg-black/20"
                     />
                   )}
@@ -154,8 +216,24 @@ export function UserAttachmentList(props: { attachments: readonly ChatAttachment
                       src={aud().src}
                       variant="inline"
                       title={aud().att.name}
+                      onError={() => markFailed(aud().failureKey)}
                       class="min-w-[220px] bg-background/95 text-foreground"
                     />
+                  )}
+                </Match>
+                <Match when={entry.kind === "unavailable" ? entry : undefined}>
+                  {(item) => (
+                    <span
+                      role="status"
+                      aria-label={`${item().att.name}: Attachment unavailable`}
+                      class="inline-flex max-w-[260px] items-center gap-1.5 rounded-md border border-primary-foreground/25 bg-primary-foreground/15 px-2 py-1 text-xs"
+                    >
+                      <IconAlert size={12} class="shrink-0" />
+                      <span class="truncate" title={item().att.name}>
+                        {item().att.name}
+                      </span>
+                      <span class="shrink-0 opacity-85">Attachment unavailable</span>
+                    </span>
                   )}
                 </Match>
                 <Match when={entry.kind === "file" ? entry : undefined}>

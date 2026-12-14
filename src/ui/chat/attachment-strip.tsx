@@ -1,7 +1,7 @@
 import { For, Match, Show, Switch, type JSX } from "solid-js";
 import { safeMediaUrl, type ChatAttachmentRef } from "../../chat/index.js";
 import { cn } from "../cn.js";
-import { IconAlert, IconAudio, IconPaperclip, IconVideo, IconX } from "../icons.js";
+import { IconAlert, IconAudio, IconPaperclip, IconRefresh, IconVideo, IconX } from "../icons.js";
 import { Spinner } from "../primitives/spinner.js";
 
 /** A file queued in the Chat Composer, shown in the {@link AttachmentStrip}. */
@@ -34,6 +34,8 @@ export interface AttachmentStripProps {
   attachments: ComposerAttachment[];
   /** Called with the attachment id when its remove button is pressed; omit to hide remove buttons. */
   onRemove?: (id: string) => void;
+  /** Called with the attachment id when a failed attachment's retry button is pressed; omit to hide retry buttons. */
+  onRetry?: (id: string) => void;
   /** Additional classes merged onto the root element. */
   class?: string;
 }
@@ -110,53 +112,117 @@ export function AttachmentStrip(props: AttachmentStripProps): JSX.Element {
       <For each={props.attachments}>
         {(att) => {
           const preview = () => safePreviewUrl(att.previewUrl ?? att.url, att.mimeType);
+          const progressPercent = (): number | undefined => {
+            if (
+              att.status !== "uploading" ||
+              typeof att.progress !== "number" ||
+              !Number.isFinite(att.progress)
+            ) {
+              return undefined;
+            }
+            const clamped = Math.min(1, Math.max(0, att.progress));
+            return Math.round(clamped * 100);
+          };
+          const errorMessage = (): string | undefined => {
+            const trimmed = att.error?.trim();
+            return trimmed && trimmed.length > 0 ? trimmed : undefined;
+          };
           return (
             <li
               class={cn(
-                "flex max-w-[220px] items-center gap-1.5 rounded-lg border border-border bg-muted px-2 py-1 text-xs",
+                "flex max-w-[260px] flex-col gap-0.5 rounded-lg border border-border bg-muted px-2 py-1 text-xs",
                 att.status === "error" && "border-destructive/50 text-destructive",
               )}
               data-status={att.status}
             >
-              <Show
-                when={preview()}
-                fallback={
-                  <Switch fallback={<IconPaperclip size={12} class="shrink-0" />}>
-                    <Match when={att.status === "error"}>
-                      <IconAlert size={12} class="shrink-0" />
-                    </Match>
-                    <Match when={att.mimeType.startsWith("video/")}>
-                      <IconVideo size={13} class="shrink-0 text-muted-foreground" />
-                    </Match>
-                    <Match when={att.mimeType.startsWith("audio/")}>
-                      <IconAudio size={13} class="shrink-0 text-muted-foreground" />
-                    </Match>
-                  </Switch>
-                }
-              >
-                {(src) => <img src={src()} alt="" class="size-6 shrink-0 rounded object-cover" />}
-              </Show>
-              <span class="min-w-0 truncate" title={att.name}>
-                {att.name}
-              </span>
-              <span class="shrink-0 text-muted-foreground">{formatBytes(att.size)}</span>
-              <Show
-                when={att.status === "queued" || att.status === "uploading"}
-                fallback={<span class="sr-only">{STATUS_TEXT[att.status]}</span>}
-              >
-                <Spinner size={10} label={STATUS_TEXT[att.status]} />
-              </Show>
-              <Show when={props.onRemove}>
-                {(onRemove) => (
-                  <button
-                    type="button"
-                    aria-label={`Remove ${att.name}`}
-                    onClick={() => onRemove()(att.id)}
-                    class="ml-0.5 rounded-sm p-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <IconX size={10} />
-                  </button>
-                )}
+              <div class="flex min-w-0 items-center gap-1.5">
+                <Show
+                  when={preview()}
+                  fallback={
+                    <Switch fallback={<IconPaperclip size={12} class="shrink-0" />}>
+                      <Match when={att.status === "error"}>
+                        <IconAlert size={12} class="shrink-0" />
+                      </Match>
+                      <Match when={att.mimeType.startsWith("video/")}>
+                        <IconVideo size={13} class="shrink-0 text-muted-foreground" />
+                      </Match>
+                      <Match when={att.mimeType.startsWith("audio/")}>
+                        <IconAudio size={13} class="shrink-0 text-muted-foreground" />
+                      </Match>
+                    </Switch>
+                  }
+                >
+                  {(src) => <img src={src()} alt="" class="size-6 shrink-0 rounded object-cover" />}
+                </Show>
+                <span class="min-w-0 truncate" title={att.name}>
+                  {att.name}
+                </span>
+                <span class="shrink-0 text-muted-foreground">{formatBytes(att.size)}</span>
+                <Switch fallback={<span class="sr-only">{STATUS_TEXT[att.status]}</span>}>
+                  <Match when={progressPercent() !== undefined}>
+                    <div
+                      role="progressbar"
+                      aria-label={`Uploading ${att.name}`}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={progressPercent()!}
+                      class="h-1.5 w-10 shrink-0 overflow-hidden rounded-full bg-border"
+                    >
+                      <div
+                        class="h-full rounded-full bg-primary transition-[width] duration-150"
+                        style={{ width: `${progressPercent()!}%` }}
+                      />
+                    </div>
+                  </Match>
+                  <Match when={att.status === "queued" || att.status === "uploading"}>
+                    <Spinner size={10} label={STATUS_TEXT[att.status]} />
+                  </Match>
+                  <Match when={att.status === "error"}>{null}</Match>
+                </Switch>
+                <Show when={att.status === "error" ? props.onRetry : undefined}>
+                  {(onRetry) => (
+                    <button
+                      type="button"
+                      aria-label={`Retry ${att.name}`}
+                      onClick={() => onRetry()(att.id)}
+                      class="ml-0.5 rounded-sm p-0.5 text-destructive hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <IconRefresh size={10} />
+                    </button>
+                  )}
+                </Show>
+                <Show when={props.onRemove}>
+                  {(onRemove) => (
+                    <button
+                      type="button"
+                      aria-label={`Remove ${att.name}`}
+                      onClick={() => onRemove()(att.id)}
+                      class="ml-0.5 rounded-sm p-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <IconX size={10} />
+                    </button>
+                  )}
+                </Show>
+              </div>
+              <Show when={att.status === "error"}>
+                <Show
+                  when={errorMessage()}
+                  fallback={
+                    <span role="alert" class="sr-only">
+                      {STATUS_TEXT.error}
+                    </span>
+                  }
+                >
+                  {(message) => (
+                    <span
+                      role="alert"
+                      class="truncate text-[11px] leading-tight text-destructive"
+                      title={message()}
+                    >
+                      {message()}
+                    </span>
+                  )}
+                </Show>
               </Show>
             </li>
           );

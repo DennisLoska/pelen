@@ -1,0 +1,636 @@
+import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
+import { userEvent } from "@testing-library/user-event";
+import { createSignal } from "solid-js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  scriptedReply,
+  type ChatAttachmentRef,
+  type ChatRequest,
+  type ChatTransport,
+  type UiMessage,
+} from "../../src/chat/index.js";
+import { AttachmentStrip } from "../../src/ui/chat/attachment-strip.js";
+import { ChatComposer } from "../../src/ui/chat/chat-composer.js";
+import { ChatMessage } from "../../src/ui/chat/chat-message.js";
+import { ChatPanel } from "../../src/ui/chat/chat-panel.js";
+import { createPelenChat } from "../../src/ui/chat/create-pelen-chat.js";
+import type { ComposerAttachment } from "../../src/ui/chat/attachment-strip.js";
+import { AudioPlayer } from "../../src/ui/media/audio-player.js";
+import { VideoPlayer } from "../../src/ui/media/video-player.js";
+
+// --- Object URL spies -------------------------------------------------------
+
+const createObjectURL = vi.fn<(blob: Blob | MediaSource) => string>();
+const revokeObjectURL = vi.fn<(url: string) => void>();
+const originalCreateObjectURL: typeof URL.createObjectURL | undefined = URL.createObjectURL;
+const originalRevokeObjectURL: typeof URL.revokeObjectURL | undefined = URL.revokeObjectURL;
+let previewCounter = 0;
+
+beforeEach(() => {
+  previewCounter = 0;
+  createObjectURL.mockReset();
+  createObjectURL.mockImplementation(() => `blob:preview-${(previewCounter += 1)}`);
+  revokeObjectURL.mockReset();
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    writable: true,
+    value: createObjectURL,
+  });
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    writable: true,
+    value: revokeObjectURL,
+  });
+});
+
+afterEach(() => {
+  if (originalCreateObjectURL === undefined) {
+    delete (URL as unknown as Record<string, unknown>)["createObjectURL"];
+  } else {
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      writable: true,
+      value: originalCreateObjectURL,
+    });
+  }
+  if (originalRevokeObjectURL === undefined) {
+    delete (URL as unknown as Record<string, unknown>)["revokeObjectURL"];
+  } else {
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      writable: true,
+      value: originalRevokeObjectURL,
+    });
+  }
+  vi.restoreAllMocks();
+});
+
+// --- Fixtures and helpers ---------------------------------------------------
+
+function makeFile(name: string, type: string): File {
+  return new File([new Uint8Array([1, 2, 3, 4])], name, { type });
+}
+
+let refCounter = 0;
+
+function canonicalRef(file: File): ChatAttachmentRef {
+  refCounter += 1;
+  const id = `att_${refCounter.toString(16).padStart(32, "0")}`;
+  return {
+    id,
+    name: file.name,
+    mimeType: file.type,
+    size: file.size,
+    url: `/api/chat/attachments/${id}`,
+  };
+}
+
+interface UploadHandle {
+  file: File;
+  signal: AbortSignal;
+  resolve: (ref: ChatAttachmentRef) => void;
+  reject: (error: unknown) => void;
+}
+
+function deferredUploads() {
+  const calls: UploadHandle[] = [];
+  const upload = vi.fn(
+    (file: File, options: { signal: AbortSignal; onProgress: (fraction: number) => void }) => {
+      let resolve!: (ref: ChatAttachmentRef) => void;
+      let reject!: (error: unknown) => void;
+      const promise = new Promise<ChatAttachmentRef>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      calls.push({ file, signal: options.signal, resolve, reject });
+      return promise;
+    },
+  );
+  return { upload, calls };
+}
+
+function recordingTransport() {
+  const requests: ChatRequest[] = [];
+  const transport = vi.fn(async function* (req: ChatRequest) {
+    requests.push(req);
+    yield* scriptedReply("ok", { sessionId: "s1", messageId: `m${requests.length}` });
+  });
+  return { transport, requests };
+}
+
+async function flush(times = 8): Promise<void> {
+  for (let i = 0; i < times; i += 1) {
+    await Promise.resolve();
+  }
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function userMessage(attachments: ChatAttachmentRef[], text = "Files"): UiMessage {
+  return {
+    id: "u1",
+    role: "user",
+    parts: [{ type: "text", text }],
+    status: "done",
+    createdAt: 0,
+    attachments,
+  };
+}
+
+// --- AttachmentStrip --------------------------------------------------------
+
+describe("AttachmentStrip upload progress", () => {
+  const chip: Omit<ComposerAttachment, "status"> = {
+    id: "a1",
+    name: "clip.mp4",
+    size: 2048,
+    mimeType: "video/mp4",
+  };
+
+  it("renders an indeterminate uploading status when no progress is known", () => {
+    render(() => <AttachmentStrip attachments={[{ ...chip, status: "uploading" }]} />);
+    expect(screen.getByText("Uploading", { selector: ".sr-only" })).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("renders an accessible progressbar for a finite progress fraction", () => {
+    render(() => <AttachmentStrip attachments={[{ ...chip, status: "uploading", progress: 0.45 }]} />);
+    const bar = screen.getByRole("progressbar");
+    expect(bar).toHaveAttribute("aria-valuenow", "45");
+    expect(bar).toHaveAccessibleName();
+  });
+
+  it("clamps out-of-range progress into [0, 100]", () => {
+    const over = render(() => (
+      <AttachmentStrip attachments={[{ ...chip, status: "uploading", progress: 1.5 }]} />
+    ));
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100");
+    over.unmount();
+
+    render(() => <AttachmentStrip attachments={[{ ...chip, status: "uploading", progress: -0.2 }]} />);
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "0");
+  });
+});
+
+describe("AttachmentStrip error recovery", () => {
+  it("shows the readable error and retries or removes the failed chip", async () => {
+    const user = userEvent.setup();
+    const onRetry = vi.fn();
+    const onRemove = vi.fn();
+    render(() => (
+      <AttachmentStrip
+        attachments={[
+          {
+            id: "e1",
+            name: "big.pdf",
+            size: 4096,
+            mimeType: "application/pdf",
+            status: "error",
+            error: "Upload failed: network down",
+          },
+        ]}
+        onRetry={onRetry}
+        onRemove={onRemove}
+      />
+    ));
+
+    expect(screen.getByText(/network down/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Retry big.pdf" }));
+    expect(onRetry).toHaveBeenCalledWith("e1");
+
+    await user.click(screen.getByRole("button", { name: "Remove big.pdf" }));
+    expect(onRemove).toHaveBeenCalledWith("e1");
+  });
+
+  it("only offers retry for failed attachments", () => {
+    render(() => (
+      <AttachmentStrip
+        attachments={[
+          { id: "r1", name: "ready.pdf", size: 10, mimeType: "application/pdf", status: "ready" },
+          { id: "q1", name: "queued.pdf", size: 10, mimeType: "application/pdf", status: "queued" },
+        ]}
+        onRetry={vi.fn()}
+      />
+    ));
+    expect(screen.queryByRole("button", { name: "Retry ready.pdf" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry queued.pdf" })).toBeNull();
+  });
+});
+
+// --- ChatComposer -----------------------------------------------------------
+
+describe("ChatComposer attachment send gating", () => {
+  const ready: ComposerAttachment = {
+    id: "r1",
+    name: "ready.png",
+    size: 10,
+    mimeType: "image/png",
+    status: "ready",
+  };
+
+  it("blocks Enter and Send for a failed attachment while staying interactive", async () => {
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    const onRetryAttachment = vi.fn();
+    const onRemoveAttachment = vi.fn();
+    render(() => (
+      <ChatComposer
+        onSend={onSend}
+        attachments={[
+          ready,
+          {
+            id: "e1",
+            name: "failed.png",
+            size: 20,
+            mimeType: "image/png",
+            status: "error",
+            error: "Upload failed",
+          },
+        ]}
+        onRetryAttachment={onRetryAttachment}
+        onRemoveAttachment={onRemoveAttachment}
+      />
+    ));
+
+    const textarea = screen.getByRole("textbox");
+    await user.type(textarea, "hello");
+    expect(textarea).toHaveValue("hello");
+    expect(textarea).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
+
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    expect(onSend).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Retry failed.png" }));
+    expect(onRetryAttachment).toHaveBeenCalledWith("e1");
+
+    await user.click(screen.getByRole("button", { name: "Remove failed.png" }));
+    expect(onRemoveAttachment).toHaveBeenCalledWith("e1");
+  });
+
+  it("blocks Enter and Send for an uploading attachment", async () => {
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    render(() => (
+      <ChatComposer
+        onSend={onSend}
+        attachments={[
+          ready,
+          { id: "u1", name: "pending.png", size: 20, mimeType: "image/png", status: "uploading" },
+        ]}
+      />
+    ));
+
+    const textarea = screen.getByRole("textbox");
+    await user.type(textarea, "hello");
+    expect(textarea).toHaveValue("hello");
+    expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
+
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    expect(onSend).not.toHaveBeenCalled();
+  });
+});
+
+// --- ChatPanel managed uploads ---------------------------------------------
+
+describe("ChatPanel managed attachment auto-binding", () => {
+  it("binds chat.uploads to the composer and sends the canonical attachment ref", async () => {
+    const user = userEvent.setup();
+    const { upload, calls } = deferredUploads();
+    const { transport, requests } = recordingTransport();
+    const onToggleVoice = vi.fn();
+    const chat = createPelenChat({ transport, uploads: { upload } });
+    expect(chat.uploads).toBeDefined();
+
+    const { container } = render(() => (
+      <ChatPanel
+        chat={chat}
+        composer={{ placeholder: "Ask the bot", voice: { state: "idle", onToggle: onToggleVoice } }}
+      />
+    ));
+
+    expect(screen.getByRole("button", { name: "Attach files" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start voice input" })).toBeInTheDocument();
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(input).not.toBeNull();
+    expect(input).toHaveAttribute("accept", chat.uploads!.accept());
+    expect(container.querySelector("textarea")).toHaveAttribute("placeholder", "Ask the bot");
+    expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
+
+    const file = makeFile("photo.png", "image/png");
+    await user.upload(input!, file);
+    expect(calls).toHaveLength(1);
+    expect(screen.getByText("photo.png")).toBeInTheDocument();
+    const localId = chat.uploads!.attachments()[0]!.id;
+
+    const ref = canonicalRef(file);
+    calls[0]!.resolve(ref);
+    await flush();
+    expect(chat.uploads!.attachments()[0]?.status).toBe("ready");
+    expect(screen.getByRole("button", { name: "Send message" })).not.toBeDisabled();
+
+    // Attachment-only submission with the canonical server ref.
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+    await flush();
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.message.content).toBe("");
+    expect(requests[0]?.message.attachments).toEqual([ref]);
+    expect(requests[0]?.message.attachments?.[0]?.id).not.toBe(localId);
+    expect(JSON.stringify(requests[0])).not.toContain("blob:");
+  });
+
+  it("keeps externally supplied attachment props authoritative", async () => {
+    const user = userEvent.setup();
+    const { upload } = deferredUploads();
+    const { transport, requests } = recordingTransport();
+    const chat = createPelenChat({ transport, uploads: { upload } });
+    const onAttach = vi.fn();
+    const onRemoveAttachment = vi.fn();
+    const onRetryAttachment = vi.fn();
+    const external: ComposerAttachment = {
+      id: "ext-1",
+      name: "external.txt",
+      size: 4,
+      mimeType: "text/plain",
+      status: "ready",
+      url: "https://cdn.example.com/external.txt",
+    };
+
+    const { container } = render(() => (
+      <ChatPanel
+        chat={chat}
+        composer={{
+          allowAttachments: true,
+          attachments: [external],
+          onAttach,
+          onRemoveAttachment,
+          onRetryAttachment,
+        }}
+      />
+    ));
+
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(input).not.toBeNull();
+    await user.upload(input!, makeFile("managed.png", "image/png"));
+    expect(onAttach).toHaveBeenCalledTimes(1);
+    expect(upload).not.toHaveBeenCalled();
+    expect(chat.uploads!.attachments()).toHaveLength(0);
+
+    expect(screen.getByText("external.txt")).toBeInTheDocument();
+    expect(screen.queryByText("managed.png")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.message.attachments).toEqual([
+      {
+        id: "ext-1",
+        name: "external.txt",
+        mimeType: "text/plain",
+        size: 4,
+        url: "https://cdn.example.com/external.txt",
+      },
+    ]);
+  });
+
+  it("gates Enter, Send and suggestions while attachments are queued or uploading", async () => {
+    const user = userEvent.setup();
+    const { upload } = deferredUploads();
+    const { transport } = recordingTransport();
+    const chat = createPelenChat({ transport, uploads: { upload, concurrency: 1 } });
+
+    const { container } = render(() => <ChatPanel chat={chat} suggestions={["Summarize"]} />);
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(input).not.toBeNull();
+    await user.upload(input!, [makeFile("a.png", "image/png"), makeFile("b.png", "image/png")]);
+    expect(chat.uploads!.attachments().map((item) => item.status)).toEqual(["uploading", "queued"]);
+
+    const textarea = screen.getByRole("textbox");
+    await user.type(textarea, "describe");
+    expect(textarea).toHaveValue("describe");
+    expect(textarea).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
+
+    await user.type(textarea, "{enter}");
+    expect(transport).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Summarize" }));
+    expect(transport).not.toHaveBeenCalled();
+
+    // Remove stays interactive while sending is gated.
+    await user.click(screen.getByRole("button", { name: "Remove a.png" }));
+    expect(chat.uploads!.attachments().map((item) => item.name)).toEqual(["b.png"]);
+  });
+
+  it("gates sending for a failed attachment and retries it from the strip", async () => {
+    const user = userEvent.setup();
+    const { upload, calls } = deferredUploads();
+    const { transport } = recordingTransport();
+    const chat = createPelenChat({ transport, uploads: { upload } });
+
+    const { container } = render(() => <ChatPanel chat={chat} />);
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(input).not.toBeNull();
+    await user.upload(input!, makeFile("broken.png", "image/png"));
+    calls[0]!.reject(new Error("503 Service Unavailable"));
+    await flush();
+    expect(chat.uploads!.attachments()[0]?.status).toBe("error");
+
+    const textarea = screen.getByRole("textbox");
+    await user.type(textarea, "hello");
+    expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    expect(transport).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Retry broken.png" }));
+    expect(["uploading", "queued"]).toContain(chat.uploads!.attachments()[0]?.status);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("sends renderer follow-ups text-only and preserves pending draft attachments", async () => {
+    const user = userEvent.setup();
+    const { upload, calls } = deferredUploads();
+    const requests: ChatRequest[] = [];
+    const transport: ChatTransport = async function* (req) {
+      requests.push(req);
+      yield* scriptedReply("started", { sessionId: "s1", messageId: "m1" });
+    };
+    const chat = createPelenChat({
+      transport,
+      uploads: { upload },
+      initialMessages: [
+        {
+          id: "u0",
+          role: "user",
+          parts: [{ type: "text", text: "offer a job" }],
+          status: "done",
+          createdAt: 0,
+        },
+        {
+          id: "a1",
+          role: "assistant",
+          parts: [
+            { type: "custom", id: "proposal", kind: "demo.proposal", data: { label: "Run" } },
+          ],
+          status: "done",
+          createdAt: 1,
+        },
+      ],
+    });
+
+    const { container } = render(() => (
+      <ChatPanel
+        chat={chat}
+        renderers={{
+          "demo.proposal": (_part, ctx) => (
+            <button type="button" onClick={() => void ctx.send("Start the job")}>
+              Start job
+            </button>
+          ),
+        }}
+      />
+    ));
+
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(input).not.toBeNull();
+    await user.upload(input!, makeFile("notes.png", "image/png"));
+    calls[0]!.resolve(canonicalRef(calls[0]!.file));
+    await flush();
+    expect(screen.getByRole("button", { name: "Remove notes.png" })).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Start job" }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+
+    expect(requests[0]?.message.content).toBe("Start the job");
+    expect(requests[0]?.message.attachments ?? []).toEqual([]);
+    expect(screen.getByRole("button", { name: "Remove notes.png" })).toBeVisible();
+    expect(chat.uploads!.attachments()).toHaveLength(1);
+    expect(chat.uploads!.attachments()[0]?.status).toBe("ready");
+  });
+});
+
+// --- ChatMessage / UserAttachmentList media --------------------------------
+
+describe("UserAttachmentList media rendering", () => {
+  it("renders image, audio, video and file attachments and rejects unsafe URLs", async () => {
+    const user = userEvent.setup();
+    const { container } = render(() => (
+      <ChatMessage
+        message={userMessage([
+          { id: "img", name: "diagram.png", mimeType: "image/png", size: 10, url: "/diagram.png" },
+          { id: "aud", name: "voice.wav", mimeType: "audio/wav", size: 11, url: "/voice.wav" },
+          { id: "vid", name: "clip.mp4", mimeType: "video/mp4", size: 12, url: "/clip.mp4" },
+          { id: "pdf", name: "notes.pdf", mimeType: "application/pdf", size: 13, url: "/notes.pdf" },
+          {
+            id: "bad",
+            name: "evil.png",
+            mimeType: "image/png",
+            size: 14,
+            url: "javascript:alert(1)",
+          },
+        ])}
+      />
+    ));
+
+    expect(container.querySelector('img[src="/diagram.png"]')).not.toBeNull();
+    expect(container.querySelector("audio")).toHaveAttribute("src", "/voice.wav");
+    expect(container.querySelector("video")).toHaveAttribute("src", "/clip.mp4");
+    expect(screen.getByText("notes.pdf")).toBeInTheDocument();
+    expect(container.querySelector('img[src^="javascript:"]')).toBeNull();
+    expect(screen.getByText("evil.png")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "View diagram.png" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("1 / 1")).toBeInTheDocument();
+    expect(within(dialog).getByAltText("diagram.png")).toHaveAttribute("src", "/diagram.png");
+  });
+
+  it("replaces broken image, audio and video attachments with unavailable chips", async () => {
+    const { container } = render(() => (
+      <ChatMessage
+        message={userMessage([
+          { id: "img", name: "broken.png", mimeType: "image/png", size: 10, url: "/broken.png" },
+          { id: "aud", name: "broken.wav", mimeType: "audio/wav", size: 11, url: "/broken.wav" },
+          { id: "vid", name: "broken.mp4", mimeType: "video/mp4", size: 12, url: "/broken.mp4" },
+        ])}
+      />
+    ));
+
+    fireEvent.error(container.querySelector("img")!);
+    await waitFor(() => expect(screen.getAllByText("Attachment unavailable")).toHaveLength(1));
+
+    fireEvent.error(container.querySelector("audio")!);
+    await waitFor(() => expect(screen.getAllByText("Attachment unavailable")).toHaveLength(2));
+
+    fireEvent.error(container.querySelector("video")!);
+    await waitFor(() => expect(screen.getAllByText("Attachment unavailable")).toHaveLength(3));
+
+    expect(screen.getByText("broken.png")).toBeInTheDocument();
+    expect(screen.getByText("broken.wav")).toBeInTheDocument();
+    expect(screen.getByText("broken.mp4")).toBeInTheDocument();
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector("audio")).toBeNull();
+    expect(container.querySelector("video")).toBeNull();
+  });
+
+  it("excludes failed images from the lightbox and reindexes the survivors", async () => {
+    const user = userEvent.setup();
+    const { container } = render(() => (
+      <ChatMessage
+        message={userMessage([
+          { id: "img1", name: "first.png", mimeType: "image/png", size: 10, url: "/first.png" },
+          { id: "img2", name: "second.png", mimeType: "image/png", size: 11, url: "/second.png" },
+        ])}
+      />
+    ));
+
+    fireEvent.error(container.querySelector("img")!);
+    await waitFor(() => expect(screen.getByText("Attachment unavailable")).toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "View second.png" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("1 / 1")).toBeInTheDocument();
+    expect(within(dialog).getByAltText("second.png")).toHaveAttribute("src", "/second.png");
+    expect(within(dialog).queryByAltText("first.png")).toBeNull();
+  });
+
+  it("resets a failed attachment when its url changes", async () => {
+    const [message, setMessage] = createSignal<UiMessage>(
+      userMessage([
+        { id: "img1", name: "photo.png", mimeType: "image/png", size: 10, url: "/broken.png" },
+      ]),
+    );
+    const { container } = render(() => <ChatMessage message={message()} />);
+
+    fireEvent.error(container.querySelector("img")!);
+    await waitFor(() => expect(screen.getByText("Attachment unavailable")).toBeInTheDocument());
+
+    setMessage(
+      userMessage([
+        { id: "img1", name: "photo.png", mimeType: "image/png", size: 10, url: "/fixed.png" },
+      ]),
+    );
+
+    await waitFor(() => expect(container.querySelector('img[src="/fixed.png"]')).not.toBeNull());
+    expect(screen.queryByText("Attachment unavailable")).toBeNull();
+  });
+});
+
+describe("AudioPlayer and VideoPlayer onError forwarding", () => {
+  it("forwards native media error events to onError", () => {
+    const onAudioError = vi.fn();
+    const onVideoError = vi.fn();
+    const { container } = render(() => (
+      <>
+        <AudioPlayer src="/broken.wav" onError={onAudioError} />
+        <VideoPlayer src="/broken.mp4" onError={onVideoError} />
+      </>
+    ));
+
+    fireEvent.error(container.querySelector("audio")!);
+    fireEvent.error(container.querySelector("video")!);
+
+    expect(onAudioError).toHaveBeenCalledTimes(1);
+    expect(onVideoError).toHaveBeenCalledTimes(1);
+  });
+});

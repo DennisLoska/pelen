@@ -33,6 +33,8 @@ export interface AudioPlayerProps {
   peaks?: readonly number[];
   /** When set, renders a safe download anchor with this filename. */
   downloadName?: string;
+  /** Called when the underlying `<audio>` element fires a native `error` event. */
+  onError?: () => void;
   /** Additional classes merged onto the root container. */
   class?: string;
 }
@@ -255,6 +257,10 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
               syncAudioProps(e.currentTarget);
             }}
             onDurationChange={(e) => syncDuration(e.currentTarget)}
+            onError={() => {
+              setPlaying(false);
+              props.onError?.();
+            }}
           />
 
           <Show when={variant() === "standalone" && (props.title || props.subtitle)}>
