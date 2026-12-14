@@ -1,5 +1,6 @@
 import type {
   CompletionRequest,
+  ContentPart,
   FinishReason,
   Message,
   Route,
@@ -45,6 +46,13 @@ export interface RouterStreamInput {
   ladder?: RouteLadder;
   /** Usage Attribution forwarded to the Router's Usage Ledger for this model call. */
   attribution?: UsageAttribution;
+  /**
+   * Pre-hydrated multimodal `ContentPart` entries keyed by managed Chat Attachment ID.
+   *
+   * When present, {@link defaultRouterStreamAdapter} emits hydrated user attachments as
+   * structured image or file content parts instead of `[Attachments: …]` text summaries.
+   */
+  attachmentParts?: ReadonlyMap<string, ContentPart>;
   /** Aborts the model stream when it fires. */
   signal: AbortSignal;
   /** Called with each non-empty assistant text chunk as it streams. */
@@ -128,6 +136,7 @@ function toMessages(
   stored: readonly StoredChatMessage[],
   system?: string,
   replayMetadata?: TurnToolCallMetadata,
+  attachmentParts?: ReadonlyMap<string, ContentPart>,
 ): Message[] {
   const out: Message[] = [];
   if (system !== undefined && system.length > 0) {
@@ -135,13 +144,39 @@ function toMessages(
   }
   for (const m of stored) {
     if (m.role === "user") {
-      const summary = m.attachments?.length
-        ? `[Attachments: ${m.attachments.map((a) => `${a.name} (${a.mimeType}, ${a.size} B)`).join(", ")}]`
+      const attachments = m.attachments ?? [];
+      const hydrated: ContentPart[] = [];
+      const unhydrated: typeof attachments = [];
+      if (attachmentParts !== undefined && attachmentParts.size > 0 && attachments.length > 0) {
+        for (const a of attachments) {
+          const part = attachmentParts.get(a.id);
+          if (part !== undefined) {
+            hydrated.push(part);
+          } else {
+            unhydrated.push(a);
+          }
+        }
+      } else if (attachments.length > 0) {
+        unhydrated.push(...attachments);
+      }
+
+      const summary = unhydrated.length > 0
+        ? `[Attachments: ${unhydrated.map((a) => `${a.name} (${a.mimeType}, ${a.size} B)`).join(", ")}]`
         : undefined;
-      const content = summary === undefined
+      const textContent = summary === undefined
         ? m.content
         : m.content.trim().length > 0 ? `${m.content}\n\n${summary}` : summary;
-      out.push({ role: "user", content });
+
+      if (hydrated.length > 0) {
+        const parts: ContentPart[] = [];
+        if (textContent.trim().length > 0) {
+          parts.push({ type: "text", text: textContent });
+        }
+        parts.push(...hydrated);
+        out.push({ role: "user", content: parts });
+      } else {
+        out.push({ role: "user", content: textContent });
+      }
     } else if (m.role === "tool") {
       out.push({
         role: "tool",
@@ -193,7 +228,7 @@ export async function streamRouterTurnInternal(
   replayMetadata?: TurnToolCallMetadata,
 ): Promise<RouterStreamTurnWithMetadata> {
   const request: CompletionRequest = {
-    messages: toMessages(input.messages, input.system, replayMetadata),
+    messages: toMessages(input.messages, input.system, replayMetadata, input.attachmentParts),
     signal: input.signal,
     ...(input.tools.length > 0 ? { tools: toToolDefinitions(input.tools) } : {}),
     ...(input.route !== undefined
@@ -270,9 +305,11 @@ export async function streamRouterTurnInternal(
  *
  * @param input - Router, history, tools and streaming callbacks for the turn.
  * @returns Resolves to the assembled turn once the Router stream finishes.
- * @remarks Server-only. User attachments are described to the model as an `[Attachments: …]`
- * text line, tool-call arguments are re-serialized as JSON objects, and empty assistant messages
- * are skipped. Router errors (for example {@link RoutesExhaustedError}) propagate unchanged.
+ * @remarks Server-only. Hydrated user attachments supplied via `attachmentParts` are sent as
+ * multimodal image or file content parts, unhydrated attachments are described to the model as an
+ * `[Attachments: …]` text line, tool-call arguments are re-serialized as JSON objects, and empty
+ * assistant messages are skipped. Router errors (for example {@link RoutesExhaustedError})
+ * propagate unchanged.
  * @example
  * ```ts
  * import { defaultRouterStreamAdapter } from "@pelen/kit/chat/server";

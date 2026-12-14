@@ -89,3 +89,7 @@ export {
   memoryAttachmentStore,
   type MemoryAttachmentStoreOptions,
 } from "./stores/memory-attachments.js";
+export type {
+  ChatAttachmentLimits,
+  ChatAttachmentOptions,
+} from "./attachments.js";

@@ -5,7 +5,7 @@ import {
   type ToolGuardrail,
 } from "../../ai/agents/guardrails.js";
 import { isToolMediaResult } from "../../ai/tools/define-tool.js";
-import type { Route, RouteLadder, Router, ToolCallProviderMetadata } from "../../ai/types.js";
+import type { ContentPart, Route, RouteLadder, Router, ToolCallProviderMetadata } from "../../ai/types.js";
 import type { UsageAttribution } from "../../ai/usage/types.js";
 import type {
   ChatEvent,
@@ -244,7 +244,11 @@ export async function runToolLoop<Ctx>(o: RunToolLoopOptions<Ctx>): Promise<Tool
  */
 export async function runToolLoopInternal<Ctx>(
   o: RunToolLoopOptions<Ctx>,
-  turn?: { emitCustomPart: EmitCustomPart; setDisplayFlush(flush: () => void): void },
+  turnBridge?: {
+    emitCustomPart: EmitCustomPart;
+    setDisplayFlush(flush: () => void): void;
+    attachmentParts?: ReadonlyMap<string, ContentPart>;
+  },
 ): Promise<ToolLoopResult> {
   const maxToolSteps = o.maxToolSteps ?? DEFAULT_MAX_TOOL_STEPS;
   assertMaxToolSteps(maxToolSteps);
@@ -279,7 +283,7 @@ export async function runToolLoopInternal<Ctx>(
   };
   let open = true;
   const turnEmit =
-    turn?.emitCustomPart ??
+    turnBridge?.emitCustomPart ??
     createCustomPartEmitter(
       () => open && !o.signal.aborted,
       (event) => {
@@ -287,7 +291,7 @@ export async function runToolLoopInternal<Ctx>(
       },
       flush,
     );
-  turn?.setDisplayFlush(flush);
+  turnBridge?.setDisplayFlush(flush);
   const push = (type: "delta" | "reasoning", text: string): void => {
     if (text.length === 0) {
       return;
@@ -368,6 +372,9 @@ export async function runToolLoopInternal<Ctx>(
           ...(o.route !== undefined ? { route: o.route } : {}),
           ...(o.ladder !== undefined ? { ladder: o.ladder } : {}),
           ...(o.attribution !== undefined ? { attribution: o.attribution } : {}),
+          ...(turnBridge?.attachmentParts !== undefined && turnBridge.attachmentParts.size > 0
+            ? { attachmentParts: turnBridge.attachmentParts }
+            : {}),
           signal: o.signal,
           onText: (chunk) => {
             if (chunk.length > 0) {
@@ -670,6 +677,6 @@ export async function runToolLoopInternal<Ctx>(
     throw err;
   } finally {
     open = false;
-    turn?.setDisplayFlush(() => {});
+    turnBridge?.setDisplayFlush(() => {});
   }
 }
