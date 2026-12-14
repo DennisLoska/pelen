@@ -205,7 +205,7 @@ A memory-backed store only shares sessions within a single process. Use a durabl
 
 ## Host features
 
-These three Host Entry Points run on Node, Bun, and Deno:
+These four Host Entry Points run on Node, Bun, and Deno:
 
 - `@pelen/kit/ai/fs`: `fileCooldownStore()`, `loadPromptFile()`, `loadPromptDir()`, and `openCodeAuthFile()` (pass it to `opencodeGo()` as `credentialSource: openCodeAuthFile()`).
 - `@pelen/kit/chat/fs`: `fileAttachmentStore({ directory })` (atomic `PELENAT1` container files with constant-time principal isolation; use `memoryAttachmentStore()` or a durable object-store adapter on edge Runtimes).
