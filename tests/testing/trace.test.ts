@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PelenError, RoutesExhaustedError } from "../../src/ai/errors.js";
 import { createRouter } from "../../src/ai/router/router.js";
 import type { CompletionRequest, ProviderConfig, RoutingPolicy, StructuredSchema } from "../../src/ai/types.js";
+import { expectRoutes } from "../../src/testing/assert.js";
 import { TEST_EPOCH_MS, testClock } from "../../src/testing/clock.js";
 import { PelenAssertionError, PelenScriptError } from "../../src/testing/errors.js";
 import { fail, reply } from "../../src/testing/outcomes.js";
@@ -231,6 +232,52 @@ describe("attemptRecorder + traceRouter", () => {
     expect(traceOf(result)?.status).toBe("succeeded");
     expect(recorder.calls).toHaveLength(1);
     expect(recorder.last().concurrent).toBe(false);
+  });
+
+  it("marks post-clear calls concurrent while an unclosed pre-clear stream remains open", async () => {
+    const { recorder, router } = setup(
+      scriptedProvider("primary", [reply.stream(["old"]), fail.rateLimited()]),
+      scriptedProvider("backup", [reply.text("fallback")]),
+    );
+
+    const oldStream = router.stream(ask);
+    const oldIterator = oldStream[Symbol.asyncIterator]();
+    await oldIterator.next();
+
+    recorder.clear();
+
+    const result = await router.complete(ask);
+    const trace = traceOf(result)!;
+    expect(trace.concurrent).toBe(true);
+    expect(trace.events).toEqual([]);
+    expect(overlappingCalls(trace)).toEqual([{ id: 1, method: "stream", status: "pending" }]);
+    expect(() => expectRoutes(trace).not.toHaveFailedWith("primary", "rate_limited")).toThrow(PelenAssertionError);
+    expect(() => expectRoutes(result).not.toHaveFailedWith("primary", "rate_limited")).toThrow(/overlapped other router calls.*#1 stream \[still open\]/);
+
+    await oldIterator.return!();
+  });
+
+  it("marks an in-flight post-clear call concurrent when an unstarted pre-clear stream begins iterating", async () => {
+    const { recorder, router } = setup(scriptedProvider("primary", [reply.stream(["post-a", "post-b"]), reply.stream(["pre-late"])]));
+
+    const oldStream = router.stream(ask);
+    recorder.clear();
+
+    const postStream = router.stream(ask);
+    const postIterator = postStream[Symbol.asyncIterator]();
+    await postIterator.next();
+    expect(traceOf(postStream)?.concurrent).toBe(false);
+
+    const oldIterator = oldStream[Symbol.asyncIterator]();
+    expect(traceOf(postStream)?.concurrent).toBe(true);
+    expect(overlappingCalls(traceOf(postStream)!)).toEqual([{ id: 1, method: "stream", status: "pending" }]);
+
+    await oldIterator.next();
+    await oldIterator.return!();
+    await postIterator.return!();
+
+    expect(traceOf(postStream)?.concurrent).toBe(true);
+    expect(() => expectRoutes(postStream)).toThrow(PelenAssertionError);
   });
 
   it("preserves same-generation ambiguity after clear", async () => {

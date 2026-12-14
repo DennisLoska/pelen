@@ -101,6 +101,8 @@ export interface AttemptRecorder {
   /**
    * Forgets every trace and unattributed event and retires any pre-clear calls so their late
    * events (including pre-clear streams iterated later) cannot leak into subsequent traces.
+   * While retired pre-clear calls remain unsettled, Router events are discarded and any
+   * overlapping post-clear calls are marked `concurrent`.
    */
   clear(): void;
 }
@@ -258,17 +260,22 @@ function open(internals: RecorderInternals, method: TracedMethod): TraceState {
   return state;
 }
 
+function linkOverlap(a: TraceState, b: TraceState): void {
+  a.concurrent = b.concurrent = true;
+  a.overlaps.add(b);
+  b.overlaps.add(a);
+}
+
 function enter(internals: RecorderInternals, state: TraceState): void {
   if (state.generation !== internals.generation) {
+    for (const other of internals.inFlight) linkOverlap(other, state);
     internals.retired.add(state);
     return;
   }
-  // Link only the entering call against those already in flight: each pair is linked exactly once.
-  for (const other of internals.inFlight) {
-    other.concurrent = state.concurrent = true;
-    other.overlaps.add(state);
-    state.overlaps.add(other);
-  }
+  // Link only the entering call against those already in flight (and unsettled retired calls):
+  // each pair is linked exactly once.
+  for (const other of internals.inFlight) linkOverlap(other, state);
+  for (const retired of internals.retired) linkOverlap(retired, state);
   internals.inFlight.add(state);
 }
 
