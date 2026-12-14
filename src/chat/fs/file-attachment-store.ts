@@ -496,6 +496,23 @@ function createFileAttachmentStore(
         if (!st.isFile() || !sameFileIdentity(entryStat, st)) {
           throw new Error(NON_REGULAR_RECORD_MESSAGE);
         }
+        let postOpenStat: BigIntStats;
+        try {
+          postOpenStat = await lstatFn(filePath, { bigint: true });
+        } catch {
+          throwIfAborted(signal);
+          await handle.close().catch(() => undefined);
+          return null;
+        }
+        throwIfAborted(signal);
+        if (
+          postOpenStat.isSymbolicLink() ||
+          !postOpenStat.isFile() ||
+          !sameFileIdentity(postOpenStat, st)
+        ) {
+          await handle.close().catch(() => undefined);
+          return null;
+        }
         fileSize = statByteSize(st.size);
       } else {
         const st = await handle.stat();

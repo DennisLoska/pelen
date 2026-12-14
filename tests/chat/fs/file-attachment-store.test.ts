@@ -18,6 +18,7 @@ import {
   open,
   readdir,
   readFile,
+  rename,
   rm,
   stat,
   symlink,
@@ -182,7 +183,7 @@ async function writeContainerFile(directory: string, id: string, bytes: Uint8Arr
 interface InspectableFileHandle {
   readonly fd: number;
   close(): Promise<void>;
-  stat(): Promise<unknown>;
+  stat(...args: unknown[]): Promise<unknown>;
 }
 
 async function getFileHandlePrototype(root: string): Promise<InspectableFileHandle> {
@@ -522,6 +523,102 @@ describe("fileAttachmentStore corruption hardening", () => {
       expect(existsSync(outsideTarget), `TOCTOU ${op} must not delete target`).toBe(true);
     }
   });
+
+  it("fails closed and closes handle on same-inode TOCTOU symlink swap when O_NOFOLLOW is unavailable", async () => {
+    const root = await makeRoot();
+    const directory = join(root, "attachments");
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+
+    const swappedId = attachmentId("no-nofollow-same-inode-toctou");
+    const containerPath = join(directory, `${swappedId}.asset`);
+    const movedTarget = join(root, "moved-same-inode.asset");
+
+    const openedHandles: InspectableFileHandle[] = [];
+    const store = createFileAttachmentStoreForTest(
+      { directory, now: CLOCK },
+      {
+        noFollowFlag: 0,
+        open: (async (path, flags, mode) => {
+          if (path === containerPath) {
+            // Move the original regular file to another path (preserving dev/ino) and
+            // replace the container path with a symlink pointing to that same inode.
+            await rename(containerPath, movedTarget);
+            await symlink(movedTarget, containerPath);
+          }
+          const handle = await open(path, flags, mode);
+          openedHandles.push(handle as unknown as InspectableFileHandle);
+          return handle;
+        }) as typeof open,
+      },
+    );
+
+    const resetContainer = async (): Promise<void> => {
+      await rm(containerPath, { force: true });
+      await rm(movedTarget, { force: true });
+      await writeFile(containerPath, containerBytes(metadataFor(swappedId), TEXT_PAYLOAD));
+    };
+
+    await resetContainer();
+    expect(await store.stat(OWNER, swappedId), "same-inode TOCTOU stat").toBeNull();
+    expect(openedHandles.at(-1)?.fd, "same-inode TOCTOU stat must close handle").toBe(-1);
+    expect((await lstat(containerPath)).isSymbolicLink(), "stat must keep symlink intact").toBe(true);
+    expect(existsSync(movedTarget), "stat must keep moved target intact").toBe(true);
+
+    await resetContainer();
+    expect(await store.read(OWNER, swappedId), "same-inode TOCTOU read").toBeNull();
+    expect(openedHandles.at(-1)?.fd, "same-inode TOCTOU read must close handle").toBe(-1);
+    expect((await lstat(containerPath)).isSymbolicLink(), "read must keep symlink intact").toBe(true);
+    expect(existsSync(movedTarget), "read must keep moved target intact").toBe(true);
+
+    await resetContainer();
+    expect(await store.delete(OWNER, swappedId), "same-inode TOCTOU delete").toBe(false);
+    expect(openedHandles.at(-1)?.fd, "same-inode TOCTOU delete must close handle").toBe(-1);
+    expect((await lstat(containerPath)).isSymbolicLink(), "delete must not unlink symlink").toBe(true);
+    expect(existsSync(movedTarget), "delete must keep moved target intact").toBe(true);
+  });
+
+  it("fails closed and closes handle when post-open lstat sees ENOENT in no-O_NOFOLLOW fallback", async () => {
+    const root = await makeRoot();
+    const directory = join(root, "attachments");
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+
+    const vanishedId = attachmentId("no-nofollow-post-open-enoent");
+    const containerPath = join(directory, `${vanishedId}.asset`);
+    await writeFile(containerPath, containerBytes(metadataFor(vanishedId), TEXT_PAYLOAD));
+
+    const openedHandles: InspectableFileHandle[] = [];
+    let lstatCalls = 0;
+    const store = createFileAttachmentStoreForTest(
+      { directory, now: CLOCK },
+      {
+        noFollowFlag: 0,
+        lstat: (async (path, options) => {
+          lstatCalls += 1;
+          if (path === containerPath && lstatCalls % 2 === 0) {
+            const error = Object.assign(new Error("ENOENT: no such file or directory"), {
+              code: "ENOENT",
+            });
+            throw error;
+          }
+          return await lstat(path, options as Parameters<typeof lstat>[1]);
+        }) as typeof lstat,
+        open: (async (path, flags, mode) => {
+          const handle = await open(path, flags, mode);
+          openedHandles.push(handle as unknown as InspectableFileHandle);
+          return handle;
+        }) as typeof open,
+      },
+    );
+
+    expect(await store.stat(OWNER, vanishedId)).toBeNull();
+    expect(openedHandles.at(-1)?.fd).toBe(-1);
+    expect(await store.read(OWNER, vanishedId)).toBeNull();
+    expect(openedHandles.at(-1)?.fd).toBe(-1);
+    expect(await store.delete(OWNER, vanishedId)).toBe(false);
+    expect(openedHandles.at(-1)?.fd).toBe(-1);
+    expect(existsSync(containerPath)).toBe(true);
+    expect(lstatCalls).toBe(6);
+  });
 });
 
 describe("fileAttachmentStore input validation", () => {
@@ -687,9 +784,19 @@ describe("fileAttachmentStore write hygiene", () => {
     expect(entries).toEqual([`${stored.id}.asset`]);
   });
 
-  it("closes handles for completed, aborted, canceled and mid-stream truncated reads", async () => {
-    const { store, root, directory } = await freshStore();
-    const handleProto = await getFileHandlePrototype(root);
+  it.each([
+    { label: "with default O_NOFOLLOW", noFollowFlag: undefined },
+    { label: "with O_NOFOLLOW disabled", noFollowFlag: 0 },
+  ])(
+    "closes handles for completed, aborted, canceled and mid-stream truncated reads ($label)",
+    async ({ noFollowFlag }) => {
+      const root = await makeRoot();
+      const directory = join(root, "attachments");
+      const store =
+        noFollowFlag === undefined
+          ? fileAttachmentStore({ directory, now: CLOCK })
+          : createFileAttachmentStoreForTest({ directory, now: CLOCK }, { noFollowFlag });
+      const handleProto = await getFileHandlePrototype(root);
     const small = await store.put(OWNER, uploadOf("small.png", TEXT_PAYLOAD));
     const largePayload = Uint8Array.from({ length: 48 * 1024 }, (_, index) => index & 0xff);
     const large = await store.put(OWNER, uploadOf("large.png", largePayload));
@@ -702,9 +809,10 @@ describe("fileAttachmentStore write hygiene", () => {
     const origStat = handleProto.stat;
     const statSpy = vi.spyOn(handleProto, "stat").mockImplementation(function (
       this: InspectableFileHandle,
+      ...args: unknown[]
     ) {
       openedHandles.push(this);
-      return origStat.call(this);
+      return origStat.apply(this, args);
     });
 
     try {
@@ -786,10 +894,14 @@ describe("fileAttachmentStore write hygiene", () => {
       expect(truncHandle.fd).toBe(-1);
 
       expect(await store.delete(OWNER, small.id)).toBe(true);
+      if (noFollowFlag === 0) {
+        expect(statSpy).toHaveBeenCalledWith({ bigint: true });
+      }
     } finally {
       statSpy.mockRestore();
     }
-  });
+  },
+  );
 
   it.skipIf(process.platform === "win32")("restricts directory and container permissions", async () => {
     const { store, directory } = await freshStore();
