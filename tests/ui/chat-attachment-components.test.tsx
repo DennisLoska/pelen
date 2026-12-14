@@ -4,6 +4,7 @@ import { createSignal } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  ChatAttachmentUploadError,
   scriptedReply,
   type ChatAttachmentRef,
   type ChatRequest,
@@ -522,6 +523,45 @@ describe("ChatPanel managed attachment auto-binding", () => {
     expect(screen.queryByRole("button", { name: "Retry malware.exe" })).toBeNull();
     expect(screen.getByRole("button", { name: "Remove malware.exe" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retry retryable.png" })).toBeInTheDocument();
+  });
+
+  it("hides Retry on non-retryable server upload errors while showing Retry on retryable ones", async () => {
+    const { upload, calls } = deferredUploads();
+    const { transport } = recordingTransport();
+    const chat = createPelenChat({ transport, uploads: { upload } });
+
+    render(() => <ChatPanel chat={chat} />);
+
+    chat.uploads!.add([
+      makeFile("spoofed.png", "image/png"),
+      makeFile("transient.png", "image/png"),
+    ]);
+    expect(calls).toHaveLength(2);
+    calls[0]!.reject(
+      new ChatAttachmentUploadError(
+        "Unsupported attachment media type.",
+        415,
+        "unsupported_media_type",
+        false,
+      ),
+    );
+    calls[1]!.reject(
+      new ChatAttachmentUploadError(
+        "Attachment service is temporarily unavailable.",
+        503,
+        "unavailable",
+        true,
+      ),
+    );
+    await flush();
+
+    const chips = chat.uploads!.attachments();
+    expect(chips[0]?.retryable).toBe(false);
+    expect(chips[1]?.retryable).toBe(true);
+
+    expect(screen.queryByRole("button", { name: "Retry spoofed.png" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove spoofed.png" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry transient.png" })).toBeInTheDocument();
   });
 
   it("sends renderer follow-ups text-only and preserves pending draft attachments", async () => {

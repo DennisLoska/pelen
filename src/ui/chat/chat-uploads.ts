@@ -152,7 +152,7 @@ export interface ChatUploads {
 }
 
 export interface InternalChatUploads extends ChatUploads {
-  consume(): ChatAttachmentRef[];
+  consume(refIds?: ReadonlySet<string>): ChatAttachmentRef[];
   discard(): void;
 }
 
@@ -162,7 +162,7 @@ interface UploadEntry {
   readonly size: number;
   readonly mimeType: string;
   readonly file: File | undefined;
-  readonly retryable: boolean;
+  retryable: boolean;
   status: ComposerAttachment["status"];
   previewUrl: string | undefined;
   previewRevoked: boolean;
@@ -427,6 +427,20 @@ function formatUploadError(error: unknown): string {
   return "Upload failed.";
 }
 
+function isRetryableUploadError(error: unknown): boolean {
+  if (error instanceof ChatAttachmentUploadError) {
+    return error.retryable;
+  }
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    typeof (error as { retryable?: unknown }).retryable === "boolean"
+  ) {
+    return (error as { retryable: boolean }).retryable;
+  }
+  return true;
+}
+
 function createPreviewUrl(file: File): string | undefined {
   if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
     return undefined;
@@ -450,7 +464,11 @@ function toChip(entry: UploadEntry): ComposerAttachment {
     ...(entry.ref !== undefined ? { ref: cloneRef(entry.ref) } : {}),
     ...(entry.progress !== undefined ? { progress: entry.progress } : {}),
     ...(entry.error !== undefined ? { error: entry.error } : {}),
-    ...(!entry.retryable ? { retryable: false } : {}),
+    ...(entry.status === "error"
+      ? { retryable: entry.retryable }
+      : !entry.retryable
+        ? { retryable: false }
+        : {}),
   };
 }
 
@@ -551,6 +569,7 @@ export function createChatUploads(
     const abortController = new AbortController();
     entry.abortController = abortController;
     entry.status = "uploading";
+    entry.retryable = true;
     entry.progress = undefined;
     entry.error = undefined;
 
@@ -609,6 +628,7 @@ export function createChatUploads(
         entry.abortController = undefined;
         entry.status = "error";
         entry.progress = undefined;
+        entry.retryable = isRetryableUploadError(error);
         entry.error = formatUploadError(error);
         publish();
         pumpQueue();
@@ -801,27 +821,51 @@ export function createChatUploads(
     }
   };
 
-  const consume = (): ChatAttachmentRef[] => {
-    controllerGeneration += 1;
-    if (entries.length === 0) {
+  const consume = (refIds?: ReadonlySet<string>): ChatAttachmentRef[] => {
+    if (refIds === undefined) {
+      controllerGeneration += 1;
+      if (entries.length === 0) {
+        return [];
+      }
+      const snapshot = entries.splice(0, entries.length);
+      const refs: ChatAttachmentRef[] = [];
+      for (const entry of snapshot) {
+        entry.attemptGen += 1;
+        if (entry.abortController !== undefined) {
+          const controller = entry.abortController;
+          entry.abortController = undefined;
+          controller.abort();
+        }
+        revokePreview(entry);
+        if (entry.status === "ready" && entry.ref !== undefined) {
+          refs.push(cloneRef(entry.ref));
+          entry.ref = undefined;
+        }
+      }
+      publish();
+      return refs;
+    }
+
+    if (entries.length === 0 || refIds.size === 0) {
       return [];
     }
-    const snapshot = entries.splice(0, entries.length);
+
     const refs: ChatAttachmentRef[] = [];
-    for (const entry of snapshot) {
-      entry.attemptGen += 1;
-      if (entry.abortController !== undefined) {
-        const controller = entry.abortController;
-        entry.abortController = undefined;
-        controller.abort();
-      }
-      revokePreview(entry);
-      if (entry.status === "ready" && entry.ref !== undefined) {
-        refs.push(cloneRef(entry.ref));
+    let removedAny = false;
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+      const entry = entries[i]!;
+      if (entry.status === "ready" && entry.ref !== undefined && refIds.has(entry.ref.id)) {
+        entries.splice(i, 1);
+        removedAny = true;
+        entry.attemptGen += 1;
+        revokePreview(entry);
+        refs.unshift(cloneRef(entry.ref));
         entry.ref = undefined;
       }
     }
-    publish();
+    if (removedAny) {
+      publish();
+    }
     return refs;
   };
 

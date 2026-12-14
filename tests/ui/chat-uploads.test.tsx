@@ -2,6 +2,7 @@ import { render } from "@solidjs/testing-library";
 import { createRoot } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  ChatAttachmentUploadError,
   DEFAULT_ATTACHMENT_ACCEPT,
   scriptedReply,
   type ChatAttachmentRef,
@@ -544,6 +545,116 @@ describe("managed chat uploads", () => {
       expect(revokeObjectURL).not.toHaveBeenCalled();
       dispose();
     });
+
+    it("consumes only submitted ready entries when sending a subset and preserves unsent entries", async () => {
+      const { upload, calls } = deferredUploads();
+      const { transport, requests } = recordingTransport();
+      const fetchSpy = deleteFetch();
+      const { chat, dispose } = mount({
+        transport,
+        uploads: { upload, fetch: fetchSpy, concurrency: 2 },
+      });
+      const first = makeFile("a.png", "image/png");
+      const second = makeFile("b.png", "image/png");
+      const third = makeFile("c.png", "image/png");
+      uploadsOf(chat).add([first, second, third]);
+      const refA = canonicalRef(first);
+      const refB = canonicalRef(second);
+      const refC = canonicalRef(third);
+      calls[0]!.resolve(refA);
+      calls[1]!.resolve(refB);
+      await flush();
+      expect(statuses(chat)).toEqual(["ready", "ready", "uploading"]);
+      const previewA = chips(chat)[0]!.previewUrl;
+      const previewB = chips(chat)[1]!.previewUrl;
+      const previewC = chips(chat)[2]!.previewUrl;
+
+      await chat.send("subset only", [refA]);
+      expect(transport).toHaveBeenCalledTimes(1);
+      expect(requests[0]?.message.attachments).toEqual([refA]);
+      expect(chips(chat).map((chip) => chip.name)).toEqual(["b.png", "c.png"]);
+      expect(statuses(chat)).toEqual(["ready", "uploading"]);
+      expect(revokeObjectURL).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURL).toHaveBeenCalledWith(previewA);
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // The in-flight unsent upload must remain valid and resolve cleanly.
+      calls[2]!.resolve(refC);
+      await flush();
+      expect(statuses(chat)).toEqual(["ready", "ready"]);
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // Reset deletes only the unsent ready drafts, never the submitted refA.
+      chat.reset();
+      await flush();
+      expect(chips(chat)).toHaveLength(0);
+      expect(revokeObjectURL).toHaveBeenCalledTimes(3);
+      expect(revokeObjectURL).toHaveBeenCalledWith(previewB);
+      expect(revokeObjectURL).toHaveBeenCalledWith(previewC);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      const deletedUrls = fetchSpy.mock.calls.map((call) => String(call[0])).sort();
+      expect(deletedUrls).toEqual(
+        [`/api/chat/attachments/${refB.id}`, `/api/chat/attachments/${refC.id}`].sort(),
+      );
+      dispose();
+    });
+
+    it("does not delete subset-submitted assets on loadSession or disposal", async () => {
+      const { upload, calls } = deferredUploads();
+      const { transport } = recordingTransport();
+      const fetchSpy = deleteFetch();
+      const { chat, dispose } = mount({ transport, uploads: { upload, fetch: fetchSpy } });
+      const first = makeFile("a.png", "image/png");
+      const second = makeFile("b.png", "image/png");
+      uploadsOf(chat).add([first, second]);
+      const refA = canonicalRef(first);
+      const refB = canonicalRef(second);
+      calls[0]!.resolve(refA);
+      calls[1]!.resolve(refB);
+      await flush();
+
+      await chat.send("only a", [refA]);
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      chat.loadSession("s2", []);
+      await flush();
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(String(fetchSpy.mock.calls[0]?.[0])).toBe(`/api/chat/attachments/${refB.id}`);
+
+      dispose();
+      await flush();
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("consumes all submitted ready entries when sent in a different order", async () => {
+      const { upload, calls } = deferredUploads();
+      const { transport, requests } = recordingTransport();
+      const fetchSpy = deleteFetch();
+      const { chat, dispose } = mount({ transport, uploads: { upload, fetch: fetchSpy } });
+      const first = makeFile("a.png", "image/png");
+      const second = makeFile("b.png", "image/png");
+      uploadsOf(chat).add([first, second]);
+      const refA = canonicalRef(first);
+      const refB = canonicalRef(second);
+      calls[0]!.resolve(refA);
+      calls[1]!.resolve(refB);
+      await flush();
+
+      await chat.send("reordered", [refB, refA]);
+      expect(transport).toHaveBeenCalledTimes(1);
+      expect(requests[0]?.message.attachments).toEqual([refB, refA]);
+      expect(chips(chat)).toHaveLength(0);
+      expect(revokeObjectURL).toHaveBeenCalledTimes(2);
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      chat.reset();
+      await flush();
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      dispose();
+      await flush();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
   });
 
   describe("removal, abort and retry", () => {
@@ -663,6 +774,114 @@ describe("managed chat uploads", () => {
       calls[0]!.resolve(canonicalRef(file));
       await flush();
       expect(statuses(chat)).toEqual(["ready"]);
+      dispose();
+    });
+
+    it("marks permanent ChatAttachmentUploadError failures non-retryable and ignores retry(id)", async () => {
+      const { upload, calls } = deferredUploads();
+      const { transport } = recordingTransport();
+      const { chat, dispose } = mount({ transport, uploads: { upload } });
+      uploadsOf(chat).add([makeFile("spoofed.png", "image/png")]);
+      calls[0]!.reject(
+        new ChatAttachmentUploadError(
+          "Unsupported attachment media type.",
+          415,
+          "unsupported_media_type",
+          false,
+        ),
+      );
+      await flush();
+
+      const chip = chips(chat)[0]!;
+      expect(chip.status).toBe("error");
+      expect(chip.retryable).toBe(false);
+      expect(chip.error).toBe("Unsupported attachment media type.");
+
+      uploadsOf(chat).retry(chip.id);
+      await flush();
+      expect(upload).toHaveBeenCalledTimes(1);
+      expect(chips(chat)[0]?.status).toBe("error");
+      expect(chips(chat)[0]?.retryable).toBe(false);
+      dispose();
+    });
+
+    it("propagates non-retryable HTTP 415 rejections from default uploadChatAttachment fetch", async () => {
+      const fetchSpy = vi.fn<typeof fetch>(async () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              code: "unsupported_media_type",
+              message: "Invalid image signature.",
+              retryable: false,
+            },
+          }),
+          { status: 415, headers: { "content-type": "application/json" } },
+        ),
+      );
+      const { transport } = recordingTransport();
+      const { chat, dispose } = mount({ transport, uploads: { fetch: fetchSpy } });
+      uploadsOf(chat).add([makeFile("bad.png", "image/png")]);
+      await flush();
+
+      const chip = chips(chat)[0]!;
+      expect(chip.status).toBe("error");
+      expect(chip.retryable).toBe(false);
+      expect(chip.error).toBe("Invalid image signature.");
+
+      uploadsOf(chat).retry(chip.id);
+      await flush();
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      dispose();
+    });
+
+    it("keeps transient ChatAttachmentUploadError failures retryable and re-uploads cleanly on retry(id)", async () => {
+      const calls: UploadHandle[] = [];
+      let attempt = 0;
+      const upload = vi.fn(
+        (file: File, options: { signal: AbortSignal; onProgress: (fraction: number) => void }) => {
+          attempt += 1;
+          if (attempt === 1) {
+            return Promise.reject(
+              new ChatAttachmentUploadError(
+                "Attachment service is temporarily unavailable.",
+                503,
+                "unavailable",
+                true,
+              ),
+            );
+          }
+          const result = deferred<ChatAttachmentRef>();
+          calls.push({
+            file,
+            signal: options.signal,
+            onProgress: options.onProgress,
+            resolve: result.resolve,
+            reject: result.reject,
+          });
+          return result.promise;
+        },
+      );
+      const { transport } = recordingTransport();
+      const { chat, dispose } = mount({ transport, uploads: { upload } });
+      const file = makeFile("flaky.png", "image/png");
+      uploadsOf(chat).add([file]);
+      await flush();
+
+      const chip = chips(chat)[0]!;
+      expect(chip.status).toBe("error");
+      expect(chip.retryable).toBe(true);
+      expect(chip.error).toBe("Attachment service is temporarily unavailable.");
+
+      uploadsOf(chat).retry(chip.id);
+      await flush();
+      expect(upload).toHaveBeenCalledTimes(2);
+      expect(statuses(chat)).toEqual(["uploading"]);
+
+      const ref = canonicalRef(file);
+      calls[0]!.resolve(ref);
+      await flush();
+      expect(statuses(chat)).toEqual(["ready"]);
+      expect(chips(chat)[0]?.ref).toEqual(ref);
       dispose();
     });
   });

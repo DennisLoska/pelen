@@ -329,29 +329,6 @@ export function createPelenChat(opts: CreatePelenChatOptions = {}): PelenChat {
     }
   };
 
-  const refsMatchQueue = (
-    submitted: readonly ChatAttachmentRef[],
-    ready: readonly ChatAttachmentRef[],
-  ): boolean => {
-    if (submitted.length !== ready.length || ready.length === 0) {
-      return false;
-    }
-    for (let i = 0; i < ready.length; i += 1) {
-      const s = submitted[i]!;
-      const r = ready[i]!;
-      if (
-        s.id !== r.id ||
-        s.name !== r.name ||
-        s.mimeType !== r.mimeType ||
-        s.size !== r.size ||
-        s.url !== r.url
-      ) {
-        return false;
-      }
-    }
-    return true;
-  };
-
   const send = async (text: string, attachments?: ChatAttachmentRef[]): Promise<void> => {
     if (isBusy()) {
       return;
@@ -372,13 +349,11 @@ export function createPelenChat(opts: CreatePelenChatOptions = {}): PelenChat {
           return;
         }
       } else {
-        const ready = internalUploads.readyRefs();
-        if (refsMatchQueue(attachments, ready)) {
-          if (!internalUploads.canSend()) {
-            return;
-          }
-          resolvedAttachments = internalUploads.consume();
+        const submittedIds = new Set<string>();
+        for (const attachment of attachments) {
+          submittedIds.add(attachment.id);
         }
+        internalUploads.consume(submittedIds);
       }
     } else if (text.trim().length === 0 && (attachments === undefined || attachments.length === 0)) {
       return;
