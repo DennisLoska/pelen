@@ -1,6 +1,6 @@
 # Chat
 
-`@pelen/kit/chat` defines Chat Protocol v1: a small, typed Server-Sent Events protocol for streaming assistant replies, plus a pure reducer and client transports. It is isomorphic and has zero dependencies. `@pelen/kit/chat/server` implements the protocol on the server with Fetch-standard handlers wired to `@pelen/kit/ai`.
+`@pelen/kit/chat` defines Chat Protocol v1: an isomorphic, zero-dependency Server-Sent Events protocol for streaming assistant replies, plus a pure reducer and client transports. `@pelen/kit/chat/server` implements the protocol on the server with Fetch-standard handlers wired to `@pelen/kit/ai`.
 
 ## Chat Protocol v1
 
@@ -80,9 +80,9 @@ export function createProgressChat(router: Router) {
 
 Use the Chat Renderer Registry to display a card and provide actions. [See the SolidJS renderer example](/components#chat-renderer-registry).
 
-## Server: `createChatHandler`
+## Server setup
 
-`createChatHandler` and `createAiSettingsHandler` return Fetch-standard `(req: Request) => Promise<Response>` handlers, whereas `createSSEResponse` returns a Fetch `Response` directly, streaming SSE events via a `ReadableStream`. Run the handlers on Node.js 22.13+ (including Hono and Next.js route handlers), Bun or Deno. See [Runtimes](/runtimes) for the Cloudflare Workers example and local test coverage. Persist cooldowns with `memoryCooldownStore` or a custom `CooldownStore`; the file-backed `fileCooldownStore` comes from the Host Entry Point `@pelen/kit/ai/fs` on Node, Bun and Deno. On Bun, pass `idleTimeout: 30` to `Bun.serve` so its 10-second default does not cut the stream between 15-second heartbeats.
+`createChatHandler` and `createAiSettingsHandler` return Fetch-standard `(req: Request) => Promise<Response>` handlers, whereas `createSSEResponse` returns a Fetch `Response` directly, streaming SSE events via a `ReadableStream`. Run them on Node.js 22.13+ (including Hono and Next.js route handlers), Bun, or Deno; see [Runtimes](/runtimes) for Cloudflare Workers coverage. Persist cooldowns with `memoryCooldownStore` or a custom `CooldownStore` (`fileCooldownStore` lives in `@pelen/kit/ai/fs` for Node, Bun, and Deno). On Bun, pass `idleTimeout: 30` to `Bun.serve` so its 10-second default does not close streams between 15-second heartbeats.
 
 ```ts
 import { openai, pelen } from "@pelen/kit/ai";
@@ -120,14 +120,14 @@ export const honoChat = createHonoChatRoute(options);
 declare function verifySession(req: Request): Promise<{ userId: string } | null>;
 ```
 
-What you get for free:
+Built-in defaults:
 
-- A bounded tool loop (`maxToolSteps`, default `8`) that ends with `finishReason: "tool_limit"`.
+- A bounded tool loop (`maxToolSteps`, default `8`) ending with `finishReason: "tool_limit"`.
 - Request size and message length limits, per-session turn locking, heartbeats, and abort propagation.
-- Sanitized errors: upstream provider bodies never reach the client (`toChatError`, `SAFE_CHAT_ERROR_MESSAGES`, or your own `mapError`).
-- `route: (ctx) => …` for a saved Model Override, or `resolveRouting: aiSettingsService.ladder.resolveRouting` to apply both Model Overrides and saved Ladder Overrides on each turn.
+- Sanitized errors so upstream provider bodies never reach clients (`toChatError`, `SAFE_CHAT_ERROR_MESSAGES`, or a custom `mapError`).
+- `route: (ctx) => …` for a saved Model Override, or `resolveRouting: aiSettingsService.ladder.resolveRouting` to apply both Model Overrides and saved Ladder Overrides per turn.
 
-Need the same turn lifecycle outside HTTP/SSE (for example inside `@pelen/kit/rpc/server` or a custom WebSocket/worker layer)? Call `createChatEngine(options)` directly. It exposes `streamTurn(ctx, request, signal?)`, `listSessions(ctx)`, `getSession(ctx, id)`, and `deleteSession(ctx, id)` with optional `agent?: AgentDefinition<Ctx>` support and typed `ChatEngineError` codes.
+Outside HTTP/SSE (such as `@pelen/kit/rpc/server`, WebSockets, or workers), call `createChatEngine(options)` directly. It exposes `streamTurn(ctx, request, signal?)`, `listSessions(ctx)`, `getSession(ctx, id)`, and `deleteSession(ctx, id)` with optional `agent?: AgentDefinition<Ctx>` support and typed `ChatEngineError` codes.
 
 ## Session storage
 
@@ -205,9 +205,9 @@ export const handleAiSettingsLadder = createAiSettingsLadderHandlers({ service: 
 export const ladderPaths = aiSettingsLadderEndpoints("/api/ai/settings");
 ```
 
-## Custom streams: `createSSEResponse`
+## Custom SSE streams
 
-Build your own SSE endpoint with heartbeats and disconnect handling:
+Use `createSSEResponse` to build custom SSE endpoints with heartbeats and disconnect handling:
 
 ```ts
 import { createSSEResponse } from "@pelen/kit/chat/server";
@@ -241,7 +241,7 @@ const demo = scriptedTransport({
 
 Every live chat preview on this site runs on `scriptedTransport`.
 
-To drive `createChatHandler` end to end against a real router with scripted providers, use `runChatTurn` from the [Testing kit](/testing).
+To drive `createChatHandler` end to end against a real Router with Scripted Providers, use `runChatTurn` from the [Testing kit](/testing).
 
 ## Reducer
 

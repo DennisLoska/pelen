@@ -1,12 +1,12 @@
 # Testing kit
 
-`@pelen/kit/testing` makes every pelen seam deterministic so you can test your own fallback setup: scripted providers that throw real `PelenError`s, a Test Clock for cooldown expiry, framework-free route assertions, and fakes for cooldown stores, usage ledgers, sessions, system probes and eval judges. It always runs the *real* router (no router mocks) and works under Vitest, Jest, `bun:test` and `Deno.test` on Node, Bun and Deno. The Testing Kit is a [Web Entry Point](/runtimes) and is included in the edge bundle check.
+`@pelen/kit/testing` makes every pelen seam deterministic so you can test fallback setups without network calls: Scripted Providers that throw real `PelenError`s, a Test Clock for cooldown expiry, framework-free Attempt Trace assertions, and fakes for cooldown stores, usage ledgers, sessions, System Probes, and eval judges. It always drives the *real* Router (no router mocks) and runs under Vitest, Jest, `bun:test`, and `Deno.test` on Node, Bun, and Deno. As a [Web Entry Point](/runtimes), it is also included in the edge bundle check.
 
 ```bash
 npm install -D @pelen/kit
 ```
 
-## A three-provider ladder with cooldown expiry
+## Three-provider ladder with cooldown expiry
 
 ```ts
 import { test } from "vitest"; // or bun:test, Jest, Deno.test
@@ -32,17 +32,17 @@ test("falls down the ladder, then recovers when the cooldown expires", async () 
 
 `createTestRouter()` builds the real `createRouter()` with production defaults (policy, timeouts, ladder order) and wires a Test Clock, an inspectable cooldown store, a recording usage ledger and an Attempt Recorder. `t.verify()` fails when a script recorded a violation, a traced call is still pending, a scripted call never settled, or a script still has unconsumed outcomes.
 
-Scripted Providers are recognised by their transport, so spread copies such as `{ ...scriptedProvider("openai"), timeoutMs: 5 }` still work with `t.provider("openai")`, `verify()` and strict mode. A caller-supplied `cooldowns` store must be built on the rig clock: `inspectableCooldownStore({ now: clock.now })`.
+Scripted Providers are recognized by their transport, so spread copies such as `{ ...scriptedProvider("openai"), timeoutMs: 5 }` still work with `t.provider("openai")`, `verify()`, and strict mode. Any caller-supplied `cooldowns` store must use the rig clock: `inspectableCooldownStore({ now: clock.now })`.
 
 ### Strict mode and script violations
 
-A script violation is a misused script: a queue that ran dry (with the default `whenExhausted: "throw"`) or a script function that threw. The Scripted Provider records it as a `PelenScriptError` in `provider.violations`. The router masks that error as `internal`, so with `strict: true` (the default) the Test Router rethrows the `PelenScriptError` instead, but only when the call failed with a masked error on the violation's own route. Any other failure is rethrown unchanged, and violations on calls that still succeeded are reported by `verify()`.
+A script violation is a misused script — a queue that ran dry (with the default `whenExhausted: "throw"`) or a script function that threw. The Scripted Provider records it as a `PelenScriptError` in `provider.violations`. Because the Router masks that error as `internal`, `strict: true` (the default) makes the Test Router rethrow the `PelenScriptError` when the call fails with a masked error on the violation's route. Other failures rethrow unchanged, and violations on calls that still succeeded are reported by `verify()`.
 
 ## Script outcomes
 
-Each `scriptedProvider(id, outcomes)` is a real `custom()` provider. Every outcome renders for both `complete()` and `stream()`.
+Each `scriptedProvider(id, outcomes)` is a real `custom()` provider whose outcomes render for both `complete()` and `stream()`.
 
-| Outcome | Behaviour |
+| Outcome | Behavior |
 | --- | --- |
 | `reply.text(text, { chunkSize? })` | Text, split into `text-delta` chunks when streamed |
 | `reply.stream(chunks)` | Explicit text, `{ reasoning }` and `{ toolCall }` chunks |
@@ -60,21 +60,21 @@ The status-carrying builders (`fail.rateLimited`, `unavailable`, `auth`, `policy
 
 `scriptedModel(model, outcomes)` gives a model its own queue and catalog entry; repeating a model id in one provider's `models` throws a `TypeError`. `provider.calls` records every request (cloned, frozen, without the signal).
 
-## Time: what the Test Clock controls
+## Test Clock
 
-`testClock()` starts at `TEST_EPOCH_MS` (2026-01-01T00:00:00Z) and moves when you call `advance(ms)` or `set(epochMs)` and, unless you pass `autoAdvance: false`, on every `sleep(ms)` (including router retry backoff), which advances it by `ms` and resolves at once. With `autoAdvance: false`, sleeps stay pending until `advance()`/`set()` reaches their wake time or their signal aborts. Through `RouterConfig.clock` it drives cooldown expiry, `router.status()` cooldown filtering, usage timestamps and retry backoff (`clock.sleeps` lists every backoff delay; an invalid `sleep(ms)` returns a rejected promise). Attempt deadlines and timeouts stay on real time: use `fail.timeout()` for an instant timeout, or `fail.hang()` with a small provider `timeoutMs`.
+`testClock()` starts at `TEST_EPOCH_MS` (2026-01-01T00:00:00Z) and advances on `advance(ms)`, `set(epochMs)`, and — unless `autoAdvance: false` — on every `sleep(ms)` (including router retry backoff). With `autoAdvance: false`, sleeps stay pending until `advance()`/`set()` reaches their wake time or their signal aborts. Wired through `RouterConfig.clock`, it drives cooldown expiry, `router.status()` cooldown filtering, usage timestamps, and retry backoff (`clock.sleeps` records each backoff delay; invalid `sleep(ms)` calls reject). Attempt deadlines and timeouts stay on real time: use `fail.timeout()` for an instant timeout, or `fail.hang()` with a small provider `timeoutMs`.
 
 ## Assertions
 
-`expectRoutes(value)` accepts anything a traced router returned or threw (completion, structured result, stream, collected stream, error), a `RoutesExhaustedError` from any router, or a non-empty attempt array. Matchers: `toHaveAttempted`, `toHaveAttemptedTimes`, `toHaveSkipped`, `toHaveFailedWith`, `toHaveSucceededOn`, `toHaveSetCooldown`, `toHaveExhaustedRoutes`, and `.not`. Route matchers are `"provider"`, `"provider/model"` or a `Route`. `toHaveAttempted` collapses consecutive retries of one route and `.not.toHaveAttempted([...])` rejects only that one exact sequence, so prefer the positive `toHaveAttempted([...])` plus `toHaveAttemptedTimes` (or `provider.calls.length`) to pin retry counts. Failures throw `PelenAssertionError` with `expected`/`actual` (rich diffs in Vitest and Jest) and a numbered trace table rendered by `formatTrace(trace)`.
+`expectRoutes(value)` accepts anything a traced router returned or threw (completion, structured result, stream, collected stream, error), a `RoutesExhaustedError` from any router, or a non-empty attempt array. Matchers: `toHaveAttempted`, `toHaveAttemptedTimes`, `toHaveSkipped`, `toHaveFailedWith`, `toHaveSucceededOn`, `toHaveSetCooldown`, `toHaveExhaustedRoutes`, and `.not`. Route matchers accept `"provider"`, `"provider/model"`, or a `Route`. `toHaveAttempted` collapses consecutive retries of one route and `.not.toHaveAttempted([...])` rejects only that exact sequence, so combine `toHaveAttempted([...])` with `toHaveAttemptedTimes` (or `provider.calls.length`) to pin retry counts. Failures throw `PelenAssertionError` with `expected`/`actual` and a numbered Attempt Trace table rendered by `formatTrace(trace)`.
 
 `expectRoutes` refuses inputs it cannot judge rather than passing vacuously:
 
-- a call that is still pending (for example a stream you have not drained: use `collectStream`);
+- a call that is still pending (for example an undrained stream: use `collectStream`);
 - an empty attempt array;
-- `toHaveSetCooldown` on a plain attempt array or on a `RoutesExhaustedError` from an untraced router (neither carries cooldowns), and `toHaveExhaustedRoutes` on a plain attempt array (it carries no call outcome).
+- `toHaveSetCooldown` on a plain attempt array or an untraced `RoutesExhaustedError`, and `toHaveExhaustedRoutes` on a plain attempt array.
 
-Traces come from router hooks, so they are exact only for calls that do not overlap. If you build your own `createRouter({ hooks: recorder.hooks })` instead of `createTestRouter()`, pair `attemptRecorder()` with `traceRouter(router, recorder)` to attach traces. Overlapping calls are detected and `expectRoutes` refuses them; await calls sequentially, or assert on `provider.calls` instead.
+Attempt Traces come from router hooks and require non-overlapping calls. When building your own `createRouter({ hooks: recorder.hooks })` instead of `createTestRouter()`, pair `attemptRecorder()` with `traceRouter(router, recorder)`. Overlapping calls are rejected by `expectRoutes`; await calls sequentially or assert on `provider.calls`.
 
 ## Stream cuts
 

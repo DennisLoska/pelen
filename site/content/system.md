@@ -1,6 +1,6 @@
-# System Telemetry
+# System telemetry
 
-`@pelen/kit/system` and `@pelen/kit/system/server` provide live host hardware telemetry — CPU utilization and per-core load, memory and swap breakdown, NVIDIA/AMD GPU metrics, and per-mount disk throughput — behind clean, Fetch-standard HTTP and SSE handlers with matching SolidJS UI cards.
+`@pelen/kit/system` and `@pelen/kit/system/server` provide live host hardware telemetry — CPU utilization and per-core load, memory and swap breakdown, NVIDIA/AMD GPU metrics, and per-mount disk throughput — behind Fetch-standard HTTP and SSE handlers with matching SolidJS UI cards.
 
 ## Entry Points
 
@@ -39,7 +39,7 @@ export const handleSystemStream = createSystemSSEHandler({
 
 Both `createSystemHandler` and `createSystemSSEHandler` return Fetch-standard `(req: Request) => Promise<Response>` handlers that work directly in Hono, Bun, Deno, or Node's Fetch adapters.
 
-## Client & SSE transport
+## Client and SSE transport
 
 Consume the SSE stream (or single-shot JSON endpoint) from any browser or server client using `sseSystemTelemetryClient`:
 
@@ -106,7 +106,7 @@ import type { SystemSnapshot } from "@pelen/kit/system";
 - `gpus`: Array of `{ index, name, vendor, utilizationPercent, vramUsedBytes, vramTotalBytes, temperatureC?, powerWatts?, powerLimitWatts?, fanPercent? }`.
 - `disks`: Array of `{ mount, device?, fsType?, totalBytes, usedBytes, availableBytes, readBytesPerSec?, writeBytesPerSec?, iops? }`.
 
-## Security & hygiene
+## Security and hygiene
 
 - Hostnames are omitted by default (`includeHostname: false`) so public telemetry endpoints do not leak machine names.
 - Always pass an `authorize` callback on internet-facing deployments.

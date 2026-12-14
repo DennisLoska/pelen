@@ -1,6 +1,6 @@
-# RPC (tRPC v11 + Zod v4)
+# RPC (tRPC + Zod)
 
-`@pelen/kit/rpc` and `@pelen/kit/rpc/server` provide an optional, end-to-end typed tRPC v11 + Zod v4 bridge over Pelen's chat engine, AI settings service, hardware telemetry sampler, and evaluation engine — keeping core `@pelen/kit/ai`, `@pelen/kit/chat`, `@pelen/kit/eval`, and `@pelen/kit/ui` completely free of tRPC or Zod dependencies.
+`@pelen/kit/rpc` and `@pelen/kit/rpc/server` provide an optional, end-to-end typed tRPC v11 + Zod v4 bridge over Pelen's chat engine, AI settings service, hardware telemetry sampler, and evaluation engine — keeping `@pelen/kit/ai`, `@pelen/kit/chat`, `@pelen/kit/eval`, and `@pelen/kit/ui` free of tRPC and Zod dependencies.
 
 ## Optional peer dependencies
 
@@ -10,9 +10,9 @@ Install the RPC peers only when your app opts into `@pelen/kit/rpc`:
 npm install zod@^4 @trpc/server@^11 @trpc/client@^11
 ```
 
-## Server: composing `createPelenRouter`
+## Server setup
 
-Build sub-routers around Pelen's transport-agnostic services (`createChatEngine`, `createAiSettingsService`, `createSystemSampler`, `createEvalEngine`), compose them with `createPelenRouter`, and expose them through Fetch or Hono:
+Keep the server router in `server/router.ts` (exporting `AppRouter`) and consume that type in `client/index.ts`. Build sub-routers around Pelen's transport-agnostic services (`createChatEngine`, `createAiSettingsService`, `createSystemSampler`, `createEvalEngine`), compose them with `createPelenRouter`, and expose them through Fetch or Hono:
 
 ```ts
 import { anthropic, openai, pelen } from "@pelen/kit/ai";
@@ -71,11 +71,11 @@ export const handleTrpc = createPelenFetchHandler({
 
 `createPelenFetchHandler` enforces a request body cap (`maxBodyBytes`, default 1 MiB), attaches `cache-control: no-store`, and sanitizes Zod validation errors without leaking stack traces or provider secrets.
 
-## Client: `createPelenClient` & UI adapters
+## Client adapters
 
-`createPelenClient` automatically splits traffic between `httpBatchStreamLink` (for streaming procedures such as `chat.send`, `system.stream`, and `eval.stream`) and `httpBatchLink` (for standard queries and mutations):
+In `client/index.ts`, import `AppRouter` as a type from `../server/router`. `createPelenClient` routes streaming procedures (`chat.send`, `system.stream`, `eval.stream`) over `httpBatchStreamLink` and standard queries and mutations over `httpBatchLink`:
 
-```ts continue
+```ts no-check: imports AppRouter from reader's server module
 import {
   createPelenClient,
   trpcAiSettingsClient,
@@ -83,8 +83,7 @@ import {
   trpcEvalClient,
   trpcSystemTelemetryClient,
 } from "@pelen/kit/rpc";
-
-// In your client module, import the router type: import type { AppRouter } from "../server/router";
+import type { AppRouter } from "../server/router";
 
 export const trpc = createPelenClient<AppRouter>({
   url: "/api/trpc",
@@ -97,13 +96,13 @@ export const systemClient = trpcSystemTelemetryClient(trpc);
 export const evalClient = trpcEvalClient(trpc.eval);
 ```
 
-Because `trpcChatTransport`, `trpcAiSettingsClient` (which exposes `ladder.save`, `ladder.models`, and `ladder.refreshModels` matching `aiSettings.ladder.*`), `trpcSystemTelemetryClient`, and `trpcEvalClient` implement the exact same interfaces as Pelen's SSE/HTTP transports, `<ChatPanel>`, `<AiSettingsPanel>` (including `<FallbackLadderEditor>`), `<SystemStatusStrip>`, and `<EvalLab>` work unchanged.
+`trpcChatTransport`, `trpcAiSettingsClient` (exposing `ladder.save`, `ladder.models`, and `ladder.refreshModels`), `trpcSystemTelemetryClient`, and `trpcEvalClient` implement the same interfaces as Pelen's SSE/HTTP transports, so `<ChatPanel>`, `<AiSettingsPanel>` (including `<FallbackLadderEditor>`), `<SystemStatusStrip>`, and `<EvalLab>` work unchanged.
 
-## Zod v4 helpers for AI tools & structured output
+## Zod helpers
 
-### `zodChatTool` (`@pelen/kit/rpc/server`)
+### `zodChatTool`
 
-Creates a `DefinedTool` backed by a Zod v4 schema — generating Draft-07 JSON Schema via `z.toJSONSchema` and validating model-supplied arguments via `safeParse`:
+Exported from `@pelen/kit/rpc/server`, `zodChatTool` creates a `DefinedTool` backed by a Zod v4 schema — generating Draft-07 JSON Schema via `z.toJSONSchema` and validating arguments via `safeParse`:
 
 ```ts
 import { z } from "zod";
@@ -121,9 +120,9 @@ export const lookupTicket = zodChatTool({
 });
 ```
 
-### `zodStructuredSchema` (`@pelen/kit/rpc`)
+### `zodStructuredSchema`
 
-Converts any Zod v4 schema into a `@pelen/kit/ai`-compatible `StructuredSchema<T>` for `router.completeObject(...)`:
+Exported from `@pelen/kit/rpc`, `zodStructuredSchema` converts any Zod v4 schema into a `@pelen/kit/ai`-compatible `StructuredSchema<T>` for `router.completeObject(...)`:
 
 ```ts
 import { z } from "zod";
@@ -140,9 +139,9 @@ const ReleaseNotes = zodStructuredSchema(
 // const result = await router.completeObject({ schema: ReleaseNotes, messages });
 ```
 
-## Shared Zod v4 schemas
+## Shared Zod schemas
 
-`@pelen/kit/rpc` also exports reusable Zod v4 schemas for every core contract:
+`@pelen/kit/rpc` exports reusable Zod v4 schemas for every core contract:
 
 - `ChatRequestSchema`, `ChatEventSchema`, `ChatAttachmentRefSchema`, `ChatSessionSummarySchema`, `StoredChatMessageSchema`, `MediaPartSchema`
 - `AiModelOverrideSchema`, `AiSettingsSnapshotSchema`, `AiLadderStateSchema`, `AiLadderWriteSchema`, `AiProviderModelsInputSchema`, `AiProviderModelOptionSchema`, `AiProviderModelsSchema`, `AiProviderModelSourceSchema`, `AiProviderModelDiscoveryIssueSchema`
