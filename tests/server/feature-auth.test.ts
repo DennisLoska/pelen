@@ -215,4 +215,3 @@ describe("open Pelen Server", () => {
     expect((await settings.json()) as { source?: string }).toMatchObject({ source: "defaults" });
   });
 });
-
