@@ -13,11 +13,10 @@ function normalizeBoundedString(value: unknown, maxLength: number): string | und
     return undefined;
   }
   const trimmed = value.trim();
-  if (trimmed.length === 0) {
+  if (trimmed.length === 0 || trimmed.length > maxLength) {
     return undefined;
   }
-  const bounded = trimmed.length > maxLength ? trimmed.slice(0, maxLength).trim() : trimmed;
-  return bounded.length > 0 ? bounded : undefined;
+  return trimmed;
 }
 
 function normalizeTags(raw: unknown): Readonly<Record<string, string>> | undefined {

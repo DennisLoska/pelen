@@ -97,7 +97,7 @@ describe("usage attribution normalization", () => {
     expect((await ledger.query({ tags: { ["__proto__"]: "p" } })).totals.requests).toBe(0);
   });
 
-  it("enforces length bounds on scope, sessionId, tag keys and tag values", async () => {
+  it("drops overlong scope, sessionId, tag keys and tag values instead of truncating them", async () => {
     const ledger = memoryUsageLedger();
     const longScope = "s".repeat(65);
     const longSession = "x".repeat(257);
@@ -114,18 +114,79 @@ describe("usage attribution normalization", () => {
       attribution: {
         scope: longScope,
         sessionId: longSession,
-        tags: { [longKey]: longValue, fine: "ok" },
+        tags: { [longKey]: "ok", shortKey: longValue, fine: "ok" },
       },
     });
 
     const report = await ledger.query();
     expect(report.totals.requests).toBe(1);
-    expect(report.byScope?.every((row) => row.key === null || row.key.length <= 64)).toBe(true);
+    expect(report.byScope?.map((row) => row.key)).toStrictEqual([null]);
 
-    // An overlong value is never stored verbatim, whether it is trimmed or dropped.
+    expect((await ledger.query({ scope: longScope })).totals.requests).toBe(0);
+    expect((await ledger.query({ scope: "s".repeat(64) })).totals.requests).toBe(0);
     expect((await ledger.query({ sessionId: longSession })).totals.requests).toBe(0);
-    expect((await ledger.query({ tags: { [longKey]: longValue } })).totals.requests).toBe(0);
+    expect((await ledger.query({ sessionId: "x".repeat(256) })).totals.requests).toBe(0);
+    expect((await ledger.query({ tags: { [longKey]: "ok" } })).totals.requests).toBe(0);
+    expect((await ledger.query({ tags: { ["k".repeat(64)]: "ok" } })).totals.requests).toBe(0);
+    expect((await ledger.query({ tags: { shortKey: longValue } })).totals.requests).toBe(0);
+    expect((await ledger.query({ tags: { shortKey: "v".repeat(256) } })).totals.requests).toBe(0);
     expect((await ledger.query({ tags: { fine: "ok" } })).totals.requests).toBe(1);
+  });
+
+  it("prevents tenant and session collisions when principals share a max-length prefix", async () => {
+    const ledger = memoryUsageLedger();
+    const exactScope = "s".repeat(64);
+    const exactSession = "p".repeat(256);
+    const exactTagKey = "k".repeat(64);
+    const exactTagValue = "v".repeat(256);
+
+    await ledger.record({
+      provider: "openai",
+      model: "gpt-4o-mini",
+      inputTokens: 100,
+      outputTokens: 10,
+      estimatedCostUsd: 0.1,
+      timestamp: at(1),
+      attribution: {
+        scope: exactScope,
+        sessionId: exactSession,
+        tags: { [exactTagKey]: exactTagValue },
+      },
+    });
+    await ledger.record({
+      provider: "openai",
+      model: "gpt-4o-mini",
+      inputTokens: 200,
+      outputTokens: 20,
+      estimatedCostUsd: 0.2,
+      timestamp: at(2),
+      attribution: {
+        scope: `${exactScope}b`,
+        sessionId: `${exactSession}b`,
+        tags: {
+          [`${exactTagKey}b`]: exactTagValue,
+          [exactTagKey]: `${exactTagValue}b`,
+        },
+      },
+    });
+
+    const scopeMatch = await ledger.query({ scope: exactScope });
+    expect(scopeMatch.totals.requests).toBe(1);
+    expect(scopeMatch.totals.inputTokens).toBe(100);
+
+    const sessionMatch = await ledger.query({ sessionId: exactSession });
+    expect(sessionMatch.totals.requests).toBe(1);
+    expect(sessionMatch.totals.inputTokens).toBe(100);
+
+    const tagMatch = await ledger.query({ tags: { [exactTagKey]: exactTagValue } });
+    expect(tagMatch.totals.requests).toBe(1);
+    expect(tagMatch.totals.inputTokens).toBe(100);
+
+    const all = await ledger.query();
+    expect(all.byScope?.map((row) => ({ key: row.key, requests: row.requests }))).toStrictEqual([
+      { key: null, requests: 1 },
+      { key: exactScope, requests: 1 },
+    ]);
   });
 
   it("caps accepted tags at sixteen per record", async () => {

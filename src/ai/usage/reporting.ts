@@ -12,6 +12,7 @@ import type {
   UsageLedger,
   UsageQuery,
   UsageReport,
+  UsageSummary,
   UsageSummaryFilter,
 } from "./types.js";
 
@@ -43,12 +44,27 @@ export interface CreateRouterUsageOptions {
   readonly clock: Clock;
 }
 
+const MALFORMED_USAGE_SUMMARY_MESSAGE = "Malformed usage summary returned by usage ledger.";
+
 function isNonNegativeFinite(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
-function nonNegativeFinite(value: number | undefined): number {
-  return isNonNegativeFinite(value) ? value : 0;
+function assertValidUsageSummary(summary: unknown): UsageSummary {
+  if (summary === null || typeof summary !== "object") {
+    throw new Error(MALFORMED_USAGE_SUMMARY_MESSAGE);
+  }
+  const candidate = summary as Partial<Record<keyof UsageSummary, unknown>>;
+  if (
+    !isNonNegativeFinite(candidate.requests) ||
+    !isNonNegativeFinite(candidate.inputTokens) ||
+    !isNonNegativeFinite(candidate.outputTokens) ||
+    !isNonNegativeFinite(candidate.estimatedCostUsd) ||
+    !Number.isFinite(candidate.inputTokens + candidate.outputTokens)
+  ) {
+    throw new Error(MALFORMED_USAGE_SUMMARY_MESSAGE);
+  }
+  return summary as UsageSummary;
 }
 
 function hasUnsupportedLegacyFilter(filter?: UsageQuery): boolean {
@@ -92,9 +108,10 @@ async function buildBudgetSnapshot(
   ]);
 
   let total: UsageBudgetStatus | undefined;
-  if (hasTotalCap && totalSummary !== undefined) {
+  if (hasTotalCap) {
+    const validatedTotal = assertValidUsageSummary(totalSummary);
     const capUsd = budget.totalCapUsd!;
-    const spentUsd = nonNegativeFinite(totalSummary.estimatedCostUsd);
+    const spentUsd = validatedTotal.estimatedCostUsd;
     const evaluation = evaluateProviderBudget(
       { totalCapUsd: capUsd, mode },
       "",
@@ -110,7 +127,8 @@ async function buildBudgetSnapshot(
 
   const totalSpentUsd = total?.spentUsd;
   const providers = providerSummaries.map(({ provider, capUsd, summary }) => {
-    const spentUsd = nonNegativeFinite(summary.estimatedCostUsd);
+    const validated = assertValidUsageSummary(summary);
+    const spentUsd = validated.estimatedCostUsd;
     const evaluation = evaluateProviderBudget(
       budget,
       provider,
@@ -152,7 +170,7 @@ export function createRouterUsage(options: CreateRouterUsageOptions): RouterUsag
                 ...(filter.since !== undefined ? { since: filter.since } : {}),
               }
             : undefined;
-        const summary = await ledger.summary(summaryFilter);
+        const summary = assertValidUsageSummary(await ledger.summary(summaryFilter));
         report = {
           totals: {
             requests: summary.requests,

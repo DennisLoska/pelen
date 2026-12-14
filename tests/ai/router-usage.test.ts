@@ -370,6 +370,121 @@ describe("router.usage.query budget reporting", () => {
     expect(report.budget).toBeUndefined();
     expect(report.totals.requests).toBe(2);
   });
+
+  it("rejects malformed global summary values instead of fabricating a $0.00 budget snapshot", async () => {
+    const malformedSummaries: UsageSummary[] = [
+      { requests: 1, inputTokens: 10, outputTokens: 5, estimatedCostUsd: Number.NaN },
+      { requests: 1, inputTokens: 10, outputTokens: 5, estimatedCostUsd: -1 },
+      { requests: 1, inputTokens: 10, outputTokens: 5, estimatedCostUsd: Number.POSITIVE_INFINITY },
+      {
+        requests: 1,
+        inputTokens: 10,
+        outputTokens: 5,
+        estimatedCostUsd: "10" as unknown as number,
+      },
+      { requests: Number.NaN, inputTokens: 10, outputTokens: 5, estimatedCostUsd: 1 },
+      { requests: 1, inputTokens: -1, outputTokens: 5, estimatedCostUsd: 1 },
+      { requests: 1, inputTokens: 10, outputTokens: Number.POSITIVE_INFINITY, estimatedCostUsd: 1 },
+      null as unknown as UsageSummary,
+    ];
+
+    for (const badSummary of malformedSummaries) {
+      const ledger: UsageLedger = {
+        async record(): Promise<void> {
+          // Intentionally empty.
+        },
+        async summary(): Promise<UsageSummary> {
+          return badSummary;
+        },
+        async query() {
+          return {
+            totals: {
+              requests: 1,
+              inputTokens: 10,
+              outputTokens: 5,
+              totalTokens: 15,
+              estimatedCostUsd: 1,
+            },
+          };
+        },
+      };
+      const router = routerWith(ledger, { totalCapUsd: 10, mode: "enforce" });
+
+      const error = await capture(router.usage!.query());
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toBe("Malformed usage summary returned by usage ledger.");
+    }
+  });
+
+  it("rejects malformed per-provider summary values instead of fabricating a $0.00 budget snapshot", async () => {
+    const malformedCosts: number[] = [
+      Number.NaN,
+      -1,
+      Number.POSITIVE_INFINITY,
+      "2.5" as unknown as number,
+    ];
+
+    for (const badCost of malformedCosts) {
+      const ledger: UsageLedger = {
+        async record(): Promise<void> {
+          // Intentionally empty.
+        },
+        async summary(filter?: UsageSummaryFilter): Promise<UsageSummary> {
+          if (filter?.provider === "openai") {
+            return { requests: 1, inputTokens: 10, outputTokens: 5, estimatedCostUsd: badCost };
+          }
+          return { requests: 1, inputTokens: 10, outputTokens: 5, estimatedCostUsd: 1 };
+        },
+        async query() {
+          return {
+            totals: {
+              requests: 1,
+              inputTokens: 10,
+              outputTokens: 5,
+              totalTokens: 15,
+              estimatedCostUsd: 1,
+            },
+          };
+        },
+      };
+      const router = routerWith(ledger, {
+        totalCapUsd: 10,
+        providerCapsUsd: { openai: 5 },
+        mode: "enforce",
+      });
+
+      const error = await capture(router.usage!.query());
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toBe("Malformed usage summary returned by usage ledger.");
+    }
+  });
+
+  it("rejects malformed reporting summaries from a legacy two-method ledger", async () => {
+    const malformedSummaries: UsageSummary[] = [
+      { requests: 1, inputTokens: 10, outputTokens: 5, estimatedCostUsd: Number.NaN },
+      { requests: 1, inputTokens: 10, outputTokens: 5, estimatedCostUsd: -1 },
+      { requests: 1, inputTokens: 10, outputTokens: 5, estimatedCostUsd: Number.POSITIVE_INFINITY },
+      { requests: -1, inputTokens: 10, outputTokens: 5, estimatedCostUsd: 1 },
+      { requests: 1, inputTokens: Number.NaN, outputTokens: 5, estimatedCostUsd: 1 },
+      { requests: 1, inputTokens: 10, outputTokens: -5, estimatedCostUsd: 1 },
+    ];
+
+    for (const badSummary of malformedSummaries) {
+      const ledger: UsageLedger = {
+        async record(): Promise<void> {
+          // Intentionally empty.
+        },
+        async summary(): Promise<UsageSummary> {
+          return badSummary;
+        },
+      };
+      const router = routerWith(ledger);
+
+      const error = await capture(router.usage!.query());
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toBe("Malformed usage summary returned by usage ledger.");
+    }
+  });
 });
 
 describe("router.usage error isolation", () => {
