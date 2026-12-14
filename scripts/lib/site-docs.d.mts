@@ -53,7 +53,7 @@ export function buildRobotsTxt(baseUrl: string): string;
 export function buildSitemapXml(baseUrl: string, routes: string[]): string;
 export function rewriteRouteHtml(
   html: string,
-  options?: { canonicalUrl?: string; noindex?: boolean },
+  options?: { canonicalUrl?: string; noindex?: boolean; title?: string },
 ): string;
 export function routeHtmlFile(route: string): string;
 export function writeRouteHtmlFiles(options: {
@@ -61,6 +61,8 @@ export function writeRouteHtmlFiles(options: {
   baseHtml: string;
   siteUrl: string;
   routes: string[];
+  titleForRoute?: (route: string) => string;
+  notFoundTitle?: string;
 }): string[];
 export function apiRoutes(pages: { slug: string; aliasOf?: string }[]): string[];
 export function copyMarkdownTree(fromDir: string, toDir: string): string[];

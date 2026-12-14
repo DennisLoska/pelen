@@ -6,16 +6,16 @@
 
 | Id | Scheme | Group | Notes |
 | --- | --- | --- | --- |
-| `tokyo-night` | dark | core | Default dark theme; `"system"` resolves to it when the OS prefers dark. |
+| `tokyo-night` | dark | core | Cool slate-blue dark palette with indigo accents. |
 | `rose-pine` | dark | core | Muted, warm dark palette. |
-| `light` | light | core | Clean light theme; `"system"` resolves to it otherwise. |
+| `light` | light | core | Clean light theme; `"system"` resolves to it when the OS prefers light. |
 | `catppuccin` | dark | omarchy | Soothing pastel dark palette (Mocha). |
 | `gruvbox` | dark | omarchy | Warm retro dark palette with amber accents. |
 | `kanagawa` | dark | omarchy | Deep indigo dark palette inspired by Katsushika Hokusai. |
 | `everforest` | dark | omarchy | Soft green-tinted dark palette designed for low eye strain. |
 | `nord` | dark | omarchy | Cool arctic blue-grey dark palette. |
 | `osaka-jade` | dark | omarchy | Deep forest-jade dark palette with vivid mint accents. |
-| `matte-black` | dark | omarchy | Minimal charcoal-black dark palette with amber highlights. |
+| `matte-black` | dark | omarchy | Default dark theme; minimal charcoal-black palette with amber highlights. |
 | `ristretto` | dark | omarchy | Espresso-toned warm dark palette with coral accents. |
 | `catppuccin-latte` | light | omarchy | Soft pastel light palette (Catppuccin Latte). |
 | `flexoki-light` | light | omarchy | Warm ink-on-paper light palette. |
@@ -25,7 +25,7 @@
 | `parchment` | light | editorial | Aged paper background with oxblood ink accents. |
 | `obsidian` | dark | editorial | Near-black backdrop with soft violet light accents. |
 
-The user's choice is a Theme Preference: one of the ids above or `"system"`.
+A **Theme Preference** is one of the ids above or `"system"`. `"system"` resolves to a **Resolved Theme** of `matte-black` on dark OS and `light` on light OS, and legacy `"dark"` resolves to `matte-black`. `pelen.dev` defaults to `matte-black`, while explicit Theme Preferences take precedence.
 
 ## Stylesheets
 
@@ -71,7 +71,7 @@ Because these tokens live on `[data-theme="…"]`, switching themes immediately 
 
 ## Pre-paint script
 
-Render `THEME_INLINE_SCRIPT` synchronously in `<head>` to apply the saved theme before the first paint:
+Render `THEME_INLINE_SCRIPT` (under 800 bytes, zero dependencies) synchronously in `<head>` to apply the saved theme before first paint:
 
 ```ts
 import { THEME_INLINE_SCRIPT, themeInlineScript } from "@pelen/kit/themes";
@@ -82,11 +82,11 @@ const headTag = `<script>${THEME_INLINE_SCRIPT}</script>`;
 const customTag = `<script>${themeInlineScript({
   storageKey: "my-app-theme",
   legacyKeys: ["old-theme"],
-  defaultPreference: "tokyo-night",
+  defaultPreference: "matte-black",
 })}</script>`;
 ```
 
-Pass the same options to `initTheme()` so the script and the runtime agree.
+Pass the same `storageKey`, `legacyKeys`, and `defaultPreference` options to `initTheme()` so the pre-paint script and runtime agree on both `localStorage` migration and the default theme on first paint.
 
 ## Runtime API
 
@@ -95,14 +95,14 @@ import { getTheme, initTheme, resolveTheme, setTheme, subscribeTheme } from "@pe
 
 const dispose = initTheme({ storageKey: "pelen-theme", defaultPreference: "system" });
 
-getTheme(); // { preference: "system", resolved: "tokyo-night" }
+getTheme(); // { preference: "system", resolved: "matte-black" }
 setTheme("gallery"); // persists, sets data-theme, .dark, and color-scheme
 
 const unsubscribe = subscribeTheme(({ preference, resolved }) => {
   console.log(preference, resolved);
 });
 
-resolveTheme("system", true); // "tokyo-night"
+resolveTheme("system", true); // "matte-black"
 ```
 
 In SolidJS, `createTheme()` from `@pelen/kit/ui` wraps the same runtime with signals, and `<ThemeSwitcher />` gives users a ready-made picker.

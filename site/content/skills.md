@@ -1,6 +1,6 @@
 # Skills
 
-`pelen` ships agent skills: focused `SKILL.md` guides that teach coding agents (Claude Code, Codex, OpenCode, Gemini, Cursor, and others) how to install and compose `pelen` correctly. They follow the standard skill format with YAML frontmatter (`name`, `description`) so agents load them on demand.
+`pelen` ships seven focused `SKILL.md` guides teaching coding agents (Claude Code, Codex, OpenCode, Gemini, Cursor, and others) how to install and compose `@pelen/kit`. Each skill uses standard YAML frontmatter (`name`, `description`) so agents load it on demand.
 
 ## Included skills
 
@@ -16,18 +16,16 @@
 
 ## Install from the package
 
-The skills are included in the npm package under `node_modules/@pelen/kit/skills/`. Copy them into your agent's skills directory:
+Copy the packaged skills from `node_modules/@pelen/kit/skills/` into your agent's skills directory (for example `.agents/skills/` or `.claude/skills/`):
 
 ```bash
 mkdir -p .agents/skills
 cp -r node_modules/@pelen/kit/skills/* .agents/skills/
 ```
 
-Use `.claude/skills/` for Claude Code or whatever directory your agent reads.
-
 ## Download from this site
 
-Every skill is also published as a raw Markdown file, plus a combined bundle:
+Download any skill as raw Markdown, or grab the combined bundle:
 
 ```bash
 curl -O https://pelen.dev/skills/pelen-ui.md

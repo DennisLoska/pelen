@@ -5,10 +5,12 @@
 //   - apiReferencePages: every page in `package.json#exports` order (alias entries have no own page).
 // Heading anchors come from the model (`ApiSymbol.anchor`), which simulates DocProse heading ids; the renderer
 // re-checks them after rendering and throws on drift instead of recomputing them.
+import { marked } from "marked";
 import { groupedHomeSymbols, headingSlug } from "./api-model.mjs";
 import { ENTRY_POINTS, publicSpecifier } from "./entry-points.mjs";
 import { codeCell } from "./site-docs.mjs";
 
+/** @typedef {import("marked").Token} MarkedToken */
 /** @typedef {import("./api-model.d.mts").ApiDoc} ApiDoc */
 /** @typedef {import("./api-model.d.mts").ApiEntry} ApiEntry */
 /** @typedef {import("./api-model.d.mts").ApiGroup} ApiGroup */
@@ -65,7 +67,10 @@ export function renderApiReferenceMarkdown(model, slug) {
   if (entry.summary) blocks.push(escapeProse(entry.summary));
   const manifestEntry = ENTRY_POINTS.find((item) => publicSpecifier(item) === entry.specifier);
   if (manifestEntry?.srcDir === "ui") {
-    blocks.push("**Runtimes:** Browser (SolidJS)");
+    blocks.push(
+      "**Runtimes:** Browser (SolidJS)",
+      "Use the UI in browser apps. Keep SolidJS and UI dependencies out of server-only bundles. See the [Runtime guide](https://pelen.dev/runtimes).",
+    );
   } else if (manifestEntry) {
     blocks.push("**Runtimes:** Node, Bun, Deno");
     if (manifestEntry.runtime === "web") {
@@ -186,13 +191,10 @@ function assertAnchors(markdown, groups, ids, model, slug) {
   const assign = createSlugger();
   /** @type {Map<string, string>} */
   const byHeading = new Map();
-  for (const { line, inFence } of markdownLines(markdown)) {
-    if (inFence) continue;
-    const heading = /^(#{2,6}) (.+)$/.exec(line);
-    if (!heading) continue;
-    const text = heading[2] ?? "";
-    if (byHeading.has(text)) throw new Error(`api-reference: duplicate heading ${text} on ${slug}`);
-    byHeading.set(text, assign(text));
+  for (const heading of markdownHeadings(markdown)) {
+    if (heading.depth === 1 && heading.startLine === 0 && heading.topLevel) continue;
+    if (byHeading.has(heading.text)) throw new Error(`api-reference: duplicate heading ${heading.text} on ${slug}`);
+    byHeading.set(heading.text, assign(heading.text));
   }
   for (const group of groups) {
     if (byHeading.get(group.title) !== ids.groups.get(group.title)) {
@@ -254,7 +256,8 @@ function symbolSection(symbol, model) {
   if (doc.summary) blocks.push(escapeProse(doc.summary));
   if (doc.body) blocks.push(escapeProse(doc.body));
   if (doc.deprecated !== undefined) {
-    blocks.push(doc.deprecated ? `**Deprecated** — ${escapeProse(doc.deprecated)}` : "**Deprecated**");
+    const deprecated = doc.deprecated.trim();
+    blocks.push(deprecated ? escapeProse(`**Deprecated** — ${deprecated}`) : "**Deprecated**");
   }
   if (doc.experimental) blocks.push("**Experimental** — this API may change in a minor release.");
   if (doc.internal) blocks.push("**Internal** — not covered by semantic versioning; avoid depending on it.");
@@ -287,8 +290,12 @@ function symbolSection(symbol, model) {
   if (props) blocks.push(`**Props** ${typeLink(model, props.type, symbol.home)}`);
 
   if (symbol.returnKind === "value" && symbol.returns) {
-    const returnsDoc = symbol.returns.doc ?? doc.returnsDoc;
-    blocks.push(`**Returns** ${inlineCode(symbol.returns.type)}${returnsDoc ? ` — ${escapeProse(returnsDoc)}` : ""}`);
+    const returnsText = (symbol.returns.doc ?? doc.returnsDoc)?.trim() ?? "";
+    blocks.push(
+      returnsText
+        ? escapeProse(`**Returns** ${inlineCode(symbol.returns.type)} — ${returnsText}`)
+        : `**Returns** ${inlineCode(symbol.returns.type)}`,
+    );
   }
 
   if (doc.throws.length > 0) {
@@ -308,7 +315,7 @@ function symbolSection(symbol, model) {
   const examples = doc.examples.filter((example) => example.blocks.length > 0);
   examples.forEach((example, index) => {
     const label = examples.length > 1 ? `**Example ${index + 1}**` : "**Example**";
-    blocks.push(example.title ? `${label} — ${escapeProse(oneLine(example.title))}` : label);
+    blocks.push(example.title ? escapeProse(`${label} — ${oneLine(example.title)}`) : label);
     for (const block of example.blocks) blocks.push(fenced(block.lang, block.code));
   });
 
@@ -380,18 +387,19 @@ function memberBlocks(member) {
   const examples = doc.examples.filter((example) => example.blocks.length > 0);
   examples.forEach((example, index) => {
     const label = `**${examples.length > 1 ? `Example ${index + 1}` : "Example"} · ${path}**`;
-    blocks.push(example.title ? `${label} — ${escapeProse(oneLine(example.title))}` : label);
+    blocks.push(example.title ? escapeProse(`${label} — ${oneLine(example.title)}`) : label);
     for (const block of example.blocks) blocks.push(fenced(block.lang, block.code));
   });
   return blocks;
 }
 
 /**
- * Prose that needs its own block: several paragraphs or fenced code.
+ * Prose that needs its own block: several paragraphs, fenced code, lists, GFM tables, or blockquotes.
  * @param {string} text
+ * @returns {boolean}
  */
-function isBlockProse(text) {
-  return /\n\s*\n|^ {0,3}(`{3,}|~{3,})/m.test(text.trim());
+export function isBlockProse(text) {
+  return /\n\s*\n|^ {0,3}(?:`{3,}|~{3,}|[-*+]\s+|\d+\.\s+|\||>)/m.test(text.trim());
 }
 
 /**
@@ -405,7 +413,8 @@ function defaultCell(text) {
   const prose = split === -1 ? "" : text.slice(split + 3).trim();
   const wrapped = /^`([^`]+)`$/.exec(value);
   if (wrapped) value = wrapped[1] ?? value;
-  const rendered = /\[[^\]]+\]\([^)]+\)/.test(value) ? markdownCell(value) : codeCell(value);
+  const isLink = !wrapped && /^\[[^\]\n]+\]\((?:\/api\/|https?:\/\/)[^)\s]+\)$/.test(value);
+  const rendered = isLink ? markdownCell(value) : codeCell(value);
   return `${rendered}${prose ? ` — ${markdownCell(prose)}` : ""}`;
 }
 
@@ -432,7 +441,9 @@ function table(header, rows) {
 
 /** @param {string[]} items */
 function bullets(items) {
-  return items.map((item) => `- ${escapeProse(item).replace(/\n/g, "\n  ")}`).join("\n");
+  return escapeProse(
+    items.map((item) => `- ${item.trim().replace(/\r\n?/g, "\n").replace(/\n/g, "\n  ")}`).join("\n"),
+  );
 }
 
 /**
@@ -482,61 +493,232 @@ function markdownCell(text) {
     .trim();
 }
 
+const CONTAINER_PREFIX = /^[ \t]*(?:(?:>[ \t]*|(?:[-*+]|\d+[.)])[ \t]+(?=\S)))*/;
+
 /**
- * Lines of a Markdown document, flagged when inside a fenced code block.
+ * Splits leading indentation and repeated blockquote/list prefixes from a Markdown line so heading and raw HTML
+ * escaping can inspect nested content while keeping container prefixes verbatim.
+ * @param {string} line
+ */
+function splitContainerPrefix(line) {
+  const prefix = CONTAINER_PREFIX.exec(line)?.[0] ?? "";
+  return { prefix, rest: line.slice(prefix.length) };
+}
+
+/**
+ * Counts `\n` characters in `text`.
+ * @param {string} text
+ */
+function countNewlines(text) {
+  let count = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) count += 1;
+  }
+  return count;
+}
+
+/**
+ * Normalizes horizontal whitespace on a line so `marked`'s tab-expanded blockquote tokens match raw source lines.
+ * @param {string} line
+ */
+function normalizeQuoteLine(line) {
+  return line.replace(/[ \t]+/g, " ").trim();
+}
+
+/**
+ * Finds the first index `>= from` in `haystack` where `needle` matches line-for-line, or `-1`.
+ * @param {readonly string[]} haystack
+ * @param {readonly string[]} needle
+ * @param {number} from
+ */
+function findLineSequence(haystack, needle, from) {
+  const limit = haystack.length - needle.length;
+  outer: for (let i = from; i <= limit; i++) {
+    for (let j = 0; j < needle.length; j++) {
+      if (haystack[i + j] !== needle[j]) continue outer;
+    }
+    return i;
+  }
+  return -1;
+}
+
+/**
+ * Walks block tokens from `marked.lexer` with exact 0-based `[startLine, endLine]` coordinates in `normalized`
+ * (including blocks nested inside blockquotes and list items).
+ * @param {string} normalized
+ * @param {(token: MarkedToken, startLine: number, endLine: number, topLevel: boolean) => void} visit
+ */
+function walkMarkdownTokens(normalized, visit) {
+  /**
+   * Aligns blockquote child tokens against `raw` line-by-line so lazy continuations and blank quote lines never drift.
+   * @param {string} raw
+   * @param {readonly MarkedToken[]} children
+   * @param {number} tokenStart
+   */
+  function walkBlockquote(raw, children, tokenStart) {
+    const bqLines = raw
+      .replace(/\n+$/, "")
+      .split("\n")
+      .map((line) => normalizeQuoteLine(line.replace(/^ {0,3}>/, "")));
+    let offset = 0;
+    for (const child of children) {
+      if (child.type === "space") continue;
+      const needle = child.raw
+        .replace(/\n+$/, "")
+        .split("\n")
+        .map(normalizeQuoteLine);
+      const found = findLineSequence(bqLines, needle, offset);
+      const childOffset = found >= 0 ? found : offset;
+      walkToken(child, tokenStart + childOffset, false);
+      offset = childOffset + needle.length;
+    }
+  }
+
+  /**
+   * @param {MarkedToken} token
+   * @param {number} tokenStart
+   * @param {boolean} topLevel
+   */
+  function walkToken(token, tokenStart, topLevel) {
+    const trimmed = token.raw.replace(/\n+$/, "");
+    const tokenEnd = tokenStart + countNewlines(trimmed);
+    visit(token, tokenStart, tokenEnd, topLevel);
+    if (token.type === "blockquote" && Array.isArray(token.tokens)) {
+      walkBlockquote(token.raw, token.tokens, tokenStart);
+      return;
+    }
+    if (token.type === "list" && Array.isArray(token.items)) {
+      let itemCursor = 0;
+      for (const item of token.items) {
+        const itemRaw = typeof item.raw === "string" ? item.raw : "";
+        const pos = itemRaw.length > 0 ? token.raw.indexOf(itemRaw, itemCursor) : -1;
+        const itemStart = pos >= 0 ? tokenStart + countNewlines(token.raw.slice(0, pos)) : tokenStart;
+        if (pos >= 0) itemCursor = pos + itemRaw.length;
+        if (Array.isArray(item.tokens)) walkTokens(item.tokens, itemStart, false);
+      }
+    }
+  }
+
+  /**
+   * @param {readonly MarkedToken[]} tokens
+   * @param {number} startLine
+   * @param {boolean} topLevel
+   */
+  function walkTokens(tokens, startLine, topLevel) {
+    let line = startLine;
+    for (const token of tokens) {
+      walkToken(token, line, topLevel);
+      line += countNewlines(token.raw);
+    }
+  }
+
+  walkTokens(marked.lexer(normalized), 0, true);
+}
+
+/**
+ * Lines of a Markdown document, flagged when inside a CommonMark code block (fenced or indented, including blocks
+ * nested inside blockquotes or list items).
  * @param {string} markdown
  * @returns {{ line: string, inFence: boolean }[]}
  */
-function markdownLines(markdown) {
-  /** @type {{ line: string, inFence: boolean }[]} */
-  const out = [];
-  /** @type {{ char: string, length: number } | null} */
-  let fence = null;
-  for (const line of markdown.split("\n")) {
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-    if (fence) {
-      out.push({ line, inFence: true });
-      if (marker && marker[1]?.[0] === fence.char && (marker[1]?.length ?? 0) >= fence.length && line.trim() === marker[1]) {
-        fence = null;
-      }
-      continue;
-    }
-    if (marker) {
-      fence = { char: marker[1]?.[0] ?? "`", length: marker[1]?.length ?? 3 };
-      out.push({ line, inFence: true });
-      continue;
-    }
-    out.push({ line, inFence: false });
-  }
-  return out;
+export function markdownLines(markdown) {
+  const normalized = markdown.replace(/\r\n?/g, "\n");
+  const lines = normalized.split("\n");
+  /** @type {boolean[]} */
+  const inFence = new Array(lines.length).fill(false);
+
+  walkMarkdownTokens(normalized, (token, startLine, endLine) => {
+    if (token.type !== "code") return;
+    for (let i = startLine; i <= endLine && i < inFence.length; i++) inFence[i] = true;
+  });
+
+  return lines.map((line, index) => ({ line, inFence: inFence[index] ?? false }));
+}
+
+/**
+ * Heading tokens of a Markdown document in document order, as lexed by `marked.lexer`
+ * (including headings nested inside blockquotes or list items).
+ * @param {string} markdown
+ * @returns {{ depth: number, text: string, startLine: number, endLine: number, topLevel: boolean }[]}
+ */
+export function markdownHeadings(markdown) {
+  const normalized = markdown.replace(/\r\n?/g, "\n");
+  /** @type {{ depth: number, text: string, startLine: number, endLine: number, topLevel: boolean }[]} */
+  const headings = [];
+
+  walkMarkdownTokens(normalized, (token, startLine, endLine, topLevel) => {
+    if (token.type !== "heading") return;
+    headings.push({
+      depth: token.depth,
+      text: token.text,
+      startLine,
+      endLine,
+      topLevel,
+    });
+  });
+
+  return headings;
 }
 
 /**
  * Line-start openers of raw HTML blocks that only end at a matching terminator (CommonMark types 1-5: `<script`,
  * `<pre`, `<style`, `<textarea`, `<!--`, `<?`, `<!X`, `<![CDATA[`). Left alone, they swallow the rest of the page.
  */
-const RAW_HTML_BLOCK_OPENER = /^( {0,3})<(?=(?:script|pre|style|textarea)(?:[\s>]|$)|!--|\?|![A-Za-z]|!\[CDATA\[)/i;
+const RAW_HTML_BLOCK_OPENER = /^<(?=(?:script|pre|style|textarea)(?:[\s>]|$)|!--|\?|![A-Za-z]|!\[CDATA\[)/i;
 
 /**
- * Doc prose never adds headings to a page or swallows the ones after it: ATX heading markers and setext underlines
- * outside fenced code are escaped, so page anchors stay exactly as simulated by the model, and a leading raw HTML
- * block opener becomes `&lt;` (block structure is parsed before code spans, so a line start is never in one).
+ * Doc prose never adds headings to a page or swallows the ones after it: we repeatedly lex with `marked.lexer` until a
+ * fixed point, escaping only lexed CommonMark type 1-5 raw HTML block openers and ATX/setext headings (including those
+ * nested in blockquotes or lists) while leaving fenced code, indented code, and inline code spans untouched.
  * @param {string} text
  */
 function escapeProse(text) {
-  const lines = markdownLines(text.trim());
-  return lines
-    .map(({ line, inFence }, index) => {
-      if (inFence) return line;
-      if (RAW_HTML_BLOCK_OPENER.test(line)) return line.replace(RAW_HTML_BLOCK_OPENER, "$1&lt;");
-      if (/^\s*#{1,6}(\s|$)/.test(line)) return line.replace(/#/, "\\#");
-      const previous = lines[index - 1];
-      if (/^\s*(=+|-+)\s*$/.test(line) && previous && !previous.inFence && previous.line.trim() !== "") {
-        return line.replace(/[=-]/, (ch) => `\\${ch}`);
+  const lines = text.trim().replace(/\r\n?/g, "\n").split("\n");
+  for (let pass = 0; pass <= lines.length; pass += 1) {
+    let changed = false;
+    walkMarkdownTokens(`${lines.join("\n")}\n`, (token, startLine, endLine) => {
+      if (changed) return;
+      if (token.type === "html") {
+        const firstTokenLine = token.raw.split("\n", 1)[0]?.trimStart() ?? "";
+        if (!RAW_HTML_BLOCK_OPENER.test(firstTokenLine)) return;
+        const line = lines[startLine];
+        if (line === undefined) return;
+        const { prefix, rest } = splitContainerPrefix(line);
+        if (!RAW_HTML_BLOCK_OPENER.test(rest)) return;
+        const next = `${prefix}&lt;${rest.slice(1)}`;
+        if (next !== line) {
+          lines[startLine] = next;
+          changed = true;
+        }
+        return;
       }
-      return line;
-    })
-    .join("\n");
+      if (token.type === "heading") {
+        if (startLine === endLine) {
+          const line = lines[startLine];
+          if (line === undefined) return;
+          const { prefix, rest } = splitContainerPrefix(line);
+          if (!/^#{1,6}(?:\s|$)/.test(rest)) return;
+          const next = `${prefix}${rest.replace(/#/, "\\#")}`;
+          if (next !== line) {
+            lines[startLine] = next;
+            changed = true;
+          }
+          return;
+        }
+        const line = lines[endLine];
+        if (line === undefined) return;
+        const { prefix, rest } = splitContainerPrefix(line);
+        if (!/^(=+|-+)\s*$/.test(rest)) return;
+        const next = `${prefix}${rest.replace(/[=-]/, (ch) => `\\${ch}`)}`;
+        if (next !== line) {
+          lines[endLine] = next;
+          changed = true;
+        }
+      }
+    });
+    if (!changed) break;
+  }
+  return lines.join("\n");
 }
 
 /**

@@ -126,7 +126,7 @@ export class ModelNotAllowedError extends PelenError {
 /** @throws Error when it fails. */
 ```
 
-Error classes: `PelenError` (+ `ModelNotAllowedError`, `RoutesExhaustedError`; `ErrorCode`), `ChatEngineError` (`ChatEngineErrorCode`), `AiSettingsError` (`AiSettingsErrorCode`), `ChatSessionNotFoundError`, `EvalEngineError` (`EvalErrorCode`), `EvalClientError`.
+Error classes: `PelenError` (+ `ModelNotAllowedError`, `RoutesExhaustedError`; `ErrorCode`), `ChatEngineError` (`ChatEngineErrorCode`), `AiSettingsError` (`AiSettingsErrorCode`), `ChatSessionNotFoundError`, `EvalEngineError` (`EvalErrorCode`), `EvalClientError`, `PelenAssertionError`, `PelenScriptError` (`@pelen/kit/testing`).
 
 ## 7. Defaults (`default-required`, `unrendered-tag`)
 

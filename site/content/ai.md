@@ -1,6 +1,6 @@
 # AI router
 
-`@pelen/kit/ai` (also exported from the root `@pelen/kit` Entry Point) is a quota-aware LLM router for Node, Bun and Deno. See [Runtimes](/runtimes) for edge bundle coverage. It routes each request along a fallback ladder of providers, puts rate-limited providers into cooldown, retries on the next eligible route, and exposes one API for completions, streaming, and structured output. Its only runtime dependency is `openai`, and it uses only Web-standard APIs; filesystem features live in the Host Entry Point `@pelen/kit/ai/fs` (Node, Bun, Deno).
+`@pelen/kit/ai` (also exported from the root `@pelen/kit` Entry Point) is a quota-aware LLM Router built on Web-standard APIs with `openai` as its only runtime dependency. It routes completions, streaming, and structured output along a fallback ladder, puts rate-limited providers into cooldown, and retries on the next eligible route. Filesystem helpers live in the Host Entry Point `@pelen/kit/ai/fs` (Node, Bun, Deno); see [Runtimes](/runtimes) for edge bundle coverage.
 
 ## Quickstart
 
@@ -50,7 +50,7 @@ export default {
 };
 ```
 
-Build the router once per `env`, not per request: a router built inside `fetch` starts with an empty in-memory cooldown store, so a rate-limited provider is retried on the next request. Memory is per isolate; pass a KV- or D1-backed `CooldownStore` to share cooldowns across isolates.
+Build the router once per `env`, not per request: a per-request router starts with an empty cooldown store and immediately retries rate-limited providers. In-memory cooldowns are per isolate; pass a KV- or D1-backed `CooldownStore` to share state across isolates.
 
 A Credential Source is a lazy `credentialSource` hook called at request time when neither `apiKey` nor the Env Source supplies a key. On Node, Bun and Deno, read OpenCode's `auth.json` with `openCodeAuthFile()` from `@pelen/kit/ai/fs`:
 
@@ -82,7 +82,7 @@ Restrict user-selectable models with each provider's `allow` list. A request for
 
 `@pelen/kit/ai` ships **Known Models**: `KNOWN_MODELS`, a static lifecycle table for the OpenAI, Anthropic and OpenCode Go model IDs pelen documents. Every entry is `current`, `deprecated` (still served, with a `replacement` and possibly a `retiresOn` date) or `retired`.
 
-`openai()`, `anthropic()` and `opencodeGo()` type `defaultModel` as `ModelId<"openai">`, `ModelId<"anthropic">` and `ModelId<"opencode-go">`; `router.complete({ model })` and judge routes accept `ModelId`. Editors autocomplete only `CurrentModelId` values, but any string still compiles, so fine-tunes, self-hosted and brand-new IDs keep working. `openaiCompatible()` and `custom()` stay plain `string`.
+`openai()`, `anthropic()`, and `opencodeGo()` type `defaultModel` as `ModelId<"openai">`, `ModelId<"anthropic">`, and `ModelId<"opencode-go">`; `router.complete({ model })` and judge routes accept `ModelId`. Editors autocomplete `CurrentModelId` values while still accepting any string for fine-tunes, self-hosted, or new models. `openaiCompatible()` and `custom()` stay plain `string`.
 
 ```ts
 import { findKnownModels, getKnownModel, isCurrentModelId, KNOWN_MODEL_PATTERNS, listKnownModels, openai } from "@pelen/kit/ai";
@@ -126,7 +126,7 @@ const router = pelen()
 
 Pinning a route (`{ provider, model }`) disables fallback unless you also pass `fallback: true`. When every route fails or is cooling down, the router throws `RoutesExhaustedError`.
 
-To override both provider order and model selection for a single call without creating another router, pass a `RouteLadder` via `RequestOptions.ladder` (on `complete`, `stream`, or `completeObject`) or inspect its readiness via `StatusOptions.ladder`. Use `router.ladderSettings.validateLadder(ladder)` to check deployment provider and allowlist rules, and `router.ladderSettings.listProviderModels(provider, { refresh?, signal? })` to discover Eligible Models with server-side caching, request coalescing, and non-fatal `issues` fallback without mutating generation cooldowns:
+Pass a `RouteLadder` via `RequestOptions.ladder` (on `complete`, `stream`, or `completeObject`) to override provider order and models per call, or inspect readiness with `StatusOptions.ladder`. Use `router.ladderSettings.validateLadder(ladder)` to check deployment provider and allowlist rules, and `router.ladderSettings.listProviderModels(provider, { refresh?, signal? })` to discover Eligible Models with caching, request coalescing, and non-fatal `issues` fallback without mutating generation cooldowns:
 
 ```ts continue
 import type { RouteLadder } from "@pelen/kit/ai";
@@ -145,7 +145,7 @@ const ladderCompletion = await router.complete({
 });
 ```
 
-To test a ladder like this without network calls or real waiting, use scripted providers and the Test Clock from the [Testing kit](/testing).
+To test a ladder without network calls or real waiting, use Scripted Providers and the Test Clock from the [Testing kit](/testing).
 
 ## Streaming
 
@@ -186,7 +186,7 @@ const status = await router.status(); // readiness and active cooldowns
 
 ## Declarative config
 
-`pelen(config)` and `createRouter(config)` accept the same options as the builder in one object, which is handy when the ladder comes from configuration.
+`pelen(config)` and `createRouter(config)` accept the same options as a single object when the ladder comes from configuration.
 
 ## Errors
 

@@ -16,7 +16,13 @@ describe("generated theme CSS", () => {
     for (const id of THEME_IDS.filter((id) => id !== "light")) {
       expect(css).toContain(`[data-theme="${id}"] {`);
     }
-    expect(css).toMatch(/@media \(prefers-color-scheme: dark\)\s*\{\s*:root:not\(\[data-theme\]\)\s*\{[^}]*--background: #1a1b26;/s);
+    const fallback = css.match(
+      /@media \(prefers-color-scheme: dark\)\s*\{\s*:root:not\(\[data-theme\]\)\s*\{([^}]*)\}/s,
+    )?.[1];
+    expect(fallback).toBeDefined();
+    expect(fallback).toContain("--background: #121212;");
+    expect(fallback).toContain("--primary: #e68e0d;");
+    expect(fallback).toContain("--ring: #e68e0d;");
     expect(css.match(/--chart-7:/g)).toHaveLength(THEME_IDS.length + 1);
     expect(css).toContain("--radius: 0.625rem;");
     expect(css).toContain("color-scheme: dark;");
@@ -34,9 +40,9 @@ describe("generated theme CSS", () => {
         ],
       ),
       [
-        "tokyo-night system dark",
+        "matte-black system dark",
         /@media \(prefers-color-scheme: dark\)\s*\{\s*:root:not\(\[data-theme\]\)\s*\{([^}]*)\}/s,
-        "tokyo-night",
+        "matte-black",
       ],
     ];
     expect(SEMANTIC_TOKENS).toHaveLength(26);

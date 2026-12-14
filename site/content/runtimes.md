@@ -202,7 +202,9 @@ export const POST = (request: Request) => handleChat(request);
 
 A memory-backed store only shares sessions within a single process. Use a durable `ChatSessionStore` for deployments that serve requests across instances.
 
-## Host features (Node, Bun, Deno)
+## Host features
+
+These three Host Entry Points run on Node, Bun, and Deno:
 
 - `@pelen/kit/ai/fs`: `fileCooldownStore()`, `loadPromptFile()`, `loadPromptDir()`, and `openCodeAuthFile()` (pass it to `opencodeGo()` as `credentialSource: openCodeAuthFile()`).
 - `@pelen/kit/eval/fs`: `fileEvalStore({ dir })`.
@@ -238,16 +240,3 @@ On Deno, Host Entry Points need the matching permissions, for example `--allow-r
 A local smoke test of the packed `@pelen/kit` 0.2.0 passed routing, streaming chat and eval in Miniflare using `workerd` 1.20260730.1 without Node compatibility flags. The Wrangler dry-run bundle also passed its smoke checks in the local runtime. See [Cloudflare's local development guide](https://developers.cloudflare.com/workers/local-development/).
 
 In a local Vercel Edge simulation, streaming chat and eval execution failed because `AbortSignal.any` was missing in `@edge-runtime/vm` 5.0.0. Use the Node.js runtime on Vercel. See the [Edge Runtime VM documentation](https://edge-runtime.vercel.app/packages/vm).
-
-## Migrating from 0.1
-
-Every moved export, including types, is listed below; the [CHANGELOG](https://github.com/DennisLoska/pelen/blob/main/CHANGELOG.md) has the full release notes.
-
-| Before | After |
-| --- | --- |
-| `fileCooldownStore`, type `FileCooldownStoreOptions` from `@pelen/kit/ai` | same names from `@pelen/kit/ai/fs` |
-| `loadPromptFile`, `loadPromptDir`, type `LoadPromptFileOptions` from `@pelen/kit/ai` | same names from `@pelen/kit/ai/fs` |
-| `opencodeGo({ authFile })` or the implicit `~/.local/share/opencode/auth.json` lookup | `opencodeGo({ credentialSource: openCodeAuthFile({ path }) })`; `openCodeAuthFile` and type `OpenCodeAuthFileOptions` (new) from `@pelen/kit/ai/fs` |
-| `fileEvalStore`, type `FileEvalStoreOptions` from `@pelen/kit/eval/server` | same names from `@pelen/kit/eval/fs` |
-| `createNativeSystemProbe`, types `NativeSystemProbeDeps`, `ExecFileLike`, `ExecFileOptions`, `ExecFileResult`, `StatFsResult` from `@pelen/kit/system/server` | same names from `@pelen/kit/system/native` |
-| `createSystemSampler()` without a `probe` | `createNativeSystemSampler()` (options type `CreateNativeSystemSamplerOptions`, new) from `@pelen/kit/system/native`, or `createSystemSampler({ probe })` |

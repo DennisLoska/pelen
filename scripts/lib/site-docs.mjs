@@ -437,6 +437,10 @@ export function buildSitemapXml(baseUrl, routes) {
   ].join("\n");
 }
 
+const TITLE_TAG_RE = /<title\b[^>]*>[\s\S]*?<\/title>/gi;
+const OG_TITLE_META_RE = /<meta\b[^>]*\bproperty=["']og:title["'][^>]*>/gi;
+const TWITTER_TITLE_META_RE = /<meta\b[^>]*\bname=["']twitter:title["'][^>]*>/gi;
+const META_CONTENT_ATTR_RE = /\bcontent=(?:"[^"]*"|'[^']*')/i;
 const CANONICAL_LINK_RE = /<link\b[^>]*\brel=["']canonical["'][^>]*>/gi;
 const OG_URL_META_RE = /<meta\b[^>]*\bproperty=["']og:url["'][^>]*>/gi;
 const ROBOTS_META_RE = /<meta\b[^>]*\bname=["']robots["'][^>]*>/i;
@@ -444,13 +448,50 @@ const ROBOTS_NOINDEX_RE =
   /<meta\b(?=[^>]*\bname=["']robots["'])(?=[^>]*\bcontent=["'][^"']*\bnoindex\b[^"']*["'])[^>]*>/i;
 
 /**
- * Rewrites canonical / Open Graph URL metadata or marks a route `noindex` in built HTML.
+ * Rewrites title, canonical / Open Graph URL metadata, or marks a route `noindex` in built HTML.
  * @param {string} html
- * @param {{ canonicalUrl?: string; noindex?: boolean }} [options]
+ * @param {{ canonicalUrl?: string; noindex?: boolean; title?: string }} [options]
  * @returns {string}
  */
 export function rewriteRouteHtml(html, options = {}) {
   let result = html;
+  if (options.title !== undefined) {
+    const escaped = escapeHtmlAttr(options.title);
+    let hasTitle = false;
+    result = result.replace(TITLE_TAG_RE, () => {
+      hasTitle = true;
+      return `<title>${escaped}</title>`;
+    });
+
+    let hasOgTitle = false;
+    result = result.replace(OG_TITLE_META_RE, (tag) => {
+      hasOgTitle = true;
+      return META_CONTENT_ATTR_RE.test(tag)
+        ? tag.replace(META_CONTENT_ATTR_RE, () => `content="${escaped}"`)
+        : tag.replace(/\/?>$/, (end) => ` content="${escaped}"${end.startsWith("/") ? " />" : ">"}`);
+    });
+
+    let hasTwitterTitle = false;
+    result = result.replace(TWITTER_TITLE_META_RE, (tag) => {
+      hasTwitterTitle = true;
+      return META_CONTENT_ATTR_RE.test(tag)
+        ? tag.replace(META_CONTENT_ATTR_RE, () => `content="${escaped}"`)
+        : tag.replace(/\/?>$/, (end) => ` content="${escaped}"${end.startsWith("/") ? " />" : ">"}`);
+    });
+
+    /** @type {string[]} */
+    const missingTitleTags = [];
+    if (!hasTitle) missingTitleTags.push(`    <title>${escaped}</title>`);
+    if (!hasOgTitle) missingTitleTags.push(`    <meta property="og:title" content="${escaped}" />`);
+    if (!hasTwitterTitle) missingTitleTags.push(`    <meta name="twitter:title" content="${escaped}" />`);
+    if (missingTitleTags.length > 0) {
+      result = result.replace(
+        /([ \t]*)<\/head>/i,
+        (_match, indent) => `${missingTitleTags.join("\n")}\n${indent}</head>`,
+      );
+    }
+  }
+
   if (options.noindex) {
     result = result
       .replace(/[ \t]*<link\b[^>]*\brel=["']canonical["'][^>]*>[ \t]*\r?\n?/gi, "")
@@ -518,10 +559,10 @@ export function routeHtmlFile(route) {
 /**
  * Writes `index.html` (root canonical), one flat `<route>.html` copy per non-root route with
  * route-specific canonical metadata, and a `noindex` `404.html`, all derived from `baseHtml`.
- * @param {{ distDir: string; baseHtml: string; siteUrl: string; routes: string[] }} options
+ * @param {{ distDir: string; baseHtml: string; siteUrl: string; routes: string[]; titleForRoute?: (route: string) => string; notFoundTitle?: string }} options
  * @returns {string[]} written files relative to `distDir`, in route order followed by `404.html`
  */
-export function writeRouteHtmlFiles({ distDir, baseHtml, siteUrl, routes }) {
+export function writeRouteHtmlFiles({ distDir, baseHtml, siteUrl, routes, titleForRoute, notFoundTitle }) {
   /** @type {string[]} */
   const written = [];
   /**
@@ -535,9 +576,22 @@ export function writeRouteHtmlFiles({ distDir, baseHtml, siteUrl, routes }) {
     written.push(file);
   };
   for (const route of routes) {
-    write(routeHtmlFile(route), rewriteRouteHtml(baseHtml, { canonicalUrl: routeCanonicalUrl(siteUrl, route) }));
+    const title = titleForRoute?.(route);
+    write(
+      routeHtmlFile(route),
+      rewriteRouteHtml(baseHtml, {
+        canonicalUrl: routeCanonicalUrl(siteUrl, route),
+        ...(title !== undefined ? { title } : {}),
+      }),
+    );
   }
-  write("404.html", rewriteRouteHtml(baseHtml, { noindex: true }));
+  write(
+    "404.html",
+    rewriteRouteHtml(baseHtml, {
+      noindex: true,
+      ...(notFoundTitle !== undefined ? { title: notFoundTitle } : {}),
+    }),
+  );
   return written;
 }
 

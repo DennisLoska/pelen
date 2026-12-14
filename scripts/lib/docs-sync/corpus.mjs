@@ -1,6 +1,6 @@
 // @ts-check
 import { groupedHomeSymbols, loadApiModel, typesEntries } from "../api-model.mjs";
-import { renderApiReferenceMarkdown } from "../api-reference.mjs";
+import { isBlockProse, markdownHeadings, markdownLines, renderApiReferenceMarkdown } from "../api-reference.mjs";
 import { DocsConfigError } from "./errors.mjs";
 import { markedFenceKeys, scanFences } from "./fences.mjs";
 import { matchesAnyGlob } from "./glob.mjs";
@@ -167,7 +167,7 @@ function isExcludedLocation(loc, exclude) {
 function memberBlocksLineCount(member) {
   const { doc } = member;
   let count = 0;
-  if (doc.remarks && /\n\s*\n|^ {0,3}(`{3,}|~{3,})/m.test(doc.remarks.trim())) {
+  if (doc.remarks && isBlockProse(doc.remarks)) {
     count += 2;
     count += 1 + doc.remarks.trim().split("\n").length;
   }
@@ -222,25 +222,26 @@ function generatedEntryText(model, entry, exclude) {
   }
 
   /** @type {Set<number>} */ const fenced = new Set();
-  for (const b of scanFences(markdown)) for (let l = b.fenceLine; l <= b.endLine; l++) fenced.add(l);
+  markdownLines(markdown).forEach(({ inFence }, index) => {
+    if (inFence) fenced.add(index + 1);
+  });
 
   let iconsHeading = -1;
   /** @type {Map<string, { start: number; end: number }>} */ const sections = new Map();
   /** @type {{ name: string; start: number } | undefined} */ let openSection;
-  for (let i = 0; i < lines.length; i++) {
-    if (fenced.has(i + 1)) continue;
-    const line = lines[i] ?? "";
-    const h2 = /^## (.+)$/.exec(line);
-    const h3 = h2 ? null : /^### `(.+)`$/.exec(line);
-    if (!h2 && !h3) continue;
+  for (const heading of markdownHeadings(markdown)) {
+    if (!heading.topLevel) continue;
+    const isH2 = heading.depth === 2;
+    const h3 = heading.depth === 3 ? /^`(.+)`$/.exec(heading.text) : null;
+    if (!isH2 && !h3) continue;
     if (openSection) {
-      sections.set(openSection.name, { start: openSection.start, end: i });
+      sections.set(openSection.name, { start: openSection.start, end: heading.startLine });
       openSection = undefined;
     }
-    if (h2 && h2[1] === "Icons") {
-      iconsHeading = i;
+    if (isH2 && heading.text === "Icons") {
+      iconsHeading = heading.startLine;
     } else if (h3 && h3[1]) {
-      openSection = { name: h3[1], start: i };
+      openSection = { name: h3[1], start: heading.startLine };
     }
   }
   if (openSection) sections.set(openSection.name, { start: openSection.start, end: lines.length });

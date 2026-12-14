@@ -1,3 +1,4 @@
+import { DEFAULT_DARK_THEME_ID } from "./defaults.js";
 import { PALETTES, THEME_IDS, type ThemePreference } from "./palettes.js";
 
 /** Options for {@link themeInlineScript}. */
@@ -29,7 +30,7 @@ const THEME_TOKEN_LIST = safeJson([...LIGHT_IDS, ...DARK_IDS, "system"].join(" "
  * @remarks
  * The returned script runs in the browser: it reads `localStorage`, evaluates `matchMedia` for `"system"`,
  * and sets `data-theme`, the `dark` class and `color-scheme` on `document.documentElement`. It maps the
- * legacy `"dark"` value to `"tokyo-night"`, never writes to storage (legacy keys migrate in {@link initTheme}),
+ * legacy `"dark"` value to `"matte-black"`, never writes to storage (legacy keys migrate in {@link initTheme}),
  * and swallows all errors. Building the string is isomorphic and safe on the server.
  * @example
  * ```ts
@@ -42,7 +43,8 @@ const THEME_TOKEN_LIST = safeJson([...LIGHT_IDS, ...DARK_IDS, "system"].join(" "
 export function themeInlineScript(opts: ThemeInlineScriptOptions = {}): string {
   const k = safeJson([opts.storageKey ?? "pelen-theme", ...(opts.legacyKeys ?? [])]);
   const d = safeJson(opts.defaultPreference ?? "system");
-  return `(function(){try{var e=document.documentElement,s=localStorage,k=${k},t=${THEME_TOKEN_LIST}.split(" "),v,i=0,r;for(;!v&&i<k.length;i++){r=s.getItem(k[i]);if(r==="dark")r="tokyo-night";if(t.indexOf(r)>=0)v=r}if(!v)v=${d};if(v==="system")v=matchMedia("(prefers-color-scheme: dark)").matches?"tokyo-night":"light";var x=t.slice(${LIGHT_IDS.length}).indexOf(v)>=0;e.setAttribute("data-theme",v);e.classList.toggle("dark",x);e.style.colorScheme=x?"dark":"light"}catch(_){}})()`;
+  const dark = safeJson(DEFAULT_DARK_THEME_ID);
+  return `(function(){try{var e=document.documentElement,s=localStorage,k=${k},t=${THEME_TOKEN_LIST}.split(" "),v,i=0,r;for(;!v&&i<k.length;i++){r=s.getItem(k[i]);if(r==="dark")r=${dark};if(t.indexOf(r)>=0)v=r}if(!v)v=${d};if(v==="system")v=matchMedia("(prefers-color-scheme: dark)").matches?${dark}:"light";var x=t.slice(${LIGHT_IDS.length}).indexOf(v)>=0;e.setAttribute("data-theme",v);e.classList.toggle("dark",x);e.style.colorScheme=x?"dark":"light"}catch(_){}})()`;
 }
 
 /** Pre-paint Script source built by {@link themeInlineScript} with default options. */

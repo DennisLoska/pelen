@@ -1,10 +1,10 @@
 # Icons
 
-`@pelen/kit/ui` ships 68 original geometric inline SVG icons (`IconMenu`, `IconSparkles`, `IconCpu`, `IconCode`, and more) on a crisp 24×24 grid with zero external icon dependencies.
+`@pelen/kit/ui` includes 68 geometric inline SVG icons (`IconMenu`, `IconSparkles`, `IconCpu`, `IconCode`, and more) on a 24×24 grid with zero external icon dependencies.
 
 ## Usage
 
-Every icon is exported directly from `@pelen/kit/ui` and accepts `size`, `strokeWidth`, and standard `<svg>` props:
+Import icons directly from `@pelen/kit/ui`. Each icon accepts `size`, `strokeWidth`, and standard `<svg>` props:
 
 ```tsx
 import { Button, IconButton, IconCopy, IconSparkles } from "@pelen/kit/ui";
@@ -34,5 +34,5 @@ import { ICON_CATALOG, type IconCategory, type IconMeta } from "@pelen/kit/ui";
 const hardwareIcons = ICON_CATALOG.filter((item) => item.category === "hardware");
 ```
 
-- Icons always render with `aria-hidden="true"` (decorative); callers must label the surrounding interactive control (for example via `<IconButton label="…">` or visible button text).
-- All icons inherit `currentColor` and default to `size={16}` with a `1.75` geometric stroke.
+- Icons always render with `aria-hidden="true"` as decorative graphics; label the surrounding interactive control via `<IconButton label="…">` or visible button text.
+- Icons inherit `currentColor` and default to `size={16}` with a `1.75` stroke width.

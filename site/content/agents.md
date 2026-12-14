@@ -1,10 +1,10 @@
-# Agents, Tools, Prompts & Budgets
+# Agents & tools
 
-`@pelen/kit/ai` includes a zero-extra-dependency agent layer: schema-validated tools (`defineTool`, `toolMediaResult`), safe Markdown prompt templates, 6 built-in input/tool/output guardrails, declarative `defineAgent` bundles, and cost/quota governance (`UsageLedger`, `BudgetPolicy`, `parseRateLimitHeaders`).
+`@pelen/kit/ai` includes a zero-extra-dependency agent layer: schema-validated Defined Tools (`defineTool`, `toolMediaResult`, plus `toolCustomResult` in `@pelen/kit/chat/server`), safe Markdown prompt templates, 6 built-in input/tool/output guardrails, declarative `defineAgent` bundles, and spend/quota governance (`UsageLedger`, `BudgetPolicy`, `parseRateLimitHeaders`).
 
-## Defining validated tools (`defineTool` & `toolMediaResult`)
+## Validated tools
 
-`defineTool` validates model-supplied arguments before `execute` runs using any Zod-like (`safeParse`) or Standard Schema v1 (`~standard`) validator — or a plain JSON Schema:
+`defineTool` builds a `DefinedTool` that validates model-supplied arguments before `execute` runs using any Zod-like (`safeParse`) or Standard Schema v1 (`~standard`) validator — or a plain JSON Schema:
 
 ```ts
 import { defineTool, toolMediaResult } from "@pelen/kit/ai";
@@ -34,7 +34,7 @@ export const renderChart = defineTool({
 });
 ```
 
-Returning `toolMediaResult(data, media, summary?)` keeps the LLM tool-result message compact (only `data` is serialized back to the model) while `createChatEngine` validates and streams `media` events straight to the client UI.
+Returning `toolMediaResult(data, media, summary?)` keeps the tool message compact (only `data` is sent back to the model) while `createChatEngine` validates and streams `media` events straight to the UI. To attach application-defined Custom Parts alongside or instead of media, wrap the return value in `toolCustomResult` from `@pelen/kit/chat/server` (see [Chat](/chat)).
 
 If you use Zod v4, `zodChatTool` from `@pelen/kit/rpc/server` wraps `defineTool` with automatic Draft-07 JSON Schema generation.
 
@@ -82,9 +82,9 @@ const allPrompts = await loadPromptDir("./prompts");
 
 You can also invoke guardrails standalone via `runInputGuardrails`, `runOutputGuardrails`, and `runToolGuardrails`.
 
-## Composing an agent (`defineAgent`)
+## Composing an agent
 
-Bundle a system prompt (string, `PromptTemplate`, or async resolver), tools, guardrails, optional route pinning, and `maxToolSteps` into a reusable `AgentDefinition`:
+`defineAgent` bundles a system prompt (string, `PromptTemplate`, or async resolver), tools, guardrails, optional route pinning, and `maxToolSteps` into a reusable `AgentDefinition`:
 
 ```ts continue
 import {
@@ -128,9 +128,9 @@ export const handleChat = createChatHandler({
 });
 ```
 
-## Usage ledger, budgets & rate-limit headers
+## Usage ledger and budgets
 
-Track estimated token costs behind the database-agnostic `UsageLedger` seam, enforce per-provider or total spend caps with `BudgetPolicy`, and normalize upstream provider rate-limit headers with `parseRateLimitHeaders`:
+Track estimated token costs behind the database-agnostic `UsageLedger` seam, enforce per-provider or total spend caps with `BudgetPolicy`, and normalize upstream rate-limit headers with `parseRateLimitHeaders`:
 
 ```ts
 import {

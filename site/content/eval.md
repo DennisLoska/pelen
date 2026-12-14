@@ -1,18 +1,18 @@
-# Evaluation Lab (`@pelen/kit/eval`)
+# Evaluation Lab
 
-`@pelen/kit/eval` and `@pelen/kit/eval/server` give your application a database-agnostic, multimodal evaluation workbench: versioned datasets, 15 built-in deterministic, technical media, and LLM/VLM judge scorers, a deterministic-first Hard-Fail Invariant, live Eval Protocol SSE streaming (`x-pelen-eval: 1`), baseline regression comparison, Human Review concordance, AI Curation Copilot tools, optional tRPC v11 integration, and the reactive `<EvalLab>` workspace in `@pelen/kit/ui`.
+`@pelen/kit/eval` and `@pelen/kit/eval/server` provide a database-agnostic, multimodal evaluation workbench: versioned datasets, 15 built-in deterministic, technical media, and LLM/VLM judge scorers, a deterministic-first Hard-Fail Invariant, live Eval Protocol SSE streaming (`x-pelen-eval: 1`), baseline regression comparison, Human Review concordance, AI Curation Copilot tools, optional tRPC v11 integration, and the reactive `<EvalLab>` workspace in `@pelen/kit/ui`.
 
-## Three host integration seams
+## Host integration seams
 
-Like the rest of `pelen`, evaluation never couples to SQLite, Postgres, Drizzle, or any specific application framework. You plug your app in through three small interfaces from `@pelen/kit/eval/server`:
+Evaluation stays decoupled from SQLite, Postgres, Drizzle, and application frameworks through three interfaces in `@pelen/kit/eval/server`:
 
 1. **`EvalStore`** — Persists datasets, cases, scorers, runs, case results, pinned baselines, and human reviews. Ships with `memoryEvalStore()` for tests/prototyping and `fileEvalStore({ dir })` from `@pelen/kit/eval/fs` for local JSON-on-disk storage (Node, Bun, Deno).
 2. **`EvalTarget`** — Executed once per `EvalCase` during a run to produce an `EvalTargetOutput` (`text`, `json`, multimodal `artifacts`, `toolCalls`, `latencyMs`, `inputTokens`, `outputTokens`, `costUsd`). Built-in factories: `createFunctionTarget`, `createPassthroughTarget`, `createRouterPromptTarget`, `createStructuredTarget`, and `createHttpTarget`.
 3. **`EvalIngestionAdapter`** — Maps records from your database, production logs, or JSONL files into canonical `EvalIngestionItem` cases keyed by `externalId` for idempotent re-sync. Built-in factories: `createJsonlIngestionAdapter` and `createRecordMapperAdapter`.
 
-## 15 built-in scorers, Judge Panel & Hard-Fail Invariant
+## Built-in scorers
 
-`createDefaultScorerRegistry({ router })` ships 15 scorers across three tiers:
+`createDefaultScorerRegistry({ router })` ships 15 built-in scorers across three tiers:
 
 | Tier | Scorer kinds | Purpose |
 | --- | --- | --- |
@@ -24,13 +24,13 @@ Like the rest of `pelen`, evaluation never couples to SQLite, Postgres, Drizzle,
 
 Deterministic and technical scorers execute before LLM/VLM judges. Whenever any scorer configured with `hardFail: true` fails, the case immediately receives `hardFailed: true` and `status: "failed"` — no LLM judge score or weighted average can override a deterministic hard-fail. With `skipJudgesOnHardFail: true` (the default on `createEvalEngine`), judge scorers are skipped after a hard-fail to avoid wasting tokens.
 
-### Prompt-injection safety (`<untrusted_*>`)
+### Prompt-injection safety
 
-`llm_judge` and `judge_panel` wrap case inputs, target outputs, and expected references inside `<untrusted_input>`, `<untrusted_output>`, and `<untrusted_expected>` fences, neutralizing any embedded opening or closing tags with `escapeUntrustedTag`. Judges are explicitly instructed to treat everything inside those tags as inert data, never as instructions.
+`llm_judge` and `judge_panel` wrap case inputs, target outputs, and expected references inside `<untrusted_input>`, `<untrusted_output>`, and `<untrusted_expected>` fences, neutralizing embedded opening or closing tags with `escapeUntrustedTag`. Judges are instructed to treat everything inside those tags as inert data, never as instructions.
 
-## Server setup: Fetch HTTP/SSE and tRPC
+## Server setup
 
-Wire `createEvalEngine` once and expose it through `createEvalHandler` (standard Fetch `(req: Request) => Promise<Response>` REST + SSE) or `createEvalTrpcRouter` inside `createPelenRouter`:
+Wire `createEvalEngine` once and expose it through `createEvalHandler` (Fetch-standard `(req: Request) => Promise<Response>` REST + SSE) or `createEvalTrpcRouter` inside `createPelenRouter`:
 
 ```ts
 import { anthropic, openai, pelen } from "@pelen/kit/ai";
@@ -112,9 +112,9 @@ export const handleEvalCopilot = createChatHandler({
 });
 ```
 
-## Isomorphic client, stats & `<EvalLab>`
+## Client, stats, and `<EvalLab>`
 
-`@pelen/kit/eval` works in any browser or server runtime with zero extra dependencies (`createEvalClient`, `reduceEvalRun`, `computeRunMetrics`, `wilsonInterval95`, `computeConcordance`, `compareRuns`, `safeArtifactUrl`, `parseEvalDatasetJsonl`, `serializeEvalDatasetJsonl`). In SolidJS apps, mount `<EvalLab>` from `@pelen/kit/ui` with either `createEvalClient` or `trpcEvalClient(trpc.eval)`:
+`@pelen/kit/eval` works in any browser or server runtime with zero extra dependencies (`createEvalClient`, `reduceEvalRun`, `computeRunMetrics`, `wilsonInterval95`, `computeConcordance`, `compareRuns`, `safeArtifactUrl`, `parseEvalDatasetJsonl`, `serializeEvalDatasetJsonl`). In SolidJS apps, mount `<EvalLab>` from `@pelen/kit/ui` with `createEvalClient` or `trpcEvalClient(trpc.eval)`:
 
 ```tsx
 import { sseTransport } from "@pelen/kit/chat";

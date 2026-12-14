@@ -55,10 +55,10 @@ describe("theme runtime", () => {
   it("initializes system preference from dark media", () => {
     fakeMatchMedia(true);
     dispose = initTheme();
-    expect(document.documentElement.dataset.theme).toBe("tokyo-night");
+    expect(document.documentElement.dataset.theme).toBe("matte-black");
     expect(document.documentElement.classList.contains("dark")).toBe(true);
     expect(document.documentElement.style.colorScheme).toBe("dark");
-    expect(getTheme()).toEqual({ preference: "system", resolved: "tokyo-night" });
+    expect(getTheme()).toEqual({ preference: "system", resolved: "matte-black" });
   });
 
   it("initializes system preference from light media", () => {
@@ -67,6 +67,30 @@ describe("theme runtime", () => {
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(document.documentElement.classList.contains("dark")).toBe(false);
     expect(document.documentElement.style.colorScheme).toBe("light");
+  });
+
+  it("resolves the canonical dark default without touching the DOM resolution path", () => {
+    expect(normalizeThemeValue("dark")).toBe("matte-black");
+    expect(normalizeThemeValue("light")).toBe("light");
+    expect(resolveTheme("system", true)).toBe("matte-black");
+    expect(resolveTheme("system", false)).toBe("light");
+    expect(resolveTheme("tokyo-night", true)).toBe("tokyo-night");
+    expect(resolveTheme("obsidian", false)).toBe("obsidian");
+  });
+
+  it("resolves an OS light-to-dark transition under system preference to matte-black", () => {
+    localStorage.setItem("pelen-theme", "system");
+    const media = fakeMatchMedia(false);
+    dispose = initTheme();
+    expect(document.documentElement.dataset.theme).toBe("light");
+
+    media.set(true);
+
+    expect(getTheme()).toEqual({ preference: "system", resolved: "matte-black" });
+    expect(document.documentElement.dataset.theme).toBe("matte-black");
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    expect(document.documentElement.style.colorScheme).toBe("dark");
+    expect(localStorage.getItem("pelen-theme")).toBe("system");
   });
 
   it("re-resolves system preference and notifies subscribers on media changes", () => {
@@ -118,7 +142,7 @@ describe("theme runtime", () => {
     dispose = initTheme();
     setTheme("system");
     expect(localStorage.getItem("pelen-theme")).toBe("system");
-    expect(getTheme()).toEqual({ preference: "system", resolved: "tokyo-night" });
+    expect(getTheme()).toEqual({ preference: "system", resolved: "matte-black" });
   });
 
   it("falls back to the default preference for invalid stored values", () => {
@@ -129,7 +153,7 @@ describe("theme runtime", () => {
   });
 
   it.each([
-    ["dark", "tokyo-night"],
+    ["dark", "matte-black"],
     ["light", "light"],
     ["rose-pine", "rose-pine"],
   ])("migrates legacy value %s to %s", (legacyValue, expected) => {
@@ -164,7 +188,7 @@ describe("theme runtime", () => {
     expect(() => {
       dispose = initTheme();
     }).not.toThrow();
-    expect(getTheme().resolved).toBe("tokyo-night");
+    expect(getTheme().resolved).toBe("matte-black");
     setTheme("light");
     expect(document.documentElement.dataset.theme).toBe("light");
   });
@@ -200,7 +224,7 @@ describe("theme runtime", () => {
     expect(isThemePreference("system")).toBe(true);
     expect(isThemePreference(123)).toBe(false);
     expect(isThemePreference("neon")).toBe(false);
-    expect(normalizeThemeValue("dark")).toBe("tokyo-night");
+    expect(normalizeThemeValue("dark")).toBe("matte-black");
     expect(normalizeThemeValue("invalid")).toBeNull();
     expect(resolveTheme("system", false)).toBe("light");
   });

@@ -15,6 +15,12 @@ import {
   siteRoutes,
   writeRouteHtmlFiles,
 } from "../../scripts/lib/site-docs.mjs";
+import {
+  DOC_PAGE_TITLES,
+  HOME_TITLE,
+  NOT_FOUND_TITLE,
+  resolveRouteTitle,
+} from "../../site/src/lib/route-titles.mjs";
 import { PELEN_SKILLS } from "../../src/skills/index.js";
 import { createEvalCopilotTools, createEvalEngine, memoryEvalStore } from "../../src/eval/server/index.js";
 
@@ -114,6 +120,41 @@ describe("site docs", () => {
       "/components", "/skills",
       ...components.map((component) => `/components/${component.slug}`),
     ]);
+  });
+
+  it("resolves shared route titles for the home, docs, component, and API Reference routes", () => {
+    const apiPages = [
+      { slug: "chat", specifier: "@pelen/kit/chat" },
+      { slug: "chat-server", specifier: "@pelen/kit/chat/server" },
+    ];
+    const registry = { components, apiPages };
+
+    expect(HOME_TITLE).toBe("pelen · Open-source TypeScript kit for AI apps");
+    expect(NOT_FOUND_TITLE).toBe("Not found · pelen");
+
+    const expectedTitles: Array<[string, string]> = [
+      ["/", "pelen · Open-source TypeScript kit for AI apps"],
+      ["/getting-started", "Getting started · pelen"],
+      ["/ai", "AI router · pelen"],
+      ["/agents", "Agents & tools · pelen"],
+      ["/components/chat-sidebar", "ChatSidebar · pelen"],
+      ["/api", "API reference · pelen"],
+      ["/api/chat", "@pelen/kit/chat · API reference · pelen"],
+      ["/api/chat-server", "@pelen/kit/chat/server · API reference · pelen"],
+      ["/components/missing", "Not found · pelen"],
+      ["/api/missing", "Not found · pelen"],
+      ["/missing", "Not found · pelen"],
+    ];
+
+    for (const [path, title] of expectedTitles) {
+      expect(resolveRouteTitle(path, registry), path).toBe(title);
+    }
+  });
+
+  it("keeps DOC_PAGE_TITLES covering every fixed docs route plus /api", () => {
+    expect(Object.keys(DOC_PAGE_TITLES).sort()).toEqual(
+      [...siteRoutes([]).filter((path) => path !== "/"), "/api"].sort(),
+    );
   });
 
   it("builds an llms.txt index with docs, component, and skill links", () => {
@@ -232,6 +273,64 @@ describe("site docs", () => {
     const startDoc = readFileSync(resolve(repoRoot, "site/content/getting-started.md"), "utf8");
     const prepaintSection = startDoc.slice(startDoc.indexOf("## Pre-paint script"));
     expect(prepaintSection).toMatch(/plugins:\s*\[[^\]]*pelenPrepaint\(\)[^\]]*\]/);
+  });
+
+  it("lists both client and server Entry Points for chat, system, eval, and rpc in the README features", () => {
+    const readme = readFileSync(resolve(repoRoot, "README.md"), "utf8");
+    const start = readme.indexOf("## Features");
+    expect(start, "README.md must keep a ## Features section").toBeGreaterThanOrEqual(0);
+
+    const nextHeading = readme.indexOf("\n## ", start + 1);
+    const features = readme.slice(start, nextHeading === -1 ? undefined : nextHeading);
+
+    for (const area of ["chat", "system", "eval", "rpc"]) {
+      expect(features, `README Features must describe @pelen/kit/${area}`).toContain(`@pelen/kit/${area}`);
+      expect(features, `README Features must describe @pelen/kit/${area}/server`).toContain(
+        `@pelen/kit/${area}/server`,
+      );
+    }
+  });
+
+  it("describes the full 18-theme catalog in getting started instead of only the three core themes", () => {
+    const startDoc = readFileSync(resolve(repoRoot, "site/content/getting-started.md"), "utf8");
+    expect(startDoc).toContain("18 built-in themes");
+    expect(startDoc).toContain("matte-black");
+    expect(startDoc).not.toMatch(/data-theme="tokyo-night"[^.\n]*"rose-pine"[^.\n]*"light"/);
+  });
+
+  it("drops obsolete 0.1 to 0.2 migration references from README, runtimes, and the pelen skill", () => {
+    for (const path of ["README.md", "site/content/runtimes.md", "skills/pelen/SKILL.md"]) {
+      const source = readFileSync(resolve(repoRoot, path), "utf8");
+      expect(source, `${path} must not instruct readers to migrate from 0.1`).not.toMatch(
+        /upgrading from 0\.1|migrating from 0\.1|0\.1 migration table|moved (?:to Host Entry Points )?in 0\.2/i,
+      );
+    }
+  });
+
+  it("keeps the pre-paint script size claim and storage migration guidance while defaulting dark to matte-black in README", () => {
+    const readme = readFileSync(resolve(repoRoot, "README.md"), "utf8");
+    expect(readme).toContain("under 800 bytes");
+    expect(readme).toContain("storageKey");
+    expect(readme).toMatch(/legacyKeys:\s*\[/);
+    expect(readme).toContain('data-theme="matte-black"');
+    expect(readme).not.toContain('data-theme="tokyo-night"');
+  });
+
+  it("documents matte-black as the default dark theme and keeps legacy storage key guidance in the themes guide", () => {
+    const themesDoc = readFileSync(resolve(repoRoot, "site/content/themes.md"), "utf8");
+    const rows = themesDoc.split(/\r?\n/);
+    const themeRow = (id: string) => rows.find((line) => line.startsWith("|") && line.includes(id));
+
+    const matteBlack = themeRow("matte-black");
+    expect(matteBlack, "themes.md must list matte-black in the theme catalog and mark it the default dark theme").toBeDefined();
+    expect(matteBlack!).toMatch(/default/i);
+
+    const tokyoNight = themeRow("tokyo-night");
+    expect(tokyoNight, "themes.md must keep tokyo-night in the theme catalog").toBeDefined();
+    expect(tokyoNight!, "tokyo-night must no longer claim the default dark theme").not.toMatch(/default/i);
+
+    expect(themesDoc).toContain("localStorage");
+    expect(themesDoc).toContain("legacyKeys");
   });
 
   it("provides preview theme context, portal scoping, and single-Toaster toast scoping in ThemeStrip and previews", () => {
@@ -641,6 +740,134 @@ describe("site docs", () => {
     expect(specialInserted).toContain(`<meta property="og:url" content="${escapedSpecialUrl}" />`);
   });
 
+  const titledBaseHtml = [
+    "<!doctype html>",
+    "<html>",
+    "  <head>",
+    "    <title>Old</title>",
+    '    <meta property="og:title" content="Old" />',
+    '    <meta name="twitter:title" content="Old" />',
+    '    <link rel="canonical" href="https://pelen.dev/" />',
+    '    <meta property="og:url" content="https://pelen.dev/" />',
+    "  </head>",
+    '  <body><div id="root"></div></body>',
+    "</html>",
+  ].join("\n");
+
+  it("rewrites title, og:title, and twitter:title with HTML-escaped titles and a literal $1", () => {
+    const helpers = siteDocs as typeof siteDocs & {
+      rewriteRouteHtml?: (
+        html: string,
+        options: { canonicalUrl?: string; noindex?: boolean; title?: string },
+      ) => string;
+    };
+
+    const escapedTitle = "Agents &amp; &lt;tools&gt; &quot;$1&quot; · pelen";
+    const rewritten = helpers.rewriteRouteHtml!(titledBaseHtml, {
+      canonicalUrl: "https://pelen.dev/agents",
+      title: 'Agents & <tools> "$1" · pelen',
+    });
+
+    expect(rewritten).toContain(`<title>${escapedTitle}</title>`);
+    expect(rewritten).toContain(`<meta property="og:title" content="${escapedTitle}" />`);
+    expect(rewritten).toContain(`<meta name="twitter:title" content="${escapedTitle}" />`);
+    expect(rewritten).not.toContain("<title>Old</title>");
+    expect(rewritten).not.toContain('content="Old"');
+    // `$1` must survive literally, never expand as a String.prototype.replace backreference.
+    expect(rewritten).toContain('&quot;$1&quot;');
+    expect(rewritten).toContain('<link rel="canonical" href="https://pelen.dev/agents" />');
+    expect(rewritten).toContain('<meta property="og:url" content="https://pelen.dev/agents" />');
+
+    const twice = helpers.rewriteRouteHtml!(rewritten, {
+      canonicalUrl: "https://pelen.dev/agents",
+      title: 'Agents & <tools> "$1" · pelen',
+    });
+    expect(twice.match(/<title>/g)).toHaveLength(1);
+    expect(twice.match(/property="og:title"/g)).toHaveLength(1);
+    expect(twice.match(/name="twitter:title"/g)).toHaveLength(1);
+    expect(twice).toContain(`<title>${escapedTitle}</title>`);
+    expect(twice).toContain(`content="${escapedTitle}"`);
+  });
+
+  it("matches title meta tags independent of attribute order", () => {
+    const helpers = siteDocs as typeof siteDocs & {
+      rewriteRouteHtml?: (
+        html: string,
+        options: { canonicalUrl?: string; noindex?: boolean; title?: string },
+      ) => string;
+    };
+
+    const reversedHtml = [
+      "<!doctype html>",
+      "<html>",
+      "  <head>",
+      "    <title>Old</title>",
+      '    <meta content="Old" property="og:title" />',
+      '    <meta content="Old" name="twitter:title" />',
+      "  </head>",
+      "  <body></body>",
+      "</html>",
+    ].join("\n");
+
+    const rewritten = helpers.rewriteRouteHtml!(reversedHtml, { title: "RPC (tRPC + Zod) · pelen" });
+
+    expect(rewritten.match(/property="og:title"/g)).toHaveLength(1);
+    expect(rewritten.match(/name="twitter:title"/g)).toHaveLength(1);
+    expect(rewritten).not.toContain('content="Old"');
+    expect(rewritten).toContain("<title>RPC (tRPC + Zod) · pelen</title>");
+    expect(rewritten).toContain('content="RPC (tRPC + Zod) · pelen"');
+  });
+
+  it("inserts missing title metadata before </head> and keeps untitled rewrites unchanged", () => {
+    const helpers = siteDocs as typeof siteDocs & {
+      rewriteRouteHtml?: (
+        html: string,
+        options: { canonicalUrl?: string; noindex?: boolean; title?: string },
+      ) => string;
+    };
+
+    const bareHtml = "<!doctype html>\n<html>\n  <head>\n  </head>\n  <body></body>\n</html>";
+    const titled = helpers.rewriteRouteHtml!(bareHtml, { title: "Themes · pelen" });
+
+    expect(titled).toContain("<title>Themes · pelen</title>");
+    expect(titled.match(/<title>/g)).toHaveLength(1);
+    expect(titled.match(/property="og:title"/g)).toHaveLength(1);
+    expect(titled.match(/name="twitter:title"/g)).toHaveLength(1);
+    for (const fragment of ["<title>", 'property="og:title"', 'name="twitter:title"']) {
+      expect(titled.indexOf(fragment), `${fragment} must be inserted before </head>`).toBeLessThan(
+        titled.indexOf("</head>"),
+      );
+    }
+
+    // Omitting the title option must preserve the previous metadata-only behavior.
+    const untitled = helpers.rewriteRouteHtml!(bareHtml, { canonicalUrl: "https://pelen.dev/themes" });
+    expect(untitled).not.toContain("<title>");
+    expect(untitled).not.toContain('property="og:title"');
+    expect(untitled).not.toContain('name="twitter:title"');
+  });
+
+  it("writes the not-found title into 404 metadata with one noindex and no canonical URL", () => {
+    const helpers = siteDocs as typeof siteDocs & {
+      rewriteRouteHtml?: (
+        html: string,
+        options: { canonicalUrl?: string; noindex?: boolean; title?: string },
+      ) => string;
+    };
+
+    const notFound = helpers.rewriteRouteHtml!(titledBaseHtml, {
+      noindex: true,
+      title: NOT_FOUND_TITLE,
+    });
+
+    expect(notFound).toContain(`<title>${NOT_FOUND_TITLE}</title>`);
+    expect(notFound).toContain(`<meta property="og:title" content="${NOT_FOUND_TITLE}" />`);
+    expect(notFound).toContain(`<meta name="twitter:title" content="${NOT_FOUND_TITLE}" />`);
+    expect(notFound.match(/<meta\b[^>]*\bname=["']robots["'][^>]*>/gi)).toHaveLength(1);
+    expect(notFound).toContain('content="noindex"');
+    expect(notFound).not.toContain('rel="canonical"');
+    expect(notFound).not.toContain('property="og:url"');
+  });
+
   const routeBaseHtml = [
     "<!doctype html>",
     "<html>",
@@ -726,6 +953,80 @@ describe("site docs", () => {
       expect(notFoundHtml).not.toContain('rel="canonical"');
       expect(notFoundHtml).not.toContain('property="og:url"');
     });
+  });
+
+  it("writes route-specific titles into flat HTML files and the not-found title into 404.html", () => {
+    const apiPages = [
+      { slug: "chat", specifier: "@pelen/kit/chat" },
+      { slug: "chat-server", specifier: "@pelen/kit/chat/server" },
+    ];
+    const routes = ["/", "/agents", "/components/chat-sidebar", "/api/chat-server"];
+    const writeWithTitles = writeRouteHtmlFiles as unknown as (options: {
+      distDir: string;
+      baseHtml: string;
+      siteUrl: string;
+      routes: string[];
+      titleForRoute?: (route: string) => string;
+      notFoundTitle?: string;
+    }) => string[];
+
+    const distDir = mkdtempSync(join(tmpdir(), "pelen-site-titles-"));
+    const plainDir = mkdtempSync(join(tmpdir(), "pelen-site-untitled-"));
+    try {
+      const written = writeWithTitles({
+        distDir,
+        baseHtml: titledBaseHtml,
+        siteUrl: "https://pelen.dev",
+        routes,
+        titleForRoute: (route) => resolveRouteTitle(route, { components, apiPages }),
+        notFoundTitle: NOT_FOUND_TITLE,
+      });
+      expect(written).toEqual([
+        "index.html",
+        "agents.html",
+        "components/chat-sidebar.html",
+        "api/chat-server.html",
+        "404.html",
+      ]);
+
+      const expectedTitles: Array<[string, string]> = [
+        ["index.html", HOME_TITLE],
+        ["agents.html", "Agents &amp; tools · pelen"],
+        ["components/chat-sidebar.html", "ChatSidebar · pelen"],
+        ["api/chat-server.html", "@pelen/kit/chat/server · API reference · pelen"],
+        ["404.html", NOT_FOUND_TITLE],
+      ];
+      for (const [file, title] of expectedTitles) {
+        const html = readFileSync(resolve(distDir, file), "utf8");
+        expect(html, `${file} <title>`).toContain(`<title>${title}</title>`);
+        expect(html, `${file} og:title`).toContain(`property="og:title" content="${title}"`);
+        expect(html, `${file} twitter:title`).toContain(`name="twitter:title" content="${title}"`);
+      }
+
+      const agentsHtml = readFileSync(resolve(distDir, "agents.html"), "utf8");
+      expect(agentsHtml).toContain('<link rel="canonical" href="https://pelen.dev/agents" />');
+      expect(agentsHtml).toContain('<meta property="og:url" content="https://pelen.dev/agents" />');
+
+      const notFoundHtml = readFileSync(resolve(distDir, "404.html"), "utf8");
+      expect(notFoundHtml.match(/<meta\b[^>]*\bname=["']robots["'][^>]*>/gi)).toHaveLength(1);
+      expect(notFoundHtml).not.toContain('rel="canonical"');
+      expect(notFoundHtml).not.toContain('property="og:url"');
+
+      // Callers that omit the title options keep the previous metadata-only behavior.
+      writeRouteHtmlFiles({
+        distDir: plainDir,
+        baseHtml: titledBaseHtml,
+        siteUrl: "https://pelen.dev",
+        routes: ["/agents"],
+      });
+      const untitledHtml = readFileSync(resolve(plainDir, "agents.html"), "utf8");
+      expect(untitledHtml).toContain("<title>Old</title>");
+      expect(untitledHtml).toContain('content="Old"');
+      expect(untitledHtml).toContain('<link rel="canonical" href="https://pelen.dev/agents" />');
+    } finally {
+      rmSync(distDir, { recursive: true, force: true });
+      rmSync(plainDir, { recursive: true, force: true });
+    }
   });
 
   it("serves the /skills route from skills.html while keeping skill downloads under <dist>/skills/", () => {

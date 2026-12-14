@@ -14,7 +14,7 @@ import {
 } from "solid-js";
 import { Dynamic } from "solid-js/web";
 
-const FEATURED_THEME_IDS: readonly ThemeId[] = ["tokyo-night", "rose-pine", "light"];
+const FEATURED_THEME_IDS: readonly ThemeId[] = ["matte-black", "rose-pine", "light"];
 const FEATURED_THEMES = FEATURED_THEME_IDS.map((id) => THEMES.find((t) => t.id === id)).filter(
   (t): t is (typeof THEMES)[number] => t !== undefined,
 );
@@ -240,7 +240,7 @@ export interface ThemeStripProps {
 }
 
 /**
- * Renders the same preview side by side across featured themes (Tokyo Night, Rosé Pine, and Light)
+ * Renders the same preview side by side across featured themes (Matte Black, Rosé Pine, and Light)
  * by default, with a toggle to expand to all registered themes using scoped `data-theme` containers
  * (every `@pelen/kit/themes` token is defined per `[data-theme]`).
  * Also propagates each tile's theme to any Kobalte portals opened from within the tile
