@@ -21,6 +21,8 @@ export interface ChatEndpoints {
   sessions: string;
   /** AI Settings endpoint, e.g. `"/api/ai/settings"`. */
   aiSettings: string;
+  /** Chat Attachment collection for binary upload, download and delete, e.g. `"/api/chat/attachments"`. */
+  attachments: string;
 }
 
 /**
@@ -40,7 +42,7 @@ export interface AiSettingsLadderEndpoints {
  *
  * @param apiBase - API Base path or absolute URL; trailing slashes are ignored
  *   and `""`/`"/"` mean the origin root. Defaults to `"/api"` when omitted.
- * @returns The chat, sessions and AI Settings endpoint URLs.
+ * @returns The chat, sessions, AI Settings and attachments endpoint URLs.
  * @remarks Throws a `TypeError` when `apiBase` contains `?` or `#`.
  * @example
  * ```ts
@@ -55,6 +57,7 @@ export function chatEndpoints(apiBase?: string): ChatEndpoints {
     chat: joinApiBase(apiBase, "/chat"),
     sessions: joinApiBase(apiBase, "/chat/sessions"),
     aiSettings: joinApiBase(apiBase, "/ai/settings"),
+    attachments: joinApiBase(apiBase, "/chat/attachments"),
   };
 }
 
