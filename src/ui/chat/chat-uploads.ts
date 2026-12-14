@@ -550,7 +550,7 @@ export function createChatUploads(
     const abortController = new AbortController();
     entry.abortController = abortController;
     entry.status = "uploading";
-    entry.progress = 0;
+    entry.progress = undefined;
     entry.error = undefined;
 
     const isCurrent = (): boolean =>

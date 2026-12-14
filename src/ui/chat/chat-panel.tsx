@@ -242,7 +242,11 @@ export function ChatPanel(props: ChatPanelProps): JSX.Element {
       return;
     }
     if (attachments === undefined) {
-      void chat().send(text);
+      if (hasExternalAttachmentProps() && chat().uploads !== undefined) {
+        void chat().send(text, []);
+      } else {
+        void chat().send(text);
+      }
     } else {
       void chat().send(text, attachments);
     }

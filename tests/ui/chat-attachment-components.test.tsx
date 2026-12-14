@@ -88,6 +88,7 @@ function canonicalRef(file: File): ChatAttachmentRef {
 interface UploadHandle {
   file: File;
   signal: AbortSignal;
+  onProgress: (fraction: number) => void;
   resolve: (ref: ChatAttachmentRef) => void;
   reject: (error: unknown) => void;
 }
@@ -102,7 +103,13 @@ function deferredUploads() {
         resolve = res;
         reject = rej;
       });
-      calls.push({ file, signal: options.signal, resolve, reject });
+      calls.push({
+        file,
+        signal: options.signal,
+        onProgress: options.onProgress,
+        resolve,
+        reject,
+      });
       return promise;
     },
   );
@@ -507,6 +514,108 @@ describe("ChatPanel managed attachment auto-binding", () => {
     expect(chat.uploads!.attachments()).toHaveLength(1);
     expect(chat.uploads!.attachments()[0]?.status).toBe("ready");
   });
+
+  it("prefers external attachment.ref over blob previewUrl when sending", async () => {
+    const user = userEvent.setup();
+    const { transport, requests } = recordingTransport();
+    const chat = createPelenChat({ transport });
+    const ref: ChatAttachmentRef = {
+      id: "att_00000000000000000000000000000099",
+      name: "canonical.png",
+      mimeType: "image/png",
+      size: 4,
+      url: "/api/chat/attachments/att_00000000000000000000000000000099",
+    };
+    const external: ComposerAttachment = {
+      id: "local-draft-1",
+      name: "draft.png",
+      size: 4,
+      mimeType: "image/png",
+      status: "ready",
+      previewUrl: "blob:preview-99",
+      url: "blob:preview-99",
+      ref,
+    };
+
+    render(() => <ChatPanel chat={chat} composer={{ attachments: [external] }} />);
+
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+    await flush();
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.message.attachments).toEqual([ref]);
+    expect(JSON.stringify(requests[0])).not.toContain("blob:");
+  });
+
+  it("does not block on or consume chat.uploads when external attachment props are empty", async () => {
+    const user = userEvent.setup();
+    const { upload, calls } = deferredUploads();
+    const { transport, requests } = recordingTransport();
+    const chat = createPelenChat({ transport, uploads: { upload } });
+
+    const bgFile = makeFile("background.png", "image/png");
+    chat.uploads!.add([bgFile]);
+    expect(chat.uploads!.canSend()).toBe(false);
+
+    render(() => <ChatPanel chat={chat} composer={{ attachments: [] }} />);
+
+    const textarea = screen.getByRole("textbox");
+    await user.type(textarea, "hello with uploading managed queue");
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+    await flush();
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.message.content).toBe("hello with uploading managed queue");
+    expect(requests[0]?.message.attachments ?? []).toEqual([]);
+    expect(chat.uploads!.attachments()).toHaveLength(1);
+
+    // Even once the managed queue becomes ready, external empty props must not consume it.
+    calls[0]!.resolve(canonicalRef(bgFile));
+    await flush();
+    expect(chat.uploads!.attachments()[0]?.status).toBe("ready");
+
+    await user.type(textarea, "hello with ready managed queue");
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+    await flush();
+
+    expect(requests).toHaveLength(2);
+    expect(requests[1]?.message.content).toBe("hello with ready managed queue");
+    expect(requests[1]?.message.attachments ?? []).toEqual([]);
+    expect(chat.uploads!.attachments()).toHaveLength(1);
+    expect(chat.uploads!.attachments()[0]?.status).toBe("ready");
+  });
+
+  it("renders indeterminate uploading state for managed Fetch uploads until onProgress is emitted", async () => {
+    const user = userEvent.setup();
+    const pendingFetch = vi.fn<typeof fetch>(() => new Promise<Response>(() => undefined));
+    const { transport } = recordingTransport();
+    const fetchChat = createPelenChat({ transport, uploads: { fetch: pendingFetch } });
+
+    const firstRender = render(() => <ChatPanel chat={fetchChat} />);
+    const fetchInput = firstRender.container.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(fetchInput).not.toBeNull();
+    await user.upload(fetchInput!, makeFile("clip.mp4", "video/mp4"));
+
+    expect(fetchChat.uploads!.attachments()[0]?.status).toBe("uploading");
+    expect(fetchChat.uploads!.attachments()[0]?.progress).toBeUndefined();
+    expect(screen.getByText("Uploading", { selector: ".sr-only" })).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    firstRender.unmount();
+
+    const { upload, calls } = deferredUploads();
+    const customChat = createPelenChat({ transport, uploads: { upload } });
+    const secondRender = render(() => <ChatPanel chat={customChat} />);
+    const customInput = secondRender.container.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(customInput).not.toBeNull();
+    await user.upload(customInput!, makeFile("photo.png", "image/png"));
+
+    expect(customChat.uploads!.attachments()[0]?.progress).toBeUndefined();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+
+    calls[0]!.onProgress(0.4);
+    const bar = await screen.findByRole("progressbar");
+    expect(bar).toHaveAttribute("aria-valuenow", "40");
+  });
 });
 
 // --- ChatMessage / UserAttachmentList media --------------------------------
@@ -613,6 +722,58 @@ describe("UserAttachmentList media rendering", () => {
 
     await waitFor(() => expect(container.querySelector('img[src="/fixed.png"]')).not.toBeNull());
     expect(screen.queryByText("Attachment unavailable")).toBeNull();
+  });
+
+  it("preserves sibling media DOM node identity when a sibling attachment errors", async () => {
+    const { container } = render(() => (
+      <ChatMessage
+        message={userMessage([
+          { id: "img1", name: "first.png", mimeType: "image/png", size: 10, url: "/first.png" },
+          { id: "vid1", name: "clip.mp4", mimeType: "video/mp4", size: 12, url: "/clip.mp4" },
+          { id: "aud1", name: "voice.wav", mimeType: "audio/wav", size: 11, url: "/voice.wav" },
+          { id: "img2", name: "second.png", mimeType: "image/png", size: 10, url: "/second.png" },
+        ])}
+      />
+    ));
+
+    const firstImgEl = container.querySelector('img[src="/first.png"]')!;
+    const videoEl = container.querySelector("video")!;
+    const audioEl = container.querySelector("audio")!;
+    const secondImgEl = container.querySelector('img[src="/second.png"]')!;
+
+    fireEvent.error(firstImgEl);
+    await waitFor(() => expect(screen.getByText("Attachment unavailable")).toBeInTheDocument());
+
+    expect(container.querySelector("video")).toBe(videoEl);
+    expect(container.querySelector("audio")).toBe(audioEl);
+    expect(container.querySelector('img[src="/second.png"]')).toBe(secondImgEl);
+  });
+
+  it("keeps an open ImageViewer on image #2 when image #1 fails and closes if the active image fails", async () => {
+    const user = userEvent.setup();
+    const { container } = render(() => (
+      <ChatMessage
+        message={userMessage([
+          { id: "img1", name: "first.png", mimeType: "image/png", size: 10, url: "/first.png" },
+          { id: "img2", name: "second.png", mimeType: "image/png", size: 11, url: "/second.png" },
+          { id: "img3", name: "third.png", mimeType: "image/png", size: 12, url: "/third.png" },
+        ])}
+      />
+    ));
+
+    await user.click(screen.getByRole("button", { name: "View second.png" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("2 / 3")).toBeInTheDocument();
+    expect(within(dialog).getByAltText("second.png")).toHaveAttribute("src", "/second.png");
+
+    // Failing an earlier image keeps the lightbox on second.png.
+    fireEvent.error(container.querySelector('img[src="/first.png"]')!);
+    await waitFor(() => expect(within(dialog).getByText("1 / 2")).toBeInTheDocument());
+    expect(within(dialog).getByAltText("second.png")).toHaveAttribute("src", "/second.png");
+
+    // Failing the currently open image closes the lightbox.
+    fireEvent.error(container.querySelector('img[src="/second.png"]')!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 });
 
