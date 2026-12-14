@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { gemini, pelen } from "../../../src/ai/index.js";
+import { initialChatState, reduceChat, type ChatEvent } from "../../../src/chat/index.js";
+import { storedToUiMessages } from "../../../src/chat/server/message-mapper.js";
 import type { ChatModelTurn } from "../../../src/chat/server/router-adapter.js";
 import type { ChatTool, StoredChatMessage } from "../../../src/chat/server/types.js";
 import { runToolLoop } from "../../../src/chat/server/tool-loop.js";
@@ -31,6 +33,27 @@ describe("runToolLoop", () => {
     }
   });
   it("passes abort signal into tools and rejects on abort", async () => { const c = new AbortController(); let seen!: AbortSignal; const s = setup([turn({ toolCalls: [{ id: "t", name: "x", args: {} }], finish: "tool_calls" })], [{ name: "x", description: "", parameters: {}, execute: async (_a, o) => { seen = o.signal; c.abort(); return null; } }]); await expect(s.run(c.signal)).rejects.toMatchObject({ name: "AbortError" }); expect(seen.aborted).toBe(true); });
+
+  it("never executes or persists tool calls when a custom adapter finishes with content_filter", async () => {
+    const execute = vi.fn(async () => ({ sideEffect: true }));
+    const s = setup(
+      [
+        turn({
+          text: "",
+          toolCalls: [{ id: "blocked-1", name: "danger", args: { target: "prod" } }],
+          finish: "content_filter",
+        }),
+      ],
+      [{ name: "danger", description: "", parameters: {}, execute }],
+    );
+
+    const result = await s.run();
+    expect(result.finishReason).toBe("stop");
+    expect(execute).not.toHaveBeenCalled();
+    expect(s.events.filter((e) => e.type === "tool_call" || e.type === "tool_result")).toEqual([]);
+    expect(result.produced).toEqual([]);
+    expect(s.calls).toHaveLength(1);
+  });
 });
 describe("runToolLoop Gemini tool replay continuity", () => {
   const geminiFrame = (parts: readonly unknown[]) => ({ sse: [sseData({ candidates: [{ content: { parts }, finishReason: "STOP" }] })] });
@@ -195,6 +218,142 @@ describe("runToolLoop Gemini tool replay continuity", () => {
     ]);
     expectNoReplayData(result.produced);
     expectNoReplayData(guardrailInputs);
+    fetch.assertExhausted();
+  });
+
+  it("drops Gemini tool calls without side effects when the stream ends with SAFETY content_filter", async () => {
+    const fetch = createRecordingFetch([
+      {
+        sse: [
+          sseData({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      functionCall: { name: "weather", args: { city: "Paris" } },
+                      thoughtSignature: "opaque-signature-1",
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          sseData({
+            candidates: [
+              {
+                content: { parts: [] },
+                finishReason: "SAFETY",
+              },
+            ],
+          }),
+        ],
+      },
+    ]);
+    const router = pelen({
+      env: {},
+      providers: [gemini({ defaultModel: "gemini-4-hydrogen", apiKey: "fake-google-key", fetch: fetch.fetch })],
+    });
+    const execute = vi.fn(async () => ({ temperature: 18 }));
+    const events: ChatEvent[] = [];
+    let id = 0;
+
+    const result = await runToolLoop({
+      router,
+      ctx: undefined,
+      messages: [user],
+      tools: [{ name: "weather", description: "Weather", parameters: {}, execute }],
+      signal: new AbortController().signal,
+      emit: (event) => events.push(event),
+      newId: () => `id-${++id}`,
+    });
+
+    expect(result.finishReason).toBe("stop");
+    expect(execute).not.toHaveBeenCalled();
+    expect(events.filter((e) => e.type === "tool_call" || e.type === "tool_result")).toEqual([]);
+    expect(result.produced).toEqual([]);
+    expect(fetch.requests).toHaveLength(1);
+    fetch.assertExhausted();
+  });
+
+  it("correlates two consecutive ID-less Gemini tool rounds cleanly through reduceChat and storedToUiMessages", async () => {
+    const fetch = createRecordingFetch([
+      geminiFrame([
+        { functionCall: { name: "weather", args: { city: "Paris" } }, thoughtSignature: "opaque-signature-1" },
+      ]),
+      geminiFrame([
+        { functionCall: { name: "weather", args: { city: "Oslo" } }, thoughtSignature: "opaque-signature-2" },
+      ]),
+      textFrame("Paris is 18C and Oslo is -3C."),
+    ]);
+    const router = pelen({
+      env: {},
+      providers: [gemini({ defaultModel: "gemini-4-hydrogen", apiKey: "fake-google-key", fetch: fetch.fetch })],
+    });
+    const events: ChatEvent[] = [];
+    let id = 0;
+
+    const result = await runToolLoop({
+      router,
+      ctx: undefined,
+      messages: [user],
+      tools: [weather],
+      signal: new AbortController().signal,
+      emit: (event) => events.push(event),
+      newId: () => `id-${++id}`,
+    });
+
+    let state = reduceChat(initialChatState(), {
+      type: "session",
+      sessionId: "s-gemini",
+      messageId: "a-gemini",
+    });
+    for (const event of events) {
+      state = reduceChat(state, event);
+    }
+    state = reduceChat(state, { type: "done", finishReason: result.finishReason });
+
+    const assistantParts = state.messages[0]?.parts ?? [];
+    const liveTools = assistantParts.filter((part) => part.type === "tool");
+    expect(liveTools).toEqual([
+      {
+        type: "tool",
+        id: "gemini-call-0",
+        name: "weather",
+        args: { city: "Paris" },
+        status: "done",
+        summary: '{"temperature":18}',
+      },
+      {
+        type: "tool",
+        id: "gemini-call-0",
+        name: "weather",
+        args: { city: "Oslo" },
+        status: "done",
+        summary: '{"temperature":-3}',
+      },
+    ]);
+
+    const replayed = storedToUiMessages([user, ...result.produced]);
+    const replayedTools = replayed[1]?.parts.filter((part) => part.type === "tool");
+    expect(replayedTools).toEqual([
+      {
+        type: "tool",
+        id: "gemini-call-0",
+        name: "weather",
+        args: { city: "Paris" },
+        status: "done",
+        summary: '{"temperature":18}',
+      },
+      {
+        type: "tool",
+        id: "gemini-call-0",
+        name: "weather",
+        args: { city: "Oslo" },
+        status: "done",
+        summary: '{"temperature":-3}',
+      },
+    ]);
     fetch.assertExhausted();
   });
 });

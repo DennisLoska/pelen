@@ -241,6 +241,10 @@ export async function streamRouterTurnInternal(
         break;
     }
   }
+  if (turn.finish === "content_filter") {
+    turn.toolCalls.length = 0;
+    toolCallMetadata.length = 0;
+  }
   return { turn, toolCallMetadata };
 }
 

@@ -435,7 +435,7 @@ export async function runToolLoopInternal<Ctx>(
         o.emit({ type: "delta", text: finalText });
       }
 
-      if (turn.toolCalls.length === 0) {
+      if (turn.finish === "content_filter" || turn.toolCalls.length === 0) {
         pushPartial(finalText, turn.reasoning);
         return result(finishReasonOf(turn));
       }

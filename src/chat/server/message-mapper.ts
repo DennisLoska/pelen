@@ -218,7 +218,7 @@ function appendAssistantParts(target: UiMessagePart[], message: StoredChatMessag
         id: call.id,
         name: call.name,
         args: cloneArgs(call.args),
-        status: "failed",
+        status: "running",
       };
       target.push(part);
     }
@@ -233,6 +233,21 @@ function appendAssistantParts(target: UiMessagePart[], message: StoredChatMessag
   }
 }
 
+function finalizeRunningTools(
+  message: UiMessage | null,
+  snapshotOwned: ReadonlySet<UiMessage>,
+): void {
+  if (message === null || message.role !== "assistant" || snapshotOwned.has(message)) {
+    return;
+  }
+  for (let i = 0; i < message.parts.length; i += 1) {
+    const part = message.parts[i];
+    if (part !== undefined && part.type === "tool" && part.status === "running") {
+      message.parts[i] = { ...part, status: "failed" };
+    }
+  }
+}
+
 function attachToolResult(
   messages: UiMessage[],
   toolMessage: StoredChatMessage,
@@ -242,23 +257,48 @@ function attachToolResult(
   if (callId === undefined) {
     return;
   }
+  let targetMsg: UiMessage | undefined;
+  let targetPartIndex = -1;
+  let fallbackMsg: UiMessage | undefined;
+  let fallbackPartIndex = -1;
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const msg = messages[i];
     if (msg === undefined || msg.role !== "assistant" || snapshotOwned.has(msg)) {
       continue;
     }
-    for (let j = 0; j < msg.parts.length; j += 1) {
+    for (let j = msg.parts.length - 1; j >= 0; j -= 1) {
       const part = msg.parts[j];
-      if (part !== undefined && part.type === "tool" && part.id === callId) {
-        msg.parts[j] = {
-          ...part,
-          status: toolMessage.ok === false ? "failed" : "done",
-          ...(toolMessage.content.length > 0 ? { summary: toolMessage.content } : {}),
-        };
-        return;
+      if (part === undefined || part.type !== "tool" || part.id !== callId) {
+        continue;
+      }
+      if (part.status === "running") {
+        targetMsg = msg;
+        targetPartIndex = j;
+        break;
+      }
+      if (fallbackMsg === undefined) {
+        fallbackMsg = msg;
+        fallbackPartIndex = j;
       }
     }
+    if (targetMsg !== undefined) {
+      break;
+    }
   }
+  const msg = targetMsg ?? fallbackMsg;
+  const partIndex = targetMsg !== undefined ? targetPartIndex : fallbackPartIndex;
+  if (msg === undefined || partIndex === -1) {
+    return;
+  }
+  const existing = msg.parts[partIndex];
+  if (existing === undefined || existing.type !== "tool") {
+    return;
+  }
+  msg.parts[partIndex] = {
+    ...existing,
+    status: toolMessage.ok === false ? "failed" : "done",
+    ...(toolMessage.content.length > 0 ? { summary: toolMessage.content } : {}),
+  };
 }
 
 /**
@@ -298,6 +338,7 @@ export function storedToUiMessages(messages: readonly StoredChatMessage[]): UiMe
 
   for (const message of messages) {
     if (message.role === "user") {
+      finalizeRunningTools(currentAssistant, snapshotOwned);
       currentAssistant = null;
       const parts: UiMessagePart[] = [];
       if (message.content.length > 0 || !message.media?.length) {
@@ -326,6 +367,7 @@ export function storedToUiMessages(messages: readonly StoredChatMessage[]): UiMe
           appendAssistantParts(currentAssistant.parts, message);
         }
       } else {
+        finalizeRunningTools(currentAssistant, snapshotOwned);
         const snapshot = sanitizeDisplayParts(ownData(message, "displayParts"));
         const parts = snapshot ?? [];
         if (snapshot === null) {
@@ -352,5 +394,6 @@ export function storedToUiMessages(messages: readonly StoredChatMessage[]): UiMe
     lastRole = message.role;
   }
 
+  finalizeRunningTools(currentAssistant, snapshotOwned);
   return result;
 }
