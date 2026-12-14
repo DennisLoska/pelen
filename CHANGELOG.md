@@ -4,10 +4,18 @@ All notable changes to `@pelen/kit` are documented here. Releases are published 
 
 ## Unreleased
 
+## 0.3.0 (2026-12-14)
+
 ### Added
 
-- Managed chat attachments and multimodal hydration pipeline across `@pelen/kit/ai`, `@pelen/kit/chat`, `@pelen/kit/chat/server`, `@pelen/kit/chat/fs`, `@pelen/kit/server`, `@pelen/kit/rpc`, `@pelen/kit/rpc/server`, and `@pelen/kit/ui`. The package now publishes 19 Entry Points (15 `web`, 4 `host`) with the new Host Entry Point `@pelen/kit/chat/fs` (`fileAttachmentStore`). See [ADR-0023](docs/adr/0023-chat-attachment-store-and-multimodal-hydration.md).
-- Principal-scoped `ChatAttachmentStore` (`memoryAttachmentStore` in `@pelen/kit/chat/server`, atomic `fileAttachmentStore` in `@pelen/kit/chat/fs`), Fetch-standard `createChatAttachmentsHandler` (and `chatFeature({ attachments })` in `@pelen/kit/server`), client upload/delete helpers (`uploadChatAttachment`, `deleteChatAttachment`, `ChatAttachmentUploadError`), Attachment Hydration Budget limits (`ChatAttachmentLimits`), and multimodal provider serialization (OpenAI images + `input_audio`; Anthropic images + PDFs; Google Gemini images, audio, video, and files with `audioInput`/`videoInput` capability guards).
+- **Database-agnostic chat attachment uploads & multimodal hydration (#206):** Principal-scoped `ChatAttachmentStore` (`memoryAttachmentStore` in `@pelen/kit/chat/server`, atomic `fileAttachmentStore` in the new Host Entry Point `@pelen/kit/chat/fs`), Fetch-standard `createChatAttachmentsHandler` and `chatFeature({ attachments })`, client upload/delete helpers (`uploadChatAttachment`, `deleteChatAttachment`, `ChatAttachmentUploadError`), Attachment Hydration Budget limits (`ChatAttachmentLimits`), `createPelenChat` upload lifecycle and media rendering (`ChatMedia` / `VideoPlayer`), and multimodal provider serialization across OpenAI (images + `input_audio`), Anthropic (images + PDFs), and Google Gemini (images, audio, video, and files with `audioInput`/`videoInput` capability guards). The package now publishes 19 Entry Points (15 `web`, 4 `host`). See [ADR-0023](docs/adr/0023-chat-attachment-store-and-multimodal-hydration.md).
+- **Usage & Cost Panel UI and scoped AI cost tracking (#156):** Scoped `UsageLedger` recording and summary aggregation across chat sessions, eval runs, and global usage, HTTP/tRPC usage reporting endpoints, and `<UsageCostPanel>` / inline cost indicators in `@pelen/kit/ui`. See [ADR-0022](docs/adr/0022-scoped-usage-accounting-and-reporting.md).
+- **Native Google Gemini provider (`gemini()`) (#155):** First-class native Google Gemini transport in `@pelen/kit/ai` with streaming, tool calling, structured outputs, live model discovery, `GEMINI_API_KEY` / `GOOGLE_API_KEY` resolution, and multimodal input support. See [ADR-0021](docs/adr/0021-google-gemini-native-transport.md).
+- **Editable fallback ladder & provider model discovery (#143):** Runtime-editable fallback ladder and per-provider live model discovery across `@pelen/kit/ai`, `@pelen/kit/chat/server`, `@pelen/kit/server`, `@pelen/kit/rpc`, `@pelen/kit/rpc/server`, and `<FallbackLadderEditor>` in `@pelen/kit/ui`. See [ADR-0020](docs/adr/0020-editable-fallback-ladder.md).
+
+### Changed
+
+- **Default dark theme (`matte-black`) & docs cleanup (#153):** Switched the default dark theme to Matte Black (`matte-black`, dark charcoal with orange/amber accent), tightened documentation copy and headings, and refreshed the live `pelen.dev` docs site (#139, #153).
 
 ### Security
 
