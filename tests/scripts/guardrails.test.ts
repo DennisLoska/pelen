@@ -615,6 +615,23 @@ describe("G6 client exposure", () => {
       "site/vite.config.ts",
       'export default { define: { __K__: `"${env[name]}"` } };\n',
     ],
+    // Bare env references inside site define must fail closed.
+    [
+      "site/vite.config.ts",
+      'export default { define: { "process.env": env } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __ALL__: JSON.stringify(env) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { env } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { define: { __ALL__: `"${env}"` } };\n',
+    ],
     // Arbitrary quoted keys and getter syntax inside define must be inspected.
     [
       "site/vite.config.ts",
@@ -1013,6 +1030,31 @@ describe("G6 client exposure", () => {
         "    __F__: String(!/^[a-z]{2}$/.test(base) && x !== /^[a-z]+$/.source),",
         "  },",
         "};",
+        "",
+      ].join("\n"),
+    });
+    expect(guardrails.checkClientExposure(root, ["site/vite.config.ts"])).toEqual([]);
+  });
+
+  it("allows safe env property reads, pkg.version, and non-env identifiers in site define", () => {
+    const root = makeTree({
+      "site/vite.config.ts": [
+        'import { defineConfig, loadEnv } from "vite";',
+        'const env = loadEnv("production", process.cwd(), "");',
+        'const pkg = { version: "0.3.0" };',
+        'const my_env = "production";',
+        'const obj = { env: "production" };',
+        "export default defineConfig({",
+        "  define: {",
+        '    "process.env.NODE_ENV": JSON.stringify("production"),',
+        "    __TITLE__: JSON.stringify(env.PUBLIC_TITLE),",
+        '    __BRACKET_TITLE__: JSON.stringify(env["PUBLIC_TITLE"]),',
+        "    __PELEN_VERSION__: JSON.stringify(pkg.version),",
+        "    __MY_ENV__: JSON.stringify(my_env),",
+        "    __OBJ_ENV__: JSON.stringify(obj.env),",
+        '    __HYPHEN__: JSON.stringify("my-env"),',
+        "  },",
+        "});",
         "",
       ].join("\n"),
     });

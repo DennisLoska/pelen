@@ -244,7 +244,8 @@ const PROCESS_ENV_READ = new RegExp(
   "g",
 );
 const ENV_PROPERTY_READ = new RegExp(
-  String.raw`(?<![\w$])env${GAP}(?:\??\.${GAP}([A-Za-z_$][\w$]*)|(?:\?\.${GAP})?\[(?:${GAP}(["'\x60])([^"'\x60\r\n$\\]+)\2${GAP}\])?)`,
+  String.raw`(?<![.\w$-])env(?![\w$-])` +
+  String.raw`(?:${GAP}(?:\??\.${GAP}([A-Za-z_$][\w$]*)|(?:\?\.${GAP})?\[${GAP}(["'\x60])([^"'\x60\r\n$\\]+)\2${GAP}\]))?`,
   "g",
 );
 // A quoted "process.env" key names a replacement target. It does not read the environment.
