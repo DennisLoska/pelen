@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
+import { ESLint } from "eslint";
 import { afterEach, describe, expect, it } from "vitest";
 
 interface Violation {
@@ -1367,5 +1368,110 @@ describe("V2 tarball content scan", () => {
     expect(verifyPackage).toMatch(/if \(leaks\.length > 0\) \{(?:(?!\n {4}\})[\s\S])*?\bthrow new Error\(/);
     expect(verifyPackage).not.toContain("function isForbiddenPath(");
     expect(verifyPackage).not.toContain("const FORBIDDEN_PREFIXES");
+  });
+});
+
+describe("live repository policy", () => {
+  it("passes static guardrails on the repository checkout", () => {
+    expect(guardrails.runStaticGuardrails(repoRoot)).toEqual({
+      ok: true,
+      violations: [],
+      skipped: [],
+    });
+  });
+
+  it("wires guard scripts into package.json lifecycle hooks", () => {
+    const pkg = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as {
+      scripts?: Record<string, string>;
+    };
+    expect(pkg.scripts?.guard).toBe("node scripts/guardrails.mjs");
+    expect(pkg.scripts?.["guard:bundle"]).toBe("node scripts/guardrails.mjs --require-bundle");
+    expect(pkg.scripts?.prepack).toBe("npm run guard");
+    expect(pkg.scripts?.prepublishOnly).toContain("npm run guard");
+  });
+
+  it("gitignores demo runtime state and secrets", () => {
+    const lines = readFileSync(join(repoRoot, ".gitignore"), "utf8")
+      .split(/\r?\n/)
+      .map((line) => line.trim());
+    for (const pattern of [
+      "demo/.env",
+      "demo/.env.*",
+      "!demo/.env.example",
+      "demo/data/",
+      "demo/*.db*",
+      "demo/**/*.sqlite*",
+      "demo/attachments/",
+      "demo/.verify/",
+      "demo/bun.lock*",
+    ]) {
+      expect(lines, `expected .gitignore to contain ${pattern}`).toContain(pattern);
+    }
+  });
+
+  it("eslint config enforces demo boundary, zero-test imports, and server logging", async () => {
+    const eslint = new ESLint({ cwd: repoRoot });
+
+    for (const path of [
+      "demo/data/state.ts",
+      "demo/attachments/state.ts",
+      "demo/.verify/state.ts",
+    ]) {
+      expect(await eslint.isPathIgnored(path), `expected eslint to ignore ${path}`).toBe(true);
+    }
+
+    const restrictedImports = async (filePath: string, specifier: string) => {
+      const [result] = await eslint.lintText(
+        `import value from "${specifier}";\nexport const used = value;\n`,
+        { filePath },
+      );
+      return result?.messages.map((message) => message.ruleId) ?? [];
+    };
+
+    for (const specifier of [
+      "../server/app",
+      "node:fs",
+      "bun:sqlite",
+      "@pelen/kit/server",
+      "@pelen/kit/chat/server",
+      "@pelen/kit/ai/fs",
+      "@pelen/kit/system/native",
+    ]) {
+      expect(
+        await restrictedImports("demo/src/app.ts", specifier),
+        `expected eslint to restrict demo/src from importing ${specifier}`,
+      ).toContain("no-restricted-imports");
+    }
+
+    for (const specifier of [
+      "vitest",
+      "node:test",
+      "bun:test",
+      "@playwright/test",
+      "@testing-library/dom",
+    ]) {
+      expect(
+        await restrictedImports("demo/server/app.ts", specifier),
+        `expected eslint to restrict demo from importing ${specifier}`,
+      ).toContain("no-restricted-imports");
+    }
+
+    const ruleIds = async (filePath: string, source: string) => {
+      const [result] = await eslint.lintText(source, { filePath });
+      return result?.messages.map((message) => message.ruleId) ?? [];
+    };
+
+    expect(
+      await ruleIds("demo/server/app.ts", 'console.log("x");\nexport {};\n'),
+      "expected no-console to be enabled for demo/server files",
+    ).toContain("no-console");
+    expect(
+      await ruleIds("demo/server/security/redact.ts", 'console.log("x");\nexport {};\n'),
+      "expected no-console to be relaxed for redact.ts",
+    ).not.toContain("no-console");
+    expect(
+      await ruleIds("demo/server/main.ts", 'console.log("x");\nexport {};\n'),
+      "expected no-console to be relaxed for main.ts",
+    ).not.toContain("no-console");
   });
 });

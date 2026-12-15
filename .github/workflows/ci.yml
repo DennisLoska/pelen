@@ -37,6 +37,9 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Run guardrails
+        run: npm run guard
+
       - name: Build
         run: npm run build
 
@@ -61,6 +64,9 @@ jobs:
           PELEN_BASE: /
           PELEN_SITE_URL: https://pelen.dev/
         run: npm run site:build
+
+      - name: Verify site bundle guardrails
+        run: npm run guard:bundle -- --bundle site/dist
 
   bun:
     name: Bun
@@ -181,6 +187,9 @@ jobs:
       - name: Pack pelen tarball
         run: npm pack
 
+      - name: Run static guardrails
+        run: npm run guard
+
       - name: Install demo dependencies
         working-directory: demo
         run: npm ci
@@ -193,13 +202,32 @@ jobs:
         working-directory: demo
         run: npm run typecheck
 
-      - name: Test demo
-        working-directory: demo
-        run: npm test
+      - name: Write synthetic canary demo/.env
+        run: |
+          cat <<'EOF' > demo/.env
+          OPENAI_API_KEY=pelen-canary-demo-secret-v1
+          ANTHROPIC_API_KEY=pelen-canary-demo-secret-v1
+          GEMINI_API_KEY=pelen-canary-demo-secret-v1
+          GOOGLE_API_KEY=pelen-canary-demo-secret-v1
+          OPENCODE_API_KEY=pelen-canary-demo-secret-v1
+          EOF
 
       - name: Build demo
         working-directory: demo
+        env:
+          OPENAI_API_KEY: pelen-canary-demo-secret-v1
+          ANTHROPIC_API_KEY: pelen-canary-demo-secret-v1
+          GEMINI_API_KEY: pelen-canary-demo-secret-v1
+          GOOGLE_API_KEY: pelen-canary-demo-secret-v1
+          OPENCODE_API_KEY: pelen-canary-demo-secret-v1
         run: npm run build
+
+      - name: Remove synthetic canary demo/.env
+        if: always()
+        run: rm -f demo/.env
+
+      - name: Verify demo bundle guardrails
+        run: npm run guard:bundle -- --bundle demo/dist --canary pelen-canary-demo-secret-v1
 
   scaffold:
     name: Scaffold (${{ matrix.runtime }})

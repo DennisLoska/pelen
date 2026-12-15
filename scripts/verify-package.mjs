@@ -501,7 +501,22 @@ function runNpm(args, options = {}) {
 }
 
 function parsePackOutput(stdout) {
-  const parsed = JSON.parse(stdout.trim());
+  const trimmed = stdout.trim();
+  let parsed;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch (initialError) {
+    // Lifecycle hooks such as `prepack` can write status lines before `npm pack --json` output.
+    for (const match of trimmed.matchAll(/^[ \t]*[[{]/gm)) {
+      try {
+        parsed = JSON.parse(trimmed.slice(match.index));
+        break;
+      } catch {
+        // Keep scanning for the start of the JSON payload.
+      }
+    }
+    if (parsed === undefined) throw initialError;
+  }
   // npm <= 11 emits an array; npm 12 keys the same pack entries by package name.
   const entries = Array.isArray(parsed)
     ? parsed

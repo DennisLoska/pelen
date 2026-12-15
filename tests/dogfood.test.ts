@@ -57,6 +57,11 @@ describe("site and demo public API dogfooding", () => {
     expect(sourceFiles(siteDirectory).length).toBeGreaterThan(0);
   });
 
+  it("contains demo source files", () => {
+    expect(existsSync(demoDirectory)).toBe(true);
+    expect(sourceFiles(demoDirectory).length).toBeGreaterThan(0);
+  });
+
   it("does not reach into src through relative imports", () => {
     for (const file of files) {
       for (const specifier of importsOf(file).filter((value) => value.startsWith("."))) {
