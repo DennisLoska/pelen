@@ -4,6 +4,17 @@ All notable changes to `@pelen/kit` are documented here. Releases are published 
 
 ## Unreleased
 
+## 0.3.1 (2026-12-15)
+
+### Added
+
+- **Lothendil built-in editorial themes (`lothendil` & `lothendil-light`) (#218):** Added the deep pine-green and warm antique-gold dark palette (`lothendil`) and warm ivory parchment, forest-pine, and burnished-gold light palette (`lothendil-light`) to `@pelen/kit/themes` under `group: "editorial"`, expanding the built-in catalog from 18 to 20 Themes (3 core + 10 Omarchy + 7 editorial) with full WCAG AA semantic and `--syn-*` syntax token contrast and `< 800`-byte `THEME_INLINE_SCRIPT`.
+- **Pelenloth Live Verification Baseline & guardrails (`demo/`) (#214):** Added the private, unpublished Pelenloth demo app (`demo/`) exercising `<AppShell>`, themes, streaming SSE chat, `<AiSettingsPanel>`, `<EvalLab>`, system telemetry, and tRPC v11 alongside static and bundle-leak guardrails (`npm run guard`, `npm run guard:bundle`). See [ADR-0024](docs/adr/0024-demo-live-verification-baseline.md).
+
+### Fixed
+
+- Replaced "built-in palettes" wording with "built-in themes" on the landing page (#167).
+
 ## 0.3.0 (2026-12-14)
 
 ### Added
