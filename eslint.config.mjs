@@ -1,6 +1,19 @@
+import { builtinModules } from "node:module";
 import js from "@eslint/js";
 import { defineConfig } from "eslint/config";
 import tseslint from "typescript-eslint";
+
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const bareNodeBuiltinModules = [
+  ...new Set(
+    builtinModules
+      .filter((name) => !name.startsWith("node:"))
+      .map((name) => name.split("/")[0]),
+  ),
+].map(escapeRegex);
+
+const jsTsExts = "{ts,tsx,mts,cts,js,jsx,mjs,cjs}";
 
 const publicApiOnlyPatterns = [
   {
@@ -11,7 +24,8 @@ const publicApiOnlyPatterns = [
 
 const demoNoTestImportPatterns = [
   {
-    regex: "^(?:vitest|node:test|bun:test|@playwright/test|@testing-library/[^/]+|@solidjs/testing-library)(?:/|$)",
+    regex:
+      "^(?:@pelen/kit/testing|vitest|vitest-axe|jest|mocha|ava|uvu|tap|playwright|cypress|jsdom|happy-dom|node:test|bun:test|solid-testing-library|@solidjs/testing-library|@(?:playwright|vitest|jest|testing-library)/[^/]+|(?:jasmine|karma|puppeteer)(?:-[^/]+)?)(?:/|$)",
     message: "demo/ must not import test runners or testing libraries.",
   },
 ];
@@ -20,15 +34,17 @@ const demoBrowserBoundaryPatterns = [
   {
     regex: "^(?:\\.{1,2}/|/)(?:.*/)?server(?:/|$)",
     allowTypeImports: true,
-    message: "demo/src/ may only import types from demo/server/.",
+    message: "demo/src/ and demo/shared/ may only import types from demo/server/.",
   },
   {
-    regex: "^(?:(?:node|bun):|bun$)",
-    message: "Browser code in demo/src/ must not import Node or Bun built-in modules.",
+    regex: `^(?:(?:node|bun):|(?:bun|${bareNodeBuiltinModules.join("|")})(?:/|$))`,
+    message:
+      "Browser/shared code in demo/src/ and demo/shared/ must not import Node or Bun built-in modules.",
   },
   {
     regex: "^@pelen/kit/(?:server|[^/]+/server|[^/]+/fs|system/native)(?:/|$)",
-    message: "Browser code in demo/src/ must not import server, filesystem, or native @pelen/kit entry points.",
+    message:
+      "Browser/shared code in demo/src/ and demo/shared/ must not import server, filesystem, or native @pelen/kit entry points.",
   },
 ];
 
@@ -88,7 +104,7 @@ export default defineConfig(
     },
   },
   {
-    files: ["site/**/*.{ts,tsx}"],
+    files: [`site/**/*.${jsTsExts}`],
     rules: {
       "no-restricted-imports": [
         "error",
@@ -99,7 +115,7 @@ export default defineConfig(
     },
   },
   {
-    files: ["demo/**/*.{ts,tsx}"],
+    files: [`demo/**/*.${jsTsExts}`],
     rules: {
       "no-restricted-imports": [
         "error",
@@ -110,7 +126,7 @@ export default defineConfig(
     },
   },
   {
-    files: ["demo/src/**/*.{ts,tsx}"],
+    files: [`demo/src/**/*.${jsTsExts}`, `demo/shared/**/*.${jsTsExts}`],
     rules: {
       "no-restricted-imports": [
         "error",
@@ -122,25 +138,29 @@ export default defineConfig(
           ],
         },
       ],
+      "@typescript-eslint/no-import-type-side-effects": "error",
       "no-restricted-globals": [
         "error",
         {
           name: "process",
-          message: "Browser code in demo/src/ must not access Node process globals.",
+          message:
+            "Browser/shared code in demo/src/ and demo/shared/ must not access Node process globals.",
         },
         {
           name: "Bun",
-          message: "Browser code in demo/src/ must not access Bun globals.",
+          message:
+            "Browser/shared code in demo/src/ and demo/shared/ must not access Bun globals.",
         },
         {
           name: "Deno",
-          message: "Browser code in demo/src/ must not access Deno globals.",
+          message:
+            "Browser/shared code in demo/src/ and demo/shared/ must not access Deno globals.",
         },
       ],
     },
   },
   {
-    files: ["demo/server/**/*.{ts,tsx}"],
+    files: [`demo/server/**/*.${jsTsExts}`],
     ignores: ["demo/server/security/redact.ts", "demo/server/main.ts"],
     rules: {
       "no-console": "error",

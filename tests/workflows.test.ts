@@ -229,6 +229,7 @@ describe("release and documentation workflows", () => {
       "GEMINI_API_KEY",
       "GOOGLE_API_KEY",
       "OPENCODE_API_KEY",
+      "OPENCODE_GO_API_KEY",
     ];
     const envWriteIdx = demoSteps.findIndex((step) => {
       const run = step.run ?? "";

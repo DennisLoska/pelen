@@ -1428,29 +1428,53 @@ describe("live repository policy", () => {
       return result?.messages.map((message) => message.ruleId) ?? [];
     };
 
-    for (const specifier of [
-      "../server/app",
-      "/server/app.ts",
-      "node:fs",
-      "bun:sqlite",
-      "bun",
-      "@pelen/kit/server",
-      "@pelen/kit/chat/server",
-      "@pelen/kit/ai/fs",
-      "@pelen/kit/system/native",
-    ]) {
-      expect(
-        await restrictedImports("demo/src/app.ts", specifier),
-        `expected eslint to restrict demo/src from importing ${specifier}`,
-      ).toContain("no-restricted-imports");
+    for (const filePath of ["demo/src/app.ts", "demo/shared/x.ts", "demo/src/app.mjs"]) {
+      for (const specifier of [
+        "../server/app",
+        "/server/app.ts",
+        "node:fs",
+        "bun:sqlite",
+        "bun",
+        "fs",
+        "fs/promises",
+        "path",
+        "crypto",
+        "process",
+        "child_process",
+        "@pelen/kit/server",
+        "@pelen/kit/chat/server",
+        "@pelen/kit/ai/fs",
+        "@pelen/kit/system/native",
+        "../../src/index.ts",
+        "vitest",
+        "@pelen/kit/testing",
+      ]) {
+        expect(
+          await restrictedImports(filePath, specifier),
+          `expected eslint to restrict ${filePath} from importing ${specifier}`,
+        ).toContain("no-restricted-imports");
+      }
     }
 
     for (const specifier of [
       "vitest",
+      "vitest-axe",
+      "jest",
+      "mocha",
+      "playwright",
+      "solid-testing-library",
+      "jsdom",
+      "happy-dom",
+      "uvu",
+      "tap",
+      "jasmine",
+      "karma",
+      "puppeteer",
       "node:test",
       "bun:test",
       "@playwright/test",
       "@testing-library/dom",
+      "@pelen/kit/testing",
     ]) {
       expect(
         await restrictedImports("demo/server/app.ts", specifier),
@@ -1458,22 +1482,53 @@ describe("live repository policy", () => {
       ).toContain("no-restricted-imports");
     }
 
+    expect(
+      await restrictedImports("site/src/helper.mjs", "../../src/index.ts"),
+      "expected eslint to restrict site .mjs files from importing ../../src/",
+    ).toContain("no-restricted-imports");
+
     const ruleIds = async (filePath: string, source: string) => {
       const [result] = await eslint.lintText(source, { filePath });
       return result?.messages.map((message) => message.ruleId) ?? [];
     };
 
-    expect(
-      await ruleIds(
-        "demo/src/app.ts",
+    for (const filePath of ["demo/src/app.ts", "demo/shared/x.ts"]) {
+      const typeOnlyRules = await ruleIds(
+        filePath,
         'import type { AppRouter } from "../../server/trpc.ts";\nexport type Router = AppRouter;\n',
-      ),
-      "expected eslint to allow type-only imports from demo/server",
-    ).not.toContain("no-restricted-imports");
+      );
+      expect(
+        typeOnlyRules,
+        `expected eslint to allow whole-declaration type-only imports from demo/server in ${filePath}`,
+      ).not.toContain("no-restricted-imports");
+      expect(
+        typeOnlyRules,
+        `expected eslint to allow whole-declaration type-only imports without side-effect errors in ${filePath}`,
+      ).not.toContain("@typescript-eslint/no-import-type-side-effects");
+
+      expect(
+        await ruleIds(
+          filePath,
+          'import { type AppRouter } from "../server/trpc.ts";\nexport type Router = AppRouter;\n',
+        ),
+        `expected eslint to reject inline type import side effects in ${filePath}`,
+      ).toContain("@typescript-eslint/no-import-type-side-effects");
+
+      for (const globalName of ["process", "Bun", "Deno"]) {
+        expect(
+          await ruleIds(filePath, `export const value = ${globalName};\n`),
+          `expected eslint to restrict global ${globalName} in ${filePath}`,
+        ).toContain("no-restricted-globals");
+      }
+    }
 
     expect(
       await ruleIds("demo/server/app.ts", 'console.log("x");\nexport {};\n'),
       "expected no-console to be enabled for demo/server files",
+    ).toContain("no-console");
+    expect(
+      await ruleIds("demo/server/app.mjs", 'console.log("x");\nexport {};\n'),
+      "expected no-console to be enabled for demo/server .mjs files",
     ).toContain("no-console");
     expect(
       await ruleIds("demo/server/security/redact.ts", 'console.log("x");\nexport {};\n'),

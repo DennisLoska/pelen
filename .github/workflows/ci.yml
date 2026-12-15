@@ -210,6 +210,7 @@ jobs:
           GEMINI_API_KEY=pelen-canary-demo-secret-v1
           GOOGLE_API_KEY=pelen-canary-demo-secret-v1
           OPENCODE_API_KEY=pelen-canary-demo-secret-v1
+          OPENCODE_GO_API_KEY=pelen-canary-demo-secret-v1
           EOF
 
       - name: Build demo
@@ -220,6 +221,7 @@ jobs:
           GEMINI_API_KEY: pelen-canary-demo-secret-v1
           GOOGLE_API_KEY: pelen-canary-demo-secret-v1
           OPENCODE_API_KEY: pelen-canary-demo-secret-v1
+          OPENCODE_GO_API_KEY: pelen-canary-demo-secret-v1
         run: npm run build
 
       - name: Remove synthetic canary demo/.env
