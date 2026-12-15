@@ -1430,8 +1430,10 @@ describe("live repository policy", () => {
 
     for (const specifier of [
       "../server/app",
+      "/server/app.ts",
       "node:fs",
       "bun:sqlite",
+      "bun",
       "@pelen/kit/server",
       "@pelen/kit/chat/server",
       "@pelen/kit/ai/fs",
@@ -1460,6 +1462,14 @@ describe("live repository policy", () => {
       const [result] = await eslint.lintText(source, { filePath });
       return result?.messages.map((message) => message.ruleId) ?? [];
     };
+
+    expect(
+      await ruleIds(
+        "demo/src/app.ts",
+        'import type { AppRouter } from "../../server/trpc.ts";\nexport type Router = AppRouter;\n',
+      ),
+      "expected eslint to allow type-only imports from demo/server",
+    ).not.toContain("no-restricted-imports");
 
     expect(
       await ruleIds("demo/server/app.ts", 'console.log("x");\nexport {};\n'),

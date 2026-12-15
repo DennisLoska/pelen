@@ -18,12 +18,12 @@ const demoNoTestImportPatterns = [
 
 const demoBrowserBoundaryPatterns = [
   {
-    regex: "^\\.{1,2}/(?:.*/)?server(?:/|$)",
+    regex: "^(?:\\.{1,2}/|/)(?:.*/)?server(?:/|$)",
     allowTypeImports: true,
     message: "demo/src/ may only import types from demo/server/.",
   },
   {
-    regex: "^(?:node|bun):",
+    regex: "^(?:(?:node|bun):|bun$)",
     message: "Browser code in demo/src/ must not import Node or Bun built-in modules.",
   },
   {
