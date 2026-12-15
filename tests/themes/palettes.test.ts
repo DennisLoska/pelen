@@ -60,7 +60,7 @@ const contrastPairs = [
 ] as const;
 
 describe("theme palettes", () => {
-  it("exports all 18 supported theme ids and metadata (3 core + 10 Omarchy + 5 editorial)", () => {
+  it("exports all 20 supported theme ids and metadata (3 core + 10 Omarchy + 7 editorial)", () => {
     expect(THEME_IDS).toEqual([
       ...expectedCoreAndOmarchy,
       "gallery",
@@ -68,8 +68,10 @@ describe("theme palettes", () => {
       "atelier",
       "parchment",
       "obsidian",
+      "lothendil",
+      "lothendil-light",
     ]);
-    expect(THEMES).toHaveLength(18);
+    expect(THEMES).toHaveLength(20);
     for (const theme of THEMES) {
       expect(theme.swatches).toEqual([
         PALETTES[theme.id].colors.background,
@@ -104,6 +106,24 @@ describe("theme palettes", () => {
       expect(palette.scheme, `${id}.scheme`).toBe(sig.scheme);
       expect(palette.group, `${id}.group`).toBe(sig.group);
     }
+  });
+
+  it("defines lothendil and lothendil-light signature colors, schemes, groups, and labels", () => {
+    const lothendil = PALETTES["lothendil"];
+    expect(lothendil).toBeDefined();
+    expect(lothendil.label).toBe("Lothendil");
+    expect(lothendil.scheme).toBe("dark");
+    expect(lothendil.group).toBe("editorial");
+    expect(lothendil.colors.background).toBe("#0e2026");
+    expect(lothendil.colors.primary).toBe("#edc27f");
+
+    const lothendilLight = PALETTES["lothendil-light"];
+    expect(lothendilLight).toBeDefined();
+    expect(lothendilLight.label).toBe("Lothendil Light");
+    expect(lothendilLight.scheme).toBe("light");
+    expect(lothendilLight.group).toBe("editorial");
+    expect(lothendilLight.colors.background).toBe("#fbf6eb");
+    expect(lothendilLight.colors.primary).toBe("#143e3d");
   });
 
   it("exports the specified typography", () => {

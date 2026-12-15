@@ -1,5 +1,6 @@
 import { ART_ATTACK_PALETTES, ART_ATTACK_THEME_IDS } from "./palettes/art-attack.js";
 import { BASE_PALETTES, BASE_THEME_IDS } from "./palettes/base.js";
+import { LOTHENDIL_PALETTES, LOTHENDIL_THEME_IDS } from "./palettes/lothendil.js";
 import { OMARCHY_PALETTES, OMARCHY_THEME_IDS } from "./palettes/omarchy.js";
 import type {
   ThemeMeta as GenericThemeMeta,
@@ -17,11 +18,12 @@ export type {
   ThemeGroup,
 } from "./tokens.js";
 
-/** Ids of all 18 built-in Themes: core first, then Omarchy, then editorial. */
+/** Ids of all 20 built-in Themes: core first, then Omarchy, then editorial. */
 export const THEME_IDS = [
   ...BASE_THEME_IDS,
   ...OMARCHY_THEME_IDS,
   ...ART_ATTACK_THEME_IDS,
+  ...LOTHENDIL_THEME_IDS,
 ] as const;
 
 /** Id of one built-in Theme. */
@@ -46,6 +48,7 @@ export const PALETTES: Readonly<Record<ThemeId, ThemePalette>> = {
   ...BASE_PALETTES,
   ...OMARCHY_PALETTES,
   ...ART_ATTACK_PALETTES,
+  ...LOTHENDIL_PALETTES,
 };
 
 /** Metadata for every built-in Theme, in {@link THEME_IDS} order. */

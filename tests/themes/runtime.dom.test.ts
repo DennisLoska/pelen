@@ -120,7 +120,7 @@ describe("theme runtime", () => {
     fakeMatchMedia(true);
     dispose = initTheme();
 
-    for (const id of ["gallery", "atelier", "obsidian"] as const) {
+    for (const id of ["gallery", "atelier", "obsidian", "lothendil"] as const) {
       setTheme(id);
       expect(document.documentElement.dataset.theme).toBe(id);
       expect(document.documentElement.classList.contains("dark")).toBe(true);
@@ -128,7 +128,7 @@ describe("theme runtime", () => {
       expect(getTheme()).toEqual({ preference: id, resolved: id });
     }
 
-    for (const id of ["white-cube", "parchment"] as const) {
+    for (const id of ["white-cube", "parchment", "lothendil-light"] as const) {
       setTheme(id);
       expect(document.documentElement.dataset.theme).toBe(id);
       expect(document.documentElement.classList.contains("dark")).toBe(false);
