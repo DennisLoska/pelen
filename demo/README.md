@@ -1,46 +1,105 @@
-# Pelen reference demo
+# Pelenloth — Live Verification Baseline
 
-This local SolidJS + Hono app consumes the built `@pelen/kit` package through its public Entry Points. It showcases the dashboard, accessible primitives, shared full-page and drawer chat, themes, and AI settings.
+Pelenloth (`demo/`) is a private, unpublished, zero-test full-stack SolidJS + Hono + SQLite application that consumes `@pelen/kit` exclusively through its public subpath Entry Points. It serves as the repository's **Live Verification Baseline** for manually verifying UI, theme, chat, RPC, Eval Lab, and telemetry changes before review.
 
-From the repository root, install dependencies with `npm ci`, then run:
+## What Pelenloth exercises
+
+- **Public `@pelen/kit` Entry Points**: `@pelen/kit/ai`, `@pelen/kit/ai/fs`, `@pelen/kit/themes`, `@pelen/kit/chat`, `@pelen/kit/chat/server`, `@pelen/kit/chat/fs`, `@pelen/kit/system`, `@pelen/kit/system/native`, `@pelen/kit/eval`, `@pelen/kit/eval/server`, `@pelen/kit/server`, `@pelen/kit/rpc`, `@pelen/kit/rpc/server`, `@pelen/kit/ui`, and `@pelen/kit/skills` (plus `@pelen/kit/themes/tailwind.css` and `@pelen/kit/ui/tailwind.css`).
+- **6 SQLite persistence seams** in `demo/data/pelenloth.db` (`CooldownStore`, `QueryableUsageLedger`, `ChatSessionStore`, `AiLadderStore`, `AiModelOverride` callbacks, and `EvalStore`), alongside `fileAttachmentStore` on disk (`demo/data/attachments`) and workspace projects/tasks/activity tables.
+- **18 built-in themes** across core, Omarchy, and editorial palettes with the FOUC-free `THEME_INLINE_SCRIPT` pre-paint hook and `<ThemeSwitcher>`.
+- **7 custom chat cards** (`pelenloth.todo-card`, `pelenloth.todo-list`, `pelenloth.todo-diff`, `pelenloth.triage-plan`, `pelenloth.plan-sequence`, `pelenloth.analytics-card`, and `pelenloth.status`) plus a server-rendered PNG velocity chart artifact (`/api/artifacts/velocity.png`).
+- **Eval Lab & Eval Copilot**: `<EvalLab>` connected to seeded datasets, deterministic + LLM judge scorers, live SSE Eval Runs, an Eval Copilot chat route (`/api/eval/copilot`), and a `sqlite-todos` ingestion adapter that imports workspace tasks directly into evaluation datasets.
+- **Native system telemetry**: `@pelen/kit/system/native` coalescing sampler streaming live CPU, RAM, GPU, and disk metrics over SSE into `<SystemStatusStrip>`, `<CpuCard>`, `<RamCard>`, `<GpuCard>`, and `<DiskCard>`, paired with SQLite table stats and the active Entry Point catalog.
+
+## Quick start
+
+From the repository root, install dependencies with `npm ci`, then boot the dev server (zero API keys required):
 
 ```sh
 npm run demo
 ```
 
-Alternatively, run `npm run build` from the root, then `npm install && npm run dev` inside `demo/`. Open the localhost URL printed by Vite.
+This builds `@pelen/kit`, installs `demo/` dependencies, and starts Vite + Hono dev mode on `http://127.0.0.1:5173`.
 
-## Mock or live AI
-
-No credentials are required. Mock mode streams a scripted reply and tool result, and exposes a six-model mock settings catalog. To enable live AI, supply one or more server-side environment variables, or copy `demo/env.example` into `demo/.env` (`cp env.example .env` inside `demo/`):
-
-```dotenv
-ANTHROPIC_API_KEY=
-OPENAI_API_KEY=
-OPENCODE_API_KEY=
-# Optional alias also supported by the demo:
-# OPENCODE_GO_API_KEY=
-```
-
-`OPENCODE_API_KEY` is the primary OpenCode Go credential variable (matching `@pelen/kit/ai`), and `OPENCODE_GO_API_KEY` is also supported as an alias. Fill in only keys you have; blank keys are ignored. Never commit real keys. Node loads `demo/.env` at startup via `--env-file-if-exists=.env`; host environment variables take precedence over values in `demo/.env`. Restart the demo after changing credentials. Live routing follows the Anthropic → OpenAI → OpenCode Go ladder, restricted to configured providers. The assistant can search local documentation, get server time, and check the installed themes and skills.
-
-## Host and remote dev access
-
-The demo binds to `127.0.0.1` (localhost) by default; it is intentionally not an authenticated production service. To expose the dev server over a LAN or Tailscale network, configure these optional variables in your host environment or `demo/.env` (host environment variables take precedence over `demo/.env` under Node's `--env-file-if-exists=.env`):
-
-- `DEMO_HOST` — Vite dev server bind address (default `127.0.0.1`; set to `0.0.0.0` or your Tailscale/LAN IP for remote dev access).
-- `DEMO_ALLOWED_HOSTS` — optional comma-separated Vite `server.allowedHosts` entries. Prefer exact trusted hostnames (for example `demo.example.ts.net` or `demo.example.ts.net,demo.local`) rather than a broad domain suffix. Omit to use Vite's default host check.
-
-Chat history, uploaded attachments, cooldowns and model overrides are in memory. Managed uploads store image, audio, and video attachments via `/api/chat/attachments` and hydrate them for multimodal turns (acknowledged deterministically in mock mode, forwarded to live providers when configured). Voice capture records and uploads audio when `MediaRecorder` is supported, otherwise falls back to simulated text.
-
-## Checks
-
-From the repository root after building and installing demo dependencies:
+To run the standalone production server against the built browser bundle:
 
 ```sh
-npm --prefix demo test
-npm --prefix demo run typecheck
+npm run build
 npm --prefix demo run build
+npm --prefix demo run start
 ```
 
-The production build contains client assets only; the API is served by the Hono Vite plugin during local development.
+The production server serves `/api/*` and `demo/dist` on `http://127.0.0.1:4173` by default (override with `DEMO_PORT` or `PORT`).
+
+## Offline Mode vs Live Mode
+
+- **Offline Mode (default)**: Zero credentials are required. When no live provider credentials are configured, Pelenloth routes through its deterministic `pelenloth-local` provider so tasks, Magic Capture, triage, breakdown, streaming SSE chat + tools, custom cards, AI Settings, and Eval Lab all work out of the box.
+- **Live Mode**: Export provider keys in your shell environment, or copy the key-less template into a local gitignored `demo/.env`:
+
+```sh
+cp demo/.env.example demo/.env
+```
+
+Supported server-side provider variables:
+
+- `OPENCODE_API_KEY` — OpenCode Go primary credential (`OPENCODE_GO_API_KEY` is also accepted as an alias; `OPENCODE_AUTH_FILE` or `~/.local/share/opencode/auth.json` is consulted via `openCodeAuthFile()`).
+- `OPENAI_API_KEY` — OpenAI
+- `ANTHROPIC_API_KEY` — Anthropic
+- `GEMINI_API_KEY` or `GOOGLE_API_KEY` — Google Gemini
+- `LMSTUDIO_BASE_URL` (with optional `LMSTUDIO_MODEL`) — local LM Studio server
+
+Node loads `demo/.env` at startup via `--env-file-if-exists=.env` (and Vite mirrors `demo/.env` to the server-side `process.env` in dev only); **host shell environment variables always take precedence** over `demo/.env`. Never commit `demo/.env` or real keys. Keys never enter client bundles, logs, SQLite, or HTTP responses — Settings and System expose `configured: true|false` and active provider names only.
+
+## Runtime support
+
+- **Node.js `>= 22.13.0`** (`node:sqlite`) — canonical runtime for both dev (`npm run demo`) and production (`npm --prefix demo run start`).
+- **Bun** (`bun:sqlite`) — best-effort support for running the built server (`bun demo/server/main.ts` after `npm --prefix demo run build`).
+
+## Live Verification checklist
+
+Before submitting a PR that touches `src/ui`, `src/themes`, `src/chat`, `src/rpc`, `src/server`, `src/ai`, `src/eval`, `src/system`, or `demo/`, boot `npm run demo` (defaulting to Offline Mode) and verify every affected surface:
+
+1. **Design System & Themes**: Switch across light and dark palettes (core, Omarchy, editorial) via `<ThemeSwitcher>` and check `<AppShell>`, tabs, dialogs, cards, badges, contrast, and keyboard focus states.
+2. **Streaming Chat & Tools**: Exercise both the full-page AI Copilot (`/chat`) and `<ChatSidebar>` drawer — verify SSE token streaming, tool calls, all affected custom chat cards (`pelenloth.*`), `/api/artifacts/velocity.png`, session persistence, and attachments/voice controls.
+3. **tRPC & SQLite**: Create, edit, filter, break down, triage, and complete tasks on `/` (including Magic Capture), then reload the browser to confirm state persists in `demo/data/pelenloth.db`.
+4. **Eval Lab**: Open `/eval`, inspect datasets and scorers, run a live Eval Run over SSE, test SQLite task ingestion and baseline comparison, and send a prompt in Eval Copilot.
+5. **System Telemetry**: Open `/system`, confirm live SSE updates in `<SystemStatusStrip>` and CPU/RAM/GPU/Disk cards, and inspect SQLite table counts and active Entry Points.
+
+Save local **Verification Evidence** (screenshots, recordings, or redacted runtime checks) in gitignored `demo/.verify/` — never include API keys, `.env` contents, or unredacted credentials in captures or PR text. Record the affected surface, Offline/Live Mode, runtime, and evidence summary in the PR's `## Live verification` section.
+
+## Zero tests by design
+
+`demo/` intentionally contains **zero** unit, integration, or end-to-end test files, zero test runner dependencies, and no `test` script (`npm run guard` enforces this). All `@pelen/kit` library behavior is tested in the root `tests/` suite.
+
+CI validates `demo/` strictly through static and build gates:
+
+```sh
+npm run guard
+npm --prefix demo run typecheck
+npm --prefix demo run build
+npm run guard:bundle -- --bundle demo/dist
+```
+
+During CI, `npm --prefix demo run build` runs with synthetic **Canary Keys** in provider env vars so `npm run guard:bundle` proves no secret env value or server-only SQLite import reaches `demo/dist`.
+
+## Loopback default & LAN/Tailscale access
+
+Pelenloth binds to `127.0.0.1` (loopback) by default and enforces an Origin Guard on `/api/*`. It is a local development and verification app, not an authenticated multi-user service.
+
+- **Recommended remote access**: Keep Pelenloth bound to `127.0.0.1` and expose it over your tailnet with `tailscale serve`.
+- **Direct LAN/Tailscale binding**: Configure these optional server-side variables in your shell or `demo/.env`:
+  - `DEMO_HOST` — bind address (default `127.0.0.1`).
+  - `DEMO_PORT` — standalone server port (default `4173`; falls back to `PORT`).
+  - `DEMO_ALLOWED_HOSTS` — comma-separated exact trusted hostnames (for example `demo.example.ts.net`).
+  - `DEMO_ALLOWED_ORIGINS` — comma-separated exact trusted `http://` or `https://` origins.
+- Never commit personal tailnet hostnames or local network addresses.
+
+## Resetting local state
+
+Delete `demo/data` to wipe the local SQLite database (`pelenloth.db`, `-wal`, `-shm`) and uploaded attachments (`demo/data/attachments`). Pelenloth automatically recreates and re-seeds the database on the next start:
+
+```sh
+rm -rf demo/data
+```
+
+Local Verification Evidence stored in `demo/.verify/` can be cleared the same way (`rm -rf demo/.verify`).
