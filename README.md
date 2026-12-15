@@ -363,21 +363,22 @@ Downloadable single-file skills and a combined `pelen-skills.md` bundle are also
 
 ---
 
-## Local reference demo
+## Local demo (Live Verification Baseline)
 
-Run the self-contained reference app (`demo/`, with its own `demo/package.json`) to try `<AppShell>`, themes, `<ChatSidebar>`, `<ChatPanel>`, `<AiSettingsPanel>`, and streaming chat locally:
+Run **Pelenloth** (`demo/`, private and unpublished, with its own `demo/package.json`) — the repository's **Live Verification Baseline** exercising `<AppShell>`, 18 themes, `<ChatSidebar>`, `<ChatPanel>` with custom cards and a PNG velocity artifact, `<AiSettingsPanel>`, `<EvalLab>`, native system telemetry, tRPC v11, and SQLite persistence:
 
 ```bash
 npm run demo
 ```
 
-Set any combination of provider keys in your environment or `demo/.env` to talk to live models:
+Without API keys, Pelenloth runs in deterministic **Offline Mode** so tasks, streaming chat + tools, custom cards, AI settings, and Eval Lab work out of the box. Supply any combination of server-side keys in your shell or `demo/.env` (`cp demo/.env.example demo/.env`) to switch to Live Mode:
 
-- `OPENCODE_API_KEY` — OpenCode Go
+- `OPENCODE_API_KEY` — OpenCode Go (`OPENCODE_GO_API_KEY` alias also supported)
 - `OPENAI_API_KEY` — OpenAI
 - `ANTHROPIC_API_KEY` — Anthropic
+- `GEMINI_API_KEY` / `GOOGLE_API_KEY` — Google Gemini
 
-Without API keys, the demo runs in deterministic **mock mode** so chat and AI settings work out of the box. In the Assistant page or chat drawer, pick **Show me a job proposal** and click **Start job** to watch a progress card update in place and restore from the session list.
+`demo/` intentionally has **zero tests** (CI typechecks, builds, and runs secret/bundle guardrails on `demo/`, while all library tests live in root `tests/`) and is excluded from the published npm tarball. Changes to UI, themes, chat, RPC, server, AI, eval, or system surfaces are live-verified against `npm run demo` before review. See [`demo/README.md`](./demo/README.md) for the Live Verification checklist, runtime support, and LAN/Tailscale guidance.
 
 ---
 
@@ -388,6 +389,8 @@ Requirements: Node.js `>= 22.13.0` (and optionally Bun and Deno for Runtime chec
 ```bash
 npm run typecheck      # TypeScript check across library and site
 npm run lint           # ESLint across library, tests, site, and demo
+npm run guard          # Static guardrails (secrets, key-less .env.example, zero demo tests, npm exclusion)
+npm run guard:bundle   # Scan a built client bundle for leaked secrets, Canary Keys, and SQLite imports
 npm run test           # Build + full Vitest suite (node + jsdom/Solid projects)
 npm run test:deno      # Build + node Vitest project under Deno (bun --bun run test:bun for Bun)
 npm run build          # Build dist/ (ai, ai/fs, themes, chat, chat/fs, system, system/native, eval, eval/fs, server, rpc, ui, skills, testing, cli)
@@ -398,7 +401,7 @@ npm run test:runtimes  # Run Testing Kit conformance tests under Bun and Deno
 npm run site:build     # Build the Cloudflare Pages docs site for pelen.dev (including llms.txt, llms-full.txt, skills)
 npm run site:deploy    # Build and deploy site/dist to Cloudflare Pages via Wrangler CLI: preview of the current branch by default
                        # (--branch, --dry-run, --skip-build); --production only from a clean main matching origin/main (--force overrides)
-npm run demo           # Run the local evaluation baseline (demo/ with its own demo/package.json)
+npm run demo           # Run the Pelenloth Live Verification Baseline (demo/ with its own demo/package.json)
 npm run docs:check     # Check README, site pages and skills against the built package (run npm run build first)
 ```
 

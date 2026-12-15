@@ -149,6 +149,8 @@
   "scripts": {
     "typecheck": "npm run build && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p site/tsconfig.json",
     "lint": "eslint .",
+    "guard": "node scripts/guardrails.mjs",
+    "guard:bundle": "node scripts/guardrails.mjs --require-bundle",
     "test": "npm run build && vitest run",
     "test:bun": "npm run build && vitest run --project node",
     "test:deno": "npm run build && deno run -A npm:vitest run --project node",
@@ -169,7 +171,8 @@
     "site:dev": "node scripts/extract-api.mjs && vite site",
     "site:build": "node scripts/extract-api.mjs && vite build site && node scripts/site-postbuild.mjs",
     "site:deploy": "node scripts/deploy-site.mjs",
-    "prepublishOnly": "npm run version:check && npm run typecheck && npm run lint && npm run test && npm run build && npm run verify:package",
+    "prepack": "npm run guard",
+    "prepublishOnly": "npm run version:check && npm run guard && npm run typecheck && npm run lint && npm run test && npm run build && npm run verify:package",
     "demo": "npm run build && npm --prefix demo install && npm --prefix demo run dev"
   },
   "dependencies": {

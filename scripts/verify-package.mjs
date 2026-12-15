@@ -6,6 +6,12 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
+import {
+  isForbiddenPackagePath,
+  readDemoSentinel,
+  readTarballEntries,
+  scanPackedEntries,
+} from "./guardrails.mjs";
 import { ENTRY_POINTS, distEntryFile, hostImportGuard } from "./lib/entry-points.mjs";
 import { resolveExportTarget, walkImportGraph } from "./lib/import-graph.mjs";
 import { parseRuntimeFlags, resolveRuntimeSelection } from "./lib/runtime-flags.mjs";
@@ -101,17 +107,6 @@ const REQUIRED_FILES = [
   "README.md",
   "LICENSE",
   "package.json",
-];
-
-const FORBIDDEN_PREFIXES = [
-  "src/",
-  "tests/",
-  "docs/",
-  "scripts/",
-  "templates/",
-  "coverage/",
-  ".github/",
-  ".git/",
 ];
 
 const ALLOWED_DIST_EXTENSIONS = [".d.ts.map", ".js.map", ".d.ts", ".js"];
@@ -454,23 +449,6 @@ async function verifyBin(pkg) {
   console.log("Verified pelen bin: package.json bin.pelen -> ./dist/cli/index.js with a node shebang.");
 }
 
-function isForbiddenPath(filePath) {
-  const normalized = filePath.replace(/\\/g, "/");
-  if (FORBIDDEN_PREFIXES.some((prefix) => normalized.startsWith(prefix))) {
-    return true;
-  }
-  const segments = normalized.split("/");
-  for (const segment of segments) {
-    if (segment === ".env" || segment.startsWith(".env.") || segment === "auth.json") {
-      return true;
-    }
-  }
-  if (normalized.endsWith(".tgz") || /\.(?:test|spec)\.[cm]?[jt]s$/.test(normalized)) {
-    return true;
-  }
-  return false;
-}
-
 function runCommand(command, args, options = {}) {
   const result = spawnSync(command, args, {
     cwd: options.cwd ?? repoRoot,
@@ -523,7 +501,22 @@ function runNpm(args, options = {}) {
 }
 
 function parsePackOutput(stdout) {
-  const parsed = JSON.parse(stdout.trim());
+  const trimmed = stdout.trim();
+  let parsed;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch (initialError) {
+    // Lifecycle hooks such as `prepack` can write status lines before `npm pack --json` output.
+    for (const match of trimmed.matchAll(/^[ \t]*[[{]/gm)) {
+      try {
+        parsed = JSON.parse(trimmed.slice(match.index));
+        break;
+      } catch {
+        // Keep scanning for the start of the JSON payload.
+      }
+    }
+    if (parsed === undefined) throw initialError;
+  }
   // npm <= 11 emits an array; npm 12 keys the same pack entries by package name.
   const entries = Array.isArray(parsed)
     ? parsed
@@ -2567,9 +2560,18 @@ async function main() {
       }
     }
 
-    const forbidden = packedPaths.filter(isForbiddenPath);
+    const forbidden = packedPaths.filter(isForbiddenPackagePath);
     if (forbidden.length > 0) {
       throw new Error(`Packed tarball includes forbidden files: ${forbidden.join(", ")}`);
+    }
+
+    const tgzBuf = await readFile(tarballPath);
+    const leaks = scanPackedEntries(readTarballEntries(tgzBuf), {
+      sentinel: readDemoSentinel(repoRoot),
+    });
+    if (leaks.length > 0) {
+      const details = leaks.map(({ rule, file, message }) => `${rule} ${file}: ${message}`);
+      throw new Error(`Packed tarball contains secrets or demo code:\n${details.join("\n")}`);
     }
 
     const srcModules = await collectSrcModules(join(repoRoot, "src"));

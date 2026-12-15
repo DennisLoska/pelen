@@ -36,6 +36,7 @@ interface WorkflowJob {
   if?: string;
   needs?: string | string[];
   "runs-on"?: string;
+  env?: Record<string, string>;
   concurrency?: WorkflowConcurrency;
   permissions?: Record<string, string>;
   outputs?: Record<string, string>;
@@ -124,6 +125,15 @@ describe("release and documentation workflows", () => {
       "expected no standalone docs:coverage step: it is chained into the docs:check step",
     ).toEqual([]);
 
+    expect(runIdx("npm run guard"), "expected the node job to run static guardrails").toBeGreaterThanOrEqual(0);
+    const siteBundleGuardIdx = nodeSteps.findIndex(
+      (step) => step.run?.trim() === "npm run guard:bundle -- --bundle site/dist",
+    );
+    expect(
+      siteBundleGuardIdx,
+      "expected the node job to verify the built docs site bundle after site:build",
+    ).toBeGreaterThan(runIdx("npm run site:build"));
+
     expect(
       ci.defaults?.run?.["working-directory"],
       "expected CI workflow not to set workflow-level default working-directory",
@@ -153,6 +163,9 @@ describe("release and documentation workflows", () => {
     const rootPackIdx = demoSteps.findIndex(
       (step) => step.run?.trim() === "npm pack" && step["working-directory"] === undefined,
     );
+    const demoGuardIdx = demoSteps.findIndex(
+      (step) => step.run?.trim() === "npm run guard" && step["working-directory"] === undefined,
+    );
     const demoCiIdx = demoSteps.findIndex(
       (step) => step.run?.trim() === "npm ci" && step["working-directory"] === "demo",
     );
@@ -164,11 +177,13 @@ describe("release and documentation workflows", () => {
     const demoTypecheckIdx = demoSteps.findIndex(
       (step) => step.run?.trim() === "npm run typecheck" && step["working-directory"] === "demo",
     );
-    const demoTestIdx = demoSteps.findIndex(
-      (step) => step.run?.trim() === "npm test" && step["working-directory"] === "demo",
-    );
     const demoBuildIdx = demoSteps.findIndex(
       (step) => step.run?.trim() === "npm run build" && step["working-directory"] === "demo",
+    );
+    const demoBundleGuardIdx = demoSteps.findIndex(
+      (step) =>
+        step.run?.trim() ===
+        "npm run guard:bundle -- --bundle demo/dist --canary pelen-canary-demo-secret-v1",
     );
 
     expect(rootCiIdx, "expected root npm ci in demo job").toBeGreaterThanOrEqual(0);
@@ -178,6 +193,10 @@ describe("release and documentation workflows", () => {
     expect(rootPackIdx, "expected root npm pack after root npm run build").toBeGreaterThan(
       rootBuildIdx,
     );
+    expect(demoGuardIdx, "expected root npm run guard after root npm pack").toBeGreaterThan(
+      rootPackIdx,
+    );
+    expect(demoGuardIdx, "expected root npm run guard before demo build").toBeLessThan(demoBuildIdx);
     expect(demoCiIdx, "expected demo npm ci after root npm pack").toBeGreaterThan(rootPackIdx);
     expect(demoInstallIdx, "expected demo tarball install after demo npm ci").toBeGreaterThan(
       demoCiIdx,
@@ -185,10 +204,59 @@ describe("release and documentation workflows", () => {
     expect(demoTypecheckIdx, "expected demo typecheck after tarball install").toBeGreaterThan(
       demoInstallIdx,
     );
-    expect(demoTestIdx, "expected demo test after demo typecheck").toBeGreaterThan(
+    expect(demoBuildIdx, "expected demo build after demo typecheck").toBeGreaterThan(
       demoTypecheckIdx,
     );
-    expect(demoBuildIdx, "expected demo build after demo test").toBeGreaterThan(demoTestIdx);
+    expect(
+      demoBundleGuardIdx,
+      "expected demo bundle guardrails after the canary demo build",
+    ).toBeGreaterThan(demoBuildIdx);
+
+    for (const step of demoSteps) {
+      expect(step.run ?? "", "expected no demo job step to run tests").not.toMatch(
+        /\bnpm\s+(?:run\s+)?test\b|\bvitest\b/,
+      );
+    }
+    expect(
+      JSON.stringify(demoJob),
+      "expected the demo job (steps and env) not to reference secrets",
+    ).not.toContain("secrets.");
+
+    const canary = "pelen-canary-demo-secret-v1";
+    const canaryKeys = [
+      "OPENAI_API_KEY",
+      "ANTHROPIC_API_KEY",
+      "GEMINI_API_KEY",
+      "GOOGLE_API_KEY",
+      "OPENCODE_API_KEY",
+      "OPENCODE_GO_API_KEY",
+    ];
+    const envWriteIdx = demoSteps.findIndex((step) => {
+      const run = step.run ?? "";
+      return (
+        /(?:>|tee\s+(?:-a\s+)?)\s*["']?demo\/\.env\b/.test(run) &&
+        canaryKeys.every((key) => run.includes(`${key}=${canary}`))
+      );
+    });
+    expect(
+      envWriteIdx,
+      "expected a demo/.env canary write step before the demo build",
+    ).toBeGreaterThanOrEqual(0);
+    expect(envWriteIdx).toBeLessThan(demoBuildIdx);
+    const buildEnv = { ...(demoJob?.env ?? {}), ...(demoSteps[demoBuildIdx]?.env ?? {}) };
+    for (const key of canaryKeys) {
+      expect(buildEnv[key], `expected demo build env ${key} to be the canary`).toBe(canary);
+    }
+    const envRemoveIdx = demoSteps.findIndex((step) => {
+      const run = step.run ?? "";
+      const removesEnv = /(?:^|\s)rm\s/.test(run) && run.includes("demo/.env");
+      const always = /^(?:\$\{\{\s*)?always\(\)(?:\s*\}\})?$/.test(step.if ?? "");
+      return removesEnv && always;
+    });
+    expect(
+      envRemoveIdx,
+      "expected an if: always() step removing demo/.env after the demo build",
+    ).toBeGreaterThan(demoBuildIdx);
 
     const denoSteps = ci.jobs?.deno?.steps ?? [];
     const setupDenoIdx = denoSteps.findIndex((step) => Boolean(step.uses?.startsWith("denoland/setup-deno@v2")));

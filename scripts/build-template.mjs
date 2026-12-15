@@ -16,8 +16,8 @@ const TEMPLATE_PKG = resolve(TEMPLATE_DIR, "package.json");
 const OUT_FILE = resolve(repoRoot, "src/cli/template.ts");
 const KIT_PLACEHOLDER = "__KIT_SPEC__";
 const SCRIPTS_PLACEHOLDER = "__RUNTIME_SCRIPTS__";
-// Absent from root and demo package.json; bump deliberately (verify with `npm view @hono/node-server version`,
-// pin ^<major>.<minor>.0 of the latest 1.x, which @hono/vite-dev-server also depends on).
+// Absent from root package.json; pinned to ^1.19.0 matching demo/package.json (verify bumps with
+// `npm view @hono/node-server version`, keeping ^<major>.<minor>.0 of the latest 1.x that @hono/vite-dev-server also uses).
 const PINNED_RANGES = { "@hono/node-server": "^1.19.0" };
 // Content that must never ship in the Starter App: real-looking keys, client-exposed key env vars,
 // and Vite `define` (which inlines values into the browser bundle).

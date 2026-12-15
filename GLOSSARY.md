@@ -988,3 +988,33 @@ _Considered_: Snippet, code sample, doctest.
 The per-Entry-Point Markdown reference (`/api/<slug>` on pelen.dev, `/docs/api/<slug>.md`, and the API section of `llms-full.txt`) generated at `site:build` from the API Model, so it cannot drift from the published declarations.
 
 _Considered_: API docs, TypeDoc output, reference manual.
+
+### Live Verification Baseline
+
+The private, unpublished, zero-test full-stack Pelenloth application in `demo/` that consumes `@pelen/kit` exclusively through public subpath specifiers and serves as the canonical interactive baseline for verifying UI, design-system, and backend changes during framework development.
+
+_Considered_: Reference demo, dogfood app, playground.
+
+### Live Verification
+
+The required pre-review developer and agent workflow of booting the Live Verification Baseline (`npm run demo`) and exercising affected UI, theme, chat, tRPC, Eval Lab, and telemetry surfaces directly—recording findings in the PR's `## Live verification` section—rather than relying on automated demo test suites.
+
+_Considered_: Manual QA, smoke verification, visual regression pass.
+
+### Verification Evidence
+
+Local screenshots, screen recordings, and redacted runtime checks captured during Live Verification (stored locally in gitignored `demo/.verify/` and summarized in PRs) that must never contain API keys, `.env` contents, or unredacted credentials.
+
+_Considered_: Proof artifacts, QA captures, demo captures.
+
+### Demo Sentinel
+
+A unique constant exported from `demo/shared/sentinel.ts` and imported by the demo server and client so `scripts/verify-package.mjs` can detect if demo code is ever accidentally bundled into the published `@pelen/kit` npm tarball.
+
+_Considered_: Publish tripwire, bundle canary, leak marker.
+
+### Canary Key
+
+A synthetic, non-secret placeholder string (such as `pelen-canary-...`) injected into provider API key environment variables during CI builds so `npm run guard:bundle` and scaffold smoke checks prove secret env values never leak into compiled client assets or SSE responses.
+
+_Considered_: Honeypot key, leak probe, test token.
