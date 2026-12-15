@@ -52,7 +52,7 @@ const modules = [
   { title: "AI router", entry: "ai", path: "/ai", icon: IconGitBranch, description: "Route requests across providers with fallbacks, quota tracking, agents, and tools." },
   { title: "Streaming chat", entry: "chat", path: "/chat", icon: IconMessage, description: "Stream replies over SSE with a Fetch handler and a composable chat protocol." },
   { title: "UI components", entry: "ui", path: "/components", icon: IconCode, description: "Build with accessible SolidJS primitives, chat panels, and AI settings." },
-  { title: "Themes", entry: "themes", path: "/themes", icon: IconSun, description: "18 built-in themes with syntax tokens and Tailwind v4 integration." },
+  { title: "Themes", entry: "themes", path: "/themes", icon: IconSun, description: "20 built-in themes with syntax tokens and Tailwind v4 integration." },
   { title: "App server", entry: "server", path: "/server", icon: IconServer, description: "Serve chat, settings, telemetry, evaluations, and custom routes from one Fetch handler." },
   { title: "Evaluation Lab", entry: "eval", path: "/eval", icon: IconShield, description: "Score multimodal datasets, compare baselines, and catch regressions." },
   { title: "System telemetry", entry: "system", path: "/system", icon: IconCpu, description: "Stream host CPU, memory, GPU, and disk metrics to your app." },

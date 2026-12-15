@@ -248,8 +248,12 @@ describe("packaged skills", () => {
         expect(skill.content, `${skill.name} missing ${fact}`).toContain(fact);
       }
       if (skill.name === "pelen" || skill.name === "pelen-themes") {
-        expect(skill.content, `${skill.name} should document 18 themes`).toMatch(/\b18\b/);
+        expect(skill.content, `${skill.name} should document 20 themes`).toMatch(/\b20\b/);
         expect(skill.content, `${skill.name} has stale 13 theme count`).not.toMatch(/\b13\s+(?:built-in|core)\b/i);
+      }
+      if (skill.name === "pelen-themes") {
+        expect(skill.content, "pelen-themes should document lothendil").toContain("`lothendil`");
+        expect(skill.content, "pelen-themes should document lothendil-light").toContain("`lothendil-light`");
       }
       if (skill.name === "pelen-ai") {
         expect(skill.content, `${skill.name} should document guardrails`).toMatch(/guardrail/i);

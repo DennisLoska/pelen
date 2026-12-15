@@ -5,7 +5,7 @@ description: Use when installing, scaffolding, or composing a full-stack TypeScr
 
 # pelen
 
-`pelen` is a single-package, opinionated full-stack TypeScript + SolidJS kit for AI-enabled web applications: quota-aware LLM routing, 18 built-in themes with syntax/elevation/motion tokens, streaming SSE chat, host hardware telemetry, multimodal AI evaluation, typed tRPC v11 RPC routers, and accessible SolidJS UI components.
+`pelen` is a single-package, opinionated full-stack TypeScript + SolidJS kit for AI-enabled web applications: quota-aware LLM routing, 20 built-in themes with syntax/elevation/motion tokens, streaming SSE chat, host hardware telemetry, multimodal AI evaluation, typed tRPC v11 RPC routers, and accessible SolidJS UI components.
 
 ## When to use
 
@@ -15,7 +15,7 @@ Use this skill when adding `@pelen/kit` to a project, choosing which of the 19 E
 - Host API references (Node, Bun, Deno): `https://pelen.dev/docs/api/ai-fs.md`, `https://pelen.dev/docs/api/chat-fs.md`, `https://pelen.dev/docs/api/eval-fs.md`, `https://pelen.dev/docs/api/system-native.md`.
 
 Load specialized skills for details:
-- `pelen-themes` — 18 themes (3 core + 10 Omarchy + 5 editorial), Semantic/`--syn-*`/elevation/motion tokens, FOUC-free script
+- `pelen-themes` — 20 themes (3 core + 10 Omarchy + 7 editorial), Semantic/`--syn-*`/elevation/motion tokens, FOUC-free script
 - `pelen-ai` — quota-aware router, providers, cooldowns, `UsageLedger`, `BudgetPolicy`, `defineTool`, `defineAgent`, prompts, guardrails
 - `pelen-chat` — Chat Protocol SSE events (`media`, `custom`), `tokenizeCode`, `safeMediaUrl`, transports, reducer, `createChatEngine`, `createUsageService`, `@pelen/kit/rpc`
 - `pelen-ui` — SolidJS primitives, 68 icons (`ICON_CATALOG`), `<AppShell>`, rich chat/media/voice, data/diff/chart components, `<EvalLab>`, telemetry cards, `<AiSettingsPanel>`, `<UsageCostPanel>`
@@ -52,7 +52,7 @@ Every Entry Point is a strict public subpath export:
 | --- | --- | --- |
 | `@pelen/kit` / `@pelen/kit/ai` | Server (Node, Bun, Deno) | Quota-aware LLM router (`pelen()`, providers, `memoryCooldownStore`, `UsageLedger`, `defineTool`, `defineAgent`, prompts, guardrails, `readEnv`, `credentialSource`) |
 | `@pelen/kit/ai/fs` | Host (Node / Bun / Deno) | `fileCooldownStore`, `loadPromptFile`, `loadPromptDir`, `openCodeAuthFile` |
-| `@pelen/kit/themes` | Browser / SSR / CSS | 18 themes (core, Omarchy, editorial), Semantic/Chart/Syntax/elevation/motion tokens, `initTheme`, `THEME_INLINE_SCRIPT` |
+| `@pelen/kit/themes` | Browser / SSR / CSS | 20 themes (core, Omarchy, editorial), Semantic/Chart/Syntax/elevation/motion tokens, `initTheme`, `THEME_INLINE_SCRIPT` |
 | `@pelen/kit/server` | Server (Fetch standard) | `createPelenServer`, `chatFeature`, `aiSettingsFeature` (with optional `ladder: true \| { store }` auto-wired to `chatFeature` on the same Router), `usageFeature` (`GET {basePath}/ai/usage`), `systemFeature`, `evalFeature`, `chatRoute` |
 | `@pelen/kit/chat` | Isomorphic (Browser / Server) | Chat Protocol SSE framing (`MediaPart`, `CustomPart`), `tokenizeCode`, `safeMediaUrl`, `reduceChat`, `sseTransport`, `scriptedTransport`, `uploadChatAttachment`, `deleteChatAttachment`, `usageEndpoints`, `createUsageClient`, `isUsageSnapshot` |
 | `@pelen/kit/chat/server` | Server (Node, Bun, Deno) | `createChatEngine`, `createChatHandler` (`onTurnStart`), `toolCustomResult`, `createChatSessionsHandler`, `createChatAttachmentsHandler`, `createHonoChatRoute`, `createAiSettingsService`, `createAiSettingsHandler`, `createUsageService`, `createUsageHandler`, `memorySessionStore`, `memoryAttachmentStore` |

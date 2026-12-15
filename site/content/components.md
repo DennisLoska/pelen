@@ -1,6 +1,6 @@
 # Components
 
-`@pelen/kit/ui` is an accessible SolidJS 1.9 component kit built on `@kobalte/core` and Tailwind v4. Components style against `@pelen/kit/themes` Semantic Tokens so all 18 built-in themes work with no extra CSS.
+`@pelen/kit/ui` is an accessible SolidJS 1.9 component kit built on `@kobalte/core` and Tailwind v4. Components style against `@pelen/kit/themes` Semantic Tokens so all 20 built-in themes work with no extra CSS.
 
 ## Install
 
@@ -138,4 +138,4 @@ Pass the same registry directly to a full-page `ChatPanel` to reuse its cards th
 - Mount `<Toaster />` once near the root.
 - Style custom elements with Semantic Token utilities (`bg-card`, `text-muted-foreground`) and merge classes with `cn()`.
 
-Each component page includes a live preview, expandable previews across all 18 built-in themes, copyable usage code, and a props table extracted from TypeScript source.
+Each component page includes a live preview, expandable previews across all 20 built-in themes, copyable usage code, and a props table extracted from TypeScript source.

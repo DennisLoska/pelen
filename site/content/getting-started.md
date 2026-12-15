@@ -224,7 +224,7 @@ Keys come from `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` in the server environmen
 }
 ```
 
-For Python, Go, or static HTML backends, download `pelen-themes.css` from the GitHub release assets, link it in `<head>`, and set `data-theme` on `<html>`. Choose from 18 built-in themes, including `matte-black`, `tokyo-night`, and `light`.
+For Python, Go, or static HTML backends, download `pelen-themes.css` from the GitHub release assets, link it in `<head>`, and set `data-theme` on `<html>`. Choose from 20 built-in themes, including `matte-black`, `tokyo-night`, and `light`.
 
 ## Next steps
 

@@ -639,8 +639,8 @@ if (!(await sseSmoke.text()).includes('"type":"aborted"')) {
 if (typeof THEME_INLINE_SCRIPT !== "string" || THEME_INLINE_SCRIPT.length >= 800) {
   throw new Error(\`THEME_INLINE_SCRIPT must be under 800 chars (got \${THEME_INLINE_SCRIPT.length})\`);
 }
-if (THEMES.length !== 18) {
-  throw new Error(\`@pelen/kit/themes must export 18 themes (got \${THEMES.length})\`);
+if (THEMES.length !== 20) {
+  throw new Error(\`@pelen/kit/themes must export 20 themes (got \${THEMES.length})\`);
 }
 const themesCss = readFileSync(new URL(import.meta.resolve("@pelen/kit/themes/themes.css")), "utf8");
 for (const theme of THEMES) {
@@ -1631,7 +1631,7 @@ import {
 import { formatBytesPerSec, formatGib } from "@pelen/kit/system";
 import { PALETTES, THEMES } from "@pelen/kit/themes";
 
-if (THEMES.length !== 18 || !PALETTES.gallery?.colors?.background) {
+if (THEMES.length !== 20 || !PALETTES.gallery?.colors?.background || !PALETTES.lothendil?.colors?.background) {
   throw new Error("React/plain consumer @pelen/kit/themes smoke failed");
 }
 const tokens = tokenizeCode("const x = 42;", "ts");
@@ -1840,7 +1840,7 @@ import { PELEN_SKILLS, getSkill, listSkills } from "@pelen/kit/skills";
 if (pelen !== pelenAi) {
   throw new Error("Bare consumer: root @pelen/kit must match @pelen/kit/ai");
 }
-if (THEMES.length !== 18 || typeof THEME_INLINE_SCRIPT !== "string") {
+if (THEMES.length !== 20 || typeof THEME_INLINE_SCRIPT !== "string") {
   throw new Error("Bare consumer: @pelen/kit/themes check failed");
 }
 if (!encodeSSE({ type: "aborted" }).endsWith("\\n\\n")) {
