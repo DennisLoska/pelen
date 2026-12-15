@@ -582,6 +582,8 @@ describe("pelen/rpc and pelen/rpc/server end-to-end over Fetch", () => {
     expect(ThemeIdSchema.safeParse("tokyo-night").success).toBe(true);
     expect(ThemeIdSchema.safeParse("gallery").success).toBe(true);
     expect(ThemeIdSchema.safeParse("obsidian").success).toBe(true);
+    expect(ThemeIdSchema.safeParse("lothendil").success).toBe(true);
+    expect(ThemeIdSchema.safeParse("lothendil-light").success).toBe(true);
     expect(ThemeIdSchema.safeParse("not-a-real-theme").success).toBe(false);
 
     expect(

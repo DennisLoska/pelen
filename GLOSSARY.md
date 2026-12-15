@@ -232,7 +232,7 @@ _Considered_: Key resolver, secret provider, auth source.
 
 ### Theme
 
-One of Pelen's 18 built-in themes across 3 core (`tokyo-night`, `rose-pine`, `light`), 10 Omarchy (`catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `catppuccin-latte`, `flexoki-light`), and 5 editorial (`gallery`, `white-cube`, `atelier`, `parchment`, `obsidian`) options: a complete assignment of color and styling values to every Semantic Token, Chart Token, Syntax Token, and elevation/motion token.
+One of Pelen's 20 built-in themes across 3 core (`tokyo-night`, `rose-pine`, `light`), 10 Omarchy (`catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `catppuccin-latte`, `flexoki-light`), and 7 editorial (`gallery`, `white-cube`, `atelier`, `parchment`, `obsidian`, `lothendil`, `lothendil-light`) options: a complete assignment of color and styling values to every Semantic Token, Chart Token, Syntax Token, and elevation/motion token.
 
 _Considered_: Skin, palette.
 

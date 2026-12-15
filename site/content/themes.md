@@ -1,6 +1,6 @@
 # Themes
 
-`@pelen/kit/themes` ships 18 hand-tuned built-in themes (3 core + 10 Omarchy + 5 editorial palettes) as CSS custom properties, a Tailwind v4 bridge, syntax highlighting tokens (`--syn-*`), and a tiny runtime that keeps the document, `localStorage`, and your components in sync. It has zero dependencies and works with SolidJS, React, or plain HTML.
+`@pelen/kit/themes` ships 20 hand-tuned built-in themes (3 core + 10 Omarchy + 7 editorial palettes) as CSS custom properties, a Tailwind v4 bridge, syntax highlighting tokens (`--syn-*`), and a tiny runtime that keeps the document, `localStorage`, and your components in sync. It has zero dependencies and works with SolidJS, React, or plain HTML.
 
 ## Built-in themes
 
@@ -24,6 +24,8 @@
 | `atelier` | dark | editorial | Slate green surfaces with warm terracotta accents. |
 | `parchment` | light | editorial | Aged paper background with oxblood ink accents. |
 | `obsidian` | dark | editorial | Near-black backdrop with soft violet light accents. |
+| `lothendil` | dark | editorial | Deep pine-green surfaces with warm antique gold accents. |
+| `lothendil-light` | light | editorial | Warm ivory parchment with deep forest-pine and burnished gold accents. |
 
 A **Theme Preference** is one of the ids above or `"system"`. `"system"` resolves to a **Resolved Theme** of `matte-black` on dark OS and `light` on light OS, and legacy `"dark"` resolves to `matte-black`. `pelen.dev` defaults to `matte-black`, while explicit Theme Preferences take precedence.
 
@@ -109,7 +111,7 @@ In SolidJS, `createTheme()` from `@pelen/kit/ui` wraps the same runtime with sig
 
 ## Metadata
 
-- `THEME_IDS`: `["tokyo-night", "rose-pine", "light", "catppuccin", "gruvbox", "kanagawa", "everforest", "nord", "osaka-jade", "matte-black", "ristretto", "catppuccin-latte", "flexoki-light", "gallery", "white-cube", "atelier", "parchment", "obsidian"]`
+- `THEME_IDS`: `["tokyo-night", "rose-pine", "light", "catppuccin", "gruvbox", "kanagawa", "everforest", "nord", "osaka-jade", "matte-black", "ristretto", "catppuccin-latte", "flexoki-light", "gallery", "white-cube", "atelier", "parchment", "obsidian", "lothendil", "lothendil-light"]`
 - `THEMES`: id, label, optional description, scheme, optional `group` (`"core"` | `"omarchy"` | `"editorial"`), and three swatch colors per theme (handy for pickers)
 - `PALETTES`: every resolved color, chart palette, optional `syntax` overrides, and optional `group`/`radius` per theme
 - `SEMANTIC_TOKENS`, `CHART_TOKENS`, `SYNTAX_TOKENS`: token name lists

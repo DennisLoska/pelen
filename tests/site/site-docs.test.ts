@@ -291,9 +291,9 @@ describe("site docs", () => {
     }
   });
 
-  it("describes the full 18-theme catalog in getting started instead of only the three core themes", () => {
+  it("describes the full 20-theme catalog in getting started instead of only the three core themes", () => {
     const startDoc = readFileSync(resolve(repoRoot, "site/content/getting-started.md"), "utf8");
-    expect(startDoc).toContain("18 built-in themes");
+    expect(startDoc).toContain("20 built-in themes");
     expect(startDoc).toContain("matte-black");
     expect(startDoc).not.toMatch(/data-theme="tokyo-night"[^.\n]*"rose-pine"[^.\n]*"light"/);
   });
@@ -328,6 +328,9 @@ describe("site docs", () => {
     const tokyoNight = themeRow("tokyo-night");
     expect(tokyoNight, "themes.md must keep tokyo-night in the theme catalog").toBeDefined();
     expect(tokyoNight!, "tokyo-night must no longer claim the default dark theme").not.toMatch(/default/i);
+
+    expect(themeRow("lothendil"), "themes.md must list lothendil in the theme catalog").toBeDefined();
+    expect(themeRow("lothendil-light"), "themes.md must list lothendil-light in the theme catalog").toBeDefined();
 
     expect(themesDoc).toContain("localStorage");
     expect(themesDoc).toContain("legacyKeys");

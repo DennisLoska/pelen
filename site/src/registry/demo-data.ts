@@ -96,7 +96,7 @@ const REPLIES: { match: RegExp; steps: (req: ChatRequest) => ScriptStep[] }[] = 
     match: /theme|color|dark|light/i,
     steps: () =>
       scriptedReply(
-        "pelen ships **18 built-in themes** (3 core + 10 Omarchy + 5 editorial palettes), including Tokyo Night, Rosé Pine, Light, Catppuccin, Nord, Gallery, Atelier, and Obsidian. Every component uses Semantic Tokens like `bg-card` and `text-muted-foreground`, so switching themes is a single `setTheme(\"gallery\")` call.\n\nTry the theme switcher in the header!",
+        "pelen ships **20 built-in themes** (3 core + 10 Omarchy + 7 editorial palettes), including Tokyo Night, Rosé Pine, Light, Catppuccin, Nord, Gallery, Atelier, Obsidian, and Lothendil. Every component uses Semantic Tokens like `bg-card` and `text-muted-foreground`, so switching themes is a single `setTheme(\"gallery\")` call.\n\nTry the theme switcher in the header!",
         { statusLabel: "Reading theme docs…", chunkSize: 5 },
       ),
   },

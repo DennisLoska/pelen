@@ -331,7 +331,7 @@ describe("standalone landing page at /", () => {
       const log = screen.getByRole("log");
       await waitFor(
         () => {
-          expect(log.textContent, "the scripted reply must stream into the chat log").toContain("18 built-in themes");
+          expect(log.textContent, "the scripted reply must stream into the chat log").toContain("20 built-in themes");
           expect(log).not.toHaveAttribute("aria-busy", "true");
         },
         { timeout: 5000 },

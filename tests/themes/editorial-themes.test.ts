@@ -16,7 +16,15 @@ import {
 import { contrastRatio } from "./contrast.js";
 
 const CORE_IDS = ["tokyo-night", "rose-pine", "light"] as const;
-const EDITORIAL_IDS = ["gallery", "white-cube", "atelier", "parchment", "obsidian"] as const;
+const EDITORIAL_IDS = [
+  "gallery",
+  "white-cube",
+  "atelier",
+  "parchment",
+  "obsidian",
+  "lothendil",
+  "lothendil-light",
+] as const;
 
 type EditorialId = (typeof EDITORIAL_IDS)[number];
 
@@ -26,6 +34,8 @@ const EXPECTED_RADII: Record<EditorialId, string> = {
   atelier: "0.75rem",
   parchment: "0.375rem",
   obsidian: "0.5rem",
+  lothendil: "0.625rem",
+  "lothendil-light": "0.625rem",
 };
 
 const EXPECTED_SCHEMES: Record<EditorialId, "dark" | "light"> = {
@@ -34,6 +44,8 @@ const EXPECTED_SCHEMES: Record<EditorialId, "dark" | "light"> = {
   atelier: "dark",
   parchment: "light",
   obsidian: "dark",
+  lothendil: "dark",
+  "lothendil-light": "light",
 };
 
 const SYNTAX_TOKENS = [
@@ -157,7 +169,7 @@ describe("OKLCH and hex contrast utility", () => {
 });
 
 describe("editorial themes, syntax tokens, motion, and inline script", () => {
-  it("registers all 5 editorial themes and 3 core themes with group metadata, schemes, and exact radii", () => {
+  it("registers all 7 editorial themes and 3 core themes with group metadata, schemes, and exact radii", () => {
     for (const id of CORE_IDS) {
       const palette = PALETTES[id];
       const meta = THEMES.find((t) => t.id === id);
@@ -183,7 +195,7 @@ describe("editorial themes, syntax tokens, motion, and inline script", () => {
     }
   });
 
-  it("satisfies WCAG AA contrast (>= 4.5 text, >= 3.0 primary UI) for every theme including all 5 editorial OKLCH themes", () => {
+  it("satisfies WCAG AA contrast (>= 4.5 text, >= 3.0 primary UI) for every theme including all 7 editorial OKLCH themes", () => {
     for (const id of EDITORIAL_IDS) {
       expect(PALETTES[id], `missing editorial theme ${id}`).toBeDefined();
     }
@@ -203,8 +215,8 @@ describe("editorial themes, syntax tokens, motion, and inline script", () => {
     }
   });
 
-  it("achieves WCAG AA contrast (>= 4.5) for every non-bg --syn-* token across all 18 themes", () => {
-    expect(THEME_IDS).toHaveLength(18);
+  it("achieves WCAG AA contrast (>= 4.5) for every non-bg --syn-* token across all 20 themes", () => {
+    expect(THEME_IDS).toHaveLength(20);
     for (const id of THEME_IDS) {
       const syntax = resolveSyntaxTokens(PALETTES[id]);
       for (const token of SYNTAX_TOKEN_NAMES) {
@@ -286,6 +298,8 @@ describe("editorial themes, syntax tokens, motion, and inline script", () => {
     expect(Buffer.byteLength(script, "utf8")).toBeLessThan(800);
     expect(script).toContain("white-cube");
     expect(script).toContain("parchment");
+    expect(script).toContain("lothendil");
+    expect(script).toContain("lothendil-light");
 
     for (const id of EDITORIAL_IDS) {
       const expectedLight = EXPECTED_SCHEMES[id] === "light";

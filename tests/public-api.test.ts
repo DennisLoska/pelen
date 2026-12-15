@@ -138,9 +138,17 @@ describe("public package API", () => {
         "THEME_INLINE_SCRIPT",
       ]),
     );
-    expect(themes.THEME_IDS).toHaveLength(18);
+    expect(themes.THEME_IDS).toHaveLength(20);
     expect(themes.THEME_IDS).toEqual(
-      expect.arrayContaining(["gallery", "white-cube", "atelier", "parchment", "obsidian"]),
+      expect.arrayContaining([
+        "gallery",
+        "white-cube",
+        "atelier",
+        "parchment",
+        "obsidian",
+        "lothendil",
+        "lothendil-light",
+      ]),
     );
     expect(Object.keys(chat)).toEqual(
       expect.arrayContaining([

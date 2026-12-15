@@ -5,11 +5,11 @@ description: Use when configuring themes, Semantic Tokens, Chart Tokens, Syntax 
 
 # @pelen/kit/themes
 
-`@pelen/kit/themes` provides 18 built-in themes grouped across 3 core palettes (`tokyo-night`, `rose-pine`, `light`), 10 Omarchy palettes (`catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `catppuccin-latte`, `flexoki-light`), and 5 editorial palettes (`gallery`, `white-cube`, `atelier`, `parchment`, `obsidian`), plus Semantic Tokens, Chart Tokens, `--syn-*` Syntax Tokens, elevation/motion tokens, Tailwind v4 `@theme` bindings, and a zero-dependency FOUC-free browser runtime.
+`@pelen/kit/themes` provides 20 built-in themes grouped across 3 core palettes (`tokyo-night`, `rose-pine`, `light`), 10 Omarchy palettes (`catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `catppuccin-latte`, `flexoki-light`), and 7 editorial palettes (`gallery`, `white-cube`, `atelier`, `parchment`, `obsidian`, `lothendil`, `lothendil-light`), plus Semantic Tokens, Chart Tokens, `--syn-*` Syntax Tokens, elevation/motion tokens, Tailwind v4 `@theme` bindings, and a zero-dependency FOUC-free browser runtime.
 
 ## When to use
 
-Use this skill when styling an app with `pelen` Semantic Tokens, adding dark/light/system theme switching across all 18 themes, preventing first-paint theme flashes, coloring charts with `--chart-0` through `--chart-7`, or highlighting code with `--syn-*` tokens.
+Use this skill when styling an app with `pelen` Semantic Tokens, adding dark/light/system theme switching across all 20 themes, preventing first-paint theme flashes, coloring charts with `--chart-0` through `--chart-7`, or highlighting code with `--syn-*` tokens.
 
 API reference: `https://pelen.dev/docs/api/themes.md`.
 
@@ -89,10 +89,10 @@ const migrated = normalizeThemeValue("dark"); // "matte-black"
 ```
 
 Built-in themes and tokens:
-- `THEME_IDS` (18 themes across `ThemeGroup`: `"core"` | `"omarchy"` | `"editorial"`):
+- `THEME_IDS` (20 themes across `ThemeGroup`: `"core"` | `"omarchy"` | `"editorial"`):
   - Core (3): `tokyo-night`, `rose-pine`, `light`
   - Omarchy (10): `catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `catppuccin-latte`, `flexoki-light`
-  - Editorial (5): `gallery`, `white-cube`, `atelier`, `parchment`, `obsidian`
+  - Editorial (7): `gallery`, `white-cube`, `atelier`, `parchment`, `obsidian`, `lothendil`, `lothendil-light`
   - Plus `"system"` preference (dark OS resolves to `matte-black`; light OS resolves to `light`). Legacy `"dark"` values in `localStorage` also resolve to `matte-black`.
 - `THEMES` / `PALETTES`: per-theme metadata (`id`, `label`, `description`, `scheme`, `group`, `swatches`) and full palette definitions (including per-theme `radius` and optional `syntax` overrides).
 - `SEMANTIC_TOKENS`: `--background`, `--foreground`, `--surface`, `--card`, `--card-foreground`, `--popover`, `--popover-foreground`, `--primary`, `--primary-foreground`, `--secondary`, `--secondary-foreground`, `--muted`, `--muted-foreground`, `--accent`, `--accent-foreground`, `--destructive`, `--destructive-foreground`, `--border`, `--input`, `--ring`, `--success`, `--success-foreground`, `--warning`, `--warning-foreground`, `--info`, `--info-foreground`.
@@ -105,12 +105,12 @@ Built-in themes and tokens:
 
 - Emit `THEME_INLINE_SCRIPT` (or `themeInlineScript(opts)`) synchronously in `<head>` with the exact same `storageKey`, `legacyKeys`, and `defaultPreference` passed to `initTheme(...)`.
 - Call `initTheme()` once at browser startup; in SolidJS apps using `@pelen/kit/ui`, `createTheme()` wraps the shared `@pelen/kit/themes` runtime automatically.
-- Use Semantic Tokens (`bg-background`, `text-foreground`, `border-border`, `bg-card`, `text-muted-foreground`), `--chart-0`..`--chart-7`, and `--syn-*` so all 18 themes stay high-contrast.
+- Use Semantic Tokens (`bg-background`, `text-foreground`, `border-border`, `bg-card`, `text-muted-foreground`), `--chart-0`..`--chart-7`, and `--syn-*` so all 20 themes stay high-contrast.
 - Dispose the cleanup returned by `initTheme()` and `subscribeTheme()` when tearing down embedded widgets or tests.
 
 ## Anti-patterns
 
 - Reading `localStorage.getItem("pelen-theme")` manually inside components instead of using `getTheme()` / `subscribeTheme()` or `createTheme()`.
 - Importing both `@pelen/kit/themes/themes.css` and `@pelen/kit/themes/tailwind.css` redundantly when Tailwind v4 is active (`tailwind.css` already imports `themes.css`).
-- Writing raw Tailwind color scales (`bg-slate-900`, `text-zinc-400`) instead of semantic utilities (`bg-card`, `text-muted-foreground`), which breaks light and editorial palettes (`light`, `white-cube`, `parchment`, `catppuccin-latte`, `flexoki-light`).
+- Writing raw Tailwind color scales (`bg-slate-900`, `text-zinc-400`) instead of semantic utilities (`bg-card`, `text-muted-foreground`), which breaks light and editorial palettes (`light`, `white-cube`, `parchment`, `catppuccin-latte`, `flexoki-light`, `lothendil-light`).
 - Mutating `document.documentElement.dataset.theme` directly without calling `setTheme()`, leaving subscribers and `localStorage` out of sync.

@@ -28,7 +28,7 @@ npm install @pelen/kit
 - **LLM router (`@pelen/kit/ai`).** Route across OpenAI, Anthropic, Google Gemini (`gemini()`), and OpenCode Go with quota-aware fallbacks, usage ledgers, tools, and agents.
 - **Pelen Server (`@pelen/kit/server`).** Mount chat, sessions, AI settings, telemetry, and evaluations behind one Fetch handler with unified `authorize` and Origin Guard.
 - **Streaming chat (`@pelen/kit/chat`, `@pelen/kit/chat/server`).** Isomorphic SSE protocol and transports paired with Fetch handlers, server-side sessions, AI settings, and custom tool cards.
-- **SolidJS UI (`@pelen/kit/ui`) and themes (`@pelen/kit/themes`).** Accessible primitives, an app shell, chat and AI settings panels, 18 built-in themes, and Tailwind v4 integration.
+- **SolidJS UI (`@pelen/kit/ui`) and themes (`@pelen/kit/themes`).** Accessible primitives, an app shell, chat and AI settings panels, 20 built-in themes, and Tailwind v4 integration.
 - **System telemetry (`@pelen/kit/system`, `@pelen/kit/system/server`).** Telemetry clients and rolling history paired with probe-driven samplers and HTTP/SSE handlers.
 - **Evaluation (`@pelen/kit/eval`, `@pelen/kit/eval/server`).** Multimodal dataset clients and statistics paired with deterministic/LLM scorers, a concurrent run engine, and SSE handlers.
 - **Typed RPC (`@pelen/kit/rpc`, `@pelen/kit/rpc/server`).** Shared Zod v4 schemas and typed tRPC clients paired with tRPC v11 router factories and Fetch/Hono adapters.
@@ -342,7 +342,7 @@ Downloadable single-file skills and a combined `pelen-skills.md` bundle are also
 | `@pelen/kit` / `@pelen/kit/ai` | Quota-aware LLM router (`pelen()`, `createRouter`, providers, `memoryCooldownStore`, usage ledgers, tools/prompts/agents, errors, `readEnv` / Env Source / Credential Source) | None (`openai` is the sole hard dependency) |
 | `@pelen/kit/ai/fs` | Host (Node/Bun/Deno, `fs`): `fileCooldownStore`, `loadPromptFile`, `loadPromptDir`, `openCodeAuthFile` | None |
 | `@pelen/kit/themes` | Palette definitions (`THEMES`, `PALETTES`, `--syn-*` syntax tokens), theme runtime (`initTheme`, `setTheme`, `getTheme`), and `THEME_INLINE_SCRIPT` | None |
-| `@pelen/kit/themes/themes.css` | Standalone CSS custom properties (semantic, chart, and `--syn-*` syntax tokens) for 18 built-in themes: 3 core (`tokyo-night`, `rose-pine`, `light`), 10 Omarchy (`catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `catppuccin-latte`, `flexoki-light`), and 5 editorial (`gallery`, `white-cube`, `atelier`, `parchment`, `obsidian`) | None |
+| `@pelen/kit/themes/themes.css` | Standalone CSS custom properties (semantic, chart, and `--syn-*` syntax tokens) for 20 built-in themes: 3 core (`tokyo-night`, `rose-pine`, `light`), 10 Omarchy (`catppuccin`, `gruvbox`, `kanagawa`, `everforest`, `nord`, `osaka-jade`, `matte-black`, `ristretto`, `catppuccin-latte`, `flexoki-light`), and 7 editorial (`gallery`, `white-cube`, `atelier`, `parchment`, `obsidian`, `lothendil`, `lothendil-light`) | None |
 | `@pelen/kit/themes/tailwind.css` | Tailwind v4 `@theme inline` bridge mapping Semantic Tokens, Chart Tokens, and `--syn-*` syntax tokens | Tailwind CSS v4 |
 | `@pelen/kit/server` | Runtime-agnostic Pelen Server composer with `createPelenServer`, `chatFeature`, `aiSettingsFeature`, `systemFeature`, `evalFeature`, and `chatRoute` | None (Fetch server) |
 | `@pelen/kit/chat` | Isomorphic Chat Protocol (`x-pelen-chat: 1`), SSE codec, `CustomPart`, pure `reduceChat` reducer, `sseTransport`, `scriptedTransport`, `uploadChatAttachment`, `deleteChatAttachment` | None |
@@ -365,7 +365,7 @@ Downloadable single-file skills and a combined `pelen-skills.md` bundle are also
 
 ## Local demo (Live Verification Baseline)
 
-Run **Pelenloth** (`demo/`, private and unpublished, with its own `demo/package.json`) — the repository's **Live Verification Baseline** exercising `<AppShell>`, 18 themes, `<ChatSidebar>`, `<ChatPanel>` with custom cards and a PNG velocity artifact, `<AiSettingsPanel>`, `<EvalLab>`, native system telemetry, tRPC v11, and SQLite persistence:
+Run **Pelenloth** (`demo/`, private and unpublished, with its own `demo/package.json`) — the repository's **Live Verification Baseline** exercising `<AppShell>`, 20 themes, `<ChatSidebar>`, `<ChatPanel>` with custom cards and a PNG velocity artifact, `<AiSettingsPanel>`, `<EvalLab>`, native system telemetry, tRPC v11, and SQLite persistence:
 
 ```bash
 npm run demo
