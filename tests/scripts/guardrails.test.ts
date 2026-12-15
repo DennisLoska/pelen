@@ -615,7 +615,7 @@ describe("G6 client exposure", () => {
       "site/vite.config.ts",
       'export default { define: { __K__: `"${env[name]}"` } };\n',
     ],
-    // Bare env references inside site define must fail closed.
+    // Bare env references, spreads, and dotted/signed env reads inside site define must fail closed.
     [
       "site/vite.config.ts",
       'export default { define: { "process.env": env } };\n',
@@ -631,6 +631,66 @@ describe("G6 client exposure", () => {
     [
       "site/vite.config.ts",
       'export default { define: { __ALL__: `"${env}"` } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      'export default { define: { "process.env": { ...env } } };\n',
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __ALL__: JSON.stringify({ ...env }) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __ALL__: JSON.stringify(Bun.env) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __ALL__: { ...Bun.env } } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __ALL__: JSON.stringify(import.meta.env) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __ALL__: { ...import.meta.env } } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __ALL__: JSON.stringify(Bun /* c */ .env) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __ALL__: JSON.stringify(import /* c */ .meta /* c */ .env) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __K__: JSON.stringify(Bun.env.OPENAI_API_KEY) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __K__: JSON.stringify(Bun.env[name]) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __K__: JSON.stringify(import.meta.env.OPENAI_API_KEY) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __K__: JSON.stringify(import.meta.env[name]) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __K__: JSON.stringify([...env.OPENAI_API_KEY]) } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __K__: -env.SECRET_TOKEN } };\n",
+    ],
+    [
+      "site/vite.config.ts",
+      "export default { define: { __K__: +env.SECRET_TOKEN } };\n",
     ],
     // Arbitrary quoted keys and getter syntax inside define must be inspected.
     [
@@ -1047,11 +1107,16 @@ describe("G6 client exposure", () => {
         "export default defineConfig({",
         "  define: {",
         '    "process.env.NODE_ENV": JSON.stringify("production"),',
+        "    __NODE_ENV__: JSON.stringify(process.env.NODE_ENV),",
+        "    __BUN_ENV__: JSON.stringify(Bun.env.NODE_ENV),",
+        "    __MODE__: JSON.stringify(import.meta.env.MODE),",
         "    __TITLE__: JSON.stringify(env.PUBLIC_TITLE),",
         '    __BRACKET_TITLE__: JSON.stringify(env["PUBLIC_TITLE"]),',
         "    __PELEN_VERSION__: JSON.stringify(pkg.version),",
         "    __MY_ENV__: JSON.stringify(my_env),",
+        "    __A__: obj.env,",
         "    __OBJ_ENV__: JSON.stringify(obj.env),",
+        '    __HYPHEN_RAW__: "my-env",',
         '    __HYPHEN__: JSON.stringify("my-env"),',
         "  },",
         "});",

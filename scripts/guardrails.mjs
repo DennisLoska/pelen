@@ -243,10 +243,19 @@ const PROCESS_ENV_READ = new RegExp(
   `(?:${PROPERTY_READ})?`,
   "g",
 );
+const ENV_ACCESS_AHEAD = String.raw`${GAP}(?:\??\.${GAP}[A-Za-z_$]|(?:\?\.${GAP})?\[)`;
 const ENV_PROPERTY_READ = new RegExp(
-  String.raw`(?<![.\w$-])env(?![\w$-])` +
-  String.raw`(?:${GAP}(?:\??\.${GAP}([A-Za-z_$][\w$]*)|(?:\?\.${GAP})?\[${GAP}(["'\x60])([^"'\x60\r\n$\\]+)\2${GAP}\]))?`,
+  String.raw`(?<![\w$])env${GAP}(?:` +
+    String.raw`(?:\?\.${GAP})?\[(?:${GAP}(["'\x60])([^"'\x60\r\n$\\]+)\1${GAP}\])?` +
+    String.raw`|\??\.${GAP}([A-Za-z_$][\w$]*)` +
+  String.raw`)`,
   "g",
+);
+const BARE_ENV_READ = new RegExp(
+  String.raw`(?:` +
+    String.raw`(?:(?<=\.\.\.)|(?<![.\w$-]))env` +
+    String.raw`|(?<![\w$])(?:Bun|import${GAP}\.${GAP}meta)${GAP}\??\.${GAP}env` +
+  String.raw`)(?![\w$-])(?!${ENV_ACCESS_AHEAD})`,
 );
 // A quoted "process.env" key names a replacement target. It does not read the environment.
 const PROCESS_ENV_KEY = /(["'])(?:[\w$]+\.)*process\.env\1(?=\s*:)/g;
@@ -258,7 +267,8 @@ function hasUnsafeEnvRead(block) {
     const prop = dotted ?? quoted;
     if (!prop || SECRET_NAME.test(prop)) return true;
   }
-  for (const [, dotted, , quoted] of text.matchAll(ENV_PROPERTY_READ)) {
+  if (BARE_ENV_READ.test(text)) return true;
+  for (const [, , quoted, dotted] of text.matchAll(ENV_PROPERTY_READ)) {
     const prop = dotted ?? quoted;
     if (!prop || SECRET_NAME.test(prop)) return true;
   }
