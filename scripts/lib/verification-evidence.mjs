@@ -19,8 +19,12 @@ const DEFAULT_PR_FILE = `${VERIFY_DIR}/pr.md`;
 const HEADING = "## Verification Evidence";
 const ROW_LINE = /^\|?\s*[*_`]*(V\d)[*_`]*\s*\|\s*([^|]*?)\s*\|\s*([^|]*?)\s*\|\s*(.*?)\s*\|?\s*$/;
 const STATUSES = new Set(["PASS", "FAIL", "BLOCKED", "WAIVED", "N/A"]);
-/** At the start of a cell without its formatting. In capitals only: this repository has a todo list. */
-const PLACEHOLDER = /^(?:<|(?:TODO|TBD)\b)/;
+/**
+ * Placeholders anywhere in a cell without its formatting: uppercase `TODO`/`TBD` (this repository has a
+ * todo list) or a phrase of two or more lowercase words in angle brackets (leaving tags like `<Button>`
+ * or `<main>` and comparisons like `latency < 20 ms and > 5 ms` alone).
+ */
+const PLACEHOLDER = /\b(?:TODO|TBD)\b|<[a-z]+\s+[a-z]+(?![a-zA-Z0-9_-]*=)[^<>]*>/;
 const MIN_DETAIL_LENGTH = 10;
 const SHORT_SHA_LENGTH = 12;
 const MAX_CHANGED_TEXT_BYTES = 1024 * 1024;
@@ -468,8 +472,11 @@ function checkRow(context, { id, status, sha, detail }) {
   if (status === "N/A" && planned.selected) return `${id}: N/A, but the row is selected (${planned.reasons.join("; ")})`;
   if (status === "WAIVED" && id === "V0") return `${id}: cannot be waived`;
   const text = plainText(detail);
-  const [placeholder] = PLACEHOLDER.exec(text) ?? [];
-  if (placeholder) return `${id}: ${status} starts with the placeholder "${placeholder}"; replace it with evidence or a reason`;
+  const [match] = PLACEHOLDER.exec(text) ?? [];
+  if (match) {
+    const placeholder = match.startsWith("<") ? "<...>" : match;
+    return `${id}: ${status} contains the placeholder "${placeholder}"; replace it with evidence or a reason`;
+  }
   if (text.length < MIN_DETAIL_LENGTH) {
     return `${id}: ${status} needs evidence or a reason of at least ${MIN_DETAIL_LENGTH} characters`;
   }

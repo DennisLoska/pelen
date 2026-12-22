@@ -433,14 +433,86 @@ describe("evidence checker", () => {
   });
 
   it.each([
-    ["**TODO** look at the images", "TODO"], ["`TBD` until the run is done", "TBD"], ["- _TODO_: write this down", "TODO"],
-    ["**<what you saw>** in the images", "<"],
-  ])("names the placeholder at the start of %j", (detail, name) => {
+    ["**TODO** look at the images", "TODO"],
+    ["`TBD` until the run is done", "TBD"],
+    ["- _TODO_: write this down", "TODO"],
+    ["tasks before and after; TODO look at mobile", "TODO"],
+    ["tasks before and after; TBD", "TBD"],
+    ["**<what you saw>** in the images", "<...>"],
+    ["tasks before and after, light and dark, 1280 and 390 px; run 20261222-101500-ab12; <what you saw>", "<...>"],
+    [
+      "<run the planned journeys with --surface: ad-hoc specs do not replace them>; demo/.verify/adhoc/pin.e2e.ts in light and dark; run 20261222-101500-ab12",
+      "<...>",
+    ],
+    ["1 recordings with keyframes, normal and reduced motion; run 20261222-101500-ab12; <what you saw>", "<...>"],
+  ])("names the placeholder in %j", (detail, name) => {
     const errors = mutated((head) => pr(prRows(head, { V3: `PASS | ${head} | ${detail}` })));
-    expect(errors).toBe(`V3: PASS starts with the placeholder "${name}"; replace it with evidence or a reason`);
+    expect(errors).toBe(`V3: PASS contains the placeholder "${name}"; replace it with evidence or a reason`);
   });
 
-  it.each(["Todos journey passed", "todo list looks right", "TODOS are listed in order"])("accepts %j as evidence", (detail) => {
+  // Bun has no `node:sqlite`, which `verify-demo.mjs` loads via `demo-server.mjs`.
+  it.skipIf(process.versions.bun !== undefined)(
+    "rejects every TODO line from suggestedRows when only its status is changed to PASS",
+    async () => {
+      const { suggestedRows } = await import("../../scripts/verify-demo.mjs");
+      const head = commit({ "demo/src/views/TasksView.tsx": '<i class="animate-pulse" />\n' });
+      const withShotsAndMotion = manifest({
+        head,
+        rows: ["V2", "V3", "V4"],
+        journeys: ["tasks"],
+        shots: { surfaces: ["tasks"], before: base },
+        recordings: [{ name: "tasks", video: "tasks.webm", sheets: ["tasks.png"] }],
+      });
+      const adhocOnly = manifest({
+        id: "20261222-111500-cd34",
+        head,
+        rows: ["V2"],
+        journeys: [],
+        shots: null,
+        adhoc: ["demo/.verify/adhoc/pin.e2e.ts"],
+      });
+      const asPass = (lines: string[]) =>
+        Object.fromEntries(
+          lines
+            .filter((line) => /\|\s*TODO\s*\|/.test(line))
+            .map((line) => {
+              const [id, ...rest] = line.replace(/\|\s*TODO\s*\|/, "| PASS |").split(" | ");
+              return [id!, rest.join(" | ")];
+            }),
+        );
+      const suggested = {
+        ...asPass(suggestedRows(withShotsAndMotion)),
+        ...asPass(suggestedRows(adhocOnly)),
+      };
+      expect(Object.keys(suggested).sort()).toEqual(["V2", "V3", "V4"]);
+      pr(prRows(head, suggested));
+      expect(checkErrors()).toEqual([
+        'V2: PASS contains the placeholder "<...>"; replace it with evidence or a reason',
+        'V3: PASS contains the placeholder "<...>"; replace it with evidence or a reason',
+        'V4: PASS contains the placeholder "<...>"; replace it with evidence or a reason',
+      ]);
+    },
+  );
+
+  it("rejects placeholders in WAIVED reasons without quoting cell text", () => {
+    const errors = mutated((head) =>
+      pr(prRows(head, { V3: `WAIVED | ${head} | comment only; <fill in: ${fakeAnthropicKey}>` })),
+    );
+    expect(errors).toContain('V3: WAIVED contains the placeholder "<...>"; replace it with evidence or a reason');
+    expect(errors).not.toContain(fakeAnthropicKey);
+  });
+
+  it.each([
+    "Todos journey passed",
+    "todo list looks right",
+    "TODOS are listed in order",
+    "<Button> renders cleanly in light and dark",
+    "<ChatSidebar> opens and resizes cleanly",
+    "<main> has no horizontal overflow at 390 px",
+    "checked <Button>, <ChatSidebar> and <main> in light and dark",
+    "latency < 20 ms and > 5 ms across every run",
+    'checked <main role="region"> landmark in light and dark',
+  ])("accepts %j as evidence", (detail) => {
     expect(mutated((head) => pr(prRows(head, { V0: `PASS | ${head} | ${detail}` })))).toBe("");
   });
 

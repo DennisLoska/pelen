@@ -35,10 +35,11 @@ export declare function passedJourneys(report: unknown, surfaces: readonly Surfa
 export declare function suggestedRows(manifest: RunManifest): string[];
 /** Takes the lock of this checkout and returns its release. Throws `BlockedError` while another run holds it. */
 export declare function acquireLock(repoRoot: string): () => void;
-/** Removes base worktrees whose owner process is gone; returns their directories. Call it while holding the lock. */
+/** What is missing for the selected specs: a pass in both themes and, with `record`, in both recordings. */
 export declare function specProblems(
   report: unknown, options: Pick<DemoOptions, "surfaces" | "adhoc" | "record">, repoRoot?: string,
 ): string[];
+/** Video attachments of tests that passed in the Playwright report. */
 export declare function passedVideos(report: unknown): { file: string; titles: string[]; project: string; path: string }[];
 
 export interface Session {
@@ -56,6 +57,7 @@ export interface Session {
 export declare function createSession(options?: { repoRoot?: string }): Session;
 /** `worktrees` holds the checkout of a base, `live` the raw output of a live run. */
 export declare function ownTempDir(session: Session, kind: "worktrees" | "live"): { dir: string; remove: () => Promise<void> };
-/** Both reapers leave alone what belongs to a run that is still active. */
+/** Stops recorded process groups whose owner process is gone and returns their IDs. */
 export declare function reapProcessGroups(repoRoot: string, options?: { stopTimeoutMs?: number }): Promise<number[]>;
+/** Removes recorded temporary directories whose owner process is gone and returns their paths. */
 export declare function reapTempDirs(repoRoot: string): string[];
