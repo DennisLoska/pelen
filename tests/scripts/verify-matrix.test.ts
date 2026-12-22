@@ -71,9 +71,11 @@ function manifest(overrides: Partial<RunManifest> = {}): RunManifest {
   const id = overrides.id ?? manifestId;
   const dir = join("demo/.verify/runs", id);
   const content = "evidence\n";
-  write(`${dir}/evidence.txt`, content);
   const bytes = Buffer.from(content);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const recorded = (overrides.recordings ?? []).flatMap(({ video, sheets }) => [video, ...sheets]);
+  const files = ["evidence.txt", ...recorded].map((path) => ({ path, sha256, bytes: bytes.length }));
+  for (const { path } of files) write(`${dir}/${path}`, content);
   const head = overrides.head ?? git("rev-parse", "HEAD").trim();
   const value: RunManifest = {
     version: 1,
@@ -92,7 +94,7 @@ function manifest(overrides: Partial<RunManifest> = {}): RunManifest {
     adhoc: [],
     tests: [],
     live: null,
-    files: [{ path: "evidence.txt", sha256, bytes: bytes.length }],
+    files,
     ...overrides,
   };
   write(`${dir}/manifest.json`, `${JSON.stringify(value, null, 2)}\n`);
@@ -136,6 +138,36 @@ function accepted(): string {
   });
   pr(prRows(head));
   return head;
+}
+
+/** Merges a commit on main into work, as "update branch" does, and returns the merge commit. */
+function mergeMain(files: Record<string, string>): string {
+  git("switch", "main");
+  commit(files);
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  git("switch", "work");
+  git("merge", "--no-ff", "-m", "merge main", "main");
+  expect(git("rev-list", "--parents", "-n", "1", "HEAD").trim().split(" ")).toHaveLength(3);
+  return git("rev-parse", "HEAD").trim();
+}
+
+const checkErrors = (): string[] => checkEvidence({ repoRoot: root }).errors;
+const failingRows = (): string[] => checkErrors().map((error) => error.slice(0, 2));
+
+/** Runs `action` and returns the git commands it started. */
+function traceGit(action: () => void): string[] {
+  const file = join(root, ".git/trace.log");
+  const previous = process.env.GIT_TRACE;
+  process.env.GIT_TRACE = file;
+  try {
+    action();
+  } finally {
+    if (previous === undefined) delete process.env.GIT_TRACE;
+    else process.env.GIT_TRACE = previous;
+  }
+  const calls = readFileSync(file, "utf8").split("\n").filter((line) => line.includes("built-in: git"));
+  rmSync(file);
+  return calls;
 }
 
 function mutated(apply: (head: string) => void): string {
@@ -198,6 +230,41 @@ describe("git planning", () => {
     ).toContain("V4");
   });
 
+  it("reads all rendered files with one patch and keeps their lines apart", () => {
+    const moving = (path: string) =>
+      planRange({ repoRoot: root, from: resolveBase(root), to: "HEAD" }).rows[4]?.reasons.join("\n").includes(path);
+    git("config", "diff.noprefix", "true");
+    const long = Array.from({ length: 30 }, (_, line) => `line ${line}\n`).join("");
+    commit({ "demo/src/views/SystemView.tsx": `${long}animate-spin\n` });
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    git("mv", "demo/src/views/SystemView.tsx", "demo/src/views/Übersicht neu.tsx");
+    commit({
+      "demo/src/views/Übersicht neu.tsx": `${long}animate-spin\nstill\n`,
+      // These lines look like the headers of another file once they carry a + sign.
+      "demo/src/views/EvalView.tsx":
+        "++ b/demo/src/views/ChatView.tsx\ndiff --git a/x b/demo/src/views/ChatView.tsx\n@@ -1 +1 @@\nanimate-spin\n",
+      "demo/src/views/ChatView.tsx": "still\n",
+      "demo/src/views/With space.tsx": "animate-spin\n",
+    });
+    const calls = traceGit(() => {
+      const reasons = planRange({ repoRoot: root, from: resolveBase(root), to: "HEAD" }).rows[4]?.reasons;
+      expect(reasons).toEqual(["motion in changed lines: demo/src/views/EvalView.tsx (+1 more)"]);
+    });
+    expect(calls.filter((call) => call.includes("-U0"))).toHaveLength(1);
+    git("rm", "-q", "demo/src/views/EvalView.tsx");
+    git("commit", "-m", "remove the first moving file");
+    expect(moving("demo/src/views/With space.tsx")).toBe(true);
+  });
+
+  it.each(['demo/src/views/a"quote.tsx', "demo/src/views/tab\there.tsx", "demo/src/views/back\\slash.tsx"])(
+    "attributes changed lines of the quoted path %j",
+    (path) => {
+      commit({ [path]: "animate-spin\n", "demo/src/views/TasksView.tsx": "still\n" });
+      const plan = planRange({ repoRoot: root, from: resolveBase(root), to: "HEAD" });
+      expect(plan.rows[4]?.reasons).toEqual([`motion in changed lines: ${path}`]);
+    },
+  );
+
   it("prefers --base, then branch config, then origin/main", () => {
     const first = commit({ "src/chat/a.ts": "1\n" });
     commit({ "README.md": "2\n" });
@@ -232,6 +299,22 @@ describe("PR section", () => {
       sha: "-",
       detail: "piped row detail with | pipes in detail",
     });
+  });
+
+  it("accepts bold, italic and code formatting around the first three cells only", () => {
+    const head = accepted();
+    pr(prRows(head, { V0: `**PASS** | \`${head}\` | **guard**, lint and build passed` }));
+    const text = readFileSync(join(root, prFile), "utf8");
+    write(prFile, text.replace(/^V2 \| PASS \| (\w+)/m, "| **V2** | `PASS` | _$1_"));
+    expect(checkErrors()).toEqual([]);
+    expect(parsePrSection(readFileSync(join(root, prFile), "utf8")).rows.get("V0")).toEqual({
+      id: "V0",
+      status: "PASS",
+      sha: head,
+      detail: "**guard**, lint and build passed",
+    });
+    pr(prRows(head, { V0: `**pass** | ${head} | guard, lint and build passed` }));
+    expect(checkErrors()).toEqual([expect.stringMatching(/^V0: unfinished/)]);
   });
 
   it("renders all ten rows and rejects unedited output as unfinished", () => {
@@ -528,6 +611,136 @@ describe("evidence checker", () => {
     expect(checkEvidence({ repoRoot: root }).errors).toEqual([]);
   });
 
+  const motion = '<i class="animate-pulse" />\n';
+  const recordings = [{ name: "tasks", video: "tasks.webm", sheets: ["tasks.png"] }];
+  const second = "20261222-111500-cd34";
+
+  it("needs a V4 recording of the planned surfaces or of an ad-hoc spec", () => {
+    const head = commit({ "demo/src/views/TasksView.tsx": motion, "demo/src/views/EvalView.tsx": motion });
+    const both = { surfaces: ["tasks" as const, "eval" as const], before: base };
+    manifest({ head, journeys: ["tasks", "eval"], shots: both });
+    pr(prRows(head, { V4: pass(head) }));
+    const record = (overrides: Partial<RunManifest>) =>
+      manifest({ id: second, head, rows: ["V2", "V4"], shots: null, recordings, ...overrides });
+    record({ journeys: ["system"] });
+    expect(checkErrors()).toEqual([expect.stringMatching(/^V4: .*tasks, eval.*--surface tasks,eval --record/)]);
+    record({ journeys: ["tasks"] });
+    expect(checkErrors()).toEqual([expect.stringMatching(/^V4: .* eval.*--surface eval --record/)]);
+    manifest({ id: "20261222-121500-ef56", head, rows: ["V4"], journeys: ["eval"], recordings });
+    expect(checkErrors()).toEqual([]);
+    rmSync(join(root, "demo/.verify/runs/20261222-121500-ef56"), { recursive: true });
+    record({ journeys: [], adhoc: ["demo/.verify/adhoc/pin.e2e.ts"] });
+    expect(checkErrors()).toEqual([]);
+  });
+
+  it("makes V4 stale when a later commit changes the look of a planned surface", () => {
+    const head = commit({ "demo/src/views/TasksView.tsx": motion });
+    manifest({ head, rows: ["V2", "V3", "V4"], recordings });
+    pr(prRows(head, { V4: pass(head) }));
+    expect(checkErrors()).toEqual([]);
+    const other = commit({ "demo/src/views/EvalView.tsx": "still\n" });
+    manifest({ id: second, head: other, journeys: ["eval"], shots: { surfaces: ["eval"], before: base } });
+    pr(prRows(head, { V0: pass(other), V4: pass(head), V9: pass(other) }));
+    expect(checkErrors()).toEqual([]);
+    const later = commit({ "demo/src/views/TasksView.tsx": `${motion}still\n` });
+    manifest({ id: "20261222-121500-ef56", head: later });
+    pr(prRows(later, { V4: pass(head) }));
+    expect(checkErrors()).toEqual([expect.stringMatching(/^V4: stale.* tasks.*--surface tasks --record/)]);
+  });
+
+  it("keeps evidence of a surface when a follow-up commit changes another one", () => {
+    const first = accepted();
+    const next = commit({ "src/eval/score.ts": "export {};\n" });
+    const rows = { V0: pass(next), V1: pass(next), V9: pass(next) };
+    pr(prRows(first, rows));
+    const [error, ...rest] = checkErrors();
+    expect(rest).toEqual([]);
+    expect(error).toMatch(/^V2: .*manifest for eval.*npm run verify:demo -- --surface eval /);
+    expect(error).not.toMatch(/stale|tasks/);
+    manifest({ id: second, head: next, rows: ["V2"], journeys: ["eval"], shots: null });
+    expect(checkErrors()).toEqual([]);
+    pr(prRows(first, { ...rows, V2: pass(next) }));
+    expect(checkErrors()).toEqual([]);
+  });
+
+  it("wants the SHA of a run that contributes coverage", () => {
+    const first = accepted();
+    const docs = commit({ "README.md": "later docs\n" });
+    manifest({ id: second, head: docs, rows: ["V2"], journeys: ["system"], shots: null });
+    pr(prRows(first, { V0: pass(docs), V2: pass(docs) }));
+    expect(checkErrors()).toEqual([expect.stringMatching(new RegExp(`^V2: ${docs.slice(0, 12)} .*${first.slice(0, 12)}`))]);
+  });
+
+  it("suggests one command for everything that still needs a run", () => {
+    const head = accepted();
+    commit({ "demo/src/styles.css": "a {}\n" });
+    pr(prRows(head));
+    const command = "npm run verify:demo -- --surface tasks --shots=tasks,chat,insights,eval,settings,system --before";
+    const errors = checkErrors();
+    expect(errors.filter((error) => error.includes(command)).map((error) => error.slice(0, 9))).toEqual([
+      "V2: stale",
+      "V3: stale",
+    ]);
+  });
+
+  it("survives a merge of main that changed another surface only", () => {
+    const head = accepted();
+    const merged = mergeMain({ "src/eval/score.ts": "export {};\n" });
+    expect(failingRows()).toEqual(["V0"]);
+    pr(prRows(head, { V0: pass(merged) }));
+    expect(checkErrors()).toEqual([]);
+    const again = mergeMain({ "demo/src/components/Capture.tsx": "still\n" });
+    pr(prRows(head, { V0: pass(again) }));
+    expect(checkErrors()).toEqual([
+      expect.stringMatching(/^V2: stale.* tasks/),
+      expect.stringMatching(/^V3: stale.* tasks/),
+      expect.stringMatching(/^V9: stale.*\(tasks\)/),
+    ]);
+  });
+
+  it("applies the same surface rule to waivers", () => {
+    const head = accepted();
+    pr(prRows(head, { V3: `WAIVED | ${head} | only a comment changed in the view` }));
+    const merged = mergeMain({ "demo/src/views/EvalView.tsx": "still\n" });
+    expect(failingRows()).toEqual(["V0"]);
+    pr(prRows(head, { V0: pass(merged), V3: `WAIVED | ${head} | only a comment changed in the view` }));
+    commit({ "demo/src/views/TasksView.tsx": "again\n" });
+    expect(checkErrors().join("\n")).toMatch(/V3: stale at .*tasks/);
+  });
+
+  it("rejects a manifest without files or without its referenced recordings", () => {
+    const head = commit({ "demo/src/views/TasksView.tsx": motion });
+    const rows: RowId[] = ["V2", "V3", "V4"];
+    pr(prRows(head, { V4: pass(head) }));
+    manifest({ head, rows, recordings, files: [] });
+    expect(failingRows()).toEqual(["V2", "V3", "V4"]);
+    const { files } = manifest({ head, rows, recordings });
+    expect(checkErrors()).toEqual([]);
+    for (const missing of ["tasks.webm", "tasks.png"]) {
+      manifest({ head, rows, recordings, files: files.filter(({ path }) => path !== missing) });
+      expect(failingRows()).toEqual(["V2", "V3", "V4"]);
+    }
+  });
+
+  it("computes no diff for manifests that cannot count", () => {
+    const old = commit({ "demo/src/views/TasksView.tsx": "old\n" });
+    accepted();
+    const diffs = () => traceGit(() => expect(checkErrors()).toEqual([])).filter((call) => / diff /.test(call)).length;
+    const before = diffs();
+    manifest({ id: "live", head: old, mode: "live" });
+    manifest({ id: "failed", head: old, result: "failed" });
+    manifest({ id: "dirty", head: old, dirty: true });
+    manifest({ id: "other-row", head: old, rows: ["V7"] });
+    manifest({ id: "other-surface", head: old, journeys: ["eval"], shots: null });
+    expect(diffs()).toBe(before);
+  });
+
+  it("fails when the base equals HEAD, because then nothing is checked", () => {
+    const head = accepted();
+    const { errors } = checkEvidence({ repoRoot: root, base: "HEAD" });
+    expect(errors).toEqual([expect.stringMatching(`^nothing to check: base equals HEAD.*${head.slice(0, 12)}`)]);
+  });
+
   it.each(["adhoc/probe.spec.ts", `runs/${manifestId}/server.log`])(
     "scans demo/.verify/%s for key shapes",
     (path) => {
@@ -603,7 +816,25 @@ describe("command line", () => {
     const rest = lines.slice(10).join("\n");
     expect(rest).toContain("odd/file.txt");
     expect(rest).toContain("npm run verify:demo -- --surface");
-    expect(rest).toContain("-- --markdown");
+    expect(rest).toContain(
+      "mkdir -p demo/.verify && npm run --silent verify:plan -- --markdown > demo/.verify/pr.md",
+    );
+    expect(rest).not.toContain("base equals HEAD");
+  });
+
+  it("notes a base that equals HEAD without spoiling machine-readable output", () => {
+    const note = `base equals HEAD (${base.slice(0, 12)})`;
+    write("src/chat/a.ts", "2\n");
+    const text = run("plan");
+    expect(text).toMatchObject({ code: 0, stderr: "" });
+    expect(text.stdout).toContain(`Note: ${note}`);
+    expect(text.stdout).toContain("V1 run");
+    for (const format of ["--json", "--markdown"]) {
+      const { code, stdout, stderr } = run("plan", format);
+      expect(code).toBe(0);
+      expect(stdout).not.toContain(note);
+      expect(stderr).toContain(`Note: ${note}`);
+    }
   });
 
   it("prints the plan with full base and head SHAs as JSON", () => {
@@ -684,12 +915,31 @@ describe("command line", () => {
 
   it("checks evidence, one error per line on stderr", () => {
     accepted();
-    expect(run("check")).toEqual({ code: 0, stdout: "verify:check passed\n", stderr: "" });
+    const against = `(base ${base.slice(0, 12)})`;
+    expect(run("check")).toEqual({ code: 0, stdout: `verify:check passed ${against}\n`, stderr: "" });
     const text = readFileSync(join(root, prFile), "utf8");
     write("demo/.verify/other.md", text.replace(/^V[23] .*\n/gm, ""));
     const { code, stdout, stderr } = run("check", "--file", "demo/.verify/other.md");
     expect({ code, stdout }).toEqual({ code: 1, stdout: "" });
-    expect(stderr).toMatch(/^V2: [^\n]*missing[^\n]*\nV3: [^\n]*missing[^\n]*\n$/);
+    expect(stderr).toMatch(/^V2: [^\n]*missing[^\n]*\nV3: [^\n]*missing[^\n]*\n[^\n]*\n$/);
+    expect(stderr.endsWith(`verify:check failed ${against}\n`)).toBe(true);
+  });
+
+  it("lists waived rows with their reasons before the final line", () => {
+    const head = accepted();
+    pr(prRows(head, { V3: `WAIVED | ${head} | only a comment changed in the view` }));
+    const { code, stdout } = run("check");
+    expect(code).toBe(0);
+    expect(stdout.split("\n").slice(0, -1)).toEqual([
+      "V3 waived: only a comment changed in the view",
+      expect.stringMatching(/^verify:check passed/),
+    ]);
+    pr(prRows(head, { V3: `WAIVED | ${head} | the old key was ${fakeAnthropicKey}` }));
+    const leaked = run("check");
+    expect(leaked.code).toBe(1);
+    expect(leaked.stderr).toMatch(/secrets: .*anthropic/);
+    expect(leaked.stdout + leaked.stderr).not.toContain(fakeAnthropicKey);
+    expect(checkEvidence({ repoRoot: root }).waived).toEqual([{ id: "V3", reason: "[redacted reason]" }]);
   });
 
   it("generates the AGENTS.md block and detects drift", () => {

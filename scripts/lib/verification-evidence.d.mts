@@ -20,14 +20,25 @@ export interface RunManifest {
   journeys: SurfaceId[];
   shots: { surfaces: SurfaceId[]; before: string | null } | null;
   recordings: { name: string; video: string; sheets: string[] }[];
-  /** Repository-relative ad-hoc spec paths. */
+  /** Repository-relative ad-hoc spec paths. With a recording they cover every surface planned for V4. */
   adhoc: string[];
   tests: { title: string; project: string; status: string; durationMs: number }[];
   live: { provider: string; model: string; requests: number } | null;
+  /** Every file of the run, including each video and sheet in `recordings`; an incomplete list makes the run unusable. */
   files: { path: string; sha256: string; bytes: number }[];
 }
 export type EvidenceStatus = "PASS" | "FAIL" | "BLOCKED" | "WAIVED" | "N/A";
+/** `status` and `sha` come without surrounding `*`, `_` and backticks. */
 export interface EvidenceRow { id: RowId; status: string; sha: string; detail: string }
+export interface EvidenceCheck {
+  /** Full SHA the plan starts from. */
+  base: string;
+  plan: Plan;
+  /** Empty if the evidence is complete. */
+  errors: string[];
+  /** Waived rows in matrix order; a reason shaped like a key is replaced. */
+  waived: { id: RowId; reason: string }[];
+}
 
 /** `ref`, else `git config branch.<current>.verifyBase`, else `origin/main`; returns the merge base with HEAD. */
 export declare function resolveBase(repoRoot: string, ref?: string): string;
@@ -36,4 +47,13 @@ export declare function planRange(options: { repoRoot: string; from: string; to?
 export declare function renderPrSection(plan: Plan, head: string): string;
 export declare function parsePrSection(text: string): { rows: Map<RowId, EvidenceRow>; errors: string[] };
 export declare function readManifests(repoRoot: string): { dir: string; manifest: RunManifest }[];
-export declare function checkEvidence(options: { repoRoot: string; base?: string; file?: string }): { errors: string[]; plan: Plan };
+/**
+ * Checks the PR section in `file` (default `demo/.verify/pr.md`) against the plan for base..HEAD.
+ *
+ * V2, V3 and V4 are judged per planned surface: a surface is covered if a usable run shows it and
+ * the diff from the run's head to HEAD does not select the row there (for V4: V3 or V4). Every
+ * planned surface must be covered, and the SHA must be the head of a run that covers at least one.
+ * A waiver of these rows, and V9 on the surfaces of V2, is stale if the diff from its SHA selects a
+ * planned surface. All other rows, and unselected ones, are stale if that diff selects the row.
+ */
+export declare function checkEvidence(options: { repoRoot: string; base?: string; file?: string }): EvidenceCheck;

@@ -6,7 +6,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { KEY_SHAPES } from "../guardrails.mjs";
-import { ROWS, isRendered, planFor } from "./verification-matrix.mjs";
+import { ROWS, SURFACES, isRendered, planFor } from "./verification-matrix.mjs";
 
 /** @typedef {import("./verification-evidence.d.mts").RunManifest} RunManifest */
 /** @typedef {import("./verification-evidence.d.mts").EvidenceRow} EvidenceRow */
@@ -17,21 +17,39 @@ const RUNS_DIR = `${VERIFY_DIR}/runs`;
 const STATE_DIR = `${VERIFY_DIR}/state`;
 const DEFAULT_PR_FILE = `${VERIFY_DIR}/pr.md`;
 const HEADING = "## Verification Evidence";
-const ROW_LINE = /^\|?\s*(V\d)\s*\|\s*([^|]*?)\s*\|\s*([^|]*?)\s*\|\s*(.*?)\s*\|?\s*$/;
+const ROW_LINE = /^\|?\s*[*_`]*(V\d)[*_`]*\s*\|\s*([^|]*?)\s*\|\s*([^|]*?)\s*\|\s*(.*?)\s*\|?\s*$/;
 const STATUSES = new Set(["PASS", "FAIL", "BLOCKED", "WAIVED", "N/A"]);
 const PLACEHOLDER = /^(?:<|TODO|TBD)/i;
 const MIN_DETAIL_LENGTH = 10;
 const SHORT_SHA_LENGTH = 12;
 const MAX_CHANGED_TEXT_BYTES = 1024 * 1024;
 const MAX_SCANNED_BYTES = 5 * 1024 * 1024;
-/** Rows whose PASS must be backed by a run of `verify:demo`. */
-const DEMO_ROWS = new Set(["V2", "V3", "V4"]);
+/** Rows whose PASS must be backed by a run of `verify:demo`, and what the run must contain. */
+const DEMO_ROWS = new Map([
+  ["V2", "journeys"],
+  ["V3", "before/after screenshots"],
+  ["V4", "a recording with a keyframe sheet"],
+]);
+/**
+ * Rows judged per Demo Surface. `planned` is the row whose planned surfaces count; a later commit
+ * outdates evidence on those of them that it selects for a row in `later`.
+ */
+const SURFACE_RULES = new Map([
+  ["V2", { planned: "V2", later: ["V2"] }],
+  ["V3", { planned: "V3", later: ["V3"] }],
+  // An edit without motion can still break the motion.
+  ["V4", { planned: "V4", later: ["V3", "V4"] }],
+  // Leftovers are checked directly. The statement only expires when journeys must run, and start servers, again.
+  ["V9", { planned: "V2", later: ["V2"] }],
+]);
+/** Git quotes these paths in patch headers. */
+const QUOTED_PATH = /["\\]|\p{Cc}/u;
 
 const short = (sha) => sha.slice(0, SHORT_SHA_LENGTH);
 
 function git(cwd, args) {
   try {
-    return execFileSync("git", ["--literal-pathspecs", ...args], {
+    return execFileSync("git", ["--literal-pathspecs", "-c", "core.quotePath=false", ...args], {
       cwd,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -126,31 +144,59 @@ function readChanges(repoRoot, from, to) {
   return changes;
 }
 
-/** Added and removed lines. Only lines inside a hunk count, so content that looks like a diff header is kept. */
-function readChangedLines(repoRoot, range, change) {
-  if (change.untracked) return readTextFile(join(repoRoot, change.path), MAX_CHANGED_TEXT_BYTES)?.split("\n") ?? [];
-  const paths = change.oldPath ? [change.oldPath, change.path] : [change.path];
-  const diff = git(repoRoot, [
-    "diff", "-U0", "-M", "--no-color", "--no-ext-diff", "--no-textconv", ...range, "--", ...paths,
+/**
+ * Added and removed lines by current path, from one `git diff`. Only lines inside a hunk count as
+ * content, so content that looks like a header is neither lost nor taken for one.
+ */
+function readPatch(repoRoot, range, changes) {
+  const linesByPath = new Map();
+  // Without a path, git would print the whole range.
+  if (changes.length === 0) return linesByPath;
+  const patch = git(repoRoot, [
+    "diff", "-U0", "-M", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/",
+    ...range, "--", ...changes.flatMap(({ oldPath, path }) => (oldPath ? [oldPath, path] : [path])),
   ]);
-  const lines = [];
+  // Git ends a path that contains a space with a tab.
+  const headerPath = (line) => (line.slice(4) === "/dev/null" ? null : line.slice(6).replace(/\t$/, ""));
   let inHunk = false;
-  for (const line of diff.split("\n")) {
+  let oldPath = null;
+  let lines = [];
+  for (const line of patch.split("\n")) {
     if (line.startsWith("diff --git ")) inHunk = false;
     else if (line.startsWith("@@")) inHunk = true;
-    else if (inHunk && (line[0] === "+" || line[0] === "-")) lines.push(line.slice(1));
+    else if (inHunk) {
+      if (line[0] === "+" || line[0] === "-") lines.push(line.slice(1));
+    } else if (line.startsWith("--- ")) oldPath = headerPath(line);
+    else if (line.startsWith("+++ ")) {
+      const path = headerPath(line) ?? oldPath;
+      // A file that became a symlink has two sections.
+      lines = linesByPath.get(path) ?? [];
+      linesByPath.set(path, lines);
+    }
   }
-  return lines;
+  return linesByPath;
+}
+
+function readChangedLines(repoRoot, range, changes) {
+  const linesByPath = readPatch(
+    repoRoot,
+    range,
+    changes.filter(({ path, untracked }) => !untracked && !QUOTED_PATH.test(path)),
+  );
+  const linesOf = (change) => {
+    if (change.untracked) return readTextFile(join(repoRoot, change.path), MAX_CHANGED_TEXT_BYTES)?.split("\n");
+    // Rare: read alone, everything in the patch belongs to it.
+    if (QUOTED_PATH.test(change.path)) return [...readPatch(repoRoot, range, [change]).values()].flat();
+    return linesByPath.get(change.path);
+  };
+  return Object.fromEntries(changes.map((change) => [change.path, linesOf(change) ?? []]));
 }
 
 function planChanges(repoRoot, from, to) {
   const changes = readChanges(repoRoot, from, to);
-  const range = to ? [from, to] : [from];
   // A file moved out of a rendered path changes what is rendered just as much.
   const rendered = changes.filter(({ path, oldPath }) => isRendered(path) || (oldPath && isRendered(oldPath)));
-  const changedLines = Object.fromEntries(
-    rendered.map((change) => [change.path, readChangedLines(repoRoot, range, change)]),
-  );
+  const changedLines = readChangedLines(repoRoot, to ? [from, to] : [from], rendered);
   return { changes, plan: planFor({ changes, changedLines }) };
 }
 
@@ -200,8 +246,9 @@ export function parsePrSection(text) {
     const match = ROW_LINE.exec(line);
     if (!match) continue;
     const [, id, status, sha, detail] = match;
+    const plain = (cell) => cell.replace(/^[*_`\s]+|[*_`\s]+$/g, "");
     if (rows.has(id)) errors.push(`${id}: duplicate row`);
-    else rows.set(id, { id, status, sha, detail });
+    else rows.set(id, { id, status: plain(status), sha: plain(sha), detail });
   }
   for (const { id } of ROWS) {
     if (!rows.has(id)) errors.push(`${id}: row is missing or incomplete`);
@@ -222,6 +269,7 @@ function isRunManifest(value) {
     (value.shots === null || (isObject(value.shots) && Array.isArray(value.shots.surfaces))) &&
     Array.isArray(value.recordings) &&
     value.recordings.every((recording) => isObject(recording) && Array.isArray(recording.sheets)) &&
+    Array.isArray(value.adhoc) &&
     Array.isArray(value.files) &&
     value.files.every((file) => isObject(file) && typeof file.path === "string" && typeof file.sha256 === "string")
   );
@@ -242,50 +290,119 @@ function isIntact(dir, { path, sha256 }) {
   return createHash("sha256").update(readFileSync(full)).digest("hex") === sha256;
 }
 
-/** Everything the row checks share; git and hash results are computed once. */
-function createContext(repoRoot, plan) {
-  const changesSince = new Map();
-  /** Reasons why HEAD needs the row again after `sha`; empty when the evidence still holds. */
-  const staleReasons = (id, sha) => {
-    if (!changesSince.has(sha)) changesSince.set(sha, planChanges(repoRoot, sha, "HEAD"));
-    const later = changesSince.get(sha);
-    const row = later.plan.rows.find((planned) => planned.id === id);
-    return later.changes.length > 0 && row.selected ? row.reasons : [];
-  };
-
-  let candidates;
-  const manifests = () =>
-    (candidates ??= readManifests(repoRoot)
-      .filter(({ manifest }) => manifest.mode === "offline" && manifest.result === "passed" && manifest.dirty === false)
-      .map(({ dir, manifest }) => ({ dir, manifest, commit: resolveSha(repoRoot, manifest.head) }))
-      .filter(({ dir, manifest, commit }) => commit && manifest.files.every((file) => isIntact(dir, file))));
-
-  return {
-    repoRoot,
-    planned: new Map(plan.rows.map((row) => [row.id, row])),
-    staleReasons,
-    usableManifests: (id) =>
-      manifests().filter(({ manifest, commit }) => manifest.rows.includes(id) && staleReasons(id, commit).length === 0),
-  };
+/** The run lists at least one file, and every listed or referenced file is there, unchanged. */
+function isComplete({ dir, manifest: { files, recordings } }) {
+  const listed = new Set(files.map(({ path }) => path));
+  return (
+    files.length > 0 &&
+    recordings.every(({ video, sheets }) => [video, ...sheets].every((path) => listed.has(path))) &&
+    files.every((file) => isIntact(dir, file))
+  );
 }
 
-function checkManifests({ planned, usableManifests }, id, sha) {
-  const usable = usableManifests(id);
-  if (!usable.some(({ commit }) => commit === sha)) {
-    return `${id}: no usable run manifest for ${short(sha)}; it needs a passed, offline, unmodified run of a clean tree`;
+/** Whether the run contains what the row asks for, see `DEMO_ROWS`. */
+function supports(id, { rows, shots, recordings }) {
+  if (!rows.includes(id)) return false;
+  if (id === "V3") return Boolean(shots?.before);
+  return id !== "V4" || recordings.some(({ sheets }) => sheets.length > 0);
+}
+
+/** The planned surfaces a supporting run shows. An ad-hoc motion spec is written for the change, so it shows them all. */
+function coveredSurfaces(id, { journeys, shots, adhoc }, planned) {
+  if (id === "V4" && adhoc.length > 0) return planned;
+  const shown = id === "V3" ? shots.surfaces : journeys;
+  return planned.filter((surface) => shown.includes(surface));
+}
+
+/** Everything the row checks share. Git and hash results are computed on demand and only once. */
+function createContext(repoRoot, plan, prRows) {
+  const planned = new Map(plan.rows.map((row) => [row.id, row]));
+  const memo = new Map();
+  const once = (key, compute) => {
+    if (!memo.has(key)) memo.set(key, compute());
+    return memo.get(key);
+  };
+
+  /** What HEAD needs again after `sha`: surfaces of a row judged per surface, else reasons. Empty if evidence holds. */
+  const outdated = (id, sha) => {
+    const { changes, plan: later } = once(`later ${sha}`, () => planChanges(repoRoot, sha, "HEAD"));
+    if (changes.length === 0) return [];
+    const rule = SURFACE_RULES.get(id);
+    const surfaces = rule ? planned.get(rule.planned).surfaces : [];
+    if (surfaces.length > 0) {
+      const again = later.rows.filter((row) => rule.later.includes(row.id)).flatMap((row) => row.surfaces);
+      return surfaces.filter((surface) => again.includes(surface));
+    }
+    const row = later.rows.find((candidate) => candidate.id === id);
+    return row.selected ? row.reasons : [];
+  };
+
+  /** Runs that support the row, cheapest checks first. */
+  const usableRuns = (id) =>
+    once("runs", () =>
+      readManifests(repoRoot).filter(
+        ({ manifest }) => manifest.mode === "offline" && manifest.result === "passed" && manifest.dirty === false,
+      ),
+    )
+      .filter(({ manifest }) => supports(id, manifest))
+      .map((run) => ({
+        manifest: run.manifest,
+        commit: once(run, () => (isComplete(run) ? resolveSha(repoRoot, run.manifest.head) : null)),
+      }))
+      .filter(({ commit }) => commit);
+
+  /** Commits whose runs count for the row, and the planned surfaces without such a run. */
+  const demoEvidence = (id) =>
+    once(id, () => {
+      const { surfaces } = planned.get(id);
+      const commits = new Set();
+      const covered = new Set();
+      const fresh = new Set();
+      for (const { manifest, commit } of usableRuns(id)) {
+        const shown = coveredSurfaces(id, manifest, surfaces);
+        if (surfaces.length > 0 && shown.length === 0) continue;
+        const again = outdated(id, commit);
+        const holds = shown.filter((surface) => !again.includes(surface));
+        for (const surface of shown) covered.add(surface);
+        for (const surface of holds) fresh.add(surface);
+        if (surfaces.length > 0 ? holds.length > 0 : again.length === 0) commits.add(commit);
+      }
+      const missing = surfaces.filter((surface) => !fresh.has(surface));
+      return { commits, missing, stale: missing.filter((surface) => covered.has(surface)) };
+    });
+
+  /** One command for all demo rows that still need a run. */
+  const demoCommand = () => {
+    const [journeys, shots, motion] = [...DEMO_ROWS.keys()].map((id) =>
+      prRows.get(id)?.status === "WAIVED" ? [] : demoEvidence(id).missing,
+    );
+    const run = SURFACES.map(({ id }) => id).filter((id) => journeys.includes(id) || motion.includes(id));
+    // Screenshots default to the surfaces of the journeys.
+    const surfaces = (run.length > 0 ? run : shots).join(",");
+    const flags = [
+      ...(shots.length > 0 ? [shots.join(",") === surfaces ? "--shots" : `--shots=${shots.join(",")}`, "--before"] : []),
+      ...(motion.length > 0 ? ["--record"] : []),
+    ];
+    return ["npm run verify:demo -- --surface", surfaces, ...flags].join(" ");
+  };
+
+  return { repoRoot, planned, outdated, demoEvidence, demoCommand };
+}
+
+function checkRuns({ planned, demoEvidence, demoCommand }, id, sha) {
+  const { commits, missing, stale } = demoEvidence(id);
+  const needs = `needs ${DEMO_ROWS.get(id)} from a passed, offline, unmodified run of a clean tree`;
+  if (missing.length > 0) {
+    const never = missing.filter((surface) => !stale.includes(surface));
+    const problems = [
+      ...(stale.length > 0 ? [`stale run manifest for ${stale.join(", ")}, changed by later commits`] : []),
+      ...(never.length > 0 ? [`no usable run manifest for ${never.join(", ")} (${needs})`] : []),
+    ];
+    return `${id}: ${problems.join("; ")}; run ${demoCommand()} and enter the SHA of that run`;
   }
-  if (id === "V4") {
-    const recorded = usable.some(({ manifest }) => manifest.recordings.some(({ sheets }) => sheets.length > 0));
-    return recorded ? null : `${id}: no usable manifest has a recording with a keyframe sheet`;
-  }
-  const covered = new Set(
-    usable.flatMap(({ manifest }) =>
-      id === "V2" ? manifest.journeys : manifest.shots?.before ? manifest.shots.surfaces : [],
-    ),
-  );
-  const uncovered = planned.get(id).surfaces.filter((surface) => !covered.has(surface));
-  if (uncovered.length === 0) return null;
-  return `${id}: usable manifests lack ${id === "V2" ? "journeys" : "before/after screenshots"} for ${uncovered.join(", ")}`;
+  if (commits.has(sha)) return null;
+  if (!planned.get(id).selected) return `${id}: no usable run manifest for ${short(sha)} (${needs})`;
+  return `${id}: ${short(sha)} has no run manifest that counts for a planned surface; enter ${[...commits].map(short).join(" or ")}`;
 }
 
 /** First problem of a row, or null. Cells are never quoted: they are free text and may hold a secret. */
@@ -302,9 +419,10 @@ function checkRow(context, { id, status, sha, detail }) {
 
   const commit = resolveSha(context.repoRoot, sha);
   if (!commit) return `${id}: unknown commit; give the SHA the evidence was made at`;
-  const stale = context.staleReasons(id, commit);
-  if (stale.length > 0) return `${id}: stale at ${short(commit)}; later commits need it again (${stale.join("; ")})`;
-  return status === "PASS" && DEMO_ROWS.has(id) ? checkManifests(context, id, commit) : null;
+  if (status === "PASS" && DEMO_ROWS.has(id)) return checkRuns(context, id, commit);
+  const again = context.outdated(id, commit);
+  if (again.length === 0) return null;
+  return `${id}: stale at ${short(commit)}; later commits need it again (${again.join("; ")})`;
 }
 
 /**
@@ -352,13 +470,18 @@ function checkSecrets(repoRoot, prFile, prText) {
   });
 }
 
-/** @returns {{ errors: string[], plan: Plan }} */
+/** @returns {{ base: string, plan: Plan, errors: string[], waived: { id: string, reason: string }[] }} */
 export function checkEvidence({ repoRoot, base, file = DEFAULT_PR_FILE }) {
   const errors = [];
   if (git(repoRoot, ["status", "--porcelain", "--untracked-files=normal"]) !== "") {
     errors.push("uncommitted or untracked files; evidence must name a commit");
   }
-  const plan = planRange({ repoRoot, from: resolveBase(repoRoot, base), to: "HEAD" });
+  const from = resolveBase(repoRoot, base);
+  if (from === resolveCommit(repoRoot, "HEAD")) {
+    errors.push(`nothing to check: base equals HEAD (${short(from)}); commit the change or pass --base <ref>`);
+  }
+  const plan = planRange({ repoRoot, from, to: "HEAD" });
+  const waived = [];
 
   const prFile = resolve(repoRoot, file);
   let prText = null;
@@ -369,14 +492,17 @@ export function checkEvidence({ repoRoot, base, file = DEFAULT_PR_FILE }) {
   }
   if (prText !== null) {
     const section = parsePrSection(prText);
-    const context = createContext(repoRoot, plan);
+    const context = createContext(repoRoot, plan, section.rows);
     errors.push(...section.errors);
     for (const { id } of ROWS) {
       const row = section.rows.get(id);
       const error = row && checkRow(context, row);
       if (error) errors.push(error);
+      if (row?.status === "WAIVED") {
+        waived.push({ id, reason: keyShapeOf(row.detail) ? "[redacted reason]" : row.detail });
+      }
     }
   }
   errors.push(...checkServers(repoRoot), ...checkWorktrees(repoRoot), ...checkSecrets(repoRoot, prFile, prText));
-  return { errors, plan };
+  return { base: from, plan, errors, waived };
 }

@@ -14,6 +14,8 @@ const USAGE = `Usage: node scripts/verify-matrix.mjs <command>
   check [--base <ref>] [--file <path>]
   write [--check]`;
 
+const PR_HINT = "mkdir -p demo/.verify && npm run --silent verify:plan -- --markdown > demo/.verify/pr.md";
+
 class UsageError extends Error {}
 
 function gitLine(cwd, ...args) {
@@ -24,43 +26,58 @@ function gitLine(cwd, ...args) {
   }
 }
 
-function describePlan(plan) {
+const shortSha = (sha) => sha.slice(0, 12);
+
+function describePlan(plan, notes) {
   const lines = plan.rows.map(({ id, selected, surfaces, reasons }) => {
     // File names may contain line breaks; the output stays one line per row.
     const why = reasons.join("; ").replace(/\s+/g, " ");
     if (!selected) return `${id} skip ${why}`;
     return `${id} run  ${surfaces.length > 0 ? `${surfaces.join(",")}  ` : ""}${why}`;
   });
-  lines.push("", ...plan.notes.map((note) => `Note: ${note}`));
+  lines.push("", ...notes.map((note) => `Note: ${note}`));
   if (plan.unclassified.length > 0) {
     lines.push("Unclassified paths; add them to scripts/lib/verification-matrix.mjs:");
     lines.push(...plan.unclassified.map((path) => `  ${path.replace(/\s+/g, " ")}`));
   }
   if (plan.demoCommand) lines.push(`Demo checks: ${plan.demoCommand}`);
-  lines.push("PR section: npm run --silent verify:plan -- --markdown > demo/.verify/pr.md");
+  lines.push(`PR section: ${PR_HINT}`);
   return lines.join("\n");
 }
 
-function runPlan({ repoRoot, out }, { base: ref, json, markdown, surfaces }) {
+function runPlan({ repoRoot, out, err }, { base: ref, json, markdown, surfaces }) {
   if ([json, markdown, surfaces].filter(Boolean).length > 1) {
     throw new UsageError("--json, --markdown and --surfaces exclude each other");
   }
   const base = resolveBase(repoRoot, ref);
   const plan = planRange({ repoRoot, from: base });
   // Two lines for `$GITHUB_OUTPUT`.
-  if (surfaces) out(`journeys=${plan.journeys.join(",")}\nshots=${plan.shots.join(",")}`);
-  else if (json || markdown) {
-    const head = gitLine(repoRoot, "rev-parse", "HEAD");
+  if (surfaces) {
+    out(`journeys=${plan.journeys.join(",")}\nshots=${plan.shots.join(",")}`);
+    return 0;
+  }
+  const head = gitLine(repoRoot, "rev-parse", "HEAD");
+  const notes =
+    base === head
+      ? [`base equals HEAD (${shortSha(base)}): only uncommitted changes are planned, and verify:check will fail`]
+      : [];
+  if (json || markdown) {
+    for (const note of notes) err(`Note: ${note}`);
     out(json ? JSON.stringify({ base, head, ...plan }, null, 2) : renderPrSection(plan, head));
-  } else out(describePlan(plan));
+  } else out(describePlan(plan, [...notes, ...plan.notes]));
   return 0;
 }
 
 function runCheck({ cwd, repoRoot, out, err }, { base, file }) {
-  const { errors } = checkEvidence({ repoRoot, base, file: file === undefined ? undefined : resolve(cwd, file) });
-  for (const error of errors) err(error.replace(/\s+/g, " "));
-  if (errors.length > 0) return 1;
-  out("verify:check passed");
+  const result = checkEvidence({ repoRoot, base, file: file === undefined ? undefined : resolve(cwd, file) });
+  const against = `(base ${shortSha(result.base)})`;
+  if (result.errors.length > 0) {
+    for (const error of result.errors) err(error.replace(/\s+/g, " "));
+    err(`verify:check failed ${against}`);
+    return 1;
+  }
+  for (const { id, reason } of result.waived) out(`${id} waived: ${reason}`);
+  out(`verify:check passed ${against}`);
   return 0;
 }
 

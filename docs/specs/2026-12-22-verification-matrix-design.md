@@ -125,11 +125,21 @@ Write a short spec in gitignored `demo/.verify/adhoc/` that imports the shared f
 
 ## Evidence
 
-Each run writes `demo/.verify/runs/<id>/manifest.json` (base, head, dirty flag, rows, surfaces, mode, results, file hashes) and `report.html`. `verify:plan -- --markdown` prints the PR section to fill in and save as `demo/.verify/pr.md`.
+Each run writes `demo/.verify/runs/<id>/manifest.json` (base, head, dirty flag, rows, surfaces, mode, results, file hashes) and `report.html`. A manifest that lists no files, or omits a video or sheet it refers to, is unusable. `verify:plan -- --markdown` prints the PR section to fill in and save as `demo/.verify/pr.md`.
 
-The base is the merge base with `origin/main`, or with `branch.<name>.verifyBase` from the git config for stacked branches.
+The base is the merge base with `origin/main`, or with `branch.<name>.verifyBase` from the git config for stacked branches. `verify:check` names the base it used and fails if it equals HEAD, because then nothing would be checked.
 
-`verify:check` recomputes the plan and rejects missing or unfinished rows, `FAIL`, `BLOCKED`, waivers without a reason, and V2 to V4 passes without a clean, successful manifest. A row is stale only if the diff between its evidence SHA and HEAD would select that row again. It also scans text evidence with the guardrails' existing key patterns.
+`verify:check` recomputes the plan and rejects missing or unfinished rows, `FAIL`, `BLOCKED`, waivers without a reason, and V2 to V4 passes without a clean, successful manifest. On success it lists the waived rows with their reasons. It also scans text evidence with the guardrails' existing key patterns.
+
+**Staleness.** Evidence expires only where a later change can affect it:
+
+- V2, V3 and V4 are judged per planned Demo Surface. A surface is covered if a usable manifest shows it and the diff from that manifest's head to HEAD does not select the row on that surface. V4 also expires when that diff selects V3 there, because an edit without motion can still break the motion.
+- Manifests add up, but together they must cover every planned surface. The SHA of the row is the head of any manifest that covers at least one.
+- V2 needs the surface's journey and V3 its before/after screenshots. V4 needs a recording with a keyframe sheet, of the surface's journey or of an ad-hoc spec; an ad-hoc spec counts for all planned V4 surfaces.
+- A waiver of V2, V3 or V4 is stale if the diff from its SHA selects a planned surface in the same way. V9 follows V2: leftovers are checked directly, so the statement only expires when a planned journey must run, and start a server, again.
+- All other rows, and rows the plan does not select, are stale if the diff from their SHA selects the row.
+
+So merging a `main` that changed only `src/eval/` keeps the runs of a tasks-only branch valid, and a follow-up commit on another surface only adds that surface.
 
 ## CI
 
