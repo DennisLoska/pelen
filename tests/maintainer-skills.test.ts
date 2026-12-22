@@ -9,7 +9,13 @@ const repoRoot = resolve(fileURLToPath(new URL(".", import.meta.url)), "..");
 const repoPath = (path: string) => resolve(repoRoot, path);
 const readRepoFile = (path: string) => readFileSync(repoPath(path), "utf8");
 
-const MAINTAINER_SKILLS = ["pelen-release", "pelen-site-deploy"] as const;
+const MAINTAINER_SKILLS = [
+  "pelen-release",
+  "pelen-site-deploy",
+  "pelen-verify",
+  "pelen-demo-e2e",
+  "pelen-demo-data",
+] as const;
 
 const skillPath = (name: string) => `.agents/skills/${name}/SKILL.md`;
 
@@ -159,12 +165,9 @@ describe("maintainer agent skills", () => {
 
     expect(packedPaths.length, "expected npm pack to list packaged files").toBeGreaterThan(0);
     for (const packedPath of packedPaths) {
-      expect(packedPath, `packed tarball must not contain ${packedPath}`).not.toContain(
-        "pelen-release",
-      );
-      expect(packedPath, `packed tarball must not contain ${packedPath}`).not.toContain(
-        "pelen-site-deploy",
-      );
+      for (const name of MAINTAINER_SKILLS) {
+        expect(packedPath, `packed tarball must not contain ${packedPath}`).not.toContain(name);
+      }
       expect(packedPath, `packed tarball must not contain ${packedPath}`).not.toMatch(
         /^\.(agents|claude)\//,
       );

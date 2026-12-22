@@ -57,7 +57,9 @@ Node loads `demo/.env` at startup via `--env-file-if-exists=.env` (and Vite mirr
 
 ## Live Verification checklist
 
-Before submitting a PR that touches `src/ui`, `src/themes`, `src/chat`, `src/rpc`, `src/server`, `src/ai`, `src/eval`, `src/system`, or `demo/`, boot `npm run demo` (defaulting to Offline Mode) and verify every affected surface:
+Before starting a change, run `npm run verify:plan` to see the required rows and Demo Surfaces. Run the selected checks against isolated offline servers with `npm run verify:demo -- --surface <surfaces>` (adding `--shots --before` or `--record` when selected), or explore interactively with `npm run demo`. Before review, record every row under `## Verification Evidence` in `demo/.verify/pr.md` and make `npm run verify:check` pass.
+
+### What to look at
 
 1. **Design System & Themes**: Switch across light and dark palettes (core, Omarchy, editorial) via `<ThemeSwitcher>` and check `<AppShell>`, tabs, dialogs, cards, badges, contrast, and keyboard focus states.
 2. **Streaming Chat & Tools**: Exercise both the full-page AI Copilot (`/chat`) and `<ChatSidebar>` drawer — verify SSE token streaming, tool calls, all affected custom chat cards (`pelenloth.*`), `/api/artifacts/velocity.png`, session persistence, and attachments/voice controls.
@@ -65,13 +67,13 @@ Before submitting a PR that touches `src/ui`, `src/themes`, `src/chat`, `src/rpc
 4. **Eval Lab**: Open `/eval`, inspect datasets and scorers, run a live Eval Run over SSE, test SQLite task ingestion and baseline comparison, and send a prompt in Eval Copilot.
 5. **System Telemetry**: Open `/system`, confirm live SSE updates in `<SystemStatusStrip>` and CPU/RAM/GPU/Disk cards, and inspect SQLite table counts and active Entry Points.
 
-Save local **Verification Evidence** (screenshots, recordings, or redacted runtime checks) in gitignored `demo/.verify/` — never include API keys, `.env` contents, or unredacted credentials in captures or PR text. Record the affected surface, Offline/Live Mode, runtime, and evidence summary in the PR's `## Live verification` section.
+Save local Verification Evidence (run manifests, reports, screenshots, recordings, and keyframe sheets) in gitignored `demo/.verify/`, and never put API keys, `.env` contents, or unredacted credentials in captures or PR text. Generate the PR section template with `mkdir -p demo/.verify && npm --silent run verify:plan -- --markdown > demo/.verify/pr.md`, fill in every row, and run `npm run verify:check`.
 
 ## Zero tests by design
 
-`demo/` intentionally contains **zero** unit, integration, or end-to-end test files, zero test runner dependencies, and no `test` script (`npm run guard` enforces this). All `@pelen/kit` library behavior is tested in the root `tests/` suite.
+`demo/` intentionally contains **zero** unit, integration, or end-to-end test files, zero test runner dependencies, and no `test` script (`npm run guard` enforces this). All automated tests live in root `tests/`: `tests/integration/` tests the demo SQLite database and stores directly, and `tests/e2e/` drives the running demo through Playwright (ADR 0025).
 
-CI validates `demo/` strictly through static and build gates:
+CI validates `demo/` through static and build gates, runs `tests/integration/` inside the Vitest coverage suite, and runs the selected `tests/e2e/` journeys in the `demo-e2e` job:
 
 ```sh
 npm run guard

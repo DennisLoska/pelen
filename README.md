@@ -378,7 +378,7 @@ Without API keys, Pelenloth runs in deterministic **Offline Mode** so tasks, str
 - `ANTHROPIC_API_KEY` — Anthropic
 - `GEMINI_API_KEY` / `GOOGLE_API_KEY` — Google Gemini
 
-`demo/` intentionally has **zero tests** (CI typechecks, builds, and runs secret/bundle guardrails on `demo/`, while all library tests live in root `tests/`) and is excluded from the published npm tarball. Changes to UI, themes, chat, RPC, server, AI, eval, or system surfaces are live-verified against `npm run demo` before review. See [`demo/README.md`](./demo/README.md) for the Live Verification checklist, runtime support, and LAN/Tailscale guidance.
+`demo/` intentionally has **zero tests** (root `tests/integration/` and `tests/e2e/` own the demo tests, while CI runs static guardrails, demo builds, and selected journeys) and is excluded from the published npm tarball. Changes are verified by the [Verification Matrix](./AGENTS.md#verification-matrix) with `npm run verify:plan`, `npm run verify:demo`, and `npm run verify:check`. See [`demo/README.md`](./demo/README.md) for the Live Verification checklist, runtime support, and LAN/Tailscale guidance.
 
 ---
 
@@ -402,6 +402,9 @@ npm run site:build     # Build the Cloudflare Pages docs site for pelen.dev (inc
 npm run site:deploy    # Build and deploy site/dist to Cloudflare Pages via Wrangler CLI: preview of the current branch by default
                        # (--branch, --dry-run, --skip-build); --production only from a clean main matching origin/main (--force overrides)
 npm run demo           # Run the Pelenloth Live Verification Baseline (demo/ with its own demo/package.json)
+npm run verify:plan    # Plan required Verification Matrix rows and Demo Surfaces for this change
+npm run verify:demo    # Run isolated offline Playwright checks against demo/ (--surface, --shots, --before, --record)
+npm run verify:check   # Validate demo/.verify/pr.md evidence, run manifests, leftovers, and secret scans
 npm run docs:check     # Check README, site pages and skills against the built package (run npm run build first)
 ```
 

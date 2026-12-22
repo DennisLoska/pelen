@@ -997,15 +997,39 @@ _Considered_: Reference demo, dogfood app, playground.
 
 ### Live Verification
 
-The required pre-review developer and agent workflow of booting the Live Verification Baseline (`npm run demo`) and exercising affected UI, theme, chat, tRPC, Eval Lab, and telemetry surfaces directly—recording findings in the PR's `## Live verification` section—rather than relying on automated demo test suites.
+The required pre-review developer and agent workflow selected by the Verification Matrix, run against the Live Verification Baseline with `npm run verify:demo` or by hand with `npm run demo` and recorded in the PR's `## Verification Evidence` section.
 
 _Considered_: Manual QA, smoke verification, visual regression pass.
 
 ### Verification Evidence
 
-Local screenshots, screen recordings, and redacted runtime checks captured during Live Verification (stored locally in gitignored `demo/.verify/` and summarized in PRs) that must never contain API keys, `.env` contents, or unredacted credentials.
+Local run manifests, HTML reports, screenshots, recordings, keyframe sheets, and redacted runtime checks captured under gitignored `demo/.verify/` and summarized in the PR's `## Verification Evidence` section; never contains API keys, `.env` contents, or unredacted credentials.
 
 _Considered_: Proof artifacts, QA captures, demo captures.
+
+### Verification Matrix
+
+The rows V0 to V9 and the path map in `scripts/lib/verification-matrix.mjs`, generated into `AGENTS.md`, that define which checks a change needs.
+
+_Considered_: Test plan, checklist, quality gate.
+
+### Verification Plan
+
+The rows, Demo Surfaces, and reasons `npm run verify:plan` selects for one change.
+
+_Considered_: Test selection, impact analysis.
+
+### Demo Surface
+
+One of the six top-level views of the Live Verification Baseline (`tasks`, `chat`, `insights`, `eval`, `settings`, `system`) with its own journey.
+
+_Considered_: Page, screen, feature area.
+
+### Seed Scenario
+
+A named starting database for an isolated demo server: `default`, `empty`, or `stress`.
+
+_Considered_: Fixture, dataset, profile.
 
 ### Demo Sentinel
 
