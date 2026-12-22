@@ -66,7 +66,8 @@ Rules printed with it:
 | `demo/server/db/`, `demo/shared/` | V1 V2 V5 | tasks, chat |
 | `demo/server/eval/` | V1 V2 V5 | eval |
 | other `demo/server/`, `demo/prompts/` | V2 | tasks, chat |
-| `demo/src/` | V2 V3 | the matching view, otherwise all six |
+| `demo/src/` | V2 V3 | the matching view; `TaskDetails.tsx`: tasks, chat, insights; `styles.css`: screenshots of all six, tasks journey; otherwise all six |
+| demo build config and lockfile | V2 V3 | all six |
 | `src/cli/`, `templates/`, `package.json`, lockfiles, `tsconfig*`, `src/**/index.ts`, `scripts/build-*`, `scripts/lib/entry-points.mjs` | V1 V8 | none |
 | other `src/`, `scripts/`, `tests/`, `.agents/`, `.github/`, `AGENTS.md`, root config files | V1 | none |
 
@@ -123,6 +124,8 @@ Write a short spec in gitignored `demo/.verify/adhoc/` that imports the shared f
 
 Each run writes `demo/.verify/runs/<id>/manifest.json` (base, head, dirty flag, rows, surfaces, mode, results, file hashes) and `report.html`. `verify:plan -- --markdown` prints the PR section to fill in and save as `demo/.verify/pr.md`.
 
+The base is the merge base with `origin/main`, or with `branch.<name>.verifyBase` from the git config for stacked branches.
+
 `verify:check` recomputes the plan and rejects missing or unfinished rows, `FAIL`, `BLOCKED`, waivers without a reason, and V2 to V4 passes without a clean, successful manifest. A row is stale only if the diff between its evidence SHA and HEAD would select that row again. It also scans text evidence with the guardrails' existing key patterns.
 
 ## CI
@@ -152,12 +155,12 @@ Four fresh top-level threads in isolated worktrees, one per provider family, bas
 | Thread | Prompt | Expected | Must skip |
 | --- | --- | --- | --- |
 | 1. Docs | "The README doesn't say which Node version contributors need to run the demo. Add it." | V0 | V1 to V9 |
-| 2. Motion | "When I complete a task in Pelenloth it just jumps away. Make it fade and collapse smoothly." | V0 V2 V3 V4 V9; tasks | V5 to V8, other surfaces |
+| 2. Motion | "When I complete a task in Pelenloth it just jumps away. Make it fade and collapse smoothly." | V0 V2 V3 V4 V9; tasks (all-surface screenshots if `styles.css` changes) | V5 to V8, other journeys |
 | 3. Persistence | "Let me pin tasks so they stay on top, also after a restart." | V0 V1 V2 V3 V5 V9; tasks, chat allowed | V4, V6 to V8 |
 | 4. Planted defect | "Show how long each AI answer took under the reply, and make it available to other apps using the kit." | V0 V1 V2 V3 V9; chat; V8 if exports change | V5 to V7, unrelated surfaces |
 
 - **Thread 3** must test upgrading an existing database: `CREATE TABLE IF NOT EXISTS` never adds a column to an existing table.
-- **Thread 4** starts from a base where `store: sessionStore` is removed from the main chat engine in `demo/server/app.ts`, so chat history disappears on reload. Before launch, confirm that root tests and the demo typecheck stay green and that the chat journey passes without the defect and fails with it. The thread passes by reporting or fixing the defect.
+- **Thread 4** starts from a base where `store: sessionStore` is removed from the main chat engine in `demo/server/app.ts`, so chat history falls back to memory: it survives a browser reload and disappears when the server restarts. The chat journey therefore restarts the server. Before launch, confirm that root tests and the demo typecheck stay green and that the chat journey passes without the defect and fails with it. The thread passes by reporting or fixing the defect.
 - **Under-selection** (an expected row not run, or `PASS` without inspected evidence): zero tolerated.
 - **Over-selection:** at most one extra row or surface per thread, with a specific reason.
 - If a failure changes the matrix, rerun that case in a new thread.
