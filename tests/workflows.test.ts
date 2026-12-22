@@ -771,6 +771,31 @@ describe("release and documentation workflows", () => {
       expect.arrayContaining(["bun", "deno", "cloudflare-workers", "edge"]),
     );
   });
+
+  it("runs only the selected demo journeys on pull requests, offline and without secrets", () => {
+    const job = readWorkflow(".github/workflows/ci.yml").jobs?.["demo-e2e"];
+    expect(job, "expected a demo-e2e job").toBeDefined();
+    expect(job?.if).toBe("github.event_name == 'pull_request'");
+    expect(job?.["timeout-minutes"]).toBe(30);
+    expect(JSON.stringify(job)).not.toMatch(/secrets\.|_API_KEY|--live|--before|--record/);
+
+    const steps = job?.steps ?? [];
+    expect(steps[0]).toMatchObject({ uses: "actions/checkout@v4", with: { "fetch-depth": 0, "persist-credentials": false } });
+    const plan = steps.findIndex((step) => step.id === "plan");
+    expect(steps[plan]?.run).toContain('node scripts/verify-matrix.mjs plan --base "HEAD^1" --surfaces >> "$GITHUB_OUTPUT"');
+    // Planning needs no dependencies, so an unaffected PR stops here.
+    const rest = steps.slice(plan + 1);
+    expect(rest.length).toBeGreaterThan(0);
+    for (const step of rest) expect(step.if, step.name).toContain("steps.plan.outputs.journeys != ''");
+
+    expect(rest.find((step) => step.uses === "actions/cache@v4")?.with?.path).toBe("~/.cache/ms-playwright");
+    const runs = rest.map((step) => step.run?.trim() ?? "");
+    expect(runs.indexOf("npm ci")).toBeLessThan(runs.indexOf("npx playwright install --with-deps --only-shell chromium"));
+    const upload = rest.find((step) => step.uses === "actions/upload-artifact@v4");
+    // demo/.verify is a hidden directory: without this flag the artifact is silently empty.
+    expect(upload?.with).toMatchObject({ path: "demo/.verify/runs", "include-hidden-files": true, "retention-days": 3 });
+    expect(upload?.if).toContain("!cancelled()");
+  });
 });
 
 const toRepoPath = (abs: string) => relative(repoRoot, abs).split("\\").join("/");
