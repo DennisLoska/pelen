@@ -1,12 +1,12 @@
 import { spawn, spawnSync } from "node:child_process";
 import {
-  existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync,
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync,
   unlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   assertHealth, buildServerEnv, buildToolEnv, commandLineOf, liveServerRecords, readServerRecords, reapServers,
   startDemoServer, stateDir, type StartOptions,
@@ -40,6 +40,19 @@ let testTmp: string;
 let root: string;
 let options: StartOptions;
 const fake = (extra?: string) => writeFileSync(join(root, "demo/server/main.ts"), FAKE(extra));
+const IGNORE_SIGTERM = 'process.removeAllListeners("SIGTERM"); process.on("SIGTERM", () => {});';
+
+// Root ignores directory permissions, so nothing is undeletable for it.
+const isRoot = process.getuid?.() === 0;
+/** Read-only directories made by `lock()`; `afterEach` makes them deletable again. */
+const locked: string[] = [];
+function lock(dir: string) {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "file"), "");
+  locked.push(dir);
+  chmodSync(dir, 0o555);
+}
+const spyOnWarn = () => vi.spyOn(console, "warn").mockImplementation(() => {});
 beforeEach(() => {
   originalTmpdir = process.env.TMPDIR;
   const baseTmp = tmpdir();
@@ -57,6 +70,8 @@ afterEach(async () => {
   try {
     await reapServers(root, { runId: "run" });
   } finally {
+    vi.restoreAllMocks();
+    for (const dir of locked.splice(0)) if (existsSync(dir)) chmodSync(dir, 0o755);
     if (originalTmpdir === undefined) delete process.env.TMPDIR;
     else process.env.TMPDIR = originalTmpdir;
     rmSync(root, { recursive: true, force: true });
@@ -149,8 +164,60 @@ describe("lifecycle", () => {
     expect(readServerRecords(root)).toEqual([]);
   });
 
+  describe.skipIf(isRoot)("with an undeletable temporary directory", () => {
+    it("still finishes stop() and names the directory", async () => {
+      const warn = spyOnWarn();
+      const demo = await startDemoServer(options);
+      const pid = demo.pid();
+      lock(join(demo.attachmentsDir, "locked"));
+      await demo.stop();
+      expect(commandLineOf(pid)).toBeNull();
+      expect(readServerRecords(root)).toEqual([]);
+      expect(warn.mock.calls).toEqual([[expect.stringMatching(/EACCES/)]]);
+      expect(warn.mock.calls[0]![0]).toContain(demo.tempDir);
+    });
+
+    it("still reports why a start failed", async () => {
+      const warn = spyOnWarn();
+      fake(`
+        import { chmodSync, mkdirSync } from "node:fs";
+        const dir = process.env.PELENLOTH_ATTACHMENTS_DIR + "/locked";
+        mkdirSync(dir);
+        writeFileSync(dir + "/file", "");
+        chmodSync(dir, 0o555);
+        console.error("boom");
+        process.exit(3);`);
+      try {
+        await expect(startDemoServer(options)).rejects.toThrow(/boom/);
+        expect(readServerRecords(root)).toEqual([]);
+        expect(warn.mock.calls).toEqual([[expect.stringMatching(/EACCES/)]]);
+      } finally {
+        for (const name of readdirSync(testTmp)) locked.push(join(testTmp, name, "attachments/locked"));
+      }
+    });
+
+    it("still removes the record when its process exits without stop()", async () => {
+      const script = `
+        import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+        import { startDemoServer } from ${JSON.stringify(new URL("../../scripts/lib/demo-server.mjs", import.meta.url).href)};
+        const demo = await startDemoServer({ ...${JSON.stringify(options)}, ownerPid: process.pid });
+        const dir = demo.attachmentsDir + "/locked";
+        mkdirSync(dir);
+        writeFileSync(dir + "/file", "");
+        chmodSync(dir, 0o555);
+        process.stdout.write(JSON.stringify({ pid: demo.pid(), dir, tempDir: demo.tempDir }), () => process.exit(1));`;
+      const { stdout, stderr } = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8" });
+      const { pid, dir, tempDir } = JSON.parse(stdout) as { pid: number; dir: string; tempDir: string };
+      locked.push(dir);
+      await expect.poll(() => commandLineOf(pid)).toBeNull();
+      expect(readServerRecords(root)).toEqual([]);
+      expect(stderr).toContain(tempDir);
+      expect(stderr).toContain("EACCES");
+    });
+  });
+
   it("kills a server that ignores SIGTERM", async () => {
-    fake('process.removeAllListeners("SIGTERM"); process.on("SIGTERM", () => {});');
+    fake(IGNORE_SIGTERM);
     const demo = await startDemoServer(options);
     const pid = demo.pid();
     await demo.stop();
@@ -306,7 +373,7 @@ describe("reaping", () => {
   });
 
   it("SIGKILLs a leftover that ignores SIGTERM", async () => {
-    fake('process.removeAllListeners("SIGTERM"); process.on("SIGTERM", () => {});');
+    fake(IGNORE_SIGTERM);
     const demo = await startDemoServer({ ...options, runId: "stubborn" });
     const pid = demo.pid();
     try {
@@ -316,6 +383,52 @@ describe("reaping", () => {
       expect(existsSync(demo.tempDir)).toBe(false);
       expect(readServerRecords(root)).toEqual([]);
     } finally {
+      await demo.stop();
+    }
+  }, 15_000);
+
+  it.for([
+    ["contains a NUL byte", () => join(testTmp, "pelen-demo-\0"), "ERR_INVALID_ARG_VALUE"],
+    ["is over-long", () => join(testTmp, `pelen-demo-${"x".repeat(400)}`), "ENAMETOOLONG"],
+    ["cannot be deleted", () => {
+      const dir = join(testTmp, "pelen-demo-locked");
+      lock(join(dir, "child"));
+      return dir;
+    }, "EACCES"],
+  ] as const)("still kills a stubborn leftover beside a record whose tempDir %s", { timeout: 15_000 }, async ([, makeTempDir, code], { skip }) => {
+    skip(code === "EACCES" && isRoot, "root can delete it");
+    const warn = spyOnWarn();
+    fake(IGNORE_SIGTERM);
+    const demo = await startDemoServer({ ...options, runId: "stubborn" });
+    const pid = demo.pid();
+    try {
+      const entry = join(root, "demo/server/main.ts");
+      record(pid, DEAD, entry, demo.tempDir);
+      record(DEAD, DEAD, entry, makeTempDir());
+      expect(await reapServers(root)).toEqual([pid]);
+      expect(commandLineOf(pid)).toBeNull();
+      expect(existsSync(demo.tempDir)).toBe(false);
+      expect(readServerRecords(root)).toEqual([]);
+      expect(warn.mock.calls).toEqual([[expect.stringMatching(new RegExp(`^[^\0\n]*${code}[^\0\n]*$`))]]);
+    } finally {
+      await demo.stop();
+    }
+  });
+
+  it.skipIf(isRoot)("kills every leftover before it reports a record that cannot be removed", async () => {
+    fake(IGNORE_SIGTERM);
+    const demo = await startDemoServer({ ...options, runId: "stubborn" });
+    const pid = demo.pid();
+    const servers = join(stateDir(root), "servers");
+    try {
+      const entry = join(root, "demo/server/main.ts");
+      record(pid, DEAD, entry, demo.tempDir);
+      record(DEAD, DEAD, entry);
+      chmodSync(servers, 0o555);
+      await expect(reapServers(root)).rejects.toThrow(/EACCES/);
+      expect(commandLineOf(pid)).toBeNull();
+    } finally {
+      chmodSync(servers, 0o755);
       await demo.stop();
     }
   }, 15_000);

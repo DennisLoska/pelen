@@ -215,6 +215,19 @@ function removeTempDir(tempDir) {
   rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 }
 
+/**
+ * Never throws: an undeletable directory only wastes space, whereas an error here would keep the
+ * record, hide why a start failed, or end the caller before it stopped the other servers.
+ */
+function discardTempDir(tempDir) {
+  try {
+    removeTempDir(tempDir);
+  } catch (error) {
+    // Quoted, because the path may come from a damaged record and contain control characters.
+    console.warn(`Could not delete the temporary directory ${JSON.stringify(tempDir)} (${error.code ?? error.name})`);
+  }
+}
+
 /** Signals the recorded process unless it is gone or its PID now belongs to something else. */
 function signalRecorded(record, signal) {
   if (!runsRecordedEntry(record)) return false;
@@ -246,7 +259,7 @@ async function reapRecord(repoRoot, record) {
       await waitUntilGone(record, REAP_TIMEOUT_MS);
     }
   }
-  removeTempDir(record.tempDir);
+  discardTempDir(record.tempDir);
   removeRecord(repoRoot, record.pid);
   return signalled ? [record.pid] : [];
 }
@@ -254,7 +267,12 @@ async function reapRecord(repoRoot, record) {
 export async function reapServers(repoRoot, { runId } = {}) {
   const ownerAlive = ({ ownerPid }) => ownerPid === process.pid || commandLineOf(ownerPid) !== null;
   const leftovers = readServerRecords(repoRoot).filter((record) => record.runId === runId || !ownerAlive(record));
-  return (await Promise.all(leftovers.map((record) => reapRecord(repoRoot, record)))).flat();
+  // Every record is finished before a failure is reported: the caller may exit on it, and a
+  // server that ignores SIGTERM would then survive.
+  const results = await Promise.allSettled(leftovers.map((record) => reapRecord(repoRoot, record)));
+  const failed = results.find(({ status }) => status === "rejected");
+  if (failed) throw failed.reason;
+  return results.flatMap(({ value }) => value);
 }
 
 /** Servers of this process that are not cleaned up yet: `{ repoRoot, tempDir, child }`. */
@@ -269,10 +287,10 @@ function installExitHook() {
     for (const { repoRoot, tempDir, child } of running) {
       try {
         child?.kill("SIGKILL");
-        removeTempDir(tempDir);
+        discardTempDir(tempDir);
         if (child?.pid !== undefined) removeRecord(repoRoot, child.pid);
       } catch {
-        // Keep the record: the next `reapServers()` finishes this one.
+        // The record could not be removed: the next `reapServers()` finishes this one.
       }
     }
   });
@@ -449,7 +467,7 @@ export async function startDemoServer({
   function dispose() {
     return (disposing ??= (async () => {
       await terminateChild();
-      removeTempDir(tempDir);
+      discardTempDir(tempDir);
       running.delete(state);
     })());
   }
