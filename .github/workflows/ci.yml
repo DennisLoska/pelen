@@ -260,13 +260,6 @@ jobs:
         if: steps.plan.outputs.journeys != ''
         run: npm ci
 
-      - name: Cache Chromium
-        if: steps.plan.outputs.journeys != ''
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-
       - name: Install Chromium
         if: steps.plan.outputs.journeys != ''
         run: npx playwright install --with-deps --only-shell chromium
@@ -276,7 +269,7 @@ jobs:
         env:
           JOURNEYS: ${{ steps.plan.outputs.journeys }}
           SHOTS: ${{ steps.plan.outputs.shots }}
-        run: npm run verify:demo -- --surface "$JOURNEYS" ${SHOTS:+"--shots=$SHOTS"}
+        run: npm run verify:demo -- --base "HEAD^1" --surface "$JOURNEYS" ${SHOTS:+"--shots=$SHOTS"}
 
       - name: Upload Verification Evidence
         if: ${{ !cancelled() && steps.plan.outputs.journeys != '' }}

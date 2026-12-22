@@ -22,7 +22,7 @@ interface WorkflowStep {
   "working-directory"?: string;
   env?: Record<string, string>;
   with?: Record<string, unknown>;
-  "continue-on-error"?: boolean;
+  "continue-on-error"?: boolean | string;
 }
 
 interface WorkflowConcurrency {
@@ -32,6 +32,7 @@ interface WorkflowConcurrency {
 
 interface WorkflowJob {
   "timeout-minutes"?: number;
+  "continue-on-error"?: boolean | string;
   name?: string;
   if?: string;
   needs?: string | string[];
@@ -773,24 +774,50 @@ describe("release and documentation workflows", () => {
   });
 
   it("runs only the selected demo journeys on pull requests, offline and without secrets", () => {
-    const job = readWorkflow(".github/workflows/ci.yml").jobs?.["demo-e2e"];
+    const ci = readWorkflow(".github/workflows/ci.yml");
+    expect(ci.permissions).toEqual({ contents: "read" });
+
+    const job = ci.jobs?.["demo-e2e"];
     expect(job, "expected a demo-e2e job").toBeDefined();
     expect(job?.if).toBe("github.event_name == 'pull_request'");
     expect(job?.["timeout-minutes"]).toBe(30);
+    expect(job?.permissions, "expected no job-level permissions on demo-e2e").toBeUndefined();
+    expect(job?.["continue-on-error"], "expected demo-e2e job not to set continue-on-error").toBeUndefined();
     expect(JSON.stringify(job)).not.toMatch(/secrets\.|_API_KEY|--live|--before|--record/);
 
     const steps = job?.steps ?? [];
+    for (const step of steps) {
+      expect(step["continue-on-error"], `expected ${step.name ?? "step"} not to set continue-on-error`).toBeUndefined();
+      expect(step.run ?? "", `expected ${step.name ?? "step"} not to interpolate expressions in run`).not.toContain("${{");
+    }
+
     expect(steps[0]).toMatchObject({ uses: "actions/checkout@v4", with: { "fetch-depth": 0, "persist-credentials": false } });
     const plan = steps.findIndex((step) => step.id === "plan");
+    expect(plan, "expected a plan step").toBeGreaterThanOrEqual(0);
     expect(steps[plan]?.run).toContain('node scripts/verify-matrix.mjs plan --base "HEAD^1" --surfaces >> "$GITHUB_OUTPUT"');
     // Planning needs no dependencies, so an unaffected PR stops here.
     const rest = steps.slice(plan + 1);
     expect(rest.length).toBeGreaterThan(0);
     for (const step of rest) expect(step.if, step.name).toContain("steps.plan.outputs.journeys != ''");
 
-    expect(rest.find((step) => step.uses === "actions/cache@v4")?.with?.path).toBe("~/.cache/ms-playwright");
     const runs = rest.map((step) => step.run?.trim() ?? "");
-    expect(runs.indexOf("npm ci")).toBeLessThan(runs.indexOf("npx playwright install --with-deps --only-shell chromium"));
+    const npmCiIdx = runs.indexOf("npm ci");
+    const installChromiumIdx = runs.indexOf("npx playwright install --with-deps --only-shell chromium");
+    expect(npmCiIdx, "expected npm ci step after plan").toBeGreaterThanOrEqual(0);
+    expect(installChromiumIdx, "expected Chromium install step after plan").toBeGreaterThanOrEqual(0);
+    expect(npmCiIdx).toBeLessThan(installChromiumIdx);
+
+    const runJourneys = rest.find((step) => step.name === "Run selected journeys");
+    expect(runJourneys, "expected a Run selected journeys step").toBeDefined();
+    expect(runJourneys?.run?.trim()).toBe(
+      'npm run verify:demo -- --base "HEAD^1" --surface "$JOURNEYS" ${SHOTS:+"--shots=$SHOTS"}',
+    );
+    expect(runJourneys?.env).toEqual({
+      JOURNEYS: "${{ steps.plan.outputs.journeys }}",
+      SHOTS: "${{ steps.plan.outputs.shots }}",
+    });
+    expect(rest.indexOf(runJourneys!)).toBeGreaterThan(installChromiumIdx);
+
     const upload = rest.find((step) => step.uses === "actions/upload-artifact@v4");
     // demo/.verify is a hidden directory: without this flag the artifact is silently empty.
     expect(upload?.with).toMatchObject({ path: "demo/.verify/runs", "include-hidden-files": true, "retention-days": 3 });
