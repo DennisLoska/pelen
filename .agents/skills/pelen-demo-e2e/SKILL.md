@@ -57,7 +57,7 @@ Do not add `test.use({ scenario: "default" })` to an ad-hoc spec; it silently ov
 
 - **Selectors:** Use ARIA roles and accessible names (`getByRole`, `getByLabel`). Fix a missing accessible name in the component; never add a test ID or a fixed wait.
 - **Persistence:** Always verify persistence with `await restart("<surface>")` (navigates to `about:blank`, runs `demo.restart()` on the same SQLite database, and reopens the surface), not only `page.reload()`. In-memory state survives a reload.
-- **Failure injection:** Call `guard.expectFailure(pathname)` with an exact pathname such as `"/api/chat"` (no globs) before `await injectFailure(page, urlGlob, kind)`, where `kind` is `"http-500"`, `"network"`, or `"truncated-stream"`. Clear the route with `await page.unroute(urlGlob)`.
+- **Failure injection:** Call `guard.expectFailure(pathname)` with an exact pathname such as `"/api/chat"` (no globs) before `await injectFailure(page, urlGlob, kind)`, where `kind` is `"http-500"`, `"network"`, or `"truncated-stream"`. Clear the route with `await page.unroute(urlGlob)`. An API request that is still unanswered 2 seconds after the test ends fails it, unless `guard.expectFailure` allows its pathname.
 
 ## Visual rubric (V3)
 
@@ -66,11 +66,13 @@ Open every before and after image in `demo/.verify/runs/<id>/shots/` (or through
 1. Hierarchy and alignment.
 2. Clipping or horizontal overflow at 390 px.
 3. Contrast and keyboard focus in both light and dark themes.
-4. Empty, loading, and error states.
+4. Empty, loading, and error states. Captures wait until loading has finished, so check loading and error states with an ad-hoc spec.
 5. Long text handling (`--scenario stress`).
 6. Unintended differences from the before screenshot.
 
 Write one sentence per image in `demo/.verify/pr.md`. Never mark V3 `PASS` without viewing the images.
+
+The telemetry strip in the shell is a grey box on every surface except `system`, because its values differ in every run. Evaluation timings and activity timestamps also differ between before and after; ignore them unless your change affects them.
 
 ## Motion rubric (V4)
 
