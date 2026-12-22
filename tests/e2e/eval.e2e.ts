@@ -1,8 +1,13 @@
 import { expect, test } from "./fixture.js";
 
 test.use({ scenario: "default" });
-test("launches a run and keeps it", async ({ page, open, checkA11y }) => {
+test("launches a run and keeps it", async ({ page, open, restart, checkA11y }) => {
   const run = page.getByRole("button", { name: /Journey run[\s\S]*completed/ });
+  const assertRunVisible = async () => {
+    await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByText("Recent Runs")).toBeVisible();
+    await expect(run).toBeVisible();
+  };
   await open("eval");
 
   await page.getByRole("tab", { name: "Runs" }).click();
@@ -15,8 +20,9 @@ test("launches a run and keeps it", async ({ page, open, checkA11y }) => {
   await expect(page.getByText("Case Results")).toBeVisible();
 
   await page.reload();
-  await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByText("Recent Runs")).toBeVisible();
-  await expect(run).toBeVisible();
+  await assertRunVisible();
+  // A reload alone passes with an in-memory store. Only a restart proves persistence.
+  await restart("eval");
+  await assertRunVisible();
   await checkA11y("eval");
 });

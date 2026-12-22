@@ -28,9 +28,10 @@ test("answers with tools and keeps history across a reload and a restart", async
 });
 
 test("recovers from a failed reply", async ({ page, open, guard }) => {
-  guard.expectFailure("/api/chat");
+  const chatApi = "**/api/chat";
+  guard.expectFailure(chatApi);
   await open("chat");
-  await injectFailure(page, "**/api/chat", "http-500");
+  await injectFailure(page, chatApi, "http-500");
   await page.getByRole("textbox", { name: "Message", exact: true }).fill(question);
   await page.getByRole("button", { name: "Send message" }).click();
   const alert = page.getByRole("log").getByRole("alert");

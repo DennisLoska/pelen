@@ -2,7 +2,16 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, test as base, type Locator, type Page } from "@playwright/test";
+import {
+  expect,
+  test as base,
+  type ConsoleMessage,
+  type Locator,
+  type Page,
+  type Request,
+  type Response,
+  type WebError,
+} from "@playwright/test";
 import { startDemoServer, type DemoServer, type LiveProvider, type Scenario } from "../../scripts/lib/demo-server.mjs";
 import { SURFACES, type SurfaceId } from "../../scripts/lib/verification-matrix.mjs";
 import { AXE_ALLOWLIST } from "./axe-allowlist.js";
@@ -10,10 +19,105 @@ import { AXE_ALLOWLIST } from "./axe-allowlist.js";
 export { expect };
 const repoRoot = resolve(fileURLToPath(new URL(".", import.meta.url)), "../..");
 const axeSource = readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
+const PENDING_API_TIMEOUT_MS = 2_000;
+const REGEX_META = /[.+?^${}()|[\]\\]/g;
+const GLOB_META = /[*{}?\\]/;
+
+function globToRegExp(glob: string): RegExp {
+  const tokens: string[] = ["^"];
+  let inGroup = false;
+  const chars = [...glob];
+  for (let i = 0; i < chars.length; i += 1) {
+    const c = chars[i]!;
+    if (c === "\\" && i + 1 < chars.length) {
+      tokens.push(chars[++i]!.replace(REGEX_META, "\\$&"));
+      continue;
+    }
+    if (c === "*") {
+      const prev = chars[i - 1];
+      let stars = 1;
+      while (chars[i + 1] === "*") {
+        stars += 1;
+        i += 1;
+      }
+      if (stars > 1) {
+        if (chars[i + 1] === "/") {
+          tokens.push(prev === "/" ? "((.+/)|)" : "(.*/)");
+          i += 1;
+        } else {
+          tokens.push("(.*)");
+        }
+      } else {
+        tokens.push("([^/]*)");
+      }
+      continue;
+    }
+    if (c === "{") {
+      if (inGroup) throw new Error(`Invalid glob pattern ${JSON.stringify(glob)}: nested '{' is not supported`);
+      inGroup = true;
+      tokens.push("(");
+    } else if (c === "}") {
+      if (!inGroup) throw new Error(`Invalid glob pattern ${JSON.stringify(glob)}: unmatched '}'`);
+      inGroup = false;
+      tokens.push(")");
+    } else if (c === "," && inGroup) {
+      tokens.push("|");
+    } else {
+      tokens.push(c.replace(REGEX_META, "\\$&"));
+    }
+  }
+  if (inGroup) throw new Error(`Invalid glob pattern ${JSON.stringify(glob)}: unmatched '{'`);
+  tokens.push("$");
+  return new RegExp(tokens.join(""));
+}
+
+// Matches an exact pathname ("/api/chat") or a Playwright URL glob (e.g. "**/api/chat").
+function compileUrlMatcher(pattern: string): (url: string) => boolean {
+  if (pattern.startsWith("/") && !GLOB_META.test(pattern)) {
+    return (url) => {
+      try {
+        return new URL(url).pathname === pattern;
+      } catch {
+        return false;
+      }
+    };
+  }
+  const regex = globToRegExp(pattern);
+  if (pattern.startsWith("/")) {
+    const hasQuery = pattern.includes("?");
+    return (url) => {
+      try {
+        const parsed = new URL(url);
+        return regex.test(hasQuery ? `${parsed.pathname}${parsed.search}` : parsed.pathname);
+      } catch {
+        return false;
+      }
+    };
+  }
+  return (url) => Boolean(url) && regex.test(url);
+}
+
+function isNonStreamingApiRequest(request: Request): boolean {
+  let pathname: string;
+  try {
+    pathname = new URL(request.url()).pathname;
+  } catch {
+    return false;
+  }
+  if (!pathname.startsWith("/api/")) return false;
+  if (pathname === "/api/chat" || pathname === "/api/eval/copilot" || pathname.endsWith("/stream")) {
+    return false;
+  }
+  const accept = request.headers().accept ?? "";
+  return !accept.includes("text/event-stream");
+}
 
 export interface PageGuard {
-  /** Allows 5xx responses, failed requests and their console errors for URLs containing `urlPart`. */
-  expectFailure(urlPart: string): void;
+  /**
+   * Allows 5xx responses, failed requests and their console errors for URLs matching `pattern`:
+   * either an exact pathname (e.g. `"/api/chat"`) or the same Playwright URL glob used by {@link injectFailure}.
+   */
+  expectFailure(pattern: string): void;
 }
 interface Fixtures {
   /** Seed Scenario of this test's private database. */
@@ -53,18 +157,69 @@ export const test = base.extend<Fixtures>({
     }
   },
   baseURL: async ({ demo }, use) => use(demo.baseURL),
-  guard: [async ({ page, strict }, use) => {
-    const allowed: string[] = [];
+  guard: [async ({ context, strict }, use) => {
+    const allowed: ((url: string) => boolean)[] = [];
     const problems: { url: string; text: string }[] = [];
-    page.on("pageerror", (error) => problems.push({ url: "", text: `uncaught ${error.message}` }));
-    page.on("console", (message) => {
-      if (message.type() === "error") problems.push({ url: message.location().url, text: `console.error ${message.text()}` });
-    });
-    page.on("response", (response) => {
-      if (response.status() >= 500) problems.push({ url: response.url(), text: `HTTP ${response.status()} ${response.url()}` });
-    });
-    await use({ expectFailure: (urlPart) => void allowed.push(urlPart) });
-    const unexpected = problems.filter(({ url }) => !allowed.some((part) => url.includes(part)));
+    const pending = new Set<Request>();
+    let notifyIdle: (() => void) | undefined;
+
+    const settlePending = (request: Request) => {
+      if (pending.delete(request) && pending.size === 0) {
+        notifyIdle?.();
+        notifyIdle = undefined;
+      }
+    };
+    const onWebError = (webError: WebError) => {
+      problems.push({ url: "", text: `uncaught ${webError.error().message}` });
+    };
+    const onConsole = (message: ConsoleMessage) => {
+      if (message.type() === "error") {
+        problems.push({ url: message.location().url, text: `console.error ${message.text()}` });
+      }
+    };
+    const onRequest = (request: Request) => {
+      if (isNonStreamingApiRequest(request)) pending.add(request);
+    };
+    const onRequestSettled = (request: Request) => settlePending(request);
+    const onResponse = (response: Response) => {
+      const contentType = response.headers()["content-type"] ?? "";
+      if (contentType.includes("text/event-stream")) settlePending(response.request());
+      if (response.status() >= 500) {
+        problems.push({ url: response.url(), text: `HTTP ${response.status()} ${response.url()}` });
+      }
+    };
+
+    context.on("weberror", onWebError);
+    context.on("console", onConsole);
+    context.on("request", onRequest);
+    context.on("requestfinished", onRequestSettled);
+    context.on("requestfailed", onRequestSettled);
+    context.on("response", onResponse);
+
+    try {
+      await use({ expectFailure: (pattern) => void allowed.push(compileUrlMatcher(pattern)) });
+      if (strict && pending.size > 0) {
+        await new Promise<void>((resolveWait) => {
+          const timer = setTimeout(() => {
+            notifyIdle = undefined;
+            resolveWait();
+          }, PENDING_API_TIMEOUT_MS);
+          notifyIdle = () => {
+            clearTimeout(timer);
+            resolveWait();
+          };
+        });
+      }
+    } finally {
+      context.off("weberror", onWebError);
+      context.off("console", onConsole);
+      context.off("request", onRequest);
+      context.off("requestfinished", onRequestSettled);
+      context.off("requestfailed", onRequestSettled);
+      context.off("response", onResponse);
+    }
+
+    const unexpected = problems.filter(({ url }) => !allowed.some((matches) => matches(url)));
     if (strict) expect(unexpected.map(({ text }) => text)).toEqual([]);
   }, { auto: true }],
   open: async ({ page, colorScheme, strict }, use) => {
@@ -83,20 +238,57 @@ export const test = base.extend<Fixtures>({
       await open(surface);
     });
   },
-  checkA11y: async ({ page }, use) => {
+  checkA11y: async ({ page, colorScheme }, use) => {
     await use(async (surface) => {
       await settle(page);
       await page.addScriptTag({ content: axeSource });
-      const violations = await page.evaluate(async () => {
+      const allowed = AXE_ALLOWLIST.filter(
+        (entry) =>
+          entry.surface === surface &&
+          (entry.scheme === undefined || entry.scheme === colorScheme),
+      );
+      const unexpected = await page.evaluate(async (entries) => {
         const { axe } = window as unknown as {
-          axe: { run(): Promise<{ violations: { id: string; impact: string | null; nodes: { target: unknown[] }[] }[] }> };
+          axe: {
+            run(): Promise<{
+              violations: {
+                id: string;
+                impact: string | null;
+                nodes: { target: (string | string[])[] }[];
+              }[];
+            }>;
+          };
+        };
+        const resolveNode = (target: (string | string[])[]): Element | null => {
+          if (target.length !== 1) return null;
+          const segment = target[0];
+          if (typeof segment === "string") return document.querySelector(segment);
+          if (!segment) return null;
+          let root: Document | ShadowRoot = document;
+          let el: Element | null = null;
+          for (const selector of segment) {
+            el = root.querySelector(selector);
+            if (!el) return null;
+            if (el.shadowRoot) root = el.shadowRoot;
+          }
+          return el;
         };
         return (await axe.run()).violations
           .filter((item) => item.impact === "serious" || item.impact === "critical")
-          .flatMap((item) => item.nodes.map((node) => ({ rule: item.id, target: node.target.join(" ") })));
-      });
-      const unexpected = violations.filter(({ rule, target }) => !AXE_ALLOWLIST.some((entry) =>
-        entry.surface === surface && entry.rule === rule && target.includes(entry.target)));
+          .flatMap((item) =>
+            item.nodes.flatMap((node) => {
+              const targetText = node.target.flat().join(" ");
+              const element = resolveNode(node.target);
+              const accepted = entries.some(
+                (entry) =>
+                  entry.rule === item.id &&
+                  targetText.includes(entry.target) &&
+                  Boolean(element?.closest(entry.within)),
+              );
+              return accepted ? [] : [{ rule: item.id, target: targetText }];
+            }),
+          );
+      }, allowed);
       expect(unexpected).toEqual([]);
     });
   },

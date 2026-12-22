@@ -17,10 +17,14 @@ describe("demo journeys", () => {
     }
   });
 
-  it("links every accepted accessibility violation to an issue", async () => {
+  it("links and scopes every accepted accessibility violation", async () => {
     const { AXE_ALLOWLIST } = await import("./e2e/axe-allowlist.js");
     for (const entry of AXE_ALLOWLIST) {
       expect(entry.issue).toMatch(/^https:\/\/github\.com\/DennisLoska\/pelen\/issues\/\d+$/);
+      expect(entry.within.trim().length, `${entry.surface}:${entry.rule}`).toBeGreaterThan(0);
+      if (entry.scheme !== undefined) {
+        expect(["light", "dark"]).toContain(entry.scheme);
+      }
     }
   });
 });
