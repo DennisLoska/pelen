@@ -3,7 +3,9 @@
 // allowlisted environment, so host credentials can never switch it out of Offline Mode.
 // Every server is recorded on disk, so a later run can stop what a crashed one left behind.
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -194,12 +196,21 @@ function segmentsBelow(parent, path) {
 
 function isOwnEntry(repoRoot, entry) {
   if (!isAbsolute(entry)) return false;
-  if (segmentsBelow(repoRoot, entry)) return true;
+  if (segmentsBelow(realpathSync(repoRoot), entry)) return true;
   return segmentsBelow(realpathSync(tmpdir()), entry)?.[0].startsWith(BASE_WORKTREE_PREFIX) ?? false;
 }
 
 function removeTempDir(tempDir) {
-  if (dirname(tempDir) !== realpathSync(tmpdir()) || !basename(tempDir).startsWith(TEMP_PREFIX)) return;
+  const name = basename(tempDir);
+  if (!name.startsWith(TEMP_PREFIX) || tempDir !== join(realpathSync(tmpdir()), name)) return;
+  let stats;
+  try {
+    stats = lstatSync(tempDir);
+  } catch (error) {
+    if (error.code === "ENOENT") return;
+    throw error;
+  }
+  if (stats.isSymbolicLink()) return;
   // Retries cover files a dying server still writes while the directory is being removed.
   rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 }
@@ -241,8 +252,7 @@ async function reapRecord(repoRoot, record) {
 }
 
 export async function reapServers(repoRoot, { runId } = {}) {
-  const ownerAlive = ({ ownerPid }) =>
-    ownerPid === process.pid || (commandLineOf(ownerPid)?.includes("verify-demo") ?? false);
+  const ownerAlive = ({ ownerPid }) => ownerPid === process.pid || commandLineOf(ownerPid) !== null;
   const leftovers = readServerRecords(repoRoot).filter((record) => record.runId === runId || !ownerAlive(record));
   return (await Promise.all(leftovers.map((record) => reapRecord(repoRoot, record)))).flat();
 }
@@ -397,7 +407,7 @@ export async function startDemoServer({
   if (!SCENARIOS.includes(scenario)) {
     throw new Error(`Unknown Seed Scenario "${scenario}"; expected one of ${SCENARIOS.join(", ")}`);
   }
-  const cwd = resolve(demoRoot);
+  const cwd = realpathSync(demoRoot);
   const entry = join(cwd, "server/main.ts");
   const tempDir = mkdtempSync(join(realpathSync(tmpdir()), TEMP_PREFIX));
   const state = { repoRoot, tempDir, child: undefined };

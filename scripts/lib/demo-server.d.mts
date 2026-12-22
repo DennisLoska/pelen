@@ -21,7 +21,7 @@ export interface StartOptions {
   /** Always the candidate worktree: owns `demo/.verify/state/`. */
   repoRoot: string;
   runId: string;
-  /** PID of the `verify-demo.mjs` process responsible for cleanup. */
+  /** PID of the process responsible for cleanup (for example `verify-demo.mjs` or a Playwright runner). */
   ownerPid: number;
   scenario?: Scenario;
   live?: LiveProvider;
