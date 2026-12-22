@@ -1,0 +1,11 @@
+{
+  "extends": "../../demo/tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "paths": {
+      "@pelen/kit": ["../../dist/index.d.ts"],
+      "@pelen/kit/*": ["../../dist/*/index.d.ts"]
+    }
+  },
+  "include": ["."]
+}

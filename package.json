@@ -147,7 +147,7 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "typecheck": "npm run build && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p site/tsconfig.json",
+    "typecheck": "npm run build && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p site/tsconfig.json && tsc --noEmit -p tests/integration/tsconfig.json",
     "lint": "eslint .",
     "guard": "node scripts/guardrails.mjs",
     "guard:bundle": "node scripts/guardrails.mjs --require-bundle",
@@ -217,6 +217,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@kobalte/core": "^0.13.15",
+    "@playwright/test": "1.66.1",
     "@solidjs/router": "^0.15.4",
     "@solidjs/testing-library": "^0.8.10",
     "@tailwindcss/vite": "^4.3.5",
@@ -227,6 +228,7 @@
     "@trpc/server": "^11.36.7",
     "@types/node": "^22.20.7",
     "@vitest/coverage-v8": "^5.1.2",
+    "axe-core": "4.14.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "esbuild": "0.28.2",
