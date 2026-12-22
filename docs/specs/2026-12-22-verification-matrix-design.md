@@ -1,6 +1,6 @@
 # Verification Matrix: design
 
-**Status:** proposed, awaiting approval (Gate 1)
+**Status:** approved by the user on 2026-12-22, including the CI job
 **Risk tier:** T2
 **Reference:** Lothendil `AGENTS.md` "Verification & Evaluation Matrix (binding)"
 
