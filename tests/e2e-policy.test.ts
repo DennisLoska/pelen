@@ -17,6 +17,10 @@ describe("demo journeys", () => {
     }
   });
 
+  it("captures without product copy, because the same spec also runs against the base", () => {
+    expect(readFileSync(resolve(dir, "shots.capture.ts"), "utf8")).not.toMatch(/\bname:|getByText|getByLabel/);
+  });
+
   it("links and scopes every accepted accessibility violation", async () => {
     const { AXE_ALLOWLIST } = await import("./e2e/axe-allowlist.js");
     for (const entry of AXE_ALLOWLIST) {

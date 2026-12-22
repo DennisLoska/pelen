@@ -2,16 +2,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  expect,
-  test as base,
-  type ConsoleMessage,
-  type Locator,
-  type Page,
-  type Request,
-  type Response,
-  type WebError,
-} from "@playwright/test";
+import { expect, test as base, type Locator, type Page, type Request } from "@playwright/test";
 import { startDemoServer, type DemoServer, type LiveProvider, type Scenario } from "../../scripts/lib/demo-server.mjs";
 import { SURFACES, type SurfaceId } from "../../scripts/lib/verification-matrix.mjs";
 import { AXE_ALLOWLIST } from "./axe-allowlist.js";
@@ -20,104 +11,20 @@ export { expect };
 const repoRoot = resolve(fileURLToPath(new URL(".", import.meta.url)), "../..");
 const axeSource = readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
 const PENDING_API_TIMEOUT_MS = 2_000;
-const REGEX_META = /[.+?^${}()|[\]\\]/g;
-const GLOB_META = /[*{}?\\]/;
+const pathOf = (url: string) => (URL.canParse(url) ? new URL(url).pathname : "");
+const describeRequest = (request: Request) => `${request.method()} ${request.url()}`;
 
-function globToRegExp(glob: string): RegExp {
-  const tokens: string[] = ["^"];
-  let inGroup = false;
-  const chars = [...glob];
-  for (let i = 0; i < chars.length; i += 1) {
-    const c = chars[i]!;
-    if (c === "\\" && i + 1 < chars.length) {
-      tokens.push(chars[++i]!.replace(REGEX_META, "\\$&"));
-      continue;
-    }
-    if (c === "*") {
-      const prev = chars[i - 1];
-      let stars = 1;
-      while (chars[i + 1] === "*") {
-        stars += 1;
-        i += 1;
-      }
-      if (stars > 1) {
-        if (chars[i + 1] === "/") {
-          tokens.push(prev === "/" ? "((.+/)|)" : "(.*/)");
-          i += 1;
-        } else {
-          tokens.push("(.*)");
-        }
-      } else {
-        tokens.push("([^/]*)");
-      }
-      continue;
-    }
-    if (c === "{") {
-      if (inGroup) throw new Error(`Invalid glob pattern ${JSON.stringify(glob)}: nested '{' is not supported`);
-      inGroup = true;
-      tokens.push("(");
-    } else if (c === "}") {
-      if (!inGroup) throw new Error(`Invalid glob pattern ${JSON.stringify(glob)}: unmatched '}'`);
-      inGroup = false;
-      tokens.push(")");
-    } else if (c === "," && inGroup) {
-      tokens.push("|");
-    } else {
-      tokens.push(c.replace(REGEX_META, "\\$&"));
-    }
-  }
-  if (inGroup) throw new Error(`Invalid glob pattern ${JSON.stringify(glob)}: unmatched '{'`);
-  tokens.push("$");
-  return new RegExp(tokens.join(""));
-}
-
-// Matches an exact pathname ("/api/chat") or a Playwright URL glob (e.g. "**/api/chat").
-function compileUrlMatcher(pattern: string): (url: string) => boolean {
-  if (pattern.startsWith("/") && !GLOB_META.test(pattern)) {
-    return (url) => {
-      try {
-        return new URL(url).pathname === pattern;
-      } catch {
-        return false;
-      }
-    };
-  }
-  const regex = globToRegExp(pattern);
-  if (pattern.startsWith("/")) {
-    const hasQuery = pattern.includes("?");
-    return (url) => {
-      try {
-        const parsed = new URL(url);
-        return regex.test(hasQuery ? `${parsed.pathname}${parsed.search}` : parsed.pathname);
-      } catch {
-        return false;
-      }
-    };
-  }
-  return (url) => Boolean(url) && regex.test(url);
-}
-
-function isNonStreamingApiRequest(request: Request): boolean {
-  let pathname: string;
-  try {
-    pathname = new URL(request.url()).pathname;
-  } catch {
-    return false;
-  }
-  if (!pathname.startsWith("/api/")) return false;
-  if (pathname === "/api/chat" || pathname === "/api/eval/copilot" || pathname.endsWith("/stream")) {
-    return false;
-  }
-  const accept = request.headers().accept ?? "";
-  return !accept.includes("text/event-stream");
+/** Every API request ends, except the `/stream` GETs, which stay open as long as their view. */
+function isTracked(request: Request): boolean {
+  const path = pathOf(request.url());
+  return path.startsWith("/api/") && !(request.method() === "GET" && path.endsWith("/stream"));
 }
 
 export interface PageGuard {
-  /**
-   * Allows 5xx responses, failed requests and their console errors for URLs matching `pattern`:
-   * either an exact pathname (e.g. `"/api/chat"`) or the same Playwright URL glob used by {@link injectFailure}.
-   */
-  expectFailure(pattern: string): void;
+  /** Allows 5xx responses, failed or unfinished requests and their console errors for one exact pathname, e.g. `"/api/chat"`. */
+  expectFailure(pathname: string): void;
+  /** API requests still waiting for their response; an event stream counts until its headers arrive. */
+  pendingRequests(): string[];
 }
 interface Fixtures {
   /** Seed Scenario of this test's private database. */
@@ -126,7 +33,7 @@ interface Fixtures {
   strict: boolean;
   demo: DemoServer;
   guard: PageGuard;
-  /** Opens a Demo Surface and waits for its heading and the expected theme. */
+  /** Opens a Demo Surface and waits for its heading and the expected theme; captures accept any heading text. */
   open: (surface: SurfaceId) => Promise<void>;
   /** Restarts the server on the same database, then reopens the surface. */
   restart: (surface: SurfaceId) => Promise<void>;
@@ -158,75 +65,45 @@ export const test = base.extend<Fixtures>({
   },
   baseURL: async ({ demo }, use) => use(demo.baseURL),
   guard: [async ({ context, strict }, use) => {
-    const allowed: ((url: string) => boolean)[] = [];
-    const problems: { url: string; text: string }[] = [];
+    const allowed = new Set<string>();
+    const problems: { path: string; text: string }[] = [];
     const pending = new Set<Request>();
-    let notifyIdle: (() => void) | undefined;
+    const report = (url: string, text: string) => void problems.push({ path: pathOf(url), text });
 
-    const settlePending = (request: Request) => {
-      if (pending.delete(request) && pending.size === 0) {
-        notifyIdle?.();
-        notifyIdle = undefined;
-      }
-    };
-    const onWebError = (webError: WebError) => {
-      problems.push({ url: "", text: `uncaught ${webError.error().message}` });
-    };
-    const onConsole = (message: ConsoleMessage) => {
-      if (message.type() === "error") {
-        problems.push({ url: message.location().url, text: `console.error ${message.text()}` });
-      }
-    };
-    const onRequest = (request: Request) => {
-      if (isNonStreamingApiRequest(request)) pending.add(request);
-    };
-    const onRequestSettled = (request: Request) => settlePending(request);
-    const onResponse = (response: Response) => {
-      const contentType = response.headers()["content-type"] ?? "";
-      if (contentType.includes("text/event-stream")) settlePending(response.request());
-      if (response.status() >= 500) {
-        problems.push({ url: response.url(), text: `HTTP ${response.status()} ${response.url()}` });
-      }
-    };
+    context.on("weberror", (webError) => report("", `uncaught ${webError.error().message}`));
+    context.on("console", (message) => {
+      if (message.type() === "error") report(message.location().url, `console.error ${message.text()}`);
+    });
+    context.on("request", (request) => {
+      if (isTracked(request)) pending.add(request);
+    });
+    context.on("requestfinished", (request) => pending.delete(request));
+    context.on("requestfailed", (request) => pending.delete(request));
+    context.on("response", (response) => {
+      if (response.headers()["content-type"]?.includes("text/event-stream")) pending.delete(response.request());
+      if (response.status() >= 500) report(response.url(), `HTTP ${response.status()} ${response.url()}`);
+    });
 
-    context.on("weberror", onWebError);
-    context.on("console", onConsole);
-    context.on("request", onRequest);
-    context.on("requestfinished", onRequestSettled);
-    context.on("requestfailed", onRequestSettled);
-    context.on("response", onResponse);
-
-    try {
-      await use({ expectFailure: (pattern) => void allowed.push(compileUrlMatcher(pattern)) });
-      if (strict && pending.size > 0) {
-        await new Promise<void>((resolveWait) => {
-          const timer = setTimeout(() => {
-            notifyIdle = undefined;
-            resolveWait();
-          }, PENDING_API_TIMEOUT_MS);
-          notifyIdle = () => {
-            clearTimeout(timer);
-            resolveWait();
-          };
-        });
-      }
-    } finally {
-      context.off("weberror", onWebError);
-      context.off("console", onConsole);
-      context.off("request", onRequest);
-      context.off("requestfinished", onRequestSettled);
-      context.off("requestfailed", onRequestSettled);
-      context.off("response", onResponse);
-    }
-
-    const unexpected = problems.filter(({ url }) => !allowed.some((matches) => matches(url)));
-    if (strict) expect(unexpected.map(({ text }) => text)).toEqual([]);
+    await use({
+      expectFailure(pathname) {
+        if (!/^\/[^*?#]*$/.test(pathname)) {
+          throw new Error(`expectFailure needs an exact pathname such as "/api/chat", not ${JSON.stringify(pathname)}`);
+        }
+        allowed.add(pathname);
+      },
+      pendingRequests: () => Array.from(pending, describeRequest),
+    });
+    if (!strict) return;
+    // A response that arrives after the last assertion still counts, and so does one that never does.
+    await expect.poll(() => pending.size, { timeout: PENDING_API_TIMEOUT_MS, intervals: [50] }).toBe(0).catch(() => undefined);
+    for (const request of pending) report(request.url(), `no response within ${PENDING_API_TIMEOUT_MS} ms: ${describeRequest(request)}`);
+    expect(problems.filter(({ path }) => !allowed.has(path)).map(({ text }) => text)).toEqual([]);
   }, { auto: true }],
   open: async ({ page, colorScheme, strict }, use) => {
     await use(async (surface) => {
       const { path, heading } = SURFACES.find((item) => item.id === surface)!;
       await page.goto(path);
-      await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
+      await expect(page.getByRole("heading", { level: 1, ...(strict ? { name: heading } : {}) })).toBeVisible();
       if (strict) await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme === "dark" ? "matte-black" : "light");
     });
   },
