@@ -8,6 +8,7 @@ import {
   checkEvidence,
   parsePrSection,
   planRange,
+  processStart,
   renderPrSection,
   resolveBase,
   type RunManifest,
@@ -431,6 +432,22 @@ describe("evidence checker", () => {
     expect(errors).toMatch(/V3: .*reason/);
   });
 
+  it.each([
+    ["**TODO** look at the images", "TODO"], ["`TBD` until the run is done", "TBD"], ["- _TODO_: write this down", "TODO"],
+    ["**<what you saw>** in the images", "<"],
+  ])("names the placeholder at the start of %j", (detail, name) => {
+    const errors = mutated((head) => pr(prRows(head, { V3: `PASS | ${head} | ${detail}` })));
+    expect(errors).toBe(`V3: PASS starts with the placeholder "${name}"; replace it with evidence or a reason`);
+  });
+
+  it.each(["Todos journey passed", "todo list looks right", "TODOS are listed in order"])("accepts %j as evidence", (detail) => {
+    expect(mutated((head) => pr(prRows(head, { V0: `PASS | ${head} | ${detail}` })))).toBe("");
+  });
+
+  it("does not count formatting as evidence", () => {
+    expect(mutated((head) => pr(prRows(head, { V0: `PASS | ${head} | **\`ok\`** ****` })))).toMatch(/^V0: .*at least 10 characters$/);
+  });
+
   it("rejects an unknown V2 commit", () => {
     const errors = mutated((head) => {
       pr(prRows(head, { V2: pass("deadbeef") }));
@@ -509,6 +526,36 @@ describe("evidence checker", () => {
       );
     });
     expect(errors).toMatch(/V9/);
+  });
+
+  it("rejects the raw output of a live run", () => {
+    const errors = mutated(() => {
+      write("demo/.verify/raw/results.json", "{}");
+      write("demo/.verify/state/live/a.json", JSON.stringify({ path: join(root, "demo/.verify/raw"), ownerPid: 1 }));
+    });
+    expect(errors).toMatch(/^V9: .*live run still exists: .*raw$/);
+  });
+
+  it("rejects running process groups of a run and ignores records of finished ones", async () => {
+    accepted();
+    const child = spawn("sleep", ["60"], { detached: true, stdio: "ignore" });
+    const exited = new Promise((resolve) => child.once("exit", resolve));
+    const pid = child.pid!;
+    const record = (start: string | null) =>
+      write(`demo/.verify/state/processes/${pid}.json`, JSON.stringify({ pid, start, stopSignal: "SIGTERM", ownerPid: 1 }));
+    try {
+      record(processStart(pid));
+      expect(checkErrors()).toEqual([`V9: process group ${pid} of a verify:demo run is still running; stop it with: kill -- -${pid}`]);
+      record("1");
+      expect(checkErrors()).toEqual([]);
+      record(processStart(pid));
+    } finally {
+      process.kill(-pid, "SIGKILL");
+      await exited;
+    }
+    expect(checkErrors()).toEqual([]);
+    write("demo/.verify/state/processes/8.json", "{");
+    expect(checkErrors()).toEqual(["V9: unreadable process record demo/.verify/state/processes/8.json"]);
   });
 
   it("re-requires only rows that a later commit would select", () => {
@@ -817,9 +864,17 @@ describe("command line", () => {
     expect(rest).toContain("odd/file.txt");
     expect(rest).toContain("npm run verify:demo -- --surface");
     expect(rest).toContain(
-      "mkdir -p demo/.verify && npm run --silent verify:plan -- --markdown > demo/.verify/pr.md",
+      "mkdir -p demo/.verify && npm --silent run verify:plan -- --markdown > demo/.verify/pr.md",
     );
     expect(rest).not.toContain("base equals HEAD");
+  });
+
+  it("points to an existing PR file instead of a command that overwrites it", () => {
+    commit({ "src/chat/a.ts": "2\n" });
+    write(prFile, "filled in\n");
+    const { stdout } = run("plan");
+    expect(stdout).toMatch(/^PR section: demo\/\.verify\/pr\.md exists.*verify:check/m);
+    expect(stdout).not.toContain("> demo/.verify/pr.md");
   });
 
   it("notes a base that equals HEAD without spoiling machine-readable output", () => {

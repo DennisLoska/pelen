@@ -36,4 +36,26 @@ export declare function suggestedRows(manifest: RunManifest): string[];
 /** Takes the lock of this checkout and returns its release. Throws `BlockedError` while another run holds it. */
 export declare function acquireLock(repoRoot: string): () => void;
 /** Removes base worktrees whose owner process is gone; returns their directories. Call it while holding the lock. */
-export declare function reapWorktrees(repoRoot: string): string[];
+export declare function specProblems(
+  report: unknown, options: Pick<DemoOptions, "surfaces" | "adhoc" | "record">, repoRoot?: string,
+): string[];
+export declare function passedVideos(report: unknown): { file: string; titles: string[]; project: string; path: string }[];
+
+export interface Session {
+  /** Owns `demo/.verify/state/`, where children and temporary directories are recorded. */
+  readonly repoRoot: string;
+  run(command: string, args: readonly string[], options?: {
+    cwd?: string; extraEnv?: Record<string, string>; output?: "pipe" | "inherit" | "ignore"; stopSignal?: "SIGINT" | "SIGTERM";
+  }): Promise<{ code: number | string; output: string }>;
+  step(command: string, args: readonly string[], options?: { cwd?: string }): Promise<void>;
+  defer(cleanup: () => unknown): () => Promise<void>;
+  /** Stops all children and cleans up; false if anything is left. */
+  end(): Promise<boolean>;
+  assertActive(): void;
+}
+export declare function createSession(options?: { repoRoot?: string }): Session;
+/** `worktrees` holds the checkout of a base, `live` the raw output of a live run. */
+export declare function ownTempDir(session: Session, kind: "worktrees" | "live"): { dir: string; remove: () => Promise<void> };
+/** Both reapers leave alone what belongs to a run that is still active. */
+export declare function reapProcessGroups(repoRoot: string, options?: { stopTimeoutMs?: number }): Promise<number[]>;
+export declare function reapTempDirs(repoRoot: string): string[];

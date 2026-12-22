@@ -40,7 +40,7 @@ export interface DemoServer {
   output(): string;
   /** Stops and starts the server on the same port, database and attachments. */
   restart(): Promise<void>;
-  /** Idempotent: SIGTERM, SIGKILL after the timeout, record and temp directory removed. */
+  /** Idempotent: SIGTERM, SIGKILL after the timeout, record and temp directory removed. Prints a warning when cleanup is incomplete. */
   stop(): Promise<void>;
 }
 export declare function startDemoServer(options: StartOptions): Promise<DemoServer>;

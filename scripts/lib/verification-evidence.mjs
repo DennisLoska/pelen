@@ -19,7 +19,8 @@ const DEFAULT_PR_FILE = `${VERIFY_DIR}/pr.md`;
 const HEADING = "## Verification Evidence";
 const ROW_LINE = /^\|?\s*[*_`]*(V\d)[*_`]*\s*\|\s*([^|]*?)\s*\|\s*([^|]*?)\s*\|\s*(.*?)\s*\|?\s*$/;
 const STATUSES = new Set(["PASS", "FAIL", "BLOCKED", "WAIVED", "N/A"]);
-const PLACEHOLDER = /^(?:<|TODO|TBD)/i;
+/** At the start of a cell without its formatting. In capitals only: this repository has a todo list. */
+const PLACEHOLDER = /^(?:<|(?:TODO|TBD)\b)/;
 const MIN_DETAIL_LENGTH = 10;
 const SHORT_SHA_LENGTH = 12;
 const MAX_CHANGED_TEXT_BYTES = 1024 * 1024;
@@ -104,6 +105,57 @@ function* walkFiles(dir) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) yield* walkFiles(path);
     else if (entry.isFile()) yield path;
+  }
+}
+
+/** Start time of a live process. Together with the PID it identifies a process even after PID reuse. */
+export function processStart(pid) {
+  try {
+    if (process.platform === "linux") {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      // Field 22; the second field is a parenthesised name that may contain spaces.
+      return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] ?? null;
+    }
+    const env = { PATH: process.env.PATH, LC_ALL: "C", TZ: "UTC" };
+    return execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env }).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** File names of the records of one kind in the state directory. */
+const recordNames = (repoRoot, kind) =>
+  listDir(join(repoRoot, STATE_DIR, kind)).map(({ name }) => name).filter((name) => name.endsWith(".json"));
+
+/** `process.kill(-1)` would signal every process of the user, so the PID of a group is checked strictly. */
+const isGroupRecord = (value, name) =>
+  isObject(value) && Number.isSafeInteger(value.pid) && value.pid > 1 && name === `${value.pid}.json` &&
+  typeof value.start === "string" && value.start !== "";
+
+/** Process groups that runs of this checkout recorded; `record` is null for a file that is not such a record. */
+export function readGroupRecords(repoRoot) {
+  return recordNames(repoRoot, "processes").flatMap((name) => {
+    const path = join(repoRoot, STATE_DIR, "processes", name);
+    const record = readJson(path);
+    if (isGroupRecord(record, name)) return [{ name, record }];
+    // A record may disappear at any time, because its run removes it.
+    return existsSync(path) ? [{ name, record: null }] : [];
+  });
+}
+
+/**
+ * "running" only if the leader is the recorded process. While a group exists, its ID is not given to a new
+ * process, so another process with that PID means that the group is gone. A group that lost its leader
+ * cannot be told from a later one with the same ID: "unknown".
+ */
+export function groupState({ pid, start }) {
+  const current = processStart(pid);
+  if (current !== null) return current === start ? "running" : "gone";
+  try {
+    process.kill(-pid, 0);
+    return "unknown";
+  } catch {
+    return "gone";
   }
 }
 
@@ -405,6 +457,9 @@ function checkRuns({ planned, demoEvidence, demoCommand }, id, sha) {
   return `${id}: ${short(sha)} has no run manifest that counts for a planned surface; enter ${[...commits].map(short).join(" or ")}`;
 }
 
+/** The text of a cell without emphasis, code marks, brackets and a leading list, quote or heading mark. */
+const plainText = (cell) => cell.replace(/[*_`~[\]]/g, "").replace(/^[\s>#+-]+/, "").trimEnd();
+
 /** First problem of a row, or null. Cells are never quoted: they are free text and may hold a secret. */
 function checkRow(context, { id, status, sha, detail }) {
   if (!STATUSES.has(status)) return `${id}: unfinished; set PASS, FAIL, BLOCKED, WAIVED or N/A`;
@@ -412,7 +467,10 @@ function checkRow(context, { id, status, sha, detail }) {
   const planned = context.planned.get(id);
   if (status === "N/A" && planned.selected) return `${id}: N/A, but the row is selected (${planned.reasons.join("; ")})`;
   if (status === "WAIVED" && id === "V0") return `${id}: cannot be waived`;
-  if (detail.length < MIN_DETAIL_LENGTH || PLACEHOLDER.test(detail)) {
+  const text = plainText(detail);
+  const [placeholder] = PLACEHOLDER.exec(text) ?? [];
+  if (placeholder) return `${id}: ${status} starts with the placeholder "${placeholder}"; replace it with evidence or a reason`;
+  if (text.length < MIN_DETAIL_LENGTH) {
     return `${id}: ${status} needs evidence or a reason of at least ${MIN_DETAIL_LENGTH} characters`;
   }
   if (status === "N/A") return null;
@@ -430,7 +488,7 @@ function checkRow(context, { id, status, sha, detail }) {
  * `require` keeps the checker synchronous.
  */
 function checkServers(repoRoot) {
-  if (!listDir(join(repoRoot, STATE_DIR, "servers")).some(({ name }) => name.endsWith(".json"))) return [];
+  if (recordNames(repoRoot, "servers").length === 0) return [];
   let library;
   try {
     library = createRequire(import.meta.url)("./demo-server.mjs");
@@ -440,15 +498,32 @@ function checkServers(repoRoot) {
   return library.liveServerRecords(repoRoot).map(({ pid }) => `V9: demo server ${pid} is still running; stop it`);
 }
 
-function checkWorktrees(repoRoot) {
-  const dir = join(repoRoot, STATE_DIR, "worktrees");
-  return listDir(dir)
-    .filter(({ name }) => name.endsWith(".json"))
-    .flatMap(({ name }) => {
-      const path = readJson(join(dir, name))?.path;
-      if (typeof path !== "string") return [`V9: unreadable worktree record ${STATE_DIR}/worktrees/${name}`];
-      return existsSync(resolve(repoRoot, path)) ? [`V9: base worktree still exists: ${path}`] : [];
-    });
+/** Temporary directories that a killed run leaves behind, by the name of their record directory. */
+const RECORDED_DIRS = new Map([
+  ["worktrees", { type: "worktree", exists: "base worktree still exists" }],
+  ["live", { type: "live run", exists: "raw output of a live run still exists" }],
+]);
+
+function checkRecordedDirs(repoRoot) {
+  return [...RECORDED_DIRS].flatMap(([kind, { type, exists }]) =>
+    recordNames(repoRoot, kind).flatMap((name) => {
+      const path = readJson(join(repoRoot, STATE_DIR, kind, name))?.path;
+      if (typeof path !== "string") return [`V9: unreadable ${type} record ${STATE_DIR}/${kind}/${name}`];
+      return existsSync(resolve(repoRoot, path)) ? [`V9: ${exists}: ${path}`] : [];
+    }),
+  );
+}
+
+function checkProcessGroups(repoRoot) {
+  return readGroupRecords(repoRoot).flatMap(({ name, record }) => {
+    if (!record) return [`V9: unreadable process record ${STATE_DIR}/processes/${name}`];
+    const stop = `stop it with: kill -- -${record.pid}`;
+    switch (groupState(record)) {
+      case "running": return [`V9: process group ${record.pid} of a verify:demo run is still running; ${stop}`];
+      case "unknown": return [`V9: process group ${record.pid} may belong to a verify:demo run; if it does, ${stop}`];
+      default: return [];
+    }
+  });
 }
 
 const keyShapeOf = (text) => KEY_SHAPES.find(({ pattern }) => pattern.test(text))?.name;
@@ -503,6 +578,7 @@ export function checkEvidence({ repoRoot, base, file = DEFAULT_PR_FILE }) {
       }
     }
   }
-  errors.push(...checkServers(repoRoot), ...checkWorktrees(repoRoot), ...checkSecrets(repoRoot, prFile, prText));
+  errors.push(...checkServers(repoRoot), ...checkProcessGroups(repoRoot), ...checkRecordedDirs(repoRoot));
+  errors.push(...checkSecrets(repoRoot, prFile, prText));
   return { base: from, plan, errors, waived };
 }

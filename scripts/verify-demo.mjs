@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import {
   LIVE_PROVIDERS, SCENARIOS, buildToolEnv, commandLineOf, reapServers, startDemoServer, stateDir,
 } from "./lib/demo-server.mjs";
-import { resolveBase } from "./lib/verification-evidence.mjs";
+import { groupState, processStart, readGroupRecords, resolveBase } from "./lib/verification-evidence.mjs";
 import { SURFACES } from "./lib/verification-matrix.mjs";
 
 /** @typedef {import("./verify-demo.d.mts").DemoOptions} DemoOptions */
@@ -30,9 +30,8 @@ const VERIFY_DIR = "demo/.verify";
 const ADHOC_DIR = `${VERIFY_DIR}/adhoc`;
 const PLAYWRIGHT_CONFIG = "tests/e2e/playwright.config.ts";
 const INSTALL_STAMP = "node_modules/.pelen-verify-install";
-const BASE_PREFIX = "pelen-verify-base-";
-const LIVE_PREFIX = "pelen-verify-live-";
 const THEMES = ["light", "dark"];
+const RECORD_PROJECTS = ["record", "record-reduced-motion"];
 const WIDTHS = [1280, 390];
 const STOP_TIMEOUT_MS = 8_000;
 const POLL_MS = 50;
@@ -56,7 +55,8 @@ const USAGE = `Usage: npm run verify:demo -- <options>
   --adhoc <file>        a *.e2e.ts file below ${ADHOC_DIR}/; repeatable
   --scenario <name>     Seed Scenario for --serve, --adhoc and --shots (${SCENARIOS.join(", ")})
   --serve               start one isolated server and wait; only combines with --scenario
-  --live <provider>     one real request (${Object.keys(LIVE_PROVIDERS).join(", ")}); combines with nothing`;
+  --live <provider>     one real request (${Object.keys(LIVE_PROVIDERS).join(", ")}); combines with nothing
+  --help, -h            print this text`;
 
 /** Invalid command line usage: exit code 2. */
 export class UsageError extends Error {}
@@ -226,7 +226,7 @@ export function flattenResults(report) {
   }));
 }
 
-/** The spec really ran in both themes, and nothing in it failed in any project. */
+/** The spec really ran in these projects, and nothing in it failed in any project. */
 function specPassed(tests, file, projects) {
   const own = tests.filter((test) => test.file === file);
   return (
@@ -238,6 +238,32 @@ function specPassed(tests, file, projects) {
 export function passedJourneys(report, surfaces) {
   const tests = [...walkTests(report?.suites)];
   return surfaces.filter((surface) => specPassed(tests, `${surface}.e2e.ts`, THEMES));
+}
+
+/** What is missing for the selected specs: a pass in both themes and, with `record`, in both recordings. */
+export function specProblems(report, { surfaces = [], adhoc = [], record = false }, repoRoot = REPO_ROOT) {
+  const tests = [...walkTests(report.suites)];
+  const specs = [
+    ...surfaces.map((surface) => ({ name: `the ${surface} journey`, file: `${surface}.e2e.ts`, suffix: "" })),
+    ...adhoc.map((path) => ({
+      name: path, file: toPosix(relative(report.config.rootDir, join(repoRoot, path))), suffix: "-adhoc",
+    })),
+  ];
+  return specs.flatMap(({ name, file, suffix }) => {
+    const passed = (projects) => specPassed(tests, file, projects.map((project) => `${project}${suffix}`));
+    if (!passed(THEMES)) return [`${name} did not pass in light and dark`];
+    if (record && !passed(RECORD_PROJECTS)) return [`${name} did not pass in both ${RECORD_PROJECTS.join(" and ")}`];
+    return [];
+  });
+}
+
+/** Only a test that passed shows the behaviour it was recorded for. */
+export function passedVideos(report) {
+  return Array.from(walkTests(report.suites)).flatMap(({ file, titles, project, status, attachments }) =>
+    status === "passed"
+      ? attachments.filter(({ name, path }) => name === "video" && path).map(({ path }) => ({ file, titles, project, path }))
+      : [],
+  );
 }
 
 export const keyframeArgs = (video, outDir) => [
@@ -341,18 +367,17 @@ ${lines.join("\n")}
 }
 
 /**
- * Lines for the PR section. Rows that need eyes stay TODO, because nobody has looked yet. A failed
- * run or one of uncommitted changes gets none, as it cannot back any row.
+ * Lines for the PR section. Rows that need eyes stay TODO, because nobody has looked yet, and so does
+ * V2 without a journey. A failed run or one of uncommitted changes gets none, as it cannot back any row.
  */
 export function suggestedRows(manifest) {
   if (manifest.result !== "passed" || manifest.dirty) return [];
   const { id, shots, recordings, live } = manifest;
-  const specs = [
-    ...(manifest.journeys.length > 0 ? [`journeys ${manifest.journeys.join(", ")}`] : []),
-    ...manifest.adhoc,
-  ].join(", ");
+  const specs = [`journeys ${manifest.journeys.join(", ")}`, ...manifest.adhoc].join(", ");
   const describe = {
-    V2: () => ["PASS", `${specs} in light and dark; run ${id}`],
+    V2: () => manifest.journeys.length > 0
+      ? ["PASS", `${specs} in light and dark; run ${id}`]
+      : ["TODO", `<run the planned journeys with --surface: ad-hoc specs do not replace them>; ${manifest.adhoc.join(", ")} in light and dark; run ${id}`],
     V3: () => ["TODO", `${shots.surfaces.join(", ")} before and after, light and dark, 1280 and 390 px; run ${id}; <what you saw>`],
     V4: () => ["TODO", `${recordings.length} recordings with keyframes, normal and reduced motion; run ${id}; <what you saw>`],
     V7: () => ["PASS", `live ${live.provider}, ${live.model}, ${live.requests} request(s); run ${id}`],
@@ -364,22 +389,7 @@ export function suggestedRows(manifest) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// State shared between runs of this checkout: the lock and records of base worktrees
-
-/** Start time of a live process. Together with the PID it identifies a process even after PID reuse. */
-function processStart(pid) {
-  try {
-    if (process.platform === "linux") {
-      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-      // Field 22; the second field is a parenthesised name that may contain spaces.
-      return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] ?? null;
-    }
-    const env = { PATH: process.env.PATH, LC_ALL: "C", TZ: "UTC" };
-    return execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env }).trim() || null;
-  } catch {
-    return null;
-  }
-}
+// State shared between runs of this checkout: the lock and records of temporary directories
 
 const currentOwner = () => ({ ownerPid: process.pid, ownerStart: processStart(process.pid) });
 
@@ -444,13 +454,27 @@ function discardAbandonedLocks(repoRoot) {
   }
 }
 
-const worktreesDir = (repoRoot) => join(stateDir(repoRoot), "worktrees");
+const recordPath = (repoRoot, kind, name) => join(stateDir(repoRoot), kind, `${name}.json`);
 
-/** Only directories made by `addBaseWorktree`: directly below the temp directory, with our prefix. */
-function isBaseDir(path) {
+/** Appears by renaming, so a run that is killed here leaves no half-written record. */
+function writeRecord(path, value) {
+  mkdirSync(dirname(path), { recursive: true });
+  writeJson(`${path}.tmp`, value);
+  renameSync(`${path}.tmp`, path);
+}
+
+/** Temporary directories outside the checkout, by the name of their record directory. */
+const TEMP_DIRS = {
+  worktrees: { prefix: "pelen-verify-base-", remove: removeBaseWorktree },
+  // Holds what Playwright writes during a live run, which may quote the reply.
+  live: { prefix: "pelen-verify-live-", remove: (_repoRoot, dir) => removeDir(dir) },
+};
+
+/** Only directories made by `ownTempDir`: directly below the temp directory, with our prefix. */
+function isOwnTempDir(path, prefix) {
   return (
     typeof path === "string" &&
-    basename(path).startsWith(BASE_PREFIX) &&
+    basename(path).startsWith(prefix) &&
     path === join(realpathSync(tmpdir()), basename(path)) &&
     !lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()
   );
@@ -474,25 +498,56 @@ function removeBaseWorktree(repoRoot, dir) {
   const repo = join(dir, "repo");
   // Unregisters exactly this worktree. `git worktree prune` would also drop other people's
   // worktrees whose disk is not mounted. The second --force covers an interrupted `worktree add`.
-  if (git(repoRoot, "worktree", "list", "--porcelain").split("\n").includes(`worktree ${repo}`)) {
-    git(repoRoot, "worktree", "remove", "--force", "--force", repo);
+  const unregister = () => {
+    if (git(repoRoot, "worktree", "list", "--porcelain").split("\n").includes(`worktree ${repo}`)) {
+      git(repoRoot, "worktree", "remove", "--force", "--force", repo);
+    }
+  };
+  try {
+    unregister();
+    removeDir(dir);
+  } catch {
+    // Git refuses a worktree whose removal was cut short, but it accepts one whose directory is missing.
+    removeDir(dir);
+    unregister();
   }
-  removeDir(dir);
-  rmSync(join(worktreesDir(repoRoot), `${basename(dir)}.json`), { force: true });
 }
 
-/** Removes base worktrees of runs that were killed; returns their directories. */
-export function reapWorktrees(repoRoot) {
+function removeTempDir(repoRoot, kind, dir) {
+  TEMP_DIRS[kind].remove(repoRoot, dir);
+  rmSync(recordPath(repoRoot, kind, basename(dir)), { force: true });
+}
+
+/** Creates a recorded temporary directory that lives as long as the session, or until `remove()`. */
+export function ownTempDir({ repoRoot, defer }, kind) {
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), TEMP_DIRS[kind].prefix));
+  const remove = defer(() => removeTempDir(repoRoot, kind, dir));
+  writeRecord(recordPath(repoRoot, kind, basename(dir)), { path: dir, ...currentOwner() });
+  return { dir, remove };
+}
+
+/**
+ * Removes temporary directories of runs that were killed; returns their paths. What cannot be removed
+ * keeps its record for the next run and never stops this one.
+ */
+export function reapTempDirs(repoRoot) {
   const removed = [];
-  for (const name of listNames(worktreesDir(repoRoot)).filter((entry) => entry.endsWith(".json"))) {
-    const record = readJson(join(worktreesDir(repoRoot), name));
-    if (record && ownerAlive(record)) continue;
-    if (!isBaseDir(record?.path) || name !== `${basename(record.path)}.json`) {
-      warn(`ignoring the worktree record ${JSON.stringify(name)}: it does not name a directory this tool created`);
-      continue;
+  for (const [kind, { prefix }] of Object.entries(TEMP_DIRS)) {
+    for (const file of listNames(join(stateDir(repoRoot), kind)).filter((entry) => entry.endsWith(".json"))) {
+      const name = basename(file, ".json");
+      const record = readJson(recordPath(repoRoot, kind, name));
+      if (record && ownerAlive(record)) continue;
+      if (!isOwnTempDir(record?.path, prefix) || name !== basename(record.path)) {
+        warn(`ignoring the record ${JSON.stringify(`${kind}/${file}`)}: it does not name a directory this tool created`);
+        continue;
+      }
+      try {
+        removeTempDir(repoRoot, kind, record.path);
+        removed.push(record.path);
+      } catch (error) {
+        warn(`cannot remove ${record.path} of an earlier run: ${messageOf(error)}`);
+      }
     }
-    removeBaseWorktree(repoRoot, record.path);
-    removed.push(record.path);
   }
   return removed;
 }
@@ -509,23 +564,50 @@ function signalGroup(pid, signal) {
   }
 }
 
-function stopGroup(record) {
-  return (record.stopping ??= (async () => {
-    const { child, stopSignal } = record;
-    if (child.pid === undefined) return;
-    for (const signal of [stopSignal, "SIGKILL"]) {
-      if (!signalGroup(child.pid, signal)) return;
-      const deadline = Date.now() + STOP_TIMEOUT_MS;
-      while (Date.now() < deadline) {
-        if (!signalGroup(child.pid, 0)) return;
-        await delay(POLL_MS);
-      }
+async function stopGroup(pid, stopSignal, timeoutMs = STOP_TIMEOUT_MS) {
+  for (const signal of [stopSignal, "SIGKILL"]) {
+    if (!signalGroup(pid, signal)) return;
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (!signalGroup(pid, 0)) return;
+      await delay(POLL_MS);
     }
-    throw new Error(`process group ${child.pid} is still alive`);
-  })());
+  }
+  throw new Error(`process group ${pid} is still alive`);
 }
 
-function createSession() {
+const removeGroupRecord = (repoRoot, pid) => rmSync(recordPath(repoRoot, "processes", pid), { force: true });
+
+/**
+ * Stops process groups of runs that were killed; returns their IDs. They outlive their run, because each
+ * child leads its own group, and would go on writing to `dist/` or to a base worktree.
+ */
+export async function reapProcessGroups(repoRoot, { stopTimeoutMs } = {}) {
+  const reap = async ({ name, record }) => {
+    if (!record) {
+      warn(`ignoring the record ${JSON.stringify(`processes/${name}`)}: it does not name a process group`);
+      return [];
+    }
+    if (ownerAlive(record)) return [];
+    const { pid } = record;
+    const state = groupState(record);
+    if (state === "unknown") {
+      warn(`process group ${pid} may belong to an earlier run, but its leader is gone; if it does, stop it with: kill -- -${pid}`);
+      return [];
+    }
+    try {
+      if (state === "running") await stopGroup(pid, record.stopSignal === "SIGINT" ? "SIGINT" : "SIGTERM", stopTimeoutMs);
+      removeGroupRecord(repoRoot, pid);
+    } catch (error) {
+      warn(`cannot clean up after an earlier run: ${messageOf(error)}`);
+      return [];
+    }
+    return state === "running" ? [pid] : [];
+  };
+  return (await Promise.all(readGroupRecords(repoRoot).map(reap))).flat();
+}
+
+export function createSession({ repoRoot = REPO_ROOT } = {}) {
   const env = Object.fromEntries(
     Object.entries(buildToolEnv(process.env)).filter(([name]) => !name.startsWith("PELEN_VERIFY_")),
   );
@@ -533,12 +615,20 @@ function createSession() {
   const cleanups = [];
   let ending;
 
+  const stopChild = (record) =>
+    (record.stopping ??= (async () => {
+      const { pid } = record.child;
+      if (pid === undefined) return;
+      await stopGroup(pid, record.stopSignal);
+      removeGroupRecord(repoRoot, pid);
+    })());
+
   const assertActive = () => {
     if (ending) throw new Error("interrupted");
   };
 
   /** Runs a command in its own process group; resolves with its exit code and captured output. */
-  function run(command, args, { cwd = REPO_ROOT, extraEnv = {}, output = "pipe", stopSignal = "SIGTERM" } = {}) {
+  function run(command, args, { cwd = repoRoot, extraEnv = {}, output = "pipe", stopSignal = "SIGTERM" } = {}) {
     assertActive();
     return new Promise((done, reject) => {
       const child = spawn(command, args, {
@@ -546,6 +636,11 @@ function createSession() {
       });
       const record = { child, stopSignal };
       children.add(record);
+      if (child.pid !== undefined) {
+        writeRecord(recordPath(repoRoot, "processes", child.pid), {
+          pid: child.pid, start: processStart(child.pid), stopSignal, ...currentOwner(),
+        });
+      }
       let text = "";
       for (const stream of [child.stdout, child.stderr]) {
         stream?.setEncoding("utf8").on("data", (chunk) => {
@@ -557,11 +652,14 @@ function createSession() {
         reject(error);
       });
       // A leftover descendant would hold the pipes open, so stop the group before waiting for "close".
-      child.once("exit", () => void stopGroup(record).catch(reject));
+      child.once("exit", () => void stopChild(record).catch(reject));
       child.once("close", (code, signal) => {
-        children.delete(record);
-        if (ending) reject(new Error("interrupted"));
-        else done({ code: code ?? signal, output: text });
+        // With inherited output, "close" does not wait for descendants.
+        void stopChild(record).then(() => {
+          children.delete(record);
+          if (ending) reject(new Error("interrupted"));
+          else done({ code: code ?? signal, output: text });
+        }, reject);
       });
     });
   }
@@ -603,13 +701,13 @@ function createSession() {
           console.error(`verify-demo: cleanup failed: ${messageOf(error)}`);
         }
       };
-      await Promise.all(Array.from(children, (record) => attempt(() => stopGroup(record))));
+      await Promise.all(Array.from(children, (record) => attempt(() => stopChild(record))));
       while (cleanups.length > 0) await attempt(cleanups.pop());
       return clean;
     })());
   }
 
-  return { run, step, defer, end, assertActive };
+  return { repoRoot, run, step, defer, end, assertActive };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -711,12 +809,9 @@ function captureKey(scenario) {
 }
 
 async function captureInWorktree(session, { sha, shots, scenario, runId }, store) {
-  const dir = mkdtempSync(join(realpathSync(tmpdir()), BASE_PREFIX));
+  const { dir, remove } = ownTempDir(session, "worktrees");
   const repo = join(dir, "repo");
-  const remove = session.defer(() => removeBaseWorktree(REPO_ROOT, dir));
   try {
-    mkdirSync(worktreesDir(REPO_ROOT), { recursive: true });
-    writeJson(join(worktreesDir(REPO_ROOT), `${basename(dir)}.json`), { path: dir, ...currentOwner() });
     // Hooks of this repository are not part of the comparison.
     await session.step("git", ["-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", repo, sha]);
     const install = ["ci", "--no-audit", "--no-fund", "--prefer-offline"];
@@ -770,21 +865,19 @@ const slugify = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace
 /** Copies the videos of a run and extracts their keyframes. */
 async function collectRecordings(session, report, runDir, problems) {
   const recordings = [];
-  for (const { file, titles, project, attachments } of walkTests(report.suites)) {
-    for (const { path } of attachments.filter(({ name, path }) => name === "video" && path && existsSync(path))) {
-      const slug = `${project}-${slugify([basename(file, ".e2e.ts"), ...titles].join(" "))}`;
-      let name = slug;
-      for (let copy = 2; recordings.some((recording) => recording.name === name); copy += 1) name = `${slug}-${copy}`;
-      const video = `recordings/${name}.webm`;
-      const sheetsDir = join(runDir, "recordings", name);
-      mkdirSync(sheetsDir, { recursive: true });
-      copyFileSync(path, join(runDir, video));
-      const { code, output } = await session.run("ffmpeg", keyframeArgs(join(runDir, video), sheetsDir));
-      const sheets = readdirSync(sheetsDir).sort().map((sheet) => `recordings/${name}/${sheet}`);
-      if (code !== 0) problems.push(`ffmpeg failed for ${video} (${code}): ${output.trim()}`);
-      else if (sheets.length === 0) problems.push(`${video} has no keyframes`);
-      recordings.push({ name, video, sheets });
-    }
+  for (const { file, titles, project, path } of passedVideos(report).filter((video) => existsSync(video.path))) {
+    const slug = `${project}-${slugify([basename(file, ".e2e.ts"), ...titles].join(" "))}`;
+    let name = slug;
+    for (let copy = 2; recordings.some((recording) => recording.name === name); copy += 1) name = `${slug}-${copy}`;
+    const video = `recordings/${name}.webm`;
+    const sheetsDir = join(runDir, "recordings", name);
+    mkdirSync(sheetsDir, { recursive: true });
+    copyFileSync(path, join(runDir, video));
+    const { code, output } = await session.run("ffmpeg", keyframeArgs(join(runDir, video), sheetsDir));
+    const sheets = readdirSync(sheetsDir).sort().map((sheet) => `recordings/${name}/${sheet}`);
+    if (code !== 0) problems.push(`ffmpeg failed for ${video} (${code}): ${output.trim()}`);
+    else if (sheets.length === 0) problems.push(`${video} has no keyframes`);
+    recordings.push({ name, video, sheets });
   }
   if (recordings.length === 0) problems.push("nothing was recorded");
   return recordings;
@@ -805,17 +898,7 @@ async function runOffline(session, options, { runId, runDir, base }) {
   const report = readJson(join(runDir, "results.json"));
   if (!report) throw new CheckFailure("Playwright wrote no results");
 
-  const tests = [...walkTests(report.suites)];
-  const journeys = passedJourneys(report, options.surfaces);
-  for (const surface of options.surfaces) {
-    if (!journeys.includes(surface)) problems.push(`the ${surface} journey did not pass in light and dark`);
-  }
-  for (const path of options.adhoc) {
-    const file = toPosix(relative(report.config.rootDir, join(REPO_ROOT, path)));
-    if (!specPassed(tests, file, THEMES.map((theme) => `${theme}-adhoc`))) {
-      problems.push(`${path} did not pass in light and dark`);
-    }
-  }
+  problems.push(...specProblems(report, options));
   const complete = options.shots.filter((surface) => hasShots(afterDir, surface));
   for (const surface of options.shots) {
     if (!complete.includes(surface)) problems.push(`screenshots of ${surface} are missing`);
@@ -824,7 +907,7 @@ async function runOffline(session, options, { runId, runDir, base }) {
   const hasBefore = options.before && options.shots.every((surface) => hasShots(beforeDir, surface));
   return {
     problems,
-    journeys,
+    journeys: passedJourneys(report, options.surfaces),
     shots: options.shots.length > 0 ? { surfaces: complete, before: hasBefore ? base : null } : null,
     recordings,
     tests: flattenResults(report),
@@ -834,8 +917,7 @@ async function runOffline(session, options, { runId, runDir, base }) {
 
 /** Keeps only names, numbers and statuses: everything else Playwright writes may quote the reply. */
 async function runLive(session, { live }, { runId, runDir }, liveEnv) {
-  const outDir = mkdtempSync(join(realpathSync(tmpdir()), LIVE_PREFIX));
-  const remove = session.defer(() => removeDir(outDir));
+  const { dir: outDir, remove } = ownTempDir(session, "live");
   const { code } = await runPlaywright(session, { runId, outDir, live, liveEnv });
   const problems = code === 0 ? [] : [`the live request failed (${code}); its details are withheld, because they may quote the reply`];
   const tests = flattenResults(readJson(join(outDir, "results.json")));
@@ -905,10 +987,13 @@ async function execute(session, options, liveEnv) {
 
   const runId = createRunId(startedAt);
   session.defer(() => reapServers(REPO_ROOT, { runId }));
+  // First, because these processes may start servers and write to the directories that go next.
+  const groups = await reapProcessGroups(REPO_ROOT);
+  if (groups.length > 0) log(`stopped process groups of an earlier run: ${groups.join(", ")}`);
   const reaped = await reapServers(REPO_ROOT);
   if (reaped.length > 0) log(`stopped servers of an earlier run: ${reaped.join(", ")}`);
-  const worktrees = reapWorktrees(REPO_ROOT);
-  if (worktrees.length > 0) log(`removed base worktrees of an earlier run: ${worktrees.join(", ")}`);
+  const dirs = reapTempDirs(REPO_ROOT);
+  if (dirs.length > 0) log(`removed temporary directories of an earlier run: ${dirs.join(", ")}`);
 
   const before = readCheckout();
   if (before.dirty && !options.serve) warn("uncommitted changes: this run cannot back a PASS");
@@ -970,6 +1055,10 @@ function pickLiveKey(live) {
 }
 
 async function main(argv) {
+  if (argv.includes("--help") || argv.includes("-h")) {
+    console.log(USAGE);
+    return 0;
+  }
   let options;
   try {
     options = parseDemoArgs(argv);

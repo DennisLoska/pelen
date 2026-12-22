@@ -2,7 +2,7 @@
 // Plans the checks a change needs, checks the recorded Verification Evidence and generates the
 // Verification Matrix in AGENTS.md. Built-in modules only: CI runs `plan` before `npm ci`.
 import { execFileSync } from "node:child_process";
-import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -14,7 +14,11 @@ const USAGE = `Usage: node scripts/verify-matrix.mjs <command>
   check [--base <ref>] [--file <path>]
   write [--check]`;
 
-const PR_HINT = "mkdir -p demo/.verify && npm run --silent verify:plan -- --markdown > demo/.verify/pr.md";
+const PR_FILE = "demo/.verify/pr.md";
+const CREATE_PR_FILE = `mkdir -p demo/.verify && npm --silent run verify:plan -- --markdown > ${PR_FILE}`;
+/** The command would overwrite evidence that is already filled in. */
+const prHint = (repoRoot) =>
+  existsSync(join(repoRoot, PR_FILE)) ? `${PR_FILE} exists; update its rows, then run npm run verify:check` : CREATE_PR_FILE;
 
 class UsageError extends Error {}
 
@@ -28,7 +32,7 @@ function gitLine(cwd, ...args) {
 
 const shortSha = (sha) => sha.slice(0, 12);
 
-function describePlan(plan, notes) {
+function describePlan(plan, notes, hint) {
   const lines = plan.rows.map(({ id, selected, surfaces, reasons }) => {
     // File names may contain line breaks; the output stays one line per row.
     const why = reasons.join("; ").replace(/\s+/g, " ");
@@ -41,7 +45,7 @@ function describePlan(plan, notes) {
     lines.push(...plan.unclassified.map((path) => `  ${path.replace(/\s+/g, " ")}`));
   }
   if (plan.demoCommand) lines.push(`Demo checks: ${plan.demoCommand}`);
-  lines.push(`PR section: ${PR_HINT}`);
+  lines.push(`PR section: ${hint}`);
   return lines.join("\n");
 }
 
@@ -64,7 +68,7 @@ function runPlan({ repoRoot, out, err }, { base: ref, json, markdown, surfaces }
   if (json || markdown) {
     for (const note of notes) err(`Note: ${note}`);
     out(json ? JSON.stringify({ base, head, ...plan }, null, 2) : renderPrSection(plan, head));
-  } else out(describePlan(plan, [...notes, ...plan.notes]));
+  } else out(describePlan(plan, [...notes, ...plan.notes], prHint(repoRoot)));
   return 0;
 }
 

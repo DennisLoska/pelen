@@ -1,27 +1,38 @@
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import {
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { basename, dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { processStart } from "../../scripts/lib/verification-evidence.mjs";
 import type { RunManifest } from "../../scripts/lib/verification-evidence.mjs";
 import type { RowId } from "../../scripts/lib/verification-matrix.mjs";
 import {
   acquireLock,
   BlockedError,
+  createSession,
   flattenResults,
   hashFiles,
   installKey,
   keyframeArgs,
+  ownTempDir,
   parseDemoArgs,
   passedJourneys,
-  reapWorktrees,
+  passedVideos,
+  reapProcessGroups,
+  reapTempDirs,
   renderReport,
   rowsSupported,
+  specProblems,
   suggestedRows,
   type DemoOptions,
 } from "../../scripts/verify-demo.mjs";
 
+const script = fileURLToPath(new URL("../../scripts/verify-demo.mjs", import.meta.url));
 const tempDirs: string[] = [];
 
 function tempDir(prefix = "pelen-verify-demo-"): string {
@@ -59,6 +70,7 @@ function manifest(overrides: Partial<RunManifest> = {}): RunManifest {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const dir of tempDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -106,6 +118,14 @@ describe("parseDemoArgs", () => {
     for (const name of ["missing.e2e.ts", "link.e2e.ts", "a,b.e2e.ts", "../../../outside.e2e.ts"]) {
       expect(() => parse(`demo/.verify/adhoc/${name}`), name).toThrow(/--adhoc/);
     }
+  });
+});
+
+describe("command line", () => {
+  it.each([["--help"], ["-h"]])("prints the usage for %s and succeeds", (flag) => {
+    const { status, stdout, stderr } = spawnSync(process.execPath, [script, flag], { encoding: "utf8" });
+    expect({ status, stderr }).toEqual({ status: 0, stderr: "" });
+    expect(stdout).toMatch(/^Usage: npm run verify:demo/);
   });
 });
 
@@ -357,6 +377,58 @@ describe("passedJourneys", () => {
   });
 });
 
+describe("recorded specs", () => {
+  const JOURNEY = "tasks.e2e.ts";
+  const ADHOC = "../../demo/.verify/adhoc/pin.e2e.ts";
+  const options = { surfaces: ["tasks" as const], adhoc: ["demo/.verify/adhoc/pin.e2e.ts"], record: true };
+  const PROJECTS = ["light", "dark", "record", "record-reduced-motion"];
+  /** A report of one test per file and project; `statuses` holds the ones that did not pass, by project. */
+  const report = (statuses: Record<string, string> = {}) => ({
+    config: { rootDir: "/repo/tests/e2e" },
+    suites: [[JOURNEY, ""], [ADHOC, "-adhoc"]].map(([title, suffix]) => ({
+      title,
+      specs: [{
+        title: "works",
+        tests: PROJECTS.map((name) => `${name}${suffix}`).map((projectName) => {
+          const status = statuses[projectName] ?? "passed";
+          return {
+            projectName,
+            status: status === "passed" ? "expected" : status === "skipped" ? "skipped" : "unexpected",
+            results: [{ status, duration: 1, attachments: [{ name: "video", path: `/out/${projectName}.webm` }] }],
+          };
+        }),
+      }],
+    })),
+  });
+  const problems = (statuses?: Record<string, string>, overrides = {}) =>
+    specProblems(report(statuses), { ...options, ...overrides }, "/repo");
+
+  it("accepts specs that pass in every project", () => {
+    expect(problems()).toEqual([]);
+  });
+
+  it.each(["record", "record-reduced-motion"])("needs a pass of every journey and ad-hoc spec in %s", (project) => {
+    expect(problems({ [project]: "skipped" })).toEqual([expect.stringMatching(/tasks journey.*record/)]);
+    expect(problems({ [`${project}-adhoc`]: "skipped" })).toEqual([expect.stringMatching(/pin\.e2e\.ts.*record/)]);
+  });
+
+  it("asks for the record projects only with --record, and always for both themes", () => {
+    const skipped = { record: "skipped", "record-adhoc": "skipped" };
+    expect(problems(skipped, { record: false })).toEqual([]);
+    expect(problems({ dark: "skipped", "light-adhoc": "failed" })).toEqual([
+      expect.stringMatching(/tasks journey.*light and dark/), expect.stringMatching(/pin\.e2e\.ts.*light and dark/),
+    ]);
+  });
+
+  it("ignores the videos of tests that did not pass", () => {
+    const videos = passedVideos(report({ record: "skipped", "record-reduced-motion-adhoc": "failed", light: "timedOut" }));
+    expect(videos.map(({ project }) => project)).not.toEqual(expect.arrayContaining(["record"]));
+    expect(videos.map(({ path }) => path)).toEqual([
+      "/out/dark.webm", "/out/record-reduced-motion.webm", "/out/light-adhoc.webm", "/out/dark-adhoc.webm", "/out/record-adhoc.webm",
+    ]);
+  });
+});
+
 describe("suggestedRows", () => {
   it("leaves rows that need eyes unfinished", () => {
     const rows = suggestedRows(manifest({
@@ -367,6 +439,13 @@ describe("suggestedRows", () => {
     expect(rows.map((row) => row.split(" | ").slice(0, 3))).toEqual([
       ["V2", "PASS", "a".repeat(12)], ["V3", "TODO", "a".repeat(12)], ["V4", "TODO", "a".repeat(12)],
     ]);
+  });
+
+  it("does not suggest a PASS for V2 without a journey", () => {
+    const [row] = suggestedRows(manifest({ journeys: [], adhoc: ["demo/.verify/adhoc/pin.e2e.ts"] }));
+    expect(row).toMatch(/^V2 \| TODO \| a{12} \| <.*planned journeys.*pin\.e2e\.ts/);
+    const [both] = suggestedRows(manifest({ adhoc: ["demo/.verify/adhoc/pin.e2e.ts"] }));
+    expect(both).toMatch(/^V2 \| PASS \| a{12} \| journeys tasks, demo.*pin\.e2e\.ts/);
   });
 
   it("suggests nothing for a failed run or uncommitted changes", () => {
@@ -413,7 +492,7 @@ describe("acquireLock", () => {
   });
 });
 
-describe("reapWorktrees", () => {
+describe("reapTempDirs", () => {
   function repository() {
     const repoRoot = realpathSync(tempDir());
     const git = (...args: string[]) => execFileSync("git", args, { cwd: repoRoot, encoding: "utf8", stdio: "pipe" });
@@ -437,7 +516,7 @@ describe("reapWorktrees", () => {
     const active = worktree("pelen-verify-base-", { ownerPid: process.pid });
     const foreign = worktree("pelen-verify-demo-", dead);
 
-    expect(reapWorktrees(repoRoot)).toEqual([stale.dir]);
+    expect(reapTempDirs(repoRoot)).toEqual([stale.dir]);
     expect(existsSync(stale.dir) || existsSync(stale.record)).toBe(false);
     for (const { dir, record } of [active, foreign]) expect(existsSync(join(dir, "repo")) && existsSync(record)).toBe(true);
     const listed = git("worktree", "list", "--porcelain");
@@ -452,10 +531,185 @@ describe("reapWorktrees", () => {
     const unmounted = worktree("pelen-verify-demo-", dead);
     rmSync(stale.dir, { recursive: true });
     rmSync(unmounted.dir, { recursive: true });
-    reapWorktrees(repoRoot);
+    reapTempDirs(repoRoot);
     const listed = git("worktree", "list", "--porcelain");
     expect(listed).not.toContain(stale.dir);
     expect(listed).toContain(unmounted.dir);
     expect(existsSync(stale.record)).toBe(false);
+  });
+
+  it("removes a worktree that git refuses to remove, and keeps other missing ones registered", () => {
+    const { repoRoot, git, worktree } = repository();
+    const stale = worktree("pelen-verify-base-", dead);
+    const unmounted = worktree("pelen-verify-demo-", dead);
+    // What a killed `git worktree remove` leaves behind.
+    rmSync(join(stale.dir, "repo/.git"));
+    write(join(stale.dir, "repo/left.txt"), "");
+    rmSync(unmounted.dir, { recursive: true });
+    expect(() => git("worktree", "remove", "--force", "--force", join(stale.dir, "repo"))).toThrow(/\.git/);
+
+    expect(reapTempDirs(repoRoot)).toEqual([stale.dir]);
+    expect(existsSync(stale.dir) || existsSync(stale.record)).toBe(false);
+    const listed = git("worktree", "list", "--porcelain");
+    expect(listed).not.toContain(stale.dir);
+    expect(listed).toContain(unmounted.dir);
+  });
+
+  it("warns about a worktree it cannot remove, keeps its record and goes on", () => {
+    const { repoRoot, worktree } = repository();
+    const first = worktree("pelen-verify-base-", dead);
+    const second = worktree("pelen-verify-base-", dead);
+    const [stuck, fine] = [first, second].sort((a, b) => (a.dir < b.dir ? -1 : 1)) as [typeof first, typeof first];
+    const locked = join(stuck.dir, "locked");
+    write(join(locked, "file"), "");
+    chmodSync(locked, 0o500);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(reapTempDirs(repoRoot)).toEqual([fine.dir]);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(stuck.dir));
+      expect(existsSync(stuck.record)).toBe(true);
+    } finally {
+      chmodSync(locked, 0o700);
+    }
+    expect(reapTempDirs(repoRoot)).toEqual([stuck.dir]);
+    expect(existsSync(stuck.dir) || existsSync(stuck.record)).toBe(false);
+  });
+
+  it("removes the raw output of a killed live run", async () => {
+    const repoRoot = realpathSync(tempDir());
+    const session = createSession({ repoRoot });
+    const { dir, remove } = ownTempDir(session, "live");
+    const record = join(repoRoot, "demo/.verify/state/live", `${basename(dir)}.json`);
+    tempDirs.push(dir);
+    write(join(dir, "results.json"), "raw reply");
+    expect(reapTempDirs(repoRoot)).toEqual([]);
+    write(record, JSON.stringify({ ...JSON.parse(readFileSync(record, "utf8")), ...dead }));
+    expect(reapTempDirs(repoRoot)).toEqual([dir]);
+    expect(existsSync(dir) || existsSync(record)).toBe(false);
+    await remove();
+
+    const again = ownTempDir(session, "live");
+    await session.end();
+    expect(existsSync(again.dir)).toBe(false);
+    expect(readdirSync(dirname(record))).toEqual([]);
+  });
+});
+
+describe("process groups", () => {
+  const groupsDir = (repoRoot: string) => join(repoRoot, "demo/.verify/state/processes");
+  const records = (repoRoot: string) => (existsSync(groupsDir(repoRoot)) ? readdirSync(groupsDir(repoRoot)) : []);
+  const isAlive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const dead = { ownerPid: process.pid, ownerStart: "1" };
+  const groups: number[] = [];
+  afterEach(() => {
+    for (const pid of groups.splice(0)) {
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch {
+        // Already gone, as expected.
+      }
+    }
+  });
+
+  /** A process group of its own, with a record like the one of a run. */
+  function group(repoRoot: string, owner: object, overrides: object = {}, command = "exec sleep 60") {
+    const child = spawn("sh", ["-c", command], { detached: true, stdio: "ignore" });
+    const pid = child.pid!;
+    groups.push(pid);
+    const exited = new Promise((done) => child.once("exit", done));
+    const record = join(groupsDir(repoRoot), `${pid}.json`);
+    write(record, JSON.stringify({ pid, start: processStart(pid), stopSignal: "SIGTERM", ...owner, ...overrides }));
+    return { pid, record, exited };
+  }
+
+  it("records a child while it runs", async () => {
+    const repoRoot = tempDir();
+    const session = createSession({ repoRoot });
+    const running = session.run("sh", ["-c", "read line"], { output: "ignore" }).catch((error: Error) => error.message);
+    const [name] = records(repoRoot);
+    const pid = Number(name?.replace(".json", ""));
+    groups.push(pid);
+    expect(JSON.parse(readFileSync(join(groupsDir(repoRoot), name!), "utf8"))).toEqual({
+      pid, start: expect.any(String), stopSignal: "SIGTERM", ownerPid: process.pid, ownerStart: processStart(process.pid),
+    });
+    await running;
+    expect(records(repoRoot)).toEqual([]);
+
+    const stopped = session.run("sleep", ["60"]).catch((error: Error) => error.message);
+    expect(records(repoRoot)).toHaveLength(1);
+    expect(await session.end()).toBe(true);
+    expect(await stopped).toBe("interrupted");
+    expect(records(repoRoot)).toEqual([]);
+  });
+
+  it("stops what a killed run left running", async () => {
+    const repoRoot = tempDir();
+    const code = `
+      const { createSession } = await import(${JSON.stringify(pathToFileURL(script).href)});
+      await createSession({ repoRoot: ${JSON.stringify(repoRoot)} }).run("sh", ["-c", "sleep 60; true"]);
+    `;
+    const owner = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: "ignore" });
+    const exited = new Promise((done) => owner.once("exit", done));
+    await vi.waitFor(() => expect(records(repoRoot)).toHaveLength(1), { timeout: 10_000 });
+    const pid = Number(records(repoRoot)[0]!.replace(".json", ""));
+    groups.push(pid);
+    expect(await reapProcessGroups(repoRoot)).toEqual([]);
+    owner.kill("SIGKILL");
+    await exited;
+    expect(isAlive(-pid)).toBe(true);
+    expect(await reapProcessGroups(repoRoot)).toEqual([pid]);
+    expect(isAlive(-pid)).toBe(false);
+    expect(records(repoRoot)).toEqual([]);
+  });
+
+  it("kills a group that ignores the stop signal", async () => {
+    const repoRoot = tempDir();
+    const { pid, exited } = group(repoRoot, dead, {}, "trap '' TERM; while :; do sleep 0.1; done");
+    await delay(200);
+    expect(await reapProcessGroups(repoRoot, { stopTimeoutMs: 300 })).toEqual([pid]);
+    await exited;
+    expect(records(repoRoot)).toEqual([]);
+  });
+
+  it("never signals a process that only inherited the PID", async () => {
+    const repoRoot = tempDir();
+    const reused = group(repoRoot, dead, { start: "1" });
+    expect(await reapProcessGroups(repoRoot)).toEqual([]);
+    expect(isAlive(reused.pid)).toBe(true);
+    expect(records(repoRoot)).toEqual([]);
+  });
+
+  it("reports a group without its recorded leader instead of signalling it", async () => {
+    const repoRoot = tempDir();
+    const { pid, exited } = group(repoRoot, dead, {}, "sleep 60 & exit 0");
+    await exited;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(await reapProcessGroups(repoRoot)).toEqual([]);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(`kill -- -${pid}`));
+    expect(isAlive(-pid)).toBe(true);
+    expect(records(repoRoot)).toEqual([`${pid}.json`]);
+    process.kill(-pid, "SIGKILL");
+    await vi.waitFor(() => expect(isAlive(-pid)).toBe(false));
+    await reapProcessGroups(repoRoot);
+    expect(records(repoRoot)).toEqual([]);
+  });
+
+  it("ignores records that do not name a process group", async () => {
+    const repoRoot = tempDir();
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (const pid of [-1, 0, 1, 1.5, "7", null]) {
+      write(join(groupsDir(repoRoot), `${pid}.json`), JSON.stringify({ pid, start: "1", stopSignal: "SIGTERM", ...dead }));
+    }
+    write(join(groupsDir(repoRoot), "8.json"), "{");
+    expect(await reapProcessGroups(repoRoot)).toEqual([]);
+    expect(kill).not.toHaveBeenCalled();
   });
 });

@@ -32,7 +32,7 @@ Ask these after `npm run verify:plan` and add any matching row:
 
 ## Statuses and rules
 
-Every `PASS` and `WAIVED` row needs a real commit SHA (7 to 64 hex characters, never `HEAD`) and at least 10 characters of evidence or reason (never starting with `<`, `TODO`, or `TBD`).
+Every `PASS` and `WAIVED` row needs a real commit SHA (7 to 64 hex characters, never `HEAD`) and at least 10 characters of evidence or reason (not counting Markdown formatting, and never starting with `<` or the capitalized words `TODO` or `TBD`).
 
 - `PASS`: You ran the check on this change and inspected the output. Example: `V1 | PASS | 1234567890ab | npm run typecheck and npm run test passed`.
 - `FAIL`: The check failed; blocks review until fixed. Example: `V2 | FAIL | 1234567890ab | tasks journey failed after reload`.
@@ -57,7 +57,7 @@ After new commits, rerun only the rows and surfaces `npm run verify:check` repor
 
 ## Cleanup (V9)
 
-Stop every server, browser, or worktree you started by its exact PID, and remove worktrees you created with `git worktree remove`. Never use `pkill` or `killall`. A PID named by the checkout lock message or a V9 error can belong to another agent in a shared checkout; leave any process you did not start alone and wait. `npm run verify:check` inspects `demo/.verify/state/servers/` and `demo/.verify/state/worktrees/` and fails if harness leftovers remain. It sees only what the harness started, not `npm run demo` or your own `git worktree add`.
+Stop every server, browser, or worktree you started by its exact PID, and remove worktrees you created with `git worktree remove`. Never use `pkill` or `killall`. A PID named by the checkout lock message or a V9 error can belong to another agent in a shared checkout; leave any process you did not start alone and wait. `npm run verify:check` inspects the records in `demo/.verify/state/` (`servers/`, `processes/`, `worktrees/`, `live/`) and fails if harness leftovers remain. The next `npm run verify:demo` removes what a killed run left behind. The check sees only what the harness started, not `npm run demo` or your own `git worktree add`.
 
 ## Stacked branches
 

@@ -40,6 +40,23 @@ export interface EvidenceCheck {
   waived: { id: RowId; reason: string }[];
 }
 
+/** A child process of `verify:demo`, which leads its own process group. */
+export interface GroupRecord {
+  readonly pid: number;
+  /** `processStart(pid)` when it was recorded. */
+  readonly start: string;
+  readonly stopSignal: "SIGINT" | "SIGTERM";
+  readonly ownerPid: number;
+  readonly ownerStart: string | null;
+}
+
+/** Identifies a live process together with its PID; null if there is no such process. */
+export declare function processStart(pid: number): string | null;
+/** Records in `demo/.verify/state/processes/`; `record` is null if the file is not a valid one. */
+export declare function readGroupRecords(repoRoot: string): { name: string; record: GroupRecord | null }[];
+/** Only a "running" group may be signalled: "unknown" ones lost the process that identifies them. */
+export declare function groupState(record: Pick<GroupRecord, "pid" | "start">): "running" | "unknown" | "gone";
+
 /** `ref`, else `git config branch.<current>.verifyBase`, else `origin/main`; returns the merge base with HEAD. */
 export declare function resolveBase(repoRoot: string, ref?: string): string;
 /** Plan for `from`..`to`; without `to`, the working tree including staged, unstaged and untracked files. */
