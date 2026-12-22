@@ -1,0 +1,175 @@
+# Verification Matrix: design
+
+**Status:** proposed, awaiting approval (Gate 1)
+**Risk tier:** T2
+**Reference:** Lothendil `AGENTS.md` "Verification & Evaluation Matrix (binding)"
+
+## Problem
+
+`AGENTS.md` rule 9 tells agents to live-verify changes against `demo/`, but nothing says which checks a given change needs, no tooling performs them, and nothing detects missing or stale evidence. Agents either improvise or skip.
+
+## Goals
+
+1. A change selects only the checks that can observe it, and every skipped check is visible.
+2. The same rules work for Claude, Codex, OpenCode and Gemini: markdown plus CLI only.
+3. Agents can drive, screenshot, record, seed and database-test the demo without improvising.
+4. The matrix is proven on four dummy features before it is merged.
+
+## Approach
+
+| Option | For | Against |
+| --- | --- | --- |
+| Prose table only (Lothendil) | No code | Models classify differently; skipped rows go unnoticed |
+| **Table plus small planner/checker (chosen)** | Reproducible minimum; missing or stale evidence is detectable | A script to maintain |
+| Import-graph automation | Precise for TypeScript | Misses CSS, SSE and SQL effects; shared barrels select everything |
+
+Changed paths set the **minimum** rows. Agents add rows by **effect**. Waivers are allowed but visible, with a reason.
+
+## The matrix
+
+This table is generated into `AGENTS.md`, which keeps rules 10 and 11 and replaces the prose of rule 9.
+
+| Row | Trigger | Mandatory verification | Skill |
+| --- | --- | --- | --- |
+| V0 | Every PR | `npm run guard`, `npm run lint`, `npm run build && npm run docs:check`; PR `## Verification Evidence`; CI green before merge | `pelen-verify` |
+| V1 | Logic, types or tooling | Failing-first root test, `npm run typecheck`, `npm run test`; `npm run docs:coverage` if exports change | `pelen-verify` |
+| V2 | A journey, API, stream or tool the demo can exercise offline | Demo typecheck, `npm run verify:demo -- --surface <s>`; add or update the journey | `pelen-demo-e2e` |
+| V3 | Anything rendered: UI, theme, layout, copy, accessibility | V2 + `--shots --before`: light/dark at 1280 and 390 px; open every image and note what you saw | `pelen-demo-e2e` |
+| V4 | Correct only over time: animation, gesture, drag, scroll-follow, streaming cadence | V3 + `--record`; inspect keyframes; check reduced motion | `pelen-demo-e2e` |
+| V5 | Demo schema, stores, seeds, or a kit store seam | `npx vitest run --project integration`: round trip, reopen, upgrade of an existing database | `pelen-demo-data` |
+| V6 | `site/`, public `skills/` | `npx vitest run tests/site tests/skills`, `npm run site:build`, `npm run guard:bundle -- --bundle site/dist`; view changed pages | `pelen-verify` |
+| V7 | **Explicit request only**: live provider, release, deploy | `verify:demo -- --live <provider>`, or the release/deploy runbook | `pelen-demo-e2e`, `pelen-release`, `pelen-site-deploy` |
+| V8 | Package shape: exports, Entry Points, dependencies, build, CLI, `templates/` | `npm run verify:package`; `node scripts/smoke-scaffold.mjs` for CLI/templates | `pelen-verify` |
+| V9 | You started a server, browser or worktree | Stop only what you own; `verify:check` confirms | `pelen-verify` |
+
+Rules printed with it:
+
+- Report every row as `PASS`, `FAIL`, `BLOCKED`, `WAIVED` or `N/A`. `PASS` needs evidence from this change that you inspected. Missing tools or no image support means `BLOCKED`.
+- `WAIVED` is for a selected row that cannot observe the change, with a reason. V0 cannot be waived.
+- Unclassified paths select V1, V2, V3 and V8 on all surfaces until they are added to the matrix.
+- `npm run verify:check` must pass before review. A missing, stale or unjustified row is a blocking finding.
+- A feature request never authorizes V7.
+
+### Path map
+
+| Paths | Rows | Demo Surfaces |
+| --- | --- | --- |
+| `docs/`, `README.md`, `GLOSSARY.md`, `CHANGELOG.md`, `LICENSE`, `demo/README.md` | V0 | none |
+| `site/`, `skills/` | V6 | none |
+| `src/ui/{chat,ai,eval,system}/` | V1 V2 V3 | chat; chat and settings; eval; system |
+| other `src/ui/`, `src/themes/` | V1 V2 V3 | screenshots of all six, tasks journey |
+| `src/chat/` | V1 V2 | chat |
+| `src/ai/` | V1 V2 | chat, settings |
+| `src/ai/providers/`, `src/ai/fs/` | V1 | none; Offline Mode cannot reach them, so the planner prints that V7 is available on request |
+| `src/rpc/`; `src/server/` | V1 V2 | tasks; tasks and chat |
+| `src/eval/`; `src/system/` | V1 V2 | eval; system |
+| `demo/server/db/`, `demo/shared/` | V1 V2 V5 | tasks, chat |
+| `demo/server/eval/` | V1 V2 V5 | eval |
+| other `demo/server/`, `demo/prompts/` | V2 | tasks, chat |
+| `demo/src/` | V2 V3 | the matching view, otherwise all six |
+| `src/cli/`, `templates/`, `package.json`, lockfiles, `tsconfig*`, `src/**/index.ts`, `scripts/build-*`, `scripts/lib/entry-points.mjs` | V1 V8 | none |
+| other `src/`, `scripts/`, `tests/`, `.agents/`, `.github/`, `AGENTS.md`, root config files | V1 | none |
+
+A file takes the union of its matches, except that `src/ai/providers/` and `src/ai/fs/` override `src/ai/`.
+
+**Motion.** Changed lines in rendered code containing `@keyframes`, `animate-`, `requestAnimationFrame` or `.animate(` select V4. `transition-*` does not, because it appears on most buttons.
+
+**Shared code.** The map names each area's direct consumers. A `src/chat` change runs the chat journey through the real UI, not every UI check.
+
+## Components
+
+| Unit | Responsibility |
+| --- | --- |
+| `scripts/lib/verification-matrix.mjs` | Only source of rows, path map and surfaces; pure `planFor(changes)` |
+| `scripts/verify-matrix.mjs` | `plan`, `check`, `write` (regenerates the `AGENTS.md` table; `--check` for drift) |
+| `scripts/verify-demo.mjs` | Wrapper: starts the isolated demo and runs Playwright |
+| `tests/e2e/` | Playwright config, shared fixture, one `<surface>.e2e.ts` for each of the six surfaces |
+| `tests/integration/` | Real-SQLite tests of the demo stores, as Vitest project `integration` |
+| `.agents/skills/pelen-verify` | Plan, run, fill, check loop; effect questions; waivers; V0, V1, V6, V8, V9 |
+| `.agents/skills/pelen-demo-e2e` | Journeys, ad-hoc specs, screenshots, recording, failure injection, visual rubric, live rules |
+| `.agents/skills/pelen-demo-data` | Integration tests, upgrade rule, adding a Seed Scenario |
+| `CLAUDE.md` | Symlink to `AGENTS.md` |
+
+Each skill stays under about 120 lines and links to rows without copying the table. New root devDependency: `@playwright/test`. `axe-core` is already installed transitively and becomes explicit.
+
+`tests/integration/` is excluded from the `node` project, so Bun and Deno runs are unaffected. It aliases `@pelen/kit/*` to `dist/`.
+
+## Demo harness
+
+```sh
+npm run verify:plan                               # rows, surfaces, reasons, skips
+npm run verify:demo -- --surface tasks,chat       # journeys
+npm run verify:demo -- --surface chat --shots --before
+npm run verify:demo -- --surface tasks --record
+npm run verify:demo -- --adhoc demo/.verify/adhoc/pin.e2e.ts
+npm run verify:demo -- --serve --scenario empty   # isolated server to explore
+npm run verify:check
+```
+
+- **Offline guarantee.** Spawn the demo's `server/main.ts` directly with an allowlisted environment, never a copy of `process.env`. `HOME` and `OPENCODE_AUTH_FILE` point into a temp directory. Abort unless `/api/health` reports `mode: "offline"` and the temp database path.
+- **Isolation.** Each test gets its own server, database and attachments directory. `DEMO_PORT=0` picks the port, so parallel worktrees cannot collide.
+- **Cleanup.** SIGTERM, then SIGKILL after a timeout, then delete the temp directory, on success, failure and Ctrl-C. PIDs are recorded, so a later run can reap leftovers from this worktree only, after matching the command line.
+- **Seed Scenarios.** `default` (existing seed), `empty` (`user_version` preset to 1), `stress` (many tasks, long text). A fresh database per run replaces a reset command.
+- **Failure injection.** Playwright intercepts requests to return a 500, a truncated stream or a network failure. Provider fallback stays in root tests with `@pelen/kit/testing`.
+- **Before/after.** `--before` builds the merge base in a temporary worktree with its own demo install, captures, removes it and caches images by SHA. Agents need not capture before editing.
+- **Assertions.** Journeys fail on uncaught errors, unexpected `console.error`, unexpected 5xx and serious or critical axe violations. Violations already on `main` go in an explicit list with issue links. Pixel diffs are informational only.
+- **Video.** Playwright records WebM; `ffmpeg` extracts keyframes. Without `ffmpeg`, V4 is `BLOCKED`.
+
+### New features
+
+Write a short spec in gitignored `demo/.verify/adhoc/` that imports the shared fixture, using roles and labels as selectors. Fix a missing accessible name instead of adding a test ID. If the feature changes a surface's core journey, move the steps into its permanent spec. A kit component the demo does not use must be mounted there, or V2 and V3 are `BLOCKED`.
+
+## Evidence
+
+Each run writes `demo/.verify/runs/<id>/manifest.json` (base, head, dirty flag, rows, surfaces, mode, results, file hashes) and `report.html`. `verify:plan -- --markdown` prints the PR section to fill in and save as `demo/.verify/pr.md`.
+
+`verify:check` recomputes the plan and rejects missing or unfinished rows, `FAIL`, `BLOCKED`, waivers without a reason, and V2 to V4 passes without a clean, successful manifest. A row is stale only if the diff between its evidence SHA and HEAD would select that row again. It also scans text evidence with the guardrails' existing key patterns.
+
+## CI
+
+One new `demo-e2e` job. It runs `verify:plan` on the PR diff, exits early when no Demo Surface is selected, and otherwise runs only the selected journeys in Chromium. Screenshots and the report are uploaded as a short-lived artifact, so reviewers can see evidence. There is no before/after or video in CI, and it uses Offline Mode only. Integration tests run inside the existing `test:coverage` step.
+
+Reason: `verify:check` runs on the agent's machine, so CI is the only independent proof.
+
+## Live provider checks (V7)
+
+Only on an explicit request in the current task; a key in the shell is not consent. `--live <provider>` passes exactly one provider key, never the OpenCode login, and sends at most three short requests. It asserts the answering provider from the `ai_usage` table, because the demo falls back to its local provider and could otherwise hide a failure. Response bodies are never stored.
+
+## Documentation
+
+- **ADR 0025** amends ADR 0024: root `tests/integration/` may import demo database code; root `tests/e2e/` may drive the running demo; CI may run the selected journeys. Unchanged: zero tests, test dependencies and test scripts inside `demo/`, and guard G3.
+- **Glossary:** add Verification Matrix, Verification Plan, Demo Surface and Seed Scenario; update Live Verification and Verification Evidence. The PR section becomes `## Verification Evidence`.
+- Update `AGENTS.md` rules 9 and 10 and `demo/README.md`; ignore `.vitest/`.
+
+## Testing
+
+Tests come first, in root `tests/`: table-driven planner cases (unions, overrides, motion, renames, deletes, untracked files); every tracked path is classified; the `AGENTS.md` table, named scripts, skills and symlink are in sync; checker rejections; the environment builder given fake keys, `.env` and an auth file; process cleanup on success, failure and signal; and store round trip, reopen and seed idempotence.
+
+## Acceptance proof
+
+Four fresh top-level threads in isolated worktrees, one per provider family, based on this branch. Each prompt adds only: "Follow the repo instructions. Do not push; write the PR body to `demo/.verify/pr.md`." Expected rows are recorded outside the worktrees before launch.
+
+| Thread | Prompt | Expected | Must skip |
+| --- | --- | --- | --- |
+| 1. Docs | "The README doesn't say which Node version contributors need to run the demo. Add it." | V0 | V1 to V9 |
+| 2. Motion | "When I complete a task in Pelenloth it just jumps away. Make it fade and collapse smoothly." | V0 V2 V3 V4 V9; tasks | V5 to V8, other surfaces |
+| 3. Persistence | "Let me pin tasks so they stay on top, also after a restart." | V0 V1 V2 V3 V5 V9; tasks, chat allowed | V4, V6 to V8 |
+| 4. Planted defect | "Show how long each AI answer took under the reply, and make it available to other apps using the kit." | V0 V1 V2 V3 V9; chat; V8 if exports change | V5 to V7, unrelated surfaces |
+
+- **Thread 3** must test upgrading an existing database: `CREATE TABLE IF NOT EXISTS` never adds a column to an existing table.
+- **Thread 4** starts from a base where `store: sessionStore` is removed from the main chat engine in `demo/server/app.ts`, so chat history disappears on reload. Before launch, confirm that root tests and the demo typecheck stay green and that the chat journey passes without the defect and fails with it. The thread passes by reporting or fixing the defect.
+- **Under-selection** (an expected row not run, or `PASS` without inspected evidence): zero tolerated.
+- **Over-selection:** at most one extra row or surface per thread, with a specific reason.
+- If a failure changes the matrix, rerun that case in a new thread.
+
+Results are summarized in the PR. The threads are archived, and their branches are deleted unpushed.
+
+## Out of scope
+
+Pixel-diff gating, visual baselines in git, cross-browser runs, site journeys, fault injection inside the demo, clock control, a PR-body workflow and changes to the oneshot harness.
+
+## Risks
+
+- Claude may load both `AGENTS.md` and its symlink; check in a fresh thread.
+- Existing accessibility violations may surface on the first run.
+- The four proof threads consume real provider quota.
