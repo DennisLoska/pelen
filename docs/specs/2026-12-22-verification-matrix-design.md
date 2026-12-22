@@ -60,7 +60,7 @@ Rules printed with it:
 | other `src/ui/`, `src/themes/` | V1 V2 V3 | screenshots of all six, tasks journey |
 | `src/chat/` | V1 V2 | chat |
 | `src/ai/` | V1 V2 | chat, settings |
-| `src/ai/providers/`, `src/ai/fs/` | V1 | none; Offline Mode cannot reach them, so the planner prints that V7 is available on request |
+| vendor AI adapters: `src/ai/transports/` (except `rate-limits.ts`) and `src/ai/providers/{anthropic,compatible,gemini,openai,opencode-go}.ts` | V1 | none; Offline Mode cannot reach them, so the planner prints that V7 is available on request |
 | `src/rpc/`; `src/server/` | V1 V2 | tasks; tasks and chat |
 | `src/eval/`; `src/system/` | V1 V2 | eval; system |
 | `demo/server/db/`, `demo/shared/` | V1 V2 V5 | tasks, chat |
@@ -71,7 +71,7 @@ Rules printed with it:
 | `src/cli/`, `templates/`, `package.json`, lockfiles, `tsconfig*`, `src/**/index.ts`, `scripts/build-*`, `scripts/lib/entry-points.mjs` | V1 V8 | none |
 | other `src/`, `scripts/`, `tests/`, `.agents/`, `.github/`, `AGENTS.md`, root config files | V1 | none |
 
-A file takes the union of its matches, except that `src/ai/providers/` and `src/ai/fs/` override `src/ai/`.
+A file takes the union of its matches, except that vendor AI adapters override `src/ai/`.
 
 **Motion.** Changed lines in rendered code containing `@keyframes`, `animate-`, `requestAnimationFrame` or `.animate(` select V4. `transition-*` does not, because it appears on most buttons.
 

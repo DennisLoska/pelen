@@ -208,10 +208,25 @@ export const PATH_RULES = Object.freeze([
   }),
   rule("src/chat/", ["src/chat/"], ["V1", "V2"], ["chat"]),
   rule("src/ai/", ["src/ai/"], ["V1", "V2"], ["chat", "settings"]),
-  rule("AI providers and host files", ["src/ai/providers/", "src/ai/fs/"], ["V1"], [], [], {
-    overrides: ["src/ai/"],
-    note: "Offline Mode cannot reach src/ai/providers/ or src/ai/fs/; V7 (live provider) is available on explicit request.",
-  }),
+  rule(
+    "vendor AI adapters",
+    [
+      "src/ai/providers/anthropic.ts",
+      "src/ai/providers/compatible.ts",
+      "src/ai/providers/gemini.ts",
+      "src/ai/providers/openai.ts",
+      "src/ai/providers/opencode-go.ts",
+      "src/ai/transports/",
+    ],
+    ["V1"],
+    [],
+    [],
+    {
+      except: ["src/ai/transports/rate-limits.ts"],
+      overrides: ["src/ai/"],
+      note: "Offline Mode cannot reach vendor AI adapters; V7 (live provider) is available on explicit request.",
+    },
+  ),
   rule("src/rpc/", ["src/rpc/"], ["V1", "V2"], ["tasks"]),
   rule("src/server/", ["src/server/"], ["V1", "V2"], ["tasks", "chat"]),
   rule("src/eval/", ["src/eval/"], ["V1", "V2"], ["eval"]),
@@ -345,7 +360,8 @@ export function planFor({ changes, changedLines = {} }) {
 
   for (const { path, oldPath } of changes) {
     const paths = oldPath && oldPath !== path ? [oldPath, path] : [path];
-    const moves = (changedLines[path] ?? []).some((line) => MOTION.test(line));
+    const lines = Object.hasOwn(changedLines, path) ? changedLines[path] : undefined;
+    const moves = (lines ?? []).some((line) => MOTION.test(line));
     for (const current of paths) {
       if (rulesFor(current).length === 0 && !unclassified.includes(current)) {
         unclassified.push(current);

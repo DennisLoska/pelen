@@ -30,7 +30,11 @@ describe("planFor path map", () => {
     ["src/chat/protocol.ts", "V0 V1 V2 V9", "chat", ""],
     ["src/ai/router.ts", "V0 V1 V2 V9", "chat,settings", ""],
     ["src/ai/providers/openai.ts", "V0 V1", "", ""],
-    ["src/ai/fs/index.ts", "V0 V1 V8", "", ""],
+    ["src/ai/providers/custom.ts", "V0 V1 V2 V9", "chat,settings", ""],
+    ["src/ai/transports/openai-chat.ts", "V0 V1", "", ""],
+    ["src/ai/transports/rate-limits.ts", "V0 V1 V2 V9", "chat,settings", ""],
+    ["src/ai/fs/index.ts", "V0 V1 V2 V8 V9", "chat,settings", ""],
+    ["src/ai/fs/prompts.ts", "V0 V1 V2 V9", "chat,settings", ""],
     ["src/rpc/client.ts", "V0 V1 V2 V9", "tasks", ""],
     ["src/server/context.ts", "V0 V1 V2 V9", "tasks,chat", ""],
     ["src/eval/client.ts", "V0 V1 V2 V9", "eval", ""],
@@ -103,6 +107,11 @@ describe("planFor path map", () => {
     for (const row of plan.rows) expect(row.reasons.length, row.id).toBeGreaterThan(0);
     expect(plan.rows[7]?.selected).toBe(false);
     expect(plan.notes.join()).toContain("V7");
+  });
+
+  it("ignores inherited changedLines properties like constructor", () => {
+    const plan = planFor({ changes: [modified("constructor")], changedLines: {} });
+    expect(plan.unclassified).toEqual(["constructor"]);
   });
 
   it("prints one command that covers V2 to V4", () => {
