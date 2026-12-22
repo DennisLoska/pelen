@@ -170,6 +170,15 @@ const VIEWS = [
   rule("demo stylesheet", ["demo/src/styles.css"], ["V2", "V3"], ["tasks"], ALL),
 ];
 
+const E2E_JOURNEYS = ALL.map((surface) =>
+  rule(
+    `tests/e2e ${surface} journey`,
+    [`tests/e2e/${surface}.e2e.ts`],
+    ["V1", "V2"],
+    [surface],
+  ),
+);
+
 const UI_AREAS = [
   "src/ui/chat/",
   "src/ui/ai/",
@@ -250,12 +259,23 @@ export const PATH_RULES = Object.freeze([
       "demo/vite.config.ts",
       "demo/tsconfig.json",
       "demo/package.json",
-      "demo/package-lock.json",
     ],
     ["V2", "V3"],
     ALL,
     ALL,
     { except: VIEWS.flatMap((item) => item.paths) },
+  ),
+  rule("demo lockfile", ["demo/package-lock.json"], ["V2"], ["tasks"], [], {
+    note: "A demo lockfile change selects one journey; add V3 when a UI dependency changed.",
+  }),
+  ...E2E_JOURNEYS,
+  rule(
+    "demo verification harness",
+    ["tests/e2e/", "scripts/verify-demo.*", "scripts/lib/demo-server.*"],
+    ["V1", "V2"],
+    ALL,
+    [],
+    { except: E2E_JOURNEYS.flatMap((item) => item.paths) },
   ),
   rule(
     "package shape",

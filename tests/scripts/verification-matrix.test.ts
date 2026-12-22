@@ -50,6 +50,13 @@ describe("planFor path map", () => {
     ["demo/src/styles.css", "V0 V2 V3 V9", "tasks", ALL],
     ["demo/src/app.tsx", "V0 V2 V3 V9", ALL, ALL],
     ["demo/vite.config.ts", "V0 V2 V3 V9", ALL, ALL],
+    ["demo/package.json", "V0 V2 V3 V9", ALL, ALL],
+    ["demo/package-lock.json", "V0 V2 V9", "tasks", ""],
+    ["tests/e2e/chat.e2e.ts", "V0 V1 V2 V9", "chat", ""],
+    ["tests/e2e/fixture.ts", "V0 V1 V2 V9", ALL, ""],
+    ["scripts/verify-demo.mjs", "V0 V1 V2 V9", ALL, ""],
+    ["scripts/lib/demo-server.mjs", "V0 V1 V2 V9", ALL, ""],
+    ["scripts/verify-matrix.mjs", "V0 V1", "", ""],
     ["src/cli/index.ts", "V0 V1 V8", "", ""],
     ["templates/app/package.json", "V0 V1 V8", "", ""],
     ["package.json", "V0 V1 V8", "", ""],
@@ -97,8 +104,38 @@ describe("planFor path map", () => {
     expect(rowsOf(planFor({ changes: [modified(view)], changedLines: { [view]: ['class="transition-colors"'] } })))
       .toBe("V0 V2 V3 V9");
     expect(rowsOf(planFor({ changes: [modified("docs/a.md")], changedLines: { "docs/a.md": ["@keyframes"] } }))).toBe("V0");
-    expect(isRendered("src/chat/sse.ts")).toBe(false);
+    expect(rowsOf(planFor({ changes: [modified("tests/e2e/chat.e2e.ts")], changedLines: { "tests/e2e/chat.e2e.ts": ['"animate-pulse"'] } })))
+      .toBe("V0 V1 V2 V9");
+    for (const path of [
+      "src/chat/sse.ts",
+      "tests/e2e/chat.e2e.ts",
+      "tests/e2e/fixture.ts",
+      "scripts/verify-demo.mjs",
+      "scripts/lib/demo-server.mjs",
+      "demo/package-lock.json",
+    ]) {
+      expect(isRendered(path), path).toBe(false);
+    }
     expect(isRendered(view)).toBe(true);
+  });
+
+  it("maps each Demo Surface e2e spec to its own journey and notes the demo lockfile", () => {
+    for (const { id } of SURFACES) {
+      const path = `tests/e2e/${id}.e2e.ts`;
+      const plan = planFor({ changes: [modified(path)] });
+      expect(rowsOf(plan), path).toBe("V0 V1 V2 V9");
+      expect(plan.journeys, path).toEqual([id]);
+      expect(plan.shots, path).toEqual([]);
+      expect(rulesFor(path).map((item) => item.label), path).toEqual([`tests/e2e ${id} journey`]);
+    }
+    for (const path of ["tests/e2e/fixture.ts", "scripts/verify-demo.mjs", "scripts/lib/demo-server.mjs"]) {
+      expect(rulesFor(path).map((item) => item.label), path).toEqual(["demo verification harness"]);
+    }
+    const lockPlan = planFor({ changes: [modified("demo/package-lock.json")] });
+    expect(rulesFor("demo/package-lock.json").map((item) => item.label)).toEqual(["demo lockfile"]);
+    expect(lockPlan.notes).toEqual([
+      "A demo lockfile change selects one journey; add V3 when a UI dependency changed.",
+    ]);
   });
 
   it("gives every row a reason, and never selects V7", () => {

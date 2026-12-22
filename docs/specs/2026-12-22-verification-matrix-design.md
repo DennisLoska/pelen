@@ -67,8 +67,11 @@ Rules printed with it:
 | `demo/server/eval/` | V1 V2 V5 | eval |
 | other `demo/server/`, `demo/prompts/` | V2 | tasks, chat |
 | `demo/src/` | V2 V3 | the matching view; `TaskDetails.tsx`: tasks, chat, insights; `styles.css`: screenshots of all six, tasks journey; otherwise all six |
-| demo build config and lockfile | V2 V3 | all six |
-| `src/cli/`, `templates/`, `package.json`, lockfiles, `tsconfig*`, `src/**/index.ts`, `scripts/build-*`, `scripts/lib/entry-points.mjs` | V1 V8 | none |
+| demo build config and `demo/package.json` | V2 V3 | all six |
+| `demo/package-lock.json` | V2 | tasks; add V3 when a UI dependency changed |
+| `tests/e2e/<surface>.e2e.ts` | V1 V2 | that surface |
+| other `tests/e2e/`, `scripts/verify-demo.*`, `scripts/lib/demo-server.*` | V1 V2 | all six journeys |
+| `src/cli/`, `templates/`, `package.json`, root lockfile, `tsconfig*`, `src/**/index.ts`, `scripts/build-*`, `scripts/lib/entry-points.mjs` | V1 V8 | none |
 | other `src/`, `scripts/`, `tests/`, `.agents/`, `.github/`, `AGENTS.md`, root config files | V1 | none |
 
 A file takes the union of its matches, except that vendor AI adapters override `src/ai/`.
