@@ -5,7 +5,7 @@ description: Use when running Verification Matrix demo checks (V2, V3, V4, V7), 
 
 # Demo verification and Playwright journeys (V2, V3, V4, V7)
 
-Use `npm run verify:demo` to run isolated offline Playwright checks against `demo/`. Commit before running so `manifest.json` records `dirty: false` and can back a `PASS`.
+Use `npm run verify:demo` to run isolated offline Playwright checks against `demo/`. Each run builds `@pelen/kit`, runs the demo typecheck required by V2, and builds `demo/` automatically. Commit before running so `manifest.json` records `dirty: false` and can back a `PASS`.
 
 ## Setup
 
@@ -27,11 +27,14 @@ npm run verify:demo -- --surface tasks,chat              # V2 journeys (light an
 npm run verify:demo -- --surface chat --shots --before   # V3 shots (1280 and 390 px, light and dark)
 npm run verify:demo -- --surface tasks --shots=tasks,chat,insights,eval,settings,system --before
 npm run verify:demo -- --surface tasks --record          # V4 video and keyframe sheets
+npm run verify:demo -- --surface <s> --adhoc <spec> --record
 npm run verify:demo -- --adhoc demo/.verify/adhoc/pin.e2e.ts
-npm run verify:demo -- --serve --scenario empty          # isolated server (default, empty, stress)
+npm run verify:demo -- --serve --scenario empty          # isolated offline server (default, empty, stress)
 ```
 
 `--scenario` applies to `--serve`, `--adhoc`, and `--shots`; permanent journeys always use `default`. Each run writes `demo/.verify/runs/<id>/report.html` and `manifest.json`, and prints suggested lines for `demo/.verify/pr.md`. Base screenshots cache under `demo/.verify/base/<sha>/`.
+
+For interactive offline exploration, use `npm run verify:demo -- --serve`, never `npm run demo` (which goes live when a provider key is set in the shell or `demo/.env`, or when an OpenCode login file exists). Because `--serve` runs until stopped, holds the checkout lock (other `verify:demo` runs exit `3`), and makes `verify:check` fail V9, start it in the background and stop it with the `kill <pid>` command it prints.
 
 ## Ad-hoc specs and demo coverage
 
@@ -39,8 +42,6 @@ Put feature-specific specs under `demo/.verify/adhoc/<feature>.e2e.ts` (plain ch
 
 ```ts
 import { expect, injectFailure, sendChat, test } from "../../../tests/e2e/fixture.js";
-
-test.use({ scenario: "default" });
 
 test("verifies the new feature", async ({ page, open, restart, checkA11y }) => {
   await open("tasks");
@@ -50,13 +51,13 @@ test("verifies the new feature", async ({ page, open, restart, checkA11y }) => {
 });
 ```
 
-Move the steps into `tests/e2e/<surface>.e2e.ts` when a surface's core journey changes. If a kit component is not mounted in `demo/`, mount it in `demo/` first; otherwise V2 and V3 are `BLOCKED`.
+Do not add `test.use({ scenario: "default" })` to an ad-hoc spec; it silently overrides `--scenario` passed to `verify:demo`. Move the steps into `tests/e2e/<surface>.e2e.ts` when a surface's core journey changes. If a kit component is not mounted in `demo/`, mount it in `demo/` first; otherwise V2 and V3 are `BLOCKED`.
 
 ## Selectors, persistence, and failure injection
 
 - **Selectors:** Use ARIA roles and accessible names (`getByRole`, `getByLabel`). Fix a missing accessible name in the component; never add a test ID or a fixed wait.
 - **Persistence:** Always verify persistence with `await restart("<surface>")` (navigates to `about:blank`, runs `demo.restart()` on the same SQLite database, and reopens the surface), not only `page.reload()`. In-memory state survives a reload.
-- **Failure injection:** Call `guard.expectFailure(pattern)` (an exact pathname such as `"/api/chat"` or a Playwright URL glob such as `"**/api/chat"`) before `await injectFailure(page, urlGlob, kind)`, where `kind` is `"http-500"`, `"network"`, or `"truncated-stream"`. Clear the route with `await page.unroute(urlGlob)`.
+- **Failure injection:** Call `guard.expectFailure(pathname)` with an exact pathname such as `"/api/chat"` (no globs) before `await injectFailure(page, urlGlob, kind)`, where `kind` is `"http-500"`, `"network"`, or `"truncated-stream"`. Clear the route with `await page.unroute(urlGlob)`.
 
 ## Visual rubric (V3)
 
@@ -72,6 +73,8 @@ Open every before and after image in `demo/.verify/runs/<id>/shots/` (or through
 Write one sentence per image in `demo/.verify/pr.md`. Never mark V3 `PASS` without viewing the images.
 
 ## Motion rubric (V4)
+
+The recording must contain the changed motion, which the permanent journey often does not exercise. Combine the journey with an ad-hoc motion spec using `npm run verify:demo -- --surface <s> --adhoc <spec> --record`, and make the ad-hoc spec wait until the animation has ended before it reloads or finishes.
 
 Open the extracted keyframe sheets (`recordings/<name>/sheet-*.png`) in reading order for both normal (`record` / `record-adhoc`) and reduced-motion (`record-reduced-motion` / `record-reduced-motion-adhoc`) runs. Check start, middle, and end states, layout jumps, mid-flight interruption, and that reduced motion removes or shortens animation.
 

@@ -9,15 +9,16 @@ Follow the generated Verification Matrix in `AGENTS.md`. Changed paths select th
 
 ## Verification loop
 
-1. Run `npm run verify:plan` before editing (`--base <ref>`, `--json`, `--markdown`, `--surfaces`).
-2. Build the change test-first, then commit before collecting evidence. Runs on a dirty tree record `dirty: true` and cannot back a `PASS`, and `npm run verify:check` rejects uncommitted or untracked files.
-3. Run every selected row. Use `pelen-demo-e2e` for V2, V3, V4, and V7, and `pelen-demo-data` for V5.
-4. Create the evidence directory and generate the PR table template:
+1. In a fresh worktree, install dependencies once with `npm ci`.
+2. Run `npm run verify:plan` before editing (`--base <ref>`, `--json`, `--markdown`, `--surfaces`). Before any edit, base equals `HEAD`, so it selects only `V0`; this first run shows the format, and the plan after committing is the binding one.
+3. Build the change test-first, commit, and rerun `npm run verify:plan`. Runs on a dirty tree record `dirty: true` and cannot back a `PASS`, and `npm run verify:check` rejects uncommitted or untracked files.
+4. Run every selected row. Use `pelen-demo-e2e` for V2, V3, V4, and V7, and `pelen-demo-data` for V5.
+5. Create the evidence directory and generate the PR table template:
    ```sh
    mkdir -p demo/.verify
    npm --silent run verify:plan -- --markdown > demo/.verify/pr.md
    ```
-5. Fill in every row (`V0` to `V9`) under `## Verification Evidence`, then run `npm run verify:check` (add `--base <ref>` or `--file <path>` when needed). Fix every reported error and repeat until it passes.
+6. Fill in every row (`V0` to `V9`) under `## Verification Evidence`, then run `npm run verify:check` (add `--base <ref>` or `--file <path>` when needed). Fix every reported error and repeat until it passes.
 
 ## Effect questions
 
@@ -41,10 +42,10 @@ Every `PASS` and `WAIVED` row needs a real commit SHA (7 to 64 hex characters, n
 
 ## Row commands
 
-- **V0:** Run `npm run guard`, `npm run lint`, and `npm run build && npm run docs:check`. Fill in `## Verification Evidence`. Write `CI pending` until CI runs, and merge only when CI is green.
+- **V0:** Run `npm run guard`, `npm run lint`, and `npm run build && npm run docs:check`. Fill in `## Verification Evidence`. Until CI runs, record a row like `V0 | PASS | <sha> | guard, lint, build and docs:check passed; CI pending`, and merge only when CI is green.
 - **V1:** Write a failing root test first, make it pass, then run `npm run typecheck` and `npm run test`. Run `npm run docs:coverage` when public exports change.
 - **V6:** Run `npx vitest run tests/site tests/skills`, `npm run site:build`, and `npm run guard:bundle -- --bundle site/dist`, then view the changed pages.
-- **V8:** Run `npm run verify:package`, plus `node scripts/smoke-scaffold.mjs` when `src/cli/` or `templates/` changed.
+- **V8:** Run `npm run verify:package`. When `src/cli/` or `templates/` changed, also run `npm pack` and `node scripts/smoke-scaffold.mjs --runtime node --tarball "pelen-kit-*.tgz"`, then delete the tarball afterwards and never commit it.
 
 ## Unclassified paths
 
@@ -56,7 +57,7 @@ After new commits, rerun only the rows and surfaces `npm run verify:check` repor
 
 ## Cleanup (V9)
 
-Stop every server, browser, or worktree you started by its exact PID. Never use `pkill` or `killall`. `npm run verify:check` inspects `demo/.verify/state/servers/` and `demo/.verify/state/worktrees/` and fails if owned leftovers remain.
+Stop every server, browser, or worktree you started by its exact PID, and remove worktrees you created with `git worktree remove`. Never use `pkill` or `killall`. A PID named by the checkout lock message or a V9 error can belong to another agent in a shared checkout; leave any process you did not start alone and wait. `npm run verify:check` inspects `demo/.verify/state/servers/` and `demo/.verify/state/worktrees/` and fails if harness leftovers remain. It sees only what the harness started, not `npm run demo` or your own `git worktree add`.
 
 ## Stacked branches
 

@@ -71,7 +71,7 @@ Generated from `scripts/lib/verification-matrix.mjs`; `npm run verify:plan` prin
 | V5 | Demo schema, stores, seeds, or a kit store seam | `npx vitest run --project integration`: round trip, reopen, upgrade of an existing database | `pelen-demo-data` |
 | V6 | `site/`, public `skills/` | `npx vitest run tests/site tests/skills`, `npm run site:build`, `npm run guard:bundle -- --bundle site/dist`; view changed pages | `pelen-verify` |
 | V7 | **Explicit request only**: live provider, release, deploy | `verify:demo -- --live <provider>`, or the release/deploy runbook | `pelen-demo-e2e`, `pelen-release`, `pelen-site-deploy` |
-| V8 | Package shape: exports, Entry Points, dependencies, build, CLI, `templates/` | `npm run verify:package`; `node scripts/smoke-scaffold.mjs` for CLI/templates | `pelen-verify` |
+| V8 | Package shape: exports, Entry Points, dependencies, build, CLI, `templates/` | `npm run verify:package`; CLI/templates: `npm pack`, `node scripts/smoke-scaffold.mjs --runtime node --tarball "pelen-kit-*.tgz"`, delete tarball | `pelen-verify` |
 | V9 | You started a server, browser or worktree | Stop only what you own; `verify:check` confirms | `pelen-verify` |
 
 - Report every row as `PASS`, `FAIL`, `BLOCKED`, `WAIVED` or `N/A`. `PASS` needs evidence from this change that you inspected. Missing tools or no image support means `BLOCKED`.
@@ -112,7 +112,7 @@ Hard rules:
 - `npm run test:runtimes` — Build, then run the `@pelen/kit/testing` conformance cases under `bun test` and `deno test --no-check --no-prompt` (zero Deno permissions: the kit must stay hermetic; needs Bun and Deno 2 locally; CI job `testing-runtimes`)
 - `npm run site:build` — Build the Cloudflare Pages docs site for `pelen.dev` (including `llms.txt`, `llms-full.txt`, and skill downloads)
 - `npm run site:deploy` — Build and deploy `site/dist` to Cloudflare Pages via Wrangler CLI. Defaults to a preview of the current branch (`--branch`, `--dry-run`, `--skip-build`; never `main` implicitly); `--production` requires a clean `main` matching `origin/main` (`--force` bypasses with a warning)
-- `npm run demo` — Run the Pelenloth Live Verification Baseline (`demo/` with its own `demo/package.json`, defaulting to Offline Mode)
+- `npm run demo` — Run the Pelenloth Live Verification Baseline (`demo/` with its own `demo/package.json`); offline only without a provider key in the shell or `demo/.env` and without an OpenCode login file (use `npm run verify:demo -- --serve` for guaranteed Offline Mode)
 - `npm run docs:check`: Docs↔code sync gates (snippets, model IDs, Entry Points, numeric claims, exported-API docs, rule-6 coverage, generated artifacts); run `npm run build` first. `--live` also compares pelen.dev, `--prune-baseline` shrinks the Docs Baseline (ADR 0016)
 - `npm run verify:plan`: Print the Verification Plan for this branch (`--base <ref>`, `--json`, `--markdown`, `--surfaces`)
 - `npm run verify:demo`: Build the candidate and run isolated demo Playwright checks (`--surface`, `--shots[=<csv>]`, `--before`, `--record`, `--adhoc`, `--scenario`, `--serve`, `--live`)

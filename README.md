@@ -371,7 +371,7 @@ Run **Pelenloth** (`demo/`, private and unpublished, with its own `demo/package.
 npm run demo
 ```
 
-Without API keys, Pelenloth runs in deterministic **Offline Mode** so tasks, streaming chat + tools, custom cards, AI settings, and Eval Lab work out of the box. Supply any combination of server-side keys in your shell or `demo/.env` (`cp demo/.env.example demo/.env`) to switch to Live Mode:
+Without API keys in the shell or `demo/.env` and without an OpenCode login file (`~/.local/share/opencode/auth.json`), `npm run demo` runs in deterministic **Offline Mode** so tasks, streaming chat + tools, custom cards, AI settings, and Eval Lab work out of the box. For guaranteed offline exploration during verification, use `npm run verify:demo -- --serve`. Supply any combination of server-side keys in your shell or `demo/.env` (`cp demo/.env.example demo/.env`) to switch `npm run demo` to Live Mode:
 
 - `OPENCODE_API_KEY` — OpenCode Go (`OPENCODE_GO_API_KEY` alias also supported)
 - `OPENAI_API_KEY` — OpenAI
@@ -401,9 +401,9 @@ npm run test:runtimes  # Run Testing Kit conformance tests under Bun and Deno
 npm run site:build     # Build the Cloudflare Pages docs site for pelen.dev (including llms.txt, llms-full.txt, skills)
 npm run site:deploy    # Build and deploy site/dist to Cloudflare Pages via Wrangler CLI: preview of the current branch by default
                        # (--branch, --dry-run, --skip-build); --production only from a clean main matching origin/main (--force overrides)
-npm run demo           # Run the Pelenloth Live Verification Baseline (demo/ with its own demo/package.json)
+npm run demo           # Run the Pelenloth Live Verification Baseline (offline only without provider keys or OpenCode login)
 npm run verify:plan    # Plan required Verification Matrix rows and Demo Surfaces for this change
-npm run verify:demo    # Run isolated offline Playwright checks against demo/ (--surface, --shots, --before, --record)
+npm run verify:demo    # Run isolated offline demo checks or --serve (--surface, --shots, --before, --record, --serve)
 npm run verify:check   # Validate demo/.verify/pr.md evidence, run manifests, leftovers, and secret scans
 npm run docs:check     # Check README, site pages and skills against the built package (run npm run build first)
 ```

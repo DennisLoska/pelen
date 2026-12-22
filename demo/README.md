@@ -13,13 +13,13 @@ Pelenloth (`demo/`) is a private, unpublished, zero-test full-stack SolidJS + Ho
 
 ## Quick start
 
-From the repository root, install dependencies with `npm ci`, then boot the dev server (zero API keys required):
+From the repository root, install dependencies with `npm ci`, then boot the dev server:
 
 ```sh
 npm run demo
 ```
 
-This builds `@pelen/kit`, installs `demo/` dependencies, and starts Vite + Hono dev mode on `http://127.0.0.1:5173`.
+This builds `@pelen/kit`, installs `demo/` dependencies, and starts Vite + Hono dev mode on `http://127.0.0.1:5173`. It runs in Offline Mode only when no provider key is set in the shell or `demo/.env` and no OpenCode login file exists. For guaranteed offline exploration (including agent verification), run `npm run verify:demo -- --serve` instead.
 
 To run the standalone production server against the built browser bundle:
 
@@ -33,7 +33,7 @@ The production server serves `/api/*` and `demo/dist` on `http://127.0.0.1:4173`
 
 ## Offline Mode vs Live Mode
 
-- **Offline Mode (default)**: Zero credentials are required. When no live provider credentials are configured, Pelenloth routes through its deterministic `pelenloth-local` provider so tasks, Magic Capture, triage, breakdown, streaming SSE chat + tools, custom cards, AI Settings, and Eval Lab all work out of the box.
+- **Offline Mode**: Zero credentials are required. When no provider key is set in the shell or `demo/.env` and no OpenCode login file (`OPENCODE_AUTH_FILE` or `~/.local/share/opencode/auth.json`) exists, Pelenloth routes through its deterministic `pelenloth-local` provider so tasks, Magic Capture, triage, breakdown, streaming SSE chat + tools, custom cards, AI Settings, and Eval Lab all work out of the box. Use `npm run verify:demo -- --serve` to guarantee Offline Mode even when keys or an OpenCode login file exist on the machine.
 - **Live Mode**: Export provider keys in your shell environment, or copy the key-less template into a local gitignored `demo/.env`:
 
 ```sh
@@ -57,7 +57,7 @@ Node loads `demo/.env` at startup via `--env-file-if-exists=.env` (and Vite mirr
 
 ## Live Verification checklist
 
-Before starting a change, run `npm run verify:plan` to see the required rows and Demo Surfaces. Run the selected checks against isolated offline servers with `npm run verify:demo -- --surface <surfaces>` (adding `--shots --before` or `--record` when selected), or explore interactively with `npm run demo`. Before review, record every row under `## Verification Evidence` in `demo/.verify/pr.md` and make `npm run verify:check` pass.
+Before starting a change, run `npm run verify:plan` to see the required rows and Demo Surfaces. Run the selected checks against isolated offline servers with `npm run verify:demo -- --surface <surfaces>` (adding `--shots --before` or `--record` when selected), or explore interactively offline with `npm run verify:demo -- --serve`. Do not use `npm run demo` for verification, because it goes live when a provider key or OpenCode login file is present. Before review, record every row under `## Verification Evidence` in `demo/.verify/pr.md` and make `npm run verify:check` pass.
 
 ### What to look at
 

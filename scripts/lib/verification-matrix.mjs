@@ -83,7 +83,7 @@ export const ROWS = Object.freeze([
     trigger:
       "Package shape: exports, Entry Points, dependencies, build, CLI, `templates/`",
     verification:
-      "`npm run verify:package`; `node scripts/smoke-scaffold.mjs` for CLI/templates",
+      "`npm run verify:package`; CLI/templates: `npm pack`, `node scripts/smoke-scaffold.mjs --runtime node --tarball \"pelen-kit-*.tgz\"`, delete tarball",
     skills: Object.freeze(["pelen-verify"]),
     skipReason: "package shape unchanged",
   }),

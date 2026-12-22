@@ -997,7 +997,7 @@ _Considered_: Reference demo, dogfood app, playground.
 
 ### Live Verification
 
-The required pre-review developer and agent workflow selected by the Verification Matrix, run against the Live Verification Baseline with `npm run verify:demo` or by hand with `npm run demo` and recorded in the PR's `## Verification Evidence` section.
+The required pre-review developer and agent workflow selected by the Verification Matrix, run against the Live Verification Baseline with `npm run verify:demo` (or interactively offline with `npm run verify:demo -- --serve`) and recorded in the PR's `## Verification Evidence` section.
 
 _Considered_: Manual QA, smoke verification, visual regression pass.
 

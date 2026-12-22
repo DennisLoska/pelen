@@ -33,7 +33,7 @@ Files under `tests/integration/fixtures/database-v<n>.ts` (starting with `databa
 
 ## Adding a Seed Scenario
 
-1. Add the scenario name to `SCENARIOS` in `scripts/lib/demo-server.mjs` and handle its setup in `startDemoServer`.
+1. Add the scenario name to `SCENARIOS` in `scripts/lib/demo-server.mjs`, add it to the `Scenario` union in `scripts/lib/demo-server.d.mts`, and handle its setup in `startDemoServer`.
 2. Create scenario data through the demo's public API (as `stress` does via `POST /api/trpc/todos.create`), not raw SQL, so the scenario survives schema changes.
 3. Add a test in `tests/integration/demo-server.test.ts`.
 4. Update the `Seed Scenario` entry in `GLOSSARY.md`.
