@@ -61,6 +61,12 @@ export declare function groupState(record: Pick<GroupRecord, "pid" | "start">): 
 export declare function resolveBase(repoRoot: string, ref?: string): string;
 /** Plan for `from`..`to`; without `to`, the working tree including staged, unstaged and untracked files. */
 export declare function planRange(options: { repoRoot: string; from: string; to?: string }): Plan;
+/** Fixed beginnings of the angle-bracket placeholders emitted by `verify:plan -- --markdown` and `verify:demo`. */
+export declare const PLACEHOLDER_PHRASES: Readonly<{
+  readonly fillIn: string;
+  readonly runJourneys: string;
+  readonly whatYouSaw: string;
+}>;
 export declare function renderPrSection(plan: Plan, head: string): string;
 export declare function parsePrSection(text: string): { rows: Map<RowId, EvidenceRow>; errors: string[] };
 export declare function readManifests(repoRoot: string): { dir: string; manifest: RunManifest }[];

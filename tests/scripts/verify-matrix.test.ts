@@ -439,9 +439,16 @@ describe("evidence checker", () => {
     ["tasks before and after; TODO look at mobile", "TODO"],
     ["tasks before and after; TBD", "TBD"],
     ["**<what you saw>** in the images", "<...>"],
+    ["**<What you saw>** in the images", "<...>"],
+    ["**<WHAT YOU SAW>** in the images", "<...>"],
+    ["<Fill in: every pull request>", "<...>"],
     ["tasks before and after, light and dark, 1280 and 390 px; run 20261222-101500-ab12; <what you saw>", "<...>"],
     [
       "<run the planned journeys with --surface: ad-hoc specs do not replace them>; demo/.verify/adhoc/pin.e2e.ts in light and dark; run 20261222-101500-ab12",
+      "<...>",
+    ],
+    [
+      "<Run the planned journeys with --surface: ad-hoc specs do not replace them>; demo/.verify/adhoc/pin.e2e.ts in light and dark; run 20261222-101500-ab12",
       "<...>",
     ],
     ["1 recordings with keyframes, normal and reduced motion; run 20261222-101500-ab12; <what you saw>", "<...>"],
@@ -450,9 +457,32 @@ describe("evidence checker", () => {
     expect(errors).toBe(`V3: PASS contains the placeholder "${name}"; replace it with evidence or a reason`);
   });
 
+  it("rejects every TODO line from renderPrSection when only its status is changed to PASS, regardless of case", () => {
+    const head = commit({ "demo/src/views/TasksView.tsx": "changed\n" });
+    manifest({ head });
+    const plan = planRange({ repoRoot: root, from: resolveBase(root), to: "HEAD" });
+    const rendered = renderPrSection(plan, head);
+    const asPass = rendered.replace(/\|\s*TODO\s*\|/g, "| PASS |");
+    write(prFile, `${asPass}\n`);
+    expect(checkErrors()).toEqual([
+      'V0: PASS contains the placeholder "<...>"; replace it with evidence or a reason',
+      'V2: PASS contains the placeholder "<...>"; replace it with evidence or a reason',
+      'V3: PASS contains the placeholder "<...>"; replace it with evidence or a reason',
+      'V9: PASS contains the placeholder "<...>"; replace it with evidence or a reason',
+    ]);
+    const recased = asPass.replace(/<fill in:/g, "<Fill In:");
+    write(prFile, `${recased}\n`);
+    expect(checkErrors()).toEqual([
+      'V0: PASS contains the placeholder "<...>"; replace it with evidence or a reason',
+      'V2: PASS contains the placeholder "<...>"; replace it with evidence or a reason',
+      'V3: PASS contains the placeholder "<...>"; replace it with evidence or a reason',
+      'V9: PASS contains the placeholder "<...>"; replace it with evidence or a reason',
+    ]);
+  });
+
   // Bun has no `node:sqlite`, which `verify-demo.mjs` loads via `demo-server.mjs`.
   it.skipIf(process.versions.bun !== undefined)(
-    "rejects every TODO line from suggestedRows when only its status is changed to PASS",
+    "rejects every TODO line from suggestedRows when only its status is changed to PASS, regardless of case",
     async () => {
       const { suggestedRows } = await import("../../scripts/verify-demo.mjs");
       const head = commit({ "demo/src/views/TasksView.tsx": '<i class="animate-pulse" />\n' });
@@ -485,12 +515,21 @@ describe("evidence checker", () => {
         ...asPass(suggestedRows(adhocOnly)),
       };
       expect(Object.keys(suggested).sort()).toEqual(["V2", "V3", "V4"]);
-      pr(prRows(head, suggested));
-      expect(checkErrors()).toEqual([
+      const expectedErrors = [
         'V2: PASS contains the placeholder "<...>"; replace it with evidence or a reason',
         'V3: PASS contains the placeholder "<...>"; replace it with evidence or a reason',
         'V4: PASS contains the placeholder "<...>"; replace it with evidence or a reason',
-      ]);
+      ];
+      pr(prRows(head, suggested));
+      expect(checkErrors()).toEqual(expectedErrors);
+      const recased = Object.fromEntries(
+        Object.entries(suggested).map(([id, value]) => [
+          id,
+          value.replace(/<([a-z])([^<>]*)>/g, (_, first: string, rest: string) => `<${first.toUpperCase()}${rest}>`),
+        ]),
+      );
+      pr(prRows(head, recased));
+      expect(checkErrors()).toEqual(expectedErrors);
     },
   );
 
@@ -506,6 +545,9 @@ describe("evidence checker", () => {
     "Todos journey passed",
     "todo list looks right",
     "TODOS are listed in order",
+    "lowercase tbd is not a placeholder",
+    "checked <button disabled> state in light and dark",
+    "verified <dialog open> focus trap in light and dark",
     "<Button> renders cleanly in light and dark",
     "<ChatSidebar> opens and resizes cleanly",
     "<main> has no horizontal overflow at 390 px",
@@ -1003,6 +1045,21 @@ describe("command line", () => {
       stdout: { write: (text: string) => (stdout += text) },
     });
     expect({ code, stdout }).toEqual({ code: 0, stdout: "journeys=chat\nshots=\n" });
+  });
+
+  it.each([
+    [["--help"]],
+    [["-h"]],
+    [["plan", "--help"]],
+    [["plan", "-h"]],
+    [["check", "--help"]],
+    [["check", "-h"]],
+    [["write", "--help"]],
+    [["write", "-h"]],
+  ])("prints usage and exits 0 for %j", (argv) => {
+    const { code, stdout, stderr } = run(...argv);
+    expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
+    expect(stdout).toMatch(/^Usage: node scripts\/verify-matrix\.mjs/);
   });
 
   it.each([

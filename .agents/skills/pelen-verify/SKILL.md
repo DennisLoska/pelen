@@ -32,7 +32,7 @@ Ask these after `npm run verify:plan` and add any matching row:
 
 ## Statuses and rules
 
-Every `PASS` and `WAIVED` row needs a real commit SHA (7 to 64 hex characters, never `HEAD`) and at least 10 characters of evidence or reason (not counting Markdown formatting, and containing no capitalized `TODO`/`TBD` or multi-word lowercase angle-bracket placeholder such as `<what you saw>`).
+Every `PASS` and `WAIVED` row needs a real commit SHA (7 to 64 hex characters, never `HEAD`) and at least 10 characters of evidence or reason (not counting Markdown formatting, and containing no capitalized `TODO`/`TBD` or generated placeholder phrase such as `<fill in: ...>`, `<what you saw>`, or `<run the planned journeys with --surface: ...>`, matched case-insensitively).
 
 - `PASS`: You ran the check on this change and inspected the output. Example: `V1 | PASS | 1234567890ab | npm run typecheck and npm run test passed`.
 - `FAIL`: The check failed; blocks review until fixed. Example: `V2 | FAIL | 1234567890ab | tasks journey failed after reload`.

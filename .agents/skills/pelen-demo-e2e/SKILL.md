@@ -34,7 +34,7 @@ npm run verify:demo -- --serve --scenario empty          # isolated offline serv
 
 `--scenario` applies to `--serve`, `--adhoc`, and `--shots`; permanent journeys always use `default`. Each run writes `demo/.verify/runs/<id>/report.html` and `manifest.json`, and prints suggested lines for `demo/.verify/pr.md`. Base screenshots cache under `demo/.verify/base/<sha>/`.
 
-For interactive offline exploration, use `npm run verify:demo -- --serve`, never `npm run demo` (which goes live when a provider key is set in the shell or `demo/.env`, or when an OpenCode login file exists). Because `--serve` runs until stopped, holds the checkout lock (other `verify:demo` runs exit `3`), and makes `verify:check` fail V9, start it in the background and stop it with the `kill <pid>` command it prints.
+For interactive offline exploration, use `npm run verify:demo -- --serve`, never `npm run demo` (which goes live when a provider key or `LMSTUDIO_BASE_URL` is set in the shell or `demo/.env`, or when an OpenCode login file at `OPENCODE_AUTH_FILE` or `~/.local/share/opencode/auth.json` provides credentials). Because `--serve` runs until stopped, holds the checkout lock (other `verify:demo` runs exit `3`), and makes `verify:check` fail V9, start it in the background and stop it with the `kill <pid>` command it prints.
 
 ## Ad-hoc specs and demo coverage
 

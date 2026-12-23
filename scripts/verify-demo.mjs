@@ -19,7 +19,9 @@ import { fileURLToPath } from "node:url";
 import {
   LIVE_PROVIDERS, SCENARIOS, buildToolEnv, commandLineOf, reapServers, startDemoServer, stateDir,
 } from "./lib/demo-server.mjs";
-import { groupState, processStart, readGroupRecords, resolveBase } from "./lib/verification-evidence.mjs";
+import {
+  PLACEHOLDER_PHRASES, groupState, processStart, readGroupRecords, resolveBase,
+} from "./lib/verification-evidence.mjs";
 import { SURFACES } from "./lib/verification-matrix.mjs";
 
 /** @typedef {import("./verify-demo.d.mts").DemoOptions} DemoOptions */
@@ -377,9 +379,9 @@ export function suggestedRows(manifest) {
   const describe = {
     V2: () => manifest.journeys.length > 0
       ? ["PASS", `${specs} in light and dark; run ${id}`]
-      : ["TODO", `<run the planned journeys with --surface: ad-hoc specs do not replace them>; ${manifest.adhoc.join(", ")} in light and dark; run ${id}`],
-    V3: () => ["TODO", `${shots.surfaces.join(", ")} before and after, light and dark, 1280 and 390 px; run ${id}; <what you saw>`],
-    V4: () => ["TODO", `${recordings.length} recordings with keyframes, normal and reduced motion; run ${id}; <what you saw>`],
+      : ["TODO", `<${PLACEHOLDER_PHRASES.runJourneys}>; ${manifest.adhoc.join(", ")} in light and dark; run ${id}`],
+    V3: () => ["TODO", `${shots.surfaces.join(", ")} before and after, light and dark, 1280 and 390 px; run ${id}; <${PLACEHOLDER_PHRASES.whatYouSaw}>`],
+    V4: () => ["TODO", `${recordings.length} recordings with keyframes, normal and reduced motion; run ${id}; <${PLACEHOLDER_PHRASES.whatYouSaw}>`],
     V7: () => ["PASS", `live ${live.provider}, ${live.model}, ${live.requests} request(s); run ${id}`],
   };
   return manifest.rows.map((row) => {

@@ -12,7 +12,8 @@ import { MATRIX_END, MATRIX_START, renderMatrixSection } from "./lib/verificatio
 const USAGE = `Usage: node scripts/verify-matrix.mjs <command>
   plan [--base <ref>] [--json | --markdown | --surfaces]
   check [--base <ref>] [--file <path>]
-  write [--check]`;
+  write [--check]
+  --help, -h`;
 
 const PR_FILE = "demo/.verify/pr.md";
 const CREATE_PR_FILE = `mkdir -p demo/.verify && npm --silent run verify:plan -- --markdown > ${PR_FILE}`;
@@ -142,6 +143,10 @@ function parseCommand([name, ...args]) {
 export function main(argv, { cwd = process.cwd(), stdout = process.stdout, stderr = process.stderr } = {}) {
   const out = (text) => stdout.write(`${text}\n`);
   const err = (text) => stderr.write(`${text}\n`);
+  if (argv.includes("--help") || argv.includes("-h")) {
+    out(USAGE);
+    return 0;
+  }
   try {
     const { run, values } = parseCommand(argv);
     const repoRoot = gitLine(cwd, "rev-parse", "--show-toplevel");
