@@ -48,7 +48,7 @@ test("asks the copilot in the sidebar", async ({ page, open, checkA11y }) => {
   await expect(launcher).toBeFocused();
 });
 
-test("syncs tasks and works over tRPC", async ({ page, open }) => {
+test("syncs tasks and works over tRPC", async ({ page, open, checkA11y }) => {
   const runs = page.waitForResponse((response) => response.url().includes("/api/trpc/") && response.url().includes("eval.") && response.ok());
   await open("eval");
 
@@ -74,4 +74,5 @@ test("syncs tasks and works over tRPC", async ({ page, open }) => {
   await page.getByRole("tab", { name: "Scorers" }).click();
   await page.getByRole("button", { name: /Structured response/ }).click();
   await expect(page.getByText("Live Scorer Preview")).toBeVisible();
+  await checkA11y("eval");
 });

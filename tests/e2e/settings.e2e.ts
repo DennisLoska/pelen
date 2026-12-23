@@ -24,11 +24,12 @@ test("pins a model, keeps it and resets it", async ({ page, open, restart, check
   await checkA11y("settings");
 });
 
-test("shows the prompts and the packaged skills", async ({ page, open }) => {
+test("shows the prompts and the packaged skills", async ({ page, open, checkA11y }) => {
   await open("settings");
   await page.getByRole("tab", { name: "Prompts & Guardrails" }).click();
   await expect(page.getByText("prompts/todo-assistant.md")).toBeVisible();
   await page.getByRole("tab", { name: "Pelen Skills" }).click();
   await page.getByRole("button", { name: "pelen-ui", exact: true }).click();
   await expect(page.getByRole("heading", { level: 2, name: "pelen-ui" })).toBeVisible();
+  await checkA11y("settings");
 });

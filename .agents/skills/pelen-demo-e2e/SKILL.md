@@ -80,6 +80,8 @@ The recording must contain the changed motion, which the permanent journey often
 
 Open the extracted keyframe sheets (`recordings/<name>/sheet-*.png`) in reading order for both normal (`record` / `record-adhoc`) and reduced-motion (`record-reduced-motion` / `record-reduced-motion-adhoc`) runs. Check start, middle, and end states, layout jumps, mid-flight interruption, and that reduced motion removes or shortens animation.
 
+Describe only what a frame shows, and name the sheet. Recordings run at 25 fps and can drop frames, so a short animation may jump from start to end. If the middle is missing, record again. If it is still missing, capture it in the ad-hoc spec: right after the trigger, pause the animations with `document.getAnimations()`, set `currentTime` to about 25, 50 and 75 % of the duration, and save a `page.screenshot` to `testInfo.outputPath(...)` each time. Passing motion assertions do not prove that the motion is visible.
+
 ## Live provider check (V7)
 
 Run `npm run verify:demo -- --live <provider>` (`openai`, `anthropic`, `gemini`, `opencode-go`; combines with no other flag) **only** when the current user request explicitly asks for it. A key in the shell is not consent.

@@ -55,4 +55,17 @@ export const AXE_ALLOWLIST: readonly AcceptedViolation[] = [
     within: 'nav[aria-label="Conversations"]',
     issue: issue(223),
   }),
+  ...forSurfaces(["settings"], {
+    rule: "scrollable-region-focusable",
+    target: "pre",
+    within: "pre.overflow-auto:has(> code[data-lang])",
+    issue: issue(226),
+  }),
+  // Any surface can show a toast while axe runs.
+  ...forSurfaces(ALL_SURFACES, {
+    rule: "list",
+    target: "ol",
+    within: 'div[role="region"] > ol:has(> li[role="status"][data-toast-id])',
+    issue: issue(227),
+  }),
 ];
