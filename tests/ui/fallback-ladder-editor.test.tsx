@@ -18,6 +18,7 @@ import {
   FallbackLadderEditor,
   type FallbackLadderEditorProps,
 } from "../../src/ui/ai/fallback-ladder-editor.js";
+import type { AiModelsController } from "../../src/ui/ai/create-models-controller.js";
 
 const CHECKED_AT = "2026-12-13T10:00:00.000Z";
 
@@ -693,5 +694,54 @@ describe("FallbackLadderEditor accessibility", () => {
       },
     });
     expect(await axe(container)).toHaveNoViolations();
+  });
+});
+
+describe("FallbackLadderEditor shared models", () => {
+  const shared = (): AiModelsController => ({
+    entry: (provider) => ({ result: modelsFor(provider), loading: false, refreshing: false, failed: false }),
+    ensure: vi.fn(), refresh: vi.fn(async () => {}), setEnabled: vi.fn(async () => true),
+    pending: () => false, error: () => undefined,
+  });
+  const ladderClient = (): AiLadderClient => ({
+    save: vi.fn(async () => snapshotFor(null)),
+    models: vi.fn(async (provider) => modelsFor(provider)),
+    refreshModels: vi.fn(async (provider) => modelsFor(provider)),
+  });
+  const setup = (disabled: AiModelOverride[]) => {
+    const client = ladderClient();
+    const models = shared();
+    render(() => (
+      <FallbackLadderEditor state={ladderState} providers={ladderProviders} activeOverride={null}
+        client={client} models={models} disabled={disabled} />
+    ));
+    return { client, models, user: userEvent.setup() };
+  };
+
+  it("reads and refreshes through the shared cache and hides Disabled Models", async () => {
+    const { client, models, user } = setup([{ provider: "anthropic", model: "claude-opus-5-5" }]);
+    await user.click(screen.getByRole("button", { name: "Refresh models for Anthropic" }));
+    expect(models.refresh).toHaveBeenCalledWith("anthropic");
+    await user.click(screen.getByRole("combobox", { name: /Model for Anthropic/ }));
+    expect(await screen.findByRole("option", { name: /claude-sonnet-5-5/ })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /claude-opus-5-5/ })).not.toBeInTheDocument();
+    expect(client.models).not.toHaveBeenCalled();
+    expect(client.refreshModels).not.toHaveBeenCalled();
+  });
+
+  it("adds a provider back with its first enabled model", async () => {
+    const { client, user } = setup([{ provider: "openai", model: "gpt-6.2-sol" }]);
+    await user.click(screen.getByRole("button", { name: "Remove OpenAI" }));
+    await user.click(screen.getByRole("button", { name: "Add OpenAI" }));
+    await user.click(screen.getByRole("button", { name: "Save ladder" }));
+    expect(vi.mocked(client.save).mock.calls[0]?.[0].routes).toContainEqual({ provider: "openai", model: "gpt-6-luna" });
+  });
+
+  it("explains why a provider without enabled models cannot be added", async () => {
+    const { user } = setup([{ provider: "opencode-go", model: "deepseek-v4.1-flash" }]);
+    await user.click(screen.getByRole("button", { name: "Remove OpenCode Go" }));
+    const add = screen.getByRole("button", { name: "Add OpenCode Go" });
+    expect(add).toBeDisabled();
+    expect(add).toHaveAccessibleDescription("OpenCode Go has no enabled models. Enable one in Models first.");
   });
 });

@@ -3,10 +3,12 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  createUniqueId,
   For,
   on,
   onCleanup,
   Show,
+  untrack,
   type JSX,
 } from "solid-js";
 import type {
@@ -22,7 +24,9 @@ import { Badge } from "../primitives/badge.js";
 import { Button } from "../primitives/button.js";
 import { Card, CardContent, CardHeader, CardTitle } from "../primitives/card.js";
 import { Select, type SelectOption } from "../primitives/select.js";
+import type { AiModelsController } from "./create-models-controller.js";
 import { issueMessages, sourceLabels } from "./discovery-labels.js";
+import { routeKey } from "./merge-models.js";
 import { isAiProviderModels, isAiSettingsSnapshot } from "./validate-snapshot.js";
 
 /** Props for {@link FallbackLadderEditor}. */
@@ -35,6 +39,10 @@ export interface FallbackLadderEditorProps {
   activeOverride: AiModelOverride | null;
   /** Transport for Ladder editing and model discovery. Omit for a read-only view. */
   client?: AiLadderClient;
+  /** Shared model discovery; when omitted, models load on interaction through `client`. */
+  models?: AiModelsController;
+  /** Disabled Models hidden from the model choices. */
+  disabled?: readonly AiModelOverride[];
   /** Called with the updated AI Settings Snapshot after a write succeeds. */
   onSaved?: (snapshot: AiSettingsSnapshot) => void;
   /** Called to fetch a current AI Settings Snapshot when a write conflicts. */
@@ -144,7 +152,25 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
     if (!dirty() && failure() !== "conflict") resetDraft(props.state);
   };
 
+  const isDisabled = (route: AiModelOverride) =>
+    props.disabled?.some((item) => routeKey(item) === routeKey(route)) ?? false;
+  const discoveryFor = (provider: string) => {
+    if (props.models) return props.models.entry(provider);
+    const local = discovery().get(provider);
+    return {
+      result: local?.result,
+      loading: local?.request !== undefined && !local.refreshing,
+      refreshing: local?.refreshing ?? false,
+      failed: local?.failed ?? false,
+    };
+  };
+
   const loadModels = async (provider: string, refresh = false) => {
+    if (props.models) {
+      if (refresh) void props.models.refresh(provider);
+      else props.models.ensure([provider]);
+      return;
+    }
     const client = props.client;
     const previous = discovery().get(provider);
     if (!client || (!refresh && previous) || previous?.refreshing) return;
@@ -170,6 +196,17 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
       if (isCurrent()) update({ result: previous?.result, failed: true });
     }
   };
+
+  const addBackRoute = (route: AiModelOverride): AiModelOverride | undefined => {
+    if (!isDisabled(route)) return route;
+    const option = discoveryFor(route.provider).result?.models.find((item) => !isDisabled(item));
+    return option && { provider: option.provider, model: option.model };
+  };
+  createEffect(() => {
+    for (const route of removed()) {
+      if (isDisabled(route)) untrack(() => void loadModels(route.provider));
+    }
+  });
 
   const reload = async () => {
     try {
@@ -260,17 +297,20 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                 }
                 return undefined;
               };
-              const info = () => discovery().get(provider);
-              const models = () => info()?.result?.models ?? [];
+              const info = () => discoveryFor(provider);
+              const models = () => info().result?.models ?? [];
               const selectedSource = (): AiProviderModelSource | undefined =>
                 models().find((option) => option.model === model())?.source ??
                 (model() === savedModel() ? "saved" : model() === deploymentModel() ? "catalog" : undefined);
               const options = createMemo<SelectOption[]>(() => {
-                const items = models().map((option) => ({
-                  value: option.model,
-                  label: option.label ?? option.model,
-                  icon: <Badge variant="outline">{sourceLabels[option.source]}</Badge>,
-                }));
+                const items = models()
+                  .filter((option) =>
+                    option.model === model() || option.model === savedModel() || !isDisabled(option))
+                  .map((option) => ({
+                    value: option.model,
+                    label: option.label ?? option.model,
+                    icon: <Badge variant="outline">{sourceLabels[option.source]}</Badge>,
+                  }));
                 if (items.some((item) => item.value === model())) return items;
                 return [{ value: model(), label: model(), icon: undefined }, ...items];
               });
@@ -355,7 +395,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                       </div>
                       <Button variant="outline" size="sm" class="h-9 justify-self-start"
                         aria-label={`Refresh models for ${providerName(provider)}`}
-                        loading={info()?.refreshing} disabled={saving()}
+                        loading={info().refreshing} disabled={saving()}
                         onClick={() => void loadModels(provider, true)}>Refresh models</Button>
                     </div>
                     <div class="flex flex-wrap items-center gap-2 empty:hidden">
@@ -367,13 +407,13 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                       </Show>
                     </div>
                     <div role="status" class="grid gap-1 empty:hidden">
-                      <Show when={info()?.request && !info()?.refreshing}>
+                      <Show when={info().loading}>
                         <span class="text-xs text-muted-foreground">Loading models…</span>
                       </Show>
-                      <Show when={info()?.failed}>
+                      <Show when={info().failed}>
                         <span class="text-xs text-muted-foreground">{issueMessages.unavailable}</span>
                       </Show>
-                      <For each={info()?.result?.issues}>
+                      <For each={info().result?.issues}>
                         {(issue) => <span class="text-xs text-muted-foreground">{issueMessages[issue]}</span>}
                       </For>
                     </div>
@@ -389,10 +429,27 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-sm text-muted-foreground">Add back to ladder</span>
               <For each={removed()}>
-                {(route) => (
-                  <Button variant="outline" size="sm" disabled={saving()}
-                    onClick={() => edit([...draft(), route])}>Add {providerName(route.provider)}</Button>
-                )}
+                {(route) => {
+                  const noteId = createUniqueId();
+                  const blocked = () => addBackRoute(route) === undefined;
+                  return (
+                    <>
+                      <Button variant="outline" size="sm" disabled={saving() || blocked()}
+                        aria-describedby={blocked() ? noteId : undefined}
+                        onClick={() => {
+                          const next = addBackRoute(route);
+                          if (next) edit([...draft(), next]);
+                        }}>Add {providerName(route.provider)}</Button>
+                      <Show when={blocked()}>
+                        <span id={noteId} class="text-xs text-muted-foreground">
+                          {discoveryFor(route.provider).loading
+                            ? "Loading models…"
+                            : `${providerName(route.provider)} has no enabled models. Enable one in Models first.`}
+                        </span>
+                      </Show>
+                    </>
+                  );
+                }}
               </For>
             </div>
           </Show>

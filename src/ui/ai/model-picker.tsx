@@ -12,6 +12,7 @@ import type {
   AiCapabilityTag,
   AiCatalogModel,
   AiModelOverride,
+  AiProviderModelSource,
   AiQuickPick,
   AiSettingsSnapshot,
 } from "../../chat/index.js";
@@ -21,11 +22,13 @@ import { Badge } from "../primitives/badge.js";
 import { Button } from "../primitives/button.js";
 import { Input } from "../primitives/input.js";
 import { Label } from "../primitives/label.js";
+import { sourceLabels } from "./discovery-labels.js";
+import { routeKey } from "./merge-models.js";
 
 /** Props for {@link ModelPicker}. */
 export interface ModelPickerProps {
   /** Allowed models in the server Catalog. */
-  catalog: AiCatalogModel[];
+  catalog: readonly (AiCatalogModel & { source?: AiProviderModelSource })[];
   /** Curated Quick Picks presented above the searchable Catalog. */
   quickPicks: AiQuickPick[];
   /** Currently persisted Model Override, or `null` when using Deployment Defaults. */
@@ -38,6 +41,8 @@ export interface ModelPickerProps {
   onReset: () => void | Promise<void>;
   /** Disables save/reset actions while a mutation is in flight. */
   saving?: boolean;
+  /** Shows that providers are being checked for new models. */
+  discovering?: boolean;
   /** Additional classes merged onto the root container. */
   class?: string;
 }
@@ -143,6 +148,19 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
     ),
   );
 
+  const available = createMemo(
+    () => new Set([...props.catalog.map(routeKey), ...props.quickPicks.map(routeKey)]),
+  );
+  createEffect(on(available, (now, before) => {
+    const pending = selected();
+    if (pending === null || before === undefined || isSameModel(pending, props.current)) return;
+    const key = routeKey(pending);
+    if (!before.has(key) || now.has(key)) return;
+    const current = props.current;
+    setActivePickRef(null);
+    setSelected(current ? { provider: current.provider, model: current.model } : null);
+  }));
+
   const checkedPickIndex = createMemo(() => {
     const currentSelection = selected();
     if (!currentSelection) {
@@ -213,6 +231,9 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
         (item.label?.toLowerCase().includes(needle) ?? false),
     );
   });
+
+  const byKey = createMemo(() => new Map(props.catalog.map((item) => [routeKey(item), item])));
+  const filteredKeys = createMemo(() => [...new Set(filteredCatalog().map(routeKey))]);
 
   const canSave = (): boolean => {
     const currentSelection = selected();
@@ -314,7 +335,7 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
         </div>
 
         <Show
-          when={filteredCatalog().length > 0}
+          when={filteredKeys().length > 0}
           fallback={
             <p class="rounded-md border border-dashed border-border py-6 text-center text-sm text-muted-foreground">
               No models match
@@ -322,47 +343,57 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
           }
         >
           <ul class="max-h-64 divide-y divide-border overflow-y-auto rounded-md border border-border">
-            <For each={filteredCatalog()}>
-              {(item) => {
-                const isSelected = (): boolean => isSameModel(selected(), item);
-                return (
-                  <li>
-                    <button
-                      type="button"
-                      aria-pressed={isSelected() ? "true" : "false"}
-                      onClick={() => {
-                        setActivePickRef(null);
-                        setSelected({ provider: item.provider, model: item.model });
-                      }}
-                      class={cn(
-                        "flex w-full flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-left text-sm transition-colors",
-                        "hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                        isSelected() && "bg-accent/70",
-                      )}
-                    >
-                      <div class="flex min-w-0 flex-col gap-0.5">
-                        <div class="flex flex-wrap items-center gap-2">
-                          <Show when={item.label}>
-                            {(label) => <span class="font-medium text-foreground">{label()}</span>}
-                          </Show>
-                          <span class="font-mono text-xs text-foreground">{item.model}</span>
-                        </div>
-                        <span class="font-mono text-xs text-muted-foreground">{item.provider}</span>
-                      </div>
-                      <div class="flex items-center gap-1.5">
-                        <For each={item.capabilities}>
-                          {(cap) => <Badge variant="secondary">{CAPABILITY_LABELS[cap]}</Badge>}
-                        </For>
-                        <Show when={isSelected()}>
-                          <IconCheck size={14} class="text-primary" />
-                        </Show>
-                      </div>
-                    </button>
-                  </li>
-                );
-              }}
+            <For each={filteredKeys()}>
+              {(key) => (
+                <Show when={byKey().get(key)}>
+                  {(item) => {
+                    const isSelected = (): boolean => isSameModel(selected(), item());
+                    return (
+                      <li>
+                        <button
+                          type="button"
+                          aria-pressed={isSelected() ? "true" : "false"}
+                          onClick={() => {
+                            setActivePickRef(null);
+                            setSelected({ provider: item().provider, model: item().model });
+                          }}
+                          class={cn(
+                            "flex w-full flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-left text-sm transition-colors",
+                            "hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                            isSelected() && "bg-accent/70",
+                          )}
+                        >
+                          <div class="flex min-w-0 flex-col gap-0.5">
+                            <div class="flex flex-wrap items-center gap-2">
+                              <Show when={item().label}>
+                                {(label) => <span class="font-medium text-foreground">{label()}</span>}
+                              </Show>
+                              <span class="break-all font-mono text-xs text-foreground">{item().model}</span>
+                            </div>
+                            <span class="font-mono text-xs text-muted-foreground">{item().provider}</span>
+                          </div>
+                          <div class="flex items-center gap-1.5">
+                            <Show when={item().source}>
+                              {(source) => <Badge variant="outline">{sourceLabels[source()]}</Badge>}
+                            </Show>
+                            <For each={item().capabilities}>
+                              {(cap) => <Badge variant="secondary">{CAPABILITY_LABELS[cap]}</Badge>}
+                            </For>
+                            <Show when={isSelected()}>
+                              <IconCheck size={14} class="text-primary" />
+                            </Show>
+                          </div>
+                        </button>
+                      </li>
+                    );
+                  }}
+                </Show>
+              )}
             </For>
           </ul>
+        </Show>
+        <Show when={props.discovering}>
+          <p class="text-xs text-muted-foreground">Checking providers for new models…</p>
         </Show>
       </div>
 

@@ -2,6 +2,7 @@ import type {
   AiCatalogModel,
   AiModelEnabledWrite,
   AiModelOverride,
+  AiModelSettings,
   AiProviderModels,
   AiProviderModelSource,
   AiSettingsSnapshot,
@@ -62,4 +63,23 @@ export function applyModelToggles(
       ],
     },
   };
+}
+
+/** Lists every model the Model Manager shows for a provider, including saved ones discovery no longer returns. */
+export function managedModels(
+  provider: string,
+  catalog: readonly AiCatalogModel[],
+  settings: AiModelSettings,
+  result: AiProviderModels | undefined,
+): SelectableModel[] {
+  const rows = new Map<string, SelectableModel>();
+  const add = (row: SelectableModel): void => {
+    if (row.provider === provider && !rows.has(routeKey(row))) rows.set(routeKey(row), row);
+  };
+  for (const row of result?.models ?? []) add(row);
+  for (const row of catalog) add({ ...row, source: "catalog" });
+  for (const route of [...settings.disabled, ...settings.inUse]) {
+    add({ provider: route.provider, model: route.model, capabilities: [], source: "saved" });
+  }
+  return [...rows.values()];
 }

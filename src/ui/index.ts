@@ -238,6 +238,7 @@ export {
   type AiModelsController,
   type AiProviderDiscoveryState,
 } from "./ai/create-models-controller.js";
+export { ModelManager, type ModelManagerProps } from "./ai/model-manager.js";
 export { ModelPicker, type ModelPickerProps } from "./ai/model-picker.js";
 export {
   FallbackLadderEditor,

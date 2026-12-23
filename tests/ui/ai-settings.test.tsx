@@ -2980,3 +2980,67 @@ describe("AiSettingsPanel ladder integration", () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 });
+
+describe("AI Settings live models", () => {
+  const live = { provider: "openai", model: "gpt-new" };
+  const managed: AiSettingsSnapshot = {
+    ...defaultsSnapshot, modelSettings: { editable: true, disabled: [], inUse: [] },
+  };
+  const discovered = (provider: string): AiProviderModels => ({
+    provider, issues: [], checkedAt: null,
+    models: provider === "openai" ? [{ ...live, capabilities: [], source: "live" }] : [],
+  });
+  const clientFor = (snapshot: AiSettingsSnapshot) => ({
+    get: vi.fn(async () => snapshot),
+    save: vi.fn(async () => snapshot),
+    reset: vi.fn(async () => snapshot),
+    models: {
+      list: vi.fn(async (provider: string) => discovered(provider)),
+      refresh: vi.fn(async (provider: string) => discovered(provider)),
+      setEnabled: vi.fn(async (): Promise<AiSettingsSnapshot> => ({
+        ...managed, modelSettings: { editable: true, disabled: [live], inUse: [] },
+      })),
+    },
+  });
+
+  it("offers discovered models in the picker and hides them once disabled", async () => {
+    const user = userEvent.setup();
+    const client = clientFor(managed);
+    render(() => <AiSettingsPanel client={client} />);
+    const row = await screen.findByRole("button", { name: /gpt-new/ });
+    expect(row).toHaveTextContent("Live");
+    expect(client.models.list).toHaveBeenCalledTimes(managed.providers.length);
+    await user.click(row);
+    expect(screen.getByRole("button", { name: "Save Override" })).toBeEnabled();
+
+    await user.click(screen.getByRole("switch", { name: "Enable gpt-new from OpenAI" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /gpt-new/ })).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Save Override" })).toBeDisabled();
+  });
+
+  it("does not probe models when the server omits modelSettings", async () => {
+    const client = clientFor(defaultsSnapshot);
+    render(() => <AiSettingsPanel client={client} />);
+    await screen.findByText("Active AI Model");
+    expect(client.models.list).not.toHaveBeenCalled();
+    expect(screen.queryByRole("heading", { name: "Models" })).not.toBeInTheDocument();
+  });
+
+  it("supports controlled snapshots through modelsClient and onModelsSaved", async () => {
+    const user = userEvent.setup();
+    const { models } = clientFor(managed);
+    const [snapshot, setSnapshot] = createSignal(managed);
+    render(() => <AiSettingsPanel snapshot={snapshot()} modelsClient={models} onModelsSaved={setSnapshot} />);
+    const control = await screen.findByRole("switch", { name: "Enable gpt-new from OpenAI" });
+    await user.click(control);
+    await waitFor(() => expect(snapshot().modelSettings?.disabled).toEqual([live]));
+    expect(control).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("shows a quiet status while discovery is running", () => {
+    render(() => (
+      <ModelPicker catalog={[]} quickPicks={[]} current={null} source="defaults" discovering onSave={vi.fn()} onReset={vi.fn()} />
+    ));
+    expect(screen.getByText("Checking providers for new models…")).toBeInTheDocument();
+  });
+});
