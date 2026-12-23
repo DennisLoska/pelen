@@ -531,7 +531,6 @@ function requireKnown(verdict: ModelVerdict): void {
 interface SnapshotModels {
   editable: boolean;
   disabled: readonly AiModelOverride[];
-  allows: RouterModelSettings["allows"];
 }
 
 async function readStoredLadder<Ctx>(store: AiLadderStore<Ctx>, ctx: Ctx): Promise<StoredAiLadder> {
@@ -549,6 +548,7 @@ function assembleAiSettingsSnapshot(
   opts: BuildAiSettingsSnapshotOptions = {},
   ladderSettings?: AiLadderState,
   models?: SnapshotModels,
+  allows?: RouterModelSettings["allows"],
 ): AiSettingsSnapshot {
   const saved = ladderSettings?.invalid === false ? ladderSettings.saved : null;
   const ladder = saved?.map((route) => route.provider) ?? providerOrder(status);
@@ -600,7 +600,7 @@ function assembleAiSettingsSnapshot(
   for (const route of pinned === undefined ? automaticRoutes : [pinned]) {
     const policyValidated = pinned === undefined
       ? saved !== null
-      : cleanOverride !== null && models?.allows(route) === true;
+      : cleanOverride !== null && allows?.(route) === true;
     const routeStatus = getRouteStatus(route, policyValidated);
     if (routeStatus.state === "ready") {
       effective = cloneOverride(route);
@@ -669,9 +669,8 @@ export async function buildAiSettingsSnapshot(
     override,
     opts,
     undefined,
-    modelSettings === undefined
-      ? undefined
-      : { editable: false, disabled: [], allows: (route) => modelSettings.allows(route) },
+    undefined,
+    modelSettings === undefined ? undefined : (route) => modelSettings.allows(route),
   );
 }
 
@@ -767,10 +766,13 @@ export function createAiSettingsService<Ctx = undefined>(
     const models = modelSettings === undefined ? undefined : {
       editable: disabledModelStore !== undefined,
       disabled,
-      allows: (route: AiModelOverride) => modelSettings.allows(route),
     };
+    const allows: RouterModelSettings["allows"] | undefined =
+      modelSettings === undefined ? undefined : (route) => modelSettings.allows(route);
     if (stored === undefined || settings === undefined) {
-      return assembleAiSettingsSnapshot(deployment, catalog, override, snapshotOpts, undefined, models);
+      return assembleAiSettingsSnapshot(
+        deployment, catalog, override, snapshotOpts, undefined, models, allows,
+      );
     }
 
     const saved = validSavedRoutes(settings, stored.routes);
@@ -780,7 +782,7 @@ export function createAiSettingsService<Ctx = undefined>(
       deployment: deploymentRoutes(deployment),
       saved: saved ?? stored.routes?.map(cloneOverride) ?? null,
       invalid: stored.routes !== null && saved === undefined,
-    }, models);
+    }, models, allows);
   }
 
   const service: AiSettingsService<Ctx> = {

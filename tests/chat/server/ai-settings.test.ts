@@ -672,6 +672,39 @@ describe("buildAiSettingsSnapshot", () => {
     ]);
     expect(Number.isNaN(Date.parse(snapshot.updatedAt))).toBe(false);
   });
+
+  it("omits modelSettings while preserving discovered-override readiness for real routers", async () => {
+    const noopTransport: Transport = {
+      complete: async () => { throw new Error("unused"); },
+      stream: () => { throw new Error("unused"); },
+    };
+    const router = pelen()
+      .use(custom({
+        id: "alpha",
+        defaultModel: "alpha-1",
+        models: [{ id: "alpha-1", name: "Alpha 1" }],
+        transport: noopTransport,
+      }))
+      .build();
+
+    expect(router.modelSettings).toBeDefined();
+
+    const defaultSnapshot = await buildAiSettingsSnapshot(router, null, { now: fixedNow });
+    expect("modelSettings" in defaultSnapshot).toBe(false);
+    expect(defaultSnapshot.modelSettings).toBeUndefined();
+
+    const discoveredOverride: AiModelOverride = {
+      provider: "alpha",
+      model: "live-discovered-model",
+    };
+    const overrideSnapshot = await buildAiSettingsSnapshot(router, discoveredOverride, {
+      now: fixedNow,
+    });
+    expect(overrideSnapshot.effective).toEqual(discoveredOverride);
+    expect(overrideSnapshot.effectiveStatus).toEqual({ state: "ready" });
+    expect("modelSettings" in overrideSnapshot).toBe(false);
+    expect(overrideSnapshot.modelSettings).toBeUndefined();
+  });
 });
 
 it("uses the default model and evaluates cooldowns in the route quota scope", async () => {
