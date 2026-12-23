@@ -168,7 +168,7 @@ export type ProviderModelDiscoveryIssue =
   | "timeout"
   | "unavailable";
 
-/** Options for {@link RouterLadderSettings.listProviderModels}. */
+/** Options for provider model discovery through {@link RouterModelSettings} or {@link RouterLadderSettings}. */
 export interface ProviderModelDiscoveryOptions {
   /**
    * Whether to bypass a fresh cache entry, subject to refresh throttling and backoff.
@@ -188,7 +188,7 @@ export interface DiscoveredCatalogModel extends CatalogModel {
   source: "live" | "stale" | "catalog";
 }
 
-/** Eligible Models and discovery issues for a deployment Ladder Provider. */
+/** Eligible Models and discovery issues for a registered Provider. */
 export interface ProviderModelDiscovery {
   /** Provider whose Models were requested. */
   provider: ProviderId;
@@ -214,6 +214,27 @@ export interface RouterLadderSettings {
    * @param options - Refresh and cancellation options.
    * @returns Resolves to the Models and any discovery issues.
    * @throws {@link PelenError} with code `"invalid_request"` when the Provider is outside the deployment Ladder.
+   */
+  listProviderModels(
+    provider: ProviderId,
+    options?: ProviderModelDiscoveryOptions,
+  ): Promise<ProviderModelDiscovery>;
+}
+
+/** Router operations used to select Models from any registered Provider. */
+export interface RouterModelSettings {
+  /**
+   * Checks a Route against deployment policy without performing I/O.
+   * @param route - Route to check.
+   * @returns Whether the Provider is registered and its Allowlist and protocol rules accept the Model.
+   */
+  allows(route: Route): boolean;
+  /**
+   * Discovers Eligible Models for any registered Provider.
+   * @param provider - Provider whose Models to list.
+   * @param options - Refresh and cancellation options.
+   * @returns Resolves to the Models and any discovery issues.
+   * @throws {@link PelenError} with code `"invalid_request"` when the Provider is not registered.
    */
   listProviderModels(
     provider: ProviderId,
@@ -1402,6 +1423,8 @@ export interface Router {
   listModels(options?: CatalogOptions): Promise<Catalog>;
   /** Route Ladder validation and Eligible Model discovery, when implemented by the Router. */
   readonly ladderSettings?: RouterLadderSettings;
+  /** Policy checks and Eligible Model discovery for every registered Provider, when implemented by the Router. */
+  readonly modelSettings?: RouterModelSettings;
   /** Usage query and cost-estimation facade backed by the Router's Usage Ledger and pricing table. */
   readonly usage?: RouterUsage;
   /**

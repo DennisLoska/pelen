@@ -700,6 +700,8 @@ export function instrumentRouter(router: Router, recorder: AttemptRecorder, opti
       return router.listModels(catalogOptions);
     },
     ...(usage !== undefined ? { usage } : {}),
+    ...(router.ladderSettings !== undefined ? { ladderSettings: router.ladderSettings } : {}),
+    ...(router.modelSettings !== undefined ? { modelSettings: router.modelSettings } : {}),
     status(statusOptions?: StatusOptions) {
       return router.status(statusOptions);
     },
