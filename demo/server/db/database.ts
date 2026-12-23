@@ -56,6 +56,10 @@ const schema = `
     principal TEXT PRIMARY KEY, revision TEXT NOT NULL, routes TEXT
   );
   CREATE TABLE IF NOT EXISTS ai_overrides (principal TEXT PRIMARY KEY, modelOverride TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS ai_disabled_models (
+    principal TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
+    PRIMARY KEY (principal, provider, model)
+  );
 
   CREATE TABLE IF NOT EXISTS eval_datasets (id TEXT PRIMARY KEY, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS eval_cases (

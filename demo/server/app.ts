@@ -21,6 +21,7 @@ import { renderVelocityPng } from "./artifacts/velocity-png.ts";
 import { openDatabase } from "./db/database.ts";
 import {
   createSqliteChatSessionStore,
+  createSqliteDisabledModelStore,
   createSqliteLadderStore,
   createSqliteOverrideStore,
 } from "./db/pelen-stores.ts";
@@ -66,6 +67,7 @@ export async function createApp(env: AppEnv = process.env): Promise<PelenlothApp
     const sessionStore = createSqliteChatSessionStore<undefined>(db, { redactor });
     const ladderStore = createSqliteLadderStore<undefined>(db);
     const overrideStore = createSqliteOverrideStore<undefined>(db);
+    const disabledModelStore = createSqliteDisabledModelStore<undefined>(db);
     const attachmentStore = fileAttachmentStore({
       directory: env.PELENLOTH_ATTACHMENTS_DIR?.trim() || DEFAULT_ATTACHMENTS_DIR,
     });
@@ -76,6 +78,7 @@ export async function createApp(env: AppEnv = process.env): Promise<PelenlothApp
       getOverride: overrideStore.getOverride,
       setOverride: overrideStore.setOverride,
       ladderStore,
+      disabledModelStore,
     });
     const usageService = createUsageService({ router });
     const ladderService = aiSettingsService.ladder;
@@ -142,6 +145,7 @@ export async function createApp(env: AppEnv = process.env): Promise<PelenlothApp
       chat: chatFeature({ engine: chatEngine }),
       settings: aiSettingsFeature({
         ladder: { store: ladderStore },
+        models: { store: disabledModelStore },
         getOverride: overrideStore.getOverride,
         setOverride: overrideStore.setOverride,
       }),

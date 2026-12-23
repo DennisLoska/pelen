@@ -33,3 +33,31 @@ test("shows the prompts and the packaged skills", async ({ page, open, checkA11y
   await expect(page.getByRole("heading", { level: 2, name: "pelen-ui" })).toBeVisible();
   await checkA11y("settings");
 });
+
+test("pins a live model, then disables and re-enables it", async ({ page, open, restart, checkA11y }) => {
+  const row = page.getByRole("button", { name: /pelenloth-reasoning-v1/ });
+  const control = page.getByRole("switch", { name: "Enable pelenloth-reasoning-v1 from pelenloth-local" });
+  const pinned = page.getByText("Chat is pinned to pelenloth-reasoning-v1");
+  await open("settings");
+
+  await row.click();
+  await page.getByRole("button", { name: "Save Override" }).click();
+  await expect(pinned).toBeVisible();
+  await expect(page.getByText("Active model unavailable")).toHaveCount(0);
+  await expect(control).toHaveAttribute("aria-disabled", "true");
+  await expect(control).toHaveAccessibleDescription("Used by the active model override.");
+  await checkA11y("settings");
+
+  await page.getByRole("button", { name: "Reset to Defaults", exact: true }).click();
+  await expect(pinned).toHaveCount(0);
+  await control.click();
+  await expect(page.getByText("pelenloth-reasoning-v1 disabled.")).toBeAttached();
+  await expect(row).toHaveCount(0);
+
+  await restart("settings");
+  await expect(control).toHaveAttribute("aria-checked", "false");
+  await expect(row).toHaveCount(0);
+  await control.click();
+  await expect(row).toBeVisible();
+  await checkA11y("settings");
+});

@@ -266,6 +266,18 @@ function respond({ route, request, signal }: TransportRequest): Completion {
 
 export function createLocalDemoProvider() {
   const transport: Transport = {
+    async listModels() {
+      return [
+        { id: "pelenloth-smart-v1", name: "Pelenloth Local Agent" },
+        { id: "pelenloth-fast-v1", name: "Pelenloth Local Fast" },
+        // Live-only: exercises model discovery in Offline Mode.
+        {
+          id: "pelenloth-reasoning-v1",
+          name: "Pelenloth Reasoning",
+          capabilities: { tools: true, jsonSchema: true },
+        },
+      ];
+    },
     async complete(req) {
       return respond(req);
     },
