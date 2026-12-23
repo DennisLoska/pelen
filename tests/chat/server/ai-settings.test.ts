@@ -13,6 +13,7 @@ import {
   type AiLadderService,
   type AiSettingsService,
 } from "../../../src/chat/server/ai-settings-service.js";
+import { memoryDisabledModelStore } from "../../../src/chat/server/index.js";
 
 const ready = { provider: "openai", configured: true, defaultModel: "gpt-x", cooldowns: [], health: "ready" } as const;
 const cooling = {
@@ -1248,5 +1249,19 @@ describe("AI Settings request cancellation", () => {
     expect(resolvedRes.status).toBe(499);
     expect(onError).not.toHaveBeenCalled();
     expect(getOverride).not.toHaveBeenCalled();
+  });
+});
+
+describe("Disabled Model Store configuration", () => {
+  it("rejects a store for a Router without modelSettings", () => {
+    expect(() =>
+      createAiSettingsService({ router: makeRouter(), disabledModelStore: memoryDisabledModelStore() }),
+    ).toThrow(TypeError);
+  });
+
+  it("omits the models surface for a Router without modelSettings", async () => {
+    const service = createAiSettingsService({ router: makeRouter() });
+    expect(service.models).toBeUndefined();
+    expect(await service.get(undefined)).not.toHaveProperty("modelSettings");
   });
 });

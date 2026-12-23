@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { PelenError } from "../../../src/ai/errors.js";
 import { anthropic, custom, opencodeGo, pelen } from "../../../src/ai/index.js";
 import type {
+  ProviderModelDiscoveryIssue,
   Router,
   RouterStatus,
   StatusOptions,
@@ -11,6 +12,7 @@ import type { AiModelOverride } from "../../../src/chat/protocol.js";
 import {
   AiSettingsError,
   createAiSettingsService,
+  type AiDisabledModelStore,
   type AiLadderStore,
   type StoredAiLadder,
 } from "../../../src/chat/server/index.js";
@@ -1155,5 +1157,239 @@ describe("AI Settings request cancellation", () => {
     expect(postBody.issues).toEqual(["timeout"]);
     expect(postBody.checkedAt).toBeNull();
     expect(onError).not.toHaveBeenCalled();
+  });
+});
+
+function principalDisabledStore(): AiDisabledModelStore<UserCtx> {
+  const rows = new Map<string, AiModelOverride[]>();
+  return {
+    list: ({ userId }) => rows.get(userId) ?? [],
+    setDisabled({ userId }, route, disabled) {
+      const others = (rows.get(userId) ?? []).filter(
+        (row) => row.provider !== route.provider || row.model !== route.model,
+      );
+      rows.set(userId, disabled ? [...others, route] : others);
+    },
+  };
+}
+
+function makeModelsService(
+  state: FakeLadderState,
+  opts: {
+    ladder?: boolean;
+    store?: AiDisabledModelStore<UserCtx> | null;
+    issues?: ProviderModelDiscoveryIssue[];
+  } = {},
+) {
+  const base = makeLadderRouter(state);
+  const router: Router = {
+    ...base,
+    modelSettings: {
+      allows: ({ provider, model }) =>
+        (state.allow[provider] ?? []).some((pattern) => matchesPattern(pattern, model)),
+      async listProviderModels(provider, options) {
+        const result = await base.ladderSettings!.listProviderModels(provider, options);
+        return { ...result, issues: opts.issues ?? [] };
+      },
+    },
+  };
+  const overrides = new Map<string, AiModelOverride>();
+  const store = opts.store === undefined ? principalDisabledStore() : opts.store;
+  const service = createAiSettingsService<UserCtx>({
+    router,
+    getOverride: (ctx) => overrides.get(ctx.userId) ?? null,
+    setOverride: (ctx, override) => {
+      if (override === null) overrides.delete(ctx.userId);
+      else overrides.set(ctx.userId, override);
+    },
+    ...(opts.ladder === false ? {} : { ladderStore: createTestLadderStore() }),
+    ...(store === null ? {} : { disabledModelStore: store }),
+    quickPicks: [{ id: "a", label: "A", provider: "alpha", model: "alpha-default" }],
+    now: fixedNow,
+  });
+  return { service, overrides, router };
+}
+
+const live = { provider: "alpha", model: "alpha-live" };
+
+describe("AI Settings model settings", () => {
+  it("reports editable state and in-use Routes", async () => {
+    const { service, overrides } = makeModelsService(makeState());
+    overrides.set("alice", live);
+    expect((await service.get(alice)).modelSettings).toEqual({
+      editable: true,
+      disabled: [],
+      inUse: [
+        { ...live, usedBy: "override" },
+        { provider: "alpha", model: "alpha-default", usedBy: "ladder" },
+        { provider: "beta", model: "beta-default", usedBy: "ladder" },
+      ],
+    });
+  });
+
+  it("saves a discovered override and reports it as ready, without a Ladder Store", async () => {
+    const { service } = makeModelsService(makeState(), { ladder: false, store: null });
+    const saved = await service.setOverride(alice, live);
+    expect(saved.effective).toEqual(live);
+    expect(saved.effectiveStatus).toEqual({ state: "ready" });
+    expect(saved.modelSettings?.editable).toBe(false);
+    expect(service.ladder).toBeUndefined();
+  });
+
+  it("rejects disabled, unknown, disallowed and unverified overrides", async () => {
+    const { service } = makeModelsService(makeState());
+    await service.models!.setEnabled(alice, { ...live, enabled: false });
+    await expect(service.setOverride(alice, live)).rejects.toMatchObject({ code: "model_disabled", status: 400 });
+    await expect(service.setOverride(bob, live)).resolves.toMatchObject({ override: live });
+    for (const route of [
+      { provider: "alpha", model: "alpha-missing" },
+      { provider: "alpha", model: "other" },
+      { provider: "ghost", model: "x" },
+    ]) {
+      await expect(service.setOverride(alice, route)).rejects.toMatchObject({ code: "unknown_model", status: 400 });
+    }
+
+    const flaky = makeModelsService(makeState(), { issues: ["timeout"] });
+    await expect(
+      flaky.service.setOverride(alice, { provider: "alpha", model: "alpha-missing" }),
+    ).rejects.toMatchObject({ code: "unavailable", status: 503 });
+  });
+
+  it("filters Disabled Models from the catalog, Quick Picks and Ladder options", async () => {
+    const { service } = makeModelsService(makeState());
+    await service.ladder!.save(alice, {
+      expectedRevision: "0",
+      routes: [{ provider: "beta", model: "beta-default" }],
+    });
+    const snapshot = await service.models!.setEnabled(alice, {
+      provider: "alpha", model: "alpha-default", enabled: false,
+    });
+    expect(snapshot.catalog.map((entry) => entry.model)).toEqual(["beta-default"]);
+    expect(snapshot.quickPicks).toEqual([]);
+    expect((await service.ladder!.models(alice, "alpha")).models.map((entry) => entry.model)).toEqual(["alpha-live"]);
+    expect((await service.models!.list(alice, "alpha")).models.map((entry) => entry.model)).toEqual([
+      "alpha-default", "alpha-live",
+    ]);
+    await expect(service.ladder!.save(alice, {
+      expectedRevision: "1",
+      routes: [{ provider: "alpha", model: "alpha-default" }],
+    })).rejects.toMatchObject({ code: "model_disabled" });
+
+    // Reset stays available as the recovery path.
+    const reset = await service.ladder!.save(alice, { expectedRevision: "1", routes: null });
+    expect(reset.modelSettings?.inUse).toContainEqual({
+      provider: "alpha", model: "alpha-default", usedBy: "ladder",
+    });
+  });
+
+  it("blocks disabling in-use and unknown models, and always allows re-enabling", async () => {
+    const { service } = makeModelsService(makeState());
+    await expect(
+      service.models!.setEnabled(alice, { provider: "beta", model: "beta-default", enabled: false }),
+    ).rejects.toMatchObject({ code: "model_in_use", status: 409 });
+    await expect(
+      service.models!.setEnabled(alice, { provider: "alpha", model: "alpha-missing", enabled: false }),
+    ).rejects.toMatchObject({ code: "unknown_model", status: 400 });
+    await expect(
+      service.models!.setEnabled(alice, { provider: "alpha", model: "alpha-retired", enabled: true }),
+    ).resolves.toMatchObject({ modelSettings: { disabled: [] } });
+  });
+
+  it.each([
+    { provider: "alpha", model: "alpha-live" },
+    { provider: "alpha", model: "alpha-live", enabled: "no" },
+    { provider: " alpha", model: "alpha-live", enabled: true },
+    { provider: "alpha", model: "alpha-live", enabled: true, extra: 1 },
+  ])("rejects malformed writes %j", async (input) => {
+    const { service } = makeModelsService(makeState());
+    await expect(service.models!.setEnabled(alice, input as never)).rejects.toMatchObject({ code: "invalid_request" });
+  });
+
+  it("sanitizes store failures and never writes after cancellation", async () => {
+    const setDisabled = vi.fn();
+    const failing = makeModelsService(makeState(), {
+      store: { list: () => { throw new Error("db sk-SECRET"); }, setDisabled },
+    });
+    await expect(failing.service.get(alice)).rejects.toMatchObject({
+      code: "unavailable", status: 503, message: "Model settings are temporarily unavailable.",
+    });
+
+    const { service } = makeModelsService(makeState(), { store: { list: () => [], setDisabled } });
+    const reason = new DOMException("cancelled", "AbortError");
+    await expect(
+      service.models!.setEnabled(alice, { ...live, enabled: false }, AbortSignal.abort(reason)),
+    ).rejects.toBe(reason);
+    expect(setDisabled).not.toHaveBeenCalled();
+  });
+
+  it("keeps an active override that is disabled, but not past a changed Allowlist", async () => {
+    const state = makeState({ discoveryDown: true });
+    const { service, overrides } = makeModelsService(state, {
+      store: { list: () => [live], setDisabled: vi.fn() },
+    });
+    overrides.set("alice", live);
+    await expect(service.setOverride(alice, live)).resolves.toMatchObject({ override: live, effective: live });
+    await expect(service.setOverride(bob, live)).rejects.toMatchObject({ code: "model_disabled" });
+
+    state.allow.alpha = ["alpha-default"];
+    await expect(service.setOverride(alice, live)).rejects.toMatchObject({ code: "model_disabled" });
+  });
+
+  it("keeps a saved Ladder Route that is disabled", async () => {
+    const disabled: AiModelOverride[] = [];
+    const state = makeState();
+    const { service } = makeModelsService(state, {
+      store: { list: () => disabled, setDisabled: vi.fn() },
+    });
+    await service.ladder!.save(alice, { expectedRevision: "0", routes: [live] });
+    disabled.push(live);
+
+    const saved = await service.ladder!.save(alice, {
+      expectedRevision: "1",
+      routes: [{ provider: "beta", model: "beta-default" }, live],
+    });
+    expect(saved.ladderSettings?.saved).toEqual([{ provider: "beta", model: "beta-default" }, live]);
+    expect((await service.ladder!.models(alice, "alpha")).models).toEqual([
+      { provider: "alpha", model: "alpha-default", capabilities: [], source: "live" },
+      { ...live, capabilities: [], source: "live" },
+    ]);
+
+    // Dropping the Route that made the saved Ladder invalid keeps the disabled one.
+    state.allow.beta = [];
+    expect((await service.get(alice)).ladderSettings?.invalid).toBe(true);
+    const repaired = await service.ladder!.save(alice, { expectedRevision: "2", routes: [live] });
+    expect(repaired.ladderSettings).toMatchObject({ saved: [live], invalid: false });
+  });
+
+  it("repeats a disable without contacting the provider", async () => {
+    const state = makeState();
+    const { service } = makeModelsService(state);
+    await service.models!.setEnabled(alice, { ...live, enabled: false });
+    state.discoveryDown = true;
+    const repeated = await service.models!.setEnabled(alice, { ...live, enabled: false });
+    expect(repeated.modelSettings?.disabled).toEqual([live]);
+  });
+
+  it("does not persist an override or a disable cancelled during discovery", async () => {
+    const setDisabled = vi.fn();
+    const { service, overrides, router } = makeModelsService(makeState(), {
+      store: { list: () => [], setDisabled },
+    });
+    const reason = new DOMException("cancelled", "AbortError");
+    const discover = router.modelSettings!.listProviderModels;
+    let controller = new AbortController();
+    router.modelSettings!.listProviderModels = async (provider, options) => {
+      const result = await discover(provider, options);
+      controller.abort(reason);
+      return result;
+    };
+
+    await expect(service.setOverride(alice, live, controller.signal)).rejects.toBe(reason);
+    controller = new AbortController();
+    await expect(
+      service.models!.setEnabled(alice, { ...live, enabled: false }, controller.signal),
+    ).rejects.toBe(reason);
+    expect(overrides.size).toBe(0);
+    expect(setDisabled).not.toHaveBeenCalled();
   });
 });
