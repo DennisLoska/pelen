@@ -13,7 +13,6 @@ import type {
   AiLadderClient,
   AiLadderState,
   AiModelOverride,
-  AiProviderModelDiscoveryIssue,
   AiProviderModels,
   AiProviderModelSource,
   AiProviderStatus,
@@ -23,6 +22,7 @@ import { Badge } from "../primitives/badge.js";
 import { Button } from "../primitives/button.js";
 import { Card, CardContent, CardHeader, CardTitle } from "../primitives/card.js";
 import { Select, type SelectOption } from "../primitives/select.js";
+import { issueMessages, sourceLabels } from "./discovery-labels.js";
 import { isAiProviderModels, isAiSettingsSnapshot } from "./validate-snapshot.js";
 
 /** Props for {@link FallbackLadderEditor}. */
@@ -43,23 +43,7 @@ export interface FallbackLadderEditorProps {
   class?: string;
 }
 
-const sourceLabels: Record<AiProviderModelSource, string> = {
-  live: "Live",
-  stale: "Cached",
-  catalog: "Catalog",
-  saved: "Saved",
-};
-
 const statusVariants = { ready: "success", cooldown: "warning", unconfigured: "outline" } as const;
-
-const issueMessages: Record<AiProviderModelDiscoveryIssue, string> = {
-  unconfigured: "This provider is not configured for model discovery.",
-  unsupported: "This provider does not support live model discovery.",
-  unauthorized: "Model discovery is unauthorized. Check the provider credentials.",
-  rate_limited: "The provider rate limit prevented model discovery.",
-  timeout: "Model discovery timed out.",
-  unavailable: "Model discovery is temporarily unavailable.",
-};
 
 const writeMessages = {
   conflict: "The saved ladder changed. Review the latest revision before saving again.",

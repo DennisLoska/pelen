@@ -1,14 +1,18 @@
 import { createEffect, createSignal, getOwner, onCleanup, type Accessor } from "solid-js";
 import {
   aiSettingsLadderEndpoints,
+  aiSettingsModelsEndpoint,
   chatEndpoints,
   type AiLadderClient,
   type AiModelOverride,
+  type AiModelsClient,
+  type AiProviderModels,
   type AiSettingsClient,
   type AiSettingsLadderEndpoints,
   type AiSettingsSnapshot,
 } from "../../chat/index.js";
 import { usePelenApi } from "../api/pelen-api.js";
+import { createModelsController, type AiModelsController } from "./create-models-controller.js";
 import { isAiProviderModels, isAiSettingsSnapshot } from "./validate-snapshot.js";
 
 /** Options for {@link createAiSettings}. */
@@ -21,6 +25,11 @@ export type CreateAiSettingsOptions =
        * @default undefined — derives both URLs from the AI Settings endpoint.
        */
       ladderEndpoints?: AiSettingsLadderEndpoints;
+      /**
+       * Endpoint override for model discovery and Disabled Model changes.
+       * @default undefined — derives the URL from the AI Settings endpoint.
+       */
+      modelsEndpoint?: string;
       /** Custom `fetch` implementation (defaults to `globalThis.fetch`). */
       fetch?: typeof fetch;
       /**
@@ -43,6 +52,8 @@ export type CreateAiSettingsOptions =
       fetch?: typeof fetch;
       /** Ladder endpoint overrides are unused when requests go through the client. */
       ladderEndpoints?: undefined;
+      /** Not used when requests go through the client. */
+      modelsEndpoint?: undefined;
       /** Not used in client mode (`client` wins). */
       apiBase?: undefined;
     }
@@ -57,6 +68,11 @@ export type CreateAiSettingsOptions =
        * @default undefined — derives both URLs from the API Base's AI Settings endpoint.
        */
       ladderEndpoints?: AiSettingsLadderEndpoints;
+      /**
+       * Endpoint override for model discovery and Disabled Model changes.
+       * @default undefined — derives the URL from the AI Settings endpoint.
+       */
+      modelsEndpoint?: string;
       /** Custom `fetch` implementation. @default globalThis.fetch */
       fetch?: typeof fetch;
       /** Not used in API Base mode. */
@@ -88,6 +104,11 @@ export interface AiSettingsController {
    * so an overlapping Model Override cannot leave an editor with a different acknowledged revision.
    */
   readonly ladder?: AiLadderClient;
+  /**
+   * Shared model discovery and Disabled Model changes when the transport supports them.
+   * Use it only when the snapshot contains `modelSettings`.
+   */
+  readonly models?: AiModelsController;
   /** Applies a valid AI Settings Snapshot and supersedes older pending refreshes. */
   applySnapshot(snapshot: AiSettingsSnapshot): void;
 }
@@ -130,7 +151,8 @@ export function getAiSettingsInternalActions(
  * The target is read on every request: `opts.client`, else `opts.endpoint`, else the AI Settings
  * endpoint of `apiBase`, the nearest `PelenApiProvider` (Pelen API Context) or `"/api"`.
  * Getter-backed options are resolved per request. The Pelen API Context is resolved at creation.
- * The controller requests only when its AI Settings or Ladder operations are called.
+ * The controller requests only when its AI Settings, Ladder or model operations are called. After a
+ * Disabled Model change fails or overlaps another write, it reads the snapshot once more.
  *
  * @param opts - {@link CreateAiSettingsOptions}; omit to use the Pelen API Context or `"/api"`.
  * @returns The reactive {@link AiSettingsController}.
@@ -199,18 +221,22 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
       return {
         client,
         ladder: client.ladder,
+        models: client.models,
         endpoint: undefined,
         ladderUrl: undefined,
         modelsUrl: undefined,
+        providerModelsUrl: undefined,
       };
     }
     const endpoints = opts?.ladderEndpoints;
     return {
       client,
       ladder: undefined,
+      models: undefined,
       endpoint: currentEndpoint(),
       ladderUrl: endpoints?.ladder,
       modelsUrl: endpoints?.models,
+      providerModelsUrl: opts?.modelsEndpoint,
     };
   };
   let activeTarget = readTarget();
@@ -252,12 +278,16 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
     if (
       next.client !== activeTarget.client ||
       next.ladder !== activeTarget.ladder ||
+      next.models !== activeTarget.models ||
       next.endpoint !== activeTarget.endpoint ||
       next.ladderUrl !== activeTarget.ladderUrl ||
-      next.modelsUrl !== activeTarget.modelsUrl
+      next.modelsUrl !== activeTarget.modelsUrl ||
+      next.providerModelsUrl !== activeTarget.providerModelsUrl
     ) {
       activeTarget = next;
       abortRequests();
+      models.reset();
+      reconcileNeeded = false;
       setLoading(activeGetController !== undefined);
       setSaving(activeMutationController !== undefined);
     }
@@ -298,6 +328,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
   const dispose = (): void => {
     disposed = true;
     abortRequests();
+    models.reset();
   };
 
   if (getOwner()) {
@@ -402,7 +433,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
     url: string,
     method: "GET" | "POST" | "PUT",
     errorMessage: string,
-    signal: AbortSignal,
+    signal: AbortSignal | undefined,
     body?: unknown,
   ): Promise<unknown> => {
     const response = await fetchImpl(url, {
@@ -472,9 +503,110 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
     return data;
   };
 
+  let ladderWrites = 0;
+  let reconcileNeeded = false;
+
+  const providerModelsUrl = (): string =>
+    activeTarget.providerModelsUrl ?? aiSettingsModelsEndpoint(activeTarget.endpoint ?? "");
+  // The models controller validates every response.
+  const httpModels: AiModelsClient = {
+    list: async (provider, signal) =>
+      (await readLadderJson(
+        `${providerModelsUrl()}?provider=${encodeURIComponent(provider)}`,
+        "GET",
+        "Could not load provider models.",
+        signal,
+      )) as AiProviderModels,
+    refresh: async (provider, signal) =>
+      (await readLadderJson(
+        providerModelsUrl(),
+        "POST",
+        "Could not refresh provider models.",
+        signal,
+        { provider },
+      )) as AiProviderModels,
+    setEnabled: async (input, signal) =>
+      (await readLadderJson(
+        providerModelsUrl(),
+        "PUT",
+        "Could not update the model.",
+        signal,
+        input,
+      )) as AiSettingsSnapshot,
+  };
+
+  /** Reads the snapshot once, after every overlapping write has finished. */
+  const settleReconcile = (): void => {
+    if (
+      disposed ||
+      !reconcileNeeded ||
+      ladderWrites > 0 ||
+      activeMutationController ||
+      models.busy()
+    ) {
+      return;
+    }
+    const target = syncTarget();
+    if (disposed || !reconcileNeeded) return;
+    reconcileNeeded = false;
+    abortGet();
+    // This read replaces any pending refresh, which no longer clears its own loading state.
+    setLoading(false);
+    const request = new AbortController();
+    activeGetController = request;
+    const version = snapshotVersion;
+    void readSettingsSnapshot(target, request.signal)
+      .then((data) => {
+        syncTarget();
+        if (activeGetController === request && version === snapshotVersion) commitReconciled(data);
+      })
+      .catch(() => {
+        // The last confirmed snapshot stays visible.
+      })
+      .finally(() => {
+        if (activeGetController === request) activeGetController = undefined;
+      });
+  };
+
+  const models = createModelsController({
+    client() {
+      const target = syncTarget();
+      if (disposed) return undefined;
+      return target.client === undefined ? httpModels : target.models;
+    },
+    snapshot,
+    begin() {
+      abortGet();
+      setLoading(false);
+      return snapshotVersion;
+    },
+    commit(data, version) {
+      const current = snapshot();
+      if (
+        current === undefined ||
+        (version === snapshotVersion && !activeMutationController && ladderWrites === 0)
+      ) {
+        commitReconciled(data);
+        return;
+      }
+      // Another write overlapped, so take only the model state from this response.
+      reconcileNeeded = true;
+      commitReconciled({
+        ...current,
+        catalog: data.catalog,
+        quickPicks: data.quickPicks,
+        modelSettings: data.modelSettings,
+      });
+    },
+    settled(failed) {
+      reconcileNeeded ||= failed;
+      settleReconcile();
+    },
+  });
+
   const ladder: AiLadderClient = {
     save(input, callerSignal): Promise<AiSettingsSnapshot> {
-      return withLadderAbort(async (target, signal, detach): Promise<AiSettingsSnapshot> => {
+      const pending = withLadderAbort(async (target, signal, detach): Promise<AiSettingsSnapshot> => {
         const myWriteSeq = ++writeSeq;
 
         let data: unknown;
@@ -556,6 +688,13 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
         detach();
         return result;
       }, callerSignal);
+      ladderWrites += 1;
+      const settled = (): void => {
+        ladderWrites -= 1;
+        settleReconcile();
+      };
+      pending.then(settled, settled);
+      return pending;
     },
     models: (provider, signal) => providerModels(provider, false, signal),
     refreshModels: (provider, signal) => providerModels(provider, true, signal),
@@ -739,6 +878,7 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
         activeMutationController = undefined;
         activeMutationSupersededRevisions = undefined;
         setSaving(false);
+        settleReconcile();
       }
     }
   };
@@ -760,7 +900,10 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
   };
 
   const controller: AiSettingsController = {
-    snapshot,
+    snapshot: () => {
+      const raw = snapshot();
+      return raw === undefined ? undefined : models.view(raw);
+    },
     loading,
     error,
     saving,
@@ -770,6 +913,10 @@ export function createAiSettings(opts?: CreateAiSettingsOptions): AiSettingsCont
     get ladder() {
       const client = currentClient();
       return client === undefined || client.ladder !== undefined ? ladder : undefined;
+    },
+    get models() {
+      const client = currentClient();
+      return client === undefined || client.models !== undefined ? models : undefined;
     },
     applySnapshot,
   };
