@@ -2,6 +2,7 @@ import { describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import {
   aiSettingsLadderEndpoints,
+  aiSettingsModelsEndpoint,
   chatEndpoints,
   sseTransport,
   type AiCatalogModel,
@@ -9,6 +10,8 @@ import {
   type AiLadderState,
   type AiLadderWrite,
   type AiModelOverride,
+  type AiModelsClient,
+  type AiModelSettings,
   type AiProviderModelDiscoveryIssue,
   type AiProviderModels,
   type AiProviderModelOption,
@@ -146,6 +149,26 @@ describe("aiSettingsLadderEndpoints", () => {
     for (const settingsEndpoint of ["/api/ai/settings?x=1", "/api/ai/settings#frag", "", "   "]) {
       expect(() => aiSettingsLadderEndpoints(settingsEndpoint)).toThrow(TypeError);
     }
+  });
+});
+
+describe("aiSettingsModelsEndpoint", () => {
+  it.each([
+    ["/api/ai/settings", "/api/ai/settings/models"],
+    ["/custom/ai/settings//", "/custom/ai/settings/models"],
+    ["https://example.test/ai/settings/", "https://example.test/ai/settings/models"],
+  ])("derives the models endpoint from %j", (endpoint, expected) => {
+    expect(aiSettingsModelsEndpoint(endpoint)).toBe(expected);
+  });
+
+  it.each(["", "   ", "/api/ai/settings?x=1", "/api/ai/settings#top"])("rejects %j with TypeError", (endpoint) => {
+    expect(() => aiSettingsModelsEndpoint(endpoint)).toThrow(TypeError);
+    expect(() => aiSettingsModelsEndpoint(endpoint)).toThrow(/settingsEndpoint/);
+  });
+
+  it("keeps the model surfaces optional", () => {
+    expectTypeOf<AiSettingsSnapshot["modelSettings"]>().toEqualTypeOf<AiModelSettings | undefined>();
+    expectTypeOf<AiSettingsClient["models"]>().toEqualTypeOf<AiModelsClient | undefined>();
   });
 });
 
