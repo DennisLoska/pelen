@@ -12,7 +12,10 @@
 export {
   AiLadderStateSchema,
   AiLadderWriteSchema,
+  AiModelEnabledWriteSchema,
+  AiModelInUseSchema,
   AiModelOverrideSchema,
+  AiModelSettingsSchema,
   AiProviderModelDiscoveryIssueSchema,
   AiProviderModelOptionSchema,
   AiProviderModelsInputSchema,

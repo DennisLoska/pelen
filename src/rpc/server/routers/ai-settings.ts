@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { AiSettingsError, type AiSettingsService } from "../../../chat/server/index.js";
 import {
   AiLadderWriteSchema,
+  AiModelEnabledWriteSchema,
   AiModelOverrideSchema,
   AiProviderModelsInputSchema,
   AiProviderModelsSchema,
@@ -30,6 +31,7 @@ export interface CreateAiSettingsTrpcRouterOptions<Ctx extends object | undefine
 }
 
 const LADDER_NOT_ENABLED_MESSAGE = "Fallback ladder settings are not enabled.";
+const MODELS_NOT_AVAILABLE_MESSAGE = "AI Settings model management is unavailable.";
 
 function requireLadderService<Ctx>(service: AiSettingsService<Ctx>) {
   if (service.ladder === undefined) {
@@ -38,12 +40,19 @@ function requireLadderService<Ctx>(service: AiSettingsService<Ctx>) {
   return service.ladder;
 }
 
+function requireModelsService<Ctx>(service: AiSettingsService<Ctx>, write = false) {
+  if (service.models === undefined || (write && !service.models.editable)) {
+    throw new TRPCError({ code: "NOT_FOUND", message: MODELS_NOT_AVAILABLE_MESSAGE });
+  }
+  return service.models;
+}
+
 function mapAiSettingsError(err: unknown): TRPCError {
   if (err instanceof TRPCError) {
     return err;
   }
   if (err instanceof AiSettingsError) {
-    if (err.code === "conflict") {
+    if (err.code === "conflict" || err.code === "model_in_use") {
       return new TRPCError({ code: "CONFLICT", message: err.message });
     }
     if (err.code === "unavailable") {
@@ -83,18 +92,23 @@ function mapAiSettingsError(err: unknown): TRPCError {
 }
 
 /**
- * Creates an AI Settings RPC Router exposing `get`, `setOverride`, `resetOverride`, and the nested
- * `ladder` sub-router (`save`, `models` and `refreshModels`).
+ * Creates an AI Settings RPC Router exposing `get`, `setOverride`, `resetOverride`, the nested
+ * `ladder` sub-router (`save`, `models` and `refreshModels`), and the nested `models` sub-router
+ * (`list`, `refresh` and `setEnabled`).
  *
  * @typeParam Ctx - AI Settings Service context type.
  * @param opts - AI Settings Service and optional shared root instance.
  * @returns The AI Settings RPC Router, to mount as `aiSettings` in {@link createPelenRouter}.
  * @remarks Server-only. Requires the Optional Peers `@trpc/server` and `zod`. `setOverride` input
  * is validated with {@link AiModelOverrideSchema}, `ladder.save` with {@link AiLadderWriteSchema},
- * and `ladder.models` / `ladder.refreshModels` with {@link AiProviderModelsInputSchema}. When
- * Ladder editing is not enabled on the service, every `ladder.*` procedure fails with `NOT_FOUND`.
- * Service errors fail the procedure with a safe tRPC error: an {@link AiSettingsError} becomes
- * `CONFLICT` (`conflict`), `SERVICE_UNAVAILABLE` (`unavailable`) or `BAD_REQUEST` (validation and
+ * `ladder.models` / `ladder.refreshModels` / `models.list` / `models.refresh` with
+ * {@link AiProviderModelsInputSchema}, and `models.setEnabled` with
+ * {@link AiModelEnabledWriteSchema}. When Ladder editing is not enabled on the service, every
+ * `ladder.*` procedure fails with `NOT_FOUND`. When model management is unavailable on the
+ * service, every `models.*` procedure fails with `NOT_FOUND`, and `models.setEnabled` also fails
+ * with `NOT_FOUND` when Disabled Models are read-only. Service errors fail the procedure with a
+ * safe tRPC error: an {@link AiSettingsError} becomes `CONFLICT` (`conflict` and `model_in_use`),
+ * `SERVICE_UNAVAILABLE` (`unavailable`) or `BAD_REQUEST` (`model_disabled`, validation and
  * unknown models), an unavailable service `SERVICE_UNAVAILABLE`, read-only overrides `FORBIDDEN`,
  * and anything else `INTERNAL_SERVER_ERROR`.
  * @example
@@ -132,9 +146,9 @@ export function createAiSettingsTrpcRouter<Ctx extends object | undefined = unde
 
     setOverride: t.procedure
       .input(AiModelOverrideSchema)
-      .mutation(async ({ ctx, input }) => {
+      .mutation(async ({ ctx, input, signal }) => {
         try {
-          return await opts.service.setOverride(resolveServiceContext<Ctx>(ctx), input);
+          return await opts.service.setOverride(resolveServiceContext<Ctx>(ctx), input, signal);
         } catch (err) {
           throw mapAiSettingsError(err);
         }
@@ -185,6 +199,49 @@ export function createAiSettingsTrpcRouter<Ctx extends object | undefined = unde
               refresh: true,
               signal,
             });
+          } catch (err) {
+            throw mapAiSettingsError(err);
+          }
+        }),
+    }),
+
+    models: t.router({
+      list: t.procedure
+        .input(AiProviderModelsInputSchema)
+        .output(AiProviderModelsSchema)
+        .query(async ({ ctx, input, signal }) => {
+          try {
+            const models = requireModelsService(opts.service);
+            return await models.list(resolveServiceContext<Ctx>(ctx), input.provider, {
+              signal,
+            });
+          } catch (err) {
+            throw mapAiSettingsError(err);
+          }
+        }),
+
+      refresh: t.procedure
+        .input(AiProviderModelsInputSchema)
+        .output(AiProviderModelsSchema)
+        .mutation(async ({ ctx, input, signal }) => {
+          try {
+            const models = requireModelsService(opts.service);
+            return await models.list(resolveServiceContext<Ctx>(ctx), input.provider, {
+              refresh: true,
+              signal,
+            });
+          } catch (err) {
+            throw mapAiSettingsError(err);
+          }
+        }),
+
+      setEnabled: t.procedure
+        .input(AiModelEnabledWriteSchema)
+        .output(AiSettingsSnapshotSchema)
+        .mutation(async ({ ctx, input, signal }) => {
+          try {
+            const models = requireModelsService(opts.service, true);
+            return await models.setEnabled(resolveServiceContext<Ctx>(ctx), input, signal);
           } catch (err) {
             throw mapAiSettingsError(err);
           }

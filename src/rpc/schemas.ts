@@ -10,7 +10,10 @@ import {
   type AiCatalogModel,
   type AiLadderState,
   type AiLadderWrite,
+  type AiModelEnabledWrite,
+  type AiModelInUse,
   type AiModelOverride,
+  type AiModelSettings,
   type AiProviderModelDiscoveryIssue,
   type AiProviderModelOption,
   type AiProviderModels,
@@ -498,6 +501,25 @@ export const AiProviderModelsInputSchema = z.strictObject({
   provider: trimmedLadderId,
 });
 
+/** Zod v4 schema for an {@link AiModelInUse}. */
+export const AiModelInUseSchema = AiModelOverrideSchema.extend({
+  usedBy: z.enum(["override", "ladder"]),
+}) satisfies z.ZodType<AiModelInUse>;
+
+/** Zod v4 schema for {@link AiModelSettings}. */
+export const AiModelSettingsSchema = z.object({
+  editable: z.boolean(),
+  disabled: z.array(AiModelOverrideSchema).readonly(),
+  inUse: z.array(AiModelInUseSchema).readonly(),
+}) satisfies z.ZodType<AiModelSettings, AiModelSettings>;
+
+/** Zod v4 schema for an {@link AiModelEnabledWrite} payload with strict keys and trimmed IDs. */
+export const AiModelEnabledWriteSchema = z.strictObject({
+  provider: trimmedLadderId,
+  model: trimmedLadderId,
+  enabled: z.boolean(),
+}) satisfies z.ZodType<AiModelEnabledWrite, AiModelEnabledWrite>;
+
 const AiCapabilityTagSchema = z.enum(["vision", "tools", "json"]);
 
 const AiProviderUsageSchema = z.object({
@@ -578,5 +600,6 @@ export const AiSettingsSnapshotSchema = z.object({
   catalog: z.array(AiCatalogModelSchema),
   quickPicks: z.array(AiQuickPickSchema),
   ladderSettings: AiLadderStateSchema.optional(),
+  modelSettings: AiModelSettingsSchema.optional(),
   updatedAt: z.string().max(MAX_ID_LEN),
 }) satisfies z.ZodType<AiSettingsSnapshot>;
