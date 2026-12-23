@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import type { AiSettingsSnapshot } from "../../../src/chat/protocol.js";
+import { custom, pelen, type Transport } from "../../../src/ai/index.js";
+import type { AiModelOverride, AiSettingsSnapshot } from "../../../src/chat/protocol.js";
 import {
   AiSettingsError,
   createAiSettingsHandler,
   createAiSettingsModelsHandler,
+  createAiSettingsService,
   type AiModelsService,
   type AiSettingsService,
 } from "../../../src/chat/server/index.js";
@@ -139,5 +141,75 @@ describe("createAiSettingsModelsHandler", () => {
     const req = send("PUT", { provider: "alpha", model: "alpha-live" });
     await handler(req);
     expect(setOverride).toHaveBeenCalledWith(undefined, { provider: "alpha", model: "alpha-live" }, req.signal);
+  });
+
+  it("omits modelSettings on GET, PUT, and DELETE for the legacy callback overload while preserving it for service-backed handlers", async () => {
+    const transport: Transport = {
+      complete: async () => { throw new Error("unused"); },
+      stream: () => { throw new Error("unused"); },
+    };
+    const router = pelen()
+      .use(custom({ id: "alpha", defaultModel: "alpha-1", transport }))
+      .build();
+
+    let saved: AiModelOverride | null = null;
+    const legacy = createAiSettingsHandler({
+      router,
+      getOverride: () => saved,
+      setOverride: (_ctx, override) => { saved = override; },
+    });
+
+    const settingsRequest = (method: string, body?: unknown) =>
+      new Request("http://local/api/ai/settings", {
+        method,
+        ...(body === undefined
+          ? {}
+          : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+      });
+
+    const legacyGet = await legacy(settingsRequest("GET"));
+    expect(legacyGet.status).toBe(200);
+    const legacyGetBody = (await legacyGet.json()) as AiSettingsSnapshot;
+    expect(legacyGetBody).not.toHaveProperty("modelSettings");
+
+    const legacyPut = await legacy(settingsRequest("PUT", { provider: "alpha", model: "alpha-1" }));
+    expect(legacyPut.status).toBe(200);
+    const legacyPutBody = (await legacyPut.json()) as AiSettingsSnapshot;
+    expect(legacyPutBody.override).toEqual({ provider: "alpha", model: "alpha-1" });
+    expect(legacyPutBody).not.toHaveProperty("modelSettings");
+
+    const legacyDelete = await legacy(settingsRequest("DELETE"));
+    expect(legacyDelete.status).toBe(200);
+    const legacyDeleteBody = (await legacyDelete.json()) as AiSettingsSnapshot;
+    expect(legacyDeleteBody.override).toBeNull();
+    expect(legacyDeleteBody).not.toHaveProperty("modelSettings");
+
+    let serviceSaved: AiModelOverride | null = null;
+    const service = createAiSettingsService({
+      router,
+      getOverride: () => serviceSaved,
+      setOverride: (_ctx, override) => { serviceSaved = override; },
+    });
+    const serviceBacked = createAiSettingsHandler({ service });
+
+    const serviceGet = await serviceBacked(settingsRequest("GET"));
+    expect(serviceGet.status).toBe(200);
+    expect(await serviceGet.json()).toMatchObject({
+      modelSettings: { editable: false, disabled: [], inUse: expect.any(Array) },
+    });
+
+    const servicePut = await serviceBacked(settingsRequest("PUT", { provider: "alpha", model: "alpha-1" }));
+    expect(servicePut.status).toBe(200);
+    expect(await servicePut.json()).toMatchObject({
+      override: { provider: "alpha", model: "alpha-1" },
+      modelSettings: { editable: false, disabled: [], inUse: expect.any(Array) },
+    });
+
+    const serviceDelete = await serviceBacked(settingsRequest("DELETE"));
+    expect(serviceDelete.status).toBe(200);
+    expect(await serviceDelete.json()).toMatchObject({
+      override: null,
+      modelSettings: { editable: false, disabled: [], inUse: expect.any(Array) },
+    });
   });
 });

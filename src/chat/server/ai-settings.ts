@@ -1,5 +1,5 @@
 import type { Router } from "../../ai/types.js";
-import type { AiModelOverride, AiQuickPick, ChatErrorCode } from "../protocol.js";
+import type { AiModelOverride, AiQuickPick, AiSettingsSnapshot, ChatErrorCode } from "../protocol.js";
 import {
   AiSettingsError,
   buildAiSettingsSnapshot,
@@ -110,6 +110,13 @@ const ERROR_MESSAGES = {
   notFound: "AI Settings Ladder editing is unavailable.",
   internal: "Something went wrong. Please try again.",
 } as const;
+
+function stripModelSettings(snapshot: AiSettingsSnapshot): AiSettingsSnapshot {
+  if (!("modelSettings" in snapshot)) return snapshot;
+  const copy: AiSettingsSnapshot = { ...snapshot };
+  delete copy.modelSettings;
+  return copy;
+}
 
 function jsonResponse(status: number, body: unknown, headers: HeadersInit = {}): Response {
   const h = new Headers(headers);
@@ -318,12 +325,14 @@ export function createAiSettingsHandler<Ctx = undefined>(
   const serviceBacked = "service" in opts;
   const service = serviceBacked ? opts.service : createAiSettingsService<Ctx>(opts);
   const maxBytes = (serviceBacked ? opts.maxBodyBytes : undefined) ?? MAX_BODY_BYTES;
+  const respondSnapshot = (snapshot: AiSettingsSnapshot) =>
+    jsonResponse(200, serviceBacked ? snapshot : stripModelSettings(snapshot));
   return settingsHandler(opts, ["GET", "PUT", "DELETE"], async (req, ctx, report) => {
     if (req.method !== "PUT") {
       try {
         const snapshot = req.method === "GET" ? await service.get(ctx) : await service.resetOverride(ctx);
         if (req.signal.aborted) return cancelledResponse();
-        return jsonResponse(200, snapshot);
+        return respondSnapshot(snapshot);
       } catch (error) {
         if (serviceBacked || requestCancelled(req, error)) throw error;
         report(error);
@@ -336,7 +345,7 @@ export function createAiSettingsHandler<Ctx = undefined>(
     if (req.signal.aborted) return cancelledResponse();
     const snapshot = await service.setOverride(ctx, body as AiModelOverride, req.signal);
     if (req.signal.aborted) return cancelledResponse();
-    return jsonResponse(200, snapshot);
+    return respondSnapshot(snapshot);
   });
 }
 
