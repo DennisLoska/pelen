@@ -29,7 +29,7 @@ Scaffold a Starter App: `npx @pelen/kit create my-app && cd my-app && npm run de
 Server-only/non-Solid apps only need `@pelen/kit` (`openai` is the sole runtime dependency; UI and RPC packages are optional `peerDependencies`):
 
 ```bash
-npm install @pelen/kit # or bun add / pnpm add / yarn add
+npm install @pelen/kit # or bun/pnpm/yarn
 ```
 
 SolidJS + Tailwind v4 UI (`@pelen/kit/ui`) optional `peerDependencies`:
@@ -53,9 +53,9 @@ Every Entry Point is a strict public subpath export:
 | `@pelen/kit` / `@pelen/kit/ai` | Server (Node, Bun, Deno) | Quota-aware LLM router (`pelen()`, providers, `memoryCooldownStore`, `UsageLedger`, `defineTool`, `defineAgent`, prompts, guardrails, `readEnv`, `credentialSource`) |
 | `@pelen/kit/ai/fs` | Host (Node / Bun / Deno) | `fileCooldownStore`, `loadPromptFile`, `loadPromptDir`, `openCodeAuthFile` |
 | `@pelen/kit/themes` | Browser / SSR / CSS | 20 themes (core, Omarchy, editorial), Semantic/Chart/Syntax/elevation/motion tokens, `initTheme`, `THEME_INLINE_SCRIPT` |
-| `@pelen/kit/server` | Server (Fetch standard) | `createPelenServer`, `chatFeature`, `aiSettingsFeature` (with optional `ladder: true \| { store }` auto-wired to `chatFeature` on the same Router), `usageFeature` (`GET {basePath}/ai/usage`), `systemFeature`, `evalFeature`, `chatRoute` |
+| `@pelen/kit/server` | Server (Fetch standard) | `createPelenServer`, `chatFeature`, `aiSettingsFeature` (`models: true \| { store }`, `ladder: true \| { store }` auto-wired to `chatFeature` on the same Router), `usageFeature` (`GET {basePath}/ai/usage`), `systemFeature`, `evalFeature`, `chatRoute` |
 | `@pelen/kit/chat` | Isomorphic (Browser / Server) | Chat Protocol SSE framing (`MediaPart`, `CustomPart`), `tokenizeCode`, `safeMediaUrl`, `reduceChat`, `sseTransport`, `scriptedTransport`, `uploadChatAttachment`, `deleteChatAttachment`, `usageEndpoints`, `createUsageClient`, `isUsageSnapshot` |
-| `@pelen/kit/chat/server` | Server (Node, Bun, Deno) | `createChatEngine`, `createChatHandler` (`onTurnStart`), `toolCustomResult`, `createChatSessionsHandler`, `createChatAttachmentsHandler`, `createHonoChatRoute`, `createAiSettingsService`, `createAiSettingsHandler`, `createUsageService`, `createUsageHandler`, `memorySessionStore`, `memoryAttachmentStore` |
+| `@pelen/kit/chat/server` | Server (Node, Bun, Deno) | `createChatEngine`, `createChatHandler` (`onTurnStart`), `toolCustomResult`, `createChatSessionsHandler`, `createChatAttachmentsHandler`, `createHonoChatRoute`, `createAiSettingsService`, `createAiSettingsHandler`, `createAiSettingsModelsHandler`, `createUsageService`, `createUsageHandler`, `memorySessionStore`, `memoryAttachmentStore`, `memoryDisabledModelStore` |
 | `@pelen/kit/chat/fs` | Host (Node / Bun / Deno) | `fileAttachmentStore` |
 | `@pelen/kit/system` | Isomorphic (Browser / Server) | Hardware telemetry types (`SystemSnapshot`), formatters (`formatGib`, `formatBytesPerSec`), `createTelemetryHistory`, `sseSystemTelemetryClient` |
 | `@pelen/kit/system/server` | Server (Node, Bun, Deno) | `createSystemSampler` (requires a `probe`), `createSystemHandler`, `createSystemSSEHandler` |
@@ -65,7 +65,7 @@ Every Entry Point is a strict public subpath export:
 | `@pelen/kit/eval/fs` | Host (Node / Bun / Deno) | `fileEvalStore` |
 | `@pelen/kit/rpc` | Isomorphic (optional `zod` + `@trpc/client`) | Zod v4 schemas (`ChatRequestSchema`, `UsageSnapshotSchema`, `SystemSnapshotSchema`, `EvalRunSchema`), `createPelenClient`, `trpcChatTransport`, `trpcAiSettingsClient`, `trpcUsageClient`, `trpcSystemTelemetryClient`, `trpcEvalClient`, `zodStructuredSchema` |
 | `@pelen/kit/rpc/server` | Server (Node, Bun, Deno; optional `zod` + `@trpc/server`) | `createPelenTrpc`, `createPelenRouter`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, `createUsageTrpcRouter`, `createSystemTrpcRouter`, `createEvalTrpcRouter`, `createPelenFetchHandler`, `createHonoTrpcRoute`, `zodChatTool` |
-| `@pelen/kit/ui` | SolidJS Browser | 64+ UI components, 68 icons (`ICON_CATALOG`), `<AppShell>`, rich chat with a Chat Renderer Registry, media, `<CodeBlock>`, `<DataTable>`, `<SequenceCard>`, `<MetricCard>`, `<BarChart>`, `<DiffView>`, `<EvalLab>`, hardware telemetry cards, `<AiSettingsPanel>`, `<UsageCostPanel>`, `<CostBadge>` |
+| `@pelen/kit/ui` | SolidJS Browser | 65+ UI components, 68 icons (`ICON_CATALOG`), `<AppShell>`, rich chat with a Chat Renderer Registry, media, `<CodeBlock>`, `<DataTable>`, `<SequenceCard>`, `<MetricCard>`, `<BarChart>`, `<DiffView>`, `<EvalLab>`, telemetry cards, `<AiSettingsPanel>`, `<ModelManager>`, `<UsageCostPanel>`, `<CostBadge>` |
 | `@pelen/kit/skills` | Tooling (Node, Bun, Deno) | Packaged Agent Skills (`PELEN_SKILLS`, `listSkills`, `getSkill`) |
 | `@pelen/kit/testing` | Tests (Node, Bun, Deno) | Testing Kit: `createTestRouter`, `scriptedProvider`, `reply`, `fail`, `testClock`, `expectRoutes`, `collectStream`, seam fakes, `runChatTurn` |
 
@@ -133,7 +133,7 @@ export function UsageOverview() {
 - Keep Host Entry Points (`@pelen/kit/ai/fs`, `@pelen/kit/chat/fs`, `@pelen/kit/eval/fs`, `@pelen/kit/system/native`) out of edge bundles. Pass Workers bindings with `pelen({ env, providers })` and check your deployment against the local test coverage. Use the Node.js runtime on Vercel. On Bun, serve chat with `Bun.serve({ idleTimeout: 30, fetch })` (the 15 s heartbeat outlasts Bun's 10 s default). See https://pelen.dev/runtimes.
 - Keep server code on `@pelen/kit/ai`, `@pelen/kit/server`, `@pelen/kit/chat/server`, `@pelen/kit/system/server`, `@pelen/kit/eval/server`, and `@pelen/kit/rpc/server`; none pulls `solid-js` or `@kobalte/core`.
 - Keep `@trpc/*` and `zod` optional: non-RPC entrypoints never import them, and `@pelen/kit/rpc` client never imports `@trpc/server` at runtime.
-- Keep persistence behind `CooldownStore`, `UsageLedger`, `ChatSessionStore`, `ChatAttachmentStore`, `AiLadderStore`, `SystemProbe`, `EvalStore`, and AI settings override callbacks so your database stays decoupled.
+- Keep persistence behind `CooldownStore`, `UsageLedger`, `ChatSessionStore`, `ChatAttachmentStore`, `AiLadderStore`, `AiDisabledModelStore`, `SystemProbe`, `EvalStore`, and AI settings override callbacks so your DB stays decoupled.
 - Load `THEME_INLINE_SCRIPT` in `<head>` and import `@pelen/kit/themes/tailwind.css` before `@pelen/kit/ui/tailwind.css`.
 - Resolve provider API keys on the server only: an explicit `apiKey`, an Env Source (`process.env`, `Bun.env`, `Deno.env`, Workers `env` bindings) or a Credential Source (`credentialSource`, such as `openCodeAuthFile()` from `@pelen/kit/ai/fs`); never commit keys or expose them to browser bundles.
 - Contributing to pelen itself: run `npm run build && npm run docs:check` so snippets, model IDs, Entry Point lists and skills stay in sync with the code.

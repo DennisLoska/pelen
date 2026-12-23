@@ -256,6 +256,32 @@ export const handleAiSettingsLadder = createAiSettingsLadderHandlers({ service: 
 export const ladderPaths = aiSettingsLadderEndpoints("/api/ai/settings");
 ```
 
+### Live models and Disabled Models
+
+When the Router has `modelSettings`, the service exposes `models` and the snapshot contains `modelSettings`. Users can then select any discovered model that the allowlist permits. Pass a `disabledModelStore` to let them hide models:
+
+```ts
+import {
+  createAiSettingsModelsHandler,
+  createAiSettingsService,
+  memoryDisabledModelStore,
+} from "@pelen/kit/chat/server";
+import type { Router } from "@pelen/kit/ai";
+
+declare const router: Router;
+
+const service = createAiSettingsService({ router, disabledModelStore: memoryDisabledModelStore() });
+export const models = createAiSettingsModelsHandler({ service });
+```
+
+| Request to `aiSettingsModelsEndpoint(aiSettings)` | Result |
+| --- | --- |
+| `GET ?provider=<id>` | Lists the provider's models, including disabled ones |
+| `POST { provider }` | Refreshes the list |
+| `PUT { provider, model, enabled }` | Changes one model and returns the snapshot |
+
+New models are enabled automatically. A model used by the Model Override or the active ladder cannot be disabled (`409`), and a Disabled Model cannot be selected (`400`). Disabled Models only limit selection: the Router never drops a route at request time, so keep using `allow` as the security boundary. `memoryDisabledModelStore()` is shared by all users; implement `AiDisabledModelStore` for multi-user apps.
+
 ## Usage reporting & turn cost accounting
 
 Chat Protocol v1 carries optional accounting fields without breaking existing clients:
