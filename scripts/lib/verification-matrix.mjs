@@ -348,6 +348,7 @@ export const PATH_RULES = Object.freeze([
       "src/chat/highlight/jsx.ts",
       "src/chat/highlight/markup.ts",
       "src/ui/chat/tool-call-pill.tsx",
+      "src/ui/icons/catalog.tsx",
       "src/ui/media/asset-grid.tsx",
       "src/ui/media/video-player.tsx",
       "src/ui/primitives/dropdown-menu.tsx",

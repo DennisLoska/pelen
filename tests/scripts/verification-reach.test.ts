@@ -369,16 +369,28 @@ function requiredFor(file: string): (SurfaceId | "any")[] {
 const covers = (paths: readonly string[], file: string) =>
   paths.some((path) => (path.endsWith("/") ? file.startsWith(path) : file === path));
 const isUnobserved = (file: string) => rulesFor(file).some(({ label }) => UNOBSERVED_RULES.includes(label));
-/** `file: surface` for every surface that can show the file although the map does not select it. */
-const missing = [...tracked]
+const planned = [...tracked]
   .filter((file) => /^(?:src\/ui|demo\/src)\//.test(file) && !isUnobserved(file))
-  .flatMap((file) => {
-    const { journeys, shots } = planFor({ changes: [{ status: "modified", path: file }] });
-    const selected = new Set<string>([...journeys, ...shots]);
-    if (selected.size > 0) selected.add("any");
-    return requiredFor(file).filter((surface) => !selected.has(surface)).map((surface) => ({ file, surface }));
-  });
+  .map((file) => ({ file, ...planFor({ changes: [{ status: "modified", path: file }] }) }));
+/** `file: surface` for every surface that can show the file although the map does not select it. */
+const missing = planned.flatMap(({ file, journeys, shots }) => {
+  const selected = new Set<string>([...journeys, ...shots]);
+  if (selected.size > 0) selected.add("any");
+  return requiredFor(file).filter((surface) => !selected.has(surface)).map((surface) => ({ file, surface }));
+});
+/** Files whose selected journeys all run on surfaces that cannot show them. Screenshots alone prove no behaviour. */
+const withoutJourney = planned.filter(({ file, journeys }) => {
+  const required = requiredFor(file);
+  return required.length > 0 && !required.some((surface) => surface === "any" || journeys.includes(surface));
+});
+/** False for modules that only re-export or declare types: they have nothing of their own to show. */
+const hasRuntimeCode = (file: string) => {
+  const { declarations, effects } = moduleOf(file);
+  return declarations.size > 0 || effects.length > 0;
+};
 const imported = new Set([...HOST_ENTRIES, CLIENT_ENTRY].flatMap((entry) => [...reachOfEntry(entry)]));
+const selectedButNotImported = planned.filter(({ file, journeys, shots }) =>
+  journeys.length + shots.length > 0 && /\.tsx?$/.test(file) && !imported.has(file) && hasRuntimeCode(file));
 const importedUnobserved = [...tracked].filter((file) => isUnobserved(file) && imported.has(file));
 
 describe("Demo Surfaces that can show a file", () => {
@@ -399,6 +411,14 @@ describe("Demo Surfaces that can show a file", () => {
     const unexplained = missing.filter(({ file, surface }) =>
       !SURFACE_EXCEPTIONS.some(({ paths, surfaces }) => covers(paths, file) && surfaces.some((id) => id === surface)));
     expect(unexplained.map(({ file, surface }) => `${file}: ${surface}`)).toEqual([]);
+  });
+
+  it("include one whose journey is selected", () => {
+    expect(withoutJourney.map(({ file, journeys }) => `${file}: ${journeys.join()}`)).toEqual([]);
+  });
+
+  it("are selected only for files that the demo imports", () => {
+    expect(selectedButNotImported.map(({ file }) => file)).toEqual([]);
   });
 
   it("need every listed exception", () => {

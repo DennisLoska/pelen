@@ -186,6 +186,7 @@ describe("planFor path map", () => {
 
   it.each([
     "src/chat/highlight/jsx.ts",
+    "src/ui/icons/catalog.tsx",
     "src/ui/primitives/tooltip.tsx",
     "src/ui/primitives/dropdown-menu.tsx",
     "src/ui/media/video-player.tsx",
