@@ -371,14 +371,15 @@ Run **Pelenloth** (`demo/`, private and unpublished, with its own `demo/package.
 npm run demo
 ```
 
-Without API keys, Pelenloth runs in deterministic **Offline Mode** so tasks, streaming chat + tools, custom cards, AI settings, and Eval Lab work out of the box. Supply any combination of server-side keys in your shell or `demo/.env` (`cp demo/.env.example demo/.env`) to switch to Live Mode:
+Without provider API keys or `LMSTUDIO_BASE_URL` in the shell or `demo/.env` and without an OpenCode login file (`OPENCODE_AUTH_FILE` or `~/.local/share/opencode/auth.json`), `npm run demo` runs in deterministic **Offline Mode** so tasks, streaming chat + tools, custom cards, AI settings, and Eval Lab work out of the box. For guaranteed offline exploration during verification, use `npm run verify:demo -- --serve`. Supply any combination of these server-side variables in your shell or `demo/.env` (`cp demo/.env.example demo/.env`) to switch `npm run demo` to Live Mode:
 
-- `OPENCODE_API_KEY` — OpenCode Go (`OPENCODE_GO_API_KEY` alias also supported)
+- `OPENCODE_API_KEY` — OpenCode Go (`OPENCODE_GO_API_KEY` alias and `OPENCODE_AUTH_FILE` / `~/.local/share/opencode/auth.json` also supported)
 - `OPENAI_API_KEY` — OpenAI
 - `ANTHROPIC_API_KEY` — Anthropic
 - `GEMINI_API_KEY` / `GOOGLE_API_KEY` — Google Gemini
+- `LMSTUDIO_BASE_URL` — local LM Studio server (optional `LMSTUDIO_MODEL`)
 
-`demo/` intentionally has **zero tests** (CI typechecks, builds, and runs secret/bundle guardrails on `demo/`, while all library tests live in root `tests/`) and is excluded from the published npm tarball. Changes to UI, themes, chat, RPC, server, AI, eval, or system surfaces are live-verified against `npm run demo` before review. See [`demo/README.md`](./demo/README.md) for the Live Verification checklist, runtime support, and LAN/Tailscale guidance.
+`demo/` intentionally has **zero tests** (root `tests/integration/` and `tests/e2e/` own the demo tests, while CI runs static guardrails, demo builds, and selected journeys) and is excluded from the published npm tarball. Changes are verified by the [Verification Matrix](./AGENTS.md#verification-matrix) with `npm run verify:plan`, `npm run verify:demo`, and `npm run verify:check`. See [`demo/README.md`](./demo/README.md) for the Live Verification checklist, runtime support, and LAN/Tailscale guidance.
 
 ---
 
@@ -401,7 +402,10 @@ npm run test:runtimes  # Run Testing Kit conformance tests under Bun and Deno
 npm run site:build     # Build the Cloudflare Pages docs site for pelen.dev (including llms.txt, llms-full.txt, skills)
 npm run site:deploy    # Build and deploy site/dist to Cloudflare Pages via Wrangler CLI: preview of the current branch by default
                        # (--branch, --dry-run, --skip-build); --production only from a clean main matching origin/main (--force overrides)
-npm run demo           # Run the Pelenloth Live Verification Baseline (demo/ with its own demo/package.json)
+npm run demo           # Run the Pelenloth Live Verification Baseline (offline only without provider keys, LMSTUDIO_BASE_URL, or OpenCode login)
+npm run verify:plan    # Plan required Verification Matrix rows and Demo Surfaces for this change
+npm run verify:demo    # Run isolated offline demo checks or --serve (--surface, --shots, --before, --record, --serve)
+npm run verify:check   # Validate demo/.verify/pr.md evidence, run manifests, leftovers, and secret scans
 npm run docs:check     # Check README, site pages and skills against the built package (run npm run build first)
 ```
 

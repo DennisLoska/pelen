@@ -20,7 +20,22 @@ export default defineConfig({
           name: "node",
           environment: "node",
           include: ["tests/**/*.test.ts"],
-          exclude: ["tests/**/*.dom.test.ts", "tests/ui/**", "node_modules/**", "demo/**", "site/**"],
+          exclude: ["tests/**/*.dom.test.ts", "tests/ui/**", "tests/integration/**", "node_modules/**", "demo/**", "site/**"],
+        },
+      },
+      {
+        extends: true,
+        resolve: {
+          alias: [
+            { find: /^@pelen\/kit$/, replacement: fileURLToPath(new URL("./dist/index.js", import.meta.url)) },
+            { find: /^@pelen\/kit\/(.+)$/, replacement: fileURLToPath(new URL("./dist/$1/index.js", import.meta.url)) },
+          ],
+        },
+        test: {
+          name: "integration",
+          environment: "node",
+          include: ["tests/integration/**/*.test.ts"],
+          testTimeout: 20_000,
         },
       },
       {

@@ -231,6 +231,56 @@ jobs:
       - name: Verify demo bundle guardrails
         run: npm run guard:bundle -- --bundle demo/dist --canary pelen-canary-demo-secret-v1
 
+  demo-e2e:
+    name: Demo journeys
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      # HEAD is the PR merge commit, so HEAD^1 is the exact target branch commit.
+      - name: Plan verification
+        id: plan
+        run: |
+          node scripts/verify-matrix.mjs plan --base "HEAD^1"
+          node scripts/verify-matrix.mjs plan --base "HEAD^1" --surfaces >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies
+        if: steps.plan.outputs.journeys != ''
+        run: npm ci
+
+      - name: Install Chromium
+        if: steps.plan.outputs.journeys != ''
+        run: npx playwright install --with-deps --only-shell chromium
+
+      - name: Run selected journeys
+        if: steps.plan.outputs.journeys != ''
+        env:
+          JOURNEYS: ${{ steps.plan.outputs.journeys }}
+          SHOTS: ${{ steps.plan.outputs.shots }}
+        run: npm run verify:demo -- --base "HEAD^1" --surface "$JOURNEYS" ${SHOTS:+"--shots=$SHOTS"}
+
+      - name: Upload Verification Evidence
+        if: ${{ !cancelled() && steps.plan.outputs.journeys != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-e2e
+          path: demo/.verify/runs
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 3
+
   scaffold:
     name: Scaffold (${{ matrix.runtime }})
     runs-on: ubuntu-latest

@@ -4,6 +4,10 @@ All notable changes to `@pelen/kit` are documented here. Releases are published 
 
 ## Unreleased
 
+### Added
+
+- **Repository Verification Matrix and root-owned demo tests:** Added the repository-only Verification Matrix planner, evidence checker, isolated offline demo runner (`npm run verify:plan`, `npm run verify:demo`, `npm run verify:check`, `npm run matrix:write`), root `tests/integration/` and `tests/e2e/` suites, and maintainer skills. See [ADR-0025](docs/adr/0025-verification-matrix.md).
+
 ## 0.3.1 (2026-12-15)
 
 ### Added

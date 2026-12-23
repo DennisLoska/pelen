@@ -2,7 +2,7 @@
 
 `pelen` replaces the legacy reference demo in `demo/` with the full-spectrum Pelenloth AI TODO application (backed by SQLite via a Node `node:sqlite` / Bun `bun:sqlite` adapter) as the mandatory **Live Verification Baseline** for framework development, removes all automated test suites from `demo/`, and enforces npm-publish exclusion and API key leak prevention through layered static, ESLint, bundle-canary, and tarball guardrails.
 
-**Status:** accepted
+**Status:** accepted, amended by [ADR-0025](0025-verification-matrix.md)
 
 **Considered Options:**
 - **Keep `demo/` tested with Vitest and treat it as a secondary showcase:** Duplicates behavioral testing already owned by root `tests/`, adds demo-test maintenance drag whenever UI or UX iterates, and leaves framework developers without a mandatory live-verification workflow across themes, streaming chat, EvalLab, and hardware telemetry.
