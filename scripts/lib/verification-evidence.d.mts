@@ -19,8 +19,12 @@ export interface RunManifest {
   /** Surfaces whose journeys ran. */
   journeys: SurfaceId[];
   shots: { surfaces: SurfaceId[]; before: string | null } | null;
-  recordings: { name: string; video: string; sheets: string[] }[];
-  /** Repository-relative ad-hoc spec paths. With a recording they cover every surface planned for V4. */
+  /**
+   * `spec` is the repository-relative path of the recorded spec, `project` its Playwright project without
+   * `-adhoc`. Older manifests lack both and cannot back V4.
+   */
+  recordings: { name: string; spec: string; project: string; video: string; sheets: string[] }[];
+  /** Repository-relative ad-hoc spec paths. Recorded in both record projects, one covers every surface planned for V4. */
   adhoc: string[];
   tests: { title: string; project: string; status: string; durationMs: number }[];
   live: { provider: string; model: string; requests: number } | null;
@@ -67,6 +71,12 @@ export declare const PLACEHOLDER_PHRASES: Readonly<{
   readonly runJourneys: string;
   readonly whatYouSaw: string;
 }>;
+/** Playwright projects that record a spec, with normal and with reduced motion; ad-hoc specs add `-adhoc`. */
+export declare const RECORD_PROJECTS: readonly string[];
+/** Repository-relative path of the permanent journey of a Demo Surface. */
+export declare function journeySpec(surface: SurfaceId): string;
+/** Those of `RECORD_PROJECTS` without a recording of `spec` that has a keyframe sheet. */
+export declare function missingRecordings(recordings: RunManifest["recordings"], spec: string): string[];
 export declare function renderPrSection(plan: Plan, head: string): string;
 export declare function parsePrSection(text: string): { rows: Map<RowId, EvidenceRow>; errors: string[] };
 export declare function readManifests(repoRoot: string): { dir: string; manifest: RunManifest }[];
@@ -76,6 +86,8 @@ export declare function readManifests(repoRoot: string): { dir: string; manifest
  * V2, V3 and V4 are judged per planned surface: a surface is covered if a usable run shows it and
  * the diff from the run's head to HEAD does not select the row there (for V4: V3 or V4). Every
  * planned surface must be covered, and the SHA must be the head of a run that covers at least one.
+ * V3 also needs before screenshots of the base, or of an ancestor of it since which V3 is not selected
+ * on that surface. V4 needs both record projects, of the surface's journey or of an ad-hoc spec.
  * A waiver of these rows, and V9 on the surfaces of V2, is stale if the diff from its SHA selects a
  * planned surface. All other rows, and unselected ones, are stale if that diff selects the row.
  */

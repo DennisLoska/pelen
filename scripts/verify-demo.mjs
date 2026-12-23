@@ -20,7 +20,8 @@ import {
   LIVE_PROVIDERS, SCENARIOS, buildToolEnv, commandLineOf, reapServers, startDemoServer, stateDir,
 } from "./lib/demo-server.mjs";
 import {
-  PLACEHOLDER_PHRASES, groupState, processStart, readGroupRecords, resolveBase,
+  PLACEHOLDER_PHRASES, RECORD_PROJECTS, groupState, journeySpec, missingRecordings, processStart, readGroupRecords,
+  resolveBase,
 } from "./lib/verification-evidence.mjs";
 import { SURFACES } from "./lib/verification-matrix.mjs";
 
@@ -33,7 +34,6 @@ const ADHOC_DIR = `${VERIFY_DIR}/adhoc`;
 const PLAYWRIGHT_CONFIG = "tests/e2e/playwright.config.ts";
 const INSTALL_STAMP = "node_modules/.pelen-verify-install";
 const THEMES = ["light", "dark"];
-const RECORD_PROJECTS = ["record", "record-reduced-motion"];
 const WIDTHS = [1280, 390];
 const STOP_TIMEOUT_MS = 8_000;
 const POLL_MS = 50;
@@ -242,19 +242,20 @@ export function passedJourneys(report, surfaces) {
   return surfaces.filter((surface) => specPassed(tests, `${surface}.e2e.ts`, THEMES));
 }
 
+/** The selected specs by repository-relative path, with their names in messages. */
+const selectedSpecs = ({ surfaces = [], adhoc = [] }) => [
+  ...surfaces.map((surface) => ({ name: `the ${surface} journey`, path: journeySpec(surface), suffix: "" })),
+  ...adhoc.map((path) => ({ name: path, path, suffix: "-adhoc" })),
+];
+
 /** What is missing for the selected specs: a pass in both themes and, with `record`, in both recordings. */
-export function specProblems(report, { surfaces = [], adhoc = [], record = false }, repoRoot = REPO_ROOT) {
+export function specProblems(report, options, repoRoot = REPO_ROOT) {
   const tests = [...walkTests(report.suites)];
-  const specs = [
-    ...surfaces.map((surface) => ({ name: `the ${surface} journey`, file: `${surface}.e2e.ts`, suffix: "" })),
-    ...adhoc.map((path) => ({
-      name: path, file: toPosix(relative(report.config.rootDir, join(repoRoot, path))), suffix: "-adhoc",
-    })),
-  ];
-  return specs.flatMap(({ name, file, suffix }) => {
+  return selectedSpecs(options).flatMap(({ name, path, suffix }) => {
+    const file = toPosix(relative(report.config.rootDir, join(repoRoot, path)));
     const passed = (projects) => specPassed(tests, file, projects.map((project) => `${project}${suffix}`));
     if (!passed(THEMES)) return [`${name} did not pass in light and dark`];
-    if (record && !passed(RECORD_PROJECTS)) return [`${name} did not pass in both ${RECORD_PROJECTS.join(" and ")}`];
+    if (options.record && !passed(RECORD_PROJECTS)) return [`${name} did not pass in both ${RECORD_PROJECTS.join(" and ")}`];
     return [];
   });
 }
@@ -864,8 +865,9 @@ async function captureBase(session, request) {
 
 const slugify = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80);
 
-/** Copies the videos of a run and extracts their keyframes. */
-async function collectRecordings(session, report, runDir, problems) {
+/** Copies the videos of a run and extracts their keyframes. Every selected spec needs some in both record projects. */
+export async function collectRecordings(session, report, options, runDir) {
+  const problems = [];
   const recordings = [];
   for (const { file, titles, project, path } of passedVideos(report).filter((video) => existsSync(video.path))) {
     const slug = `${project}-${slugify([basename(file, ".e2e.ts"), ...titles].join(" "))}`;
@@ -879,10 +881,14 @@ async function collectRecordings(session, report, runDir, problems) {
     const sheets = readdirSync(sheetsDir).sort().map((sheet) => `recordings/${name}/${sheet}`);
     if (code !== 0) problems.push(`ffmpeg failed for ${video} (${code}): ${output.trim()}`);
     else if (sheets.length === 0) problems.push(`${video} has no keyframes`);
-    recordings.push({ name, video, sheets });
+    const spec = toPosix(relative(session.repoRoot, resolve(report.config.rootDir, file)));
+    recordings.push({ name, spec, project: project.replace(/-adhoc$/, ""), video, sheets });
   }
-  if (recordings.length === 0) problems.push("nothing was recorded");
-  return recordings;
+  for (const { name, path } of selectedSpecs(options)) {
+    const missing = missingRecordings(recordings, path);
+    if (missing.length > 0) problems.push(`${name} has no video with keyframes in ${missing.join(" and ")}`);
+  }
+  return { recordings, problems };
 }
 
 /** Runs the selected specs and collects what the manifest says about them. */
@@ -905,13 +911,14 @@ async function runOffline(session, options, { runId, runDir, base }) {
   for (const surface of options.shots) {
     if (!complete.includes(surface)) problems.push(`screenshots of ${surface} are missing`);
   }
-  const recordings = options.record ? await collectRecordings(session, report, runDir, problems) : [];
+  const recorded = options.record ? await collectRecordings(session, report, options, runDir) : { recordings: [], problems: [] };
+  problems.push(...recorded.problems);
   const hasBefore = options.before && options.shots.every((surface) => hasShots(beforeDir, surface));
   return {
     problems,
     journeys: passedJourneys(report, options.surfaces),
     shots: options.shots.length > 0 ? { surfaces: complete, before: hasBefore ? base : null } : null,
-    recordings,
+    recordings: recorded.recordings,
     tests: flattenResults(report),
     live: null,
   };

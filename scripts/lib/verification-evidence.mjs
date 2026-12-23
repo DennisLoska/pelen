@@ -45,8 +45,12 @@ const MAX_SCANNED_BYTES = 5 * 1024 * 1024;
 const DEMO_ROWS = new Map([
   ["V2", "journeys"],
   ["V3", "before/after screenshots"],
-  ["V4", "a recording with a keyframe sheet"],
+  ["V4", "recordings with keyframe sheets"],
 ]);
+/** Playwright projects that record a spec, with normal and with reduced motion; ad-hoc specs add `-adhoc`. */
+export const RECORD_PROJECTS = Object.freeze(["record", "record-reduced-motion"]);
+/** Repository-relative path of the permanent journey of a Demo Surface. */
+export const journeySpec = (surface) => `tests/e2e/${surface}.e2e.ts`;
 /**
  * Rows judged per Demo Surface. `planned` is the row whose planned surfaces count; a later commit
  * outdates evidence on those of them that it selects for a row in `later`.
@@ -90,9 +94,11 @@ function tryGit(cwd, args) {
 const resolveCommit = (repoRoot, ref) =>
   tryGit(repoRoot, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`]);
 
+const isSha = (text) => /^[0-9a-f]{7,64}$/i.test(text);
+
 /** Only a possibly abbreviated SHA: a ref such as HEAD would move along and never go stale. */
 function resolveSha(repoRoot, sha) {
-  const commit = /^[0-9a-f]{7,64}$/i.test(sha) ? resolveCommit(repoRoot, sha) : null;
+  const commit = isSha(sha) ? resolveCommit(repoRoot, sha) : null;
   return commit?.startsWith(sha.toLowerCase()) ? commit : null;
 }
 
@@ -368,22 +374,44 @@ function isComplete({ dir, manifest: { files, recordings } }) {
   );
 }
 
-/** Whether the run contains what the row asks for, see `DEMO_ROWS`. */
+/** Whether the run contains the kind of evidence the row asks for, see `DEMO_ROWS`. */
 function supports(id, { rows, shots, recordings }) {
   if (!rows.includes(id)) return false;
-  if (id === "V3") return Boolean(shots?.before);
-  return id !== "V4" || recordings.some(({ sheets }) => sheets.length > 0);
+  if (id === "V3") return typeof shots?.before === "string";
+  return id !== "V4" || recordings.length > 0;
 }
 
-/** The planned surfaces a supporting run shows. An ad-hoc motion spec is written for the change, so it shows them all. */
-function coveredSurfaces(id, { journeys, shots, adhoc }, planned) {
-  if (id === "V4" && adhoc.length > 0) return planned;
+/** Those of `surfaces` a supporting run shows. An ad-hoc motion spec is written for the change, so it shows them all. */
+function shownSurfaces(id, { journeys, shots, adhoc }, surfaces) {
+  if (id === "V4" && adhoc.length > 0) return surfaces;
   const shown = id === "V3" ? shots.surfaces : journeys;
-  return planned.filter((surface) => shown.includes(surface));
+  return surfaces.filter((surface) => shown.includes(surface));
 }
 
-/** Everything the row checks share. Git and hash results are computed on demand and only once. */
-function createContext(repoRoot, plan, prRows) {
+/** @returns {string[]} the record projects without a video of the spec that has keyframes */
+export function missingRecordings(recordings, spec) {
+  return RECORD_PROJECTS.filter(
+    (project) => !recordings.some((item) => item.spec === spec && item.project === project && item.sheets.length > 0),
+  );
+}
+
+/** Why the recordings of a run do not count for V4 on a surface it shows, or null. */
+function recordingFlaw({ adhoc, recordings }, surface) {
+  if (recordings.some(({ spec, project }) => typeof spec !== "string" || typeof project !== "string")) {
+    return "it was written by an older verify:demo and does not name the recorded specs";
+  }
+  if ([journeySpec(surface), ...adhoc].some((spec) => missingRecordings(recordings, spec).length === 0)) return null;
+  return `neither the journey nor an ad-hoc spec has a video with keyframes in both ${RECORD_PROJECTS.join(" and ")}`;
+}
+
+/** One word for a POSIX shell. */
+const shellQuote = (text) => (/^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`);
+
+/**
+ * Everything the row checks share. Git and hash results are computed on demand and only once.
+ * `base` is the commit the plan starts from, `baseRef` what the user passed as --base, if anything.
+ */
+function createContext({ repoRoot, plan, prRows, base, baseRef }) {
   const planned = new Map(plan.rows.map((row) => [row.id, row]));
   const memo = new Map();
   const once = (key, compute) => {
@@ -405,6 +433,32 @@ function createContext(repoRoot, plan, prRows) {
     return row.selected ? row.reasons : [];
   };
 
+  /**
+   * Why screenshots of `before` do not show what the change started from, or null. An older base is as good
+   * as the current one while nothing between them changes the surface, so a merge of main keeps evidence.
+   */
+  const beforeFlaw = (before, surface) => {
+    const expected = `expected the base ${short(base)}`;
+    const commit = once(`before ${before}`, () => resolveSha(repoRoot, before));
+    // A base that equals HEAD is an error of its own, and then no run can show anything.
+    if (commit === base || base === once("head", () => resolveCommit(repoRoot, "HEAD"))) return null;
+    if (!commit) {
+      return `its before screenshots name ${isSha(before) ? `the unknown commit ${short(before)}` : "something that is not a commit SHA"}; ${expected}`;
+    }
+    const isAncestor = once(`ancestor ${commit}`, () => tryGit(repoRoot, ["merge-base", "--is-ancestor", commit, base]) !== null);
+    if (!isAncestor) return `its before screenshots show ${short(commit)}, neither the base nor an ancestor of it; ${expected}`;
+    const { plan: between } = once(`between ${commit}`, () => planChanges(repoRoot, commit, base));
+    return between.rows.find((row) => row.id === "V3").surfaces.includes(surface)
+      ? `its before screenshots show ${short(commit)}, and the surface has changed since; ${expected}`
+      : null;
+  };
+
+  /** Why a run that shows the surface does not count for the row there, or null. */
+  const flawOf = (id, manifest, surface) => {
+    if (id === "V3") return beforeFlaw(manifest.shots.before, surface);
+    return id === "V4" ? recordingFlaw(manifest, surface) : null;
+  };
+
   /** Runs that support the row, cheapest checks first. */
   const usableRuns = (id) =>
     once("runs", () =>
@@ -419,24 +473,38 @@ function createContext(repoRoot, plan, prRows) {
       }))
       .filter(({ commit }) => commit);
 
-  /** Commits whose runs count for the row, and the planned surfaces without such a run. */
+  /**
+   * Commits whose runs count for the row, and the planned surfaces without such a run. `flaws` says by
+   * surface why a run that is not outdated there does not count. Without planned surfaces, any will do.
+   */
   const demoEvidence = (id) =>
     once(id, () => {
       const { surfaces } = planned.get(id);
+      const isPlanned = surfaces.length > 0;
       const commits = new Set();
-      const covered = new Set();
       const fresh = new Set();
+      const stale = new Set();
+      const flaws = new Map();
       for (const { manifest, commit } of usableRuns(id)) {
-        const shown = coveredSurfaces(id, manifest, surfaces);
-        if (surfaces.length > 0 && shown.length === 0) continue;
+        const shown = shownSurfaces(id, manifest, isPlanned ? surfaces : SURFACES.map((surface) => surface.id));
+        if (isPlanned && shown.length === 0) continue;
         const again = outdated(id, commit);
-        const holds = shown.filter((surface) => !again.includes(surface));
-        for (const surface of shown) covered.add(surface);
-        for (const surface of holds) fresh.add(surface);
-        if (surfaces.length > 0 ? holds.length > 0 : again.length === 0) commits.add(commit);
+        if (!isPlanned && again.length > 0) continue;
+        // Only an ad-hoc spec for a row that is not selected shows no surface.
+        let counts = shown.length === 0;
+        for (const surface of shown) {
+          const flaw = again.includes(surface) ? null : flawOf(id, manifest, surface);
+          if (again.includes(surface)) stale.add(surface);
+          else if (flaw) flaws.set(surface, flaw);
+          else {
+            fresh.add(surface);
+            counts = true;
+          }
+        }
+        if (counts) commits.add(commit);
       }
       const missing = surfaces.filter((surface) => !fresh.has(surface));
-      return { commits, missing, stale: missing.filter((surface) => covered.has(surface)) };
+      return { commits, missing, flaws, stale: missing.filter((surface) => stale.has(surface) && !flaws.has(surface)) };
     });
 
   /** One command for all demo rows that still need a run. */
@@ -450,6 +518,7 @@ function createContext(repoRoot, plan, prRows) {
     const flags = [
       ...(shots.length > 0 ? [shots.join(",") === surfaces ? "--shots" : `--shots=${shots.join(",")}`, "--before"] : []),
       ...(motion.length > 0 ? ["--record"] : []),
+      ...(baseRef === undefined ? [] : ["--base", shellQuote(baseRef)]),
     ];
     return ["npm run verify:demo -- --surface", surfaces, ...flags].join(" ");
   };
@@ -457,19 +526,30 @@ function createContext(repoRoot, plan, prRows) {
   return { repoRoot, planned, outdated, demoEvidence, demoCommand };
 }
 
+/** One text per flaw, with the surfaces it applies to. */
+function describeFlaws(flaws) {
+  return [...new Set(flaws.values())].map((flaw) => {
+    const surfaces = [...flaws.keys()].filter((surface) => flaws.get(surface) === flaw);
+    return `the run manifest for ${surfaces.join(", ")} does not count: ${flaw}`;
+  });
+}
+
 function checkRuns({ planned, demoEvidence, demoCommand }, id, sha) {
-  const { commits, missing, stale } = demoEvidence(id);
+  const { commits, missing, stale, flaws } = demoEvidence(id);
   const needs = `needs ${DEMO_ROWS.get(id)} from a passed, offline, unmodified run of a clean tree`;
   if (missing.length > 0) {
-    const never = missing.filter((surface) => !stale.includes(surface));
+    const never = missing.filter((surface) => !stale.includes(surface) && !flaws.has(surface));
     const problems = [
       ...(stale.length > 0 ? [`stale run manifest for ${stale.join(", ")}, changed by later commits`] : []),
+      ...describeFlaws(new Map([...flaws].filter(([surface]) => missing.includes(surface)))),
       ...(never.length > 0 ? [`no usable run manifest for ${never.join(", ")} (${needs})`] : []),
     ];
     return `${id}: ${problems.join("; ")}; run ${demoCommand()} and enter the SHA of that run`;
   }
   if (commits.has(sha)) return null;
-  if (!planned.get(id).selected) return `${id}: no usable run manifest for ${short(sha)} (${needs})`;
+  if (!planned.get(id).selected) {
+    return `${id}: ${[`no usable run manifest for ${short(sha)} (${needs})`, ...describeFlaws(flaws)].join("; ")}`;
+  }
   return `${id}: ${short(sha)} has no run manifest that counts for a planned surface; enter ${[...commits].map(short).join(" or ")}`;
 }
 
@@ -585,7 +665,7 @@ export function checkEvidence({ repoRoot, base, file = DEFAULT_PR_FILE }) {
   }
   if (prText !== null) {
     const section = parsePrSection(prText);
-    const context = createContext(repoRoot, plan, section.rows);
+    const context = createContext({ repoRoot, plan, prRows: section.rows, base: from, baseRef: base });
     errors.push(...section.errors);
     for (const { id } of ROWS) {
       const row = section.rows.get(id);

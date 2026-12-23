@@ -76,7 +76,7 @@ The telemetry strip in the shell is a grey box on every surface except `system`,
 
 ## Motion rubric (V4)
 
-The recording must contain the changed motion, which the permanent journey often does not exercise. Combine the journey with an ad-hoc motion spec using `npm run verify:demo -- --surface <s> --adhoc <spec> --record`, and make the ad-hoc spec wait until the animation has ended before it reloads or finishes.
+The recording must contain the changed motion, which the permanent journey often does not exercise. Combine the journey with an ad-hoc motion spec using `npm run verify:demo -- --surface <s> --adhoc <spec> --record`, and make the ad-hoc spec wait until the animation has ended before it reloads or finishes. With `--record`, every selected journey and ad-hoc spec needs a video with keyframes in both `record` and `record-reduced-motion`; a spec that opens no page or sets `video: "off"` fails the run.
 
 Open the extracted keyframe sheets (`recordings/<name>/sheet-*.png`) in reading order for both normal (`record` / `record-adhoc`) and reduced-motion (`record-reduced-motion` / `record-reduced-motion-adhoc`) runs. Check start, middle, and end states, layout jumps, mid-flight interruption, and that reduced motion removes or shortens animation.
 

@@ -42,6 +42,11 @@ export declare function specProblems(
 /** Video attachments of tests that passed in the Playwright report. */
 export declare function passedVideos(report: unknown): { file: string; titles: string[]; project: string; path: string }[];
 
+/** Copies the videos below `runDir` and extracts keyframes. A selected spec without them in either record project is a problem. */
+export declare function collectRecordings(
+  session: Pick<Session, "repoRoot" | "run">, report: unknown, options: Pick<DemoOptions, "surfaces" | "adhoc">, runDir: string,
+): Promise<{ recordings: RunManifest["recordings"]; problems: string[] }>;
+
 export interface Session {
   /** Owns `demo/.verify/state/`, where children and temporary directories are recorded. */
   readonly repoRoot: string;

@@ -67,4 +67,4 @@ Set the branch base once in git config:
 git config branch.<name>.verifyBase <ref>
 ```
 
-You can also pass `--base <ref>` to `verify:plan`, `verify:demo`, and `verify:check`. `verify:check` fails when the resolved base equals `HEAD`.
+You can also pass `--base <ref>` to `verify:plan`, `verify:demo`, and `verify:check`. `verify:check` fails when the resolved base equals `HEAD`. Give `verify:demo --before` the same base as `verify:check`: V3 counts only if its before screenshots show that base, or an ancestor of it since which the surface has not changed.

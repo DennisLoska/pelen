@@ -1,8 +1,8 @@
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   checkEvidence,
@@ -100,6 +100,17 @@ function manifest(overrides: Partial<RunManifest> = {}): RunManifest {
   };
   write(`${dir}/manifest.json`, `${JSON.stringify(value, null, 2)}\n`);
   return value;
+}
+
+/** Recordings of one spec, by default in both record projects. */
+function recordingsOf(
+  spec = "tests/e2e/tasks.e2e.ts",
+  projects = ["record", "record-reduced-motion"],
+): RunManifest["recordings"] {
+  return projects.map((project) => {
+    const name = `${project}-${basename(spec, ".e2e.ts")}`;
+    return { name, spec, project, video: `${name}.webm`, sheets: [`${name}.png`] };
+  });
 }
 
 function pr(rows: Record<string, string>): void {
@@ -491,7 +502,7 @@ describe("evidence checker", () => {
         rows: ["V2", "V3", "V4"],
         journeys: ["tasks"],
         shots: { surfaces: ["tasks"], before: base },
-        recordings: [{ name: "tasks", video: "tasks.webm", sheets: ["tasks.png"] }],
+        recordings: recordingsOf(),
       });
       const adhocOnly = manifest({
         id: "20261222-111500-cd34",
@@ -762,18 +773,18 @@ describe("evidence checker", () => {
       "demo/src/views/TasksView.tsx": '<i class="animate-pulse" />\n',
     });
     const rows: RowId[] = ["V2", "V3", "V4"];
-    const recording = { name: "tasks", video: "tasks.webm" };
-    manifest({ head, rows, recordings: [{ ...recording, sheets: [] }] });
+    manifest({ head, rows, recordings: recordingsOf().map((recording) => ({ ...recording, sheets: [] })) });
     pr(prRows(head, { V4: pass(head) }));
     expect(checkEvidence({ repoRoot: root }).errors).toEqual([
       expect.stringMatching(/^V4: .*manifest/),
     ]);
-    manifest({ head, rows, recordings: [{ ...recording, sheets: ["tasks.png"] }] });
+    manifest({ head, rows, recordings: recordingsOf() });
     expect(checkEvidence({ repoRoot: root }).errors).toEqual([]);
   });
 
   const motion = '<i class="animate-pulse" />\n';
-  const recordings = [{ name: "tasks", video: "tasks.webm", sheets: ["tasks.png"] }];
+  const recordings = recordingsOf();
+  const pin = "demo/.verify/adhoc/pin.e2e.ts";
   const second = "20261222-111500-cd34";
 
   it("needs a V4 recording of the planned surfaces or of an ad-hoc spec", () => {
@@ -783,15 +794,171 @@ describe("evidence checker", () => {
     pr(prRows(head, { V4: pass(head) }));
     const record = (overrides: Partial<RunManifest>) =>
       manifest({ id: second, head, rows: ["V2", "V4"], shots: null, recordings, ...overrides });
-    record({ journeys: ["system"] });
+    record({ journeys: ["system"], recordings: recordingsOf("tests/e2e/system.e2e.ts") });
     expect(checkErrors()).toEqual([expect.stringMatching(/^V4: .*tasks, eval.*--surface tasks,eval --record/)]);
     record({ journeys: ["tasks"] });
     expect(checkErrors()).toEqual([expect.stringMatching(/^V4: .* eval.*--surface eval --record/)]);
-    manifest({ id: "20261222-121500-ef56", head, rows: ["V4"], journeys: ["eval"], recordings });
+    const evalRecordings = recordingsOf("tests/e2e/eval.e2e.ts");
+    manifest({ id: "20261222-121500-ef56", head, rows: ["V4"], journeys: ["eval"], recordings: evalRecordings });
     expect(checkErrors()).toEqual([]);
     rmSync(join(root, "demo/.verify/runs/20261222-121500-ef56"), { recursive: true });
-    record({ journeys: [], adhoc: ["demo/.verify/adhoc/pin.e2e.ts"] });
+    record({ journeys: [], adhoc: [pin], recordings: recordingsOf(pin) });
     expect(checkErrors()).toEqual([]);
+  });
+
+  it.each([
+    ["no recording of it", recordingsOf()],
+    ["only normal motion", [...recordingsOf(), ...recordingsOf(pin, ["record"])]],
+    ["only reduced motion", recordingsOf(pin, ["record-reduced-motion"])],
+    ["no keyframes in reduced motion", recordingsOf(pin).map((item, index) => (index === 0 ? item : { ...item, sheets: [] }))],
+  ])("does not credit an ad-hoc spec for V4 with %s", (_name, incomplete) => {
+    const head = commit({ "demo/src/views/TasksView.tsx": motion, "demo/src/views/EvalView.tsx": motion });
+    manifest({ head, journeys: ["tasks", "eval"], shots: { surfaces: ["tasks", "eval"], before: base } });
+    pr(prRows(head, { V4: pass(head) }));
+    manifest({ id: second, head, rows: ["V2", "V4"], shots: null, adhoc: [pin], recordings: incomplete });
+    expect(checkErrors()).toEqual([
+      expect.stringMatching(/^V4: .*manifest for .*eval.*record and record-reduced-motion.*--record/),
+    ]);
+  });
+
+  it("needs a journey recording in both record projects", () => {
+    const head = commit({ "demo/src/views/TasksView.tsx": motion });
+    pr(prRows(head, { V4: pass(head) }));
+    manifest({ head, rows: ["V2", "V3", "V4"], recordings: recordingsOf(undefined, ["record"]) });
+    expect(checkErrors()).toEqual([expect.stringMatching(/^V4: .*tasks.*record and record-reduced-motion/)]);
+  });
+
+  it("rejects an older manifest for V4 only, and says why", () => {
+    const head = commit({ "demo/src/views/TasksView.tsx": motion });
+    pr(prRows(head, { V4: pass(head) }));
+    const older = recordings.map(({ name, video, sheets }) => ({ name, video, sheets })) as RunManifest["recordings"];
+    manifest({ head, rows: ["V2", "V3", "V4"], adhoc: [pin], recordings: older });
+    expect(checkErrors()).toEqual([
+      expect.stringMatching(/^V4: .*tasks.*older verify:demo.*does not name the recorded specs.*--surface tasks --record/),
+    ]);
+  });
+
+  describe("before screenshots", () => {
+    const shotsOf = (before: string) => ({ surfaces: ["tasks" as const], before });
+    const abbreviated = (sha: string) => sha.slice(0, 12);
+
+    it("rejects a commit of the branch and names it and the base", () => {
+      const broken = commit({ "demo/src/views/TasksView.tsx": "broken\n" });
+      const head = commit({ "demo/src/views/TasksView.tsx": "broken\nmore\n" });
+      manifest({ head, base: broken, shots: shotsOf(broken) });
+      pr(prRows(head));
+      expect(checkErrors()).toEqual([
+        expect.stringMatching(new RegExp(`^V3: .*tasks.*${abbreviated(broken)}.*expected.*${abbreviated(base)}`)),
+      ]);
+      expect(checkEvidence({ repoRoot: root, base: broken }).errors).toEqual([]);
+      manifest({ id: second, head });
+      expect(checkErrors()).toEqual([]);
+    });
+
+    it("rejects a branch commit even if it did not touch the surface", () => {
+      const docs = commit({ "README.md": "docs\n" });
+      const head = accepted();
+      manifest({ head, shots: shotsOf(docs) });
+      expect(checkErrors()).toEqual([expect.stringMatching(/^V3: .*neither the base nor an ancestor/)]);
+    });
+
+    it("accepts an older ancestor of the base until the surface changes in between", () => {
+      const older = base;
+      git("switch", "main");
+      const unrelated = commit({ "demo/src/views/EvalView.tsx": "eval\n", "README.md": "docs\n" });
+      git("update-ref", "refs/remotes/origin/main", "HEAD");
+      git("switch", "-c", "second", "main");
+      const head = commit({ "demo/src/views/TasksView.tsx": "changed\n" });
+      manifest({ head, shots: shotsOf(older) });
+      pr(prRows(head));
+      expect(resolveBase(root)).toBe(unrelated);
+      expect(checkErrors()).toEqual([]);
+
+      git("switch", "main");
+      const related = commit({ "demo/src/views/TasksView.tsx": "on main\n" });
+      git("update-ref", "refs/remotes/origin/main", "HEAD");
+      git("switch", "-c", "third", "main");
+      const next = commit({ "demo/src/views/TasksView.tsx": "on main\nchanged\n" });
+      manifest({ head: next, shots: shotsOf(older) });
+      pr(prRows(next));
+      expect(checkErrors()).toEqual([
+        expect.stringMatching(new RegExp(`^V3: .*tasks.*${abbreviated(older)}.*changed.*expected.*${abbreviated(related)}`)),
+      ]);
+    });
+
+    it("rejects commits that do not exist, belong to another history or are no SHA", () => {
+      const head = accepted();
+      manifest({ head, shots: shotsOf("0123456789abcdef".repeat(3).slice(0, 40)) });
+      expect(checkErrors()).toEqual([expect.stringMatching(new RegExp(`^V3: .*unknown commit 0123456789ab.*${abbreviated(base)}`))]);
+      const foreign = git("commit-tree", "-m", "foreign", `${base}^{tree}`).trim();
+      manifest({ head, shots: shotsOf(foreign) });
+      expect(checkErrors()).toEqual([expect.stringMatching(new RegExp(`^V3: .*${abbreviated(foreign)}.*neither`))]);
+      for (const value of ["origin/main", fakeAnthropicKey]) {
+        manifest({ head, shots: shotsOf(value) });
+        const errors = checkErrors().filter((error) => error.startsWith("V3")).join("\n");
+        expect(errors).toMatch(/^V3: .*not a commit SHA/);
+        expect(errors).not.toContain(`name ${value}`);
+      }
+    });
+
+    it("applies the same rule to a V3 row that the plan does not select", () => {
+      const first = commit({ "README.md": "docs\n" });
+      const head = commit({ "README.md": "more docs\n" });
+      pr({ V0: pass(head), V3: pass(head) });
+      manifest({ head, shots: shotsOf(first) });
+      expect(checkErrors()).toEqual([expect.stringMatching(new RegExp(`^V3: .*${abbreviated(first)}.*${abbreviated(base)}`))]);
+      manifest({ head });
+      expect(checkErrors()).toEqual([]);
+    });
+  });
+
+  // Bun has no `node:sqlite`, which `verify-demo.mjs` loads via `demo-server.mjs`.
+  describe.skipIf(process.versions.bun !== undefined)("the printed command", () => {
+    /** Runs the command through a shell, then records what `verify:demo` would for these arguments. */
+    async function rerun(errors: string[], head: string): Promise<string> {
+      const { parseDemoArgs, rowsSupported } = await import("../../scripts/verify-demo.mjs");
+      const command = /run (npm run verify:demo -- .*) and enter the SHA/.exec(errors.join("\n"))?.[1] ?? "";
+      const printed = execFileSync("sh", ["-c", command.replace("npm run verify:demo --", "printf '%s\\n'")], {
+        cwd: root, encoding: "utf8",
+      });
+      const options = parseDemoArgs(printed.trimEnd().split("\n"));
+      const from = resolveBase(root, options.base);
+      manifest({
+        id: second, head, base: from, rows: rowsSupported(options), journeys: options.surfaces,
+        shots: options.shots?.length ? { surfaces: options.shots, before: options.before ? from : null } : null,
+        recordings: options.record ? (options.surfaces ?? []).flatMap((id) => recordingsOf(`tests/e2e/${id}.e2e.ts`)) : [],
+      });
+      return command;
+    }
+
+    it("has no --base unless one was given", async () => {
+      const head = commit({ "demo/src/views/TasksView.tsx": motion });
+      pr(prRows(head, { V4: pass(head) }));
+      expect(await rerun(checkErrors(), head)).toBe("npm run verify:demo -- --surface tasks --shots --before --record");
+      expect(checkErrors()).toEqual([]);
+    });
+
+    it("repeats an explicit base and is accepted by the same check", async () => {
+      const parent = commit({ "demo/src/views/TasksView.tsx": "parent\n" });
+      const head = commit({ "demo/src/views/TasksView.tsx": motion });
+      pr(prRows(head, { V4: pass(head) }));
+      git("update-ref", "-d", "refs/remotes/origin/main");
+      const check = () => checkEvidence({ repoRoot: root, base: "HEAD~1" }).errors;
+      expect(await rerun(check(), head)).toMatch(/ --surface tasks --shots --before --record --base \S*HEAD~1\S*$/);
+      expect(resolveBase(root, "HEAD~1")).toBe(parent);
+      expect(check()).toEqual([]);
+    });
+
+    it("quotes the base for a shell", async () => {
+      const ref = "it's;$(touch${IFS}pwned)&x";
+      git("branch", ref, "main");
+      const head = commit({ "demo/src/views/TasksView.tsx": "changed\n" });
+      pr(prRows(head));
+      const check = () => checkEvidence({ repoRoot: root, base: ref }).errors;
+      expect(await rerun(check(), head)).toContain(" --base ");
+      expect(existsSync(join(root, "pwned"))).toBe(false);
+      expect(check()).toEqual([]);
+    });
   });
 
   it("makes V4 stale when a later commit changes the look of a planned surface", () => {
@@ -877,7 +1044,7 @@ describe("evidence checker", () => {
     expect(failingRows()).toEqual(["V2", "V3", "V4"]);
     const { files } = manifest({ head, rows, recordings });
     expect(checkErrors()).toEqual([]);
-    for (const missing of ["tasks.webm", "tasks.png"]) {
+    for (const missing of [recordings[0]!.video, recordings[1]!.sheets[0]!]) {
       manifest({ head, rows, recordings, files: files.filter(({ path }) => path !== missing) });
       expect(failingRows()).toEqual(["V2", "V3", "V4"]);
     }

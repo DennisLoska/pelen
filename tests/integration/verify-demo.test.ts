@@ -14,6 +14,7 @@ import type { RowId } from "../../scripts/lib/verification-matrix.mjs";
 import {
   acquireLock,
   BlockedError,
+  collectRecordings,
   createSession,
   flattenResults,
   hashFiles,
@@ -427,6 +428,74 @@ describe("recorded specs", () => {
       "/out/dark.webm", "/out/record-reduced-motion.webm", "/out/light-adhoc.webm", "/out/dark-adhoc.webm", "/out/record-adhoc.webm",
     ]);
   });
+
+  describe("collectRecordings", () => {
+    const RECORDED = ["record", "record-reduced-motion", "record-adhoc", "record-reduced-motion-adhoc"];
+    const SPECS = ["tests/e2e/tasks.e2e.ts", "demo/.verify/adhoc/pin.e2e.ts"];
+
+    /** Collects the videos of `attached` projects; those not in `existing` have no file, those in `still` no keyframes. */
+    async function collect(
+      { attached = RECORDED, existing = attached, still = [] }: { attached?: string[]; existing?: string[]; still?: string[] } = {},
+    ) {
+      const dir = tempDir();
+      const runDir = join(dir, "run");
+      for (const name of existing) write(join(dir, `${name}.webm`), name);
+      const videoOf = (name: string) =>
+        attached.includes(name) ? [{ name: "video", path: join(dir, `${name}.webm`) }] : [];
+      const { suites } = report();
+      const withVideos = {
+        config: { rootDir: join(dir, "tests/e2e") },
+        suites: suites.map((suite) => ({
+          ...suite,
+          specs: suite.specs.map((spec) => ({
+            ...spec,
+            tests: spec.tests.map((test) => ({
+              ...test, results: [{ status: "passed", duration: 1, attachments: videoOf(test.projectName) }],
+            })),
+          })),
+        })),
+      };
+      // Stands in for ffmpeg: the copied video holds the name of its project.
+      const run = (_command: string, args: readonly string[]) => {
+        const project = readFileSync(args[args.indexOf("-i") + 1]!, "utf8");
+        if (!still.includes(project)) write(args.at(-1)!.replace("%02d", "01"), "png");
+        return Promise.resolve({ code: 0, output: "" });
+      };
+      return collectRecordings({ repoRoot: dir, run }, withVideos, options, runDir);
+    }
+
+    it("names the spec and the record project of every video", async () => {
+      const { recordings, problems: found } = await collect();
+      expect(found).toEqual([]);
+      expect(recordings.map(({ spec, project, sheets }) => [spec, project, sheets.length])).toEqual(
+        SPECS.flatMap((spec) => [[spec, "record", 1], [spec, "record-reduced-motion", 1]]),
+      );
+    });
+
+    it("needs a video of an ad-hoc spec even if the journey has one", async () => {
+      const { problems: found } = await collect({ attached: ["record", "record-reduced-motion"] });
+      expect(found).toEqual([
+        expect.stringMatching(/pin\.e2e\.ts.*record and record-reduced-motion/),
+      ]);
+    });
+
+    it.each([
+      ["record-reduced-motion", /^the tasks journey.* record-reduced-motion$/],
+      ["record", /^the tasks journey.* record$/],
+      ["record-reduced-motion-adhoc", /^demo\/\.verify\/adhoc\/pin\.e2e\.ts.* record-reduced-motion$/],
+    ])("names the missing video of %s", async (project, message) => {
+      const others = RECORDED.filter((name) => name !== project);
+      expect((await collect({ attached: others })).problems).toEqual([expect.stringMatching(message)]);
+      expect((await collect({ existing: others })).problems).toEqual([expect.stringMatching(message)]);
+      expect((await collect({ still: [project] })).problems).toContainEqual(expect.stringMatching(message));
+    });
+
+    it("names every selected spec when nothing was recorded", async () => {
+      const { recordings, problems: found } = await collect({ attached: [] });
+      expect(recordings).toEqual([]);
+      expect(found).toEqual([expect.stringMatching(/tasks journey/), expect.stringMatching(/pin\.e2e\.ts/)]);
+    });
+  });
 });
 
 describe("suggestedRows", () => {
@@ -434,7 +503,9 @@ describe("suggestedRows", () => {
     const rows = suggestedRows(manifest({
       rows: ["V2", "V3", "V4"],
       shots: { surfaces: ["tasks"], before: "b".repeat(40) },
-      recordings: [{ name: "r", video: "recordings/r.webm", sheets: ["recordings/r/sheet-01.png"] }],
+      recordings: [{
+        name: "r", spec: "tests/e2e/tasks.e2e.ts", project: "record", video: "recordings/r.webm", sheets: ["recordings/r/sheet-01.png"],
+      }],
     }));
     expect(rows.map((row) => row.split(" | ").slice(0, 3))).toEqual([
       ["V2", "PASS", "a".repeat(12)], ["V3", "TODO", "a".repeat(12)], ["V4", "TODO", "a".repeat(12)],
