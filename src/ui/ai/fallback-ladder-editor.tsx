@@ -311,6 +311,14 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                     label: option.label ?? option.model,
                     icon: <Badge variant="outline">{sourceLabels[option.source]}</Badge>,
                   }));
+                const saved = savedModel();
+                if (saved && !props.state.invalid && !items.some((item) => item.value === saved)) {
+                  items.push({
+                    value: saved,
+                    label: saved,
+                    icon: <Badge variant="outline">{sourceLabels.saved}</Badge>,
+                  });
+                }
                 if (items.some((item) => item.value === model())) return items;
                 return [{ value: model(), label: model(), icon: undefined }, ...items];
               });

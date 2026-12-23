@@ -708,11 +708,11 @@ describe("FallbackLadderEditor shared models", () => {
     models: vi.fn(async (provider) => modelsFor(provider)),
     refreshModels: vi.fn(async (provider) => modelsFor(provider)),
   });
-  const setup = (disabled: AiModelOverride[]) => {
+  const setup = (disabled: AiModelOverride[], state: AiLadderState = ladderState) => {
     const client = ladderClient();
     const models = shared();
     render(() => (
-      <FallbackLadderEditor state={ladderState} providers={ladderProviders} activeOverride={null}
+      <FallbackLadderEditor state={state} providers={ladderProviders} activeOverride={null}
         client={client} models={models} disabled={disabled} />
     ));
     return { client, models, user: userEvent.setup() };
@@ -743,5 +743,50 @@ describe("FallbackLadderEditor shared models", () => {
     const add = screen.getByRole("button", { name: "Add OpenCode Go" });
     expect(add).toBeDisabled();
     expect(add).toHaveAccessibleDescription("OpenCode Go has no enabled models. Enable one in Models first.");
+  });
+
+  it("preserves a valid saved model not returned by shared discovery with its Saved badge across draft edits", async () => {
+    const { user } = setup([], {
+      ...ladderState,
+      invalid: false,
+      saved: [
+        { provider: "anthropic", model: "claude-legacy" },
+        { provider: "openai", model: "gpt-6.2-sol" },
+      ],
+    });
+
+    await openModelSelect(user, "anthropic");
+    const savedOption = await screen.findByRole("option", { name: /claude-legacy/ });
+    expect(within(savedOption).getByText("Saved")).toBeInTheDocument();
+
+    await user.click(await screen.findByRole("option", { name: /claude-opus-5-5/ }));
+    expect(rowFor("anthropic")).toHaveTextContent(/claude-opus-5-5/);
+
+    await openModelSelect(user, "anthropic");
+    const retainedOption = await screen.findByRole("option", { name: /claude-legacy/ });
+    expect(within(retainedOption).getByText("Saved")).toBeInTheDocument();
+
+    await user.click(retainedOption);
+    expect(rowFor("anthropic")).toHaveTextContent(/claude-legacy/);
+  });
+
+  it("does not synthesize a Saved option in shared discovery when the saved ladder is invalid", async () => {
+    const { user } = setup([], {
+      ...ladderState,
+      invalid: true,
+      saved: [
+        { provider: "anthropic", model: "claude-legacy" },
+        { provider: "openai", model: "gpt-6.2-sol" },
+      ],
+    });
+
+    await openModelSelect(user, "anthropic");
+    const currentOption = await screen.findByRole("option", { name: /claude-legacy/ });
+    expect(within(currentOption).queryByText("Saved")).not.toBeInTheDocument();
+
+    await user.click(await screen.findByRole("option", { name: /claude-opus-5-5/ }));
+    await openModelSelect(user, "anthropic");
+    expect(await screen.findByRole("option", { name: /claude-opus-5-5/ })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /claude-legacy/ })).not.toBeInTheDocument();
   });
 });
