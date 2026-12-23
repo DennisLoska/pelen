@@ -226,7 +226,7 @@ describe("git planning", () => {
     write("src/system/new.ts", "export {};\n");
     const plan = planRange({ repoRoot: root, from: resolveBase(root) });
     expect(selected(plan)).toBe("V0 V1 V2 V3 V4 V9");
-    expect(plan.journeys).toEqual(["tasks", "chat", "system"]);
+    expect(plan.journeys).toEqual(["tasks", "chat", "eval", "system"]);
     git("mv", "README.md", "src/moved.md");
     expect(
       selected(planRange({ repoRoot: root, from: resolveBase(root) })),
@@ -1186,16 +1186,16 @@ describe("command line", () => {
     const head = commit({ "src/chat/a.ts": "2\n" });
     const text = run("plan", "--base", "HEAD~1");
     expect(text).toMatchObject({ code: 0, stderr: "" });
-    expect(text.stdout).toContain("Demo checks: npm run verify:demo -- --surface chat --base 'HEAD~1'\n");
+    expect(text.stdout).toContain("Demo checks: npm run verify:demo -- --surface chat,eval --base 'HEAD~1'\n");
     const json = run("plan", "--base", "HEAD~1", "--json");
     expect(json).toMatchObject({ code: 0, stderr: "" });
     expect(JSON.parse(json.stdout)).toMatchObject({
       base: parent,
       head,
-      demoCommand: "npm run verify:demo -- --surface chat --base 'HEAD~1'",
+      demoCommand: "npm run verify:demo -- --surface chat,eval --base 'HEAD~1'",
     });
     const plain = run("plan", "--base", "main");
-    expect(plain.stdout).toContain("Demo checks: npm run verify:demo -- --surface chat --base main\n");
+    expect(plain.stdout).toContain("Demo checks: npm run verify:demo -- --surface chat,eval --base main\n");
     const ref = "it's;$(touch${IFS}pwned)&x";
     git("branch", ref, "main");
     const quoted = run("plan", "--base", ref);
@@ -1208,7 +1208,7 @@ describe("command line", () => {
     })
       .trimEnd()
       .split("\n");
-    expect(argv).toEqual(["--surface", "chat", "--base", ref]);
+    expect(argv).toEqual(["--surface", "chat,eval", "--base", ref]);
     expect(existsSync(join(root, "pwned"))).toBe(false);
     // When no Demo Surface is selected, there is no demo command even with --base.
     commit({ "README.md": "more docs\n" });
@@ -1233,10 +1233,10 @@ describe("command line", () => {
       stderr: "",
     });
     commit({ "src/chat/a.ts": "2\n", "demo/src/views/TasksView.tsx": "2\n" });
-    expect(run("plan", "--surfaces").stdout).toBe("journeys=tasks,chat\nshots=tasks\n");
+    expect(run("plan", "--surfaces").stdout).toBe("journeys=tasks,chat,eval\nshots=tasks\n");
     expect(run("plan", "--base", "HEAD", "--surfaces").stdout).toBe("journeys=\nshots=\n");
     expect(run("plan", "--base", "HEAD^1", "--surfaces").stdout).toBe(
-      "journeys=tasks,chat\nshots=tasks\n",
+      "journeys=tasks,chat,eval\nshots=tasks\n",
     );
   });
 
@@ -1247,7 +1247,7 @@ describe("command line", () => {
       cwd: join(root, "demo/src"),
       stdout: { write: (text: string) => (stdout += text) },
     });
-    expect({ code, stdout }).toEqual({ code: 0, stdout: "journeys=chat\nshots=\n" });
+    expect({ code, stdout }).toEqual({ code: 0, stdout: "journeys=chat,eval\nshots=\n" });
   });
 
   it.each([

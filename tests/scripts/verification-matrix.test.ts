@@ -20,30 +20,48 @@ describe("planFor path map", () => {
     ["demo/.env.example", "V0", "", ""],
     ["site/content/index.md", "V0 V6", "", ""],
     ["skills/pelen/SKILL.md", "V0 V6", "", ""],
-    ["src/ui/chat/chat-panel.tsx", "V0 V1 V2 V3 V9", "chat", "chat"],
+    ["src/ui/chat/chat-panel.tsx", "V0 V1 V2 V3 V9", "tasks,chat,eval", "chat"],
+    ["src/ui/chat/chat-session-list.tsx", "V0 V1 V2 V3 V9", "chat", "chat"],
+    ["src/ui/chat/chat-media.tsx", "V0 V1 V2 V3 V9", "chat", "chat"],
+    ["src/ui/chat/attachment-strip.tsx", "V0 V1 V2 V3 V9", "chat,system", "chat,system"],
     ["src/ui/chat/chat-launcher.tsx", "V0 V1 V2 V3 V9", "tasks,eval", "tasks,eval"],
     ["src/ui/chat/chat-sidebar.tsx", "V0 V1 V2 V3 V9", "tasks,eval", "tasks,eval"],
     ["src/ui/ai/model-picker.tsx", "V0 V1 V2 V3 V9", "settings", "settings"],
-    ["src/ui/ai/cost-badge.tsx", "V0 V1 V2 V3 V9", "chat,eval", "chat,eval"],
-    ["src/ui/ai/format-usage.ts", "V0 V1 V2 V3 V9", "chat,eval,settings", "chat,eval,settings"],
+    ["src/ui/ai/cost-badge.tsx", "V0 V1 V2 V3 V9", "tasks,chat,eval", "chat,eval"],
+    ["src/ui/ai/format-usage.ts", "V0 V1 V2 V3 V9", "tasks,chat,eval,settings", "chat,eval,settings"],
     ["src/ui/eval/eval-lab.tsx", "V0 V1 V2 V3 V9", "eval", "eval"],
     ["src/ui/system/cpu-card.tsx", "V0 V1 V2 V3 V9", "system", "system"],
-    ["src/ui/primitives/button.tsx", "V0 V1 V2 V3 V9", "tasks", ALL],
-    ["src/ui/data/bar-chart.tsx", "V0 V1 V2 V3 V9", "insights", "insights"],
+    ["src/ui/system/hardware-card.tsx", "V0 V1 V2 V3 V9", "tasks,system", "tasks,eval,settings,system"],
+    ["src/ui/system/system-status-strip.tsx", "V0 V1 V2 V3 V9", "system", "system"],
+    ["src/ui/primitives/button.tsx", "V0 V1 V2 V3 V9", "tasks,eval", ALL],
+    ["src/ui/primitives/progress-bar.tsx", "V0 V1 V2 V3 V9", "tasks,eval,settings", ALL],
+    ["src/ui/primitives/card.tsx", "V0 V1 V2 V3 V9", "tasks,eval,settings", ALL],
+    ["src/ui/data/data-table.tsx", "V0 V1 V2 V3 V9", "tasks,eval,system", ALL],
+    ["src/ui/data/diff-view.tsx", "V0 V1 V2 V3 V9", "tasks,insights,eval", ALL],
+    ["src/ui/shell/app-shell.tsx", "V0 V1 V2 V3 V9", "tasks,insights,eval", ALL],
+    ["src/ui/icons/media.tsx", "V0 V1 V2 V3 V9", "tasks,chat,eval", ALL],
+    ["src/ui/data/bar-chart.tsx", "V0 V1 V2 V3 V9", "insights,eval", "insights,eval"],
     ["src/ui/media/audio-player.tsx", "V0 V1 V2 V3 V9", "chat,insights", "chat,insights"],
     ["src/ui/primitives/alert.tsx", "V0 V1 V2 V3 V9", "chat", "chat"],
+    ["src/ui/primitives/empty-state.tsx", "V0 V1 V2 V3 V9", "chat,eval", "chat,eval"],
+    ["src/ui/primitives/label.tsx", "V0 V1 V2 V3 V9", "eval,settings", "eval,settings"],
     ["src/ui/primitives/switch.tsx", "V0 V1 V2 V3 V9", "eval", "eval"],
     ["src/ui/code/code-block.tsx", "V0 V1 V2 V3 V6 V9", "eval,settings", "eval,settings"],
     ["src/themes/palettes.ts", "V0 V1 V2 V3 V9", "tasks", ALL],
-    ["src/ui/index.ts", "V0 V1 V2 V3 V8 V9", "tasks", ALL],
-    ["src/chat/protocol.ts", "V0 V1 V2 V9", "chat", ""],
+    ["src/ui/index.ts", "V0 V1 V2 V3 V8 V9", "tasks,eval", ALL],
+    ["src/chat/protocol.ts", "V0 V1 V2 V9", "chat,eval", ""],
+    ["src/chat/server/tool-loop.ts", "V0 V1 V2 V9", "chat,eval", ""],
+    ["src/chat/attachments.ts", "V0 V1 V2 V9", "chat", ""],
+    ["src/chat/server/attachments-handler.ts", "V0 V1 V2 V9", "chat", ""],
+    ["src/chat/server/origin-guard.ts", "V0 V1 V2 V9", "chat,eval,settings", ""],
     ["src/chat/highlight/scanner.ts", "V0 V1 V2 V3 V6 V9", "eval,settings", "eval,settings"],
     ["src/chat/usage.ts", "V0 V1 V2 V9", "settings", ""],
     ["src/chat/server/usage-service.ts", "V0 V1 V2 V9", "settings", ""],
-    ["src/chat/server/ai-settings.ts", "V0 V1 V2 V9", "chat,settings", ""],
-    ["src/chat/server/ai-settings-service.ts", "V0 V1 V2 V9", "chat,settings", ""],
+    ["src/chat/server/ai-settings.ts", "V0 V1 V2 V9", "chat,eval,settings", ""],
+    ["src/chat/server/ai-settings-service.ts", "V0 V1 V2 V9", "chat,eval,settings", ""],
     ["src/chat/server/stores/memory.ts", "V0 V1 V2 V9", "eval", ""],
     ["src/ai/router.ts", "V0 V1 V2 V9", "chat,settings", ""],
+    ["src/ai/tools/define-tool.ts", "V0 V1 V2 V9", "chat,eval,settings", ""],
     ["src/ai/providers/openai.ts", "V0 V1", "", ""],
     ["src/ai/providers/custom.ts", "V0 V1 V2 V9", "chat,settings", ""],
     ["src/ai/transports/openai-chat.ts", "V0 V1", "", ""],
@@ -55,6 +73,7 @@ describe("planFor path map", () => {
     ["src/ai/fs/prompts.ts", "V0 V1 V2 V9", "chat,settings", ""],
     ["src/rpc/client.ts", "V0 V1 V2 V9", "tasks,eval", ""],
     ["src/rpc/server/adapters.ts", "V0 V1 V2 V9", "tasks", ""],
+    ["src/rpc/server/trpc.ts", "V0 V1 V2 V9", "tasks,chat", ""],
     ["src/rpc/schemas.ts", "V0 V1 V2 V9", "chat", ""],
     ["src/rpc/eval-schemas.ts", "V0 V1 V2 V9", "eval", ""],
     ["src/rpc/server/routers/chat.ts", "V0 V1 V2 V9", "chat", ""],
@@ -68,23 +87,28 @@ describe("planFor path map", () => {
     ["src/server/features/system.ts", "V0 V1 V2 V9", "system", ""],
     ["src/eval/client.ts", "V0 V1 V2 V9", "eval", ""],
     ["src/system/client.ts", "V0 V1 V2 V9", "system", ""],
-    ["demo/server/db/todo-repo.ts", "V0 V1 V2 V5 V9", "tasks,chat,insights,system", ""],
+    ["src/system/server/http.ts", "V0 V1 V2 V9", "system", ""],
+    ["demo/server/db/todo-repo.ts", "V0 V1 V2 V5 V9", "tasks,chat,insights,eval,system", ""],
+    ["demo/server/db/database.ts", "V0 V1 V2 V5 V9", ALL, ""],
+    ["demo/server/db/sqlite.ts", "V0 V1 V2 V5 V9", ALL, ""],
     ["demo/server/db/pelen-stores.ts", "V0 V1 V2 V5 V9", "chat,eval,settings", ""],
-    ["demo/shared/types.ts", "V0 V1 V2 V5 V9", "tasks,chat,insights,system", ""],
+    ["demo/shared/types.ts", "V0 V1 V2 V5 V9", "tasks,chat,insights,eval,system", ""],
     ["demo/server/eval/setup.ts", "V0 V1 V2 V5 V9", "eval", ""],
     ["demo/server/app.ts", "V0 V2 V9", ALL, ""],
     ["demo/server/trpc.ts", "V0 V2 V9", ALL, ""],
     ["demo/server/main.ts", "V0 V2 V9", ALL, ""],
+    ["demo/server/dev-env.ts", "V0 V2 V9", "tasks", ""],
     ["demo/server/ai/router.ts", "V0 V2 V9", ALL, ""],
     ["demo/server/security/redact.ts", "V0 V2 V9", ALL, ""],
     ["demo/server/ai/actions.ts", "V0 V2 V9", "tasks,chat,insights,eval", ""],
     ["demo/server/ai/local-provider.ts", "V0 V2 V9", "tasks,chat,insights,eval", ""],
     ["demo/server/ai/tools.ts", "V0 V2 V9", "tasks,chat", ""],
     ["demo/server/artifacts/velocity-png.ts", "V0 V2 V3 V9", "insights", "insights"],
-    ["demo/prompts/triage-planner.md", "V0 V2 V9", "tasks,chat", ""],
-    ["demo/prompts/daily-briefing.md", "V0 V2 V9", "insights", ""],
+    ["demo/prompts/triage-planner.md", "V0 V2 V9", "tasks,chat,settings", ""],
+    ["demo/prompts/magic-capture.md", "V0 V2 V9", "tasks,chat,eval,settings", ""],
+    ["demo/prompts/daily-briefing.md", "V0 V2 V9", "insights,settings", ""],
     ["demo/src/views/TasksView.tsx", "V0 V2 V3 V9", "tasks", "tasks"],
-    ["demo/src/components/ChatRenderers.tsx", "V0 V2 V3 V9", "chat", "chat"],
+    ["demo/src/components/ChatRenderers.tsx", "V0 V2 V3 V9", "tasks,chat", "chat"],
     ["demo/src/components/TaskDetails.tsx", "V0 V2 V3 V9", "tasks,chat,insights", "tasks,chat,insights"],
     ["demo/src/styles.css", "V0 V2 V3 V9", "tasks", ALL],
     ["demo/src/app.tsx", "V0 V2 V3 V9", ALL, ALL],
@@ -122,7 +146,7 @@ describe("planFor path map", () => {
   it("unions files and keeps surface order", () => {
     const plan = planFor({ changes: [modified("src/system/client.ts"), modified("demo/server/db/sqlite.ts")] });
     expect(rowsOf(plan)).toBe("V0 V1 V2 V5 V9");
-    expect(plan.journeys).toEqual(["tasks", "chat", "insights", "system"]);
+    expect(plan.journeys.join(",")).toBe(ALL);
   });
 
   it("classifies both sides of a rename, and deletions", () => {
@@ -151,7 +175,6 @@ describe("planFor path map", () => {
     "src/eval/server/stores/memory.ts",
     "src/eval/server/scorers/media.ts",
     "src/system/native/macos.ts",
-    "src/system/server/http.ts",
     "src/ui/eval/eval-artifact-preview.tsx",
     "demo/server/dev.ts",
   ])("admits that no journey runs %s", (path) => {
@@ -262,8 +285,8 @@ describe("planFor path map", () => {
   it("prints one command that covers V2 to V4", () => {
     const path = "src/ui/primitives/button.tsx";
     expect(planFor({ changes: [modified(path)], changedLines: { [path]: ["animate-pulse"] } }).demoCommand)
-      .toBe(`npm run verify:demo -- --surface tasks --shots=${ALL} --before --record`);
-    expect(planFor({ changes: [modified("src/chat/sse.ts")] }).demoCommand).toBe("npm run verify:demo -- --surface chat");
+      .toBe(`npm run verify:demo -- --surface tasks,eval --shots=${ALL} --before --record`);
+    expect(planFor({ changes: [modified("src/chat/sse.ts")] }).demoCommand).toBe("npm run verify:demo -- --surface chat,eval");
     expect(planFor({ changes: [modified("README.md")] }).demoCommand).toBeNull();
   });
 });

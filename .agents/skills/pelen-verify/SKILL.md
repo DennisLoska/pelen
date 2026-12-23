@@ -49,7 +49,7 @@ Every `PASS` and `WAIVED` row needs a real commit SHA (7 to 64 hex characters, n
 
 ## Unclassified paths
 
-Unclassified paths select V1, V2, V3, and V8 on all six Demo Surfaces. Add the path to `PATH_RULES` in `scripts/lib/verification-matrix.mjs`, add a test case in `tests/scripts/verification-matrix.test.ts`, and run `npm run matrix:write`.
+Unclassified paths select V1, V2, V3, and V8 on all six Demo Surfaces. Add the path to `PATH_RULES` in `scripts/lib/verification-matrix.mjs`, add a test case in `tests/scripts/verification-matrix.test.ts`, and run `npm run matrix:write`. `tests/scripts/verification-reach.test.ts` fails when the rule misses a Demo Surface that can show the file: add the surface, or an exception with a reason.
 
 ## Staleness
 

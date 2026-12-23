@@ -153,11 +153,19 @@ const VIEWS = [
     "components/Capture.tsx",
     "components/TaskEditor.tsx",
   ]),
-  view("chat", ["views/ChatView.tsx", "components/ChatRenderers.tsx"]),
+  view("chat", ["views/ChatView.tsx"]),
   view("insights", ["views/InsightsView.tsx"]),
   view("eval", ["views/EvalView.tsx"]),
   view("settings", ["views/SettingsView.tsx"]),
   view("system", ["views/SystemView.tsx"]),
+  // The sidebar draws the same cards, and only the tasks journey asks it for a plan.
+  rule(
+    "assistant cards",
+    ["demo/src/components/ChatRenderers.tsx"],
+    ["V2", "V3"],
+    ["tasks", "chat"],
+    ["chat"],
+  ),
   // Imported by exactly these three views.
   rule(
     "shared task details",
@@ -187,24 +195,49 @@ const UI_AREAS = [
 ];
 // The app hides this pair on /chat; the Eval Lab mounts its own.
 const SIDEBAR = ["src/ui/chat/chat-launcher.tsx", "src/ui/chat/chat-sidebar.tsx"];
+/** Chat UI that neither the sidebar nor the Eval Copilot shows in a journey. */
+const CHAT_PAGE = [
+  "src/ui/chat/attachment-strip.tsx",
+  "src/ui/chat/chat-media.tsx",
+  "src/ui/chat/chat-session-list.tsx",
+];
 const CODE_BLOCKS = [
   "src/ui/code/",
   "src/chat/highlight/",
   "src/chat/highlight.ts",
 ];
-/** Shared UI the tasks journey never renders, by the surface whose journey does. */
+/** Shared UI that few surfaces render, by those surfaces. */
 const SHARED_UI_ELSEWHERE = {
-  chat: ["src/ui/media/", "src/ui/primitives/alert.tsx"],
+  chat: [
+    "src/ui/media/",
+    "src/ui/primitives/alert.tsx",
+    "src/ui/primitives/empty-state.tsx",
+  ],
   insights: ["src/ui/media/", "src/ui/data/bar-chart.tsx"],
   eval: [
+    "src/ui/data/bar-chart.tsx",
     "src/ui/primitives/empty-state.tsx",
     "src/ui/primitives/label.tsx",
     "src/ui/primitives/switch.tsx",
   ],
+  settings: ["src/ui/primitives/label.tsx"],
+};
+/** Shared UI with branches that neither the tasks nor the eval journey runs, by the journey that does. */
+const SHARED_UI_ALSO = {
+  chat: ["src/ui/icons/media.tsx", "src/ui/icons/status.tsx"],
+  insights: ["src/ui/data/diff-view.tsx", "src/ui/shell/app-shell.tsx"],
+  settings: ["src/ui/primitives/card.tsx", "src/ui/primitives/progress-bar.tsx"],
+  system: ["src/ui/data/data-table.tsx", "src/ui/data/data-table-helpers.ts"],
 };
 const USAGE = ["src/chat/usage.ts", "src/chat/server/usage-*.ts"];
 // The chat engine of the demo stores sessions in SQLite; only the Eval Copilot keeps the default.
 const MEMORY_SESSIONS = ["src/chat/server/stores/memory.ts"];
+// The Eval Copilot takes no attachments.
+const ATTACHMENTS = [
+  "src/chat/attachment*.ts",
+  "src/chat/fs/",
+  "src/chat/server/attachment*.ts",
+];
 const RPC_CHAT = ["src/rpc/schemas.ts", "src/rpc/server/routers/chat.ts"];
 const RPC_EVAL = ["src/rpc/eval-schemas.ts", "src/rpc/server/routers/eval.ts"];
 /** Kit server modules that serve one surface. */
@@ -222,6 +255,8 @@ const DEMO_ACTIONS = [
 ];
 const DEMO_AGENT = ["demo/server/ai/agent.ts", "demo/server/ai/tools.ts"];
 const DEMO_BRIEFING = ["demo/prompts/daily-briefing.md"];
+/** Runs in every demo build, and only the demo typecheck covers it. */
+const DEMO_BUILD_ENV = ["demo/server/dev-env.ts"];
 const DEMO_VELOCITY = ["demo/server/artifacts/velocity-png.ts"];
 /** Decide what a capture looks like, so only a run with screenshots executes them. */
 const CAPTURE_SPECS = [
@@ -250,10 +285,20 @@ export const PATH_RULES = Object.freeze([
     ["V0"],
   ),
   rule("site and public skills", ["site/", "skills/"], ["V6"]),
-  rule("src/ui/chat/", ["src/ui/chat/"], UI, ["chat"], ["chat"], {
-    except: SIDEBAR,
+  // The tasks journey opens the app's sidebar, the eval journey the Eval Copilot. Screenshots show both closed.
+  rule("src/ui/chat/", ["src/ui/chat/"], UI, ["tasks", "chat", "eval"], ["chat"], {
+    except: [...SIDEBAR, ...CHAT_PAGE],
   }),
   rule("assistant sidebar", SIDEBAR, UI, ["tasks", "eval"], ["tasks", "eval"]),
+  rule("chat page", CHAT_PAGE, UI, ["chat"], ["chat"]),
+  // Home of `formatBytes`, which the system view uses for the database size.
+  rule(
+    "file sizes",
+    ["src/ui/chat/attachment-strip.tsx"],
+    UI,
+    ["system"],
+    ["system"],
+  ),
   rule("src/ui/ai/", ["src/ui/ai/"], UI, ["settings"], ["settings"], {
     except: ["src/ui/ai/cost-badge.tsx"],
   }),
@@ -261,12 +306,21 @@ export const PATH_RULES = Object.freeze([
     "usage cost in chats and runs",
     ["src/ui/ai/cost-badge.tsx", "src/ui/ai/format-usage.ts"],
     UI,
-    ["chat", "eval"],
+    ["tasks", "chat", "eval"],
     ["chat", "eval"],
   ),
   rule("src/ui/eval/", ["src/ui/eval/"], UI, ["eval"], ["eval"]),
   rule("src/ui/system/", ["src/ui/system/"], UI, ["system"], ["system"]),
-  rule("shared UI", ["src/ui/"], UI, ["tasks"], ALL, {
+  // Metric cards draw its sparkline and use its tones.
+  rule(
+    "metric cards",
+    ["src/ui/system/hardware-card.tsx"],
+    UI,
+    ["tasks"],
+    ["tasks", "eval", "settings"],
+  ),
+  // Together these two journeys run nearly every branch of the shared components.
+  rule("shared UI", ["src/ui/"], UI, ["tasks", "eval"], ALL, {
     except: [
       ...UI_AREAS,
       "src/ui/code/",
@@ -274,6 +328,7 @@ export const PATH_RULES = Object.freeze([
     ],
   }),
   ...perSurface("shared UI on", SHARED_UI_ELSEWHERE, UI, true),
+  ...perSurface("shared UI also run by", SHARED_UI_ALSO, UI, false),
   // The site highlights its own code with the same tokenizer.
   rule(
     "code blocks",
@@ -316,19 +371,28 @@ export const PATH_RULES = Object.freeze([
       note: "No Demo Surface shows this code. View it on the site (V6), or let the demo use it first.",
     },
   ),
-  rule("src/chat/", ["src/chat/"], ["V1", "V2"], ["chat"], [], {
-    except: [...CODE_BLOCKS, ...USAGE, ...MEMORY_SESSIONS],
+  // The Eval Copilot uses the engine with other options: no store, no custom cards, other tools.
+  rule("src/chat/", ["src/chat/"], ["V1", "V2"], ["chat", "eval"], [], {
+    except: [...ATTACHMENTS, ...CODE_BLOCKS, ...USAGE, ...MEMORY_SESSIONS],
   }),
+  rule("chat attachments", ATTACHMENTS, ["V1", "V2"], ["chat"]),
   // The chat engine resolves its routes through the same settings service.
   rule(
     "AI settings and usage",
-    ["src/chat/endpoints.ts", "src/chat/server/ai-settings*.ts", ...USAGE],
+    [
+      "src/chat/endpoints.ts",
+      "src/chat/server/ai-settings*.ts",
+      "src/chat/server/origin-guard.ts",
+      ...USAGE,
+    ],
     ["V1", "V2"],
     ["settings"],
   ),
   rule("in-memory chat sessions", MEMORY_SESSIONS, ["V1", "V2"], ["eval"]),
   rule("src/ai/", ["src/ai/"], ["V1", "V2"], ["chat", "settings"]),
   rule("structured output", ["src/ai/structured/"], ["V1", "V2"], ["tasks"]),
+  // Only the Eval Copilot validates tool input with a Standard Schema.
+  rule("AI tools", ["src/ai/tools/"], ["V1", "V2"], ["eval"]),
   rule(
     "vendor AI adapters",
     [
@@ -353,7 +417,12 @@ export const PATH_RULES = Object.freeze([
   rule("src/rpc/", ["src/rpc/"], ["V1", "V2"], ["tasks"], [], {
     except: [...RPC_CHAT, ...RPC_EVAL],
   }),
-  rule("chat over tRPC", RPC_CHAT, ["V1", "V2"], ["chat"]),
+  rule(
+    "chat over tRPC",
+    [...RPC_CHAT, "src/rpc/server/trpc.ts"],
+    ["V1", "V2"],
+    ["chat"],
+  ),
   rule(
     "evaluations over tRPC",
     ["src/rpc/client.ts", ...RPC_EVAL],
@@ -367,14 +436,21 @@ export const PATH_RULES = Object.freeze([
   rule("src/eval/", ["src/eval/"], ["V1", "V2"], ["eval"]),
   rule("src/system/", ["src/system/"], ["V1", "V2"], ["system"]),
   rule("src/skills/", ["src/skills/"], ["V1", "V2"], ["settings"]),
-  // Tasks appear on three surfaces; the system view shows the database itself.
+  // Tasks appear on three surfaces, the Eval Lab imports them, and the system view shows the database itself.
   rule(
     "demo data layer",
     ["demo/server/db/", "demo/shared/"],
     ["V1", "V2", "V5"],
-    ["tasks", "chat", "insights", "system"],
+    ["tasks", "chat", "insights", "eval", "system"],
     [],
     { except: DEMO_KIT_STORES },
+  ),
+  // They also own the tables for the model override and the ladder.
+  rule(
+    "demo database",
+    ["demo/server/db/database.ts", "demo/server/db/sqlite.ts"],
+    ["V1", "V2", "V5"],
+    ["settings"],
   ),
   rule(
     "demo stores for the kit",
@@ -389,15 +465,18 @@ export const PATH_RULES = Object.freeze([
     ["V2"],
     ["tasks", "chat", "insights", "eval"],
   ),
+  rule("demo assistant", DEMO_AGENT, ["V2"], ["tasks", "chat"]),
+  // The settings view lists every prompt.
   rule(
-    "demo assistant",
-    [...DEMO_AGENT, "demo/prompts/"],
+    "demo prompts",
+    ["demo/prompts/"],
     ["V2"],
-    ["tasks", "chat"],
+    ["tasks", "chat", "settings"],
     [],
     { except: DEMO_BRIEFING },
   ),
-  rule("demo daily briefing", DEMO_BRIEFING, ["V2"], ["insights"]),
+  rule("demo daily briefing", DEMO_BRIEFING, ["V2"], ["insights", "settings"]),
+  rule("evaluated prompt", ["demo/prompts/magic-capture.md"], ["V2"], ["eval"]),
   rule("demo velocity chart", DEMO_VELOCITY, ["V2", "V3"], ["insights"], ["insights"]),
   rule("demo server wiring", ["demo/server/"], ["V2"], ALL, [], {
     except: [
@@ -406,13 +485,14 @@ export const PATH_RULES = Object.freeze([
       ...DEMO_ACTIONS,
       ...DEMO_AGENT,
       ...DEMO_VELOCITY,
+      ...DEMO_BUILD_ENV,
     ],
   }),
+  rule("demo build environment", DEMO_BUILD_ENV, ["V2"], ["tasks"]),
   rule(
     "code the demo does not run",
     [
       "demo/server/dev.ts",
-      "demo/server/dev-env.ts",
       "src/ai/fs/cooldowns/",
       "src/ai/fs/home.ts",
       "src/ai/usage/memory-ledger.ts",
@@ -432,7 +512,6 @@ export const PATH_RULES = Object.freeze([
       "src/rpc/server/routers/system.ts",
       "src/rpc/server/routers/usage.ts",
       "src/system/native/macos.ts",
-      "src/system/server/http.ts",
       "src/ui/eval/eval-artifact-preview.tsx",
     ],
     ["V1"],
