@@ -6,7 +6,7 @@ import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { checkEvidence, planRange, renderPrSection, resolveBase } from "./lib/verification-evidence.mjs";
+import { checkEvidence, planRange, renderPrSection, resolveBase, shellQuote } from "./lib/verification-evidence.mjs";
 import { MATRIX_END, MATRIX_START, renderMatrixSection } from "./lib/verification-matrix.mjs";
 
 const USAGE = `Usage: node scripts/verify-matrix.mjs <command>
@@ -55,7 +55,11 @@ function runPlan({ repoRoot, out, err }, { base: ref, json, markdown, surfaces }
     throw new UsageError("--json, --markdown and --surfaces exclude each other");
   }
   const base = resolveBase(repoRoot, ref);
-  const plan = planRange({ repoRoot, from: base });
+  const rawPlan = planRange({ repoRoot, from: base });
+  const plan =
+    ref !== undefined && rawPlan.demoCommand
+      ? { ...rawPlan, demoCommand: `${rawPlan.demoCommand} --base ${shellQuote(ref)}` }
+      : rawPlan;
   // Two lines for `$GITHUB_OUTPUT`.
   if (surfaces) {
     out(`journeys=${plan.journeys.join(",")}\nshots=${plan.shots.join(",")}`);

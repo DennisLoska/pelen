@@ -69,7 +69,7 @@ Rules printed with it:
 | vendor AI adapters: `src/ai/{transports,streams}/`, `src/ai/env.ts` and `src/ai/providers/` except `custom.ts` and `index.ts` | V1 | none; Offline Mode cannot reach them, so the planner prints that V7 is available on request |
 | `src/rpc/` | V1 V2 | tasks; `client.ts` also eval; `schemas.ts` and `server/routers/chat.ts`: chat; `eval-schemas.ts` and `server/routers/eval.ts`: eval |
 | `src/server/` | V1 V2 | tasks, chat; `features/<name>.ts`: the surface it serves (usage: settings); `chat-route.ts`: eval |
-| `src/eval/`; `src/system/` | V1 V2 | eval; system |
+| `src/eval/`; `src/system/`; `src/skills/` | V1 V2 | eval; system; settings |
 | `demo/server/db/`, `demo/shared/` | V1 V2 V5 | tasks, chat, insights, system; `pelen-stores.ts`: chat, eval, settings |
 | `demo/server/eval/` | V1 V2 V5 | eval |
 | `demo/server/ai/{actions,local-planner,local-provider}.ts` | V2 | tasks, chat, insights, eval |
@@ -84,6 +84,7 @@ Rules printed with it:
 | `tests/e2e/{shots.capture,playwright.config}.ts` | V1 V2 V3 | all six; only a run with screenshots executes them |
 | `tests/e2e/live.capture.ts` | V1 | none; only V7 executes it |
 | other `tests/e2e/`, `scripts/verify-demo.*`, `scripts/lib/demo-server.*` | V1 V2 | all six journeys |
+| `scripts/lib/verification-matrix.mjs` | V1 V2 | tasks |
 | `src/cli/`, `templates/`, `package.json`, root lockfile, `tsconfig*`, `src/**/index.ts`, `scripts/build-*`, `scripts/lib/entry-points.mjs` | V1 V8 | none |
 | other `src/`, `scripts/`, `tests/`, `.agents/`, `.github/`, `AGENTS.md`, root config files | V1 | none |
 
@@ -132,9 +133,9 @@ npm run verify:check
 - **Cleanup.** SIGTERM, then SIGKILL after a timeout, then delete the temp directory, on success, failure and Ctrl-C. PIDs are recorded, so a later run can reap leftovers from this worktree only, after matching the command line.
 - **Seed Scenarios.** `default` (existing seed), `empty` (`user_version` preset to 1), `stress` (many tasks, long text). A fresh database per run replaces a reset command.
 - **Failure injection.** Playwright intercepts requests to return a 500, a truncated stream or a network failure. Provider fallback stays in root tests with `@pelen/kit/testing`.
-- **Before/after.** `--before` builds the merge base in a temporary worktree with its own demo install, captures, removes it and caches images by SHA. Agents need not capture before editing.
+- **Before/after.** `--before` builds the merge base in a temporary worktree with its own demo install, captures, removes it and caches images by SHA. Agents need not capture before editing. V3 counts only when the before screenshots show the checked base, or an ancestor of it since which V3 is not selected on that surface.
 - **Assertions.** Journeys fail on uncaught errors, unexpected `console.error`, unexpected 5xx and serious or critical axe violations. Violations already on `main` go in an explicit list with issue links. Pixel diffs are informational only.
-- **Video.** Playwright records WebM; `ffmpeg` extracts keyframes. Without `ffmpeg`, V4 is `BLOCKED`.
+- **Video.** Playwright records WebM; `ffmpeg` extracts keyframes. Without `ffmpeg`, V4 is `BLOCKED`. Each recorded journey or ad-hoc spec needs a video with keyframes in both `record` and `record-reduced-motion`, and V4 requires both for the surface's journey or an ad-hoc spec.
 
 ### New features
 

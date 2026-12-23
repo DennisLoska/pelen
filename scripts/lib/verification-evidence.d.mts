@@ -77,6 +77,8 @@ export declare const RECORD_PROJECTS: readonly string[];
 export declare function journeySpec(surface: SurfaceId): string;
 /** Those of `RECORD_PROJECTS` without a recording of `spec` that has a keyframe sheet. */
 export declare function missingRecordings(recordings: RunManifest["recordings"], spec: string): string[];
+/** Quotes `text` as one word for a POSIX shell when needed. */
+export declare function shellQuote(text: string): string;
 export declare function renderPrSection(plan: Plan, head: string): string;
 export declare function parsePrSection(text: string): { rows: Map<RowId, EvidenceRow>; errors: string[] };
 export declare function readManifests(repoRoot: string): { dir: string; manifest: RunManifest }[];

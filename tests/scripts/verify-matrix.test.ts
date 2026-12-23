@@ -1181,6 +1181,42 @@ describe("command line", () => {
     expect(stdout).toBe(`${JSON.stringify({ base, head, ...plan }, null, 2)}\n`);
   });
 
+  it("repeats an explicit --base in the planned demo command, shell-quoted", () => {
+    const parent = commit({ "README.md": "docs\n" });
+    const head = commit({ "src/chat/a.ts": "2\n" });
+    const text = run("plan", "--base", "HEAD~1");
+    expect(text).toMatchObject({ code: 0, stderr: "" });
+    expect(text.stdout).toContain("Demo checks: npm run verify:demo -- --surface chat --base 'HEAD~1'\n");
+    const json = run("plan", "--base", "HEAD~1", "--json");
+    expect(json).toMatchObject({ code: 0, stderr: "" });
+    expect(JSON.parse(json.stdout)).toMatchObject({
+      base: parent,
+      head,
+      demoCommand: "npm run verify:demo -- --surface chat --base 'HEAD~1'",
+    });
+    const plain = run("plan", "--base", "main");
+    expect(plain.stdout).toContain("Demo checks: npm run verify:demo -- --surface chat --base main\n");
+    const ref = "it's;$(touch${IFS}pwned)&x";
+    git("branch", ref, "main");
+    const quoted = run("plan", "--base", ref);
+    expect(quoted).toMatchObject({ code: 0, stderr: "" });
+    const command = /^Demo checks: (npm run verify:demo -- .+)$/m.exec(quoted.stdout)?.[1] ?? "";
+    expect(command).toContain(" --base ");
+    const argv = execFileSync("sh", ["-c", command.replace("npm run verify:demo --", "printf '%s\\n'")], {
+      cwd: root,
+      encoding: "utf8",
+    })
+      .trimEnd()
+      .split("\n");
+    expect(argv).toEqual(["--surface", "chat", "--base", ref]);
+    expect(existsSync(join(root, "pwned"))).toBe(false);
+    // When no Demo Surface is selected, there is no demo command even with --base.
+    commit({ "README.md": "more docs\n" });
+    const docsOnly = run("plan", "--base", "HEAD~1");
+    expect(docsOnly.stdout).not.toContain("Demo checks:");
+    expect(JSON.parse(run("plan", "--base", "HEAD~1", "--json").stdout).demoCommand).toBeNull();
+  });
+
   it("prints the PR section as Markdown", () => {
     const head = commit({ "src/chat/a.ts": "2\n" });
     const { code, stdout } = run("plan", "--markdown");

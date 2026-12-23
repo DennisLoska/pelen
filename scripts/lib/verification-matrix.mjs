@@ -366,6 +366,7 @@ export const PATH_RULES = Object.freeze([
   ...perSurface("server feature for", SERVER_FEATURES, ["V1", "V2"], false),
   rule("src/eval/", ["src/eval/"], ["V1", "V2"], ["eval"]),
   rule("src/system/", ["src/system/"], ["V1", "V2"], ["system"]),
+  rule("src/skills/", ["src/skills/"], ["V1", "V2"], ["settings"]),
   // Tasks appear on three surfaces; the system view shows the database itself.
   rule(
     "demo data layer",
@@ -486,6 +487,12 @@ export const PATH_RULES = Object.freeze([
         "tests/e2e/live.capture.ts",
       ],
     },
+  ),
+  rule(
+    "matrix surface list",
+    ["scripts/lib/verification-matrix.mjs"],
+    ["V1", "V2"],
+    ["tasks"],
   ),
   rule(
     "package shape",

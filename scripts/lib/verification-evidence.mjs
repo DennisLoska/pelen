@@ -405,7 +405,7 @@ function recordingFlaw({ adhoc, recordings }, surface) {
 }
 
 /** One word for a POSIX shell. */
-const shellQuote = (text) => (/^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`);
+export const shellQuote = (text) => (/^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`);
 
 /**
  * Everything the row checks share. Git and hash results are computed on demand and only once.
