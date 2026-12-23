@@ -24,7 +24,10 @@ import { Badge } from "../primitives/badge.js";
 import { Button } from "../primitives/button.js";
 import { Card, CardContent, CardHeader, CardTitle } from "../primitives/card.js";
 import { Select, type SelectOption } from "../primitives/select.js";
-import type { AiModelsController } from "./create-models-controller.js";
+import {
+  isModelsControllerUnsupported,
+  type AiModelsController,
+} from "./create-models-controller.js";
 import { issueMessages, sourceLabels } from "./discovery-labels.js";
 import { routeKey } from "./merge-models.js";
 import { isAiProviderModels, isAiSettingsSnapshot } from "./validate-snapshot.js";
@@ -106,9 +109,13 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
   const [failure, setFailure] = createSignal<WriteFailure>();
   const [announcement, setAnnouncement] = createSignal("");
   const [discovery, setDiscovery] = createSignal(new Map<string, Discovery>());
+  const requestedProviders = new Map<string, boolean>();
   let disposed = false;
   let activeSave: AbortController | undefined;
   let alert: HTMLDivElement | undefined;
+
+  const sharedModels = () =>
+    props.models !== undefined && !isModelsControllerUnsupported(props.models) ? props.models : undefined;
 
   const dirty = createMemo(() => !sameRoutes(draft(), routesFor(base())));
   const canRebase = () => props.state.revision !== base().revision;
@@ -136,10 +143,12 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
   onCleanup(() => {
     disposed = true;
     abortRequests();
+    requestedProviders.clear();
   });
   createEffect(on(() => props.client, () => {
     abortRequests();
     activeSave = undefined;
+    requestedProviders.clear();
     batch(() => {
       setSaving(false);
       setDiscovery(new Map());
@@ -155,7 +164,8 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
   const isDisabled = (route: AiModelOverride) =>
     props.disabled?.some((item) => routeKey(item) === routeKey(route)) ?? false;
   const discoveryFor = (provider: string) => {
-    if (props.models) return props.models.entry(provider);
+    const shared = sharedModels();
+    if (shared) return shared.entry(provider);
     const local = discovery().get(provider);
     return {
       result: local?.result,
@@ -166,11 +176,14 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
   };
 
   const loadModels = async (provider: string, refresh = false) => {
-    if (props.models) {
-      if (refresh) void props.models.refresh(provider);
-      else props.models.ensure([provider]);
+    const shared = sharedModels();
+    if (shared) {
+      requestedProviders.set(provider, refresh || requestedProviders.get(provider) === true);
+      if (refresh) void shared.refresh(provider);
+      else shared.ensure([provider]);
       return;
     }
+    requestedProviders.delete(provider);
     const client = props.client;
     const previous = discovery().get(provider);
     if (!client || (!refresh && previous) || previous?.refreshing) return;
@@ -196,6 +209,18 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
       if (isCurrent()) update({ result: previous?.result, failed: true });
     }
   };
+
+  createEffect(on(sharedModels, (next, prev) => {
+    if (prev !== undefined && next === undefined) {
+      const pending = [...requestedProviders.entries()];
+      requestedProviders.clear();
+      for (const [provider, refresh] of pending) {
+        if (providers().includes(provider) || removed().some((route) => route.provider === provider)) {
+          void loadModels(provider, refresh);
+        }
+      }
+    }
+  }));
 
   const addBackRoute = (route: AiModelOverride): AiModelOverride | undefined => {
     if (!isDisabled(route)) return route;

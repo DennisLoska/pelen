@@ -8,6 +8,7 @@ import type {
   AiLadderState,
   AiLadderWrite,
   AiModelOverride,
+  AiModelsClient,
   AiProviderModelOption,
   AiProviderModels,
   AiProviderModelSource,
@@ -18,7 +19,10 @@ import {
   FallbackLadderEditor,
   type FallbackLadderEditorProps,
 } from "../../src/ui/ai/fallback-ladder-editor.js";
-import type { AiModelsController } from "../../src/ui/ai/create-models-controller.js";
+import {
+  createModelsController,
+  type AiModelsController,
+} from "../../src/ui/ai/create-models-controller.js";
 
 const CHECKED_AT = "2026-12-13T10:00:00.000Z";
 
@@ -788,5 +792,100 @@ describe("FallbackLadderEditor shared models", () => {
     await openModelSelect(user, "anthropic");
     expect(await screen.findByRole("option", { name: /claude-opus-5-5/ })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: /claude-legacy/ })).not.toBeInTheDocument();
+  });
+
+  it("replays an in-flight dropdown discovery through client.models when shared discovery returns 404", async () => {
+    let rejectList!: (error: unknown) => void;
+    const list = vi.fn<AiModelsClient["list"]>(
+      () => new Promise<AiProviderModels>((_resolve, reject) => { rejectList = reject; }),
+    );
+    const modelsClient: AiModelsClient = {
+      list,
+      refresh: vi.fn(async (provider) => modelsFor(provider)),
+      setEnabled: vi.fn(async () => baseSnapshot),
+    };
+    const client = ladderClient();
+    const user = userEvent.setup();
+
+    render(() => {
+      const models = createModelsController({
+        client: () => modelsClient,
+        snapshot: () => baseSnapshot,
+        begin: () => 0,
+        commit: () => {},
+        settled: () => {},
+      });
+      return (
+        <FallbackLadderEditor
+          state={ladderState}
+          providers={ladderProviders}
+          activeOverride={null}
+          client={client}
+          models={models}
+        />
+      );
+    });
+
+    const listbox = await openModelSelect(user, "anthropic");
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(client.models).not.toHaveBeenCalled();
+    expect(within(listbox).queryByRole("option", { name: /claude-opus-5-5/i })).not.toBeInTheDocument();
+
+    rejectList(Object.assign(new Error("Not found"), { status: 404 }));
+
+    await waitFor(() =>
+      expect(client.models).toHaveBeenCalledWith("anthropic", expect.any(AbortSignal)),
+    );
+    expect(client.models).toHaveBeenCalledTimes(1);
+    expect(await within(listbox).findByRole("option", { name: /claude-opus-5-5/i })).toBeInTheDocument();
+  });
+
+  it("replays refresh through client.refreshModels and falls back standalone when shared refresh returns 404", async () => {
+    let rejectRefresh!: (error: unknown) => void;
+    const refresh = vi.fn<AiModelsClient["refresh"]>(
+      () => new Promise<AiProviderModels>((_resolve, reject) => { rejectRefresh = reject; }),
+    );
+    const modelsClient: AiModelsClient = {
+      list: vi.fn(async (provider) => modelsFor(provider)),
+      refresh,
+      setEnabled: vi.fn(async () => baseSnapshot),
+    };
+    const client = ladderClient();
+    const user = userEvent.setup();
+
+    render(() => {
+      const models = createModelsController({
+        client: () => modelsClient,
+        snapshot: () => baseSnapshot,
+        begin: () => 0,
+        commit: () => {},
+        settled: () => {},
+      });
+      return (
+        <FallbackLadderEditor
+          state={ladderState}
+          providers={ladderProviders}
+          activeOverride={null}
+          client={client}
+          models={models}
+        />
+      );
+    });
+
+    await user.click(screen.getByRole("button", { name: "Refresh models for Anthropic" }));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(client.refreshModels).not.toHaveBeenCalled();
+
+    rejectRefresh(Object.assign(new Error("Not found"), { status: 404 }));
+
+    await waitFor(() =>
+      expect(client.refreshModels).toHaveBeenCalledWith("anthropic", expect.any(AbortSignal)),
+    );
+    expect(client.refreshModels).toHaveBeenCalledTimes(1);
+    expect(client.models).not.toHaveBeenCalled();
+
+    const listbox = await openModelSelect(user, "anthropic");
+    expect(await within(listbox).findByRole("option", { name: /claude-opus-5-5/i })).toBeInTheDocument();
+    expect(client.models).not.toHaveBeenCalled();
   });
 });
