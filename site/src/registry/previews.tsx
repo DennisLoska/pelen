@@ -63,6 +63,7 @@ import {
   MediaCard,
   MetricCard,
   MobileTopbar,
+  ModelManager,
   ModelPicker,
   PageHeader,
   PelenApiProvider,
@@ -109,6 +110,8 @@ import {
   pelenEndpoints,
   toast,
   usePelenApi,
+  type AiModelsController,
+  type AiProviderDiscoveryState,
   type ChatPanelProps,
   type ComposerAttachment,
   type DataTableColumn,
@@ -116,7 +119,15 @@ import {
   type ToastOptions,
 } from "@pelen/kit/ui";
 import { PALETTES } from "@pelen/kit/themes";
-import type { AiLadderClient, AiLadderState } from "@pelen/kit/chat";
+import type {
+  AiCatalogModel,
+  AiLadderClient,
+  AiLadderState,
+  AiModelOverride,
+  AiModelSettings,
+  AiProviderModels,
+  AiProviderStatus,
+} from "@pelen/kit/chat";
 import {
   createSignal,
   createUniqueId,
@@ -557,6 +568,80 @@ function Picker() {
   const [snapshot, setSnapshot] = createSignal(demoSnapshot);
   return <ModelPicker source={snapshot().source} current={snapshot().override} quickPicks={snapshot().quickPicks} catalog={snapshot().catalog}
     onSave={override => {setSnapshot(s => withOverride(s, override));}} onReset={() => {setSnapshot(s => withOverride(s, null));}} />;
+}
+
+function ModelManagerPreview() {
+  const showToast = usePreviewToast();
+  const providers: readonly AiProviderStatus[] = [
+    { id: "anthropic", label: "Anthropic", state: "ready", ladderIndex: 0 },
+    { id: "openai", label: "OpenAI", state: "ready", ladderIndex: 1 },
+    { id: "gemini", label: "Google Gemini", state: "ready", ladderIndex: 2 },
+  ];
+  const catalog: readonly AiCatalogModel[] = [
+    { provider: "anthropic", model: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", capabilities: ["vision", "tools", "json"] },
+    { provider: "anthropic", model: "claude-haiku-4-5", label: "Claude Haiku 4.5", capabilities: ["vision", "tools"] },
+    { provider: "openai", model: "gpt-6.2-sol", label: "GPT-6.2 Sol", capabilities: ["vision", "tools", "json"] },
+    { provider: "openai", model: "gpt-6-luna", label: "GPT-6 Luna", capabilities: ["tools", "json"] },
+    { provider: "gemini", model: "gemini-3.8-flash", label: "Gemini 3.8 Flash", capabilities: ["vision", "tools", "json"] },
+  ];
+  const makeResult = (provider: string, checkedAt: string): AiProviderModels => ({
+    provider,
+    models: catalog
+      .filter((entry) => entry.provider === provider)
+      .map((entry) => ({
+        ...entry,
+        source: entry.model === "gpt-6.2-sol" || entry.model === "gemini-3.8-flash" ? "live" : "catalog",
+      })),
+    issues: [],
+    checkedAt,
+  });
+  const initialCheckedAt = new Date().toISOString();
+  const [entries, setEntries] = createSignal<Record<string, AiProviderDiscoveryState>>({
+    anthropic: { result: makeResult("anthropic", initialCheckedAt), loading: false, refreshing: false, failed: false },
+    openai: { result: makeResult("openai", initialCheckedAt), loading: false, refreshing: false, failed: false },
+    gemini: { result: makeResult("gemini", initialCheckedAt), loading: false, refreshing: false, failed: false },
+  });
+  const [disabled, setDisabled] = createSignal<readonly AiModelOverride[]>([
+    { provider: "anthropic", model: "claude-haiku-4-5" },
+  ]);
+  const modelSettings = (): AiModelSettings => ({
+    editable: true,
+    disabled: disabled(),
+    inUse: [
+      { provider: "anthropic", model: "claude-sonnet-5-5", usedBy: "ladder" },
+      { provider: "openai", model: "gpt-6-luna", usedBy: "override" },
+    ],
+  });
+  const models: AiModelsController = {
+    entry: (provider) => entries()[provider] ?? { loading: false, refreshing: false, failed: false },
+    ensure: () => {},
+    async refresh(provider) {
+      const checkedAt = new Date().toISOString();
+      setEntries((prev) => ({
+        ...prev,
+        [provider]: { result: makeResult(provider, checkedAt), loading: false, refreshing: false, failed: false },
+      }));
+    },
+    async setEnabled({ provider, model, enabled }) {
+      setDisabled((prev) => {
+        const rest = prev.filter((item) => !(item.provider === provider && item.model === model));
+        return enabled ? rest : [...rest, { provider, model }];
+      });
+      showToast({ title: enabled ? "Model enabled" : "Model disabled", description: `${provider}/${model}` });
+      return true;
+    },
+    pending: () => false,
+    error: () => undefined,
+  };
+  return (
+    <ModelManager
+      class="w-full"
+      providers={providers}
+      catalog={catalog}
+      modelSettings={modelSettings()}
+      models={models}
+    />
+  );
 }
 
 function Providers() {
@@ -1115,6 +1200,7 @@ export const previews: Record<string, Component> = {
   "ai-settings-panel": DemoAiSettings,
   "fallback-ladder-editor": LadderEditorPreview,
   "model-picker": Picker,
+  "model-manager": ModelManagerPreview,
   "provider-status-list": Providers,
   "code-block": CodeBlockPreview,
   "data-table": DataTablePreview,
