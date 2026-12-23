@@ -56,25 +56,42 @@ Rules printed with it:
 | --- | --- | --- |
 | `docs/`, `README.md`, `GLOSSARY.md`, `CHANGELOG.md`, `LICENSE`, `demo/README.md` | V0 | none |
 | `site/`, `skills/` | V6 | none |
-| `src/ui/{chat,ai,eval,system}/` | V1 V2 V3 | chat; chat and settings; eval; system |
+| `src/ui/{chat,ai,eval,system}/` | V1 V2 V3 | chat; settings; eval; system |
+| `src/ui/chat/chat-{launcher,sidebar}.tsx` | V1 V2 V3 | tasks, eval: the app hides the pair on `/chat`, and the Eval Lab mounts its own |
+| `src/ui/ai/{cost-badge.tsx,format-usage.ts}` | V1 V2 V3 | chat, eval; `format-usage.ts` also settings |
 | other `src/ui/`, `src/themes/` | V1 V2 V3 | screenshots of all six, tasks journey |
-| `src/chat/` | V1 V2 | chat |
-| `src/ai/` | V1 V2 | chat, settings |
-| vendor AI adapters: `src/ai/transports/` (except `rate-limits.ts`) and `src/ai/providers/{anthropic,compatible,gemini,openai,opencode-go}.ts` | V1 | none; Offline Mode cannot reach them, so the planner prints that V7 is available on request |
-| `src/rpc/`; `src/server/` | V1 V2 | tasks; tasks and chat |
+| shared UI that Tasks never renders | V1 V2 V3 | `media/`: chat, insights; `bar-chart.tsx`: insights; `alert.tsx`: chat; `empty-state.tsx`, `label.tsx`, `switch.tsx`: eval |
+| `src/ui/code/`, `src/chat/highlight/` | V1 V2 V3 V6 | eval, settings; the site uses the same tokenizer |
+| UI and highlighters that the demo never shows, such as `tooltip.tsx` or `video-player.tsx` | V1 V6 | none; the planner points to the site |
+| `src/chat/` | V1 V2 | chat; `endpoints.ts` and `server/ai-settings*.ts` also settings |
+| `src/chat/usage.ts`, `src/chat/server/usage-*.ts`; `src/chat/server/stores/memory.ts` | V1 V2 | settings; eval (only the Eval Copilot keeps sessions in memory) |
+| `src/ai/` | V1 V2 | chat, settings; `structured/` also tasks |
+| vendor AI adapters: `src/ai/{transports,streams}/`, `src/ai/env.ts` and `src/ai/providers/` except `custom.ts` and `index.ts` | V1 | none; Offline Mode cannot reach them, so the planner prints that V7 is available on request |
+| `src/rpc/` | V1 V2 | tasks; `client.ts` also eval; `schemas.ts` and `server/routers/chat.ts`: chat; `eval-schemas.ts` and `server/routers/eval.ts`: eval |
+| `src/server/` | V1 V2 | tasks, chat; `features/<name>.ts`: the surface it serves (usage: settings); `chat-route.ts`: eval |
 | `src/eval/`; `src/system/` | V1 V2 | eval; system |
-| `demo/server/db/`, `demo/shared/` | V1 V2 V5 | tasks, chat |
+| `demo/server/db/`, `demo/shared/` | V1 V2 V5 | tasks, chat, insights, system; `pelen-stores.ts`: chat, eval, settings |
 | `demo/server/eval/` | V1 V2 V5 | eval |
-| other `demo/server/`, `demo/prompts/` | V2 | tasks, chat |
+| `demo/server/ai/{actions,local-planner,local-provider}.ts` | V2 | tasks, chat, insights, eval |
+| `demo/server/ai/{agent,tools}.ts`, `demo/prompts/` | V2 | tasks, chat; `daily-briefing.md`: insights |
+| `demo/server/artifacts/velocity-png.ts` | V2 V3 | insights |
+| other `demo/server/`, which wires every surface | V2 | all six |
+| code that the demo does not run in Offline Mode: the tRPC routers for AI settings, usage and system with their schemas, file and memory stores that SQLite replaces, error mappers, the REST session and system snapshot handlers, `demo/server/dev*.ts` and a few more | V1 | none; the planner says so, and root tests must cover the change |
 | `demo/src/` | V2 V3 | the matching view; `TaskDetails.tsx`: tasks, chat, insights; `styles.css`: screenshots of all six, tasks journey; otherwise all six |
 | demo build config and `demo/package.json` | V2 V3 | all six |
 | `demo/package-lock.json` | V2 | tasks; add V3 when a UI dependency changed |
 | `tests/e2e/<surface>.e2e.ts` | V1 V2 | that surface |
+| `tests/e2e/{shots.capture,playwright.config}.ts` | V1 V2 V3 | all six; only a run with screenshots executes them |
+| `tests/e2e/live.capture.ts` | V1 | none; only V7 executes it |
 | other `tests/e2e/`, `scripts/verify-demo.*`, `scripts/lib/demo-server.*` | V1 V2 | all six journeys |
 | `src/cli/`, `templates/`, `package.json`, root lockfile, `tsconfig*`, `src/**/index.ts`, `scripts/build-*`, `scripts/lib/entry-points.mjs` | V1 V8 | none |
 | other `src/`, `scripts/`, `tests/`, `.agents/`, `.github/`, `AGENTS.md`, root config files | V1 | none |
 
-A file takes the union of its matches, except that vendor AI adapters override `src/ai/`.
+A file takes the union of its matches, except that the rules for vendor AI adapters and for code or UI outside the demo replace the area rule.
+
+A rule may select a surface only if that surface's journey runs the code. When no journey does, the rule selects V1 alone (plus V6 if the site shows it) and prints a note, because a green journey that never touched the change is no evidence.
+
+**Captures.** Screenshots show each surface as it opens. The planner therefore asks for an ad-hoc capture of a changed dialog, menu, other tab or open sidebar.
 
 **Motion.** Changed lines in rendered code containing `@keyframes`, `animate-`, `requestAnimationFrame` or `.animate(` select V4. `transition-*` does not, because it appears on most buttons.
 

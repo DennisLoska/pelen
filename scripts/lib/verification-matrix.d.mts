@@ -24,6 +24,8 @@ export interface PathRule {
   readonly overrides?: readonly string[];
   /** Applies only when no other rule matches. */
   readonly fallback?: boolean;
+  /** False when changed lines are never scanned for motion, although the path has screenshots. */
+  readonly motion?: false;
   readonly note?: string;
 }
 export interface Change {

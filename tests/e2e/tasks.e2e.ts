@@ -1,4 +1,4 @@
-import { expect, test } from "./fixture.js";
+import { expect, sendChat, test } from "./fixture.js";
 
 test.use({ scenario: "default" });
 test("creates, completes and keeps a task", async ({ page, open, checkA11y }) => {
@@ -28,4 +28,56 @@ test("creates, completes and keeps a task", async ({ page, open, checkA11y }) =>
   await page.getByRole("searchbox", { name: "Search tasks" }).fill(title);
   await expect(page.getByRole("article")).toHaveCount(1);
   await checkA11y("tasks");
+});
+
+test("captures, triages and breaks down tasks with AI", async ({ page, open }) => {
+  const title = "Call the printer";
+  await open("tasks");
+
+  await page.getByRole("textbox", { name: "Capture tasks" }).fill(`${title} tomorrow p1 15m`);
+  await page.getByRole("button", { name: "Instant Capture" }).click();
+  const card = page.getByRole("article").filter({ hasText: title });
+  await expect(card).toBeVisible();
+
+  await page.getByRole("button", { name: "AI Triage Backlog" }).click();
+  const triage = page.getByRole("dialog", { name: "AI Triage Backlog" });
+  await triage.getByRole("button", { name: "Apply Triage" }).click();
+  await expect(triage).toBeHidden();
+
+  await card.getByRole("button", { name: "Break down" }).click();
+  const inspector = page.getByRole("dialog", { name: "Task inspector" });
+  await expect(inspector.getByText("Execution plan")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(inspector).toBeHidden();
+
+  await page.getByRole("tab", { name: "Table" }).click();
+  await expect(page.getByRole("row").filter({ hasText: title })).toContainText("To do");
+});
+
+test("asks the assistant in the sidebar", async ({ page, open, checkA11y }) => {
+  const launcher = page.getByRole("button", { name: "Open assistant" });
+  const sidebar = page.getByRole("complementary", { name: "Pelenloth AI" });
+  await open("tasks");
+  await expect(sidebar).toHaveCount(0);
+
+  await launcher.click();
+  await expect(sidebar).toBeVisible();
+  await expect(launcher).toHaveCount(0);
+  await sendChat(page, "Break down Send the beta access links");
+  await expect(sidebar.getByRole("log").getByText("Send the beta access links", { exact: true })).toBeVisible();
+  await checkA11y("tasks");
+
+  await sidebar.getByRole("button", { name: "Close assistant" }).click();
+  await expect(sidebar).toHaveCount(0);
+  await expect(launcher).toBeFocused();
+});
+
+test("changes the theme and keeps it", async ({ page, open }) => {
+  const html = page.locator("html");
+  await open("tasks");
+  await page.getByRole("button", { name: "Change theme" }).click();
+  await page.getByRole("radio", { name: "Tokyo Night" }).click();
+  await expect(html).toHaveAttribute("data-theme", "tokyo-night");
+  await page.reload();
+  await expect(html).toHaveAttribute("data-theme", "tokyo-night");
 });

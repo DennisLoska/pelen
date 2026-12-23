@@ -185,6 +185,54 @@ const UI_AREAS = [
   "src/ui/eval/",
   "src/ui/system/",
 ];
+// The app hides this pair on /chat; the Eval Lab mounts its own.
+const SIDEBAR = ["src/ui/chat/chat-launcher.tsx", "src/ui/chat/chat-sidebar.tsx"];
+const CODE_BLOCKS = [
+  "src/ui/code/",
+  "src/chat/highlight/",
+  "src/chat/highlight.ts",
+];
+/** Shared UI the tasks journey never renders, by the surface whose journey does. */
+const SHARED_UI_ELSEWHERE = {
+  chat: ["src/ui/media/", "src/ui/primitives/alert.tsx"],
+  insights: ["src/ui/media/", "src/ui/data/bar-chart.tsx"],
+  eval: [
+    "src/ui/primitives/empty-state.tsx",
+    "src/ui/primitives/label.tsx",
+    "src/ui/primitives/switch.tsx",
+  ],
+};
+const USAGE = ["src/chat/usage.ts", "src/chat/server/usage-*.ts"];
+// The chat engine of the demo stores sessions in SQLite; only the Eval Copilot keeps the default.
+const MEMORY_SESSIONS = ["src/chat/server/stores/memory.ts"];
+const RPC_CHAT = ["src/rpc/schemas.ts", "src/rpc/server/routers/chat.ts"];
+const RPC_EVAL = ["src/rpc/eval-schemas.ts", "src/rpc/server/routers/eval.ts"];
+/** Kit server modules that serve one surface. */
+const SERVER_FEATURES = {
+  chat: ["src/server/features/chat.ts"],
+  eval: ["src/server/features/eval.ts", "src/server/chat-route.ts"],
+  settings: ["src/server/features/settings.ts", "src/server/features/usage.ts"],
+  system: ["src/server/features/system.ts"],
+};
+const DEMO_KIT_STORES = ["demo/server/db/pelen-stores.ts"];
+const DEMO_ACTIONS = [
+  "demo/server/ai/actions.ts",
+  "demo/server/ai/local-planner.ts",
+  "demo/server/ai/local-provider.ts",
+];
+const DEMO_AGENT = ["demo/server/ai/agent.ts", "demo/server/ai/tools.ts"];
+const DEMO_BRIEFING = ["demo/prompts/daily-briefing.md"];
+const DEMO_VELOCITY = ["demo/server/artifacts/velocity-png.ts"];
+/** Decide what a capture looks like, so only a run with screenshots executes them. */
+const CAPTURE_SPECS = [
+  "tests/e2e/shots.capture.ts",
+  "tests/e2e/playwright.config.ts",
+];
+
+const perSurface = (label, files, rows, withShots) =>
+  Object.entries(files).map(([surface, paths]) =>
+    rule(`${label} ${surface}`, paths, rows, [surface], withShots ? [surface] : []),
+  );
 
 /** @type {readonly PathRule[]} */
 export const PATH_RULES = Object.freeze([
@@ -202,54 +250,206 @@ export const PATH_RULES = Object.freeze([
     ["V0"],
   ),
   rule("site and public skills", ["site/", "skills/"], ["V6"]),
-  rule("src/ui/chat/", ["src/ui/chat/"], UI, ["chat"], ["chat"]),
+  rule("src/ui/chat/", ["src/ui/chat/"], UI, ["chat"], ["chat"], {
+    except: SIDEBAR,
+  }),
+  rule("assistant sidebar", SIDEBAR, UI, ["tasks", "eval"], ["tasks", "eval"]),
+  rule("src/ui/ai/", ["src/ui/ai/"], UI, ["settings"], ["settings"], {
+    except: ["src/ui/ai/cost-badge.tsx"],
+  }),
   rule(
-    "src/ui/ai/",
-    ["src/ui/ai/"],
+    "usage cost in chats and runs",
+    ["src/ui/ai/cost-badge.tsx", "src/ui/ai/format-usage.ts"],
     UI,
-    ["chat", "settings"],
-    ["chat", "settings"],
+    ["chat", "eval"],
+    ["chat", "eval"],
   ),
   rule("src/ui/eval/", ["src/ui/eval/"], UI, ["eval"], ["eval"]),
   rule("src/ui/system/", ["src/ui/system/"], UI, ["system"], ["system"]),
-  rule("shared UI and themes", ["src/ui/", "src/themes/"], UI, ["tasks"], ALL, {
-    except: UI_AREAS,
+  rule("shared UI", ["src/ui/"], UI, ["tasks"], ALL, {
+    except: [
+      ...UI_AREAS,
+      "src/ui/code/",
+      ...Object.values(SHARED_UI_ELSEWHERE).flat(),
+    ],
   }),
-  rule("src/chat/", ["src/chat/"], ["V1", "V2"], ["chat"]),
+  ...perSurface("shared UI on", SHARED_UI_ELSEWHERE, UI, true),
+  // The site highlights its own code with the same tokenizer.
+  rule(
+    "code blocks",
+    CODE_BLOCKS,
+    [...UI, "V6"],
+    ["eval", "settings"],
+    ["eval", "settings"],
+  ),
+  rule("themes", ["src/themes/"], UI, ["tasks"], ALL, {
+    note: "Screenshots use the light and matte-black themes; capture any other changed theme in an ad-hoc spec (--adhoc).",
+  }),
+  rule(
+    "UI without a Demo Surface",
+    [
+      // The demo highlights only JSON and Markdown.
+      "src/chat/highlight/code.ts",
+      "src/chat/highlight/jsx.ts",
+      "src/chat/highlight/markup.ts",
+      "src/ui/chat/tool-call-pill.tsx",
+      "src/ui/media/asset-grid.tsx",
+      "src/ui/media/video-player.tsx",
+      "src/ui/primitives/dropdown-menu.tsx",
+      "src/ui/primitives/field.tsx",
+      "src/ui/primitives/kbd.tsx",
+      "src/ui/primitives/separator.tsx",
+      "src/ui/primitives/tooltip.tsx",
+      "src/ui/shell/page-header.tsx",
+    ],
+    ["V1", "V6"],
+    [],
+    [],
+    {
+      overrides: [
+        "code blocks",
+        "src/ui/chat/",
+        "shared UI",
+        "shared UI on chat",
+        "shared UI on insights",
+      ],
+      note: "No Demo Surface shows this code. View it on the site (V6), or let the demo use it first.",
+    },
+  ),
+  rule("src/chat/", ["src/chat/"], ["V1", "V2"], ["chat"], [], {
+    except: [...CODE_BLOCKS, ...USAGE, ...MEMORY_SESSIONS],
+  }),
+  // The chat engine resolves its routes through the same settings service.
+  rule(
+    "AI settings and usage",
+    ["src/chat/endpoints.ts", "src/chat/server/ai-settings*.ts", ...USAGE],
+    ["V1", "V2"],
+    ["settings"],
+  ),
+  rule("in-memory chat sessions", MEMORY_SESSIONS, ["V1", "V2"], ["eval"]),
   rule("src/ai/", ["src/ai/"], ["V1", "V2"], ["chat", "settings"]),
+  rule("structured output", ["src/ai/structured/"], ["V1", "V2"], ["tasks"]),
   rule(
     "vendor AI adapters",
     [
+      "src/ai/env.ts",
       "src/ai/providers/anthropic.ts",
       "src/ai/providers/compatible.ts",
+      "src/ai/providers/credentials.ts",
       "src/ai/providers/gemini.ts",
       "src/ai/providers/openai.ts",
       "src/ai/providers/opencode-go.ts",
+      "src/ai/streams/",
       "src/ai/transports/",
     ],
     ["V1"],
     [],
     [],
     {
-      except: ["src/ai/transports/rate-limits.ts"],
       overrides: ["src/ai/"],
       note: "Offline Mode cannot reach vendor AI adapters; V7 (live provider) is available on explicit request.",
     },
   ),
-  rule("src/rpc/", ["src/rpc/"], ["V1", "V2"], ["tasks"]),
-  rule("src/server/", ["src/server/"], ["V1", "V2"], ["tasks", "chat"]),
+  rule("src/rpc/", ["src/rpc/"], ["V1", "V2"], ["tasks"], [], {
+    except: [...RPC_CHAT, ...RPC_EVAL],
+  }),
+  rule("chat over tRPC", RPC_CHAT, ["V1", "V2"], ["chat"]),
+  rule(
+    "evaluations over tRPC",
+    ["src/rpc/client.ts", ...RPC_EVAL],
+    ["V1", "V2"],
+    ["eval"],
+  ),
+  rule("src/server/", ["src/server/"], ["V1", "V2"], ["tasks", "chat"], [], {
+    except: Object.values(SERVER_FEATURES).flat(),
+  }),
+  ...perSurface("server feature for", SERVER_FEATURES, ["V1", "V2"], false),
   rule("src/eval/", ["src/eval/"], ["V1", "V2"], ["eval"]),
   rule("src/system/", ["src/system/"], ["V1", "V2"], ["system"]),
+  // Tasks appear on three surfaces; the system view shows the database itself.
   rule(
     "demo data layer",
     ["demo/server/db/", "demo/shared/"],
     ["V1", "V2", "V5"],
-    ["tasks", "chat"],
+    ["tasks", "chat", "insights", "system"],
+    [],
+    { except: DEMO_KIT_STORES },
+  ),
+  rule(
+    "demo stores for the kit",
+    DEMO_KIT_STORES,
+    ["V1", "V2", "V5"],
+    ["chat", "eval", "settings"],
   ),
   rule("demo/server/eval/", ["demo/server/eval/"], ["V1", "V2", "V5"], ["eval"]),
-  rule("demo server", ["demo/server/", "demo/prompts/"], ["V2"], ["tasks", "chat"], [], {
-    except: ["demo/server/db/", "demo/server/eval/"],
+  rule(
+    "demo AI actions",
+    DEMO_ACTIONS,
+    ["V2"],
+    ["tasks", "chat", "insights", "eval"],
+  ),
+  rule(
+    "demo assistant",
+    [...DEMO_AGENT, "demo/prompts/"],
+    ["V2"],
+    ["tasks", "chat"],
+    [],
+    { except: DEMO_BRIEFING },
+  ),
+  rule("demo daily briefing", DEMO_BRIEFING, ["V2"], ["insights"]),
+  rule("demo velocity chart", DEMO_VELOCITY, ["V2", "V3"], ["insights"], ["insights"]),
+  rule("demo server wiring", ["demo/server/"], ["V2"], ALL, [], {
+    except: [
+      "demo/server/db/",
+      "demo/server/eval/",
+      ...DEMO_ACTIONS,
+      ...DEMO_AGENT,
+      ...DEMO_VELOCITY,
+    ],
   }),
+  rule(
+    "code the demo does not run",
+    [
+      "demo/server/dev.ts",
+      "demo/server/dev-env.ts",
+      "src/ai/fs/cooldowns/",
+      "src/ai/fs/home.ts",
+      "src/ai/usage/memory-ledger.ts",
+      "src/chat/server/error-map.ts",
+      "src/chat/server/ladder-store.ts",
+      "src/chat/server/sessions-handler.ts",
+      "src/chat/server/stores/memory-attachments.ts",
+      "src/chat/transports/scripted.ts",
+      "src/eval/artifact-url.ts",
+      "src/eval/fs/",
+      "src/eval/server/errors.ts",
+      "src/eval/server/scorers/media.ts",
+      "src/eval/server/stores/",
+      "src/rpc/schemas-system.ts",
+      "src/rpc/usage-schemas.ts",
+      "src/rpc/server/routers/ai-settings.ts",
+      "src/rpc/server/routers/system.ts",
+      "src/rpc/server/routers/usage.ts",
+      "src/system/native/macos.ts",
+      "src/system/server/http.ts",
+      "src/ui/eval/eval-artifact-preview.tsx",
+    ],
+    ["V1"],
+    [],
+    [],
+    {
+      overrides: [
+        "demo server wiring",
+        "src/ai/",
+        "src/chat/",
+        "src/eval/",
+        "src/rpc/",
+        "src/system/",
+        "src/ui/eval/",
+      ],
+      note: "The demo does not run this code in Offline Mode, so no journey can observe it: cover it with root tests, or let the demo use it first.",
+    },
+  ),
   ...VIEWS,
   rule(
     "shared demo client",
@@ -269,13 +469,23 @@ export const PATH_RULES = Object.freeze([
     note: "A demo lockfile change selects one journey; add V3 when a UI dependency changed.",
   }),
   ...E2E_JOURNEYS,
+  rule("demo capture harness", CAPTURE_SPECS, UI, ALL, ALL, { motion: false }),
+  rule("live provider check", ["tests/e2e/live.capture.ts"], ["V1"], [], [], {
+    note: "Only a live run executes this spec; V7 (live provider) is available on explicit request.",
+  }),
   rule(
     "demo verification harness",
     ["tests/e2e/", "scripts/verify-demo.*", "scripts/lib/demo-server.*"],
     ["V1", "V2"],
     ALL,
     [],
-    { except: E2E_JOURNEYS.flatMap((item) => item.paths) },
+    {
+      except: [
+        ...E2E_JOURNEYS.flatMap((item) => item.paths),
+        ...CAPTURE_SPECS,
+        "tests/e2e/live.capture.ts",
+      ],
+    },
   ),
   rule(
     "package shape",
@@ -321,6 +531,8 @@ const UNCLASSIFIED = rule(
   ALL,
   ALL,
 );
+const CAPTURE_NOTE =
+  "Screenshots show each surface as it opens; capture a changed dialog, menu, other tab or open sidebar in an ad-hoc spec (--adhoc).";
 const MOTION = /@keyframes|animate-|requestAnimationFrame|\.animate\(/;
 
 /** @param {string} pattern */
@@ -359,9 +571,11 @@ const effectiveRules = (path) => {
   return rules.length > 0 ? rules : [UNCLASSIFIED];
 };
 
+/** @param {PathRule} item */
+const canMove = (item) => item.rows.includes("V3") && item.motion !== false;
+
 /** @param {string} path */
-export const isRendered = (path) =>
-  effectiveRules(path).some((item) => item.rows.includes("V3"));
+export const isRendered = (path) => effectiveRules(path).some(canMove);
 
 /**
  * @param {PlanInput} input
@@ -391,7 +605,7 @@ export function planFor({ changes, changedLines = {} }) {
         for (const surface of item.journeys) surfaces.V2.add(surface);
         for (const surface of item.shots) surfaces.V3.add(surface);
         if (item.note) notes.add(item.note);
-        if (moves && item.rows.includes("V3")) {
+        if (moves && canMove(item)) {
           select("V4", "motion in changed lines", path);
           for (const surface of item.journeys) surfaces.V4.add(surface);
         }
@@ -427,6 +641,7 @@ export function planFor({ changes, changedLines = {} }) {
 
   const journeys = ordered(surfaces.V2);
   const shots = ordered(surfaces.V3);
+  if (shots.length > 0) notes.add(CAPTURE_NOTE);
   let demoCommand = null;
   if (journeys.length > 0) {
     demoCommand = `npm run verify:demo -- --surface ${journeys.join(",")}`;

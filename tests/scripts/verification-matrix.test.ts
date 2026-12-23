@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
-  isRendered, planFor, renderMatrixSection, ROWS, rulesFor, SURFACES, type Change, type Plan,
+  isRendered, PATH_RULES, planFor, renderMatrixSection, ROWS, rulesFor, SURFACES, type Change, type Plan,
 } from "../../scripts/lib/verification-matrix.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -21,29 +21,68 @@ describe("planFor path map", () => {
     ["site/content/index.md", "V0 V6", "", ""],
     ["skills/pelen/SKILL.md", "V0 V6", "", ""],
     ["src/ui/chat/chat-panel.tsx", "V0 V1 V2 V3 V9", "chat", "chat"],
-    ["src/ui/ai/model-picker.tsx", "V0 V1 V2 V3 V9", "chat,settings", "chat,settings"],
+    ["src/ui/chat/chat-launcher.tsx", "V0 V1 V2 V3 V9", "tasks,eval", "tasks,eval"],
+    ["src/ui/chat/chat-sidebar.tsx", "V0 V1 V2 V3 V9", "tasks,eval", "tasks,eval"],
+    ["src/ui/ai/model-picker.tsx", "V0 V1 V2 V3 V9", "settings", "settings"],
+    ["src/ui/ai/cost-badge.tsx", "V0 V1 V2 V3 V9", "chat,eval", "chat,eval"],
+    ["src/ui/ai/format-usage.ts", "V0 V1 V2 V3 V9", "chat,eval,settings", "chat,eval,settings"],
     ["src/ui/eval/eval-lab.tsx", "V0 V1 V2 V3 V9", "eval", "eval"],
     ["src/ui/system/cpu-card.tsx", "V0 V1 V2 V3 V9", "system", "system"],
     ["src/ui/primitives/button.tsx", "V0 V1 V2 V3 V9", "tasks", ALL],
+    ["src/ui/data/bar-chart.tsx", "V0 V1 V2 V3 V9", "insights", "insights"],
+    ["src/ui/media/audio-player.tsx", "V0 V1 V2 V3 V9", "chat,insights", "chat,insights"],
+    ["src/ui/primitives/alert.tsx", "V0 V1 V2 V3 V9", "chat", "chat"],
+    ["src/ui/primitives/switch.tsx", "V0 V1 V2 V3 V9", "eval", "eval"],
+    ["src/ui/code/code-block.tsx", "V0 V1 V2 V3 V6 V9", "eval,settings", "eval,settings"],
     ["src/themes/palettes.ts", "V0 V1 V2 V3 V9", "tasks", ALL],
     ["src/ui/index.ts", "V0 V1 V2 V3 V8 V9", "tasks", ALL],
     ["src/chat/protocol.ts", "V0 V1 V2 V9", "chat", ""],
+    ["src/chat/highlight/scanner.ts", "V0 V1 V2 V3 V6 V9", "eval,settings", "eval,settings"],
+    ["src/chat/usage.ts", "V0 V1 V2 V9", "settings", ""],
+    ["src/chat/server/usage-service.ts", "V0 V1 V2 V9", "settings", ""],
+    ["src/chat/server/ai-settings.ts", "V0 V1 V2 V9", "chat,settings", ""],
+    ["src/chat/server/ai-settings-service.ts", "V0 V1 V2 V9", "chat,settings", ""],
+    ["src/chat/server/stores/memory.ts", "V0 V1 V2 V9", "eval", ""],
     ["src/ai/router.ts", "V0 V1 V2 V9", "chat,settings", ""],
     ["src/ai/providers/openai.ts", "V0 V1", "", ""],
     ["src/ai/providers/custom.ts", "V0 V1 V2 V9", "chat,settings", ""],
     ["src/ai/transports/openai-chat.ts", "V0 V1", "", ""],
-    ["src/ai/transports/rate-limits.ts", "V0 V1 V2 V9", "chat,settings", ""],
+    ["src/ai/transports/rate-limits.ts", "V0 V1", "", ""],
+    ["src/ai/streams/reasoning.ts", "V0 V1", "", ""],
+    ["src/ai/env.ts", "V0 V1", "", ""],
+    ["src/ai/structured/structured.ts", "V0 V1 V2 V9", "tasks,chat,settings", ""],
     ["src/ai/fs/index.ts", "V0 V1 V2 V8 V9", "chat,settings", ""],
     ["src/ai/fs/prompts.ts", "V0 V1 V2 V9", "chat,settings", ""],
-    ["src/rpc/client.ts", "V0 V1 V2 V9", "tasks", ""],
+    ["src/rpc/client.ts", "V0 V1 V2 V9", "tasks,eval", ""],
+    ["src/rpc/server/adapters.ts", "V0 V1 V2 V9", "tasks", ""],
+    ["src/rpc/schemas.ts", "V0 V1 V2 V9", "chat", ""],
+    ["src/rpc/eval-schemas.ts", "V0 V1 V2 V9", "eval", ""],
+    ["src/rpc/server/routers/chat.ts", "V0 V1 V2 V9", "chat", ""],
+    ["src/rpc/server/routers/eval.ts", "V0 V1 V2 V9", "eval", ""],
     ["src/server/context.ts", "V0 V1 V2 V9", "tasks,chat", ""],
+    ["src/server/chat-route.ts", "V0 V1 V2 V9", "eval", ""],
+    ["src/server/features/chat.ts", "V0 V1 V2 V9", "chat", ""],
+    ["src/server/features/eval.ts", "V0 V1 V2 V9", "eval", ""],
+    ["src/server/features/settings.ts", "V0 V1 V2 V9", "settings", ""],
+    ["src/server/features/usage.ts", "V0 V1 V2 V9", "settings", ""],
+    ["src/server/features/system.ts", "V0 V1 V2 V9", "system", ""],
     ["src/eval/client.ts", "V0 V1 V2 V9", "eval", ""],
     ["src/system/client.ts", "V0 V1 V2 V9", "system", ""],
-    ["demo/server/db/todo-repo.ts", "V0 V1 V2 V5 V9", "tasks,chat", ""],
-    ["demo/shared/types.ts", "V0 V1 V2 V5 V9", "tasks,chat", ""],
+    ["demo/server/db/todo-repo.ts", "V0 V1 V2 V5 V9", "tasks,chat,insights,system", ""],
+    ["demo/server/db/pelen-stores.ts", "V0 V1 V2 V5 V9", "chat,eval,settings", ""],
+    ["demo/shared/types.ts", "V0 V1 V2 V5 V9", "tasks,chat,insights,system", ""],
     ["demo/server/eval/setup.ts", "V0 V1 V2 V5 V9", "eval", ""],
-    ["demo/server/app.ts", "V0 V2 V9", "tasks,chat", ""],
+    ["demo/server/app.ts", "V0 V2 V9", ALL, ""],
+    ["demo/server/trpc.ts", "V0 V2 V9", ALL, ""],
+    ["demo/server/main.ts", "V0 V2 V9", ALL, ""],
+    ["demo/server/ai/router.ts", "V0 V2 V9", ALL, ""],
+    ["demo/server/security/redact.ts", "V0 V2 V9", ALL, ""],
+    ["demo/server/ai/actions.ts", "V0 V2 V9", "tasks,chat,insights,eval", ""],
+    ["demo/server/ai/local-provider.ts", "V0 V2 V9", "tasks,chat,insights,eval", ""],
+    ["demo/server/ai/tools.ts", "V0 V2 V9", "tasks,chat", ""],
+    ["demo/server/artifacts/velocity-png.ts", "V0 V2 V3 V9", "insights", "insights"],
     ["demo/prompts/triage-planner.md", "V0 V2 V9", "tasks,chat", ""],
+    ["demo/prompts/daily-briefing.md", "V0 V2 V9", "insights", ""],
     ["demo/src/views/TasksView.tsx", "V0 V2 V3 V9", "tasks", "tasks"],
     ["demo/src/components/ChatRenderers.tsx", "V0 V2 V3 V9", "chat", "chat"],
     ["demo/src/components/TaskDetails.tsx", "V0 V2 V3 V9", "tasks,chat,insights", "tasks,chat,insights"],
@@ -54,6 +93,9 @@ describe("planFor path map", () => {
     ["demo/package-lock.json", "V0 V2 V9", "tasks", ""],
     ["tests/e2e/chat.e2e.ts", "V0 V1 V2 V9", "chat", ""],
     ["tests/e2e/fixture.ts", "V0 V1 V2 V9", ALL, ""],
+    ["tests/e2e/shots.capture.ts", "V0 V1 V2 V3 V9", ALL, ALL],
+    ["tests/e2e/playwright.config.ts", "V0 V1 V2 V3 V9", ALL, ALL],
+    ["tests/e2e/live.capture.ts", "V0 V1", "", ""],
     ["scripts/verify-demo.mjs", "V0 V1 V2 V9", ALL, ""],
     ["scripts/lib/demo-server.mjs", "V0 V1 V2 V9", ALL, ""],
     ["scripts/verify-matrix.mjs", "V0 V1", "", ""],
@@ -78,13 +120,77 @@ describe("planFor path map", () => {
   it("unions files and keeps surface order", () => {
     const plan = planFor({ changes: [modified("src/system/client.ts"), modified("demo/server/db/sqlite.ts")] });
     expect(rowsOf(plan)).toBe("V0 V1 V2 V5 V9");
-    expect(plan.journeys).toEqual(["tasks", "chat", "system"]);
+    expect(plan.journeys).toEqual(["tasks", "chat", "insights", "system"]);
   });
 
   it("classifies both sides of a rename, and deletions", () => {
     const renamed = planFor({ changes: [{ status: "renamed", oldPath: "src/ui/eval/a.tsx", path: "docs/a.md" }] });
     expect(rowsOf(renamed)).toBe("V0 V1 V2 V3 V9");
     expect(rowsOf(planFor({ changes: [{ status: "deleted", path: "src/system/client.ts" }] }))).toBe("V0 V1 V2 V9");
+  });
+
+  it.each([
+    // The three tRPC routers without a caller in demo/src, then code the demo replaces or never reaches offline.
+    "src/rpc/server/routers/ai-settings.ts",
+    "src/rpc/server/routers/usage.ts",
+    "src/rpc/server/routers/system.ts",
+    "src/rpc/usage-schemas.ts",
+    "src/rpc/schemas-system.ts",
+    "src/ai/fs/cooldowns/file.ts",
+    "src/ai/usage/memory-ledger.ts",
+    "src/chat/transports/scripted.ts",
+    "src/chat/server/error-map.ts",
+    "src/chat/server/ladder-store.ts",
+    "src/chat/server/sessions-handler.ts",
+    "src/chat/server/stores/memory-attachments.ts",
+    "src/eval/artifact-url.ts",
+    "src/eval/fs/file-store.ts",
+    "src/eval/server/errors.ts",
+    "src/eval/server/stores/memory.ts",
+    "src/eval/server/scorers/media.ts",
+    "src/system/native/macos.ts",
+    "src/system/server/http.ts",
+    "src/ui/eval/eval-artifact-preview.tsx",
+    "demo/server/dev.ts",
+  ])("admits that no journey runs %s", (path) => {
+    const plan = planFor({ changes: [modified(path)] });
+    expect(rowsOf(plan)).toBe("V0 V1");
+    expect(plan.journeys).toEqual([]);
+    expect(plan.notes.join()).toContain("The demo does not run this code");
+  });
+
+  it.each([
+    "src/chat/highlight/jsx.ts",
+    "src/ui/primitives/tooltip.tsx",
+    "src/ui/primitives/dropdown-menu.tsx",
+    "src/ui/media/video-player.tsx",
+    "src/ui/shell/page-header.tsx",
+    "src/ui/chat/tool-call-pill.tsx",
+  ])("sends %s to its site preview, because no Demo Surface shows it", (path) => {
+    const plan = planFor({ changes: [modified(path)] });
+    expect(rowsOf(plan)).toBe("V0 V1 V6");
+    expect(plan.shots).toEqual([]);
+    expect(plan.notes.join()).toContain("site");
+  });
+
+  it("asks for ad-hoc captures of what the screenshots do not open", () => {
+    const notes = (path: string) => planFor({ changes: [modified(path)] }).notes.join();
+    expect(notes("src/ui/chat/chat-sidebar.tsx")).toContain("open sidebar");
+    expect(notes("src/ui/eval/eval-scorer-studio.tsx")).toContain("other tab");
+    expect(notes("src/chat/sse.ts")).not.toContain("open sidebar");
+    expect(notes("src/themes/palettes.ts")).toContain("light and matte-black");
+  });
+
+  it("records the surfaces that open the sidebar when its motion changes", () => {
+    const path = "src/ui/chat/chat-sidebar.tsx";
+    const plan = planFor({ changes: [modified(path)], changedLines: { [path]: ["animate-[pelen-slide-in-right_200ms]"] } });
+    expect(plan.rows[4]?.surfaces).toEqual(["tasks", "eval"]);
+  });
+
+  it("does not take the loading selectors of the capture spec for motion", () => {
+    const path = "tests/e2e/shots.capture.ts";
+    expect(isRendered(path)).toBe(false);
+    expect(rowsOf(planFor({ changes: [modified(path)], changedLines: { [path]: ['".animate-pulse"'] } }))).toBe("V0 V1 V2 V3 V9");
   });
 
   it("selects only V0 for an empty change set", () => {
@@ -161,8 +267,19 @@ describe("planFor path map", () => {
 });
 
 describe("matrix data", () => {
+  const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: repoRoot, encoding: "utf8" }).split("\0").filter(Boolean);
+
+  it("names only files that exist, so that a rename cannot fall back to a broader rule unnoticed", () => {
+    const named = PATH_RULES.flatMap((item) => [...item.paths, ...(item.except ?? [])]).filter((path) => !/\*|\/$/.test(path));
+    expect(named.filter((path) => !tracked.includes(path))).toEqual([]);
+  });
+
+  it("overrides only rules that exist", () => {
+    const labels = PATH_RULES.map((item) => item.label);
+    expect(PATH_RULES.flatMap((item) => item.overrides ?? []).filter((label) => !labels.includes(label))).toEqual([]);
+  });
+
   it("classifies every tracked path", () => {
-    const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: repoRoot, encoding: "utf8" }).split("\0").filter(Boolean);
     expect(tracked.filter((path) => rulesFor(path).length === 0)).toEqual([]);
   });
 
