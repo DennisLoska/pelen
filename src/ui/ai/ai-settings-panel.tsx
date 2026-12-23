@@ -38,7 +38,11 @@ import {
   type AiSettingsController,
   type AiSettingsErrorKind,
 } from "./create-ai-settings.js";
-import { createModelsController, type AiModelsController } from "./create-models-controller.js";
+import {
+  createModelsController,
+  isModelsControllerUnsupported,
+  type AiModelsController,
+} from "./create-models-controller.js";
 import { FallbackLadderEditor } from "./fallback-ladder-editor.js";
 import { keepOrder, routeKey, selectableModels, type SelectableModel } from "./merge-models.js";
 import { ModelManager } from "./model-manager.js";
@@ -298,7 +302,8 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
   const activeModels = (): AiModelsController | undefined => {
     if (activeSnapshot()?.modelSettings === undefined) return undefined;
     const ctrl = controller();
-    return ctrl ? ctrl.models : props.modelsClient && controlledModels;
+    const models = ctrl ? ctrl.models : props.modelsClient && controlledModels;
+    return models !== undefined && !isModelsControllerUnsupported(models) ? models : undefined;
   };
   createEffect(() => {
     activeModels()?.ensure(activeSnapshot()?.providers.map((provider) => provider.id) ?? []);

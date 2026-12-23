@@ -63,6 +63,22 @@ function isConflict(cause: unknown): boolean {
   return status === 409 || data?.code === "CONFLICT";
 }
 
+function isNotFound(cause: unknown): boolean {
+  if (typeof cause !== "object" || cause === null) return false;
+  const { status, data } = cause as {
+    status?: unknown;
+    data?: { code?: unknown; httpStatus?: unknown };
+  };
+  return status === 404 || data?.code === "NOT_FOUND" || data?.httpStatus === 404;
+}
+
+const unsupportedAccessors = new WeakMap<AiModelsController, () => boolean>();
+
+/** @internal Reports whether the controller's models endpoint responded with 404 / NOT_FOUND. */
+export function isModelsControllerUnsupported(controller: AiModelsController): boolean {
+  return unsupportedAccessors.get(controller)?.() ?? false;
+}
+
 function withEntry<V>(map: ReadonlyMap<string, V>, key: string, value: V | undefined): ReadonlyMap<string, V> {
   const next = new Map(map);
   if (value === undefined) next.delete(key);
@@ -74,6 +90,8 @@ export function createModelsController(host: ModelsControllerHost): InternalMode
   const [entries, setEntries] = createSignal<ReadonlyMap<string, AiProviderDiscoveryState>>(new Map());
   const [toggles, setToggles] = createSignal<ReadonlyMap<string, AiModelEnabledWrite>>(new Map());
   const [errors, setErrors] = createSignal<ReadonlyMap<string, string>>(new Map());
+  // Older servers send `modelSettings` without serving the models endpoint.
+  const [unsupported, setUnsupported] = createSignal(false);
   const lookups = new Map<string, { refresh: boolean; request: AbortController; done: Promise<void> }>();
   const writes = new Set<AbortController>();
   let generation = 0;
@@ -88,7 +106,7 @@ export function createModelsController(host: ModelsControllerHost): InternalMode
 
   const load = (provider: string, refresh: boolean): Promise<void> => {
     const client = host.client();
-    if (client === undefined) return Promise.resolve();
+    if (client === undefined || untrack(unsupported)) return Promise.resolve();
     const active = lookups.get(provider);
     if (active !== undefined && (active.refresh || !refresh)) return active.done;
     active?.request.abort();
@@ -107,7 +125,20 @@ export function createModelsController(host: ModelsControllerHost): InternalMode
         const result = await (refresh ? client.refresh(provider, signal) : client.list(provider, signal));
         if (!isAiProviderModels(result, provider)) throw new Error("Invalid provider models response.");
         next = { ...IDLE, result };
-      } catch {
+      } catch (cause) {
+        if (isNotFound(cause)) {
+          host.client();
+          if (run !== generation || lookups.get(provider) !== lookup) return;
+          lookups.delete(provider);
+          const others = [...lookups.values()].map(({ request }) => request);
+          lookups.clear();
+          batch(() => {
+            setUnsupported(true);
+            setEntries(new Map());
+          });
+          for (const request of others) request.abort();
+          return;
+        }
         next = { ...IDLE, result: previous, failed: true };
       }
       host.client();
@@ -161,17 +192,22 @@ export function createModelsController(host: ModelsControllerHost): InternalMode
     return ok;
   };
 
-  return {
+  const controller: InternalModelsController = {
     entry: (provider) => entries().get(provider) ?? IDLE,
     ensure: (providers) => untrack(() => {
       host.client();
+      if (unsupported()) return;
       for (const provider of providers) {
         if (!entries().has(provider)) void load(provider, false);
       }
     }),
     refresh: (provider) => untrack(() => load(provider, true)),
     setEnabled: ({ provider, model, enabled }) => untrack(() => {
-      if (host.client() === undefined || host.snapshot()?.modelSettings?.editable !== true) {
+      if (
+        host.client() === undefined ||
+        unsupported() ||
+        host.snapshot()?.modelSettings?.editable !== true
+      ) {
         return Promise.resolve(false);
       }
       const write = { provider, model, enabled };
@@ -211,6 +247,7 @@ export function createModelsController(host: ModelsControllerHost): InternalMode
       lookups.clear();
       writes.clear();
       batch(() => {
+        setUnsupported(false);
         setEntries(new Map());
         setToggles(new Map());
         setErrors(new Map());
@@ -218,4 +255,6 @@ export function createModelsController(host: ModelsControllerHost): InternalMode
       for (const request of requests) request.abort();
     },
   };
+  unsupportedAccessors.set(controller, unsupported);
+  return controller;
 }

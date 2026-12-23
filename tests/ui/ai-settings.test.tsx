@@ -7,6 +7,7 @@ import type {
   AiLadderClient,
   AiLadderState,
   AiLadderWrite,
+  AiModelsClient,
   AiProviderModels,
   AiSettingsClient,
   AiSettingsSnapshot,
@@ -3042,5 +3043,120 @@ describe("AI Settings live models", () => {
       <ModelPicker catalog={[]} quickPicks={[]} current={null} source="defaults" discovering onSave={vi.fn()} onReset={vi.fn()} />
     ));
     expect(screen.getByText("Checking providers for new models…")).toBeInTheDocument();
+  });
+});
+
+describe("AI Settings without a models endpoint", () => {
+  const unavailable = "Model discovery is temporarily unavailable.";
+  const managed: AiSettingsSnapshot = {
+    ...ladderSnapshot, modelSettings: { editable: true, disabled: [], inUse: [] },
+  };
+  const inventory = (provider: string, model: string): AiProviderModels => ({
+    provider, issues: [], checkedAt: null,
+    models: [{ provider, model, capabilities: [], source: "live" }],
+  });
+  const providerOf = (url: string) => new URL(url, "http://localhost").searchParams.get("provider")!;
+  const modelsClient = (list: AiModelsClient["list"]) => ({
+    list: vi.fn(list),
+    refresh: vi.fn(list),
+    setEnabled: vi.fn(async () => managed),
+  });
+  const notFound = () => Promise.reject(Object.assign(new Error("No procedure"), { data: { code: "NOT_FOUND" } }));
+  const modelsHeading = () => screen.queryByRole("heading", { name: "Models" });
+
+  it("hides the model manager on HTTP 404 and discovers ladder models over the mounted ladder endpoint", async () => {
+    const user = userEvent.setup();
+    const f = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("/api/ai/settings/ladder/models")) {
+        return Response.json(init?.method === "POST"
+          ? inventory((JSON.parse(String(init.body)) as { provider: string }).provider, "gpt-refreshed")
+          : inventory(providerOf(url), "gpt-discovered"));
+      }
+      if (url.startsWith("/api/ai/settings/models")) return new Response("Not found", { status: 404 });
+      return Response.json(managed);
+    });
+    render(() => <AiSettingsPanel endpoint="/api/ai/settings" fetch={f} />);
+
+    const select = await screen.findByRole("combobox", { name: "Model for OpenAI" });
+    await waitFor(() => expect(modelsHeading()).not.toBeInTheDocument());
+    expect(f.mock.calls.some(([url]) => String(url).startsWith("/api/ai/settings/models?"))).toBe(true);
+    expect(screen.queryByText(unavailable)).not.toBeInTheDocument();
+    expect(screen.queryByText("Checking providers for new models…")).not.toBeInTheDocument();
+    expect(screen.getByText("claude-x")).toBeInTheDocument();
+
+    await user.click(select);
+    expect(await screen.findByRole("option", { name: /gpt-discovered/ })).toBeInTheDocument();
+    expect(f).toHaveBeenCalledWith(
+      "/api/ai/settings/ladder/models?provider=openai", expect.objectContaining({ method: "GET" }),
+    );
+    await user.keyboard("{Escape}");
+
+    await user.click(screen.getByRole("button", { name: "Refresh models for OpenAI" }));
+    await waitFor(() => expect(f).toHaveBeenCalledWith(
+      "/api/ai/settings/ladder/models",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ provider: "openai" }) }),
+    ));
+    await user.click(screen.getByRole("combobox", { name: "Model for OpenAI" }));
+    expect(await screen.findByRole("option", { name: /gpt-refreshed/ })).toBeInTheDocument();
+    expect(screen.queryByText(unavailable)).not.toBeInTheDocument();
+  });
+
+  it("hides the model manager on tRPC NOT_FOUND, aborts other probes and stops probing", async () => {
+    const user = userEvent.setup();
+    const signals: AbortSignal[] = [];
+    const models = modelsClient((provider, signal) => {
+      if (provider === managed.providers[0]!.id) return notFound();
+      signals.push(signal!);
+      return new Promise(() => {});
+    });
+    const more = { ...managed, providers: [...managed.providers, { id: "gemini", state: "ready" as const }] };
+    const get = vi.fn(async () => more).mockResolvedValueOnce(managed);
+    render(() => <AiSettingsPanel client={{ get, save: async () => managed, reset: async () => managed, models }} />);
+
+    await screen.findByText("Active AI Model");
+    await waitFor(() => expect(modelsHeading()).not.toBeInTheDocument());
+    expect(screen.queryByText(unavailable)).not.toBeInTheDocument();
+    expect(signals).toHaveLength(managed.providers.length - 1);
+    expect(signals.every((signal) => signal.aborted)).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText("gemini")).toBeInTheDocument();
+    expect(models.list).toHaveBeenCalledTimes(managed.providers.length);
+    expect(modelsHeading()).not.toBeInTheDocument();
+  });
+
+  it("keeps the model manager when discovery fails for another reason", async () => {
+    const models = modelsClient(() => Promise.reject(Object.assign(new Error("Down"), { status: 503 })));
+    render(() => <AiSettingsPanel snapshot={managed} modelsClient={models} />);
+    expect((await screen.findAllByText(unavailable)).length).toBeGreaterThan(0);
+    expect(modelsHeading()).toBeInTheDocument();
+  });
+
+  it("probes again after switching to an endpoint that serves models", async () => {
+    const f = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/old/models")) return new Response(null, { status: 404 });
+      if (url.startsWith("/new/models")) return Response.json(inventory(providerOf(url), "gpt-new"));
+      return Response.json(managed);
+    });
+    const [endpoint, setEndpoint] = createSignal("/old");
+    render(() => <AiSettingsPanel endpoint={endpoint()} fetch={f} />);
+    await screen.findByText("Active AI Model");
+    await waitFor(() => expect(modelsHeading()).not.toBeInTheDocument());
+
+    setEndpoint("/new");
+    expect(await screen.findByRole("switch", { name: "Enable gpt-new from OpenAI" })).toBeInTheDocument();
+    expect(modelsHeading()).toBeInTheDocument();
+  });
+
+  it("resets the unsupported state when one controller switches its models client", async () => {
+    const [client, setClient] = createSignal<AiModelsClient>(modelsClient(notFound));
+    render(() => <AiSettingsPanel snapshot={managed} modelsClient={client()} />);
+    await waitFor(() => expect(modelsHeading()).not.toBeInTheDocument());
+
+    setClient(modelsClient(async (provider) => inventory(provider, "gpt-new")));
+    expect(await screen.findByRole("switch", { name: "Enable gpt-new from OpenAI" })).toBeInTheDocument();
   });
 });
