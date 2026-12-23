@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { aiSettingsLadderEndpoints, chatEndpoints } from "../../src/chat/endpoints.js";
+import {
+  aiSettingsLadderEndpoints,
+  aiSettingsModelsEndpoint,
+  chatEndpoints,
+} from "../../src/chat/endpoints.js";
 import { evalEndpoints } from "../../src/eval/endpoints.js";
 import {
   aiSettingsFeature,
@@ -37,6 +41,7 @@ describe("server manifest vs client Endpoint Helpers", () => {
           ["sessions", `${c.sessions}/:id`],
         ],
         "chat.aiSettings": [["settings", c.aiSettings]],
+        "chat.aiSettingsModels": [["settings", aiSettingsModelsEndpoint(c.aiSettings)]],
         // Attachment routes are optional in the server; mount them with `chatFeature({ attachments })`.
         "chat.attachments": [
           ["chat", c.attachments],
@@ -58,6 +63,7 @@ describe("server manifest vs client Endpoint Helpers", () => {
       expect(Object.keys(fromHelpers).sort()).toEqual(
         [
           ...Object.keys(c).map((k) => `chat.${k}`),
+          "chat.aiSettingsModels",
           "chat.aiSettingsLadder",
           ...Object.keys(s).map((k) => `system.${k}`),
           ...Object.keys(e).map((k) => `eval.${k}`),

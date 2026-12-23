@@ -59,6 +59,7 @@ describe("feature mounting", () => {
       ["sessions", "GET", "/api/chat/sessions", false],
       ["sessions", "GET,DELETE", "/api/chat/sessions/:id", false],
       ["settings", "GET,PUT,DELETE", "/api/ai/settings", false],
+      ["settings", "GET,POST,PUT", "/api/ai/settings/models", false],
       ["system", "GET", "/api/system", false],
       ["system", "GET", "/api/system/stream", false],
       ["eval", "GET,POST,PUT,DELETE", "/api/eval/*", false],
@@ -108,7 +109,7 @@ describe("feature mounting", () => {
   it.each([
     ["chat", { settings: aiSettingsFeature() }, ["/api/chat", "/api/chat/sessions"]],
     ["sessions:false", { chat: chatFeature({ sessions: false }) }, ["/api/chat/sessions"]],
-    ["settings", { chat: chatFeature() }, ["/api/ai/settings"]],
+    ["settings", { chat: chatFeature() }, ["/api/ai/settings", "/api/ai/settings/models"]],
     ["system", { chat: chatFeature() }, ["/api/system", "/api/system/stream"]],
     ["eval", { chat: chatFeature() }, ["/api/eval/datasets"]],
   ] as const)("omitting %s removes its routes (404) and manifest entries", async (_name, slots, paths) => {

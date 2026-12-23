@@ -8,7 +8,7 @@ import {
   type Transport,
 } from "../../src/ai/index.js";
 import { PelenError } from "../../src/ai/errors.js";
-import { aiSettingsLadderEndpoints, chatEndpoints } from "../../src/chat/endpoints.js";
+import { aiSettingsLadderEndpoints, aiSettingsModelsEndpoint, chatEndpoints } from "../../src/chat/endpoints.js";
 import type { AiLadderStore, StoredAiLadder } from "../../src/chat/server/ladder-store.js";
 import { memorySessionStore } from "../../src/chat/server/stores/memory.js";
 import { createChatEngine } from "../../src/chat/server/chat-engine.js";
@@ -183,6 +183,7 @@ describe("aiSettingsFeature ladder mounting", () => {
       const methods = new Map(settingsRoutes.map((route) => [route.path, [...route.methods]]));
       expect(Object.fromEntries(methods)).toEqual({
         [c.aiSettings]: ["GET", "PUT", "DELETE"],
+        [aiSettingsModelsEndpoint(c.aiSettings)]: ["GET", "POST", "PUT"],
         [l.ladder]: ["PUT"],
         [l.models]: ["GET", "POST"],
       });

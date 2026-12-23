@@ -7,6 +7,7 @@ import {
   hasOnlyFields,
   isLadderId,
   parseLadderWrite,
+  parseModelEnabledWrite,
   SERVICE_ERROR_MESSAGES,
   type AiSettingsService,
   type BuildAiSettingsSnapshotOptions,
@@ -256,10 +257,10 @@ function settingsHandler<Ctx>(
           const cause = Object.hasOwn(error, "cause") ? error.cause : error;
           if (requestCancelled(req, cause)) return cancelledResponse();
           report(cause, ctx);
-          return jsonError(503, "unavailable", SERVICE_ERROR_MESSAGES.unavailable);
+          return jsonError(503, "unavailable", error.message);
         }
-        if (error.code === "conflict") {
-          return jsonError(409, "bad_request", SERVICE_ERROR_MESSAGES.conflict);
+        if (error.code === "conflict" || error.code === "model_in_use") {
+          return jsonError(409, "bad_request", error.message);
         }
         return jsonError(error.status, "bad_request", error.message);
       }
@@ -333,7 +334,7 @@ export function createAiSettingsHandler<Ctx = undefined>(
     const body = await readJsonBody(req, maxBytes, report);
     if (body instanceof Response) return body;
     if (req.signal.aborted) return cancelledResponse();
-    const snapshot = await service.setOverride(ctx, body as AiModelOverride);
+    const snapshot = await service.setOverride(ctx, body as AiModelOverride, req.signal);
     if (req.signal.aborted) return cancelledResponse();
     return jsonResponse(200, snapshot);
   });
@@ -406,4 +407,60 @@ export function createAiSettingsLadderHandlers<Ctx = undefined>(
       return jsonResponse(200, result);
     }),
   };
+}
+
+/**
+ * Creates a Fetch-standard handler for discovering Eligible Models and changing Disabled Models.
+ *
+ * `GET ?provider=<id>` lists a provider's models, `POST { provider }` refreshes them, and
+ * `PUT { provider, model, enabled }` enables or disables one model and returns the updated snapshot.
+ *
+ * @typeParam Ctx - Request context returned by `authorize`.
+ * @param opts - Shared AI Settings Service, authorization, logging and body size limit.
+ * @returns An {@link AiSettingsHandler}.
+ * @remarks Server-only. Returns 404 after authorization when the service has no model settings, and
+ * for `PUT` when it has no Disabled Model Store. Disabling a model in use returns 409. Confirmed
+ * client cancellations return 499 and bypass `onError`. Every response uses `cache-control: no-store`.
+ * @example
+ * ```ts
+ * import { createAiSettingsModelsHandler } from "@pelen/kit/chat/server";
+ * import type { AiSettingsService } from "@pelen/kit/chat/server";
+ *
+ * declare const service: AiSettingsService;
+ * export const models = createAiSettingsModelsHandler({ service });
+ * ```
+ */
+export function createAiSettingsModelsHandler<Ctx = undefined>(
+  opts: CreateAiSettingsServiceHandlerOptions<Ctx>,
+): AiSettingsHandler {
+  const maxBytes = opts.maxBodyBytes ?? MAX_BODY_BYTES;
+  const notFound = () => jsonError(404, "bad_request", SERVICE_ERROR_MESSAGES.modelsNotFound);
+  const invalidRequest = () => jsonError(400, "bad_request", ERROR_MESSAGES.invalidRequest);
+
+  return settingsHandler(opts, ["GET", "POST", "PUT"], async (req, ctx, report) => {
+    const models = opts.service.models;
+    if (models === undefined || (req.method === "PUT" && !models.editable)) return notFound();
+
+    let result: unknown;
+    if (req.method === "GET") {
+      const providers = new URL(req.url).searchParams.getAll("provider");
+      const provider = providers[0];
+      if (providers.length !== 1 || !isLadderId(provider)) return invalidRequest();
+      result = await models.list(ctx, provider, { signal: req.signal });
+    } else {
+      const body = await readJsonBody(req, maxBytes, report);
+      if (body instanceof Response) return body;
+      if (req.signal.aborted) return cancelledResponse();
+      if (req.method === "POST") {
+        if (!hasOnlyFields(body, "provider") || !isLadderId(body.provider)) return invalidRequest();
+        result = await models.list(ctx, body.provider, { refresh: true, signal: req.signal });
+      } else {
+        const input = parseModelEnabledWrite(body);
+        if (input === null) return invalidRequest();
+        result = await models.setEnabled(ctx, input, req.signal);
+      }
+    }
+    if (req.signal.aborted) return cancelledResponse();
+    return jsonResponse(200, result);
+  });
 }

@@ -56,6 +56,7 @@ export {
 export {
   createAiSettingsHandler,
   createAiSettingsLadderHandlers,
+  createAiSettingsModelsHandler,
   type AiSettingsHandler,
   type AiSettingsLadderHandlers,
   type CreateAiSettingsHandlerOptions,

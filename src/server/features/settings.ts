@@ -1,14 +1,23 @@
 /**
  * `aiSettingsFeature`: the AI settings Pelen Feature (`GET`/`PUT`/`DELETE {basePath}/ai/settings`,
+ * `GET`/`POST`/`PUT {basePath}/ai/settings/models` when the Router supports model settings,
  * plus optional Ladder Override routes when `ladder` is enabled).
  *
  * @module
  */
 import type { Router } from "../../ai/types.js";
-import { aiSettingsLadderEndpoints } from "../../chat/endpoints.js";
+import { aiSettingsLadderEndpoints, aiSettingsModelsEndpoint } from "../../chat/endpoints.js";
 import type { AiModelOverride, AiQuickPick } from "../../chat/protocol.js";
-import { createAiSettingsHandler, createAiSettingsLadderHandlers } from "../../chat/server/ai-settings.js";
+import {
+  createAiSettingsHandler,
+  createAiSettingsLadderHandlers,
+  createAiSettingsModelsHandler,
+} from "../../chat/server/ai-settings.js";
 import { createAiSettingsService } from "../../chat/server/ai-settings-service.js";
+import {
+  memoryDisabledModelStore,
+  type AiDisabledModelStore,
+} from "../../chat/server/disabled-model-store.js";
 import { memoryLadderStore, type AiLadderStore } from "../../chat/server/ladder-store.js";
 import { JSON_ONLY, MOUNT, type InternalFeature, type InternalRoute } from "../internal.js";
 import type { PelenFeature } from "../types.js";
@@ -56,6 +65,18 @@ interface AiSettingsFeatureCommonOptions<Ctx = unknown> {
     | {
         /** Persistence store for the principal's Ladder Override. */
         store: AiLadderStore<Ctx>;
+      };
+  /**
+   * Persists Disabled Models changed through `PUT {basePath}/ai/settings/models`. Pass `true` for a
+   * single-tenant in-memory store, or `{ store }` for a principal-keyed `AiDisabledModelStore`
+   * (from `@pelen/kit/chat/server`). Model discovery works without it.
+   * @default undefined — in memory when `getOverride` and `setOverride` are omitted; otherwise read-only.
+   */
+  models?:
+    | true
+    | {
+        /** Persistence store for the principal's Disabled Models. */
+        store: AiDisabledModelStore<Ctx>;
       };
 }
 
@@ -108,9 +129,12 @@ export type AiSettingsFeatureOptions<Ctx = undefined> =
 /**
  * Creates the AI settings Pelen Feature for the `settings` slot of `createPelenServer`. It mounts
  * `GET {basePath}/ai/settings` (snapshot), `PUT` (set the Model Override; JSON body up to 16 KiB,
- * declared and streamed) and `DELETE` (reset it). When `ladder` is enabled, it also mounts
- * `PUT {basePath}/ai/settings/ladder` and `GET`/`POST {basePath}/ai/settings/ladder/models` behind
- * the same authorization, Origin Guard, JSON Content-Type gate and 16 KiB body cap.
+ * declared and streamed) and `DELETE` (reset it). When the Router supports model settings, it also
+ * mounts `GET`/`POST`/`PUT {basePath}/ai/settings/models` (list, refresh and enable/disable
+ * Eligible Models; `PUT` requires a Disabled Model Store via `models` or the default in-memory
+ * override mode). When `ladder` is enabled, it also mounts `PUT {basePath}/ai/settings/ladder` and
+ * `GET`/`POST {basePath}/ai/settings/ladder/models` behind the same authorization, Origin Guard,
+ * JSON Content-Type gate and 16 KiB body cap.
  *
  * When the chat feature runs in router mode without a `route`, `resolveRouting`, or `agent.route`
  * and resolves to the **same Router instance** as this feature, chat turns use the principal's
@@ -118,20 +142,22 @@ export type AiSettingsFeatureOptions<Ctx = undefined> =
  * (`defaults` are never pinned) or with a different chat Router, chat keeps the Router's fallback
  * ladder.
  *
- * **Warning:** Each feature instance stores one in-memory Model Override (and, with `ladder: true`,
- * one in-memory Ladder Override) shared by all users until restart. For multi-user apps, provide
- * `getOverride`, `setOverride`, and `ladder: { store }` backed by your own storage and keyed by the
- * authenticated principal.
+ * **Warning:** Each feature instance stores one in-memory Model Override (plus one in-memory
+ * Disabled Model Store when overrides are omitted or `models: true`, and one in-memory Ladder
+ * Override with `ladder: true`) shared by all users until restart. For multi-user apps, provide
+ * `getOverride`, `setOverride`, `models: { store }`, and `ladder: { store }` backed by your own
+ * storage and keyed by the authenticated principal.
  *
  * Internal failures are reported to the server `onError` with `feature: "settings"` and the principal.
  *
  * @typeParam Ctx - The principal type resolved by the Pelen Server's `authorize`.
- * @param options - Router, quick picks, defaults, Model Override storage and optional Ladder editing. Defaults to `{}`.
+ * @param options - Router, quick picks, defaults, Model Override storage, model settings and optional Ladder editing. Defaults to `{}`.
  * @returns A Pelen Feature for `createPelenServer({ settings })`.
  * @remarks Throws a `TypeError` unless `getOverride` and `setOverride` are both functions
- * or both omitted, or if `ladder` is neither `true` nor `{ store }`. {@link createPelenServer}
- * throws a `TypeError` at mount time if neither the feature nor the server supplies a Router, or
- * if `ladder` is enabled for a Router without Ladder settings.
+ * or both omitted, if `ladder` is neither `true` nor `{ store }`, or if `models` is neither
+ * `true` nor `{ store }`. {@link createPelenServer} throws a `TypeError` at mount time if neither
+ * the feature nor the server supplies a Router, if `ladder` is enabled for a Router without
+ * Ladder settings, or if `models` is enabled for a Router without model settings.
  *
  * @example
  * ```ts
@@ -174,6 +200,16 @@ export function aiSettingsFeature<Ctx = undefined>(
       throw new TypeError("aiSettingsFeature: ladder must be true or { store }.");
     }
   }
+  if (opts.models !== undefined && opts.models !== true) {
+    if (
+      typeof opts.models !== "object" ||
+      opts.models === null ||
+      typeof opts.models.store?.list !== "function" ||
+      typeof opts.models.store?.setDisabled !== "function"
+    ) {
+      throw new TypeError("aiSettingsFeature: models must be true or { store }.");
+    }
+  }
   let memory: AiModelOverride | null = null;
   const getOverride: (ctx: Ctx) => MaybePromise<AiModelOverride | null> =
     opts.getOverride !== undefined ? (ctx) => opts.getOverride!(ctx) : () => memory;
@@ -199,11 +235,18 @@ export function aiSettingsFeature<Ctx = undefined>(
           : typeof opts.ladder === "object" && opts.ladder !== null
             ? opts.ladder.store
             : undefined;
+      const disabledModelStore: AiDisabledModelStore<Ctx> | undefined =
+        typeof opts.models === "object"
+          ? opts.models.store
+          : opts.models === true || (!hasGet && !hasSet && router.modelSettings !== undefined)
+            ? memoryDisabledModelStore<Ctx>()
+            : undefined;
       const service = createAiSettingsService<Ctx>({
         router,
         getOverride,
         setOverride,
         ...(ladderStore !== undefined ? { ladderStore } : {}),
+        ...(disabledModelStore !== undefined ? { disabledModelStore } : {}),
         ...(opts.quickPicks !== undefined ? { quickPicks: opts.quickPicks } : {}),
         ...(opts.defaults !== undefined ? { defaults: opts.defaults } : {}),
         ...(opts.now !== undefined ? { now: opts.now } : {}),
@@ -226,6 +269,22 @@ export function aiSettingsFeature<Ctx = undefined>(
           handler: (req) => handler(req),
         },
       ];
+      if (service.models !== undefined) {
+        const modelsHandler = createAiSettingsModelsHandler<Ctx>({
+          service,
+          ...(env.hasAuthorization ? { authorize } : {}),
+          onError,
+          maxBodyBytes: SETTINGS_MAX_BODY_BYTES,
+        });
+        routes.push({
+          feature: "settings",
+          methods: ["GET", "POST", "PUT"],
+          pattern: aiSettingsModelsEndpoint(SETTINGS_PATH),
+          contentTypes: (method) => (method === "GET" ? undefined : JSON_ONLY),
+          maxBodyBytes: SETTINGS_MAX_BODY_BYTES,
+          handler: (req) => modelsHandler(req),
+        });
+      }
       if (ladderStore !== undefined) {
         const endpoints = aiSettingsLadderEndpoints(SETTINGS_PATH);
         const { ladder, models } = createAiSettingsLadderHandlers<Ctx>({
