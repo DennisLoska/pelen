@@ -2,6 +2,7 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import type { Context } from "hono";
 import { createApp } from "./app.ts";
+import { untrustedHostResponse } from "./security/origin-guard.ts";
 import { createRedactor } from "./security/redact.ts";
 
 // Production entry (`start` script): serves /api/* plus the built app from dist/ on Bun, Deno or Node.
@@ -127,17 +128,19 @@ async function handleStatic(c: Context): Promise<Response> {
   return c.notFound();
 }
 
-const hostname = process.env.DEMO_HOST?.trim() || process.env.HOST?.trim() || "127.0.0.1";
+// A listen address has no brackets, unlike the same address in a URL.
+const hostname = (process.env.DEMO_HOST?.trim() || process.env.HOST?.trim() || "127.0.0.1").replace(/^\[|\]$/g, "");
+const urlHostname = hostname.includes(":") ? `[${hostname}]` : hostname;
 const port = Number(process.env.DEMO_PORT?.trim() || process.env.PORT?.trim() || "4173");
 if (!Number.isInteger(port) || port < 0 || port > 65535) {
   throw new Error("DEMO_PORT/PORT must be an integer from 0 to 65535");
 }
 
 const redactor = createRedactor(process.env);
-const { app, close } = await createApp(process.env);
-const announce = (actual: number) => redactor.logInfo(`pelenloth listening on http://${hostname}:${actual}`);
+const { app, allowsHost, close } = await createApp(process.env);
+const announce = (actual: number) => redactor.logInfo(`pelenloth listening on http://${urlHostname}:${actual}`);
 
-app.on(["GET", "HEAD"], "*", handleStatic);
+app.on(["GET", "HEAD"], "*", (c) => (allowsHost(c.req.raw) ? handleStatic(c) : untrustedHostResponse()));
 
 const SHUTDOWN_TIMEOUT_MS = 2_000;
 let stopServer: (() => void | Promise<void>) | undefined;

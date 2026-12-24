@@ -27,8 +27,14 @@ import {
 } from "./db/pelen-stores.ts";
 import { createTodoRepo } from "./db/todo-repo.ts";
 import { createPelenlothEval } from "./eval/setup.ts";
-import { buildOriginGuardConfig, createOriginGuardMiddleware } from "./security/origin-guard.ts";
+import {
+  buildOriginGuardConfig,
+  createDemoOriginGuard,
+  createOriginGuardMiddleware,
+  type DemoOriginGuard,
+} from "./security/origin-guard.ts";
 import { createRedactor } from "./security/redact.ts";
+import { detectTailscaleHosts } from "./security/tailscale.ts";
 import { createAppTrpcRouter } from "./trpc.ts";
 
 export const DEMO_BASELINE_SENTINEL = DEMO_SENTINEL;
@@ -36,6 +42,8 @@ const DEFAULT_ATTACHMENTS_DIR = resolve(import.meta.dirname, "../data/attachment
 
 export interface PelenlothApp {
   app: Hono;
+  /** Whether the server may answer this host at all; for files served outside `/api`. */
+  allowsHost: DemoOriginGuard["allowsHost"];
   close: () => void;
 }
 
@@ -50,8 +58,9 @@ export async function createApp(env: AppEnv = process.env): Promise<PelenlothApp
     throw new Error("Missing demo baseline sentinel.");
   }
   const redactor = createRedactor(env);
-  const originGuard = buildOriginGuardConfig(env);
-  const originGuardMiddleware = createOriginGuardMiddleware(env);
+  const originGuard = buildOriginGuardConfig(env, detectTailscaleHosts(env));
+  const demoOriginGuard = createDemoOriginGuard(originGuard);
+  const originGuardMiddleware = createOriginGuardMiddleware(originGuard);
   const db = await openDatabase(env.PELENLOTH_DB_PATH);
   try {
     const todoRepo = createTodoRepo(db, { redactor });
@@ -218,7 +227,7 @@ export async function createApp(env: AppEnv = process.env): Promise<PelenlothApp
       db.close();
     }
 
-    return { app, close };
+    return { app, allowsHost: demoOriginGuard.allowsHost, close };
   } catch (error) {
     db.close();
     throw error;

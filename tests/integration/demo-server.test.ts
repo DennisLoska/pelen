@@ -17,6 +17,7 @@ const hostile = {
   PATH: process.env.PATH, HOME: "/home/real", OPENAI_API_KEY: secret, ANTHROPIC_API_KEY: secret, GEMINI_API_KEY: secret,
   GOOGLE_API_KEY: secret, OPENCODE_API_KEY: secret, OPENCODE_GO_API_KEY: secret, OPENCODE_AUTH_FILE: "/home/real/auth.json",
   LMSTUDIO_BASE_URL: "http://localhost:1234", NODE_OPTIONS: "--env-file=.env", PELENLOTH_DB_PATH: "/home/real/db", DEMO_HOST: "0.0.0.0",
+  DEMO_TAILSCALE: "auto",
 };
 
 const FAKE = (extra = "") => `
@@ -83,7 +84,7 @@ describe("environment", () => {
   it("passes only the allowlist", () => {
     expect(buildServerEnv({ hostEnv: hostile, tempDir: "/t" })).toEqual({
       PATH: hostile.PATH, HOME: "/t/home", OPENCODE_AUTH_FILE: "/t/home/opencode-auth.json", DEMO_HOST: "127.0.0.1",
-      DEMO_PORT: "0", PELENLOTH_DB_PATH: "/t/pelenloth.db", PELENLOTH_ATTACHMENTS_DIR: "/t/attachments", TZ: "UTC", LANG: "C.UTF-8",
+      DEMO_PORT: "0", DEMO_TAILSCALE: "off", PELENLOTH_DB_PATH: "/t/pelenloth.db", PELENLOTH_ATTACHMENTS_DIR: "/t/attachments", TZ: "UTC", LANG: "C.UTF-8",
     });
   });
 
@@ -115,7 +116,7 @@ describe("lifecycle", () => {
     expect(demo.tempDir.startsWith(`${testTmp}/`)).toBe(true);
     const childEnv = JSON.parse(readFileSync(`${demo.dbPath}.env.json`, "utf8")) as Record<string, string>;
     const allowedEnvNames = new Set([
-      "PATH", "TMPDIR", "HOME", "OPENCODE_AUTH_FILE", "DEMO_HOST", "DEMO_PORT",
+      "PATH", "TMPDIR", "HOME", "OPENCODE_AUTH_FILE", "DEMO_HOST", "DEMO_PORT", "DEMO_TAILSCALE",
       "PELENLOTH_DB_PATH", "PELENLOTH_ATTACHMENTS_DIR", "TZ", "LANG",
     ]);
     expect(JSON.stringify(childEnv)).not.toContain(secret);
