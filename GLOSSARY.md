@@ -1021,9 +1021,27 @@ _Considered_: Manual QA, smoke verification, visual regression pass.
 
 ### Verification Evidence
 
-Local run manifests, HTML reports, screenshots, recordings, keyframe sheets, and redacted runtime checks captured under gitignored `demo/.verify/` and summarized in the PR's `## Verification Evidence` section; never contains API keys, `.env` contents, or unredacted credentials.
+Local run manifests, HTML reports, screenshots, recordings, keyframe sheets, Media Receipts, and redacted runtime checks captured under gitignored `demo/.verify/` and summarized in the PR's `## Verification Evidence` section; inspected Verification Media is also published to the Media Branch; never contains API keys, `.env` contents, or unredacted credentials.
 
 _Considered_: Proof artifacts, QA captures, demo captures.
+
+### Verification Media
+
+The inspected V3 screenshots, V4 WebM recordings, and keyframe sheets of a clean offline `verify:demo` run that are eligible for publication to the Media Branch (`npm run verify:publish-media`) and embedded in PR descriptions and T3 Code executive summaries.
+
+_Considered_: PR screenshots, capture assets, demo artifacts.
+
+### Media Branch
+
+The single dedicated append-only orphan branch (`feat/screenshots`) that stores published Verification Media under `pr-media/<head>/<run-id>/` so pull requests can embed screenshots and link recordings by immutable commit SHA without adding binary assets to `main`.
+
+_Considered_: Screenshot branch, assets branch, gh-pages media.
+
+### Media Receipt
+
+The local JSON record under gitignored `demo/.verify/media/<run-id>.json` recording which Verification Media files were published to the Media Branch (at which commit SHA and repository) or withheld locally (such as `system` host telemetry), verified offline by `npm run verify:check`.
+
+_Considered_: Publish receipt, media manifest, upload log.
 
 ### Verification Matrix
 
