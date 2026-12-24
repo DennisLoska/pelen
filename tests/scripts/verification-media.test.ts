@@ -1,0 +1,356 @@
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { crc32 } from "node:zlib";
+import { afterEach, describe, expect, it } from "vitest";
+import type { RunManifest } from "../../scripts/lib/verification-evidence.mjs";
+import {
+  createReceipt, findMediaBlock, MAX_FILE_BYTES, MEDIA_END, MEDIA_START, mediaPath, parseGitHubRemote, readReceipt,
+  receiptProblem, renderMediaBlock, renderSummary, scanMedia, selectFiles, upsertMediaBlock, writeReceipt,
+  type MediaItem,
+} from "../../scripts/lib/verification-media.mjs";
+
+const HEAD = "0123456789abcdef0123456789abcdef01234567";
+const COMMIT = "89abcdef0123456789abcdef0123456789abcdef";
+const RUN = "20261224-101500-ab12";
+const REPOSITORY = "example/pelen";
+const body = "a1B2".repeat(6);
+const fakeKey = ["sk", "ant", body].join("-");
+
+const tempDirs: string[] = [];
+function tempDir(): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "pelen-media-test-")));
+  tempDirs.push(dir);
+  return dir;
+}
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const sha256 = (data: Buffer) => createHash("sha256").update(data).digest("hex");
+
+function chunk(type: string, data = Buffer.alloc(0)): Buffer {
+  const content = Buffer.concat([Buffer.from(type, "latin1"), data]);
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(content));
+  return Buffer.concat([length, content, crc]);
+}
+const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const png = (text = "pixels", ...extra: Buffer[]) =>
+  Buffer.concat([signature, chunk("IHDR", Buffer.alloc(13)), ...extra, chunk("IDAT", Buffer.from(text)), chunk("IEND")]);
+const webm = (text = "frames") => Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.from(text)]);
+
+const recording = (name: string, spec: string, sheets = 1) => ({
+  name, spec, project: "record", video: `recordings/${name}.webm`,
+  sheets: Array.from({ length: sheets }, (_, index) => `recordings/${name}/sheet-0${index + 1}.png`),
+});
+const shotPaths = (surface: string, when: string) =>
+  ["dark", "light"].flatMap((theme) => [1280, 390].map((width) => `shots/${when}/${surface}-${theme}-${width}.png`));
+
+/** Writes the files of a run and returns its directory and manifest. */
+function makeRun(files: Record<string, Buffer>, overrides: Partial<RunManifest> = {}, repoRoot = tempDir()) {
+  const id = overrides.id ?? RUN;
+  const dir = join(repoRoot, "demo/.verify/runs", id);
+  for (const [path, data] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), data);
+  }
+  const manifest: RunManifest = {
+    version: 1, id, startedAt: "2026-12-24T10:15:00.000Z", finishedAt: "2026-12-24T10:16:00.000Z", mode: "offline",
+    base: COMMIT, head: HEAD, dirty: false, result: "passed", rows: ["V2", "V3", "V4"], journeys: ["tasks"],
+    shots: { surfaces: ["tasks"], before: COMMIT }, recordings: [], adhoc: [], tests: [], live: null,
+    files: Object.entries(files).map(([path, data]) => ({ path, sha256: sha256(data), bytes: data.length })),
+    ...overrides,
+  };
+  return { repoRoot, dir, manifest };
+}
+const pngs = (paths: string[]) => Object.fromEntries(paths.map((path) => [path, png(path)]));
+
+describe("parseGitHubRemote", () => {
+  it.each([
+    "git@github.com:example/pelen.git", "github.com:example/pelen", "ssh://git@github.com/example/pelen.git",
+    "ssh://git@github.com:22/example/pelen", "https://github.com/example/pelen", "https://github.com/example/pelen.git/",
+    `https://user:${"x".repeat(20)}@github.com/example/pelen.git`,
+  ])("reads %s", (url) => {
+    expect(parseGitHubRemote(url)).toEqual({ owner: "example", repo: "pelen" });
+  });
+
+  it.each([
+    "/srv/git/pelen.git", "https://gitlab.com/example/pelen.git", "https://github.com.evil.example/example/pelen",
+    "https://evil.example/github.com/example/pelen", "http://github.com/example/pelen", "https://github.com/example",
+    "https://github.com/example/pelen/extra", "https://github.com/example/..", "https://github.com/ex)ample/pelen", "",
+  ])("refuses %j", (url) => {
+    expect(parseGitHubRemote(url)).toBeNull();
+  });
+});
+
+describe("selectFiles", () => {
+  const system = recording("record-system", "tests/e2e/system.e2e.ts");
+  const tasks = recording("record-tasks", "tests/e2e/tasks.e2e.ts", 2);
+  const { manifest } = makeRun(
+    pngs([
+      "shots/after/tasks-light-390.png", "shots/before/tasks-light-390.png", "shots/after/system-dark-1280.png",
+      tasks.video, ...tasks.sheets, system.video, ...system.sheets,
+      "results.json", "live.json", "test-results/trace.png", "shots/after/tasks-sepia-390.png", "shots/after/admin-light-390.png",
+      "shots/after/tasks-light-390.png.txt", "recordings/unlisted.webm", "recordings/record-tasks/notes.txt",
+    ]),
+    { recordings: [tasks, system] },
+  );
+  const publishable = ["shots/after/tasks-light-390.png", "shots/before/tasks-light-390.png", tasks.video, ...tasks.sheets];
+  const telemetry = ["shots/after/system-dark-1280.png", system.video, ...system.sheets];
+
+  it("takes only listed screenshots, recordings and sheets, and withholds host telemetry", () => {
+    const { published, withheld } = selectFiles(manifest);
+    expect(published.map(({ path }) => path)).toEqual(publishable);
+    expect(withheld.map(({ path }) => path)).toEqual(telemetry);
+    expect(withheld.every(({ reason }) => reason === "host-telemetry")).toBe(true);
+  });
+
+  it("publishes host telemetry only on request", () => {
+    const { published, withheld } = selectFiles(manifest, { allowHostTelemetry: true });
+    expect(published.map(({ path }) => path).sort()).toEqual([...publishable, ...telemetry].sort());
+    expect(withheld).toEqual([]);
+  });
+
+  it("builds paths on the Media Branch from checked parts only", () => {
+    expect(mediaPath(manifest, "shots/after/a.png")).toBe(`pr-media/0123456789ab/${RUN}/shots/after/a.png`);
+    expect(() => mediaPath({ id: "../x", head: HEAD }, "a")).toThrow(/invalid/);
+    expect(() => mediaPath({ id: RUN, head: "main" }, "a")).toThrow(/invalid/);
+  });
+});
+
+describe("scanMedia", () => {
+  const PATH = "shots/after/tasks-light-390.png";
+  function scan(data: Buffer, { path = PATH, env = {}, texts = [] as string[] } = {}) {
+    const { dir } = makeRun({ [path]: data });
+    return scanMedia([{ runDir: dir, path, target: `pr-media/${path}`, sha256: sha256(data) }], { env, texts });
+  }
+
+  it("returns the bytes it checked under their path on the Media Branch", () => {
+    const data = png("x", chunk("pHYs", Buffer.alloc(9)));
+    expect(scan(data)).toEqual({ files: [{ path: `pr-media/${PATH}`, data }], errors: [] });
+    expect(scan(webm(), { path: "recordings/a.webm" }).errors).toEqual([]);
+  });
+
+  const damaged = png();
+  damaged[damaged.length - 1]! ^= 1;
+  it.each([
+    ["no PNG", Buffer.from("text"), /is not a PNG file/],
+    ["a text chunk", png("x", chunk("tEXt", Buffer.from("Comment\0hi"))), /not on the list of safe ones/],
+    ["a compressed text chunk", png("x", chunk("zTXt")), /not on the list of safe ones/],
+    ["an international text chunk", png("x", chunk("iTXt")), /not on the list of safe ones/],
+    ["an EXIF chunk", png("x", chunk("eXIf")), /not on the list of safe ones/],
+    ["trailing bytes", Buffer.concat([png(), Buffer.from("x")]), /data after the end/],
+    ["a second image", Buffer.concat([png(), png()]), /data after the end/],
+    ["a truncated chunk", png().subarray(0, 48), /truncated/],
+    ["no end chunk", png().subarray(0, -12), /no PNG end chunk/],
+    ["a damaged chunk", damaged, /damaged/],
+    ["a second header", png("x", chunk("IHDR", Buffer.alloc(13))), /one PNG header/],
+  ])("rejects %s", (_name, data, message) => {
+    expect(scan(data).errors).toEqual([expect.stringMatching(message)]);
+  });
+
+  it("rejects a recording that is not WebM", () => {
+    expect(scan(png(), { path: "recordings/a.webm" }).errors).toEqual([expect.stringMatching(/is not a WebM file/)]);
+  });
+
+  it("rejects an oversized file and too much in total", () => {
+    expect(scan(Buffer.alloc(MAX_FILE_BYTES + 1)).errors).toEqual([expect.stringMatching(/larger than 10 MiB$/)]);
+    const data = webm("x".repeat(9 * 1024 * 1024));
+    const { dir } = makeRun({ "recordings/a.webm": data });
+    const item: MediaItem = { runDir: dir, path: "recordings/a.webm", target: "a", sha256: sha256(data) };
+    expect(scanMedia(Array(6).fill(item), { env: {} }).errors).toEqual([expect.stringMatching(/50 MiB in total/)]);
+  });
+
+  it("finds keys in files, paths and generated text without printing them", () => {
+    const results = [
+      scan(webm(`..${fakeKey}..`), { path: "recordings/a.webm" }),
+      scan(webm(), { path: `recordings/${fakeKey}.webm` }),
+      scan(png(), { texts: ["fine", `run ${fakeKey}`] }),
+    ];
+    for (const { errors } of results) {
+      expect(errors).toEqual([expect.stringMatching(/shaped like a key \(anthropic\)/)]);
+      expect(errors.join()).not.toContain(fakeKey);
+    }
+  });
+
+  it("finds the values of credentials in the environment, but not short or ordinary ones", () => {
+    const data = webm("value-of-cookie");
+    const path = "recordings/a.webm";
+    const [error] = scan(data, { path, env: { SESSION_COOKIE: "value-of-cookie" } }).errors;
+    expect(error).toMatch(/^recordings\/a\.webm contains the value of a credential/);
+    expect(error).not.toMatch(/value-of-cookie|SESSION/);
+    expect(scan(data, { path, env: { API_KEY: "value", GIT_AUTHOR_NAME: "value-of-cookie", OTHER: "value-of-cookie" } }).errors).toEqual([]);
+  });
+
+  it("reads only unchanged regular files inside the run", () => {
+    const { dir } = makeRun({ [PATH]: png() });
+    const outside = join(tempDir(), "outside.png");
+    writeFileSync(outside, png());
+    symlinkSync(outside, join(dir, "shots/after/link.png"));
+    symlinkSync(dirname(outside), join(dir, "linked"));
+    const errorsOf = (path: string, hash = sha256(png())) =>
+      scanMedia([{ runDir: dir, path, target: "t", sha256: hash }], { env: {} }).errors;
+    expect(errorsOf(PATH)).toEqual([]);
+    expect(errorsOf(PATH, sha256(webm()))).toEqual([expect.stringMatching(/has changed since its run/)]);
+    for (const path of ["shots/after/link.png", "linked/outside.png", "../../../../../outside.png", "shots/after"]) {
+      expect(errorsOf(path)).toEqual([expect.stringMatching(/is not a regular file inside its run|cannot be read/)]);
+    }
+    expect(errorsOf("missing.png")).toEqual(["missing.png cannot be read"]);
+  });
+});
+
+describe("Media Receipts", () => {
+  const system = recording("record-system", "tests/e2e/system.e2e.ts");
+  const run = () => makeRun(pngs([...shotPaths("tasks", "after"), system.video, ...system.sheets]), { recordings: [system] });
+
+  it("survives a round trip and rejects anything that is not a receipt", () => {
+    const { repoRoot, manifest } = run();
+    const receipt = createReceipt(manifest, selectFiles(manifest), { repository: REPOSITORY, commit: COMMIT });
+    writeReceipt(repoRoot, receipt);
+    expect(readReceipt(repoRoot, RUN)).toEqual(receipt);
+    expect(receiptProblem(manifest, receipt)).toBeNull();
+    expect(readReceipt(repoRoot, "20261224-101500-ffff")).toBeNull();
+    expect(readReceipt(repoRoot, `../media/${RUN}`)).toBeNull();
+    const file = join(repoRoot, "demo/.verify/media", `${RUN}.json`);
+    for (const broken of [
+      { commit: null }, { repository: null }, { repository: "a/b)c" }, { commit: "main" }, { version: 2 }, { branch: "main" },
+      { published: [] }, { withheld: [{ ...receipt.withheld[0], reason: "ugly" }] },
+    ]) {
+      writeFileSync(file, JSON.stringify({ ...receipt, ...broken }));
+      expect(readReceipt(repoRoot, RUN)).toBeNull();
+    }
+    writeFileSync(file, "{");
+    expect(readReceipt(repoRoot, RUN)).toBeNull();
+  });
+
+  it("needs no commit when everything is withheld", () => {
+    const { repoRoot, manifest } = makeRun(pngs(shotPaths("system", "after")));
+    writeReceipt(repoRoot, createReceipt(manifest, selectFiles(manifest), { repository: REPOSITORY, commit: COMMIT }));
+    expect(readReceipt(repoRoot, RUN)).toMatchObject({ repository: null, commit: null, published: [] });
+  });
+
+  it("must account for exactly the media files of the run", () => {
+    const { manifest } = run();
+    const receipt = createReceipt(manifest, selectFiles(manifest), { repository: REPOSITORY, commit: COMMIT });
+    const [first, ...others] = receipt.published;
+    expect(receiptProblem(manifest, { ...receipt, head: COMMIT })).toMatch(/another run/);
+    expect(receiptProblem(manifest, { ...receipt, runId: "x" })).toMatch(/another run/);
+    expect(receiptProblem(manifest, { ...receipt, published: others })).toMatch(/exactly/);
+    expect(receiptProblem(manifest, { ...receipt, published: [...others, { ...first!, sha256: "0".repeat(64) }] })).toMatch(/exactly/);
+    expect(receiptProblem(manifest, { ...receipt, published: [...receipt.published, first!] })).toMatch(/exactly/);
+    expect(receiptProblem(manifest, {
+      ...receipt, published: others, withheld: [...receipt.withheld, { ...first!, reason: "host-telemetry" }],
+    })).toMatch(/no host telemetry/);
+  });
+});
+
+describe("Markdown", () => {
+  const tasks = recording("record-tasks", "tests/e2e/tasks.e2e.ts", 2);
+  const raw = `https://raw.githubusercontent.com/${REPOSITORY}/${COMMIT}/pr-media/0123456789ab/${RUN}`;
+  const page = (kind: string) => `https://github.com/${REPOSITORY}/${kind}/${COMMIT}/pr-media/0123456789ab/${RUN}`;
+  function published(paths: string[], overrides: Partial<RunManifest> = {}) {
+    const { manifest, dir } = makeRun(pngs(paths), overrides);
+    return { dir, manifest, receipt: createReceipt(manifest, selectFiles(manifest), { repository: REPOSITORY, commit: COMMIT }) };
+  }
+
+  it("shows screenshots side by side and recordings by their keyframes", () => {
+    const run = published(
+      ["shots/after/tasks-light-390.png", "shots/before/tasks-light-390.png", "shots/after/chat-dark-1280.png",
+        "shots/after/system-dark-1280.png", tasks.video, ...tasks.sheets],
+      { recordings: [tasks] },
+    );
+    const shot = (label: string, path: string) => `[![${label}](${raw}/shots/${path})](${raw}/shots/${path})`;
+    expect(renderMediaBlock([run])).toBe([
+      `<!-- verification-media:start runs=${RUN} -->`,
+      "",
+      "### Screenshots",
+      "",
+      "<details open>",
+      `<summary>tasks (run ${RUN})</summary>`,
+      "",
+      "| View | Before | After |",
+      "| --- | --- | --- |",
+      `| light, 390 px | ${shot("tasks, light, 390 px, before", "before/tasks-light-390.png")} | ${shot("tasks, light, 390 px, after", "after/tasks-light-390.png")} |`,
+      "",
+      "</details>",
+      "",
+      "<details open>",
+      `<summary>chat (run ${RUN})</summary>`,
+      "",
+      "| View | Before | After |",
+      "| --- | --- | --- |",
+      `| dark, 1280 px | - | ${shot("chat, dark, 1280 px, after", "after/chat-dark-1280.png")} |`,
+      "",
+      "</details>",
+      "",
+      "### Recordings",
+      "",
+      "#### record-tasks",
+      "",
+      `[![Keyframes of record-tasks](${raw}/recordings/record-tasks/sheet-01.png)](${page("blob")}/recordings/record-tasks.webm)`,
+      "",
+      `[WebM recording](${page("blob")}/recordings/record-tasks.webm) · [all keyframe sheets](${page("tree")}/recordings/record-tasks)`,
+      "",
+      "Withheld: 1 files of the `system` surface show host telemetry and stay local.",
+      "",
+      MEDIA_END,
+    ].join("\n"));
+  });
+
+  it("closes the details of more than two surfaces", () => {
+    const block = renderMediaBlock([published(["tasks", "chat", "eval"].flatMap((surface) => shotPaths(surface, "after")))]);
+    expect(block.match(/<details>/g)).toHaveLength(3);
+    expect(block).not.toContain("<details open>");
+  });
+
+  const block = renderMediaBlock([published(shotPaths("tasks", "after"))]);
+  const page1 = "# Change\n\n## Verification Evidence\n\nRow | Status\n--- | ---\nV0 | PASS\n\n## Backlog\n\n- one\n";
+
+  it("puts the block at the end of the evidence section, once", () => {
+    const text = upsertMediaBlock(page1, block);
+    expect(text).toBe(`# Change\n\n## Verification Evidence\n\nRow | Status\n--- | ---\nV0 | PASS\n\n${block}\n\n## Backlog\n\n- one\n`);
+    expect(upsertMediaBlock(text, block)).toBe(text);
+    const other = block.replaceAll(COMMIT, HEAD);
+    expect(upsertMediaBlock(text, other)).toBe(text.replace(block, other));
+    expect(findMediaBlock(text)).toEqual({ text: block, runIds: [RUN] });
+  });
+
+  it("keeps CRLF line endings and still finds the block", () => {
+    const text = upsertMediaBlock(page1.replaceAll("\n", "\r\n"), block);
+    expect(text.replaceAll("\r\n", "")).not.toContain("\n");
+    expect(findMediaBlock(text)?.text).toBe(block);
+  });
+
+  it("ignores headings in code fences", () => {
+    const fenced = "```md\n## Verification Evidence\n```\n\n## Verification Evidence\n\n```md\n## Not a heading\n```\n";
+    expect(upsertMediaBlock(fenced, block)).toBe(`${fenced}\n${block}\n`);
+    expect(() => upsertMediaBlock("```md\n## Verification Evidence\n```\n", block)).toThrow(/no heading/);
+  });
+
+  it("refuses a damaged or repeated block", () => {
+    for (const text of [`${page1}${MEDIA_START} runs=a -->\n`, `${page1}${MEDIA_END}\n`, `${page1}${block}\n${block}\n`]) {
+      expect(findMediaBlock(text)).toBeNull();
+      expect(() => upsertMediaBlock(text, block)).toThrow(/damaged media block/);
+    }
+  });
+
+  it("summarizes a run with local paths, without unchanged before screenshots", () => {
+    const [same, changed] = ["tasks-light-390.png", "system-light-390.png"];
+    const { dir, manifest } = makeRun({
+      [`shots/after/${same}`]: png("same"), [`shots/before/${same}`]: png("same"),
+      [`shots/after/${changed}`]: png("new"), [`shots/before/${changed}`]: png("old"),
+      [tasks.video]: webm(), "results.json": Buffer.from("{}"),
+    }, { recordings: [tasks] });
+    expect(renderSummary([{ dir, manifest }]).split("\n\n")).toEqual([
+      `![tasks, light, 390 px, after](${dir}/shots/after/${same})`,
+      `![system, light, 390 px, after](${dir}/shots/after/${changed})`,
+      `![system, light, 390 px, before](${dir}/shots/before/${changed})`,
+      `![Recording record-tasks](${dir}/recordings/record-tasks.webm)`,
+    ]);
+    expect(renderSummary([{ dir: "/home/me/my (repo)", manifest }])).toContain(`(</home/me/my (repo)/shots/after/${same}>)`);
+  });
+});
