@@ -5,8 +5,8 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { KEY_SHAPES } from "../guardrails.mjs";
 import { ROWS, SURFACES, isRendered, planFor } from "./verification-matrix.mjs";
+import { keyShapeOf, markFences } from "./verification-media.mjs";
 
 /** @typedef {import("./verification-evidence.d.mts").RunManifest} RunManifest */
 /** @typedef {import("./verification-evidence.d.mts").EvidenceRow} EvidenceRow */
@@ -38,6 +38,8 @@ const GENERATED_PLACEHOLDER = new RegExp(
   "i",
 );
 const MIN_DETAIL_LENGTH = 10;
+/** Rows whose evidence reviewers look at, so a PASS also needs published Verification Media. */
+const MEDIA_ROWS = ["V3", "V4"];
 const SHORT_SHA_LENGTH = 12;
 const MAX_CHANGED_TEXT_BYTES = 1024 * 1024;
 const MAX_SCANNED_BYTES = 5 * 1024 * 1024;
@@ -291,23 +293,13 @@ export function renderPrSection(plan, head) {
 
 /** Lines of the evidence section outside code fences, or null without the heading. */
 function sectionLines(text) {
-  let fence = null;
-  let lines = null;
-  for (const line of text.split(/\r?\n/)) {
-    const [, marker, info] = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
-    if (fence) {
-      if (marker?.startsWith(fence) && info.trim() === "") fence = null;
-    } else if (marker && !(marker[0] === "`" && info.includes("`"))) {
-      fence = marker;
-    } else if (lines && line.startsWith("## ")) {
-      break;
-    } else if (lines) {
-      lines.push(line);
-    } else if (line.trimEnd() === HEADING) {
-      lines = [];
-    }
-  }
-  return lines;
+  const all = text.split(/\r?\n/);
+  const fenced = markFences(all);
+  const lines = all.filter((_, index) => !fenced[index]);
+  const start = lines.findIndex((line) => line.trimEnd() === HEADING);
+  if (start === -1) return null;
+  const end = lines.findIndex((line, index) => index > start && line.startsWith("## "));
+  return lines.slice(start + 1, end === -1 ? undefined : end);
 }
 
 /** @returns {{ rows: Map<import("./verification-matrix.d.mts").RowId, EvidenceRow>, errors: string[] }} */
@@ -468,43 +460,52 @@ function createContext({ repoRoot, plan, prRows, base, baseRef }) {
     )
       .filter(({ manifest }) => supports(id, manifest))
       .map((run) => ({
-        manifest: run.manifest,
+        ...run,
         commit: once(run, () => (isComplete(run) ? resolveSha(repoRoot, run.manifest.head) : null)),
       }))
       .filter(({ commit }) => commit);
 
   /**
-   * Commits whose runs count for the row, and the planned surfaces without such a run. `flaws` says by
-   * surface why a run that is not outdated there does not count. Without planned surfaces, any will do.
+   * Commits and runs that count for the row, newest run first and with the surfaces it counts for, and the
+   * planned surfaces without such a run. `flaws` says by surface why a run that is not outdated there does
+   * not count. Without planned surfaces, any will do.
    */
   const demoEvidence = (id) =>
     once(id, () => {
       const { surfaces } = planned.get(id);
       const isPlanned = surfaces.length > 0;
       const commits = new Set();
+      const runs = [];
       const fresh = new Set();
       const stale = new Set();
       const flaws = new Map();
-      for (const { manifest, commit } of usableRuns(id)) {
+      for (const { dir, manifest, commit } of usableRuns(id)) {
         const shown = shownSurfaces(id, manifest, isPlanned ? surfaces : SURFACES.map((surface) => surface.id));
         if (isPlanned && shown.length === 0) continue;
         const again = outdated(id, commit);
         if (!isPlanned && again.length > 0) continue;
         // Only an ad-hoc spec for a row that is not selected shows no surface.
         let counts = shown.length === 0;
+        const covered = [];
         for (const surface of shown) {
           const flaw = again.includes(surface) ? null : flawOf(id, manifest, surface);
           if (again.includes(surface)) stale.add(surface);
           else if (flaw) flaws.set(surface, flaw);
           else {
             fresh.add(surface);
+            covered.push(surface);
             counts = true;
           }
         }
-        if (counts) commits.add(commit);
+        if (counts) {
+          commits.add(commit);
+          runs.push({ dir, manifest, commit, surfaces: covered });
+        }
       }
       const missing = surfaces.filter((surface) => !fresh.has(surface));
-      return { commits, missing, flaws, stale: missing.filter((surface) => stale.has(surface) && !flaws.has(surface)) };
+      // Run IDs start with their time.
+      runs.sort((a, b) => (a.manifest.id < b.manifest.id ? 1 : -1));
+      return { commits, runs, missing, flaws, stale: missing.filter((surface) => stale.has(surface) && !flaws.has(surface)) };
     });
 
   /** One command for all demo rows that still need a run. */
@@ -624,8 +625,6 @@ function checkProcessGroups(repoRoot) {
   });
 }
 
-const keyShapeOf = (text) => KEY_SHAPES.find(({ pattern }) => pattern.test(text))?.name;
-
 function displayPath(repoRoot, path) {
   const local = relative(repoRoot, path);
   const shown = local.startsWith("..") || isAbsolute(local) ? path : local.split(sep).join("/");
@@ -643,32 +642,64 @@ function checkSecrets(repoRoot, prFile, prText) {
   });
 }
 
+/** What the checker and the publisher both start from. `text` is null, and `context` missing, without a PR file. */
+function readEvidence({ repoRoot, base, file = DEFAULT_PR_FILE }) {
+  const from = resolveBase(repoRoot, base);
+  const plan = planRange({ repoRoot, from, to: "HEAD" });
+  const prFile = resolve(repoRoot, file);
+  let text;
+  try {
+    text = readFileSync(prFile, "utf8");
+  } catch {
+    const error = `${displayPath(repoRoot, prFile)} cannot be read; start from the output of verify:plan -- --markdown`;
+    return { from, plan, prFile, text: null, errors: [error] };
+  }
+  const { rows, errors } = parsePrSection(text);
+  return { from, plan, prFile, text, errors, rows, context: createContext({ repoRoot, plan, prRows: rows, base: from, baseRef: base }) };
+}
+
+const passedMediaRows = (rows) => MEDIA_ROWS.map((id) => rows.get(id)).filter((row) => row?.status === "PASS");
+
+/** The newest run for every surface that a passed V3 or V4 row needs, oldest first. */
+function newestMediaRuns({ repoRoot, planned, demoEvidence }, rows) {
+  const chosen = new Map();
+  for (const { id, sha } of passedMediaRows(rows)) {
+    const { runs } = demoEvidence(id);
+    const { surfaces } = planned.get(id);
+    const needed = surfaces.length > 0
+      ? surfaces.map((surface) => runs.find((run) => run.surfaces.includes(surface)))
+      : [runs.find((run) => run.commit === resolveSha(repoRoot, sha))];
+    for (const { dir, manifest } of needed) chosen.set(manifest.id, { dir, manifest });
+  }
+  return [...chosen.keys()].sort().map((id) => chosen.get(id));
+}
+
+/** @returns {import("./verification-evidence.d.mts").MediaPlan} */
+export function planMedia(options) {
+  const { prFile, text, errors, rows, context } = readEvidence(options);
+  if (text === null) return { prFile, runs: [], errors };
+  const problems = MEDIA_ROWS.flatMap((id) => {
+    const row = rows.get(id);
+    return (row ? checkRow(context, row) : `${id}: row is missing or incomplete`) ?? [];
+  });
+  return { prFile, runs: problems.length > 0 ? [] : newestMediaRuns(context, rows), errors: problems };
+}
+
 /** @returns {{ base: string, plan: Plan, errors: string[], waived: { id: string, reason: string }[] }} */
-export function checkEvidence({ repoRoot, base, file = DEFAULT_PR_FILE }) {
+export function checkEvidence({ repoRoot, base, file }) {
   const errors = [];
   if (git(repoRoot, ["status", "--porcelain", "--untracked-files=normal"]) !== "") {
     errors.push("uncommitted or untracked files; evidence must name a commit");
   }
-  const from = resolveBase(repoRoot, base);
+  const { from, plan, prFile, text: prText, errors: sectionErrors, rows, context } = readEvidence({ repoRoot, base, file });
   if (from === resolveCommit(repoRoot, "HEAD")) {
     errors.push(`nothing to check: base equals HEAD (${short(from)}); commit the change or pass --base <ref>`);
   }
-  const plan = planRange({ repoRoot, from, to: "HEAD" });
+  errors.push(...sectionErrors);
   const waived = [];
-
-  const prFile = resolve(repoRoot, file);
-  let prText = null;
-  try {
-    prText = readFileSync(prFile, "utf8");
-  } catch {
-    errors.push(`${displayPath(repoRoot, prFile)} cannot be read; start from the output of verify:plan -- --markdown`);
-  }
   if (prText !== null) {
-    const section = parsePrSection(prText);
-    const context = createContext({ repoRoot, plan, prRows: section.rows, base: from, baseRef: base });
-    errors.push(...section.errors);
     for (const { id } of ROWS) {
-      const row = section.rows.get(id);
+      const row = rows.get(id);
       const error = row && checkRow(context, row);
       if (error) errors.push(error);
       if (row?.status === "WAIVED") {

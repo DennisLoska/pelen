@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   checkEvidence,
   parsePrSection,
+  planMedia,
   planRange,
   processStart,
   renderPrSection,
@@ -75,7 +76,10 @@ function manifest(overrides: Partial<RunManifest> = {}): RunManifest {
   const bytes = Buffer.from(content);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const recorded = (overrides.recordings ?? []).flatMap(({ video, sheets }) => [video, ...sheets]);
-  const files = ["evidence.txt", ...recorded].map((path) => ({ path, sha256, bytes: bytes.length }));
+  const shots = overrides.shots === undefined ? { surfaces: ["tasks" as const], before: base } : overrides.shots;
+  const shown = (shots?.surfaces ?? []).flatMap((surface) =>
+    ["after", ...(shots?.before ? ["before"] : [])].map((when) => `shots/${when}/${surface}-light-1280.png`));
+  const files = ["evidence.txt", ...shown, ...recorded].map((path) => ({ path, sha256, bytes: bytes.length }));
   for (const { path } of files) write(`${dir}/${path}`, content);
   const head = overrides.head ?? git("rev-parse", "HEAD").trim();
   const value: RunManifest = {
@@ -90,7 +94,7 @@ function manifest(overrides: Partial<RunManifest> = {}): RunManifest {
     result: "passed",
     rows: ["V2", "V3"],
     journeys: ["tasks"],
-    shots: { surfaces: ["tasks"], before: base },
+    shots,
     recordings: [],
     adhoc: [],
     tests: [],
@@ -109,7 +113,7 @@ function recordingsOf(
 ): RunManifest["recordings"] {
   return projects.map((project) => {
     const name = `${project}-${basename(spec, ".e2e.ts")}`;
-    return { name, spec, project, video: `${name}.webm`, sheets: [`${name}.png`] };
+    return { name, spec, project, video: `recordings/${name}.webm`, sheets: [`recordings/${name}/sheet-01.png`] };
   });
 }
 
@@ -1116,6 +1120,72 @@ describe("evidence checker", () => {
       expect(checkEvidence({ repoRoot: root }).errors).toEqual([]);
     },
   );
+});
+
+describe("planMedia", () => {
+  const older = "20261221-080000-aa11";
+  const newer = "20261223-080000-bb22";
+  const view = "demo/src/views/TasksView.tsx";
+  const plan = () => {
+    const { runs, errors } = planMedia({ repoRoot: root });
+    return { runs: runs.map(({ manifest: { id } }) => id), errors };
+  };
+
+  it("takes the newest run of every surface, oldest first", () => {
+    const head = accepted();
+    manifest({ id: older, head });
+    expect(plan()).toEqual({ runs: [manifestId], errors: [] });
+    manifest({ id: newer, head });
+    expect(plan()).toEqual({ runs: [newer], errors: [] });
+    const next = commit({ "demo/src/views/EvalView.tsx": "new\n" });
+    manifest({ id: older, head: next, journeys: ["eval"], shots: { surfaces: ["eval"], before: base } });
+    pr(prRows(head));
+    expect(plan()).toEqual({ runs: [older, newer], errors: [] });
+    expect(planMedia({ repoRoot: root })).toMatchObject({
+      prFile: join(root, prFile), runs: [{ dir: join(root, "demo/.verify/runs", older) }, {}],
+    });
+  });
+
+  it("ignores runs that the checker does not accept", () => {
+    const head = accepted();
+    manifest({ id: newer, head, dirty: true });
+    manifest({ id: "20261223-080000-cc33", head, mode: "live" });
+    manifest({ id: "20261223-080000-dd44", head, result: "failed" });
+    manifest({ id: "20261223-080000-ee55", head: base });
+    expect(plan().runs).toEqual([manifestId]);
+  });
+
+  it("adds the run of a V4 row, also when the plan does not select it", () => {
+    const head = commit({ [view]: "changed\n" });
+    manifest({ head });
+    manifest({ id: newer, head, rows: ["V4"], shots: null, recordings: recordingsOf() });
+    pr(prRows(head, { V4: pass(head) }));
+    expect(plan()).toEqual({ runs: [manifestId, newer], errors: [] });
+  });
+
+  it.each([
+    ["is unfinished", (head: string) => `TODO | ${head} | <fill in: demo tasks view>`, /^V3: unfinished/],
+    ["still has a placeholder", (head: string) => `PASS | ${head} | tasks; <what you saw>`, /^V3: PASS contains the placeholder/],
+    ["failed", (head: string) => `FAIL | ${head} | the sidebar overlaps the list`, /^V3: FAIL/],
+  ])("refuses a V3 row that %s, because nobody has accepted the images", (_name, row, message) => {
+    const head = accepted();
+    pr(prRows(head, { V0: `TODO | ${head} | <fill in: every pull request>`, V3: row(head) }));
+    expect(plan()).toEqual({ runs: [], errors: [expect.stringMatching(message)] });
+  });
+
+  it("has nothing to publish for waived and unselected rows", () => {
+    const head = accepted();
+    pr(prRows(head, { V3: `WAIVED | ${head} | only a comment changed in the view` }));
+    expect(plan()).toEqual({ runs: [], errors: [] });
+  });
+
+  it("reports a missing PR file and a stale run", () => {
+    accepted();
+    commit({ [view]: "again\n" });
+    expect(plan()).toEqual({ runs: [], errors: [expect.stringMatching(/^V3: stale run manifest for tasks/)] });
+    rmSync(join(root, prFile));
+    expect(plan()).toEqual({ runs: [], errors: [expect.stringMatching(/pr\.md cannot be read/)] });
+  });
 });
 
 describe("command line", () => {

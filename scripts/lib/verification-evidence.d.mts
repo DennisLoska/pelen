@@ -94,3 +94,14 @@ export declare function readManifests(repoRoot: string): { dir: string; manifest
  * planned surface. All other rows, and unselected ones, are stale if that diff selects the row.
  */
 export declare function checkEvidence(options: { repoRoot: string; base?: string; file?: string }): EvidenceCheck;
+/** Input of `verify:publish-media`. */
+export interface MediaPlan {
+  /** Absolute path of the PR text. */
+  prFile: string;
+  /** Per surface the newest run that backs a PASS of V3 or V4, oldest first. Empty if there are errors. */
+  runs: { dir: string; manifest: RunManifest }[];
+  /** Why V3 or V4 is not finished. */
+  errors: string[];
+}
+/** Runs whose Verification Media belongs into the PR, by the rules of `checkEvidence` for V3 and V4. */
+export declare function planMedia(options: { repoRoot: string; base?: string; file?: string }): MediaPlan;
