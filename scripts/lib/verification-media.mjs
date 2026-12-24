@@ -53,6 +53,17 @@ export function parseGitHubRemote(url) {
 const recordingOf = ({ recordings }, path) =>
   recordings.find(({ video, sheets }) => video === path || sheets.includes(path));
 
+function isTelemetryRecording(manifest, recording) {
+  if (typeof recording.spec !== "string" || recording.spec === "") return true;
+  if (recording.spec === TELEMETRY_SPEC) return true;
+  if (recording.spec.startsWith("tests/e2e/")) return false;
+  return (
+    manifest.journeys.includes(TELEMETRY_SURFACE) ||
+    manifest.shots?.surfaces.includes(TELEMETRY_SURFACE) === true ||
+    /\bsystem\b/i.test(recording.spec)
+  );
+}
+
 /** @returns {MediaSelection} Verification Media of a run. Everything else in its directory stays local. */
 export function selectFiles(manifest, { allowHostTelemetry = false } = {}) {
   const selection = { published: [], withheld: [] };
@@ -60,7 +71,7 @@ export function selectFiles(manifest, { allowHostTelemetry = false } = {}) {
     const shot = SHOT.exec(path);
     const recording = RECORDING.test(path) ? recordingOf(manifest, path) : undefined;
     if (!shot && !recording) continue;
-    const isTelemetry = shot ? shot[2] === TELEMETRY_SURFACE : recording.spec === TELEMETRY_SPEC;
+    const isTelemetry = shot ? shot[2] === TELEMETRY_SURFACE : isTelemetryRecording(manifest, recording);
     if (isTelemetry && !allowHostTelemetry) selection.withheld.push({ path, sha256: hash, reason: "host-telemetry" });
     else selection.published.push({ path, sha256: hash });
   }

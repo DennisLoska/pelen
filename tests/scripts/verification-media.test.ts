@@ -115,6 +115,76 @@ describe("selectFiles", () => {
     expect(withheld).toEqual([]);
   });
 
+  it("withholds ad-hoc recordings when the run or spec touches system telemetry", () => {
+    const gpu = recording("record-adhoc-gpu", "demo/.verify/adhoc/gpu.e2e.ts", 2);
+    const gpuPaths = [gpu.video, ...gpu.sheets];
+    const sysSpec = recording("record-adhoc-sys", "demo/.verify/adhoc/system-metrics.e2e.ts");
+    const sysSpecPaths = [sysSpec.video, ...sysSpec.sheets];
+
+    const cases = [
+      { files: gpuPaths, overrides: { journeys: ["system"], shots: null, recordings: [gpu] } as Partial<RunManifest> },
+      {
+        files: gpuPaths,
+        overrides: { journeys: ["chat"], shots: { surfaces: ["system"], before: COMMIT }, recordings: [gpu] } as Partial<RunManifest>,
+      },
+      {
+        files: sysSpecPaths,
+        overrides: { journeys: ["chat"], shots: { surfaces: ["chat"], before: COMMIT }, recordings: [sysSpec] } as Partial<RunManifest>,
+      },
+    ];
+
+    for (const { files, overrides } of cases) {
+      const { manifest: runManifest } = makeRun(pngs(files), overrides);
+      const denied = selectFiles(runManifest);
+      expect(denied.published).toEqual([]);
+      expect(denied.withheld.map(({ path }) => path)).toEqual(files);
+      expect(denied.withheld.every(({ reason }) => reason === "host-telemetry")).toBe(true);
+
+      const allowed = selectFiles(runManifest, { allowHostTelemetry: true });
+      expect(allowed.published.map(({ path }) => path)).toEqual(files);
+      expect(allowed.withheld).toEqual([]);
+    }
+  });
+
+  it("withholds recordings whose spec is missing or empty", () => {
+    const missingSpec = {
+      name: "record-legacy",
+      project: "record",
+      video: "recordings/record-legacy.webm",
+      sheets: ["recordings/record-legacy/sheet-01.png"],
+    } as unknown as RunManifest["recordings"][number];
+    const emptySpec = recording("record-empty", "");
+    const files = [missingSpec.video, ...missingSpec.sheets, emptySpec.video, ...emptySpec.sheets];
+    const { manifest: runManifest } = makeRun(pngs(files), {
+      journeys: ["chat"],
+      shots: { surfaces: ["chat"], before: COMMIT },
+      recordings: [missingSpec, emptySpec],
+    });
+
+    const denied = selectFiles(runManifest);
+    expect(denied.published).toEqual([]);
+    expect(denied.withheld.map(({ path }) => path)).toEqual(files);
+    expect(denied.withheld.every(({ reason }) => reason === "host-telemetry")).toBe(true);
+
+    const allowed = selectFiles(runManifest, { allowHostTelemetry: true });
+    expect(allowed.published.map(({ path }) => path)).toEqual(files);
+    expect(allowed.withheld).toEqual([]);
+  });
+
+  it("publishes ad-hoc recordings for non-system runs by default", () => {
+    const scroll = recording("record-adhoc-scroll", "demo/.verify/adhoc/scroll.e2e.ts", 2);
+    const files = [scroll.video, ...scroll.sheets];
+    const { manifest: runManifest } = makeRun(pngs(files), {
+      journeys: ["chat"],
+      shots: { surfaces: ["chat"], before: COMMIT },
+      recordings: [scroll],
+    });
+
+    const selected = selectFiles(runManifest);
+    expect(selected.published.map(({ path }) => path)).toEqual(files);
+    expect(selected.withheld).toEqual([]);
+  });
+
   it("builds paths on the Media Branch from checked parts only", () => {
     expect(mediaPath(manifest, "shots/after/a.png")).toBe(`pr-media/0123456789ab/${RUN}/shots/after/a.png`);
     expect(() => mediaPath({ id: "../x", head: HEAD }, "a")).toThrow(/invalid/);
