@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { SURFACES } from "../../scripts/lib/verification-matrix.mjs";
-import { expect, test, type PageGuard } from "./fixture.js";
+import { expect, TELEMETRY_STRIP, test, type PageGuard } from "./fixture.js";
 
 // Captures also run against an older base and with every Seed Scenario, so they rely on structure, never on product copy.
 test.use({ strict: false });
@@ -11,8 +11,6 @@ const requested = (process.env.PELEN_VERIFY_SHOTS ?? "").split(",");
 /** How the kit marks loading: skeletons, spinners and busy regions. */
 const LOADING = ".animate-pulse, .animate-spin, [aria-busy=true], [data-indeterminate]";
 const QUIET_MS = 500;
-/** The telemetry strip of the shell: its values, and even its number of rows, differ in every run. */
-const STRIP = ":has(> [data-metric])";
 
 /** Boxes of all elements, ignoring transforms, once fonts and images are ready, or undefined while a loading indicator is visible. */
 function measureLayout(loading: string): Promise<string | undefined> {
@@ -60,9 +58,9 @@ for (const { id } of SURFACES.filter((surface) => requested.includes(surface.id)
       path: join(shotsDir, `${id}-${colorScheme}-${viewport!.width}.png`),
       fullPage: true,
       animations: "disabled",
-      mask: masked ? [page.locator(STRIP)] : [],
+      mask: masked ? [page.locator(TELEMETRY_STRIP)] : [],
       maskColor: "#808080",
-      style: masked ? `${STRIP} { height: 4rem !important; overflow: hidden !important; }` : "",
+      style: masked ? `${TELEMETRY_STRIP} { height: 4rem !important; overflow: hidden !important; }` : "",
     });
   });
 }
