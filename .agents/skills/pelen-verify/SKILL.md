@@ -18,7 +18,10 @@ Follow the generated Verification Matrix in `AGENTS.md`. Changed paths select th
    mkdir -p demo/.verify
    npm --silent run verify:plan -- --markdown > demo/.verify/pr.md
    ```
-6. Fill in every row (`V0` to `V9`) under `## Verification Evidence`, then run `npm run verify:check` (add `--base <ref>` or `--file <path>` when needed). Fix every reported error and repeat until it passes.
+6. Fill in every row (`V0` to `V9`) under `## Verification Evidence`.
+7. When V3 or V4 is `PASS`, publish the media you inspected: `npm run verify:publish-media` (see [Published media](#published-media)).
+8. Run `npm run verify:check` (add `--base <ref>` or `--file <path>` when needed). Fix every reported error and repeat until it passes. Then use `demo/.verify/pr.md` in the PR description.
+9. As the last step, run `npm --silent run verify:publish-media -- --summary` and embed the printed Markdown (local screenshots and recordings) in the executive summary of your final T3 Code reply. Never put these local paths in a PR: `verify:check` rejects them.
 
 ## Effect questions
 
@@ -47,6 +50,16 @@ Every `PASS` and `WAIVED` row needs a real commit SHA (7 to 64 hex characters, n
 - **V6:** Run `npx vitest run tests/site tests/skills`, `npm run site:build`, and `npm run guard:bundle -- --bundle site/dist`, then view the changed pages.
 - **V8:** Run `npm run verify:package`. When `src/cli/` or `templates/` changed, also run `npm pack` and `node scripts/smoke-scaffold.mjs --runtime node --tarball "pelen-kit-*.tgz"`, then delete the tarball afterwards and never commit it.
 
+## Published media
+
+`npm run verify:publish-media` takes the newest accepted run of every V3 and V4 surface and pushes its screenshots, recordings, and keyframe sheets to the public, append-only Media Branch `feat/screenshots`. It then writes a Media Receipt per run (`demo/.verify/media/<run-id>.json`) and embeds the `verification-media` block in `demo/.verify/pr.md`.
+
+- **It is public and permanent.** The branch is append-only and world-readable. Look at every image and keyframe sheet first; the command refuses V3 and V4 rows that are unfinished. Preview with `--dry-run`.
+- **Scan:** One failing file blocks the whole publish: PNG metadata or trailing bytes, a file that is not WebM, more than 10 MiB per file or 50 MiB in total, key shapes, or the value of a credential in the environment.
+- **Host telemetry:** `system` screenshots, `system` recordings, recordings whose spec path mentions `system`, and ad-hoc recordings in runs covering `system` or with no declared surfaces stay local and the block says so. Pass `--allow-host-telemetry` only when the user asks for it. An ad-hoc spec on another surface whose filename does not mention `system` cannot be statically detected, so never publish an ad-hoc recording that opens `/system`.
+- **Exit codes:** `0` done or already published, `1` not publishable, `2` usage error, `3` blocked (no GitHub remote, no push access, or the branch kept moving). Without push access, pass `--remote <name>` for your fork.
+- **`verify:check` stays offline.** It compares receipts and block with the run manifests. After new runs, or if somebody edited the block, publish again. `WAIVED` and `N/A` rows need no media.
+
 ## Unclassified paths
 
 Unclassified paths select V1, V2, V3, and V8 on all six Demo Surfaces. Add the path to `PATH_RULES` in `scripts/lib/verification-matrix.mjs`, add a test case in `tests/scripts/verification-matrix.test.ts`, and run `npm run matrix:write`. `tests/scripts/verification-reach.test.ts` fails when the rule misses a Demo Surface that can show the file: add the surface, or an exception with a reason.
@@ -57,7 +70,7 @@ After new commits, rerun only the rows and surfaces `npm run verify:check` repor
 
 ## Cleanup (V9)
 
-Stop every server, browser, or worktree you started by its exact PID, and remove worktrees you created with `git worktree remove`. Never use `pkill` or `killall`. A PID named by the checkout lock message or a V9 error can belong to another agent in a shared checkout; leave any process you did not start alone and wait. `npm run verify:check` inspects the records in `demo/.verify/state/` (`servers/`, `processes/`, `worktrees/`, `live/`) and fails if harness leftovers remain. The next `npm run verify:demo` removes what a killed run left behind. The check sees only what the harness started, not `npm run demo` or your own `git worktree add`.
+Stop every server, browser, or worktree you started by its exact PID, and remove worktrees you created with `git worktree remove`. Never use `pkill` or `killall`. A PID named by the checkout lock message or a V9 error can belong to another agent in a shared checkout; leave any process you did not start alone and wait. `npm run verify:check` inspects the records in `demo/.verify/state/` (`servers/`, `processes/`, `worktrees/`, `live/`, `media/`) and fails if harness leftovers remain. The next `npm run verify:demo` or `npm run verify:publish-media` removes what a killed command left behind. The check sees only what the harness started, not `npm run demo` or your own `git worktree add`.
 
 ## Stacked branches
 

@@ -157,6 +157,15 @@ describe("G1 tracked secrets and runtime state", () => {
     ]);
   });
 
+  it.each(["pr-media/0123456789ab/run/shots/after/tasks-light-390.png", "demo.webm", "docs/media/Intro.WEBM"])(
+    "keeps Verification Media off code branches: %s",
+    (file) => {
+      expect(guardrails.checkTrackedSecrets([file])).toEqual([
+        { rule: "G1", file, message: expect.stringContaining("npm run verify:publish-media") },
+      ]);
+    },
+  );
+
   it("allows example env files and ordinary sources", () => {
     expect(
       guardrails.checkTrackedSecrets([
@@ -164,6 +173,9 @@ describe("G1 tracked secrets and runtime state", () => {
         "demo/.env.example",
         "demo/server/db/database.ts",
         "src/index.ts",
+        "scripts/publish-media.mjs",
+        "docs/pr-media/README.md",
+        "site/public/logo.png",
       ]),
     ).toEqual([]);
   });

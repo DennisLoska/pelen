@@ -67,11 +67,11 @@ Before starting a change, run `npm run verify:plan` to see the required rows and
 4. **Eval Lab**: Open `/eval`, inspect datasets and scorers, run a live Eval Run over SSE, test SQLite task ingestion and baseline comparison, and send a prompt in Eval Copilot.
 5. **System Telemetry**: Open `/system`, confirm live SSE updates in `<SystemStatusStrip>` and CPU/RAM/GPU/Disk cards, and inspect SQLite table counts and active Entry Points.
 
-Save local Verification Evidence (run manifests, reports, screenshots, recordings, and keyframe sheets) in gitignored `demo/.verify/`, and never put API keys, `.env` contents, or unredacted credentials in captures or PR text. Generate the PR section template with `mkdir -p demo/.verify && npm --silent run verify:plan -- --markdown > demo/.verify/pr.md`, fill in every row, and run `npm run verify:check`.
+Save local Verification Evidence (run manifests, reports, screenshots, recordings, and keyframe sheets) in gitignored `demo/.verify/`, and never put API keys, `.env` contents, or unredacted credentials in captures or PR text. Generate the PR section template with `mkdir -p demo/.verify && npm --silent run verify:plan -- --markdown > demo/.verify/pr.md`, fill in every row, publish the inspected screenshots and recordings with `npm run verify:publish-media`, and run `npm run verify:check`.
 
 ## Zero tests by design
 
-`demo/` intentionally contains **zero** unit, integration, or end-to-end test files, zero test runner dependencies, and no `test` script (`npm run guard` enforces this). All automated tests live in root `tests/`: `tests/integration/` tests the demo SQLite database and stores directly, and `tests/e2e/` drives the running demo through Playwright (ADR 0025).
+`demo/` intentionally contains **zero** unit, integration, or end-to-end test files, zero test runner dependencies, and no `test` script (`npm run guard` enforces this). All automated tests live in root `tests/`: `tests/integration/` tests the demo SQLite database, its stores and the Origin Guard directly, and `tests/e2e/` drives the running demo through Playwright (ADR 0025).
 
 CI validates `demo/` through static and build gates, runs `tests/integration/` inside the Vitest coverage suite, and runs the selected `tests/e2e/` journeys in the `demo-e2e` job:
 
