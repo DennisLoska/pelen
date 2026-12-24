@@ -678,10 +678,17 @@ function newestMediaRuns({ repoRoot, planned, demoEvidence }, rows) {
 export function planMedia(options) {
   const { prFile, text, errors, rows, context } = readEvidence(options);
   if (text === null) return { prFile, runs: [], errors };
-  const problems = MEDIA_ROWS.flatMap((id) => {
-    const row = rows.get(id);
-    return (row ? checkRow(context, row) : `${id}: row is missing or incomplete`) ?? [];
+  const sectionProblems = errors.filter((error) => {
+    const id = /^(V\d+): /.exec(error)?.[1];
+    return id === undefined || MEDIA_ROWS.includes(id);
   });
+  const problems = [
+    ...sectionProblems,
+    ...MEDIA_ROWS.flatMap((id) => {
+      const row = rows.get(id);
+      return row ? (checkRow(context, row) ?? []) : [];
+    }),
+  ];
   return { prFile, runs: problems.length > 0 ? [] : newestMediaRuns(context, rows), errors: problems };
 }
 

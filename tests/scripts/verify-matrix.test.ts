@@ -1186,6 +1186,34 @@ describe("planMedia", () => {
     rmSync(join(root, prFile));
     expect(plan()).toEqual({ runs: [], errors: [expect.stringMatching(/pr\.md cannot be read/)] });
   });
+
+  it("refuses duplicate V3 or V4 rows and a missing heading without blocking on unrelated rows", () => {
+    const head = accepted();
+    manifest({ id: newer, head, rows: ["V4"], shots: null, recordings: recordingsOf() });
+    pr(prRows(head, { V4: pass(head) }));
+    const valid = readFileSync(join(root, prFile), "utf8");
+
+    write(prFile, `${valid}V3 | TODO | ${head} | <fill in: demo tasks view>\n`);
+    expect(plan()).toEqual({ runs: [], errors: ["V3: duplicate row"] });
+
+    write(prFile, `${valid}V4 | TODO | ${head} | <fill in: motion in tasks view>\n`);
+    expect(plan()).toEqual({ runs: [], errors: ["V4: duplicate row"] });
+
+    // Unrelated non-media duplicate row must not block V3/V4 media planning.
+    write(prFile, `${valid}V0 | TODO | ${head} | <fill in: every pull request>\n`);
+    expect(plan()).toEqual({ runs: [manifestId, newer], errors: [] });
+
+    // Missing V3 row is reported without blocking on an unrelated missing V0 row.
+    const withoutV0AndV3 = valid
+      .split("\n")
+      .filter((line) => !/^\|?\s*V[03]\s*\|/.test(line))
+      .join("\n");
+    write(prFile, withoutV0AndV3);
+    expect(plan()).toEqual({ runs: [], errors: ["V3: row is missing or incomplete"] });
+
+    write(prFile, "# Notes\n\nNo evidence section here.\n");
+    expect(plan()).toEqual({ runs: [], errors: ['missing heading "## Verification Evidence"'] });
+  });
 });
 
 describe("command line", () => {
