@@ -567,6 +567,42 @@ export interface AiLadderClient {
   refreshModels(provider: string, signal?: AbortSignal): Promise<AiProviderModels>;
 }
 
+/** Route that cannot currently be disabled because active settings reference it. */
+export interface AiModelInUse extends AiModelOverride {
+  /** Active routing setting that references this Route. */
+  usedBy: "override" | "ladder";
+}
+
+/** Model discovery and Disabled Model state included in an {@link AiSettingsSnapshot}. */
+export interface AiModelSettings {
+  /** Whether the server persists changes to Disabled Models. */
+  editable: boolean;
+  /** Disabled Models of the principal. */
+  disabled: readonly AiModelOverride[];
+  /** Routes in use. A Route used by the Model Override and the Route Ladder appears twice. */
+  inUse: readonly AiModelInUse[];
+}
+
+/** Payload for enabling or disabling one provider model. */
+export interface AiModelEnabledWrite {
+  /** Provider ID. */
+  provider: string;
+  /** Model ID on that provider. */
+  model: string;
+  /** Whether the model can be selected. */
+  enabled: boolean;
+}
+
+/** Client for discovering Eligible Models across providers and changing Disabled Models. */
+export interface AiModelsClient {
+  /** Lists Eligible Models for `provider`; `signal` cancels the request. */
+  list(provider: string, signal?: AbortSignal): Promise<AiProviderModels>;
+  /** Refreshes live discovery for `provider` and resolves to the updated {@link AiProviderModels}. */
+  refresh(provider: string, signal?: AbortSignal): Promise<AiProviderModels>;
+  /** Enables or disables one model and resolves to the updated {@link AiSettingsSnapshot}. */
+  setEnabled(input: AiModelEnabledWrite, signal?: AbortSignal): Promise<AiSettingsSnapshot>;
+}
+
 /**
  * AI Settings Snapshot: the serializable state that AI Settings UIs render.
  *
@@ -594,6 +630,8 @@ export interface AiSettingsSnapshot {
   quickPicks: AiQuickPick[];
   /** Optional Route Ladder state when the server exposes Ladder editing. */
   ladderSettings?: AiLadderState;
+  /** Optional model discovery and Disabled Model state when the server supports it. */
+  modelSettings?: AiModelSettings;
   /** ISO 8601 time the snapshot was built. */
   updatedAt: string;
 }
@@ -616,6 +654,8 @@ export interface AiSettingsClient {
   reset(signal?: AbortSignal): Promise<AiSettingsSnapshot>;
   /** Optional {@link AiLadderClient} for editing the Route Ladder and listing Eligible Models. */
   ladder?: AiLadderClient;
+  /** Optional {@link AiModelsClient} for discovering Eligible Models and changing Disabled Models. */
+  models?: AiModelsClient;
 }
 
 const CHAT_ERROR_CODE_SET: ReadonlySet<string> = new Set(CHAT_ERROR_CODES);

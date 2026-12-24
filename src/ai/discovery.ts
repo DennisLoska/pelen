@@ -20,7 +20,8 @@ import type {
   ProviderModelDiscovery,
   ProviderModelDiscoveryIssue,
   ProviderModelDiscoveryOptions,
-  RouterLadderSettings,
+  Route,
+  RouterModelSettings,
   Transport,
 } from "./types.js";
 
@@ -382,12 +383,30 @@ function providerDiscovery(
   };
 }
 
+/** Checks registration, the Allowlist and OpenCode protocol rules. Never performs I/O. */
+export function allowsRoute(
+  providers: ReadonlyMap<ProviderId, RuntimeProvider>,
+  route: Route,
+): boolean {
+  const provider = providers.get(route.provider);
+  if (provider === undefined) return false;
+  if (typeof route.model !== "string" || route.model.length === 0 || route.model !== route.model.trim()) return false;
+  try {
+    if (!matchesModel(route.model, provider.config.allow)) return false;
+    if (provider.config.kind === "opencode-go") resolveOpenCodeProtocol(provider.config, route.model);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function createModelDiscovery(
   providers: ReadonlyMap<ProviderId, RuntimeProvider>,
-  ladder: readonly ProviderId[],
   clock: Clock,
-): RouterLadderSettings["listProviderModels"] {
-  const lookups = new Map(ladder.map(id => [id, providerDiscovery(providers.get(id)!, clock)]));
+): RouterModelSettings["listProviderModels"] {
+  const lookups = new Map(
+    [...providers].map(([id, provider]) => [id, providerDiscovery(provider, clock)] as const),
+  );
   return async (provider, options) => {
     const lookup = lookups.get(provider);
     if (lookup === undefined) throw new PelenError("invalid_request");

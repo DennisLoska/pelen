@@ -2,6 +2,7 @@ import type { AnyTRPCRouter, inferRouterInputs, inferRouterOutputs } from "@trpc
 import type { z } from "zod";
 import type {
   AiLadderWrite,
+  AiModelEnabledWrite,
   AiModelOverride,
   AiProviderModels,
   AiSettingsSnapshot,
@@ -113,6 +114,24 @@ export interface AiSettingsTrpcClientLike {
       refreshModels: {
         /** Refreshes live model discovery for `input.provider` and resolves to {@link AiProviderModels}. */
         mutate(input: { provider: string }, opts?: TrpcCallOptions): Promise<AiProviderModels>;
+      };
+    };
+    /** Optional nested sub-client for discovering Eligible Models and changing Disabled Models. */
+    models?: {
+      /** Query procedure listing Eligible Models for one provider. */
+      list: {
+        /** Resolves to the Eligible Models and discovery metadata for `input.provider`. */
+        query(input: { provider: string }, opts?: TrpcCallOptions): Promise<AiProviderModels>;
+      };
+      /** Mutation procedure refreshing Eligible Models for one provider. */
+      refresh: {
+        /** Refreshes live model discovery for `input.provider`. */
+        mutate(input: { provider: string }, opts?: TrpcCallOptions): Promise<AiProviderModels>;
+      };
+      /** Mutation procedure enabling or disabling one model. */
+      setEnabled: {
+        /** Saves the change and resolves to the updated {@link AiSettingsSnapshot}. */
+        mutate(input: AiModelEnabledWrite, opts?: TrpcCallOptions): Promise<AiSettingsSnapshot>;
       };
     };
   };

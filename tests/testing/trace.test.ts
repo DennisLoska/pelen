@@ -577,3 +577,24 @@ describe("attemptRecorder default clock", () => {
     expect(recorder.last()?.startedAt).toBe(patched);
   });
 });
+
+describe("traceRouter settings", () => {
+  it("forwards ladderSettings and modelSettings", () => {
+    const clock = testClock();
+    const recorder = attemptRecorder({ now: clock.now });
+    const base = createRouter({ providers: [scriptedProvider("primary", [])], clock, hooks: recorder.hooks });
+    const traced = traceRouter(base, recorder);
+    expect(base.modelSettings).toBeDefined();
+    expect(traced.modelSettings).toBe(base.modelSettings);
+    expect(traced.ladderSettings).toBe(base.ladderSettings);
+  });
+
+  it("omits both when the wrapped Router has neither", () => {
+    const clock = testClock();
+    const recorder = attemptRecorder({ now: clock.now });
+    const base = createRouter({ providers: [scriptedProvider("primary", [])], clock, hooks: recorder.hooks });
+    const traced = traceRouter({ ...base, ladderSettings: undefined, modelSettings: undefined }, recorder);
+    expect(traced).not.toHaveProperty("ladderSettings");
+    expect(traced).not.toHaveProperty("modelSettings");
+  });
+});

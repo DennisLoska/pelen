@@ -47,6 +47,7 @@ export {
   createAiSettingsService,
   type AiChatRouting,
   type AiLadderService,
+  type AiModelsService,
   type AiSettingsErrorCode,
   type AiSettingsService,
   type BuildAiSettingsSnapshotOptions,
@@ -55,11 +56,16 @@ export {
 export {
   createAiSettingsHandler,
   createAiSettingsLadderHandlers,
+  createAiSettingsModelsHandler,
   type AiSettingsHandler,
   type AiSettingsLadderHandlers,
   type CreateAiSettingsHandlerOptions,
   type CreateAiSettingsServiceHandlerOptions,
 } from "./ai-settings.js";
+export {
+  memoryDisabledModelStore,
+  type AiDisabledModelStore,
+} from "./disabled-model-store.js";
 export {
   memoryLadderStore,
   type AiLadderStore,

@@ -3,6 +3,7 @@ import type {
   AiCatalogModel,
   AiLadderState,
   AiModelOverride,
+  AiModelSettings,
   AiProviderModelDiscoveryIssue,
   AiProviderModels,
   AiProviderModelSource,
@@ -112,6 +113,22 @@ function isLadderState(value: unknown): value is AiLadderState {
     typeof value.invalid === "boolean" &&
     isRouteList(value.deployment) &&
     (value.saved === null || (isRouteList(value.saved) && value.saved.length > 0))
+  );
+}
+
+function isModelSettings(value: unknown): value is AiModelSettings {
+  return (
+    isRecord(value) &&
+    typeof value.editable === "boolean" &&
+    Array.isArray(value.disabled) &&
+    value.disabled.every(isModelOverride) &&
+    Array.isArray(value.inUse) &&
+    value.inUse.every(
+      (route: unknown) =>
+        isRecord(route) &&
+        isModelOverride(route) &&
+        (route.usedBy === "override" || route.usedBy === "ladder"),
+    )
   );
 }
 
@@ -252,6 +269,7 @@ export function isAiSettingsSnapshot(value: unknown): value is AiSettingsSnapsho
     Array.isArray(value.quickPicks) &&
     value.quickPicks.every(isQuickPick) &&
     (value.ladderSettings === undefined || isLadderState(value.ladderSettings)) &&
+    (value.modelSettings === undefined || isModelSettings(value.modelSettings)) &&
     isIsoTimestamp(value.updatedAt)
   );
 }

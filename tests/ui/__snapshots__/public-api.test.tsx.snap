@@ -146,6 +146,7 @@ exports[`UI public API > exports the documented component and helper surface 1`]
   "MediaCard",
   "MetricCard",
   "MobileTopbar",
+  "ModelManager",
   "ModelPicker",
   "PageHeader",
   "PelenApiProvider",

@@ -12,7 +12,7 @@ import { describeMissingCredential } from "../providers/credentials.js";
 import { createRuntimeProvider } from "../providers/index.js";
 import type { RuntimeProvider } from "../providers/index.js";
 import { buildCatalog } from "../catalog.js";
-import { createModelDiscovery } from "../discovery.js";
+import { allowsRoute, createModelDiscovery } from "../discovery.js";
 import { buildStatus } from "../status.js";
 import { completeStructured } from "../structured/structured.js";
 import type { StructuredCapabilityMemo } from "../structured/structured.js";
@@ -456,7 +456,7 @@ export function createRouter(input: RouterConfig): Router {
     },
   }));
   const runtimes = new Map(providers.map(provider => [provider.id, provider]));
-  const listProviderModels = createModelDiscovery(runtimes, config.ladder, config.clock);
+  const listProviderModels = createModelDiscovery(runtimes, config.clock);
   const hooks = config.hooks;
   const emit = (event: RouterEvent): void => notify(hooks, (target, payload) => target.onEvent?.(payload), event);
   const fallback = (event: FallbackEvent): void => {
@@ -606,6 +606,13 @@ export function createRouter(input: RouterConfig): Router {
     },
     ladderSettings: {
       validateLadder(ladder) { validateLadder(config, ladder); },
+      async listProviderModels(provider, options) {
+        if (!config.ladder.includes(provider)) throw new PelenError("invalid_request");
+        return listProviderModels(provider, options);
+      },
+    },
+    modelSettings: {
+      allows: (route) => allowsRoute(runtimes, route),
       listProviderModels,
     },
     usage: routerUsage,

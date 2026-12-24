@@ -5,8 +5,8 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDatabase } from "../../demo/server/db/database.ts";
 import {
-  createSqliteChatSessionStore, createSqliteCooldownStore, createSqliteEvalStore, createSqliteLadderStore,
-  createSqliteOverrideStore, createSqliteUsageLedger,
+  createSqliteChatSessionStore, createSqliteCooldownStore, createSqliteDisabledModelStore, createSqliteEvalStore,
+  createSqliteLadderStore, createSqliteOverrideStore, createSqliteUsageLedger,
 } from "../../demo/server/db/pelen-stores.ts";
 import { createTodoRepo } from "../../demo/server/db/todo-repo.ts";
 
@@ -110,5 +110,37 @@ describe("kit store seams", () => {
     });
     const cases = await session((db) => createSqliteEvalStore(db).listCases("d"));
     expect(cases.map((item) => item.input.prompt)).toEqual(["two"]);
+  });
+
+  it("keeps Disabled Models per principal across a reopen", async () => {
+    const route = { provider: "a", model: "b" };
+    const storeOf = (db: Awaited<ReturnType<typeof openDatabase>>) =>
+      createSqliteDisabledModelStore<{ user: string }>(db, { principal: (ctx) => ctx.user });
+    await session(async (db) => {
+      await storeOf(db).setDisabled({ user: "alice" }, route, true);
+      await storeOf(db).setDisabled({ user: "alice" }, route, true);
+    });
+    await session(async (db) => {
+      expect(await storeOf(db).list({ user: "alice" })).toEqual([route]);
+      expect(await storeOf(db).list({ user: "bob" })).toEqual([]);
+      await storeOf(db).setDisabled({ user: "alice" }, route, false);
+    });
+    expect(await session((db) => storeOf(db).list({ user: "alice" }))).toEqual([]);
+  });
+
+  it("adds Disabled Models to a database created before the table existed", async () => {
+    const override = { provider: "a", model: "b" };
+    await session((db) => createSqliteOverrideStore<undefined>(db).setOverride(undefined, override));
+    const raw = new DatabaseSync(path);
+    raw.exec("DROP TABLE ai_disabled_models");
+    raw.close();
+    await session(async (db) => {
+      const store = createSqliteDisabledModelStore<undefined>(db);
+      expect(await store.list(undefined)).toEqual([]);
+      await store.setDisabled(undefined, override, true);
+      expect(await store.list(undefined)).toEqual([override]);
+      expect(createSqliteOverrideStore<undefined>(db).getOverride(undefined)).toEqual(override);
+      expect(createTodoRepo(db).listTodos()).toHaveLength(12);
+    });
   });
 });

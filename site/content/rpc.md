@@ -108,7 +108,7 @@ const usageSnapshot = await usageClient.get({ scope: "chat" }, { signal: control
 void usageSnapshot;
 ```
 
-`trpcChatTransport`, `trpcAiSettingsClient` (exposing `ladder.save`, `ladder.models`, and `ladder.refreshModels`), `trpcUsageClient`, `trpcSystemTelemetryClient`, and `trpcEvalClient` implement the same interfaces as Pelen's SSE/HTTP transports, so `<ChatPanel>`, `<AiSettingsPanel>` (including `<FallbackLadderEditor>`), `<UsageCostPanel>`, `<SystemStatusStrip>`, and `<EvalLab>` work unchanged.
+`trpcChatTransport`, `trpcAiSettingsClient` (exposing `ladder.save`, `ladder.models`, `ladder.refreshModels`, `models.list`, `models.refresh`, and `models.setEnabled`), `trpcUsageClient`, `trpcSystemTelemetryClient`, and `trpcEvalClient` implement the same interfaces as Pelen's SSE/HTTP transports, so `<ChatPanel>`, `<AiSettingsPanel>` (including `<FallbackLadderEditor>` and `<ModelManager>`), `<UsageCostPanel>`, `<SystemStatusStrip>`, and `<EvalLab>` work unchanged.
 
 ## Chat attachments with tRPC
 
@@ -193,7 +193,7 @@ const ReleaseNotes = zodStructuredSchema(
 `@pelen/kit/rpc` exports reusable Zod v4 schemas for every core contract:
 
 - `ChatRequestSchema`, `ChatEventSchema`, `ChatUsageSchema`, `ChatAttachmentRefSchema`, `ChatSessionSummarySchema`, `StoredChatMessageSchema`, `UiMessageSchema`, `MediaPartSchema`
-- `AiModelOverrideSchema`, `AiSettingsSnapshotSchema`, `AiLadderStateSchema`, `AiLadderWriteSchema`, `AiProviderModelsInputSchema`, `AiProviderModelOptionSchema`, `AiProviderModelsSchema`, `AiProviderModelSourceSchema`, `AiProviderModelDiscoveryIssueSchema`
+- `AiModelOverrideSchema`, `AiSettingsSnapshotSchema`, `AiModelInUseSchema`, `AiModelSettingsSchema`, `AiModelEnabledWriteSchema`, `AiLadderStateSchema`, `AiLadderWriteSchema`, `AiProviderModelsInputSchema`, `AiProviderModelOptionSchema`, `AiProviderModelsSchema`, `AiProviderModelSourceSchema`, `AiProviderModelDiscoveryIssueSchema`
 - `UsageSnapshotQuerySchema`, `UsageSnapshotTotalsSchema`, `UsageSnapshotRowSchema`, `UsageSnapshotCapSchema`, `UsageSnapshotBudgetSchema`, `UsageSnapshotSchema`
 - `SystemSnapshotSchema`
 - `EvalDatasetSchema`, `EvalCaseSchema`, `EvalArtifactSchema`, `EvalScorerSpecSchema`, `EvalRunSchema`, `EvalUsageMetricsSchema`, `EvalEventSchema`, `EvalHumanReviewSchema`, and procedure input schemas

@@ -1,7 +1,9 @@
 import {
+  createEffect,
   createMemo,
   createSignal,
   Match,
+  on,
   onCleanup,
   Show,
   Switch,
@@ -11,6 +13,7 @@ import {
 import type {
   AiLadderClient,
   AiModelOverride,
+  AiModelsClient,
   AiSettingsClient,
   AiSettingsSnapshot,
 } from "../../chat/index.js";
@@ -35,7 +38,14 @@ import {
   type AiSettingsController,
   type AiSettingsErrorKind,
 } from "./create-ai-settings.js";
+import {
+  createModelsController,
+  isModelsControllerUnsupported,
+  type AiModelsController,
+} from "./create-models-controller.js";
 import { FallbackLadderEditor } from "./fallback-ladder-editor.js";
+import { keepOrder, routeKey, selectableModels, type SelectableModel } from "./merge-models.js";
+import { ModelManager } from "./model-manager.js";
 import { ModelPicker } from "./model-picker.js";
 import { formatCooldownTime, ProviderStatusList } from "./provider-status-list.js";
 
@@ -49,6 +59,10 @@ export interface AiSettingsPanelProps {
   ladderClient?: AiLadderClient;
   /** Called with the updated controlled snapshot after saving or resetting the Ladder Override. */
   onLadderSaved?: (snapshot: AiSettingsSnapshot) => void;
+  /** Model discovery and Disabled Model transport used with a controlled snapshot. */
+  modelsClient?: AiModelsClient;
+  /** Called with the updated controlled snapshot after a model is enabled or disabled. */
+  onModelsSaved?: (snapshot: AiSettingsSnapshot) => void;
   /** AI Settings endpoint URL used when `snapshot` and `client` are omitted. */
   endpoint?: string;
   /**
@@ -71,7 +85,8 @@ export interface AiSettingsPanelProps {
 
 /**
  * Lothendil-inspired AI Settings panel displaying the Active AI Model, a {@link ModelPicker},
- * a {@link ProviderStatusList}, and a {@link FallbackLadderEditor} when Ladder settings are present.
+ * a {@link ProviderStatusList}, a {@link FallbackLadderEditor} when Ladder settings are present,
+ * and a {@link ModelManager} when model settings are present.
  * Supports controlled `snapshot` mode and self-managed
  * `client`, `endpoint` or API Base mode. The target precedence is `snapshot` > `client` >
  * `endpoint` > `apiBase` > the nearest `PelenApiProvider` (Pelen API Context); with none of
@@ -151,8 +166,6 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
     disposed = true;
   });
 
-  const activeSnapshot = (): AiSettingsSnapshot | undefined =>
-    props.snapshot ?? controller()?.snapshot();
   const isLoading = (): boolean => controller()?.loading() ?? controlledRefreshing();
   const isSaving = (): boolean => controller()?.saving() ?? controlledSaving();
   const activeEndpointCallbackError = (): AiSettingsErrorKind | undefined => {
@@ -271,6 +284,40 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
     );
   };
 
+  const controlledModels = createModelsController({
+    client: () => (disposed ? undefined : props.modelsClient),
+    snapshot: () => props.snapshot,
+    begin: () => 0,
+    commit: (snapshot) => props.onModelsSaved?.(snapshot),
+    settled: (failed) => { if (failed) void handleRefresh(); },
+  });
+  createEffect(on(() => props.modelsClient, () => controlledModels.reset(), { defer: true }));
+  onCleanup(() => controlledModels.reset());
+
+  const activeSnapshot = (): AiSettingsSnapshot | undefined =>
+    props.snapshot !== undefined
+      ? controlledModels.view(props.snapshot)
+      : controller()?.snapshot();
+
+  const activeModels = (): AiModelsController | undefined => {
+    if (activeSnapshot()?.modelSettings === undefined) return undefined;
+    const ctrl = controller();
+    const models = ctrl ? ctrl.models : props.modelsClient && controlledModels;
+    return models !== undefined && !isModelsControllerUnsupported(models) ? models : undefined;
+  };
+  createEffect(() => {
+    activeModels()?.ensure(activeSnapshot()?.providers.map((provider) => provider.id) ?? []);
+  });
+  const pickerCatalog = createMemo<SelectableModel[]>((previous) => {
+    const snapshot = activeSnapshot();
+    const models = activeModels();
+    if (snapshot === undefined) return [];
+    if (models === undefined) return snapshot.catalog;
+    return keepOrder(previous.map(routeKey), selectableModels(snapshot, (id) => models.entry(id)));
+  }, []);
+  const discovering = () =>
+    activeSnapshot()?.providers.some((provider) => activeModels()?.entry(provider.id).loading) ?? false;
+
   const refreshHandler = (): (() => Promise<void>) | undefined => {
     if (!controller() && !props.onRefresh) {
       return undefined;
@@ -387,11 +434,12 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
                   </CardHeader>
                   <CardContent>
                     <ModelPicker
-                      catalog={snap().catalog}
+                      catalog={pickerCatalog()}
                       quickPicks={snap().quickPicks}
                       current={snap().override}
                       source={snap().source}
                       saving={isSaving()}
+                      discovering={discovering()}
                       onSave={handleSave}
                       onReset={handleReset}
                     />
@@ -405,9 +453,26 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
                       providers={snap().providers}
                       activeOverride={snap().override}
                       client={controller() ? controller()?.ladder : props.ladderClient}
+                      models={activeModels()}
+                      disabled={snap().modelSettings?.disabled}
                       onSaved={controller()?.applySnapshot ?? props.onLadderSaved}
                       onReload={controller()?.refresh ?? props.onRefresh}
                     />
+                  )}
+                </Show>
+
+                <Show when={activeModels()}>
+                  {(models) => (
+                    <Show when={snap().modelSettings}>
+                      {(modelSettings) => (
+                        <ModelManager
+                          providers={snap().providers}
+                          catalog={snap().catalog}
+                          modelSettings={modelSettings()}
+                          models={models()}
+                        />
+                      )}
+                    </Show>
                   )}
                 </Show>
 

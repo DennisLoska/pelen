@@ -1494,3 +1494,91 @@ describe("listProviderModels credential isolation and error hygiene", () => {
     recording.assertExhausted();
   });
 });
+
+describe("router.modelSettings", () => {
+  const modelSettingsOf = (router: Router) => {
+    if (router.modelSettings === undefined) throw new Error("router.modelSettings is not implemented");
+    return router.modelSettings;
+  };
+
+  it("discovers models for a registered provider that is not on the Ladder", async () => {
+    const router = buildRouter(
+      [
+        custom({ id: "alpha", defaultModel: "alpha-1", transport: fakeTransport() }),
+        custom({
+          id: "beta",
+          defaultModel: "beta-1",
+          transport: fakeTransport({ listings: [[{ id: "beta-1" }, { id: "beta-live" }]] }),
+        }),
+      ],
+      { fallback: ["alpha"] },
+    );
+
+    const result = await modelSettingsOf(router).listProviderModels("beta");
+    expect(result.models.map((model) => [model.id, model.source])).toEqual([
+      ["beta-1", "live"],
+      ["beta-live", "live"],
+    ]);
+    await expect(settingsOf(router).listProviderModels("beta")).rejects.toMatchObject({ code: "invalid_request" });
+    await expect(modelSettingsOf(router).listProviderModels("ghost")).rejects.toMatchObject({ code: "invalid_request" });
+  });
+
+  it("shares one cached upstream request with ladderSettings", async () => {
+    const recording = createRecordingFetch([openaiPage(["gpt-6-luna", "gpt-6.2-sol"])]);
+    const router = buildRouter([
+      openai({ apiKey: "sk-shared", defaultModel: "gpt-6-luna", fetch: recording.fetch }),
+    ]);
+
+    const first = await modelSettingsOf(router).listProviderModels("openai");
+    const second = await settingsOf(router).listProviderModels("openai");
+    expect(second).toEqual(first);
+    expect(recording.requests).toHaveLength(1);
+  });
+
+  it("checks registration, the Allowlist and OpenCode protocols without I/O", () => {
+    const recording = createRecordingFetch([]);
+    const settings = modelSettingsOf(buildRouter([
+      openai({ apiKey: "sk-allows", defaultModel: "gpt-6-luna", allow: ["gpt-6*"], fetch: recording.fetch }),
+      opencodeGo({ apiKey: "go-allows", defaultModel: "glm-5.4", fetch: recording.fetch }),
+    ]));
+
+    expect(settings.allows({ provider: "openai", model: "gpt-6.2-sol" })).toBe(true);
+    expect(settings.allows({ provider: "openai", model: "o-blocked" })).toBe(false);
+    expect(settings.allows({ provider: "opencode-go", model: "glm-5.4" })).toBe(true);
+    expect(settings.allows({ provider: "ghost", model: "gpt-6-luna" })).toBe(false);
+    expect(recording.requests).toHaveLength(0);
+  });
+
+  it("returns false when an Allowlist matcher throws", () => {
+    const settings = modelSettingsOf(buildRouter([
+      custom({
+        id: "alpha",
+        defaultModel: "alpha-1",
+        allow: [(model) => {
+          if (model !== "alpha-1") throw new Error("matcher failed");
+          return true;
+        }],
+        transport: fakeTransport(),
+      }),
+    ]));
+    expect(settings.allows({ provider: "alpha", model: "alpha-1" })).toBe(true);
+    expect(settings.allows({ provider: "alpha", model: "alpha-2" })).toBe(false);
+  });
+
+  it("rejects empty, whitespace-padded, or strict-protocol-missing models in allows()", () => {
+    const settings = modelSettingsOf(buildRouter([
+      openai({ apiKey: "sk-allows", defaultModel: "gpt-6-luna" }),
+      opencodeGo({
+        apiKey: "go-allows",
+        defaultModel: "glm-5.4",
+        protocols: { "glm-5.4": "openai-chat" },
+        strictProtocols: true,
+      }),
+    ]));
+
+    expect(settings.allows({ provider: "openai", model: "" })).toBe(false);
+    expect(settings.allows({ provider: "openai", model: " gpt-6-luna " })).toBe(false);
+    expect(settings.allows({ provider: "opencode-go", model: "glm-5.4" })).toBe(true);
+    expect(settings.allows({ provider: "opencode-go", model: "undeclared-model" })).toBe(false);
+  });
+});

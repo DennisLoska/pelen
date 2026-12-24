@@ -364,7 +364,7 @@
     "name": "AiSettingsPanel",
     "export": "AiSettingsPanel",
     "category": "ai",
-    "description": "Composed AI Settings surface showing the active model, a ModelPicker, a ProviderStatusList, and a FallbackLadderEditor when Ladder settings are present; controlled via a snapshot or self-managed via an endpoint or client.",
+    "description": "Composed AI Settings surface showing the active model, a ModelPicker, a ProviderStatusList, a FallbackLadderEditor when Ladder settings are present, and a ModelManager when model settings are present; controlled via a snapshot or self-managed via an endpoint or client.",
     "usage": "import { AiSettingsPanel } from \"@pelen/kit/ui\";\n\n// Talks to createAiSettingsHandler() from \"@pelen/kit/chat/server\" (GET / PUT / DELETE).\nexport function AiSettingsPage() {\n  return <AiSettingsPanel endpoint=\"/api/ai/settings\" />;\n}",
     "propsInterface": "AiSettingsPanelProps"
   },
@@ -373,7 +373,7 @@
     "name": "FallbackLadderEditor",
     "export": "FallbackLadderEditor",
     "category": "ai",
-    "description": "Route Ladder editor for reordering configured providers, selecting an Eligible Model per provider with lazy discovery and refresh, and saving or resetting a principal Ladder Override.",
+    "description": "Route Ladder editor for reordering configured providers, selecting an Eligible Model per provider with lazy discovery and refresh (hiding Disabled Models and sharing the panel's discovery cache), and saving or resetting a principal Ladder Override.",
     "usage": "import { FallbackLadderEditor } from \"@pelen/kit/ui\";\nimport type { AiLadderState } from \"@pelen/kit/chat\";\n\nconst ladderState: AiLadderState = {\n  revision: \"rev-1\",\n  deployment: [\n    { provider: \"anthropic\", model: \"claude-sonnet-5-5\" },\n    { provider: \"openai\", model: \"gpt-6-luna\" },\n  ],\n  saved: null,\n  invalid: false,\n};\n\nexport function LadderCard() {\n  return (\n    <FallbackLadderEditor\n      state={ladderState}\n      providers={[\n        { id: \"anthropic\", label: \"Anthropic\", state: \"ready\", ladderIndex: 0 },\n        { id: \"openai\", label: \"OpenAI\", state: \"ready\", ladderIndex: 1 },\n      ]}\n      activeOverride={null}\n    />\n  );\n}",
     "propsInterface": "FallbackLadderEditorProps"
   },
@@ -382,9 +382,18 @@
     "name": "ModelPicker",
     "export": "ModelPicker",
     "category": "ai",
-    "description": "Quick Picks grid with capability badges plus a searchable model catalog, with Save Override and Reset to Defaults actions.",
+    "description": "Quick Picks grid with capability badges plus a searchable model catalog showing live-discovered models with source badges, with Save Override and Reset to Defaults actions.",
     "usage": "import { ModelPicker } from \"@pelen/kit/ui\";\n\nexport function Picker() {\n  return (\n    <ModelPicker\n      source=\"defaults\"\n      current={null}\n      quickPicks={[{ id: \"fast\", label: \"Fast\", provider: \"openai\", model: \"gpt-6-luna\", capabilities: [\"tools\"] }]}\n      catalog={[{ provider: \"openai\", model: \"gpt-6-luna\", capabilities: [\"tools\", \"json\"] }]}\n      onSave={(override) => console.log(\"save\", override)}\n      onReset={() => console.log(\"reset\")}\n    />\n  );\n}",
     "propsInterface": "ModelPickerProps"
+  },
+  {
+    "slug": "model-manager",
+    "name": "ModelManager",
+    "export": "ModelManager",
+    "category": "ai",
+    "description": "Searchable list of every provider's Eligible Models with source badges, refresh, and switches that enable or disable each model for selection; models in use stay locked.",
+    "usage": "import { Show } from \"solid-js\";\nimport { createAiSettings, ModelManager } from \"@pelen/kit/ui\";\n\nexport function Models() {\n  const settings = createAiSettings({ apiBase: \"/api\" });\n  void settings.refresh().then(() => {\n    settings.models?.ensure(settings.snapshot()?.providers.map((provider) => provider.id) ?? []);\n  });\n  return (\n    <Show when={settings.snapshot()?.modelSettings}>\n      {(modelSettings) => (\n        <ModelManager\n          providers={settings.snapshot()?.providers ?? []}\n          catalog={settings.snapshot()?.catalog ?? []}\n          modelSettings={modelSettings()}\n          models={settings.models!}\n        />\n      )}\n    </Show>\n  );\n}",
+    "propsInterface": "ModelManagerProps"
   },
   {
     "slug": "provider-status-list",

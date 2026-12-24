@@ -62,9 +62,21 @@ _Considered_: Ladder repository, route store, ladder persistence backend.
 
 ### Eligible Model
 
-A model for a configured provider that passes its deployment Allowlist and protocol rules and is backed by live provider discovery, the deployment Catalog, or the principal's saved Route Ladder.
+A model for a configured provider that passes its deployment Allowlist and protocol rules and is backed by live provider discovery, the deployment Catalog, a saved Model Override, or the principal's saved Route Ladder. Eligible Models are enabled by default unless recorded as a Disabled Model.
 
 _Considered_: Available model, supported model.
+
+### Disabled Model
+
+An Eligible Model that a principal has excluded from selection in AI Settings. It cannot be newly chosen for a Model Override or Ladder Override while disabled; Eligible Models are enabled unless disabled.
+
+_Considered_: Hidden model, blocked model, model availability.
+
+### Disabled Model Store
+
+A database-agnostic persistence seam (`AiDisabledModelStore`) that records a principal's Disabled Models. `memoryDisabledModelStore` provides a single-tenant in-memory implementation, while multi-tenant apps supply a custom principal-keyed store.
+
+_Considered_: Model availability store, model preferences repository.
 
 ### Attempt
 
@@ -462,19 +474,19 @@ _Considered_: Agent loop.
 
 ### AI Settings Snapshot
 
-A serializable server-to-client snapshot (`AiSettingsSnapshot`) describing the effective provider/model route, active Model Override, fallback Ladder, optional editable Route Ladder state (`ladderSettings`), provider availability/cooldown states, available model catalog, and Quick Picks. Optional `effectiveStatus` describes the effective route’s own quota scope (or the pinned route when it is unavailable and `effective` is null), rather than the provider’s default model.
+A serializable server-to-client snapshot (`AiSettingsSnapshot`) describing the effective provider/model route, active Model Override, fallback Ladder, optional editable Route Ladder state (`ladderSettings`), optional model discovery and Disabled Model state (`modelSettings`), provider availability/cooldown states, available model catalog, and Quick Picks. Optional `effectiveStatus` describes the effective route’s own quota scope (or the pinned route when it is unavailable and `effective` is null), rather than the provider’s default model.
 
 _Considered_: AI config payload, router status snapshot.
 
 ### AI Settings Service
 
-The transport-neutral server interface (`AiSettingsService`, created by `createAiSettingsService`) for reading sanitized AI Settings Snapshots, validating and persisting or resetting Model Overrides, and optionally managing Ladder Overrides and provider Eligible Model discovery (`ladder`).
+The transport-neutral server interface (`AiSettingsService`, created by `createAiSettingsService`) for reading sanitized AI Settings Snapshots, validating and persisting or resetting Model Overrides, discovering Eligible Models and managing Disabled Models (`models`), and optionally managing Ladder Overrides (`ladder`).
 
 _Considered_: AI config service, override manager.
 
 ### AI Settings Client
 
-The client-side interface (`AiSettingsClient`) for reading, saving, and resetting AI settings via `AiSettingsSnapshot` (`get`, `save`, `reset`), with optional Route Ladder and Eligible Model discovery methods (`ladder`).
+The client-side interface (`AiSettingsClient`) for reading, saving, and resetting AI settings via `AiSettingsSnapshot` (`get`, `save`, `reset`), with optional Eligible Model discovery and enable/disable methods (`models`) and optional Route Ladder methods (`ladder`).
 
 _Considered_: AI config client, settings adapter.
 
@@ -483,6 +495,12 @@ _Considered_: AI config client, settings adapter.
 A SolidJS settings component (`<FallbackLadderEditor>`) in `@pelen/kit/ui` for reordering providers on a Route Ladder, selecting an Eligible Model per provider from live or catalog discovery, and saving or resetting a Ladder Override.
 
 _Considered_: Cascade editor, fallback settings.
+
+### Model Manager
+
+A SolidJS settings component (`<ModelManager>`) in `@pelen/kit/ui` for browsing live and catalog Eligible Models per provider, refreshing provider inventories, and enabling or disabling models for selection.
+
+_Considered_: Model availability panel, model admin.
 
 ### Model Override
 
@@ -913,7 +931,7 @@ _Considered_: Base URL, API root, endpoint prefix.
 
 ### Endpoint Helpers
 
-The `chatEndpoints`, `usageEndpoints`, `systemEndpoints`, and `evalEndpoints` functions in the chat, system, and eval client Entry Points map an API Base to Pelen Server routes, and `aiSettingsLadderEndpoints` in `@pelen/kit/chat` derives the `ladder` and `models` paths from an AI Settings endpoint. `pelenEndpoints` in `@pelen/kit/ui` combines `chatEndpoints`, `usageEndpoints`, `systemEndpoints`, and `evalEndpoints`.
+The `chatEndpoints`, `usageEndpoints`, `systemEndpoints`, and `evalEndpoints` functions in the chat, system, and eval client Entry Points map an API Base to Pelen Server routes; `aiSettingsLadderEndpoints` derives the `ladder` and `models` paths and `aiSettingsModelsEndpoint` derives the `models` path from an AI Settings endpoint in `@pelen/kit/chat`. `pelenEndpoints` in `@pelen/kit/ui` combines `chatEndpoints`, `usageEndpoints`, `systemEndpoints`, and `evalEndpoints`.
 
 _Considered_: Route constants, URL builders, client routes.
 

@@ -1,7 +1,8 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
-import type { ContentPart, ModelCapabilities, RouteLadder, RouterLadderSettings } from "../dist/ai/index.js";
+import type { ContentPart, ModelCapabilities, RouteLadder, RouterLadderSettings, RouterModelSettings } from "../dist/ai/index.js";
 import type {
   AiLadderClient,
+  AiModelsClient,
   ChatAttachmentRef,
   ChatEndpoints,
   DeleteChatAttachmentOptions,
@@ -374,9 +375,13 @@ describe("public package API", () => {
       ladder: "/api/ai/settings/ladder",
       models: "/api/ai/settings/ladder/models",
     });
+    expect(typeof chat.aiSettingsModelsEndpoint).toBe("function");
+    expect(chat.aiSettingsModelsEndpoint("/api/ai/settings")).toBe("/api/ai/settings/models");
 
     expect(typeof chatServer.memoryLadderStore).toBe("function");
     expect(typeof chatServer.createAiSettingsLadderHandlers).toBe("function");
+    expect(typeof chatServer.memoryDisabledModelStore).toBe("function");
+    expect(typeof chatServer.createAiSettingsModelsHandler).toBe("function");
 
     for (const name of [
       "AiProviderModelSourceSchema",
@@ -386,6 +391,9 @@ describe("public package API", () => {
       "AiProviderModelsInputSchema",
       "AiProviderModelOptionSchema",
       "AiProviderModelsSchema",
+      "AiModelInUseSchema",
+      "AiModelSettingsSchema",
+      "AiModelEnabledWriteSchema",
     ] as const) {
       expect(rpc[name], `@pelen/kit/rpc must export ${name}`).toBeDefined();
       expect(typeof rpc[name].safeParse, `@pelen/kit/rpc ${name} must be a Zod schema`).toBe("function");
@@ -397,9 +405,14 @@ describe("public package API", () => {
     expectTypeOf<RouteLadder[number]["model"]>().toEqualTypeOf<string>();
     expectTypeOf<RouterLadderSettings["validateLadder"]>().toBeFunction();
     expectTypeOf<RouterLadderSettings["listProviderModels"]>().toBeFunction();
+    expectTypeOf<RouterModelSettings["allows"]>().toBeFunction();
+    expectTypeOf<RouterModelSettings["listProviderModels"]>().toBeFunction();
     expectTypeOf<AiLadderClient["save"]>().toBeFunction();
     expectTypeOf<AiLadderClient["models"]>().toBeFunction();
     expectTypeOf<AiLadderClient["refreshModels"]>().toBeFunction();
+    expectTypeOf<AiModelsClient["list"]>().toBeFunction();
+    expectTypeOf<AiModelsClient["refresh"]>().toBeFunction();
+    expectTypeOf<AiModelsClient["setEnabled"]>().toBeFunction();
   });
 
   it("exports Host Entry Point surfaces", async () => {

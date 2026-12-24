@@ -177,6 +177,16 @@ const ladderCompletion = await router.complete({
 });
 ```
 
+`router.modelSettings` covers every registered provider, including those outside the ladder. `allows(route)` checks the allowlist without network access, and `listProviderModels(provider)` shares its cache with `ladderSettings`:
+
+```ts continue
+const candidate = { provider: "openai", model: "gpt-6.2-sol" };
+if (router.modelSettings?.allows(candidate)) {
+  const inventory = await router.modelSettings.listProviderModels("openai");
+  console.log(inventory.models.map((model) => model.id), inventory.issues);
+}
+```
+
 To test a ladder without network calls or real waiting, use Scripted Providers and the Test Clock from the [Testing kit](/testing).
 
 ## Streaming

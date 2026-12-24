@@ -61,6 +61,20 @@ export function chatEndpoints(apiBase?: string): ChatEndpoints {
   };
 }
 
+function settingsBase(settingsEndpoint: string): string {
+  if (settingsEndpoint.trim() === "") {
+    throw new TypeError(
+      `settingsEndpoint must not be empty or whitespace-only (received ${JSON.stringify(settingsEndpoint)}).`,
+    );
+  }
+  if (settingsEndpoint.includes("?") || settingsEndpoint.includes("#")) {
+    throw new TypeError(
+      `settingsEndpoint must not contain "?" or "#" (received ${JSON.stringify(settingsEndpoint)}).`,
+    );
+  }
+  return settingsEndpoint.replace(/\/+$/, "");
+}
+
 /**
  * Derives the Ladder Override and Eligible Model discovery endpoints from an AI Settings endpoint
  * URL or path.
@@ -81,19 +95,29 @@ export function chatEndpoints(apiBase?: string): ChatEndpoints {
  * ```
  */
 export function aiSettingsLadderEndpoints(settingsEndpoint: string): AiSettingsLadderEndpoints {
-  if (settingsEndpoint.trim() === "") {
-    throw new TypeError(
-      `settingsEndpoint must not be empty or whitespace-only (received ${JSON.stringify(settingsEndpoint)}).`,
-    );
-  }
-  if (settingsEndpoint.includes("?") || settingsEndpoint.includes("#")) {
-    throw new TypeError(
-      `settingsEndpoint must not contain "?" or "#" (received ${JSON.stringify(settingsEndpoint)}).`,
-    );
-  }
-  const base = settingsEndpoint.replace(/\/+$/, "");
+  const base = settingsBase(settingsEndpoint);
   return {
     ladder: `${base}/ladder`,
     models: `${base}/ladder/models`,
   };
+}
+
+/**
+ * Derives the model discovery and Disabled Model endpoint from an AI Settings endpoint URL or path.
+ *
+ * @param settingsEndpoint - Non-empty AI Settings endpoint path or absolute URL; trailing slashes
+ *   are ignored.
+ * @returns The models endpoint URL.
+ * @remarks Throws a `TypeError` when `settingsEndpoint` is empty, whitespace-only, or contains `?`
+ *   or `#`.
+ * @example
+ * ```ts
+ * import { aiSettingsModelsEndpoint, chatEndpoints } from "@pelen/kit/chat";
+ *
+ * const models = aiSettingsModelsEndpoint(chatEndpoints("/api").aiSettings);
+ * // "/api/ai/settings/models"
+ * ```
+ */
+export function aiSettingsModelsEndpoint(settingsEndpoint: string): string {
+  return `${settingsBase(settingsEndpoint)}/models`;
 }

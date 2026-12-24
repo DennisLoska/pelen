@@ -11,6 +11,7 @@ import type {
 import type { AiModelOverride, ChatUsage, StoredChatMessage } from "@pelen/kit/chat";
 import {
   ChatSessionNotFoundError,
+  type AiDisabledModelStore,
   type AiLadderStore,
   type ChatSessionStore,
   type StoredAiLadder,
@@ -359,6 +360,30 @@ export function createSqliteOverrideStore<Ctx = unknown>(
       }
     },
   } satisfies AiSettingsFeatureOptions<Ctx>;
+}
+
+export function createSqliteDisabledModelStore<Ctx = unknown>(
+  db: SqliteDatabase,
+  opts: PrincipalOptions<Ctx> = {},
+): AiDisabledModelStore<Ctx> {
+  const principal = principalOf(opts);
+  return {
+    list(ctx) {
+      return db
+        .prepare<AiModelOverride>(
+          "SELECT provider,model FROM ai_disabled_models WHERE principal=? ORDER BY provider,model",
+        )
+        .all(principal(ctx))
+        .map(({ provider, model }) => ({ provider, model }));
+    },
+    setDisabled(ctx, { provider, model }, disabled) {
+      db.prepare(
+        disabled
+          ? "INSERT OR IGNORE INTO ai_disabled_models (principal,provider,model) VALUES (?,?,?)"
+          : "DELETE FROM ai_disabled_models WHERE principal=? AND provider=? AND model=?",
+      ).run(principal(ctx), provider, model);
+    },
+  };
 }
 
 function matchesCase(item: EvalCase, filter: EvalCaseListFilter, search: string | undefined): boolean {
