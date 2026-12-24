@@ -19,7 +19,8 @@ interface ParsedAuthority {
   readonly port: number | undefined;
 }
 
-function isCanonicalNonIpv6Host(host: string): boolean {
+/** A lowercase DNS name or a dotted IPv4 address, exactly as `URL.hostname` prints it. */
+export function isCanonicalNonIpv6Host(host: string): boolean {
   if (CANONICAL_IPV4_RE.test(host)) {
     return host.split(".").every((octet) => Number(octet) <= 255);
   }
