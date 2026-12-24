@@ -391,6 +391,13 @@ export function suggestedRows(manifest) {
   });
 }
 
+/** What follows for a run that can back V3 or V4, or null. Publishing refuses rows that nobody has filled in. */
+export function publishHint(manifest) {
+  return suggestedRows(manifest).some((row) => /^V[34] /.test(row))
+    ? "look at every image, fill in V3 and V4, then run npm run verify:publish-media"
+    : null;
+}
+
 // ---------------------------------------------------------------------------------------------
 // State shared between runs of this checkout: the lock and records of temporary directories
 
@@ -471,6 +478,8 @@ const TEMP_DIRS = {
   worktrees: { prefix: "pelen-verify-base-", remove: removeBaseWorktree },
   // Holds what Playwright writes during a live run, which may quote the reply.
   live: { prefix: "pelen-verify-live-", remove: (_repoRoot, dir) => removeDir(dir) },
+  // The bare repository in which `verify:publish-media` builds its commit.
+  media: { prefix: "pelen-verify-media-", remove: (_repoRoot, dir) => removeDir(dir) },
 };
 
 /** Only directories made by `ownTempDir`: directly below the temp directory, with our prefix. */
@@ -975,6 +984,8 @@ function printSummary(manifest, runDir, problems) {
   }
   const rows = suggestedRows(manifest);
   if (rows.length > 0) console.log(`For demo/.verify/pr.md:\n${rows.join("\n")}`);
+  const hint = publishHint(manifest);
+  if (hint) log(hint);
 }
 
 async function execute(session, options, liveEnv) {

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
@@ -620,5 +620,172 @@ describe("publishFiles", () => {
     rmSync(hooks, { recursive: true });
     expect([local("status", "--porcelain"), local("for-each-ref"), local("worktree", "list")]).toEqual(before);
     expect(existsSync(join(checkout, "hook-ran"))).toBe(false);
+  });
+});
+
+// Bun has no `node:sqlite`, which `publish-media.mjs` loads via `verify-demo.mjs`.
+describe.skipIf(process.versions.bun !== undefined)("verify:publish-media", () => {
+  const URL_IN_CONFIG = "https://github.com/example/pelen.git";
+  const branch = `refs/heads/${MEDIA_BRANCH}`;
+  let repo: string;
+  let remote: string;
+  let head: string;
+  let env: NodeJS.ProcessEnv;
+  let publishMain: typeof import("../../scripts/publish-media.mjs").main;
+  const gitIn = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", env, stdio: "pipe" }).trimEnd();
+  const prFile = () => join(repo, "demo/.verify/pr.md");
+  const prText = () => readFileSync(prFile(), "utf8");
+  const receipts = () => join(repo, "demo/.verify/media");
+  const hasBranch = () => gitIn(remote, "for-each-ref", branch) !== "";
+  const leftovers = () => {
+    const dir = join(repo, "demo/.verify/state/media");
+    return existsSync(dir) ? readdirSync(dir) : [];
+  };
+
+  async function run(...argv: string[]) {
+    let stdout = "";
+    let stderr = "";
+    const code = await publishMain(argv, {
+      cwd: repo, env, stdout: { write: (text) => (stdout += text) }, stderr: { write: (text) => (stderr += text) },
+    });
+    return { code, stdout, stderr };
+  }
+
+  function writeRun(files: Record<string, Buffer>, overrides: Partial<RunManifest> = {}) {
+    const base = gitIn(repo, "rev-parse", "main");
+    const { dir, manifest } = makeRun(files, { head, base, shots: { surfaces: ["tasks"], before: base }, ...overrides }, repo);
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest));
+    return dir;
+  }
+  const rows = (v3 = `PASS | ${head} | tasks look right in light and dark`) =>
+    writeFileSync(prFile(), `## Verification Evidence\n\nRow | Status | SHA | Evidence or reason\n--- | --- | --- | ---\nV3 | ${v3}\nV4 | N/A | - | no motion in changed rendered lines\n`);
+
+  beforeEach(async () => {
+    ({ main: publishMain } = await import("../../scripts/publish-media.mjs"));
+    [repo, remote] = [tempDir(), tempDir()];
+    const config = join(tempDir(), "gitconfig");
+    // Git reaches the local repository, while the configured URL names GitHub.
+    writeFileSync(config, `[user]\n\tname = Test User\n\temail = test@example.com\n[url "${remote}"]\n\tinsteadOf = ${URL_IN_CONFIG}\n`);
+    env = { PATH: process.env.PATH, HOME: repo, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1" };
+    gitIn(remote, "init", "--quiet", "--bare");
+    gitIn(repo, "init", "--quiet", "-b", "main");
+    gitIn(repo, "remote", "add", "origin", URL_IN_CONFIG);
+    const commit = (path: string, text: string) => {
+      mkdirSync(dirname(join(repo, path)), { recursive: true });
+      writeFileSync(join(repo, path), text);
+      gitIn(repo, "add", "--", path);
+      gitIn(repo, "commit", "--quiet", "-m", `change ${path}`);
+    };
+    commit(".gitignore", "demo/.verify/\n");
+    gitIn(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+    gitIn(repo, "switch", "--quiet", "-c", "work");
+    commit("demo/src/views/TasksView.tsx", "changed\n");
+    head = gitIn(repo, "rev-parse", "HEAD");
+    writeRun(pngs([...shotPaths("tasks", "after"), ...shotPaths("tasks", "before"), "results.json"]));
+    rows();
+  });
+
+  it("publishes, writes the receipt and embeds the media, and repeats without a push", async () => {
+    const refs = gitIn(repo, "for-each-ref");
+    const first = await run();
+    expect(first).toMatchObject({ code: 0, stderr: "" });
+    const commit = gitIn(remote, "rev-parse", branch);
+    expect(first.stdout).toContain(`to feat/screenshots of ${REPOSITORY} at ${commit}`);
+    expect(gitIn(remote, "ls-tree", "-r", "--name-only", branch).split("\n")).toEqual([
+      "README.md", ...[...shotPaths("tasks", "after"), ...shotPaths("tasks", "before")].map((path) => `pr-media/${head.slice(0, 12)}/${RUN}/${path}`),
+    ].sort());
+    expect(readReceipt(repo, RUN)).toMatchObject({ repository: REPOSITORY, commit, head, withheld: [] });
+    const text = prText();
+    expect(findMediaBlock(text)?.runIds).toEqual([RUN]);
+    expect(text).toContain(`https://raw.githubusercontent.com/${REPOSITORY}/${commit}/pr-media/`);
+    expect(gitIn(repo, "for-each-ref")).toBe(refs);
+    expect(gitIn(repo, "status", "--porcelain")).toBe("");
+    expect(leftovers()).toEqual([]);
+
+    const second = await run();
+    expect(second).toMatchObject({ code: 0, stderr: "" });
+    expect(second.stdout).toContain(`already published to feat/screenshots of ${REPOSITORY} at ${commit}`);
+    expect(gitIn(remote, "rev-list", "--count", branch)).toBe("1");
+    expect(prText()).toBe(text);
+  });
+
+  it("writes nothing on a dry run", async () => {
+    const before = prText();
+    const { code, stdout } = await run("--dry-run");
+    expect(code).toBe(0);
+    expect(stdout).toMatch(/dry run: 8 files, 0\.0 MiB, passed the scan; nothing was published\n$/);
+    expect([prText(), hasBranch(), existsSync(receipts())]).toEqual([before, false, false]);
+  });
+
+  it("prints local paths for the final reply and writes nothing", async () => {
+    const before = prText();
+    gitIn(repo, "remote", "remove", "origin");
+    gitIn(repo, "update-ref", "refs/remotes/origin/main", "main");
+    const { code, stdout } = await run("--summary");
+    expect(code).toBe(0);
+    expect(stdout).toContain(`![tasks, light, 390 px, after](${repo}/demo/.verify/runs/${RUN}/shots/after/tasks-light-390.png)`);
+    expect([prText(), hasBranch(), existsSync(receipts())]).toEqual([before, false, false]);
+  });
+
+  it("withholds host telemetry unless it is allowed, and then needs no remote", async () => {
+    writeRun(pngs(shotPaths("system", "after")), { id: "20261225-101500-cd34", shots: { surfaces: ["tasks", "system"], before: gitIn(repo, "rev-parse", "main") } });
+    expect(await run()).toMatchObject({ code: 0, stdout: expect.stringContaining("withheld: 4 files show host telemetry") });
+    expect(readReceipt(repo, "20261225-101500-cd34")).toMatchObject({ commit: null, published: [] });
+    expect(hasBranch()).toBe(false);
+    expect(await run("--allow-host-telemetry")).toMatchObject({ code: 0, stderr: "" });
+    expect(readReceipt(repo, "20261225-101500-cd34")).toMatchObject({ repository: REPOSITORY, withheld: [] });
+  });
+
+  it("publishes nothing for rows that are not PASS", async () => {
+    rows(`WAIVED | ${head} | only a comment changed in the view`);
+    expect(await run()).toEqual({ code: 0, stdout: "nothing to publish: neither V3 nor V4 is PASS\n", stderr: "" });
+    rows(`TODO | ${head} | <fill in: demo tasks view>`);
+    expect(await run()).toEqual({ code: 1, stdout: "", stderr: expect.stringMatching(/^V3: unfinished/) });
+    expect(hasBranch()).toBe(false);
+  });
+
+  it("publishes nothing at all when one file fails the scan", async () => {
+    const files = pngs(shotPaths("tasks", "after"));
+    writeRun({ ...files, "shots/after/tasks-light-390.png": png("x", chunk("tEXt", Buffer.from(fakeKey))) });
+    const { code, stderr } = await run();
+    expect(code).toBe(1);
+    expect(stderr).toMatch(/tasks-light-390\.png has a PNG chunk/);
+    expect(stderr).not.toContain(fakeKey);
+    expect([hasBranch(), existsSync(receipts())]).toEqual([false, false]);
+  });
+
+  it("refuses a PR text that would become too long, before it pushes", async () => {
+    writeFileSync(prFile(), `${prText()}${"x".repeat(63_000)}\n`);
+    expect(await run()).toMatchObject({ code: 1, stderr: expect.stringMatching(/more than 65000/) });
+    expect(hasBranch()).toBe(false);
+  });
+
+  it("exits 3 when the remote is missing, not on GitHub or refuses the push, and cleans up", async () => {
+    expect(await run("--remote", "fork")).toMatchObject({ code: 3, stderr: expect.stringMatching(/^BLOCKED: there is no remote "fork"/) });
+    gitIn(repo, "remote", "add", "lab", `https://user:${"x".repeat(12)}@gitlab.com/example/pelen.git`);
+    const lab = await run("--remote", "lab");
+    expect(lab).toMatchObject({ code: 3, stderr: expect.stringMatching(/^BLOCKED: the remote "lab" is not on github\.com/) });
+    expect(lab.stderr).not.toContain("xxx");
+    rmSync(remote, { recursive: true });
+    const before = prText();
+    expect(await run()).toMatchObject({ code: 3, stderr: expect.stringMatching(/^BLOCKED: git ls-remote failed/) });
+    expect([prText(), existsSync(receipts()), leftovers()]).toEqual([before, false, []]);
+  });
+
+  it("exits 1 when other content is already published under the same path", async () => {
+    expect((await run()).code).toBe(0);
+    writeRun(Object.fromEntries(shotPaths("tasks", "after").map((path) => [path, png("other")])));
+    expect(await run()).toMatchObject({ code: 1, stderr: expect.stringMatching(/already published with other content/) });
+  });
+
+  it.each([[["--dry-run", "--summary"]], [["--unknown"]], [["extra"]], [["--base"]], [["--base", "nope"]]])(
+    "exits 2 with usage for %j",
+    async (argv) => {
+      expect(await run(...argv)).toMatchObject({ code: 2, stdout: "", stderr: expect.stringContaining("Usage: npm run verify:publish-media") });
+    },
+  );
+
+  it("prints usage", async () => {
+    expect(await run("-h")).toMatchObject({ code: 0, stderr: "", stdout: expect.stringMatching(/^Usage: /) });
   });
 });
