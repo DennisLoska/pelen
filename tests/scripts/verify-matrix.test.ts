@@ -10,6 +10,7 @@ import {
   planMedia,
   planRange,
   processStart,
+  readManifests,
   renderPrSection,
   resolveBase,
   type RunManifest,
@@ -753,6 +754,27 @@ describe("evidence checker", () => {
     expect(errors).toBe("");
   });
 
+  it("ignores manifests with a missing, empty, or mismatched id", () => {
+    const head = commit({ "demo/src/views/TasksView.tsx": "changed\n" });
+    pr(prRows(head));
+    const valid = manifest({ head });
+    rmSync(join(root, "demo/.verify/runs", manifestId), { recursive: true });
+    const writeRun = (dirName: string, data: Record<string, unknown>) => {
+      for (const { path } of valid.files) write(`demo/.verify/runs/${dirName}/${path}`, "evidence\n");
+      write(`demo/.verify/runs/${dirName}/manifest.json`, `${JSON.stringify(data, null, 2)}\n`);
+    };
+    const withoutId: Partial<RunManifest> = { ...valid };
+    delete withoutId.id;
+    writeRun("20261223-080000-aa11", withoutId);
+    writeRun("20261223-080000-bb22", { ...valid, id: "" });
+    writeRun("20261223-080000-cc33", { ...valid, id: "20261223-080000-dd44" });
+    expect(readManifests(root)).toEqual([]);
+    expect(checkErrors()).toEqual([
+      expect.stringMatching(/^V2: no usable run manifest/),
+      expect.stringMatching(/^V3: no usable run manifest/),
+    ]);
+  });
+
   it("combines the surfaces of several manifests", () => {
     const head = commit({
       "demo/src/views/TasksView.tsx": "changed\n",
@@ -1213,6 +1235,76 @@ describe("planMedia", () => {
 
     write(prFile, "# Notes\n\nNo evidence section here.\n");
     expect(plan()).toEqual({ runs: [], errors: ['missing heading "## Verification Evidence"'] });
+  });
+
+  it("rejects base equal to HEAD, even with a V3 PASS row whose before SHA is invalid", () => {
+    const head = commit({ [view]: "changed\n" });
+    manifest({ head, shots: { surfaces: ["tasks"], before: "0123456789abcdef".repeat(3).slice(0, 40) } });
+    pr(prRows(head));
+    expect(planMedia({ repoRoot: root, base: "HEAD" })).toEqual({
+      prFile: join(root, prFile),
+      runs: [],
+      errors: [expect.stringMatching(`^nothing to check: base equals HEAD \\(${head.slice(0, 12)}\\)`)],
+    });
+    rmSync(join(root, prFile));
+    expect(planMedia({ repoRoot: root, base: "HEAD" })).toEqual({
+      prFile: join(root, prFile),
+      runs: [],
+      errors: [
+        expect.stringMatching(`^nothing to check: base equals HEAD \\(${head.slice(0, 12)}\\)`),
+        expect.stringMatching(/pr\.md cannot be read/),
+      ],
+    });
+  });
+
+  it("picks per-surface runs when a newer multi-surface run is stale on one surface and fresh on another", () => {
+    const first = commit({ [view]: "changed\n", "demo/src/views/EvalView.tsx": "new\n" });
+    const second = commit({ [view]: "changed again\n" });
+    manifest({
+      id: older,
+      head: first,
+      journeys: ["eval"],
+      shots: { surfaces: ["eval"], before: base },
+    });
+    manifest({
+      id: manifestId,
+      head: second,
+      journeys: ["tasks"],
+      shots: { surfaces: ["tasks"], before: base },
+    });
+    manifest({
+      id: newer,
+      head: first,
+      journeys: ["tasks", "eval"],
+      shots: { surfaces: ["tasks", "eval"], before: base },
+    });
+    pr(prRows(second));
+    expect(plan()).toEqual({ runs: [manifestId, newer], errors: [] });
+  });
+
+  it("picks the newest recording run for a planned V4 PASS row", () => {
+    const head = commit({ [view]: '<i class="animate-pulse" />\n' });
+    expect(
+      planRange({ repoRoot: root, from: base, to: "HEAD" }).rows.find((row) => row.id === "V4")?.surfaces,
+    ).toEqual(["tasks"]);
+    manifest({ head });
+    manifest({ id: older, head, rows: ["V4"], shots: null, recordings: recordingsOf() });
+    manifest({ id: newer, head, rows: ["V4"], shots: null, recordings: recordingsOf() });
+    pr(prRows(head, { V4: pass(head) }));
+    expect(plan()).toEqual({ runs: [manifestId, newer], errors: [] });
+  });
+
+  it("selects the run matching the row SHA for an unselected V4 PASS row instead of a newer commit", () => {
+    const first = commit({ [view]: "changed\n" });
+    const second = commit({ "README.md": "docs only\n" });
+    expect(
+      planRange({ repoRoot: root, from: base, to: "HEAD" }).rows.find((row) => row.id === "V4")?.selected,
+    ).toBe(false);
+    manifest({ head: second });
+    manifest({ id: older, head: first, rows: ["V4"], shots: null, recordings: recordingsOf() });
+    manifest({ id: newer, head: second, rows: ["V4"], shots: null, recordings: recordingsOf() });
+    pr(prRows(second, { V4: pass(first) }));
+    expect(plan()).toEqual({ runs: [older, manifestId], errors: [] });
   });
 });
 

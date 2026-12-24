@@ -329,6 +329,8 @@ function isRunManifest(value) {
   return (
     isObject(value) &&
     value.version === 1 &&
+    typeof value.id === "string" &&
+    value.id.length > 0 &&
     typeof value.head === "string" &&
     Array.isArray(value.rows) &&
     Array.isArray(value.journeys) &&
@@ -345,9 +347,12 @@ function isRunManifest(value) {
 export function readManifests(repoRoot) {
   return listDir(join(repoRoot, RUNS_DIR))
     .filter((entry) => entry.isDirectory())
-    .map(({ name }) => join(repoRoot, RUNS_DIR, name))
-    .map((dir) => ({ dir, manifest: readJson(join(dir, "manifest.json")) }))
-    .filter(({ manifest }) => isRunManifest(manifest));
+    .map(({ name }) => {
+      const dir = join(repoRoot, RUNS_DIR, name);
+      return { name, dir, manifest: readJson(join(dir, "manifest.json")) };
+    })
+    .filter(({ name, manifest }) => isRunManifest(manifest) && manifest.id === name)
+    .map(({ dir, manifest }) => ({ dir, manifest }));
 }
 
 function isIntact(dir, { path, sha256 }) {
@@ -647,15 +652,27 @@ function readEvidence({ repoRoot, base, file = DEFAULT_PR_FILE }) {
   const from = resolveBase(repoRoot, base);
   const plan = planRange({ repoRoot, from, to: "HEAD" });
   const prFile = resolve(repoRoot, file);
+  const baseErrors =
+    from === resolveCommit(repoRoot, "HEAD")
+      ? [`nothing to check: base equals HEAD (${short(from)}); commit the change or pass --base <ref>`]
+      : [];
   let text;
   try {
     text = readFileSync(prFile, "utf8");
   } catch {
     const error = `${displayPath(repoRoot, prFile)} cannot be read; start from the output of verify:plan -- --markdown`;
-    return { from, plan, prFile, text: null, errors: [error] };
+    return { from, plan, prFile, text: null, errors: [...baseErrors, error] };
   }
   const { rows, errors } = parsePrSection(text);
-  return { from, plan, prFile, text, errors, rows, context: createContext({ repoRoot, plan, prRows: rows, base: from, baseRef: base }) };
+  return {
+    from,
+    plan,
+    prFile,
+    text,
+    errors: [...baseErrors, ...errors],
+    rows,
+    context: createContext({ repoRoot, plan, prRows: rows, base: from, baseRef: base }),
+  };
 }
 
 const passedMediaRows = (rows) => MEDIA_ROWS.map((id) => rows.get(id)).filter((row) => row?.status === "PASS");
@@ -699,9 +716,6 @@ export function checkEvidence({ repoRoot, base, file }) {
     errors.push("uncommitted or untracked files; evidence must name a commit");
   }
   const { from, plan, prFile, text: prText, errors: sectionErrors, rows, context } = readEvidence({ repoRoot, base, file });
-  if (from === resolveCommit(repoRoot, "HEAD")) {
-    errors.push(`nothing to check: base equals HEAD (${short(from)}); commit the change or pass --base <ref>`);
-  }
   errors.push(...sectionErrors);
   const waived = [];
   if (prText !== null) {
