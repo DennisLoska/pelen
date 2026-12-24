@@ -1,6 +1,7 @@
 // Verification Media: which files of a run may be published, the scan they must pass, the local Media
 // Receipt that proves the publication, and the Markdown that shows them. Built-in modules only.
 import { Buffer } from "node:buffer";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
@@ -382,4 +383,128 @@ export function renderSummary(runs) {
       }),
     ];
   }).join("\n\n");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Publishing
+
+const MEDIA_REF = `refs/heads/${MEDIA_BRANCH}`;
+const TIP_REF = "refs/pelen/tip";
+const MAX_PUSH_ATTEMPTS = 3;
+const GIT_TIMEOUT_MS = 120_000;
+/** They would point git at the repository of the caller, for example inside a hook. */
+const GIT_LOCATION = [
+  "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE",
+];
+const BRANCH_README = `# Verification Media
+
+Screenshots and recordings that pull requests of this repository embed by commit SHA. The script
+\`npm run verify:publish-media\` appends them. Never merge, rewrite or delete this branch.
+`;
+
+/** The remote cannot be used right now. Every other publishing error is a problem with the files. */
+export class MediaBlockedError extends Error {
+  name = "MediaBlockedError";
+}
+
+const redact = (text) =>
+  KEY_SHAPES.reduce(
+    (result, { pattern }) =>
+      result.replace(new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`), "[redacted]"),
+    text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1"),
+  );
+
+function createGit(gitDir, env, identity) {
+  const childEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !GIT_LOCATION.includes(name)));
+  Object.assign(childEnv, {
+    // Only the tip of the branch is fetched. Nothing here needs the content of older media.
+    GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1",
+    GIT_AUTHOR_NAME: identity.name, GIT_AUTHOR_EMAIL: identity.email,
+    GIT_COMMITTER_NAME: identity.name, GIT_COMMITTER_EMAIL: identity.email,
+  });
+  return (args, input = "") => {
+    try {
+      return execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], {
+        cwd: gitDir, env: childEnv, input, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"],
+        timeout: GIT_TIMEOUT_MS, maxBuffer: 256 * 1024 * 1024,
+      }).trimEnd();
+    } catch (error) {
+      const reason = redact(String(error.stderr ?? "").trim() || String(error.code ?? "unknown error"));
+      throw new MediaBlockedError(`git ${args[0]} failed: ${reason}`);
+    }
+  };
+}
+
+/** Blob IDs by path. */
+function readEntries(output) {
+  return new Map(output.split("\0").filter(Boolean).map((line) => {
+    const [meta, path] = line.split("\t");
+    return [path, meta.split(" ").find((part) => SHA.test(part))];
+  }));
+}
+
+/**
+ * Appends the files to the Media Branch of `remoteUrl` and returns the commit that contains them. Works
+ * in the empty directory `gitDir` only: no checkout, index or hook of the caller is read or changed.
+ */
+export function publishFiles({ gitDir, remoteUrl, files, message, identity, env = process.env }) {
+  const git = createGit(gitDir, env, identity);
+  const remoteTip = () => {
+    const line = git(["ls-remote", "media", MEDIA_REF])
+      .split("\n")
+      .find((entry) => entry.endsWith(`\t${MEDIA_REF}`));
+    return line ? line.split("\t")[0] : null;
+  };
+  const fetchTip = () =>
+    git(["fetch", "--quiet", "--no-tags", "--depth=1", "--filter=blob:none", "media", `+${MEDIA_REF}:${TIP_REF}`]);
+
+  git(["init", "--quiet", "--bare", "--template=", "--object-format=sha1"]);
+  // A named remote keeps a token in the URL out of the arguments.
+  git(["config", "--", "remote.media.url", remoteUrl]);
+  const blobs = new Map();
+  for (const { path, data } of files) {
+    const blob = git(["hash-object", "-w", "--stdin"], data);
+    const previous = blobs.get(path);
+    if (previous !== undefined && previous !== blob) {
+      throw new Error(`${redact(path)} is listed twice with different content`);
+    }
+    blobs.set(path, blob);
+  }
+
+  for (let attempt = 1; attempt <= MAX_PUSH_ATTEMPTS; attempt += 1) {
+    const hasBranch = remoteTip() !== null;
+    if (hasBranch) fetchTip();
+    const parent = hasBranch ? git(["rev-parse", TIP_REF]) : null;
+    git(parent ? ["read-tree", parent] : ["read-tree", "--empty"]);
+    const existing = readEntries(git(["ls-files", "--stage", "-z"]));
+    const conflict = [...blobs].find(([path, blob]) => (existing.get(path) ?? blob) !== blob);
+    if (conflict) throw new Error(`${redact(conflict[0])} is already published with other content; make a new run`);
+
+    const added = [...blobs].filter(([path]) => !existing.has(path));
+    if (parent && added.length === 0) return { commit: parent, pushed: false };
+    if (!existing.has("README.md") && !blobs.has("README.md")) {
+      added.push(["README.md", git(["hash-object", "-w", "--stdin"], BRANCH_README)]);
+    }
+    git(["update-index", "--add", ...added.flatMap(([path, blob]) => ["--cacheinfo", `100644,${blob},${path}`])]);
+    const tree = git(["write-tree", "--missing-ok"]);
+    const commit = git(["commit-tree", tree, ...(parent ? ["-p", parent] : []), "-m", message]);
+    try {
+      git(["push", "--quiet", "media", `${commit}:${MEDIA_REF}`]);
+    } catch (error) {
+      // Only a branch that moved in the meantime is worth another attempt.
+      if (remoteTip() === parent) throw error;
+      continue;
+    }
+    if (remoteTip() !== commit) {
+      // Another publish may have followed at once. The branch is append-only, so it must contain these files.
+      fetchTip();
+      const landed = readEntries(git(["ls-tree", "-r", "-z", TIP_REF]));
+      if ([...blobs].some(([path, blob]) => landed.get(path) !== blob)) {
+        throw new MediaBlockedError(`the pushed files are not on ${MEDIA_BRANCH}`);
+      }
+    }
+    return { commit, pushed: true };
+  }
+  throw new MediaBlockedError(`${MEDIA_BRANCH} moved during ${MAX_PUSH_ATTEMPTS} attempts; try again`);
 }

@@ -48,3 +48,14 @@ export declare function findMediaBlock(text: string): { text: string; runIds: st
 export declare function markFences(lines: readonly string[]): boolean[];
 export declare function upsertMediaBlock(text: string, block: string): string;
 export declare function renderSummary(runs: readonly { dir: string; manifest: RunManifest }[]): string;
+/** The remote is missing, refuses the push or keeps moving. */
+export declare class MediaBlockedError extends Error {}
+export declare function publishFiles(options: {
+  /** An existing empty directory that becomes a bare repository; the caller removes it. */
+  gitDir: string;
+  remoteUrl: string;
+  files: readonly BranchFile[];
+  message: string;
+  identity: { name: string; email: string };
+  env?: Env;
+}): { commit: string; pushed: boolean };

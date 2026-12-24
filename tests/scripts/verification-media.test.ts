@@ -1,14 +1,17 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { crc32 } from "node:zlib";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { RunManifest } from "../../scripts/lib/verification-evidence.mjs";
 import {
-  createReceipt, findMediaBlock, MAX_FILE_BYTES, MEDIA_END, MEDIA_START, mediaPath, parseGitHubRemote, readReceipt,
-  receiptProblem, renderMediaBlock, renderSummary, scanMedia, selectFiles, upsertMediaBlock, writeReceipt,
-  type MediaItem,
+  createReceipt, findMediaBlock, MAX_FILE_BYTES, MEDIA_BRANCH, MEDIA_END, MEDIA_START, mediaPath, parseGitHubRemote,
+  publishFiles, readReceipt, receiptProblem, renderMediaBlock, renderSummary, scanMedia, selectFiles, upsertMediaBlock,
+  writeReceipt, type MediaItem,
 } from "../../scripts/lib/verification-media.mjs";
 
 const HEAD = "0123456789abcdef0123456789abcdef01234567";
@@ -491,5 +494,131 @@ describe("Markdown", () => {
       `![Recording record-tasks](${dir}/recordings/record-tasks.webm)`,
     ]);
     expect(renderSummary([{ dir: "/home/me/my (repo)", manifest }])).toContain(`(</home/me/my (repo)/shots/after/${same}>)`);
+  });
+});
+
+describe("publishFiles", () => {
+  const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  let remote: string;
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: remote, encoding: "utf8", env: gitEnv, stdio: "pipe" }).trimEnd();
+  const branch = `refs/heads/${MEDIA_BRANCH}`;
+  const log = () => git("rev-list", branch).split("\n");
+  const tree = () => git("ls-tree", "-r", "--name-only", branch).split("\n");
+  const publish = (files: Record<string, Buffer>, options: { env?: NodeJS.ProcessEnv; remoteUrl?: string } = {}) =>
+    publishFiles({
+      gitDir: tempDir(), remoteUrl: remote, message: "media: test", identity: { name: "Test User", email: "test@example.com" },
+      env: gitEnv, files: Object.entries(files).map(([path, data]) => ({ path, data })), ...options,
+    });
+
+  /** Lets another publish win the race: the branch moves after the push was accepted, before it is stored. */
+  function moveDuringPush(times: number) {
+    const hook = join(remote, "hooks/update");
+    mkdirSync(dirname(hook), { recursive: true });
+    writeFileSync(hook, [
+      "#!/bin/sh",
+      `n=$(cat "${remote}/races" 2>/dev/null || echo 0)`,
+      `[ "$n" -ge ${times} ] && exit 0`,
+      `echo $((n + 1)) > "${remote}/races"`,
+      `tip=$(git rev-parse ${branch})`,
+      `new=$(GIT_AUTHOR_NAME=o GIT_AUTHOR_EMAIL=o@example.com GIT_COMMITTER_NAME=o GIT_COMMITTER_EMAIL=o@example.com git commit-tree "$tip^{tree}" -p "$tip" -m "race $n")`,
+      `git update-ref ${branch} "$new"`,
+    ].join("\n"));
+    chmodSync(hook, 0o755);
+  }
+
+  beforeEach(() => {
+    remote = tempDir();
+    git("init", "--quiet", "--bare");
+    git("config", "uploadpack.allowFilter", "true");
+  });
+
+  it("creates an orphan branch with a README, then appends", () => {
+    const first = publish({ "pr-media/a/one.png": png("one") });
+    expect(first).toEqual({ commit: git("rev-parse", branch), pushed: true });
+    expect(tree()).toEqual(["README.md", "pr-media/a/one.png"]);
+    expect(git("log", "--format=%an <%ae> %s", branch)).toBe("Test User <test@example.com> media: test");
+    const second = publish({ "pr-media/b/two.png": png("two"), "pr-media/a/one.png": png("one") });
+    expect(tree()).toEqual(["README.md", "pr-media/a/one.png", "pr-media/b/two.png"]);
+    expect(log()).toEqual([second.commit, first.commit]);
+    expect(execFileSync("git", ["cat-file", "blob", `${branch}:pr-media/b/two.png`], { cwd: remote })).toEqual(png("two"));
+  });
+
+  it("does not push again what is already there", () => {
+    const { commit } = publish({ "pr-media/a/one.png": png("one") });
+    expect(publish({ "pr-media/a/one.png": png("one") })).toEqual({ commit, pushed: false });
+    expect(log()).toEqual([commit]);
+  });
+
+  it("refuses to replace a published file", () => {
+    const { commit } = publish({ "pr-media/a/one.png": png("one") });
+    expect(() => publish({ "pr-media/a/one.png": png("other") })).toThrow(/a\/one\.png is already published with other content/);
+    expect(log()).toEqual([commit]);
+  });
+
+  it("downloads no published media", () => {
+    publish({ "pr-media/a/one.png": png("one") });
+    const gitDir = tempDir();
+    publishFiles({
+      gitDir, remoteUrl: `file://${remote}`, message: "m", identity: { name: "t", email: "t@example.com" }, env: gitEnv,
+      files: [{ path: "pr-media/b/two.png", data: png("two") }],
+    });
+    const old = git("rev-parse", `${branch}:pr-media/a/one.png`);
+    expect(() => execFileSync("git", ["cat-file", "-e", old], {
+      cwd: gitDir, stdio: "pipe", env: { ...gitEnv, GIT_NO_LAZY_FETCH: "1" },
+    })).toThrow();
+    expect(tree()).toHaveLength(3);
+  });
+
+  it("tries again when another publish wins the race, and keeps both", () => {
+    publish({ "pr-media/a/one.png": png("one") });
+    moveDuringPush(2);
+    const { commit } = publish({ "pr-media/b/two.png": png("two") });
+    expect(git("log", "--format=%s", branch).split("\n")).toEqual(["media: test", "race 1", "race 0", "media: test"]);
+    expect(git("rev-parse", branch)).toBe(commit);
+  });
+
+  it("gives up after three lost races", () => {
+    publish({ "pr-media/a/one.png": png("one") });
+    moveDuringPush(9);
+    expect(() => publish({ "pr-media/b/two.png": png("two") })).toThrow(/moved during 3 attempts/);
+    expect(readFileSync(join(remote, "races"), "utf8").trim()).toBe("3");
+  });
+
+  it("reports a refused push at once, and hides credentials in remote URLs", () => {
+    mkdirSync(join(remote, "hooks"), { recursive: true });
+    writeFileSync(join(remote, "hooks/pre-receive"), "#!/bin/sh\necho denied >&2\nexit 1\n", { mode: 0o755 });
+    expect(() => publish({ "pr-media/a/one.png": png("one") })).toThrow(/git push failed: .*denied/s);
+    let message = "";
+    try {
+      publish({ "a.png": png() }, { remoteUrl: "https://user:hunter2secret@127.0.0.1:1/example/pelen.git" });
+    } catch (error) {
+      message = String(error);
+    }
+    expect(message).toMatch(/git ls-remote failed/);
+    expect(message).not.toMatch(/hunter2secret|user:/);
+  });
+
+  it("ignores the repository, index and hooks of the caller", () => {
+    const checkout = tempDir();
+    const local = (...args: string[]) => execFileSync("git", args, { cwd: checkout, encoding: "utf8", env: gitEnv, stdio: "pipe" });
+    local("init", "--quiet");
+    writeFileSync(join(checkout, "staged.txt"), "x");
+    local("add", "staged.txt");
+    const before = [local("status", "--porcelain"), local("for-each-ref"), local("worktree", "list")];
+    const hooks = join(checkout, "hooks");
+    mkdirSync(hooks);
+    writeFileSync(join(hooks, "pre-push"), `#!/bin/sh\ntouch "${checkout}/hook-ran"\nexit 1\n`, { mode: 0o755 });
+    const config = join(tempDir(), "gitconfig");
+    writeFileSync(config, `[core]\n\thooksPath = ${hooks}\n`);
+    publish({ "pr-media/a/one.png": png("one") }, {
+      env: {
+        ...gitEnv, GIT_CONFIG_GLOBAL: config, GIT_DIR: join(checkout, ".git"), GIT_WORK_TREE: checkout,
+        GIT_INDEX_FILE: join(checkout, ".git/index"), GIT_OBJECT_DIRECTORY: join(checkout, ".git/objects"),
+      },
+    });
+    expect(tree()).toEqual(["README.md", "pr-media/a/one.png"]);
+    rmSync(hooks, { recursive: true });
+    expect([local("status", "--porcelain"), local("for-each-ref"), local("worktree", "list")]).toEqual(before);
+    expect(existsSync(join(checkout, "hook-ran"))).toBe(false);
   });
 });
