@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
+import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -269,6 +270,46 @@ describe.skipIf(!existsSync(join(demoRoot, "node_modules/hono")))("demo servers"
       outgoing.on("error", fail).end();
     });
 
+  const sendUpgrade = (port: number, host: string | null, extraHeaders: string[] = []) =>
+    new Promise<string>((done, fail) => {
+      const socket = createConnection({ host: "127.0.0.1", port });
+      let response = "";
+      let settled = false;
+      const finish = (value: string) => {
+        if (settled) return;
+        settled = true;
+        socket.destroy();
+        done(value);
+      };
+      socket.setEncoding("utf8");
+      socket.on("connect", () => {
+        const lines = [
+          "GET / HTTP/1.1",
+          ...(host !== null ? [`Host: ${host}`] : []),
+          "Upgrade: websocket",
+          "Connection: Upgrade",
+          "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+          "Sec-WebSocket-Version: 13",
+          "Sec-WebSocket-Protocol: vite-hmr",
+          ...extraHeaders,
+          "",
+          "",
+        ];
+        socket.write(lines.join("\r\n"));
+      });
+      socket.on("data", (chunk: string) => {
+        response += chunk;
+        if (response.includes("\r\n\r\n")) finish(response);
+      });
+      socket.on("end", () => finish(response));
+      socket.on("error", (err) => {
+        if (!settled) {
+          settled = true;
+          fail(err);
+        }
+      });
+    });
+
   /** Starts one server with a fake `tailscale`, and stops it afterwards. */
   async function withServer(args: string[], ready: RegExp, use: (port: number, output: () => string) => Promise<void>) {
     const dir = tempDir();
@@ -321,13 +362,40 @@ describe.skipIf(!existsSync(join(demoRoot, "node_modules/hono")))("demo servers"
 
   it("applies the same rules in Vite dev", async () => {
     const args = ["node_modules/vite/bin/vite.js", "--port", "0", "--strictPort"];
-    await withServer(args, /http:\/\/127\.0\.0\.1:(\d+)/, async (port) => {
-      expect((await send(port, "/", { host: NAME, accept: "text/html" })).status).toBe(200);
+    await withServer(args, /http:\/\/127\.0\.0\.1:(\d+)/, async (port, output) => {
+      for (const host of [NAME, `127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`, `${IPV4}:${port}`]) {
+        expect((await send(port, "/", { host, accept: "text/html" })).status).toBe(200);
+      }
       expect((await send(port, "/api/health", { host: NAME, origin: `https://${NAME}` })).status).toBe(200);
       for (const path of ["/", "/api/health"]) {
         expect((await send(port, path, { host: NAME, accept: "text/html", ...funnel })).status).toBe(403);
         expect((await send(port, path, { host: "rebind.example", accept: "text/html" })).status).toBe(403);
+        expect((await send(port, path, { host: "100.64.0.42", accept: "text/html" })).status).toBe(403);
+        expect((await send(port, path, { host: "x.localhost", accept: "text/html" })).status).toBe(403);
       }
+      for (const headers of [{ host: "100.64.0.42" }, { host: "x.localhost" }, { host: NAME, ...funnel }]) {
+        expect(await send(port, "/", { accept: "text/html", ...headers })).toEqual({
+          status: 403, type: "text/plain; charset=utf-8", text: expect.stringContaining("not trusted by the demo server"),
+        });
+      }
+
+      for (const [host, extraHeaders] of [
+        [NAME, ["Tailscale-Funnel-Request: ?1"]],
+        ["100.64.0.42", []],
+        ["rebind.example", []],
+        ["x.localhost", []],
+      ] as const) {
+        const reply = await sendUpgrade(port, host, [...extraHeaders]);
+        expect(reply).toMatch(/^HTTP\/1\.1 403\b/);
+        expect(reply).toContain("X-Content-Type-Options: nosniff");
+        expect(reply).toContain("Cache-Control: no-store");
+      }
+
+      // Control: trusted upgrade and subsequent HTTP request still succeed after rejected upgrades.
+      const trustedUpgrade = await sendUpgrade(port, NAME);
+      expect(trustedUpgrade).toMatch(/^HTTP\/1\.1 101\b/);
+      expect((await send(port, "/", { host: NAME, accept: "text/html" })).status).toBe(200);
+      expect(output()).not.toContain("ERR_STREAM");
     });
   });
 });
