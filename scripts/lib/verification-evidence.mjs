@@ -6,7 +6,15 @@ import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ROWS, SURFACES, isRendered, planFor } from "./verification-matrix.mjs";
-import { keyShapeOf, markFences } from "./verification-media.mjs";
+import {
+  MAX_PR_LENGTH,
+  findMediaBlock,
+  keyShapeOf,
+  markFences,
+  readReceipt,
+  receiptProblem,
+  renderMediaBlock,
+} from "./verification-media.mjs";
 
 /** @typedef {import("./verification-evidence.d.mts").RunManifest} RunManifest */
 /** @typedef {import("./verification-evidence.d.mts").EvidenceRow} EvidenceRow */
@@ -606,6 +614,7 @@ function checkServers(repoRoot) {
 const RECORDED_DIRS = new Map([
   ["worktrees", { type: "worktree", exists: "base worktree still exists" }],
   ["live", { type: "live run", exists: "raw output of a live run still exists" }],
+  ["media", { type: "media publish", exists: "temporary repository of a media publish still exists" }],
 ]);
 
 function checkRecordedDirs(repoRoot) {
@@ -637,7 +646,7 @@ function displayPath(repoRoot, path) {
 }
 
 function checkSecrets(repoRoot, prFile, prText) {
-  const files = ["adhoc", "runs"].flatMap((name) => [...walkFiles(join(repoRoot, VERIFY_DIR, name))]);
+  const files = ["adhoc", "runs", "media"].flatMap((name) => [...walkFiles(join(repoRoot, VERIFY_DIR, name))]);
   const texts = files
     .filter((path) => path !== prFile)
     .map((path) => [path, readTextFile(path, MAX_SCANNED_BYTES)]);
@@ -691,14 +700,65 @@ function newestMediaRuns({ repoRoot, planned, demoEvidence }, rows) {
   return [...chosen.keys()].sort().map((id) => chosen.get(id));
 }
 
+const mediaSectionProblems = (errors) =>
+  errors.filter((error) => {
+    const id = /^(V\d+): /.exec(error)?.[1];
+    return id === undefined || MEDIA_ROWS.includes(id);
+  });
+
+/**
+ * Whether the PR text shows the media of runs that still back V3 and V4. Works offline: Media Receipts say
+ * what was published where, and the block must be the one they render to. Text of the block is never quoted.
+ */
+function checkMedia({ repoRoot, planned, demoEvidence }, rows, text) {
+  const passed = passedMediaRows(rows);
+  if (passed.length === 0) return [];
+  const fail = (problem) => `media: ${problem}; run npm run verify:publish-media`;
+  const block = findMediaBlock(text);
+  if (!block || !sectionLines(text).join("\n").includes(block.text)) {
+    return [fail(`the PR text needs exactly one media block, below "${HEADING}"`)];
+  }
+  const counting = new Map(passed.flatMap(({ id }) => demoEvidence(id).runs).map((run) => [run.manifest.id, run]));
+  const problems = [];
+  const runs = [];
+  for (const runId of block.runIds) {
+    const run = counting.get(runId);
+    const receipt = run && readReceipt(repoRoot, runId);
+    const flaw = receipt && receiptProblem(run.manifest, receipt);
+    if (!run) problems.push(fail("the media block names a run that does not back V3 or V4"));
+    else if (!receipt) problems.push(fail(`run ${runId} has no valid Media Receipt`));
+    else if (flaw) problems.push(fail(`the Media Receipt of run ${runId} ${flaw}`));
+    else runs.push({ manifest: run.manifest, receipt });
+  }
+  if (problems.length > 0) return problems;
+  for (const { id } of passed) {
+    const shown = demoEvidence(id).runs.filter((run) => block.runIds.includes(run.manifest.id));
+    const missing = planned.get(id).surfaces.filter((surface) => !shown.some((run) => run.surfaces.includes(surface)));
+    if (shown.length === 0 || missing.length > 0) {
+      problems.push(fail(`the media block shows no run for ${id}${missing.length > 0 ? ` on ${missing.join(", ")}` : ""}`));
+    }
+  }
+  if (problems.length > 0) return problems;
+  return renderMediaBlock(runs) === block.text ? [] : [fail("the media block was edited or is out of date")];
+}
+
+/** An image, link or link definition whose destination exists only on this machine. */
+const LOCAL_LINK =
+  /(?:\]\(\s*<?|^ {0,3}\[[^\]]+\]:\s*<?|\b(?:src|href)\s*=\s*["']?)(?:file:|\/|(?:\.{1,2}\/)*demo\/\.verify\/)/im;
+
+function checkPrText(repoRoot, prFile, text) {
+  const name = displayPath(repoRoot, prFile);
+  return [
+    ...(LOCAL_LINK.test(text) ? [`${name} links to a local path, which nobody else can open; publish the file or remove the link`] : []),
+    ...(text.length > MAX_PR_LENGTH ? [`${name} has ${text.length} characters, but a PR description fits ${MAX_PR_LENGTH}; shorten it`] : []),
+  ];
+}
+
 /** @returns {import("./verification-evidence.d.mts").MediaPlan} */
 export function planMedia(options) {
   const { prFile, text, errors, rows, context } = readEvidence(options);
   if (text === null) return { prFile, runs: [], errors };
-  const sectionProblems = errors.filter((error) => {
-    const id = /^(V\d+): /.exec(error)?.[1];
-    return id === undefined || MEDIA_ROWS.includes(id);
-  });
+  const sectionProblems = mediaSectionProblems(errors);
   const problems = [
     ...sectionProblems,
     ...MEDIA_ROWS.flatMap((id) => {
@@ -719,14 +779,20 @@ export function checkEvidence({ repoRoot, base, file }) {
   errors.push(...sectionErrors);
   const waived = [];
   if (prText !== null) {
+    let hasMediaEvidence = mediaSectionProblems(sectionErrors).length === 0;
     for (const { id } of ROWS) {
       const row = rows.get(id);
       const error = row && checkRow(context, row);
-      if (error) errors.push(error);
+      if (error) {
+        errors.push(error);
+        if (MEDIA_ROWS.includes(id)) hasMediaEvidence = false;
+      }
       if (row?.status === "WAIVED") {
         waived.push({ id, reason: keyShapeOf(row.detail) ? "[redacted reason]" : row.detail });
       }
     }
+    if (hasMediaEvidence) errors.push(...checkMedia(context, rows, prText));
+    errors.push(...checkPrText(repoRoot, prFile, prText));
   }
   errors.push(...checkServers(repoRoot), ...checkProcessGroups(repoRoot), ...checkRecordedDirs(repoRoot));
   errors.push(...checkSecrets(repoRoot, prFile, prText));

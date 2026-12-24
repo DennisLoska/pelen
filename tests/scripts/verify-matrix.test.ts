@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  checkEvidence,
+  checkEvidence as checkPublished,
   parsePrSection,
   planMedia,
   planRange,
@@ -15,6 +15,15 @@ import {
   resolveBase,
   type RunManifest,
 } from "../../scripts/lib/verification-evidence.mjs";
+import {
+  createReceipt,
+  MAX_PR_LENGTH,
+  readReceipt,
+  renderMediaBlock,
+  selectFiles,
+  upsertMediaBlock,
+  writeReceipt,
+} from "../../scripts/lib/verification-media.mjs";
 import {
   MATRIX_END,
   MATRIX_START,
@@ -145,6 +154,27 @@ function prRows(
   };
 }
 
+interface CheckOptions { repoRoot: string; base?: string; file?: string }
+const mediaCommit = "89abcdef0123456789abcdef0123456789abcdef";
+
+/** What `verify:publish-media` leaves behind, without a remote. Does nothing while V3 or V4 is not finished. */
+function publishMedia(options: CheckOptions = { repoRoot: root }): void {
+  const { prFile: file, runs } = planMedia(options);
+  if (runs.length === 0) return;
+  const published = runs.map((run) => ({
+    manifest: run.manifest,
+    receipt: createReceipt(run.manifest, selectFiles(run.manifest), { repository: "example/pelen", commit: mediaCommit }),
+  }));
+  for (const { receipt } of published) writeReceipt(root, receipt);
+  writeFileSync(file, upsertMediaBlock(readFileSync(file, "utf8"), renderMediaBlock(published)));
+}
+
+/** Checks evidence whose media is published. The media rules have their own tests, with `checkPublished`. */
+function checkEvidence(options: CheckOptions) {
+  publishMedia(options);
+  return checkPublished(options);
+}
+
 function accepted(): string {
   const head = commit({ "demo/src/views/TasksView.tsx": "changed\n" });
   manifest({
@@ -154,6 +184,7 @@ function accepted(): string {
     shots: { surfaces: ["tasks"], before: base },
   });
   pr(prRows(head));
+  publishMedia();
   return head;
 }
 
@@ -1142,6 +1173,173 @@ describe("evidence checker", () => {
       expect(checkEvidence({ repoRoot: root }).errors).toEqual([]);
     },
   );
+});
+
+describe("published media", () => {
+  const newer = "20261223-080000-bb22";
+  const errorsOf = () => checkPublished({ repoRoot: root }).errors;
+  const text = () => readFileSync(join(root, prFile), "utf8");
+  const republish = "; run npm run verify:publish-media";
+
+  it("accepts a published run, with either line ending", () => {
+    accepted();
+    expect(errorsOf()).toEqual([]);
+    write(prFile, text().replaceAll("\n", "\r\n"));
+    expect(errorsOf()).toEqual([]);
+  });
+
+  const damaged = `media: the PR text needs exactly one media block, below "## Verification Evidence"${republish}`;
+  it.each([
+    ["no block", (value: string) => value.replace(/<!-- verification-media:start[\s\S]*:end -->/, "")],
+    ["two blocks", (value: string) => value.replace(/<!-- verification-media:start[\s\S]*:end -->/, "$&\n\n$&")],
+    ["no end marker", (value: string) => value.replace("<!-- verification-media:end -->", "")],
+    ["a block in a code fence", (value: string) => value.replace(/<!-- verification-media:start[\s\S]*:end -->/, "```\n$&\n```")],
+    ["a block below another heading", (value: string) => value.replace("<!-- verification-media:start", "## Media\n\n$&")],
+  ])("rejects %s", (_name, change) => {
+    accepted();
+    write(prFile, change(text()));
+    expect(errorsOf()).toEqual([damaged]);
+  });
+
+  it.each([
+    ["an image of another commit", (value: string) => value.replace(mediaCommit, "f".repeat(40))],
+    ["a removed row", (value: string) => value.replace(/^\| light, 1280 px .*\n/m, "")],
+    ["added text", (value: string) => value.replace("### Screenshots", "### Screenshots\n\nAll good.")],
+  ])("rejects a block with %s", (_name, change) => {
+    accepted();
+    write(prFile, change(text()));
+    expect(errorsOf()).toEqual([`media: the media block was edited or is out of date${republish}`]);
+  });
+
+  it("needs a valid Media Receipt that matches the run", () => {
+    const head = accepted();
+    const receipt = readReceipt(root, manifestId)!;
+    writeReceipt(root, { ...receipt, head: base });
+    expect(errorsOf()).toEqual([`media: the Media Receipt of run ${manifestId} belongs to another run${republish}`]);
+    writeReceipt(root, { ...receipt, published: receipt.published.slice(1) });
+    expect(errorsOf()).toEqual([
+      `media: the Media Receipt of run ${manifestId} does not list exactly the media files of the run${republish}`,
+    ]);
+    rmSync(join(root, "demo/.verify/media", `${manifestId}.json`));
+    expect(errorsOf()).toEqual([`media: run ${manifestId} has no valid Media Receipt${republish}`]);
+    writeReceipt(root, receipt);
+    manifest({ head, rows: ["V2", "V3"], recordings: recordingsOf() });
+    expect(errorsOf()).toEqual([
+      `media: the Media Receipt of run ${manifestId} does not list exactly the media files of the run${republish}`,
+    ]);
+  });
+
+  it("accepts withheld host telemetry, but nothing else that is withheld", () => {
+    const head = commit({ "demo/src/views/SystemView.tsx": "changed\n" });
+    manifest({ head, journeys: ["system"], shots: { surfaces: ["system"], before: base } });
+    pr(prRows(head));
+    publishMedia();
+    expect(readReceipt(root, manifestId)).toMatchObject({ published: [], commit: null });
+    expect(text()).toContain("Withheld: 2 files of the `system` surface");
+    expect(errorsOf()).toEqual([]);
+
+    const tasks = commit({ "demo/src/views/TasksView.tsx": "changed\n" });
+    manifest({ id: newer, head: tasks });
+    pr(prRows(tasks, { V2: pass(tasks), V3: pass(tasks) }));
+    manifest({ head, journeys: ["system"], shots: { surfaces: ["system"], before: base } });
+    publishMedia();
+    expect(errorsOf()).toEqual([]);
+    const receipt = readReceipt(root, newer)!;
+    writeReceipt(root, {
+      ...receipt, repository: null, commit: null, published: [],
+      withheld: receipt.published.map((file) => ({ ...file, reason: "host-telemetry" })),
+    });
+    expect(errorsOf()).toEqual([
+      `media: the Media Receipt of run ${newer} withholds files that show no host telemetry${republish}`,
+    ]);
+  });
+
+  it("rejects a block that lacks a surface or shows a run that no longer counts", () => {
+    const first = accepted();
+    const head = commit({ "demo/src/views/EvalView.tsx": "new\n" });
+    manifest({ id: newer, head, journeys: ["eval"], shots: { surfaces: ["eval"], before: base } });
+    const block = /<!-- verification-media:start[\s\S]*:end -->/.exec(text())![0];
+    pr(prRows(first, { V0: pass(head), V9: pass(head) }));
+    write(prFile, upsertMediaBlock(text(), block));
+    expect(errorsOf()).toEqual([`media: the media block shows no run for V3 on eval${republish}`]);
+    publishMedia();
+    expect(errorsOf()).toEqual([]);
+
+    const last = commit({ "demo/src/views/TasksView.tsx": "again\n" });
+    manifest({ id: "20261224-080000-cc33", head: last });
+    const stale = text();
+    pr(prRows(last));
+    write(prFile, upsertMediaBlock(text(), /<!-- verification-media:start[\s\S]*:end -->/.exec(stale)![0]));
+    expect(errorsOf()).toEqual([`media: the media block names a run that does not back V3 or V4${republish}`]);
+  });
+
+  it("needs the run of a V4 row as well", () => {
+    const head = commit({ "demo/src/views/TasksView.tsx": "changed\n" });
+    manifest({ head });
+    pr(prRows(head));
+    publishMedia();
+    manifest({ id: newer, head, rows: ["V4"], shots: null, recordings: recordingsOf() });
+    write(prFile, text().replace(/^V4 .*$/m, `V4 | ${pass(head)}`));
+    expect(errorsOf()).toEqual([`media: the media block shows no run for V4${republish}`]);
+    publishMedia();
+    expect(errorsOf()).toEqual([]);
+  });
+
+  it("reports only the row while its own evidence is incomplete", () => {
+    const head = accepted();
+    manifest({ head, dirty: true });
+    rmSync(join(root, "demo/.verify/media"), { recursive: true });
+    expect(errorsOf().map((error) => error.slice(0, 3))).toEqual(["V2:", "V3:"]);
+  });
+
+  it("does not repeat a run ID that nobody can vouch for", () => {
+    accepted();
+    write(prFile, text().replace(`runs=${manifestId}`, `runs=${fakeAnthropicKey}`));
+    expect(errorsOf().join("\n")).toMatch(/names a run that does not back V3 or V4/);
+    expect(errorsOf().join("\n")).not.toContain(fakeAnthropicKey);
+  });
+
+  it.each([
+    "![tasks](/home/me/pelen/demo/.verify/runs/a/shots/after/tasks-light-1280.png)",
+    "![tasks](</home/me/my repo/a.png>)",
+    "[video](demo/.verify/runs/a/recordings/a.webm)",
+    "[video]( ./demo/.verify/runs/a/recordings/a.webm )",
+    "[video](file:///tmp/a.webm)",
+    "[video]: /tmp/a.webm",
+    '<img alt="tasks" src="/tmp/a.png">',
+  ])("rejects the local link %s in any PR text", (link) => {
+    const head = accepted();
+    pr(prRows(head, { V3: `WAIVED | ${head} | only a comment changed in the view` }));
+    write(prFile, `${text()}\n${link}\n`);
+    expect(errorsOf()).toEqual([
+      "demo/.verify/pr.md links to a local path, which nobody else can open; publish the file or remove the link",
+    ]);
+  });
+
+  it("allows remote links and paths that are only mentioned", () => {
+    accepted();
+    write(prFile, `${text()}\nSee \`demo/.verify/runs/a\`, [docs](https://pelen.dev/docs), [spec](docs/a.md) and #12.\n`);
+    expect(errorsOf()).toEqual([]);
+  });
+
+  it("rejects a PR text that GitHub would not take", () => {
+    accepted();
+    const fill = (length: number) => write(prFile, `${text().trimEnd()}\n`.padEnd(length, "x"));
+    fill(MAX_PR_LENGTH);
+    expect(errorsOf()).toEqual([]);
+    fill(MAX_PR_LENGTH + 1);
+    expect(errorsOf()).toEqual([expect.stringMatching(/^demo\/\.verify\/pr\.md has 65001 characters.*65000/)]);
+  });
+
+  it("reports the leftover repository of a killed publish", () => {
+    accepted();
+    const path = join(root, "demo/.verify/pelen-verify-media-x");
+    mkdirSync(path);
+    write("demo/.verify/state/media/pelen-verify-media-x.json", JSON.stringify({ path, ownerPid: 1 }));
+    expect(errorsOf()).toEqual([`V9: temporary repository of a media publish still exists: ${path}`]);
+    write("demo/.verify/state/media/pelen-verify-media-x.json", "{");
+    expect(errorsOf()).toEqual(["V9: unreadable media publish record demo/.verify/state/media/pelen-verify-media-x.json"]);
+  });
 });
 
 describe("planMedia", () => {
