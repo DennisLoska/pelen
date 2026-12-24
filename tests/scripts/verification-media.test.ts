@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { crc32 } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import type { RunManifest } from "../../scripts/lib/verification-evidence.mjs";
@@ -120,6 +120,10 @@ describe("selectFiles", () => {
     const gpuPaths = [gpu.video, ...gpu.sheets];
     const sysSpec = recording("record-adhoc-sys", "demo/.verify/adhoc/system-metrics.e2e.ts");
     const sysSpecPaths = [sysSpec.video, ...sysSpec.sheets];
+    const sysUnderscore = recording("record-adhoc-sys-u", "demo/.verify/adhoc/system_metrics.e2e.ts");
+    const sysUnderscorePaths = [sysUnderscore.video, ...sysUnderscore.sheets];
+    const sysCamel = recording("record-adhoc-sys-c", "demo/.verify/adhoc/systemView.e2e.ts");
+    const sysCamelPaths = [sysCamel.video, ...sysCamel.sheets];
 
     const cases = [
       { files: gpuPaths, overrides: { journeys: ["system"], shots: null, recordings: [gpu] } as Partial<RunManifest> },
@@ -130,6 +134,18 @@ describe("selectFiles", () => {
       {
         files: sysSpecPaths,
         overrides: { journeys: ["chat"], shots: { surfaces: ["chat"], before: COMMIT }, recordings: [sysSpec] } as Partial<RunManifest>,
+      },
+      {
+        files: sysUnderscorePaths,
+        overrides: { journeys: ["chat"], shots: { surfaces: ["chat"], before: COMMIT }, recordings: [sysUnderscore] } as Partial<RunManifest>,
+      },
+      {
+        files: sysCamelPaths,
+        overrides: { journeys: ["chat"], shots: { surfaces: ["chat"], before: COMMIT }, recordings: [sysCamel] } as Partial<RunManifest>,
+      },
+      {
+        files: gpuPaths,
+        overrides: { journeys: [], shots: null, recordings: [gpu] } as Partial<RunManifest>,
       },
     ];
 
@@ -200,7 +216,15 @@ describe("scanMedia", () => {
   }
 
   it("returns the bytes it checked under their path on the Media Branch", () => {
-    const data = png("x", chunk("pHYs", Buffer.alloc(9)));
+    const data = png(
+      "x",
+      chunk("pHYs", Buffer.alloc(9)),
+      chunk("gAMA", Buffer.alloc(4)),
+      chunk("cHRM", Buffer.alloc(32)),
+      chunk("sRGB", Buffer.alloc(1)),
+      chunk("PLTE", Buffer.alloc(6)),
+      chunk("tRNS", Buffer.alloc(2)),
+    );
     expect(scan(data)).toEqual({ files: [{ path: `pr-media/${PATH}`, data }], errors: [] });
     expect(scan(webm(), { path: "recordings/a.webm" }).errors).toEqual([]);
   });
@@ -219,6 +243,15 @@ describe("scanMedia", () => {
     ["no end chunk", png().subarray(0, -12), /no PNG end chunk/],
     ["a damaged chunk", damaged, /damaged/],
     ["a second header", png("x", chunk("IHDR", Buffer.alloc(13))), /one PNG header/],
+    ["a wrong-sized header", Buffer.concat([signature, chunk("IHDR", Buffer.alloc(12)), chunk("IDAT", Buffer.from("x")), chunk("IEND")]), /IHDR.*length/],
+    ["an oversized pHYs chunk", png("x", chunk("pHYs", Buffer.alloc(10))), /pHYs.*length/],
+    ["a wrong-sized gAMA chunk", png("x", chunk("gAMA", Buffer.alloc(5))), /gAMA.*length/],
+    ["a wrong-sized cHRM chunk", png("x", chunk("cHRM", Buffer.alloc(31))), /cHRM.*length/],
+    ["a wrong-sized sRGB chunk", png("x", chunk("sRGB", Buffer.alloc(2))), /sRGB.*length/],
+    ["an oversized PLTE chunk", png("x", chunk("PLTE", Buffer.alloc(771))), /PLTE.*length/],
+    ["a misaligned PLTE chunk", png("x", chunk("PLTE", Buffer.alloc(4))), /PLTE.*length/],
+    ["an oversized tRNS chunk", png("x", chunk("tRNS", Buffer.alloc(257))), /tRNS.*length/],
+    ["a PNG without IDAT", Buffer.concat([signature, chunk("IHDR", Buffer.alloc(13)), chunk("IEND")]), /no PNG image data/],
   ])("rejects %s", (_name, data, message) => {
     expect(scan(data).errors).toEqual([expect.stringMatching(message)]);
   });
@@ -250,9 +283,17 @@ describe("scanMedia", () => {
   it("finds the values of credentials in the environment, but not short or ordinary ones", () => {
     const data = webm("value-of-cookie");
     const path = "recordings/a.webm";
-    const [error] = scan(data, { path, env: { SESSION_COOKIE: "value-of-cookie" } }).errors;
-    expect(error).toMatch(/^recordings\/a\.webm contains the value of a credential/);
-    expect(error).not.toMatch(/value-of-cookie|SESSION/);
+    for (const env of [
+      { SESSION_COOKIE: "value-of-cookie" },
+      { AUTHORIZATION: "value-of-cookie" },
+      { PROXY_AUTHORIZATION: "value-of-cookie" },
+      { DB_PASSWD: "value-of-cookie" },
+      { SSH_PASSPHRASE: "value-of-cookie" },
+    ]) {
+      const [error] = scan(data, { path, env }).errors;
+      expect(error).toMatch(/^recordings\/a\.webm contains the value of a credential/);
+      expect(error).not.toMatch(/value-of-cookie|SESSION|AUTH|PASS/);
+    }
     expect(scan(data, { path, env: { API_KEY: "value", GIT_AUTHOR_NAME: "value-of-cookie", OTHER: "value-of-cookie" } }).errors).toEqual([]);
   });
 
@@ -260,14 +301,15 @@ describe("scanMedia", () => {
     const { dir } = makeRun({ [PATH]: png() });
     const outside = join(tempDir(), "outside.png");
     writeFileSync(outside, png());
+    const traversal = relative(dir, outside);
     symlinkSync(outside, join(dir, "shots/after/link.png"));
     symlinkSync(dirname(outside), join(dir, "linked"));
     const errorsOf = (path: string, hash = sha256(png())) =>
       scanMedia([{ runDir: dir, path, target: "t", sha256: hash }], { env: {} }).errors;
     expect(errorsOf(PATH)).toEqual([]);
     expect(errorsOf(PATH, sha256(webm()))).toEqual([expect.stringMatching(/has changed since its run/)]);
-    for (const path of ["shots/after/link.png", "linked/outside.png", "../../../../../outside.png", "shots/after"]) {
-      expect(errorsOf(path)).toEqual([expect.stringMatching(/is not a regular file inside its run|cannot be read/)]);
+    for (const path of ["shots/after/link.png", "linked/outside.png", traversal, "shots/after"]) {
+      expect(errorsOf(path)).toEqual([expect.stringMatching(/is not a regular file inside its run/)]);
     }
     expect(errorsOf("missing.png")).toEqual(["missing.png cannot be read"]);
   });
@@ -301,6 +343,14 @@ describe("Media Receipts", () => {
     const { repoRoot, manifest } = makeRun(pngs(shotPaths("system", "after")));
     writeReceipt(repoRoot, createReceipt(manifest, selectFiles(manifest), { repository: REPOSITORY, commit: COMMIT }));
     expect(readReceipt(repoRoot, RUN)).toMatchObject({ repository: null, commit: null, published: [] });
+  });
+
+  it("rejects writing a receipt with an invalid run ID", () => {
+    const { repoRoot, manifest } = run();
+    const receipt = createReceipt(manifest, selectFiles(manifest), { repository: REPOSITORY, commit: COMMIT });
+    expect(() => writeReceipt(repoRoot, { ...receipt, runId: "../escaped" })).toThrow(/invalid/i);
+    expect(existsSync(join(repoRoot, "demo/.verify/escaped.json"))).toBe(false);
+    expect(readReceipt(repoRoot, "../escaped")).toBeNull();
   });
 
   it("must account for exactly the media files of the run", () => {
@@ -375,6 +425,25 @@ describe("Markdown", () => {
     const block = renderMediaBlock([published(["tasks", "chat", "eval"].flatMap((surface) => shotPaths(surface, "after")))]);
     expect(block.match(/<details>/g)).toHaveLength(3);
     expect(block).not.toContain("<details open>");
+  });
+
+  it("derives recording headings and paths from validated video paths instead of untrusted names", () => {
+    const crafted = {
+      ...tasks,
+      name: "evil](https://evil.example)<script>alert(1)</script>",
+    };
+    const run = published([crafted.video, ...crafted.sheets], { recordings: [crafted] });
+    const block = renderMediaBlock([run]);
+    expect(block).not.toContain("evil.example");
+    expect(block).not.toContain("<script>");
+    expect(block).toContain("#### record-tasks");
+    expect(block).toContain(`[![Keyframes of record-tasks](${raw}/recordings/record-tasks/sheet-01.png)](${page("blob")}/recordings/record-tasks.webm)`);
+    expect(block).toContain(`[all keyframe sheets](${page("tree")}/recordings/record-tasks)`);
+
+    const summary = renderSummary([{ dir: run.dir, manifest: run.manifest }]);
+    expect(summary).not.toContain("evil.example");
+    expect(summary).not.toContain("<script>");
+    expect(summary).toContain(`![Recording record-tasks](${run.dir}/recordings/record-tasks.webm)`);
   });
 
   const block = renderMediaBlock([published(shotPaths("tasks", "after"))]);

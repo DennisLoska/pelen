@@ -58,9 +58,10 @@ function isTelemetryRecording(manifest, recording) {
   if (recording.spec === TELEMETRY_SPEC) return true;
   if (recording.spec.startsWith("tests/e2e/")) return false;
   return (
+    (manifest.journeys.length === 0 && (manifest.shots?.surfaces.length ?? 0) === 0) ||
     manifest.journeys.includes(TELEMETRY_SURFACE) ||
     manifest.shots?.surfaces.includes(TELEMETRY_SURFACE) === true ||
-    /\bsystem\b/i.test(recording.spec)
+    /system/i.test(recording.spec)
   );
 }
 
@@ -87,16 +88,32 @@ export function mediaPath({ id, head }, path) {
 // ---------------------------------------------------------------------------------------------
 // Scan
 
-const CREDENTIAL_NAME = /KEY|TOKEN|SECRET|PASSWORD|AUTH(?!OR)|CREDENTIAL|COOKIE/i;
+const CREDENTIAL_NAME = /KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|AUTH(?!OR(?!IZATION))|CREDENTIAL|COOKIE/i;
 const MIN_CREDENTIAL_LENGTH = 8;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const EBML_HEADER = Buffer.from([0x1a, 0x45, 0xdf, 0xa3]);
 /** Chunks that hold pixels, or how to show them. Text, EXIF and unknown chunks can carry anything. */
 const PNG_CHUNKS = new Set(["IHDR", "PLTE", "tRNS", "pHYs", "sRGB", "gAMA", "cHRM", "IDAT", "IEND"]);
+const PNG_FIXED_LENGTHS = new Map([
+  ["IHDR", 13],
+  ["pHYs", 9],
+  ["gAMA", 4],
+  ["cHRM", 32],
+  ["sRGB", 1],
+]);
+
+function hasValidPngChunkLength(type, length) {
+  const fixed = PNG_FIXED_LENGTHS.get(type);
+  if (fixed !== undefined) return length === fixed;
+  if (type === "PLTE") return length <= 768 && length % 3 === 0;
+  if (type === "tRNS") return length <= 256;
+  return true;
+}
 
 function pngProblem(data) {
   if (!data.subarray(0, 8).equals(PNG_SIGNATURE)) return "is not a PNG file";
   let offset = 8;
+  let hasIdat = false;
   for (let index = 0; offset + 12 <= data.length; index += 1) {
     const length = data.readUInt32BE(offset);
     const end = offset + 12 + length;
@@ -105,8 +122,11 @@ function pngProblem(data) {
     if (!PNG_CHUNKS.has(type)) return "has a PNG chunk that is not on the list of safe ones";
     if ((index === 0) !== (type === "IHDR")) return "does not start with its one PNG header";
     if (crc32(data.subarray(offset + 4, end - 4)) !== data.readUInt32BE(end - 4)) return "has a damaged PNG chunk";
+    if (!hasValidPngChunkLength(type, length)) return `has an invalid ${type} PNG chunk length`;
+    if (type === "IDAT") hasIdat = true;
     if (type === "IEND") {
       if (length > 0) return "has data in its last PNG chunk";
+      if (!hasIdat) return "has no PNG image data";
       return end === data.length ? null : "has data after the end of the PNG";
     }
     offset = end;
@@ -210,6 +230,9 @@ export function readReceipt(repoRoot, runId) {
 
 /** Appears by renaming, so an interrupted publish leaves no half-written receipt. */
 export function writeReceipt(repoRoot, receipt) {
+  if (typeof receipt.runId !== "string" || !RUN_ID.test(receipt.runId)) {
+    throw new Error("the receipt has an invalid run ID");
+  }
   const path = receiptPath(repoRoot, receipt.runId);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(`${path}.tmp`, `${JSON.stringify(receipt, null, 2)}\n`);
@@ -252,16 +275,23 @@ function renderShots({ manifest, receipt }, urls) {
 
 function renderRecordings({ manifest, receipt }, urls) {
   const paths = new Set(receipt.published.map(({ path }) => path));
-  return manifest.recordings.filter(({ video }) => paths.has(video)).flatMap(({ name, video, sheets }) => [
-    `#### ${name}`,
-    "",
-    ...(sheets.length > 0 ? [`[![Keyframes of ${name}](${urls.raw(sheets[0])})](${urls.page("blob", video)})`, ""] : []),
-    [
-      `[WebM recording](${urls.page("blob", video)})`,
-      ...(sheets.length > 0 ? [`[all keyframe sheets](${urls.page("tree", `recordings/${name}`)})`] : []),
-    ].join(" · "),
-    "",
-  ]);
+  return manifest.recordings.flatMap(({ video, sheets }) => {
+    if (!paths.has(video)) return [];
+    const match = RECORDING.exec(video);
+    if (!match) return [];
+    const slug = match[1];
+    const publishedSheets = sheets.filter((sheet) => paths.has(sheet) && RECORDING.test(sheet));
+    return [
+      `#### ${slug}`,
+      "",
+      ...(publishedSheets.length > 0 ? [`[![Keyframes of ${slug}](${urls.raw(publishedSheets[0])})](${urls.page("blob", video)})`, ""] : []),
+      [
+        `[WebM recording](${urls.page("blob", video)})`,
+        ...(publishedSheets.length > 0 ? [`[all keyframe sheets](${urls.page("tree", `recordings/${slug}`)})`] : []),
+      ].join(" · "),
+      "",
+    ];
+  });
 }
 
 /** The media block of the PR description. The same runs and receipts always give the same text. */
@@ -346,7 +376,10 @@ export function renderSummary(runs) {
     const isShown = ([path, when]) => when === "after" || files.get(path) !== files.get(path.replace("/before/", "/after/"));
     return [
       ...shots.filter(isShown).map((shot) => localImage(shotLabel(shot), join(dir, shot[0]))),
-      ...manifest.recordings.map(({ name, video }) => localImage(`Recording ${name}`, join(dir, video))),
+      ...manifest.recordings.flatMap(({ video }) => {
+        const match = RECORDING.exec(video);
+        return match ? [localImage(`Recording ${match[1]}`, join(dir, video))] : [];
+      }),
     ];
   }).join("\n\n");
 }
