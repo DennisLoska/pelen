@@ -259,7 +259,9 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
       playRequest += 1;
       metadataReported = false;
       if (previousSrc !== undefined) {
-        pausePlayback();
+        if (previousSrc) {
+          pausePlayback();
+        }
         if (!src) {
           videoEl = undefined;
         }

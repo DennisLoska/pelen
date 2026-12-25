@@ -138,7 +138,10 @@ function renderBlocks(blocks: Block[], ctx: RenderContext): JSX.Element {
       case "heading": {
         const level = Math.min(6, Math.max(1, block.level + ctx.headingOffset));
         return (
-          <Dynamic component={`h${level}`} class={HEADING_CLASSES[ctx.size][block.level - 1]}>
+          <Dynamic
+            component={`h${level}`}
+            class={HEADING_CLASSES[ctx.size][Math.min(6, Math.max(1, block.level)) - 1]}
+          >
             {renderInline(parseInline(block.text), ctx)}
           </Dynamic>
         );
@@ -231,16 +234,17 @@ function renderBlocks(blocks: Block[], ctx: RenderContext): JSX.Element {
  * ```
  */
 export function Markdown(props: MarkdownProps): JSX.Element {
+  const size = (): "sm" | "base" => (props.size === "base" ? "base" : "sm");
   return (
     <div
       class={cn(
-        props.size === "base" ? "space-y-3 break-words text-base" : "space-y-2 break-words text-sm",
+        size() === "base" ? "space-y-3 break-words text-base" : "space-y-2 break-words text-sm",
         props.class,
       )}
     >
       {renderBlocks(parseBlocks(props.stripThinking ? stripThinking(props.text) : props.text), {
         headingOffset: normalizeHeadingOffset(props.headingOffset),
-        size: props.size ?? "sm",
+        size: size(),
         onImageClick: props.onImageClick,
         highlight: props.highlight,
       })}

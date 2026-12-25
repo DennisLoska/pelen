@@ -77,6 +77,8 @@ export function createLiveItem<T extends object>(current: Accessor<T>): T {
   if (owner) {
     onCleanup(() => {
       disposed = true;
+      fields.clear();
+      names = undefined;
     });
   }
 
