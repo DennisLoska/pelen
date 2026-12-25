@@ -57,6 +57,7 @@ export type {
 } from "./primitives/collapsible.js";
 export {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -65,6 +66,7 @@ export {
   DialogTrigger,
 } from "./primitives/dialog.js";
 export type {
+  DialogCloseProps,
   DialogContentProps,
   DialogDescriptionProps,
   DialogFooterProps,

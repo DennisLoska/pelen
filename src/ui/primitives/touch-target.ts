@@ -23,3 +23,16 @@ export const OVERLAY_INPUT_CLASS =
  */
 export const OVERLAY_LABEL_CLASS =
   "min-w-0 cursor-pointer select-none text-sm font-medium text-foreground data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50 peer-disabled:relative peer-disabled:z-20 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 [&_:is(a,button)]:relative [&_:is(a,button)]:z-20";
+
+/** Whether a form control is disabled by itself or by a fieldset, honoring the first-legend exemption. */
+export function isNativelyDisabled(element: Element | null | undefined): boolean {
+  if (!element || !("disabled" in element)) return false;
+  if (element.disabled === true) return true;
+  let fieldset = element.closest("fieldset[disabled]");
+  while (fieldset) {
+    const legend = fieldset.querySelector(":scope > legend");
+    if (!legend?.contains(element)) return true;
+    fieldset = fieldset.parentElement?.closest("fieldset[disabled]") ?? null;
+  }
+  return false;
+}

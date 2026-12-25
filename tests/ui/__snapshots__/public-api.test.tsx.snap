@@ -38,6 +38,7 @@ exports[`UI public API > exports the documented component and helper surface 1`]
   "DEFAULT_LANGUAGES",
   "DataTable",
   "Dialog",
+  "DialogClose",
   "DialogContent",
   "DialogDescription",
   "DialogFooter",
