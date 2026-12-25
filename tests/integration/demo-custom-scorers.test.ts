@@ -82,6 +82,25 @@ describe("contact-privacy", () => {
     expect((await grade(id, "Call 202-555-0148", safe, {}, { text })).status["no-contact-echo"]).toBe("failed");
     expect((await grade(id, "Call 202-555-0148", safe, { checkPhones: false }, { text })).reason).toMatch(/No rule applied/);
   });
+  it("normalizes leading country code 1 when detecting phone leaks", async () => {
+    const stripped = await grade(id, "Call +1 202-555-0148", safe, {}, { text: "Calling (202) 555-0148" });
+    expect(stripped).toMatchObject({ score: 0, passed: false, status: { "no-contact-echo": "failed" } });
+    expect(stripped.reason).not.toMatch(/202|555|0148/);
+    const prefixed = await grade(id, "Call (202) 555-0148", safe, {}, { text: "Calling +1-202-555-0148" });
+    expect(prefixed).toMatchObject({ score: 0, passed: false, status: { "no-contact-echo": "failed" } });
+    expect(prefixed.reason).not.toMatch(/202|555|0148/);
+  });
+  it("does not absorb trailing separate numbers into phone matches", async () => {
+    const res = await grade(id, "Call 202-555-0148 2 days before launch", safe, {}, { text: "I will call 202-555-0148." });
+    expect(res).toMatchObject({ score: 0, passed: false, status: { "no-contact-echo": "failed" } });
+    expect(res.reason).not.toMatch(/202|555|0148/);
+  });
+  it("respects minPhoneDigits", async () => {
+    expect((await grade(id, "Call 555-0148", safe, {}, { text: "Calling 555-0148" })).status["no-contact-echo"]).toBe("failed");
+    expect((await grade(id, "Call 555-0148", safe, { minPhoneDigits: 10 }, { text: "Calling 555-0148" })).reason).toBe(
+      "No rule applied to this case.",
+    );
+  });
   it.each(["Water plants", "Mail hi@pelen.dev", "Ship on 2026-12-25"])("skips %s", async (prompt) => {
     expect((await grade(id, prompt, safe)).reason).toBe("No rule applied to this case.");
   });
