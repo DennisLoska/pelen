@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
-import { createSignal } from "solid-js";
+import { createSignal, Show } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { axe } from "vitest-axe";
 import {
@@ -342,15 +342,24 @@ describe("LanguagePicker", () => {
     ));
     const compactUsBtn = screen.getByRole("button", { name: "Language: EN" });
     expect(compactUsBtn.querySelector("svg[data-flag]")).toBeNull();
-    expect(compactUsBtn.querySelector("svg")).toBeInTheDocument();
+    expect(compactUsBtn.querySelectorAll("svg")).toHaveLength(2);
+    expect(compactUsBtn.querySelector("svg circle")).toBeInTheDocument();
     compactRegional.unmount();
   });
 
-  it("clones custom JSX element flags so mode='auto' and popover open/close never steal the trigger node", async () => {
+  it("clones custom JSX and control-flow flags so mode='auto' and popover open/close never steal the trigger node", async () => {
     const user = userEvent.setup();
     const customWithJsxFlag: readonly LanguageOption[] = [
       { code: "en-US", nativeName: "English", flag: <span data-custom-flag="us">US</span> },
-      { code: "de-CH", nativeName: "Deutsch", flag: <span data-custom-flag="ch">CH</span> },
+      {
+        code: "de-CH",
+        nativeName: "Deutsch",
+        flag: (
+          <Show when={true}>
+            <span data-custom-flag="ch">CH</span>
+          </Show>
+        ),
+      },
     ];
 
     const autoRender = render(() => <LanguagePicker mode="auto" languages={customWithJsxFlag} defaultValue="en-US" />);
@@ -360,18 +369,27 @@ describe("LanguagePicker", () => {
     expect(autoButtons[1]?.querySelector('[data-custom-flag="us"]')).toBeInTheDocument();
     autoRender.unmount();
 
-    render(() => <LanguagePicker mode="popover" languages={customWithJsxFlag} defaultValue="en-US" />);
-    const trigger = screen.getByRole("button", { name: /Language: English/ });
-    expect(trigger.querySelector('[data-custom-flag="us"]')).toBeInTheDocument();
+    const autoFlowRender = render(() => (
+      <LanguagePicker mode="auto" languages={customWithJsxFlag} defaultValue="de-CH" />
+    ));
+    const autoChButtons = screen.getAllByRole("button", { name: /Language: Deutsch/ });
+    expect(autoChButtons).toHaveLength(2);
+    expect(autoChButtons[0]?.querySelector('[data-custom-flag="ch"]')).toBeInTheDocument();
+    expect(autoChButtons[1]?.querySelector('[data-custom-flag="ch"]')).toBeInTheDocument();
+    autoFlowRender.unmount();
+
+    render(() => <LanguagePicker mode="popover" languages={customWithJsxFlag} defaultValue="de-CH" />);
+    const trigger = screen.getByRole("button", { name: /Language: Deutsch/ });
+    expect(trigger.querySelector('[data-custom-flag="ch"]')).toBeInTheDocument();
 
     await user.click(trigger);
-    const enOpt = await screen.findByRole("option", { name: "English" });
-    expect(enOpt.querySelector('[data-custom-flag="us"]')).toBeInTheDocument();
-    expect(trigger.querySelector('[data-custom-flag="us"]')).toBeInTheDocument();
+    const chOpt = await screen.findByRole("option", { name: "Deutsch" });
+    expect(chOpt.querySelector('[data-custom-flag="ch"]')).toBeInTheDocument();
+    expect(trigger.querySelector('[data-custom-flag="ch"]')).toBeInTheDocument();
 
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
-    expect(trigger.querySelector('[data-custom-flag="us"]')).toBeInTheDocument();
+    expect(trigger.querySelector('[data-custom-flag="ch"]')).toBeInTheDocument();
   });
 
   it("handles empty and all-disabled lists safely without throwing or looping", async () => {

@@ -285,6 +285,9 @@ function builtInFlagKeyOf(code: string): BuiltInFlagKey | undefined {
 }
 
 function cloneFlagElement(flag: JSX.Element): JSX.Element {
+  if (typeof flag === "function") {
+    return cloneFlagElement((flag as () => JSX.Element)());
+  }
   if (typeof Node !== "undefined" && flag instanceof Node) {
     return flag.cloneNode(true) as JSX.Element;
   }
@@ -302,7 +305,7 @@ function BuiltInFlag(props: { code: BuiltInFlagKey; class?: string }): JSX.Eleme
       aria-hidden="true"
       data-flag={props.code}
       class={cn(
-        "block h-[15px] w-5 shrink-0 overflow-hidden rounded-[3px]",
+        "block h-[15px] w-[20px] shrink-0 overflow-hidden rounded-[3px]",
         props.class,
       )}
     >
