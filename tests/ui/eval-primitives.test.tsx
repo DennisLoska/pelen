@@ -487,7 +487,9 @@ describe("VideoPlayer", () => {
     expect(video.currentTime).toBeCloseTo(1 / 24, 4);
   });
 
-  it("dismisses open settings popover on video pointerdown+click without toggling playback and reveals both overlays on root focus-visible", async () => {
+  it("dismisses open settings popover on mouse and touch video taps without toggling playback, resets on drag-off/right-click, and reveals both overlays on root focus-visible", async () => {
+    const flushMacrotask = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
     const { container } = render(() => (
       <main>
         <VideoPlayer src="/clips/dismiss.mp4" title="Dismiss Test" durationSec={10} />
@@ -495,25 +497,67 @@ describe("VideoPlayer", () => {
     ));
 
     const video = container.querySelector("video") as HTMLVideoElement;
+    const settingsBtn = screen.getByRole("button", { name: /video settings/i });
     const playSpy = vi.spyOn(video, "play").mockResolvedValue(undefined);
-    vi.spyOn(video, "pause").mockImplementation(() => {});
+    const pauseSpy = vi.spyOn(video, "pause").mockImplementation(() => {});
 
-    // Open settings popover, then click video via pointerdown+click: playback must NOT start.
-    await fireEvent.click(screen.getByRole("button", { name: /video settings/i }));
+    // 1. Mouse dismiss: open popover, wait for Kobalte interact-outside listener, then click video.
+    await fireEvent.click(settingsBtn);
     expect(screen.getByRole("dialog", { name: "Video settings menu" })).toBeInTheDocument();
+    await flushMacrotask();
 
     await fireEvent.pointerDown(video, { button: 0, pointerType: "mouse" });
     await fireEvent.pointerUp(window);
     await fireEvent.click(video);
     expect(playSpy).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "Video settings menu" })).not.toBeInTheDocument();
 
-    // Subsequent normal click on video starts playback.
+    // 2. Touch dismiss: click arrives in a later macrotask after pointerUp; playback must still NOT toggle.
+    await fireEvent.click(settingsBtn);
+    expect(screen.getByRole("dialog", { name: "Video settings menu" })).toBeInTheDocument();
+    await flushMacrotask();
+
+    await fireEvent.pointerDown(video, { button: 0, pointerType: "touch" });
+    await fireEvent.pointerUp(video, { button: 0, pointerType: "touch" });
+    await flushMacrotask();
+    await fireEvent.click(video);
+    expect(playSpy).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "Video settings menu" })).not.toBeInTheDocument();
+
+    // 3. Drag-off: pointerDown on video with menu open, release off video (no click), then normal click plays.
+    await fireEvent.click(settingsBtn);
+    expect(screen.getByRole("dialog", { name: "Video settings menu" })).toBeInTheDocument();
+    await flushMacrotask();
+
+    await fireEvent.pointerDown(video, { button: 0, pointerType: "mouse" });
+    await fireEvent.pointerUp(document.body, { button: 0, pointerType: "mouse" });
+    await fireEvent.pointerDown(video, { button: 0, pointerType: "mouse" });
+    await fireEvent.pointerUp(video, { button: 0, pointerType: "mouse" });
     await fireEvent.click(video);
     expect(playSpy).toHaveBeenCalledTimes(1);
 
-    // Both top title overlay and bottom controls overlay reveal on root :focus-visible.
-    const overlays = Array.from(container.querySelectorAll(".group-focus-visible\\/player\\:opacity-100"));
+    // While playing, both top title overlay and bottom controls overlay reveal on root :focus-visible.
+    const overlays = Array.from(
+      container.querySelectorAll(".group-focus-visible\\/player\\:opacity-100"),
+    );
     expect(overlays.length).toBe(2);
+
+    // 4. Right-click: pointerDown with button 2 (+ contextmenu) does not latch skipNextVideoClick.
+    await fireEvent.click(settingsBtn);
+    expect(screen.getByRole("dialog", { name: "Video settings menu" })).toBeInTheDocument();
+    await flushMacrotask();
+
+    await fireEvent.pointerDown(video, { button: 2, pointerType: "mouse" });
+    await fireEvent.contextMenu(video);
+    if (screen.queryByRole("dialog", { name: "Video settings menu" })) {
+      await fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    }
+    expect(screen.queryByRole("dialog", { name: "Video settings menu" })).not.toBeInTheDocument();
+
+    await fireEvent.pointerDown(video, { button: 0, pointerType: "mouse" });
+    await fireEvent.pointerUp(video, { button: 0, pointerType: "mouse" });
+    await fireEvent.click(video);
+    expect(pauseSpy).toHaveBeenCalledTimes(1);
   });
 });
 

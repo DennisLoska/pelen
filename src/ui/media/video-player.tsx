@@ -7,6 +7,7 @@ import {
   on,
   onCleanup,
   Show,
+  untrack,
   type JSX,
 } from "solid-js";
 import { safeArtifactUrl } from "../../eval/index.js";
@@ -101,7 +102,6 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
   let rootEl: HTMLDivElement | undefined;
   let videoEl: HTMLVideoElement | undefined;
   let skipNextVideoClick = false;
-  let skipResetTimer: ReturnType<typeof setTimeout> | undefined;
 
   const [playing, setPlaying] = createSignal(false);
   const [currentTime, setCurrentTime] = createSignal(0);
@@ -210,21 +210,13 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
   });
 
   createEffect(() => {
-    if (!settingsOpen() || typeof window === "undefined") return;
-    const clearLater = (): void => {
-      if (skipResetTimer !== undefined) clearTimeout(skipResetTimer);
-      skipResetTimer = setTimeout(() => {
-        skipNextVideoClick = false;
-        skipResetTimer = undefined;
-      }, 0);
-    };
+    if (typeof window === "undefined") return;
     const onCapturePointerDown = (event: PointerEvent): void => {
-      if (event.button !== 0) return;
       const target = event.target as Node | null;
-      if (!videoEl || !target || (target !== videoEl && !videoEl.contains(target))) return;
-      skipNextVideoClick = true;
-      window.addEventListener("pointerup", clearLater, { once: true });
-      window.addEventListener("pointercancel", clearLater, { once: true });
+      skipNextVideoClick =
+        untrack(settingsOpen) &&
+        event.button === 0 &&
+        Boolean(videoEl && target && (target === videoEl || videoEl.contains(target)));
     };
     window.addEventListener("pointerdown", onCapturePointerDown, { capture: true });
     onCleanup(() => {
@@ -242,10 +234,6 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
   });
 
   onCleanup(() => {
-    if (skipResetTimer !== undefined) {
-      clearTimeout(skipResetTimer);
-      skipResetTimer = undefined;
-    }
     if (videoEl) {
       try {
         videoEl.pause();
