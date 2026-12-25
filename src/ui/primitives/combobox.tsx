@@ -1,5 +1,5 @@
 import { Combobox as KobalteCombobox, useComboboxContext } from "@kobalte/core/combobox";
-import { Show, splitProps, type JSX } from "solid-js";
+import { onCleanup, Show, splitProps, type JSX } from "solid-js";
 import { cn } from "../cn.js";
 import { IconCheck, IconChevronDown } from "../icons.js";
 import type { SelectOption } from "./select.js";
@@ -58,6 +58,19 @@ function ComboboxEmpty(props: { text: string }): JSX.Element {
   );
 }
 
+function ComboboxResetBridge(props: {
+  register: (reset: (() => void) | undefined) => void;
+}): JSX.Element {
+  const ctx = useComboboxContext();
+  props.register(() => {
+    ctx.resetInputValue(ctx.listState().selectionManager().selectedKeys());
+  });
+  onCleanup(() => {
+    props.register(undefined);
+  });
+  return null;
+}
+
 /**
  * Native button element for {@link KobalteCombobox.Trigger} that omits Kobalte's
  * auto-injected `aria-labelledby` (which prepends the visible label to our explicit
@@ -97,6 +110,8 @@ function ComboboxTriggerButton(
  * ```
  */
 export function Combobox(props: ComboboxProps): JSX.Element {
+  let resetInput: (() => void) | undefined;
+
   const selectedOption = (): ComboboxOption | null | undefined => {
     if (props.value === undefined) return undefined;
     return props.options.find((opt) => opt.value === props.value) ?? null;
@@ -119,6 +134,9 @@ export function Combobox(props: ComboboxProps): JSX.Element {
       onChange={(next) => {
         if (next) {
           props.onChange?.(next.value);
+          if (props.value !== undefined) {
+            resetInput?.();
+          }
         }
       }}
       open={props.open}
@@ -165,6 +183,11 @@ export function Combobox(props: ComboboxProps): JSX.Element {
         </KobalteCombobox.Item>
       )}
     >
+      <ComboboxResetBridge
+        register={(fn) => {
+          resetInput = fn;
+        }}
+      />
       <Show when={props.label}>
         <KobalteCombobox.Label
           class={cn("text-sm font-medium leading-none text-foreground", props.labelClass)}

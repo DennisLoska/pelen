@@ -458,4 +458,92 @@ describe("Combobox", () => {
     expect(fallbackTrigger).toHaveAccessibleName("Toggle options");
     unlabeled.unmount();
   });
+
+  it("resets controlled input immediately before blur when clearing input and re-selecting active option via click or Enter", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const [value, setValue] = createSignal("anthropic");
+
+    const { unmount } = render(() => (
+      <Combobox
+        label="Provider"
+        options={SAMPLE_OPTIONS}
+        value={value()}
+        onChange={(next) => {
+          onChange(next);
+          setValue(next);
+        }}
+      />
+    ));
+
+    const input = screen.getByRole("combobox", { name: "Provider" });
+    expect(input).toHaveValue("Anthropic");
+
+    await user.clear(input);
+    expect(input).toHaveValue("");
+    expect(await screen.findByRole("listbox")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("option", { name: "Anthropic" }));
+    await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("Anthropic");
+    expect(value()).toBe("anthropic");
+    expect(onChange).toHaveBeenCalledWith("anthropic");
+
+    await user.clear(input);
+    expect(input).toHaveValue("");
+    expect(await screen.findByRole("listbox")).toBeInTheDocument();
+
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("Anthropic");
+    expect(value()).toBe("anthropic");
+    unmount();
+  });
+
+  it("resets controlled input immediately before blur when typing a partial query and re-selecting active option via click or Enter", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const [value, setValue] = createSignal("anthropic");
+
+    const { unmount } = render(() => (
+      <Combobox
+        label="Provider"
+        options={SAMPLE_OPTIONS}
+        value={value()}
+        onChange={(next) => {
+          onChange(next);
+          setValue(next);
+        }}
+      />
+    ));
+
+    const input = screen.getByRole("combobox", { name: "Provider" });
+    expect(input).toHaveValue("Anthropic");
+
+    await user.clear(input);
+    await user.type(input, "an");
+    expect(input).toHaveValue("an");
+    expect(await screen.findByRole("listbox")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("option", { name: "Anthropic" }));
+    await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("Anthropic");
+    expect(value()).toBe("anthropic");
+    expect(onChange).toHaveBeenCalledWith("anthropic");
+
+    await user.clear(input);
+    await user.type(input, "an");
+    expect(input).toHaveValue("an");
+    expect(await screen.findByRole("listbox")).toBeInTheDocument();
+
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("Anthropic");
+    expect(value()).toBe("anthropic");
+    unmount();
+  });
 });
