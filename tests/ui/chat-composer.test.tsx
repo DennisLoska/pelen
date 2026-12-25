@@ -7,7 +7,7 @@ describe("ChatComposer", () => {
   it("renders the single row and submits on Enter, preserving Shift+Enter", async () => {
     const user = userEvent.setup(); const onSend = vi.fn(); const { container } = render(() => <ChatComposer onSend={onSend} />);
     const textarea = screen.getByRole("textbox"); const row = textarea.parentElement!;
-    expect(row).toHaveClass("flex", "items-end", "rounded-2xl", "border-input", "bg-card"); expect(textarea).toHaveAttribute("rows", "1"); expect(textarea).toHaveClass("min-h-[40px]", "max-h-[160px]");
+    expect(row).toHaveClass("flex", "items-end", "rounded-2xl", "border-input", "bg-card"); expect(textarea).toHaveAttribute("rows", "1"); expect(textarea).toHaveClass("min-h-9", "max-h-[160px]", "leading-5");
     await user.type(textarea, "hello{enter}"); expect(onSend).toHaveBeenCalledWith("hello"); expect(textarea).toHaveValue("");
     await user.type(textarea, "a"); await user.keyboard("{Shift>}{Enter}{/Shift}"); expect(onSend).toHaveBeenCalledTimes(1); expect(textarea).toHaveValue("a\n");
     expect(container.querySelector("textarea")).toBe(textarea);

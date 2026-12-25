@@ -12,7 +12,6 @@ import {
 } from "../icons.js";
 import { Button } from "../primitives/button.js";
 import { Checkbox } from "../primitives/checkbox.js";
-import { EmptyState } from "../primitives/empty-state.js";
 import { IconButton } from "../primitives/icon-button.js";
 import { Skeleton } from "../primitives/skeleton.js";
 
@@ -388,12 +387,23 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
           <Show
             when={props.sessions.length > 0}
             fallback={
-              <EmptyState
-                icon={<IconMessage size={20} />}
-                title="No conversations yet"
-                description="Start a new chat to see it here."
-                class="p-6"
-              />
+              <div
+                data-slot="empty-state"
+                class="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-6 py-10 text-center"
+              >
+                <div
+                  aria-hidden="true"
+                  class="flex size-9 items-center justify-center rounded-full bg-muted/60 text-muted-foreground/70"
+                >
+                  <IconMessage size={16} />
+                </div>
+                <div class="flex flex-col items-center gap-1">
+                  <p class="text-sm font-medium text-foreground/80">No conversations yet</p>
+                  <p class="max-w-[20ch] text-xs leading-relaxed text-muted-foreground/80">
+                    Start a new chat to see it here.
+                  </p>
+                </div>
+              </div>
             }
           >
             <nav aria-label="Conversations" class="min-h-0 flex-1 overflow-y-auto p-2">
