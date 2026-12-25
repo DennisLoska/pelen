@@ -156,7 +156,7 @@ const VIEWS = [
     "components/Capture.tsx",
     "components/TaskEditor.tsx",
   ]),
-  view("chat", ["views/ChatView.tsx"]),
+  view("chat", ["views/ChatView.tsx", "lib/export-chat.ts"]),
   view("insights", ["views/InsightsView.tsx"]),
   view("eval", ["views/EvalView.tsx"]),
   view("settings", ["views/SettingsView.tsx"]),
