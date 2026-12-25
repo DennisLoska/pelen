@@ -352,7 +352,7 @@ describe("ChatComposer controlled sync, autogrow and focus", () => {
     render(() => <ChatComposer onSend={vi.fn()} />);
     const row = screen.getByRole("textbox").parentElement!;
     expect(row).toHaveClass("flex", "items-end", "rounded-2xl", "border-input", "bg-card", "focus-within:ring-2", "focus-within:ring-ring");
-    expect(screen.getByRole("textbox")).toHaveClass("min-h-[40px]", "max-h-[160px]");
+    expect(screen.getByRole("textbox")).toHaveClass("min-h-9", "max-h-[160px]");
   });
 });
 

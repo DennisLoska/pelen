@@ -282,7 +282,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                 disabled={props.disabled}
                 onInput={onInput}
                 onKeyDown={onKeyDown}
-                class="min-h-[40px] max-h-[160px] flex-1 resize-none bg-transparent px-2 py-2 text-sm outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                class="min-h-9 max-h-[160px] flex-1 resize-none bg-transparent px-2 py-2 text-sm leading-5 outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
               />
               <Show when={!hasMicSlot()} fallback={micSlot()}>
                 <Show when={props.voice}>
@@ -344,7 +344,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
             <div
               role="group"
               aria-label="Voice recording"
-              class="flex min-h-[40px] flex-1 items-center gap-2.5 px-2 py-1"
+              class="flex min-h-9 flex-1 items-center gap-2.5 px-2 py-0.5"
             >
               <span class="relative flex size-2.5 shrink-0" aria-hidden="true">
                 <span class="absolute inline-flex h-full w-full rounded-full bg-destructive/60 animate-[pelen-pulse-ring_1.4s_cubic-bezier(0,0,0.2,1)_infinite]" />

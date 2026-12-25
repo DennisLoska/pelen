@@ -587,11 +587,30 @@ function Thread() {
 function Sessions() {
   const [sessions, setSessions] = createSignal(demoSessions);
   const [active, setActive] = createSignal("s1");
-  return <ChatSessionList sessions={sessions()} activeId={active()} onSelect={setActive} onNew={() => {
-    const id = crypto.randomUUID();
-    setSessions(all => [{id, title: "New chat", updatedAt: Date.now(), messageCount: 0}, ...all]);
-    setActive(id);
-  }} />;
+  return (
+    <div class="w-full max-w-xs overflow-hidden rounded-lg border border-border bg-card/40">
+      <ChatSessionList
+        sessions={sessions()}
+        activeId={active()}
+        onSelect={setActive}
+        onNew={() => {
+          const id = crypto.randomUUID();
+          setSessions(all => [{ id, title: "New chat", updatedAt: Date.now(), messageCount: 0 }, ...all]);
+          setActive(id);
+        }}
+        onDelete={(id) => {
+          setSessions(all => all.filter(s => s.id !== id));
+          if (active() === id) setActive("");
+        }}
+        onBulkDelete={(ids) => {
+          const remove = new Set(ids);
+          setSessions(all => all.filter(s => !remove.has(s.id)));
+          if (remove.has(active())) setActive("");
+        }}
+        confirmDelete
+      />
+    </div>
+  );
 }
 
 export function DemoChatPanel(props: Omit<ChatPanelProps, "chat"> & { initialMessages?: UiMessage[] }) {
