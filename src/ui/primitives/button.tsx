@@ -6,7 +6,7 @@ import { Spinner } from "./spinner.js";
 /**
  * Class recipe shared by {@link Button}, {@link IconButton}, and button-styled links.
  *
- * @param props - Optional `variant` and `size` keys (plus `class`/`className` to append); omitted keys use the defaults `"default"` and `"md"`.
+ * @param props - Optional `variant`, `size` and `touchTarget` keys (plus `class`/`className` to append); omitted `variant` and `size` use `"default"` and `"md"`, and an omitted `touchTarget` adds no touch classes.
  * @returns The class string for the requested variant and size.
  * @example
  * ```tsx
@@ -39,7 +39,18 @@ export const buttonVariants = cva(
         lg: "h-10 px-8",
         icon: "size-9",
       },
+      touchTarget: {
+        auto: "max-md:min-h-11",
+        compact: "",
+      },
     },
+    compoundVariants: [
+      {
+        size: "icon",
+        touchTarget: "auto",
+        class: "max-md:min-w-11",
+      },
+    ],
     defaultVariants: {
       variant: "default",
       size: "md",
@@ -53,6 +64,8 @@ export interface ButtonProps extends JSX.ButtonHTMLAttributes<HTMLButtonElement>
   variant?: "default" | "secondary" | "outline" | "ghost" | "destructive" | "link";
   /** Height and padding preset. @default "md" */
   size?: "sm" | "md" | "lg" | "icon";
+  /** Mobile hit area: `"auto"` is at least 44px tall (44px square for `size="icon"`) below `md`, `"compact"` keeps the desktop height. @default "auto" */
+  touchTarget?: "auto" | "compact";
   /** Shows a spinner, sets `aria-busy="true"`, and disables the button. @default false */
   loading?: boolean;
   /** Native button type; defaults to a non-submitting button. @default "button" */
@@ -85,6 +98,7 @@ export function Button(props: ButtonProps): JSX.Element {
   const [local, rest] = splitProps(merged, [
     "variant",
     "size",
+    "touchTarget",
     "loading",
     "disabled",
     "class",
@@ -93,7 +107,14 @@ export function Button(props: ButtonProps): JSX.Element {
   return (
     <button
       {...rest}
-      class={cn(buttonVariants({ variant: local.variant, size: local.size }), local.class)}
+      class={cn(
+        buttonVariants({
+          variant: local.variant,
+          size: local.size,
+          touchTarget: local.touchTarget ?? "auto",
+        }),
+        local.class,
+      )}
       disabled={local.disabled || local.loading}
       aria-busy={local.loading ? "true" : rest["aria-busy"]}
     >

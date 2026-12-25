@@ -1,8 +1,17 @@
-import { Dialog as KobalteDialog } from "@kobalte/core/dialog";
+import { Dialog as KobalteDialog, type DialogContentOptions } from "@kobalte/core/dialog";
 import { cva } from "class-variance-authority";
-import { createContext, Show, splitProps, useContext, type Accessor, type JSX } from "solid-js";
+import {
+  createContext,
+  Show,
+  splitProps,
+  useContext,
+  type Accessor,
+  type JSX,
+  type ValidComponent,
+} from "solid-js";
 import { cn } from "../cn.js";
 import { IconX } from "../icons.js";
+import { createDialogContentBehavior, DialogCloseButtonBase } from "./dialog-behavior.js";
 import { IconButton } from "./icon-button.js";
 
 const SheetModalContext = createContext<Accessor<boolean>>(() => true);
@@ -100,11 +109,31 @@ export function SheetTrigger(props: SheetTriggerProps): JSX.Element {
 }
 
 /** Props for {@link SheetContent}. */
-export interface SheetContentProps {
+export interface SheetContentProps extends JSX.HTMLAttributes<HTMLDivElement> {
+  /** Element or component to render as the sheet surface. @default "div" */
+  as?: ValidComponent;
   /** Viewport edge to anchor the drawer against. @default "right" */
   side?: "left" | "right" | "bottom";
+  /** CSS selector or element getter focused when the sheet opens. */
+  initialFocus?: string | (() => HTMLElement | null | undefined);
+  /** Allows Escape and outside pointer dismissal when `true`. @default true */
+  dismissible?: boolean;
+  /** Hides the built-in top-right close button when `true`; defaults to `!dismissible`. */
+  hideCloseButton?: boolean;
+  /** Called when focus moves into the sheet after opening. */
+  onOpenAutoFocus?: DialogContentOptions["onOpenAutoFocus"];
+  /** Called when focus moves back after the sheet closes. */
+  onCloseAutoFocus?: DialogContentOptions["onCloseAutoFocus"];
+  /** Called when Escape is pressed while the sheet is open. */
+  onEscapeKeyDown?: DialogContentOptions["onEscapeKeyDown"];
+  /** Called when a pointer interaction starts outside the sheet surface. */
+  onPointerDownOutside?: DialogContentOptions["onPointerDownOutside"];
+  /** Called when a pointer or focus interaction happens outside the sheet surface. */
+  onInteractOutside?: DialogContentOptions["onInteractOutside"];
   /** Additional classes merged onto the sheet surface. */
   class?: string;
+  /** Test identifier forwarded to the sheet surface. */
+  "data-testid"?: string;
   /** Drawer body content. */
   children: JSX.Element;
 }
@@ -131,34 +160,56 @@ export interface SheetContentProps {
  */
 export function SheetContent(props: SheetContentProps): JSX.Element {
   const isModal = useContext(SheetModalContext);
-  const [local, rest] = splitProps(props, ["side", "class", "children"]);
+  const [local, rest] = splitProps(props, [
+    "as",
+    "side",
+    "class",
+    "children",
+    "initialFocus",
+    "dismissible",
+    "hideCloseButton",
+    "onOpenAutoFocus",
+    "onCloseAutoFocus",
+    "onEscapeKeyDown",
+    "onPointerDownOutside",
+    "onInteractOutside",
+  ]);
+  const behavior = createDialogContentBehavior(local);
   return (
     <KobalteDialog.Portal>
       <Show when={isModal()}>
         <KobalteDialog.Overlay class="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs data-[expanded]:animate-[pelen-fade-in_150ms_ease-out] data-[closed]:animate-[pelen-fade-out_120ms_ease-in_forwards]" />
       </Show>
-      <KobalteDialog.Content
+      <KobalteDialog.Content<ValidComponent>
+        as={local.as ?? "div"}
         class={cn(sheetContentVariants({ side: local.side }), local.class)}
         {...rest}
+        {...behavior}
       >
         <div class="flex flex-1 flex-col overflow-y-auto">{local.children}</div>
-        <KobalteDialog.CloseButton
-          as={IconButton}
-          variant="ghost"
-          label="Close"
-          class="absolute right-3 top-3"
-        >
-          <IconX size={16} />
-        </KobalteDialog.CloseButton>
+        <Show when={!(local.hideCloseButton ?? local.dismissible === false)}>
+          <KobalteDialog.CloseButton
+            as={IconButton}
+            variant="ghost"
+            label="Close"
+            class="absolute right-3 top-3 max-md:right-2 max-md:top-2"
+          >
+            <IconX size={16} />
+          </KobalteDialog.CloseButton>
+        </Show>
       </KobalteDialog.Content>
     </KobalteDialog.Portal>
   );
 }
 
 /** Props for {@link SheetTitle}. */
-export interface SheetTitleProps {
+export interface SheetTitleProps extends JSX.HTMLAttributes<HTMLHeadingElement> {
+  /** Heading element or component to render. @default "h2" */
+  as?: ValidComponent;
   /** Additional classes merged onto the sheet heading. */
   class?: string;
+  /** Test identifier forwarded to the sheet heading. */
+  "data-testid"?: string;
   /** Accessible sheet heading text. */
   children?: JSX.Element;
 }
@@ -184,9 +235,10 @@ export interface SheetTitleProps {
  * ```
  */
 export function SheetTitle(props: SheetTitleProps): JSX.Element {
-  const [local, rest] = splitProps(props, ["class"]);
+  const [local, rest] = splitProps(props, ["as", "class"]);
   return (
-    <KobalteDialog.Title
+    <KobalteDialog.Title<ValidComponent>
+      as={local.as ?? "h2"}
       class={cn("text-base font-semibold leading-none tracking-tight", local.class)}
       {...rest}
     />
@@ -197,7 +249,7 @@ export function SheetTitle(props: SheetTitleProps): JSX.Element {
 export interface SheetCloseProps extends JSX.ButtonHTMLAttributes<HTMLButtonElement> {
   /** Additional classes merged onto the close button. */
   class?: string;
-  /** Close button content. */
+  /** Button content; defaults to an accessible `"Close"` label when empty. */
   children?: JSX.Element;
 }
 
@@ -222,6 +274,5 @@ export interface SheetCloseProps extends JSX.ButtonHTMLAttributes<HTMLButtonElem
  * ```
  */
 export function SheetClose(props: SheetCloseProps): JSX.Element {
-  const [local, rest] = splitProps(props, ["class"]);
-  return <KobalteDialog.CloseButton class={cn(local.class)} {...rest} />;
+  return <DialogCloseButtonBase {...props} />;
 }

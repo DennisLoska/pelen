@@ -32,6 +32,7 @@ export function CodeBlock(props: CodeBlockProps): JSX.Element {
         <IconButton
           label={copied() ? "Copied" : "Copy code"}
           variant="ghost"
+          touchTarget="compact"
           class="size-7"
           onClick={() => void copy(props.code, "Code copied")}
         >
