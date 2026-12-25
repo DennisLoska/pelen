@@ -158,25 +158,27 @@ export function AppShell(props: AppShellProps): JSX.Element {
     <div class={cn("flex min-h-dvh bg-background text-foreground", local.class)}>
       <aside
         aria-hidden={drawerOpen() ? "true" : undefined}
-        class="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col border-r border-border bg-card md:flex"
+        class="hidden w-60 shrink-0 flex-col border-r border-border bg-card md:flex"
       >
-        <div class="flex h-14 items-center border-b border-border px-4 font-semibold text-foreground">
-          <Show when={isDesktop()}>{local.brand}</Show>
-        </div>
-        <div class="flex-1 overflow-y-auto px-2 py-3">
+        <div class="sticky top-0 flex h-dvh max-h-full flex-col">
+          <div class="flex h-14 shrink-0 items-center border-b border-border px-4 font-semibold text-foreground">
+            <Show when={isDesktop()}>{local.brand}</Show>
+          </div>
+          <div class="min-h-0 flex-1 overflow-y-auto px-2 py-3">
+            <Show when={!drawerOpen()}>
+              <SidebarNav
+                nav={local.nav}
+                currentPath={local.currentPath}
+                link={local.link}
+                size="desktop"
+                label="Main"
+              />
+            </Show>
+          </div>
           <Show when={!drawerOpen()}>
-            <SidebarNav
-              nav={local.nav}
-              currentPath={local.currentPath}
-              link={local.link}
-              size="desktop"
-              label="Main"
-            />
+            <ShellFooter footer={local.footer} themeMode="popover" />
           </Show>
         </div>
-        <Show when={!drawerOpen()}>
-          <ShellFooter footer={local.footer} themeMode="popover" />
-        </Show>
       </aside>
 
       <Sheet open={drawerOpen()} onOpenChange={setDrawerOpen}>
