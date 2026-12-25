@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
-import { createSignal } from "solid-js";
+import { createSignal, Show } from "solid-js";
 import { axe } from "vitest-axe";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -545,5 +545,58 @@ describe("Combobox", () => {
     expect(input).toHaveValue("Anthropic");
     expect(value()).toBe("anthropic");
     unmount();
+  });
+
+  it("does not throw or leave controlled open stuck when onChange synchronously unmounts a keyed Show parent", async () => {
+    const user = userEvent.setup();
+    const saved: string[] = [];
+    const onOpenChange = vi.fn();
+    const [editing, setEditing] = createSignal<{ provider: string } | undefined>({
+      provider: "anthropic",
+    });
+    const [open, setOpen] = createSignal(false);
+    const errors: unknown[] = [];
+    const onError = (event: ErrorEvent) => {
+      errors.push(event.error ?? event.message);
+    };
+    window.addEventListener("error", onError);
+
+    const { unmount } = render(() => (
+      <Show when={editing()}>
+        {(row) => (
+          <Combobox
+            label="Provider"
+            options={SAMPLE_OPTIONS}
+            value={row().provider}
+            open={open()}
+            onOpenChange={(next) => {
+              onOpenChange(next);
+              setOpen(next);
+            }}
+            onChange={(next) => {
+              saved.push(next);
+              setEditing(undefined);
+            }}
+          />
+        )}
+      </Show>
+    ));
+
+    try {
+      await user.click(screen.getByRole("button", { name: "Show Provider options" }));
+      expect(await screen.findByRole("listbox")).toBeInTheDocument();
+      expect(open()).toBe(true);
+
+      await user.click(screen.getByRole("option", { name: "OpenAI" }));
+
+      expect(errors).toEqual([]);
+      expect(saved).toEqual(["openai"]);
+      expect(screen.queryByRole("combobox", { name: "Provider" })).not.toBeInTheDocument();
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+      expect(open()).toBe(false);
+    } finally {
+      window.removeEventListener("error", onError);
+      unmount();
+    }
   });
 });

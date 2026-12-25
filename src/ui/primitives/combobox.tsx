@@ -133,8 +133,9 @@ export function Combobox(props: ComboboxProps): JSX.Element {
       defaultValue={defaultSelectedOption()}
       onChange={(next) => {
         if (next) {
+          const controlled = props.value !== undefined;
           props.onChange?.(next.value);
-          if (props.value !== undefined) {
+          if (controlled) {
             resetInput?.();
           }
         }
