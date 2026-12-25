@@ -14,7 +14,7 @@ import { touchTargetClass } from "./touch-target.js";
 
 interface IdRegistry {
   get: (value: string) => string | undefined;
-  register: (value: string, id: string) => void;
+  register: (value: string, id: string, kobalteMap?: () => Map<string, string>) => void;
 }
 
 interface TabsIds {
@@ -29,9 +29,11 @@ function createIdRegistry(): IdRegistry {
   const [ids, setIds] = createSignal<ReadonlyMap<string, string>>(new Map());
   return {
     get: (value) => ids().get(value),
-    register: (value, id) => {
+    register: (value, id, kobalteMap) => {
       setIds((previous) => new Map(previous).set(value, id));
       onCleanup(() => {
+        const map = kobalteMap?.();
+        if (map?.get(value) === id) map.delete(value);
         setIds((previous) => {
           if (previous.get(value) !== id) return previous;
           const next = new Map(previous);
@@ -198,11 +200,12 @@ export interface TabsTriggerProps
  * ```
  */
 export function TabsTrigger(props: TabsTriggerProps): JSX.Element {
+  const context = useTabsContext();
   const ids = useTabsIds();
   const [local, rest] = splitProps(props, ["class", "id", "touchTarget"]);
   const triggerId = () => local.id ?? `${ids.prefix()}-trigger-${encodeURIComponent(props.value)}`;
   createRenderEffect(() => {
-    ids.triggers.register(props.value, triggerId());
+    ids.triggers.register(props.value, triggerId(), context.triggerIdsMap);
   });
   return (
     <KobalteTabs.Trigger
@@ -262,8 +265,15 @@ export function TabsContent(props: TabsContentProps): JSX.Element {
   const isSelected = () => context.listState().selectedKey() === props.value;
   const contentId = () => local.id ?? `${ids.prefix()}-content-${encodeURIComponent(props.value)}`;
   createRenderEffect(() => {
+    const value = props.value;
+    const id = contentId();
     if (isSelected() || props.forceMount) {
-      ids.contents.register(props.value, contentId());
+      ids.contents.register(value, id, context.contentIdsMap);
+    } else {
+      onCleanup(() => {
+        const map = context.contentIdsMap();
+        if (map.get(value) === id) map.delete(value);
+      });
     }
   });
   return (

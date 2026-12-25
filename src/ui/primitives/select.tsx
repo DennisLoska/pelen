@@ -1,5 +1,14 @@
 import { Select as KobalteSelect } from "@kobalte/core/select";
-import { createMemo, createSignal, onCleanup, Show, type JSX } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+  type JSX,
+} from "solid-js";
 import { cn } from "../cn.js";
 import { IconCheck, IconChevronDown } from "../icons.js";
 import { isNativelyDisabled, touchTargetClass } from "./touch-target.js";
@@ -109,6 +118,22 @@ function isolateFormEvents(container: HTMLDivElement): void {
   });
 }
 
+function SelectOptionsRebuildReset(props: {
+  options: () => SelectOption[];
+  onFlush: () => void;
+}): null {
+  createEffect(
+    on(
+      props.options,
+      () => {
+        props.onFlush();
+      },
+      { defer: true },
+    ),
+  );
+  return null;
+}
+
 /**
  * Accessible single-value dropdown select backed by `@kobalte/core/select`.
  *
@@ -162,12 +187,13 @@ export function Select(props: SelectProps): JSX.Element {
   const selectedOption = createMemo(() => findOption(currentValue()));
 
   const handleChange = (next: SelectOption | null): void => {
+    if (isNativelyDisabled(triggerElement)) return;
     if (!next) {
       if (!rebuilding && props.value === undefined) setInternalValue(undefined);
       return;
     }
-    if (rebuilding) return;
     const isDuplicate = next.value === currentValue();
+    if (isDuplicate && rebuilding) return;
     if (props.value === undefined) setInternalValue(next.value);
     if (isDuplicate && props.allowDuplicateSelectionEvents !== true) return;
     props.onChange?.(next.value);
@@ -180,6 +206,12 @@ export function Select(props: SelectProps): JSX.Element {
     if (props.open === undefined) setInternalOpen(next);
     props.onOpenChange?.(next);
   };
+
+  onMount(() => {
+    if (props.open === undefined && internalOpen() && isNativelyDisabled(triggerElement)) {
+      setInternalOpen(false);
+    }
+  });
 
   const accessibleName = () => props["aria-label"] ?? props.ariaLabel;
   const size = () => props.size ?? (props.variant === "pill" ? "sm" : "md");
@@ -244,6 +276,12 @@ export function Select(props: SelectProps): JSX.Element {
         </KobalteSelect.Item>
       )}
     >
+      <SelectOptionsRebuildReset
+        options={options}
+        onFlush={() => {
+          rebuilding = false;
+        }}
+      />
       <Show when={props.label}>
         <KobalteSelect.Label
           class={cn("text-sm font-medium leading-none text-foreground", props.labelClass)}

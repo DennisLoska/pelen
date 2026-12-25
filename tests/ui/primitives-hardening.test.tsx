@@ -1,8 +1,9 @@
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
-import { createSignal, type JSX } from "solid-js";
+import { Show, createSignal, type JSX } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { axe } from "vitest-axe";
+import { chooseSelectValue } from "../../src/testing/index.js";
 import {
   Button,
   buttonVariants,
@@ -281,6 +282,47 @@ describe("Tabs hardening", () => {
     expect(auto).not.toHaveClass("transition-all");
     expect(screen.getByRole("tab", { name: "B" })).not.toHaveClass("max-md:min-h-11");
   });
+
+  it("removes aria-controls from the active tab when its content unmounts", () => {
+    const [showPanel, setShowPanel] = createSignal(true);
+    render(() => (
+      <Tabs id="docs" defaultValue="a">
+        <TabsList>
+          <TabsTrigger value="a">A</TabsTrigger>
+        </TabsList>
+        <Show when={showPanel()}>
+          <TabsContent value="a">Panel A</TabsContent>
+        </Show>
+      </Tabs>
+    ));
+    const tab = screen.getByRole("tab", { name: "A" });
+    expect(tab).toHaveAttribute("aria-controls", "docs-content-a");
+
+    setShowPanel(false);
+    expect(tab).not.toHaveAttribute("aria-controls");
+  });
+
+  it("removes aria-labelledby from a forceMount panel when its trigger unmounts", () => {
+    const [showTrigger, setShowTrigger] = createSignal(true);
+    render(() => (
+      <Tabs id="docs" defaultValue="a">
+        <TabsList>
+          <Show when={showTrigger()}>
+            <TabsTrigger value="a">A</TabsTrigger>
+          </Show>
+          <TabsTrigger value="b">B</TabsTrigger>
+        </TabsList>
+        <TabsContent value="a" forceMount data-testid="panel-a">
+          Panel A
+        </TabsContent>
+      </Tabs>
+    ));
+    const panel = screen.getByTestId("panel-a");
+    expect(panel).toHaveAttribute("aria-labelledby", "docs-trigger-a");
+
+    setShowTrigger(false);
+    expect(panel).not.toHaveAttribute("aria-labelledby");
+  });
 });
 
 describe.each([
@@ -516,6 +558,94 @@ describe("Select hardening", () => {
     expect(await screen.findByRole("option", { name: "Gamma" })).toBeInTheDocument();
     expect(screen.getByRole("listbox")).toBeInTheDocument();
     expect(onChange).not.toHaveBeenCalled();
+
+    setOptions([...LETTERS.map((option) => ({ ...option })), { value: "d", label: "Delta" }]);
+    expect(await screen.findByRole("option", { name: "Delta" })).toBeInTheDocument();
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("accepts a synchronous selection in the same tick right after rebuilding options", () => {
+    const providerModels: Record<string, { value: string; label: string }[]> = {
+      anthropic: [
+        { value: "claude-sonnet", label: "Claude Sonnet" },
+        { value: "claude-opus", label: "Claude Opus" },
+      ],
+      openai: [
+        { value: "gpt-4.1", label: "GPT-4.1" },
+        { value: "gpt-4.1-mini", label: "GPT-4.1 Mini" },
+      ],
+    };
+    const [provider, setProvider] = createSignal("anthropic");
+    const [modelOptions, setModelOptions] = createSignal(providerModels.anthropic!);
+    const [model, setModel] = createSignal("claude-sonnet");
+    const onModelChange = vi.fn((next: string) => setModel(next));
+
+    render(() => (
+      <>
+        <div data-testid="provider">
+          <Select
+            aria-label="Provider"
+            value={provider()}
+            options={[
+              { value: "anthropic", label: "Anthropic" },
+              { value: "openai", label: "OpenAI" },
+            ]}
+            onChange={(next) => {
+              setProvider(next);
+              setModelOptions(providerModels[next]!);
+            }}
+          />
+        </div>
+        <div data-testid="model">
+          <Select
+            aria-label="Model"
+            value={model()}
+            options={modelOptions()}
+            onChange={onModelChange}
+          />
+        </div>
+      </>
+    ));
+
+    // Synchronously switch provider (rebuilding model options) and pick a model in the same tick.
+    chooseSelectValue(window, '[data-testid="provider"]', "openai");
+    chooseSelectValue(window, '[data-testid="model"]', "gpt-4.1-mini");
+
+    expect(onModelChange).toHaveBeenCalledTimes(1);
+    expect(onModelChange).toHaveBeenCalledWith("gpt-4.1-mini");
+    expect(model()).toBe("gpt-4.1-mini");
+  });
+
+  it("accepts synchronously re-picking the selected option in the same tick after rebuilding options", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const [options, setOptions] = createSignal(LETTERS);
+    render(() => (
+      <Select
+        label="Letter"
+        value="a"
+        options={options()}
+        onChange={onChange}
+        allowDuplicateSelectionEvents
+      />
+    ));
+    await user.click(screen.getByRole("combobox", { name: "Letter" }));
+    await screen.findByRole("listbox");
+
+    // Rebuild options (must stay open and not emit onChange), then re-pick in the same tick.
+    setOptions([...LETTERS.map((option) => ({ ...option })), { value: "c", label: "Gamma" }]);
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+
+    const alpha = screen.getByRole("option", { name: "Alpha" });
+    fireEvent.pointerDown(alpha);
+    fireEvent.pointerUp(alpha);
+    fireEvent.click(alpha);
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith("a");
+    expect(screen.queryByRole("listbox")).toBeNull();
   });
 
   it("still closes when picking a new option synchronously rebuilds options", async () => {
@@ -685,6 +815,39 @@ describe("Select hardening", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
     fireEvent.keyDown(exempt!, { key: "ArrowDown" });
     expect(await screen.findByRole("listbox")).toBeInTheDocument();
+  });
+
+  it("blocks selection when an ancestor fieldset becomes disabled while the listbox is open", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const [fieldsetDisabled, setFieldsetDisabled] = createSignal(false);
+    render(() => (
+      <fieldset disabled={fieldsetDisabled()}>
+        <Select label="Letter" defaultValue="a" options={LETTERS} onChange={onChange} />
+      </fieldset>
+    ));
+    const trigger = screen.getByRole("combobox", { name: "Letter" });
+    await user.click(trigger);
+    await screen.findByRole("listbox");
+
+    setFieldsetDisabled(true);
+    await user.click(screen.getByRole("option", { name: "Beta" }));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(trigger).toHaveAttribute("data-value", "a");
+  });
+
+  it("blocks keyboard value changes and defaultOpen inside a disabled fieldset", () => {
+    const onChange = vi.fn();
+    render(() => (
+      <fieldset disabled>
+        <Select label="Letter" defaultValue="a" defaultOpen options={LETTERS} onChange={onChange} />
+      </fieldset>
+    ));
+    expect(screen.queryByRole("listbox")).toBeNull();
+    const trigger = screen.getByRole("combobox", { name: "Letter" });
+    fireEvent.keyDown(trigger, { key: "ArrowRight" });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(trigger).toHaveAttribute("data-value", "a");
   });
 
   it("applies sizes, the pill variant, touch targets and the popup clamp", async () => {
