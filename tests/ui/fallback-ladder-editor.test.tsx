@@ -427,6 +427,36 @@ describe("FallbackLadderEditor remove and restore", () => {
     expect(rows()).toHaveLength(1);
     expect(within(rows()[0]!).getByRole("button", { name: /remove/i })).toBeDisabled();
   });
+
+  it("does not show the advisory status note when restoring a deployment route, but shows it for an unsaved non-deployment model", async () => {
+    const user = userEvent.setup();
+    const { client } = createClient();
+    renderEditor({
+      client,
+      state: {
+        revision: "rev-1",
+        deployment: [
+          { provider: "anthropic", model: "claude-sonnet-5-5" },
+          { provider: "openai", model: "gpt-6.2-sol" },
+        ],
+        saved: [{ provider: "anthropic", model: "claude-sonnet-5-5" }],
+        invalid: false,
+      },
+    });
+
+    await user.click(screen.getByRole("button", { name: "Add OpenAI" }));
+
+    const openAiRow = rowFor("openai");
+    expect(openAiRow).toHaveTextContent(/gpt-6\.2-sol/);
+    expect(
+      within(openAiRow).queryByText("Provider status is advisory for this unsaved route."),
+    ).not.toBeInTheDocument();
+
+    await editModel(user, "openai", "gpt-6-luna");
+    expect(
+      within(rowFor("openai")).getByText("Provider status is advisory for this unsaved route."),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("FallbackLadderEditor saving", () => {
@@ -1142,6 +1172,106 @@ describe("FallbackLadderEditor add step form", () => {
     const toggle = screen.getByRole("button", { name: "Add fallback step" });
     expect(toggle).toBeDisabled();
     expect(toggle).toHaveAccessibleDescription(`The ladder is at its limit of ${SERVER_LIMIT} steps.`);
+  });
+
+  it("blocks Add back to ladder at the 64-step limit when adding a removed provider would exceed the cap", async () => {
+    const user = userEvent.setup();
+    const sixtyFourOpenAi: AiModelOverride[] = Array.from({ length: SERVER_LIMIT }, (_, index) => ({
+      provider: "openai",
+      model: `gpt-model-${index}`,
+    }));
+    const { client } = createClient();
+    renderEditor({
+      client,
+      state: {
+        revision: "rev-1",
+        deployment: [
+          { provider: "anthropic", model: "claude-sonnet-5-5" },
+          { provider: "openai", model: "gpt-model-0" },
+        ],
+        saved: sixtyFourOpenAi,
+        invalid: false,
+      },
+    });
+
+    const addBack = screen.getByRole("button", { name: "Add Anthropic" });
+    expect(addBack).toBeDisabled();
+    expect(addBack).toHaveAccessibleDescription(
+      `The ladder is at its limit of ${SERVER_LIMIT} steps.`,
+    );
+    await user.click(addBack);
+    expect(rows()).toHaveLength(SERVER_LIMIT);
+  });
+
+  it("only offers unused providers at 64 steps across 64 unique providers with 65 deployment providers, then disables additions at 65/65", async () => {
+    const user = userEvent.setup();
+    const totalProviders = SERVER_LIMIT + 1;
+    const manyProviders: AiProviderStatus[] = Array.from({ length: totalProviders }, (_, index) => ({
+      id: `provider-${index + 1}`,
+      label: `Provider ${index + 1}`,
+      state: "ready",
+    }));
+    const deployment: AiModelOverride[] = manyProviders.map((provider) => ({
+      provider: provider.id,
+      model: `${provider.id}-model-a`,
+    }));
+    const saved = deployment.slice(0, SERVER_LIMIT);
+    const unusedProvider = manyProviders[SERVER_LIMIT]!;
+    const unusedLabel = `Provider ${totalProviders}`;
+    const { client } = createClient({
+      models: vi.fn(async (provider: string) => ({
+        provider,
+        models: [
+          modelOption(provider, `${provider}-model-a`, "live"),
+          modelOption(provider, `${provider}-model-b`, "live"),
+        ],
+        issues: [],
+        checkedAt: CHECKED_AT,
+      })),
+    });
+
+    renderEditor({
+      client,
+      providers: manyProviders,
+      state: {
+        revision: "rev-1",
+        deployment,
+        saved,
+        invalid: false,
+      },
+    });
+
+    expect(rows()).toHaveLength(SERVER_LIMIT);
+    const toggle = screen.getByRole("button", { name: "Add fallback step" });
+    expect(toggle).toBeEnabled();
+    const addBack = screen.getByRole("button", { name: `Add ${unusedLabel}` });
+    expect(addBack).toBeEnabled();
+
+    await user.click(toggle);
+    const providerSelect = screen.getByRole("combobox", { name: "Provider" });
+    await user.click(providerSelect);
+    const listbox = await screen.findByRole("listbox");
+    const providerOptions = within(listbox).getAllByRole("option");
+    expect(providerOptions).toHaveLength(1);
+    expect(providerOptions[0]).toHaveTextContent(unusedLabel);
+    expect(within(listbox).queryByRole("option", { name: "Provider 1" })).not.toBeInTheDocument();
+
+    await user.click(providerOptions[0]!);
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent(
+        `${unusedProvider.id}-model-a`,
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: "Add step" }));
+
+    expect(rows()).toHaveLength(totalProviders);
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAccessibleDescription(
+      `The ladder is at its limit of ${totalProviders} steps.`,
+    );
+    expect(
+      screen.queryByRole("button", { name: `Add ${unusedLabel}` }),
+    ).not.toBeInTheDocument();
   });
 
   it("hides Add fallback step in read-only mode", () => {

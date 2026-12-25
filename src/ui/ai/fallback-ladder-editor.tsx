@@ -202,8 +202,17 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
     const active = providerCounts();
     return deploymentProviders().filter((route) => !active.has(route.provider));
   });
-  const stepLimit = () => Math.max(MAX_LADDER_ROUTES, deploymentProviders().length);
-  const atLimit = () => draft().length >= stepLimit();
+  const canAddForProvider = (provider: string): boolean => {
+    const uniqueAfter = providerCounts().size + (providerCounts().has(provider) ? 0 : 1);
+    return draft().length + 1 <= Math.max(MAX_LADDER_ROUTES, uniqueAfter);
+  };
+  const addableProviders = createMemo(() =>
+    deploymentProviders().filter((route) => canAddForProvider(route.provider)),
+  );
+  const stepLimit = () => Math.max(MAX_LADDER_ROUTES, providerCounts().size);
+  const atLimit = () => deploymentProviders().length > 0 && addableProviders().length === 0;
+  const showLimitNote = () =>
+    atLimit() || removed().some((route) => !canAddForProvider(route.provider));
 
   const resetDraft = (state: AiLadderState) => batch(() => {
     setBase(state);
@@ -212,7 +221,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
   });
 
   createEffect(() => {
-    if (atLimit() && adding()) setAdding(false);
+    if ((atLimit() || deploymentProviders().length === 0) && adding()) setAdding(false);
   });
 
   createEffect(on(() => props.state, (state) => {
@@ -423,7 +432,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
               );
               const statusNote = () => {
                 if (!status()) return undefined;
-                const baseline = props.state.saved !== null ? savedModels() : deploymentModels();
+                const baseline = savedModels().size > 0 ? savedModels() : deploymentModels();
                 if (!baseline.has(model())) {
                   return "Provider status is advisory for this unsaved route.";
                 }
@@ -614,7 +623,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
             >
               Add fallback step
             </Button>
-            <Show when={atLimit()}>
+            <Show when={showLimitNote()}>
               <span id={limitNoteId} class="text-xs text-muted-foreground">
                 The ladder is at its limit of {stepLimit()} steps.
               </span>
@@ -623,7 +632,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
           <Show when={adding()}>
             <AddLadderStep
               id={addFormId}
-              providers={deploymentProviders().map((route) => route.provider)}
+              providers={addableProviders().map((route) => route.provider)}
               providerName={providerName}
               deployment={props.state.deployment}
               draft={draft()}
@@ -632,6 +641,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
               loadModels={loadModels}
               saving={saving()}
               onAdd={(route) => {
+                if (!canAddForProvider(route.provider)) return;
                 const next = [...draft(), { id: makeStepId(), provider: route.provider, model: route.model }];
                 edit(next);
                 setAnnouncement(
@@ -653,11 +663,19 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                 {(route) => {
                   const noteId = createUniqueId();
                   const blocked = () => addBackRoute(route) === undefined;
+                  const limitBlocked = () => !canAddForProvider(route.provider);
+                  const describedBy = () => {
+                    const ids: string[] = [];
+                    if (blocked()) ids.push(noteId);
+                    if (limitBlocked()) ids.push(limitNoteId);
+                    return ids.length > 0 ? ids.join(" ") : undefined;
+                  };
                   return (
                     <>
-                      <Button variant="outline" size="sm" disabled={saving() || blocked()}
-                        aria-describedby={blocked() ? noteId : undefined}
+                      <Button variant="outline" size="sm" disabled={saving() || blocked() || limitBlocked()}
+                        aria-describedby={describedBy()}
                         onClick={() => {
+                          if (!canAddForProvider(route.provider)) return;
                           const next = addBackRoute(route);
                           if (next) edit([...draft(), { id: makeStepId(), provider: next.provider, model: next.model }]);
                         }}>Add {providerName(route.provider)}</Button>
