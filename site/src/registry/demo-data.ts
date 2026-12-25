@@ -362,11 +362,11 @@ export const demoMediaItems: MediaCardItem[] = [
     kind: "video",
     url: "/media/demo-clip.mp4",
     posterUrl: "/media/demo-poster.webp",
-    title: "Watercolor Harp & Raven",
-    subtitle: "Animated editorial b-roll",
-    caption: "4-second watercolor sequence with ambient soundtrack",
-    durationSec: 4,
-    downloadName: "watercolor-harp.mp4",
+    title: "Autumn Forest · Watercolor",
+    subtitle: "Drifting leaves b-roll",
+    caption: "5-second watercolor forest path with drifting autumn leaves",
+    durationSec: 5,
+    downloadName: "autumn-forest.mp4",
     meta: ["MP4", "24 fps"],
     sections: [
       {
@@ -376,7 +376,7 @@ export const demoMediaItems: MediaCardItem[] = [
         entries: {
           Codec: "H.264",
           FrameRate: "24 fps",
-          Duration: "0:04",
+          Duration: "0:05",
           Audio: "AAC 96 kbps",
         },
       },

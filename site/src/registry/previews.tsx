@@ -1154,8 +1154,8 @@ function VideoPlayerPreview() {
         src="/media/demo-clip.mp4"
         poster="/media/demo-poster.webp"
         fps={24}
-        durationSec={4}
-        downloadName="watercolor-harp.mp4"
+        durationSec={5}
+        downloadName="autumn-forest.mp4"
         muted
       />
       <AudioPlayer
