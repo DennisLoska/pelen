@@ -4,6 +4,7 @@ import {
   EVAL_PROTOCOL_VERSION,
 } from "./protocol.js";
 import { evalEndpoints } from "./endpoints.js";
+import type { EvalCustomScorerDescriptor } from "./custom-scorers.js";
 import type {
   EvalBaselineComparison,
   EvalCase,
@@ -476,6 +477,11 @@ export function createEvalClient(options: CreateEvalClientOptions = {}): EvalCli
       requestJson<EvalScorerPreviewResult>("/scorers/preview", {
         method: "POST",
         body: request,
+        signal,
+      }),
+    listCustomScorers: (signal) =>
+      requestJson<EvalCustomScorerDescriptor[]>("/custom-scorers", {
+        method: "GET",
         signal,
       }),
     listTargets: (signal) =>

@@ -1,3 +1,4 @@
+import type { EvalScorerCheck } from "./custom-scorers.js";
 import type {
   EvalArtifact,
   EvalCaseResult,
@@ -326,6 +327,34 @@ function isEvalScorerPanelVote(value: unknown): value is EvalScorerPanelVote {
   return true;
 }
 
+const SCORER_CHECK_STATUSES: ReadonlySet<EvalScorerCheck["status"]> = new Set([
+  "passed",
+  "partial",
+  "failed",
+  "skipped",
+]);
+
+function isEvalScorerCheck(value: unknown): value is EvalScorerCheck {
+  if (
+    !isRecord(value) ||
+    !isNonEmptyString(value.rule) ||
+    typeof value.label !== "string" ||
+    typeof value.status !== "string" ||
+    !SCORER_CHECK_STATUSES.has(value.status as EvalScorerCheck["status"]) ||
+    !isNonNegativeNumber(value.weight) ||
+    typeof value.required !== "boolean"
+  ) {
+    return false;
+  }
+  if (value.score !== undefined && !isFiniteNumber(value.score)) {
+    return false;
+  }
+  if (value.reason !== undefined && typeof value.reason !== "string") {
+    return false;
+  }
+  return true;
+}
+
 function isEvalScorerResult(value: unknown): value is EvalScorerResult {
   if (
     !isRecord(value) ||
@@ -350,6 +379,12 @@ function isEvalScorerResult(value: unknown): value is EvalScorerResult {
     return false;
   }
   if (value.panelAgreement !== undefined && !isNonNegativeNumber(value.panelAgreement)) {
+    return false;
+  }
+  if (
+    value.checks !== undefined &&
+    (!Array.isArray(value.checks) || !value.checks.every(isEvalScorerCheck))
+  ) {
     return false;
   }
   if (value.details !== undefined && !isRecord(value.details)) {
