@@ -137,7 +137,7 @@ Vendors change lifecycles over time. pelen's own docs are kept on current IDs by
 
 ## Fallback ladders and cooldowns
 
-`.fallback(...)` sets the ladder order. When a provider returns a rate limit or quota error, the router records a cooldown and moves to the next route. Cooldowns live in a `CooldownStore`:
+`.fallback(...)` sets the ladder order from provider IDs (each using its `defaultModel`) or explicit `{ provider, model }` routes. When a provider returns a rate limit or quota error, the router records a cooldown and moves to the next route. Cooldowns live in a `CooldownStore`:
 
 - `memoryCooldownStore()`: in-process, for serverless functions and tests.
 - `fileCooldownStore({ path?, lockTimeoutMs? })` (from `@pelen/kit/ai/fs`, Node/Bun/Deno): an atomic, lock-guarded JSON file under `$XDG_CACHE_HOME/pelen/cooldowns.json` (or `~/.cache/pelen/cooldowns.json`).
@@ -186,6 +186,33 @@ if (router.modelSettings?.allows(candidate)) {
   console.log(inventory.models.map((model) => model.id), inventory.issues);
 }
 ```
+
+### Repeating a provider
+
+A ladder may name the same provider more than once with different models, as long as each `(provider, model)` pair appears once. This supports aggregate providers that expose multiple model families under one provider ID as well as same-vendor downgrades (for example, a flagship model early on the ladder and a faster model later):
+
+```ts
+import { anthropic, openai, opencodeGo, pelen, type Route } from "@pelen/kit/ai";
+
+const perModelQuota = ({ provider, model }: Route) => `${provider}/${model}`;
+
+const router = pelen()
+  .use(opencodeGo({ defaultModel: "glm-5.4", quotaScope: perModelQuota }))
+  .use(anthropic({ defaultModel: "claude-sonnet-5-5" }))
+  .use(openai({ defaultModel: "gpt-6.2-sol", quotaScope: perModelQuota }))
+  .fallback(
+    "opencode-go",
+    { provider: "opencode-go", model: "deepseek-v4.1-flash" },
+    "anthropic",
+    "openai",
+    { provider: "openai", model: "gpt-6-luna" },
+  )
+  .build();
+```
+
+- **Cooldowns:** By default, the cooldown key is the provider ID, so rate-limiting one step skips that provider's later steps. Pass `quotaScope` on a provider (for example `({ provider, model }) => `${provider}/${model}``) to isolate cooldowns per model when each model has its own quota bucket.
+- **Attempts:** Long ladders still obey `policy.maxAttempts` (default `8`) and per-provider `timeoutMs`; raise `maxAttempts` or keep timeouts tight if a request may traverse many steps.
+- **Pins:** Pinning a route with `fallback: true` replaces a provider's step when that provider appears once on the ladder, or removes only the exact pinned `(provider, model)` pair when that provider repeats so its sibling steps stay in ladder order.
 
 To test a ladder without network calls or real waiting, use Scripted Providers and the Test Clock from the [Testing kit](/testing).
 

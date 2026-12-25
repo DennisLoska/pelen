@@ -28,17 +28,17 @@ npm install @pelen/kit
 
 Header: `x-pelen-chat: 1` (`CHAT_PROTOCOL_HEADER`, `CHAT_PROTOCOL_VERSION`). All 11 Chat Event `type` variants:
 
-1. `session` — `{ type: "session", sessionId, messageId }`
-2. `status` — `{ type: "status", phase, label? }`
-3. `delta` — `{ type: "delta", text }`
-4. `reasoning` — `{ type: "reasoning", text }`
-5. `tool_call` — `{ type: "tool_call", id, name, args, activityLabel? }`
-6. `tool_result` — `{ type: "tool_result", id, ok, summary?, result? }`
-7. `media` — `{ type: "media", media: MediaPart }` (`image` | `video` | `audio`, validated `url`, optional metadata)
-8. `custom` — `{ type: "custom", part: CustomPart }`
-9. `done` — `{ type: "done", finishReason, route?, usage? }` (`ChatUsage`/`isChatUsage`: `cachedInputTokens`, `estimatedCostUsd`, `costIncomplete`; `reduceChat` -> `ChatState.sessionUsage`, opt-in `showUsage`)
-10. `aborted` — `{ type: "aborted" }`
-11. `error` — `{ type: "error", code, message, retryable }`
+1. `session`: `{ type: "session", sessionId, messageId }`
+2. `status`: `{ type: "status", phase, label? }`
+3. `delta`: `{ type: "delta", text }`
+4. `reasoning`: `{ type: "reasoning", text }`
+5. `tool_call`: `{ type: "tool_call", id, name, args, activityLabel? }`
+6. `tool_result`: `{ type: "tool_result", id, ok, summary?, result? }`
+7. `media`: `{ type: "media", media: MediaPart }` (`image` | `video` | `audio`, validated `url`, optional metadata)
+8. `custom`: `{ type: "custom", part: CustomPart }`
+9. `done`: `{ type: "done", finishReason, route?, usage? }` (`ChatUsage`/`isChatUsage`: `cachedInputTokens`, `estimatedCostUsd`, `costIncomplete`; `reduceChat` -> `ChatState.sessionUsage`, opt-in `showUsage`)
+10. `aborted`: `{ type: "aborted" }`
+11. `error`: `{ type: "error", code, message, retryable }`
 
 `CustomPart` (`{ type: "custom", id, kind, data }`): `id` 1–200 ASCII, `kind` ≤ 128 dot-separated (`demo.job`), ≤ 64 KiB JSON, ≤ 16 depth, ≤ 4,096 values, no cycles/non-finite/`__proto__`. Max 64 IDs/message; same-ID+kind updates in place.
 
@@ -98,12 +98,12 @@ Mount `server.fetch` at `/api` (Base Path decodes segments, rejects encoded sepa
 
 - **Stores:** `ChatAttachmentStore` (`put`/`stat`/`read`/`delete`) keeps bytes out of sessions/SSE/tRPC: `memoryAttachmentStore` (64 MiB/256, `ChatAttachmentCapacityError`) & `fileAttachmentStore({ directory })` (`@pelen/kit/chat/fs`, `PELENAT1`).
 - **Security & Hydration:** Origin Guard (`POST`/`DELETE`), `authorize`, principal scoping (404), `ALLOWED_ATTACHMENT_MIME_TYPES`, `X-Pelen-Filename`, magic bytes (no SVG/HTML). Downloads: `attachment`, `nosniff`, `private, no-store`, `CSP: default-src 'none'; sandbox`, `CORP: same-origin`, `Range` (`206`/`416`). Hydrates `att_<32 hex>` within `ChatAttachmentLimits` (10 MiB/file, 4/msg, 20 MiB/msg, 32 MiB/16) into `ContentPart`s (OpenAI: images+`audio/wav`/`mpeg`; Anthropic: images+PDF; Gemini: images/audio/video/files; unsupported -> `bad_request`). Helpers: `uploadChatAttachment`, `deleteChatAttachment`, `ChatAttachmentUploadError`, `DEFAULT_ATTACHMENT_ACCEPT`, `chatEndpoints(apiBase?).attachments`.
-- **Live models & Disabled Models:** `createAiSettingsModelsHandler` at `aiSettingsModelsEndpoint(aiSettings)` serves `GET ?provider=<id>`, `POST { provider }`, `PUT { provider, model, enabled }`. Pass `AiDisabledModelStore` (`memoryDisabledModelStore()` in dev) for `snapshot.modelSettings`. Disabled Models gate selection only; `allow` remains the security boundary.
+- **Ladders & Live models:** Route Ladders allow repeated providers with unique `(provider, model)` pairs (64-step write cap, or unique provider count if larger). `snapshot.ladder` holds unique providers; `snapshot.ladderRoutes` (`AiLadderRouteStatus[]`) holds per-step status. `createAiSettingsModelsHandler` (`aiSettingsModelsEndpoint`) serves `GET ?provider`, `POST { provider }`, `PUT { provider, model, enabled }`; pass `AiDisabledModelStore` (`memoryDisabledModelStore()`) for `snapshot.modelSettings` (selection gate only; keep `allow`).
 - **Usage:** `createChatEngine`/`runToolLoop` attach `UsageAttribution` (`scope: "chat"`, `sessionId`). `createUsageService({ router, resolveQuery?, includeBudget? })` serves `UsageSnapshot` (`UsageServiceError`; `includeBudget` defaults `false` with `resolveQuery`) via `usageFeature()` (`GET {basePath}/ai/usage`, `no-store`, `405` + `Allow: GET`) or `createUsageHandler`. Client: `usageEndpoints`, `createUsageClient`, `isUsageSnapshot`.
 
 ### Direct Handlers & Custom Parts
 
-Enforce CSRF on direct handlers (`createChatAttachmentsHandler` includes Origin Guard); omitting `authorize` runs open, `null`/`undefined` returns 401, AI Settings returns 499 (`no-store`) on disconnect. Share one `ChatEngine` across Fetch/tRPC. Return `toolCustomResult(data, parts, summary?)` or call `emitCustomPart` in `ChatTool.execute`/`onTurnStart`. Persist `StoredChatMessage.displayParts`.
+Enforce CSRF on direct handlers (`createChatAttachmentsHandler` includes Origin Guard). No `authorize` runs open; `null`/`undefined` -> 401; AI Settings -> 499 (`no-store`) on disconnect. Share one `ChatEngine` across Fetch/tRPC. Return `toolCustomResult` or call `emitCustomPart` in tools/`onTurnStart`; persist `StoredChatMessage.displayParts`.
 
 ```ts
 import { openai, pelen } from "@pelen/kit/ai";
@@ -140,8 +140,8 @@ export const handleUsage = createUsageHandler({ service: usage, authorize: auth 
 ### Optional tRPC v11 (`@pelen/kit/rpc` & `@pelen/kit/rpc/server`)
 
 - Server: `createPelenRouter`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter` (`get`, `setOverride`, `resetOverride`, `ladder.*`, `models.*`), `createUsageTrpcRouter` (`get`), `createSystemTrpcRouter`, `createPelenFetchHandler`, `createHonoTrpcRoute`, `zodChatTool`.
-- Client: `createPelenClient`, `trpcChatTransport`, `trpcAiSettingsClient`, `trpcUsageClient`, `trpcSystemTelemetryClient`, `zodStructuredSchema`, Zod v4 schemas (`ChatRequestSchema`, `ChatEventSchema`, `ChatUsageSchema`, `MediaPartSchema`, `CustomPartSchema`, `UiMessagePartSchema`, `AiSettingsSnapshotSchema`, `AiModelSettingsSchema`, `AiLadderStateSchema`, `AiLadderWriteSchema`, `UsageSnapshotSchema`, `SystemSnapshotSchema`).
-- Ladder & models (`@pelen/kit/chat`): `AiLadderState`, `AiLadderWrite`, `AiProviderModels`, `AiLadderClient`, `aiSettingsLadderEndpoints`, `aiSettingsModelsEndpoint`.
+- Client: `createPelenClient`, `trpcChatTransport`, `trpcAiSettingsClient`, `trpcUsageClient`, `trpcSystemTelemetryClient`, `zodStructuredSchema`, Zod schemas (`ChatRequestSchema`, `ChatEventSchema`, `ChatUsageSchema`, `MediaPartSchema`, `CustomPartSchema`, `UiMessagePartSchema`, `AiSettingsSnapshotSchema`, `AiModelSettingsSchema`, `AiLadderRouteStatusSchema`, `AiLadderStateSchema`, `AiLadderWriteSchema`, `UsageSnapshotSchema`, `SystemSnapshotSchema`).
+- Ladder & models (`@pelen/kit/chat`): `AiLadderRouteStatus`, `AiLadderState`, `AiLadderWrite`, `AiProviderModels`, `AiLadderClient`, `aiSettingsLadderEndpoints`, `aiSettingsModelsEndpoint`.
 
 ## Composition rules
 
@@ -153,5 +153,5 @@ export const handleUsage = createUsageHandler({ service: usage, authorize: auth 
 
 ## Anti-patterns
 
-- Trusting `x-user-id` or importing `@pelen/kit/chat/server`, `@pelen/kit/chat/fs`, or `@pelen/kit/rpc/server` in browser/edge bundles.
-- Sharing `memorySessionStore()` without `principal` with per-request `authorize` objects; leaking errors in `mapError`/`summarize`; skipping `safeMediaUrl` or `AbortSignal`.
+- Trusting `x-user-id` or importing server/fs Entry Points in browser or edge bundles.
+- Sharing `memorySessionStore()` without `principal`; leaking errors in `mapError`/`summarize`; skipping `safeMediaUrl` or `AbortSignal`.

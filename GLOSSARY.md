@@ -486,7 +486,7 @@ _Considered_: Agent loop.
 
 ### AI Settings Snapshot
 
-A serializable server-to-client snapshot (`AiSettingsSnapshot`) describing the effective provider/model route, active Model Override, fallback Ladder, optional editable Route Ladder state (`ladderSettings`), optional model discovery and Disabled Model state (`modelSettings`), provider availability/cooldown states, available model catalog, and Quick Picks. Optional `effectiveStatus` describes the effective route’s own quota scope (or the pinned route when it is unavailable and `effective` is null), rather than the provider’s default model.
+A serializable server-to-client snapshot (`AiSettingsSnapshot`) describing the effective provider/model route, active Model Override, fallback Ladder (unique provider IDs in first-appearance order), optional per-step availability on the active Route Ladder (`ladderRoutes`: `AiLadderRouteStatus[]`), optional editable Route Ladder state (`ladderSettings`), optional model discovery and Disabled Model state (`modelSettings`), provider availability/cooldown states, available model catalog, and Quick Picks. Optional `effectiveStatus` describes the effective route's own quota scope (or the pinned route when it is unavailable and `effective` is null), rather than the provider's default model.
 
 _Considered_: AI config payload, router status snapshot.
 
@@ -504,7 +504,7 @@ _Considered_: AI config client, settings adapter.
 
 ### Fallback Ladder Editor
 
-A SolidJS settings component (`<FallbackLadderEditor>`) in `@pelen/kit/ui` for reordering providers on a Route Ladder, selecting an Eligible Model per provider from live or catalog discovery, and saving or resetting a Ladder Override.
+A SolidJS settings component (`<FallbackLadderEditor>`) in `@pelen/kit/ui` for adding, reordering, and removing steps on a Route Ladder (including repeated providers with distinct models), selecting an Eligible Model per step from live or catalog discovery, displaying per-step availability when `ladderRoutes` is passed as `routes`, and saving or resetting a Ladder Override.
 
 _Considered_: Cascade editor, fallback settings.
 
