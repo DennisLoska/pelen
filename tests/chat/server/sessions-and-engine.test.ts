@@ -432,7 +432,7 @@ describe("createChatSessionsHandler", () => {
 
     const postItem = await handler(new Request("http://local/api/sessions/enc%20id", { method: "POST" }));
     expect(postItem.status).toBe(405);
-    expect(postItem.headers.get("allow")).toBe("GET, DELETE");
+    expect(postItem.headers.get("allow")).toBe("GET, PATCH, DELETE");
 
     expect((await handler(new Request("http://local/other"))).status).toBe(404);
     expect((await handler(new Request("http://local/api/sessions/a/b"))).status).toBe(404);

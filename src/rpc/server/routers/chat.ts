@@ -1,5 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import { normalizeChatSessionTitle } from "../../../chat/index.js";
 import { ChatEngineError, type ChatEngine } from "../../../chat/server/index.js";
 import { ChatRequestSchema } from "../../schemas.js";
 import {
@@ -28,6 +29,12 @@ const SessionIdInputSchema = z.object({
   id: z.string().min(1).max(200),
 });
 
+const RenameSessionInputSchema = SessionIdInputSchema.extend({
+  title: z
+    .string()
+    .refine((value) => normalizeChatSessionTitle(value) !== null, "Title must be 1-200 characters"),
+});
+
 function mapChatEngineError(err: ChatEngineError): TRPCError {
   if (err.code === "superseded") {
     return new TRPCError({ code: "PRECONDITION_FAILED", message: err.safeError.message });
@@ -39,6 +46,8 @@ function mapChatEngineError(err: ChatEngineError): TRPCError {
       return new TRPCError({ code: "NOT_FOUND", message: err.safeError.message });
     case 409:
       return new TRPCError({ code: "CONFLICT", message: err.safeError.message });
+    case 501:
+      return new TRPCError({ code: "NOT_IMPLEMENTED", message: err.safeError.message });
     default:
       return new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Internal server error." });
   }
@@ -48,8 +57,8 @@ function mapChatEngineError(err: ChatEngineError): TRPCError {
  * Creates a Chat RPC Router backed by a Chat Engine.
  *
  * Procedures: `send` (streaming mutation yielding Chat Events, read over `httpBatchStreamLink`),
- * `listSessions`, `getSession({ id })` and `deleteSession({ id })`, which resolves to
- * `{ deleted }`.
+ * `listSessions`, `getSession({ id })`, `deleteSession({ id })` (which resolves to `{ deleted }`),
+ * and `renameSession({ id, title })` (which resolves to `{ renamed }`).
  *
  * Binary attachment uploads, retrieval and deletion stay on the authenticated Fetch attachment
  * routes (`createChatAttachmentsHandler` from `@pelen/kit/chat/server`, or `chatFeature` in
@@ -61,11 +70,11 @@ function mapChatEngineError(err: ChatEngineError): TRPCError {
  * @param opts - Chat Engine and optional shared root instance.
  * @returns The Chat RPC Router, to mount as `chat` in {@link createPelenRouter}.
  * @remarks Server-only. Requires the Optional Peers `@trpc/server` and `zod`. Input is validated
- * with {@link ChatRequestSchema}. A {@link ChatEngineError} thrown by `send` fails the procedure
- * with a tRPC error: `superseded` becomes `PRECONDITION_FAILED`, statuses 400, 404 and 409
- * become `BAD_REQUEST`, `NOT_FOUND` and `CONFLICT`, anything else `INTERNAL_SERVER_ERROR`. The
- * engine receives the request context, or `undefined` when the RPC Fetch Handler has no
- * `createContext`.
+ * with {@link ChatRequestSchema}. A {@link ChatEngineError} thrown by `send` or `renameSession`
+ * fails the procedure with a tRPC error: `superseded` becomes `PRECONDITION_FAILED`, statuses 400,
+ * 404, 409 and 501 become `BAD_REQUEST`, `NOT_FOUND`, `CONFLICT` and `NOT_IMPLEMENTED`, anything
+ * else `INTERNAL_SERVER_ERROR`. The engine receives the request context, or `undefined` when the
+ * RPC Fetch Handler has no `createContext`.
  * @example
  * ```ts
  * import { anthropic, pelen } from "@pelen/kit/ai";
@@ -142,6 +151,22 @@ export function createChatTrpcRouter<Ctx extends object | undefined = undefined>
     deleteSession: t.procedure.input(SessionIdInputSchema).mutation(async ({ ctx, input }) => {
       const deleted = await opts.engine.deleteSession(resolveServiceContext<Ctx>(ctx), input.id);
       return { deleted };
+    }),
+
+    renameSession: t.procedure.input(RenameSessionInputSchema).mutation(async ({ ctx, input }) => {
+      try {
+        const renamed = await opts.engine.renameSession(
+          resolveServiceContext<Ctx>(ctx),
+          input.id,
+          input.title,
+        );
+        return { renamed };
+      } catch (err) {
+        if (err instanceof ChatEngineError) {
+          throw mapChatEngineError(err);
+        }
+        throw err;
+      }
     }),
   });
 }

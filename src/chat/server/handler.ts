@@ -18,6 +18,7 @@ import {
   type PreparedChatTurn,
 } from "./chat-engine.js";
 import { SAFE_CHAT_ERROR_MESSAGES, type SafeChatError } from "./error-map.js";
+import { readBody, TOO_LARGE } from "./read-body.js";
 import type { RouterStreamAdapter } from "./router-adapter.js";
 import { createSSEResponse } from "./sse-response.js";
 import type { ChatSessionStore, OnChatTurnStart } from "./types.js";
@@ -196,49 +197,6 @@ function jsonError(status: number, error: SafeChatError, headers: HeadersInit = 
 
 function badRequest(status: number, message: string, headers?: HeadersInit): Response {
   return jsonError(status, { code: "bad_request", message, retryable: false }, headers);
-}
-
-const TOO_LARGE = Symbol("too-large");
-
-async function readBody(req: Request, maxBytes: number): Promise<string | typeof TOO_LARGE> {
-  const declared = req.headers.get("content-length");
-  if (declared !== null && /^\d+$/.test(declared.trim()) && Number(declared) > maxBytes) {
-    await req.body?.cancel().catch(() => {});
-    return TOO_LARGE;
-  }
-  if (req.body === null) {
-    return "";
-  }
-  const reader = req.body.getReader();
-  const decoder = new TextDecoder();
-  let total = 0;
-  let text = "";
-  let complete = false;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) {
-        complete = true;
-        break;
-      }
-      total += value.byteLength;
-      if (total > maxBytes) {
-        return TOO_LARGE;
-      }
-      text += decoder.decode(value, { stream: true });
-    }
-  } finally {
-    // Always release the body: cancel unfinished reads (oversize or read error), then drop the lock.
-    if (!complete) {
-      await reader.cancel().catch(() => {});
-    }
-    try {
-      reader.releaseLock();
-    } catch {
-      // Lock already released.
-    }
-  }
-  return text + decoder.decode();
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
