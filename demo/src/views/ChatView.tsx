@@ -56,6 +56,12 @@ export function ChatView(props: ChatRendererProps & { chat: PelenChat; voice: Co
     void refetch();
   }
 
+  async function removeMany(ids: string[]) {
+    const results = await Promise.all(ids.map(id => attempt(() => trpc.chat.deleteSession.mutate({ id }))));
+    if (ids.some((id, index) => results[index] && id === chat.sessionId())) newChat();
+    void refetch();
+  }
+
   return (
     <div class="flex h-[calc(100dvh-3.5rem)] min-h-0 flex-col md:h-dvh xl:flex-row">
       <div class="page-heading shrink-0 border-b border-border p-3 xl:hidden">
@@ -70,7 +76,7 @@ export function ChatView(props: ChatRendererProps & { chat: PelenChat; voice: Co
       <aside class="min-h-0 w-full flex-1 flex-col border-r border-border bg-card/40 xl:flex xl:w-72 xl:flex-none"
         classList={{ hidden: !historyOpen(), flex: historyOpen() }}>
         <ChatSessionList class="min-h-0 flex-1" sessions={sessions() ?? []}
-          activeId={chat.sessionId()} onSelect={select} onNew={newChat} onDelete={remove} confirmDelete loading={sessions.loading || selecting()} />
+          activeId={chat.sessionId()} onSelect={select} onNew={newChat} onDelete={remove} onBulkDelete={removeMany} confirmDelete loading={sessions.loading || selecting()} />
       </aside>
       <div class="min-h-0 min-w-0 flex-1 xl:block" classList={{ hidden: historyOpen() }}>
         <ChatPanel chat={chat} variant="page" showUsage title={<h1>Pelenloth AI</h1>}

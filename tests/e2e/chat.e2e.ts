@@ -103,3 +103,30 @@ test("hides prompt starters and deletes a conversation with inline confirmation"
   await card.getByRole("button", { name: `Confirm delete ${question}`, exact: true }).click();
   await expect(conversations.getByRole("button", { name: question, exact: true })).toHaveCount(0);
 });
+
+test("bulk selects and deletes multiple conversations", async ({ page, open, restart }) => {
+  await open("chat");
+  const firstPrompt = "Show my overdue tasks";
+  const secondPrompt = "Summarize my tasks";
+
+  await sendChat(page, firstPrompt);
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await sendChat(page, secondPrompt);
+
+  const conversations = page.getByRole("navigation", { name: "Conversations" });
+  await expect(conversations.getByRole("button", { name: firstPrompt, exact: true })).toBeVisible();
+  await expect(conversations.getByRole("button", { name: secondPrompt, exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await conversations.getByRole("checkbox", { name: `Select ${firstPrompt}`, exact: true }).click();
+  await conversations.getByRole("checkbox", { name: `Select ${secondPrompt}`, exact: true }).click();
+  await page.getByRole("button", { name: "Delete selected (2)", exact: true }).click();
+  await page.getByRole("button", { name: "Confirm delete 2 selected chats", exact: true }).click();
+
+  await expect(conversations.getByRole("button", { name: firstPrompt, exact: true })).toHaveCount(0);
+  await expect(conversations.getByRole("button", { name: secondPrompt, exact: true })).toHaveCount(0);
+
+  await restart("chat");
+  await expect(conversations.getByRole("button", { name: firstPrompt, exact: true })).toHaveCount(0);
+  await expect(conversations.getByRole("button", { name: secondPrompt, exact: true })).toHaveCount(0);
+});
