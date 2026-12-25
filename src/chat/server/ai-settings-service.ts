@@ -17,6 +17,7 @@ import type { ProviderUsageStatus } from "../../ai/usage/types.js";
 import type {
   AiCapabilityTag,
   AiCatalogModel,
+  AiLadderRouteStatus,
   AiLadderState,
   AiLadderWrite,
   AiModelEnabledWrite,
@@ -30,6 +31,7 @@ import type {
   AiQuickPick,
   AiSettingsSnapshot,
 } from "../protocol.js";
+import { hasUniqueRoutes, isWithinLadderLimit } from "../ladder-routes.js";
 import type { AiDisabledModelStore } from "./disabled-model-store.js";
 import type { AiLadderStore, AiLadderWriteResult, StoredAiLadder } from "./ladder-store.js";
 
@@ -389,10 +391,14 @@ function cloneQuickPick(pick: AiQuickPick): AiQuickPick {
 }
 
 function providerOrder(status: RouterStatus): string[] {
-  return status.ladder?.map(String) ?? status.providers.map((entry) => String(entry.provider));
+  const ids = status.ladder?.map(String) ?? status.providers.map((entry) => String(entry.provider));
+  return [...new Set(ids)];
 }
 
 function deploymentRoutes(status: RouterStatus): AiModelOverride[] {
+  if (status.routes !== undefined) {
+    return status.routes.map(cloneOverride);
+  }
   const providers = new Map(status.providers.map((entry) => [entry.provider, entry.defaultModel]));
   return providerOrder(status).flatMap((provider) => {
     const model = providers.get(provider);
@@ -452,17 +458,15 @@ export function parseLadderWrite(value: unknown): AiLadderWrite | null {
   if (!Array.isArray(routes) || routes.length === 0) return null;
 
   const parsed: AiModelOverride[] = [];
-  const providers = new Set<string>();
   for (const route of routes as unknown[]) {
     if (
       !hasOnlyFields(route, "provider", "model") ||
       !isLadderId(route.provider) ||
-      !isLadderId(route.model) ||
-      providers.has(route.provider)
+      !isLadderId(route.model)
     ) return null;
-    providers.add(route.provider);
     parsed.push({ provider: route.provider, model: route.model });
   }
+  if (!hasUniqueRoutes(parsed) || !isWithinLadderLimit(parsed)) return null;
   return { expectedRevision, routes: parsed };
 }
 
@@ -551,20 +555,36 @@ function assembleAiSettingsSnapshot(
   allows?: RouterModelSettings["allows"],
 ): AiSettingsSnapshot {
   const saved = ladderSettings?.invalid === false ? ladderSettings.saved : null;
-  const ladder = saved?.map((route) => route.provider) ?? providerOrder(status);
+  const ladder = saved !== null
+    ? [...new Set(saved.map((route) => route.provider))]
+    : providerOrder(status);
   const automaticRoutes = saved ?? deploymentRoutes(status);
-  const savedModels = new Map(saved?.map(({ provider, model }) => [provider, model]));
-  const ladderIndexById = new Map<string, number>();
-  ladder.forEach((id, index) => {
-    if (!ladderIndexById.has(id)) {
-      ladderIndexById.set(id, index);
+  const stepsValidated = saved !== null || status.routes !== undefined;
+  const ladderIndexById = new Map(ladder.map((id, index) => [id, index]));
+
+  function providerCooldowns(entry: ProviderStatus): readonly Cooldown[] {
+    const stepModels = automaticRoutes
+      .filter((route) => route.provider === entry.provider)
+      .map((route) => route.model);
+    const modelsForProvider = stepModels.length > 0 ? stepModels : [entry.defaultModel];
+    let bestCooldowns: readonly Cooldown[] = [];
+    let bestUntil: string | undefined;
+    for (const model of modelsForProvider) {
+      const cooldowns = routeCooldowns(status, entry, model);
+      const until = latestCooldownUntil(cooldowns) ?? "";
+      if (bestUntil === undefined || until < bestUntil) {
+        bestUntil = until;
+        bestCooldowns = cooldowns;
+      }
     }
-  });
+    return bestCooldowns;
+  }
+
   const providers = status.providers.map((entry) =>
     toProviderStatus(
       entry,
       ladderIndexById.get(String(entry.provider)),
-      routeCooldowns(status, entry, savedModels.get(entry.provider) ?? entry.defaultModel),
+      providerCooldowns(entry),
     ),
   );
   const selectable = (route: AiModelOverride): boolean =>
@@ -595,11 +615,16 @@ function assembleAiSettingsSnapshot(
     return { state, ...(cooldownUntil !== undefined ? { cooldownUntil } : {}) };
   }
 
+  const ladderRoutes: AiLadderRouteStatus[] = automaticRoutes.map((route) => ({
+    ...cloneOverride(route),
+    ...getRouteStatus(route, stepsValidated),
+  }));
+
   let effective: AiModelOverride | null = null;
   let effectiveStatus: AiSettingsSnapshot["effectiveStatus"];
   for (const route of pinned === undefined ? automaticRoutes : [pinned]) {
     const policyValidated = pinned === undefined
-      ? saved !== null
+      ? stepsValidated
       : cleanOverride !== null && allows?.(route) === true;
     const routeStatus = getRouteStatus(route, policyValidated);
     if (routeStatus.state === "ready") {
@@ -621,6 +646,7 @@ function assembleAiSettingsSnapshot(
     ...(effectiveStatus !== undefined ? { effectiveStatus } : {}),
     override: cleanOverride,
     ladder,
+    ladderRoutes,
     providers,
     catalog,
     quickPicks: (opts.quickPicks ?? []).filter(selectable).map(cloneQuickPick),
@@ -901,18 +927,20 @@ export function createAiSettingsService<Ctx = undefined>(
         }
         options?.signal?.throwIfAborted();
         const [stored, disabled] = await Promise.all([readStoredLadder(ladderStore, ctx), readDisabled(ctx)]);
-        const saved = stored.routes?.find((route) => route.provider === provider);
+        const savedRoutes = (stored.routes ?? []).filter((route) => route.provider === provider);
+        const savedModelIds = new Set(savedRoutes.map((route) => route.model));
         const models: AiProviderModelOption[] = discovery.models
           .filter((entry) => entry.allowed && entry.provider === provider && isLadderId(entry.id))
-          .filter((entry) => entry.id === saved?.model || !includesRoute(disabled, { provider, model: entry.id }))
+          .filter((entry) => savedModelIds.has(entry.id) || !includesRoute(disabled, { provider, model: entry.id }))
           .map((entry) => ({ ...toCatalogModel(entry), source: entry.source }));
-        if (
-          saved !== undefined &&
-          isLadderId(saved.model) &&
-          !models.some((entry) => entry.model === saved.model) &&
-          validSavedRoutes(settings, [saved]) !== undefined
-        ) {
-          models.push({ ...cloneOverride(saved), capabilities: [], source: "saved" });
+        for (const saved of savedRoutes) {
+          if (
+            isLadderId(saved.model) &&
+            !models.some((entry) => entry.model === saved.model) &&
+            validSavedRoutes(settings, [saved]) !== undefined
+          ) {
+            models.push({ ...cloneOverride(saved), capabilities: [], source: "saved" });
+          }
         }
         return { provider, models, issues: [...discovery.issues], checkedAt: discovery.checkedAt };
       },

@@ -483,6 +483,14 @@ export interface AiProviderStatus {
   rateLimits?: AiProviderRateLimits;
 }
 
+/** Availability of one step on the active Route Ladder. */
+export interface AiLadderRouteStatus extends AiModelOverride {
+  /** `"ready"`, in a Cooldown, or missing credentials. */
+  state: AiProviderStatus["state"];
+  /** ISO 8601 end of the active Cooldown, when `state` is `"cooldown"`. */
+  cooldownUntil?: string;
+}
+
 /**
  * Origin of an {@link AiProviderModelOption} shown in Ladder editing UIs.
  *
@@ -620,8 +628,10 @@ export interface AiSettingsSnapshot {
   effectiveStatus?: Pick<AiProviderStatus, "state" | "cooldownUntil">;
   /** Active Model Override, or `null` when routing uses defaults. */
   override: AiModelOverride | null;
-  /** Provider IDs in fallback order. */
+  /** Unique provider IDs in fallback order. */
   ladder: string[];
+  /** Status of each step on the active Route Ladder, in fallback order. */
+  ladderRoutes?: AiLadderRouteStatus[];
   /** Status of every configured provider. */
   providers: AiProviderStatus[];
   /** Allowlisted models the user may select. */
