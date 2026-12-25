@@ -118,22 +118,6 @@ function isolateFormEvents(container: HTMLDivElement): void {
   });
 }
 
-function SelectOptionsRebuildReset(props: {
-  options: () => SelectOption[];
-  onFlush: () => void;
-}): null {
-  createEffect(
-    on(
-      props.options,
-      () => {
-        props.onFlush();
-      },
-      { defer: true },
-    ),
-  );
-  return null;
-}
-
 /**
  * Accessible single-value dropdown select backed by `@kobalte/core/select`.
  *
@@ -160,10 +144,13 @@ function SelectOptionsRebuildReset(props: {
  * ```
  */
 export function Select(props: SelectProps): JSX.Element {
-  let triggerElement: HTMLButtonElement | undefined;
+  const [triggerElement, setTriggerElement] = createSignal<HTMLButtonElement>();
+  let hiddenSelectElement: HTMLSelectElement | undefined;
   let initialized = false;
   let rebuildToken = 0;
   let rebuilding = false;
+  let resettingForm = false;
+  let resetToken = 0;
 
   const options = createMemo(() => {
     const next = props.options;
@@ -178,6 +165,59 @@ export function Select(props: SelectProps): JSX.Element {
     }
     return next;
   });
+
+  createEffect(
+    on(
+      options,
+      () => {
+        const token = rebuildToken;
+        // Clear rebuilding in a nested effect so it always runs after Kobalte's options effect
+        // finishes, regardless of Solid's observer swap-with-last reordering.
+        createEffect(() => {
+          if (rebuildToken === token) rebuilding = false;
+        });
+      },
+      { defer: true },
+    ),
+  );
+
+  createEffect(
+    on(triggerElement, (element) => {
+      const form = element?.form;
+      if (!form) return;
+      const onResetStart = (): void => {
+        resettingForm = true;
+        const token = ++resetToken;
+        queueMicrotask(() => {
+          if (resetToken === token) resettingForm = false;
+        });
+      };
+      const onResetEnd = (): void => {
+        resettingForm = false;
+        // Native form.reset() resets <select> options to their `selected` HTML attribute right
+        // after reset listeners run; sync defaultSelected so FormData matches the reset value.
+        if (!hiddenSelectElement) return;
+        const selected = currentValue();
+        for (const option of hiddenSelectElement.options) {
+          option.defaultSelected =
+            selected !== undefined && option.hasAttribute("value") && option.value === selected;
+        }
+      };
+      form.addEventListener("reset", onResetStart, { capture: true, passive: true });
+      onCleanup(() => {
+        form.removeEventListener("reset", onResetStart, true);
+        resettingForm = false;
+      });
+      // Register bubble cleanup in a nested effect so it attaches after Kobalte's reset listener.
+      createEffect(() => {
+        form.addEventListener("reset", onResetEnd, { passive: true });
+        onCleanup(() => {
+          form.removeEventListener("reset", onResetEnd);
+        });
+      });
+    }),
+  );
+
   const acceptsRepick = (): boolean => !rebuilding;
 
   const [internalValue, setInternalValue] = createSignal(props.defaultValue);
@@ -187,7 +227,7 @@ export function Select(props: SelectProps): JSX.Element {
   const selectedOption = createMemo(() => findOption(currentValue()));
 
   const handleChange = (next: SelectOption | null): void => {
-    if (isNativelyDisabled(triggerElement)) return;
+    if (isNativelyDisabled(triggerElement()) && !resettingForm) return;
     if (!next) {
       if (!rebuilding && props.value === undefined) setInternalValue(undefined);
       return;
@@ -199,17 +239,22 @@ export function Select(props: SelectProps): JSX.Element {
     props.onChange?.(next.value);
   };
 
-  const [internalOpen, setInternalOpen] = createSignal(props.defaultOpen ?? false);
+  const [internalOpen, setInternalOpen] = createSignal(false);
   const isOpen = () => props.open ?? internalOpen();
   const handleOpenChange = (next: boolean): void => {
-    if (next && isNativelyDisabled(triggerElement)) return;
+    if (next && isNativelyDisabled(triggerElement())) return;
     if (props.open === undefined) setInternalOpen(next);
     props.onOpenChange?.(next);
   };
 
   onMount(() => {
-    if (props.open === undefined && internalOpen() && isNativelyDisabled(triggerElement)) {
-      setInternalOpen(false);
+    if (
+      props.open === undefined &&
+      props.defaultOpen &&
+      !props.disabled &&
+      !isNativelyDisabled(triggerElement())
+    ) {
+      setInternalOpen(true);
     }
   });
 
@@ -276,12 +321,6 @@ export function Select(props: SelectProps): JSX.Element {
         </KobalteSelect.Item>
       )}
     >
-      <SelectOptionsRebuildReset
-        options={options}
-        onFlush={() => {
-          rebuilding = false;
-        }}
-      />
       <Show when={props.label}>
         <KobalteSelect.Label
           class={cn("text-sm font-medium leading-none text-foreground", props.labelClass)}
@@ -290,11 +329,15 @@ export function Select(props: SelectProps): JSX.Element {
         </KobalteSelect.Label>
       </Show>
       <div class="contents" ref={isolateFormEvents}>
-        <KobalteSelect.HiddenSelect />
+        <KobalteSelect.HiddenSelect
+          ref={(element: HTMLSelectElement) => {
+            hiddenSelectElement = element;
+          }}
+        />
       </div>
       <KobalteSelect.Trigger
         ref={(element: HTMLButtonElement) => {
-          triggerElement = element;
+          setTriggerElement(element);
           if (typeof props.ref === "function") props.ref(element);
         }}
         role="combobox"

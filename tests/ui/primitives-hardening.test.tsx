@@ -648,6 +648,71 @@ describe("Select hardening", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
   });
 
+  it("stays open without onChange when options are rebuilt after a value change", async () => {
+    const user = userEvent.setup();
+    const [value, setValue] = createSignal("a");
+    const [options, setOptions] = createSignal(LETTERS);
+    const onChange = vi.fn((next: string) => setValue(next));
+    render(() => (
+      <Select label="Letter" value={value()} options={options()} onChange={onChange} />
+    ));
+
+    const trigger = screen.getByRole("combobox", { name: "Letter" });
+    await user.click(trigger);
+    await user.click(await screen.findByRole("option", { name: "Beta" }));
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenLastCalledWith("b");
+    onChange.mockClear();
+
+    await user.click(trigger);
+    await screen.findByRole("listbox");
+
+    setOptions(LETTERS.map((option) => ({ ...option })));
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("option", { name: "Beta" }));
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("stays open without onChange on options rebuild after value change with allowDuplicateSelectionEvents", async () => {
+    const user = userEvent.setup();
+    const [value, setValue] = createSignal("a");
+    const [options, setOptions] = createSignal(LETTERS);
+    const onChange = vi.fn((next: string) => setValue(next));
+    render(() => (
+      <Select
+        label="Letter"
+        value={value()}
+        options={options()}
+        onChange={onChange}
+        allowDuplicateSelectionEvents
+      />
+    ));
+
+    const trigger = screen.getByRole("combobox", { name: "Letter" });
+    await user.click(trigger);
+    await user.click(await screen.findByRole("option", { name: "Beta" }));
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenLastCalledWith("b");
+    onChange.mockClear();
+
+    await user.click(trigger);
+    await screen.findByRole("listbox");
+
+    setOptions(LETTERS.map((option) => ({ ...option })));
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("option", { name: "Beta" }));
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith("b");
+  });
+
   it("still closes when picking a new option synchronously rebuilds options", async () => {
     const user = userEvent.setup();
     const [value, setValue] = createSignal("a");
@@ -848,6 +913,89 @@ describe("Select hardening", () => {
     fireEvent.keyDown(trigger, { key: "ArrowRight" });
     expect(onChange).not.toHaveBeenCalled();
     expect(trigger).toHaveAttribute("data-value", "a");
+  });
+
+  it("resets an uncontrolled select on form.reset() while inside a disabled fieldset", async () => {
+    const user = userEvent.setup();
+    const [saving, setSaving] = createSignal(false);
+    const { container } = render(() => (
+      <form>
+        <fieldset disabled={saving()}>
+          <Select name="choice" label="Choice" defaultValue="a" options={LETTERS} />
+        </fieldset>
+      </form>
+    ));
+    const form = container.querySelector("form")!;
+    const trigger = screen.getByRole("combobox", { name: "Choice" });
+
+    await user.click(trigger);
+    await user.click(await screen.findByRole("option", { name: "Beta" }));
+    expect(trigger).toHaveTextContent("Beta");
+    expect(trigger).toHaveAttribute("data-value", "b");
+
+    setSaving(true);
+    form.reset();
+
+    expect(trigger).toHaveTextContent("Alpha");
+    expect(trigger).toHaveAttribute("data-value", "a");
+
+    // Still blocks user interaction immediately after form.reset() while disabled.
+    fireEvent.keyDown(trigger, { key: "ArrowRight" });
+    expect(trigger).toHaveAttribute("data-value", "a");
+
+    setSaving(false);
+    expect(new FormData(form).get("choice")).toBe("a");
+  });
+
+  it("never mounts a listbox or steals focus for defaultOpen when disabled or in a disabled fieldset", async () => {
+    const before = document.createElement("button");
+    before.type = "button";
+    before.textContent = "Before";
+    document.body.appendChild(before);
+
+    const addedListboxes: Element[] = [];
+    const collectListboxes = (records: MutationRecord[]): void => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (!(node instanceof Element)) continue;
+          if (node.matches('[role="listbox"]')) addedListboxes.push(node);
+          addedListboxes.push(...node.querySelectorAll('[role="listbox"]'));
+        }
+      }
+    };
+
+    const observer = new MutationObserver(collectListboxes);
+    observer.observe(document.body, { childList: true, subtree: true });
+    try {
+      before.focus();
+      expect(before).toHaveFocus();
+
+      const first = render(() => (
+        <fieldset disabled>
+          <Select label="Blocked" defaultOpen options={LETTERS} />
+        </fieldset>
+      ));
+      collectListboxes(observer.takeRecords());
+      await Promise.resolve();
+      expect(addedListboxes).toHaveLength(0);
+      expect(before).toHaveFocus();
+      first.unmount();
+
+      before.focus();
+      expect(before).toHaveFocus();
+
+      const second = render(() => (
+        <Select label="Disabled" disabled defaultOpen options={LETTERS} />
+      ));
+      collectListboxes(observer.takeRecords());
+      await Promise.resolve();
+      expect(addedListboxes).toHaveLength(0);
+      expect(before).toHaveFocus();
+      second.unmount();
+    } finally {
+      observer.disconnect();
+      before.remove();
+    }
   });
 
   it("applies sizes, the pill variant, touch targets and the popup clamp", async () => {
