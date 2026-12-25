@@ -210,6 +210,24 @@ describe("router.ladderSettings surface", () => {
       settings.validateLadder([{ provider: "openai", model: "gpt-6-luna" }]);
     }).not.toThrow();
   });
+
+  it("adds explicit deployment steps that live discovery missed", async () => {
+    const router = buildRouter(
+      [custom({
+        id: "alpha",
+        defaultModel: "alpha-1",
+        models: [{ id: "alpha-pinned", name: "Alpha Pinned" }],
+        transport: fakeTransport({ listings: [[{ id: "alpha-live" }]] }),
+      })],
+      { fallback: ["alpha", { provider: "alpha", model: "alpha-pinned" }] },
+    );
+    const { models } = await settingsOf(router).listProviderModels("alpha");
+    expect(models.map((model) => [model.id, model.source])).toEqual([
+      ["alpha-live", "live"],
+      ["alpha-pinned", "catalog"],
+    ]);
+    expect(models[1]).toMatchObject({ name: "Alpha Pinned", provider: "alpha", allowed: true });
+  });
 });
 
 describe("listProviderModels OpenAI", () => {

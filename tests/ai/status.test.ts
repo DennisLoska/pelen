@@ -525,4 +525,34 @@ describe("router.status", () => {
     expect((error as PelenError).code).toBe("invalid_request");
     expect(alpha.probeRequests).toHaveLength(0);
   });
+
+  it("reports every step, unique providers, and the first step's model", async () => {
+    const alpha = fakeTransport({ supportsProbe: true, probes: ["ready"] });
+    const router = createRouter({
+      providers: [providerFor("alpha", alpha), providerFor("beta", fakeTransport())],
+      fallback: ["alpha", "beta", { provider: "alpha", model: "alpha-2" }],
+    });
+
+    const deployment = await router.status();
+    expect(deployment.ladder).toEqual(["alpha", "beta"]);
+    expect(deployment.routes).toEqual([
+      { provider: "alpha", model: "alpha-default" },
+      { provider: "beta", model: "beta-default" },
+      { provider: "alpha", model: "alpha-2" },
+    ]);
+
+    const ladder = [
+      { provider: "beta", model: "beta-1" },
+      { provider: "alpha", model: "alpha-2" },
+      { provider: "beta", model: "beta-2" },
+    ];
+    const edited = await router.status({ ladder, probe: true });
+    expect(edited.ladder).toEqual(["beta", "alpha"]);
+    expect(edited.routes).toEqual(ladder);
+    expect(edited.providers.map((entry) => [entry.provider, entry.defaultModel])).toEqual([
+      ["beta", "beta-1"],
+      ["alpha", "alpha-2"],
+    ]);
+    expect(alpha.probeRequests).toHaveLength(1);
+  });
 });

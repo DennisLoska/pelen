@@ -1,7 +1,7 @@
 import type { RuntimeProvider } from "./providers/index.js";
 import { cancellable, checkDeadline, createAttemptDeadline, requestDeadline } from "./router/deadline.js";
 import type { ProviderRateLimits } from "./transports/rate-limits.js";
-import type { Cooldown, CooldownStore, ProviderId, ProviderStatus, RouterStatus, StatusOptions } from "./types.js";
+import type { Cooldown, CooldownStore, ProviderId, ProviderStatus, RouteLadder, RouterStatus, StatusOptions } from "./types.js";
 import { evaluateProviderBudget } from "./usage/budget.js";
 import type { BudgetPolicy, ProviderUsageStatus, UsageLedger, UsageSummary } from "./usage/types.js";
 
@@ -50,18 +50,23 @@ export async function buildStatus(
   providers: readonly RuntimeProvider[],
   cooldowns: CooldownStore,
   options: StatusOptions = {},
-  ladder?: readonly ProviderId[],
+  routes?: RouteLadder,
   telemetry?: BuildStatusTelemetry,
 ): Promise<RouterStatus> {
   const providersById = new Map(providers.map(provider => [provider.id, provider]));
-  const selectedModels = options.ladder === undefined
-    ? undefined
-    : new Map(options.ladder.map(({ provider, model }) => [provider, model]));
-  const ladderOrder = selectedModels === undefined ? ladder : [...selectedModels.keys()];
-  const orderedProviders = selectedModels === undefined
+  const steps = options.ladder ?? routes;
+  const ladderOrder = steps === undefined ? undefined : [...new Set(steps.map(step => step.provider))];
+  const selectedModels = new Map<ProviderId, string>();
+  for (const { provider, model } of options.ladder ?? []) {
+    if (!selectedModels.has(provider)) selectedModels.set(provider, model);
+  }
+  const orderedProviders = options.ladder === undefined
     ? providers
-    : [...new Set([...selectedModels.keys(), ...(ladder ?? []), ...providersById.keys()])]
-        .map(id => providersById.get(id)!);
+    : [...new Set([
+        ...selectedModels.keys(),
+        ...(routes ?? []).map(route => route.provider),
+        ...providersById.keys(),
+      ])].map(id => providersById.get(id)!);
   const deadline = requestDeadline(options.timeoutMs ?? 30_000, options.signal);
   try {
     checkDeadline(deadline, options.signal);
@@ -76,7 +81,7 @@ export async function buildStatus(
       }
     }
     const statuses = await Promise.all(orderedProviders.map(async (provider): Promise<ProviderStatus> => {
-      const model = selectedModels?.get(provider.id) ?? provider.config.defaultModel;
+      const model = selectedModels.get(provider.id) ?? provider.config.defaultModel;
       const configured = await cancellable(() => provider.isConfigured(), deadline.signal);
       let health: ProviderStatus["health"] = "unknown";
       if (configured && options.probe) {
@@ -132,9 +137,11 @@ export async function buildStatus(
       };
     }));
     checkDeadline(deadline, options.signal);
-    const status: RouterStatus = ladderOrder !== undefined
-      ? { providers: statuses, ladder: [...ladderOrder] }
-      : { providers: statuses };
+    const status: RouterStatus = {
+      providers: statuses,
+      ...(ladderOrder !== undefined ? { ladder: ladderOrder } : {}),
+      ...(steps !== undefined ? { routes: steps.map(({ provider, model }) => ({ provider, model })) } : {}),
+    };
     const now = telemetry?.now?.() ?? Date.now();
     routeCooldownResolver.set(status, (entry, model) => {
       const provider = providersById.get(entry.provider);

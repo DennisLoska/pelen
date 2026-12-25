@@ -11,6 +11,7 @@ import type {
   ModelMatcher,
   ProviderConfig,
   ProviderId,
+  Route,
   RouteLadder,
 } from "../../../src/ai/types.js";
 import { fakeTransport } from "../helpers/fake-transport.js";
@@ -33,7 +34,7 @@ function provider(id: string, options: ProviderOptions = {}): ProviderConfig {
 
 function build(
   providers: readonly ProviderConfig[],
-  fallback?: readonly ProviderId[],
+  fallback?: readonly (ProviderId | Route)[],
 ): NormalizedRouterConfig {
   return normalizeConfig(fallback === undefined ? { providers } : { providers, fallback });
 }
@@ -314,10 +315,10 @@ describe("selectRoutes with an edited request ladder", () => {
   it.each([
     ["an empty ladder", []],
     [
-      "a duplicate provider",
+      "a duplicate provider and model pair",
       [
         { provider: "beta", model: "beta-default" },
-        { provider: "beta", model: "beta-alt" },
+        { provider: "beta", model: "beta-default" },
       ],
     ],
     ["an unknown provider", [{ provider: "ghost", model: "ghost-model" }]],
@@ -375,5 +376,49 @@ describe("selectRoutes with an edited request ladder", () => {
     expectInvalidLadder(() =>
       selectRoutes(config, { ladder: [{ provider: "go", model: "unmapped-model" }] }),
     );
+  });
+});
+
+describe("selectRoutes with a repeated provider", () => {
+  const ladder: RouteLadder = [
+    { provider: "alpha", model: "alpha-1" },
+    { provider: "beta", model: "beta-1" },
+    { provider: "alpha", model: "alpha-2" },
+  ];
+  const config = build([provider("alpha"), provider("beta")]);
+
+  it("walks every step in order", () => {
+    expect(selectRoutes(config, { ladder })).toEqual({ routes: ladder, pinned: false });
+  });
+
+  it("walks repeated deployment steps", () => {
+    const deployed = build([provider("alpha"), provider("beta")], ["alpha", "beta", { provider: "alpha", model: "alpha-2" }]);
+    expect(selectRoutes(deployed, {}).routes).toEqual([
+      { provider: "alpha", model: "alpha-default" },
+      { provider: "beta", model: "beta-default" },
+      { provider: "alpha", model: "alpha-2" },
+    ]);
+  });
+
+  it("uses the first step for a provider-only pin with a request ladder", () => {
+    expect(selectRoutes(config, { provider: "alpha", ladder }).routes).toEqual([ladder[0]]);
+  });
+
+  it("uses the default model for a provider-only pin without a request ladder", () => {
+    const deployed = build([provider("alpha")], [{ provider: "alpha", model: "alpha-2" }]);
+    expect(selectRoutes(deployed, { provider: "alpha" }).routes).toEqual([{ provider: "alpha", model: "alpha-default" }]);
+  });
+
+  it("resolves a bare model from any step and counts its provider once", () => {
+    expect(selectRoutes(config, { model: "alpha-2", ladder }).routes).toEqual([ladder[2]]);
+    const deployed = build([provider("alpha"), provider("beta")], ["alpha", "beta", { provider: "alpha", model: "alpha-2" }]);
+    expect(selectRoutes(deployed, { model: "alpha-2" }).routes).toEqual([{ provider: "alpha", model: "alpha-2" }]);
+  });
+
+  it("keeps the pinned provider's other steps when it repeats", () => {
+    expect(selectRoutes(config, { provider: "alpha", model: "alpha-2", fallback: true, ladder }).routes)
+      .toEqual([ladder[2], ladder[0], ladder[1]]);
+    expect(selectRoutes(config, { provider: "alpha", model: "alpha-3", fallback: true, ladder }).routes)
+      .toEqual([{ provider: "alpha", model: "alpha-3" }, ...ladder]);
   });
 });

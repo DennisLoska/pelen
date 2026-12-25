@@ -571,4 +571,15 @@ describe("router.listModels", () => {
     ).toBe("openai-chat");
     recording.assertExhausted();
   });
+
+  it("lists Models that only a deployment Route references", async () => {
+    const router = createRouter({
+      providers: [providerFor("alpha", fakeTransport(), { models: [{ id: "alpha-a", name: "Alpha A" }] })],
+      fallback: ["alpha", { provider: "alpha", model: "alpha-a" }, { provider: "alpha", model: "alpha-step" }],
+    });
+    const { models } = await router.listModels();
+    expect(models.map((model) => model.id)).toEqual(["alpha-default", "alpha-a", "alpha-step"]);
+    expect(models.find((model) => model.id === "alpha-a")).toMatchObject({ name: "Alpha A" });
+    expect(models.find((model) => model.id === "alpha-step")).toMatchObject({ provider: "alpha", allowed: true });
+  });
 });

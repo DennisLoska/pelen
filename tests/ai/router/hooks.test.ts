@@ -4,6 +4,7 @@ import { createRouter, custom, PelenError, memoryCooldownStore } from "../../../
 import type {
   CooldownStore,
   FallbackEvent,
+  Route,
   RouterEvent,
   Transport,
 } from "../../../src/ai/types.js";
@@ -462,5 +463,41 @@ describe("router cooldown store resilience", () => {
 
     expect(primary.completionRequests).toHaveLength(1);
     expect(secondary.completionRequests).toHaveLength(2);
+  });
+});
+
+describe("repeated provider cooldowns", () => {
+  function repeatedRouter(quotaScope?: (route: Route) => string) {
+    const recorded = recordHooks();
+    const router = createRouter({
+      providers: [
+        custom({
+          id: "primary",
+          defaultModel: "model-a",
+          transport: fakeTransport({ completions: [{ error: new PelenError("rate_limited") }, { text: "model-b-ok" }] }),
+          ...(quotaScope !== undefined ? { quotaScope } : {}),
+        }),
+        providerFor("secondary", fakeTransport({ completions: [{ text: "secondary-ok" }] })),
+      ],
+      fallback: ["primary", { provider: "primary", model: "model-b" }, "secondary"],
+      hooks: recorded.hooks,
+    });
+    return { router, recorded };
+  }
+
+  it("skips the provider's later steps under the default Quota Scope", async () => {
+    const { router, recorded } = repeatedRouter();
+    expect((await router.complete(REQUEST)).text).toBe("secondary-ok");
+    expect(recorded.events).toContainEqual({
+      type: "route-skipped",
+      route: { provider: "primary", model: "model-b" },
+      reason: "cooldown",
+    });
+  });
+
+  it("tries the provider's next model under a per-model Quota Scope", async () => {
+    const { router, recorded } = repeatedRouter(({ provider, model }) => `${provider}/${model}`);
+    expect((await router.complete(REQUEST)).text).toBe("model-b-ok");
+    expect(recorded.events.some((event) => event.type === "route-skipped")).toBe(false);
   });
 });

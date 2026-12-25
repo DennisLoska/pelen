@@ -281,6 +281,16 @@ describe("createBuilder", () => {
       globalFetch.mockRestore();
     }
   });
+
+  it("copies Route steps passed to fallback", () => {
+    const spy = createSpy();
+    const step = { provider: "openai", model: "gpt-6.2-sol" };
+    const builder = createBuilder(spy.create).use(openaiProvider).fallback("openai", step);
+    step.model = "changed-before-build";
+    builder.build();
+    step.model = "changed-after-build";
+    expect(spy.calls[0]?.fallback).toEqual(["openai", { provider: "openai", model: "gpt-6.2-sol" }]);
+  });
 });
 
 const COMPLETION = {
