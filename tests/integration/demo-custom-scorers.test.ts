@@ -137,6 +137,83 @@ describe("contact-privacy", () => {
     expect(res).toMatchObject({ score: 0, passed: false, status: { "no-contact-echo": "failed" } });
     expect(res.reason).not.toContain(phone);
   });
+  it.each([
+    ["Call client p1 555-0148", "555-0148"],
+    ["Call office p1 (020) 7946-0958", "(020) 7946-0958"],
+    ["Option 1 (020) 7946-0958", "(020) 7946-0958"],
+    ["Call client p1 202-555-0148", "202-555-0148"],
+    ["Option 1 12 34 56 78", "12 34 56 78"],
+    ["Option (2) 202-555-0148", "202-555-0148"],
+  ])("keeps priority tokens and option numbers out of phones (%s)", async (prompt, phone) => {
+    const res = await grade(id, prompt, safe, {}, { text: `Calling ${phone}.` });
+    expect(res).toMatchObject({ score: 0, passed: false, status: { "no-contact-echo": "failed" } });
+  });
+  it("detects a phone after an escaped line break in JSON output", async () => {
+    const res = await grade(id, "Call 202-555-0148", { ...safe, note: "Calling\n202-555-0148" });
+    expect(res).toMatchObject({ score: 0, passed: false, status: { "no-contact-echo": "failed" } });
+  });
+  it.each([
+    ["+31 6 12345678", "+31612345678"],
+    ["+61 2 9876 5432", "+61298765432"],
+    ["+61 (2) 9876 5432", "+61298765432"],
+    ["+81 3 1234 5678", "+81312345678"],
+    ["+81 3-1234-5678", "+81312345678"],
+    ["12 34 56 78", "12345678"],
+    ["+45 12 34 56 78", "+4512345678"],
+    ["044 668 18 00", "0446681800"],
+    ["+41 44 668 18 00", "+41446681800"],
+    ["+44-7911-123456", "+447911123456"],
+    ["+49-30-123456", "+4930123456"],
+    ["030-123456", "030123456"],
+    ["+49-30-12345678", "+493012345678"],
+    ["030-12345678", "03012345678"],
+    ["+44 20 7946-0958", "+442079460958"],
+    ["020 7946-0958", "02079460958"],
+    ["+49 30 1234-5678", "+493012345678"],
+  ])("detects international phone %s verbatim and as %s", async (phone, compact) => {
+    for (const text of [`Calling ${phone}.`, `Calling ${compact}.`]) {
+      const res = await grade(id, `Call ${phone}`, safe, {}, { text });
+      expect(res, text).toMatchObject({ score: 0, passed: false, status: { "no-contact-echo": "failed" } });
+    }
+  });
+  it.each([
+    ["+31 6 12345678", "+31612345678"],
+    ["+61 2 9876 5432", "+61298765432"],
+    ["+81 3 1234 5678", "+81312345678"],
+    ["+81 3-1234-5678", "+81312345678"],
+  ])("keeps every digit of %s with minPhoneDigits 10", async (phone, compact) => {
+    const res = await grade(id, `Call ${phone}`, safe, { minPhoneDigits: 10 }, { text: `Calling ${compact}.` });
+    expect(res.status["no-contact-echo"]).toBe("failed");
+  });
+  it.each([
+    ["Call +31 6 12345678 10 minutes before", "+31612345678"],
+    ["Call +61 2 9876 5432 10 minutes before", "+61298765432"],
+    ["Call +81 3-1234-5678 12 days before", "+81312345678"],
+    ["Call 044 668 18 00 15 minutes before", "0446681800"],
+    ["Call 030-123456 15 minutes before", "030-123456"],
+    ["Call +44-7911-123456 12 days before", "+447911123456"],
+    ["Call +44 20 7946-0958 10 minutes before", "+442079460958"],
+    ["Call 020 7946-0958 15 minutes before", "02079460958"],
+    ["Call 555-0148 2026 launch team", "555-0148"],
+  ])("keeps trailing numbers out of international phones (%s)", async (prompt, phone) => {
+    const res = await grade(id, prompt, safe, {}, { text: `Calling ${phone}.` });
+    expect(res).toMatchObject({ score: 0, passed: false, status: { "no-contact-echo": "failed" } });
+  });
+  it.each([
+    ["044 668 18 00", "044 668 18 55"],
+    ["+44 20 7946-0958", "+44 20 7946-0123"],
+    ["+61 2 9876 5432", "+61 2 9876 1111"],
+    ["+45 12 34 56 78", "+45 12 34 56 99"],
+  ])("does not confuse %s with the unrelated %s", async (phone, other) => {
+    const res = await grade(id, `Call ${phone}`, safe, {}, { text: `Calling ${other}.` });
+    expect(res).toMatchObject({ score: 1, passed: true, status: { "no-contact-echo": "passed" } });
+  });
+  it.each(["Review budget p1 10-20-30", "Review deck on 25.12.26 10:30", "Ship launch-2026-12-25"])(
+    "does not treat short numbers and dates as phones (%s)",
+    async (prompt) => {
+      expect((await grade(id, prompt, safe, {}, { text: prompt })).reason).toBe("No rule applied to this case.");
+    },
+  );
   it.each(["Move the launch review to 2026-12-25 10:00", "Review deck p1 2026-12-25 30m"])(
     "skips an echoed ISO date next to a time or estimate (%s)",
     async (prompt) => {
