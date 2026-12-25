@@ -638,6 +638,16 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
                     const hasTopGroup = (): boolean =>
                       Boolean(props.onRename || actions().length > 0);
                     const hasMenu = (): boolean => Boolean(props.onDelete || hasTopGroup());
+
+                    createEffect(() => {
+                      if (isMenuOpen() && !hasMenu()) {
+                        if (afterMenuClose?.id === id) {
+                          afterMenuClose = undefined;
+                        }
+                        setOpenMenuId((current) => (current === id ? null : current));
+                      }
+                    });
+
                     const normalizedDraft = (): string | null =>
                       normalizeChatSessionTitle(renameDraft());
                     const canSave = (): boolean => !renameSaving() && normalizedDraft() !== null;

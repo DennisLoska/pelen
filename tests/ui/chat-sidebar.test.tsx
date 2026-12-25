@@ -5,7 +5,7 @@ import { axe } from "vitest-axe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatComposer } from "../../src/ui/chat/chat-composer.js";
 import { ChatLauncher } from "../../src/ui/chat/chat-launcher.js";
-import { ChatSessionList } from "../../src/ui/chat/chat-session-list.js";
+import { ChatSessionList, type ChatSessionAction } from "../../src/ui/chat/chat-session-list.js";
 import { ChatSidebar, clampChatWidth } from "../../src/ui/chat/chat-sidebar.js";
 
 describe("ChatLauncher", () => {
@@ -225,5 +225,41 @@ describe("ChatSidebar", () => {
 
     await user.keyboard("{Escape}");
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("clears open session menu state when sessionActions becomes empty so Escape closes the sidebar and restoring actions does not reopen it", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const initialActions: readonly ChatSessionAction[] = [
+      { id: "export", label: "Export", onSelect: vi.fn() },
+    ];
+    const [actions, setActions] = createSignal<readonly ChatSessionAction[]>(initialActions);
+    render(() => (
+      <ChatSidebar open onClose={onClose}>
+        <ChatSessionList
+          sessions={[{ id: "s1", title: "First", updatedAt: 1, messageCount: 1 }]}
+          onSelect={() => {}}
+          onNew={() => {}}
+          sessionActions={() => actions()}
+        />
+      </ChatSidebar>
+    ));
+
+    await user.click(screen.getByRole("button", { name: "Actions for First" }));
+    await screen.findByRole("menu");
+    const row = screen.getByRole("listitem");
+    expect(row).toHaveAttribute("data-menu-open", "true");
+
+    setActions([]);
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await waitFor(() => expect(row).not.toHaveAttribute("data-menu-open"));
+
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledOnce();
+
+    setActions(initialActions);
+    await screen.findByRole("button", { name: "Actions for First" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(row).not.toHaveAttribute("data-menu-open");
   });
 });
