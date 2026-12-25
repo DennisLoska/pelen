@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import type { Page } from "@playwright/test";
 import { expect, injectFailure, sendChat, test } from "./fixture.js";
 
 test.use({
@@ -13,6 +15,14 @@ test.use({
 const question = "Show my overdue tasks";
 /** One transparent pixel. */
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
+
+/** Opens the actions menu of a conversation and chooses an item. */
+async function chooseAction(page: Page, title: string, action: string): Promise<void> {
+  const conversations = page.getByRole("navigation", { name: "Conversations" });
+  await conversations.locator("li", { has: page.getByRole("button", { name: title, exact: true }) }).hover();
+  await conversations.getByRole("button", { name: `Actions for ${title}`, exact: true }).click();
+  await page.getByRole("menuitem", { name: action, exact: true }).click();
+}
 
 test("answers with tools and keeps history across a reload and a restart", async ({ page, open, restart, checkA11y }) => {
   const thread = page.getByRole("log");
@@ -93,20 +103,50 @@ test("hides prompt starters and deletes a conversation with inline confirmation"
   });
   await expect(card).toBeVisible();
 
-  await card.hover();
-  await card.getByRole("button", { name: `Delete ${question}`, exact: true }).click();
+  await chooseAction(page, question, "Delete");
   await expect(card).toHaveAttribute("data-confirming", "true");
+  await expect(card.getByRole("button", { name: `Cancel delete ${question}`, exact: true })).toBeFocused();
   await expect(card.getByRole("button", { name: `Confirm delete ${question}`, exact: true })).toBeVisible();
 
   await card.getByRole("button", { name: `Cancel delete ${question}`, exact: true }).click();
   await expect(card).not.toHaveAttribute("data-confirming");
   await expect(card).toBeVisible();
 
-  await card.hover();
-  await card.getByRole("button", { name: `Delete ${question}`, exact: true }).click();
+  await chooseAction(page, question, "Delete");
   await expect(card).toHaveAttribute("data-confirming", "true");
   await card.getByRole("button", { name: `Confirm delete ${question}`, exact: true }).click();
   await expect(conversations.getByRole("button", { name: question, exact: true })).toHaveCount(0);
+});
+
+test("renames a conversation, keeps the title after a restart, and exports it", async ({ page, open, restart, checkA11y }) => {
+  const renamed = "Launch checklist";
+  const conversations = page.getByRole("navigation", { name: "Conversations" });
+  await open("chat");
+  await sendChat(page, question);
+
+  await chooseAction(page, question, "Rename");
+  const input = conversations.getByRole("textbox", { name: `Rename ${question}`, exact: true });
+  await expect(input).toBeFocused();
+  await checkA11y("chat");
+  await input.press("Escape");
+  await expect(conversations.getByRole("button", { name: question, exact: true })).toBeVisible();
+
+  await chooseAction(page, question, "Rename");
+  await input.fill(`  ${renamed}  `);
+  await input.press("Enter");
+  await expect(conversations.getByRole("button", { name: renamed, exact: true })).toBeVisible();
+  await expect(conversations.getByRole("button", { name: `Actions for ${renamed}`, exact: true })).toBeFocused();
+
+  await restart("chat");
+  await expect(conversations.getByRole("button", { name: renamed, exact: true })).toBeVisible();
+
+  const downloading = page.waitForEvent("download");
+  await chooseAction(page, renamed, "Export as Markdown");
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe("launch-checklist.md");
+  const markdown = await readFile(await download.path(), "utf8");
+  expect(markdown).toContain(`# ${renamed}\n\n## You\n\n${question}`);
+  expect(markdown).toContain("## Assistant");
 });
 
 test("bulk selects and deletes multiple conversations", async ({ page, open, restart }) => {
