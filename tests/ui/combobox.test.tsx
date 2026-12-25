@@ -138,8 +138,8 @@ describe("Combobox", () => {
     const disabledRoot = screen.getByRole("combobox", { name: "Disabled selector" });
     expect(disabledRoot).toBeDisabled();
 
-    const activeInput = screen.getByRole("combobox", { name: "Active selector" });
-    await user.click(activeInput);
+    const activeTrigger = screen.getByRole("button", { name: "Show Active selector options" });
+    await user.click(activeTrigger);
     const blockedOption = await screen.findByRole("option", { name: "Blocked Option" });
     expect(blockedOption).toHaveAttribute("aria-disabled", "true");
     await user.click(blockedOption);
@@ -238,8 +238,8 @@ describe("Combobox", () => {
       />
     ));
 
-    const input = screen.getByRole("combobox", { name: "Rich options" });
-    await user.click(input);
+    const trigger = screen.getByRole("button", { name: "Show Rich options options" });
+    await user.click(trigger);
 
     expect(await screen.findByText("Low latency inference")).toBeInTheDocument();
     expect(screen.getByText("Higher reasoning budget")).toBeInTheDocument();
@@ -307,5 +307,155 @@ describe("Combobox", () => {
     await screen.findByRole("listbox");
     expect(await axe(ariaLabeled.container)).toHaveNoViolations();
     ariaLabeled.unmount();
+
+    const ariaLabeledClosed = render(() => (
+      <Combobox
+        aria-label="Model selector"
+        options={SAMPLE_OPTIONS}
+      />
+    ));
+    expect(await axe(ariaLabeledClosed.container)).toHaveNoViolations();
+    ariaLabeledClosed.unmount();
+  });
+
+  it("keeps selection intact and closes popup when re-selecting active option via click or Enter in controlled and uncontrolled modes", async () => {
+    const user = userEvent.setup();
+    const controlledOnChange = vi.fn();
+    const [value, setValue] = createSignal("anthropic");
+
+    const controlled = render(() => (
+      <Combobox
+        label="Provider"
+        options={SAMPLE_OPTIONS}
+        value={value()}
+        onChange={(next) => {
+          controlledOnChange(next);
+          setValue(next);
+        }}
+      />
+    ));
+
+    const controlledInput = screen.getByRole("combobox", { name: "Provider" });
+    const controlledTrigger = screen.getByRole("button", { name: "Show Provider options" });
+    expect(controlledInput).toHaveValue("Anthropic");
+
+    await user.click(controlledTrigger);
+    expect(await screen.findByRole("listbox")).toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: "Anthropic" }));
+    await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
+    expect(controlledInput).toHaveValue("Anthropic");
+    expect(value()).toBe("anthropic");
+
+    await user.click(controlledTrigger);
+    expect(await screen.findByRole("listbox")).toBeInTheDocument();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
+    expect(controlledInput).toHaveValue("Anthropic");
+    expect(value()).toBe("anthropic");
+    controlled.unmount();
+
+    const uncontrolledOnChange = vi.fn();
+    const uncontrolled = render(() => (
+      <Combobox
+        label="Provider"
+        options={SAMPLE_OPTIONS}
+        defaultValue="anthropic"
+        onChange={uncontrolledOnChange}
+      />
+    ));
+
+    const uncontrolledInput = screen.getByRole("combobox", { name: "Provider" });
+    const uncontrolledTrigger = screen.getByRole("button", { name: "Show Provider options" });
+    expect(uncontrolledInput).toHaveValue("Anthropic");
+
+    await user.click(uncontrolledTrigger);
+    expect(await screen.findByRole("listbox")).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Anthropic" })).toHaveAttribute("aria-selected", "true");
+    await user.click(screen.getByRole("option", { name: "Anthropic" }));
+    await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
+    expect(uncontrolledInput).toHaveValue("Anthropic");
+
+    await user.click(uncontrolledTrigger);
+    expect(await screen.findByRole("listbox")).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Anthropic" })).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
+    expect(uncontrolledInput).toHaveValue("Anthropic");
+    uncontrolled.unmount();
+  });
+
+  it("shows all options when clicking chevron trigger on a pre-selected combobox without clearing the input", async () => {
+    const user = userEvent.setup();
+    const [value, setValue] = createSignal("anthropic");
+
+    const controlled = render(() => (
+      <Combobox
+        label="Provider"
+        options={SAMPLE_OPTIONS}
+        value={value()}
+        onChange={setValue}
+      />
+    ));
+
+    const controlledInput = screen.getByRole("combobox", { name: "Provider" });
+    expect(controlledInput).toHaveValue("Anthropic");
+
+    const controlledTrigger = screen.getByRole("button", { name: "Show Provider options" });
+    await user.click(controlledTrigger);
+
+    expect(await screen.findByRole("listbox")).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Anthropic" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "OpenAI" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Google Gemini" })).toBeInTheDocument();
+    controlled.unmount();
+
+    const uncontrolled = render(() => (
+      <Combobox
+        label="Provider"
+        options={SAMPLE_OPTIONS}
+        defaultValue="anthropic"
+      />
+    ));
+
+    const uncontrolledInput = screen.getByRole("combobox", { name: "Provider" });
+    expect(uncontrolledInput).toHaveValue("Anthropic");
+
+    const uncontrolledTrigger = screen.getByRole("button", { name: "Show Provider options" });
+    await user.click(uncontrolledTrigger);
+
+    expect(await screen.findByRole("listbox")).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Anthropic" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "OpenAI" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Google Gemini" })).toBeInTheDocument();
+    uncontrolled.unmount();
+  });
+
+  it("sets field-specific accessible names on the trigger button for label, aria-label, and unlabeled comboboxes", () => {
+    const withLabel = render(() => (
+      <Combobox
+        label="Provider"
+        options={SAMPLE_OPTIONS}
+      />
+    ));
+    const labeledTrigger = screen.getByRole("button", { name: "Show Provider options" });
+    expect(labeledTrigger).toHaveAccessibleName("Show Provider options");
+    withLabel.unmount();
+
+    const withAriaLabel = render(() => (
+      <Combobox
+        aria-label="Model"
+        options={SAMPLE_OPTIONS}
+      />
+    ));
+    const ariaLabeledTrigger = screen.getByRole("button", { name: "Show Model options" });
+    expect(ariaLabeledTrigger).toHaveAccessibleName("Show Model options");
+    withAriaLabel.unmount();
+
+    const unlabeled = render(() => (
+      <Combobox options={SAMPLE_OPTIONS} />
+    ));
+    const fallbackTrigger = screen.getByRole("button", { name: "Toggle options" });
+    expect(fallbackTrigger).toHaveAccessibleName("Toggle options");
+    unlabeled.unmount();
   });
 });

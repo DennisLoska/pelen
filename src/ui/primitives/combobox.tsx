@@ -1,5 +1,5 @@
 import { Combobox as KobalteCombobox, useComboboxContext } from "@kobalte/core/combobox";
-import { Show, type JSX } from "solid-js";
+import { Show, splitProps, type JSX } from "solid-js";
 import { cn } from "../cn.js";
 import { IconCheck, IconChevronDown } from "../icons.js";
 import type { SelectOption } from "./select.js";
@@ -59,6 +59,18 @@ function ComboboxEmpty(props: { text: string }): JSX.Element {
 }
 
 /**
+ * Native button element for {@link KobalteCombobox.Trigger} that omits Kobalte's
+ * auto-injected `aria-labelledby` (which prepends the visible label to our explicit
+ * field-specific `aria-label`, producing duplicated names like `"Provider Show Provider options"`).
+ */
+function ComboboxTriggerButton(
+  props: JSX.ButtonHTMLAttributes<HTMLButtonElement>,
+): JSX.Element {
+  const [, rest] = splitProps(props, ["aria-labelledby"]);
+  return <button {...rest} />;
+}
+
+/**
  * Accessible searchable single-value combobox backed by `@kobalte/core/combobox`.
  *
  * @example
@@ -115,8 +127,8 @@ export function Combobox(props: ComboboxProps): JSX.Element {
       placeholder={props.placeholder}
       disabled={props.disabled}
       name={props.name}
+      disallowEmptySelection
       defaultFilter="contains"
-      triggerMode="focus"
       allowsEmptyCollection={true}
       sameWidth={true}
       gutter={4}
@@ -168,7 +180,17 @@ export function Combobox(props: ComboboxProps): JSX.Element {
           aria-describedby={props["aria-describedby"]}
           class="min-h-11 w-full min-w-0 flex-1 bg-transparent px-3 py-1 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed md:h-full md:min-h-0"
         />
-        <KobalteCombobox.Trigger class="inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center px-2.5 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 md:h-full md:min-h-0">
+        <KobalteCombobox.Trigger
+          as={ComboboxTriggerButton}
+          aria-label={
+            props.label
+              ? `Show ${props.label} options`
+              : props["aria-label"]
+                ? `Show ${props["aria-label"]} options`
+                : "Toggle options"
+          }
+          class="inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center px-2.5 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 md:h-full md:min-h-0"
+        >
           <KobalteCombobox.Icon class="inline-flex shrink-0 items-center text-muted-foreground transition-transform duration-150 data-[expanded]:rotate-180">
             <IconChevronDown size={14} />
           </KobalteCombobox.Icon>
