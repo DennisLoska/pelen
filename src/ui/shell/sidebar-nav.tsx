@@ -339,7 +339,7 @@ function NavList(props: NavListProps): JSX.Element {
                         </div>
                       )}
                     </Show>
-                    <CollapsibleContent>
+                    <CollapsibleContent class="overflow-visible">
                       <NavList
                         items={children()}
                         parentKey={itemKey()}
@@ -489,7 +489,7 @@ export function SidebarNav(props: SidebarNavProps): JSX.Element {
                     )}
                   />
                 </CollapsibleTrigger>
-                <CollapsibleContent>
+                <CollapsibleContent class="overflow-visible">
                   <NavList
                     items={section.items}
                     parentKey={sectionKey()}

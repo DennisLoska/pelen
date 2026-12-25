@@ -359,4 +359,31 @@ describe("SidebarNav", () => {
     await user.click(buttonLink);
     expect(onNavigate).toHaveBeenCalledTimes(1);
   });
+
+  it("keeps section and nested collapsible content overflow-visible so focus rings are not clipped", async () => {
+    const user = userEvent.setup();
+    render(() => <SidebarNav currentPath="/" nav={collapsibleNav()} />);
+
+    const componentsTrigger = screen.getByRole("button", { name: "Components" });
+    await user.click(componentsTrigger);
+
+    const sectionControlsId = componentsTrigger.getAttribute("aria-controls");
+    expect(sectionControlsId).toBeTruthy();
+    const sectionContent = document.getElementById(sectionControlsId ?? "");
+    expect(sectionContent).not.toBeNull();
+    expect(sectionContent).toHaveClass("overflow-visible");
+    expect(sectionContent).not.toHaveClass("overflow-hidden");
+    expect(sectionContent).toHaveClass("[&[hidden]]:hidden");
+
+    const primitivesTrigger = screen.getByRole("button", { name: "Primitives" });
+    await user.click(primitivesTrigger);
+
+    const nestedControlsId = primitivesTrigger.getAttribute("aria-controls");
+    expect(nestedControlsId).toBeTruthy();
+    const nestedContent = document.getElementById(nestedControlsId ?? "");
+    expect(nestedContent).not.toBeNull();
+    expect(nestedContent).toHaveClass("overflow-visible");
+    expect(nestedContent).not.toHaveClass("overflow-hidden");
+    expect(nestedContent).toHaveClass("[&[hidden]]:hidden");
+  });
 });
