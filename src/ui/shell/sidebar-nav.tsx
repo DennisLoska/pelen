@@ -282,7 +282,6 @@ function NavList(props: NavListProps): JSX.Element {
                       when={item.href}
                       fallback={
                         <CollapsibleTrigger
-                          data-active-dot={!isOpen() && childActive() ? "true" : undefined}
                           class={cn(
                             "flex w-full items-center gap-2 rounded-md px-3 text-left text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground",
                             props.size === "mobile" ? "min-h-11" : "h-9",
@@ -292,12 +291,6 @@ function NavList(props: NavListProps): JSX.Element {
                             {(Icon) => <Dynamic component={Icon()} size={16} />}
                           </Show>
                           <span class="min-w-0 flex-1 truncate">{item.label}</span>
-                          <Show when={!isOpen() && childActive()}>
-                            <span
-                              aria-hidden="true"
-                              class="size-1.5 shrink-0 rounded-full bg-primary"
-                            />
-                          </Show>
                           <Show when={item.badge}>
                             <span class="shrink-0">{item.badge}</span>
                           </Show>
@@ -316,18 +309,11 @@ function NavList(props: NavListProps): JSX.Element {
                           {renderLink(href(), "min-w-0 flex-1")}
                           <CollapsibleTrigger
                             aria-label={`Toggle ${item.label}`}
-                            data-active-dot={!isOpen() && childActive() ? "true" : undefined}
                             class={cn(
-                              "relative flex shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground",
+                              "flex shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground",
                               props.size === "mobile" ? "size-11" : "size-8",
                             )}
                           >
-                            <Show when={!isOpen() && childActive()}>
-                              <span
-                                aria-hidden="true"
-                                class="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-primary"
-                              />
-                            </Show>
                             <IconChevronRight
                               size={14}
                               class={cn(
@@ -469,18 +455,12 @@ export function SidebarNav(props: SidebarNavProps): JSX.Element {
                 class="flex flex-col gap-1"
               >
                 <CollapsibleTrigger
-                  data-active-dot={!isOpen() && activeInside() ? "true" : undefined}
                   class={cn(
                     "flex w-full items-center justify-between gap-2 rounded-md px-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground",
                     local.size === "mobile" ? "min-h-10" : "h-8",
                   )}
                 >
-                  <span class="flex min-w-0 items-center gap-2">
-                    <span class="truncate">{section.title}</span>
-                    <Show when={!isOpen() && activeInside()}>
-                      <span aria-hidden="true" class="size-1.5 shrink-0 rounded-full bg-primary" />
-                    </Show>
-                  </span>
+                  <span class="truncate">{section.title}</span>
                   <IconChevronRight
                     size={14}
                     class={cn(

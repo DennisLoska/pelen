@@ -196,7 +196,7 @@ describe("SidebarNav", () => {
     expect(screen.getByRole("button", { name: "Components" })).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("lets the user manually collapse active submenus and sections and shows data-active-dot on collapsed active triggers", async () => {
+  it("lets the user manually collapse active submenus and sections without rendering a dot indicator", async () => {
     const user = userEvent.setup();
     render(() => <SidebarNav currentPath="/components/tabs" nav={collapsibleNav()} />);
 
@@ -210,13 +210,15 @@ describe("SidebarNav", () => {
     await user.click(primitives);
 
     expect(primitives).toHaveAttribute("aria-expanded", "false");
-    expect(primitives).toHaveAttribute("data-active-dot", "true");
+    expect(primitives).not.toHaveAttribute("data-active-dot");
+    expect(primitives.querySelector(".bg-primary")).toBeNull();
     expect(screen.queryByRole("link", { name: "Tabs" })).toBeNull();
 
     await user.click(components);
 
     expect(components).toHaveAttribute("aria-expanded", "false");
-    expect(components).toHaveAttribute("data-active-dot", "true");
+    expect(components).not.toHaveAttribute("data-active-dot");
+    expect(components.querySelector(".bg-primary")).toBeNull();
     expect(screen.queryByRole("button", { name: "Primitives" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Tabs" })).toBeNull();
     expect(screen.getByRole("link", { name: "Getting started" })).toBeInTheDocument();
