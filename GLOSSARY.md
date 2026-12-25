@@ -466,6 +466,12 @@ _Considered_: Route pattern, route selector.
 
 _Considered_: Router mock, test harness.
 
+### Select Control Helper
+
+A framework-free function in `@pelen/kit/testing` that drives or inspects a single-value Select in a test. Playwright helpers (`chooseOption`, `expectSelected`, `listOptions`) work on a trigger locator. DOM helpers (`selectTrigger`, `selectedValue`, `isSelectDisabled`, `selectOptions`, `chooseSelectValue`) work on a document or window. Failures are `PelenAssertionError`s.
+
+_Considered_: Page object, select driver, UI test utility.
+
 ### Tool Loop
 
 The bounded server cycle inside a Chat Handler that streams model output, executes requested tools, appends tool results, and re-invokes the Router until completion or `maxToolSteps`.
