@@ -1,4 +1,5 @@
 import {
+  $PROXY,
   createMemo,
   getListener,
   getOwner,
@@ -26,9 +27,14 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
-/** `Object.is`, or one-level equality for arrays and plain objects, including key order. */
+function isStoreProxy(value: unknown): boolean {
+  return typeof value === "object" && value !== null && $PROXY in value;
+}
+
+/** `Object.is` (identity-only for Solid store proxies), or one-level equality for plain arrays and objects, including key order. */
 function shallowFieldEquals(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
+  if (isStoreProxy(a) || isStoreProxy(b)) return false;
   if (Array.isArray(a) && Array.isArray(b)) return sameArray(a, b);
   if (isPlainObject(a) && isPlainObject(b)) {
     const keys = Object.keys(a);

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { createComputed, createRoot, createSignal, onMount } from "solid-js";
+import { createStore } from "solid-js/store";
 import { describe, expect, it, vi } from "vitest";
 import { axe } from "vitest-axe";
 import { AssetGrid } from "../../src/ui/media/asset-grid.js";
@@ -166,6 +167,92 @@ describe("AssetGrid keyed stability", () => {
     expect(onItemOpen.mock.calls[0]![1]).toBe(1);
     expect(onImageError.mock.calls[0]![0]).toBe(next[0]);
     expect(onImageError.mock.calls[0]![1]).toBeInstanceOf(Event);
+  });
+
+  it("tracks fine-grained createStore record meta updates after replacing items with clones", async () => {
+    type RecordMetaItem = Omit<MediaCardItem, "meta"> & { meta: Record<string, string> };
+    const makeRecord = (status: string): RecordMetaItem => ({
+      ...make("a"),
+      meta: { status },
+    });
+    const { mounts, Probe } = createProbe();
+    const [state, setState] = createStore<{ items: RecordMetaItem[] }>({
+      items: [makeRecord("draft")],
+    });
+    render(() => (
+      <AssetGrid
+        items={state.items}
+        renderBody={(item) => (
+          <>
+            <Probe name={`body-${item.id}`} />
+            <span data-testid="slot-status">
+              {(item.meta as Record<string, string>).status}
+            </span>
+          </>
+        )}
+      />
+    ));
+
+    const card = screen.getByRole("article");
+    const probe = screen.getByTestId("body-a");
+    await fireEvent.click(probe);
+    expect(screen.getByText("status: draft")).toBeInTheDocument();
+    expect(screen.getByTestId("slot-status")).toHaveTextContent("draft");
+
+    setState("items", [makeRecord("draft")]);
+    expect(screen.getByRole("article")).toBe(card);
+    expect(screen.getByTestId("body-a")).toBe(probe);
+    expect(probe).toHaveTextContent("body-a:1");
+
+    setState("items", 0, "meta", "status", "approved");
+    expect(screen.getByText("status: approved")).toBeInTheDocument();
+    expect(screen.getByTestId("slot-status")).toHaveTextContent("approved");
+    expect(screen.getByRole("article")).toBe(card);
+    expect(screen.getByTestId("body-a")).toBe(probe);
+    expect(probe).toHaveTextContent("body-a:1");
+    expect(mounts).toEqual(["body-a"]);
+  });
+
+  it("tracks fine-grained createStore array meta updates after replacing items with clones", async () => {
+    type ArrayMetaItem = Omit<MediaCardItem, "meta"> & { meta: string[] };
+    const makeArray = (format: string): ArrayMetaItem => ({
+      ...make("a"),
+      meta: [format],
+    });
+    const { mounts, Probe } = createProbe();
+    const [state, setState] = createStore<{ items: ArrayMetaItem[] }>({
+      items: [makeArray("PNG")],
+    });
+    render(() => (
+      <AssetGrid
+        items={state.items}
+        renderBody={(item) => (
+          <>
+            <Probe name={`body-${item.id}`} />
+            <span data-testid="slot-format">{`slot:${(item.meta as readonly string[])[0]}`}</span>
+          </>
+        )}
+      />
+    ));
+
+    const card = screen.getByRole("article");
+    const probe = screen.getByTestId("body-a");
+    await fireEvent.click(probe);
+    expect(screen.getByText("PNG")).toBeInTheDocument();
+    expect(screen.getByTestId("slot-format")).toHaveTextContent("slot:PNG");
+
+    setState("items", [makeArray("PNG")]);
+    expect(screen.getByRole("article")).toBe(card);
+    expect(screen.getByTestId("body-a")).toBe(probe);
+    expect(probe).toHaveTextContent("body-a:1");
+
+    setState("items", 0, "meta", 0, "WEBP");
+    expect(screen.getByText("WEBP")).toBeInTheDocument();
+    expect(screen.getByTestId("slot-format")).toHaveTextContent("slot:WEBP");
+    expect(screen.getByRole("article")).toBe(card);
+    expect(screen.getByTestId("body-a")).toBe(probe);
+    expect(probe).toHaveTextContent("body-a:1");
+    expect(mounts).toEqual(["body-a"]);
   });
 
   it("has no axe violations with every slot filled", async () => {
