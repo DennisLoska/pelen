@@ -54,8 +54,8 @@ export type EvalScorerParameterSpec =
       default: string;
       /** Maximum character length, capped at 2000 characters by {@link resolveScorerConfig}. */
       maxLength?: number;
-      /** Optional placeholder hint for editor inputs. */
-      placeholder?: string;
+      /** Whether editor controls accept line breaks. */
+      multiline?: boolean;
     }
   | {
       type: "enum";
@@ -83,8 +83,6 @@ export type EvalScorerParameterSpec =
       default: readonly string[];
       /** Maximum number of items, capped at 100 items by {@link resolveScorerConfig}. */
       maxItems?: number;
-      /** Optional placeholder hint for editor inputs. */
-      placeholder?: string;
     };
 
 /**
@@ -99,34 +97,52 @@ export type EvalScorerParameter = EvalScorerParameterSpec & {
  * Declarative Scorer Rule documented on an {@link EvalCustomScorerDescriptor}.
  */
 export interface EvalScorerRule {
-  /** Unique rule identifier within the Custom Scorer, matching {@link EvalScorerCheck.rule}. */
-  id: string;
+  /** Unique rule key within the Custom Scorer, matching {@link EvalScorerCheck.rule}. */
+  key: string;
   /** Human-readable label of the rule. */
   label: string;
   /** Optional explanation of what the rule checks. */
   description?: string;
-  /** Optional relative weight of the rule in the scorer result. */
-  weight?: number;
-  /** Whether failing this rule forces the scorer to fail. */
-  required?: boolean;
+  /** Positive relative weight of the rule in the scorer's own score. */
+  weight: number;
+  /** Whether failing this rule forces the scorer's own score to `0`; this is not a Hard Fail of the Eval Case. */
+  required: boolean;
 }
 
 /**
- * Public description of a Custom Scorer registered on the server, including its Scorer Rules and Scorer Parameters.
+ * JSON-safe public description of a Custom Scorer registered on the server, including its Scorer Rules and Scorer Parameters.
  */
 export interface EvalCustomScorerDescriptor {
   /** Registration key of the Custom Scorer, matched by {@link findCustomScorer}. */
   id: string;
-  /** Display name shown in scorer listings and editors. */
+  /** Display name shown in scorer listings and editors; equals `id` for plain scorer functions. */
   name: string;
   /** Optional longer description of what the Custom Scorer evaluates. */
   description?: string;
-  /** Scorer Rules documented by the Custom Scorer. */
+  /** Scorer Rules declared by the Custom Scorer; empty for plain scorer functions. */
   rules: readonly EvalScorerRule[];
   /** Configurable Scorer Parameters accepted in `EvalScorerSpec.config`. */
   parameters: readonly EvalScorerParameter[];
-  /** Free-form host metadata. */
-  metadata?: Record<string, unknown>;
+  /** Author notes about how the Custom Scorer grades. */
+  notes?: string;
+  /** Source excerpt supplied by the author; never derived from the scorer function. */
+  source?: {
+    /** Excerpt text. */
+    code: string;
+    /** Language identifier for highlighting, such as `"ts"`. */
+    language?: string;
+  };
+  /** Sample inputs for the scorer preview. */
+  example?: {
+    /** Sample case prompt. */
+    prompt?: string;
+    /** Sample expected text. */
+    expectedText?: string;
+    /** Sample output text. */
+    outputText?: string;
+    /** Sample structured output. */
+    outputJson?: unknown;
+  };
 }
 
 /**
