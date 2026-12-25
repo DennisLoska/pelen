@@ -64,9 +64,8 @@ const UNOBSERVED_EXCEPTIONS: readonly Exception[] = [
   {
     paths: [
       "src/eval/artifact-url.ts", "src/eval/server/scorers/media.ts", "src/ui/eval/eval-artifact-preview.tsx",
-      "src/ui/media/video-player.tsx",
     ],
-    reason: "The offline evaluations produce no artifacts, and no reply contains a video.",
+    reason: "The offline evaluations produce no artifacts.",
   },
   {
     paths: ["src/chat/highlight/code.ts", "src/chat/highlight/jsx.ts", "src/chat/highlight/markup.ts"],

@@ -571,7 +571,7 @@
     "name": "ImageViewer",
     "export": "ImageViewer",
     "category": "media",
-    "description": "Accessible modal image lightbox with keyboard navigation, 1x/2x zoom, metadata pills, download link, and automatic safeMediaUrl filtering.",
+    "description": "Accessible modal image lightbox with dark stage, keyboard navigation, 1x/2x zoom, filmstrip thumbnails, error fallback, metadata pills, download link, and automatic safeMediaUrl filtering.",
     "usage": "import { createSignal } from \"solid-js\";\nimport { Button, ImageViewer } from \"@pelen/kit/ui\";\n\nexport function LightboxDemo() {\n  const [open, setOpen] = createSignal(false);\n  return (\n    <>\n      <Button variant=\"outline\" onClick={() => setOpen(true)}>Open viewer</Button>\n      <ImageViewer\n        open={open()}\n        onOpenChange={setOpen}\n        images={[{ url: \"/images/render-01.png\", title: \"Key frame 01\", meta: [\"16:9\", \"PNG\"] }]}\n      />\n    </>\n  );\n}",
     "propsInterface": "ImageViewerProps"
   },
@@ -580,7 +580,7 @@
     "name": "MediaCard",
     "export": "MediaCard",
     "category": "media",
-    "description": "4:3 media preview card for image, video, and audio assets with selection checkboxes, metadata badges, and safe URL validation.",
+    "description": "4:3 media preview card for image, video, and audio assets with selection checkboxes, structured collapsible metadata sections, dropdown-safe actions/footer slots, and safe URL validation.",
     "usage": "import { MediaCard } from \"@pelen/kit/ui\";\n\nexport function RenderTile() {\n  return (\n    <MediaCard\n      item={{\n        id: \"asset-1\",\n        kind: \"image\",\n        url: \"/images/render-01.png\",\n        title: \"Studio still 01\",\n        meta: { ratio: \"4:3\", format: \"PNG\" },\n      }}\n    />\n  );\n}",
     "propsInterface": "MediaCardProps"
   },
@@ -589,7 +589,7 @@
     "name": "AssetGrid",
     "export": "AssetGrid",
     "category": "media",
-    "description": "Responsive gallery grid of MediaCards with multi-select support, custom card actions, empty state, and built-in ImageViewer lightbox.",
+    "description": "Responsive gallery grid of MediaCards with multi-select support, structured metadata sections, custom card actions/body/footer slots, empty state, and built-in ImageViewer lightbox.",
     "usage": "import { AssetGrid, type MediaCardItem } from \"@pelen/kit/ui\";\n\nconst items: MediaCardItem[] = [\n  { id: \"a1\", kind: \"image\", url: \"/images/frame-01.png\", title: \"Frame 01\" },\n  { id: \"a2\", kind: \"audio\", url: \"/audio/take-01.wav\", title: \"Voice take\", durationSec: 12 },\n];\n\nexport function Gallery() {\n  return <AssetGrid items={items} />;\n}",
     "propsInterface": "AssetGridProps"
   },
@@ -688,7 +688,7 @@
     "name": "VideoPlayer",
     "export": "VideoPlayer",
     "category": "media",
-    "description": "Themed HTML5 video player with safeArtifactUrl validation, scrub timeline, playback speed selector (0.5x–2x), mute toggle, ±1 frame stepping controls, and error callback forwarding.",
+    "description": "Theater-style HTML5 video player with floating hover controls, scrub preview, volume slider, fullscreen, and a settings popover for playback speed (0.5x–2x), ±1 frame stepping, loop, and download.",
     "usage": "import { VideoPlayer } from \"@pelen/kit/ui\";\n\nexport function TransitionClip() {\n  return (\n    <VideoPlayer\n      src=\"/media/transition-clip.mp4\"\n      poster=\"/media/transition-poster.png\"\n      title=\"Scene 04 transition\"\n      subtitle=\"24 fps · 1080p\"\n      fps={24}\n      durationSec={6}\n    />\n  );\n}",
     "propsInterface": "VideoPlayerProps"
   },

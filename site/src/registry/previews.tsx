@@ -63,6 +63,7 @@ import {
   IconChevronRight,
   IconCopy,
   IconMessage,
+  IconMoreVertical,
   IconServer,
   ImageViewer,
   Input,
@@ -147,6 +148,7 @@ import type {
   AiProviderStatus,
 } from "@pelen/kit/chat";
 import {
+  For,
   createSignal,
   createUniqueId,
   onCleanup,
@@ -154,9 +156,8 @@ import {
   type Component,
 } from "solid-js";
 import { PreviewPortalTheme, scopeNextToastTheme, usePreviewTheme } from "../docs/theme-strip.js";
+import { assetUrl } from "../lib/site.js";
 import {
-  DEMO_IMG_INDIGO,
-  createDemoAudioUrl,
   createDemoChat,
   createDemoEvalClient,
   createDemoEvalCopilotTransport,
@@ -1096,18 +1097,15 @@ function SequenceCardPreview() {
 }
 
 function AudioPlayerPreview() {
-  const blobUrl = createDemoAudioUrl();
-  if (blobUrl) {
-    onCleanup(() => URL.revokeObjectURL(blobUrl));
-  }
   return (
     <AudioPlayer
-      class="w-full max-w-md"
-      src={blobUrl ?? "/demo-chime.wav"}
-      title="Local synth chime"
-      subtitle="8 kHz · synthesized locally"
-      durationSec={1.5}
-      peaks={[0.18, 0.55, 0.92, 0.84, 0.72, 0.65, 0.58, 0.5, 0.44, 0.39, 0.34, 0.28, 0.23, 0.19, 0.14, 0.1]}
+      class="w-full max-w-lg"
+      src={assetUrl("media/demo-audio.mp3")}
+      title="Anchor of the Soul"
+      subtitle="Instrumental · 112 kbps stereo"
+      durationSec={12}
+      downloadName="anchor-of-the-soul.mp3"
+      peaks={[0.24, 0.42, 0.68, 0.85, 0.74, 0.52, 0.64, 0.92, 0.79, 0.58, 0.46, 0.71, 0.88, 0.62, 0.49, 0.35]}
     />
   );
 }
@@ -1116,10 +1114,32 @@ function ImageViewerPreview() {
   const [open, setOpen] = createSignal(false);
   const [index, setIndex] = createSignal(0);
   return (
-    <div class="flex flex-wrap items-center gap-3">
-      <Button variant="outline" onClick={() => { setIndex(0); setOpen(true); }}>
-        Open lightbox ({demoImageItems.length} images)
-      </Button>
+    <div class="flex w-full max-w-lg flex-col gap-3">
+      <div class="grid grid-cols-3 gap-2.5">
+        <For each={demoImageItems}>
+          {(img, idx) => (
+            <button
+              type="button"
+              onClick={() => {
+                setIndex(idx());
+                setOpen(true);
+              }}
+              class="group relative aspect-video cursor-pointer overflow-hidden rounded-lg border border-border/80 bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <img
+                src={img.url}
+                alt={img.alt ?? img.title ?? ""}
+                class="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+              />
+            </button>
+          )}
+        </For>
+      </div>
+      <div>
+        <Button variant="outline" size="sm" onClick={() => { setIndex(0); setOpen(true); }}>
+          Open lightbox ({demoImageItems.length} images)
+        </Button>
+      </div>
       <ImageViewer
         open={open()}
         onOpenChange={setOpen}
@@ -1134,6 +1154,7 @@ function ImageViewerPreview() {
 function MediaCardPreview() {
   const showToast = usePreviewToast();
   const [selected, setSelected] = createSignal(false);
+  const [status, setStatus] = createSignal("Approved");
   return (
     <div class="w-full max-w-xs">
       <MediaCard
@@ -1142,12 +1163,44 @@ function MediaCardPreview() {
         selected={selected()}
         onSelectChange={setSelected}
         onOpen={(item) => showToast({ title: item.title, description: item.caption })}
+        actions={
+          <DropdownMenu placement="bottom-end">
+            <DropdownMenuTrigger
+              aria-label="Asset actions"
+              class="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <IconMoreVertical size={15} />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent>
+              <PreviewPortalTheme>
+                <DropdownMenuLabel>Asset</DropdownMenuLabel>
+                <DropdownMenuItem onSelect={() => showToast({ title: "Copied link" })}>
+                  Copy URL
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setStatus("Approved")}>
+                  Mark approved
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => setStatus("Needs review")}>
+                  Flag for review
+                </DropdownMenuItem>
+              </PreviewPortalTheme>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        }
+        footer={
+          <>
+            <span class="text-xs text-muted-foreground">Status</span>
+            <Badge variant={status() === "Approved" ? "secondary" : "outline"}>{status()}</Badge>
+          </>
+        }
       />
     </div>
   );
 }
 
 function AssetGridPreview() {
+  const showToast = usePreviewToast();
   const [selected, setSelected] = createSignal<ReadonlySet<string>>(new Set(["asset-1"]));
   const toggle = (id: string) => {
     setSelected((prev) => {
@@ -1163,6 +1216,27 @@ function AssetGridPreview() {
       items={demoMediaItems}
       selectedIds={selected()}
       onToggleSelect={toggle}
+      renderActions={(item) => (
+        <DropdownMenu placement="bottom-end">
+          <DropdownMenuTrigger
+            aria-label={`Actions for ${item.title}`}
+            class="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <IconMoreVertical size={15} />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <PreviewPortalTheme>
+              <DropdownMenuLabel>{item.kind.toUpperCase()}</DropdownMenuLabel>
+              <DropdownMenuItem onSelect={() => showToast({ title: item.title, description: "Copied asset URL" })}>
+                Copy URL
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => toggle(item.id)}>
+                {selected().has(item.id) ? "Deselect" : "Select"}
+              </DropdownMenuItem>
+            </PreviewPortalTheme>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
     />
   );
 }
@@ -1322,16 +1396,25 @@ function BarChartPreview() {
 
 function VideoPlayerPreview() {
   return (
-    <VideoPlayer
-      class="w-full max-w-lg"
-      src="/demo-transition.mp4"
-      poster={DEMO_IMG_INDIGO}
-      title="Scene 04 transition · Editorial cut"
-      subtitle="24 fps · frame-accurate stepping"
-      fps={24}
-      durationSec={6}
-      muted
-    />
+    <div class="flex w-full max-w-xl flex-col gap-3">
+      <VideoPlayer
+        class="w-full"
+        src={assetUrl("media/demo-clip.mp4")}
+        poster={assetUrl("media/demo-poster.webp")}
+        fps={24}
+        durationSec={5}
+        downloadName="autumn-forest.mp4"
+        muted
+      />
+      <AudioPlayer
+        class="w-full"
+        src={assetUrl("media/demo-audio.mp3")}
+        title="Anchor of the Soul"
+        subtitle="Paired soundtrack · 112 kbps"
+        durationSec={12}
+        downloadName="anchor-of-the-soul.mp3"
+      />
+    </div>
   );
 }
 

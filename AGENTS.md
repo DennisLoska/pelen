@@ -24,7 +24,7 @@
    - `@pelen/kit/rpc/server` — tRPC v11 router factories (`createPelenTrpc`, `createChatTrpcRouter`, `createAiSettingsTrpcRouter`, `createSystemTrpcRouter`, `createEvalTrpcRouter`, `createPelenRouter`), `zodChatTool`, and Fetch/Hono adapters (`zod` and `@trpc/server` are optional `peerDependencies`).
    - `@pelen/kit/ui` — SolidJS 1.9 + `@kobalte/core` + Tailwind v4 UI kit (`solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority` are optional `peerDependencies`).
    - `@pelen/kit/skills` — packaged agent skills (`skills/`) teaching coding agents how to install and compose `@pelen/kit` correctly.
-   - `@pelen/kit/testing` — framework-free test kit (Test Clock, Scripted Providers with `reply.*`/`fail.*` Script Outcomes, Attempt Trace + `expectRoutes`, seam fakes, `createTestRouter`, `runChatTurn`) that drives the real Router on every Runtime; no peers.
+   - `@pelen/kit/testing` - framework-free test kit (Test Clock, Scripted Providers with `reply.*`/`fail.*` Script Outcomes, Attempt Trace + `expectRoutes`, seam fakes, `createTestRouter`, `runChatTurn`, Select Control Helpers for Playwright and DOM tests) that drives the real Router on every Runtime; no peers.
 2. **Import-direction invariants** (enforced by `tests/boundaries.test.ts` against the Entry Point Manifest; `npm run verify:package` runtime consumers re-check the built `dist/` on Bun, Deno and edge):
    - `src/index.ts` re-exports only `./ai/index.js`.
    - `src/ai` imports only `openai`; never imports `themes`, `chat`, `system`, `eval`, `rpc`, `ui`, or `skills`.

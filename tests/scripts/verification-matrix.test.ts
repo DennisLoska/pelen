@@ -45,7 +45,7 @@ describe("planFor path map", () => {
     ["src/ui/data/bar-chart.tsx", "V0 V1 V2 V3 V9", "insights,eval", "insights,eval"],
     ["src/ui/media/audio-player.tsx", "V0 V1 V2 V3 V9", "chat,insights", "chat,insights"],
     ["src/ui/primitives/alert.tsx", "V0 V1 V2 V3 V9", "chat", "chat"],
-    ["src/ui/primitives/empty-state.tsx", "V0 V1 V2 V3 V9", "chat,eval", "chat,eval"],
+    ["src/ui/primitives/empty-state.tsx", "V0 V1 V2 V3 V9", "chat,insights,eval", "chat,insights,eval"],
     ["src/ui/primitives/label.tsx", "V0 V1 V2 V3 V9", "eval,settings", "eval,settings"],
     ["src/ui/primitives/language-picker.tsx", "V0 V1 V2 V3 V9", "settings", "settings"],
     ["src/ui/primitives/switch.tsx", "V0 V1 V2 V3 V9", "eval", "eval"],
@@ -196,13 +196,12 @@ describe("planFor path map", () => {
     "src/ui/icons/catalog.tsx",
     "src/ui/primitives/color-input.tsx",
     "src/ui/primitives/combobox.tsx",
-    "src/ui/primitives/dropdown-menu.tsx",
+    "src/ui/primitives/field.tsx",
     "src/ui/primitives/file-input.tsx",
     "src/ui/primitives/radio-group.tsx",
     "src/ui/primitives/scroll-area.tsx",
     "src/ui/primitives/slider.tsx",
     "src/ui/primitives/tooltip.tsx",
-    "src/ui/media/video-player.tsx",
     "src/ui/shell/page-header.tsx",
     "src/ui/chat/tool-call-pill.tsx",
   ])("sends %s to its site preview, because no Demo Surface shows it", (path) => {
@@ -211,6 +210,15 @@ describe("planFor path map", () => {
     expect(plan.journeys).toEqual([]);
     expect(plan.shots).toEqual([]);
     expect(plan.notes.join()).toContain("site");
+  });
+
+  it("maps demo/public/media/* and mounted media components to insights", () => {
+    const mediaPlan = planFor({ changes: [modified("demo/public/media/gallery-1.webp")] });
+    expect(mediaPlan.journeys).toEqual(["insights"]);
+    expect(mediaPlan.shots).toEqual(["insights"]);
+    const gridPlan = planFor({ changes: [modified("src/ui/media/asset-grid.tsx")] });
+    expect(gridPlan.journeys).toContain("insights");
+    expect(gridPlan.shots).toContain("insights");
   });
 
   it("asks for ad-hoc captures of what the screenshots do not open", () => {

@@ -1,5 +1,5 @@
 /**
- * Framework-free Testing Kit with Scripted Providers, a Test Clock, Route assertions and fakes for chat, evals and telemetry.
+ * Framework-free Testing Kit with Scripted Providers, a Test Clock, Route assertions, fakes for chat, evals and telemetry, and Select Control Helpers.
  *
  * @packageDocumentation
  */
@@ -85,3 +85,26 @@ export { createTestRouter } from "./rig.js";
 export type { TestRouter, TestRouterOptions } from "./rig.js";
 export { readChatEvents, runChatTurn } from "./chat.js";
 export type { ChatTurnInit, ChatTurnResult } from "./chat.js";
+
+// Section: UI controls
+export {
+  chooseOption,
+  chooseSelectValue,
+  expectSelected,
+  isSelectDisabled,
+  listOptions,
+  selectOptions,
+  selectTrigger,
+  selectedValue,
+} from "./ui-controls.js";
+export type {
+  DomDocumentLike,
+  DomElementLike,
+  DomWindowLike,
+  OptionChoice,
+  PlaywrightLocatorLike,
+  PlaywrightPageLike,
+  SelectOptionEntry,
+  SelectOptionNodeLike,
+  SelectWaitOptions,
+} from "./ui-controls.js";
