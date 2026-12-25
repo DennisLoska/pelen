@@ -311,4 +311,23 @@ export const cases: readonly ConformanceCase[] = [
       check(selectedValue(doc, "#provider") === null, "a blank placeholder must read as null");
     },
   },
+  {
+    name: "walks a repeated provider from one shared script queue",
+    async run() {
+      const go = scriptedProvider(
+        "opencode-go",
+        [fail.rateLimited({ retryAfterMs: 30_000 }), reply.text("second model")],
+        { defaultModel: "glm-5.4", quotaScope: ({ provider, model }) => `${provider}/${model}` },
+      );
+      const t = createTestRouter({
+        providers: [go, scriptedProvider("anthropic")],
+        fallback: ["opencode-go", { provider: "opencode-go", model: "deepseek-v4.1-flash" }, "anthropic"],
+      });
+      expectRoutes(await t.router.complete(ask))
+        .toHaveAttempted(["opencode-go/glm-5.4", "opencode-go/deepseek-v4.1-flash"])
+        .toHaveSucceededOn("opencode-go/deepseek-v4.1-flash");
+      check(go.calls.length === 2, `expected 2 calls to opencode-go, got ${go.calls.length}`);
+      t.verify();
+    },
+  },
 ];

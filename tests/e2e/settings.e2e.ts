@@ -90,3 +90,50 @@ test("changes the UI language, persists across reload, and syncs html lang", asy
   await expect(page.getByRole("button", { name: /^Language:/ })).toContainText("English");
   await expect.poll(() => page.evaluate(() => document.documentElement.lang)).toBe("en");
 });
+
+test("adds, reorders, keeps, removes and resets a second step of one provider", async ({ page, open, restart, checkA11y }) => {
+  const steps = page.getByRole("list", { name: "Fallback routes" }).getByRole("listitem");
+  const addToggle = page.getByRole("button", { name: "Add fallback step" });
+  const summary = page.getByText("pelenloth-local/pelenloth-fast-v1 → pelenloth-local/pelenloth-smart-v1");
+
+  await open("settings");
+  await expect(steps).toHaveCount(1);
+
+  await addToggle.click();
+  const addGroup = page.getByRole("group", { name: "Add fallback step" });
+  await expect(addGroup.getByRole("combobox", { name: "Provider" })).toBeFocused();
+
+  const modelSelect = addGroup.getByRole("combobox", { name: "Model" });
+  await expect(modelSelect).toContainText("Pelenloth Local Fast");
+  await modelSelect.click();
+  await page.getByRole("option", { name: /Pelenloth Reasoning/ }).click();
+  await expect(modelSelect).toContainText("Pelenloth Reasoning");
+  await modelSelect.click();
+  await page.getByRole("option", { name: /Pelenloth Local Fast/ }).click();
+  await expect(modelSelect).toContainText("Pelenloth Local Fast");
+  await expect(modelSelect).toHaveAttribute("aria-expanded", "false");
+  await checkA11y("settings");
+
+  await addGroup.getByRole("button", { name: "Add step" }).click();
+  await expect(steps).toHaveCount(2);
+  await expect(addToggle).toBeFocused();
+
+  await page.getByRole("button", { name: "Move pelenloth-local pelenloth-fast-v1 up" }).click();
+  await page.getByRole("button", { name: "Save ladder" }).click();
+  await expect(summary).toBeVisible();
+
+  await page.reload();
+  await expect(summary).toBeVisible();
+
+  await restart("settings");
+  await expect(steps).toHaveCount(2);
+  await expect(steps.first().getByRole("button", { name: "Move pelenloth-local pelenloth-fast-v1 down" })).toBeVisible();
+  await checkA11y("settings");
+
+  await page.getByRole("button", { name: "Remove pelenloth-local pelenloth-smart-v1" }).click();
+  await page.getByRole("button", { name: "Save ladder" }).click();
+  await expect(summary).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Reset to defaults", exact: true }).click();
+  await expect(steps.first()).toContainText(/pelenloth-smart-v1|Pelenloth Local Agent/);
+});
