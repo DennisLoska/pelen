@@ -93,6 +93,12 @@ test("keeps the desktop sidebar full-height, theme footer labeled, and all five 
   await expect(aside.getByText("Theme", { exact: true })).toBeVisible();
   await expect(aside.getByRole("button", { name: "Change theme" })).toBeVisible();
 
+  const doneLane = page.locator("section").filter({
+    has: page.getByRole("heading", { level: 2, name: /^Done\s*\d+$/ }),
+  });
+  await expect(page.getByRole("region", { name: "Workspace metrics" })).toBeVisible();
+  await expect(doneLane.getByRole("article").first()).toBeVisible();
+
   const metrics = await page.evaluate(() => {
     const asideEl = document.querySelector("aside");
     const rootEl = asideEl?.parentElement ?? null;
@@ -112,9 +118,6 @@ test("keeps the desktop sidebar full-height, theme footer labeled, and all five 
   expect(metrics.stickyHeight).toBeLessThanOrEqual(viewport.height + 1);
   expect(metrics.boardScrollWidth).toBeLessThanOrEqual(metrics.boardClientWidth + 1);
 
-  const doneLane = page.locator("section").filter({
-    has: page.getByRole("heading", { level: 2, name: /^Done\s*\d+$/ }),
-  });
   const doneBox = await doneLane.boundingBox();
   expect(doneBox).not.toBeNull();
   expect((doneBox?.x ?? 0) + (doneBox?.width ?? 0)).toBeLessThanOrEqual(viewport.width + 1);
