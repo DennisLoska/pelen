@@ -76,3 +76,41 @@ test("syncs tasks and works over tRPC", async ({ page, open, checkA11y }) => {
   await expect(page.getByText("Live Scorer Preview")).toBeVisible();
   await checkA11y("eval");
 });
+
+test("explains, previews and tunes a custom scorer", async ({ page, open, restart, checkA11y }) => {
+  const openScorer = async () => {
+    await page.getByRole("tab", { name: "Scorers" }).click();
+    await page.getByRole("button", { name: /^Capture triage quality/ }).click();
+  };
+  const inspector = page.getByRole("region", { name: "How this scorer grades" });
+  const maxWords = page.getByLabel("Maximum title words");
+  const result = page.getByRole("status", { name: "Preview result" });
+  const preview = () => page.getByRole("button", { name: "Preview scorer" }).click();
+
+  await open("eval");
+  await openScorer();
+  await expect(inspector.getByText("Titles are short and specific")).toBeVisible();
+  await inspector.getByRole("button", { name: /^Source excerpt/ }).click();
+  await expect(inspector).toContainText("defineCustomScorer");
+
+  await page.getByRole("button", { name: "Load example" }).click();
+  await preview();
+  await expect(result).toContainText("5 of 5 checks passed.");
+  await maxWords.fill("3");
+  await preview();
+  await expect(result).toContainText("Failed: Titles are short and specific.");
+  await checkA11y("eval");
+
+  const saved = page.waitForResponse((r) => r.url().endsWith("/scorers") && r.request().method() === "POST" && r.ok());
+  await page.getByRole("button", { name: "Save scorer" }).click();
+  await saved;
+  await restart("eval");
+  await openScorer();
+  await expect(maxWords).toHaveValue("3");
+
+  await page.getByRole("combobox", { name: "Evaluation transport" }).click();
+  await page.getByRole("option", { name: "Typed tRPC" }).click();
+  await openScorer();
+  await expect(inspector).toBeVisible();
+  await expect(maxWords).toHaveValue("3");
+});
