@@ -288,25 +288,90 @@ describe("LanguagePicker", () => {
     const mixed: readonly LanguageOption[] = [
       ...DEFAULT_LANGUAGES,
       { code: "sv", nativeName: "Svenska", englishName: "Swedish" },
+      { code: "en-US", nativeName: "English (US)", englishName: "English", region: "United States" },
+      { code: "pt-BR", nativeName: "Português (Brasil)", englishName: "Portuguese", region: "Brazil" },
+      { code: "zh-TW", nativeName: "繁體中文", englishName: "Chinese", region: "Taiwan" },
     ];
-    render(() => <LanguagePicker mode="popover" languages={mixed} />);
+    const { unmount } = render(() => <LanguagePicker mode="popover" languages={mixed} />);
 
     const trigger = screen.getByRole("button", { name: /Language: English/ });
     expect(trigger.querySelector('svg[data-flag="en"]')).toBeInTheDocument();
 
     await user.click(trigger);
-    // Single-line rows omit English subtitles from the DOM while still matching English search terms
+    // Single-line rows omit English subtitles from the DOM while still matching English/region search terms
     expect(screen.queryByText("German")).not.toBeInTheDocument();
     expect(screen.queryByText("Japanese")).not.toBeInTheDocument();
+    expect(screen.queryByText("Simplified")).not.toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Deutsch" }).querySelector('svg[data-flag="de"]')).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "日本語" }).querySelector('svg[data-flag="ja"]')).toBeInTheDocument();
-    // Custom locale without a built-in flag falls back to the uppercase monogram pill
-    expect(screen.getByRole("option", { name: "Svenska" })).toHaveTextContent("SV");
+
+    // Custom and unmapped regional locales fall back to monogram pills instead of showing another country's flag
+    const svOpt = screen.getByRole("option", { name: "Svenska" });
+    expect(svOpt.querySelector("svg[data-flag]")).toBeNull();
+    expect(svOpt).toHaveTextContent("SV");
+
+    for (const [label, short] of [
+      ["English (US)", "EN"],
+      ["Português (Brasil)", "PT"],
+      ["繁體中文", "ZH"],
+    ] as const) {
+      const opt = screen.getByRole("option", { name: label });
+      expect(opt.querySelector("svg[data-flag]")).toBeNull();
+      expect(opt).toHaveTextContent(short);
+    }
 
     const search = screen.getByRole("combobox");
     await user.type(search, "Japanese");
     expect(screen.getAllByRole("option")).toHaveLength(1);
     expect(screen.getByRole("option", { name: "日本語" })).toBeInTheDocument();
+
+    await user.clear(search);
+    await user.type(search, "Simplified");
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    expect(screen.getByRole("option", { name: "简体中文" })).toBeInTheDocument();
+    unmount();
+
+    // Compact variant shows built-in flag for mapped codes and falls back to GlobeIcon for unmapped regional locales
+    const compactBuiltIn = render(() => <LanguagePicker mode="popover" variant="compact" defaultValue="de" />);
+    const compactDeBtn = screen.getByRole("button", { name: "Language: DE" });
+    expect(compactDeBtn.querySelector('svg[data-flag="de"]')).toBeInTheDocument();
+    compactBuiltIn.unmount();
+
+    const compactRegional = render(() => (
+      <LanguagePicker mode="popover" variant="compact" languages={mixed} defaultValue="en-US" />
+    ));
+    const compactUsBtn = screen.getByRole("button", { name: "Language: EN" });
+    expect(compactUsBtn.querySelector("svg[data-flag]")).toBeNull();
+    expect(compactUsBtn.querySelector("svg")).toBeInTheDocument();
+    compactRegional.unmount();
+  });
+
+  it("clones custom JSX element flags so mode='auto' and popover open/close never steal the trigger node", async () => {
+    const user = userEvent.setup();
+    const customWithJsxFlag: readonly LanguageOption[] = [
+      { code: "en-US", nativeName: "English", flag: <span data-custom-flag="us">US</span> },
+      { code: "de-CH", nativeName: "Deutsch", flag: <span data-custom-flag="ch">CH</span> },
+    ];
+
+    const autoRender = render(() => <LanguagePicker mode="auto" languages={customWithJsxFlag} defaultValue="en-US" />);
+    const autoButtons = screen.getAllByRole("button", { name: /Language: English/ });
+    expect(autoButtons).toHaveLength(2);
+    expect(autoButtons[0]?.querySelector('[data-custom-flag="us"]')).toBeInTheDocument();
+    expect(autoButtons[1]?.querySelector('[data-custom-flag="us"]')).toBeInTheDocument();
+    autoRender.unmount();
+
+    render(() => <LanguagePicker mode="popover" languages={customWithJsxFlag} defaultValue="en-US" />);
+    const trigger = screen.getByRole("button", { name: /Language: English/ });
+    expect(trigger.querySelector('[data-custom-flag="us"]')).toBeInTheDocument();
+
+    await user.click(trigger);
+    const enOpt = await screen.findByRole("option", { name: "English" });
+    expect(enOpt.querySelector('[data-custom-flag="us"]')).toBeInTheDocument();
+    expect(trigger.querySelector('[data-custom-flag="us"]')).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
+    expect(trigger.querySelector('[data-custom-flag="us"]')).toBeInTheDocument();
   });
 
   it("handles empty and all-disabled lists safely without throwing or looping", async () => {

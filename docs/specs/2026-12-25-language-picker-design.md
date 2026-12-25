@@ -13,7 +13,7 @@ Derived from the request (`"in full auto mode"`, without Anthropic/Claude models
 1. **i18n-runtime agnostic:** `LanguagePicker` is a pure UI primitive with zero coupling to any translation library (`i18next`, `@solid-primitives/i18n`, Paraglide, etc.).
 2. **Strict subpath boundaries & zero new dependencies:** Lives in `src/ui/primitives/language-picker.tsx` and imports only `solid-js`, internal UI modules (`cn`, `buttonVariants`, `Popover`, `Sheet`, `icons`, `ThemeSwitcherModeContext`), and Tailwind v4 Semantic Tokens.
 3. **Preserve 68-icon catalog count:** `LanguagePicker` renders an internal 24×24 geometric globe SVG matching `createIcon` (`stroke-width="1.75"`, `aria-hidden="true"`) and reuses `IconSearch`, `IconCheck`, `IconChevronDown`, and `IconX` from `src/ui/icons.js`, keeping `ICON_CATALOG` at 68 icons without churning unrelated docs.
-4. **Cross-platform monogram pills:** Default options display crisp monospace BCP-47 monogram pills (`EN`, `DE`, `JA`, `AR`, `ZH`, …) instead of OS-dependent flag emojis, while rendering consumer-supplied `option.flag` (emoji or `JSX.Element`) when provided.
+4. **Cross-platform inline SVG flags with monogram fallback:** The 14 `DEFAULT_LANGUAGES` render crisp 24x18 inline vector flags (zero external CDN requests and consistent across Windows, Linux, and macOS), consumer-supplied `option.flag` values override the built-in flag (cloned per mount site for DOM nodes), and custom or unmapped regional locales fall back cleanly to uppercase monospace BCP-47 monogram pills (`SV`, `PT`, `ZH`, ...).
 5. **Opt-in side effects:** `storageKey`, `syncDocumentLang`, and `syncDocumentDir` default to off (`undefined` / `false`) so multi-instance pages (docs previews, tests, SSR) never collide or mutate `<html>` unexpectedly.
 6. **Demo integration scope:** The Pelenloth demo renders `LanguagePicker` in `demo/src/views/SettingsView.tsx` using only `@pelen/kit/ui`, persisting locale preference and syncing `<html lang>`, without translating all demo copy.
 
@@ -29,7 +29,7 @@ Derived from the request (`"in full auto mode"`, without Anthropic/Claude models
 
 - **Option A: Wrap `@kobalte/core/select`** — Cannot cleanly embed a search input inside the listbox or switch to a mobile bottom sheet / inline mode.
 - **Option B: Wrap `@kobalte/core/combobox`** — Forces an `<input>` trigger, breaking `"compact"` and `"icon"` toolbar buttons as well as mobile bottom sheets.
-- **Option C (Chosen): Composite `Popover` + `Sheet` + `inline` listbox** — Mirrors `ThemeSwitcher`'s responsive `mode="auto" | "popover" | "sheet" | "inline"` architecture and `AppShell` footer context inheritance, while providing an embedded search bar, rich dual-line option rows, and full WAI-ARIA keyboard navigation.
+- **Option C (Chosen): Composite `Popover` + `Sheet` + `inline` listbox** - Mirrors `ThemeSwitcher`'s responsive `mode="auto" | "popover" | "sheet" | "inline"` architecture and `AppShell` footer context inheritance, while providing an embedded search bar, uniform single-line native option rows with inline SVG flags, and full WAI-ARIA keyboard navigation.
 
 ### Demo Placement
 
@@ -47,10 +47,10 @@ Exported from `src/ui/primitives/language-picker.tsx` and re-exported in `src/ui
 - `LanguageOption`:
   - `readonly code: string` — BCP-47 tag emitted to `onChange` and applied to the native label's `lang` attribute.
   - `readonly nativeName: string` — Language name in its native script.
-  - `readonly englishName?: string` — Optional secondary name shown below `nativeName` and matched during search.
-  - `readonly region?: string` — Optional region/script qualifier appended to the secondary line (`englishName · region`).
-  - `readonly shortCode?: string` — Short monogram code (defaults to uppercased primary BCP-47 subtag, e.g. `"ZH"` for `"zh-Hans"`).
-  - `readonly flag?: JSX.Element` — Optional custom flag emoji or element rendered instead of the monogram pill.
+  - `readonly englishName?: string` - Optional English or secondary name matched during search and typeahead.
+  - `readonly region?: string` - Optional region/script qualifier matched during search.
+  - `readonly shortCode?: string` - Short monogram code displayed in `"compact"` triggers and fallback badges (defaults to uppercased primary BCP-47 subtag, e.g. `"ZH"` for `"zh-Hans"`).
+  - `readonly flag?: JSX.Element` - Optional custom flag emoji or element rendered in place of the built-in SVG flag or fallback monogram pill.
   - `readonly dir?: "ltr" | "rtl"` — Script direction (`@default "ltr"`).
   - `readonly disabled?: boolean` — Disables selection (`@default false`).
   - `readonly keywords?: readonly string[]` — Additional search keywords (romanizations, regions, aliases).
@@ -86,16 +86,16 @@ Every public export carries full TSDoc with `@default` tags and compilable `@exa
 All visuals use `@pelen/kit/themes` Semantic Tokens only:
 
 1. **Trigger Variants:**
-   - `"default"`: `buttonVariants({ variant: "outline", size: "md" })` (`h-9 px-3 gap-2`) — internal 16px geometric `GlobeIcon`, native name (`lang`, `dir`, `max-w-36 truncate font-medium`), subtle monospace short-code pill (`font-mono text-[10px] uppercase tracking-wider text-muted-foreground`), and rotating `IconChevronDown` (`motion-reduce:transition-none`).
-   - `"compact"`: `buttonVariants({ variant: "outline", size: "sm" })` (`h-8 px-2.5 gap-1.5`) — 15px `GlobeIcon`, monospace short code (`text-xs font-semibold uppercase tracking-wide`), and rotating `IconChevronDown`.
-   - `"icon"`: `buttonVariants({ variant: "ghost", size: "icon" })` (`size-9`, matching `ThemeSwitcher`) — 16px `GlobeIcon`.
+   - `"default"`: `buttonVariants({ variant: "outline", size: "md" })` (`h-9 px-3 gap-2`) - leading custom flag, built-in 20x15 inline SVG flag, or `GlobeIcon` fallback, native name (`lang`, `dir`, `max-w-36 truncate font-medium`), and rotating `IconChevronDown` (`motion-reduce:transition-none`).
+   - `"compact"`: `buttonVariants({ variant: "outline", size: "sm" })` (`h-8 px-2.5 gap-1.5`) - leading custom flag, built-in 16x12 inline SVG flag, or `GlobeIcon` fallback, monospace short code (`text-xs font-semibold uppercase tracking-wide`), and rotating `IconChevronDown`.
+   - `"icon"`: `buttonVariants({ variant: "ghost", size: "icon" })` (`size-9`, matching `ThemeSwitcher`) - 16px `GlobeIcon`.
 2. **Panel Chrome:**
    - Desktop `PopoverContent`: `w-72 p-2`, pinned search bar with hairline divider (`border-b border-border/60 pb-2 mb-1.5`), scrollable listbox (`max-h-72 overflow-y-auto pr-0.5`).
    - Mobile `SheetContent side="bottom"`: `<SheetTitle class="mb-3">{title}</SheetTitle>`, pinned search bar, scrollable listbox (`max-h-[55dvh] overflow-y-auto pr-0.5`).
    - Inline (`mode="inline"`): `flex flex-col gap-2`, optional search bar, scrollable listbox (`max-h-72 overflow-y-auto pr-0.5`).
 3. **Option Row:**
-   - Leading badge: custom `option.flag` inside `grid size-7 place-items-center rounded-md border border-border/70 bg-muted/50 text-sm`, or default monospace monogram pill (`grid h-6 min-w-8 place-items-center rounded-md border px-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider`; `border-primary/40 bg-primary/10 text-primary` when selected, `border-border bg-muted/60 text-muted-foreground` otherwise).
-   - Center labels (`min-w-0 flex-1`): `<span lang={option.code} dir={option.dir ?? "ltr"} class="block truncate text-sm leading-snug">{option.nativeName}</span>` plus secondary line (`englishName`, `region`, or `${englishName} · ${region}`; omitted when `englishName === nativeName` and no `region`).
+   - Leading indicator: custom `option.flag` (cloned per mount site when a DOM `Node`), or built-in 20x15 4:3 inline SVG country flag with an internal `stroke-opacity="0.16"` hairline border for exact mapped codes, or monospace monogram pill fallback (`border-primary/40 bg-primary/10 text-primary` when selected, `border-border bg-muted/60 text-muted-foreground` otherwise).
+   - Center label (`min-w-0 flex-1`): uniform single-line `<span lang={option.code} dir={option.dir ?? "ltr"} class="min-w-0 flex-1 truncate text-sm leading-snug">{option.nativeName}</span>` (`englishName` and `region` remain indexed for search/typeahead without rendering a second line).
    - Trailing slot: optional `RTL` badge (`aria-hidden="true"`) when `showDirectionBadge` is true and `option.dir === "rtl"`, plus `IconCheck` (`text-primary`, `aria-hidden="true"`) when selected.
    - Highlighted rows use `bg-accent text-accent-foreground`; selected rows use `bg-accent/60 font-medium`; disabled rows use `opacity-45 pointer-events-none cursor-not-allowed`.
 

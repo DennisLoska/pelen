@@ -246,26 +246,52 @@ type BuiltInFlagKey =
   | "ar"
   | "hi";
 
-const BUILT_IN_FLAG_KEYS = new Set<BuiltInFlagKey>([
-  "en",
-  "de",
-  "fr",
-  "es",
-  "it",
-  "pt",
-  "nl",
-  "pl",
-  "tr",
-  "ja",
-  "ko",
-  "zh",
-  "ar",
-  "hi",
-]);
+const BUILT_IN_FLAG_BY_CODE: Readonly<Record<string, BuiltInFlagKey>> = Object.freeze({
+  en: "en",
+  "en-gb": "en",
+  de: "de",
+  "de-de": "de",
+  fr: "fr",
+  "fr-fr": "fr",
+  es: "es",
+  "es-es": "es",
+  it: "it",
+  "it-it": "it",
+  pt: "pt",
+  "pt-pt": "pt",
+  nl: "nl",
+  "nl-nl": "nl",
+  pl: "pl",
+  "pl-pl": "pl",
+  tr: "tr",
+  "tr-tr": "tr",
+  ja: "ja",
+  "ja-jp": "ja",
+  ko: "ko",
+  "ko-kr": "ko",
+  "zh-hans": "zh",
+  "zh-cn": "zh",
+  ar: "ar",
+  "ar-sa": "ar",
+  hi: "hi",
+  "hi-in": "hi",
+});
 
 function builtInFlagKeyOf(code: string): BuiltInFlagKey | undefined {
-  const primary = code.toLowerCase().split(/[-_]/)[0] as BuiltInFlagKey | undefined;
-  return primary && BUILT_IN_FLAG_KEYS.has(primary) ? primary : undefined;
+  const normalized = code.trim().toLowerCase().replace(/_/g, "-");
+  return Object.hasOwn(BUILT_IN_FLAG_BY_CODE, normalized)
+    ? BUILT_IN_FLAG_BY_CODE[normalized]
+    : undefined;
+}
+
+function cloneFlagElement(flag: JSX.Element): JSX.Element {
+  if (typeof Node !== "undefined" && flag instanceof Node) {
+    return flag.cloneNode(true) as JSX.Element;
+  }
+  if (Array.isArray(flag)) {
+    return flag.map((item) => cloneFlagElement(item));
+  }
+  return flag;
 }
 
 function BuiltInFlag(props: { code: BuiltInFlagKey; class?: string }): JSX.Element {
@@ -276,7 +302,7 @@ function BuiltInFlag(props: { code: BuiltInFlagKey; class?: string }): JSX.Eleme
       aria-hidden="true"
       data-flag={props.code}
       class={cn(
-        "block h-[15px] w-5 shrink-0 overflow-hidden rounded-[3px] ring-1 ring-inset ring-foreground/15",
+        "block h-[15px] w-5 shrink-0 overflow-hidden rounded-[3px]",
         props.class,
       )}
     >
@@ -394,6 +420,17 @@ function BuiltInFlag(props: { code: BuiltInFlagKey; class?: string }): JSX.Eleme
           </>
         </Match>
       </Switch>
+      <rect
+        x="0.5"
+        y="0.5"
+        width="23"
+        height="17"
+        rx="2.5"
+        fill="none"
+        stroke="currentColor"
+        stroke-opacity="0.16"
+        stroke-width="1"
+      />
     </svg>
   );
 }
@@ -784,7 +821,7 @@ function LanguageListPanel(props: LanguageListPanelProps): JSX.Element {
                       aria-hidden="true"
                       class="grid h-5 min-w-5 shrink-0 place-items-center text-sm leading-none"
                     >
-                      {option.flag}
+                      {cloneFlagElement(option.flag)}
                     </span>
                   </Show>
 
@@ -987,14 +1024,14 @@ export function LanguagePicker(props: LanguagePickerProps): JSX.Element {
               {(flagKey) => (
                 <BuiltInFlag
                   code={flagKey()}
-                  class={size === "sm" ? "h-[13px] w-[17px]" : "h-[14px] w-[19px]"}
+                  class={size === "sm" ? "h-[12px] w-[16px]" : "h-[15px] w-[20px]"}
                 />
               )}
             </Show>
           }
         >
           <span aria-hidden="true" class="inline-flex shrink-0 items-center text-sm leading-none">
-            {opt().flag}
+            {cloneFlagElement(opt().flag)}
           </span>
         </Show>
       )}
