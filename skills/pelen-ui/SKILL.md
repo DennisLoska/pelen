@@ -30,7 +30,7 @@ Import Tailwind v4 bridges in your app CSS:
 ### Core UI Primitives & 68 Icons
 
 - Actions & status: `Button`, `IconButton` (requires `label`), `Badge`, `Alert`, `EmptyState`, `Skeleton`, `Spinner`, `Separator`, `Kbd`, `ProgressBar` (single-value or stacked segments), `Toast` (`Toaster` + `toast`).
-- Forms: `Input`, `Textarea`, `Label`, `Field`, `Select`, `Switch`, `Checkbox`.
+- Forms: `Input`, `Textarea`, `Label`, `Field`, `Select`, `LanguagePicker` (`DEFAULT_LANGUAGES`), `Switch`, `Checkbox`.
 - Surfaces & overlays: `Card` (`CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter`), `Tabs` (`TabsList`, `TabsTrigger`, `TabsContent`), `Table` (`TableHeader`, `TableBody`, `TableRow`, `TableHead`, `TableCell`, `TableCaption`), `Dialog`, `Sheet`, `Popover`, `DropdownMenu`, `Tooltip`.
 - Icons (68 geometric SolidJS icons): `IconCpu`, `IconSparkles`, `IconMic`, etc., `ICON_CATALOG`, and `createIcon`.
 
