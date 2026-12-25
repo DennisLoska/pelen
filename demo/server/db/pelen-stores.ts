@@ -299,6 +299,11 @@ export function createSqliteChatSessionStore<Ctx = unknown>(
     async delete(ctx, id) {
       return db.prepare("DELETE FROM chat_sessions WHERE id=? AND principal=?").run(id, principal(ctx)).changes > 0;
     },
+    async rename(ctx, id, title) {
+      return db
+        .prepare("UPDATE chat_sessions SET title=? WHERE id=? AND principal=?")
+        .run(redactor ? redactor.redact(title) : title, id, principal(ctx)).changes > 0;
+    },
   };
 }
 

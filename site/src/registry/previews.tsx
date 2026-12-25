@@ -811,6 +811,7 @@ function Thread() {
 function Sessions() {
   const [sessions, setSessions] = createSignal(demoSessions);
   const [active, setActive] = createSignal("s1");
+  const [status, setStatus] = createSignal("");
   return (
     <div class="w-full max-w-xs overflow-hidden rounded-lg border border-border bg-card/40">
       <ChatSessionList
@@ -822,6 +823,14 @@ function Sessions() {
           setSessions(all => [{ id, title: "New chat", updatedAt: Date.now(), messageCount: 0 }, ...all]);
           setActive(id);
         }}
+        onRename={(id, title) => {
+          setSessions(all => all.map(s => (s.id === id ? { ...s, title } : s)));
+        }}
+        sessionActions={(session) => [{
+          id: "learn",
+          label: "Learn from chat",
+          onSelect: () => setStatus(`Learned from "${session.title}".`),
+        }]}
         onDelete={(id) => {
           setSessions(all => all.filter(s => s.id !== id));
           if (active() === id) setActive("");
@@ -833,6 +842,7 @@ function Sessions() {
         }}
         confirmDelete
       />
+      <p role="status" class="min-h-8 border-t border-border px-3 py-2 text-xs text-muted-foreground">{status()}</p>
     </div>
   );
 }

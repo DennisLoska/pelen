@@ -273,7 +273,11 @@ export type {
   ChatRendererProps,
 } from "./chat/chat-renderers.js";
 export { ChatThread, type ChatThreadProps } from "./chat/chat-thread.js";
-export { ChatSessionList, type ChatSessionListProps } from "./chat/chat-session-list.js";
+export {
+  ChatSessionList,
+  type ChatSessionAction,
+  type ChatSessionListProps,
+} from "./chat/chat-session-list.js";
 export { ChatPanel, type ChatPanelProps } from "./chat/chat-panel.js";
 export { ChatLauncher, type ChatLauncherProps } from "./chat/chat-launcher.js";
 export { ChatSidebar, clampChatWidth, type ChatSidebarProps } from "./chat/chat-sidebar.js";

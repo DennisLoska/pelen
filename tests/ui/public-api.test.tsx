@@ -5,11 +5,14 @@ import type {
   ChatPartRenderer,
   ChatRenderContext,
   ChatRendererProps,
+  ChatSessionAction,
+  ChatSessionListProps,
   ChatSidebarProps,
   ChatThreadProps,
+  DropdownMenuContentProps,
   FallbackLadderEditorProps,
 } from "../../dist/ui/index.js";
-import type { CustomPart } from "../../dist/chat/index.js";
+import type { ChatSessionSummary, CustomPart } from "../../dist/chat/index.js";
 import { describe, expect, expectTypeOf, it } from "vitest";
 
 describe("UI public API", () => {
@@ -39,5 +42,12 @@ describe("UI public API", () => {
       .toEqualTypeOf<ChatPartRenderer<CustomPart> | undefined>();
     expectTypeOf<ChatRenderContext["sessionId"]>().toEqualTypeOf<string | undefined>();
     expectTypeOf<ChatRenderContext["messageId"]>().toEqualTypeOf<string>();
+  });
+
+  it("publishes the session action contract", () => {
+    expectTypeOf<ChatSessionAction["onSelect"]>().parameters.toEqualTypeOf<[ChatSessionSummary]>();
+    expectTypeOf<NonNullable<ChatSessionListProps["sessionActions"]>>()
+      .returns.toEqualTypeOf<readonly ChatSessionAction[]>();
+    expectTypeOf<DropdownMenuContentProps>().toHaveProperty("onCloseAutoFocus");
   });
 });
