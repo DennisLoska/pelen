@@ -10,6 +10,7 @@ import {
   type Inline,
   type TableAlign,
 } from "./markdown-parser.js";
+import { stripThinking } from "./strip-thinking.js";
 
 export { safeHref };
 
@@ -19,6 +20,10 @@ export interface MarkdownProps {
   text: string;
   /** Added to the `#` count to pick the heading tag (clamped to h1..h6). @default 2 */
   headingOffset?: number;
+  /** Text scale: `"sm"` for chat and dense panels, `"base"` for reports and long-form prose. @default "sm" */
+  size?: "sm" | "base";
+  /** Hides `<think>` and `<thinking>` reasoning, including a leading streaming block, while preserving tags inside fenced code and inline code. @default false */
+  stripThinking?: boolean;
   /** Called when a rendered safe markdown image is clicked. */
   onImageClick?: (url: string, alt: string) => void;
   /** Optional custom syntax highlighter forwarded to fenced {@link CodeBlock}s. */
@@ -29,10 +34,30 @@ export interface MarkdownProps {
 
 interface RenderContext {
   headingOffset: number;
+  size: "sm" | "base";
   onImageClick?: ((url: string, alt: string) => void) | undefined;
   highlight?: CodeBlockProps["highlight"] | undefined;
   inLink?: boolean;
 }
+
+const HEADING_CLASSES: Record<"sm" | "base", readonly string[]> = {
+  sm: [
+    "text-lg font-semibold tracking-tight leading-tight",
+    "text-base font-semibold tracking-tight leading-tight",
+    "text-sm font-semibold leading-tight",
+    "text-sm font-medium leading-tight",
+    "text-xs font-semibold leading-tight",
+    "text-xs font-medium leading-tight",
+  ],
+  base: [
+    "text-2xl font-semibold tracking-tight leading-tight",
+    "text-xl font-semibold tracking-tight leading-tight",
+    "text-lg font-semibold leading-tight",
+    "text-base font-semibold leading-tight",
+    "text-sm font-semibold leading-tight",
+    "text-xs font-semibold leading-tight",
+  ],
+};
 
 function renderText(text: string): JSX.Element {
   const segments = text.split("\n");
@@ -113,7 +138,7 @@ function renderBlocks(blocks: Block[], ctx: RenderContext): JSX.Element {
       case "heading": {
         const level = Math.min(6, Math.max(1, block.level + ctx.headingOffset));
         return (
-          <Dynamic component={`h${level}`} class="font-semibold leading-tight">
+          <Dynamic component={`h${level}`} class={HEADING_CLASSES[ctx.size][block.level - 1]}>
             {renderInline(parseInline(block.text), ctx)}
           </Dynamic>
         );
@@ -129,7 +154,7 @@ function renderBlocks(blocks: Block[], ctx: RenderContext): JSX.Element {
       case "table":
         return (
           <div class="overflow-x-auto rounded-lg border border-border">
-            <table class="w-full border-collapse text-left text-xs">
+            <table class={cn("w-full border-collapse text-left", ctx.size === "base" ? "text-sm" : "text-xs")}>
               <thead class="border-b border-border bg-muted/50">
                 <tr>
                   {block.headers.map((cell, index) => {
@@ -207,9 +232,15 @@ function renderBlocks(blocks: Block[], ctx: RenderContext): JSX.Element {
  */
 export function Markdown(props: MarkdownProps): JSX.Element {
   return (
-    <div class={cn("space-y-2 break-words text-sm", props.class)}>
-      {renderBlocks(parseBlocks(props.text), {
+    <div
+      class={cn(
+        props.size === "base" ? "space-y-3 break-words text-base" : "space-y-2 break-words text-sm",
+        props.class,
+      )}
+    >
+      {renderBlocks(parseBlocks(props.stripThinking ? stripThinking(props.text) : props.text), {
         headingOffset: normalizeHeadingOffset(props.headingOffset),
+        size: props.size ?? "sm",
         onImageClick: props.onImageClick,
         highlight: props.highlight,
       })}
