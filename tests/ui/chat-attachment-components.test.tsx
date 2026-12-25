@@ -758,7 +758,7 @@ describe("UserAttachmentList media rendering", () => {
     expect(screen.getByRole("button", { name: "Play video" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Mute video" })).toBeInTheDocument();
     expect(screen.getByRole("slider", { name: "Seek clip.mp4" })).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "Playback rate" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Video settings" })).toBeInTheDocument();
     expect(screen.getByText("notes.pdf")).toBeInTheDocument();
     expect(container.querySelector('img[src^="javascript:"]')).toBeNull();
     expect(screen.getByText("evil.png")).toBeInTheDocument();
@@ -996,9 +996,8 @@ describe("UserAttachmentList media rendering", () => {
     );
     expect(screen.getByText("demo-clip.mp4")).toBeInTheDocument();
     expect(screen.getByRole("slider", { name: "Seek demo-clip.mp4" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "-1 frame" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "+1 frame" })).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "Playback rate" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Video settings" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Fullscreen" })).toBeInTheDocument();
 
     // Exercise interactive VideoPlayer mute toggle before erroring.
     const muteButton = screen.getByRole("button", { name: "Mute video" });
@@ -1038,7 +1037,7 @@ describe("UserAttachmentList media rendering", () => {
     expect(screen.getByText("remote-clip.mp4")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Play video" })).toBeInTheDocument();
     expect(screen.getByRole("slider", { name: "Seek remote-clip.mp4" })).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "Playback rate" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Video settings" })).toBeInTheDocument();
 
     fireEvent.error(videoEl);
     await waitFor(() =>

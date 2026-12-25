@@ -11,7 +11,7 @@ import { safeMediaUrl } from "../../chat/index.js";
 import { cn } from "../cn.js";
 import { EmptyState } from "../primitives/empty-state.js";
 import { ImageViewer, type ImageViewerItem } from "./image-viewer.js";
-import { MediaCard, type MediaCardItem } from "./media-card.js";
+import { MediaCard, type MediaCardItem, type MediaCardSection } from "./media-card.js";
 
 /** Props for {@link AssetGrid}. */
 export interface AssetGridProps {
@@ -23,8 +23,14 @@ export interface AssetGridProps {
   onToggleSelect?: (id: string) => void;
   /** Called when a card preview is opened. */
   onItemOpen?: (item: MediaCardItem, index: number) => void;
-  /** Optional renderer for per-card action controls. */
+  /** Optional renderer for per-card action controls (e.g. buttons or a `DropdownMenu`). */
   renderActions?: (item: MediaCardItem) => JSX.Element;
+  /** Optional renderer for structured metadata sections per card (overrides `item.sections`). */
+  renderSections?: (item: MediaCardItem) => readonly MediaCardSection[] | undefined;
+  /** Optional renderer for custom card body content (dropdowns, pickers, badges). */
+  renderBody?: (item: MediaCardItem) => JSX.Element;
+  /** Optional renderer for a separated per-card footer bar. */
+  renderFooter?: (item: MediaCardItem) => JSX.Element;
   /** Optional empty state content rendered when `items` is empty (evaluated once). */
   emptyState?: JSX.Element;
   /** Opens built-in {@link ImageViewer} when an image card is clicked. @default true */
@@ -62,7 +68,7 @@ function AssetGridEmptyState(props: { emptyState?: JSX.Element }): JSX.Element {
 }
 
 /**
- * Responsive media asset grid with multi-select support and an optional built-in image lightbox.
+ * Responsive media asset grid with multi-select support, structured metadata sections, dropdown-safe card slots, and an optional built-in image lightbox.
  *
  * @example
  * ```tsx
@@ -160,7 +166,11 @@ export function AssetGrid(props: AssetGridProps): JSX.Element {
                 onSelectChange={() => props.onToggleSelect?.(item.id)}
                 onOpen={canOpen() ? (opened) => handleOpen(opened, index()) : undefined}
                 actions={props.renderActions?.(item)}
-              />
+                sections={props.renderSections?.(item)}
+                footer={props.renderFooter?.(item)}
+              >
+                {props.renderBody?.(item)}
+              </MediaCard>
             );
           }}
         </For>
