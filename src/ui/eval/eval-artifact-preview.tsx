@@ -269,6 +269,10 @@ function AudioArtifactBody(props: { artifact: EvalAudioArtifact; compact?: boole
 }
 
 function VideoArtifactBody(props: { artifact: EvalVideoArtifact }): JSX.Element {
+  const safeSrc = createMemo(() => sanitizeVideoUrl(props.artifact.url));
+  const safePoster = createMemo(() =>
+    props.artifact.posterUrl ? (sanitizeImageUrl(props.artifact.posterUrl) ?? undefined) : undefined,
+  );
   const chips = createMemo(() => {
     const out: string[] = [];
     const { width, height, fps, durationSec, lufs, truePeakDbfs } = props.artifact;
@@ -297,13 +301,28 @@ function VideoArtifactBody(props: { artifact: EvalVideoArtifact }): JSX.Element 
 
   return (
     <div class="flex flex-col gap-2">
-      <VideoPlayer
-        src={props.artifact.url}
-        poster={props.artifact.posterUrl}
-        title={props.artifact.label}
-        fps={props.artifact.fps}
-        durationSec={props.artifact.durationSec}
-      />
+      <Show
+        when={safeSrc()}
+        fallback={
+          <div
+            role="status"
+            class="flex items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/5 px-3.5 py-3 text-xs text-destructive"
+          >
+            <IconAlert size={15} class="shrink-0" />
+            <span>Video unavailable: invalid or unsafe video source URL.</span>
+          </div>
+        }
+      >
+        {(validUrl) => (
+          <VideoPlayer
+            src={validUrl()}
+            poster={safePoster()}
+            title={props.artifact.label}
+            fps={props.artifact.fps}
+            durationSec={props.artifact.durationSec}
+          />
+        )}
+      </Show>
       <Show when={chips().length > 0}>
         <div class="flex flex-wrap items-center gap-1.5">
           <For each={chips()}>
