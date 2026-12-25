@@ -33,7 +33,7 @@ Add six missing form, selection, and container UI primitives to `@pelen/kit/ui` 
 2. `Combobox` uses `IconChevronDown` (rotating on `data-[expanded]`) and `IconCheck` from `../icons.js` to stay visually consistent with `Select` and avoid altering the 68-icon `ICON_CATALOG` count.
 3. `FileInput` and `FileDropzone` wrap a visually hidden native `<input type="file">` (rather than Kobalte's `FileField` multi-part list state) because consumers pass an imperative `onFiles: (files: File[]) => void` callback and expect automatic `input.value = ""` reset after every pick so re-selecting the same file fires `onFiles` again.
 4. `Slider` supports both single-thumb (`value?: number[]` with 1 item, or default `[0]`) and multi-thumb range sliders (`value: [20, 80]`) via Kobalte's `Slider` array contract, rendering one `<KobalteSlider.Thumb>` per value in the array.
-5. `ScrollArea` styles thin themed scrollbars via a `.pelen-scrollbar` / `.scrollbar-thin` CSS utility class in `src/ui/tailwind.css` using `scrollbar-width: thin` and `var(--color-border)` / `transparent` (plus WebKit pseudo-elements using the same semantic tokens) so all 20 themes work automatically.
+5. `ScrollArea` styles thin themed scrollbars via a `.pelen-scrollbar` CSS utility class in `src/ui/tailwind.css` using `scrollbar-width: thin` and `var(--border)` / `transparent` (plus WebKit pseudo-elements using `var(--border)` and `var(--muted-foreground)`) so all 20 themes work automatically, including nested `[data-theme="..."]` containers.
 6. The 6 new primitive files are added to the `"UI without a Demo Surface"` rule in `scripts/lib/verification-matrix.mjs` (`["V1", "V6"]`), while edits to `src/ui/index.ts` and `src/ui/tailwind.css` still exercise V2/V3 across the demo surfaces via `npm run verify:demo`.
 
 ## Approaches Considered
@@ -105,7 +105,7 @@ Add six missing form, selection, and container UI primitives to `@pelen/kit/ui` 
     ```css
     .pelen-scrollbar {
       scrollbar-width: thin;
-      scrollbar-color: color-mix(in oklab, var(--color-border) 85%, transparent) transparent;
+      scrollbar-color: color-mix(in oklab, var(--border) 85%, transparent) transparent;
     }
     .pelen-scrollbar::-webkit-scrollbar {
       width: 8px;
@@ -115,13 +115,13 @@ Add six missing form, selection, and container UI primitives to `@pelen/kit/ui` 
       background: transparent;
     }
     .pelen-scrollbar::-webkit-scrollbar-thumb {
-      background-color: color-mix(in oklab, var(--color-border) 85%, transparent);
+      background-color: color-mix(in oklab, var(--border) 85%, transparent);
       border-radius: 9999px;
       border: 2px solid transparent;
       background-clip: content-box;
     }
     .pelen-scrollbar::-webkit-scrollbar-thumb:hover {
-      background-color: var(--color-muted-foreground);
+      background-color: var(--muted-foreground);
     }
     ```
 

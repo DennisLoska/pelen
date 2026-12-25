@@ -15,7 +15,7 @@
 ## Glossary Terms Preserved
 
 - **UI Primitive:** low-level accessible SolidJS building block exported from `@pelen/kit/ui`, styled exclusively with Semantic Tokens.
-- **Semantic Tokens:** `@pelen/kit/themes` CSS variables (`--color-border`, `--color-muted-foreground`, etc.) exposed via Tailwind v4 utilities.
+- **Semantic Tokens:** `@pelen/kit/themes` CSS variables (`--border`, `--muted-foreground`, etc.) exposed via Tailwind v4 utilities.
 - **Verification Matrix / Demo Surface:** path classification rules in `scripts/lib/verification-matrix.mjs` verified by `verification-matrix.test.ts` and `verification-reach.test.ts`.
 
 ---
@@ -77,7 +77,7 @@
     - `ScrollArea` defaults to `orientation="vertical"` (`overflow-y-auto overflow-x-hidden pelen-scrollbar`), supports `orientation="horizontal"` (`overflow-x-auto overflow-y-hidden`), and `orientation="both"` (`overflow-auto`).
     - Forwards `JSX.HTMLAttributes<HTMLDivElement>` (`id`, `role`, `aria-label`, `tabindex`, `data-testid`, custom `class`) and renders children.
     - `ScrollBar` renders decorative `data-slot="scroll-bar"`, `aria-hidden="true"`, `data-orientation` (`vertical` default, `horizontal` when set), and merges `class`.
-    - `src/ui/tailwind.css` defines `.pelen-scrollbar` with `scrollbar-width: thin` and semantic token colors (`--color-border`, `--color-muted-foreground`).
+    - `src/ui/tailwind.css` defines `.pelen-scrollbar` with `scrollbar-width: thin` and semantic token colors (`--border`, `--muted-foreground`).
     - Passes `axe(container)` with zero accessibility violations.
   - In `tests/ui/color-input.test.tsx`, test:
     - `ColorInput` renders `<input type="color">` with semantic token border/background/focus classes.
@@ -93,7 +93,7 @@
   - Create `src/ui/primitives/scroll-area.tsx`:
     - Export `ScrollAreaOrientation = "vertical" | "horizontal" | "both"`, `ScrollAreaProps`, `ScrollArea`, `ScrollBarProps`, `ScrollBar` with complete TSDoc and runnable `@example` blocks.
   - Modify `src/ui/tailwind.css`:
-    - Add `.pelen-scrollbar` thin themed scrollbar styles (`scrollbar-width: thin`, `scrollbar-color`, `::-webkit-scrollbar*` using `var(--color-border)` and `var(--color-muted-foreground)`).
+    - Add `.pelen-scrollbar` thin themed scrollbar styles (`scrollbar-width: thin`, `scrollbar-color`, `::-webkit-scrollbar*` using `var(--border)` and `var(--muted-foreground)`).
   - Create `src/ui/primitives/color-input.tsx`:
     - Export `ColorInputProps` (`Omit<JSX.InputHTMLAttributes<HTMLInputElement>, "type"> & { invalid?: boolean; "data-testid"?: string }`) and `ColorInput` with complete TSDoc and runnable `@example` block.
 
