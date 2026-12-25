@@ -509,6 +509,7 @@ describe("createChatHandler attachment URL validation and sanitization", () => {
           listSessions: async () => [],
           getSession: async () => null,
           deleteSession: async () => false,
+          renameSession: async () => false,
         },
       }),
     ).toThrow(TypeError);

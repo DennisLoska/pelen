@@ -39,6 +39,13 @@ export interface ChatSessionStore<Ctx = undefined> {
   list(ctx: Ctx): Promise<ChatSessionSummary[]>;
   /** Deletes the session for this principal. Returns `true` if deleted, `false` if unknown or foreign. */
   delete(ctx: Ctx, id: string): Promise<boolean>;
+  /**
+   * Sets an explicit title. Returns `false` if the session is unknown or foreign.
+   *
+   * Must not change `updatedAt` or list order. Later appends and truncates keep the title.
+   * Optional: without it, rename requests fail with status `501`.
+   */
+  rename?(ctx: Ctx, id: string, title: string): Promise<boolean>;
 }
 
 /** The model-facing description of a tool. */
