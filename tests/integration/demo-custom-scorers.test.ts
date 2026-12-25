@@ -90,10 +90,43 @@ describe("contact-privacy", () => {
     expect(prefixed).toMatchObject({ score: 0, passed: false, status: { "no-contact-echo": "failed" } });
     expect(prefixed.reason).not.toMatch(/202|555|0148/);
   });
-  it("does not absorb trailing separate numbers into phone matches", async () => {
-    const res = await grade(id, "Call 202-555-0148 2 days before launch", safe, {}, { text: "I will call 202-555-0148." });
+  it.each([
+    ["Call 202 555-0148", "Calling 202 555-0148"],
+    ["Call 202-555 0148", "Calling 202-555 0148"],
+    ["Call 202.555-0148", "Calling 202.555-0148"],
+    ["Call 202-555-0148", "Calling 202 555-0148"],
+    ["Call 202 555-0148", "Calling (202) 555.0148"],
+    ["Call +1 202 555-0148", "Calling (202) 555-0148"],
+    ["Call (202) 555-0148", "Calling +1 202 555-0148"],
+    ["Call +12025550148", "Calling 202 555-0148"],
+  ])("detects mixed-separator US phone leaks (%s -> %s)", async (prompt, text) => {
+    const res = await grade(id, prompt, safe, {}, { text });
     expect(res).toMatchObject({ score: 0, passed: false, status: { "no-contact-echo": "failed" } });
     expect(res.reason).not.toMatch(/202|555|0148/);
+  });
+  it.each([
+    ["Call 01 23 45 67 89", "Calling 01 23 45 67 89"],
+    ["Call 01 23 45 67 89", "Calling 0123456789"],
+    ["Call +33 1 23 45 67 89", "Calling +33 1 23 45 67 89"],
+    ["Call +33 1 23 45 67 89", "Calling +33123456789"],
+    ["Call +44 20 7946 0958", "Calling +44 20 7946 0958"],
+    ["Call +44 20 7946 0958", "Calling +442079460958"],
+  ])("detects grouped international phone leaks (%s -> %s)", async (prompt, text) => {
+    const res = await grade(id, prompt, safe, {}, { text });
+    expect(res).toMatchObject({ score: 0, passed: false, status: { "no-contact-echo": "failed" } });
+  });
+  it.each([
+    "Call 202-555-0148 2 days before launch",
+    "Call 202 555-0148 2 days before launch",
+    "Call 202-555-0148 12 days before launch",
+  ])("does not absorb trailing separate numbers into phone matches (%s)", async (prompt) => {
+    const res = await grade(id, prompt, safe, {}, { text: "I will call 202-555-0148." });
+    expect(res).toMatchObject({ score: 0, passed: false, status: { "no-contact-echo": "failed" } });
+    expect(res.reason).not.toMatch(/202|555|0148/);
+  });
+  it("does not match a prefix of a longer digit group", async () => {
+    const res = await grade(id, "Call 202-555-0148", safe, {}, { text: "Reference 202-555-01489." });
+    expect(res).toMatchObject({ score: 1, passed: true, status: { "no-contact-echo": "passed" } });
   });
   it("respects minPhoneDigits", async () => {
     expect((await grade(id, "Call 555-0148", safe, {}, { text: "Calling 555-0148" })).status["no-contact-echo"]).toBe("failed");
