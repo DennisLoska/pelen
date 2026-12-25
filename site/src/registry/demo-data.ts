@@ -10,6 +10,7 @@ import {
   type EvalCaseDraft,
   type EvalCaseResult,
   type EvalClient,
+  type EvalCustomScorerDescriptor,
   type EvalDataset,
   type EvalDatasetInput,
   type EvalEvent,
@@ -506,6 +507,47 @@ export function createDemoEvalClient(): EvalClient {
     ],
   ]);
 
+  const toneScorer: EvalCustomScorerDescriptor = {
+    id: "support-tone",
+    name: "Support tone",
+    description: "Checks that replies are polite and short.",
+    rules: [
+      {
+        key: "polite",
+        label: "Polite tone",
+        description: "Acknowledges the user clearly without robotic disclaimers.",
+        weight: 1,
+        required: true,
+      },
+      {
+        key: "short",
+        label: "Stays concise",
+        description: "Keeps the reply within the configured word budget.",
+        weight: 2,
+        required: false,
+      },
+    ],
+    parameters: [
+      {
+        key: "maxWords",
+        type: "number",
+        label: "Maximum words",
+        description: "Word limit for the concise check.",
+        default: 60,
+        min: 10,
+        max: 300,
+        integer: true,
+        unit: "words",
+      },
+    ],
+    notes: "Use this scorer for customer-facing support replies where clarity and brevity matter.",
+    example: {
+      prompt: "My invoice charged twice after upgrading to Pro.",
+      expectedText: "Offer refund check and escalate to billing.",
+      outputText: "Sorry about the duplicate charge. I have flagged your invoice for a billing refund check.",
+    },
+  };
+
   const scorers: EvalScorerSpec[] = [
     {
       id: "sc-label",
@@ -543,6 +585,19 @@ export function createDemoEvalClient(): EvalClient {
       hardFail: false,
       enabled: true,
       config: { aggregation: "median" },
+      createdAt,
+      updatedAt: createdAt,
+    },
+    {
+      id: "sc-tone",
+      name: "Support tone",
+      description: "Checks that replies are polite and short.",
+      kind: "custom",
+      weight: 0.5,
+      threshold: 0.7,
+      hardFail: false,
+      enabled: true,
+      config: { customId: "support-tone" },
       createdAt,
       updatedAt: createdAt,
     },
@@ -625,6 +680,37 @@ export function createDemoEvalClient(): EvalClient {
           panelSpread: 0.06,
           panelAgreement: 1,
         },
+        {
+          scorerId: "sc-tone",
+          scorerName: "Support tone",
+          kind: "custom",
+          score: effectivePassed ? 1 : 0,
+          passed: effectivePassed,
+          hardFail: false,
+          reason: effectivePassed ? "Polite and concise reply." : "Reply failed tone checks.",
+          latencyMs: 2,
+          checks: [
+            {
+              rule: "polite",
+              label: "Polite tone",
+              status: effectivePassed ? "passed" : "failed",
+              score: effectivePassed ? 1 : 0,
+              weight: 1,
+              required: true,
+              reason: effectivePassed ? "Clear, helpful phrasing." : "Missing courteous resolution.",
+            },
+            {
+              rule: "short",
+              label: "Stays concise",
+              status: effectivePassed ? "passed" : "partial",
+              score: effectivePassed ? 1 : 0.5,
+              weight: 2,
+              required: false,
+              reason: effectivePassed ? "Within 60 word budget." : "Exceeded word budget.",
+            },
+          ],
+          details: { config: { maxWords: 60 } },
+        },
       ],
       latencyMs,
       completedAt: createdAt,
@@ -651,7 +737,7 @@ export function createDemoEvalClient(): EvalClient {
       datasetId: "ds-support-triage",
       datasetRevision: 3,
       targetId: "tgt-prompt-v2",
-      scorerIds: ["sc-label", "sc-latency", "sc-judge"],
+      scorerIds: ["sc-label", "sc-latency", "sc-judge", "sc-tone"],
       status: "completed",
       config: { concurrency: 4, passThreshold: 0.75, caseTimeoutMs: 30_000 },
       metrics: computeRunMetrics(candidateResults),
@@ -665,7 +751,7 @@ export function createDemoEvalClient(): EvalClient {
       datasetId: "ds-support-triage",
       datasetRevision: 3,
       targetId: "tgt-prompt-v1",
-      scorerIds: ["sc-label", "sc-latency", "sc-judge"],
+      scorerIds: ["sc-label", "sc-latency", "sc-judge", "sc-tone"],
       status: "completed",
       config: { concurrency: 4, passThreshold: 0.75, caseTimeoutMs: 30_000 },
       metrics: computeRunMetrics(baselineResults),
@@ -810,6 +896,9 @@ export function createDemoEvalClient(): EvalClient {
     async listScorers() {
       return [...scorers];
     },
+    async listCustomScorers() {
+      return [structuredClone(toneScorer)];
+    },
     async saveScorer(scorer: EvalScorerSpec) {
       const idx = scorers.findIndex((s) => s.id === scorer.id);
       if (idx >= 0) scorers[idx] = { ...scorer };
@@ -821,8 +910,63 @@ export function createDemoEvalClient(): EvalClient {
       if (idx >= 0) scorers.splice(idx, 1);
     },
     async previewScorer(request: EvalScorerPreviewRequest): Promise<EvalScorerPreviewResult> {
-      const hasOutput = Boolean(request.output.text?.trim() || request.output.json !== undefined);
-      const score = hasOutput ? 0.92 : 0;
+      const text = request.output.text?.trim() ?? "";
+      const hasOutput = Boolean(text || request.output.json !== undefined);
+      const rawMaxWords = request.scorer.config?.maxWords;
+      const maxWords =
+        typeof rawMaxWords === "number" && Number.isFinite(rawMaxWords) && rawMaxWords > 0
+          ? rawMaxWords
+          : 60;
+      const words = text ? text.split(/\s+/).filter(Boolean).length : 0;
+      const checks =
+        request.scorer.kind === "custom"
+          ? toneScorer.rules.map((rule) => {
+              if (!hasOutput) {
+                return {
+                  rule: rule.key,
+                  label: rule.label,
+                  status: "failed" as const,
+                  score: 0,
+                  weight: rule.weight,
+                  required: rule.required,
+                  reason: "Empty output.",
+                };
+              }
+              if (rule.key === "short" && words > maxWords) {
+                const ratio = Math.max(0, Math.min(1, maxWords / words));
+                return {
+                  rule: rule.key,
+                  label: rule.label,
+                  status: "partial" as const,
+                  score: ratio,
+                  weight: rule.weight,
+                  required: rule.required,
+                  reason: `${words} words (limit ${maxWords}).`,
+                };
+              }
+              return {
+                rule: rule.key,
+                label: rule.label,
+                status: "passed" as const,
+                score: 1,
+                weight: rule.weight,
+                required: rule.required,
+                reason:
+                  rule.key === "short"
+                    ? `${words} words (limit ${maxWords}).`
+                    : "Polite, clear phrasing.",
+              };
+            })
+          : undefined;
+      const score = checks
+        ? checks.reduce((sum, item) => sum + (item.score ?? 0) * item.weight, 0) /
+          Math.max(
+            1,
+            checks.reduce((sum, item) => sum + item.weight, 0),
+          )
+        : hasOutput
+          ? 0.92
+          : 0;
       return {
         result: {
           scorerId: request.scorer.id,
@@ -833,6 +977,7 @@ export function createDemoEvalClient(): EvalClient {
           hardFail: request.scorer.hardFail,
           reason: hasOutput ? "Preview passed offline check." : "Empty output.",
           latencyMs: 3,
+          ...(checks ? { checks } : {}),
         },
       };
     },

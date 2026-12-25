@@ -20,6 +20,50 @@ Evaluation stays decoupled from SQLite, Postgres, Drizzle, and application frame
 | Media technical (3) | `image_technical`, `audio_technical`, `video_transition` | Resolution, aspect ratio, format, loudness/duration, and transition frame/seam invariants |
 | LLM / VLM Judges (2) | `llm_judge`, `judge_panel` | Structured rubric grading on a pinned `@pelen/kit/ai` route or a multi-judge panel with mean/median aggregation, spread, and agreement |
 
+### Custom scorers
+
+Use `defineCustomScorer` when a check needs your own code. You declare the rules and the parameters, and `grade` returns one outcome per rule. The kit fills in defaults, validates parameters, weights the rules, and shows all of it in the Scorers tab.
+
+```ts
+import { createDefaultScorerRegistry, defineCustomScorer } from "@pelen/kit/eval/server";
+
+const replyQuality = defineCustomScorer({
+  name: "Reply quality",
+  parameters: {
+    maxWords: { type: "number", label: "Maximum words", default: 80, min: 10, integer: true },
+    bannedPhrases: { type: "string_list", label: "Banned phrases", default: ["as an AI"] },
+  },
+  rules: {
+    answered: { label: "Gives an answer", required: true },
+    concise: { label: "Stays concise", weight: 2 },
+    onBrand: { label: "Avoids banned phrases" },
+  },
+  grade({ output, config }) {
+    const text = output.text ?? "";
+    const words = text.split(/\s+/).filter(Boolean).length;
+    return {
+      checks: {
+        answered: words > 0,
+        concise: words <= config.maxWords || { score: config.maxWords / words, reason: `${words} words.` },
+        onBrand: !config.bannedPhrases.some((phrase) => text.toLowerCase().includes(phrase.toLowerCase())),
+      },
+    };
+  },
+});
+
+export const scorerRegistry = createDefaultScorerRegistry({
+  customScorers: { "reply-quality": replyQuality },
+});
+```
+
+- **Outcomes:** `true`, `false`, a number from 0 to 1, `{ score, reason }`, or `null` when a rule does not apply. Skipped rules do not count toward the score.
+- **`required` rules:** failing one sets this scorer's score to `0`. It does not fail the whole case; that is what `hardFail` on the scorer spec does.
+- **Parameters:** `number`, `boolean`, `string`, `enum` and `string_list`. Only changed values are stored, so untouched parameters follow your code defaults. Invalid values are rejected with HTTP 400 on save, preview and run start.
+- **Results:** `EvalScorerResult.checks` holds the outcome per rule, and `details.config` records the values used.
+- **Discovery:** `GET /custom-scorers`, tRPC `eval.listCustomScorers` and `client.listCustomScorers()` return an `EvalCustomScorerDescriptor` for each registered scorer. Plain functions are listed too, without rules.
+
+Everyone who can open the lab sees the descriptor, including defaults, `notes`, `source` and `example`. Never put secrets in it. `source` is only ever the excerpt you write yourself.
+
 ### Hard-Fail Invariant
 
 Deterministic and technical scorers execute before LLM/VLM judges. Whenever any scorer configured with `hardFail: true` fails, the case immediately receives `hardFailed: true` and `status: "failed"` — no LLM judge score or weighted average can override a deterministic hard-fail. With `skipJudgesOnHardFail: true` (the default on `createEvalEngine`), judge scorers are skipped after a hard-fail to avoid wasting tokens.
@@ -95,7 +139,7 @@ export const appRouter = createPelenRouter({
 
 ## AI Curation Copilot
 
-`createEvalCopilotAgent({ engine, allowPersist })` returns a ready-to-mount `@pelen/kit/ai` `AgentDefinition` with 7 `DefinedTool`s (`eval_list_datasets`, `eval_list_cases`, `eval_draft_cases`, `eval_upsert_cases`, `eval_upsert_scorer`, `eval_inspect_run_failures`, `eval_compare_runs`) plus automatic secret redaction (`redactEvalSecrets`). Pass `allowPersist: false` for draft-only suggestions requiring human review before saving.
+`createEvalCopilotAgent({ engine, allowPersist })` returns a ready-to-mount `@pelen/kit/ai` `AgentDefinition` with 8 `DefinedTool`s (`eval_list_datasets`, `eval_list_cases`, `eval_draft_cases`, `eval_upsert_cases`, `eval_list_custom_scorers`, `eval_upsert_scorer`, `eval_inspect_run_failures`, `eval_compare_runs`) plus automatic secret redaction (`redactEvalSecrets`). Pass `allowPersist: false` for draft-only suggestions requiring human review before saving.
 
 ```ts continue
 import { createChatHandler } from "@pelen/kit/chat/server";
@@ -153,3 +197,5 @@ export function EvalsPage() {
 ```
 
 `<EvalLab>` renders its title as an `<h1>` by default. Pass `headingLevel={2}` (or `3`) when you embed the lab under an existing page heading so the page keeps a single `<h1>`. Without `initialDatasetId` or `initialRunId`, the lab opens on the first dataset in catalog order that already has at least one run (falling back to the first dataset), and catalogs with more than one dataset get an **Active dataset** switcher in the header.
+
+In the Scorers tab, each custom scorer shows its rules and typed controls for its parameters. **Available from your code** lists registered scorers without a saved spec, and the live preview shows the result of every rule.

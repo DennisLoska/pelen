@@ -538,7 +538,7 @@ describe("site docs", () => {
     const copilotTools = createEvalCopilotTools({
       engine: createEvalEngine({ store: memoryEvalStore() }),
     });
-    expect(copilotTools).toHaveLength(7);
+    expect(copilotTools).toHaveLength(8);
     for (const tool of copilotTools) {
       expect(evalDoc, `site/content/eval.md missing copilot tool ${tool.name}`).toContain(`\`${tool.name}\``);
     }
