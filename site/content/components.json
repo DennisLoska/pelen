@@ -117,6 +117,15 @@
     "propsInterface": "TabsProps"
   },
   {
+    "slug": "collapsible",
+    "name": "Collapsible",
+    "export": "Collapsible",
+    "category": "primitives",
+    "description": "Accessible expandable and collapsible disclosure primitive backed by @kobalte/core/collapsible, composed from CollapsibleTrigger and CollapsibleContent.",
+    "usage": "import { Collapsible, CollapsibleContent, CollapsibleTrigger } from \"@pelen/kit/ui\";\n\nexport function RouteDetails() {\n  return (\n    <Collapsible defaultOpen class=\"rounded-lg border border-border\">\n      <CollapsibleTrigger class=\"flex w-full items-center justify-between px-3 py-2 text-sm font-medium\">\n        Fallback ladder\n      </CollapsibleTrigger>\n      <CollapsibleContent class=\"border-t border-border px-3 py-2 text-sm text-muted-foreground\">\n        anthropic → openai → opencode-go\n      </CollapsibleContent>\n    </Collapsible>\n  );\n}",
+    "propsInterface": "CollapsibleProps"
+  },
+  {
     "slug": "dialog",
     "name": "Dialog",
     "export": "Dialog",
@@ -256,8 +265,8 @@
     "name": "SidebarNav",
     "export": "SidebarNav",
     "category": "layout",
-    "description": "Navigation list with grouped sections, icons, badges, and an active indicator; used inside AppShell or on its own.",
-    "usage": "import { IconMessage, SidebarNav } from \"@pelen/kit/ui\";\n\nexport function Nav() {\n  return (\n    <SidebarNav\n      currentPath=\"/chat\"\n      nav={[\n        {\n          title: \"Workspace\",\n          items: [\n            { href: \"/\", label: \"Dashboard\", match: \"exact\" },\n            { href: \"/chat\", label: \"Assistant\", icon: IconMessage },\n          ],\n        },\n      ]}\n    />\n  );\n}",
+    "description": "Navigation list with grouped collapsible sections, nested expandable submenus, icons, badges, and an active indicator; used inside AppShell or on its own.",
+    "usage": "import { IconMessage, SidebarNav } from \"@pelen/kit/ui\";\n\nexport function Nav() {\n  return (\n    <SidebarNav\n      currentPath=\"/components/button\"\n      nav={[\n        {\n          id: \"workspace\",\n          title: \"Workspace\",\n          collapsible: true,\n          defaultOpen: true,\n          items: [\n            { href: \"/\", label: \"Dashboard\", match: \"exact\" },\n            { href: \"/chat\", label: \"Assistant\", icon: IconMessage },\n          ],\n        },\n        {\n          id: \"components\",\n          title: \"Components\",\n          collapsible: true,\n          defaultOpen: false,\n          items: [\n            {\n              id: \"primitives\",\n              label: \"Primitives\",\n              children: [\n                { href: \"/components/button\", label: \"Button\", match: \"exact\" },\n                { href: \"/components/collapsible\", label: \"Collapsible\", match: \"exact\" },\n              ],\n            },\n          ],\n        },\n      ]}\n    />\n  );\n}",
     "propsInterface": "SidebarNavProps"
   },
   {
@@ -337,7 +346,7 @@
     "name": "ChatSessionList",
     "export": "ChatSessionList",
     "category": "chat",
-    "description": "List of chat sessions with an active marker, a New chat button, and a loading skeleton.",
+    "description": "List of chat sessions rendered as cohesive cards with an active marker, integrated delete and confirmation controls, a New chat button, and a loading skeleton.",
     "usage": "import { createSignal } from \"solid-js\";\nimport { ChatSessionList } from \"@pelen/kit/ui\";\n\nexport function Sessions() {\n  const [active, setActive] = createSignal(\"s1\");\n  return (\n    <ChatSessionList\n      activeId={active()}\n      onSelect={setActive}\n      onNew={() => console.log(\"new chat\")}\n      sessions={[\n        { id: \"s1\", title: \"Pricing questions\", updatedAt: Date.now(), messageCount: 6 },\n        { id: \"s2\", title: \"Deploying to Bun\", updatedAt: Date.now() - 3_600_000, messageCount: 12 },\n      ]}\n    />\n  );\n}",
     "propsInterface": "ChatSessionListProps"
   },

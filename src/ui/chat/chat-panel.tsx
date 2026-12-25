@@ -30,7 +30,7 @@ export interface ChatPanelProps extends ChatRendererProps {
   notice?: JSX.Element;
   /** Content shown while the conversation has no messages. */
   emptyState?: JSX.Element;
-  /** Prompt chips shown while the conversation is empty; clicking one sends it. */
+  /** Optional prompt chips shown while the conversation is empty; clicking one sends it. @default undefined */
   suggestions?: string[];
   /** Props forwarded to the {@link ChatComposer}. */
   composer?: Omit<ChatComposerProps, "onSend" | "onStop" | "streaming">;
