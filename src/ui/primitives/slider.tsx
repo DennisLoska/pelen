@@ -38,6 +38,30 @@ function SliderThumbInput(props: {
   );
 }
 
+function SliderTrack(props: {
+  disabled: boolean;
+  children: JSX.Element;
+}): JSX.Element {
+  const context = useSliderContext();
+  return (
+    <KobalteSlider.Track
+      class="relative h-2 w-full rounded-full bg-secondary"
+      onPointerUp={(event) => {
+        if (props.disabled) {
+          return;
+        }
+        const activeIndex = context.state.focusedThumb() ?? 0;
+        const input =
+          context.thumbs()[activeIndex]?.ref()?.querySelector("input") ??
+          event.currentTarget.querySelectorAll("input")[activeIndex];
+        input?.focus();
+      }}
+    >
+      {props.children}
+    </KobalteSlider.Track>
+  );
+}
+
 /** Props for {@link Slider}. */
 export interface SliderProps {
   /** Controlled numeric thumb values. */
@@ -140,7 +164,7 @@ export function Slider(props: SliderProps): JSX.Element {
           </Show>
         </div>
       </Show>
-      <KobalteSlider.Track class="relative h-2 w-full rounded-full bg-secondary">
+      <SliderTrack disabled={Boolean(props.disabled)}>
         <KobalteSlider.Fill class="absolute h-full rounded-full bg-primary" />
         <For each={thumbIndices()}>
           {(index) => (
@@ -161,7 +185,7 @@ export function Slider(props: SliderProps): JSX.Element {
             </KobalteSlider.Thumb>
           )}
         </For>
-      </KobalteSlider.Track>
+      </SliderTrack>
     </KobalteSlider>
   );
 }

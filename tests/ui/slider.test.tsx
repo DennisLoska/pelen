@@ -5,6 +5,38 @@ import { axe } from "vitest-axe";
 import { describe, expect, it, vi } from "vitest";
 import { RangeInput, Slider } from "../../src/ui/primitives/slider.js";
 
+function setupTrackPointerGeometry(track: HTMLElement): void {
+  const capturedPointers = new Set<number>();
+  Object.defineProperties(track, {
+    getBoundingClientRect: {
+      value: () => ({
+        left: 0,
+        right: 100,
+        top: 0,
+        bottom: 8,
+        width: 100,
+        height: 8,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }),
+    },
+    setPointerCapture: {
+      value: (pointerId: number) => {
+        capturedPointers.add(pointerId);
+      },
+    },
+    hasPointerCapture: {
+      value: (pointerId: number) => capturedPointers.has(pointerId),
+    },
+    releasePointerCapture: {
+      value: (pointerId: number) => {
+        capturedPointers.delete(pointerId);
+      },
+    },
+  });
+}
+
 describe("Slider", () => {
   it("renders single-thumb slider with slider role and aria value attributes", () => {
     const { unmount } = render(() => (
@@ -179,6 +211,108 @@ describe("Slider", () => {
     expect(thumbs[1]).toHaveAccessibleName("Window 2");
     expect(screen.getByText("20 - 80")).toBeInTheDocument();
     expect(await axe(container)).toHaveNoViolations();
+    unmount();
+  });
+
+  it("focuses the slider input after pointer interaction on the track so ArrowRight updates value", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const [value, setValue] = createSignal<number[]>([40]);
+
+    const { container, unmount } = render(() => (
+      <Slider
+        label="Volume"
+        min={0}
+        max={100}
+        step={5}
+        value={value()}
+        onChange={(next) => {
+          onChange(next);
+          setValue(next);
+        }}
+      />
+    ));
+
+    const slider = screen.getByRole("slider");
+    const track = slider.parentElement?.parentElement as HTMLElement;
+    expect(track).toBeInstanceOf(HTMLDivElement);
+    setupTrackPointerGeometry(track);
+
+    expect(document.activeElement).not.toBe(slider);
+
+    fireEvent.pointerDown(track, { clientX: 60, pointerId: 1 });
+    fireEvent.pointerUp(track, { clientX: 60, pointerId: 1 });
+
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith([60]));
+    expect(document.activeElement).toBe(slider);
+
+    await user.keyboard("{ArrowRight}");
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith([65]));
+    expect(slider).toHaveAttribute("aria-valuenow", "65");
+    expect(await axe(container)).toHaveNoViolations();
+    unmount();
+  });
+
+  it("focuses the active thumb input after track pointer interaction on a multi-thumb slider", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const [value, setValue] = createSignal<number[]>([20, 80]);
+
+    const { container, unmount } = render(() => (
+      <Slider
+        label="Price range"
+        min={0}
+        max={100}
+        step={5}
+        value={value()}
+        onChange={(next) => {
+          onChange(next);
+          setValue(next);
+        }}
+      />
+    ));
+
+    const thumbs = screen.getAllByRole("slider");
+    const track = thumbs[0]!.parentElement?.parentElement as HTMLElement;
+    setupTrackPointerGeometry(track);
+
+    thumbs[0]!.focus();
+    expect(document.activeElement).toBe(thumbs[0]);
+
+    fireEvent.pointerDown(track, { clientX: 70, pointerId: 1 });
+    fireEvent.pointerUp(track, { clientX: 70, pointerId: 1 });
+
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith([20, 70]));
+    expect(document.activeElement).toBe(thumbs[1]);
+
+    await user.keyboard("{ArrowRight}");
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith([20, 75]));
+    expect(thumbs[1]).toHaveAttribute("aria-valuenow", "75");
+    expect(await axe(container)).toHaveNoViolations();
+    unmount();
+  });
+
+  it("does not focus the slider input on disabled track pointer interaction", () => {
+    const onChange = vi.fn();
+
+    const { unmount } = render(() => (
+      <Slider
+        aria-label="Disabled volume"
+        defaultValue={[40]}
+        disabled
+        onChange={onChange}
+      />
+    ));
+
+    const slider = screen.getByRole("slider");
+    const track = slider.parentElement?.parentElement as HTMLElement;
+    setupTrackPointerGeometry(track);
+
+    fireEvent.pointerDown(track, { clientX: 60, pointerId: 1 });
+    fireEvent.pointerUp(track, { clientX: 60, pointerId: 1 });
+
+    expect(document.activeElement).not.toBe(slider);
+    expect(onChange).not.toHaveBeenCalled();
     unmount();
   });
 });
