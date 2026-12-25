@@ -63,17 +63,11 @@ export interface EvalLabProps {
   loadRunResults?: (runId: string) => Promise<readonly EvalCaseResult[]>;
   /** Title rendered in the Eval Copilot sidebar header. @default "Eval Copilot" */
   copilotTitle?: string;
-  /** Prompt suggestion chips shown in the Eval Copilot empty state. */
+  /** Optional prompt suggestion chips shown in the Eval Copilot empty state. @default undefined */
   copilotSuggestions?: string[];
   /** Additional classes merged onto the root container. */
   class?: string;
 }
-
-const DEFAULT_COPILOT_SUGGESTIONS: readonly string[] = [
-  "Audit dataset coverage for adversarial edge cases",
-  "Summarize the top failure clusters in the latest run",
-  "Suggest scorer weights and hard-fail gates",
-];
 
 function buildDatasetCurationPrompt(dataset: EvalDataset | undefined, caseCount: number): string {
   if (!dataset) {
@@ -515,7 +509,7 @@ export function EvalLab(props: EvalLabProps): JSX.Element {
               <ChatPanel
                 chat={chat()}
                 variant="drawer"
-                suggestions={[...(props.copilotSuggestions ?? DEFAULT_COPILOT_SUGGESTIONS)]}
+                suggestions={props.copilotSuggestions}
                 composer={{
                   value: copilotDraft(),
                   onInput: setCopilotDraft,

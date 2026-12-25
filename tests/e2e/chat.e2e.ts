@@ -74,3 +74,32 @@ test("records a voice message", async ({ page, open }) => {
   const thread = await sendChat(page, question);
   await expect(thread.getByRole("button", { name: "Play audio" })).toBeVisible();
 });
+
+test("hides prompt starters and deletes a conversation with inline confirmation", async ({ page, open }) => {
+  await open("chat");
+  await expect(page.getByText("Prompt starters")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Triage my inbox/i })).toHaveCount(0);
+
+  await sendChat(page, question);
+
+  const conversations = page.getByRole("navigation", { name: "Conversations" });
+  const card = conversations.locator("li", {
+    has: page.getByRole("button", { name: question, exact: true }),
+  });
+  await expect(card).toBeVisible();
+
+  await card.hover();
+  await card.getByRole("button", { name: `Delete ${question}`, exact: true }).click();
+  await expect(card).toHaveAttribute("data-confirming", "true");
+  await expect(card.getByRole("button", { name: `Confirm delete ${question}`, exact: true })).toBeVisible();
+
+  await card.getByRole("button", { name: `Cancel delete ${question}`, exact: true }).click();
+  await expect(card).not.toHaveAttribute("data-confirming");
+  await expect(card).toBeVisible();
+
+  await card.hover();
+  await card.getByRole("button", { name: `Delete ${question}`, exact: true }).click();
+  await expect(card).toHaveAttribute("data-confirming", "true");
+  await card.getByRole("button", { name: `Confirm delete ${question}`, exact: true }).click();
+  await expect(conversations.getByRole("button", { name: question, exact: true })).toHaveCount(0);
+});
