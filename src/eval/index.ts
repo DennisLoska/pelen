@@ -103,3 +103,17 @@ export {
 } from "./client.js";
 
 export { evalEndpoints, type EvalEndpoints } from "./endpoints.js";
+
+export {
+  findCustomScorer,
+  resolveScorerConfig,
+  type EvalCustomScorerDescriptor,
+  type EvalCustomScorerMatch,
+  type EvalScorerCheck,
+  type EvalScorerConfigIssue,
+  type EvalScorerConfigResolution,
+  type EvalScorerParameter,
+  type EvalScorerParameterSpec,
+  type EvalScorerParameterValue,
+  type EvalScorerRule,
+} from "./custom-scorers.js";

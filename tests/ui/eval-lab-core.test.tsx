@@ -3613,3 +3613,55 @@ describe("Eval Lab Core edge cases", () => {
     dispose2();
   });
 });
+
+describe("custom scorer transparency", () => {
+  const descriptor = { id: "tone", name: "Tone", rules: [], parameters: [] };
+  const load = async (overrides: Partial<EvalClient>) => {
+    let dispose!: () => void;
+    const lab = createRoot((d) => {
+      dispose = d;
+      return createEvalLab({ client: createMockEvalClient(overrides) });
+    });
+    await lab.refresh();
+    const state = { custom: lab.customScorers(), error: lab.error(), scorers: lab.scorers().length };
+    dispose();
+    return state;
+  };
+
+  it("loads custom scorers and treats every failure as an unknown catalog", async () => {
+    expect((await load({ listCustomScorers: async () => [descriptor] })).custom).toEqual([descriptor]);
+    expect((await load({ listCustomScorers: async () => [] })).custom).toEqual([]);
+    const unknown = { custom: undefined, error: undefined, scorers: SAMPLE_SCORERS.length };
+    expect(await load({})).toEqual(unknown);
+    expect(await load({ listCustomScorers: async () => { throw new Error("404"); } })).toEqual(unknown);
+    expect(await load({ listCustomScorers: async () => ({}) as never })).toEqual(unknown);
+  });
+
+  it("shows Scorer Checks in the case inspector only when present", () => {
+    const base = SAMPLE_CASE_RESULT.scorerResults[0]!;
+    render(() => (
+      <EvalCaseInspector
+        result={{
+          ...SAMPLE_CASE_RESULT,
+          scorerResults: [
+            {
+              ...base,
+              scorerId: "with",
+              checks: [
+                { rule: "a", label: "Titles are clear", status: "partial", score: 0.5, weight: 2, required: true, reason: "One is vague." },
+                { rule: "b", label: "Tags survive", status: "skipped", weight: 1, required: false },
+              ],
+            },
+            { ...base, scorerId: "without" },
+          ],
+        }}
+      />
+    ));
+    const lists = screen.getAllByRole("list", { name: "Scorer checks" });
+    expect(lists).toHaveLength(1);
+    const rows = within(lists[0]!).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent(/Partial.*Titles are clear.*Required.*0\.50.*One is vague\./);
+    expect(rows[1]).toHaveTextContent(/Skipped.*Tags survive/);
+    expect(rows[1]).not.toHaveTextContent(/\d\.\d\d/);
+  });
+});

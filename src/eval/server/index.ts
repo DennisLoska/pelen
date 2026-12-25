@@ -61,6 +61,17 @@ export type {
 } from "./scorers/types.js";
 
 export {
+  defineCustomScorer,
+  type CustomScorerContext,
+  type CustomScorerDefinition,
+  type CustomScorerGrade,
+  type CustomScorerRuleDefinition,
+  type DefinedCustomScorer,
+  type EvalScorerCheckOutcome,
+  type InferScorerConfig,
+} from "./scorers/define.js";
+
+export {
   DETERMINISTIC_SCORERS,
   scoreContains,
   scoreCostBudget,

@@ -14,6 +14,7 @@ import type {
   EvalBaselineComparison,
   EvalCase,
   EvalConcordanceMetrics,
+  EvalCustomScorerDescriptor,
   EvalDataset,
   EvalEvent,
   EvalHumanReview,
@@ -279,6 +280,14 @@ export interface EvalTrpcClientLike {
       input: z.input<typeof EvalScorerPreviewInputSchema>,
       opts?: TrpcCallOptions,
     ): Promise<TrpcSerialized<EvalScorerPreviewResult>>;
+  };
+  /** Query procedure listing Custom Scorers; absent on routers that predate it. */
+  listCustomScorers?: {
+    /** Lists the descriptors of registered Custom Scorers. */
+    query(
+      input?: void,
+      opts?: TrpcCallOptions,
+    ): Promise<TrpcSerialized<EvalCustomScorerDescriptor[]>>;
   };
   /** Query procedure listing registered Eval Targets. */
   listTargets: {

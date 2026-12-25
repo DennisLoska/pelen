@@ -5,23 +5,23 @@ description: Use when building, running, or integrating multimodal AI evaluation
 
 # @pelen/kit/eval
 
-`@pelen/kit/eval` and `@pelen/kit/eval/server` provide a database-agnostic, multimodal evaluation workbench for AI applications: versioned datasets, 15 built-in deterministic, technical media, and LLM/VLM judge scorers, a deterministic-first Hard-Fail Invariant, live Eval Protocol SSE streaming (`x-pelen-eval: 1`), baseline regression comparison, Human Review concordance, AI Curation Copilot tools, optional tRPC v11 integration, and the SolidJS `<EvalLab>` workspace in `@pelen/kit/ui`.
+`@pelen/kit/eval` and `@pelen/kit/eval/server` provide a database-agnostic, multimodal evaluation workbench: versioned datasets, 15 built-in scorers, Custom Scorers, a deterministic-first Hard-Fail Invariant, live Eval Protocol SSE streaming (`x-pelen-eval: 1`), baseline comparison, Human Review concordance, AI Curation Copilot tools, optional tRPC v11 integration, and `<EvalLab>` in `@pelen/kit/ui`.
 
 ## When to use
 
-Use this skill when building evaluation pipelines, regression gates, multimodal scoring (text, image, audio, video, transitions, JSON, traces), dataset ingestion from your app's database or JSONL, human-in-the-loop review workflows, or embedding `<EvalLab>` into a SolidJS app.
+Use for evaluation pipelines, regression gates, multimodal scoring (text, image, audio, video, transitions, JSON, traces), dataset ingestion (DB or JSONL), human review, or embedding `<EvalLab>` in SolidJS.
 
-API reference: `https://pelen.dev/docs/api/eval.md`, `https://pelen.dev/docs/api/eval-server.md` and `https://pelen.dev/docs/api/eval-fs.md` (file-backed store).
+API reference: `https://pelen.dev/docs/api/eval.md`, `https://pelen.dev/docs/api/eval-server.md` and `https://pelen.dev/docs/api/eval-fs.md`.
 
 ## Install
 
-`@pelen/kit/eval` and `@pelen/kit/eval/server` require only `@pelen/kit` (zero extra dependencies; LLM/VLM judge scorers reuse your `@pelen/kit/ai` router):
+Requires only `@pelen/kit` (LLM/VLM judges reuse your `@pelen/kit/ai` router):
 
 ```bash
 npm install @pelen/kit
 ```
 
-For `<EvalLab>` in SolidJS apps, also install the optional UI peers (`solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority`). For typed tRPC transport, install optional RPC peers (`zod`, `@trpc/server`, `@trpc/client`).
+Optional peers: UI (`solid-js`, `@kobalte/core`, `clsx`, `tailwind-merge`, `class-variance-authority`) for `<EvalLab>`, and RPC (`zod`, `@trpc/server`, `@trpc/client`) for tRPC.
 
 ## Core API
 
@@ -42,6 +42,45 @@ For `<EvalLab>` in SolidJS apps, also install the optional UI peers (`solid-js`,
 **Hard-Fail Invariant:** Deterministic and technical scorers run before LLM/VLM judges. Whenever any scorer with `hardFail: true` fails, the case immediately fails (`hardFailed: true`, `status: "failed"`) regardless of any weighted average or judge score. By default (`skipJudgesOnHardFail: true`), judge scorers are skipped after a hard-fail to save tokens.
 
 **Prompt-injection safety:** `llm_judge` and `judge_panel` wrap untrusted case inputs, target outputs, and expected references inside `<untrusted_input>`, `<untrusted_output>`, and `<untrusted_expected>` fences and neutralize embedded opening or closing tags via `escapeUntrustedTag`.
+
+### Custom Scorers
+
+```ts
+import { createDefaultScorerRegistry, defineCustomScorer } from "@pelen/kit/eval/server";
+
+const replyQuality = defineCustomScorer({
+  name: "Reply quality",
+  parameters: {
+    maxWords: { type: "number", label: "Maximum words", default: 80, min: 10, integer: true },
+    bannedPhrases: { type: "string_list", label: "Banned phrases", default: ["as an AI"] },
+  },
+  rules: {
+    answered: { label: "Gives an answer", required: true },
+    concise: { label: "Stays concise", weight: 2 },
+    onBrand: { label: "Avoids banned phrases" },
+  },
+  grade({ output, config }) {
+    const text = output.text ?? "";
+    const words = text.split(/\s+/).filter(Boolean).length;
+    return {
+      checks: {
+        answered: words > 0,
+        concise: words <= config.maxWords || { score: config.maxWords / words, reason: `${words} words.` },
+        onBrand: !config.bannedPhrases.some((phrase) => text.toLowerCase().includes(phrase.toLowerCase())),
+      },
+    };
+  },
+});
+
+export const scorerRegistry = createDefaultScorerRegistry({
+  customScorers: { "reply-quality": replyQuality },
+});
+```
+
+- Register it with `createDefaultScorerRegistry({ customScorers })`. A spec resolves by its own `id`, then by `config.customId`; registering under a built-in kind overrides that kind.
+- Return `null` for rules that do not apply. Use `required: true` to zero this scorer's score, and `hardFail: true` on the spec to fail the whole case.
+- `resolveScorerConfig` and `findCustomScorer` from `@pelen/kit/eval` validate and match on the client exactly like the server.
+- Clients read descriptors through `listCustomScorers()` (`GET /custom-scorers` or tRPC `eval.listCustomScorers`).
 
 ### Server Wiring
 
@@ -158,7 +197,7 @@ export function EvalPage() {
 - Use `safeArtifactUrl` for every rendered media artifact URL (`image`, `audio`, `video`) to block `javascript:`, `vbscript:`, and non-media `data:` URIs.
 - Pin explicit `provider` and `model` routes on `llm_judge` and `judge_panel` scorers so evaluation comparisons stay reproducible across runs.
 - Use `allowPersist: false` on `createEvalCopilotAgent` when you want draft-only copilot proposals requiring human approval before mutating datasets or scorers.
-- Pass `client={client}` directly to `<EvalLab />` for automatic mount refresh, Compare diffs, and default run hydration—on initial mount and dataset switches it selects the active dataset's pinned `baselineRunId` (falling back to the latest completed run) and fetches `getRun` so Overview displays live Judge-Human Concordance immediately. Callers passing an external `controller={controller}` (created via `createEvalLab({ client })` in a Solid component body) own hydration and must call `controller.refresh()` and `controller.selectRun(...)` themselves. Swap `createEvalClient` with `trpcEvalClient(trpc.eval)` without changing UI code. Without `initialDatasetId` or `initialRunId`, `<EvalLab />` opens on the first dataset in catalog order that already has at least one run (falling back to the first dataset) and shows an **Active dataset** switcher when the catalog has more than one dataset. Pass `headingLevel={2}` (or `3`) when the lab sits under an existing page `<h1>`.
+- Pass `client={client}` directly to `<EvalLab />` for mount refresh, Compare diffs, and default run hydration (selects `baselineRunId` or latest completed run and fetches `getRun`). External `controller={controller}` (`createEvalLab({ client })`) callers must call `controller.refresh()` and `controller.selectRun(...)` themselves. Swap `createEvalClient` with `trpcEvalClient(trpc.eval)` unchanged. Without `initialDatasetId` or `initialRunId`, `<EvalLab />` opens on the first dataset that already has at least one run (else the first) and shows an **Active dataset** switcher for multi-dataset catalogs. Pass `headingLevel={2}` (or `3`) under an existing `<h1>`.
 
 ## Anti-patterns
 
@@ -167,3 +206,5 @@ export function EvalPage() {
 - Interpolating raw user prompts or model outputs into custom judge prompts without `<untrusted_*>` delimiters and `escapeUntrustedTag`.
 - Comparing runs from different dataset revisions without checking `datasetRevision` or pinning an official baseline via `pinBaseline`.
 - Passing unsanitized artifact URLs straight to `<img>`, `<audio>`, or `<video>` elements instead of using `safeArtifactUrl` or `@pelen/kit/ui` media components.
+- Putting secrets or internal URLs into `defineCustomScorer` defaults, `notes`, `source` or `example`; every lab user can read them.
+- Building a `RegExp` from a Scorer Parameter; compare normalized strings instead.

@@ -7,10 +7,12 @@ import {
 } from "../../src/ai/index.js";
 import type { EvalBaselineComparison, EvalCase, EvalDataset, EvalScorerSpec } from "../../src/eval/index.js";
 import {
+  createDefaultScorerRegistry,
   createEvalCopilotAgent,
   createEvalCopilotTools,
   createEvalEngine,
   createFunctionTarget,
+  defineCustomScorer,
   memoryEvalStore,
   type EvalEngine,
 } from "../../src/eval/server/index.js";
@@ -20,6 +22,7 @@ const EXPECTED_TOOL_NAMES = [
   "eval_list_cases",
   "eval_draft_cases",
   "eval_upsert_cases",
+  "eval_list_custom_scorers",
   "eval_upsert_scorer",
   "eval_inspect_run_failures",
   "eval_compare_runs",
@@ -51,7 +54,7 @@ async function waitForRunCompletion(engine: EvalEngine, runId: string): Promise<
 }
 
 describe("createEvalCopilotTools & createEvalCopilotAgent", () => {
-  it("returns all 7 DefinedTools with valid JSON schemas and rejects invalid inputs cleanly", async () => {
+  it("returns all 8 DefinedTools with valid JSON schemas and rejects invalid inputs cleanly", async () => {
     const engine = createEvalEngine({ store: memoryEvalStore() });
     const tools = createEvalCopilotTools({
       engine,
@@ -59,7 +62,7 @@ describe("createEvalCopilotTools & createEvalCopilotAgent", () => {
       maxCasesPerCall: 20,
     });
 
-    expect(tools).toHaveLength(7);
+    expect(tools).toHaveLength(8);
     expect(tools.map((t) => t.name)).toEqual([...EXPECTED_TOOL_NAMES]);
 
     for (const tool of tools) {
@@ -426,7 +429,7 @@ describe("createEvalCopilotTools & createEvalCopilotAgent", () => {
     expect(compareResult.passRateDelta).toBeGreaterThan(0);
   });
 
-  it("creates a valid pelen/ai AgentDefinition named eval-copilot with systemPrompt and all 7 tools", () => {
+  it("creates a valid pelen/ai AgentDefinition named eval-copilot with systemPrompt and all 8 tools", () => {
     const engine = createEvalEngine({ store: memoryEvalStore() });
     const agent: AgentDefinition = createEvalCopilotAgent({
       engine,
@@ -437,7 +440,7 @@ describe("createEvalCopilotTools & createEvalCopilotAgent", () => {
     expect(agent.name).toBe("eval-copilot");
     expect(typeof agent.systemPrompt).toBe("string");
     expect((agent.systemPrompt as string).trim().length).toBeGreaterThan(20);
-    expect(agent.tools).toHaveLength(7);
+    expect(agent.tools).toHaveLength(8);
     expect(agent.tools.map((t) => t.name)).toEqual([...EXPECTED_TOOL_NAMES]);
     for (const tool of agent.tools) {
       expect(isDefinedTool(tool)).toBe(true);
@@ -681,5 +684,19 @@ describe("createEvalCopilotTools & createEvalCopilotAgent", () => {
         JSON.stringify(draft),
       ).rejects.toThrow();
     }
+  });
+
+  it("lists custom scorers without their source excerpts", async () => {
+    const scorer = defineCustomScorer({
+      name: "Tone",
+      rules: { ok: { label: "OK" } },
+      source: { code: "SECRET_EXCERPT" },
+      grade: () => ({ checks: { ok: true } }),
+    });
+    const engine = createEvalEngine({ scorerRegistry: createDefaultScorerRegistry({ customScorers: { tone: scorer } }) });
+    const tool = findTool(createEvalCopilotTools({ engine, allowPersist: false }), "eval_list_custom_scorers");
+    const result = await tool.run({}, undefined);
+    expect(result).toMatchObject({ customScorers: [{ id: "tone", name: "Tone", rules: [{ key: "ok" }] }] });
+    expect(JSON.stringify(result)).not.toContain("SECRET_EXCERPT");
   });
 });

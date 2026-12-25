@@ -14,6 +14,7 @@ import type {
   EvalCaseResult,
   EvalClient,
   EvalConcordanceMetrics,
+  EvalCustomScorerDescriptor,
   EvalDataset,
   EvalEvent,
   EvalHumanReview,
@@ -3647,5 +3648,162 @@ describe("Evaluation Lab edge cases & coverage", () => {
     });
 
     dispose();
+  });
+});
+
+describe("EvalScorerStudio custom scorers", () => {
+  const QUALITY: EvalCustomScorerDescriptor = {
+    id: "quality",
+    name: "Capture quality",
+    description: "Grades captured tasks.",
+    rules: [{ key: "titles", label: "Titles are clear", weight: 1, required: false }],
+    parameters: [{ key: "maxWords", type: "number", label: "Maximum words", default: 10, min: 1 }],
+    example: { prompt: "Example prompt", outputText: "Example text", outputJson: { tasks: [1] } },
+  };
+  const PLAIN: EvalCustomScorerDescriptor = { id: "plain", name: "plain", rules: [], parameters: [] };
+  const OVERRIDE: EvalCustomScorerDescriptor = { ...PLAIN, id: "image_technical", name: "Image override" };
+  const custom = (id: string, name: string, config: Record<string, unknown>): EvalScorerSpec => ({
+    id,
+    name,
+    kind: "custom",
+    weight: 1,
+    threshold: 0.7,
+    hardFail: false,
+    enabled: true,
+    config,
+  });
+
+  async function setup(scorers: EvalScorerSpec[], catalog?: EvalCustomScorerDescriptor[]) {
+    const client = createMockEvalClient({
+      listScorers: vi.fn(async () => scorers),
+      ...(catalog ? { listCustomScorers: vi.fn(async () => catalog) } : {}),
+    });
+    const lab = createRoot(() => createEvalLab({ client }));
+    await lab.refresh();
+    render(() => <EvalScorerStudio controller={lab} />);
+    return { client, user: userEvent.setup() };
+  }
+  const saved = (client: EvalClient) => vi.mocked(client.saveScorer).mock.calls.at(-1)![0];
+
+  it("badges catalog cards and flags orphans only when the catalog is known", async () => {
+    const scorers = [custom("a", "Linked", { customId: "quality" }), custom("b", "Orphan", { customId: "gone" }), SAMPLE_SCORERS[2]!];
+    await setup(scorers, [QUALITY, OVERRIDE]);
+    expect(screen.getByRole("button", { name: /^Linked/ })).toHaveTextContent("Host code");
+    expect(screen.getByRole("button", { name: /^Orphan/ })).toHaveTextContent("Not registered");
+    expect(screen.getByRole("button", { name: /^Image Technical Gate/ })).toHaveTextContent("Overrides image_technical");
+  });
+
+  it("degrades quietly when the catalog is unknown", async () => {
+    await setup([custom("b", "Orphan", { customId: "gone" })]);
+    expect(screen.queryByText("Not registered")).toBeNull();
+    expect(screen.queryByText("Available from your code")).toBeNull();
+    expect(screen.queryByRole("combobox", { name: /Implementation/ })).toBeNull();
+    expect(screen.getByLabelText("Config (JSON)")).toBeInTheDocument();
+  });
+
+  it("adds an available scorer as a draft and never reuses a registered id", async () => {
+    const { client, user } = await setup([], [{ ...QUALITY, id: "sc-capture-quality" }]);
+    await user.click(screen.getByRole("button", { name: "Add Capture quality" }));
+    expect(client.saveScorer).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Name")).toHaveValue("Capture quality");
+    expect(screen.getByRole("region", { name: "How this scorer grades" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save scorer" }));
+    expect(saved(client)).toMatchObject({
+      id: "sc-capture-quality-2",
+      kind: "custom",
+      description: "Grades captured tasks.",
+      config: { customId: "sc-capture-quality" },
+    });
+  });
+
+  it("switches implementations, clears their parameters and keeps unknown keys", async () => {
+    const { client, user } = await setup([custom("a", "Linked", { customId: "quality", maxWords: 4, legacy: 1 })], [QUALITY, PLAIN]);
+    await chooseSelectOption(user, /Implementation/, "Capture quality", "quality");
+    await user.click(screen.getByRole("button", { name: "Save scorer" }));
+    expect(saved(client).config).toEqual({ customId: "quality", maxWords: 4, legacy: 1 });
+    await chooseSelectOption(user, /Implementation/, "plain", "plain");
+    await user.click(screen.getByRole("button", { name: "Save scorer" }));
+    expect(saved(client).config).toEqual({ customId: "plain", legacy: 1 });
+  });
+
+  it("explains id links and unresolved specs", async () => {
+    const { user } = await setup([custom("quality", "By id", {}), custom("b", "Orphan", { customId: "gone" })], [QUALITY]);
+    expect(screen.getByText("Linked by scorer ID (quality)")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: /Implementation/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^Orphan/ }));
+    expect(screen.getByText(/No registered scorer matches/)).toHaveTextContent(/"b".*"gone"/);
+  });
+
+  it("syncs parameters with Advanced JSON and blocks invalid saves", async () => {
+    const { client, user } = await setup([custom("a", "Linked", { customId: "quality" })], [QUALITY]);
+    expect(screen.queryByLabelText("Config (JSON)")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Advanced JSON" }));
+    const json = screen.getByLabelText("Config (JSON)");
+    await fireEvent.input(screen.getByLabelText("Maximum words"), { target: { value: "0" } });
+    expect(JSON.parse((json as HTMLTextAreaElement).value)).toEqual({ customId: "quality", maxWords: 0 });
+    await user.click(screen.getByRole("button", { name: "Save scorer" }));
+    expect(client.saveScorer).not.toHaveBeenCalled();
+    expect(screen.getByText("Fix these parameters first: Maximum words.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Maximum words")).toHaveFocus();
+    await fireEvent.input(json, { target: { value: "{bad" } });
+    expect(screen.getByLabelText("Maximum words")).toBeDisabled();
+    await fireEvent.input(json, { target: { value: '{"customId":"quality","maxWords":7}' } });
+    expect(screen.getByLabelText("Maximum words")).toHaveValue("7");
+  });
+
+  it("loads the example, sends JSON output and shows checks", async () => {
+    const { client, user } = await setup([custom("a", "Linked", { customId: "quality" })], [QUALITY]);
+    vi.mocked(client.previewScorer).mockResolvedValue({
+      result: {
+        scorerId: "a",
+        scorerName: "Linked",
+        kind: "custom",
+        score: 1,
+        passed: true,
+        hardFail: false,
+        reason: "1 of 1 checks passed.",
+        latencyMs: 1,
+        checks: [{ rule: "titles", label: "Titles are clear", status: "passed", score: 1, weight: 1, required: false }],
+      },
+    });
+    const json = screen.getByLabelText("Sample output JSON");
+    await fireEvent.input(json, { target: { value: "{bad" } });
+    await user.click(screen.getByRole("button", { name: "Preview scorer" }));
+    expect(client.previewScorer).not.toHaveBeenCalled();
+    expect(json).toHaveAttribute("aria-invalid", "true");
+    await user.click(screen.getByRole("button", { name: "Load example" }));
+    expect(screen.getByLabelText("Sample prompt")).toHaveValue("Example prompt");
+    await user.click(screen.getByRole("button", { name: "Preview scorer" }));
+    expect(vi.mocked(client.previewScorer).mock.calls[0]![0].output).toEqual({ text: "Example text", json: { tasks: [1] }, latencyMs: 0 });
+    const card = await screen.findByRole("status", { name: "Preview result" });
+    expect(within(card).getByRole("list", { name: "Scorer checks" })).toHaveTextContent("Titles are clear");
+  });
+
+  it("focuses the select trigger of an invalid enum parameter and blocks its preview", async () => {
+    const enumScorer: EvalCustomScorerDescriptor = {
+      ...PLAIN,
+      parameters: [{ key: "mode", type: "enum", label: "Mode", default: "strict", options: [{ value: "strict" }, { value: "loose" }] }],
+    };
+    const { client, user } = await setup([custom("a", "Linked", { customId: "plain", mode: "gone" })], [enumScorer]);
+    await user.click(screen.getByRole("button", { name: "Preview scorer" }));
+    expect(client.previewScorer).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Save scorer" }));
+    expect(client.saveScorer).not.toHaveBeenCalled();
+    expect(document.querySelector("[data-scorer-parameter=mode] [role=combobox]")).toHaveFocus();
+  });
+
+  it("keeps parameter and JSON sample fields mounted while typing", async () => {
+    const { user } = await setup([{ ...custom("quality", "Override", {}), kind: "exact_match" }], [QUALITY]);
+    const words = screen.getByLabelText("Maximum words");
+    await user.clear(words);
+    await user.type(words, "12");
+    expect(screen.getByLabelText("Maximum words")).toBe(words);
+    expect(words).toHaveValue("12");
+    expect(screen.queryByLabelText("Sample output JSON")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Load example" }));
+    const json = screen.getByLabelText("Sample output JSON");
+    await user.clear(json);
+    expect(screen.getByLabelText("Sample output JSON")).toBe(json);
+    expect(json).toHaveFocus();
   });
 });

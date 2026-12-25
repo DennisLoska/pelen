@@ -39,6 +39,7 @@ export type EvalTrpcAction =
   | "saveScorer"
   | "deleteScorer"
   | "previewScorer"
+  | "listCustomScorers"
   | "listTargets"
   | "listRuns"
   | "getRun"
@@ -338,6 +339,10 @@ export function createEvalTrpcRouter<
       .mutation(({ ctx, input, signal }) =>
         invoke(ctx, "previewScorer", () => opts.engine.previewScorer(input, signal)),
       ),
+
+    listCustomScorers: t.procedure.query(({ ctx }) =>
+      invoke(ctx, "listCustomScorers", () => opts.engine.listCustomScorers()),
+    ),
 
     listTargets: t.procedure.query(({ ctx }) =>
       invoke(ctx, "listTargets", () => opts.engine.listTargets()),

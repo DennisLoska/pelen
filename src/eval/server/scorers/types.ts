@@ -1,6 +1,7 @@
 import type { Router, RouterUsage } from "../../../ai/index.js";
 import type {
   EvalCase,
+  EvalCustomScorerDescriptor,
   EvalScorerResult,
   EvalScorerSpec,
   EvalTargetOutput,
@@ -57,4 +58,6 @@ export interface EvalScorerRegistry {
   has(kindOrId: string): boolean;
   /** Returns every built-in kind and custom key. */
   listKinds(): readonly string[];
+  /** Returns a Custom Scorer Descriptor for every registered custom scorer; optional so existing registries keep working. */
+  listCustom?(): readonly EvalCustomScorerDescriptor[];
 }

@@ -781,9 +781,39 @@ _Considered_: Importer, connector, loader.
 
 ### Eval Scorer
 
-A declarative specification (`EvalScorerSpec`) and server scorer function (`EvalScorerFn`) — deterministic check, technical media validator, LLM/VLM judge, or Judge Panel — that grades one Eval Case output on a normalized `0..1` scale (`EvalScorerResult`) with a pass boolean, rationale, and optional `hardFail` flag.
+A declarative specification (`EvalScorerSpec`) and server scorer function (`EvalScorerFn`) - deterministic check, technical media validator, LLM/VLM judge, Judge Panel, or Custom Scorer - that grades one Eval Case output on a normalized `0..1` scale (`EvalScorerResult`) with a pass boolean, rationale, optional per-rule Scorer Checks (`checks`), and optional `hardFail` flag.
 
 _Considered_: Grader, evaluator, metric, assertion.
+
+### Custom Scorer
+
+A host-defined Eval Scorer function (`EvalScorerFn`) registered on an `EvalScorerRegistry` under a spec id, `config.customId`, or built-in kind override, optionally authored with `defineCustomScorer` to expose typed Scorer Parameters and weighted Scorer Rules.
+
+_Considered_: Plugin scorer, user scorer, code grader.
+
+### Custom Scorer Descriptor
+
+A JSON-safe public description (`EvalCustomScorerDescriptor`) of a registered Custom Scorer served by `EvalEngine.listCustomScorers()` (`GET /custom-scorers` and tRPC `eval.listCustomScorers`), containing its registration id, name, Scorer Rules, Scorer Parameters, and optional author-supplied notes, source excerpt, and preview example; never contains executable code.
+
+_Considered_: Scorer manifest, custom scorer schema.
+
+### Scorer Rule
+
+A named, weighted criterion (`EvalScorerRule`) declared by a Custom Scorer, optionally marked `required` to force the scorer's own score to `0` on failure without invoking a case-level Hard Fail.
+
+_Considered_: Criterion, assertion, sub-score.
+
+### Scorer Parameter
+
+A typed, defaulted setting (`EvalScorerParameter`) declared by a Custom Scorer (`number`, `boolean`, `string`, `enum`, or `string_list`) that can be validated by `resolveScorerConfig` and tuned live in `EvalScorerStudio` without changing host code.
+
+_Considered_: Option, knob, config field.
+
+### Scorer Check
+
+The per-case evaluation outcome (`EvalScorerCheck`) emitted on `EvalScorerResult.checks` for one declared Scorer Rule, recording its status (`passed`, `partial`, `failed`, or `skipped`), optional score, weight, `required` flag, and reason.
+
+_Considered_: Sub-result, rule verdict, check outcome.
 
 ### Hard Fail
 
@@ -847,7 +877,7 @@ _Considered_: Run frame, eval stream chunk.
 
 ### Eval Client
 
-The isomorphic Fetch/SSE client interface (`EvalClient`, created by `createEvalClient`) for managing Eval Datasets, Eval Cases, Eval Scorers, Eval Runs, Eval Baselines, Human Reviews, and live Eval Protocol streams.
+The isomorphic Fetch/SSE client interface (`EvalClient`, created by `createEvalClient`) for managing Eval Datasets, Eval Cases, Eval Scorers, Custom Scorer Descriptors, Eval Runs, Eval Baselines, Human Reviews, and live Eval Protocol streams.
 
 _Considered_: Eval HTTP client, eval API adapter.
 
