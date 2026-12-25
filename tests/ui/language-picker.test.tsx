@@ -445,4 +445,73 @@ describe("LanguagePicker", () => {
     expect(setItemSpy).not.toHaveBeenCalled();
     expect(localStorage.getItem("controlled:locale")).toBeNull();
   });
+
+  it("ignores Enter, ArrowDown, Escape, and keyCode 229 during IME composition in searchable mode", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(() => (
+      <LanguagePicker
+        mode="popover"
+        languages={SMALL_LANGUAGES}
+        searchable
+        onChange={onChange}
+      />
+    ));
+
+    await user.click(screen.getByRole("button", { name: /Language: English/ }));
+    const search = await screen.findByRole("combobox");
+    await user.type(search, "e");
+
+    const enOpt = screen.getByRole("option", { name: /English/ });
+    expect(search).toHaveValue("e");
+    expect(search).toHaveAttribute("aria-activedescendant", enOpt.id);
+
+    fireEvent.keyDown(search, { key: "ArrowDown", isComposing: true });
+    expect(search).toHaveAttribute("aria-activedescendant", enOpt.id);
+
+    fireEvent.keyDown(search, { key: "Escape", isComposing: true });
+    expect(search).toHaveValue("e");
+    expect(screen.getByRole("combobox")).toBeInTheDocument();
+
+    fireEvent.keyDown(search, { key: "Enter", isComposing: true });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByRole("combobox")).toBeInTheDocument();
+
+    fireEvent.keyDown(search, { key: "Enter", keyCode: 229 });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByRole("combobox")).toBeInTheDocument();
+  });
+
+  it("keeps roving tabIndex and DOM focus aligned on hover in non-searchable mode", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(() => (
+      <LanguagePicker
+        mode="inline"
+        languages={SMALL_LANGUAGES}
+        searchable={false}
+        onChange={onChange}
+      />
+    ));
+
+    const enOpt = screen.getByRole("option", { name: /English/ });
+    const deOpt = screen.getByRole("option", { name: /Deutsch/ });
+
+    enOpt.focus();
+    expect(document.activeElement).toBe(enOpt);
+    expect(enOpt).toHaveAttribute("tabindex", "0");
+    expect(deOpt).toHaveAttribute("tabindex", "-1");
+
+    fireEvent.mouseEnter(deOpt);
+    expect(enOpt).toHaveAttribute("tabindex", "0");
+    expect(deOpt).toHaveAttribute("tabindex", "-1");
+    expect(document.activeElement).toBe(enOpt);
+    expect(enOpt).toHaveClass("bg-accent");
+    expect(deOpt).not.toHaveClass("bg-accent");
+    expect(deOpt).toHaveClass("hover:bg-accent/70", "hover:text-accent-foreground");
+
+    await user.keyboard("{Enter}");
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith("en", expect.objectContaining({ code: "en" }));
+  });
 });

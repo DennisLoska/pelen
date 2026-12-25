@@ -362,6 +362,11 @@ function LanguageListPanel(props: LanguageListPanelProps): JSX.Element {
   };
 
   const handleSearchKeyDown = (event: KeyboardEvent): void => {
+    // keyCode 229 covers IME composition in browsers that do not set isComposing.
+    if (event.isComposing || event.keyCode === 229) {
+      if (event.key === "Escape") event.stopPropagation();
+      return;
+    }
     const list = filtered();
     const current = activeIndex();
 
@@ -500,7 +505,7 @@ function LanguageListPanel(props: LanguageListPanelProps): JSX.Element {
               disabled={props.disabled()}
               placeholder={props.searchPlaceholder()}
               onInput={(e) => setQuery(e.currentTarget.value)}
-              onKeyDown={handleSearchKeyDown}
+              on:keydown={handleSearchKeyDown}
               class="h-8 w-full rounded-md border border-input bg-background pl-8 pr-7 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
             />
             <Show when={query().length > 0}>
@@ -580,7 +585,7 @@ function LanguageListPanel(props: LanguageListPanelProps): JSX.Element {
                     if (props.searchable()) e.preventDefault();
                   }}
                   onMouseEnter={() => {
-                    if (!isDisabled()) setActiveIndex(index());
+                    if (props.searchable() && !isDisabled()) setActiveIndex(index());
                   }}
                   onClick={() => handleSelectOption(option)}
                   onKeyDown={(e) => {
@@ -588,6 +593,7 @@ function LanguageListPanel(props: LanguageListPanelProps): JSX.Element {
                   }}
                   class={cn(
                     "flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-popover-foreground transition-colors select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    !props.searchable() && "hover:bg-accent/70 hover:text-accent-foreground",
                     isSelected() && "bg-accent/60 font-medium",
                     isHighlighted() && "bg-accent text-accent-foreground",
                     isDisabled() && "pointer-events-none cursor-not-allowed opacity-45",
