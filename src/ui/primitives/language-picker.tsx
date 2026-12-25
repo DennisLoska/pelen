@@ -5,6 +5,7 @@ import {
   createUniqueId,
   For,
   Match,
+  onCleanup,
   onMount,
   Show,
   Switch,
@@ -311,7 +312,7 @@ function LanguageListPanel(props: LanguageListPanelProps): JSX.Element {
   const [query, setQuery] = createSignal("");
   const [activeIndex, setActiveIndex] = createSignal(-1);
   let inputRef: HTMLInputElement | undefined;
-  const optionRefs: Array<HTMLLIElement | undefined> = [];
+  const optionRefs = new Map<string, HTMLLIElement>();
 
   const listboxId = `${props.idPrefix}-listbox`;
   const optionId = (index: number): string => `${props.idPrefix}-opt-${index}`;
@@ -326,7 +327,6 @@ function LanguageListPanel(props: LanguageListPanelProps): JSX.Element {
 
   createEffect(() => {
     const list = filtered();
-    optionRefs.length = list.length;
     const currentCode = props.selectedCode();
     const selectedIdx = list.findIndex((o) => o.code === currentCode && !o.disabled);
     if (selectedIdx >= 0) {
@@ -343,6 +343,7 @@ function LanguageListPanel(props: LanguageListPanelProps): JSX.Element {
   });
 
   const activeOptionId = (): string | undefined => {
+    if (props.disabled()) return undefined;
     const list = filtered();
     const idx = activeIndex();
     if (idx < 0 || idx >= list.length || list[idx]?.disabled) return undefined;
@@ -350,7 +351,9 @@ function LanguageListPanel(props: LanguageListPanelProps): JSX.Element {
   };
 
   const scrollOptionIntoView = (idx: number): void => {
-    optionRefs[idx]?.scrollIntoView?.({ block: "nearest" });
+    const code = filtered()[idx]?.code;
+    const el = code ? optionRefs.get(code) : undefined;
+    el?.scrollIntoView?.({ block: "nearest" });
   };
 
   const handleSelectOption = (option: LanguageOption): void => {
@@ -423,7 +426,9 @@ function LanguageListPanel(props: LanguageListPanelProps): JSX.Element {
     const focusAt = (next: number): void => {
       if (next < 0) return;
       setActiveIndex(next);
-      optionRefs[next]?.focus();
+      const code = filtered()[next]?.code;
+      const el = code ? optionRefs.get(code) : undefined;
+      el?.focus();
       scrollOptionIntoView(next);
     };
 
@@ -502,11 +507,12 @@ function LanguageListPanel(props: LanguageListPanelProps): JSX.Element {
               <button
                 type="button"
                 aria-label="Clear search"
+                disabled={props.disabled()}
                 onClick={() => {
                   setQuery("");
                   inputRef?.focus();
                 }}
-                class="absolute right-1.5 top-1/2 inline-flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                class="absolute right-1.5 top-1/2 inline-flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <IconX size={13} />
               </button>
@@ -545,11 +551,19 @@ function LanguageListPanel(props: LanguageListPanelProps): JSX.Element {
               const isHighlighted = () => activeIndex() === index() && !isDisabled();
               const secondary = secondaryLabelOf(option);
               const shortCode = shortCodeOf(option);
+              let rowEl: HTMLLIElement | undefined;
+
+              onCleanup(() => {
+                if (rowEl && optionRefs.get(option.code) === rowEl) {
+                  optionRefs.delete(option.code);
+                }
+              });
 
               return (
                 <li
                   ref={(el) => {
-                    optionRefs[index()] = el;
+                    rowEl = el;
+                    optionRefs.set(option.code, el);
                   }}
                   id={optionId(index())}
                   role="option"
@@ -744,7 +758,7 @@ export function LanguagePicker(props: LanguagePickerProps): JSX.Element {
     if (!isControlled()) {
       setInternalValue(option.code);
     }
-    if (props.storageKey) {
+    if (!isControlled() && props.storageKey) {
       try {
         window.localStorage.setItem(props.storageKey, option.code);
       } catch {

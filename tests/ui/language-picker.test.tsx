@@ -354,4 +354,95 @@ describe("LanguagePicker", () => {
     expect(document.documentElement.getAttribute("lang")).toBeNull();
     expect(document.documentElement.getAttribute("dir")).toBeNull();
   });
+
+  it("keeps non-searchable keyboard focus and searchable scrollIntoView aligned when options reorder or filter/clear", async () => {
+    const user = userEvent.setup();
+    const en: LanguageOption = { code: "en", nativeName: "English", englishName: "English" };
+    const de: LanguageOption = { code: "de", nativeName: "Deutsch", englishName: "German" };
+    const ar: LanguageOption = { code: "ar", nativeName: "العربية", englishName: "Arabic", dir: "rtl" };
+    const es: LanguageOption = { code: "es", nativeName: "Español", englishName: "Spanish" };
+
+    const [langs, setLangs] = createSignal<readonly LanguageOption[]>([en, de, ar]);
+    const nonSearchable = render(() => (
+      <LanguagePicker mode="inline" languages={langs()} searchable={false} />
+    ));
+
+    // Prepend a new option while reusing existing object references so <For> shifts indices
+    setLangs([es, en, de, ar]);
+    const esOpt = screen.getByRole("option", { name: /Español/ });
+    const enOpt = screen.getByRole("option", { name: /English/ });
+    esOpt.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(enOpt);
+    nonSearchable.unmount();
+
+    // Searchable mode: filter down to a reused option, then clear and navigate back to it
+    render(() => (
+      <LanguagePicker mode="inline" languages={SMALL_LANGUAGES} searchable />
+    ));
+    const search = screen.getByRole("combobox");
+    const arInitial = screen.getByRole("option", { name: /العربية/ });
+    const arScrollSpy = vi.fn();
+    arInitial.scrollIntoView = arScrollSpy;
+
+    await user.type(search, "arab");
+    await user.keyboard("{ArrowDown}");
+    expect(arScrollSpy).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    arScrollSpy.mockClear();
+
+    const arAfterClear = screen.getByRole("option", { name: /العربية/ });
+    expect(arAfterClear).toBe(arInitial);
+    await user.keyboard("{ArrowDown}{ArrowDown}");
+    expect(arScrollSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("omits aria-activedescendant and disables clear button when inline searchable picker is disabled", async () => {
+    const user = userEvent.setup();
+    const staticDisabled = render(() => (
+      <LanguagePicker mode="inline" languages={SMALL_LANGUAGES} disabled searchable />
+    ));
+    expect(screen.getByRole("combobox")).not.toHaveAttribute("aria-activedescendant");
+    staticDisabled.unmount();
+
+    const [disabled, setDisabled] = createSignal(false);
+    render(() => (
+      <LanguagePicker
+        mode="inline"
+        languages={SMALL_LANGUAGES}
+        disabled={disabled()}
+        searchable
+      />
+    ));
+    const search = screen.getByRole("combobox");
+    await user.type(search, "de");
+    const clearBtn = screen.getByRole("button", { name: "Clear search" });
+    expect(clearBtn).toBeEnabled();
+
+    setDisabled(true);
+    expect(search).not.toHaveAttribute("aria-activedescendant");
+    expect(clearBtn).toBeDisabled();
+  });
+
+  it("does not write storageKey to localStorage in controlled mode", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem");
+
+    render(() => (
+      <LanguagePicker
+        mode="inline"
+        languages={SMALL_LANGUAGES}
+        value="en"
+        storageKey="controlled:locale"
+        onChange={onChange}
+      />
+    ));
+
+    await user.click(screen.getByRole("option", { name: /Deutsch/ }));
+    expect(onChange).toHaveBeenCalledWith("de", expect.objectContaining({ code: "de" }));
+    expect(setItemSpy).not.toHaveBeenCalled();
+    expect(localStorage.getItem("controlled:locale")).toBeNull();
+  });
 });
