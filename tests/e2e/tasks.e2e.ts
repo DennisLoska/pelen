@@ -81,3 +81,44 @@ test("changes the theme and keeps it", async ({ page, open }) => {
   await page.reload();
   await expect(html).toHaveAttribute("data-theme", "tokyo-night");
 });
+
+test("keeps the desktop sidebar full-height, theme footer labeled, and all five Kanban lanes visible", async ({ page, open }) => {
+  await open("tasks");
+  const viewport = page.viewportSize();
+  expect(viewport).not.toBeNull();
+  if (!viewport || viewport.width < 1280) return;
+
+  const aside = page.locator("aside");
+  await expect(aside).toBeVisible();
+  await expect(aside.getByText("Theme", { exact: true })).toBeVisible();
+  await expect(aside.getByRole("button", { name: "Change theme" })).toBeVisible();
+
+  const doneLane = page.locator("section").filter({
+    has: page.getByRole("heading", { level: 2, name: /^Done\s*\d+$/ }),
+  });
+  await expect(page.getByRole("region", { name: "Workspace metrics" })).toBeVisible();
+  await expect(doneLane.getByRole("article").first()).toBeVisible();
+
+  const metrics = await page.evaluate(() => {
+    const asideEl = document.querySelector("aside");
+    const rootEl = asideEl?.parentElement ?? null;
+    const stickyEl = asideEl?.firstElementChild ?? null;
+    const boardEl = document.querySelector(".board");
+    return {
+      rootHeight: rootEl?.getBoundingClientRect().height ?? 0,
+      asideHeight: asideEl?.getBoundingClientRect().height ?? 0,
+      stickyHeight: stickyEl?.getBoundingClientRect().height ?? 0,
+      boardScrollWidth: boardEl?.scrollWidth ?? 0,
+      boardClientWidth: boardEl?.clientWidth ?? 0,
+    };
+  });
+
+  expect(metrics.rootHeight).toBeGreaterThan(viewport.height);
+  expect(metrics.asideHeight).toBeGreaterThanOrEqual(metrics.rootHeight - 1);
+  expect(metrics.stickyHeight).toBeLessThanOrEqual(viewport.height + 1);
+  expect(metrics.boardScrollWidth).toBeLessThanOrEqual(metrics.boardClientWidth + 1);
+
+  const doneBox = await doneLane.boundingBox();
+  expect(doneBox).not.toBeNull();
+  expect((doneBox?.x ?? 0) + (doneBox?.width ?? 0)).toBeLessThanOrEqual(viewport.width + 1);
+});

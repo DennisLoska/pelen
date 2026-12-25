@@ -36,7 +36,12 @@ describe("App Shell navigation", () => {
       </AppShell>
     ));
     const aside = container.querySelector("aside");
-    expect(aside).toHaveClass("w-60", "bg-card", "border-r", "sticky", "md:flex");
+    expect(aside).toHaveClass("w-60", "bg-card", "border-r", "md:flex");
+    expect(aside).not.toHaveClass("sticky", "h-dvh");
+    const stickyFrame = aside?.firstElementChild;
+    expect(stickyFrame).toHaveClass("sticky", "top-0", "flex", "h-dvh", "max-h-full", "flex-col");
+    expect(stickyFrame).toContainElement(screen.getByRole("navigation", { name: "Main" }));
+    expect(stickyFrame).toContainElement(screen.getByRole("button", { name: "Change theme" }));
     const settings = screen.getByRole("link", { name: "Settings" });
     expect(settings).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Home" })).not.toHaveAttribute("aria-current");

@@ -149,7 +149,10 @@ function Workspace() {
       nav={navigation} currentPath={path()} link={Link}
       footer={<div class="grid gap-3">
         <SystemStatusStrip telemetry={telemetry} variant="compact" onClick={() => navigate("/system")} />
-        <ThemeSwitcher align="start" />
+        <div class="flex flex-col gap-2 md:flex-row md:items-center md:justify-between md:px-1">
+          <span class="text-xs font-medium text-muted-foreground">Theme</span>
+          <ThemeSwitcher align="start" />
+        </div>
       </div>}
     >
       <Show when={store.error()}>{message =>
