@@ -89,14 +89,18 @@ describe("ScrollArea", () => {
     unmount();
   });
 
-  it("defines .pelen-scrollbar with thin scrollbar-width and semantic token variables in tailwind.css", () => {
+  it("defines .pelen-scrollbar with thin scrollbar-width and direct semantic token variables in tailwind.css", () => {
     const cssPath = resolve(process.cwd(), "src/ui/tailwind.css");
     const css = readFileSync(cssPath, "utf8");
+    const scrollbarRules = css.match(/\.pelen-scrollbar[^{]*\{[^}]*\}/g) ?? [];
+    const scrollbarCss = scrollbarRules.join("\n");
 
-    expect(css).toContain(".pelen-scrollbar");
-    expect(css).toMatch(/\.pelen-scrollbar[\s\S]*?scrollbar-width\s*:\s*thin/);
-    expect(css).toContain("var(--color-border)");
-    expect(css).toContain("var(--color-muted-foreground)");
+    expect(scrollbarRules.length).toBeGreaterThan(0);
+    expect(scrollbarCss).toMatch(/scrollbar-width\s*:\s*thin/);
+    expect(scrollbarCss).toContain("var(--border)");
+    expect(scrollbarCss).toContain("var(--muted-foreground)");
+    expect(scrollbarCss).not.toContain("var(--color-border)");
+    expect(scrollbarCss).not.toContain("var(--color-muted-foreground)");
   });
 
   it("passes axe accessibility checks", async () => {

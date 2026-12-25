@@ -135,7 +135,7 @@
 
 .pelen-scrollbar {
   scrollbar-width: thin;
-  scrollbar-color: color-mix(in oklab, var(--color-border) 85%, transparent) transparent;
+  scrollbar-color: color-mix(in oklab, var(--border) 85%, transparent) transparent;
 }
 
 .pelen-scrollbar::-webkit-scrollbar {
@@ -148,12 +148,12 @@
 }
 
 .pelen-scrollbar::-webkit-scrollbar-thumb {
-  background-color: color-mix(in oklab, var(--color-border) 85%, transparent);
+  background-color: color-mix(in oklab, var(--border) 85%, transparent);
   border-radius: 9999px;
   border: 2px solid transparent;
   background-clip: content-box;
 }
 
 .pelen-scrollbar::-webkit-scrollbar-thumb:hover {
-  background-color: var(--color-muted-foreground);
+  background-color: var(--muted-foreground);
 }
