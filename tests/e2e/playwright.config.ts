@@ -31,7 +31,8 @@ const projects: Project[] = live
       ...(env.PELEN_VERIFY_RECORD === "1"
         ? (["no-preference", "reduce"] as const).flatMap((reducedMotion) =>
             specs(reducedMotion === "reduce" ? "record-reduced-motion" : "record", {
-              colorScheme: "light", viewport: desktop, contextOptions: { reducedMotion }, video: { mode: "on", size: desktop },
+              colorScheme: "light", viewport: desktop, contextOptions: { reducedMotion },
+              launchOptions: { slowMo: 250 }, video: { mode: "on", size: desktop },
             }))
         : []),
       ...(list(env.PELEN_VERIFY_SHOTS).length > 0

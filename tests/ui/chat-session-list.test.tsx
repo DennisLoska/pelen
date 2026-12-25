@@ -353,4 +353,166 @@ describe("ChatSessionList compact header, collapse rail, and delete", () => {
       document.removeEventListener("keydown", onDocumentKeyDown);
     }
   });
+
+  it("renders full-width session cards with a floating hover delete container and in-card confirmation overlay", async () => {
+    const user = userEvent.setup();
+    const { container } = render(() => (
+      <ChatSessionList
+        sessions={SESSIONS}
+        activeId="s1"
+        onSelect={() => {}}
+        onNew={() => {}}
+        onDelete={() => {}}
+        confirmDelete
+      />
+    ));
+
+    const ul = container.querySelector("nav[aria-label='Conversations'] ul");
+    const firstCard = container.querySelectorAll("nav[aria-label='Conversations'] li")[0] as HTMLLIElement;
+    const selectBtn = firstCard.querySelector<HTMLButtonElement>("button[data-slot='session-select']");
+
+    expect(ul?.className).toContain("w-full");
+    expect(firstCard.className).toContain("w-full");
+    expect(selectBtn?.className).toContain("w-full");
+
+    await user.click(screen.getByRole("button", { name: "Delete Telemetry chat" }));
+    expect(firstCard).toHaveAttribute("data-confirming", "true");
+    expect(screen.getByText("Delete chat?")).toBeInTheDocument();
+  });
+
+  it("formats dates as 6-digit numeric by default and supports custom formatDate", () => {
+    const ts = Date.UTC(2026, 11, 7, 12);
+    const expectedDefault = new Date(ts).toLocaleDateString(undefined, {
+      day: "2-digit",
+      month: "2-digit",
+      year: "2-digit",
+    });
+
+    const { unmount } = render(() => (
+      <ChatSessionList
+        sessions={[{ id: "s1", title: "Default date", updatedAt: ts, messageCount: 2 }]}
+        onSelect={() => {}}
+        onNew={() => {}}
+      />
+    ));
+
+    const defaultTime = screen.getByRole("button", { name: "Default date" }).querySelector("time");
+    expect(defaultTime?.textContent).toBe(expectedDefault);
+    unmount();
+
+    const formatDate = vi.fn((updatedAt: number, session: ChatSessionSummary) => {
+      if (session.id === "s2") return undefined;
+      return new Date(updatedAt).toLocaleDateString("en-GB", {
+        day: "2-digit",
+        month: "2-digit",
+        year: "2-digit",
+      });
+    });
+
+    render(() => (
+      <ChatSessionList
+        sessions={[
+          { id: "s1", title: "European", updatedAt: ts, messageCount: 2 },
+          { id: "s2", title: "Hidden date", updatedAt: ts, messageCount: 1 },
+        ]}
+        formatDate={formatDate}
+        onSelect={() => {}}
+        onNew={() => {}}
+      />
+    ));
+
+    expect(formatDate).toHaveBeenCalledWith(ts, expect.objectContaining({ id: "s1" }));
+    expect(screen.getByRole("button", { name: "European" }).querySelector("time")?.textContent).toBe("07/12/26");
+    expect(screen.getByRole("button", { name: "Hidden date" }).querySelector("time")).toBeNull();
+  });
+
+  it("supports bulk selection, select-all, immediate and confirmed bulk delete, and Escape isolation", async () => {
+    const user = userEvent.setup();
+    const onBulkDelete = vi.fn();
+    const onClose = vi.fn();
+
+    const { container } = render(() => (
+      <main>
+        <ChatSidebar open={true} onClose={onClose} title="Assistant">
+          <ChatSessionList
+            sessions={SESSIONS}
+            activeId="s1"
+            onSelect={() => {}}
+            onNew={() => {}}
+            onDelete={() => {}}
+            onBulkDelete={onBulkDelete}
+            confirmDelete
+          />
+        </ChatSidebar>
+      </main>
+    ));
+
+    // Enter selection mode
+    await user.click(screen.getByRole("button", { name: "Select" }));
+    const deleteBarBtn = screen.getByRole("button", { name: /select chats to delete/i });
+    expect(deleteBarBtn).toBeDisabled();
+
+    // Select one session by clicking its card checkbox
+    const firstCheckbox = screen.getByRole("checkbox", { name: "Select Telemetry chat" });
+    await user.click(firstCheckbox);
+    expect(firstCheckbox).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
+
+    expect(await axe(container)).toHaveNoViolations();
+
+    // Toggle Select all
+    const selectAllCheckbox = screen.getByRole("checkbox", { name: "1 selected" });
+    await user.click(selectAllCheckbox);
+    expect(screen.getByText("2 selected")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Select Theme polish" })).toHaveAttribute("aria-checked", "true");
+
+    // Step 1: click Delete selected (2) -> opens inline confirmation in bottom bar
+    await user.click(screen.getByRole("button", { name: /delete selected \(2\)/i }));
+    expect(onBulkDelete).not.toHaveBeenCalled();
+    expect(screen.getByText("Delete 2 chats?")).toBeInTheDocument();
+
+    expect(await axe(container)).toHaveNoViolations();
+
+    // Escape cancels bulk confirmation first, keeping selection mode open and ChatSidebar open
+    await user.keyboard("{Escape}");
+    expect(screen.queryByText("Delete 2 chats?")).toBeNull();
+    expect(screen.getByRole("button", { name: /delete selected \(2\)/i })).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Confirm bulk delete
+    await user.click(screen.getByRole("button", { name: /delete selected \(2\)/i }));
+    await user.click(screen.getByRole("button", { name: "Confirm delete 2 selected chats" }));
+    expect(onBulkDelete).toHaveBeenCalledTimes(1);
+    expect(onBulkDelete).toHaveBeenCalledWith(["s1", "s2"]);
+    expect(screen.queryByRole("button", { name: "Cancel selection" })).toBeNull();
+
+    // Re-enter selection mode and verify Escape exits selection mode without closing ChatSidebar
+    await user.click(screen.getByRole("button", { name: "Select" }));
+    expect(screen.getByRole("button", { name: "Cancel selection" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("button", { name: "Cancel selection" })).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("executes bulk delete immediately when confirmDelete is false", async () => {
+    const user = userEvent.setup();
+    const onBulkDelete = vi.fn();
+
+    render(() => (
+      <ChatSessionList
+        sessions={SESSIONS}
+        activeId="s1"
+        onSelect={() => {}}
+        onNew={() => {}}
+        onBulkDelete={onBulkDelete}
+      />
+    ));
+
+    await user.click(screen.getByRole("button", { name: "Select" }));
+    await user.click(screen.getByRole("checkbox", { name: "Select Theme polish" }));
+    await user.click(screen.getByRole("button", { name: /delete selected \(1\)/i }));
+
+    expect(onBulkDelete).toHaveBeenCalledTimes(1);
+    expect(onBulkDelete).toHaveBeenCalledWith(["s2"]);
+  });
 });

@@ -346,8 +346,8 @@
     "name": "ChatSessionList",
     "export": "ChatSessionList",
     "category": "chat",
-    "description": "List of chat sessions rendered as cohesive cards with an active marker, integrated delete and confirmation controls, a New chat button, and a loading skeleton.",
-    "usage": "import { createSignal } from \"solid-js\";\nimport { ChatSessionList } from \"@pelen/kit/ui\";\n\nexport function Sessions() {\n  const [active, setActive] = createSignal(\"s1\");\n  return (\n    <ChatSessionList\n      activeId={active()}\n      onSelect={setActive}\n      onNew={() => console.log(\"new chat\")}\n      sessions={[\n        { id: \"s1\", title: \"Pricing questions\", updatedAt: Date.now(), messageCount: 6 },\n        { id: \"s2\", title: \"Deploying to Bun\", updatedAt: Date.now() - 3_600_000, messageCount: 12 },\n      ]}\n    />\n  );\n}",
+    "description": "Full-width chat session cards with an active marker, hover-revealed in-card delete and confirmation overlay, multi-select bulk deletion, configurable locale-aware date formatting, and loading skeletons.",
+    "usage": "import { createSignal } from \"solid-js\";\nimport { ChatSessionList } from \"@pelen/kit/ui\";\nimport type { ChatSessionSummary } from \"@pelen/kit/chat\";\n\nexport function Sessions() {\n  const [sessions, setSessions] = createSignal<ChatSessionSummary[]>([\n    { id: \"s1\", title: \"Pricing questions\", updatedAt: Date.now(), messageCount: 6 },\n    { id: \"s2\", title: \"Deploying to Bun\", updatedAt: Date.now() - 3_600_000, messageCount: 12 },\n  ]);\n  const [active, setActive] = createSignal(\"s1\");\n  return (\n    <ChatSessionList\n      activeId={active()}\n      onSelect={setActive}\n      onNew={() => console.log(\"new chat\")}\n      onDelete={(id) => setSessions((all) => all.filter((s) => s.id !== id))}\n      onBulkDelete={(ids) => setSessions((all) => all.filter((s) => !ids.includes(s.id)))}\n      confirmDelete\n      formatDate={(ts) => new Date(ts).toLocaleDateString(undefined, { day: \"2-digit\", month: \"2-digit\", year: \"2-digit\" })}\n      sessions={sessions()}\n    />\n  );\n}",
     "propsInterface": "ChatSessionListProps"
   },
   {
