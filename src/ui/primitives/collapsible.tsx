@@ -1,4 +1,4 @@
-import { Collapsible as KobalteCollapsible } from "@kobalte/core/collapsible";
+import { Collapsible as KobalteCollapsible, useCollapsibleContext } from "@kobalte/core/collapsible";
 import { splitProps, type JSX } from "solid-js";
 import { cn } from "../cn.js";
 
@@ -104,6 +104,13 @@ export interface CollapsibleContentProps extends JSX.HTMLAttributes<HTMLDivEleme
  * ```
  */
 export function CollapsibleContent(props: CollapsibleContentProps): JSX.Element {
+  const context = useCollapsibleContext();
   const [local, rest] = splitProps(props, ["class"]);
-  return <KobalteCollapsible.Content class={cn("overflow-hidden", local.class)} {...rest} />;
+  return (
+    <KobalteCollapsible.Content
+      hidden={!context.isOpen()}
+      class={cn("overflow-hidden [&[hidden]]:hidden", local.class)}
+      {...rest}
+    />
+  );
 }

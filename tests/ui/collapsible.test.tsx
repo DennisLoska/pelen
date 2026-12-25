@@ -135,22 +135,49 @@ describe("Collapsible", () => {
     expect(screen.queryByRole("link")).toBeNull();
   });
 
-  it("keeps content mounted with data-closed while closed when forceMount is true", () => {
-    render(() => (
-      <Collapsible forceMount>
-        <CollapsibleTrigger>Toggle section</CollapsibleTrigger>
-        <CollapsibleContent>
-          <a href="/docs">Docs</a>
-        </CollapsibleContent>
-      </Collapsible>
+  it("keeps content mounted and hidden while closed when forceMount is true and reveals it when opened", async () => {
+    const user = userEvent.setup();
+    const { container } = render(() => (
+      <main>
+        <Collapsible forceMount>
+          <CollapsibleTrigger>Toggle section</CollapsibleTrigger>
+          <CollapsibleContent data-testid="collapsible-content">
+            <a href="/docs">Docs</a>
+          </CollapsibleContent>
+        </Collapsible>
+      </main>
     ));
 
     const trigger = screen.getByRole("button", { name: "Toggle section" });
-    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    const content = screen.getByTestId("collapsible-content");
     const link = screen.getByText("Docs");
+
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
     expect(link).toBeInTheDocument();
-    const content = link.closest("[data-closed]");
-    expect(content).not.toBeNull();
     expect(content).toHaveAttribute("data-closed");
+    expect(content).toHaveAttribute("hidden");
+    expect(content).not.toBeVisible();
+    expect(link).not.toBeVisible();
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(await axe(container)).toHaveNoViolations();
+
+    await user.click(trigger);
+
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(content).toHaveAttribute("data-expanded");
+    expect(content).not.toHaveAttribute("hidden");
+    expect(content).toBeVisible();
+    expect(screen.getByRole("link", { name: "Docs" })).toBeVisible();
+    expect(await axe(container)).toHaveNoViolations();
+
+    await user.click(trigger);
+
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(content).toHaveAttribute("data-closed");
+    expect(content).toHaveAttribute("hidden");
+    expect(content).not.toBeVisible();
+    expect(link).toBeInTheDocument();
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(await axe(container)).toHaveNoViolations();
   });
 });
