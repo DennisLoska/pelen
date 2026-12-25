@@ -11,6 +11,9 @@ import type {
 /** Catalog row annotated with its discovery source when a provider reported it. */
 export type SelectableModel = AiCatalogModel & { source?: AiProviderModelSource };
 
+/** Maximum steps a Ladder write may contain when a provider repeats. */
+export const MAX_LADDER_ROUTES = 64;
+
 export function routeKey({ provider, model }: AiModelOverride): string {
   return `${provider}\0${model}`;
 }

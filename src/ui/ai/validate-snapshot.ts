@@ -1,6 +1,7 @@
 import type {
   AiCapabilityTag,
   AiCatalogModel,
+  AiLadderRouteStatus,
   AiLadderState,
   AiModelOverride,
   AiModelSettings,
@@ -13,6 +14,7 @@ import type {
   AiQuickPick,
   AiSettingsSnapshot,
 } from "../../chat/index.js";
+import { routeKey } from "./merge-models.js";
 
 const AI_CAPABILITY_TAGS: ReadonlySet<string> = new Set<AiCapabilityTag>([
   "vision",
@@ -98,10 +100,12 @@ function isModelOverride(value: unknown): value is AiModelOverride {
 
 function isRouteList(value: unknown): value is AiModelOverride[] {
   if (!Array.isArray(value)) return false;
-  const providers = new Set<string>();
+  const seen = new Set<string>();
   for (const route of value) {
-    if (!isModelOverride(route) || providers.has(route.provider)) return false;
-    providers.add(route.provider);
+    if (!isModelOverride(route)) return false;
+    const key = routeKey(route);
+    if (seen.has(key)) return false;
+    seen.add(key);
   }
   return true;
 }
@@ -202,6 +206,10 @@ function isEffectiveStatus(
   );
 }
 
+function isLadderRouteStatus(value: unknown): value is AiLadderRouteStatus {
+  return isModelOverride(value) && isEffectiveStatus(value);
+}
+
 function isCatalogModel(value: unknown): value is AiCatalogModel {
   return (
     isRecord(value) &&
@@ -262,6 +270,8 @@ export function isAiSettingsSnapshot(value: unknown): value is AiSettingsSnapsho
     (value.override === null || isModelOverride(value.override)) &&
     Array.isArray(value.ladder) &&
     value.ladder.every((item) => typeof item === "string") &&
+    (value.ladderRoutes === undefined ||
+      (Array.isArray(value.ladderRoutes) && Array.from(value.ladderRoutes).every(isLadderRouteStatus))) &&
     Array.isArray(value.providers) &&
     value.providers.every(isProviderStatus) &&
     Array.isArray(value.catalog) &&

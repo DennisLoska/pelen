@@ -1498,7 +1498,7 @@ function ladderClientStub(overrides: Partial<AiLadderClient> = {}) {
 }
 
 describe("isAiSettingsSnapshot ladderSettings validation", () => {
-  it("validates optional ladderSettings, unique providers, route shapes, and policy-drift routes", () => {
+  it("validates optional ladderSettings, unique provider and model pairs, route shapes, and policy-drift routes", () => {
     expect(isAiSettingsSnapshot(ladderSnapshot)).toBe(true);
 
     const driftSnapshot: AiSettingsSnapshot = {
@@ -1536,7 +1536,7 @@ describe("isAiSettingsSnapshot ladderSettings validation", () => {
         revision: "rev-1",
         deployment: [
           { provider: "anthropic", model: "claude-sonnet-5-5" },
-          { provider: "anthropic", model: "claude-opus-5-5" },
+          { provider: "anthropic", model: "claude-sonnet-5-5" },
         ],
         saved: null,
         invalid: false,
@@ -1547,7 +1547,7 @@ describe("isAiSettingsSnapshot ladderSettings validation", () => {
         deployment: ladderSettings.deployment,
         saved: [
           { provider: "openai", model: "gpt-6.2-sol" },
-          { provider: "openai", model: "gpt-6-luna" },
+          { provider: "openai", model: "gpt-6.2-sol" },
         ],
         invalid: false,
       },
@@ -3158,5 +3158,67 @@ describe("AI Settings without a models endpoint", () => {
 
     setClient(modelsClient(async (provider) => inventory(provider, "gpt-new")));
     expect(await screen.findByRole("switch", { name: "Enable gpt-new from OpenAI" })).toBeInTheDocument();
+  });
+});
+
+describe("repeated providers in AI settings", () => {
+  const repeatedRoutes = [
+    { provider: "openai", model: "gpt-x" },
+    { provider: "anthropic", model: "claude-x" },
+    { provider: "openai", model: "gpt-mini" },
+  ];
+
+  const repeatedSnapshot: AiSettingsSnapshot = {
+    ...ladderSnapshot,
+    effective: { provider: "openai", model: "gpt-x" },
+    ladder: ["openai", "anthropic"],
+    ladderRoutes: [
+      { provider: "openai", model: "gpt-x", state: "cooldown", cooldownUntil: "2026-12-13T12:00:00.000Z" },
+      { provider: "anthropic", model: "claude-x", state: "ready" },
+      { provider: "openai", model: "gpt-mini", state: "ready" },
+    ],
+    ladderSettings: {
+      revision: "rev-1",
+      deployment: repeatedRoutes,
+      saved: repeatedRoutes,
+      invalid: false,
+    },
+  };
+
+  it("validates repeated providers and optional ladderRoutes", () => {
+    expect(isAiSettingsSnapshot(repeatedSnapshot)).toBe(true);
+
+    const invalidLadderRoutes: unknown[] = [
+      "not-an-array",
+      [null],
+      [{ provider: "openai", model: "gpt-x" }],
+      [{ provider: "openai", model: "gpt-x", state: "disabled" }],
+      [{ provider: "openai", model: "gpt-x", state: "cooldown", cooldownUntil: "soon" }],
+    ];
+
+    for (const [index, value] of invalidLadderRoutes.entries()) {
+      expect(
+        isAiSettingsSnapshot({ ...repeatedSnapshot, ladderRoutes: value }),
+        `ladderRoutes index ${index} should be rejected`,
+      ).toBe(false);
+    }
+  });
+
+  it("names models in the summary only when a provider repeats", () => {
+    const { unmount } = render(() => <AiSettingsPanel snapshot={repeatedSnapshot} />);
+    expect(screen.getByText("openai/gpt-x → anthropic/claude-x → openai/gpt-mini")).toBeInTheDocument();
+    unmount();
+
+    render(() => <AiSettingsPanel snapshot={defaultsSnapshot} />);
+    expect(screen.getByText("anthropic → openai → opencode-go")).toBeInTheDocument();
+  });
+
+  it("passes step statuses to FallbackLadderEditor", () => {
+    render(() => <AiSettingsPanel snapshot={repeatedSnapshot} />);
+    const list = screen.getByRole("list", { name: "Fallback routes" });
+    const items = within(list).getAllByRole("listitem");
+    expect(items).toHaveLength(3);
+    expect(items[0]).toHaveTextContent(/cooldown/i);
+    expect(items[2]).toHaveTextContent(/ready/i);
   });
 });

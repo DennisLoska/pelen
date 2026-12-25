@@ -49,6 +49,18 @@ import { ModelManager } from "./model-manager.js";
 import { ModelPicker } from "./model-picker.js";
 import { formatCooldownTime, ProviderStatusList } from "./provider-status-list.js";
 
+function ladderSummary(snapshot: AiSettingsSnapshot): string {
+  const routes = snapshot.ladderRoutes;
+  if (
+    routes !== undefined &&
+    routes.length > 0 &&
+    new Set(routes.map((route) => route.provider)).size < routes.length
+  ) {
+    return routes.map((route) => `${route.provider}/${route.model}`).join(" → ");
+  }
+  return snapshot.ladder.join(" → ");
+}
+
 /** Props for {@link AiSettingsPanel}. */
 export interface AiSettingsPanelProps {
   /** Controlled AI Settings Snapshot; when omitted, the panel uses a client, endpoint or API Base if available. */
@@ -392,10 +404,10 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
                         : "No active model"}
                     </div>
 
-                    <Show when={snap().ladder.length > 0}>
+                    <Show when={snap().ladder.length > 0 || (snap().ladderRoutes?.length ?? 0) > 0}>
                       <div class="text-xs text-muted-foreground">
                         <span class="font-medium text-foreground">Fallback ladder: </span>
-                        <span>{snap().ladder.join(" → ")}</span>
+                        <span>{ladderSummary(snap())}</span>
                       </div>
                     </Show>
 
@@ -450,6 +462,7 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
                   {(state) => (
                     <FallbackLadderEditor
                       state={state()}
+                      routes={snap().ladderRoutes}
                       providers={snap().providers}
                       activeOverride={snap().override}
                       client={controller() ? controller()?.ladder : props.ladderClient}
