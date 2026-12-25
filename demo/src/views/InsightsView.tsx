@@ -126,6 +126,16 @@ function MediaGallery() {
   const [selected, setSelected] = createSignal<ReadonlySet<string>>(new Set(["gallery-poppy"]));
   const [flagged, setFlagged] = createSignal<ReadonlySet<string>>(new Set());
 
+  // Rebuilds every item, like a polled API would; the grid must keep its cards mounted.
+  const galleryItems = createMemo<readonly MediaCardItem[]>(() => {
+    const flags = flagged();
+    return GALLERY_ITEMS.map((item) => ({
+      ...item,
+      ...(item.sections ? { sections: item.sections.map((section) => ({ ...section })) } : {}),
+      ...(flags.has(item.id) ? { subtitle: `${item.subtitle ?? item.title} · Flagged` } : {}),
+    }));
+  });
+
   const toggleSelect = (id: string) => {
     setSelected((prev) => {
       const next = new Set(prev);
@@ -173,7 +183,7 @@ function MediaGallery() {
       </div>
 
       <AssetGrid
-        items={GALLERY_ITEMS}
+        items={galleryItems()}
         selectedIds={selected()}
         onToggleSelect={toggleSelect}
         renderActions={(item) => (
