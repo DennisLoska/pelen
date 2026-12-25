@@ -34,7 +34,7 @@ console.log(await health.json());
 | POST | `/chat/attachments` | Upload a binary Chat Attachment and issue a canonical `ChatAttachmentRef` (mounted when `attachments` is enabled) |
 | GET, HEAD, DELETE | `/chat/attachments/:id` | Stream (with single byte `Range`), probe, or delete a principal-owned Chat Attachment (mounted when `attachments` is enabled) |
 | GET | `/chat/sessions` | List the caller’s sessions |
-| GET, DELETE | `/chat/sessions/:id` | Load a session or delete it and abort its active turn |
+| GET, PATCH, DELETE | `/chat/sessions/:id` | Load a session, rename it (`{ title }`), or delete it and abort its active turn |
 | GET, PUT, DELETE | `/ai/settings` | Read the snapshot, set a Model Override or reset it |
 | GET, POST, PUT | `/ai/settings/models` | Discover models; enable or disable one (`models`) |
 | PUT | `/ai/settings/ladder` | Save or reset a principal Ladder Override (mounted when `ladder` is enabled) |

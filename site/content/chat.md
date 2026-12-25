@@ -128,7 +128,7 @@ Built-in defaults:
 - Consistent authorization: standalone Chat (`createChatHandler`), Chat Sessions (`createChatSessionsHandler`), and AI Settings (`createAiSettingsHandler`, `createAiSettingsLadderHandlers`) handlers accept anonymous requests when `authorize` is omitted, while a configured `authorize` callback rejects both `null` and `undefined` with HTTP 401 (including a missing session lookup).
 - `route: (ctx) => …` for a saved Model Override, or `resolveRouting: aiSettingsService.ladder.resolveRouting` to apply both Model Overrides and saved Ladder Overrides per turn.
 
-Outside HTTP/SSE (such as `@pelen/kit/rpc/server`, WebSockets, or workers), call `createChatEngine(options)` directly. It exposes `streamTurn(ctx, request, signal?)`, `listSessions(ctx)`, `getSession(ctx, id)`, and `deleteSession(ctx, id)` with optional `agent?: AgentDefinition<Ctx>` support and typed `ChatEngineError` codes.
+Outside HTTP/SSE (such as `@pelen/kit/rpc/server`, WebSockets, or workers), call `createChatEngine(options)` directly. It exposes `streamTurn(ctx, request, signal?)`, `listSessions(ctx)`, `getSession(ctx, id)`, `renameSession(ctx, id, title)`, and `deleteSession(ctx, id)` with optional `agent?: AgentDefinition<Ctx>` support and typed `ChatEngineError` codes.
 
 ## Session storage
 
@@ -146,14 +146,17 @@ interface ChatSessionStore<Ctx> {
   truncate(ctx: Ctx, id: string, keepCount: number): Promise<void>;
   list(ctx: Ctx): Promise<ChatSessionSummary[]>;
   delete(ctx: Ctx, id: string): Promise<boolean>;
+  rename?(ctx: Ctx, id: string, title: string): Promise<boolean>;
 }
 ```
 
 `memorySessionStore()` is the in-memory default for development and tests. Scope every read and write to the authorized principal.
 
+`rename` is optional. Implement it to set an explicit title without changing `updatedAt` or the list order; return `false` for an unknown or foreign session. Without it, rename requests answer `501`. Titles are normalized with `normalizeChatSessionTitle` (whitespace and control characters collapse to single spaces) and must have 1 to `MAX_CHAT_SESSION_TITLE_CHARS` (200) UTF-16 code units. Longer titles are rejected, never truncated.
+
 Preserve the optional `StoredChatMessage.displayParts` field in custom stores. It holds the assistant's ordered display snapshot, including the latest data for each Custom Part, so the session reloads with the same cards and part order. The engine excludes display-only assistant rows from the model's history. For tRPC, `CustomPartSchema` validates individual cards and `UiMessagePartSchema` includes them in session responses.
 
-To expose session history over HTTP without wiring routes by hand, use `createChatSessionsHandler({ store, authorize, basePath?, onError? })`. It returns a Fetch-standard `(req: Request) => Promise<Response>` serving `GET /` (`{ sessions }`), `GET /:id` (`{ id, messages }`), and `DELETE /:id` (`{ deleted: true }`), with `cache-control: no-store` on every response.
+To expose session history over HTTP without wiring routes by hand, use `createChatSessionsHandler({ store, authorize, basePath?, onError? })`. It returns a Fetch-standard `(req: Request) => Promise<Response>` serving `GET /` (`{ sessions }`), `GET /:id` (`{ id, messages }`), `PATCH /:id` with a JSON body `{ title }` (`{ renamed: true }`), and `DELETE /:id` (`{ deleted: true }`), with `cache-control: no-store` on every response. `PATCH` answers `400` for an invalid title, `404` for an unknown or foreign session, `413` above 8 KiB, `415` for a non-JSON body and `501` when the store has no `rename`. With cookie authentication, protect `PATCH` and `DELETE` against CSRF; `createPelenServer` does this with its Origin Guard.
 
 ## Managed attachments & multimodal hydration
 

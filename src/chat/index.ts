@@ -22,6 +22,7 @@ export {
   type UploadChatAttachmentOptions,
 } from "./attachments.js";
 export type { StoredChatMessage, StoredToolCall } from "./stored-types.js";
+export { MAX_CHAT_SESSION_TITLE_CHARS, normalizeChatSessionTitle } from "./session-title.js";
 export * from "./media-url.js";
 export * from "./endpoints.js";
 export { createUsageClient, isUsageSnapshot, usageEndpoints } from "./usage.js";

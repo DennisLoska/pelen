@@ -5,18 +5,21 @@ import type {
   ChatPartRenderer,
   ChatRenderContext,
   ChatRendererProps,
+  ChatSessionAction,
+  ChatSessionListProps,
   ChatSidebarProps,
   ChatThreadProps,
+  DropdownMenuContentProps,
   FallbackLadderEditorProps,
 } from "../../dist/ui/index.js";
-import type { CustomPart } from "../../dist/chat/index.js";
+import type { ChatSessionSummary, CustomPart } from "../../dist/chat/index.js";
 import { describe, expect, expectTypeOf, it } from "vitest";
 
 describe("UI public API", () => {
   it("exports the documented component and helper surface", () => {
     expect(Object.keys(ui).sort()).toMatchSnapshot();
     expect(Object.keys(ui)).toEqual(expect.arrayContaining([
-      "Button", "IconButton", "Badge", "Card", "Input", "Textarea", "Label", "Field", "Select", "LanguagePicker", "DEFAULT_LANGUAGES", "Switch", "Checkbox", "Collapsible", "CollapsibleTrigger", "CollapsibleContent", "Tabs", "Dialog", "Sheet", "Popover", "DropdownMenu", "DropdownMenuCheckboxItem", "DropdownMenuRadioGroup", "DropdownMenuRadioItem", "DropdownMenuGroup", "DropdownMenuGroupLabel", "Tooltip", "Toaster", "toast", "Alert", "EmptyState", "Skeleton", "Spinner", "Separator", "Table", "Kbd",
+      "Button", "IconButton", "Badge", "Card", "Input", "Textarea", "Label", "Field", "Select", "Combobox", "ColorInput", "RadioGroup", "RadioGroupItem", "RadioInput", "Slider", "RangeInput", "FileInput", "FileDropzone", "ScrollArea", "ScrollBar", "LanguagePicker", "DEFAULT_LANGUAGES", "Switch", "Checkbox", "Collapsible", "CollapsibleTrigger", "CollapsibleContent", "Tabs", "Dialog", "Sheet", "Popover", "DropdownMenu", "DropdownMenuCheckboxItem", "DropdownMenuRadioGroup", "DropdownMenuRadioItem", "DropdownMenuGroup", "DropdownMenuGroupLabel", "Tooltip", "Toaster", "toast", "Alert", "EmptyState", "Skeleton", "Spinner", "Separator", "Table", "Kbd",
       "ThemeSwitcher", "AppShell", "SidebarNav", "MobileTopbar", "PageHeader", "createPelenChat", "Markdown", "ToolCallPill", "ChatActivityIndicator", "AttachmentStrip", "ChatComposer", "createVoiceRecorder", "ChatMessage", "ChatThread", "ChatSessionList", "ChatPanel", "ChatLauncher", "ChatSidebar", "AiSettingsPanel", "FallbackLadderEditor", "ModelManager", "ModelPicker", "ProviderStatusList", "createAiSettings", "cn", "createTheme",
       "ICON_CATALOG", "CodeBlock", "AudioPlayer", "VideoPlayer", "ImageViewer", "MediaCard", "AssetGrid", "DataTable", "SequenceCard", "ProgressBar", "BarChart", "CompareBar", "DiffView", "computeLineDiff", "MetricCard", "createSystemTelemetry", "SystemStatusStrip", "HardwareCard", "Sparkline", "CpuCard", "GpuCard", "RamCard", "DiskCard",
       "createEvalLab", "EvalArtifactPreview", "EvalHumanReviewForm", "EvalOverview", "EvalCaseInspector", "EvalRunLaunchDialog", "EvalDatasetWorkspace", "EvalScorerStudio", "EvalRunWorkspace", "EvalCompareView", "EvalLab",
@@ -39,5 +42,12 @@ describe("UI public API", () => {
       .toEqualTypeOf<ChatPartRenderer<CustomPart> | undefined>();
     expectTypeOf<ChatRenderContext["sessionId"]>().toEqualTypeOf<string | undefined>();
     expectTypeOf<ChatRenderContext["messageId"]>().toEqualTypeOf<string>();
+  });
+
+  it("publishes the session action contract", () => {
+    expectTypeOf<ChatSessionAction["onSelect"]>().parameters.toEqualTypeOf<[ChatSessionSummary]>();
+    expectTypeOf<NonNullable<ChatSessionListProps["sessionActions"]>>()
+      .returns.toEqualTypeOf<readonly ChatSessionAction[]>();
+    expectTypeOf<DropdownMenuContentProps>().toHaveProperty("onCloseAutoFocus");
   });
 });

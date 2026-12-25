@@ -55,6 +55,8 @@ export type {
   CollapsibleProps,
   CollapsibleTriggerProps,
 } from "./primitives/collapsible.js";
+export { ColorInput, type ColorInputProps } from "./primitives/color-input.js";
+export { Combobox, type ComboboxOption, type ComboboxProps } from "./primitives/combobox.js";
 export {
   Dialog,
   DialogClose,
@@ -104,6 +106,12 @@ export type {
 export { EmptyState, type EmptyStateProps } from "./primitives/empty-state.js";
 export { Field, type FieldProps, type FieldRenderProps } from "./primitives/field.js";
 export {
+  FileDropzone,
+  FileInput,
+  type FileDropzoneProps,
+  type FileInputProps,
+} from "./primitives/file-input.js";
+export {
   IconButton,
   type IconButtonProps,
   type IconButtonSize,
@@ -131,6 +139,22 @@ export {
   type ProgressSegment,
   type ProgressTone,
 } from "./primitives/progress-bar.js";
+export {
+  RadioGroup,
+  RadioGroupItem,
+  RadioInput,
+  type RadioGroupItemProps,
+  type RadioGroupOrientation,
+  type RadioGroupProps,
+  type RadioInputProps,
+} from "./primitives/radio-group.js";
+export {
+  ScrollArea,
+  ScrollBar,
+  type ScrollAreaOrientation,
+  type ScrollAreaProps,
+  type ScrollBarProps,
+} from "./primitives/scroll-area.js";
 export { Select, type SelectOption, type SelectProps } from "./primitives/select.js";
 export { Separator, type SeparatorProps } from "./primitives/separator.js";
 export {
@@ -148,6 +172,12 @@ export type {
   SheetTriggerProps,
 } from "./primitives/sheet.js";
 export { Skeleton, type SkeletonProps } from "./primitives/skeleton.js";
+export {
+  RangeInput,
+  Slider,
+  type RangeInputProps,
+  type SliderProps,
+} from "./primitives/slider.js";
 export { Spinner, type SpinnerProps } from "./primitives/spinner.js";
 export { Switch, type SwitchProps } from "./primitives/switch.js";
 export {
@@ -245,7 +275,11 @@ export type {
   ChatRendererProps,
 } from "./chat/chat-renderers.js";
 export { ChatThread, type ChatThreadProps } from "./chat/chat-thread.js";
-export { ChatSessionList, type ChatSessionListProps } from "./chat/chat-session-list.js";
+export {
+  ChatSessionList,
+  type ChatSessionAction,
+  type ChatSessionListProps,
+} from "./chat/chat-session-list.js";
 export { ChatPanel, type ChatPanelProps } from "./chat/chat-panel.js";
 export { ChatLauncher, type ChatLauncherProps } from "./chat/chat-launcher.js";
 export { ChatSidebar, clampChatWidth, type ChatSidebarProps } from "./chat/chat-sidebar.js";

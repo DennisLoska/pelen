@@ -76,4 +76,41 @@ describe("memorySessionStore", () => {
       ChatSessionNotFoundError,
     );
   });
+
+  it("renames without changing updatedAt, list order or eviction order", async () => {
+    let seq = 0;
+    let time = 1_000;
+    const store = memorySessionStore({ idFactory: () => `s${++seq}`, maxSessions: 2, now: () => (time += 1) });
+    const a = await store.create(undefined);
+    const b = await store.create(undefined);
+    const before = await store.list(undefined);
+
+    expect(await store.rename!(undefined, a.id, "Renamed")).toBe(true);
+    const after = await store.list(undefined);
+    expect(after.map((s) => s.id)).toEqual([b.id, a.id]);
+    expect(after.map((s) => s.updatedAt)).toEqual(before.map((s) => s.updatedAt));
+    expect(after[1]!.title).toBe("Renamed");
+
+    await store.create(undefined);
+    expect(await store.load(undefined, a.id)).toBeNull();
+    expect(await store.load(undefined, b.id)).not.toBeNull();
+  });
+
+  it("keeps an explicit title across append and truncate", async () => {
+    const store = memorySessionStore({ idFactory: () => "s" });
+    const { id } = await store.create(undefined);
+    await store.append(undefined, id, [msg("1", "user", "Derived title")]);
+    await store.rename!(undefined, id, "Explicit title");
+    await store.append(undefined, id, [msg("2", "assistant", "Reply")]);
+    await store.truncate(undefined, id, 0);
+    expect((await store.list(undefined))[0]!.title).toBe("Explicit title");
+  });
+
+  it("returns false when renaming an unknown or foreign session", async () => {
+    const store = memorySessionStore({ principal: (ctx: string) => ctx, idFactory: () => "id" });
+    const { id } = await store.create("alice", { title: "Private" });
+    expect(await store.rename!("bob", id, "Taken over")).toBe(false);
+    expect(await store.rename!("alice", "missing", "Nope")).toBe(false);
+    expect((await store.list("alice"))[0]!.title).toBe("Private");
+  });
 });

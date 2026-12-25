@@ -57,7 +57,7 @@ describe("feature mounting", () => {
       ["health", "GET", "/api/version", true],
       ["chat", "POST", "/api/chat", false],
       ["sessions", "GET", "/api/chat/sessions", false],
-      ["sessions", "GET,DELETE", "/api/chat/sessions/:id", false],
+      ["sessions", "GET,PATCH,DELETE", "/api/chat/sessions/:id", false],
       ["settings", "GET,PUT,DELETE", "/api/ai/settings", false],
       ["settings", "GET,POST,PUT", "/api/ai/settings/models", false],
       ["system", "GET", "/api/system", false],
@@ -227,5 +227,30 @@ describe("feature mounting", () => {
     expect(put.status).toBe(200);
     const get = await pelen(new Request(url("/api/ai/settings")));
     expect((await get.json()).override).toEqual(override);
+  });
+
+  it("renames a session through PATCH and guards its origin and content type", async () => {
+    const store = memorySessionStore<string>({ idFactory: () => "s1" });
+    await store.create("alice", { title: "Before" });
+    const pelen = createPelenServer({
+      router: offlineRouter(),
+      authorize: () => "alice",
+      chat: chatFeature({ store }),
+    });
+    const patch = (headers: Record<string, string>) =>
+      pelen(new Request(url("/api/chat/sessions/s1"), {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ title: "After" }),
+      }));
+
+    expect((await patch({ "content-type": "application/json", origin: "https://evil.example" })).status).toBe(403);
+    expect((await patch({ "content-type": "text/plain" })).status).toBe(415);
+    expect((await store.list("alice"))[0]!.title).toBe("Before");
+
+    const ok = await patch({ "content-type": "application/json" });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ renamed: true });
+    expect((await store.list("alice"))[0]!.title).toBe("After");
   });
 });

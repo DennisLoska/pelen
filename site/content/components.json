@@ -81,6 +81,15 @@
     "propsInterface": "SelectProps"
   },
   {
+    "slug": "combobox",
+    "name": "Combobox",
+    "export": "Combobox",
+    "category": "primitives",
+    "description": "Accessible searchable single-value combobox backed by @kobalte/core/combobox with keyboard navigation, contains filtering, optional item icons and descriptions, and a custom empty state.",
+    "usage": "import { createSignal } from \"solid-js\";\nimport { Combobox } from \"@pelen/kit/ui\";\n\nexport function ProviderCombobox() {\n  const [provider, setProvider] = createSignal(\"anthropic\");\n  return (\n    <Combobox\n      label=\"Provider\"\n      placeholder=\"Search providers...\"\n      value={provider()}\n      onChange={setProvider}\n      options={[\n        { value: \"anthropic\", label: \"Anthropic\" },\n        { value: \"openai\", label: \"OpenAI\" },\n        { value: \"opencode-go\", label: \"OpenCode Go\", description: \"Community proxy\" },\n      ]}\n    />\n  );\n}",
+    "propsInterface": "ComboboxProps"
+  },
+  {
     "slug": "language-picker",
     "name": "LanguagePicker",
     "export": "LanguagePicker",
@@ -108,6 +117,69 @@
     "propsInterface": "CheckboxProps"
   },
   {
+    "slug": "radio-group",
+    "name": "RadioGroup",
+    "export": "RadioGroup",
+    "category": "primitives",
+    "description": "Accessible single-choice radio group backed by @kobalte/core/radio-group, composed with RadioGroupItem for vertical or horizontal options with optional descriptions.",
+    "usage": "import { createSignal } from \"solid-js\";\nimport { RadioGroup, RadioGroupItem } from \"@pelen/kit/ui\";\n\nexport function RoutingModePicker() {\n  const [mode, setMode] = createSignal(\"auto\");\n  return (\n    <RadioGroup\n      label=\"Routing mode\"\n      description=\"Choose how requests are routed across models.\"\n      value={mode()}\n      onChange={setMode}\n    >\n      <RadioGroupItem value=\"auto\" label=\"Auto\" description=\"Follow the active fallback ladder\" />\n      <RadioGroupItem value=\"strict\" label=\"Strict\" description=\"Pin requests to the selected model\" />\n    </RadioGroup>\n  );\n}",
+    "propsInterface": "RadioGroupProps"
+  },
+  {
+    "slug": "radio-input",
+    "name": "RadioInput",
+    "export": "RadioInput",
+    "category": "primitives",
+    "description": "Lightweight token-styled native radio input (<input type=\"radio\">) for tables, compact forms, and custom layouts, with invalid state styling.",
+    "usage": "import { createSignal } from \"solid-js\";\nimport { RadioInput } from \"@pelen/kit/ui\";\n\nexport function RowSelector() {\n  const [selected, setSelected] = createSignal(\"row-1\");\n  return (\n    <div class=\"flex items-center gap-4\">\n      <label class=\"inline-flex items-center gap-2 text-sm\">\n        <RadioInput\n          name=\"selected-row\"\n          value=\"row-1\"\n          checked={selected() === \"row-1\"}\n          onChange={() => setSelected(\"row-1\")}\n        />\n        Primary route\n      </label>\n      <label class=\"inline-flex items-center gap-2 text-sm\">\n        <RadioInput\n          name=\"selected-row\"\n          value=\"row-2\"\n          checked={selected() === \"row-2\"}\n          onChange={() => setSelected(\"row-2\")}\n        />\n        Fallback route\n      </label>\n    </div>\n  );\n}",
+    "propsInterface": "RadioInputProps"
+  },
+  {
+    "slug": "slider",
+    "name": "Slider",
+    "export": "Slider",
+    "category": "primitives",
+    "description": "Accessible single- or multi-thumb range slider backed by @kobalte/core/slider with keyboard navigation, optional label, and formatted value readout.",
+    "usage": "import { createSignal } from \"solid-js\";\nimport { Slider } from \"@pelen/kit/ui\";\n\nexport function TemperatureSlider() {\n  const [temperature, setTemperature] = createSignal([40]);\n  return (\n    <Slider\n      label=\"Temperature\"\n      min={0}\n      max={100}\n      step={5}\n      value={temperature()}\n      onChange={setTemperature}\n      showValue\n      formatValue={([v]) => `${((v ?? 0) / 100).toFixed(2)}`}\n    />\n  );\n}",
+    "propsInterface": "SliderProps"
+  },
+  {
+    "slug": "range-input",
+    "name": "RangeInput",
+    "export": "RangeInput",
+    "category": "primitives",
+    "description": "Lightweight token-styled native range input (<input type=\"range\">) that applies min, max, and step before value so reactive bounds never clamp unexpectedly.",
+    "usage": "import { createSignal } from \"solid-js\";\nimport { RangeInput } from \"@pelen/kit/ui\";\n\nexport function ContextBudget() {\n  const [tokens, setTokens] = createSignal(350);\n  return (\n    <div class=\"grid gap-1.5\">\n      <div class=\"flex items-center justify-between text-xs text-muted-foreground\">\n        <span>Max tokens</span>\n        <span class=\"tabular-nums\">{tokens()}</span>\n      </div>\n      <RangeInput\n        aria-label=\"Max tokens\"\n        min={50}\n        max={500}\n        step={10}\n        value={tokens()}\n        onInput={(e) => setTokens(Number(e.currentTarget.value))}\n      />\n    </div>\n  );\n}",
+    "propsInterface": "RangeInputProps"
+  },
+  {
+    "slug": "color-input",
+    "name": "ColorInput",
+    "export": "ColorInput",
+    "category": "primitives",
+    "description": "Themed native color picker input (<input type=\"color\">) that forwards native input attributes and supports an invalid state.",
+    "usage": "import { createSignal } from \"solid-js\";\nimport { ColorInput } from \"@pelen/kit/ui\";\n\nexport function AccentPicker() {\n  const [color, setColor] = createSignal(\"#3b82f6\");\n  return (\n    <div class=\"flex items-center gap-3\">\n      <ColorInput\n        aria-label=\"Accent color\"\n        value={color()}\n        onInput={(e) => setColor(e.currentTarget.value)}\n      />\n      <span class=\"font-mono text-xs text-muted-foreground\">{color()}</span>\n    </div>\n  );\n}",
+    "propsInterface": "ColorInputProps"
+  },
+  {
+    "slug": "file-input",
+    "name": "FileInput",
+    "export": "FileInput",
+    "category": "primitives",
+    "description": "Accessible button-triggered file picker paired with a hidden native <input type=\"file\">, supporting accept filters, multiple selection, and custom trigger content.",
+    "usage": "import { createSignal } from \"solid-js\";\nimport { FileInput } from \"@pelen/kit/ui\";\n\nexport function AvatarUpload() {\n  const [names, setNames] = createSignal<string[]>([]);\n  return (\n    <FileInput\n      accept=\"image/png,image/jpeg\"\n      onFiles={(files) => setNames(files.map((file) => file.name))}\n    >\n      <span>{names().length > 0 ? names().join(\", \") : \"Upload avatar\"}</span>\n    </FileInput>\n  );\n}",
+    "propsInterface": "FileInputProps"
+  },
+  {
+    "slug": "file-dropzone",
+    "name": "FileDropzone",
+    "export": "FileDropzone",
+    "category": "primitives",
+    "description": "Accessible drag-and-drop file upload zone paired with a hidden native <input type=\"file\">, featuring drag-over feedback, single or multi-file limits, and optional custom content.",
+    "usage": "import { createSignal } from \"solid-js\";\nimport { FileDropzone } from \"@pelen/kit/ui\";\n\nexport function DocumentDropzone() {\n  const [count, setCount] = createSignal(0);\n  return (\n    <FileDropzone\n      multiple\n      accept=\".pdf,.txt\"\n      title=\"Drop documents here\"\n      description={count() > 0 ? `Selected ${count()} files` : \"Click or drag files to upload\"}\n      onFiles={(files) => setCount(files.length)}\n    />\n  );\n}",
+    "propsInterface": "FileDropzoneProps"
+  },
+  {
     "slug": "tabs",
     "name": "Tabs",
     "export": "Tabs",
@@ -124,6 +196,24 @@
     "description": "Accessible expandable and collapsible disclosure primitive backed by @kobalte/core/collapsible, composed from CollapsibleTrigger and CollapsibleContent.",
     "usage": "import { Collapsible, CollapsibleContent, CollapsibleTrigger } from \"@pelen/kit/ui\";\n\nexport function RouteDetails() {\n  return (\n    <Collapsible defaultOpen class=\"rounded-lg border border-border\">\n      <CollapsibleTrigger class=\"flex w-full items-center justify-between px-3 py-2 text-sm font-medium\">\n        Fallback ladder\n      </CollapsibleTrigger>\n      <CollapsibleContent class=\"border-t border-border px-3 py-2 text-sm text-muted-foreground\">\n        anthropic → openai → opencode-go\n      </CollapsibleContent>\n    </Collapsible>\n  );\n}",
     "propsInterface": "CollapsibleProps"
+  },
+  {
+    "slug": "scroll-area",
+    "name": "ScrollArea",
+    "export": "ScrollArea",
+    "category": "primitives",
+    "description": "Scrollable container with thin Semantic Token scrollbars supporting vertical, horizontal, or both scroll axes.",
+    "usage": "import { ScrollArea, ScrollBar } from \"@pelen/kit/ui\";\n\nexport function LogPanel() {\n  return (\n    <ScrollArea\n      class=\"h-40 rounded-md border border-border p-3\"\n      role=\"region\"\n      aria-label=\"Event log\"\n      tabIndex={0}\n    >\n      <div class=\"grid gap-2 text-sm\">\n        <p>09:00:01 Router initialized</p>\n        <p>09:00:02 Provider anthropic ready</p>\n        <p>09:00:03 Provider openai ready</p>\n        <p>09:00:04 Streaming session started</p>\n        <p>09:00:05 First token delivered (180 ms)</p>\n        <p>09:00:06 Usage ledger updated</p>\n      </div>\n      <ScrollBar orientation=\"vertical\" />\n    </ScrollArea>\n  );\n}",
+    "propsInterface": "ScrollAreaProps"
+  },
+  {
+    "slug": "scroll-bar",
+    "name": "ScrollBar",
+    "export": "ScrollBar",
+    "category": "primitives",
+    "description": "Decorative scrollbar marker paired with ScrollArea for API symmetry across vertical and horizontal scroll layouts.",
+    "usage": "import { ScrollArea, ScrollBar } from \"@pelen/kit/ui\";\n\nexport function WideStrip() {\n  return (\n    <ScrollArea\n      orientation=\"horizontal\"\n      class=\"w-full rounded-md border border-border p-3\"\n      role=\"region\"\n      aria-label=\"Provider strip\"\n      tabIndex={0}\n    >\n      <div class=\"flex w-[560px] gap-3 text-sm\">\n        <span>Anthropic</span>\n        <span>OpenAI</span>\n        <span>Google Gemini</span>\n        <span>OpenCode Go</span>\n        <span>LM Studio</span>\n      </div>\n      <ScrollBar orientation=\"horizontal\" />\n    </ScrollArea>\n  );\n}",
+    "propsInterface": "ScrollBarProps"
   },
   {
     "slug": "dialog",
@@ -346,8 +436,8 @@
     "name": "ChatSessionList",
     "export": "ChatSessionList",
     "category": "chat",
-    "description": "Full-width chat session cards with an active marker, hover-revealed in-card delete and confirmation overlay, multi-select bulk deletion, configurable locale-aware date formatting, and loading skeletons.",
-    "usage": "import { createSignal } from \"solid-js\";\nimport { ChatSessionList } from \"@pelen/kit/ui\";\nimport type { ChatSessionSummary } from \"@pelen/kit/chat\";\n\nexport function Sessions() {\n  const [sessions, setSessions] = createSignal<ChatSessionSummary[]>([\n    { id: \"s1\", title: \"Pricing questions\", updatedAt: Date.now(), messageCount: 6 },\n    { id: \"s2\", title: \"Deploying to Bun\", updatedAt: Date.now() - 3_600_000, messageCount: 12 },\n  ]);\n  const [active, setActive] = createSignal(\"s1\");\n  return (\n    <ChatSessionList\n      activeId={active()}\n      onSelect={setActive}\n      onNew={() => console.log(\"new chat\")}\n      onDelete={(id) => setSessions((all) => all.filter((s) => s.id !== id))}\n      onBulkDelete={(ids) => setSessions((all) => all.filter((s) => !ids.includes(s.id)))}\n      confirmDelete\n      formatDate={(ts) => new Date(ts).toLocaleDateString(undefined, { day: \"2-digit\", month: \"2-digit\", year: \"2-digit\" })}\n      sessions={sessions()}\n    />\n  );\n}",
+    "description": "Full-width chat session cards with an active marker, a three-dot menu for inline rename, custom actions and confirmed delete, multi-select bulk deletion, configurable locale-aware date formatting, and loading skeletons.",
+    "usage": "import { createSignal } from \"solid-js\";\nimport { ChatSessionList } from \"@pelen/kit/ui\";\nimport type { ChatSessionSummary } from \"@pelen/kit/chat\";\n\nexport function Sessions() {\n  const [sessions, setSessions] = createSignal<ChatSessionSummary[]>([\n    { id: \"s1\", title: \"Pricing questions\", updatedAt: Date.now(), messageCount: 6 },\n    { id: \"s2\", title: \"Deploying to Bun\", updatedAt: Date.now() - 3_600_000, messageCount: 12 },\n  ]);\n  const [active, setActive] = createSignal(\"s1\");\n  return (\n    <ChatSessionList\n      activeId={active()}\n      onSelect={setActive}\n      onNew={() => console.log(\"new chat\")}\n      onRename={(id, title) => { setSessions((all) => all.map((s) => (s.id === id ? { ...s, title } : s))); }}\n      sessionActions={(session) => [\n        { id: \"learn\", label: \"Learn from chat\", onSelect: () => console.log(\"learn from\", session.id) },\n      ]}\n      onDelete={(id) => setSessions((all) => all.filter((s) => s.id !== id))}\n      onBulkDelete={(ids) => setSessions((all) => all.filter((s) => !ids.includes(s.id)))}\n      confirmDelete\n      formatDate={(ts) => new Date(ts).toLocaleDateString(undefined, { day: \"2-digit\", month: \"2-digit\", year: \"2-digit\" })}\n      sessions={sessions()}\n    />\n  );\n}",
     "propsInterface": "ChatSessionListProps"
   },
   {

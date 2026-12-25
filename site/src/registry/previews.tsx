@@ -30,6 +30,8 @@ import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
+  ColorInput,
+  Combobox,
   CompareBar,
   CpuCard,
   DEFAULT_LANGUAGES,
@@ -53,6 +55,8 @@ import {
   EvalLab,
   FallbackLadderEditor,
   Field,
+  FileDropzone,
+  FileInput,
   GpuCard,
   HardwareCard,
   IconButton,
@@ -79,7 +83,13 @@ import {
   PopoverTrigger,
   ProgressBar,
   ProviderStatusList,
+  RadioGroup,
+  RadioGroupItem,
+  RadioInput,
   RamCard,
+  RangeInput,
+  ScrollArea,
+  ScrollBar,
   Select,
   Separator,
   SequenceCard,
@@ -90,6 +100,7 @@ import {
   SheetTrigger,
   SidebarNav,
   Skeleton,
+  Slider,
   Sparkline,
   Spinner,
   Switch,
@@ -256,6 +267,26 @@ function ProviderSelect() {
   );
 }
 
+function ProviderCombobox() {
+  const [provider, setProvider] = createSignal("anthropic");
+  return (
+    <div class="w-full max-w-xs">
+      <Combobox
+        label="Provider"
+        placeholder="Search providers..."
+        value={provider()}
+        onChange={setProvider}
+        options={[
+          { value: "anthropic", label: "Anthropic", description: "Claude models" },
+          { value: "openai", label: "OpenAI", description: "GPT models" },
+          { value: "opencode-go", label: "OpenCode Go", description: "Community proxy" },
+          { value: "lmstudio", label: "LM Studio", description: "Local runtime" },
+        ]}
+      />
+    </div>
+  );
+}
+
 function LanguagePickerPreview() {
   const [locale, setLocale] = createSignal("en");
   const active = () =>
@@ -279,6 +310,144 @@ function StreamingToggle() {
 
 function Consent() {
   return <Checkbox label="Allow tool calls" defaultChecked />;
+}
+
+function RoutingModeRadioGroup() {
+  const [mode, setMode] = createSignal("auto");
+  return (
+    <RadioGroup
+      label="Routing mode"
+      description="Choose how requests are routed across models."
+      value={mode()}
+      onChange={setMode}
+    >
+      <RadioGroupItem value="auto" label="Auto" description="Follow the active fallback ladder" />
+      <RadioGroupItem value="strict" label="Strict" description="Pin requests to the selected model" />
+      <RadioGroupItem value="local" label="Local only" description="Prefer on-device models" />
+    </RadioGroup>
+  );
+}
+
+function CompactRadioInputs() {
+  const name = createUniqueId();
+  const [selected, setSelected] = createSignal("primary");
+  return (
+    <div class="flex flex-wrap items-center gap-4">
+      <label class="inline-flex cursor-pointer items-center gap-2 text-sm text-foreground">
+        <RadioInput
+          name={name}
+          value="primary"
+          checked={selected() === "primary"}
+          onChange={() => setSelected("primary")}
+        />
+        Primary route
+      </label>
+      <label class="inline-flex cursor-pointer items-center gap-2 text-sm text-foreground">
+        <RadioInput
+          name={name}
+          value="fallback"
+          checked={selected() === "fallback"}
+          onChange={() => setSelected("fallback")}
+        />
+        Fallback route
+      </label>
+      <Badge variant="outline">{selected()}</Badge>
+    </div>
+  );
+}
+
+function TemperatureSlider() {
+  const [temperature, setTemperature] = createSignal([40]);
+  const [windowRange, setWindowRange] = createSignal([20, 80]);
+  return (
+    <div class="grid w-full max-w-xs gap-4">
+      <Slider
+        label="Temperature"
+        min={0}
+        max={100}
+        step={5}
+        value={temperature()}
+        onChange={setTemperature}
+        showValue
+        formatValue={([v]) => `${((v ?? 0) / 100).toFixed(2)}`}
+      />
+      <Slider
+        label="Token window"
+        min={0}
+        max={100}
+        step={5}
+        value={windowRange()}
+        onChange={setWindowRange}
+        showValue
+        formatValue={([lo, hi]) => `${lo ?? 0}% - ${hi ?? 0}%`}
+      />
+    </div>
+  );
+}
+
+function ContextRangeInput() {
+  const [tokens, setTokens] = createSignal(350);
+  return (
+    <div class="grid w-full max-w-xs gap-1.5">
+      <div class="flex items-center justify-between text-xs text-muted-foreground">
+        <span>Max output tokens</span>
+        <span class="font-medium tabular-nums text-foreground">{tokens()}</span>
+      </div>
+      <RangeInput
+        aria-label="Max output tokens"
+        min={50}
+        max={500}
+        step={10}
+        value={tokens()}
+        onInput={(e) => setTokens(Number(e.currentTarget.value))}
+      />
+    </div>
+  );
+}
+
+function AccentColorInput() {
+  const [color, setColor] = createSignal("#3b82f6");
+  return (
+    <div class="flex items-center gap-3">
+      <ColorInput
+        aria-label="Accent color"
+        value={color()}
+        onInput={(e) => setColor(e.currentTarget.value)}
+      />
+      <Badge variant="outline" class="font-mono">
+        {color()}
+      </Badge>
+    </div>
+  );
+}
+
+function AvatarFileInput() {
+  const [names, setNames] = createSignal<string[]>([]);
+  return (
+    <div class="flex flex-wrap items-center gap-3">
+      <FileInput
+        accept="image/png,image/jpeg"
+        onFiles={(files) => setNames(files.map((file) => file.name))}
+      />
+      <span class="text-xs text-muted-foreground">
+        {names().length > 0 ? names().join(", ") : "PNG or JPEG"}
+      </span>
+    </div>
+  );
+}
+
+function DocumentFileDropzone() {
+  const [names, setNames] = createSignal<string[]>([]);
+  return (
+    <FileDropzone
+      multiple
+      accept=".pdf,.txt,.md"
+      title="Drop documents here"
+      description={names().length > 0 ? names().join(", ") : "Click or drag files to upload"}
+      onFiles={(files) => setNames(files.map((file) => file.name))}
+      class="max-w-sm"
+    />
+  );
 }
 
 function InstallTabs() {
@@ -308,6 +477,61 @@ function RouteDetails() {
         anthropic → openai → opencode-go
       </CollapsibleContent>
     </Collapsible>
+  );
+}
+
+function LogScrollArea() {
+  const entries = [
+    "09:00:01 Router initialized",
+    "09:00:02 Provider anthropic ready",
+    "09:00:03 Provider openai ready",
+    "09:00:04 Streaming session started",
+    "09:00:05 First token delivered (180 ms)",
+    "09:00:06 Tool search_docs completed",
+    "09:00:07 Usage ledger updated",
+    "09:00:08 Stream closed cleanly",
+  ];
+  return (
+    <ScrollArea
+      class="h-36 w-full max-w-xs rounded-md border border-border bg-card p-3"
+      role="region"
+      aria-label="Router events"
+      tabIndex={0}
+    >
+      <div class="grid divide-y divide-border text-xs text-foreground">
+        {entries.map((entry) => (
+          <div class="py-1.5 font-mono text-muted-foreground">{entry}</div>
+        ))}
+      </div>
+      <ScrollBar orientation="vertical" />
+    </ScrollArea>
+  );
+}
+
+function HorizontalScrollBarPreview() {
+  const providers = [
+    "Anthropic",
+    "OpenAI",
+    "Google Gemini",
+    "OpenCode Go",
+    "LM Studio",
+    "Scripted Provider",
+  ];
+  return (
+    <ScrollArea
+      orientation="horizontal"
+      class="w-full max-w-xs rounded-md border border-border bg-card p-3"
+      role="region"
+      aria-label="Provider strip"
+      tabIndex={0}
+    >
+      <div class="flex w-max items-center gap-2">
+        {providers.map((provider) => (
+          <Badge variant="secondary">{provider}</Badge>
+        ))}
+      </div>
+      <ScrollBar orientation="horizontal" />
+    </ScrollArea>
   );
 }
 
@@ -587,6 +811,7 @@ function Thread() {
 function Sessions() {
   const [sessions, setSessions] = createSignal(demoSessions);
   const [active, setActive] = createSignal("s1");
+  const [status, setStatus] = createSignal("");
   return (
     <div class="w-full max-w-xs overflow-hidden rounded-lg border border-border bg-card/40">
       <ChatSessionList
@@ -598,6 +823,14 @@ function Sessions() {
           setSessions(all => [{ id, title: "New chat", updatedAt: Date.now(), messageCount: 0 }, ...all]);
           setActive(id);
         }}
+        onRename={(id, title) => {
+          setSessions(all => all.map(s => (s.id === id ? { ...s, title } : s)));
+        }}
+        sessionActions={(session) => [{
+          id: "learn",
+          label: "Learn from chat",
+          onSelect: () => setStatus(`Learned from "${session.title}".`),
+        }]}
         onDelete={(id) => {
           setSessions(all => all.filter(s => s.id !== id));
           if (active() === id) setActive("");
@@ -609,6 +842,7 @@ function Sessions() {
         }}
         confirmDelete
       />
+      <p role="status" class="min-h-8 border-t border-border px-3 py-2 text-xs text-muted-foreground">{status()}</p>
     </div>
   );
 }
@@ -1336,11 +1570,21 @@ export const previews: Record<string, Component> = {
   "textarea": SystemPrompt,
   "field": ApiBaseField,
   "select": ProviderSelect,
+  "combobox": ProviderCombobox,
   "language-picker": LanguagePickerPreview,
   "switch": StreamingToggle,
   "checkbox": Consent,
+  "radio-group": RoutingModeRadioGroup,
+  "radio-input": CompactRadioInputs,
+  "slider": TemperatureSlider,
+  "range-input": ContextRangeInput,
+  "color-input": AccentColorInput,
+  "file-input": AvatarFileInput,
+  "file-dropzone": DocumentFileDropzone,
   "tabs": InstallTabs,
   "collapsible": RouteDetails,
+  "scroll-area": LogScrollArea,
+  "scroll-bar": HorizontalScrollBarPreview,
   "dialog": ConfirmReset,
   "sheet": FiltersDrawer,
   "popover": RouteInfo,

@@ -33,7 +33,7 @@ export interface MemorySessionStoreOptions<Ctx> {
 interface MemorySession {
   messages: StoredChatMessage[];
   updatedAt: number;
-  /** Explicit title supplied at creation; when absent the title is derived from messages. */
+  /** Explicit title set at creation or by rename; when absent the title is derived from messages. */
   title?: string;
   /** Active turn pins bound to this exact session instance. */
   pins: number;
@@ -237,6 +237,15 @@ export function memorySessionStore<Ctx = undefined>(
           // A failing listener must never break session deletion.
         }
       }
+      return true;
+    },
+    async rename(ctx, id, nextTitle) {
+      const session = sessionsOf(ctx)?.get(id);
+      if (session === undefined) {
+        return false;
+      }
+      // No touch(): a rename must not affect updatedAt, list order or eviction order.
+      session.title = nextTitle;
       return true;
     },
   };
