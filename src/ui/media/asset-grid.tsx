@@ -11,6 +11,7 @@ import { safeMediaUrl } from "../../chat/index.js";
 import { cn } from "../cn.js";
 import { EmptyState } from "../primitives/empty-state.js";
 import { ImageViewer, type ImageViewerItem } from "./image-viewer.js";
+import { createKeyedRows, createLiveItem } from "./keyed-rows.js";
 import { MediaCard, type MediaCardItem, type MediaCardSection } from "./media-card.js";
 
 /** Props for {@link AssetGrid}. */
@@ -23,13 +24,35 @@ export interface AssetGridProps {
   onToggleSelect?: (id: string) => void;
   /** Called when a card preview is opened. */
   onItemOpen?: (item: MediaCardItem, index: number) => void;
-  /** Optional renderer for per-card action controls (e.g. buttons or a `DropdownMenu`). */
+  /**
+   * Called when the preview `<img>` of an `image` item fails to load.
+   *
+   * Receives the raw current item object and the DOM error event. Not called when `safeMediaUrl` rejects the URL.
+   */
+  onImageError?: (item: MediaCardItem, event: Event) => void;
+  /**
+   * Optional renderer for per-card action controls (e.g. buttons or a `DropdownMenu`).
+   *
+   * Receives a stable, live read-only item view per row: read fields inside JSX to update in place without remounting stateful controls, read fields in the renderer body to re-run only when those fields change, or spread `{ ...item }` for a plain snapshot.
+   */
   renderActions?: (item: MediaCardItem) => JSX.Element;
-  /** Optional renderer for structured metadata sections per card (overrides `item.sections`). */
+  /**
+   * Optional renderer for structured metadata sections per card (overrides `item.sections`).
+   *
+   * Receives a stable, live read-only item view per row: read fields inside JSX to update in place, read fields in the renderer body to re-run only when those fields change, or spread `{ ...item }` for a plain snapshot.
+   */
   renderSections?: (item: MediaCardItem) => readonly MediaCardSection[] | undefined;
-  /** Optional renderer for custom card body content (dropdowns, pickers, badges). */
+  /**
+   * Optional renderer for custom card body content (dropdowns, pickers, badges).
+   *
+   * Receives a stable, live read-only item view per row: read fields inside JSX to update in place, read fields in the renderer body to re-run only when those fields change, or spread `{ ...item }` for a plain snapshot.
+   */
   renderBody?: (item: MediaCardItem) => JSX.Element;
-  /** Optional renderer for a separated per-card footer bar. */
+  /**
+   * Optional renderer for a separated per-card footer bar.
+   *
+   * Receives a stable, live read-only item view per row: read fields inside JSX to update in place, read fields in the renderer body to re-run only when those fields change, or spread `{ ...item }` for a plain snapshot.
+   */
   renderFooter?: (item: MediaCardItem) => JSX.Element;
   /** Optional empty state content rendered when `items` is empty (evaluated once). */
   emptyState?: JSX.Element;
@@ -97,6 +120,10 @@ export function AssetGrid(props: AssetGridProps): JSX.Element {
 
   const lightboxEnabled = createMemo(() => props.lightbox !== false);
   const selectable = createMemo(() => props.onToggleSelect !== undefined);
+  const rows = createKeyedRows(
+    () => props.items,
+    (item) => item.id,
+  );
 
   const lightboxEntries = createMemo<readonly LightboxEntry[]>(() => {
     if (!lightboxEnabled()) {
@@ -151,20 +178,25 @@ export function AssetGrid(props: AssetGridProps): JSX.Element {
       fallback={<AssetGridEmptyState emptyState={props.emptyState} />}
     >
       <div class={cn("grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3", props.class)}>
-        <For each={props.items}>
-          {(item, index) => {
-            const canOpen = () =>
-              props.onItemOpen !== undefined ||
-              (lightboxEnabled() &&
-                item.kind === "image" &&
-                safeMediaUrl(item.url, { allowDataImage: true }) !== null);
+        <For each={rows.keys()}>
+          {(key, index) => {
+            const current = rows.row(key);
+            const item = createLiveItem(current);
+            const canOpen = createMemo(
+              () =>
+                props.onItemOpen !== undefined ||
+                (lightboxEnabled() &&
+                  item.kind === "image" &&
+                  safeMediaUrl(item.url, { allowDataImage: true }) !== null),
+            );
             return (
               <MediaCard
                 item={item}
                 selectable={selectable()}
                 selected={props.selectedIds?.has(item.id) ?? false}
                 onSelectChange={() => props.onToggleSelect?.(item.id)}
-                onOpen={canOpen() ? (opened) => handleOpen(opened, index()) : undefined}
+                onOpen={canOpen() ? () => handleOpen(current(), index()) : undefined}
+                onImageError={(_item, event) => props.onImageError?.(current(), event)}
                 actions={props.renderActions?.(item)}
                 sections={props.renderSections?.(item)}
                 footer={props.renderFooter?.(item)}
