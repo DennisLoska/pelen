@@ -214,6 +214,7 @@ const SHARED_UI_ELSEWHERE = {
   chat: [
     "src/ui/media/",
     "src/ui/primitives/alert.tsx",
+    "src/ui/primitives/dropdown-menu.tsx",
     "src/ui/primitives/empty-state.tsx",
   ],
   insights: ["src/ui/media/", "src/ui/data/bar-chart.tsx"],
@@ -367,7 +368,6 @@ export const PATH_RULES = Object.freeze([
       "src/ui/icons/catalog.tsx",
       "src/ui/media/asset-grid.tsx",
       "src/ui/media/video-player.tsx",
-      "src/ui/primitives/dropdown-menu.tsx",
       "src/ui/primitives/field.tsx",
       "src/ui/primitives/kbd.tsx",
       "src/ui/primitives/separator.tsx",

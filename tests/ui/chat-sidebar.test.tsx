@@ -1,10 +1,11 @@
-import { fireEvent, render, screen } from "@solidjs/testing-library";
+import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
 import { createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatComposer } from "../../src/ui/chat/chat-composer.js";
 import { ChatLauncher } from "../../src/ui/chat/chat-launcher.js";
+import { ChatSessionList } from "../../src/ui/chat/chat-session-list.js";
 import { ChatSidebar, clampChatWidth } from "../../src/ui/chat/chat-sidebar.js";
 
 describe("ChatLauncher", () => {
@@ -132,5 +133,39 @@ describe("ChatSidebar", () => {
   it("passes axe with an open chat sidebar", async () => {
     const { container } = render(() => <ChatSidebar open onClose={vi.fn()}>content</ChatSidebar>);
     expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("stays open when Escape closes a session menu or an inline rename", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(() => (
+      <ChatSidebar open onClose={onClose}>
+        <ChatSessionList
+          sessions={[{ id: "s1", title: "First", updatedAt: 1, messageCount: 1 }]}
+          onSelect={() => {}}
+          onNew={() => {}}
+          onRename={() => {}}
+        />
+      </ChatSidebar>
+    ));
+    const trigger = () => screen.getByRole("button", { name: "Actions for First" });
+
+    await user.click(trigger());
+    await screen.findByRole("menu");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(trigger()));
+    expect(onClose).not.toHaveBeenCalled();
+
+    await user.click(trigger());
+    await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    const input = await screen.findByRole("textbox", { name: "Rename First" });
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(trigger()));
+    expect(onClose).not.toHaveBeenCalled();
+
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledOnce();
   });
 });
