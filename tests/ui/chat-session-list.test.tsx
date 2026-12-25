@@ -515,4 +515,21 @@ describe("ChatSessionList compact header, collapse rail, and delete", () => {
     expect(onBulkDelete).toHaveBeenCalledTimes(1);
     expect(onBulkDelete).toHaveBeenCalledWith(["s2"]);
   });
+
+  it("renders a centered borderless empty state when there are no sessions", async () => {
+    const { container } = render(() => (
+      <main>
+        <ChatSessionList sessions={[]} onSelect={() => {}} onNew={() => {}} />
+      </main>
+    ));
+
+    const emptyState = container.querySelector('[data-slot="empty-state"]');
+    expect(emptyState).not.toBeNull();
+    expect(emptyState?.className).toContain("flex-1");
+    expect(emptyState?.className).toContain("items-center");
+    expect(emptyState?.className).toContain("justify-center");
+    expect(emptyState?.className).not.toContain("border-dashed");
+    expect(screen.getByText("No conversations yet")).toBeInTheDocument();
+    expect(await axe(container)).toHaveNoViolations();
+  });
 });
