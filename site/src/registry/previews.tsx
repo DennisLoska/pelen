@@ -27,6 +27,9 @@ import {
   ChatThread,
   Checkbox,
   CodeBlock,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
   CompareBar,
   CpuCard,
   DataTable,
@@ -52,6 +55,7 @@ import {
   GpuCard,
   HardwareCard,
   IconButton,
+  IconChevronRight,
   IconCopy,
   IconMessage,
   IconServer,
@@ -115,6 +119,7 @@ import {
   type ChatPanelProps,
   type ComposerAttachment,
   type DataTableColumn,
+  type NavSection,
   type ShellLink,
   type ToastOptions,
 } from "@pelen/kit/ui";
@@ -267,6 +272,23 @@ function InstallTabs() {
       <TabsContent value="npm">npm install @pelen/kit</TabsContent>
       <TabsContent value="bun">bun add @pelen/kit</TabsContent>
     </Tabs>
+  );
+}
+
+function RouteDetails() {
+  return (
+    <Collapsible defaultOpen class="w-full max-w-sm rounded-lg border border-border bg-card">
+      <CollapsibleTrigger class="group flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-foreground transition-colors hover:bg-accent/60">
+        <span>Fallback ladder</span>
+        <IconChevronRight
+          size={14}
+          class="shrink-0 text-muted-foreground transition-transform duration-150 group-data-[expanded]:rotate-90 motion-reduce:transition-none"
+        />
+      </CollapsibleTrigger>
+      <CollapsibleContent class="border-t border-border px-3 py-2 text-sm text-muted-foreground">
+        anthropic → openai → opencode-go
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 
@@ -477,10 +499,40 @@ function ShellExample() {
   );
 }
 
+const collapsiblePreviewNav: NavSection[] = [
+  {
+    id: "workspace",
+    title: "Workspace",
+    collapsible: true,
+    defaultOpen: true,
+    items: [
+      { href: "/dashboard", label: "Dashboard", match: "exact" },
+      { href: "/assistant", label: "Assistant", match: "exact" },
+    ],
+  },
+  {
+    id: "components",
+    title: "Components",
+    collapsible: true,
+    defaultOpen: true,
+    items: [
+      {
+        id: "primitives",
+        label: "Primitives",
+        defaultOpen: true,
+        children: [
+          { href: "/components/button", label: "Button", match: "exact" },
+          { href: "/components/collapsible", label: "Collapsible", match: "exact" },
+        ],
+      },
+    ],
+  },
+];
+
 function Navigation() {
-  const [path, setPath] = createSignal("/assistant");
+  const [path, setPath] = createSignal("/components/collapsible");
   const Link: ShellLink = (props) => <a {...props} onClick={(event) => { event.preventDefault(); setPath(props.href); }} />;
-  return <SidebarNav currentPath={path()} nav={exampleNav} link={Link} />;
+  return <SidebarNav currentPath={path()} nav={collapsiblePreviewNav} link={Link} />;
 }
 
 function Topbar() {
@@ -1167,6 +1219,7 @@ export const previews: Record<string, Component> = {
   "switch": StreamingToggle,
   "checkbox": Consent,
   "tabs": InstallTabs,
+  "collapsible": RouteDetails,
   "dialog": ConfirmReset,
   "sheet": FiltersDrawer,
   "popover": RouteInfo,

@@ -38,7 +38,7 @@ const components = JSON.parse(
 }>;
 const slugs = [
   "button", "icon-button", "badge", "card", "input", "textarea", "label", "field", "select",
-  "switch", "checkbox", "tabs", "dialog", "sheet", "popover", "dropdown-menu", "tooltip",
+  "switch", "checkbox", "tabs", "collapsible", "dialog", "sheet", "popover", "dropdown-menu", "tooltip",
   "toast", "alert", "empty-state", "skeleton", "spinner", "separator", "table", "kbd",
   "theme-switcher", "app-shell", "sidebar-nav", "mobile-topbar", "page-header", "markdown",
   "tool-call-pill", "attachment-strip", "chat-composer", "chat-message", "chat-thread",
@@ -348,6 +348,64 @@ describe("site docs", () => {
     expect(previewsSource).toContain("scopeNextToastTheme");
     expect(previewsSource).not.toContain("<Toaster");
     expect(appSource.match(/<Toaster\b/g)).toHaveLength(1);
+  });
+
+  it("groups docs navigation into collapsible top-level sections, renders a single-row desktop footer, and registers the collapsible preview", () => {
+    const appSource = readFileSync(resolve(repoRoot, "site/src/app.tsx"), "utf8");
+    const previewsSource = readFileSync(resolve(repoRoot, "site/src/registry/previews.tsx"), "utf8");
+
+    const navStart = appSource.indexOf("const nav");
+    expect(navStart, "app.tsx must define the nav section list").toBeGreaterThanOrEqual(0);
+    const navEnd = appSource.indexOf("\n];", navStart);
+    expect(navEnd, "app.tsx nav list must close at top level").toBeGreaterThan(navStart);
+    const navSource = appSource.slice(navStart, navEnd);
+
+    const docsIndex = navSource.search(/\bid:\s*["']docs["']/);
+    const componentsIndex = navSource.search(/\bid:\s*["']components["']/);
+    const apiIndex = navSource.search(/\bid:\s*["']api["']/);
+    expect(docsIndex, 'nav must define id: "docs"').toBeGreaterThanOrEqual(0);
+    expect(componentsIndex, 'nav must define id: "components"').toBeGreaterThan(docsIndex);
+    expect(apiIndex, 'nav must define id: "api" after components').toBeGreaterThan(componentsIndex);
+
+    const docsSection = navSource.slice(docsIndex, componentsIndex);
+    const componentsSection = navSource.slice(componentsIndex, apiIndex);
+    const apiSection = navSource.slice(apiIndex);
+
+    expect(docsSection).toMatch(/collapsible:\s*true/);
+    expect(docsSection).toMatch(/defaultOpen:\s*true/);
+
+    expect(componentsSection).toMatch(/collapsible:\s*true/);
+    expect(componentsSection).toMatch(/CATEGORIES\.map\(/);
+    expect(componentsSection).toMatch(
+      /\bid:\s*["']category-["']\s*\+\s*category\.id[\s\S]*?defaultOpen:\s*false[\s\S]*?children:/,
+    );
+
+    expect(apiSection).toMatch(/collapsible:\s*true/);
+    expect(apiSection).toMatch(/defaultOpen:\s*false/);
+
+    const collapsiblePositions = [...navSource.matchAll(/collapsible:\s*true/g)].map((match) => match.index ?? -1);
+    expect(collapsiblePositions).toHaveLength(3);
+    expect(collapsiblePositions[0]).toBeGreaterThan(docsIndex);
+    expect(collapsiblePositions[0]).toBeLessThan(componentsIndex);
+    expect(collapsiblePositions[1]).toBeGreaterThan(componentsIndex);
+    expect(collapsiblePositions[1]).toBeLessThan(apiIndex);
+    expect(collapsiblePositions[2]).toBeGreaterThan(apiIndex);
+
+    const classTokenLists = [...appSource.matchAll(/class="([^"]*)"/g)].map((match) =>
+      match[1]!.split(/\s+/),
+    );
+    expect(
+      classTokenLists.some((tokens) =>
+        ["md:flex-row", "md:items-center", "md:justify-between"].every((token) => tokens.includes(token)),
+      ),
+      "footer must render a single-row desktop layout",
+    ).toBe(true);
+    expect(appSource).toMatch(/<ThemeSwitcher\b[^>]*\balign="start"/);
+
+    const previewsIndex = previewsSource.indexOf("export const previews");
+    expect(previewsIndex, "previews.tsx must export previews").toBeGreaterThanOrEqual(0);
+    const previewsBlock = previewsSource.slice(previewsIndex);
+    expect(previewsBlock, 'previews must register "collapsible"').toMatch(/["']collapsible["']\s*:/);
   });
 
   it("escapes prop types containing backslashes before pipes without splitting GFM table columns", () => {

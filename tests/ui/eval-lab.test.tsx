@@ -2262,6 +2262,72 @@ describe("EvalLab", () => {
     expect(screen.queryByRole("button", { name: /diagnose failure/i })).toBeNull();
   });
 
+  it("renders zero default prompt starter chips when copilotSuggestions is omitted", async () => {
+    const user = userEvent.setup();
+    const client = createMockEvalClient();
+    const transport = scriptedTransport({
+      speed: 0,
+      script: () => scriptedReply("Ready."),
+    });
+
+    render(() => <EvalLab client={client} copilotTransport={transport} />);
+
+    const launcher = await screen.findByRole("button", {
+      name: /open.*(assistant|copilot)/i,
+    });
+    await user.click(launcher);
+
+    const sidebar = await screen.findByRole("complementary");
+    expect(within(sidebar).queryByRole("list", { name: "Suggestions" })).toBeNull();
+    expect(
+      within(sidebar).queryByRole("button", { name: /Audit dataset coverage/i }),
+    ).toBeNull();
+    expect(
+      within(sidebar).queryByRole("button", { name: /Summarize the top failure clusters/i }),
+    ).toBeNull();
+    expect(
+      within(sidebar).queryByRole("button", { name: /Suggest scorer weights/i }),
+    ).toBeNull();
+  });
+
+  it("renders opt-in copilotSuggestions chips and sends the clicked prompt through the transport", async () => {
+    const user = userEvent.setup();
+    const client = createMockEvalClient();
+    const receivedRequests: ChatRequest[] = [];
+    const transport = scriptedTransport({
+      speed: 0,
+      script: (req) => {
+        receivedRequests.push(req);
+        return scriptedReply("Flaky guardrail tags inspected.");
+      },
+    });
+
+    render(() => (
+      <EvalLab
+        client={client}
+        copilotTransport={transport}
+        copilotSuggestions={["Inspect flaky guardrail tags"]}
+      />
+    ));
+
+    const launcher = await screen.findByRole("button", {
+      name: /open.*(assistant|copilot)/i,
+    });
+    await user.click(launcher);
+
+    const sidebar = await screen.findByRole("complementary");
+    expect(within(sidebar).getByRole("list", { name: "Suggestions" })).toBeInTheDocument();
+    const chip = await within(sidebar).findByRole("button", {
+      name: "Inspect flaky guardrail tags",
+    });
+    await user.click(chip);
+
+    await waitFor(() => {
+      expect(receivedRequests).toHaveLength(1);
+    });
+    expect(receivedRequests[0]!.message.content).toBe("Inspect flaky guardrail tags");
+  });
+
   it("adds mobile bottom clearance (pb-20 sm:pb-6) only when copilotTransport is provided", async () => {
     const client = createMockEvalClient();
     const transport = scriptedTransport({

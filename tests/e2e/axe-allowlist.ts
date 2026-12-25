@@ -51,8 +51,8 @@ export const AXE_ALLOWLIST: readonly AcceptedViolation[] = [
   }),
   ...forSurfaces(["chat"], {
     rule: "label-content-name-mismatch",
-    target: ".border-l-2",
-    within: 'nav[aria-label="Conversations"]',
+    target: ".py-2\\.5",
+    within: 'nav[aria-label="Conversations"] button[data-slot="session-select"]',
     issue: issue(223),
   }),
   ...forSurfaces(["settings"], {

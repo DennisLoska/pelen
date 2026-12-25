@@ -46,6 +46,16 @@ export type {
 } from "./primitives/card.js";
 export { Checkbox, type CheckboxProps } from "./primitives/checkbox.js";
 export {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "./primitives/collapsible.js";
+export type {
+  CollapsibleContentProps,
+  CollapsibleProps,
+  CollapsibleTriggerProps,
+} from "./primitives/collapsible.js";
+export {
   Dialog,
   DialogContent,
   DialogDescription,
