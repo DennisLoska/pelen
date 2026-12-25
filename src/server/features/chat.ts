@@ -28,7 +28,7 @@ const FEATURE_ONLY_KEYS = ["sessions", "maxBodyBytes", "engine"] as const;
 /** Options shared by both {@link ChatFeatureOptions} modes. */
 interface ChatFeatureCommonOptions {
   /**
-   * Mount `GET {basePath}/chat/sessions` and `GET`/`DELETE {basePath}/chat/sessions/:id`, backed by
+   * Mount `GET {basePath}/chat/sessions` and `GET`/`PATCH`/`DELETE {basePath}/chat/sessions/:id`, backed by
    * the same Chat Engine as `POST {basePath}/chat`.
    * @default true
    */
@@ -97,7 +97,7 @@ function positiveInteger(value: unknown, name: string): void {
  * Creates the chat Pelen Feature for the `chat` slot of `createPelenServer`. It mounts
  * `POST {basePath}/chat` (Chat Events over SSE, behind the JSON and chat protocol header gates and a
  * `maxBodyBytes` cap) and, unless `sessions: false`, the chat sessions routes
- * `GET {basePath}/chat/sessions` and `GET`/`DELETE {basePath}/chat/sessions/:id` on the same Chat
+ * `GET {basePath}/chat/sessions` and `GET`/`PATCH`/`DELETE {basePath}/chat/sessions/:id` on the same Chat
  * Engine, so deleting a session aborts its running turn.
  *
  * Two modes:
@@ -299,8 +299,9 @@ export function chatFeature<Ctx = undefined>(
           },
           {
             feature: "sessions",
-            methods: ["GET", "DELETE"],
+            methods: ["GET", "PATCH", "DELETE"],
             pattern: "/chat/sessions/:id",
+            contentTypes: () => JSON_ONLY,
             maxBodyBytes: SESSIONS_MAX_BODY_BYTES,
             handler: (req) => sessionsHandler(req),
           },

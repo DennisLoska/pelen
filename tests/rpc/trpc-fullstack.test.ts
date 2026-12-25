@@ -273,6 +273,15 @@ describe("pelen/rpc and pelen/rpc/server end-to-end over Fetch", () => {
     expect(loaded?.messages.some((m) => m.role === "user")).toBe(true);
     expect(loaded?.messages.some((m) => m.role === "assistant")).toBe(true);
 
+    expect(await client.chat.renameSession.mutate({ id: sessionId, title: "  Renamed   chat " })).toEqual({ renamed: true });
+    expect((await client.chat.listSessions.query())[0]?.title).toBe("Renamed chat");
+    expect(await client.chat.renameSession.mutate({ id: "missing", title: "Nope" })).toEqual({ renamed: false });
+    for (const title of ["   ", "x".repeat(201)]) {
+      await expect(client.chat.renameSession.mutate({ id: sessionId, title })).rejects.toMatchObject({
+        data: { code: "BAD_REQUEST" },
+      });
+    }
+
     const deleted = await client.chat.deleteSession.mutate({ id: sessionId });
     expect(deleted).toEqual({ deleted: true });
     expect(await client.chat.getSession.query({ id: sessionId })).toBeNull();
@@ -606,5 +615,26 @@ describe("pelen/rpc and pelen/rpc/server end-to-end over Fetch", () => {
       AiModelOverrideSchema.safeParse({ provider: "mock", model: "mock-1" }).success,
     ).toBe(true);
     expect(AiModelOverrideSchema.safeParse({ provider: "", model: "" }).success).toBe(false);
+  });
+});
+
+describe("createChatTrpcRouter renameSession", () => {
+  it("maps an unsupported store to NOT_IMPLEMENTED", async () => {
+    const { transport } = makeScriptedTransport(async function* (req) {
+      yield { type: "start", route: req.route };
+      yield { type: "finish", route: req.route, reason: "stop" };
+    });
+    const store = { ...memorySessionStore<TestCtx>({ principal: (ctx) => ctx.userId }) };
+    delete store.rename;
+    const engine = createChatEngine<TestCtx>({
+      router: createRouter({
+        providers: [custom({ id: "mock", defaultModel: "mock-1", models: [{ id: "mock-1" }], transport })],
+      }),
+      store,
+    });
+    const caller = createChatTrpcRouter({ engine }).createCaller({ userId: "user-1" });
+    await expect(caller.renameSession({ id: "s1", title: "Valid" })).rejects.toMatchObject({
+      code: "NOT_IMPLEMENTED",
+    });
   });
 });

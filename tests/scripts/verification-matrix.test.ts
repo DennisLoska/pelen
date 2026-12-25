@@ -45,6 +45,7 @@ describe("planFor path map", () => {
     ["src/ui/data/bar-chart.tsx", "V0 V1 V2 V3 V9", "insights,eval", "insights,eval"],
     ["src/ui/media/audio-player.tsx", "V0 V1 V2 V3 V9", "chat,insights", "chat,insights"],
     ["src/ui/primitives/alert.tsx", "V0 V1 V2 V3 V9", "chat", "chat"],
+    ["src/ui/primitives/dropdown-menu.tsx", "V0 V1 V2 V3 V9", "chat,insights", "chat,insights"],
     ["src/ui/primitives/empty-state.tsx", "V0 V1 V2 V3 V9", "chat,insights,eval", "chat,insights,eval"],
     ["src/ui/primitives/field.tsx", "V0 V1 V2 V3 V9", "eval", "eval"],
     ["src/ui/primitives/label.tsx", "V0 V1 V2 V3 V9", "eval,settings", "eval,settings"],

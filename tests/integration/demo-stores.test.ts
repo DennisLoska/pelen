@@ -9,6 +9,7 @@ import {
   createSqliteLadderStore, createSqliteOverrideStore, createSqliteUsageLedger,
 } from "../../demo/server/db/pelen-stores.ts";
 import { createTodoRepo } from "../../demo/server/db/todo-repo.ts";
+import { createRedactor } from "../../demo/server/security/redact.ts";
 
 let dir: string;
 let path: string;
@@ -142,5 +143,48 @@ describe("kit store seams", () => {
       expect(createSqliteOverrideStore<undefined>(db).getOverride(undefined)).toEqual(override);
       expect(createTodoRepo(db).listTodos()).toHaveLength(12);
     });
+  });
+
+  it("renames a chat per principal, redacts it, and keeps it across a reopen", async () => {
+    type Ctx = { user: string };
+    const storeOf = (db: Awaited<ReturnType<typeof openDatabase>>) =>
+      createSqliteChatSessionStore<Ctx>(db, {
+        principal: (ctx) => ctx.user,
+        redactor: createRedactor({ DEMO_SECRET: "correct-horse-battery" }),
+      });
+    const alice = { user: "alice" };
+    const { older, before } = await session(async (db) => {
+      const store = storeOf(db);
+      const older = (await store.create(alice)).id;
+      await store.append(alice, older, [{ id: "m1", role: "user", content: "Derived", createdAt: 1 }]);
+      await store.create(alice, { title: "Newer" });
+      return { older, before: await store.list(alice) };
+    });
+    await session(async (db) => {
+      const store = storeOf(db);
+      expect(await store.rename!({ user: "bob" }, older, "Stolen")).toBe(false);
+      expect(await store.rename!(alice, "missing", "Nope")).toBe(false);
+      expect(await store.rename!(alice, older, "Plan correct-horse-battery")).toBe(true);
+    });
+    await session(async (db) => {
+      const after = await storeOf(db).list(alice);
+      expect(after.map(({ id, updatedAt }) => ({ id, updatedAt })))
+        .toEqual(before.map(({ id, updatedAt }) => ({ id, updatedAt })));
+      expect(after.find(({ id }) => id === older)?.title).toBe("Plan [redacted]");
+    });
+  });
+
+  it("renames a row that an earlier version stored without a title", async () => {
+    await session(() => undefined);
+    const raw = new DatabaseSync(path);
+    raw.prepare("INSERT INTO chat_sessions (id,principal,title,updatedAt) VALUES (?,?,NULL,?)").run("old", "", 5);
+    raw.close();
+    await session(async (db) => {
+      const store = createSqliteChatSessionStore<undefined>(db);
+      expect(await store.list(undefined)).toMatchObject([{ id: "old", title: "New chat" }]);
+      expect(await store.rename!(undefined, "old", "Named")).toBe(true);
+    });
+    expect(await session((db) => createSqliteChatSessionStore<undefined>(db).list(undefined)))
+      .toMatchObject([{ id: "old", title: "Named", updatedAt: 5 }]);
   });
 });

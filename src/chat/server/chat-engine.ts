@@ -11,6 +11,7 @@ import type {
   UiMessage,
 } from "../protocol.js";
 import { initialChatState, reduceChat } from "../reducer.js";
+import { normalizeChatSessionTitle } from "../session-title.js";
 import { cloneChatRoute, mergeChatUsage } from "../usage-aggregation.js";
 import {
   adaptChatTools,
@@ -47,10 +48,11 @@ import {
 type MaybePromise<T> = T | Promise<T>;
 
 /**
- * Reason a {@link ChatEngine} refuses to start a chat turn.
+ * Reason a {@link ChatEngine} refuses a request.
  *
  * `"invalid_request"`, `"too_long"` and `"nothing_to_regenerate"` carry status `400`,
- * `"not_found"` `404`, `"busy"` and `"superseded"` `409`, and `"internal"` `500`.
+ * `"not_found"` `404`, `"busy"` and `"superseded"` `409`, `"internal"` `500`, and
+ * `"unsupported"` `501`.
  */
 export type ChatEngineErrorCode =
   | "invalid_request"
@@ -59,32 +61,33 @@ export type ChatEngineErrorCode =
   | "nothing_to_regenerate"
   | "busy"
   | "superseded"
-  | "internal";
+  | "internal"
+  | "unsupported";
 
 /**
- * Error a {@link ChatEngine} raises when a chat turn cannot start.
+ * Error a {@link ChatEngine} raises when a request cannot proceed.
  *
  * @remarks {@link createChatHandler} turns it into a JSON `{ error }` response with
  * {@link ChatEngineError.status}; the message is always the client-safe
  * {@link ChatEngineError.safeError} message.
  */
 export class ChatEngineError extends Error {
-  /** Machine-readable reason the turn was refused. */
+  /** Machine-readable reason the request was refused. */
   readonly code: ChatEngineErrorCode;
   /** HTTP status a transport should answer with. */
-  readonly status: 400 | 404 | 409 | 500;
+  readonly status: 400 | 404 | 409 | 500 | 501;
   /** Client-safe error payload to send instead of the raw error. */
   readonly safeError: SafeChatError;
 
   /**
-   * Creates the error for a refused chat turn.
+   * Creates the error for a refused request.
    * @param code - Machine-readable refusal reason.
    * @param status - HTTP status for transports.
    * @param safeError - Client-safe payload; its message becomes the error message.
    */
   constructor(
     code: ChatEngineErrorCode,
-    status: 400 | 404 | 409 | 500,
+    status: 400 | 404 | 409 | 500 | 501,
     safeError: SafeChatError,
   ) {
     super(safeError.message);
@@ -230,6 +233,17 @@ export interface ChatEngine<Ctx = undefined> {
   getSession(ctx: Ctx, id: string): Promise<{ id: string; messages: UiMessage[] } | null>;
   /** Deletes a session and aborts its in-flight turn; resolves to `false` when it is unknown or foreign. */
   deleteSession(ctx: Ctx, id: string): Promise<boolean>;
+  /**
+   * Normalizes and sets an explicit title on a session without changing its `updatedAt` or list order.
+   * @param ctx - Request context that scopes the Chat Session.
+   * @param id - Session ID to rename.
+   * @param title - Raw title text; normalized with `normalizeChatSessionTitle`.
+   * @returns Resolves to `true` if renamed, or `false` when the session is unknown or foreign.
+   * @throws {@link ChatEngineError} Rejects with `code` `"invalid_request"` (status `400`) when
+   * `id` is empty or longer than 200 characters or `title` fails normalization, and `"unsupported"`
+   * (status `501`) when the configured {@link ChatSessionStore} does not implement `rename`.
+   */
+  renameSession(ctx: Ctx, id: string, title: string): Promise<boolean>;
 }
 
 /** Internal coordination seam allowing `createChatHandler` to return HTTP status codes before SSE starts. */
@@ -282,6 +296,7 @@ export function chatEngineControls<Ctx>(
 }
 
 const DEFAULT_MAX_MESSAGE_CHARS = 32_000;
+const MAX_SESSION_ID_CHARS = 200;
 const DEFAULT_MAX_TOOL_STEPS = 8;
 const DEFAULT_LOCK_SCOPE = Symbol("pelen.default-lock");
 const SESSION_DELETED_REASON = new DOMException("Chat session deleted.", "AbortError");
@@ -293,6 +308,8 @@ const ENGINE_MESSAGES = {
   nothingToRegenerate: "There is no message to regenerate.",
   busy: "A chat turn is already in progress for this session.",
   superseded: "Cannot regenerate a superseded message.",
+  invalidRename: "A session ID and a title of 1 to 200 characters are required.",
+  renameUnsupported: "Session renaming is not supported by the configured store.",
 } as const;
 
 function defaultId(): string {
@@ -1227,6 +1244,24 @@ export function createChatEngine<Ctx = undefined>(
         abortActiveTurn(scope, id, entryBeforeDelete);
       }
       return deleted;
+    },
+    async renameSession(ctx, id, title) {
+      const normalized = normalizeChatSessionTitle(title);
+      if (id.length === 0 || id.length > MAX_SESSION_ID_CHARS || normalized === null) {
+        throw new ChatEngineError("invalid_request", 400, {
+          code: "bad_request",
+          message: ENGINE_MESSAGES.invalidRename,
+          retryable: false,
+        });
+      }
+      if (store.rename === undefined) {
+        throw new ChatEngineError("unsupported", 501, {
+          code: "bad_request",
+          message: ENGINE_MESSAGES.renameUnsupported,
+          retryable: false,
+        });
+      }
+      return store.rename(ctx, id, normalized);
     },
   };
 

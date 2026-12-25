@@ -110,6 +110,11 @@ export function DropdownMenuTrigger(props: DropdownMenuTriggerProps): JSX.Elemen
 export interface DropdownMenuContentProps {
   /** Additional classes merged onto the menu panel. */
   class?: string;
+  /**
+   * Called after the menu has closed and unmounted, just before focus returns to the trigger.
+   * To focus another element, do so in a microtask.
+   */
+  onCloseAutoFocus?: (event: Event) => void;
   /** Menu items, labels, and separators. */
   children?: JSX.Element;
 }
