@@ -394,6 +394,14 @@ describe("normalizeConfig", () => {
       { providers: [openaiProvider], fallback: [{ provider: "openai", model: "claude-opus-5-5" }] },
     ],
     ["a null fallback entry", { providers: [openaiProvider], fallback: [null as never] }],
+    ["a sparse fallback array", { providers: [openaiProvider], fallback: new Array(1) as never }],
+    [
+      "a sparse fallback array with a trailing hole",
+      {
+        providers: [openaiProvider],
+        fallback: Object.assign(new Array(2), { 0: "openai" }) as never,
+      },
+    ],
     [
       "a Route without a strict OpenCode Go protocol",
       {

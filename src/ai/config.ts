@@ -299,7 +299,7 @@ export function snapshotConfig(config: RouterConfig): RouterConfig {
   };
 
   if (config.fallback !== undefined) {
-    snapshot.fallback = config.fallback.map((step) =>
+    snapshot.fallback = Array.from(config.fallback, (step) =>
       typeof step === "string"
         ? step
         : step && typeof step === "object" && !Array.isArray(step)
@@ -518,7 +518,7 @@ export function normalizeConfig(config: RouterConfig): NormalizedRouterConfig {
   const steps = snapshot.fallback ?? normalizedProviders.map((provider) => provider.id);
   if (steps.length === 0) throw new PelenError("configuration");
   const providersById = new Map(normalizedProviders.map((provider) => [provider.id, provider]));
-  const routes = steps.map((step) => resolveStep(step, providersById));
+  const routes = Array.from(steps, (step) => resolveStep(step, providersById));
   if (new Set(routes.map(routeKey)).size !== routes.length) throw new PelenError("configuration");
   const ladder = [...new Set(routes.map((route) => route.provider))];
 
