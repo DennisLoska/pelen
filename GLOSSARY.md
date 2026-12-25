@@ -26,7 +26,7 @@ _Considered_: Target, candidate.
 
 ### Pinned Route
 
-A route explicitly fixed for a request so automatic fallback to other providers on the ladder is suppressed unless opted back in.
+A route explicitly fixed for a request so automatic fallback to other routes on the ladder is suppressed unless opted back in. When opted back in (`fallback: true`), the pin replaces the provider's step if that provider appears once on the ladder, or filters out only the exact pinned `(provider, model)` pair if that provider appears multiple times.
 
 _Considered_: Locked target, sticky route, fixed provider.
 
@@ -38,13 +38,13 @@ _Considered_: Whitelist, model filter, permitted list.
 
 ### Ladder
 
-An ordered sequence of provider IDs defining fallback priority when selecting a route.
+An ordered sequence of fallback steps defining priority when selecting a route. Each step is a provider ID (using that provider's default model) or an explicit Route.
 
 _Considered_: Chain, priority list, cascade.
 
 ### Route Ladder
 
-An ordered sequence of provider and model Routes (`RouteLadder`) used for automatic routing, with at most one Route per configured provider and the first Route acting as the configured default.
+An ordered sequence of provider and model Routes (`RouteLadder`) used for automatic routing. A configured provider may appear more than once with different models, each `(provider, model)` pair appears at most once, and the first Route acts as the configured default.
 
 _Considered_: Cascade, model chain, fallback list.
 
@@ -116,7 +116,7 @@ _Considered_: Quarantine, circuit breaker, backoff.
 
 ### Quota Scope
 
-The key under which cooldown state is grouped and enforced, such as a provider, model, or shared credential.
+The key under which cooldown state is grouped and enforced, such as a provider, model, or shared credential. Steps on the same provider share a cooldown unless `quotaScope` separates them.
 
 _Considered_: Rate-limit bucket, cooldown key, quota partition.
 
