@@ -14,6 +14,20 @@ test("briefs on the workspace and opens a focus task", async ({ page, open, chec
   await expect(page.getByRole("img", { name: "Tasks by priority" })).toBeVisible();
   const velocity = page.getByRole("img", { name: "Tasks completed per day over the past 14 days" });
   await expect.poll(() => velocity.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+
+  const gallery = page.locator("section").filter({ has: page.getByRole("heading", { level: 2, name: "Media Gallery" }) });
+  await expect(gallery).toBeVisible();
+  const poppyImg = gallery.getByRole("img", { name: "Poppy Meadow · Watercolor Path" });
+  await expect.poll(() => poppyImg.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  await gallery.getByRole("button", { name: "Video settings" }).click();
+  await expect(page.getByRole("dialog", { name: "Video settings menu" })).toBeVisible();
+  await gallery.getByRole("button", { name: "Video settings" }).click();
+  await gallery.getByRole("button", { name: "Open Poppy Meadow · Watercolor Path" }).click();
+  const lightbox = page.getByRole("dialog", { name: "Poppy Meadow · Watercolor Path" });
+  await expect(lightbox).toBeVisible();
+  await lightbox.getByRole("button", { name: "Close image viewer" }).click();
+  await expect(lightbox).toBeHidden();
+
   await checkA11y("insights");
 
   const focus = (await headline.innerText()).replace(/^Start with /, "");

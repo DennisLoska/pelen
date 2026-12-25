@@ -88,12 +88,12 @@ export function Checkbox(props: CheckboxProps): JSX.Element {
       />
       <KobalteCheckbox.Control
         class={cn(
-          "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded border border-input bg-background text-primary-foreground transition-colors peer-focus-visible:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-background peer-disabled:opacity-50 data-[checked]:border-primary data-[checked]:bg-primary data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50",
+          "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-[4px] border border-muted-foreground/45 bg-background text-primary-foreground shadow-2xs transition-all duration-150 hover:border-primary/75 peer-focus-visible:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-background peer-disabled:opacity-50 data-[focus-visible]:outline-none data-[focus-visible]:ring-2 data-[focus-visible]:ring-ring data-[focus-visible]:ring-offset-2 data-[focus-visible]:ring-offset-background data-[checked]:border-primary data-[checked]:bg-primary data-[checked]:hover:bg-primary/90 data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50",
           isStart() && "mt-0.5",
         )}
       >
-        <KobalteCheckbox.Indicator>
-          <IconCheck size={12} />
+        <KobalteCheckbox.Indicator class="inline-flex items-center justify-center leading-none">
+          <IconCheck size={11} class="stroke-[2.75]" />
         </KobalteCheckbox.Indicator>
       </KobalteCheckbox.Control>
       <SwitchFlow>

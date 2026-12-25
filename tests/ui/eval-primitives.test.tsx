@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
+import { axe } from "vitest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BarChart,
@@ -382,9 +383,16 @@ describe("VideoPlayer", () => {
     expect(videoEl?.getAttribute("poster")).toBe("/clips/poster.png");
   });
 
-  it("supports play/pause, timeline scrubbing, mute toggle, playback rate (0.5x–2x), and ±1 frame stepping", async () => {
+  it("supports play/pause, timeline scrubbing, mute toggle, and settings menu for playback rate (0.5x–2x), ±1 frame stepping, loop, and download", async () => {
     const { container } = render(() => (
-      <VideoPlayer src="/clips/sample.mp4" title="Eval Clip" fps={25} />
+      <main>
+        <VideoPlayer
+          src="/clips/sample.mp4"
+          title="Eval Clip"
+          fps={25}
+          downloadName="eval-clip.mp4"
+        />
+      </main>
     ));
 
     expect(screen.getByText("Eval Clip")).toBeInTheDocument();
@@ -399,15 +407,15 @@ describe("VideoPlayer", () => {
     const playSpy = vi.spyOn(video, "play").mockResolvedValue(undefined);
     const pauseSpy = vi.spyOn(video, "pause").mockImplementation(() => {});
 
-    const playBtn = screen.getByRole("button", { name: /play/i });
+    const playBtn = screen.getByRole("button", { name: "Play video" });
     await fireEvent.click(playBtn);
     expect(playSpy).toHaveBeenCalledTimes(1);
 
-    const pauseBtn = screen.getByRole("button", { name: /pause/i });
+    const pauseBtn = screen.getByRole("button", { name: "Pause video" });
     await fireEvent.click(pauseBtn);
     expect(pauseSpy).toHaveBeenCalledTimes(1);
 
-    const scrubber = container.querySelector('input[type="range"]') as HTMLInputElement | null;
+    const scrubber = container.querySelector('input[type="range"][aria-label^="Seek"]') as HTMLInputElement | null;
     expect(scrubber).not.toBeNull();
     if (scrubber) {
       await fireEvent.input(scrubber, { target: { value: "4" } });
@@ -423,24 +431,16 @@ describe("VideoPlayer", () => {
     await fireEvent.click(toggleMuteAgain);
     expect(video.muted).toBe(initiallyMuted);
 
-    const rateSelect = container.querySelector("select") as HTMLSelectElement | null;
-    if (rateSelect) {
-      const optionTexts = Array.from(rateSelect.options).map((opt) => opt.textContent?.trim());
-      expect(optionTexts).toEqual(expect.arrayContaining(["0.5x", "1x", "1.5x", "2x"]));
-      await fireEvent.change(rateSelect, { target: { value: "1.5" } });
-      expect(video.playbackRate).toBe(1.5);
-    } else {
-      const rateBtn = screen.getByRole("button", { name: /rate|speed/i });
-      const seenRates = new Set<string>();
-      for (let i = 0; i < 4; i += 1) {
-        seenRates.add(rateBtn.textContent?.trim() ?? "");
-        await fireEvent.click(rateBtn);
-      }
-      expect(Array.from(seenRates)).toEqual(
-        expect.arrayContaining(["0.5x", "1x", "1.5x", "2x"]),
-      );
-      expect([0.5, 1, 1.5, 2]).toContain(video.playbackRate);
-    }
+    // Frame stepping and playback rate are hidden behind the settings popover by default.
+    expect(screen.queryByRole("button", { name: /\+1\s*frame/i })).toBeNull();
+
+    const settingsBtn = screen.getByRole("button", { name: /video settings/i });
+    await fireEvent.click(settingsBtn);
+
+    const rate15 = screen.getByRole("button", { name: "1.5x" });
+    await fireEvent.click(rate15);
+    expect(video.playbackRate).toBe(1.5);
+    expect(rate15).toHaveAttribute("aria-pressed", "true");
 
     const nextFrameBtn = screen.getByRole("button", { name: /\+1\s*frame|next frame/i });
     const prevFrameBtn = screen.getByRole("button", { name: /-1\s*frame|prev(?:ious)? frame/i });
@@ -451,6 +451,18 @@ describe("VideoPlayer", () => {
 
     await fireEvent.click(prevFrameBtn);
     expect(video.currentTime).toBeCloseTo(beforeStep, 4);
+
+    const loopToggle = screen.getByRole("button", { name: /loop video/i });
+    expect(loopToggle).toHaveAttribute("aria-pressed", "false");
+    await fireEvent.click(loopToggle);
+    expect(video.loop).toBe(true);
+    expect(loopToggle).toHaveAttribute("aria-pressed", "true");
+
+    const downloadLink = screen.getByRole("link", { name: /download clip/i });
+    expect(downloadLink).toHaveAttribute("href", "/clips/sample.mp4");
+    expect(downloadLink).toHaveAttribute("download", "eval-clip.mp4");
+
+    expect(await axe(document.body)).toHaveNoViolations();
   });
 
   it("defaults fps to 24 and clamps -1 frame at 0", async () => {
@@ -463,6 +475,8 @@ describe("VideoPlayer", () => {
     Object.defineProperty(video, "duration", { value: 5, configurable: true });
     await fireEvent(video, new Event("loadedmetadata"));
 
+    await fireEvent.click(screen.getByRole("button", { name: /video settings/i }));
+
     const prevFrameBtn = screen.getByRole("button", { name: /-1\s*frame|prev(?:ious)? frame/i });
     const nextFrameBtn = screen.getByRole("button", { name: /\+1\s*frame|next frame/i });
 
@@ -471,6 +485,79 @@ describe("VideoPlayer", () => {
 
     await fireEvent.click(nextFrameBtn);
     expect(video.currentTime).toBeCloseTo(1 / 24, 4);
+  });
+
+  it("dismisses open settings popover on mouse and touch video taps without toggling playback, resets on drag-off/right-click, and reveals both overlays on root focus-visible", async () => {
+    const flushMacrotask = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+    const { container } = render(() => (
+      <main>
+        <VideoPlayer src="/clips/dismiss.mp4" title="Dismiss Test" durationSec={10} />
+      </main>
+    ));
+
+    const video = container.querySelector("video") as HTMLVideoElement;
+    const settingsBtn = screen.getByRole("button", { name: /video settings/i });
+    const playSpy = vi.spyOn(video, "play").mockResolvedValue(undefined);
+    const pauseSpy = vi.spyOn(video, "pause").mockImplementation(() => {});
+
+    // 1. Mouse dismiss: open popover, wait for Kobalte interact-outside listener, then click video.
+    await fireEvent.click(settingsBtn);
+    expect(screen.getByRole("dialog", { name: "Video settings menu" })).toBeInTheDocument();
+    await flushMacrotask();
+
+    await fireEvent.pointerDown(video, { button: 0, pointerType: "mouse" });
+    await fireEvent.pointerUp(window);
+    await fireEvent.click(video);
+    expect(playSpy).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "Video settings menu" })).not.toBeInTheDocument();
+
+    // 2. Touch dismiss: click arrives in a later macrotask after pointerUp; playback must still NOT toggle.
+    await fireEvent.click(settingsBtn);
+    expect(screen.getByRole("dialog", { name: "Video settings menu" })).toBeInTheDocument();
+    await flushMacrotask();
+
+    await fireEvent.pointerDown(video, { button: 0, pointerType: "touch" });
+    await fireEvent.pointerUp(video, { button: 0, pointerType: "touch" });
+    await flushMacrotask();
+    await fireEvent.click(video);
+    expect(playSpy).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "Video settings menu" })).not.toBeInTheDocument();
+
+    // 3. Drag-off: pointerDown on video with menu open, release off video (no click), then normal click plays.
+    await fireEvent.click(settingsBtn);
+    expect(screen.getByRole("dialog", { name: "Video settings menu" })).toBeInTheDocument();
+    await flushMacrotask();
+
+    await fireEvent.pointerDown(video, { button: 0, pointerType: "mouse" });
+    await fireEvent.pointerUp(document.body, { button: 0, pointerType: "mouse" });
+    await fireEvent.pointerDown(video, { button: 0, pointerType: "mouse" });
+    await fireEvent.pointerUp(video, { button: 0, pointerType: "mouse" });
+    await fireEvent.click(video);
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    // While playing, both top title overlay and bottom controls overlay reveal on root :focus-visible.
+    const overlays = Array.from(
+      container.querySelectorAll(".group-focus-visible\\/player\\:opacity-100"),
+    );
+    expect(overlays.length).toBe(2);
+
+    // 4. Right-click: pointerDown with button 2 (+ contextmenu) does not latch skipNextVideoClick.
+    await fireEvent.click(settingsBtn);
+    expect(screen.getByRole("dialog", { name: "Video settings menu" })).toBeInTheDocument();
+    await flushMacrotask();
+
+    await fireEvent.pointerDown(video, { button: 2, pointerType: "mouse" });
+    await fireEvent.contextMenu(video);
+    if (screen.queryByRole("dialog", { name: "Video settings menu" })) {
+      await fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    }
+    expect(screen.queryByRole("dialog", { name: "Video settings menu" })).not.toBeInTheDocument();
+
+    await fireEvent.pointerDown(video, { button: 0, pointerType: "mouse" });
+    await fireEvent.pointerUp(video, { button: 0, pointerType: "mouse" });
+    await fireEvent.click(video);
+    expect(pauseSpy).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -789,7 +876,8 @@ describe("eval primitives edge cases", () => {
     const v1 = wrongDataPoster.querySelector("video") as HTMLVideoElement;
     expect(v1.getAttribute("poster")).toBeNull();
     expect(screen.getByText("Clip subtitle")).toBeInTheDocument();
-    expect(wrongDataPoster.querySelector('a[download="clip.mp4"]')).not.toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: /video settings/i }));
+    expect(document.body.querySelector('a[download="clip.mp4"]')).not.toBeNull();
 
     vi.spyOn(v1, "play").mockRejectedValue(new Error("blocked"));
     await fireEvent.click(screen.getByRole("button", { name: /play/i }));
@@ -948,16 +1036,16 @@ describe("eval primitives edge cases", () => {
     expect(zeroRect?.getAttribute("class")).toContain("focus-visible:stroke-ring");
   });
 
-  it("syncs VideoPlayer reactive muted prop, pauses playback on stepFrame, uses semantic surface, and guards zero-duration scrubber", async () => {
+  it("syncs VideoPlayer reactive muted prop, pauses playback on stepFrame, uses theater frame border, and guards zero-duration scrubber", async () => {
     const [muted, setMuted] = createSignal(false);
     const { container } = render(() => (
       <VideoPlayer src="/clips/reactive.mp4" title="Reactive Clip" fps={25} muted={muted()} />
     ));
 
-    expect(container.innerHTML).not.toContain("bg-black");
+    expect(container.innerHTML).toContain("border-border");
 
     const video = container.querySelector("video") as HTMLVideoElement;
-    const scrubber = container.querySelector('input[type="range"]') as HTMLInputElement;
+    const scrubber = container.querySelector('input[type="range"][aria-label^="Seek"]') as HTMLInputElement;
     expect(scrubber.disabled).toBe(true);
     expect(scrubber.getAttribute("step")).toBe(String(1 / 25));
     expect(scrubber.getAttribute("aria-valuetext")).toBe("0:00 of 0:00");
@@ -976,12 +1064,13 @@ describe("eval primitives edge cases", () => {
     const playSpy = vi.spyOn(video, "play").mockResolvedValue(undefined);
     const pauseSpy = vi.spyOn(video, "pause").mockImplementation(() => {});
 
-    await fireEvent.click(screen.getByRole("button", { name: /play video/i }));
+    await fireEvent.click(screen.getByRole("button", { name: "Play video" }));
     expect(playSpy).toHaveBeenCalledTimes(1);
 
+    await fireEvent.click(screen.getByRole("button", { name: /video settings/i }));
     await fireEvent.click(screen.getByRole("button", { name: /\+1 frame/i }));
     expect(pauseSpy).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("button", { name: /play video/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Play video" })).toBeInTheDocument();
   });
 
   it("renders screen-reader Added/Removed labels in DiffView unified and split modes", () => {
