@@ -4,9 +4,23 @@ All notable changes to `@pelen/kit` are documented here. Releases are published 
 
 ## Unreleased
 
+## 0.4.0 (2026-12-25)
+
 ### Added
 
-- **Repository Verification Matrix and root-owned demo tests:** Added the repository-only Verification Matrix planner, evidence checker, isolated offline demo runner (`npm run verify:plan`, `npm run verify:demo`, `npm run verify:check`, `npm run matrix:write`), root `tests/integration/` and `tests/e2e/` suites, and maintainer skills. See [ADR-0025](docs/adr/0025-verification-matrix.md).
+- **New UI primitives (`@pelen/kit/ui`) (#378, #334):** Added `Combobox`, `ScrollArea` / `ScrollBar`, `RadioGroup` / `RadioGroupItem` / `RadioInput`, `Slider` / `RangeInput`, `ColorInput`, `FileInput` / `FileDropzone`, and `LanguagePicker` with full theme token alignment, accessibility, docs, and skills coverage.
+- **Repeated providers on the fallback ladder (`@pelen/kit/ai`, `@pelen/kit/chat/server`, `@pelen/kit/rpc`, `@pelen/kit/ui`) (#390):** Allowed repeated provider entries with unique `(provider, model)` steps across the AI router, settings services, tRPC schemas, and `FallbackLadderEditor`. See [ADR-0029](docs/adr/0029-repeated-provider-fallback-ladder.md).
+- **Transparent, tunable custom eval scorers (`@pelen/kit/eval`, `@pelen/kit/eval/server`, `@pelen/kit/rpc`, `@pelen/kit/ui`) (#380):** Added metadata, parameter schemas, and runtime tuning controls for custom deterministic scorers in `EvalScorerStudio`. See [ADR-0028](docs/adr/0028-custom-scorer-transparency.md).
+- **Chat session three-dot actions menu, inline rename, bulk delete, and custom actions (`@pelen/kit/chat`, `@pelen/kit/chat/server`, `@pelen/kit/server`, `@pelen/kit/rpc`, `@pelen/kit/ui`) (#352, #375):** Added full-width chat session cards, hover actions menu, inline rename (`PATCH /sessions/:id`), bulk delete, custom session actions, and configurable date formatting.
+- **Zero-dependency Select control test helpers (`@pelen/kit/testing`) (#376):** Added structural Playwright and DOM helpers (`chooseOption`, `expectSelected`, `listOptions`, `selectedValue`, `chooseSelectValue`) that work across Node, Bun, and Deno with zero external dependencies.
+- **Dynamic provider models & disabled model settings (#258):** Added runtime dynamic model discovery and per-model disable toggles across AI settings endpoints and UI.
+- **Repository Verification Matrix, PR media publishing, and root-owned demo tests (#225, #281):** Added the repository-only Verification Matrix planner, evidence checker, isolated offline demo runner, Tailscale dev access, and PR verification media publishing (`npm run verify:plan`, `npm run verify:demo`, `npm run verify:publish-media`, `npm run verify:check`, `npm run matrix:write`). See [ADR-0025](docs/adr/0025-verification-matrix.md) and [ADR-0027](docs/adr/0027-pr-verification-media.md).
+
+### Changed
+
+- **Core Kobalte primitive hardening & responsive touch targets (`@pelen/kit/ui`) (#377):** Hardened `Select` (reactive option rebuilds without closing, controlled `open`/`onOpenChange`, popper width clamping, `<fieldset disabled>` handling, unknown-value fallback, event-bubbling isolation), `Checkbox` (Playwright/fieldset-compatible input overlay, attribute forwarding, `labelClass`, `align="start"`), `Switch`, `Tabs` (DOM passthrough types, narrow-viewport scroll, initial `aria-controls`), `Dialog` / `Sheet` (focus restoration, `initialFocus`, `hideCloseButton`, `dismissible`), and responsive `touchTarget` sizing across form controls.
+- **Media, AssetGrid, and Markdown ergonomics (`@pelen/kit/ui`) (#354, #379):** Facelifted media components and `Checkbox` (`hideLabel`), added `VideoPlayer` click/Spacebar toggle, fullscreen, `blob:` support, `maxHeight`, `autoplay`, and metadata/DOM passthroughs, added `MediaCard` `onImageError`, keyed `AssetGrid` rows by `item.id` to preserve action state across array rebuilds, and added `Markdown` heading scale, `size`, and `stripThinking`.
+- **Collapsible `SidebarNav`, chat sidebar polish, and layout fixes (`@pelen/kit/ui`) (#325, #335, #344, #353):** Added collapsible `SidebarNav`, stretched `AppShell` desktop sidebar full height, removed collapsed active dot indicator, centered borderless chat empty state, and aligned composer text.
 
 ## 0.3.1 (2026-12-15)
 
