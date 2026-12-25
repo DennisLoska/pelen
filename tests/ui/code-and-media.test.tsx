@@ -418,6 +418,16 @@ describe("ImageViewer", () => {
 
     await fireEvent.click(img);
     expect(isZoomed()).toBe(false);
+
+    // Keyboard zoom shortcuts: '+' (with shiftKey on US keyboards), '-', '=', '0'
+    await fireEvent.keyDown(window, { key: "+", shiftKey: true });
+    expect(isZoomed()).toBe(true);
+    await fireEvent.keyDown(window, { key: "-" });
+    expect(isZoomed()).toBe(false);
+    await fireEvent.keyDown(window, { key: "=" });
+    expect(isZoomed()).toBe(true);
+    await fireEvent.keyDown(window, { key: "0" });
+    expect(isZoomed()).toBe(false);
   });
 
   it("filters unsafe URLs so javascript: images and download links are never rendered", () => {

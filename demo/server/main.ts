@@ -80,21 +80,65 @@ async function readConfinedFile(candidate: string): Promise<{ bytes: Uint8Array;
   return { bytes, contentType };
 }
 
+function parseSingleByteRange(
+  rangeHeader: string,
+  totalLength: number,
+): { start: number; end: number } | "unsatisfiable" | null {
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+  if (!match) return null;
+  const [, rawStart, rawEnd] = match;
+  if (!rawStart && !rawEnd) return null;
+  if (totalLength <= 0) return "unsatisfiable";
+  if (!rawStart) {
+    const suffix = Number.parseInt(rawEnd!, 10);
+    if (!Number.isFinite(suffix) || suffix <= 0) return "unsatisfiable";
+    return { start: Math.max(0, totalLength - suffix), end: totalLength - 1 };
+  }
+  const start = Number.parseInt(rawStart, 10);
+  if (!Number.isFinite(start) || start < 0 || start >= totalLength) return "unsatisfiable";
+  const parsedEnd = rawEnd ? Number.parseInt(rawEnd, 10) : totalLength - 1;
+  if (!Number.isFinite(parsedEnd) || parsedEnd < start) return "unsatisfiable";
+  return { start, end: Math.min(totalLength - 1, parsedEnd) };
+}
+
 function buildStaticResponse(
   file: { bytes: Uint8Array; contentType: string },
   method: string,
   cacheControl: string,
+  rangeHeader?: string | null,
 ): Response {
+  const total = file.bytes.byteLength;
   const headers = new Headers({
     "Content-Type": file.contentType,
-    "Content-Length": String(file.bytes.byteLength),
+    "Accept-Ranges": "bytes",
     "Cache-Control": cacheControl,
     "X-Content-Type-Options": "nosniff",
   });
+
+  if (rangeHeader) {
+    const parsed = parseSingleByteRange(rangeHeader, total);
+    if (parsed === "unsatisfiable") {
+      headers.set("Content-Range", `bytes */${total}`);
+      return new Response(null, { status: 416, headers });
+    }
+    if (parsed !== null) {
+      const slice = file.bytes.subarray(parsed.start, parsed.end + 1);
+      headers.set("Content-Range", `bytes ${parsed.start}-${parsed.end}/${total}`);
+      headers.set("Content-Length", String(slice.byteLength));
+      if (method === "HEAD") {
+        return new Response(null, { status: 206, headers });
+      }
+      const body = new Uint8Array(slice.byteLength);
+      body.set(slice);
+      return new Response(body, { status: 206, headers });
+    }
+  }
+
+  headers.set("Content-Length", String(total));
   if (method === "HEAD") {
     return new Response(null, { status: 200, headers });
   }
-  const body = new Uint8Array(file.bytes.byteLength);
+  const body = new Uint8Array(total);
   body.set(file.bytes);
   return new Response(body, { status: 200, headers });
 }
@@ -122,7 +166,7 @@ async function handleStatic(c: Context): Promise<Response> {
   const direct = await readConfinedFile(candidate);
   if (direct) {
     const cacheControl = candidate.startsWith(assetsPrefix) ? "public, max-age=31536000, immutable" : "no-cache";
-    return buildStaticResponse(direct, c.req.method, cacheControl);
+    return buildStaticResponse(direct, c.req.method, cacheControl, c.req.header("range"));
   }
 
   const indexFile = await readConfinedFile(resolve(distDir, "index.html"));

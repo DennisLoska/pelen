@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
+import { axe } from "vitest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BarChart,
@@ -384,12 +385,14 @@ describe("VideoPlayer", () => {
 
   it("supports play/pause, timeline scrubbing, mute toggle, and settings menu for playback rate (0.5x–2x), ±1 frame stepping, loop, and download", async () => {
     const { container } = render(() => (
-      <VideoPlayer
-        src="/clips/sample.mp4"
-        title="Eval Clip"
-        fps={25}
-        downloadName="eval-clip.mp4"
-      />
+      <main>
+        <VideoPlayer
+          src="/clips/sample.mp4"
+          title="Eval Clip"
+          fps={25}
+          downloadName="eval-clip.mp4"
+        />
+      </main>
     ));
 
     expect(screen.getByText("Eval Clip")).toBeInTheDocument();
@@ -434,9 +437,10 @@ describe("VideoPlayer", () => {
     const settingsBtn = screen.getByRole("button", { name: /video settings/i });
     await fireEvent.click(settingsBtn);
 
-    const rate15 = screen.getByRole("menuitemradio", { name: "1.5x" });
+    const rate15 = screen.getByRole("button", { name: "1.5x" });
     await fireEvent.click(rate15);
     expect(video.playbackRate).toBe(1.5);
+    expect(rate15).toHaveAttribute("aria-pressed", "true");
 
     const nextFrameBtn = screen.getByRole("button", { name: /\+1\s*frame|next frame/i });
     const prevFrameBtn = screen.getByRole("button", { name: /-1\s*frame|prev(?:ious)? frame/i });
@@ -448,14 +452,17 @@ describe("VideoPlayer", () => {
     await fireEvent.click(prevFrameBtn);
     expect(video.currentTime).toBeCloseTo(beforeStep, 4);
 
-    const loopToggle = screen.getByRole("menuitemcheckbox", { name: /loop video/i });
-    expect(loopToggle).toHaveAttribute("aria-checked", "false");
+    const loopToggle = screen.getByRole("button", { name: /loop video/i });
+    expect(loopToggle).toHaveAttribute("aria-pressed", "false");
     await fireEvent.click(loopToggle);
     expect(video.loop).toBe(true);
+    expect(loopToggle).toHaveAttribute("aria-pressed", "true");
 
-    const downloadLink = screen.getByRole("link", { name: /download/i });
+    const downloadLink = screen.getByRole("link", { name: /download clip/i });
     expect(downloadLink).toHaveAttribute("href", "/clips/sample.mp4");
     expect(downloadLink).toHaveAttribute("download", "eval-clip.mp4");
+
+    expect(await axe(document.body)).toHaveNoViolations();
   });
 
   it("defaults fps to 24 and clamps -1 frame at 0", async () => {
@@ -797,7 +804,7 @@ describe("eval primitives edge cases", () => {
     expect(v1.getAttribute("poster")).toBeNull();
     expect(screen.getByText("Clip subtitle")).toBeInTheDocument();
     await fireEvent.click(screen.getByRole("button", { name: /video settings/i }));
-    expect(wrongDataPoster.querySelector('a[download="clip.mp4"]')).not.toBeNull();
+    expect(document.body.querySelector('a[download="clip.mp4"]')).not.toBeNull();
 
     vi.spyOn(v1, "play").mockRejectedValue(new Error("blocked"));
     await fireEvent.click(screen.getByRole("button", { name: /play/i }));

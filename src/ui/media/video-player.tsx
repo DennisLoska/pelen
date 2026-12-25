@@ -1,3 +1,4 @@
+import { Popover as KobaltePopover } from "@kobalte/core/popover";
 import {
   createEffect,
   createMemo,
@@ -207,17 +208,6 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
   });
 
   createEffect(() => {
-    if (!settingsOpen() || typeof document === "undefined") return;
-    const onPointerDown = (event: PointerEvent): void => {
-      if (rootEl && !rootEl.contains(event.target as Node | null)) {
-        setSettingsOpen(false);
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    onCleanup(() => document.removeEventListener("pointerdown", onPointerDown));
-  });
-
-  createEffect(() => {
     if (typeof document === "undefined") return;
     const onFullscreenChange = (): void => {
       setFullscreen(Boolean(rootEl && document.fullscreenElement === rootEl));
@@ -398,7 +388,12 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
             props.class,
           )}
         >
-          <div class="relative flex aspect-video w-full items-center justify-center bg-black">
+          <div
+            class={cn(
+              "relative flex w-full items-center justify-center bg-black",
+              fullscreen() ? "h-full min-h-0 flex-1" : "aspect-video",
+            )}
+          >
             <video
               ref={(el) => {
                 videoEl = el;
@@ -439,7 +434,7 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                   "pointer-events-none absolute inset-x-0 top-0 z-10 bg-gradient-to-b from-black/75 via-black/30 to-transparent px-4 pb-8 pt-3 transition-opacity duration-200",
                   controlsVisible()
                     ? "opacity-100"
-                    : "opacity-0 group-hover/player:opacity-100 group-focus-within/player:opacity-100",
+                    : "opacity-0 group-hover/player:opacity-100 group-has-[:focus-visible]/player:opacity-100",
                 )}
               >
                 <Show when={props.title}>
@@ -462,124 +457,13 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
               </span>
             </Show>
 
-            <Show when={settingsOpen()}>
-              <div
-                role="menu"
-                aria-label="Video settings menu"
-                onClick={(e) => e.stopPropagation()}
-                class="absolute bottom-14 right-3 z-30 w-60 rounded-xl border border-white/15 bg-neutral-950/92 p-2.5 text-xs text-white shadow-2xl backdrop-blur-md animate-[pelen-pop-in_150ms_var(--ease-out-expo)]"
-              >
-                <div class="flex flex-col gap-2.5">
-                  <div class="flex flex-col gap-1.5">
-                    <div class="flex items-center justify-between px-1 text-[11px] font-medium text-white/65">
-                      <span>Playback speed</span>
-                      <span class="font-mono tabular-nums text-white/90">{`${playbackRate()}x`}</span>
-                    </div>
-                    <div class="grid grid-cols-5 gap-1">
-                      <For each={PLAYBACK_RATES}>
-                        {(rate) => (
-                          <button
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={playbackRate() === rate}
-                            onClick={() => setRate(rate)}
-                            class={cn(
-                              "inline-flex h-7 cursor-pointer items-center justify-center rounded-md font-mono text-[11px] tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
-                              playbackRate() === rate
-                                ? "bg-primary font-semibold text-primary-foreground"
-                                : "bg-white/8 text-white/85 hover:bg-white/15",
-                            )}
-                          >
-                            {`${rate}x`}
-                          </button>
-                        )}
-                      </For>
-                    </div>
-                  </div>
-
-                  <div class="h-px bg-white/10" />
-
-                  <div class="flex flex-col gap-1.5">
-                    <div class="flex items-center justify-between px-1 text-[11px] font-medium text-white/65">
-                      <span>Frame step</span>
-                      <span class="font-mono tabular-nums text-white/55">{`${effectiveFps()} fps`}</span>
-                    </div>
-                    <div class="grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        aria-label="-1 frame"
-                        title={`Previous frame (-1/${effectiveFps()}s)`}
-                        onClick={() => stepFrame(-1)}
-                        class="inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-md bg-white/8 px-2 font-mono text-[11px] text-white/90 transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                      >
-                        <IconChevronLeft size={12} />
-                        <span>-1 frame</span>
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="+1 frame"
-                        title={`Next frame (+1/${effectiveFps()}s)`}
-                        onClick={() => stepFrame(1)}
-                        class="inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-md bg-white/8 px-2 font-mono text-[11px] text-white/90 transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                      >
-                        <span>+1 frame</span>
-                        <IconChevronRight size={12} />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div class="h-px bg-white/10" />
-
-                  <button
-                    type="button"
-                    role="menuitemcheckbox"
-                    aria-checked={looping()}
-                    onClick={() => {
-                      const next = !looping();
-                      setLooping(next);
-                      if (videoEl) videoEl.loop = next;
-                    }}
-                    class="flex h-7 w-full cursor-pointer items-center justify-between rounded-md px-1.5 text-left text-xs text-white/90 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                  >
-                    <span>Loop video</span>
-                    <span
-                      class={cn(
-                        "inline-flex size-4 items-center justify-center rounded border transition-colors",
-                        looping()
-                          ? "border-primary bg-primary text-primary-foreground"
-                          : "border-white/30 bg-transparent",
-                      )}
-                    >
-                      <Show when={looping()}>
-                        <IconCheck size={10} class="stroke-[2.75]" />
-                      </Show>
-                    </span>
-                  </button>
-
-                  <Show when={props.downloadName}>
-                    {(fileName) => (
-                      <a
-                        href={validSrc()}
-                        download={fileName()}
-                        aria-label={`Download ${props.title ?? fileName()}`}
-                        class="flex h-7 w-full items-center justify-between rounded-md px-1.5 text-xs text-white/90 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                      >
-                        <span>Download clip</span>
-                        <IconDownload size={13} class="text-white/75" />
-                      </a>
-                    )}
-                  </Show>
-                </div>
-              </div>
-            </Show>
-
             <div
               onClick={(e) => e.stopPropagation()}
               class={cn(
                 "absolute inset-x-0 bottom-0 z-20 flex flex-col gap-1.5 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-3.5 pb-2.5 pt-10 transition-opacity duration-200",
                 controlsVisible()
                   ? "opacity-100"
-                  : "opacity-0 group-hover/player:opacity-100 group-focus-within/player:opacity-100",
+                  : "opacity-0 group-hover/player:opacity-100 group-has-[:focus-visible]/player:opacity-100",
               )}
             >
               <div
@@ -592,7 +476,7 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                 }}
                 onPointerLeave={() => setHoverRatio(null)}
               >
-                <div class="relative h-1 w-full overflow-hidden rounded-full bg-white/25 transition-all duration-150 group-hover/scrub:h-1.5">
+                <div class="relative h-1 w-full overflow-hidden rounded-full bg-white/25 transition-all duration-150 group-hover/scrub:h-1.5 group-focus-within/scrub:ring-2 group-focus-within/scrub:ring-primary group-focus-within/scrub:ring-offset-1 group-focus-within/scrub:ring-offset-black">
                   <Show when={hoverRatio() !== null}>
                     <div
                       class="pointer-events-none absolute inset-y-0 left-0 rounded-full bg-white/30"
@@ -672,19 +556,131 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                 </div>
 
                 <div class="flex items-center gap-1">
-                  <button
-                    type="button"
-                    aria-label="Video settings"
-                    aria-haspopup="menu"
-                    aria-expanded={settingsOpen()}
-                    onClick={() => setSettingsOpen((open) => !open)}
-                    class={cn(
-                      "inline-flex size-8 cursor-pointer items-center justify-center rounded-full text-white transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
-                      settingsOpen() && "bg-white/20 text-primary-foreground",
-                    )}
+                  <KobaltePopover
+                    open={settingsOpen()}
+                    onOpenChange={setSettingsOpen}
+                    placement="top-end"
+                    gutter={10}
+                    modal={false}
                   >
-                    <IconSliders size={15} />
-                  </button>
+                    <KobaltePopover.Trigger
+                      type="button"
+                      aria-label="Video settings"
+                      class={cn(
+                        "inline-flex size-8 cursor-pointer items-center justify-center rounded-full text-white transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                        settingsOpen() && "bg-primary text-primary-foreground hover:bg-primary/90",
+                      )}
+                    >
+                      <IconSliders size={15} />
+                    </KobaltePopover.Trigger>
+                    <KobaltePopover.Portal mount={fullscreen() && rootEl ? rootEl : undefined}>
+                      <KobaltePopover.Content
+                        aria-label="Video settings menu"
+                        onClick={(e: MouseEvent) => e.stopPropagation()}
+                        class="z-50 max-h-[70dvh] w-60 overflow-y-auto rounded-xl border border-white/15 bg-neutral-950/92 p-2.5 text-xs text-white shadow-2xl backdrop-blur-md outline-none [transform-origin:var(--kb-popper-content-transform-origin)] data-[expanded]:animate-[pelen-pop-in_150ms_var(--ease-out-expo)] data-[closed]:animate-[pelen-pop-out_120ms_ease-in_forwards]"
+                      >
+                        <div class="flex flex-col gap-2.5">
+                          <div class="flex flex-col gap-1.5">
+                            <div class="flex items-center justify-between px-1 text-[11px] font-medium text-white/65">
+                              <span>Playback speed</span>
+                              <span class="font-mono tabular-nums text-white/90">{`${playbackRate()}x`}</span>
+                            </div>
+                            <div class="grid grid-cols-5 gap-1">
+                              <For each={PLAYBACK_RATES}>
+                                {(rate) => (
+                                  <button
+                                    type="button"
+                                    aria-pressed={playbackRate() === rate}
+                                    onClick={() => setRate(rate)}
+                                    class={cn(
+                                      "inline-flex h-7 cursor-pointer items-center justify-center rounded-md font-mono text-[11px] tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                                      playbackRate() === rate
+                                        ? "bg-primary font-semibold text-primary-foreground"
+                                        : "bg-white/8 text-white/85 hover:bg-white/15",
+                                    )}
+                                  >
+                                    {`${rate}x`}
+                                  </button>
+                                )}
+                              </For>
+                            </div>
+                          </div>
+
+                          <div class="h-px bg-white/10" />
+
+                          <div class="flex flex-col gap-1.5">
+                            <div class="flex items-center justify-between px-1 text-[11px] font-medium text-white/65">
+                              <span>Frame step</span>
+                              <span class="font-mono tabular-nums text-white/55">{`${effectiveFps()} fps`}</span>
+                            </div>
+                            <div class="grid grid-cols-2 gap-1.5">
+                              <button
+                                type="button"
+                                aria-label="-1 frame"
+                                title={`Previous frame (-1/${effectiveFps()}s)`}
+                                onClick={() => stepFrame(-1)}
+                                class="inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-md bg-white/8 px-2 font-mono text-[11px] text-white/90 transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                              >
+                                <IconChevronLeft size={12} />
+                                <span>-1 frame</span>
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="+1 frame"
+                                title={`Next frame (+1/${effectiveFps()}s)`}
+                                onClick={() => stepFrame(1)}
+                                class="inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-md bg-white/8 px-2 font-mono text-[11px] text-white/90 transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                              >
+                                <span>+1 frame</span>
+                                <IconChevronRight size={12} />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div class="h-px bg-white/10" />
+
+                          <button
+                            type="button"
+                            aria-pressed={looping()}
+                            onClick={() => {
+                              const next = !looping();
+                              setLooping(next);
+                              if (videoEl) videoEl.loop = next;
+                            }}
+                            class="flex h-7 w-full cursor-pointer items-center justify-between rounded-md px-1.5 text-left text-xs text-white/90 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                          >
+                            <span>Loop video</span>
+                            <span
+                              class={cn(
+                                "inline-flex size-4 items-center justify-center rounded border transition-colors",
+                                looping()
+                                  ? "border-primary bg-primary text-primary-foreground"
+                                  : "border-white/30 bg-transparent",
+                              )}
+                            >
+                              <Show when={looping()}>
+                                <IconCheck size={10} class="stroke-[2.75]" />
+                              </Show>
+                            </span>
+                          </button>
+
+                          <Show when={props.downloadName}>
+                            {(fileName) => (
+                              <a
+                                href={validSrc()}
+                                download={fileName()}
+                                aria-label={`Download clip: ${props.title ?? fileName()}`}
+                                class="flex h-7 w-full items-center justify-between rounded-md px-1.5 text-xs text-white/90 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                              >
+                                <span>Download clip</span>
+                                <IconDownload size={13} class="text-white/75" />
+                              </a>
+                            )}
+                          </Show>
+                        </div>
+                      </KobaltePopover.Content>
+                    </KobaltePopover.Portal>
+                  </KobaltePopover>
 
                   <button
                     type="button"

@@ -257,7 +257,12 @@ export function MediaCard(props: MediaCardProps): JSX.Element {
                 aria-hidden="true"
                 class="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20 transition-colors duration-200 group-hover:bg-black/30"
               >
-                <span class="inline-flex size-11 items-center justify-center rounded-full bg-black/60 text-white ring-1 ring-white/25 backdrop-blur-md shadow-lg transition-transform duration-200 group-hover:scale-105 group-hover:bg-primary group-hover:text-primary-foreground">
+                <span
+                  class={cn(
+                    "inline-flex size-11 items-center justify-center rounded-full bg-black/60 text-white ring-1 ring-white/25 backdrop-blur-md shadow-lg transition-transform duration-200",
+                    props.onOpen && "group-hover:scale-105 group-hover:bg-primary group-hover:text-primary-foreground",
+                  )}
+                >
                   <IconPlay size={18} class="translate-x-0.5 fill-current" />
                 </span>
               </span>

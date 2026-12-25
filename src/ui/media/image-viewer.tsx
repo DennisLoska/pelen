@@ -196,21 +196,20 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
         event.defaultPrevented ||
         event.altKey ||
         event.ctrlKey ||
-        event.metaKey ||
-        event.shiftKey
+        event.metaKey
       ) {
         return;
       }
-      if (event.key === "ArrowRight" && safeImages().length > 1) {
+      if (!event.shiftKey && event.key === "ArrowRight" && safeImages().length > 1) {
         event.preventDefault();
         goNext();
-      } else if (event.key === "ArrowLeft" && safeImages().length > 1) {
+      } else if (!event.shiftKey && event.key === "ArrowLeft" && safeImages().length > 1) {
         event.preventDefault();
         goPrev();
       } else if ((event.key === "+" || event.key === "=") && current()) {
         event.preventDefault();
         setZoomed(true);
-      } else if ((event.key === "-" || event.key === "0") && current()) {
+      } else if (!event.shiftKey && (event.key === "-" || event.key === "0") && current()) {
         event.preventDefault();
         setZoomed(false);
       }
@@ -294,14 +293,7 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
           </div>
 
           <div class="relative flex min-h-0 flex-1 bg-neutral-950/95">
-            <div
-              class={cn(
-                "min-h-0 flex-1 overflow-auto p-4 sm:p-6",
-                zoomed()
-                  ? "grid place-items-center"
-                  : "flex items-center justify-center",
-              )}
-            >
+            <div class="flex min-h-0 flex-1 overflow-auto p-4 sm:p-6">
               <Show
                 when={current()}
                 fallback={
@@ -332,7 +324,7 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
                       onError={() => setLoadError(true)}
                       style={zoomed() ? { width: "200%", height: "auto" } : undefined}
                       class={cn(
-                        "rounded-lg object-contain shadow-2xl select-none",
+                        "m-auto rounded-lg object-contain shadow-2xl select-none",
                         zoomed()
                           ? "max-h-none max-w-none shrink-0 cursor-zoom-out"
                           : "max-h-full max-w-full cursor-zoom-in",
@@ -368,30 +360,33 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
           </div>
 
           <Show when={safeImages().length > 1}>
-            <div class="flex items-center justify-center gap-2 overflow-x-auto border-t border-border/70 bg-card/95 px-4 py-2">
-              <For each={safeImages()}>
-                {(entry, idx) => (
-                  <button
-                    type="button"
-                    aria-label={`View ${resolveImageLabel(entry.item, `image ${idx() + 1}`)}`}
-                    aria-current={activeIndex() === idx() ? "true" : undefined}
-                    onClick={() => updateIndex(idx())}
-                    class={cn(
-                      "relative h-11 w-16 shrink-0 cursor-pointer overflow-hidden rounded-md border transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                      activeIndex() === idx()
-                        ? "border-primary ring-2 ring-primary/40 opacity-100"
-                        : "border-border/70 opacity-60 hover:opacity-100",
-                    )}
-                  >
-                    <img
-                      src={entry.safeUrl}
-                      alt=""
-                      aria-hidden="true"
-                      class="h-full w-full object-cover"
-                    />
-                  </button>
-                )}
-              </For>
+            <div class="overflow-x-auto border-t border-border/70 bg-card/95 px-4 py-2">
+              <div class="mx-auto flex w-max items-center gap-2">
+                <For each={safeImages()}>
+                  {(entry, idx) => (
+                    <button
+                      type="button"
+                      aria-label={`View ${resolveImageLabel(entry.item, `image ${idx() + 1}`)}`}
+                      aria-current={activeIndex() === idx() ? "true" : undefined}
+                      onClick={() => updateIndex(idx())}
+                      class={cn(
+                        "relative h-11 w-16 shrink-0 cursor-pointer overflow-hidden rounded-md border transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        activeIndex() === idx()
+                          ? "border-primary ring-2 ring-primary/40 opacity-100"
+                          : "border-border/70 opacity-60 hover:opacity-100",
+                      )}
+                    >
+                      <img
+                        src={entry.safeUrl}
+                        alt=""
+                        loading="lazy"
+                        aria-hidden="true"
+                        class="h-full w-full object-cover"
+                      />
+                    </button>
+                  )}
+                </For>
+              </div>
             </div>
           </Show>
 

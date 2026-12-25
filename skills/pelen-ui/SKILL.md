@@ -30,7 +30,7 @@ Import Tailwind v4 bridges in your app CSS:
 ### Core UI Primitives & 68 Icons
 
 - Actions & status: `Button`, `IconButton` (requires `label`), `Badge`, `Alert`, `EmptyState`, `Skeleton`, `Spinner`, `Separator`, `Kbd`, `ProgressBar` (single-value or stacked segments), `Toast` (`Toaster` + `toast`).
-- Forms: `Input`, `Textarea`, `Label`, `Field`, `Select`, `LanguagePicker` (`DEFAULT_LANGUAGES`), `Switch`, `Checkbox`.
+- Forms: `Input`, `Textarea`, `Label`, `Field`, `Select`, `LanguagePicker` (`DEFAULT_LANGUAGES`), `Switch`, `Checkbox` (`hideLabel`).
 - Surfaces & overlays: `Card` (`CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter`), `Tabs` (`TabsList`, `TabsTrigger`, `TabsContent`), `Collapsible` (`CollapsibleTrigger`, `CollapsibleContent`), `Table` (`TableHeader`, `TableBody`, `TableRow`, `TableHead`, `TableCell`, `TableCaption`), `Dialog`, `Sheet`, `Popover`, `DropdownMenu`, `Tooltip`.
 - Icons (68 geometric SolidJS icons): `IconCpu`, `IconSparkles`, `IconMic`, etc., `ICON_CATALOG`, and `createIcon`.
 
@@ -38,7 +38,7 @@ Import Tailwind v4 bridges in your app CSS:
 
 - Shell & theme: `AppShell`, `SidebarNav` (collapsible sections and nested `children` submenus), `MobileTopbar`, `PageHeader`, `ThemeSwitcher`, `createTheme`, `cn`.
 - Chat & voice: `createPelenChat` (`uploads: true | ChatUploadOptions` -> `chat.uploads`), `ChatLauncher`, `ChatSidebar`, `ChatPanel` (auto-binds `chat.uploads`), `ChatComposer` (`onRetryAttachment`), `ChatActivityIndicator`, `createVoiceRecorder`, `ChatThread`, `ChatMessage`, `ChatSessionList`, `AttachmentStrip` (`onRetry`, `progress`, `error`, `retryable`), `ToolCallPill`, `Markdown` (`safeHref`). Pass `showUsage` on `ChatSidebar`, `ChatPanel`, `ChatThread`, or `ChatMessage` (default `false`) for opt-in `CostBadge` pills and a session usage summary.
-- Code & media: `CodeBlock` (`tokenizeCode` + `--syn-*`), `AudioPlayer` (`onError`), `VideoPlayer` (`safeArtifactUrl`, ±1 frame stepping, `onError`), `ImageViewer`, `MediaCard`, `AssetGrid`.
+- Code & media: `CodeBlock` (`tokenizeCode` + `--syn-*`), `AudioPlayer` (`onError`), `VideoPlayer` (`safeArtifactUrl`, floating controls, portaled settings popover with playback speed / ±1 frame stepping / loop / download, `onError`), `ImageViewer` (1x/2x zoom, filmstrip thumbnails, error fallback), `MediaCard` (`MediaCardSection`, `footer`, dropdown-safe slots), `AssetGrid` (`renderActions`, `renderSections`, `renderBody`, `renderFooter`).
 - Data & comparison: `DataTable`, `SequenceCard`, `MetricCard`, `BarChart`, `DiffView`, `CompareBar`.
 - Telemetry (`@pelen/kit/system`): `createSystemTelemetry`, `SystemStatusStrip`, `HardwareCard`, `Sparkline`, `CpuCard`, `GpuCard`, `RamCard`, `DiskCard`.
 - AI Settings & Usage Cost: `AiSettingsPanel` (`endpoint`, `client`, or controlled `snapshot` + `ladderClient`/`onLadderSaved` + `modelsClient`/`onModelsSaved`), `FallbackLadderEditor`, `ModelPicker`, `ModelManager`, `ProviderStatusList`, `createAiSettings` (`ladder`, `models`, `applySnapshot`), `UsageCostPanel` (`24h`/`7d`/`30d`/`all` ranges, KPIs, Budget Policy bars, provider/model/scope breakdowns), `CostBadge` (estimated USD + compact tokens, `costIncomplete` disclosure), `createUsageCost`, `formatCostUsd`, `formatTokenCount`. Target precedence for `UsageCostPanel`/`createUsageCost`: `controller` > `client` > `endpoint` > `apiBase` > `PelenApiProvider` > `"/api/ai/usage"`.

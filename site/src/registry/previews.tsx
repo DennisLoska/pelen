@@ -145,6 +145,7 @@ import {
   type Component,
 } from "solid-js";
 import { PreviewPortalTheme, scopeNextToastTheme, usePreviewTheme } from "../docs/theme-strip.js";
+import { assetUrl } from "../lib/site.js";
 import {
   createDemoChat,
   createDemoEvalClient,
@@ -856,7 +857,7 @@ function AudioPlayerPreview() {
   return (
     <AudioPlayer
       class="w-full max-w-lg"
-      src="/media/demo-audio.mp3"
+      src={assetUrl("media/demo-audio.mp3")}
       title="Anchor of the Soul"
       subtitle="Instrumental · 112 kbps stereo"
       durationSec={12}
@@ -928,17 +929,19 @@ function MediaCardPreview() {
               <IconMoreVertical size={15} />
             </DropdownMenuTrigger>
             <DropdownMenuContent>
-              <DropdownMenuLabel>Asset</DropdownMenuLabel>
-              <DropdownMenuItem onSelect={() => showToast({ title: "Copied link" })}>
-                Copy URL
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setStatus("Approved")}>
-                Mark approved
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => setStatus("Needs review")}>
-                Flag for review
-              </DropdownMenuItem>
+              <PreviewPortalTheme>
+                <DropdownMenuLabel>Asset</DropdownMenuLabel>
+                <DropdownMenuItem onSelect={() => showToast({ title: "Copied link" })}>
+                  Copy URL
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setStatus("Approved")}>
+                  Mark approved
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => setStatus("Needs review")}>
+                  Flag for review
+                </DropdownMenuItem>
+              </PreviewPortalTheme>
             </DropdownMenuContent>
           </DropdownMenu>
         }
@@ -979,13 +982,15 @@ function AssetGridPreview() {
             <IconMoreVertical size={15} />
           </DropdownMenuTrigger>
           <DropdownMenuContent>
-            <DropdownMenuLabel>{item.kind.toUpperCase()}</DropdownMenuLabel>
-            <DropdownMenuItem onSelect={() => showToast({ title: item.title, description: "Copied asset URL" })}>
-              Copy URL
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => toggle(item.id)}>
-              {selected().has(item.id) ? "Deselect" : "Select"}
-            </DropdownMenuItem>
+            <PreviewPortalTheme>
+              <DropdownMenuLabel>{item.kind.toUpperCase()}</DropdownMenuLabel>
+              <DropdownMenuItem onSelect={() => showToast({ title: item.title, description: "Copied asset URL" })}>
+                Copy URL
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => toggle(item.id)}>
+                {selected().has(item.id) ? "Deselect" : "Select"}
+              </DropdownMenuItem>
+            </PreviewPortalTheme>
           </DropdownMenuContent>
         </DropdownMenu>
       )}
@@ -1151,8 +1156,8 @@ function VideoPlayerPreview() {
     <div class="flex w-full max-w-xl flex-col gap-3">
       <VideoPlayer
         class="w-full"
-        src="/media/demo-clip.mp4"
-        poster="/media/demo-poster.webp"
+        src={assetUrl("media/demo-clip.mp4")}
+        poster={assetUrl("media/demo-poster.webp")}
         fps={24}
         durationSec={5}
         downloadName="autumn-forest.mp4"
@@ -1160,7 +1165,7 @@ function VideoPlayerPreview() {
       />
       <AudioPlayer
         class="w-full"
-        src="/media/demo-audio.mp3"
+        src={assetUrl("media/demo-audio.mp3")}
         title="Anchor of the Soul"
         subtitle="Paired soundtrack · 112 kbps"
         durationSec={12}

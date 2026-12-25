@@ -20,7 +20,7 @@ test("briefs on the workspace and opens a focus task", async ({ page, open, chec
   const poppyImg = gallery.getByRole("img", { name: "Poppy Meadow · Watercolor Path" });
   await expect.poll(() => poppyImg.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   await gallery.getByRole("button", { name: "Video settings" }).click();
-  await expect(gallery.getByRole("menu", { name: "Video settings menu" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Video settings menu" })).toBeVisible();
   await gallery.getByRole("button", { name: "Video settings" }).click();
   await gallery.getByRole("button", { name: "Open Poppy Meadow · Watercolor Path" }).click();
   const lightbox = page.getByRole("dialog", { name: "Poppy Meadow · Watercolor Path" });

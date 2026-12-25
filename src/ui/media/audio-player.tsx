@@ -48,7 +48,7 @@ export interface AudioPlayerProps {
 }
 
 /**
- * Accessible waveform audio player styled as a visual sibling to {@link VideoPlayer}, with play/pause, hover-preview scrubbing, rate cycling, volume/mute, and download controls.
+ * Accessible waveform audio player styled as a visual sibling to {@link VideoPlayer}, with play/pause, hover-preview scrubbing, rate cycling, mute, and download controls.
  *
  * @example
  * ```tsx
@@ -296,7 +296,7 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
       <Show when={progressRatio() > 0}>
         <span
           aria-hidden="true"
-          class="pointer-events-none absolute inset-y-1 w-0.5 rounded-full bg-primary shadow-xs"
+          class="pointer-events-none absolute inset-y-1 w-0.5 -translate-x-1/2 rounded-full bg-primary shadow-xs"
           style={{ left: `${progressRatio() * 100}%` }}
         />
       </Show>
