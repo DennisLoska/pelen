@@ -121,6 +121,42 @@ export function createDialogContentBehavior(
   };
 }
 
+function hasNonEmptyAttribute(element: Element, attribute: string): boolean {
+  const value = element.getAttribute(attribute);
+  return value !== null && value.trim().length > 0;
+}
+
+function hasAccessibleNode(node: unknown): boolean {
+  if (node === null || node === undefined || typeof node === "boolean") return false;
+  if (typeof node === "string") return node.trim().length > 0;
+  if (typeof node === "number") return true;
+  if (Array.isArray(node)) return node.some(hasAccessibleNode);
+  if (typeof Node === "undefined" || !(node instanceof Node)) return false;
+  if (node.nodeType === Node.TEXT_NODE) {
+    return (node.textContent ?? "").trim().length > 0;
+  }
+  if (node.nodeType === Node.DOCUMENT_FRAGMENT_NODE) {
+    return Array.from(node.childNodes).some(hasAccessibleNode);
+  }
+  if (typeof Element !== "undefined" && node instanceof Element) {
+    if (node.getAttribute("aria-hidden") === "true") return false;
+    if (
+      hasNonEmptyAttribute(node, "aria-label") ||
+      hasNonEmptyAttribute(node, "aria-labelledby") ||
+      hasNonEmptyAttribute(node, "title") ||
+      hasNonEmptyAttribute(node, "alt")
+    ) {
+      return true;
+    }
+    return Array.from(node.childNodes).some(hasAccessibleNode);
+  }
+  return false;
+}
+
+function hasAccessibleContent(nodes: readonly unknown[]): boolean {
+  return nodes.some(hasAccessibleNode);
+}
+
 /** Native button that closes the enclosing Kobalte dialog and preserves accessible naming from children. */
 export function DialogCloseButtonBase(
   props: JSX.ButtonHTMLAttributes<HTMLButtonElement>,
@@ -128,12 +164,11 @@ export function DialogCloseButtonBase(
   const context = useDialogContext();
   const [local, rest] = splitProps(props, ["aria-label", "children", "class", "onClick", "type"]);
   const resolved = children(() => local.children);
-  const hasContent = () =>
-    resolved.toArray().some((node) => {
-      if (node === null || node === undefined || typeof node === "boolean") return false;
-      if (typeof node === "string") return node.trim().length > 0;
-      return true;
-    });
+  const hasLabelledBy = () =>
+    typeof rest["aria-labelledby"] === "string" && rest["aria-labelledby"].trim().length > 0;
+  const fallbackAriaLabel = () =>
+    local["aria-label"] ??
+    (hasLabelledBy() || hasAccessibleContent(resolved.toArray()) ? undefined : "Close");
   const handleClick: JSX.EventHandler<HTMLButtonElement, MouseEvent> = (event) => {
     const handler = local.onClick;
     if (typeof handler === "function") {
@@ -146,7 +181,7 @@ export function DialogCloseButtonBase(
   return (
     <button
       type={local.type ?? "button"}
-      aria-label={local["aria-label"] ?? (hasContent() ? undefined : "Close")}
+      aria-label={fallbackAriaLabel()}
       class={cn(local.class) || undefined}
       onClick={handleClick}
       {...rest}

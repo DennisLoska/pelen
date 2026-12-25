@@ -259,6 +259,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                 <IconButton
                   label="Attach files"
                   variant="ghost"
+                  touchTarget="compact"
                   class="h-9 w-9 shrink-0 rounded-full"
                   disabled={props.disabled}
                   onClick={() => fileInputEl?.click()}

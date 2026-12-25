@@ -6,6 +6,7 @@ import { axe } from "vitest-axe";
 import {
   Button,
   buttonVariants,
+  ChatComposer,
   Checkbox,
   Dialog,
   DialogClose,
@@ -13,6 +14,7 @@ import {
   DialogDescription,
   DialogTitle,
   IconButton,
+  IconX,
   Input,
   LanguagePicker,
   Select,
@@ -421,6 +423,54 @@ describe.each([
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("falls back to Close for icon-only close parts and preserves explicit or visible names", async () => {
+    render(() => (
+      <Root defaultOpen>
+        <Content hideCloseButton>
+          <Title>Icon close</Title>
+          <span id="custom-close-label">Labelled close</span>
+          <Close>
+            <IconX />
+          </Close>
+          <Close aria-label="Dismiss panel">
+            <IconX />
+          </Close>
+          <Close aria-labelledby="custom-close-label">
+            <IconX />
+          </Close>
+          <Close>
+            <IconX />
+            <span>Done</span>
+          </Close>
+          <Close>
+            <IconX />
+            <span class="sr-only">Exit</span>
+          </Close>
+          <Close>
+            <img src="close.png" alt="Shut" />
+          </Close>
+        </Content>
+      </Root>
+    ));
+    const fallback = await screen.findByRole("button", { name: "Close" });
+    expect(fallback).toHaveAttribute("aria-label", "Close");
+
+    const custom = screen.getByRole("button", { name: "Dismiss panel" });
+    expect(custom).toHaveAttribute("aria-label", "Dismiss panel");
+
+    const labelledBy = screen.getByRole("button", { name: "Labelled close" });
+    expect(labelledBy).not.toHaveAttribute("aria-label");
+
+    const withText = screen.getByRole("button", { name: "Done" });
+    expect(withText).not.toHaveAttribute("aria-label");
+
+    const srOnly = screen.getByRole("button", { name: "Exit" });
+    expect(srOnly).not.toHaveAttribute("aria-label");
+
+    const withImg = screen.getByRole("button", { name: "Shut" });
+    expect(withImg).not.toHaveAttribute("aria-label");
+  });
+
   it("forwards DOM attributes and the title element", async () => {
     render(() => (
       <Root defaultOpen>
@@ -670,5 +720,12 @@ describe("touch target call sites", () => {
       el.classList.contains("max-md:min-h-11"),
     );
     expect(withMobileMin).toHaveLength(0);
+  });
+
+  it("keeps the ChatComposer attach button compact in the composer row", () => {
+    render(() => <ChatComposer onSend={() => {}} onAttach={() => {}} />);
+    const attach = screen.getByRole("button", { name: "Attach files" });
+    expect(attach).not.toHaveClass("max-md:min-h-11");
+    expect(attach).not.toHaveClass("max-md:min-w-11");
   });
 });
