@@ -936,6 +936,37 @@ describe("EvalArtifactPreview", () => {
     expect(container.textContent).toMatch(/1280\s*[×x]\s*720/);
   });
 
+  it("blocks blob: video URLs with an unavailable status fallback", () => {
+    const blobVideo: EvalVideoArtifact = {
+      kind: "video",
+      label: "Blob Clip",
+      url: "blob:https://example.com/1234",
+    };
+
+    const { container } = render(() => <EvalArtifactPreview artifact={blobVideo} />);
+
+    expect(container.querySelector("video")).toBeNull();
+    const status = container.querySelector('[role="status"]');
+    expect(status).not.toBeNull();
+    expect(status?.textContent).toMatch(/video unavailable|invalid|unsafe/i);
+  });
+
+  it("strips blob: posterUrl values while still rendering a valid video artifact", () => {
+    const videoWithBlobPoster: EvalVideoArtifact = {
+      kind: "video",
+      label: "Sample Clip",
+      url: "/clips/sample.mp4",
+      posterUrl: "blob:https://example.com/poster",
+    };
+
+    const { container } = render(() => <EvalArtifactPreview artifact={videoWithBlobPoster} />);
+
+    const videoEl = container.querySelector("video");
+    expect(videoEl).not.toBeNull();
+    expect(videoEl?.getAttribute("src")).toBe("/clips/sample.mp4");
+    expect(videoEl?.hasAttribute("poster")).toBe(false);
+  });
+
   it("renders transition artifacts with side-by-side fromFrame/toFrame, metadata chips, and optional clip player", () => {
     const transition: EvalTransitionArtifact = {
       kind: "transition",
