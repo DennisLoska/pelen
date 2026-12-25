@@ -3,7 +3,18 @@ import { userEvent } from "@testing-library/user-event";
 import type { JSX } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { axe } from "vitest-axe";
-import { Button, buttonVariants, Checkbox, IconButton, Input, Switch } from "../../src/ui/index.js";
+import {
+  Button,
+  buttonVariants,
+  Checkbox,
+  IconButton,
+  Input,
+  Switch,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "../../src/ui/index.js";
 
 describe("touch targets: Input, Button, IconButton", () => {
   it("adds a 44px mobile minimum by default and keeps desktop sizes", () => {
@@ -180,5 +191,81 @@ describe("Checkbox alignment", () => {
     const input = screen.getByRole("checkbox");
     expect(input.parentElement).toHaveClass("items-start", "max-md:py-3");
     expect(input.nextElementSibling).toHaveClass("mt-0.5");
+  });
+});
+
+describe("Tabs hardening", () => {
+  it("links the active tab and its panel on initial mount and after a switch", async () => {
+    const user = userEvent.setup();
+    render(() => (
+      <Tabs id="docs" defaultValue="get started">
+        <TabsList>
+          <TabsTrigger value="get started">Get started</TabsTrigger>
+          <TabsTrigger value="api">API</TabsTrigger>
+        </TabsList>
+        <TabsContent value="get started">Intro</TabsContent>
+        <TabsContent value="api">Reference</TabsContent>
+      </Tabs>
+    ));
+    const start = screen.getByRole("tab", { name: "Get started" });
+    const api = screen.getByRole("tab", { name: "API" });
+    const panel = screen.getByRole("tabpanel");
+    expect(panel.id).toBe("docs-content-get%20started");
+    expect(start).toHaveAttribute("aria-controls", panel.id);
+    expect(panel).toHaveAttribute("aria-labelledby", start.id);
+    expect(api).not.toHaveAttribute("aria-controls");
+
+    await user.click(api);
+    expect(api).toHaveAttribute("aria-controls", screen.getByRole("tabpanel").id);
+  });
+
+  it("omits aria-controls without a matching panel", () => {
+    render(() => (
+      <Tabs defaultValue="all">
+        <TabsList>
+          <TabsTrigger value="all">All</TabsTrigger>
+        </TabsList>
+      </Tabs>
+    ));
+    expect(screen.getByRole("tab", { name: "All" })).not.toHaveAttribute("aria-controls");
+  });
+
+  it("uses explicit ids and forwards DOM attributes on every part", () => {
+    render(() => (
+      <Tabs defaultValue="a" data-testid="root" title="Sections">
+        <TabsList data-testid="list" aria-label="Sections">
+          <TabsTrigger value="a" id="tab-a" data-testid="trigger" title="First">A</TabsTrigger>
+        </TabsList>
+        <TabsContent value="a" id="panel-a" data-testid="panel">Panel</TabsContent>
+      </Tabs>
+    ));
+    expect(screen.getByTestId("root")).toHaveAttribute("title", "Sections");
+    expect(screen.getByTestId("list")).toHaveAttribute("aria-label", "Sections");
+    expect(screen.getByTestId("trigger")).toHaveAttribute("title", "First");
+    expect(screen.getByTestId("trigger")).toHaveAttribute("aria-controls", "panel-a");
+    expect(screen.getByTestId("panel")).toHaveAttribute("aria-labelledby", "tab-a");
+  });
+
+  it("sizes fluidly and limits transitions to paint properties", () => {
+    render(() => (
+      <Tabs defaultValue="a" data-testid="root">
+        <TabsList>
+          <TabsTrigger value="a">A</TabsTrigger>
+          <TabsTrigger value="b" touchTarget="compact">B</TabsTrigger>
+        </TabsList>
+      </Tabs>
+    ));
+    expect(screen.getByTestId("root")).toHaveClass("min-w-0", "max-w-full");
+    const list = screen.getByRole("tablist");
+    expect(list).toHaveClass("relative", "h-auto", "max-w-full", "overflow-x-auto");
+    expect(list).not.toHaveClass("h-9");
+    const auto = screen.getByRole("tab", { name: "A" });
+    expect(auto).toHaveClass(
+      "min-h-7",
+      "max-md:min-h-11",
+      "transition-[color,background-color,box-shadow]",
+    );
+    expect(auto).not.toHaveClass("transition-all");
+    expect(screen.getByRole("tab", { name: "B" })).not.toHaveClass("max-md:min-h-11");
   });
 });

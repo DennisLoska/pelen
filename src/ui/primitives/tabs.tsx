@@ -1,9 +1,56 @@
 import { Tabs as KobalteTabs, useTabsContext } from "@kobalte/core/tabs";
-import { splitProps, type JSX } from "solid-js";
+import {
+  createContext,
+  createRenderEffect,
+  createSignal,
+  createUniqueId,
+  onCleanup,
+  splitProps,
+  useContext,
+  type JSX,
+} from "solid-js";
 import { cn } from "../cn.js";
+import { touchTargetClass } from "./touch-target.js";
+
+interface IdRegistry {
+  get: (value: string) => string | undefined;
+  register: (value: string, id: string) => void;
+}
+
+interface TabsIds {
+  prefix: () => string;
+  contents: IdRegistry;
+  triggers: IdRegistry;
+}
+
+const TabsIdsContext = createContext<TabsIds>();
+
+function createIdRegistry(): IdRegistry {
+  const [ids, setIds] = createSignal<ReadonlyMap<string, string>>(new Map());
+  return {
+    get: (value) => ids().get(value),
+    register: (value, id) => {
+      setIds((previous) => new Map(previous).set(value, id));
+      onCleanup(() => {
+        setIds((previous) => {
+          if (previous.get(value) !== id) return previous;
+          const next = new Map(previous);
+          next.delete(value);
+          return next;
+        });
+      });
+    },
+  };
+}
+
+function useTabsIds(): TabsIds {
+  const ids = useContext(TabsIdsContext);
+  if (!ids) throw new Error("Tabs parts must be rendered inside <Tabs>.");
+  return ids;
+}
 
 /** Props for {@link Tabs}. */
-export interface TabsProps {
+export interface TabsProps extends Omit<JSX.HTMLAttributes<HTMLDivElement>, "onChange"> {
   /** Controlled value of the currently selected tab. */
   value?: string;
   /** Initial selected tab value in uncontrolled mode. */
@@ -18,6 +65,8 @@ export interface TabsProps {
   disabled?: boolean;
   /** Additional classes merged onto the tabs root container. */
   class?: string;
+  /** Test identifier forwarded to the tabs root container. */
+  "data-testid"?: string;
   /** Tab list and panel children. */
   children?: JSX.Element;
 }
@@ -47,13 +96,25 @@ export interface TabsProps {
  */
 export function Tabs(props: TabsProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
-  return <KobalteTabs class={cn("flex flex-col gap-2", local.class)} {...rest} />;
+  const generatedPrefix = `tabs-${createUniqueId()}`;
+  const ids: TabsIds = {
+    prefix: () => props.id ?? generatedPrefix,
+    contents: createIdRegistry(),
+    triggers: createIdRegistry(),
+  };
+  return (
+    <TabsIdsContext.Provider value={ids}>
+      <KobalteTabs class={cn("flex min-w-0 max-w-full flex-col gap-2", local.class)} {...rest} />
+    </TabsIdsContext.Provider>
+  );
 }
 
 /** Props for {@link TabsList}. */
-export interface TabsListProps {
+export interface TabsListProps extends JSX.HTMLAttributes<HTMLDivElement> {
   /** Additional classes merged onto the tab list container. */
   class?: string;
+  /** Test identifier forwarded to the tab list container. */
+  "data-testid"?: string;
   /** {@link TabsTrigger} children. */
   children?: JSX.Element;
 }
@@ -86,7 +147,7 @@ export function TabsList(props: TabsListProps): JSX.Element {
   return (
     <KobalteTabs.List
       class={cn(
-        "inline-flex h-9 max-w-full items-center justify-start overflow-x-auto rounded-lg bg-muted p-1 text-muted-foreground [scrollbar-width:none]",
+        "relative inline-flex h-auto max-w-full items-center justify-start overflow-x-auto rounded-lg bg-muted p-1 text-muted-foreground [scrollbar-width:none]",
         local.class,
       )}
       {...rest}
@@ -95,13 +156,20 @@ export function TabsList(props: TabsListProps): JSX.Element {
 }
 
 /** Props for {@link TabsTrigger}. */
-export interface TabsTriggerProps {
+export interface TabsTriggerProps
+  extends Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, "type"> {
   /** Unique identifier matching a sibling {@link TabsContent}. */
   value: string;
+  /** Native button type; tabs always render as non-submitting buttons. @default "button" */
+  type?: "button";
   /** Prevents selecting this tab when `true`. @default false */
   disabled?: boolean;
+  /** Mobile hit area: `"auto"` is at least 44px tall below `md`, `"compact"` keeps the desktop height. @default "auto" */
+  touchTarget?: "auto" | "compact";
   /** Additional classes merged onto the tab trigger button. */
   class?: string;
+  /** Test identifier forwarded to the tab trigger button. */
+  "data-testid"?: string;
   /** Visible tab label content. */
   children?: JSX.Element;
 }
@@ -130,11 +198,19 @@ export interface TabsTriggerProps {
  * ```
  */
 export function TabsTrigger(props: TabsTriggerProps): JSX.Element {
-  const [local, rest] = splitProps(props, ["class"]);
+  const ids = useTabsIds();
+  const [local, rest] = splitProps(props, ["class", "id", "touchTarget"]);
+  const triggerId = () => local.id ?? `${ids.prefix()}-trigger-${encodeURIComponent(props.value)}`;
+  createRenderEffect(() => {
+    ids.triggers.register(props.value, triggerId());
+  });
   return (
     <KobalteTabs.Trigger
+      id={triggerId()}
+      aria-controls={ids.contents.get(props.value)}
       class={cn(
-        "inline-flex shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 data-[selected]:bg-background data-[selected]:text-foreground data-[selected]:shadow-sm sm:px-3 sm:text-sm",
+        "inline-flex min-h-7 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-[color,background-color,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 data-[selected]:bg-background data-[selected]:text-foreground data-[selected]:shadow-sm sm:px-3 sm:text-sm",
+        touchTargetClass(local.touchTarget),
         local.class,
       )}
       {...rest}
@@ -143,13 +219,15 @@ export function TabsTrigger(props: TabsTriggerProps): JSX.Element {
 }
 
 /** Props for {@link TabsContent}. */
-export interface TabsContentProps {
+export interface TabsContentProps extends JSX.HTMLAttributes<HTMLDivElement> {
   /** Unique identifier matching its controlling {@link TabsTrigger}. */
   value: string;
   /** Keeps the panel mounted in the DOM when inactive. @default false */
   forceMount?: boolean;
   /** Additional classes merged onto the tab panel container. */
   class?: string;
+  /** Test identifier forwarded to the tab panel container. */
+  "data-testid"?: string;
   /** Tab panel body content. */
   children?: JSX.Element;
 }
@@ -179,11 +257,20 @@ export interface TabsContentProps {
  */
 export function TabsContent(props: TabsContentProps): JSX.Element {
   const context = useTabsContext();
-  const [local, rest] = splitProps(props, ["class"]);
+  const ids = useTabsIds();
+  const [local, rest] = splitProps(props, ["class", "id"]);
   const isSelected = () => context.listState().selectedKey() === props.value;
+  const contentId = () => local.id ?? `${ids.prefix()}-content-${encodeURIComponent(props.value)}`;
+  createRenderEffect(() => {
+    if (isSelected() || props.forceMount) {
+      ids.contents.register(props.value, contentId());
+    }
+  });
   return (
     <KobalteTabs.Content
       hidden={!isSelected()}
+      id={contentId()}
+      aria-labelledby={ids.triggers.get(props.value)}
       class={cn(
         "mt-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background [&[hidden]]:hidden",
         local.class,
