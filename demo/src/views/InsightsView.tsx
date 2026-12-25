@@ -1,13 +1,212 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { safeMediaUrl } from "@pelen/kit/chat";
 import {
-  BarChart, Button, CompareBar, IconRefresh, IconSparkles, ImageViewer, MediaCard, SequenceCard,
+  AssetGrid,
+  AudioPlayer,
+  Badge,
+  BarChart,
+  Button,
+  CompareBar,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+  IconMoreVertical,
+  IconRefresh,
+  IconSparkles,
+  ImageViewer,
+  MediaCard,
+  SequenceCard,
+  VideoPlayer,
+  type MediaCardItem,
 } from "@pelen/kit/ui";
 import type { AiDailyBriefingResponse, TodoStatus } from "../../shared/types.ts";
 import { ActivityLog, statusLabels } from "../components/TaskDetails.tsx";
 import { attempt, trpc, type Workspace } from "../lib/trpc.ts";
 
 const countDelta = (delta: number) => delta.toLocaleString(undefined, { signDisplay: "exceptZero" });
+
+const GALLERY_ITEMS: readonly MediaCardItem[] = [
+  {
+    id: "gallery-poppy",
+    kind: "image",
+    url: "/media/gallery-1.webp",
+    title: "Poppy Meadow · Watercolor Path",
+    subtitle: "Cold-press watercolor landscape",
+    caption: "Loose watercolor wash on textured cold-press paper",
+    downloadName: "poppy-meadow-watercolor.webp",
+    meta: ["WebP", "16:9"],
+    sections: [
+      {
+        title: "Metadata",
+        collapsible: true,
+        defaultOpen: false,
+        entries: {
+          Resolution: "960 × 540",
+          Medium: "Watercolor",
+          Paper: "Cold-press",
+          Format: "WebP",
+        },
+      },
+    ],
+  },
+  {
+    id: "gallery-forest-video",
+    kind: "video",
+    url: "/media/demo-clip.mp4",
+    posterUrl: "/media/demo-poster.webp",
+    title: "Autumn Forest · Watercolor",
+    subtitle: "Drifting leaves b-roll",
+    caption: "5-second watercolor forest path with drifting autumn leaves",
+    durationSec: 5,
+    downloadName: "autumn-forest.mp4",
+    meta: ["MP4", "24 fps"],
+    sections: [
+      {
+        title: "Clip details",
+        collapsible: true,
+        defaultOpen: false,
+        entries: {
+          Codec: "H.264",
+          FrameRate: "24 fps",
+          Duration: "0:05",
+          Audio: "AAC 96 kbps",
+        },
+      },
+    ],
+  },
+  {
+    id: "gallery-audio",
+    kind: "audio",
+    url: "/media/demo-audio.mp3",
+    title: "Anchor of the Soul",
+    subtitle: "Instrumental excerpt",
+    durationSec: 12,
+    downloadName: "anchor-of-the-soul.mp3",
+    peaks: [0.22, 0.48, 0.76, 0.61, 0.89, 0.45, 0.34, 0.72, 0.94, 0.68, 0.52, 0.28, 0.64, 0.81, 0.55, 0.31],
+    meta: ["MP3", "Stereo"],
+    sections: [
+      {
+        title: "Track info",
+        collapsible: true,
+        defaultOpen: false,
+        entries: {
+          Bitrate: "112 kbps",
+          Duration: "0:12",
+          Channels: "Stereo",
+          Mood: "Ambient",
+        },
+      },
+    ],
+  },
+  {
+    id: "gallery-field",
+    kind: "image",
+    url: "/media/gallery-2.webp",
+    title: "Golden Field · Horizon Wash",
+    subtitle: "Watercolor meadow study",
+    caption: "Wet-on-wet sky wash over sunlit meadow brushwork",
+    downloadName: "golden-field-watercolor.webp",
+    meta: ["WebP", "16:9"],
+  },
+  {
+    id: "gallery-hills",
+    kind: "image",
+    url: "/media/gallery-3.webp",
+    title: "Rolling Hills · Ink & Wash",
+    subtitle: "Pencil and watercolor study",
+    caption: "Fine pencil linework with transparent sage and crimson washes",
+    downloadName: "rolling-hills-watercolor.webp",
+    meta: ["WebP", "16:9"],
+  },
+];
+
+function MediaGallery() {
+  const [selected, setSelected] = createSignal<ReadonlySet<string>>(new Set(["gallery-poppy"]));
+  const [flagged, setFlagged] = createSignal<ReadonlySet<string>>(new Set());
+
+  const toggleSelect = (id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  };
+
+  const toggleFlag = (id: string) => {
+    setFlagged((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  };
+
+  return (
+    <section class="panel grid gap-4">
+      <div class="page-heading">
+        <div>
+          <h2 class="panel-heading">Media Gallery</h2>
+          <p class="mt-0.5 text-xs text-muted-foreground">
+            Showcase of paired video & audio players, asset grid selection, card dropdowns, and lightbox preview.
+          </p>
+        </div>
+        <Badge variant="secondary">{`${selected().size} selected`}</Badge>
+      </div>
+
+      <div class="grid items-start gap-4 xl:grid-cols-2">
+        <VideoPlayer
+          src="/media/demo-clip.mp4"
+          poster="/media/demo-poster.webp"
+          fps={24}
+          durationSec={5}
+          downloadName="autumn-forest.mp4"
+          muted
+        />
+        <AudioPlayer
+          src="/media/demo-audio.mp3"
+          title="Anchor of the Soul"
+          subtitle="Paired soundtrack · 112 kbps stereo"
+          durationSec={12}
+          downloadName="anchor-of-the-soul.mp3"
+        />
+      </div>
+
+      <AssetGrid
+        items={GALLERY_ITEMS}
+        selectedIds={selected()}
+        onToggleSelect={toggleSelect}
+        renderActions={(item) => (
+          <DropdownMenu placement="bottom-end">
+            <DropdownMenuTrigger
+              aria-label={`Actions for ${item.title}`}
+              class="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <IconMoreVertical size={15} />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent>
+              <DropdownMenuLabel>{item.kind.toUpperCase()}</DropdownMenuLabel>
+              <DropdownMenuItem onSelect={() => toggleSelect(item.id)}>
+                {selected().has(item.id) ? "Deselect asset" : "Select asset"}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => toggleFlag(item.id)}>
+                {flagged().has(item.id) ? "Clear review flag" : "Flag for review"}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+        renderFooter={(item) => (
+          <>
+            <span class="text-xs text-muted-foreground">Status</span>
+            <Badge variant={flagged().has(item.id) ? "outline" : "secondary"}>
+              {flagged().has(item.id) ? "Needs review" : "Approved"}
+            </Badge>
+          </>
+        )}
+      />
+    </section>
+  );
+}
 
 interface Props {
   store: Workspace;
@@ -105,6 +304,7 @@ export function InsightsView(props: Props) {
           <Velocity />
         </div>
       }</Show>
+      <MediaGallery />
       <section class="panel">
         <h2 class="panel-heading mb-2">Recent activity & AI diffs</h2>
         <ActivityLog events={props.store.activity().slice(0, 12)} />

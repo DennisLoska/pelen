@@ -285,7 +285,13 @@ export {
   type ImageViewerItem,
   type ImageViewerProps,
 } from "./media/image-viewer.js";
-export { MediaCard, type MediaCardItem, type MediaCardProps } from "./media/media-card.js";
+export {
+  MediaCard,
+  type MediaCardItem,
+  type MediaCardProps,
+  type MediaCardSection,
+  type MediaCardSectionEntry,
+} from "./media/media-card.js";
 export { AssetGrid, type AssetGridProps } from "./media/asset-grid.js";
 export {
   BarChart,

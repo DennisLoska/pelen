@@ -25,6 +25,7 @@ import {
 } from "@pelen/kit/eval";
 import type { SystemSnapshot } from "@pelen/kit/system";
 import { createPelenChat, type ImageViewerItem, type MediaCardItem, type PelenChat, type SequenceSnapshot } from "@pelen/kit/ui";
+import { assetUrl } from "../lib/site.js";
 
 /** Static AI Settings Snapshot for browser-only previews (no endpoint, no keys). */
 export const demoSnapshot: AiSettingsSnapshot = {
@@ -309,25 +310,28 @@ export function createDemoAudioUrl(): string | null {
 
 export const demoImageItems: ImageViewerItem[] = [
   {
-    url: DEMO_IMG_INDIGO,
-    alt: "Indigo gradient study",
-    title: "Key frame 01 · Indigo study",
-    caption: "Generated with seed 42 · 16:9 composition",
-    meta: { model: "flux-schnell", ratio: "4:3", seed: 42 },
+    url: assetUrl("media/gallery-1.webp"),
+    alt: "Loose watercolor painting of red poppies bordering a winding golden stone path on cold-press paper",
+    title: "Poppy Meadow · Watercolor Path",
+    caption: "Loose watercolor wash on textured cold-press paper",
+    downloadName: "poppy-meadow-watercolor.webp",
+    meta: { ratio: "16:9", format: "WebP", medium: "Watercolor" },
   },
   {
-    url: DEMO_IMG_TERRACOTTA,
-    alt: "Terracotta editorial study",
-    title: "Key frame 02 · Atelier warmth",
-    caption: "Color-matched to Atelier palette tokens",
-    meta: { model: "flux-schnell", ratio: "4:3", seed: 108 },
+    url: assetUrl("media/gallery-2.webp"),
+    alt: "Watercolor landscape of sunlit golden meadow grass with a soft blue-wash skyline on the horizon",
+    title: "Golden Field · Horizon Wash",
+    caption: "Wet-on-wet sky wash over sunlit meadow brushwork",
+    downloadName: "golden-field-watercolor.webp",
+    meta: { ratio: "16:9", format: "WebP", medium: "Watercolor" },
   },
   {
-    url: DEMO_IMG_JADE,
-    alt: "Jade forest tone study",
-    title: "Key frame 03 · Osaka Jade",
-    caption: "High-contrast shadow study",
-    meta: { model: "flux-schnell", ratio: "4:3", seed: 256 },
+    url: assetUrl("media/gallery-3.webp"),
+    alt: "Delicate pencil and watercolor illustration of a winding path across green hills with red poppies",
+    title: "Rolling Hills · Ink & Wash",
+    caption: "Fine pencil linework with transparent sage and crimson washes",
+    downloadName: "rolling-hills-watercolor.webp",
+    meta: { ratio: "16:9", format: "WebP", medium: "Ink & Wash" },
   },
 ];
 
@@ -335,35 +339,84 @@ export const demoMediaItems: MediaCardItem[] = [
   {
     id: "asset-1",
     kind: "image",
-    url: DEMO_IMG_INDIGO,
-    title: "Key frame 01 · Indigo",
-    caption: "Rendered locally as a data PNG",
-    meta: { ratio: "4:3", format: "PNG" },
+    url: assetUrl("media/gallery-1.webp"),
+    title: "Poppy Meadow · Watercolor Path",
+    subtitle: "Cold-press watercolor landscape",
+    caption: "Loose watercolor wash on textured cold-press paper",
+    downloadName: "poppy-meadow-watercolor.webp",
+    meta: ["WebP", "16:9"],
+    sections: [
+      {
+        title: "Metadata",
+        collapsible: true,
+        defaultOpen: false,
+        entries: {
+          Resolution: "960 × 540",
+          Medium: "Watercolor",
+          Paper: "Cold-press",
+          Format: "WebP",
+        },
+      },
+    ],
   },
   {
     id: "asset-2",
-    kind: "image",
-    url: DEMO_IMG_TERRACOTTA,
-    title: "Key frame 02 · Terracotta",
-    caption: "Warm editorial plate",
-    meta: { ratio: "4:3", format: "PNG" },
+    kind: "video",
+    url: assetUrl("media/demo-clip.mp4"),
+    posterUrl: assetUrl("media/demo-poster.webp"),
+    title: "Autumn Forest · Watercolor",
+    subtitle: "Drifting leaves b-roll",
+    caption: "5-second watercolor forest path with drifting autumn leaves",
+    durationSec: 5,
+    downloadName: "autumn-forest.mp4",
+    meta: ["MP4", "24 fps"],
+    sections: [
+      {
+        title: "Clip details",
+        collapsible: true,
+        defaultOpen: false,
+        entries: {
+          Codec: "H.264",
+          FrameRate: "24 fps",
+          Duration: "0:05",
+          Audio: "AAC 96 kbps",
+        },
+      },
+    ],
   },
   {
     id: "asset-3",
     kind: "audio",
-    url: "/demo-narration.wav",
-    title: "Voice narration take",
-    durationSec: 18,
+    url: assetUrl("media/demo-audio.mp3"),
+    title: "Anchor of the Soul",
+    subtitle: "Instrumental excerpt",
+    durationSec: 12,
+    downloadName: "anchor-of-the-soul.mp3",
     peaks: [0.22, 0.48, 0.76, 0.61, 0.89, 0.45, 0.34, 0.72, 0.94, 0.68, 0.52, 0.28, 0.64, 0.81, 0.55, 0.31],
-    meta: ["WAV", "48 kHz"],
+    meta: ["MP3", "Stereo"],
+    sections: [
+      {
+        title: "Track info",
+        collapsible: true,
+        defaultOpen: false,
+        entries: {
+          Bitrate: "112 kbps",
+          Duration: "0:12",
+          Channels: "Stereo",
+          Mood: "Ambient",
+        },
+      },
+    ],
   },
   {
     id: "asset-4",
     kind: "image",
-    url: DEMO_IMG_JADE,
-    title: "Key frame 03 · Jade",
-    caption: "Cool shadow variant",
-    meta: { ratio: "4:3", format: "PNG" },
+    url: assetUrl("media/gallery-2.webp"),
+    title: "Golden Field · Horizon Wash",
+    subtitle: "Watercolor meadow study",
+    caption: "Wet-on-wet sky wash over sunlit meadow brushwork",
+    downloadName: "golden-field-watercolor.webp",
+    meta: ["WebP", "16:9"],
   },
 ];
 
