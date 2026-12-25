@@ -83,7 +83,7 @@ test("explains, previews and tunes a custom scorer", async ({ page, open, restar
     await page.getByRole("button", { name: /^Capture triage quality/ }).click();
   };
   const inspector = page.getByRole("region", { name: "How this scorer grades" });
-  const maxWords = page.getByLabel("Maximum title words");
+  const maxWords = page.getByLabel("Maximum title words", { exact: true });
   const result = page.getByRole("status", { name: "Preview result" });
   const preview = () => page.getByRole("button", { name: "Preview scorer" }).click();
 
