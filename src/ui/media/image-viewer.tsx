@@ -12,6 +12,7 @@ import {
 import { safeMediaUrl } from "../../chat/index.js";
 import { cn } from "../cn.js";
 import {
+  IconAlert,
   IconChevronLeft,
   IconChevronRight,
   IconDownload,
@@ -70,7 +71,7 @@ function clampIndex(raw: number, length: number): number {
 }
 
 /**
- * Accessible modal image lightbox with keyboard navigation, 1x/2x zoom, and safe URL filtering.
+ * Accessible modal image lightbox with dark stage, keyboard navigation, 1x/2x zoom, filmstrip thumbnails, error fallback, and safe URL filtering.
  *
  * @example
  * ```tsx
@@ -98,6 +99,7 @@ function clampIndex(raw: number, length: number): number {
 export function ImageViewer(props: ImageViewerProps): JSX.Element {
   const [internalIndex, setInternalIndex] = createSignal(props.initialIndex ?? 0);
   const [zoomed, setZoomed] = createSignal(false);
+  const [loadError, setLoadError] = createSignal(false);
 
   const safeImages = createMemo<readonly SafeImageEntry[]>(() => {
     const out: SafeImageEntry[] = [];
@@ -129,6 +131,7 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
       (isOpen, prevOpen) => {
         if (!isOpen) {
           setZoomed(false);
+          setLoadError(false);
           return;
         }
         if (prevOpen === false && props.index === undefined) {
@@ -140,9 +143,21 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
 
   createEffect(
     on(
+      () => current()?.safeUrl,
+      () => {
+        setZoomed(false);
+        setLoadError(false);
+      },
+      { defer: true },
+    ),
+  );
+
+  createEffect(
+    on(
       activeIndex,
       () => {
         setZoomed(false);
+        setLoadError(false);
       },
       { defer: true },
     ),
@@ -182,17 +197,22 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
         event.altKey ||
         event.ctrlKey ||
         event.metaKey ||
-        event.shiftKey ||
-        safeImages().length <= 1
+        event.shiftKey
       ) {
         return;
       }
-      if (event.key === "ArrowRight") {
+      if (event.key === "ArrowRight" && safeImages().length > 1) {
         event.preventDefault();
         goNext();
-      } else if (event.key === "ArrowLeft") {
+      } else if (event.key === "ArrowLeft" && safeImages().length > 1) {
         event.preventDefault();
         goPrev();
+      } else if ((event.key === "+" || event.key === "=") && current()) {
+        event.preventDefault();
+        setZoomed(true);
+      } else if ((event.key === "-" || event.key === "0") && current()) {
+        event.preventDefault();
+        setZoomed(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -214,16 +234,16 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
   return (
     <KobalteDialog open={props.open} onOpenChange={props.onOpenChange} modal>
       <KobalteDialog.Portal>
-        <KobalteDialog.Overlay class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm data-[expanded]:animate-[pelen-fade-in_150ms_ease-out] data-[closed]:animate-[pelen-fade-out_120ms_ease-in_forwards]" />
+        <KobalteDialog.Overlay class="fixed inset-0 z-50 bg-black/85 backdrop-blur-md data-[expanded]:animate-[pelen-fade-in_150ms_ease-out] data-[closed]:animate-[pelen-fade-out_120ms_ease-in_forwards]" />
         <KobalteDialog.Content
           class={cn(
-            "fixed inset-4 z-50 mx-auto flex max-w-5xl flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl focus:outline-none sm:inset-8",
+            "fixed inset-3 z-50 mx-auto flex max-w-5xl flex-col overflow-hidden rounded-2xl border border-border/80 bg-popover text-popover-foreground shadow-2xl focus:outline-none data-[expanded]:animate-[pelen-pop-in_180ms_var(--ease-out-expo)] data-[closed]:animate-[pelen-pop-out_120ms_ease-in_forwards] sm:inset-6",
             props.class,
           )}
         >
-          <div class="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5">
+          <div class="flex items-center justify-between gap-3 border-b border-border/80 bg-card px-4 py-2.5">
             <div class="flex min-w-0 items-center gap-2.5">
-              <KobalteDialog.Title class="truncate text-sm font-semibold text-foreground">
+              <KobalteDialog.Title class="truncate text-sm font-semibold tracking-tight text-foreground">
                 {headingTitle()}
               </KobalteDialog.Title>
               <Show when={safeImages().length > 0}>
@@ -237,6 +257,9 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
               <Show when={current()}>
                 {(entry) => (
                   <>
+                    <span class="hidden rounded-full bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground tabular-nums sm:inline-flex">
+                      {zoomed() ? "200%" : "100%"}
+                    </span>
                     <IconButton
                       type="button"
                       variant="ghost"
@@ -270,31 +293,52 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
             </div>
           </div>
 
-          <div class="relative flex min-h-0 flex-1 bg-background/60">
-            <div class="flex min-h-0 flex-1 overflow-auto p-4">
+          <div class="relative flex min-h-0 flex-1 bg-neutral-950/95">
+            <div
+              class={cn(
+                "min-h-0 flex-1 overflow-auto p-4 sm:p-6",
+                zoomed()
+                  ? "grid place-items-center"
+                  : "flex items-center justify-center",
+              )}
+            >
               <Show
                 when={current()}
                 fallback={
-                  <p class="m-auto text-sm text-muted-foreground">
+                  <p class="m-auto text-sm text-neutral-400">
                     No displayable images available.
                   </p>
                 }
               >
                 {(entry) => (
-                  <img
-                    src={entry().safeUrl}
-                    alt={entry().item.alt ?? entry().item.title ?? ""}
-                    data-zoom={zoomed() ? "2" : "1"}
-                    data-zoomed={zoomed() ? "true" : "false"}
-                    onClick={() => setZoomed((z) => !z)}
-                    style={zoomed() ? { width: "200%", height: "auto" } : undefined}
-                    class={cn(
-                      "m-auto rounded-md object-contain",
-                      zoomed()
-                        ? "max-h-none max-w-none shrink-0 cursor-zoom-out"
-                        : "max-h-full max-w-full cursor-zoom-in",
-                    )}
-                  />
+                  <Show
+                    when={!loadError()}
+                    fallback={
+                      <div
+                        role="status"
+                        class="flex flex-col items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-6 py-5 text-center text-sm text-neutral-300"
+                      >
+                        <IconAlert size={20} class="text-destructive" />
+                        <span>Unable to load image preview.</span>
+                      </div>
+                    }
+                  >
+                    <img
+                      src={entry().safeUrl}
+                      alt={entry().item.alt ?? entry().item.title ?? ""}
+                      data-zoom={zoomed() ? "2" : "1"}
+                      data-zoomed={zoomed() ? "true" : "false"}
+                      onClick={() => setZoomed((z) => !z)}
+                      onError={() => setLoadError(true)}
+                      style={zoomed() ? { width: "200%", height: "auto" } : undefined}
+                      class={cn(
+                        "rounded-lg object-contain shadow-2xl select-none",
+                        zoomed()
+                          ? "max-h-none max-w-none shrink-0 cursor-zoom-out"
+                          : "max-h-full max-w-full cursor-zoom-in",
+                      )}
+                    />
+                  </Show>
                 )}
               </Show>
             </div>
@@ -306,7 +350,7 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
                 size="sm"
                 label="Previous image"
                 onClick={goPrev}
-                class="absolute left-3 top-1/2 z-10 -translate-y-1/2 rounded-full shadow-md"
+                class="absolute left-3 top-1/2 z-10 -translate-y-1/2 rounded-full border border-white/15 bg-black/60 text-white shadow-lg backdrop-blur-md hover:bg-black/80 hover:text-white"
               >
                 <IconChevronLeft size={18} />
               </IconButton>
@@ -316,15 +360,43 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
                 size="sm"
                 label="Next image"
                 onClick={goNext}
-                class="absolute right-3 top-1/2 z-10 -translate-y-1/2 rounded-full shadow-md"
+                class="absolute right-3 top-1/2 z-10 -translate-y-1/2 rounded-full border border-white/15 bg-black/60 text-white shadow-lg backdrop-blur-md hover:bg-black/80 hover:text-white"
               >
                 <IconChevronRight size={18} />
               </IconButton>
             </Show>
           </div>
 
+          <Show when={safeImages().length > 1}>
+            <div class="flex items-center justify-center gap-2 overflow-x-auto border-t border-border/70 bg-card/95 px-4 py-2">
+              <For each={safeImages()}>
+                {(entry, idx) => (
+                  <button
+                    type="button"
+                    aria-label={`View ${resolveImageLabel(entry.item, `image ${idx() + 1}`)}`}
+                    aria-current={activeIndex() === idx() ? "true" : undefined}
+                    onClick={() => updateIndex(idx())}
+                    class={cn(
+                      "relative h-11 w-16 shrink-0 cursor-pointer overflow-hidden rounded-md border transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      activeIndex() === idx()
+                        ? "border-primary ring-2 ring-primary/40 opacity-100"
+                        : "border-border/70 opacity-60 hover:opacity-100",
+                    )}
+                  >
+                    <img
+                      src={entry.safeUrl}
+                      alt=""
+                      aria-hidden="true"
+                      class="h-full w-full object-cover"
+                    />
+                  </button>
+                )}
+              </For>
+            </div>
+          </Show>
+
           <Show when={current()?.item.caption || metaPills().length > 0}>
-            <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border/80 bg-card px-4 py-2.5">
               <Show when={current()?.item.caption}>
                 {(caption) => <p class="text-sm text-foreground">{caption()}</p>}
               </Show>
