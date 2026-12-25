@@ -179,6 +179,7 @@ const VIEWS = [
   ),
   // Same treatment as src/themes/: it can restyle every view, but one journey proves behaviour.
   rule("demo stylesheet", ["demo/src/styles.css"], ["V2", "V3"], ["tasks"], ALL),
+  rule("demo public media", ["demo/public/"], ["V2", "V3"], ["insights"], ["insights"]),
 ];
 
 const E2E_JOURNEYS = ALL.map((surface) =>
@@ -217,7 +218,12 @@ const SHARED_UI_ELSEWHERE = {
     "src/ui/primitives/dropdown-menu.tsx",
     "src/ui/primitives/empty-state.tsx",
   ],
-  insights: ["src/ui/media/", "src/ui/data/bar-chart.tsx"],
+  insights: [
+    "src/ui/media/",
+    "src/ui/data/bar-chart.tsx",
+    "src/ui/primitives/dropdown-menu.tsx",
+    "src/ui/primitives/empty-state.tsx",
+  ],
   eval: [
     "src/ui/data/bar-chart.tsx",
     "src/ui/primitives/empty-state.tsx",
@@ -366,8 +372,6 @@ export const PATH_RULES = Object.freeze([
       "src/chat/highlight/markup.ts",
       "src/ui/chat/tool-call-pill.tsx",
       "src/ui/icons/catalog.tsx",
-      "src/ui/media/asset-grid.tsx",
-      "src/ui/media/video-player.tsx",
       "src/ui/primitives/field.tsx",
       "src/ui/primitives/kbd.tsx",
       "src/ui/primitives/separator.tsx",

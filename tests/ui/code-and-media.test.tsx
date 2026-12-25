@@ -418,6 +418,16 @@ describe("ImageViewer", () => {
 
     await fireEvent.click(img);
     expect(isZoomed()).toBe(false);
+
+    // Keyboard zoom shortcuts: '+' (with shiftKey on US keyboards), '-', '=', '0'
+    await fireEvent.keyDown(window, { key: "+", shiftKey: true });
+    expect(isZoomed()).toBe(true);
+    await fireEvent.keyDown(window, { key: "-" });
+    expect(isZoomed()).toBe(false);
+    await fireEvent.keyDown(window, { key: "=" });
+    expect(isZoomed()).toBe(true);
+    await fireEvent.keyDown(window, { key: "0" });
+    expect(isZoomed()).toBe(false);
   });
 
   it("filters unsafe URLs so javascript: images and download links are never rendered", () => {
@@ -745,6 +755,73 @@ describe("MediaCard and AssetGrid", () => {
     setList(items);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByText("Sunset")).toBeInTheDocument();
+  });
+
+  it("renders structured metadata sections (collapsible and static), custom body/footer slots, and interactive dropdowns without triggering onOpen", async () => {
+    const onOpen = vi.fn();
+    render(() => (
+      <main>
+        <MediaCard
+          item={{
+            ...items[0]!,
+            subtitle: "Golden hour study",
+            sections: [
+              {
+                title: "Camera",
+                entries: { Lens: "50mm", ISO: 200 },
+              },
+              {
+                title: "Advanced",
+                collapsible: true,
+                defaultOpen: false,
+                entries: [{ label: "Seed", value: 42 }],
+              },
+            ],
+          }}
+          selectable
+          selected
+          onOpen={onOpen}
+          footer={<span data-testid="card-footer">Approved</span>}
+        >
+          <button type="button">Card menu</button>
+        </MediaCard>
+      </main>
+    ));
+
+    expect(screen.getByText("Golden hour study")).toBeInTheDocument();
+    expect(screen.getByText("Camera")).toBeInTheDocument();
+    expect(screen.getByText("50mm")).toBeInTheDocument();
+    expect(screen.queryByText("42")).toBeNull();
+
+    const toggle = screen.getByRole("button", { name: "Advanced" });
+    await fireEvent.click(toggle);
+    expect(screen.getByText("42")).toBeInTheDocument();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Card menu" }));
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(screen.getByTestId("card-footer")).toHaveTextContent("Approved");
+  });
+
+  it("shows a fallback state in ImageViewer when an image fails to load and recovers when navigating to a valid image", async () => {
+    render(() => (
+      <ImageViewer
+        open
+        onOpenChange={() => {}}
+        images={[
+          { url: "/broken.png", alt: "Broken", title: "Broken Frame" },
+          { url: "/valid.png", alt: "Valid", title: "Valid Frame" },
+        ]}
+      />
+    ));
+
+    const brokenImg = screen.getByAltText("Broken");
+    await fireEvent.error(brokenImg);
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent(/unable to load image preview/i);
+    expect(status.className).toContain("m-auto");
+
+    await fireEvent.click(screen.getByRole("button", { name: /next image/i }));
+    expect(screen.getByAltText("Valid")).toHaveAttribute("src", "/valid.png");
   });
 
   it("has no axe accessibility violations for AssetGrid", async () => {

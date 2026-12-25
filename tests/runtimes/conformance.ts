@@ -1,9 +1,11 @@
 import {
   PelenAssertionError,
   PelenScriptError,
+  chooseOption,
   collectStream,
   createTestRouter,
   expectRoutes,
+  expectSelected,
   fail,
   formatTrace,
   recordingEvalStore,
@@ -13,9 +15,11 @@ import {
   scriptedProvider,
   scriptedScorer,
   scriptedSystemProbe,
+  selectedValue,
   systemSnapshot,
   testSessionStore,
 } from "../../dist/testing/index.js";
+import type { DomElementLike, PlaywrightLocatorLike, PlaywrightPageLike } from "../../dist/testing/index.js";
 
 /** One runtime-agnostic check; runners wrap `run` in their own `test()`. */
 export interface ConformanceCase {
@@ -52,6 +56,63 @@ async function rejection(promise: Promise<unknown>): Promise<unknown> {
     () => undefined,
     (error: unknown) => error,
   );
+}
+
+/** A closed Select with one `openai` option, made of plain objects. */
+function fakeSelectTrigger(initialValue: string): PlaywrightLocatorLike {
+  let open = false;
+  let value = initialValue;
+  const unexpected = (): never => {
+    throw new Error("unexpected locator call");
+  };
+  const fakeLocator = (overrides: Partial<PlaywrightLocatorLike>): PlaywrightLocatorLike => ({
+    count: unexpected,
+    isEnabled: unexpected,
+    getAttribute: unexpected,
+    textContent: unexpected,
+    click: unexpected,
+    evaluateAll: unexpected,
+    locator: unexpected,
+    getByRole: unexpected,
+    page: () => page,
+    ...overrides,
+  });
+  const listbox = fakeLocator({
+    count: async () => (open ? 1 : 0),
+    locator: (selector) =>
+      fakeLocator({
+        count: async () => (open && selector === '[role="option"][data-key="openai"]' ? 1 : 0),
+        getAttribute: async () => null,
+        click: async () => {
+          value = "openai";
+          open = false;
+        },
+      }),
+  });
+  const page: PlaywrightPageLike = { keyboard: { press: unexpected }, locator: () => listbox };
+  return fakeLocator({
+    count: async () => 1,
+    isEnabled: async () => true,
+    getAttribute: async (name) => {
+      if (name === "data-value") return value;
+      if (name === "aria-expanded") return String(open);
+      return name === "aria-controls" && open ? "listbox" : null;
+    },
+    click: async () => {
+      open = !open;
+    },
+  });
+}
+
+function fakeElement(overrides: Partial<DomElementLike> = {}): DomElementLike {
+  return {
+    parentElement: null,
+    getAttribute: () => null,
+    matches: () => false,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    ...overrides,
+  };
 }
 
 export const cases: readonly ConformanceCase[] = [
@@ -206,6 +267,48 @@ export const cases: readonly ConformanceCase[] = [
       check(completion.value.ok === true, `completeObject returned ${JSON.stringify(completion.value)}`);
       expectRoutes(completion).toHaveSucceededOn("openai");
       t.verify();
+    },
+  },
+  {
+    name: "chooses a Select option through plain locator objects",
+    async run() {
+      const trigger = fakeSelectTrigger("anthropic");
+      await chooseOption(trigger, "openai", { timeoutMs: 1_000, pollIntervalMs: 1 });
+      await expectSelected(trigger, "openai", { timeoutMs: 0 });
+    },
+  },
+  {
+    name: "reports a Select mismatch as a PelenAssertionError",
+    async run() {
+      const error = await rejection(expectSelected(fakeSelectTrigger("anthropic"), /openai/, { timeoutMs: 0 }));
+      check(error instanceof PelenAssertionError, `expected PelenAssertionError, got ${String(error)}`);
+      check(error.operator === "expectSelected", `operator was ${error.operator}`);
+      check(error.actual === "anthropic", `actual was ${String(error.actual)}`);
+    },
+  },
+  {
+    name: "reads the selected value from a hidden select without DOM globals",
+    async run() {
+      const hiddenSelect = Object.assign(fakeElement(), {
+        selectedIndex: 1,
+        options: [
+          Object.assign(fakeElement({ textContent: "" }), { value: "" }),
+          Object.assign(fakeElement({ textContent: "OpenAI" }), { value: "openai" }),
+        ],
+      });
+      const group: DomElementLike = fakeElement({
+        querySelector: (selector) => (selector === '[aria-hidden="true"] select' ? hiddenSelect : null),
+        querySelectorAll: () => [trigger],
+      });
+      const trigger: DomElementLike = fakeElement({
+        parentElement: group,
+        getAttribute: (name) => (name === "role" ? "combobox" : null),
+      });
+      const doc = { querySelector: () => trigger };
+
+      check(selectedValue(doc, "#provider") === "openai", "must read the selected native option");
+      hiddenSelect.selectedIndex = 0;
+      check(selectedValue(doc, "#provider") === null, "a blank placeholder must read as null");
     },
   },
 ];
