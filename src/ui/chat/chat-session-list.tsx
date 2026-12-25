@@ -143,7 +143,7 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
       }
     >
       <div class={cn("flex min-h-0 flex-col", props.class)}>
-        <div class="flex items-center justify-between gap-2 border-b border-border px-2.5 py-2">
+        <div class="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
           <span class="truncate text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             Chats
           </span>
@@ -152,7 +152,10 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
               variant="ghost"
               size="sm"
               label="New chat"
-              onClick={() => props.onNew()}
+              onClick={() => {
+                setPendingDeleteId(null);
+                props.onNew();
+              }}
             >
               <IconPlus size={14} />
             </IconButton>
@@ -172,9 +175,9 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
         <Show
           when={!props.loading}
           fallback={
-            <div class="flex flex-col gap-2 p-2">
+            <div class="flex flex-col gap-1.5 p-2">
               <Index each={SKELETON_ROWS}>
-                {() => <Skeleton data-slot="skeleton" class="h-12 w-full" />}
+                {() => <Skeleton data-slot="skeleton" class="h-14 w-full rounded-lg" />}
               </Index>
             </div>
           }
@@ -190,82 +193,121 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
               />
             }
           >
-            <nav aria-label="Conversations" class="min-h-0 flex-1 overflow-y-auto p-1.5">
-              <ul class="flex flex-col gap-1">
+            <nav aria-label="Conversations" class="min-h-0 flex-1 overflow-y-auto p-2">
+              <ul class="flex flex-col gap-1.5">
                 <For each={props.sessions}>
                   {(session, index) => {
                     const metaId = (): string => `${idPrefix}-meta-${index()}`;
                     const updated = (): ReturnType<typeof formatUpdatedAt> =>
                       formatUpdatedAt(session.updatedAt);
+                    const isActive = (): boolean => session.id === props.activeId;
                     const isConfirming = (): boolean =>
                       Boolean(props.confirmDelete) && pendingDeleteId() === session.id;
                     return (
-                      <li class="group relative flex items-center gap-1 rounded-md">
+                      <li
+                        data-active={isActive() ? "true" : undefined}
+                        data-confirming={isConfirming() ? "true" : undefined}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape" && isConfirming()) {
+                            e.stopPropagation();
+                            setPendingDeleteId(null);
+                          }
+                        }}
+                        class={cn(
+                          "group relative flex items-center gap-1 overflow-hidden rounded-lg border transition-colors",
+                          "border-border/60 bg-card text-foreground hover:border-border hover:bg-accent/60 hover:text-accent-foreground",
+                          "data-[active=true]:border-primary/40 data-[active=true]:bg-accent data-[active=true]:text-accent-foreground data-[active=true]:shadow-xs",
+                          "data-[confirming=true]:border-destructive/50 data-[confirming=true]:bg-destructive/10",
+                          "has-[>[data-slot=session-select]:focus-visible]:ring-2 has-[>[data-slot=session-select]:focus-visible]:ring-ring",
+                        )}
+                      >
+                        <Show when={isActive()}>
+                          <span
+                            aria-hidden="true"
+                            class="pointer-events-none absolute inset-y-2 left-0 w-0.5 rounded-r bg-primary"
+                          />
+                        </Show>
                         <button
                           type="button"
+                          data-slot="session-select"
                           aria-label={session.title}
                           aria-describedby={metaId()}
-                          aria-current={session.id === props.activeId ? "true" : undefined}
-                          onClick={() => props.onSelect(session.id)}
+                          aria-current={isActive() ? "true" : undefined}
+                          onClick={() => {
+                            setPendingDeleteId(null);
+                            props.onSelect(session.id);
+                          }}
                           class={cn(
-                            "flex min-w-0 flex-1 flex-col items-start gap-0.5 rounded-md border-l-2 border-transparent px-2.5 py-2 text-left text-sm transition-colors",
-                            "hover:bg-accent hover:text-accent-foreground",
-                            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                            "aria-[current=true]:border-primary aria-[current=true]:bg-accent aria-[current=true]:text-accent-foreground",
+                            "flex min-w-0 flex-1 flex-col items-start gap-0.5 py-2.5 pl-3 text-left focus-visible:outline-none",
+                            props.onDelete ? "pr-1" : "pr-3",
                           )}
                         >
-                          <span class="w-full truncate font-medium">{session.title}</span>
-                          <span id={metaId()} class="flex gap-2 text-xs text-muted-foreground">
-                            <span>{messageCountLabel(session.messageCount)}</span>
+                          <span class="w-full truncate text-sm font-medium leading-snug">
+                            {session.title}
+                          </span>
+                          <span
+                            id={metaId()}
+                            class="flex w-full items-center gap-1.5 truncate text-xs text-muted-foreground"
+                          >
+                            <span class="shrink-0">{messageCountLabel(session.messageCount)}</span>
                             <Show when={updated()}>
-                              {(info) => <time datetime={info().iso}>{info().label}</time>}
+                              {(info) => (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <time datetime={info().iso} class="shrink-0">
+                                    {info().label}
+                                  </time>
+                                </>
+                              )}
                             </Show>
                           </span>
                         </button>
                         <Show when={props.onDelete}>
                           {(onDelete) => (
-                            <Show
-                              when={isConfirming()}
-                              fallback={
-                                <IconButton
-                                  variant="ghost"
-                                  size="xs"
-                                  label={`Delete ${session.title}`}
-                                  onClick={() => {
-                                    if (props.confirmDelete) {
-                                      setPendingDeleteId(session.id);
-                                    } else {
+                            <div class="flex shrink-0 items-center pr-2">
+                              <Show
+                                when={isConfirming()}
+                                fallback={
+                                  <IconButton
+                                    variant="ghost"
+                                    size="xs"
+                                    label={`Delete ${session.title}`}
+                                    onClick={() => {
+                                      if (props.confirmDelete) {
+                                        setPendingDeleteId(session.id);
+                                      } else {
+                                        onDelete()(session.id);
+                                      }
+                                    }}
+                                    class="shrink-0 text-muted-foreground [@media(hover:hover)]:opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                                  >
+                                    <IconTrash size={13} />
+                                  </IconButton>
+                                }
+                              >
+                                <div class="flex shrink-0 items-center gap-0.5">
+                                  <IconButton
+                                    variant="destructive"
+                                    size="xs"
+                                    label={`Confirm delete ${session.title}`}
+                                    onClick={() => {
+                                      setPendingDeleteId(null);
                                       onDelete()(session.id);
-                                    }
-                                  }}
-                                  class="mr-1 shrink-0 text-muted-foreground [@media(hover:hover)]:opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
-                                >
-                                  <IconTrash size={13} />
-                                </IconButton>
-                              }
-                            >
-                              <div class="mr-1 flex shrink-0 items-center gap-0.5">
-                                <IconButton
-                                  variant="destructive"
-                                  size="xs"
-                                  label={`Confirm delete ${session.title}`}
-                                  onClick={() => {
-                                    setPendingDeleteId(null);
-                                    onDelete()(session.id);
-                                  }}
-                                >
-                                  <IconCheck size={12} />
-                                </IconButton>
-                                <IconButton
-                                  variant="ghost"
-                                  size="xs"
-                                  label={`Cancel delete ${session.title}`}
-                                  onClick={() => setPendingDeleteId(null)}
-                                >
-                                  <IconX size={12} />
-                                </IconButton>
-                              </div>
-                            </Show>
+                                    }}
+                                  >
+                                    <IconCheck size={12} />
+                                  </IconButton>
+                                  <IconButton
+                                    variant="ghost"
+                                    size="xs"
+                                    label={`Cancel delete ${session.title}`}
+                                    onClick={() => setPendingDeleteId(null)}
+                                  >
+                                    <IconX size={12} />
+                                  </IconButton>
+                                </div>
+                              </Show>
+                            </div>
                           )}
                         </Show>
                       </li>

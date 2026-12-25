@@ -189,4 +189,80 @@ describe("ChatSessionList compact header, collapse rail, and delete", () => {
     expect(onDelete).toHaveBeenCalledWith("s1");
     expect(onSelect).not.toHaveBeenCalled();
   });
+
+  it("renders each session inside a unified card <li> with non-nested select and delete controls and an h-12 header", () => {
+    const { container } = render(() => (
+      <ChatSessionList
+        sessions={SESSIONS}
+        activeId="s1"
+        onSelect={() => {}}
+        onNew={() => {}}
+        onDelete={() => {}}
+      />
+    ));
+
+    const header = screen.getByText("Chats").closest("div");
+    expect(header?.className).toContain("h-12");
+
+    const items = container.querySelectorAll("nav[aria-label='Conversations'] li");
+    expect(items).toHaveLength(2);
+
+    const activeCard = items[0] as HTMLLIElement;
+    const inactiveCard = items[1] as HTMLLIElement;
+
+    expect(activeCard).toHaveAttribute("data-active", "true");
+    expect(inactiveCard).not.toHaveAttribute("data-active");
+    expect(activeCard.className).toContain("rounded-lg");
+    expect(activeCard.className).toContain("border");
+
+    const selectBtn = activeCard.querySelector<HTMLButtonElement>("button[data-slot='session-select']");
+    const deleteBtn = screen.getByRole("button", { name: "Delete Telemetry chat" });
+    expect(selectBtn).not.toBeNull();
+    expect(activeCard.contains(deleteBtn)).toBe(true);
+    expect(selectBtn!.contains(deleteBtn)).toBe(false);
+  });
+
+  it("marks the card data-confirming and cancels confirmation on Escape, session select, and New chat", async () => {
+    const onDelete = vi.fn();
+    const onSelect = vi.fn();
+    const onNew = vi.fn();
+
+    const { container } = render(() => (
+      <ChatSessionList
+        sessions={SESSIONS}
+        activeId="s1"
+        onSelect={onSelect}
+        onNew={onNew}
+        onDelete={onDelete}
+        confirmDelete
+      />
+    ));
+
+    const firstCard = container.querySelectorAll("nav[aria-label='Conversations'] li")[0] as HTMLLIElement;
+
+    // Open confirmation and cancel with Escape
+    await fireEvent.click(screen.getByRole("button", { name: "Delete Telemetry chat" }));
+    expect(firstCard).toHaveAttribute("data-confirming", "true");
+    const confirmBtn = screen.getByRole("button", { name: "Confirm delete Telemetry chat" });
+    expect(firstCard.contains(confirmBtn)).toBe(true);
+
+    await fireEvent.keyDown(confirmBtn, { key: "Escape" });
+    expect(firstCard).not.toHaveAttribute("data-confirming");
+    expect(screen.queryByRole("button", { name: "Confirm delete Telemetry chat" })).toBeNull();
+
+    // Open confirmation and cancel by selecting another session
+    await fireEvent.click(screen.getByRole("button", { name: "Delete Telemetry chat" }));
+    expect(firstCard).toHaveAttribute("data-confirming", "true");
+    await fireEvent.click(screen.getByRole("button", { name: "Theme polish" }));
+    expect(onSelect).toHaveBeenCalledWith("s2");
+    expect(firstCard).not.toHaveAttribute("data-confirming");
+
+    // Open confirmation and cancel by clicking New chat
+    await fireEvent.click(screen.getByRole("button", { name: "Delete Telemetry chat" }));
+    expect(firstCard).toHaveAttribute("data-confirming", "true");
+    await fireEvent.click(screen.getByRole("button", { name: /new chat/i }));
+    expect(onNew).toHaveBeenCalledTimes(1);
+    expect(firstCard).not.toHaveAttribute("data-confirming");
+    expect(onDelete).not.toHaveBeenCalled();
+  });
 });
