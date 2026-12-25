@@ -220,6 +220,7 @@ const SHARED_UI_ELSEWHERE = {
   eval: [
     "src/ui/data/bar-chart.tsx",
     "src/ui/primitives/empty-state.tsx",
+    "src/ui/primitives/field.tsx",
     "src/ui/primitives/label.tsx",
     "src/ui/primitives/switch.tsx",
   ],
@@ -368,7 +369,6 @@ export const PATH_RULES = Object.freeze([
       "src/ui/media/asset-grid.tsx",
       "src/ui/media/video-player.tsx",
       "src/ui/primitives/dropdown-menu.tsx",
-      "src/ui/primitives/field.tsx",
       "src/ui/primitives/kbd.tsx",
       "src/ui/primitives/separator.tsx",
       "src/ui/primitives/tooltip.tsx",
