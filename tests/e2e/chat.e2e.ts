@@ -3,7 +3,12 @@ import { expect, injectFailure, sendChat, test } from "./fixture.js";
 test.use({
   scenario: "default",
   permissions: ["microphone"],
-  launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] },
+  launchOptions: async ({ launchOptions }, use) => {
+    await use({
+      ...launchOptions,
+      args: [...(launchOptions.args ?? []), "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+    });
+  },
 });
 const question = "Show my overdue tasks";
 /** One transparent pixel. */
