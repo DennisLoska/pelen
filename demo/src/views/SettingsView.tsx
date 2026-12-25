@@ -1,5 +1,5 @@
 import { createResource, createSignal, For, Show } from "solid-js";
-import { AiSettingsPanel, Badge, CodeBlock, Tabs, TabsContent, TabsList, TabsTrigger, UsageCostPanel } from "@pelen/kit/ui";
+import { AiSettingsPanel, Badge, CodeBlock, LanguagePicker, Tabs, TabsContent, TabsList, TabsTrigger, UsageCostPanel } from "@pelen/kit/ui";
 import { attempt, trpc, type Workspace } from "../lib/trpc.ts";
 
 // The chat agent's guardrails live on the host. Keep this browser-only reference in sync with them.
@@ -41,7 +41,10 @@ function Skills(props: { store: Workspace }) {
 export function SettingsView(props: { store: Workspace }) {
   return (
     <div class="workspace">
-      <header class="page-heading"><h1>Settings</h1></header>
+      <header class="page-heading">
+        <h1>Settings</h1>
+        <LanguagePicker align="end" storageKey="pelenloth:language" syncDocumentLang />
+      </header>
       <Tabs defaultValue="providers" class="min-w-0">
         <TabsList class="h-auto max-w-full flex-wrap justify-start">
           <TabsTrigger value="providers">AI Providers & Ladder</TabsTrigger>

@@ -223,13 +223,21 @@ const SHARED_UI_ELSEWHERE = {
     "src/ui/primitives/label.tsx",
     "src/ui/primitives/switch.tsx",
   ],
-  settings: ["src/ui/primitives/label.tsx"],
+  settings: [
+    "src/ui/primitives/label.tsx",
+    "src/ui/primitives/language-picker.tsx",
+  ],
 };
 /** Shared UI with branches that neither the tasks nor the eval journey runs, by the journey that does. */
 const SHARED_UI_ALSO = {
   chat: ["src/ui/icons/media.tsx", "src/ui/icons/status.tsx"],
   insights: ["src/ui/data/diff-view.tsx", "src/ui/shell/app-shell.tsx"],
-  settings: ["src/ui/primitives/card.tsx", "src/ui/primitives/progress-bar.tsx"],
+  settings: [
+    "src/ui/primitives/card.tsx",
+    "src/ui/primitives/popover.tsx",
+    "src/ui/primitives/progress-bar.tsx",
+    "src/ui/theme/theme-switcher-context.ts",
+  ],
   system: ["src/ui/data/data-table.tsx", "src/ui/data/data-table-helpers.ts"],
 };
 const USAGE = ["src/chat/usage.ts", "src/chat/server/usage-*.ts"];
