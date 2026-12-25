@@ -23,6 +23,7 @@ import {
   createFunctionTarget,
   createPassthroughTarget,
   createRecordMapperAdapter,
+  defineCustomScorer,
   EvalEngineError,
   memoryEvalStore,
   type EvalEngine,
@@ -3300,5 +3301,84 @@ describe("createEvalHandler, createEvalSSEHandler, and createEvalClient round-tr
       addSpy.mockRestore();
       removeSpy.mockRestore();
     }
+  });
+});
+
+describe("custom scorer discovery and validation", () => {
+  const limited = defineCustomScorer({
+    name: "Limited",
+    parameters: { limit: { type: "number", label: "Limit", default: 3, min: 1 } },
+    rules: { ok: { label: "OK" } },
+    grade: ({ config }) => ({ checks: { ok: config.limit >= 3 } }),
+  });
+  const setup = () => {
+    const store = memoryEvalStore();
+    const engine = createEvalEngine({
+      store,
+      targets: [createPassthroughTarget({ id: "pass", name: "Pass" })],
+      scorerRegistry: createDefaultScorerRegistry({ customScorers: { limited } }),
+    });
+    const handler = createEvalHandler({ engine, basePath: "/api/eval", authorize: (req) => req.headers.get("x-deny") === null });
+    const client = createEvalClient({ baseUrl: "http://local/api/eval", fetch: createFetchFromHandler(handler) });
+    return { store, engine, handler, client };
+  };
+  const custom = (config: Record<string, unknown>, id = "mine") =>
+    makeScorer({ id, name: "Mine", kind: "custom", config: { customId: "limited", ...config } });
+
+  it("serves descriptors behind authorize, GET only, without shadowing a scorer id", async () => {
+    const { client, handler } = setup();
+    expect(await client.listCustomScorers!()).toMatchObject([{ id: "limited", name: "Limited", parameters: [{ key: "limit" }] }]);
+    const url = "http://local/api/eval/custom-scorers";
+    expect((await handler(new Request(url, { method: "POST" }))).status).toBe(405);
+    expect([401, 403]).toContain((await handler(new Request(url, { headers: { "x-deny": "1" } }))).status);
+    await client.saveScorer(custom({}, "custom-scorers"));
+    expect(await client.listScorers()).toHaveLength(1);
+  });
+
+  it("stores sparse config and keeps unknown keys", async () => {
+    const { client } = setup();
+    expect((await client.saveScorer(custom({ legacy: "x" }))).config).toEqual({ customId: "limited", legacy: "x" });
+  });
+
+  it("rejects invalid values on save, preview and startRun with one message", async () => {
+    const { client, engine, store } = setup();
+    const expected = { status: 400, message: 'Scorer "Mine" (mine) has invalid parameters. limit: Must be at least 1.' };
+    await expect(client.saveScorer(custom({ limit: 0 }))).rejects.toMatchObject(expected);
+    await expect(client.previewScorer({
+      scorer: custom({ limit: 0 }), caseDraft: { input: { prompt: "p" } }, output: { text: "", latencyMs: 0 },
+    })).rejects.toMatchObject(expected);
+    // Simulates a host schema change after the spec was stored.
+    await store.saveScorer(custom({ limit: 0 }));
+    const dataset = await engine.createDataset({ name: "D" });
+    await expect(client.startRun({ datasetId: dataset.id, targetId: "pass" })).rejects.toMatchObject(expected);
+    expect(await engine.listRuns()).toEqual([]);
+  });
+
+  it("still saves unregistered custom specs and rejects reserved config keys", async () => {
+    const { engine } = setup();
+    await expect(engine.saveScorer(makeScorer({ id: "orphan", kind: "custom" }))).resolves.toMatchObject({ id: "orphan" });
+    for (const key of ["__proto__", "constructor", "prototype"]) {
+      const config = JSON.parse(`{"${key}":{}}`) as Record<string, unknown>;
+      await expect(engine.saveScorer(makeScorer({ config }))).rejects.toMatchObject({ status: 400 });
+    }
+  });
+
+  it("keeps checks through a run, SSE and the store", async () => {
+    const { client, engine } = setup();
+    await client.saveScorer(custom({ limit: 5 }));
+    const dataset = await engine.createDataset({ name: "D" });
+    await engine.upsertCases(dataset.id, [{ input: { prompt: "p", variables: { output: "o" } } }]);
+    const run = await client.startRun({ datasetId: dataset.id, targetId: "pass" });
+    const seen: EvalEvent[] = [];
+    for await (const event of client.streamRun(run.id)) seen.push(event);
+    const streamed = seen.find((event) => event.type === "case_result");
+    expect(streamed).toMatchObject({ result: { scorerResults: [{ checks: [{ rule: "ok", status: "passed" }], details: { config: { limit: 5 } } }] } });
+    expect((await engine.getRun(run.id)).results[0]?.scorerResults[0]?.checks).toHaveLength(1);
+  });
+
+  it("returns an empty list for registries without listCustom", () => {
+    const registry = createDefaultScorerRegistry();
+    delete registry.listCustom;
+    expect(createEvalEngine({ scorerRegistry: registry }).listCustomScorers()).toEqual([]);
   });
 });

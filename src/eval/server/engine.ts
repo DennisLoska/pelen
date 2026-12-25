@@ -2,6 +2,7 @@ import {
   compareRuns as compareEvalRuns,
   computeConcordance,
   computeRunMetrics,
+  findCustomScorer,
   parseEvalDatasetJsonl,
   serializeEvalDatasetJsonl,
   type CompareRunsOptions,
@@ -9,6 +10,7 @@ import {
   type EvalCase,
   type EvalCaseDraft,
   type EvalConcordanceMetrics,
+  type EvalCustomScorerDescriptor,
   type EvalDataset,
   type EvalDatasetInput,
   type EvalHumanReview,
@@ -43,6 +45,7 @@ import { memoryEvalStore } from "./stores/memory.js";
 import type { EvalCaseListFilter, EvalStore } from "./stores/types.js";
 import type { EvalTarget } from "./targets.js";
 import {
+  assertScorerParameters,
   validateCaseDraft,
   validateDatasetInput,
   validateDatasetPatch,
@@ -231,7 +234,7 @@ export interface EvalEngine {
   /**
    * Validates and creates or replaces an Eval Scorer spec, keeping its original `createdAt`.
    *
-   * @throws {@link EvalEngineError} Rejects with code `bad_request` when the spec is invalid.
+   * @throws {@link EvalEngineError} Rejects with code `bad_request` when the spec or its Scorer Parameters are invalid.
    */
   saveScorer(scorer: EvalScorerSpec): Promise<EvalScorerSpec>;
   /**
@@ -243,12 +246,14 @@ export interface EvalEngine {
   /**
    * Runs one scorer spec against a draft case and output without persisting anything or inventing a `runId`.
    *
-   * @throws {@link EvalEngineError} Rejects with code `bad_request` when the preview request is invalid.
+   * @throws {@link EvalEngineError} Rejects with code `bad_request` when the preview request or its Scorer Parameters are invalid.
    */
   previewScorer(
     request: EvalScorerPreviewRequest,
     signal?: AbortSignal,
   ): Promise<EvalScorerPreviewResult>;
+  /** Returns copies of the descriptors of every registered Custom Scorer; empty when the registry cannot list them. */
+  listCustomScorers(): EvalCustomScorerDescriptor[];
 
   /**
    * Returns copies of the descriptors of every registered Eval Target.
@@ -272,7 +277,7 @@ export interface EvalEngine {
   /**
    * Snapshots the selected cases, persists a `running` Eval Run and starts executing it in the background.
    *
-   * @throws {@link EvalEngineError} Rejects with code `rate_limited` when `maxActiveRuns` runs are active, or `not_found` for an unknown dataset, target or scorer.
+   * @throws {@link EvalEngineError} Rejects with code `rate_limited` when `maxActiveRuns` runs are active, `not_found` for an unknown dataset, target or scorer, or `bad_request` when a resolved scorer has invalid Scorer Parameters.
    */
   startRun(request: EvalStartRunRequest): Promise<EvalRun>;
   /**
@@ -450,6 +455,19 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
       updatedAt: new Date().toISOString(),
     };
     return store.saveDataset(updated);
+  }
+
+  function listCustomScorers(): EvalCustomScorerDescriptor[] {
+    return structuredClone([...(scorerRegistry.listCustom?.() ?? [])]);
+  }
+
+  // Validates without writing defaults back, so stored specs keep following the host's defaults.
+  function assertCustomConfig(specs: readonly EvalScorerSpec[]): void {
+    const descriptors = scorerRegistry.listCustom?.() ?? [];
+    for (const spec of specs) {
+      const match = findCustomScorer(spec, descriptors);
+      if (match !== undefined) assertScorerParameters(spec, match.descriptor.parameters);
+    }
   }
 
   async function abortActiveRun(active: ActiveRunState, reason: string): Promise<void> {
@@ -712,6 +730,7 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
 
     async saveScorer(scorer: EvalScorerSpec): Promise<EvalScorerSpec> {
       const validated = validateScorerSpec(scorer);
+      assertCustomConfig([validated]);
       const existing = await store.getScorer(validated.id);
       const now = new Date().toISOString();
       return store.saveScorer({
@@ -739,6 +758,7 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
     ): Promise<EvalScorerPreviewResult> {
       const validated = validateScorerPreviewRequest(request);
       const fn = scorerRegistry.resolve(validated.scorer);
+      assertCustomConfig([validated.scorer]);
       const now = new Date().toISOString();
       const syntheticCase: EvalCase = {
         id: validated.caseDraft.id ?? "preview-case",
@@ -767,6 +787,8 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
       });
       return { result };
     },
+
+    listCustomScorers,
 
     listTargets(): EvalTargetDescriptor[] {
       return Array.from(targetsById.values(), (target) => structuredClone(target.descriptor));
@@ -840,6 +862,8 @@ export function createEvalEngine(options: CreateEvalEngineOptions = {}): EvalEng
           const allScorers = await store.listScorers();
           resolvedScorers = allScorers.filter((s) => s.enabled);
         }
+
+        assertCustomConfig(resolvedScorers);
 
         const rawConfig = request.config ?? {};
         const config: EvalRunConfig = {

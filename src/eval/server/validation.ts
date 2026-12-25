@@ -405,6 +405,11 @@ export function validateScorerSpec(spec: unknown): EvalScorerSpec {
   if (!isRecord(spec.config)) {
     throw badRequest("Scorer config must be an object.");
   }
+  for (const key of ["__proto__", "constructor", "prototype"]) {
+    if (Object.hasOwn(spec.config, key)) {
+      throw badRequest(`Scorer config key "${key}" is reserved.`);
+    }
+  }
 
   return {
     ...(structuredClone(spec) as unknown as EvalScorerSpec),
