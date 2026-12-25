@@ -233,8 +233,9 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
                         }}
                         data-active={isActive() ? "true" : undefined}
                         data-confirming={isConfirming() ? "true" : undefined}
-                        onKeyDown={(e) => {
+                        on:keydown={(e) => {
                           if (e.key === "Escape" && isConfirming()) {
+                            e.preventDefault();
                             e.stopPropagation();
                             cancelConfirm();
                           }

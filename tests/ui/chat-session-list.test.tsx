@@ -5,6 +5,7 @@ import { axe } from "vitest-axe";
 import { describe, expect, it, vi } from "vitest";
 import type { ChatSessionSummary } from "../../src/chat/index.js";
 import { ChatSessionList } from "../../src/ui/chat/chat-session-list.js";
+import { ChatSidebar } from "../../src/ui/chat/chat-sidebar.js";
 
 const SESSIONS: ChatSessionSummary[] = [
   { id: "s1", title: "Telemetry chat", updatedAt: Date.UTC(2026, 11, 7), messageCount: 4 },
@@ -286,5 +287,70 @@ describe("ChatSessionList compact header, collapse rail, and delete", () => {
     expect(firstCard).not.toHaveAttribute("data-confirming");
     expect(document.activeElement).toBe(newChatBtn);
     expect(onDelete).not.toHaveBeenCalled();
+  });
+
+  it("consumes Escape natively during delete confirmation without closing an enclosing ChatSidebar", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const onDelete = vi.fn();
+    const onDocumentKeyDown = vi.fn();
+    document.addEventListener("keydown", onDocumentKeyDown);
+
+    try {
+      const { container } = render(() => (
+        <ChatSidebar open={true} onClose={onClose} title="Assistant">
+          <ChatSessionList
+            sessions={SESSIONS}
+            activeId="s1"
+            onSelect={() => {}}
+            onNew={() => {}}
+            onDelete={onDelete}
+            confirmDelete
+          />
+        </ChatSidebar>
+      ));
+
+      const firstCard = container.querySelectorAll(
+        "nav[aria-label='Conversations'] li",
+      )[0] as HTMLLIElement;
+      const deleteBtn = screen.getByRole("button", { name: "Delete Telemetry chat" });
+
+      await user.click(deleteBtn);
+      expect(firstCard).toHaveAttribute("data-confirming", "true");
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Cancel delete Telemetry chat" }),
+      );
+
+      // First Escape cancels delete confirmation without reaching document listeners or closing ChatSidebar
+      await user.keyboard("{Escape}");
+      expect(firstCard).not.toHaveAttribute("data-confirming");
+      expect(screen.queryByRole("button", { name: "Confirm delete Telemetry chat" })).toBeNull();
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Delete Telemetry chat" }),
+      );
+      expect(onClose).not.toHaveBeenCalled();
+      expect(onDocumentKeyDown).not.toHaveBeenCalled();
+      expect(onDelete).not.toHaveBeenCalled();
+
+      // Second Escape (no longer confirming) bubbles to ChatSidebar and closes it
+      await user.keyboard("{Escape}");
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(onDocumentKeyDown).toHaveBeenCalledTimes(1);
+
+      // Verify Escape marks the KeyboardEvent defaultPrevented for listeners checking e.defaultPrevented
+      await user.click(screen.getByRole("button", { name: "Delete Telemetry chat" }));
+      const cancelBtn = screen.getByRole("button", { name: "Cancel delete Telemetry chat" });
+      const escapeEvent = new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      });
+      cancelBtn.dispatchEvent(escapeEvent);
+      expect(escapeEvent.defaultPrevented).toBe(true);
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(firstCard).not.toHaveAttribute("data-confirming");
+    } finally {
+      document.removeEventListener("keydown", onDocumentKeyDown);
+    }
   });
 });
