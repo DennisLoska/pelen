@@ -396,11 +396,12 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
   createEffect(() => {
     const byId = sessionsById();
     const collapsed = isCollapsed();
+    const loading = Boolean(props.loading);
     const pending = pendingDeleteId();
     const renaming = renamingId();
     const openMenu = openMenuId();
 
-    if (collapsed) {
+    if (collapsed || loading) {
       if (pending !== null || renaming !== null || openMenu !== null) {
         clearRowState();
       }
@@ -784,19 +785,16 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
                         data-menu-open={isMenuOpen() ? "true" : undefined}
                         on:keydown={(e) => {
                           if (isRenaming()) {
-                            if (e.key === "Escape") {
-                              if (isComposing(e)) {
-                                return;
-                              }
-                              e.preventDefault();
-                              e.stopPropagation();
-                              cancelRename();
-                              return;
-                            }
                             if (e.key === "Enter" && isComposing(e)) {
                               e.preventDefault();
-                              return;
+                            } else if (e.key === "Escape") {
+                              e.stopPropagation();
+                              if (!isComposing(e)) {
+                                e.preventDefault();
+                                cancelRename();
+                              }
                             }
+                            return;
                           }
                           if (e.key === "Escape" && isConfirming()) {
                             e.preventDefault();
@@ -875,7 +873,7 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
                                         setRenameFailed(false);
                                       }
                                     }}
-                                    class="min-w-0 flex-1 rounded-sm border border-border bg-background px-1.5 py-0.5 text-sm font-medium leading-snug text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring read-only:opacity-70"
+                                    class="min-w-0 flex-1 rounded-sm border border-border bg-background px-1.5 py-0.5 text-sm font-medium leading-snug text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring read-only:opacity-70 aria-[invalid=true]:border-destructive aria-[invalid=true]:focus-visible:ring-destructive"
                                   />
                                   <IconButton
                                     type="submit"
@@ -978,9 +976,9 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
                                 aria-label={`Actions for ${session().title}`}
                                 class={cn(
                                   "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors",
-                                  "hover:bg-accent hover:text-foreground",
+                                  "hover:bg-foreground/10 hover:text-foreground",
                                   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                                  "data-[expanded]:bg-accent data-[expanded]:text-foreground",
+                                  "data-[expanded]:bg-foreground/10 data-[expanded]:text-foreground",
                                   "[@media(pointer:fine)]:size-6",
                                 )}
                               >

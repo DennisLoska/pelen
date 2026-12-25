@@ -168,4 +168,62 @@ describe("ChatSidebar", () => {
     await user.keyboard("{Escape}");
     expect(onClose).toHaveBeenCalledOnce();
   });
+
+  it("keeps both the inline rename editor and sidebar open on Escape during IME composition", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(() => (
+      <ChatSidebar open onClose={onClose}>
+        <ChatSessionList
+          sessions={[{ id: "s1", title: "First", updatedAt: 1, messageCount: 1 }]}
+          onSelect={() => {}}
+          onNew={() => {}}
+          onRename={() => {}}
+        />
+      </ChatSidebar>
+    ));
+
+    await user.click(screen.getByRole("button", { name: "Actions for First" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    const input = await screen.findByRole("textbox", { name: "Rename First" });
+    await waitFor(() => expect(document.activeElement).toBe(input));
+
+    const composingEscape = new KeyboardEvent("keydown", {
+      key: "Escape",
+      isComposing: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    input.dispatchEvent(composingEscape);
+
+    expect(composingEscape.defaultPrevented).toBe(false);
+    expect(screen.getByRole("textbox", { name: "Rename First" })).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("clears open session menu state when loading transitions to true so Escape closes the sidebar", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const [loading, setLoading] = createSignal(false);
+    render(() => (
+      <ChatSidebar open onClose={onClose}>
+        <ChatSessionList
+          sessions={[{ id: "s1", title: "First", updatedAt: 1, messageCount: 1 }]}
+          loading={loading()}
+          onSelect={() => {}}
+          onNew={() => {}}
+          onRename={() => {}}
+        />
+      </ChatSidebar>
+    ));
+
+    await user.click(screen.getByRole("button", { name: "Actions for First" }));
+    await screen.findByRole("menu");
+
+    setLoading(true);
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledOnce();
+  });
 });
