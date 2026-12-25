@@ -81,6 +81,15 @@
     "propsInterface": "SelectProps"
   },
   {
+    "slug": "language-picker",
+    "name": "LanguagePicker",
+    "export": "LanguagePicker",
+    "category": "primitives",
+    "description": "Responsive, searchable language selector (desktop popover, mobile bottom sheet, or inline listbox) with curated DEFAULT_LANGUAGES, diacritic-tolerant search, script-aware lang/dir rendering, and opt-in persistence.",
+    "usage": "import { createSignal } from \"solid-js\";\nimport { LanguagePicker } from \"@pelen/kit/ui\";\n\nexport function LocaleControl() {\n  const [locale, setLocale] = createSignal(\"en\");\n  return <LanguagePicker value={locale()} onChange={(code) => setLocale(code)} align=\"end\" />;\n}",
+    "propsInterface": "LanguagePickerProps"
+  },
+  {
     "slug": "switch",
     "name": "Switch",
     "export": "Switch",

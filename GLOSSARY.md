@@ -526,6 +526,12 @@ A responsive UI component (`<ThemeSwitcher>`) backed by a Theme Controller that 
 
 _Considered_: Theme picker, theme menu, appearance switcher.
 
+### Language Picker
+
+A responsive, searchable UI Primitive (`<LanguagePicker>`) for choosing a BCP-47 locale across `DEFAULT_LANGUAGES` or custom `LanguageOption` entries, with `auto`/`popover`/`sheet`/`inline` presentation modes, `default`/`compact`/`icon` trigger variants, script-aware `lang`/`dir` rendering, and opt-in persistence and document sync.
+
+_Considered_: Locale switcher, language selector, i18n dropdown.
+
 ### UI Primitive
 
 A low-level, accessible SolidJS building block exported from `@pelen/kit/ui` (such as `<Button>`, `<Input>`, `<Card>`, or `<Field>`) styled exclusively with Semantic Tokens.

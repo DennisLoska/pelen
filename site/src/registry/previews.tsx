@@ -32,6 +32,7 @@ import {
   CollapsibleTrigger,
   CompareBar,
   CpuCard,
+  DEFAULT_LANGUAGES,
   DataTable,
   Dialog,
   DialogContent,
@@ -63,6 +64,7 @@ import {
   Input,
   Kbd,
   Label,
+  LanguagePicker,
   Markdown,
   MediaCard,
   MetricCard,
@@ -250,6 +252,22 @@ function ProviderSelect() {
         { value: "opencode-go", label: "OpenCode Go" },
       ]}
     />
+  );
+}
+
+function LanguagePickerPreview() {
+  const [locale, setLocale] = createSignal("en");
+  const active = () =>
+    DEFAULT_LANGUAGES.find((lang) => lang.code === locale()) ?? DEFAULT_LANGUAGES[0];
+  return (
+    <div class="flex flex-wrap items-center gap-3">
+      <LanguagePicker value={locale()} onChange={(code) => setLocale(code)} align="start" />
+      <LanguagePicker value={locale()} onChange={(code) => setLocale(code)} variant="compact" align="start" />
+      <LanguagePicker value={locale()} onChange={(code) => setLocale(code)} variant="icon" align="start" />
+      <Badge variant="outline">
+        {active()?.code ?? locale()} · {(active()?.dir ?? "ltr").toUpperCase()}
+      </Badge>
+    </div>
   );
 }
 
@@ -1216,6 +1234,7 @@ export const previews: Record<string, Component> = {
   "textarea": SystemPrompt,
   "field": ApiBaseField,
   "select": ProviderSelect,
+  "language-picker": LanguagePickerPreview,
   "switch": StreamingToggle,
   "checkbox": Consent,
   "tabs": InstallTabs,

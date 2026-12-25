@@ -37,7 +37,7 @@ const components = JSON.parse(
   propsInterface: string;
 }>;
 const slugs = [
-  "button", "icon-button", "badge", "card", "input", "textarea", "label", "field", "select",
+  "button", "icon-button", "badge", "card", "input", "textarea", "label", "field", "select", "language-picker",
   "switch", "checkbox", "tabs", "collapsible", "dialog", "sheet", "popover", "dropdown-menu", "tooltip",
   "toast", "alert", "empty-state", "skeleton", "spinner", "separator", "table", "kbd",
   "theme-switcher", "app-shell", "sidebar-nav", "mobile-topbar", "page-header", "markdown",

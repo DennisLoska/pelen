@@ -61,3 +61,32 @@ test("pins a live model, then disables and re-enables it", async ({ page, open, 
   await expect(row).toBeVisible();
   await checkA11y("settings");
 });
+
+test("changes the UI language, persists across reload, and syncs html lang", async ({ page, open, checkA11y }) => {
+  await open("settings");
+
+  const trigger = page.getByRole("button", { name: /^Language:/ });
+  await expect(trigger).toBeVisible();
+  await expect(trigger).toContainText("English");
+
+  await trigger.click();
+  const search = page.getByRole("combobox", { name: "Search languages…" });
+  await expect(search).toBeFocused();
+  await search.fill("francais");
+  await page.getByRole("option", { name: /Français/ }).click();
+
+  await expect(trigger).toContainText("Français");
+  await expect.poll(() => page.evaluate(() => document.documentElement.lang)).toBe("fr");
+  await checkA11y("settings");
+
+  await page.reload();
+  await expect(page.getByRole("button", { name: /^Language:/ })).toContainText("Français");
+  await expect.poll(() => page.evaluate(() => document.documentElement.lang)).toBe("fr");
+
+  // Reset back to English
+  await page.getByRole("button", { name: /^Language:/ }).click();
+  await page.getByRole("combobox", { name: "Search languages…" }).fill("english");
+  await page.getByRole("option", { name: /English/ }).click();
+  await expect(page.getByRole("button", { name: /^Language:/ })).toContainText("English");
+  await expect.poll(() => page.evaluate(() => document.documentElement.lang)).toBe("en");
+});

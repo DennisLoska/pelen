@@ -109,6 +109,14 @@ export {
 export { Input, type InputProps } from "./primitives/input.js";
 export { Kbd, type KbdProps } from "./primitives/kbd.js";
 export { Label, type LabelProps } from "./primitives/label.js";
+export {
+  DEFAULT_LANGUAGES,
+  LanguagePicker,
+  type LanguageOption,
+  type LanguagePickerMode,
+  type LanguagePickerProps,
+  type LanguagePickerVariant,
+} from "./primitives/language-picker.js";
 export { Popover, PopoverContent, PopoverTrigger } from "./primitives/popover.js";
 export type {
   PopoverContentProps,
