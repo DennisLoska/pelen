@@ -106,7 +106,7 @@ export function ChatView(props: ChatRendererProps & { chat: PelenChat; voice: Co
       </div>
       <aside class="min-h-0 w-full flex-1 flex-col border-r border-border bg-card/40 xl:flex xl:w-72 xl:flex-none"
         classList={{ hidden: !historyOpen(), flex: historyOpen() }}>
-        <ChatSessionList class="min-h-0 flex-1" sessions={sessions() ?? []}
+        <ChatSessionList class="min-h-0 flex-1" sessions={sessions.latest ?? []}
           activeId={chat.sessionId()} onSelect={select} onNew={newChat}
           onRename={rename} sessionActions={sessionActions}
           onDelete={remove} onBulkDelete={removeMany} confirmDelete
