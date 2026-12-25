@@ -12,7 +12,7 @@ export type Block =
   | { type: "p"; text: string };
 
 // A complete opening fence line: backtick info strings may not contain backticks.
-const FENCE_RE = /^\s*(?:(`{3,})([^`]*)|(~{3,})(.*))$/;
+export const FENCE_RE = /^\s*(?:(`{3,})([^`]*)|(~{3,})(.*))$/;
 const HEADING_RE = /^\s{0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/;
 const HR_RE = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const QUOTE_RE = /^\s{0,3}>\s?(.*)$/;
@@ -31,7 +31,7 @@ function startsBlock(line: string): boolean {
   );
 }
 
-function isClosingFence(line: string, marker: string): boolean {
+export function isClosingFence(line: string, marker: string): boolean {
   const trimmed = line.trim();
   return trimmed.length >= marker.length && trimmed === marker.charAt(0).repeat(trimmed.length);
 }

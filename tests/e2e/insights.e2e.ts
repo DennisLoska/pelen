@@ -28,6 +28,24 @@ test("briefs on the workspace and opens a focus task", async ({ page, open, chec
   await lightbox.getByRole("button", { name: "Close image viewer" }).click();
   await expect(lightbox).toBeHidden();
 
+  const poppyCard = gallery.getByRole("article").filter({
+    has: page.getByRole("heading", { level: 3, name: "Poppy Meadow · Watercolor Path" }),
+  });
+  const actions = poppyCard.getByRole("button", { name: "Actions for Poppy Meadow · Watercolor Path" });
+  const metadata = poppyCard.getByRole("button", { name: "Metadata", exact: true });
+  await metadata.click();
+  await poppyCard.evaluate((card) => void Object.assign(card, { mountProbe: true }));
+  await actions.click();
+  await page.getByRole("menuitem", { name: "Flag for review" }).click();
+  await expect(poppyCard.getByText("Cold-press watercolor landscape · Flagged")).toBeVisible();
+  await expect(poppyCard.getByText("Needs review")).toBeVisible();
+  await expect(metadata).toHaveAttribute("aria-expanded", "true");
+  await expect(actions).toBeFocused();
+  expect(await poppyCard.evaluate((card) => "mountProbe" in card)).toBe(true);
+  await actions.click();
+  await page.getByRole("menuitem", { name: "Clear review flag" }).click();
+  await expect(poppyCard.getByText("Approved")).toBeVisible();
+
   await checkA11y("insights");
 
   const focus = (await headline.innerText()).replace(/^Start with /, "");
@@ -35,4 +53,18 @@ test("briefs on the workspace and opens a focus task", async ({ page, open, chec
   const inspector = page.getByRole("dialog", { name: "Task inspector" });
   await expect(inspector).toBeVisible();
   await expect(inspector.getByLabel("Title", { exact: true })).toHaveValue(focus);
+});
+
+test("keeps the video controls at 44px on a phone", async ({ page, open }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open("insights");
+  const player = page.getByRole("group", { name: "Video player", exact: true });
+  await player.scrollIntoViewIfNeeded();
+  const frame = (await player.boundingBox())!;
+  for (const name of ["Play video", "Unmute video", "Video settings", "Fullscreen"]) {
+    const box = (await player.getByRole("button", { name }).boundingBox())!;
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(box.x + box.width).toBeLessThanOrEqual(frame.x + frame.width);
+  }
 });
