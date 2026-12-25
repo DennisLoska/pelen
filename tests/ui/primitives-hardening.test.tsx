@@ -569,6 +569,21 @@ describe("Select hardening", () => {
     expect(trigger).toHaveAttribute("data-value", "b");
   });
 
+  it("omits data-value when unselected and preserves explicit empty string values", () => {
+    render(() => (
+      <>
+        <Select aria-label="Unselected" options={LETTERS} />
+        <Select
+          aria-label="Empty value"
+          options={[{ value: "", label: "All" }, ...LETTERS]}
+          value=""
+        />
+      </>
+    ));
+    expect(screen.getByRole("combobox", { name: "Unselected" })).not.toHaveAttribute("data-value");
+    expect(screen.getByRole("combobox", { name: "Empty value" })).toHaveAttribute("data-value", "");
+  });
+
   it("keeps hidden select events inside the component and still submits", async () => {
     const user = userEvent.setup();
     const onFormEvent = vi.fn();

@@ -148,6 +148,64 @@ When you pass handler options, the handler is cached per options object. For a m
 
 `scriptedJudge` behaves like the router's `completeObject`: Script Outcome text goes through the router's JSON extraction (a single fenced JSON code block is unwrapped) and your `schema.validate`, so bad output raises `invalid_output`. Fallback-eligible `fail.*` outcomes (`rate_limited`, `provider_unavailable`, `timeout`) exhaust the simulated route and reject with `RoutesExhaustedError` carrying one failed attempt (matching `Router.completeObject()`). Explicit `Error` entries, terminal failures, `invalid_output`, an aborted `request.signal` (`aborted`), and `request.timeoutMs` (real time, not the Test Clock, rejecting a pending call with `timeout`) retain their individual error semantics.
 
+## Select controls
+
+`@pelen/kit/testing` includes helpers for the kit's `Select` and similar single-value combobox controls. They import no test framework and throw a `PelenAssertionError` with `operator`, `expected` and `actual`.
+
+### Playwright
+
+Pass the locator of the `role="combobox"` trigger. A Playwright `Page` satisfies `PlaywrightPageLike`, so no cast is needed.
+
+```ts
+import { chooseOption, expectSelected, listOptions, type PlaywrightPageLike } from "@pelen/kit/testing";
+
+export async function switchProvider(page: PlaywrightPageLike): Promise<void> {
+  const trigger = page.locator("#provider");
+  const options = await listOptions(trigger);
+  console.log(options.map((option) => option.label));
+
+  await chooseOption(trigger, "openai");
+  await expectSelected(trigger, "openai"); // data-value on Select, or visible text when absent
+
+  await chooseOption(trigger, { label: /anthropic/i }, { timeoutMs: 2_000 });
+  await expectSelected(trigger, /anthropic/i);
+}
+```
+
+| Helper | What it does |
+| --- | --- |
+| `chooseOption` | Opens the listbox, clicks one option by `data-key` or label, and waits for the listbox to close |
+| `expectSelected` | Waits until `data-value`, or the visible text without it, matches a string or RegExp |
+| `listOptions` | Returns every option as `{ value, label }`, then closes the listbox with Escape |
+
+Each call waits up to `timeoutMs` (5000 by default) and checks every `pollIntervalMs` (50 by default). Playwright's `expect.timeout` does not apply. `expectSelected` compares `data-value` when the trigger sets one (`@pelen/kit/ui` `Select` sets it whenever a value is selected), and falls back to the trigger's visible text when `data-value` is absent; its error message names which source was compared.
+
+### DOM unit tests
+
+Pass a document or window and a selector for the trigger or any wrapper around it. These helpers are synchronous and read the hidden native `<select>`.
+
+```ts
+import { chooseSelectValue, isSelectDisabled, selectOptions, selectTrigger, selectedValue } from "@pelen/kit/testing";
+
+console.log(selectTrigger(document, "#provider"), selectOptions(document, "#provider"));
+if (!isSelectDisabled(document, "#provider")) {
+  chooseSelectValue(window, "#provider", "openai");
+}
+console.log(selectedValue(document, "#provider"));
+```
+
+| Helper | What it does |
+| --- | --- |
+| `selectTrigger` | Returns the `role="combobox"` element |
+| `selectedValue` | Returns the selected value, or `null` when nothing is selected |
+| `isSelectDisabled` | Checks the trigger and any ancestor `<fieldset disabled>` |
+| `selectOptions` | Lists the options without the blank placeholder |
+| `chooseSelectValue` | Selects a value and dispatches a bubbling `change` event |
+
+`chooseSelectValue` enforces native `<option disabled>` when present, while `@pelen/kit/ui` `Select` enforces per-option `disabled` on the portaled `[role="option"]` via `chooseOption` (its hidden native `<option>` does not carry `disabled`).
+
+Multi-select controls and virtualized option lists are not supported.
+
 ## Runners
 
 The kit imports no test framework. Use it with Vitest or Jest (`test`/`it`), `bun:test`, or `Deno.test` (Deno 2 resolves `@pelen/kit` from `node_modules`).

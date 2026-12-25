@@ -1,6 +1,6 @@
 ---
 name: pelen-testing
-description: Use when writing tests for code built on @pelen/kit (fallback ladders, cooldowns, retries, stream cuts, structured output, chat handlers, eval scorers or system probes) with @pelen/kit/testing scripted providers, the Test Clock and expectRoutes.
+description: Use when writing tests for code built on @pelen/kit (fallback ladders, cooldowns, retries, stream cuts, structured output, chat handlers, eval scorers, system probes or driving or asserting Select controls in Playwright or DOM tests) with @pelen/kit/testing scripted providers, the Test Clock and expectRoutes.
 ---
 
 # @pelen/kit/testing
@@ -69,6 +69,32 @@ const judgeScorer = createLlmJudgeScorer({ router: scriptedJudge([{ score: 0.9, 
 void judgeScorer;
 ```
 
+### Select controls
+
+Playwright helpers take the trigger locator:
+
+```ts
+import { chooseOption, expectSelected, listOptions, type PlaywrightPageLike } from "@pelen/kit/testing";
+
+// A Playwright `Page` satisfies PlaywrightPageLike.
+export async function pickProvider(page: PlaywrightPageLike): Promise<void> {
+  const trigger = page.locator("#provider");
+  console.log(await listOptions(trigger)); // [{ value, label }, ...]
+  await chooseOption(trigger, "openai"); // by data-key, or { label: "OpenAI" }
+  await expectSelected(trigger, "openai"); // data-value on Select, or visible text when absent
+}
+```
+
+DOM helpers take a document or window and a selector for the trigger or a wrapper:
+
+```ts
+import { chooseSelectValue, isSelectDisabled, selectOptions, selectTrigger, selectedValue } from "@pelen/kit/testing";
+
+const field = "#provider";
+if (!isSelectDisabled(document, field)) chooseSelectValue(window, field, "openai");
+console.log(selectTrigger(document, field), selectedValue(document, field), selectOptions(document, field));
+```
+
 ## Composition rules
 
 - Keep production defaults: configure `policy`, `timeoutMs` and ladder order exactly as in your app so tests exercise the real behaviour.
@@ -79,6 +105,9 @@ void judgeScorer;
 - `runChatTurn` caches the handler per options object: reuse the same object across turns of one conversation and never mutate it after the first call (pass a new object instead). With an aborted `signal` it waits one macrotask so the server-side turn settles before `verify()`.
 - `scriptedJudge` parses Script Outcome text like the router (JSON extraction, then `schema.validate`). Fallback-eligible `fail.*` outcomes (`rate_limited`, `provider_unavailable`, `timeout`) exhaust the simulated route and reject with `RoutesExhaustedError` carrying one failed attempt (matching `Router.completeObject()`), while explicit `Error` entries, terminal failures, `invalid_output`, an aborted signal (`aborted`), and `request.timeoutMs` (real time, `timeout`) retain their individual error semantics.
 - `recordingEvalStore` needs an inner store, e.g. `memoryEvalStore()` from `@pelen/kit/eval/server`; it is a plain object, so assigning a method stubs it (stubbed calls are not recorded in `calls`).
+- Use `chooseOption`, `expectSelected` and `listOptions` in Playwright tests. Use `selectTrigger`, `selectedValue`, `isSelectDisabled`, `selectOptions` and `chooseSelectValue` in jsdom, happy-dom or browser unit tests. On `@pelen/kit/ui` `Select`, per-option `disabled` is checked by Playwright `chooseOption` via `aria-disabled="true"` on the portaled `[role="option"]` because the hidden native `<option>` does not carry `disabled`; `chooseSelectValue` enforces native `<option disabled>` when present.
+- Set Select wait limits with `timeoutMs` and `pollIntervalMs`. Playwright's `expect.timeout` does not apply to these helpers.
+- `expectSelected` compares `data-value` when the trigger has it (`@pelen/kit/ui` `Select` sets it whenever a value is selected), otherwise the visible text. The error names which one it compared.
 
 ## Anti-patterns
 
@@ -88,3 +117,6 @@ void judgeScorer;
 - Expecting a fallback after partial stream output: a Stream Cut after the first event is committed and rethrown.
 - Expecting the router to retry or fall back on `invalid_output`: structured-output validation belongs to the caller.
 - Running `expectRoutes` on results of `Promise.all` router calls.
+- Clicking a Select trigger before `chooseOption` or `listOptions`. They open the listbox themselves and reuse an open one.
+- Setting the hidden `<select>` value by hand. `chooseSelectValue` also checks the disabled state and dispatches `change`.
+- Using these helpers for multi-select or virtualized lists. They support single-value Selects with mounted options.

@@ -263,7 +263,7 @@ export function Select(props: SelectProps): JSX.Element {
         id={props.id}
         title={props.title}
         data-testid={props["data-testid"]}
-        data-value={currentValue() ?? ""}
+        data-value={currentValue()}
         aria-label={props.label ? undefined : accessibleName()}
         aria-describedby={props["aria-describedby"]}
         aria-disabled={props["aria-disabled"]}
