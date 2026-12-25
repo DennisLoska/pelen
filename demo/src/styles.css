@@ -52,8 +52,14 @@
     grid-template-columns: repeat(5, minmax(13rem, 1fr));
     @apply snap-x gap-3 overflow-x-auto pb-5;
   }
+  @media (min-width: 80rem) {
+    .board {
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      @apply gap-2.5;
+    }
+  }
   .task-tile {
-    @apply relative grid min-w-0 gap-3 rounded-lg border border-border bg-card p-3 text-card-foreground shadow-xs transition-colors hover:border-primary/60 focus-within:border-primary;
+    @apply relative grid min-w-0 gap-3 rounded-lg border border-border bg-card p-2.5 text-card-foreground shadow-xs transition-colors hover:border-primary/60 focus-within:border-primary;
   }
   .task-tile .task-title::after {
     content: "";

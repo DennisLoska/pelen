@@ -45,7 +45,7 @@ function Tile(props: TaskProps & { task: Todo; index: number }) {
   const move = (offset: number) => props.store.update(props.task.id, { status: lanes[props.index + offset] });
   return (
     <article class="task-tile">
-      <div class="flex items-center justify-between gap-2">
+      <div class="flex flex-wrap items-center justify-between gap-1.5">
         <Priority value={props.task.priority} />
         <Show when={props.task.aiPlan.length}><Badge variant="outline" class="ml-auto gap-1"><IconSparkles size={12} />Plan</Badge></Show>
         <Checkbox class="quick-action" checked={props.task.status === "done"} disabled={props.store.busy(props.task.id)}
@@ -61,10 +61,10 @@ function Tile(props: TaskProps & { task: Todo; index: number }) {
         </span>
       }</Show>
       <TaskMeta task={props.task} />
-      <div class="flex items-center justify-between border-t border-border pt-2">
-        <Button class="quick-action h-7 gap-1 px-1 text-xs" variant="ghost" size="sm" loading={props.store.busy(props.task.id)}
+      <div class="flex flex-wrap items-center justify-between gap-1 border-t border-border pt-2">
+        <Button class="quick-action h-7 gap-1 px-1 text-xs whitespace-nowrap" variant="ghost" size="sm" loading={props.store.busy(props.task.id)}
           onClick={async () => { if (await props.store.breakdown(props.task.id)) props.inspect(props.task.id); }}><IconSparkles size={13} />Break down</Button>
-        <div class="quick-action flex">
+        <div class="quick-action flex shrink-0">
           <For each={[-1, 1]}>{offset => {
             const destination = () => lanes[props.index + offset];
             return <Show when={destination()}>{dest => {
