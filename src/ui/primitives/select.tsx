@@ -150,7 +150,7 @@ export function Select(props: SelectProps): JSX.Element {
   let rebuildToken = 0;
   let rebuilding = false;
   let resettingForm = false;
-  let resetToken = 0;
+  let resetTimer: ReturnType<typeof setTimeout> | undefined;
 
   const options = createMemo(() => {
     const next = props.options;
@@ -185,14 +185,22 @@ export function Select(props: SelectProps): JSX.Element {
     on(triggerElement, (element) => {
       const form = element?.form;
       if (!form) return;
+      const clearResetTimer = (): void => {
+        if (resetTimer !== undefined) {
+          clearTimeout(resetTimer);
+          resetTimer = undefined;
+        }
+      };
       const onResetStart = (): void => {
         resettingForm = true;
-        const token = ++resetToken;
-        queueMicrotask(() => {
-          if (resetToken === token) resettingForm = false;
-        });
+        clearResetTimer();
+        resetTimer = setTimeout(() => {
+          resetTimer = undefined;
+          resettingForm = false;
+        }, 0);
       };
       const onResetEnd = (): void => {
+        clearResetTimer();
         resettingForm = false;
         // Native form.reset() resets <select> options to their `selected` HTML attribute right
         // after reset listeners run; sync defaultSelected so FormData matches the reset value.
@@ -206,6 +214,7 @@ export function Select(props: SelectProps): JSX.Element {
       form.addEventListener("reset", onResetStart, { capture: true, passive: true });
       onCleanup(() => {
         form.removeEventListener("reset", onResetStart, true);
+        clearResetTimer();
         resettingForm = false;
       });
       // Register bubble cleanup in a nested effect so it attaches after Kobalte's reset listener.

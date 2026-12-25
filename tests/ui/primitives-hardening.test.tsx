@@ -947,6 +947,100 @@ describe("Select hardening", () => {
     expect(new FormData(form).get("choice")).toBe("a");
   });
 
+  it("resets a disabled select when microtasks drain between capture and bubble reset listeners", async () => {
+    const user = userEvent.setup();
+    const [saving, setSaving] = createSignal(false);
+    const { container } = render(() => (
+      <form>
+        <fieldset disabled={saving()}>
+          <Select name="choice" label="Choice" defaultValue="a" options={LETTERS} />
+        </fieldset>
+        <button type="reset">Reset</button>
+      </form>
+    ));
+    const form = container.querySelector("form")!;
+    const trigger = screen.getByRole("combobox", { name: "Choice" });
+
+    await user.click(trigger);
+    await user.click(await screen.findByRole("option", { name: "Beta" }));
+    expect(trigger).toHaveTextContent("Beta");
+    expect(trigger).toHaveAttribute("data-value", "b");
+
+    setSaving(true);
+
+    const pendingMicrotasks: VoidFunction[] = [];
+    const originalQueueMicrotask = globalThis.queueMicrotask;
+    const flushQueuedMicrotasks = (): void => {
+      while (pendingMicrotasks.length > 0) {
+        pendingMicrotasks.shift()!();
+      }
+    };
+    // Simulate the browser HTML microtask checkpoint that runs after capture-phase
+    // reset listeners return and before bubble-phase reset listeners execute.
+    form.addEventListener("reset", flushQueuedMicrotasks, { capture: true });
+    globalThis.queueMicrotask = (callback: VoidFunction) => {
+      pendingMicrotasks.push(callback);
+    };
+    try {
+      await user.click(screen.getByRole("button", { name: "Reset" }));
+    } finally {
+      globalThis.queueMicrotask = originalQueueMicrotask;
+      form.removeEventListener("reset", flushQueuedMicrotasks, true);
+      while (pendingMicrotasks.length > 0) {
+        originalQueueMicrotask(pendingMicrotasks.shift()!);
+      }
+    }
+
+    expect(trigger).toHaveTextContent("Alpha");
+    expect(trigger).toHaveAttribute("data-value", "a");
+
+    setSaving(false);
+    expect(new FormData(form).get("choice")).toBe("a");
+  });
+
+  it("clears the reset guard via macrotask fallback if stopImmediatePropagation blocks onResetEnd", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const [saving, setSaving] = createSignal(false);
+    const { container } = render(() => (
+      <form>
+        <fieldset disabled={saving()}>
+          <Select
+            name="choice"
+            label="Choice"
+            defaultValue="a"
+            options={LETTERS}
+            onChange={onChange}
+          />
+        </fieldset>
+      </form>
+    ));
+    const form = container.querySelector("form")!;
+    const trigger = screen.getByRole("combobox", { name: "Choice" });
+
+    await user.click(trigger);
+    await screen.findByRole("listbox");
+
+    setSaving(true);
+    const blockBubble = (event: Event): void => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    form.addEventListener("reset", blockBubble, { capture: true });
+    try {
+      form.dispatchEvent(new Event("reset", { cancelable: true }));
+    } finally {
+      form.removeEventListener("reset", blockBubble, true);
+    }
+
+    // Wait for the macrotask fallback timer to clear resettingForm.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    await user.click(screen.getByRole("option", { name: "Beta" }));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(trigger).toHaveAttribute("data-value", "a");
+  });
+
   it("never mounts a listbox or steals focus for defaultOpen when disabled or in a disabled fieldset", async () => {
     const before = document.createElement("button");
     before.type = "button";
