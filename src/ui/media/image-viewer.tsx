@@ -308,7 +308,7 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
                     fallback={
                       <div
                         role="status"
-                        class="flex flex-col items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-6 py-5 text-center text-sm text-neutral-300"
+                        class="m-auto flex flex-col items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-6 py-5 text-center text-sm text-neutral-300"
                       >
                         <IconAlert size={20} class="text-destructive" />
                         <span>Unable to load image preview.</span>

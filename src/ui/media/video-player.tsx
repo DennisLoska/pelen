@@ -100,6 +100,7 @@ function sanitizePosterUrl(url: string | undefined): string | undefined {
 export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
   let rootEl: HTMLDivElement | undefined;
   let videoEl: HTMLVideoElement | undefined;
+  let skipNextVideoClick = false;
 
   const [playing, setPlaying] = createSignal(false);
   const [currentTime, setCurrentTime] = createSignal(0);
@@ -405,6 +406,10 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
               preload="metadata"
               playsinline
               onClick={() => {
+                if (skipNextVideoClick) {
+                  skipNextVideoClick = false;
+                  return;
+                }
                 if (settingsOpen()) {
                   setSettingsOpen(false);
                   return;
@@ -434,7 +439,7 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                   "pointer-events-none absolute inset-x-0 top-0 z-10 bg-gradient-to-b from-black/75 via-black/30 to-transparent px-4 pb-8 pt-3 transition-opacity duration-200",
                   controlsVisible()
                     ? "opacity-100"
-                    : "opacity-0 group-hover/player:opacity-100 group-has-[:focus-visible]/player:opacity-100",
+                    : "opacity-0 group-hover/player:opacity-100 group-focus-visible/player:opacity-100 group-has-[:focus-visible]/player:opacity-100",
                 )}
               >
                 <Show when={props.title}>
@@ -558,7 +563,10 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                 <div class="flex items-center gap-1">
                   <KobaltePopover
                     open={settingsOpen()}
-                    onOpenChange={setSettingsOpen}
+                    onOpenChange={(open) => {
+                      if (open) skipNextVideoClick = false;
+                      setSettingsOpen(open);
+                    }}
                     placement="top-end"
                     gutter={10}
                     modal={false}
@@ -576,6 +584,12 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                     <KobaltePopover.Portal mount={fullscreen() && rootEl ? rootEl : undefined}>
                       <KobaltePopover.Content
                         aria-label="Video settings menu"
+                        onPointerDownOutside={(event) => {
+                          const target = event.detail.originalEvent.target as Node | null;
+                          if (videoEl && target && (target === videoEl || videoEl.contains(target))) {
+                            skipNextVideoClick = true;
+                          }
+                        }}
                         onClick={(e: MouseEvent) => e.stopPropagation()}
                         class="z-50 max-h-[70dvh] w-60 overflow-y-auto rounded-xl border border-white/15 bg-neutral-950/92 p-2.5 text-xs text-white shadow-2xl backdrop-blur-md outline-none [transform-origin:var(--kb-popper-content-transform-origin)] data-[expanded]:animate-[pelen-pop-in_150ms_var(--ease-out-expo)] data-[closed]:animate-[pelen-pop-out_120ms_ease-in_forwards]"
                       >

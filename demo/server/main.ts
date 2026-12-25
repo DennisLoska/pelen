@@ -115,7 +115,7 @@ function buildStaticResponse(
     "X-Content-Type-Options": "nosniff",
   });
 
-  if (rangeHeader) {
+  if (method === "GET" && rangeHeader) {
     const parsed = parseSingleByteRange(rangeHeader, total);
     if (parsed === "unsatisfiable") {
       headers.set("Content-Range", `bytes */${total}`);
