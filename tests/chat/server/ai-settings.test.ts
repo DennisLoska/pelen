@@ -61,6 +61,11 @@ describe("createAiSettingsHandler", () => {
     expect(body).toEqual({
       source: "defaults", effective: defaultModel, effectiveStatus: { state: "ready" }, override: null,
       ladder: ["openai", "anthropic", "local"],
+      ladderRoutes: [
+        { provider: "openai", model: "gpt-x", state: "ready" },
+        { provider: "anthropic", model: "claude-x", state: "cooldown", cooldownUntil: "2025-01-02T03:04:05.000Z" },
+        { provider: "local", model: "local-x", state: "unconfigured" },
+      ],
       providers: [
         { id: "openai", state: "ready", ladderIndex: 0 },
         { id: "anthropic", state: "cooldown", cooldownUntil: "2025-01-02T03:04:05.000Z", ladderIndex: 1 },

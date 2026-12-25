@@ -259,6 +259,8 @@ export const handleAiSettingsLadder = createAiSettingsLadderHandlers({ service: 
 export const ladderPaths = aiSettingsLadderEndpoints("/api/ai/settings");
 ```
 
+Editable Route Ladders allow a configured provider to appear more than once with different models, as long as each `(provider, model)` pair is unique. Writes accept up to 64 steps (or as many steps as unique providers when a deployment configures more). In the snapshot, `snapshot.ladder` remains a deduplicated list of unique provider IDs in order of first appearance, while the optional `snapshot.ladderRoutes` (`AiLadderRouteStatus[]`) reports per-step `state` and `cooldownUntil` for every step on the active ladder.
+
 ### Live models and Disabled Models
 
 When the Router has `modelSettings`, the service exposes `models` and the snapshot contains `modelSettings`. Users can then select any discovered model that the allowlist permits. Pass a `disabledModelStore` to let them hide models:

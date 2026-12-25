@@ -93,7 +93,7 @@ export interface Route {
   readonly model: string;
 }
 
-/** Ordered sequence of Routes for automatic routing, with at most one Route per Provider. */
+/** Ordered sequence of Routes for automatic routing. A Provider may repeat with different Models; each Provider and Model pair appears once. */
 export type RouteLadder = readonly Route[];
 
 /**
@@ -346,7 +346,7 @@ export interface ProviderStatus {
   provider: ProviderId;
   /** Whether a credential resolves for the Provider. */
   configured: boolean;
-  /** Model the Provider uses when a request names none. */
+  /** Model of the Provider's first step when {@link StatusOptions.ladder} is set, otherwise its configured default Model. */
   defaultModel: string;
   /** Active Cooldowns for the Provider or its default Model's Quota Scope. */
   cooldowns: readonly Cooldown[];
@@ -367,8 +367,10 @@ export interface ProviderStatus {
 export interface RouterStatus {
   /** Status of each registered Provider. */
   providers: readonly ProviderStatus[];
-  /** Ladder order the Router walks for automatic selection. */
+  /** Unique Provider IDs in order of first appearance on the Ladder. */
   ladder?: readonly ProviderId[];
+  /** Every Ladder step in order. Absent when a custom Router does not report it. */
+  routes?: readonly Route[];
 }
 
 /**
@@ -780,10 +782,12 @@ export interface RouterConfig {
   /** Providers to register; at least one, with unique IDs. */
   providers: readonly ProviderConfig[];
   /**
-   * Ladder of Provider IDs for automatic selection; each must be registered and listed once.
-   * @default undefined — `providers` in registration order.
+   * Ladder steps for automatic selection, in Fallback order. A Provider ID uses that Provider's
+   * `defaultModel`; a {@link Route} names its Model. Each Provider must be registered, and each
+   * Provider and Model pair may appear once.
+   * @default undefined, which walks `providers` in registration order.
    */
-  fallback?: readonly ProviderId[];
+  fallback?: readonly (ProviderId | Route)[];
   /**
    * Overrides for the routing policy.
    * @default undefined — the defaults documented on {@link RoutingPolicy}.
@@ -868,10 +872,10 @@ export interface RouterBuilder {
   use(provider: ProviderConfig): RouterBuilder;
   /**
    * Sets the Ladder order, replacing any earlier call.
-   * @param providers - Provider IDs in Fallback order.
+   * @param steps - Provider IDs or explicit Routes in Fallback order.
    * @returns The builder.
    */
-  fallback(...providers: ProviderId[]): RouterBuilder;
+  fallback(...steps: (ProviderId | Route)[]): RouterBuilder;
   /**
    * Merges routing policy overrides into those of earlier calls.
    * @param policy - Fields of {@link RoutingPolicy} to override.

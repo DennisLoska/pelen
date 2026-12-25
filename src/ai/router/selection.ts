@@ -1,4 +1,4 @@
-import { matchesModel } from "../config.js";
+import { isRouteId, matchesModel, routeKey } from "../config.js";
 import type { NormalizedRouterConfig } from "../config.js";
 import { PelenError, ModelNotAllowedError } from "../errors.js";
 import { resolveOpenCodeProtocol } from "../providers/opencode-go.js";
@@ -7,10 +7,6 @@ import type { RequestOptions, Route, RouteLadder } from "../types.js";
 export interface RouteSelection {
   routes: readonly Route[];
   pinned: boolean;
-}
-
-function isRouteId(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && value === value.trim();
 }
 
 export function validateLadder(config: NormalizedRouterConfig, ladder: RouteLadder): void {
@@ -30,10 +26,11 @@ export function validateLadder(config: NormalizedRouterConfig, ladder: RouteLadd
     if (provider === undefined || !config.ladder.includes(route.provider)) {
       throw new PelenError("invalid_request", { hint: "Route Ladder Providers must belong to the deployment Ladder." });
     }
-    if (seen.has(route.provider)) {
-      throw new PelenError("invalid_request", { hint: "Each Provider may appear only once in the Route Ladder." });
+    const key = routeKey(route);
+    if (seen.has(key)) {
+      throw new PelenError("invalid_request", { hint: "Each Provider and Model pair may appear only once in the Route Ladder." });
     }
-    seen.add(route.provider);
+    seen.add(key);
 
     let allowed: boolean;
     try {
@@ -53,37 +50,36 @@ export function selectRoutes(config: NormalizedRouterConfig, request: RequestOpt
   if (override !== undefined) validateLadder(config, override);
   const providers = new Map(config.providers.map(provider => [provider.id, provider]));
   // Capture the validated rows before any asynchronous work can change the caller's Ladder.
-  const selectedRoutes = override?.map(({ provider, model }) => ({ provider, model }));
-  const selectedModels = selectedRoutes === undefined
-    ? undefined
-    : new Map(selectedRoutes.map(({ provider, model }) => [provider, model]));
-  const ladder = selectedRoutes ?? config.ladder.map(provider => ({ provider, model: providers.get(provider)!.defaultModel }));
+  const steps = (override ?? config.routes).map(({ provider, model }) => ({ provider, model }));
   let route: Route;
   if (request.provider !== undefined) {
     const provider = providers.get(request.provider);
     if (!provider) throw new PelenError("route_unresolved");
     const prefix = provider.id + "/";
-    const model = request.model ?? selectedModels?.get(provider.id) ?? provider.defaultModel;
+    const selected = override === undefined ? undefined : steps.find(step => step.provider === provider.id)?.model;
+    const model = request.model ?? selected ?? provider.defaultModel;
     route = { provider: provider.id, model: request.model?.startsWith(prefix) ? model.slice(prefix.length) : model };
   } else if (request.model !== undefined) {
     const model = request.model;
     const prefixed = config.providers.filter(provider => model.startsWith(provider.id + "/"));
     const owners = prefixed.length > 0 ? prefixed : config.ladder.map(id => providers.get(id)!).filter(provider =>
-      selectedModels?.get(provider.id) === model ||
+      steps.some(step => step.provider === provider.id && step.model === model) ||
       provider.defaultModel === model || provider.models?.some(entry => entry.id === model) ||
       (provider.allow !== undefined && matchesModel(model, provider.allow)));
     if (owners.length !== 1) throw new PelenError("route_unresolved");
     const owner = owners[0]!;
     route = { provider: owner.id, model: prefixed.length ? model.slice(owner.id.length + 1) : model };
   } else if (request.fallback === false) {
-    return { routes: [ladder[0]!], pinned: true };
+    return { routes: [steps[0]!], pinned: true };
   } else {
-    return { routes: ladder, pinned: false };
+    return { routes: steps, pinned: false };
   }
   if (!route.model) throw new PelenError("route_unresolved");
   if (!matchesModel(route.model, providers.get(route.provider)!.allow)) throw new ModelNotAllowedError(route);
-  return {
-    pinned: request.fallback !== true,
-    routes: request.fallback ? [route, ...ladder.filter(candidate => candidate.provider !== route.provider)] : [route],
-  };
+  if (request.fallback !== true) return { pinned: true, routes: [route] };
+  // A single step is replaced by the pin. Repeated steps lose only the exact pinned pair.
+  const siblings = steps.filter(step => step.provider === route.provider).length;
+  const rest = steps.filter(step =>
+    step.provider !== route.provider || (siblings > 1 && step.model !== route.model));
+  return { pinned: false, routes: [route, ...rest] };
 }

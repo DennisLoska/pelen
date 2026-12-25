@@ -9,6 +9,7 @@ import {
   pelen,
   type PromptTemplate,
   type ProviderConfig,
+  type Route,
 } from "@pelen/kit/ai";
 import { loadPromptDir, openCodeAuthFile } from "@pelen/kit/ai/fs";
 import { createSqliteCooldownStore, createSqliteUsageLedger } from "../db/pelen-stores.ts";
@@ -18,6 +19,9 @@ import { createLocalDemoProvider } from "./local-provider.ts";
 
 export type AppEnv = Record<string, string | undefined>;
 export type AppMode = "live" | "offline";
+
+/** Models of one aggregate provider have their own quotas, so one cooldown must not skip the others. */
+const perModelQuota = ({ provider, model }: Route) => `${provider}/${model}`;
 
 async function loadPrompts() {
   try {
@@ -60,7 +64,7 @@ export function buildRouter(
   go?: ProviderConfig,
   redactor?: Redactor,
 ) {
-  const providers: ProviderConfig[] = go ? [go] : [];
+  const providers: ProviderConfig[] = go ? [{ ...go, quotaScope: perModelQuota }] : [];
   if (env.OPENAI_API_KEY?.trim()) providers.push(openai({ defaultModel: "gpt-6.2-sol" }));
   if (env.ANTHROPIC_API_KEY?.trim()) providers.push(anthropic({ defaultModel: "claude-sonnet-5-5" }));
   if (env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim()) {
@@ -75,7 +79,7 @@ export function buildRouter(
     );
   }
   const mode: AppMode = providers.length ? "live" : "offline";
-  const local = createLocalDemoProvider();
+  const local = { ...createLocalDemoProvider(), quotaScope: perModelQuota };
   providers.push(local);
   const activeProviders = providers.map((provider) => provider.id ?? provider.kind);
   const cooldowns = createSqliteCooldownStore(db, { redactor });

@@ -2,7 +2,7 @@
 
 `@pelen/kit` exposes user-configurable fallback routing as a principal-scoped, complete ordered Route Ladder (`RouteLadder`) persisted behind a database-agnostic compare-and-set `AiLadderStore` within the deployment's configured provider boundary, passed per-request through the existing `Router` (`RequestOptions.ladder` / `StatusOptions.ladder`) and backed by server-side provider model discovery (`Router.ladderSettings.listProviderModels`).
 
-**Status:** accepted
+**Status:** accepted (Amended by ADR-0029: a provider may appear more than once in a Route Ladder with distinct models.)
 
 **Considered Options:**
 - **Construct or cache a `Router` instance per saved Ladder:** Reuses constructor configuration, but duplicates provider runtimes, OpenCode Go sessions, cooldown listeners, and usage hooks while introducing cross-request cache invalidation complexity.

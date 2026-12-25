@@ -608,7 +608,24 @@ export function createRouter(input: RouterConfig): Router {
       validateLadder(ladder) { validateLadder(config, ladder); },
       async listProviderModels(provider, options) {
         if (!config.ladder.includes(provider)) throw new PelenError("invalid_request");
-        return listProviderModels(provider, options);
+        const result = await listProviderModels(provider, options);
+        const { defaultModel, models: declared = [] } = runtimes.get(provider)!.config;
+        const known = new Set([defaultModel, ...result.models.map(entry => entry.id)]);
+        const missing = config.routes.filter(route => route.provider === provider && !known.has(route.model));
+        if (missing.length === 0) return result;
+        return {
+          ...result,
+          models: [
+            ...result.models,
+            ...missing.map(({ model }) => ({
+              ...declared.find(entry => entry.id === model),
+              id: model,
+              provider,
+              allowed: true,
+              source: "catalog" as const,
+            })),
+          ],
+        };
       },
     },
     modelSettings: {
@@ -616,14 +633,14 @@ export function createRouter(input: RouterConfig): Router {
       listProviderModels,
     },
     usage: routerUsage,
-    listModels(options) { return buildCatalog(providers, { ...options, timeoutMs: options?.timeoutMs ?? config.timeoutMs }); },
+    listModels(options) { return buildCatalog(providers, { ...options, timeoutMs: options?.timeoutMs ?? config.timeoutMs }, config.routes); },
     async status(options) {
       if (options?.ladder !== undefined) validateLadder(config, options.ladder);
       return buildStatus(
         providers,
         cooldowns,
         { ...options, timeoutMs: options?.timeoutMs ?? config.timeoutMs },
-        config.ladder,
+        config.routes,
         {
           usage: usageLedger,
           ...(config.budget !== undefined ? { budget: config.budget } : {}),

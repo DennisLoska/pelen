@@ -193,7 +193,7 @@ const ReleaseNotes = zodStructuredSchema(
 `@pelen/kit/rpc` exports reusable Zod v4 schemas for every core contract:
 
 - `ChatRequestSchema`, `ChatEventSchema`, `ChatUsageSchema`, `ChatAttachmentRefSchema`, `ChatSessionSummarySchema`, `StoredChatMessageSchema`, `UiMessageSchema`, `MediaPartSchema`
-- `AiModelOverrideSchema`, `AiSettingsSnapshotSchema`, `AiModelInUseSchema`, `AiModelSettingsSchema`, `AiModelEnabledWriteSchema`, `AiLadderStateSchema`, `AiLadderWriteSchema`, `AiProviderModelsInputSchema`, `AiProviderModelOptionSchema`, `AiProviderModelsSchema`, `AiProviderModelSourceSchema`, `AiProviderModelDiscoveryIssueSchema`
+- `AiModelOverrideSchema`, `AiSettingsSnapshotSchema`, `AiModelInUseSchema`, `AiModelSettingsSchema`, `AiModelEnabledWriteSchema`, `AiLadderRouteStatusSchema`, `AiLadderStateSchema`, `AiLadderWriteSchema`, `AiProviderModelsInputSchema`, `AiProviderModelOptionSchema`, `AiProviderModelsSchema`, `AiProviderModelSourceSchema`, `AiProviderModelDiscoveryIssueSchema`
 - `UsageSnapshotQuerySchema`, `UsageSnapshotTotalsSchema`, `UsageSnapshotRowSchema`, `UsageSnapshotCapSchema`, `UsageSnapshotBudgetSchema`, `UsageSnapshotSchema`
 - `SystemSnapshotSchema`
 - `EvalDatasetSchema`, `EvalCaseSchema`, `EvalArtifactSchema`, `EvalScorerSpecSchema`, `EvalRunSchema`, `EvalUsageMetricsSchema`, `EvalEventSchema`, `EvalHumanReviewSchema`, and procedure input schemas

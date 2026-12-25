@@ -1,5 +1,6 @@
 import type { EnvSource } from "./env.js";
 import { PelenError } from "./errors.js";
+import { resolveOpenCodeProtocol } from "./providers/opencode-go.js";
 import type {
   Clock,
   CooldownStore,
@@ -8,6 +9,8 @@ import type {
   OpenCodeGoProtocol,
   ProviderConfig,
   ProviderId,
+  Route,
+  RouteLadder,
   RouterConfig,
   RouterHooks,
   RoutingPolicy,
@@ -54,6 +57,7 @@ export type NormalizedProviderConfig<T extends ProviderConfig = ProviderConfig> 
 
 export interface NormalizedRouterConfig {
   readonly providers: readonly NormalizedProviderConfig[];
+  readonly routes: RouteLadder;
   readonly ladder: readonly ProviderId[];
   readonly policy: RoutingPolicy;
   readonly timeoutMs: number;
@@ -116,6 +120,32 @@ export function matchesModel(model: string, allow?: readonly ModelMatcher[]): bo
 
 export function providerId(config: ProviderConfig): ProviderId {
   return config.id ?? config.kind;
+}
+
+export function isRouteId(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value === value.trim();
+}
+
+export function routeKey({ provider, model }: Route): string {
+  return `${provider}\0${model}`;
+}
+
+function resolveStep(
+  step: ProviderId | Route,
+  providers: ReadonlyMap<ProviderId, NormalizedProviderConfig>,
+): Route {
+  if (typeof step === "string") {
+    const provider = providers.get(step);
+    if (provider === undefined) throw new PelenError("configuration");
+    return { provider: step, model: provider.defaultModel };
+  }
+  if (!step || typeof step !== "object" || Array.isArray(step) || !isRouteId(step.provider) || !isRouteId(step.model)) {
+    throw new PelenError("configuration");
+  }
+  const provider = providers.get(step.provider);
+  if (provider === undefined || !matchesModel(step.model, provider.allow)) throw new PelenError("configuration");
+  if (provider.kind === "opencode-go") resolveOpenCodeProtocol(provider, step.model);
+  return { provider: step.provider, model: step.model };
 }
 
 function setHeaderEntry(result: Record<string, string>, rawKey: string, value: string): void {
@@ -269,7 +299,13 @@ export function snapshotConfig(config: RouterConfig): RouterConfig {
   };
 
   if (config.fallback !== undefined) {
-    snapshot.fallback = [...config.fallback];
+    snapshot.fallback = Array.from(config.fallback, (step) =>
+      typeof step === "string"
+        ? step
+        : step && typeof step === "object" && !Array.isArray(step)
+          ? { ...step }
+          : step,
+    );
   }
   if (config.policy !== undefined) {
     snapshot.policy = snapshotPolicy(config.policy);
@@ -479,23 +515,12 @@ export function normalizeConfig(config: RouterConfig): NormalizedRouterConfig {
     } as NormalizedProviderConfig);
   }
 
-  let ladder: ProviderId[];
-  if (snapshot.fallback !== undefined) {
-    if (snapshot.fallback.length === 0) {
-      throw new PelenError("configuration");
-    }
-    const ladderSeen = new Set<ProviderId>();
-    ladder = [];
-    for (const id of snapshot.fallback) {
-      if (!seenIds.has(id) || ladderSeen.has(id)) {
-        throw new PelenError("configuration");
-      }
-      ladderSeen.add(id);
-      ladder.push(id);
-    }
-  } else {
-    ladder = normalizedProviders.map((provider) => provider.id);
-  }
+  const steps = snapshot.fallback ?? normalizedProviders.map((provider) => provider.id);
+  if (steps.length === 0) throw new PelenError("configuration");
+  const providersById = new Map(normalizedProviders.map((provider) => [provider.id, provider]));
+  const routes = Array.from(steps, (step) => resolveStep(step, providersById));
+  if (new Set(routes.map(routeKey)).size !== routes.length) throw new PelenError("configuration");
+  const ladder = [...new Set(routes.map((route) => route.provider))];
 
   if (snapshot.pricing !== undefined) {
     for (const entry of Object.values(snapshot.pricing)) {
@@ -537,6 +562,7 @@ export function normalizeConfig(config: RouterConfig): NormalizedRouterConfig {
 
   const normalized: NormalizedRouterConfig = {
     providers: normalizedProviders,
+    routes,
     ladder,
     policy,
     timeoutMs,

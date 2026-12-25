@@ -2,9 +2,13 @@ import { matchesModel } from "./config.js";
 import { resolveOpenCodeProtocol } from "./providers/index.js";
 import type { RuntimeProvider } from "./providers/index.js";
 import { cancellable, checkDeadline, createAttemptDeadline, requestDeadline } from "./router/deadline.js";
-import type { Catalog, CatalogOptions, ModelDefinition } from "./types.js";
+import type { Catalog, CatalogOptions, ModelDefinition, RouteLadder } from "./types.js";
 
-export async function buildCatalog(providers: readonly RuntimeProvider[], options: CatalogOptions = {}): Promise<Catalog> {
+export async function buildCatalog(
+  providers: readonly RuntimeProvider[],
+  options: CatalogOptions = {},
+  routes: RouteLadder = [],
+): Promise<Catalog> {
   const deadline = requestDeadline(options.timeoutMs ?? 30_000, options.signal);
   try {
     checkDeadline(deadline, options.signal);
@@ -36,6 +40,9 @@ export async function buildCatalog(providers: readonly RuntimeProvider[], option
       for (const model of provider.config.models ?? []) {
         const discovered = entries.get(model.id);
         entries.set(model.id, { ...discovered, ...model, ...(discovered?.capabilities || model.capabilities ? { capabilities: { ...discovered?.capabilities, ...model.capabilities } } : {}) });
+      }
+      for (const route of routes) {
+        if (route.provider === provider.id && !entries.has(route.model)) entries.set(route.model, { id: route.model });
       }
       return [...entries.values()].map(model => {
         let protocol = model.protocol;

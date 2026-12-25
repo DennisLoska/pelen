@@ -8,6 +8,12 @@ import type {
   StatusOptions,
   Transport,
 } from "../../../src/ai/types.js";
+import {
+  hasUniqueRoutes,
+  isWithinLadderLimit,
+  MAX_LADDER_ROUTES,
+  maxLadderRouteCount,
+} from "../../../src/chat/ladder-routes.js";
 import type { AiModelOverride } from "../../../src/chat/protocol.js";
 import {
   AiSettingsError,
@@ -16,8 +22,10 @@ import {
   type AiLadderStore,
   type StoredAiLadder,
 } from "../../../src/chat/server/index.js";
+import { parseLadderWrite } from "../../../src/chat/server/ai-settings-service.js";
 import { createAiSettingsLadderHandlers } from "../../../src/chat/server/ai-settings.js";
 import { AiProviderModelsSchema } from "../../../src/rpc/index.js";
+import { inspectableCooldownStore, TEST_EPOCH_MS, testClock } from "../../../src/testing/index.js";
 
 interface UserCtx {
   userId: string;
@@ -1391,5 +1399,198 @@ describe("AI Settings model settings", () => {
     ).rejects.toBe(reason);
     expect(overrides.size).toBe(0);
     expect(setDisabled).not.toHaveBeenCalled();
+  });
+});
+
+describe("AI Settings with repeated providers", () => {
+  const goA = { provider: "go", model: "go-a" };
+  const goB = { provider: "go", model: "go-b" };
+  const beta = { provider: "beta", model: "beta-1" };
+  const noopTransport: Transport = {
+    complete: async () => {
+      throw new Error("unused");
+    },
+    stream: () => {
+      throw new Error("unused");
+    },
+  };
+
+  function makeRepeatedService(options: {
+    cooldowns?: ReturnType<typeof inspectableCooldownStore>;
+    live?: string[];
+    store?: AiLadderStore<UserCtx>;
+  } = {}) {
+    const clock = testClock({ start: TEST_EPOCH_MS });
+    const router = pelen()
+      .use(custom({
+        id: "go",
+        defaultModel: "go-a",
+        models: [{ id: "go-a" }, { id: "go-b" }],
+        allow: ["go-*"],
+        quotaScope: ({ provider, model }) => `${provider}/${model}`,
+        transport: {
+          complete: async () => {
+            throw new Error("unused");
+          },
+          stream: () => {
+            throw new Error("unused");
+          },
+          listModels: async () => (options.live ?? ["go-a", "go-b"]).map((id) => ({ id })),
+        },
+      }))
+      .use(custom({
+        id: "beta",
+        defaultModel: "beta-1",
+        models: [{ id: "beta-1" }],
+        allow: ["beta-*"],
+        transport: noopTransport,
+      }))
+      .fallback("go", "beta", goB)
+      .clock(clock)
+      .cooldowns(options.cooldowns ?? inspectableCooldownStore({ now: clock.now }))
+      .build();
+
+    const service = createAiSettingsService<UserCtx>({
+      router,
+      ladderStore: options.store ?? createTestLadderStore(),
+      now: () => new Date(clock.now()),
+    });
+    return { service, clock, router };
+  }
+
+  it("reports each step in ladderRoutes and keeps the provider ready while one step is ready", async () => {
+    const clock = testClock({ start: TEST_EPOCH_MS });
+    const until = TEST_EPOCH_MS + 60_000;
+    const cooldowns = inspectableCooldownStore({
+      now: clock.now,
+      seed: [{ key: "go/go-a", provider: "go", until, reason: "rate_limited" }],
+    });
+    const { service } = makeRepeatedService({ cooldowns });
+
+    const snapshot = await service.get(alice);
+    expect(snapshot.ladder).toEqual(["go", "beta"]);
+    expect(snapshot.ladderRoutes).toEqual([
+      { provider: "go", model: "go-a", state: "cooldown", cooldownUntil: new Date(until).toISOString() },
+      { provider: "beta", model: "beta-1", state: "ready" },
+      { provider: "go", model: "go-b", state: "ready" },
+    ]);
+    expect(snapshot.providers).toContainEqual({ id: "go", state: "ready", ladderIndex: 0 });
+    expect(snapshot.effective).toEqual(beta);
+  });
+
+  it("reports the soonest expiry when every step of a provider cools down", async () => {
+    const clock = testClock({ start: TEST_EPOCH_MS });
+    const later = TEST_EPOCH_MS + 120_000;
+    const sooner = TEST_EPOCH_MS + 60_000;
+    const cooldowns = inspectableCooldownStore({
+      now: clock.now,
+      seed: [
+        { key: "go/go-a", provider: "go", until: later, reason: "rate_limited" },
+        { key: "go/go-b", provider: "go", until: sooner, reason: "rate_limited" },
+      ],
+    });
+    const { service } = makeRepeatedService({ cooldowns });
+
+    const snapshot = await service.get(alice);
+    expect(snapshot.providers).toContainEqual({
+      id: "go",
+      state: "cooldown",
+      cooldownUntil: new Date(sooner).toISOString(),
+      ladderIndex: 0,
+    });
+    expect(snapshot.ladderRoutes).toEqual([
+      { provider: "go", model: "go-a", state: "cooldown", cooldownUntil: new Date(later).toISOString() },
+      { provider: "beta", model: "beta-1", state: "ready" },
+      { provider: "go", model: "go-b", state: "cooldown", cooldownUntil: new Date(sooner).toISOString() },
+    ]);
+  });
+
+  it("saves and routes a repeated ladder, and rejects a repeated pair", async () => {
+    const { service } = makeRepeatedService();
+
+    const saved = await service.ladder!.save(alice, {
+      expectedRevision: "0",
+      routes: [goB, beta, goA],
+    });
+    expect(saved.ladder).toEqual(["go", "beta"]);
+    expect(saved.ladderRoutes).toEqual([
+      { provider: "go", model: "go-b", state: "ready" },
+      { provider: "beta", model: "beta-1", state: "ready" },
+      { provider: "go", model: "go-a", state: "ready" },
+    ]);
+    expect(saved.effective).toEqual(goB);
+    await expect(service.ladder!.resolveRouting(alice)).resolves.toEqual({
+      ladder: [goB, beta, goA],
+    });
+
+    await expect(
+      service.ladder!.save(alice, {
+        expectedRevision: saved.ladderSettings!.revision,
+        routes: [goA, goA],
+      }),
+    ).rejects.toMatchObject({
+      code: "invalid_request",
+      status: 400,
+    });
+  });
+
+  it("lists every saved model and missed deployment step", async () => {
+    const store = createTestLadderStore();
+    await store.compareAndSet(alice, {
+      expectedRevision: "0",
+      routes: [{ provider: "go", model: "go-live" }, goA],
+    });
+    const { service } = makeRepeatedService({ live: ["go-new"], store });
+
+    const result = await service.ladder!.models(alice, "go");
+    expect(result.models.map((entry) => [entry.model, entry.source])).toEqual([
+      ["go-new", "live"],
+      ["go-b", "catalog"],
+      ["go-live", "saved"],
+      ["go-a", "saved"],
+    ]);
+  });
+
+  it("uses provider defaults for a custom Router without status.routes", async () => {
+    const { service } = makeService(makeState());
+    const snapshot = await service.get(alice);
+    expect(snapshot.ladderRoutes).toEqual([
+      { provider: "alpha", model: "alpha-default", state: "ready" },
+      { provider: "beta", model: "beta-default", state: "ready" },
+    ]);
+  });
+});
+
+describe("ladder route rules", () => {
+  const goA = { provider: "go", model: "go-a" };
+  const goB = { provider: "go", model: "go-b" };
+  const beta = { provider: "beta", model: "beta-1" };
+  const sameProvider = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({ provider: "go", model: `go-${index}` }));
+  const uniqueProviders = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({ provider: `p-${index}`, model: `m-${index}` }));
+
+  it("checks pair uniqueness and step caps", () => {
+    expect(hasUniqueRoutes([goA, beta, goB])).toBe(true);
+    expect(hasUniqueRoutes([goA, goA])).toBe(false);
+    expect(MAX_LADDER_ROUTES).toBe(64);
+    expect(maxLadderRouteCount(2)).toBe(64);
+    expect(maxLadderRouteCount(70)).toBe(70);
+    expect(isWithinLadderLimit(sameProvider(64))).toBe(true);
+    expect(isWithinLadderLimit(sameProvider(65))).toBe(false);
+    expect(isWithinLadderLimit(uniqueProviders(65))).toBe(true);
+  });
+
+  it("validates repeated providers and step caps in parseLadderWrite", () => {
+    expect(parseLadderWrite({ expectedRevision: "0", routes: [goA, beta, goB] })).toEqual({
+      expectedRevision: "0",
+      routes: [goA, beta, goB],
+    });
+    expect(parseLadderWrite({ expectedRevision: "0", routes: [goA, goA] })).toBeNull();
+    expect(parseLadderWrite({ expectedRevision: "0", routes: sameProvider(65) })).toBeNull();
+    expect(parseLadderWrite({ expectedRevision: "0", routes: uniqueProviders(65) })).toEqual({
+      expectedRevision: "0",
+      routes: uniqueProviders(65),
+    });
   });
 });

@@ -15,10 +15,12 @@ import type {
   AiProviderStatus,
   AiSettingsSnapshot,
 } from "../../src/chat/index.js";
+import { MAX_LADDER_ROUTES as SERVER_LIMIT } from "../../src/chat/ladder-routes.js";
 import {
   FallbackLadderEditor,
   type FallbackLadderEditorProps,
 } from "../../src/ui/ai/fallback-ladder-editor.js";
+import { MAX_LADDER_ROUTES } from "../../src/ui/ai/merge-models.js";
 import {
   createModelsController,
   type AiModelsController,
@@ -424,6 +426,36 @@ describe("FallbackLadderEditor remove and restore", () => {
 
     expect(rows()).toHaveLength(1);
     expect(within(rows()[0]!).getByRole("button", { name: /remove/i })).toBeDisabled();
+  });
+
+  it("does not show the advisory status note when restoring a deployment route, but shows it for an unsaved non-deployment model", async () => {
+    const user = userEvent.setup();
+    const { client } = createClient();
+    renderEditor({
+      client,
+      state: {
+        revision: "rev-1",
+        deployment: [
+          { provider: "anthropic", model: "claude-sonnet-5-5" },
+          { provider: "openai", model: "gpt-6.2-sol" },
+        ],
+        saved: [{ provider: "anthropic", model: "claude-sonnet-5-5" }],
+        invalid: false,
+      },
+    });
+
+    await user.click(screen.getByRole("button", { name: "Add OpenAI" }));
+
+    const openAiRow = rowFor("openai");
+    expect(openAiRow).toHaveTextContent(/gpt-6\.2-sol/);
+    expect(
+      within(openAiRow).queryByText("Provider status is advisory for this unsaved route."),
+    ).not.toBeInTheDocument();
+
+    await editModel(user, "openai", "gpt-6-luna");
+    expect(
+      within(rowFor("openai")).getByText("Provider status is advisory for this unsaved route."),
+    ).toBeInTheDocument();
   });
 });
 
@@ -887,5 +919,363 @@ describe("FallbackLadderEditor shared models", () => {
     const listbox = await openModelSelect(user, "anthropic");
     expect(await within(listbox).findByRole("option", { name: /claude-opus-5-5/i })).toBeInTheDocument();
     expect(client.models).not.toHaveBeenCalled();
+  });
+});
+
+describe("FallbackLadderEditor repeated providers", () => {
+  const repeatedRoutes: AiModelOverride[] = [
+    { provider: "openai", model: "gpt-6.2-sol" },
+    { provider: "anthropic", model: "claude-sonnet-5-5" },
+    { provider: "openai", model: "gpt-6-luna" },
+  ];
+
+  const repeatedState: AiLadderState = {
+    ...ladderState,
+    deployment: repeatedRoutes,
+    saved: repeatedRoutes,
+  };
+
+  const stepStatuses = [
+    {
+      provider: "openai",
+      model: "gpt-6.2-sol",
+      state: "cooldown" as const,
+      cooldownUntil: "2026-12-13T12:00:00.000Z",
+    },
+    { provider: "anthropic", model: "claude-sonnet-5-5", state: "ready" as const },
+    { provider: "openai", model: "gpt-6-luna", state: "ready" as const },
+  ];
+
+  const repeatedOpenAiModels = (): AiProviderModels => ({
+    provider: "openai",
+    models: [
+      modelOption("openai", "gpt-6.2-sol", "live"),
+      modelOption("openai", "gpt-6-luna", "catalog"),
+      modelOption("openai", "gpt-6-astra", "live"),
+    ],
+    issues: [],
+    checkedAt: CHECKED_AT,
+  });
+
+  const repeatedClient = (overrides: Partial<AiLadderClient> = {}) =>
+    createClient({
+      models: vi.fn(async (provider: string) =>
+        provider === "openai" ? repeatedOpenAiModels() : modelsFor(provider),
+      ),
+      refreshModels: vi.fn(async (provider: string) =>
+        provider === "openai" ? repeatedOpenAiModels() : modelsFor(provider),
+      ),
+      ...overrides,
+    });
+
+  it("shows per-step status, unique labels for repeated steps, and the cooldown hint", () => {
+    const { client } = repeatedClient();
+    renderEditor({
+      state: repeatedState,
+      client,
+      routes: stepStatuses,
+    } as Partial<FallbackLadderEditorProps>);
+
+    const items = rows();
+    expect(items).toHaveLength(3);
+    expect(items[0]).toHaveTextContent(/cooldown/i);
+    expect(items[2]).toHaveTextContent(/ready/i);
+
+    expect(screen.getByRole("button", { name: "Move OpenAI gpt-6.2-sol down" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Move OpenAI gpt-6-luna up" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove OpenAI gpt-6-luna" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Move Anthropic up" })).toBeInTheDocument();
+
+    expect(
+      screen.getByText("Steps on the same provider may share a cooldown, depending on the deployment."),
+    ).toBeInTheDocument();
+  });
+
+  it("hides the cooldown hint when no provider repeats", () => {
+    const { client } = createClient();
+    renderEditor({ client });
+
+    expect(
+      screen.queryByText("Steps on the same provider may share a cooldown, depending on the deployment."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("moves and removes one step, announces changes, focuses Add fallback step after removal, saves plain routes, and preserves DOM row identity", async () => {
+    const user = userEvent.setup();
+    const { client, save } = repeatedClient();
+    const [state, setState] = createSignal<AiLadderState>(repeatedState);
+    const onSaved = (snap: AiSettingsSnapshot) => {
+      if (snap.ladderSettings) setState(snap.ladderSettings);
+    };
+
+    render(() => (
+      <FallbackLadderEditor
+        state={state()}
+        providers={ladderProviders}
+        activeOverride={null}
+        client={client}
+        onSaved={onSaved}
+      />
+    ));
+
+    const initialThirdRow = rows()[2]!;
+    await user.click(screen.getByRole("button", { name: "Move OpenAI gpt-6-luna up" }));
+
+    expect(rows()[1]).toBe(initialThirdRow);
+    expect(screen.getByText(/moved openai gpt-6-luna to position 2 of 3/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Remove OpenAI gpt-6.2-sol" }));
+
+    expect(rows()).toHaveLength(2);
+    expect(screen.getByText(/removed openai gpt-6\.2-sol/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add fallback step" })).toHaveFocus();
+
+    const survivingRow = rows()[0]!;
+    await user.click(screen.getByRole("button", { name: "Save ladder" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+
+    const savedRoutes = save.mock.calls[0]![0].routes;
+    expect(savedRoutes).toEqual([
+      { provider: "openai", model: "gpt-6-luna" },
+      { provider: "anthropic", model: "claude-sonnet-5-5" },
+    ]);
+    for (const route of savedRoutes ?? []) {
+      expect(Object.keys(route).sort()).toEqual(["model", "provider"]);
+    }
+
+    await waitFor(() => expect(rows()[0]).toBe(survivingRow));
+  });
+
+  it("offers only unused models for a repeated provider and keeps the DOM row element when its model changes", async () => {
+    const user = userEvent.setup();
+    const { client } = repeatedClient();
+    renderEditor({ state: repeatedState, client });
+
+    const lunaRow = rows()[2]!;
+    await user.click(within(lunaRow).getByRole("combobox", { name: /model for/i }));
+    const listbox = await screen.findByRole("listbox");
+
+    expect(within(listbox).queryByRole("option", { name: /gpt-6\.2-sol/i })).not.toBeInTheDocument();
+    const astraOption = await within(listbox).findByRole("option", { name: /gpt-6-astra/i });
+    await user.click(astraOption);
+
+    expect(rows()[2]).toBe(lunaRow);
+    expect(lunaRow).toHaveTextContent(/gpt-6-astra/);
+  });
+});
+
+describe("FallbackLadderEditor add step form", () => {
+  it("adds a second step for a provider with accessible focus management and saves it", async () => {
+    const user = userEvent.setup();
+    const { client, models, save } = createClient();
+    const { container } = renderEditor({ client });
+
+    const toggle = screen.getByRole("button", { name: "Add fallback step" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+
+    const providerSelect = screen.getByRole("combobox", { name: "Provider" });
+    expect(providerSelect).toHaveFocus();
+
+    await waitFor(() => expect(models).toHaveBeenCalledWith("anthropic", expect.any(AbortSignal)));
+    expect(models).toHaveBeenCalledTimes(1);
+
+    const modelSelect = screen.getByRole("combobox", { name: "Model" });
+    await waitFor(() => expect(modelSelect).toHaveTextContent("claude-opus-5-5"));
+
+    expect(await axe(container)).toHaveNoViolations();
+
+    await user.click(screen.getByRole("button", { name: "Add step" }));
+
+    expect(screen.getByText("Added Anthropic claude-opus-5-5 at position 4 of 4")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Provider" })).not.toBeInTheDocument();
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveFocus();
+
+    expect(rows()).toHaveLength(4);
+    expect(rows()[3]).toHaveTextContent(/anthropic/i);
+    expect(rows()[3]).toHaveTextContent(/claude-opus-5-5/);
+
+    await user.click(screen.getByRole("button", { name: "Save ladder" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(save.mock.calls[0]![0].routes).toEqual([
+      { provider: "anthropic", model: "claude-sonnet-5-5" },
+      { provider: "openai", model: "gpt-6.2-sol" },
+      { provider: "opencode-go", model: "deepseek-v4.1-flash" },
+      { provider: "anthropic", model: "claude-opus-5-5" },
+    ]);
+  });
+
+  it("explains an exhausted provider and cancels without changing rows", async () => {
+    const user = userEvent.setup();
+    const { client } = createClient();
+    renderEditor({ client });
+
+    const toggle = screen.getByRole("button", { name: "Add fallback step" });
+    await user.click(toggle);
+
+    const providerSelect = screen.getByRole("combobox", { name: "Provider" });
+    await user.click(providerSelect);
+    await user.click(await screen.findByRole("option", { name: /OpenCode Go/i }));
+
+    expect(
+      await screen.findByText("Every enabled OpenCode Go model is already on the ladder. Enable another in Models first."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add step" })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(rows()).toHaveLength(3);
+    expect(toggle).toHaveFocus();
+  });
+
+  it("recovers from failed discovery with Refresh models", async () => {
+    const user = userEvent.setup();
+    const models = vi.fn<AiLadderClient["models"]>(async () => {
+      throw new Error("discovery failed");
+    });
+    const refreshModels = vi.fn<AiLadderClient["refreshModels"]>(async (provider) =>
+      modelsFor(provider),
+    );
+    const { client } = createClient({ models, refreshModels });
+    renderEditor({ client });
+
+    await user.click(screen.getByRole("button", { name: "Add fallback step" }));
+    await waitFor(() => expect(models).toHaveBeenCalledTimes(1));
+
+    const refreshButton = await screen.findByRole("button", { name: "Refresh models" });
+    await user.click(refreshButton);
+
+    await waitFor(() => expect(refreshModels).toHaveBeenCalledWith("anthropic", expect.any(AbortSignal)));
+    const modelSelect = screen.getByRole("combobox", { name: "Model" });
+    await waitFor(() => expect(modelSelect).toHaveTextContent("claude-opus-5-5"));
+  });
+
+  it("stops at the server's step limit", () => {
+    expect(MAX_LADDER_ROUTES).toBe(SERVER_LIMIT);
+
+    const maxRoutes: AiModelOverride[] = Array.from({ length: SERVER_LIMIT }, (_, index) => ({
+      provider: "openai",
+      model: `gpt-model-${index}`,
+    }));
+    const { client } = createClient();
+    renderEditor({
+      client,
+      state: {
+        ...ladderState,
+        deployment: maxRoutes,
+        saved: maxRoutes,
+      },
+    });
+
+    const toggle = screen.getByRole("button", { name: "Add fallback step" });
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAccessibleDescription(`The ladder is at its limit of ${SERVER_LIMIT} steps.`);
+  });
+
+  it("blocks Add back to ladder at the 64-step limit when adding a removed provider would exceed the cap", async () => {
+    const user = userEvent.setup();
+    const sixtyFourOpenAi: AiModelOverride[] = Array.from({ length: SERVER_LIMIT }, (_, index) => ({
+      provider: "openai",
+      model: `gpt-model-${index}`,
+    }));
+    const { client } = createClient();
+    renderEditor({
+      client,
+      state: {
+        revision: "rev-1",
+        deployment: [
+          { provider: "anthropic", model: "claude-sonnet-5-5" },
+          { provider: "openai", model: "gpt-model-0" },
+        ],
+        saved: sixtyFourOpenAi,
+        invalid: false,
+      },
+    });
+
+    const addBack = screen.getByRole("button", { name: "Add Anthropic" });
+    expect(addBack).toBeDisabled();
+    expect(addBack).toHaveAccessibleDescription(
+      `The ladder is at its limit of ${SERVER_LIMIT} steps.`,
+    );
+    await user.click(addBack);
+    expect(rows()).toHaveLength(SERVER_LIMIT);
+  });
+
+  it("only offers unused providers at 64 steps across 64 unique providers with 65 deployment providers, then disables additions at 65/65", async () => {
+    const user = userEvent.setup();
+    const totalProviders = SERVER_LIMIT + 1;
+    const manyProviders: AiProviderStatus[] = Array.from({ length: totalProviders }, (_, index) => ({
+      id: `provider-${index + 1}`,
+      label: `Provider ${index + 1}`,
+      state: "ready",
+    }));
+    const deployment: AiModelOverride[] = manyProviders.map((provider) => ({
+      provider: provider.id,
+      model: `${provider.id}-model-a`,
+    }));
+    const saved = deployment.slice(0, SERVER_LIMIT);
+    const unusedProvider = manyProviders[SERVER_LIMIT]!;
+    const unusedLabel = `Provider ${totalProviders}`;
+    const { client } = createClient({
+      models: vi.fn(async (provider: string) => ({
+        provider,
+        models: [
+          modelOption(provider, `${provider}-model-a`, "live"),
+          modelOption(provider, `${provider}-model-b`, "live"),
+        ],
+        issues: [],
+        checkedAt: CHECKED_AT,
+      })),
+    });
+
+    renderEditor({
+      client,
+      providers: manyProviders,
+      state: {
+        revision: "rev-1",
+        deployment,
+        saved,
+        invalid: false,
+      },
+    });
+
+    expect(rows()).toHaveLength(SERVER_LIMIT);
+    const toggle = screen.getByRole("button", { name: "Add fallback step" });
+    expect(toggle).toBeEnabled();
+    const addBack = screen.getByRole("button", { name: `Add ${unusedLabel}` });
+    expect(addBack).toBeEnabled();
+
+    await user.click(toggle);
+    const providerSelect = screen.getByRole("combobox", { name: "Provider" });
+    await user.click(providerSelect);
+    const listbox = await screen.findByRole("listbox");
+    const providerOptions = within(listbox).getAllByRole("option");
+    expect(providerOptions).toHaveLength(1);
+    expect(providerOptions[0]).toHaveTextContent(unusedLabel);
+    expect(within(listbox).queryByRole("option", { name: "Provider 1" })).not.toBeInTheDocument();
+
+    await user.click(providerOptions[0]!);
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent(
+        `${unusedProvider.id}-model-a`,
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: "Add step" }));
+
+    expect(rows()).toHaveLength(totalProviders);
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAccessibleDescription(
+      `The ladder is at its limit of ${totalProviders} steps.`,
+    );
+    expect(
+      screen.queryByRole("button", { name: `Add ${unusedLabel}` }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("hides Add fallback step in read-only mode", () => {
+    renderEditor();
+    expect(screen.queryByRole("button", { name: "Add fallback step" })).not.toBeInTheDocument();
   });
 });

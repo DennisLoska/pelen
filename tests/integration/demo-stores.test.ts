@@ -3,6 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createAiSettingsService } from "@pelen/kit/chat/server";
+import { createLocalDemoProvider } from "../../demo/server/ai/local-provider.ts";
+import { buildRouter } from "../../demo/server/ai/router.ts";
 import { openDatabase } from "../../demo/server/db/database.ts";
 import {
   createSqliteChatSessionStore, createSqliteCooldownStore, createSqliteDisabledModelStore, createSqliteEvalStore,
@@ -186,5 +189,68 @@ describe("kit store seams", () => {
     });
     expect(await session((db) => createSqliteChatSessionStore<undefined>(db).list(undefined)))
       .toMatchObject([{ id: "old", title: "Named", updatedAt: 5 }]);
+  });
+});
+
+describe("repeated providers", () => {
+  const smart = { provider: "pelenloth-local", model: "pelenloth-smart-v1" };
+  const fast = { provider: "pelenloth-local", model: "pelenloth-fast-v1" };
+
+  it("keeps a repeated ladder across a reopen and still loads an older one", async () => {
+    await session(async (db) => {
+      const store = createSqliteLadderStore<undefined>(db);
+      const saved = await store.compareAndSet(undefined, { expectedRevision: "0", routes: [fast, smart] });
+      expect(saved.ok).toBe(true);
+    });
+
+    await session(async (db) => {
+      const { router } = buildRouter(db, {});
+      const service = createAiSettingsService<undefined>({
+        router,
+        ladderStore: createSqliteLadderStore<undefined>(db),
+      });
+      const snapshot = await service.get(undefined);
+      expect(snapshot.ladderSettings).toMatchObject({ saved: [fast, smart], invalid: false });
+      expect(snapshot.ladderRoutes).toEqual([
+        { ...fast, state: "ready" },
+        { ...smart, state: "ready" },
+      ]);
+    });
+
+    const raw = new DatabaseSync(path);
+    raw.prepare("UPDATE ai_ladders SET routes = ?").run(JSON.stringify([fast]));
+    raw.close();
+
+    await session(async (db) => {
+      const { router } = buildRouter(db, {});
+      const service = createAiSettingsService<undefined>({
+        router,
+        ladderStore: createSqliteLadderStore<undefined>(db),
+      });
+      const snapshot = await service.get(undefined);
+      expect(snapshot.ladderSettings).toMatchObject({ saved: [fast], invalid: false });
+      expect(snapshot.ladderRoutes).toEqual([{ ...fast, state: "ready" }]);
+    });
+  });
+
+  it.each(["pelenloth-local", "opencode-go"])("cools down one %s model at a time", async (provider) => {
+    const ladder = [
+      { provider, model: "pelenloth-smart-v1" },
+      { provider, model: "pelenloth-fast-v1" },
+    ];
+    await session(async (db) => {
+      const go = provider === "opencode-go"
+        ? { ...createLocalDemoProvider(), id: "opencode-go" }
+        : undefined;
+      const { router, cooldowns } = buildRouter(db, {}, go);
+      await cooldowns.set({
+        key: `${provider}/pelenloth-smart-v1`,
+        provider,
+        until: Date.now() + 60_000,
+        reason: "rate_limited",
+      });
+      const result = await router.complete({ messages: [{ role: "user", content: "hello" }], ladder });
+      expect(result.route).toEqual(ladder[1]);
+    });
   });
 });

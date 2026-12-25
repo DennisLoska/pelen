@@ -5,6 +5,7 @@ import type {
   CooldownStore,
   ProviderConfig,
   ProviderId,
+  Route,
   Router,
   RouterBuilder,
   RouterConfig,
@@ -15,7 +16,7 @@ import type { BudgetPolicy, ProviderPricingTable, UsageLedger } from "./usage/ty
 
 export function createBuilder(create: (config: RouterConfig) => Router): RouterBuilder {
   const providers: ProviderConfig[] = [];
-  let fallbackOrder: ProviderId[] | undefined;
+  let fallbackOrder: RouterConfig["fallback"];
   let routingPolicy: Partial<RoutingPolicy> | undefined;
   let cooldownStore: CooldownStore | undefined;
   let usageLedger: UsageLedger | undefined;
@@ -36,8 +37,8 @@ export function createBuilder(create: (config: RouterConfig) => Router): RouterB
       return builder;
     },
 
-    fallback(...ids: ProviderId[]): RouterBuilder {
-      fallbackOrder = [...ids];
+    fallback(...steps: (ProviderId | Route)[]): RouterBuilder {
+      fallbackOrder = snapshotConfig({ providers: [], fallback: steps }).fallback;
       return builder;
     },
 

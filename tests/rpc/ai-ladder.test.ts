@@ -17,7 +17,9 @@ import {
   type AiSettingsService,
   type StoredAiLadder,
 } from "../../src/chat/server/index.js";
+import { parseLadderWrite } from "../../src/chat/server/ai-settings-service.js";
 import {
+  AiLadderRouteStatusSchema,
   AiLadderStateSchema,
   AiLadderWriteSchema,
   AiProviderModelDiscoveryIssueSchema,
@@ -122,10 +124,11 @@ function makeLadderRouter(state: FakeLadderState): Router {
         }
         const seen = new Set<string>();
         for (const route of ladder) {
-          if (seen.has(route.provider) || !defaults.has(route.provider)) {
+          const key = `${route.provider}\0${route.model}`;
+          if (seen.has(key) || !defaults.has(route.provider)) {
             throw new PelenError("invalid_request");
           }
-          seen.add(route.provider);
+          seen.add(key);
         }
       },
       async listProviderModels(
@@ -296,12 +299,12 @@ describe("AI ladder RPC schemas", () => {
       { expectedRevision: revisionZero, routes: null, source: "override" },
       // empty routes array
       { expectedRevision: revisionZero, routes: [] },
-      // duplicate provider IDs
+      // duplicate provider and model pair
       {
         expectedRevision: revisionZero,
         routes: [
           { provider: "alpha", model: "alpha-default" },
-          { provider: "alpha", model: "alpha-live" },
+          { provider: "alpha", model: "alpha-default" },
         ],
       },
       // empty, whitespace-only and padded IDs
@@ -418,6 +421,74 @@ describe("AI ladder RPC schemas", () => {
         ...snapshot,
         ladderSettings: { ...ladderStateFixture, revision: 7 },
       }).success,
+    ).toBe(false);
+  });
+
+  it("accepts the same ladder writes as the service", () => {
+    const repeatedProvider = {
+      expectedRevision: revisionZero,
+      routes: [
+        { provider: "alpha", model: "alpha-default" },
+        { provider: "beta", model: "beta-default" },
+        { provider: "alpha", model: "alpha-live" },
+      ],
+    };
+    const repeatedPair = {
+      expectedRevision: revisionZero,
+      routes: [
+        { provider: "alpha", model: "alpha-default" },
+        { provider: "alpha", model: "alpha-default" },
+      ],
+    };
+    const repeated64 = {
+      expectedRevision: revisionZero,
+      routes: Array.from({ length: 64 }, (_, i) => ({ provider: "alpha", model: `m-${i}` })),
+    };
+    const repeated65 = {
+      expectedRevision: revisionZero,
+      routes: Array.from({ length: 65 }, (_, i) => ({ provider: "alpha", model: `m-${i}` })),
+    };
+    const unique65 = {
+      expectedRevision: revisionZero,
+      routes: Array.from({ length: 65 }, (_, i) => ({ provider: `p-${i}`, model: "m" })),
+    };
+
+    for (const [label, payload, expected] of [
+      ["repeated provider", repeatedProvider, true],
+      ["repeated pair", repeatedPair, false],
+      ["64 steps on one provider", repeated64, true],
+      ["65 steps on one provider", repeated65, false],
+      ["65 unique providers", unique65, true],
+    ] as const) {
+      expect(AiLadderWriteSchema.safeParse(payload).success, label).toBe(expected);
+      expect(parseLadderWrite(payload) !== null, `${label} (service)`).toBe(expected);
+    }
+
+    const pairResult = AiLadderWriteSchema.safeParse(repeatedPair);
+    expect(pairResult.success).toBe(false);
+    if (!pairResult.success) {
+      expect(pairResult.error.issues.map((issue) => issue.message)).toContain(
+        "Ladder routes must not repeat a provider and model pair.",
+      );
+    }
+  });
+
+  it("keeps ladderRoutes in snapshots and rejects unknown states", () => {
+    const ladderRoutes = [
+      { provider: "alpha", model: "alpha-default", state: "ready" as const },
+      {
+        provider: "beta",
+        model: "beta-default",
+        state: "cooldown" as const,
+        cooldownUntil: fixedCheckedAt,
+      },
+      { provider: "alpha", model: "alpha-live", state: "unconfigured" as const },
+    ];
+    expect(
+      AiSettingsSnapshotSchema.parse({ ...makeSnapshotFixture(), ladderRoutes }).ladderRoutes,
+    ).toEqual(ladderRoutes);
+    expect(
+      AiLadderRouteStatusSchema.safeParse({ ...ladderRoutes[0], state: "disabled" }).success,
     ).toBe(false);
   });
 });
@@ -565,11 +636,12 @@ describe("pelen/rpc aiSettings.ladder end-to-end over Fetch", () => {
     const malformedWrites: unknown[] = [
       { expectedRevision: " ", routes: null },
       { expectedRevision: revisionZero, routes: [] },
+      // duplicate provider and model pair
       {
         expectedRevision: revisionZero,
         routes: [
           { provider: "alpha", model: "alpha-default" },
-          { provider: "alpha", model: "alpha-live" },
+          { provider: "alpha", model: "alpha-default" },
         ],
       },
       { expectedRevision: revisionZero, routes: null, extra: true },
@@ -626,6 +698,19 @@ describe("pelen/rpc aiSettings.ladder end-to-end over Fetch", () => {
     const cleared = await ai.reset();
     expect(cleared.source).toBe("defaults");
     expect(cleared.override).toBeNull();
+  });
+
+  it("roundtrips a repeated provider with its step statuses", async () => {
+    const { ai } = makeStack(makeService(makeState()));
+    const routes = [
+      { provider: "alpha", model: "alpha-live" },
+      { provider: "beta", model: "beta-default" },
+      { provider: "alpha", model: "alpha-default" },
+    ];
+    const saved = await ai.ladder!.save({ expectedRevision: revisionZero, routes });
+    expect(saved.ladderSettings?.saved).toEqual(routes);
+    expect(saved.ladder).toEqual(["alpha", "beta"]);
+    expect(saved.ladderRoutes).toEqual(routes.map((route) => ({ ...route, state: "ready" })));
   });
 });
 

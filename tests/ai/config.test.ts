@@ -286,6 +286,26 @@ describe("normalizeConfig", () => {
     expect(normalized.hooks).toBe(hooks);
   });
 
+  it("resolves Provider IDs and Routes into ordered steps and unique Provider IDs", () => {
+    const normalized = normalizeConfig({
+      providers: [openaiProvider, anthropicProvider],
+      fallback: ["openai", "anthropic", { provider: "openai", model: "gpt-6.2-sol" }],
+    });
+    expect(normalized.routes).toEqual([
+      { provider: "openai", model: "gpt-6-luna" },
+      { provider: "anthropic", model: "claude-haiku-5-5" },
+      { provider: "openai", model: "gpt-6.2-sol" },
+    ]);
+    expect(normalized.ladder).toEqual(["openai", "anthropic"]);
+  });
+
+  it("uses each Provider's default Model when fallback is omitted", () => {
+    expect(normalizeConfig({ providers: [openaiProvider, anthropicProvider] }).routes).toEqual([
+      { provider: "openai", model: "gpt-6-luna" },
+      { provider: "anthropic", model: "claude-haiku-5-5" },
+    ]);
+  });
+
   const invalidConfigs: readonly (readonly [string, RouterConfig])[] = [
     ["an empty provider list", { providers: [] }],
     [
@@ -352,6 +372,41 @@ describe("normalizeConfig", () => {
       {
         providers: [openaiProvider],
         policy: { defaultCooldownMs: 10_000, maxCooldownMs: 1_000 },
+      },
+    ],
+    ["an empty fallback", { providers: [openaiProvider], fallback: [] }],
+    ["a repeated fallback id", { providers: [openaiProvider], fallback: ["openai", "openai"] }],
+    [
+      "a Route that repeats a default step",
+      { providers: [openaiProvider], fallback: ["openai", { provider: "openai", model: "gpt-6-luna" }] },
+    ],
+    ["a blank Route model", { providers: [openaiProvider], fallback: [{ provider: "openai", model: "  " }] }],
+    [
+      "a padded Route model",
+      { providers: [openaiProvider], fallback: [{ provider: "openai", model: " gpt-6-luna" }] },
+    ],
+    [
+      "an unknown Route provider",
+      { providers: [openaiProvider], fallback: [{ provider: "missing", model: "gpt-6-luna" }] },
+    ],
+    [
+      "a Route outside the Allowlist",
+      { providers: [openaiProvider], fallback: [{ provider: "openai", model: "claude-opus-5-5" }] },
+    ],
+    ["a null fallback entry", { providers: [openaiProvider], fallback: [null as never] }],
+    ["a sparse fallback array", { providers: [openaiProvider], fallback: new Array(1) as never }],
+    [
+      "a sparse fallback array with a trailing hole",
+      {
+        providers: [openaiProvider],
+        fallback: Object.assign(new Array(2), { 0: "openai" }) as never,
+      },
+    ],
+    [
+      "a Route without a strict OpenCode Go protocol",
+      {
+        providers: [opencodeGo({ defaultModel: "glm-5.4", strictProtocols: true, protocols: { "glm-5.4": "openai-chat" } })],
+        fallback: [{ provider: "opencode-go", model: "unmapped-model" }],
       },
     ],
   ];

@@ -300,6 +300,7 @@ exports[`public package API > exports stable entrypoint surfaces 9`] = `
 
 exports[`public package API > exports stable entrypoint surfaces 10`] = `
 [
+  "AiLadderRouteStatusSchema",
   "AiLadderStateSchema",
   "AiLadderWriteSchema",
   "AiModelEnabledWriteSchema",

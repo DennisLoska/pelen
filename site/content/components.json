@@ -481,7 +481,7 @@
     "name": "FallbackLadderEditor",
     "export": "FallbackLadderEditor",
     "category": "ai",
-    "description": "Route Ladder editor for reordering configured providers, selecting an Eligible Model per provider with lazy discovery and refresh (hiding Disabled Models and sharing the panel's discovery cache), and saving or resetting a principal Ladder Override.",
+    "description": "Route Ladder editor for adding, reordering, and removing fallback steps (including repeated providers with distinct models), selecting an Eligible Model per step with lazy discovery and refresh (hiding Disabled Models and sharing the panel's discovery cache), showing per-step status when snapshot.ladderRoutes is passed as routes, and saving or resetting a principal Ladder Override.",
     "usage": "import { FallbackLadderEditor } from \"@pelen/kit/ui\";\nimport type { AiLadderState } from \"@pelen/kit/chat\";\n\nconst ladderState: AiLadderState = {\n  revision: \"rev-1\",\n  deployment: [\n    { provider: \"anthropic\", model: \"claude-sonnet-5-5\" },\n    { provider: \"openai\", model: \"gpt-6-luna\" },\n  ],\n  saved: null,\n  invalid: false,\n};\n\nexport function LadderCard() {\n  return (\n    <FallbackLadderEditor\n      state={ladderState}\n      providers={[\n        { id: \"anthropic\", label: \"Anthropic\", state: \"ready\", ladderIndex: 0 },\n        { id: \"openai\", label: \"OpenAI\", state: \"ready\", ladderIndex: 1 },\n      ]}\n      activeOverride={null}\n    />\n  );\n}",
     "propsInterface": "FallbackLadderEditorProps"
   },

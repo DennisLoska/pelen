@@ -97,7 +97,7 @@ console.log(selectTrigger(document, field), selectedValue(document, field), sele
 
 ## Composition rules
 
-- Keep production defaults: configure `policy`, `timeoutMs` and ladder order exactly as in your app so tests exercise the real behaviour.
+- Keep production defaults: configure `policy`, `timeoutMs` and ladder order (including repeated providers with `{ provider, model }` steps) exactly as in your app. One `scriptedProvider(id, outcomes)` shares its queue across repeated steps of that provider in call order (use `scriptedModel` for per-model queues); distinguish steps in `expectRoutes` with `"provider/model"` matchers.
 - Await router calls sequentially when asserting with `expectRoutes`; overlapping calls are detected and refused. Drain streams (`collectStream`) before asserting. For concurrency tests assert on `provider.calls` or `RoutesExhaustedError.attempts`.
 - Call `t.verify()` at the end of each test so unconsumed outcomes and misused scripts fail loudly.
 - Share one `testClock()` between `createTestRouter`, `testSessionStore({ now })` and `createSystemSampler({ probe, now })` when a test spans several seams.
