@@ -3,11 +3,13 @@ import {
   MAX_ATTACHMENT_DATA_IMAGE_URL_LEN,
   safeAttachmentUrl,
 } from "../chat/attachment-url.js";
+import { hasUniqueRoutes, isWithinLadderLimit } from "../chat/ladder-routes.js";
 import {
   MAX_CUSTOM_PARTS_PER_MESSAGE,
   parseCustomPart,
   safeMediaUrl,
   type AiCatalogModel,
+  type AiLadderRouteStatus,
   type AiLadderState,
   type AiLadderWrite,
   type AiModelEnabledWrite,
@@ -443,17 +445,6 @@ const StrictLadderRouteSchema = z.strictObject({
   model: trimmedLadderId,
 });
 
-function hasUniqueProviders(routes: readonly { provider: string }[]): boolean {
-  const providers = new Set<string>();
-  for (const route of routes) {
-    if (providers.has(route.provider)) {
-      return false;
-    }
-    providers.add(route.provider);
-  }
-  return true;
-}
-
 /** Zod v4 schema for an {@link AiProviderModelSource}. */
 export const AiProviderModelSourceSchema = z.enum([
   "live",
@@ -481,16 +472,19 @@ export const AiLadderStateSchema = z.object({
 }) satisfies z.ZodType<AiLadderState, AiLadderState>;
 
 /**
- * Zod v4 schema for an {@link AiLadderWrite} payload with strict keys, trimmed IDs and unique
- * provider entries.
+ * Zod v4 schema for an {@link AiLadderWrite} payload with strict keys, trimmed IDs, unique
+ * provider and model pairs and the Ladder step limit.
  */
 export const AiLadderWriteSchema = z.strictObject({
   expectedRevision: trimmedLadderId,
   routes: z
     .array(StrictLadderRouteSchema)
     .min(1)
-    .refine(hasUniqueProviders, {
-      message: "Ladder routes must not contain duplicate providers.",
+    .refine(hasUniqueRoutes, {
+      message: "Ladder routes must not repeat a provider and model pair.",
+    })
+    .refine(isWithinLadderLimit, {
+      message: "Ladder routes must not exceed the step limit.",
     })
     .readonly()
     .nullable(),
@@ -555,6 +549,12 @@ const AiProviderStatusSchema = z.object({
   rateLimits: AiProviderRateLimitsSchema.optional(),
 }) satisfies z.ZodType<AiProviderStatus>;
 
+/** Zod v4 schema for an {@link AiLadderRouteStatus}. */
+export const AiLadderRouteStatusSchema = AiModelOverrideSchema.extend({
+  state: z.enum(["ready", "cooldown", "unconfigured"]),
+  cooldownUntil: z.string().max(MAX_ID_LEN).optional(),
+}) satisfies z.ZodType<AiLadderRouteStatus>;
+
 const AiCatalogModelSchema = z.object({
   provider: boundedId,
   model: boundedId,
@@ -596,6 +596,7 @@ export const AiSettingsSnapshotSchema = z.object({
     .optional(),
   override: AiModelOverrideSchema.nullable(),
   ladder: z.array(boundedId),
+  ladderRoutes: z.array(AiLadderRouteStatusSchema).optional(),
   providers: z.array(AiProviderStatusSchema),
   catalog: z.array(AiCatalogModelSchema),
   quickPicks: z.array(AiQuickPickSchema),

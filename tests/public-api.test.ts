@@ -1,7 +1,8 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
-import type { ContentPart, ModelCapabilities, RouteLadder, RouterLadderSettings, RouterModelSettings } from "../dist/ai/index.js";
+import type { ContentPart, ModelCapabilities, RouteLadder, RouterLadderSettings, RouterModelSettings, RouterStatus } from "../dist/ai/index.js";
 import type {
   AiLadderClient,
+  AiLadderRouteStatus,
   AiModelsClient,
   ChatAttachmentRef,
   ChatEndpoints,
@@ -396,6 +397,7 @@ describe("public package API", () => {
     for (const name of [
       "AiProviderModelSourceSchema",
       "AiProviderModelDiscoveryIssueSchema",
+      "AiLadderRouteStatusSchema",
       "AiLadderStateSchema",
       "AiLadderWriteSchema",
       "AiProviderModelsInputSchema",
@@ -423,6 +425,8 @@ describe("public package API", () => {
     expectTypeOf<AiModelsClient["list"]>().toBeFunction();
     expectTypeOf<AiModelsClient["refresh"]>().toBeFunction();
     expectTypeOf<AiModelsClient["setEnabled"]>().toBeFunction();
+    expectTypeOf<RouterStatus>().toHaveProperty("routes");
+    expectTypeOf<AiLadderRouteStatus["state"]>().toEqualTypeOf<"ready" | "cooldown" | "unconfigured">();
   });
 
   it("exports Host Entry Point surfaces", async () => {
