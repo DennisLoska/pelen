@@ -14,9 +14,11 @@ import type {
   EvalScorerSpec,
 } from "../../src/eval/index.js";
 import {
+  createDefaultScorerRegistry,
   createEvalEngine,
   createFunctionTarget,
   createRecordMapperAdapter,
+  defineCustomScorer,
   EvalEngineError,
   memoryEvalStore,
   type EvalEngine,
@@ -26,11 +28,13 @@ import {
   EvalArtifactSchema,
   EvalCaseDraftSchema,
   EvalCaseResultSchema,
+  EvalCustomScorerDescriptorSchema,
   EvalDatasetSchema,
   EvalEventSchema,
   EvalHumanReviewSchema,
   EvalRunConfigSchema,
   EvalRunSchema,
+  EvalScorerResultSchema,
   EvalScorerSpecSchema,
   EvalUpsertCasesInputSchema,
   trpcEvalClient,
@@ -1329,6 +1333,7 @@ describe("pelen/rpc & pelen/rpc/server Eval router + trpcEvalClient end-to-end",
         },
       },
     });
+    expect(abortOnQuery.listCustomScorers).toBeUndefined();
     const ev1: EvalEvent[] = [];
     for await (const e of abortOnQuery.streamRun("run-1")) {
       ev1.push(e);
@@ -1546,5 +1551,58 @@ describe("pelen/rpc & pelen/rpc/server Eval router + trpcEvalClient end-to-end",
       search: "narration",
     });
     expect(combined.map((c) => c.externalId)).toEqual(["case-audio-lufs"]);
+  });
+});
+
+describe("custom scorers over tRPC", () => {
+  const scorer = defineCustomScorer({
+    name: "Limited",
+    parameters: {
+      limit: { type: "number", label: "Limit", default: 3, min: 1 },
+      on: { type: "boolean", label: "On", default: true },
+      note: { type: "string", label: "Note", default: "" },
+      mode: { type: "enum", label: "Mode", default: "a", options: [{ value: "a", label: "A" }] },
+      words: { type: "string_list", label: "Words", default: ["x"] },
+    },
+    rules: { ok: { label: "OK", required: true } },
+    example: { outputJson: { tasks: [] } },
+    grade: () => ({ checks: { ok: true } }),
+  });
+  const setup = () => {
+    const engine = createEvalEngine({ scorerRegistry: createDefaultScorerRegistry({ customScorers: { limited: scorer } }) });
+    const actions: string[] = [];
+    const router = createPelenRouter({
+      eval: createEvalTrpcRouter({ engine, authorize: (_ctx, action) => { actions.push(action); } }),
+    });
+    const handler = createPelenFetchHandler({ router, endpoint: "/api/trpc" });
+    const trpc = createPelenClient<typeof router>({
+      url: "http://local/api/trpc", fetch: (input, init) => handler(new Request(input, init)),
+    });
+    return { engine, actions, client: trpcEvalClient(trpc.eval) };
+  };
+
+  it("forwards listCustomScorers and matches the schema", async () => {
+    const { client, actions } = setup();
+    const listed = await client.listCustomScorers!();
+    expect(actions).toEqual(["listCustomScorers"]);
+    expect(listed.map((item) => EvalCustomScorerDescriptorSchema.parse(item))).toEqual(listed);
+    expect(listed[0]?.parameters.map((p) => p.type)).toEqual(["number", "boolean", "string", "enum", "string_list"]);
+  });
+
+  it("reports the engine message for invalid parameters", async () => {
+    const { client, engine } = setup();
+    const spec: EvalScorerSpec = {
+      id: "s", name: "S", kind: "custom", weight: 1, threshold: 1, hardFail: false, enabled: true,
+      config: { customId: "limited", limit: 0 },
+    };
+    const direct = await engine.saveScorer(spec).catch((err: unknown) => err as Error);
+    await expect(client.saveScorer(spec)).rejects.toMatchObject({
+      message: (direct as Error).message, data: { code: "BAD_REQUEST" },
+    });
+  });
+
+  it("preserves checks in EvalScorerResultSchema", () => {
+    const checks = [{ rule: "ok", label: "OK", status: "skipped", weight: 1, required: false }];
+    expect(EvalScorerResultSchema.parse({ ...makeSampleScorerResult(), checks }).checks).toEqual(checks);
   });
 });

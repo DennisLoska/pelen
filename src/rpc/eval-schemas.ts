@@ -10,6 +10,7 @@ import {
   type EvalCaseMessage,
   type EvalCaseResult,
   type EvalCaseStatus,
+  type EvalCustomScorerDescriptor,
   type EvalDataset,
   type EvalDatasetInput,
   type EvalEvent,
@@ -23,11 +24,15 @@ import {
   type EvalRunConfig,
   type EvalRunMetrics,
   type EvalRunStatus,
+  type EvalScorerCheck,
   type EvalScorerKind,
   type EvalScorerMetricSummary,
   type EvalScorerPanelVote,
+  type EvalScorerParameter,
+  type EvalScorerParameterSpec,
   type EvalScorerPreviewRequest,
   type EvalScorerResult,
+  type EvalScorerRule,
   type EvalScorerSpec,
   type EvalStartRunRequest,
   type EvalTargetDescriptor,
@@ -346,7 +351,122 @@ const EvalScorerPanelVoteSchema = z.object({
   error: z.string().max(MAX_TEXT_LEN).optional(),
 }) satisfies z.ZodType<EvalScorerPanelVote>;
 
-/** Zod v4 schema for an {@link EvalScorerResult}, including Judge Panel votes. */
+const scorerParameterKeySchema = z.string().min(1).max(64);
+
+const scorerParameterBaseFields = {
+  label: z.string().min(1).max(MAX_SHORT_TEXT_LEN),
+  description: z.string().max(MAX_DESCRIPTION_LEN).optional(),
+};
+
+const numberScorerParameterFields = {
+  ...scorerParameterBaseFields,
+  type: z.literal("number"),
+  default: z.number().finite(),
+  min: z.number().finite().optional(),
+  max: z.number().finite().optional(),
+  step: z.number().finite().optional(),
+  integer: z.boolean().optional(),
+  unit: z.string().max(MAX_SHORT_TEXT_LEN).optional(),
+};
+
+const booleanScorerParameterFields = {
+  ...scorerParameterBaseFields,
+  type: z.literal("boolean"),
+  default: z.boolean(),
+};
+
+const stringScorerParameterFields = {
+  ...scorerParameterBaseFields,
+  type: z.literal("string"),
+  default: z.string().max(MAX_DESCRIPTION_LEN),
+  maxLength: z.number().finite().nonnegative().optional(),
+  multiline: z.boolean().optional(),
+};
+
+const enumScorerParameterFields = {
+  ...scorerParameterBaseFields,
+  type: z.literal("enum"),
+  default: z.string().max(MAX_SHORT_TEXT_LEN),
+  options: z
+    .array(
+      z.object({
+        value: z.string().min(1).max(MAX_SHORT_TEXT_LEN),
+        label: z.string().max(MAX_SHORT_TEXT_LEN).optional(),
+      }),
+    )
+    .max(MAX_LIST_ITEMS),
+};
+
+const stringListScorerParameterFields = {
+  ...scorerParameterBaseFields,
+  type: z.literal("string_list"),
+  default: z.array(z.string().max(MAX_SHORT_TEXT_LEN)).max(MAX_LIST_ITEMS),
+  maxItems: z.number().finite().nonnegative().optional(),
+};
+
+/** Zod v4 schema for an {@link EvalScorerParameterSpec}, discriminated on `type`. */
+export const EvalScorerParameterSpecSchema = z.discriminatedUnion("type", [
+  z.object(numberScorerParameterFields),
+  z.object(booleanScorerParameterFields),
+  z.object(stringScorerParameterFields),
+  z.object(enumScorerParameterFields),
+  z.object(stringListScorerParameterFields),
+]) satisfies z.ZodType<EvalScorerParameterSpec>;
+
+/** Zod v4 schema for a named {@link EvalScorerParameter} exposed on a Custom Scorer Descriptor. */
+export const EvalScorerParameterSchema = z.discriminatedUnion("type", [
+  z.object({ key: scorerParameterKeySchema, ...numberScorerParameterFields }),
+  z.object({ key: scorerParameterKeySchema, ...booleanScorerParameterFields }),
+  z.object({ key: scorerParameterKeySchema, ...stringScorerParameterFields }),
+  z.object({ key: scorerParameterKeySchema, ...enumScorerParameterFields }),
+  z.object({ key: scorerParameterKeySchema, ...stringListScorerParameterFields }),
+]) satisfies z.ZodType<EvalScorerParameter>;
+
+/** Zod v4 schema for an {@link EvalScorerRule} declared on a Custom Scorer Descriptor. */
+export const EvalScorerRuleSchema = z.object({
+  key: scorerParameterKeySchema,
+  label: z.string().min(1).max(MAX_SHORT_TEXT_LEN),
+  description: z.string().max(MAX_DESCRIPTION_LEN).optional(),
+  weight: z.number().finite().positive(),
+  required: z.boolean(),
+}) satisfies z.ZodType<EvalScorerRule>;
+
+/** Zod v4 schema for an {@link EvalCustomScorerDescriptor}. */
+export const EvalCustomScorerDescriptorSchema = z.object({
+  id: z.string().min(1).max(MAX_EXTERNAL_ID_LEN),
+  name: z.string().min(1).max(MAX_SHORT_TEXT_LEN),
+  description: z.string().max(MAX_DESCRIPTION_LEN).optional(),
+  rules: z.array(EvalScorerRuleSchema).max(MAX_LIST_ITEMS),
+  parameters: z.array(EvalScorerParameterSchema).max(MAX_LIST_ITEMS),
+  notes: z.string().max(MAX_DESCRIPTION_LEN).optional(),
+  source: z
+    .object({
+      code: z.string().min(1).max(MAX_TEXT_LEN),
+      language: z.string().min(1).max(MAX_SHORT_TEXT_LEN).optional(),
+    })
+    .optional(),
+  example: z
+    .object({
+      prompt: z.string().max(MAX_TEXT_LEN).optional(),
+      expectedText: z.string().max(MAX_TEXT_LEN).optional(),
+      outputText: z.string().max(MAX_TEXT_LEN).optional(),
+      outputJson: z.unknown().optional(),
+    })
+    .optional(),
+}) satisfies z.ZodType<EvalCustomScorerDescriptor>;
+
+/** Zod v4 schema for an {@link EvalScorerCheck} reported on an {@link EvalScorerResult}. */
+export const EvalScorerCheckSchema = z.object({
+  rule: z.string().min(1).max(MAX_EXTERNAL_ID_LEN),
+  label: z.string().min(1).max(MAX_SHORT_TEXT_LEN),
+  status: z.enum(["passed", "partial", "failed", "skipped"]),
+  score: unitScoreSchema.optional(),
+  weight: z.number().finite().nonnegative(),
+  required: z.boolean(),
+  reason: z.string().max(MAX_TEXT_LEN).optional(),
+}) satisfies z.ZodType<EvalScorerCheck>;
+
+/** Zod v4 schema for an {@link EvalScorerResult}, including Judge Panel votes and Custom Scorer checks. */
 export const EvalScorerResultSchema = z.object({
   scorerId: EvalIdSchema,
   scorerName: z.string().max(MAX_SHORT_TEXT_LEN),
@@ -359,6 +479,7 @@ export const EvalScorerResultSchema = z.object({
   panelVotes: z.array(EvalScorerPanelVoteSchema).max(MAX_PANEL_VOTES).optional(),
   panelSpread: z.number().finite().nonnegative().optional(),
   panelAgreement: unitScoreSchema.optional(),
+  checks: z.array(EvalScorerCheckSchema).max(MAX_LIST_ITEMS).optional(),
   details: metadataRecordSchema.optional(),
   usage: EvalUsageMetricsSchema.optional(),
   metadata: metadataRecordSchema.optional(),

@@ -236,10 +236,10 @@ const CASE_DRAFT_JSON_SCHEMA: JsonSchema = {
 };
 
 /**
- * Creates the seven validated Eval Copilot tools that let a chat agent inspect, draft and persist evaluation assets.
+ * Creates the eight validated Eval Copilot tools that let a chat agent inspect, draft and persist evaluation assets.
  *
  * @param options - Eval Engine, persistence switch and per-call case limit.
- * @returns `eval_list_datasets`, `eval_list_cases`, `eval_draft_cases`, `eval_upsert_cases`, `eval_upsert_scorer`, `eval_inspect_run_failures` and `eval_compare_runs` as `DefinedTool`s.
+ * @returns `eval_list_datasets`, `eval_list_cases`, `eval_draft_cases`, `eval_upsert_cases`, `eval_list_custom_scorers`, `eval_upsert_scorer`, `eval_inspect_run_failures` and `eval_compare_runs` as `DefinedTool`s.
  * @remarks Inputs are validated with built-in Standard Schemas, so no schema library is needed. Run-failure excerpts are truncated and passed through {@link redactEvalSecrets}. With `allowPersist: false` the upsert tools only return validated drafts. Invalid tool arguments reject with a plain `Error` listing the validation issues, not an {@link EvalEngineError}. Tools reject with {@link EvalEngineError} code `not_found` for an unknown dataset or run, and `eval_draft_cases` and `eval_upsert_cases` reject with code `bad_request` when a call exceeds `maxCasesPerCall`; other Eval Engine errors pass through unchanged.
  * @example
  * ```ts
@@ -494,6 +494,25 @@ export function createEvalCopilotTools(
     },
   });
 
+  const listCustomScorersTool = defineTool({
+    name: "eval_list_custom_scorers",
+    description:
+      "List custom scorers registered in host code with their rules and tunable parameters. Call it before eval_upsert_scorer with kind custom: set config.customId to a listed id and use only the listed parameter keys.",
+    input: makeSchema<Record<string, never>>((raw) =>
+      raw === undefined || isRecord(raw) ? { ok: true, value: {} } : fail("Expected an object argument."),
+    ),
+    jsonSchema: { type: "object", properties: {}, additionalProperties: false },
+    activityLabel: "Listing custom scorers",
+    async execute() {
+      const customScorers = engine.listCustomScorers().map((descriptor) => {
+        const compact = { ...descriptor };
+        delete compact.source;
+        return compact;
+      });
+      return { customScorers };
+    },
+  });
+
   const upsertScorerTool = defineTool({
     name: "eval_upsert_scorer",
     description:
@@ -668,6 +687,7 @@ export function createEvalCopilotTools(
     listCasesTool,
     draftCasesTool,
     upsertCasesTool,
+    listCustomScorersTool,
     upsertScorerTool,
     inspectRunFailuresTool,
     compareRunsTool,
@@ -675,7 +695,7 @@ export function createEvalCopilotTools(
 }
 
 /**
- * Creates the Eval Copilot: an `AgentDefinition` wired with the seven Eval Copilot tools, curation instructions and `{ scope: "eval", tags: { role: "copilot" } }` Usage Attribution.
+ * Creates the Eval Copilot: an `AgentDefinition` wired with the eight Eval Copilot tools, curation instructions and `{ scope: "eval", tags: { role: "copilot" } }` Usage Attribution.
  *
  * @param options - Eval Engine, tool options and agent overrides.
  * @returns An `AgentDefinition` named `eval-copilot` by default, ready for a chat handler's `agent` option.

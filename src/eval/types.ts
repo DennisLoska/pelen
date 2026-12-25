@@ -1,3 +1,5 @@
+import type { EvalCustomScorerDescriptor, EvalScorerCheck } from "./custom-scorers.js";
+
 /**
  * Modality of an Eval Artifact, matching the `kind` discriminant of {@link EvalArtifact}.
  */
@@ -466,6 +468,8 @@ export interface EvalScorerResult {
   panelSpread?: number;
   /** Share of Judge Panel votes that agree with the majority verdict. */
   panelAgreement?: number;
+  /** Per-rule Scorer Checks reported by a Custom Scorer. */
+  checks?: readonly EvalScorerCheck[];
   /** Kind-specific scoring details. */
   details?: Readonly<Record<string, unknown>>;
   /** Token usage and estimated cost recorded by this Eval Scorer, such as an LLM/VLM judge or Judge Panel. */
@@ -1107,6 +1111,8 @@ export interface EvalClient {
     request: EvalScorerPreviewRequest,
     signal?: AbortSignal,
   ): Promise<EvalScorerPreviewResult>;
+  /** Lists the Custom Scorer Descriptors registered on the server. */
+  listCustomScorers?(signal?: AbortSignal): Promise<EvalCustomScorerDescriptor[]>;
   /** Lists the Eval Targets registered on the server. */
   listTargets(signal?: AbortSignal): Promise<EvalTargetDescriptor[]>;
   /** Lists Eval Runs, optionally only those of one dataset. */

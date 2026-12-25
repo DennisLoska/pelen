@@ -31,6 +31,7 @@ import {
   type EvalCaseDraft,
   type EvalClient,
   type EvalConcordanceMetrics,
+  type EvalCustomScorerDescriptor,
   type EvalDataset,
   type EvalDatasetInput,
   type EvalEvent,
@@ -532,6 +533,7 @@ export function trpcSystemTelemetryClient(
  */
 export function trpcEvalClient(client: EvalTrpcClientLike): EvalClient {
   const callOpts = (signal?: AbortSignal) => (signal ? { signal } : undefined);
+  const customScorers = client.listCustomScorers;
 
   async function* streamRun(runId: string, signal?: AbortSignal): AsyncIterable<EvalEvent> {
     if (signal?.aborted) {
@@ -627,6 +629,14 @@ export function trpcEvalClient(client: EvalTrpcClientLike): EvalClient {
         callOpts(signal),
       ) as Promise<EvalScorerPreviewResult>;
     },
+    ...(customScorers !== undefined
+      ? {
+          listCustomScorers: (signal?: AbortSignal) =>
+            customScorers.query(undefined, callOpts(signal)) as Promise<
+              EvalCustomScorerDescriptor[]
+            >,
+        }
+      : {}),
     listTargets(signal?: AbortSignal) {
       return client.listTargets.query(undefined, callOpts(signal)) as Promise<
         EvalTargetDescriptor[]

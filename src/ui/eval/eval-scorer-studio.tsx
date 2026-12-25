@@ -8,24 +8,33 @@ import {
   Show,
   type JSX,
 } from "solid-js";
-import type {
-  EvalScorerKind,
-  EvalScorerPreviewRequest,
-  EvalScorerPreviewResult,
-  EvalScorerSpec,
+import {
+  findCustomScorer,
+  resolveScorerConfig,
+  type EvalCustomScorerDescriptor,
+  type EvalScorerKind,
+  type EvalScorerPreviewRequest,
+  type EvalScorerPreviewResult,
+  type EvalScorerSpec,
 } from "../../eval/index.js";
 import { cn } from "../cn.js";
 import { IconPlay, IconPlus, IconSliders, IconTrash } from "../icons.js";
-import { Badge } from "../primitives/badge.js";
+import { Alert, AlertDescription } from "../primitives/alert.js";
+import { Badge, type BadgeProps } from "../primitives/badge.js";
 import { Button } from "../primitives/button.js";
 import { Card, CardContent, CardHeader, CardTitle } from "../primitives/card.js";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../primitives/collapsible.js";
 import { EmptyState } from "../primitives/empty-state.js";
+import { Field } from "../primitives/field.js";
 import { Input } from "../primitives/input.js";
 import { Label } from "../primitives/label.js";
 import { Select, type SelectOption } from "../primitives/select.js";
 import { Switch } from "../primitives/switch.js";
 import { Textarea } from "../primitives/textarea.js";
 import type { EvalLabController } from "./create-eval-lab.js";
+import { ScorerCheckList } from "./scorer-check-list.js";
+import { ScorerInspector } from "./scorer-inspector.js";
+import { omitConfigKeys, ScorerParameterFields } from "./scorer-parameter-fields.js";
 
 /** Props for {@link EvalScorerStudio}. */
 export interface EvalScorerStudioProps {
@@ -78,19 +87,37 @@ function slugifyScorerId(name: string): string {
   return slug.length > 0 ? `sc-${slug}` : `sc-${Date.now().toString(36)}`;
 }
 
-function resolveUniqueScorerId(
-  baseId: string,
-  existing: readonly EvalScorerSpec[],
-): string {
-  const existingIds = new Set(existing.map((s) => s.id));
-  if (!existingIds.has(baseId)) {
-    return baseId;
+function resolveUniqueScorerId(baseId: string, taken: ReadonlySet<string>): string {
+  let id = baseId;
+  for (let suffix = 2; taken.has(id); suffix += 1) {
+    id = `${baseId}-${suffix}`;
   }
-  let suffix = 2;
-  while (existingIds.has(`${baseId}-${suffix}`)) {
-    suffix += 1;
+  return id;
+}
+
+/** Kinds that usually grade structured output, so the JSON sample starts expanded. */
+const JSON_OUTPUT_KINDS: ReadonlySet<EvalScorerKind> = new Set<EvalScorerKind>([
+  "custom",
+  "json_schema",
+  "json_field_match",
+]);
+
+const DISCLOSURE_TRIGGER_CLASS =
+  "cursor-pointer rounded-sm text-xs font-medium text-foreground underline underline-offset-4";
+
+/** Describes how a saved scorer relates to host code; `undefined` descriptors mean the catalog is unknown. */
+function implementationBadge(
+  scorer: EvalScorerSpec,
+  descriptors: readonly EvalCustomScorerDescriptor[] | undefined,
+): { label: string; variant: NonNullable<BadgeProps["variant"]> } | undefined {
+  if (descriptors === undefined) return undefined;
+  const match = findCustomScorer(scorer, descriptors);
+  if (scorer.kind !== "custom") {
+    return match ? { label: `Overrides ${scorer.kind}`, variant: "info" } : undefined;
   }
-  return `${baseId}-${suffix}`;
+  return match
+    ? { label: "Host code", variant: "info" }
+    : { label: "Not registered", variant: "warning" };
 }
 
 function parseNumber(raw: string, fallback: number, min: number, max?: number): number {
@@ -148,6 +175,8 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
   const previewPromptId = createUniqueId();
   const previewExpectedId = createUniqueId();
   const previewOutputId = createUniqueId();
+  const previewJsonId = createUniqueId();
+  const availableTitleId = createUniqueId();
 
   const [selectedId, setSelectedId] = createSignal<string | undefined>(undefined);
   const [creatingNew, setCreatingNew] = createSignal(false);
@@ -168,16 +197,77 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
   const [samplePrompt, setSamplePrompt] = createSignal("");
   const [sampleExpected, setSampleExpected] = createSignal("");
   const [sampleOutput, setSampleOutput] = createSignal("");
+  const [sampleJson, setSampleJson] = createSignal("");
+  const [sampleJsonError, setSampleJsonError] = createSignal<string | undefined>(undefined);
   const [previewing, setPreviewing] = createSignal(false);
   const [previewResult, setPreviewResult] = createSignal<EvalScorerPreviewResult | undefined>(
     undefined,
   );
 
+  // `undefined` follows the computed default; a boolean is the user's explicit choice.
+  const [advancedOverride, setAdvancedOverride] = createSignal<boolean | undefined>(undefined);
+  const [jsonOverride, setJsonOverride] = createSignal<boolean | undefined>(undefined);
+
+  const parsedConfig = createMemo(() => parseConfigJson(configText()));
+  // Keeps the last valid object, so parameter fields stay visible while the JSON is broken.
+  const configObject = createMemo<Record<string, unknown>>((prev) => {
+    const parsed = parsedConfig();
+    return parsed.ok ? parsed.value : prev;
+  }, {});
+  const match = createMemo(() => {
+    const descriptors = props.controller.customScorers();
+    return (
+      descriptors &&
+      findCustomScorer({ id: draftId(), kind: kind(), config: configObject() }, descriptors)
+    );
+  });
+  // `match` is a new object on every edit; this reference is stable, so typing never remounts fields.
+  const descriptor = createMemo(() => match()?.descriptor);
+  const hasParameters = (): boolean => (descriptor()?.parameters.length ?? 0) > 0;
+  const advancedOpen = (): boolean => advancedOverride() ?? !hasParameters();
+  const jsonOpen = (): boolean =>
+    jsonOverride() ?? (JSON_OUTPUT_KINDS.has(kind()) || sampleJson().trim().length > 0);
+
+  const implementationOptions = createMemo<SelectOption[]>(() =>
+    (props.controller.customScorers() ?? []).map((item) => ({
+      value: item.id,
+      label: item.name,
+      ...(item.name !== item.id ? { description: item.id } : {}),
+    })),
+  );
+  const availableScorers = createMemo(() => {
+    const descriptors = props.controller.customScorers() ?? [];
+    const used = new Set(
+      props.controller.scorers().map((scorer) => findCustomScorer(scorer, descriptors)?.descriptor),
+    );
+    return descriptors.filter((item) => !used.has(item));
+  });
+  const unresolvedMessage = (): string => {
+    const id = draftId();
+    const customId = configObject().customId;
+    const tried = [
+      ...(id ? [`scorer ID "${id}"`] : []),
+      ...(typeof customId === "string" && customId ? [`custom ID "${customId}"`] : []),
+    ];
+    return `No registered scorer matches ${tried.join(" or ") || "this draft"}. Choose an implementation or register it in your server code.`;
+  };
+
+  let formElement: HTMLFormElement | undefined;
   let previewSeq = 0;
 
   onCleanup(() => {
     previewSeq += 1;
   });
+
+  const writeConfig = (config: Record<string, unknown>): void => {
+    setConfigText(JSON.stringify(config, null, 2));
+  };
+
+  const resetDisclosures = (): void => {
+    setAdvancedOverride(undefined);
+    setJsonOverride(undefined);
+    setSampleJsonError(undefined);
+  };
 
   const loadScorerIntoForm = (scorer: EvalScorerSpec): void => {
     previewSeq += 1;
@@ -192,26 +282,56 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
     setThresholdText(String(scorer.threshold));
     setHardFail(scorer.hardFail);
     setEnabled(scorer.enabled);
-    setConfigText(JSON.stringify(scorer.config ?? {}, null, 2));
+    writeConfig(scorer.config ?? {});
+    resetDisclosures();
     setFormError(undefined);
     setPreviewResult(undefined);
   };
 
-  const startNewScorer = (): void => {
+  const startNewScorer = (from?: EvalCustomScorerDescriptor): void => {
     previewSeq += 1;
     setPreviewing(false);
     setCreatingNew(true);
     setSelectedId(undefined);
     setDraftId("");
-    setName("");
-    setDescription("");
-    setKind("exact_match");
+    setName(from?.name ?? "");
+    setDescription(from?.description ?? "");
+    setKind(from ? "custom" : "exact_match");
     setWeightText("1");
     setThresholdText("0.8");
     setHardFail(false);
     setEnabled(true);
-    setConfigText("{}");
+    writeConfig(from ? { customId: from.id } : {});
+    resetDisclosures();
     setFormError(undefined);
+    setPreviewResult(undefined);
+    if (from) {
+      queueMicrotask(() => document.getElementById(nameFieldId)?.focus());
+    }
+  };
+
+  const selectImplementation = (id: string): void => {
+    const current = descriptor();
+    // Selecting the current option again must not wipe its tuned values.
+    if (current?.id === id) return;
+    const kept = omitConfigKeys(
+      configObject(),
+      current?.parameters.map((parameter) => parameter.key) ?? [],
+    );
+    writeConfig({ ...kept, customId: id });
+  };
+
+  const loadExample = (example: NonNullable<EvalCustomScorerDescriptor["example"]>): void => {
+    previewSeq += 1;
+    setPreviewing(false);
+    setSamplePrompt(example.prompt ?? "");
+    setSampleExpected(example.expectedText ?? "");
+    setSampleOutput(example.outputText ?? "");
+    setSampleJson(
+      example.outputJson !== undefined ? JSON.stringify(example.outputJson, null, 2) : "",
+    );
+    setSampleJsonError(undefined);
+    setJsonOverride(undefined);
     setPreviewResult(undefined);
   };
 
@@ -232,10 +352,43 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
     () => SCORER_KIND_OPTIONS.find((opt) => opt.value === kind()) ?? SCORER_KIND_OPTIONS[0]!,
   );
 
+  const invalidParameters = (): { message: string; firstKey: string } | undefined => {
+    const parameters = descriptor()?.parameters ?? [];
+    const { issues } = resolveScorerConfig(parameters, configObject());
+    const first = issues[0];
+    if (!first) return undefined;
+    const labels = issues.map(
+      (issue) => parameters.find((parameter) => parameter.key === issue.key)?.label ?? issue.key,
+    );
+    return { message: `Fix these parameters first: ${labels.join(", ")}.`, firstKey: first.key };
+  };
+
+  const focusParameter = (key: string): void => {
+    const field = Array.from(
+      formElement?.querySelectorAll<HTMLElement>("[data-scorer-parameter]") ?? [],
+    ).find((el) => el.dataset.scorerParameter === key);
+    // Select also renders a hidden proxy input, so look for its trigger first.
+    const control =
+      field?.querySelector<HTMLElement>("[role=combobox]") ??
+      field?.querySelector<HTMLElement>("input, textarea, [role=switch]");
+    control?.focus();
+  };
+
+  const resolveDraftId = (fallbackName: string): string => {
+    const current = draftId().trim();
+    if (!creatingNew() && current.length > 0) return current;
+    // Registered ids are taken too: reusing one would link the draft to that scorer by id.
+    const taken = new Set([
+      ...props.controller.scorers().map((scorer) => scorer.id),
+      ...(props.controller.customScorers() ?? []).map((item) => item.id),
+    ]);
+    return resolveUniqueScorerId(current || slugifyScorerId(fallbackName), taken);
+  };
+
   const buildSpecFromForm = (): EvalScorerSpec | undefined => {
-    const parsedConfig = parseConfigJson(configText());
-    if (!parsedConfig.ok) {
-      setFormError(parsedConfig.error);
+    const parsed = parsedConfig();
+    if (!parsed.ok) {
+      setFormError(parsed.error);
       return undefined;
     }
     const trimmedName = name().trim();
@@ -243,20 +396,18 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
       setFormError("Scorer name is required.");
       return undefined;
     }
+    const invalid = invalidParameters();
+    if (invalid) {
+      setFormError(invalid.message);
+      focusParameter(invalid.firstKey);
+      return undefined;
+    }
     setFormError(undefined);
 
-    const existingDraftId = draftId().trim();
-    const resolvedId =
-      !creatingNew() && existingDraftId.length > 0
-        ? existingDraftId
-        : resolveUniqueScorerId(
-            existingDraftId.length > 0 ? existingDraftId : slugifyScorerId(trimmedName),
-            props.controller.scorers(),
-          );
     const trimmedDesc = description().trim();
 
     return {
-      id: resolvedId,
+      id: resolveDraftId(trimmedName),
       name: trimmedName,
       ...(trimmedDesc.length > 0 ? { description: trimmedDesc } : {}),
       kind: kind(),
@@ -264,7 +415,7 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
       threshold: parseNumber(thresholdText(), 0.8, 0, 1),
       hardFail: hardFail(),
       enabled: enabled(),
-      config: parsedConfig.value,
+      config: parsed.value,
     };
   };
 
@@ -308,16 +459,35 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
 
   const handlePreview = async (): Promise<void> => {
     if (previewing()) return;
-    const parsedConfig = parseConfigJson(configText());
-    if (!parsedConfig.ok) {
-      setFormError(parsedConfig.error);
+    const parsed = parsedConfig();
+    if (!parsed.ok) {
+      setFormError(parsed.error);
+      return;
+    }
+    const invalid = invalidParameters();
+    if (invalid) {
+      setFormError(invalid.message);
       return;
     }
     setFormError(undefined);
+
+    let json: unknown;
+    if (sampleJson().trim().length > 0) {
+      try {
+        json = JSON.parse(sampleJson());
+      } catch (err) {
+        setSampleJsonError(
+          err instanceof Error ? `Invalid JSON: ${err.message}` : "Invalid JSON.",
+        );
+        setJsonOverride(true);
+        return;
+      }
+    }
+    setSampleJsonError(undefined);
     setPreviewResult(undefined);
 
     const spec: EvalScorerSpec = {
-      id: draftId().trim() || slugifyScorerId(name() || kind()),
+      id: resolveDraftId(name() || kind()),
       name: name().trim() || "Preview Scorer",
       ...(description().trim() ? { description: description().trim() } : {}),
       kind: kind(),
@@ -325,7 +495,7 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
       threshold: parseNumber(thresholdText(), 0.8, 0, 1),
       hardFail: hardFail(),
       enabled: enabled(),
-      config: parsedConfig.value,
+      config: parsed.value,
     };
 
     const seq = ++previewSeq;
@@ -340,6 +510,7 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
         },
         output: {
           text: sampleOutput(),
+          ...(json !== undefined ? { json } : {}),
           latencyMs: 0,
         },
       });
@@ -373,7 +544,7 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
               <IconSliders size={16} class="text-muted-foreground" />
               <CardTitle class="text-sm">Scorers</CardTitle>
             </div>
-            <Button variant="outline" size="sm" onClick={startNewScorer}>
+            <Button variant="outline" size="sm" onClick={() => startNewScorer()}>
               <IconPlus size={14} />
               <span>New scorer</span>
             </Button>
@@ -387,7 +558,7 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
                   title="No scorers configured"
                   description="Create deterministic, multimodal, or LLM judge scorers to evaluate runs."
                   action={
-                    <Button size="sm" onClick={startNewScorer}>
+                    <Button size="sm" onClick={() => startNewScorer()}>
                       New scorer
                     </Button>
                   }
@@ -397,6 +568,8 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
               <For each={props.controller.scorers()}>
                 {(scorer) => {
                   const isSelected = () => !creatingNew() && selectedId() === scorer.id;
+                  const implementation = () =>
+                    implementationBadge(scorer, props.controller.customScorers());
                   return (
                     <button
                       type="button"
@@ -433,6 +606,13 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
                             Hard Fail
                           </Badge>
                         </Show>
+                        <Show when={implementation()}>
+                          {(badge) => (
+                            <Badge variant={badge().variant} class="text-[10px]">
+                              {badge().label}
+                            </Badge>
+                          )}
+                        </Show>
                       </div>
 
                       <Show when={scorer.description}>
@@ -444,6 +624,35 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
                   );
                 }}
               </For>
+            </Show>
+
+            <Show when={availableScorers().length > 0}>
+              <section aria-labelledby={availableTitleId} class="flex flex-col gap-2 pt-2">
+                <h4 id={availableTitleId} class="text-xs font-medium text-muted-foreground">
+                  Available from your code
+                </h4>
+                <For each={availableScorers()}>
+                  {(item) => (
+                    <div class="flex items-start justify-between gap-2 rounded-lg border border-dashed border-border p-3">
+                      <div class="flex min-w-0 flex-col gap-1">
+                        <span class="break-words text-sm font-medium text-foreground">{item.name}</span>
+                        <Show when={item.description}>
+                          <p class="line-clamp-2 text-xs text-muted-foreground">{item.description}</p>
+                        </Show>
+                      </div>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        class="shrink-0"
+                        aria-label={`Add ${item.name}`}
+                        onClick={() => startNewScorer(item)}
+                      >
+                        Add
+                      </Button>
+                    </div>
+                  )}
+                </For>
+              </section>
             </Show>
           </CardContent>
         </Card>
@@ -472,6 +681,9 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
 
             <CardContent class="p-4 pt-2">
               <form
+                ref={(element) => {
+                  formElement = element;
+                }}
                 noValidate
                 onSubmit={(e) => void handleSave(e)}
                 class="flex flex-col gap-4"
@@ -504,6 +716,35 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
                     onInput={(e) => setDescription(e.currentTarget.value)}
                   />
                 </div>
+
+                <Show when={kind() === "custom" && props.controller.customScorers() !== undefined}>
+                  <Show
+                    when={match()?.via === "id"}
+                    fallback={
+                      <>
+                        <Select
+                          label="Implementation"
+                          placeholder="Choose a registered scorer"
+                          options={implementationOptions()}
+                          value={descriptor()?.id ?? ""}
+                          disabled={!parsedConfig().ok}
+                          onChange={selectImplementation}
+                        />
+                        <Show when={!match()}>
+                          <Alert variant="warning">
+                            <AlertDescription class="break-words">{unresolvedMessage()}</AlertDescription>
+                          </Alert>
+                        </Show>
+                      </>
+                    }
+                  >
+                    <Badge variant="info" class="self-start">{`Linked by scorer ID (${draftId()})`}</Badge>
+                  </Show>
+                </Show>
+                <Show when={kind() !== "custom" && match()}>
+                  <Badge variant="info" class="self-start">{`Overrides ${kind()}`}</Badge>
+                </Show>
+                <Show when={descriptor()}>{(item) => <ScorerInspector descriptor={item()} />}</Show>
 
                 <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div class="flex flex-col gap-1.5">
@@ -539,21 +780,39 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
                   <Switch checked={hardFail()} onChange={setHardFail} label="Hard Fail" />
                 </div>
 
-                <div class="flex flex-col gap-1.5">
-                  <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
-                    <Label for={configFieldId} class="shrink-0">Config (JSON)</Label>
-                    <span class="min-w-0 break-words [overflow-wrap:anywhere] font-mono text-[11px] text-muted-foreground sm:text-right">
-                      {activeKindMeta().hint}
-                    </span>
-                  </div>
-                  <Textarea
-                    id={configFieldId}
-                    rows={4}
-                    value={configText()}
-                    onInput={(e) => setConfigText(e.currentTarget.value)}
-                    class="font-mono text-xs"
-                  />
-                </div>
+                <Show when={hasParameters() && descriptor()}>
+                  {(item) => (
+                    <ScorerParameterFields
+                      parameters={item().parameters}
+                      config={configObject()}
+                      disabled={!parsedConfig().ok}
+                      onConfigChange={writeConfig}
+                    />
+                  )}
+                </Show>
+
+                <Collapsible open={advancedOpen()} onOpenChange={setAdvancedOverride}>
+                  <CollapsibleTrigger type="button" class={DISCLOSURE_TRIGGER_CLASS}>
+                    Advanced JSON
+                  </CollapsibleTrigger>
+                  <CollapsibleContent class="p-1">
+                    <div class="flex flex-col gap-1.5">
+                      <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+                        <Label for={configFieldId} class="shrink-0">Config (JSON)</Label>
+                        <span class="min-w-0 break-words [overflow-wrap:anywhere] font-mono text-[11px] text-muted-foreground sm:text-right">
+                          {activeKindMeta().hint}
+                        </span>
+                      </div>
+                      <Textarea
+                        id={configFieldId}
+                        rows={4}
+                        value={configText()}
+                        onInput={(e) => setConfigText(e.currentTarget.value)}
+                        class="font-mono text-xs"
+                      />
+                    </div>
+                  </CollapsibleContent>
+                </Collapsible>
 
                 <Show when={formError()}>
                   {(err) => (
@@ -576,15 +835,24 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
           <Card>
             <CardHeader class="flex flex-row items-center justify-between gap-2 p-4 pb-2">
               <CardTitle class="text-sm">Live Scorer Preview</CardTitle>
-              <Button
-                variant="secondary"
-                size="sm"
-                loading={previewing()}
-                onClick={() => void handlePreview()}
-              >
-                <IconPlay size={14} />
-                <span>Preview scorer</span>
-              </Button>
+              <div class="flex flex-wrap items-center justify-end gap-2">
+                <Show when={descriptor()?.example}>
+                  {(example) => (
+                    <Button variant="outline" size="sm" onClick={() => loadExample(example())}>
+                      Load example
+                    </Button>
+                  )}
+                </Show>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={previewing()}
+                  onClick={() => void handlePreview()}
+                >
+                  <IconPlay size={14} />
+                  <span>Preview scorer</span>
+                </Button>
+              </div>
             </CardHeader>
 
             <CardContent class="flex flex-col gap-3 p-4 pt-2">
@@ -621,9 +889,40 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
                 />
               </div>
 
+              <Collapsible open={jsonOpen()} onOpenChange={setJsonOverride}>
+                <CollapsibleTrigger type="button" class={DISCLOSURE_TRIGGER_CLASS}>
+                  Structured output
+                </CollapsibleTrigger>
+                <CollapsibleContent class="p-1">
+                  <Field id={previewJsonId} label="Sample output JSON" error={sampleJsonError()}>
+                    {(field) => (
+                      <Textarea
+                        id={field.id}
+                        rows={4}
+                        placeholder='e.g. {"items":[]}'
+                        value={sampleJson()}
+                        invalid={field.invalid}
+                        aria-describedby={field.describedBy}
+                        onInput={(e) => {
+                          // Pin the section open, so clearing the text never unmounts the focused field.
+                          setJsonOverride(true);
+                          setSampleJson(e.currentTarget.value);
+                          setSampleJsonError(undefined);
+                        }}
+                        class="font-mono text-xs"
+                      />
+                    )}
+                  </Field>
+                </CollapsibleContent>
+              </Collapsible>
+
               <Show when={previewResult()}>
                 {(preview) => (
-                  <div class="flex flex-col gap-2 rounded-lg border border-border bg-muted/30 p-3">
+                  <div
+                    role="status"
+                    aria-label="Preview result"
+                    class="flex flex-col gap-2 rounded-lg border border-border bg-muted/30 p-3"
+                  >
                     <div class="flex flex-wrap items-center justify-between gap-2">
                       <div class="flex items-center gap-2">
                         <Badge variant={preview().result.passed ? "success" : "destructive"}>
@@ -645,6 +944,9 @@ export function EvalScorerStudio(props: EvalScorerStudioProps): JSX.Element {
                     <p class="text-xs leading-relaxed text-muted-foreground">
                       {preview().result.reason}
                     </p>
+                    <Show when={preview().result.checks?.length ? preview().result.checks : undefined}>
+                      {(checks) => <ScorerCheckList checks={checks()} />}
+                    </Show>
                   </div>
                 )}
               </Show>

@@ -502,6 +502,20 @@ describe("eval SSE protocol", () => {
     expect(errors.length).toBeGreaterThanOrEqual(2);
     expect(errors[0]).toBeInstanceOf(Error);
   });
+
+  it("accepts valid Scorer Checks and rejects malformed ones", () => {
+    const check = { rule: "titles", label: "Clear titles", status: "partial", score: 0.5, weight: 2, required: false };
+    const event = (checks: unknown) => ({
+      type: "scorer_result", runId: "run-1", caseId: "case-1", result: { ...makeScorerResult(), checks },
+    });
+    expect(isEvalEvent(event([check, { ...check, status: "skipped", score: undefined }]))).toBe(true);
+    for (const bad of [
+      "no", [{ ...check, rule: "" }], [{ ...check, status: "ok" }], [{ ...check, score: Number.NaN }],
+      [{ ...check, weight: -1 }], [{ ...check, required: "yes" }], [{ ...check, reason: 1 }],
+    ]) {
+      expect(isEvalEvent(event(bad)), JSON.stringify(bad)).toBe(false);
+    }
+  });
 });
 
 describe("eval run stream reducer", () => {
@@ -1966,5 +1980,15 @@ describe("createEvalClient", () => {
     }
     expect(() => isEvalArtifact(nested)).not.toThrow();
     expect(isEvalArtifact(nested)).toBe(false);
+  });
+
+  it("lists Custom Scorer Descriptors from GET /custom-scorers", async () => {
+    const descriptors = [{ id: "a", name: "A", rules: [], parameters: [] }];
+    const fetch = vi.fn(async () => new Response(JSON.stringify(descriptors), {
+      status: 200, headers: { "content-type": "application/json" },
+    }));
+    const client = createEvalClient({ baseUrl: "http://local/api/eval", fetch });
+    await expect(client.listCustomScorers?.()).resolves.toEqual(descriptors);
+    expect(fetch).toHaveBeenCalledWith("http://local/api/eval/custom-scorers", expect.objectContaining({ method: "GET" }));
   });
 });

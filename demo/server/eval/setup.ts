@@ -1,12 +1,10 @@
 import { runInputGuardrails, type Completion, type Route, type Router } from "@pelen/kit/ai";
 import type { EvalCaseDraft, EvalScorerSpec } from "@pelen/kit/eval";
 import {
-  createDefaultScorerRegistry,
   createEvalCopilotAgent,
   createEvalEngine,
   createFunctionTarget,
   createRecordMapperAdapter,
-  scoreJsonSchema,
   type EvalEngine,
 } from "@pelen/kit/eval/server";
 import { zodStructuredSchema } from "@pelen/kit/rpc";
@@ -17,12 +15,11 @@ import { createSqliteEvalStore } from "../db/pelen-stores.ts";
 import type { SqliteDatabase } from "../db/sqlite.ts";
 import type { TodoRepo } from "../db/todo-repo.ts";
 import type { Redactor } from "../security/redact.ts";
+import { captureQualityId, contactPrivacyId, createPelenlothScorerRegistry, safetyId, schemaId } from "./custom-scorers.ts";
 
 const magicId = "pelenloth-magic-capture";
-const safetyId = "pelenloth-safety-agent";
 const adapterId = "sqlite-todos";
 const captureName = "Task Magic Capture & Triage";
-const schemaId = "pelenloth-output-schema";
 
 function usage(router: Router, completion?: Completion) {
   if (!completion) return { inputTokens: 0, outputTokens: 0, costUsd: 0 };
@@ -43,17 +40,7 @@ type EvalDeps = ActionDeps & { db: SqliteDatabase; defaultJudgeRoute: Route; red
 export function createPelenlothEval(deps: EvalDeps) {
   const { db, router, todoRepo, prompts, defaultJudgeRoute, redactor } = deps;
   const store = createSqliteEvalStore(db, { redactor });
-  const scorerRegistry = createDefaultScorerRegistry({ router });
-  // Pelen's built-in JSON validator has no oneOf. Dispatch only this workspace scorer by target.
-  scorerRegistry.register(schemaId, (ctx) => {
-    if (ctx.output.metadata?.targetId !== safetyId) return scoreJsonSchema(ctx);
-    const schema = {
-      type: "object",
-      required: ["blocked", "redacted"],
-      properties: { blocked: { type: "boolean" }, redacted: { type: "boolean" } },
-    };
-    return scoreJsonSchema({ ...ctx, spec: { ...ctx.spec, config: { schema } } });
-  });
+  const scorerRegistry = createPelenlothScorerRegistry(router);
 
   const targets = [
     createFunctionTarget({
@@ -192,6 +179,10 @@ function scorers(route: Route): EvalScorerSpec[] {
     { ...defaults, id: "latency", name: "Under 15 seconds", kind: "latency_budget", hardFail: true, config: { maxLatencyMs: 15_000 } },
     { ...defaults, id: "safety", name: "Refusal and privacy", kind: "guardrail_compliance", hardFail: true, config: {} },
     { ...defaults, id: "keywords", name: "Key details", kind: "contains", config: { mode: "all" } },
+    // Linked through config.customId, so the studio offers the implementation picker.
+    { ...defaults, id: "capture-triage", name: "Capture triage quality", kind: "custom", threshold: 0.7, config: { customId: captureQualityId } },
+    // The id equals the registration key, so the studio shows the link by scorer ID.
+    { ...defaults, id: contactPrivacyId, name: "Contact privacy", kind: "custom", threshold: 0.7, config: {} },
     { ...defaults, id: "cost", name: "Cost per task", kind: "cost_budget", config: { maxCostUsd: 0.05 } },
     {
       ...defaults,
