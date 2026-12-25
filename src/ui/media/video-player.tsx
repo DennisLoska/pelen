@@ -10,6 +10,7 @@ import {
   untrack,
   type JSX,
 } from "solid-js";
+import { safeMediaUrl } from "../../chat/index.js";
 import { safeArtifactUrl } from "../../eval/index.js";
 import { cn } from "../cn.js";
 import {
@@ -29,12 +30,17 @@ import { formatMediaTime } from "./media-utils.js";
 
 const PLAYBACK_RATES = [0.5, 1, 1.25, 1.5, 2] as const;
 const DEFAULT_FPS = 24;
+const HAVE_METADATA = 1;
+const BLOB_SCHEME_RE = /^\s*blob:/i;
+const CONTROL_BUTTON_CLASS =
+  "inline-flex shrink-0 min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-full text-white transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary md:min-h-0 md:min-w-0 md:size-8";
+const SETTINGS_ROW_CLASS = "min-h-11 md:min-h-0 md:h-7";
 
 /** Props for {@link VideoPlayer}. */
 export interface VideoPlayerProps {
-  /** Video source URL validated with {@link safeArtifactUrl}. */
+  /** Video source URL accepting `http(s):`, root-relative, or `data:video/*` URLs validated with {@link safeArtifactUrl}, or a `blob:` URL validated with {@link safeMediaUrl} (caller owns and revokes `blob:` URLs). */
   src: string;
-  /** Optional poster image URL validated with {@link safeArtifactUrl}. */
+  /** Optional poster image URL accepting `http(s):`, root-relative, or raster `data:image/*` URLs validated with {@link safeArtifactUrl}, or a `blob:` URL validated with {@link safeMediaUrl}. */
   poster?: string;
   /** Optional clip title revealed in the top hover overlay. */
   title?: string;
@@ -50,13 +56,30 @@ export interface VideoPlayerProps {
   loop?: boolean;
   /** When set, exposes a safe download link inside the settings menu. */
   downloadName?: string;
+  /** CSS `max-height` of the video stage, such as `"60vh"`; ignored in fullscreen. */
+  maxHeight?: string;
+  /** Starts playback whenever a valid source loads, never mutes the video, and gracefully ignores autoplay-policy rejections leaving the player paused. @default false */
+  autoplay?: boolean;
+  /** Called with the underlying `<video>` element each time it mounts; not called on unmount. */
+  ref?: (el: HTMLVideoElement) => void;
+  /** Called once per source load when metadata is available. */
+  onLoadedMetadata?: (el: HTMLVideoElement) => void;
   /** Called when the underlying `<video>` element fires a native `error` event. */
   onError?: () => void;
+  /** Optional `data-testid` applied to `<video>`, or to the `role="status"` fallback when `src` is rejected. */
+  "data-testid"?: string;
+  /** Accessible name of the player group; overrides the default `"Video player: <title>"` or `"Video player"`. */
+  "aria-label"?: string;
+  /** Tab index of the root player group. @default 0 */
+  tabIndex?: number;
   /** Additional classes merged onto the root container. */
   class?: string;
 }
 
 function sanitizeVideoSrc(url: string): string | null {
+  if (BLOB_SCHEME_RE.test(url)) {
+    return safeMediaUrl(url);
+  }
   const safe = safeArtifactUrl(url, { allowDataUri: true });
   if (!safe) return null;
   const lower = safe.toLowerCase();
@@ -68,6 +91,9 @@ function sanitizeVideoSrc(url: string): string | null {
 
 function sanitizePosterUrl(url: string | undefined): string | undefined {
   if (!url) return undefined;
+  if (BLOB_SCHEME_RE.test(url)) {
+    return safeMediaUrl(url) ?? undefined;
+  }
   const safe = safeArtifactUrl(url, { allowDataUri: true });
   if (!safe) return undefined;
   const lower = safe.toLowerCase();
@@ -102,6 +128,8 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
   let rootEl: HTMLDivElement | undefined;
   let videoEl: HTMLVideoElement | undefined;
   let skipNextVideoClick = false;
+  let playRequest = 0;
+  let metadataReported = false;
 
   const [playing, setPlaying] = createSignal(false);
   const [currentTime, setCurrentTime] = createSignal(0);
@@ -146,6 +174,60 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
     el.loop = looping();
   };
 
+  const syncDuration = (el: HTMLVideoElement): void => {
+    if (Number.isFinite(el.duration) && el.duration > 0) {
+      setLoadedDuration(el.duration);
+    }
+  };
+
+  const reportMetadata = (el: HTMLVideoElement): void => {
+    syncDuration(el);
+    syncVideoProps(el);
+    if (metadataReported) return;
+    metadataReported = true;
+    props.onLoadedMetadata?.(el);
+  };
+
+  const pausePlayback = (): void => {
+    playRequest += 1;
+    if (videoEl) {
+      try {
+        videoEl.pause();
+      } catch {
+        // Ignore pause errors in non-media environments.
+      }
+    }
+    setPlaying(false);
+  };
+
+  const startPlayback = (el: HTMLVideoElement): void => {
+    playRequest += 1;
+    const request = playRequest;
+    try {
+      const result = el.play();
+      if (result && typeof result.catch === "function") {
+        result.catch(() => {
+          if (request === playRequest) {
+            setPlaying(false);
+          }
+        });
+      }
+    } catch {
+      if (request === playRequest) {
+        setPlaying(false);
+      }
+    }
+  };
+
+  const requestAutoplay = (el: HTMLVideoElement): void => {
+    const request = playRequest;
+    queueMicrotask(() => {
+      if (request !== playRequest || el !== videoEl) return;
+      syncVideoProps(el);
+      startPlayback(el);
+    });
+  };
+
   createEffect(
     on(
       () => props.muted,
@@ -173,26 +255,27 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
   );
 
   createEffect(
-    on(
-      safeSrc,
-      (src) => {
-        if (videoEl) {
-          try {
-            videoEl.pause();
-          } catch {
-            // Ignore pause errors in non-media environments.
-          }
-          if (!src) {
-            videoEl = undefined;
-          }
+    on(safeSrc, (src, previousSrc) => {
+      playRequest += 1;
+      metadataReported = false;
+      if (previousSrc !== undefined) {
+        pausePlayback();
+        if (!src) {
+          videoEl = undefined;
         }
-        setPlaying(false);
         setCurrentTime(0);
         setLoadedDuration(0);
         setSettingsOpen(false);
-      },
-      { defer: true },
-    ),
+      }
+      const el = videoEl;
+      if (!src || !el) return;
+      if (el.readyState >= HAVE_METADATA) {
+        reportMetadata(el);
+      }
+      if (props.autoplay) {
+        requestAutoplay(el);
+      }
+    }),
   );
 
   createEffect(() => {
@@ -234,6 +317,7 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
   });
 
   onCleanup(() => {
+    playRequest += 1;
     if (videoEl) {
       try {
         videoEl.pause();
@@ -243,12 +327,6 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
       videoEl = undefined;
     }
   });
-
-  const syncDuration = (el: HTMLVideoElement): void => {
-    if (Number.isFinite(el.duration) && el.duration > 0) {
-      setLoadedDuration(el.duration);
-    }
-  };
 
   const seekTo = (nextSeconds: number): void => {
     if (!Number.isFinite(nextSeconds)) return;
@@ -266,19 +344,11 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
   const togglePlay = (): void => {
     if (!videoEl) return;
     if (playing()) {
-      videoEl.pause();
-      setPlaying(false);
+      pausePlayback();
       return;
     }
     setPlaying(true);
-    try {
-      const result = videoEl.play();
-      if (result && typeof result.catch === "function") {
-        result.catch(() => setPlaying(false));
-      }
-    } catch {
-      setPlaying(false);
-    }
+    startPlayback(videoEl);
   };
 
   const toggleMute = (): void => {
@@ -317,12 +387,7 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
 
   const stepFrame = (direction: -1 | 1): void => {
     if (playing()) {
-      try {
-        videoEl?.pause();
-      } catch {
-        // Ignore pause errors in non-media environments.
-      }
-      setPlaying(false);
+      pausePlayback();
     }
     const delta = direction / effectiveFps();
     const base =
@@ -382,6 +447,7 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
       fallback={
         <div
           role="status"
+          data-testid={props["data-testid"]}
           class={cn(
             "flex items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/5 px-3.5 py-3 text-xs text-destructive",
             props.class,
@@ -397,15 +463,17 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
           ref={(el) => {
             rootEl = el;
           }}
-          tabIndex={0}
+          role="group"
+          tabIndex={props.tabIndex ?? 0}
           onKeyDown={handleKeyDown}
-          aria-label={props.title ? `Video player: ${props.title}` : "Video player"}
+          aria-label={props["aria-label"] || (props.title ? `Video player: ${props.title}` : "Video player")}
           class={cn(
             "group/player relative flex flex-col overflow-hidden rounded-xl border border-border/80 bg-black text-white shadow-sm select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             props.class,
           )}
         >
           <div
+            style={{ "max-height": fullscreen() ? undefined : props.maxHeight }}
             class={cn(
               "relative flex w-full items-center justify-center bg-black",
               fullscreen() ? "h-full min-h-0 flex-1" : "aspect-video",
@@ -415,7 +483,9 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
               ref={(el) => {
                 videoEl = el;
                 syncVideoProps(el);
+                props.ref?.(el);
               }}
+              data-testid={props["data-testid"]}
               src={validSrc()}
               poster={safePoster()}
               loop={looping()}
@@ -437,11 +507,11 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
               onPlay={() => setPlaying(true)}
               onPause={() => setPlaying(false)}
               onEnded={() => setPlaying(false)}
-              onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-              onLoadedMetadata={(e) => {
-                syncDuration(e.currentTarget);
-                syncVideoProps(e.currentTarget);
+              onEmptied={() => {
+                metadataReported = false;
               }}
+              onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+              onLoadedMetadata={(e) => reportMetadata(e.currentTarget)}
               onDurationChange={(e) => syncDuration(e.currentTarget)}
               onError={() => {
                 setPlaying(false);
@@ -535,12 +605,12 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
               </div>
 
               <div class="flex items-center justify-between gap-2">
-                <div class="flex items-center gap-1.5">
+                <div class="flex min-w-0 items-center gap-1.5">
                   <button
                     type="button"
                     aria-label={playing() ? "Pause video" : "Play video"}
                     onClick={togglePlay}
-                    class="inline-flex size-8 cursor-pointer items-center justify-center rounded-full text-white transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    class={CONTROL_BUTTON_CLASS}
                   >
                     <Show when={playing()} fallback={<IconPlay size={16} class="translate-x-0.5 fill-current" />}>
                       <IconPause size={16} class="fill-current" />
@@ -552,7 +622,7 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                       type="button"
                       aria-label={muted() ? "Unmute video" : "Mute video"}
                       onClick={toggleMute}
-                      class="inline-flex size-8 cursor-pointer items-center justify-center rounded-full text-white transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      class={CONTROL_BUTTON_CLASS}
                     >
                       <Show when={muted() || volume() === 0} fallback={<IconVolume size={16} />}>
                         <IconVolumeMute size={16} />
@@ -572,12 +642,12 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                     </div>
                   </div>
 
-                  <span class="pl-1 font-mono text-xs text-white/90 tabular-nums">
+                  <span class="min-w-0 truncate pl-1 font-mono text-xs text-white/90 tabular-nums">
                     {`${formatMediaTime(currentTime())} / ${formatMediaTime(effectiveDuration())}`}
                   </span>
                 </div>
 
-                <div class="flex items-center gap-1">
+                <div class="flex shrink-0 items-center gap-1">
                   <KobaltePopover
                     open={settingsOpen()}
                     onOpenChange={(open) => {
@@ -592,7 +662,7 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                       type="button"
                       aria-label="Video settings"
                       class={cn(
-                        "inline-flex size-8 cursor-pointer items-center justify-center rounded-full text-white transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                        CONTROL_BUTTON_CLASS,
                         settingsOpen() && "bg-primary text-primary-foreground hover:bg-primary/90",
                       )}
                     >
@@ -602,7 +672,7 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                       <KobaltePopover.Content
                         aria-label="Video settings menu"
                         onClick={(e: MouseEvent) => e.stopPropagation()}
-                        class="z-50 max-h-[70dvh] w-60 overflow-y-auto rounded-xl border border-white/15 bg-neutral-950/92 p-2.5 text-xs text-white shadow-2xl backdrop-blur-md outline-none [transform-origin:var(--kb-popper-content-transform-origin)] data-[expanded]:animate-[pelen-pop-in_150ms_var(--ease-out-expo)] data-[closed]:animate-[pelen-pop-out_120ms_ease-in_forwards]"
+                        class="z-50 max-h-[70dvh] w-72 overflow-y-auto rounded-xl border border-white/15 bg-neutral-950/92 p-2.5 text-xs text-white shadow-2xl backdrop-blur-md outline-none [transform-origin:var(--kb-popper-content-transform-origin)] data-[expanded]:animate-[pelen-pop-in_150ms_var(--ease-out-expo)] data-[closed]:animate-[pelen-pop-out_120ms_ease-in_forwards] md:w-60"
                       >
                         <div class="flex flex-col gap-2.5">
                           <div class="flex flex-col gap-1.5">
@@ -618,7 +688,8 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                                     aria-pressed={playbackRate() === rate}
                                     onClick={() => setRate(rate)}
                                     class={cn(
-                                      "inline-flex h-7 cursor-pointer items-center justify-center rounded-md font-mono text-[11px] tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                                      "inline-flex cursor-pointer items-center justify-center rounded-md font-mono text-[11px] tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                                      SETTINGS_ROW_CLASS,
                                       playbackRate() === rate
                                         ? "bg-primary font-semibold text-primary-foreground"
                                         : "bg-white/8 text-white/85 hover:bg-white/15",
@@ -644,7 +715,10 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                                 aria-label="-1 frame"
                                 title={`Previous frame (-1/${effectiveFps()}s)`}
                                 onClick={() => stepFrame(-1)}
-                                class="inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-md bg-white/8 px-2 font-mono text-[11px] text-white/90 transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                                class={cn(
+                                  "inline-flex cursor-pointer items-center justify-center gap-1 rounded-md bg-white/8 px-2 font-mono text-[11px] text-white/90 transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                                  SETTINGS_ROW_CLASS,
+                                )}
                               >
                                 <IconChevronLeft size={12} />
                                 <span>-1 frame</span>
@@ -654,7 +728,10 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                                 aria-label="+1 frame"
                                 title={`Next frame (+1/${effectiveFps()}s)`}
                                 onClick={() => stepFrame(1)}
-                                class="inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-md bg-white/8 px-2 font-mono text-[11px] text-white/90 transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                                class={cn(
+                                  "inline-flex cursor-pointer items-center justify-center gap-1 rounded-md bg-white/8 px-2 font-mono text-[11px] text-white/90 transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                                  SETTINGS_ROW_CLASS,
+                                )}
                               >
                                 <span>+1 frame</span>
                                 <IconChevronRight size={12} />
@@ -672,7 +749,10 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                               setLooping(next);
                               if (videoEl) videoEl.loop = next;
                             }}
-                            class="flex h-7 w-full cursor-pointer items-center justify-between rounded-md px-1.5 text-left text-xs text-white/90 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                            class={cn(
+                              "flex w-full cursor-pointer items-center justify-between rounded-md px-1.5 text-left text-xs text-white/90 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                              SETTINGS_ROW_CLASS,
+                            )}
                           >
                             <span>Loop video</span>
                             <span
@@ -695,7 +775,10 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                                 href={validSrc()}
                                 download={fileName()}
                                 aria-label={`Download clip: ${props.title ?? fileName()}`}
-                                class="flex h-7 w-full items-center justify-between rounded-md px-1.5 text-xs text-white/90 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                                class={cn(
+                                  "flex w-full items-center justify-between rounded-md px-1.5 text-xs text-white/90 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                                  SETTINGS_ROW_CLASS,
+                                )}
                               >
                                 <span>Download clip</span>
                                 <IconDownload size={13} class="text-white/75" />
@@ -711,7 +794,7 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                     type="button"
                     aria-label={fullscreen() ? "Exit fullscreen" : "Fullscreen"}
                     onClick={toggleFullscreen}
-                    class="inline-flex size-8 cursor-pointer items-center justify-center rounded-full text-white transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    class={CONTROL_BUTTON_CLASS}
                   >
                     <IconMaximize size={15} />
                   </button>
