@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page, type Request } from "@playwright/test";
 import { startDemoServer, type DemoServer, type LiveProvider, type Scenario } from "../../scripts/lib/demo-server.mjs";
@@ -8,7 +8,42 @@ import { SURFACES, type SurfaceId } from "../../scripts/lib/verification-matrix.
 import { AXE_ALLOWLIST } from "./axe-allowlist.js";
 
 export { expect };
+/** The telemetry strip of the shell: its values, and even its number of rows, differ in every run. */
+export const TELEMETRY_STRIP = ":has(> [data-metric])";
+const TELEMETRY_MASK_ID = "pelen-telemetry-mask";
+const TELEMETRY_MASK_CSS = [
+  `${TELEMETRY_STRIP} { visibility: hidden !important; height: 4rem !important; overflow: hidden !important; position: relative !important; }`,
+  `${TELEMETRY_STRIP}::after { content: ""; position: absolute; inset: 0; background: #808080; border-radius: inherit; visibility: visible !important; }`,
+].join("\n");
 const repoRoot = resolve(fileURLToPath(new URL(".", import.meta.url)), "../..");
+
+/** True when a recording spec may be published without host telemetry. */
+export function shouldMaskTelemetry(projectName: string, filePath: string): boolean {
+  return projectName.startsWith("record") && basename(filePath) !== "system.e2e.ts";
+}
+
+/** Injects the telemetry mask stylesheet as soon as a root node exists, before first paint. */
+function installTelemetryMask({ id, css }: { id: string; css: string }): void {
+  const attach = (): boolean => {
+    if (document.getElementById(id)) return true;
+    const root = document.head ?? document.documentElement;
+    if (!root) return false;
+    const style = document.createElement("style");
+    style.id = id;
+    style.textContent = css;
+    root.appendChild(style);
+    return true;
+  };
+  if (attach()) return;
+  const observer = new MutationObserver(() => {
+    if (attach()) observer.disconnect();
+  });
+  observer.observe(document, { childList: true });
+  document.addEventListener("DOMContentLoaded", () => {
+    attach();
+    observer.disconnect();
+  }, { once: true });
+}
 const axeSource = readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
 const PENDING_API_TIMEOUT_MS = 2_000;
 const pathOf = (url: string) => (URL.canParse(url) ? new URL(url).pathname : "");
@@ -64,7 +99,10 @@ export const test = base.extend<Fixtures>({
     }
   },
   baseURL: async ({ demo }, use) => use(demo.baseURL),
-  guard: [async ({ context, strict }, use) => {
+  guard: [async ({ context, strict }, use, testInfo) => {
+    if (shouldMaskTelemetry(testInfo.project.name, testInfo.file)) {
+      await context.addInitScript(installTelemetryMask, { id: TELEMETRY_MASK_ID, css: TELEMETRY_MASK_CSS });
+    }
     const allowed = new Set<string>();
     const problems: { path: string; text: string }[] = [];
     const pending = new Set<Request>();
@@ -99,12 +137,19 @@ export const test = base.extend<Fixtures>({
     for (const request of pending) report(request.url(), `no response within ${PENDING_API_TIMEOUT_MS} ms: ${describeRequest(request)}`);
     expect(problems.filter(({ path }) => !allowed.has(path)).map(({ text }) => text)).toEqual([]);
   }, { auto: true }],
-  open: async ({ page, colorScheme, strict }, use) => {
+  open: async ({ page, colorScheme, strict }, use, testInfo) => {
     await use(async (surface) => {
       const { path, heading } = SURFACES.find((item) => item.id === surface)!;
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1, ...(strict ? { name: heading } : {}) })).toBeVisible();
       if (strict) await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme === "dark" ? "matte-black" : "light");
+      if (shouldMaskTelemetry(testInfo.project.name, testInfo.file) && surface !== "system") {
+        await expect(page.locator(`#${TELEMETRY_MASK_ID}`)).toBeAttached();
+        const metric = page.locator("[data-metric]").first();
+        await metric.waitFor({ state: "attached" });
+        await expect(metric).toBeHidden();
+        await expect(metric).toHaveCSS("visibility", "hidden");
+      }
     });
   },
   restart: async ({ page, demo, open }, use) => {

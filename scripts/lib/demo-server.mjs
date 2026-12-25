@@ -47,6 +47,8 @@ export function buildServerEnv({ hostEnv, tempDir, port = 0, live }) {
     OPENCODE_AUTH_FILE: join(home, "opencode-auth.json"),
     DEMO_HOST: "127.0.0.1",
     DEMO_PORT: String(port),
+    // Verification servers stay loopback-only, and no Tailscale name can reach the evidence.
+    DEMO_TAILSCALE: "off",
     PELENLOTH_DB_PATH: join(tempDir, "pelenloth.db"),
     PELENLOTH_ATTACHMENTS_DIR: join(tempDir, "attachments"),
     TZ: "UTC",

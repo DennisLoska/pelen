@@ -92,5 +92,19 @@ export declare function readManifests(repoRoot: string): { dir: string; manifest
  * on that surface. V4 needs both record projects, of the surface's journey or of an ad-hoc spec.
  * A waiver of these rows, and V9 on the surfaces of V2, is stale if the diff from its SHA selects a
  * planned surface. All other rows, and unselected ones, are stale if that diff selects the row.
+ *
+ * Once V3 and V4 hold, a PASS of either also needs the media block of `verify:publish-media`, backed by the
+ * Media Receipts of runs that cover its surfaces. The PR text must have no local links and fit GitHub's limit.
  */
 export declare function checkEvidence(options: { repoRoot: string; base?: string; file?: string }): EvidenceCheck;
+/** Input of `verify:publish-media`. */
+export interface MediaPlan {
+  /** Absolute path of the PR text. */
+  prFile: string;
+  /** Per surface the newest run that backs a PASS of V3 or V4, oldest first. Empty if there are errors. */
+  runs: { dir: string; manifest: RunManifest }[];
+  /** Why V3 or V4 is not finished. */
+  errors: string[];
+}
+/** Runs whose Verification Media belongs into the PR, by the rules of `checkEvidence` for V3 and V4. */
+export declare function planMedia(options: { repoRoot: string; base?: string; file?: string }): MediaPlan;

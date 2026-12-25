@@ -100,6 +100,8 @@ describe("planFor path map", () => {
     ["demo/server/dev-env.ts", "V0 V2 V9", "tasks", ""],
     ["demo/server/ai/router.ts", "V0 V2 V9", ALL, ""],
     ["demo/server/security/redact.ts", "V0 V2 V9", ALL, ""],
+    ["demo/server/security/origin-guard.ts", "V0 V1 V2 V9", ALL, ""],
+    ["demo/server/security/tailscale.ts", "V0 V1 V2 V9", ALL, ""],
     ["demo/server/ai/actions.ts", "V0 V2 V9", "tasks,chat,insights,eval", ""],
     ["demo/server/ai/local-provider.ts", "V0 V2 V9", "tasks,chat,insights,eval", ""],
     ["demo/server/ai/tools.ts", "V0 V2 V9", "tasks,chat", ""],
@@ -124,6 +126,8 @@ describe("planFor path map", () => {
     ["scripts/lib/demo-server.mjs", "V0 V1 V2 V9", ALL, ""],
     ["scripts/lib/verification-matrix.mjs", "V0 V1 V2 V9", "tasks", ""],
     ["scripts/verify-matrix.mjs", "V0 V1", "", ""],
+    ["scripts/publish-media.mjs", "V0 V1", "", ""],
+    ["scripts/lib/verification-media.mjs", "V0 V1", "", ""],
     ["src/cli/index.ts", "V0 V1 V8", "", ""],
     ["templates/app/package.json", "V0 V1 V8", "", ""],
     ["package.json", "V0 V1 V8", "", ""],
@@ -314,6 +318,11 @@ describe("matrix data", () => {
     for (const row of ROWS) expect(section).toContain(`| ${row.id} | ${row.trigger} | ${row.verification} |`);
     expect(section).toContain("`npm run verify:check` must pass before review.");
     expect(section).toContain("A feature request never authorizes V7.");
+    for (const id of ["V3", "V4"]) {
+      expect(ROWS.find((row) => row.id === id)?.verification).toMatch(/; publish with `npm run verify:publish-media`$/);
+    }
+    expect(section).toContain("append-only `feat/screenshots` branch");
+    expect(section).toContain("`npm run verify:publish-media -- --summary`");
     expect(SURFACES.map((surface) => surface.id).join(",")).toBe(ALL);
   });
 });

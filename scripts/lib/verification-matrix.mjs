@@ -38,7 +38,7 @@ export const ROWS = Object.freeze([
     id: "V3",
     trigger: "Anything rendered: UI, theme, layout, copy, accessibility",
     verification:
-      "V2 + `--shots --before`: light/dark at 1280 and 390 px; open every image and note what you saw",
+      "V2 + `--shots --before`: light/dark at 1280 and 390 px; open every image and note what you saw; publish with `npm run verify:publish-media`",
     skills: Object.freeze(["pelen-demo-e2e"]),
     skipReason: "nothing rendered changed",
   }),
@@ -46,7 +46,8 @@ export const ROWS = Object.freeze([
     id: "V4",
     trigger:
       "Correct only over time: animation, gesture, drag, scroll-follow, streaming cadence",
-    verification: "V3 + `--record`; inspect keyframes; check reduced motion",
+    verification:
+      "V3 + `--record`; inspect keyframes; check reduced motion; publish with `npm run verify:publish-media`",
     skills: Object.freeze(["pelen-demo-e2e"]),
     skipReason: "no motion in changed rendered lines",
   }),
@@ -111,6 +112,8 @@ const MATRIX_RULES = Object.freeze([
   "- `WAIVED` is for a selected row that cannot observe the change, with a reason. V0 cannot be waived.",
   "- Unclassified paths select V1, V2, V3 and V8 on all surfaces until they are added to the matrix.",
   "- `npm run verify:check` must pass before review. A missing, stale or unjustified row is a blocking finding.",
+  "- After you inspected the V3 and V4 media, `npm run verify:publish-media` publishes it to the public, append-only `feat/screenshots` branch and embeds it in `demo/.verify/pr.md`. `verify:check` fails without it.",
+  "- Finish with an executive summary that embeds the local screenshots and recordings printed by `npm run verify:publish-media -- --summary`. Never put these local paths in a PR.",
   "- A feature request never authorizes V7.",
 ]);
 
@@ -257,6 +260,11 @@ const DEMO_AGENT = ["demo/server/ai/agent.ts", "demo/server/ai/tools.ts"];
 const DEMO_BRIEFING = ["demo/prompts/daily-briefing.md"];
 /** Runs in every demo build, and only the demo typecheck covers it. */
 const DEMO_BUILD_ENV = ["demo/server/dev-env.ts"];
+/** Who may talk to the demo server at all. Unlike the rest of its wiring, root tests cover it. */
+const DEMO_ORIGIN_GUARD = [
+  "demo/server/security/origin-guard.ts",
+  "demo/server/security/tailscale.ts",
+];
 const DEMO_VELOCITY = ["demo/server/artifacts/velocity-png.ts"];
 /** Decide what a capture looks like, so only a run with screenshots executes them. */
 const CAPTURE_SPECS = [
@@ -487,8 +495,10 @@ export const PATH_RULES = Object.freeze([
       ...DEMO_AGENT,
       ...DEMO_VELOCITY,
       ...DEMO_BUILD_ENV,
+      ...DEMO_ORIGIN_GUARD,
     ],
   }),
+  rule("demo origin guard", DEMO_ORIGIN_GUARD, ["V1", "V2"], ALL),
   rule("demo build environment", DEMO_BUILD_ENV, ["V2"], ["tasks"]),
   rule(
     "code the demo does not run",

@@ -33,6 +33,8 @@ export declare function installKey(demoRoot: string): string;
 export declare function passedJourneys(report: unknown, surfaces: readonly SurfaceId[]): SurfaceId[];
 /** Lines for the PR section; none for a failed run or one of uncommitted changes. */
 export declare function suggestedRows(manifest: RunManifest): string[];
+/** The next step for a run that can back V3 or V4, or null. */
+export declare function publishHint(manifest: RunManifest): string | null;
 /** Takes the lock of this checkout and returns its release. Throws `BlockedError` while another run holds it. */
 export declare function acquireLock(repoRoot: string): () => void;
 /** What is missing for the selected specs: a pass in both themes and, with `record`, in both recordings. */
@@ -60,8 +62,8 @@ export interface Session {
   assertActive(): void;
 }
 export declare function createSession(options?: { repoRoot?: string }): Session;
-/** `worktrees` holds the checkout of a base, `live` the raw output of a live run. */
-export declare function ownTempDir(session: Session, kind: "worktrees" | "live"): { dir: string; remove: () => Promise<void> };
+/** `worktrees` holds the checkout of a base, `live` the raw output of a live run, `media` the repository of a publish. */
+export declare function ownTempDir(session: Session, kind: "worktrees" | "live" | "media"): { dir: string; remove: () => Promise<void> };
 /** Stops recorded process groups whose owner process is gone and returns their IDs. */
 export declare function reapProcessGroups(repoRoot: string, options?: { stopTimeoutMs?: number }): Promise<number[]>;
 /** Removes recorded temporary directories whose owner process is gone and returns their paths. */

@@ -67,11 +67,11 @@ Before starting a change, run `npm run verify:plan` to see the required rows and
 4. **Eval Lab**: Open `/eval`, inspect datasets and scorers, run a live Eval Run over SSE, test SQLite task ingestion and baseline comparison, and send a prompt in Eval Copilot.
 5. **System Telemetry**: Open `/system`, confirm live SSE updates in `<SystemStatusStrip>` and CPU/RAM/GPU/Disk cards, and inspect SQLite table counts and active Entry Points.
 
-Save local Verification Evidence (run manifests, reports, screenshots, recordings, and keyframe sheets) in gitignored `demo/.verify/`, and never put API keys, `.env` contents, or unredacted credentials in captures or PR text. Generate the PR section template with `mkdir -p demo/.verify && npm --silent run verify:plan -- --markdown > demo/.verify/pr.md`, fill in every row, and run `npm run verify:check`.
+Save local Verification Evidence (run manifests, reports, screenshots, recordings, and keyframe sheets) in gitignored `demo/.verify/`, and never put API keys, `.env` contents, or unredacted credentials in captures or PR text. Generate the PR section template with `mkdir -p demo/.verify && npm --silent run verify:plan -- --markdown > demo/.verify/pr.md`, fill in every row, publish the inspected screenshots and recordings with `npm run verify:publish-media`, and run `npm run verify:check`.
 
 ## Zero tests by design
 
-`demo/` intentionally contains **zero** unit, integration, or end-to-end test files, zero test runner dependencies, and no `test` script (`npm run guard` enforces this). All automated tests live in root `tests/`: `tests/integration/` tests the demo SQLite database and stores directly, and `tests/e2e/` drives the running demo through Playwright (ADR 0025).
+`demo/` intentionally contains **zero** unit, integration, or end-to-end test files, zero test runner dependencies, and no `test` script (`npm run guard` enforces this). All automated tests live in root `tests/`: `tests/integration/` tests the demo SQLite database, its stores and the Origin Guard directly, and `tests/e2e/` drives the running demo through Playwright (ADR 0025).
 
 CI validates `demo/` through static and build gates, runs `tests/integration/` inside the Vitest coverage suite, and runs the selected `tests/e2e/` journeys in the `demo-e2e` job:
 
@@ -86,15 +86,36 @@ During CI, `npm --prefix demo run build` runs with synthetic **Canary Keys** in 
 
 ## Loopback default & LAN/Tailscale access
 
-Pelenloth binds to `127.0.0.1` (loopback) by default and enforces an Origin Guard on `/api/*`. It is a local development and verification app, not an authenticated multi-user service.
+Pelenloth binds to `127.0.0.1` (loopback) by default. Its Origin Guard answers only trusted hosts, for pages and `/api/*` alike, and rejects everything else with `403`. It is a local development and verification app, not an authenticated multi-user service: everyone in your tailnet who can reach it can use it, so limit access with Tailscale ACLs.
 
-- **Recommended remote access**: Keep Pelenloth bound to `127.0.0.1` and expose it over your tailnet with `tailscale serve`.
-- **Direct LAN/Tailscale binding**: Configure these optional server-side variables in your shell or `demo/.env`:
-  - `DEMO_HOST` — bind address (default `127.0.0.1`).
-  - `DEMO_PORT` — standalone server port (default `4173`; falls back to `PORT`).
-  - `DEMO_ALLOWED_HOSTS` — comma-separated exact trusted hostnames (for example `demo.example.ts.net`).
-  - `DEMO_ALLOWED_ORIGINS` — comma-separated exact trusted `http://` or `https://` origins.
-- Never commit personal tailnet hostnames or local network addresses.
+At startup the demo asks the local `tailscale` command for this machine's own full MagicDNS name and Tailscale IPs, and trusts exactly these. No other `*.ts.net` name or Tailscale address is trusted, and the detected names are never logged.
+
+**Recommended: `tailscale serve`.** Keep the demo on loopback and let Tailscale terminate HTTPS:
+
+```sh
+npm run demo
+tailscale serve --bg 5173    # or 4173 for `npm --prefix demo run start`
+```
+
+Then open `https://demo.example.ts.net`, with the full name of your machine.
+
+**Direct binding.** Bind to the Tailscale IP of the machine:
+
+```sh
+DEMO_HOST=100.64.0.1 npm run demo
+```
+
+Then open `http://100.64.0.1:5173` or `http://demo.example.ts.net:5173`.
+
+Optional server-side variables, in your shell or `demo/.env`:
+
+- `DEMO_HOST`: bind address (default `127.0.0.1`). A concrete address is trusted automatically, a wildcard such as `0.0.0.0` is not.
+- `DEMO_PORT`: standalone server port (default `4173`; falls back to `PORT`).
+- `DEMO_ALLOWED_HOSTS`: comma-separated exact `host` or `host:port` entries to trust as well, such as a LAN IP or the short name of the machine. Short names are not trusted by default, because any network can resolve them.
+- `DEMO_ALLOWED_ORIGINS`: comma-separated exact `http://` or `https://` origins. Tailscale does not need it.
+- `DEMO_TAILSCALE`: `auto` (default) detects the Tailscale names of this machine, `off` does not.
+
+Tailscale Funnel is not supported: requests from the public internet get `403`. Restart the demo after the machine joins a tailnet or gets a new name. Never commit personal tailnet hostnames or local network addresses.
 
 ## Resetting local state
 

@@ -82,6 +82,18 @@ Open the extracted keyframe sheets (`recordings/<name>/sheet-*.png`) in reading 
 
 Describe only what a frame shows, and name the sheet. Recordings run at 25 fps and can drop frames, so a short animation may jump from start to end. If the middle is missing, record again. If it is still missing, capture it in the ad-hoc spec: right after the trigger, pause the animations with `document.getAnimations()`, set `currentTime` to about 25, 50 and 75 % of the duration, and save a `page.screenshot` to `testInfo.outputPath(...)` each time. Passing motion assertions do not prove that the motion is visible.
 
+## Publish and summarize (V3, V4)
+
+After you opened every image and filled in V3 and V4 in `demo/.verify/pr.md`:
+
+```sh
+npm run verify:publish-media -- --dry-run            # what would be published, after the scan
+npm run verify:publish-media                         # push to feat/screenshots, embed in demo/.verify/pr.md
+npm --silent run verify:publish-media -- --summary   # local paths for the final T3 Code reply
+```
+
+Published media is public and permanent. Media of the `system` surface shows host telemetry and stays local unless the user asks for `--allow-host-telemetry`; it is still part of `--summary`. Never publish an ad-hoc recording that opens `/system`. End your final reply with an executive summary that embeds the screenshots and recordings from `--summary`. `pelen-verify` has the rules and exit codes.
+
 ## Live provider check (V7)
 
 Run `npm run verify:demo -- --live <provider>` (`openai`, `anthropic`, `gemini`, `opencode-go`; combines with no other flag) **only** when the current user request explicitly asks for it. A key in the shell is not consent.

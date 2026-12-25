@@ -51,8 +51,8 @@
 6. **Keep `skills/` and `GLOSSARY.md` synchronized.** Whenever public Entry Points, theme tokens, chat events, or UI components change, update `skills/` (so `@pelen/kit/skills` and docs downloads stay accurate) and `GLOSSARY.md`. This is enforced by `npm run docs:check` (ADR 0016), per category: Entry Points, Chat Events and theme IDs must appear in `skills/`, the site and `GLOSSARY.md`; theme tokens in the pelen-themes skill and `site/content/themes.md`; UI components in `site/content/components.json` and the pelen-ui skill (subparts or a Docs Baseline entry excepted).
 7. **Document every public export.** TSDoc follows `docs/tsdoc-style.md` and is enforced by the Doc Coverage Gate (`npm run docs:coverage`, `tests/docs/`). The API Reference (`/api/<entry>`, `/docs/api/<entry>.md`, `llms-full.txt`) is generated from the built declarations at `site:build`; never hand-edit it.
 8. **Known Model IDs in docs.** Model IDs in `site/content/*.md`, `site/content/components.json`, `skills/*/SKILL.md`, `README.md`, `GLOSSARY.md`, `AGENTS.md`, `src/ui/**/*.tsx`, `demo/**/*.{ts,tsx}` and `site/src/**/*.{ts,tsx}` must be current `KNOWN_MODELS` IDs (`src/ai/models.ts`); update a lifecycle there when a vendor deprecates or retires a model, and every doc snippet must type-check or carry `no-check: <reason>`.
-9. **Verify by the matrix.** `demo/` is the Live Verification Baseline. Before you start, run `npm run verify:plan`; before review, complete every selected row of the [Verification Matrix](#verification-matrix) and make `npm run verify:check` pass. Changed paths set the minimum; add rows for effects the paths do not show. Work in Offline Mode, keep evidence in gitignored `demo/.verify/`, and record it in the PR section `## Verification Evidence`.
-10. **`demo/` has zero tests.** Keep zero test files, test runner dependencies and `test` scripts inside `demo/`. Tests that need the demo live in the root: `tests/integration/` may import demo database code, `tests/e2e/` may drive the running demo, and CI runs the selected journeys (ADR 0025).
+9. **Verify by the matrix.** `demo/` is the Live Verification Baseline. Before you start, run `npm run verify:plan`; before review, complete every selected row of the [Verification Matrix](#verification-matrix) and make `npm run verify:check` pass. Changed paths set the minimum; add rows for effects the paths do not show. Work in Offline Mode, keep evidence in gitignored `demo/.verify/`, and record it in the PR section `## Verification Evidence`. Inspect V3 and V4 media, then publish it with `npm run verify:publish-media` (ADR 0027).
+10. **`demo/` has zero tests.** Keep zero test files, test runner dependencies and `test` scripts inside `demo/`. Tests that need the demo live in the root: `tests/integration/` may import demo server modules (such as the database code and the Origin Guard), `tests/e2e/` may drive the running demo, and CI runs the selected journeys (ADR 0025, ADR 0027).
 11. **`demo/` never ships.** `demo/` stays `private`, outside root `package.json#files`, and blocked from the tarball by `npm run guard` and `npm run verify:package` (including the Demo Sentinel). Never import `demo/` from `src/`, `templates/`, or `skills/`.
 
 ## Verification Matrix
@@ -66,8 +66,8 @@ Generated from `scripts/lib/verification-matrix.mjs`; `npm run verify:plan` prin
 | V0 | Every PR | `npm run guard`, `npm run lint`, `npm run build && npm run docs:check`; PR `## Verification Evidence`; CI green before merge | `pelen-verify` |
 | V1 | Logic, types or tooling | Failing-first root test, `npm run typecheck`, `npm run test`; `npm run docs:coverage` if exports change | `pelen-verify` |
 | V2 | A journey, API, stream or tool the demo can exercise offline | Demo typecheck, `npm run verify:demo -- --surface <s>`; add or update the journey | `pelen-demo-e2e` |
-| V3 | Anything rendered: UI, theme, layout, copy, accessibility | V2 + `--shots --before`: light/dark at 1280 and 390 px; open every image and note what you saw | `pelen-demo-e2e` |
-| V4 | Correct only over time: animation, gesture, drag, scroll-follow, streaming cadence | V3 + `--record`; inspect keyframes; check reduced motion | `pelen-demo-e2e` |
+| V3 | Anything rendered: UI, theme, layout, copy, accessibility | V2 + `--shots --before`: light/dark at 1280 and 390 px; open every image and note what you saw; publish with `npm run verify:publish-media` | `pelen-demo-e2e` |
+| V4 | Correct only over time: animation, gesture, drag, scroll-follow, streaming cadence | V3 + `--record`; inspect keyframes; check reduced motion; publish with `npm run verify:publish-media` | `pelen-demo-e2e` |
 | V5 | Demo schema, stores, seeds, or a kit store seam | `npx vitest run --project integration`: round trip, reopen, upgrade of an existing database | `pelen-demo-data` |
 | V6 | `site/`, public `skills/` | `npx vitest run tests/site tests/skills`, `npm run site:build`, `npm run guard:bundle -- --bundle site/dist`; view changed pages | `pelen-verify` |
 | V7 | **Explicit request only**: live provider, release, deploy | `verify:demo -- --live <provider>`, or the release/deploy runbook | `pelen-demo-e2e`, `pelen-release`, `pelen-site-deploy` |
@@ -78,6 +78,8 @@ Generated from `scripts/lib/verification-matrix.mjs`; `npm run verify:plan` prin
 - `WAIVED` is for a selected row that cannot observe the change, with a reason. V0 cannot be waived.
 - Unclassified paths select V1, V2, V3 and V8 on all surfaces until they are added to the matrix.
 - `npm run verify:check` must pass before review. A missing, stale or unjustified row is a blocking finding.
+- After you inspected the V3 and V4 media, `npm run verify:publish-media` publishes it to the public, append-only `feat/screenshots` branch and embeds it in `demo/.verify/pr.md`. `verify:check` fails without it.
+- Finish with an executive summary that embeds the local screenshots and recordings printed by `npm run verify:publish-media -- --summary`. Never put these local paths in a PR.
 - A feature request never authorizes V7.
 
 <!-- verification-matrix:end -->
@@ -116,5 +118,6 @@ Hard rules:
 - `npm run docs:check`: Docs↔code sync gates (snippets, model IDs, Entry Points, numeric claims, exported-API docs, rule-6 coverage, generated artifacts); run `npm run build` first. `--live` also compares pelen.dev, `--prune-baseline` shrinks the Docs Baseline (ADR 0016)
 - `npm run verify:plan`: Print the Verification Plan for this branch (`--base <ref>`, `--json`, `--markdown`, `--surfaces`)
 - `npm run verify:demo`: Build the candidate and run isolated demo Playwright checks (`--surface`, `--shots[=<csv>]`, `--before`, `--record`, `--adhoc`, `--scenario`, `--serve`, `--live`)
-- `npm run verify:check`: Validate `demo/.verify/pr.md` against the Verification Plan, run manifests, leftovers, and secret scans (`--base <ref>`, `--file <path>`)
+- `npm run verify:publish-media`: Publish inspected V3 and V4 media to the append-only `feat/screenshots` branch and embed it in `demo/.verify/pr.md` (`--base <ref>`, `--file <path>`, `--remote <name>`, `--allow-host-telemetry`, `--dry-run`); `--summary` prints Markdown with local paths for the final reply
+- `npm run verify:check`: Validate `demo/.verify/pr.md` against the Verification Plan, run manifests, Media Receipts, leftovers, and secret scans (`--base <ref>`, `--file <path>`)
 - `npm run matrix:write`: Regenerate the Verification Matrix table in `AGENTS.md` from `scripts/lib/verification-matrix.mjs` (`--check` for drift)

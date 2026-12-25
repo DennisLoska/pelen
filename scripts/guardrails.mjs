@@ -26,6 +26,8 @@ const SECRET_NAME = /(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH(?!OR))/i;
 const DATABASE = /(?:\.db|\.sqlite[^/]*|-wal|-shm|-journal)$/i;
 const TEST_FILE = /\.(?:test|spec)\.[^/]+$/;
 const DEMO_STATE = /^demo\/(?:data|attachments|\.verify)\//;
+/** Belongs on the Media Branch. Binary files on a code branch stay in every clone. */
+const VERIFICATION_MEDIA = /^pr-media\/|\.webm$/i;
 const SENTINEL_PATH = "demo/shared/sentinel.ts";
 const SENTINEL_FORMAT = /^pelen-demo-sentinel-[0-9a-f]{12}$/;
 const toPosix = (file) => file.replaceAll("\\", "/");
@@ -95,9 +97,14 @@ function sensitivePath(file, allowExample) {
 }
 
 export function checkTrackedSecrets(trackedFiles) {
-  return trackedFiles.map(toPosix)
-    .filter((file) => sensitivePath(file, true) || DEMO_STATE.test(file))
-    .map((file) => violation("G1", file, "Do not track credentials, databases or demo runtime state."));
+  return trackedFiles.map(toPosix).flatMap((file) => {
+    if (sensitivePath(file, true) || DEMO_STATE.test(file)) {
+      return [violation("G1", file, "Do not track credentials, databases or demo runtime state.")];
+    }
+    return VERIFICATION_MEDIA.test(file)
+      ? [violation("G1", file, "Publish Verification Media with npm run verify:publish-media instead of tracking it.")]
+      : [];
+  });
 }
 
 export function checkEnvExamples(repoRoot, files) {

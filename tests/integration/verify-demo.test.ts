@@ -24,6 +24,7 @@ import {
   parseDemoArgs,
   passedJourneys,
   passedVideos,
+  publishHint,
   reapProcessGroups,
   reapTempDirs,
   renderReport,
@@ -523,6 +524,13 @@ describe("suggestedRows", () => {
     expect(suggestedRows(manifest({ dirty: true }))).toEqual([]);
     expect(suggestedRows(manifest({ result: "failed" }))).toEqual([]);
   });
+
+  it("names the publish command for runs that can back V3 or V4", () => {
+    const shots = { surfaces: ["tasks" as const], before: "b".repeat(40) };
+    expect(publishHint(manifest({ rows: ["V2", "V3"], shots }))).toMatch(/look at every image.*npm run verify:publish-media$/);
+    expect(publishHint(manifest({ rows: ["V2"] }))).toBeNull();
+    expect(publishHint(manifest({ rows: ["V2", "V3"], shots, dirty: true }))).toBeNull();
+  });
 });
 
 describe("acquireLock", () => {
@@ -646,20 +654,21 @@ describe("reapTempDirs", () => {
     expect(existsSync(stuck.dir) || existsSync(stuck.record)).toBe(false);
   });
 
-  it("removes the raw output of a killed live run", async () => {
+  it.each(["live", "media"] as const)("removes the %s directory of a killed command", async (kind) => {
     const repoRoot = realpathSync(tempDir());
     const session = createSession({ repoRoot });
-    const { dir, remove } = ownTempDir(session, "live");
-    const record = join(repoRoot, "demo/.verify/state/live", `${basename(dir)}.json`);
+    const { dir, remove } = ownTempDir(session, kind);
+    expect(basename(dir)).toMatch(new RegExp(`^pelen-verify-${kind}-`));
+    const record = join(repoRoot, "demo/.verify/state", kind, `${basename(dir)}.json`);
     tempDirs.push(dir);
     write(join(dir, "results.json"), "raw reply");
     expect(reapTempDirs(repoRoot)).toEqual([]);
-    write(record, JSON.stringify({ ...JSON.parse(readFileSync(record, "utf8")), ...dead }));
+    write(record, JSON.stringify({ ...JSON.parse(readFileSync(record, "utf8")), ownerPid: 999_999 }));
     expect(reapTempDirs(repoRoot)).toEqual([dir]);
     expect(existsSync(dir) || existsSync(record)).toBe(false);
     await remove();
 
-    const again = ownTempDir(session, "live");
+    const again = ownTempDir(session, kind);
     await session.end();
     expect(existsSync(again.dir)).toBe(false);
     expect(readdirSync(dirname(record))).toEqual([]);

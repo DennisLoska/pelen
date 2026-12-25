@@ -168,6 +168,7 @@
     "verify:package": "npm run build && node scripts/verify-package.mjs",
     "verify:plan": "node scripts/verify-matrix.mjs plan",
     "verify:demo": "node scripts/verify-demo.mjs",
+    "verify:publish-media": "node scripts/publish-media.mjs",
     "verify:check": "node scripts/verify-matrix.mjs check",
     "matrix:write": "node scripts/verify-matrix.mjs write",
     "version:check": "node scripts/sync-version.mjs --check",
