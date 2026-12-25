@@ -283,6 +283,32 @@ describe("LanguagePicker", () => {
     expect(screen.getByRole("option", { name: /العربية/ })).toHaveAttribute("aria-selected", "true");
   });
 
+  it("renders single-line native names with built-in SVG flags and falls back to monogram pills for custom locales", async () => {
+    const user = userEvent.setup();
+    const mixed: readonly LanguageOption[] = [
+      ...DEFAULT_LANGUAGES,
+      { code: "sv", nativeName: "Svenska", englishName: "Swedish" },
+    ];
+    render(() => <LanguagePicker mode="popover" languages={mixed} />);
+
+    const trigger = screen.getByRole("button", { name: /Language: English/ });
+    expect(trigger.querySelector('svg[data-flag="en"]')).toBeInTheDocument();
+
+    await user.click(trigger);
+    // Single-line rows omit English subtitles from the DOM while still matching English search terms
+    expect(screen.queryByText("German")).not.toBeInTheDocument();
+    expect(screen.queryByText("Japanese")).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Deutsch" }).querySelector('svg[data-flag="de"]')).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "日本語" }).querySelector('svg[data-flag="ja"]')).toBeInTheDocument();
+    // Custom locale without a built-in flag falls back to the uppercase monogram pill
+    expect(screen.getByRole("option", { name: "Svenska" })).toHaveTextContent("SV");
+
+    const search = screen.getByRole("combobox");
+    await user.type(search, "Japanese");
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    expect(screen.getByRole("option", { name: "日本語" })).toBeInTheDocument();
+  });
+
   it("handles empty and all-disabled lists safely without throwing or looping", async () => {
     const user = userEvent.setup();
     const empty = render(() => (

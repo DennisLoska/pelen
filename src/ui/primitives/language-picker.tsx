@@ -31,13 +31,13 @@ export interface LanguageOption {
   readonly code: string;
   /** Language name rendered in its native script (e.g. `"Deutsch"`, `"日本語"`). */
   readonly nativeName: string;
-  /** Optional secondary name shown below `nativeName` and matched during search. */
+  /** Optional English or secondary name matched during search and typeahead. */
   readonly englishName?: string;
-  /** Optional region or script qualifier appended to the secondary line (`englishName · region`). */
+  /** Optional region or script qualifier matched during search. */
   readonly region?: string;
-  /** Short monogram code displayed in the pill and `"compact"` trigger. Defaults to the uppercased primary BCP-47 subtag. */
+  /** Short monogram code displayed in `"compact"` triggers and fallback badges. Defaults to the uppercased primary BCP-47 subtag. */
   readonly shortCode?: string;
-  /** Optional custom flag emoji or element rendered instead of the monospace monogram pill. */
+  /** Optional custom flag emoji or element rendered in place of the built-in country flag or fallback monogram pill. */
   readonly flag?: JSX.Element;
   /** Text direction of the language script. @default "ltr" */
   readonly dir?: "ltr" | "rtl";
@@ -230,14 +230,172 @@ function shortCodeOf(option: LanguageOption): string {
   return (primary || option.code).toUpperCase();
 }
 
-function secondaryLabelOf(option: LanguageOption): string | undefined {
-  const english = option.englishName?.trim();
-  const region = option.region?.trim();
-  const showEnglish = Boolean(english && english !== option.nativeName);
-  if (showEnglish && region) return `${english} · ${region}`;
-  if (showEnglish) return english;
-  if (region) return region;
-  return undefined;
+type BuiltInFlagKey =
+  | "en"
+  | "de"
+  | "fr"
+  | "es"
+  | "it"
+  | "pt"
+  | "nl"
+  | "pl"
+  | "tr"
+  | "ja"
+  | "ko"
+  | "zh"
+  | "ar"
+  | "hi";
+
+const BUILT_IN_FLAG_KEYS = new Set<BuiltInFlagKey>([
+  "en",
+  "de",
+  "fr",
+  "es",
+  "it",
+  "pt",
+  "nl",
+  "pl",
+  "tr",
+  "ja",
+  "ko",
+  "zh",
+  "ar",
+  "hi",
+]);
+
+function builtInFlagKeyOf(code: string): BuiltInFlagKey | undefined {
+  const primary = code.toLowerCase().split(/[-_]/)[0] as BuiltInFlagKey | undefined;
+  return primary && BUILT_IN_FLAG_KEYS.has(primary) ? primary : undefined;
+}
+
+function BuiltInFlag(props: { code: BuiltInFlagKey; class?: string }): JSX.Element {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 18"
+      aria-hidden="true"
+      data-flag={props.code}
+      class={cn(
+        "block h-[15px] w-5 shrink-0 overflow-hidden rounded-[3px] ring-1 ring-inset ring-foreground/15",
+        props.class,
+      )}
+    >
+      <Switch>
+        <Match when={props.code === "en"}>
+          <>
+            <rect width="24" height="18" fill="#012169" />
+            <path d="M0 0L24 18M24 0L0 18" stroke="#FFFFFF" stroke-width="3.6" />
+            <path d="M0 0L24 18M24 0L0 18" stroke="#C8102E" stroke-width="1.8" />
+            <path d="M12 0V18M0 9H24" stroke="#FFFFFF" stroke-width="5.2" />
+            <path d="M12 0V18M0 9H24" stroke="#C8102E" stroke-width="3" />
+          </>
+        </Match>
+        <Match when={props.code === "de"}>
+          <>
+            <rect width="24" height="6" y="0" fill="#111111" />
+            <rect width="24" height="6" y="6" fill="#DD0000" />
+            <rect width="24" height="6" y="12" fill="#FFCE00" />
+          </>
+        </Match>
+        <Match when={props.code === "fr"}>
+          <>
+            <rect width="8" height="18" x="0" fill="#002395" />
+            <rect width="8" height="18" x="8" fill="#FFFFFF" />
+            <rect width="8" height="18" x="16" fill="#ED2939" />
+          </>
+        </Match>
+        <Match when={props.code === "es"}>
+          <>
+            <rect width="24" height="18" fill="#AA151B" />
+            <rect width="24" height="9" y="4.5" fill="#F1BF00" />
+            <rect width="2.6" height="3.6" x="5.4" y="7.2" rx="0.6" fill="#AA151B" />
+          </>
+        </Match>
+        <Match when={props.code === "it"}>
+          <>
+            <rect width="8" height="18" x="0" fill="#009246" />
+            <rect width="8" height="18" x="8" fill="#FFFFFF" />
+            <rect width="8" height="18" x="16" fill="#CE2B37" />
+          </>
+        </Match>
+        <Match when={props.code === "pt"}>
+          <>
+            <rect width="24" height="18" fill="#DA291C" />
+            <rect width="9.5" height="18" fill="#006600" />
+            <circle cx="9.5" cy="9" r="3.2" fill="#FFCC00" />
+            <circle cx="9.5" cy="9" r="1.8" fill="#DA291C" />
+          </>
+        </Match>
+        <Match when={props.code === "nl"}>
+          <>
+            <rect width="24" height="6" y="0" fill="#AE1C28" />
+            <rect width="24" height="6" y="6" fill="#FFFFFF" />
+            <rect width="24" height="6" y="12" fill="#21468B" />
+          </>
+        </Match>
+        <Match when={props.code === "pl"}>
+          <>
+            <rect width="24" height="9" y="0" fill="#FFFFFF" />
+            <rect width="24" height="9" y="9" fill="#DC143C" />
+          </>
+        </Match>
+        <Match when={props.code === "tr"}>
+          <>
+            <rect width="24" height="18" fill="#E30A17" />
+            <circle cx="9.6" cy="9" r="4.2" fill="#FFFFFF" />
+            <circle cx="10.9" cy="9" r="3.3" fill="#E30A17" />
+            <polygon
+              points="15.4,6.9 16.0,8.5 17.7,8.5 16.3,9.5 16.8,11.1 15.4,10.1 14.0,11.1 14.5,9.5 13.1,8.5 14.8,8.5"
+              fill="#FFFFFF"
+            />
+          </>
+        </Match>
+        <Match when={props.code === "ja"}>
+          <>
+            <rect width="24" height="18" fill="#FFFFFF" />
+            <circle cx="12" cy="9" r="4.8" fill="#BC002D" />
+          </>
+        </Match>
+        <Match when={props.code === "ko"}>
+          <>
+            <rect width="24" height="18" fill="#FFFFFF" />
+            <path d="M12 4.8A4.2 4.2 0 0 1 16.2 9A2.1 2.1 0 0 1 12 9A2.1 2.1 0 0 0 7.8 9A4.2 4.2 0 0 1 12 4.8Z" fill="#CD2E3A" />
+            <path d="M12 13.2A4.2 4.2 0 0 1 7.8 9A2.1 2.1 0 0 1 12 9A2.1 2.1 0 0 0 16.2 9A4.2 4.2 0 0 1 12 13.2Z" fill="#0047A0" />
+            <path d="M4.2 5.4L6.4 3.4M5.4 6.6L7.6 4.6M19.8 5.4L17.6 3.4M18.6 6.6L16.4 4.6M4.2 12.6L6.4 14.6M5.4 11.4L7.6 13.4M19.8 12.6L17.6 14.6M18.6 11.4L16.4 13.4" stroke="#111111" stroke-width="0.95" stroke-linecap="round" />
+          </>
+        </Match>
+        <Match when={props.code === "zh"}>
+          <>
+            <rect width="24" height="18" fill="#DE2910" />
+            <polygon
+              points="5.6,3.2 6.3,5.1 8.3,5.1 6.7,6.3 7.3,8.2 5.6,7.0 3.9,8.2 4.5,6.3 2.9,5.1 4.9,5.1"
+              fill="#FFDE00"
+            />
+            <circle cx="9.8" cy="3.4" r="0.8" fill="#FFDE00" />
+            <circle cx="11.1" cy="5.0" r="0.8" fill="#FFDE00" />
+            <circle cx="11.1" cy="7.2" r="0.8" fill="#FFDE00" />
+            <circle cx="9.8" cy="8.8" r="0.8" fill="#FFDE00" />
+          </>
+        </Match>
+        <Match when={props.code === "ar"}>
+          <>
+            <rect width="24" height="18" fill="#006C35" />
+            <rect x="6" y="6.2" width="12" height="2.2" rx="1.1" fill="#FFFFFF" />
+            <rect x="6.5" y="11" width="11" height="1.2" rx="0.6" fill="#FFFFFF" />
+          </>
+        </Match>
+        <Match when={props.code === "hi"}>
+          <>
+            <rect width="24" height="6" y="0" fill="#FF9933" />
+            <rect width="24" height="6" y="6" fill="#FFFFFF" />
+            <rect width="24" height="6" y="12" fill="#138808" />
+            <circle cx="12" cy="9" r="2.1" fill="none" stroke="#000080" stroke-width="0.9" />
+            <circle cx="12" cy="9" r="0.55" fill="#000080" />
+          </>
+        </Match>
+      </Switch>
+    </svg>
+  );
 }
 
 function matchesQuery(option: LanguageOption, normalizedQuery: string): boolean {
@@ -554,8 +712,8 @@ function LanguageListPanel(props: LanguageListPanelProps): JSX.Element {
               const isSelected = () => props.selectedCode() === option.code;
               const isDisabled = () => Boolean(option.disabled || props.disabled());
               const isHighlighted = () => activeIndex() === index() && !isDisabled();
-              const secondary = secondaryLabelOf(option);
               const shortCode = shortCodeOf(option);
+              const builtInFlag = builtInFlagKeyOf(option.code);
               let rowEl: HTMLLIElement | undefined;
 
               onCleanup(() => {
@@ -592,7 +750,7 @@ function LanguageListPanel(props: LanguageListPanelProps): JSX.Element {
                     if (!props.searchable()) handleOptionKeyDown(index(), option, e);
                   }}
                   class={cn(
-                    "flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-popover-foreground transition-colors select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2 py-2 text-left text-popover-foreground transition-colors select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     !props.searchable() && "hover:bg-accent/70 hover:text-accent-foreground",
                     isSelected() && "bg-accent/60 font-medium",
                     isHighlighted() && "bg-accent text-accent-foreground",
@@ -602,42 +760,40 @@ function LanguageListPanel(props: LanguageListPanelProps): JSX.Element {
                   <Show
                     when={option.flag !== undefined}
                     fallback={
-                      <span
-                        aria-hidden="true"
-                        class={cn(
-                          "grid h-6 min-w-8 shrink-0 place-items-center rounded-md border px-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider",
-                          isSelected()
-                            ? "border-primary/40 bg-primary/10 text-primary"
-                            : "border-border bg-muted/60 text-muted-foreground",
-                        )}
+                      <Show
+                        when={builtInFlag}
+                        fallback={
+                          <span
+                            aria-hidden="true"
+                            class={cn(
+                              "grid h-5 min-w-6 shrink-0 place-items-center rounded border px-1 font-mono text-[10px] font-semibold uppercase tracking-wider",
+                              isSelected()
+                                ? "border-primary/40 bg-primary/10 text-primary"
+                                : "border-border bg-muted/60 text-muted-foreground",
+                            )}
+                          >
+                            {shortCode}
+                          </span>
+                        }
                       >
-                        {shortCode}
-                      </span>
+                        {(flagKey) => <BuiltInFlag code={flagKey()} />}
+                      </Show>
                     }
                   >
                     <span
                       aria-hidden="true"
-                      class="grid size-7 shrink-0 place-items-center rounded-md border border-border/70 bg-muted/50 text-sm"
+                      class="grid h-5 min-w-5 shrink-0 place-items-center text-sm leading-none"
                     >
                       {option.flag}
                     </span>
                   </Show>
 
-                  <span class="min-w-0 flex-1">
-                    <span
-                      lang={option.code}
-                      dir={option.dir ?? "ltr"}
-                      class="block truncate text-sm leading-snug"
-                    >
-                      {option.nativeName}
-                    </span>
-                    <Show when={secondary}>
-                      {(label) => (
-                        <span class="block truncate text-xs text-muted-foreground">
-                          {label()}
-                        </span>
-                      )}
-                    </Show>
+                  <span
+                    lang={option.code}
+                    dir={option.dir ?? "ltr"}
+                    class="min-w-0 flex-1 truncate text-sm leading-snug"
+                  >
+                    {option.nativeName}
                   </span>
 
                   <span class="flex shrink-0 items-center gap-1.5">
@@ -815,6 +971,36 @@ export function LanguagePicker(props: LanguagePickerProps): JSX.Element {
     return active ? `${ariaLabel()}: ${active.nativeName}` : ariaLabel();
   };
 
+  const renderTriggerLeading = (size: "sm" | "md"): JSX.Element => (
+    <Show
+      when={selectedOption()}
+      fallback={<GlobeIcon size={size === "sm" ? 15 : 16} class="text-muted-foreground" />}
+    >
+      {(opt) => (
+        <Show
+          when={opt().flag !== undefined}
+          fallback={
+            <Show
+              when={builtInFlagKeyOf(opt().code)}
+              fallback={<GlobeIcon size={size === "sm" ? 15 : 16} class="text-muted-foreground" />}
+            >
+              {(flagKey) => (
+                <BuiltInFlag
+                  code={flagKey()}
+                  class={size === "sm" ? "h-[13px] w-[17px]" : "h-[14px] w-[19px]"}
+                />
+              )}
+            </Show>
+          }
+        >
+          <span aria-hidden="true" class="inline-flex shrink-0 items-center text-sm leading-none">
+            {opt().flag}
+          </span>
+        </Show>
+      )}
+    </Show>
+  );
+
   const renderTriggerBody = (isOpen: () => boolean): JSX.Element => (
     <Switch>
       <Match when={variant() === "icon"}>
@@ -824,7 +1010,7 @@ export function LanguagePicker(props: LanguagePickerProps): JSX.Element {
         <>
           <span class="sr-only">{ariaLabel()}:</span>
           {" "}
-          <GlobeIcon size={15} class="text-muted-foreground" />
+          {renderTriggerLeading("sm")}
           <span class="font-mono text-xs font-semibold uppercase tracking-wide">
             {selectedOption() ? shortCodeOf(selectedOption()!) : placeholder()}
           </span>
@@ -841,7 +1027,7 @@ export function LanguagePicker(props: LanguagePickerProps): JSX.Element {
         <>
           <span class="sr-only">{ariaLabel()}:</span>
           {" "}
-          <GlobeIcon size={16} class="text-muted-foreground" />
+          {renderTriggerLeading("md")}
           <span
             lang={selectedOption()?.code}
             dir={selectedOption()?.dir ?? "ltr"}
@@ -852,16 +1038,6 @@ export function LanguagePicker(props: LanguagePickerProps): JSX.Element {
           >
             {selectedOption()?.nativeName ?? placeholder()}
           </span>
-          <Show when={selectedOption()}>
-            {(opt) => (
-              <span
-                aria-hidden="true"
-                class="rounded bg-muted px-1 py-0.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground"
-              >
-                {shortCodeOf(opt())}
-              </span>
-            )}
-          </Show>
           <IconChevronDown
             size={14}
             class={cn(
