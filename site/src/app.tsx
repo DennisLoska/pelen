@@ -55,7 +55,10 @@ import { Themes } from "./routes/themes";
 const Link: ShellLink = (props) => <A {...props} />;
 const nav: NavSection[] = [
   {
+    id: "docs",
     title: "Docs",
+    collapsible: true,
+    defaultOpen: true,
     items: [
       { href: "/", label: "Overview", icon: IconSparkles, match: "exact" },
       { href: "/getting-started", label: DOC_PAGE_TITLES["/getting-started"], icon: IconTerminal },
@@ -74,7 +77,31 @@ const nav: NavSection[] = [
     ],
   },
   {
+    id: "components",
+    title: DOC_PAGE_TITLES["/components"],
+    collapsible: true,
+    defaultOpen: false,
+    items: [
+      { href: "/components", label: "Browse all", icon: IconCode, match: "exact" },
+      ...CATEGORIES.map((category) => ({
+        id: "category-" + category.id,
+        label: category.label,
+        defaultOpen: false,
+        children: components
+          .filter((entry) => entry.category === category.id)
+          .map((entry) => ({
+            href: "/components/" + entry.slug,
+            label: entry.name,
+            match: "exact" as const,
+          })),
+      })),
+    ],
+  },
+  {
+    id: "api",
     title: DOC_PAGE_TITLES["/api"],
+    collapsible: true,
+    defaultOpen: false,
     items: [
       { href: "/api", label: "Overview", icon: IconCode, match: "exact" },
       ...apiRoutePages.map((page) => ({
@@ -84,20 +111,6 @@ const nav: NavSection[] = [
       })),
     ],
   },
-  {
-    title: DOC_PAGE_TITLES["/components"],
-    items: [{ href: "/components", label: "Browse all", icon: IconCode, match: "exact" }],
-  },
-  ...CATEGORIES.map((category) => ({
-    title: category.label,
-    items: components
-      .filter((entry) => entry.category === category.id)
-      .map((entry) => ({
-        href: "/components/" + entry.slug,
-        label: entry.name,
-        match: "exact" as const,
-      })),
-  })),
 ];
 
 const KNOWN_PATHS = new Set<string>([
@@ -186,13 +199,22 @@ function DocsLayout(props: ParentProps<{ currentPath: string }>) {
       link={Link}
       nav={nav}
       footer={
-        <div class="grid gap-2">
-          <ThemeSwitcher />
-          <div class="flex gap-4 px-2 text-xs text-muted-foreground">
-            <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer">
+        <div class="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+          <ThemeSwitcher align="start" />
+          <div class="flex items-center gap-3 px-2 text-xs text-muted-foreground md:px-1">
+            <a
+              href={GITHUB_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              class="transition-colors hover:text-foreground"
+            >
               GitHub ↗
             </a>
-            <a href={assetUrl("llms.txt")} rel="external">
+            <a
+              href={assetUrl("llms.txt")}
+              rel="external"
+              class="transition-colors hover:text-foreground"
+            >
               llms.txt ↗
             </a>
           </div>
