@@ -1,5 +1,10 @@
 @source "./";
 
+/* Kobalte sets an inline max-content width on popper positioners. Keep them inside the viewport. */
+[data-popper-positioner] {
+  max-width: calc(100vw - 1rem);
+}
+
 @keyframes pelen-fade-in {
   from {
     opacity: 0;

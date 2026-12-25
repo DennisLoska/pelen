@@ -14,6 +14,7 @@ import {
   DialogTitle,
   IconButton,
   Input,
+  Select,
   Sheet,
   SheetClose,
   SheetContent,
@@ -442,5 +443,203 @@ describe("DialogDescription", () => {
       </Dialog>
     ));
     expect((await screen.findByTestId("description")).tagName).toBe("DIV");
+  });
+});
+
+const LETTERS = [
+  { value: "a", label: "Alpha" },
+  { value: "b", label: "Beta" },
+];
+
+describe("Select hardening", () => {
+  it("stays open without onChange when options are rebuilt", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const [options, setOptions] = createSignal(LETTERS);
+    render(() => <Select label="Letter" value="a" options={options()} onChange={onChange} />);
+    await user.click(screen.getByRole("combobox", { name: "Letter" }));
+    await screen.findByRole("listbox");
+    setOptions([...LETTERS.map((option) => ({ ...option })), { value: "c", label: "Gamma" }]);
+    expect(await screen.findByRole("option", { name: "Gamma" })).toBeInTheDocument();
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("still closes when picking a new option synchronously rebuilds options", async () => {
+    const user = userEvent.setup();
+    const [value, setValue] = createSignal("a");
+    const [options, setOptions] = createSignal(LETTERS);
+    render(() => (
+      <Select
+        label="Letter"
+        value={value()}
+        options={options()}
+        onChange={(next) => {
+          setValue(next);
+          setOptions(LETTERS.map((option) => ({ ...option })));
+        }}
+      />
+    ));
+    await user.click(screen.getByRole("combobox", { name: "Letter" }));
+    await user.click(await screen.findByRole("option", { name: "Beta" }));
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    expect(value()).toBe("b");
+  });
+
+  it.each([
+    [undefined, 0],
+    [true, 1],
+  ] as const)("closes on re-pick with allowDuplicateSelectionEvents=%s", async (allow, calls) => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(() => (
+      <Select
+        label="Letter"
+        value="a"
+        options={LETTERS}
+        onChange={onChange}
+        allowDuplicateSelectionEvents={allow}
+      />
+    ));
+    await user.click(screen.getByRole("combobox"));
+    await user.click(await screen.findByRole("option", { name: "Alpha" }));
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    expect(onChange).toHaveBeenCalledTimes(calls);
+  });
+
+  it("closes on Enter over the selected option without onChange", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(() => <Select label="Letter" defaultValue="a" options={LETTERS} onChange={onChange} />);
+    screen.getByRole("combobox").focus();
+    await user.keyboard("{ArrowDown}");
+    await screen.findByRole("listbox");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("supports defaultOpen and controlled open", async () => {
+    const user = userEvent.setup();
+    const first = render(() => <Select label="Letter" options={LETTERS} defaultOpen />);
+    expect(await screen.findByRole("listbox")).toBeInTheDocument();
+    first.unmount();
+
+    const onOpenChange = vi.fn();
+    render(() => (
+      <Select label="Letter" options={LETTERS} open={false} onOpenChange={onOpenChange} />
+    ));
+    await user.click(screen.getByRole("combobox"));
+    expect(onOpenChange).toHaveBeenCalledWith(true);
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("forwards attributes, ref and the current value to the trigger", async () => {
+    const user = userEvent.setup();
+    let element: HTMLButtonElement | undefined;
+    render(() => (
+      <>
+        <p id="hint">Pick one</p>
+        <Select
+          id="letter"
+          title="Letter"
+          data-testid="letter-trigger"
+          aria-label="Letter"
+          aria-describedby="hint"
+          aria-disabled="true"
+          ref={(el) => (element = el)}
+          options={LETTERS}
+          defaultValue="a"
+        />
+      </>
+    ));
+    const trigger = screen.getByTestId("letter-trigger");
+    expect(trigger).toBe(element);
+    expect(trigger).toBe(screen.getByRole("combobox", { name: "Letter" }));
+    expect(trigger).toHaveAttribute("id", "letter");
+    expect(trigger).toHaveAttribute("title", "Letter");
+    expect(trigger).toHaveAttribute("aria-disabled", "true");
+    expect(trigger).toHaveAccessibleDescription(/Pick one/);
+    expect(trigger).toHaveAttribute("data-value", "a");
+    await user.click(trigger);
+    await user.click(await screen.findByRole("option", { name: "Beta" }));
+    expect(trigger).toHaveAttribute("data-value", "b");
+  });
+
+  it("keeps hidden select events inside the component and still submits", async () => {
+    const user = userEvent.setup();
+    const onFormEvent = vi.fn();
+    const { container } = render(() => (
+      <form>
+        <Select label="Letter" name="letter" options={LETTERS} defaultValue="a" />
+      </form>
+    ));
+    const form = container.querySelector("form")!;
+    form.addEventListener("input", onFormEvent);
+    form.addEventListener("change", onFormEvent);
+    await user.click(screen.getByRole("combobox"));
+    await user.click(await screen.findByRole("option", { name: "Beta" }));
+    await waitFor(() => expect(new FormData(form).get("letter")).toBe("b"));
+    const native = form.querySelector("select")!;
+    native.dispatchEvent(new Event("input", { bubbles: true }));
+    native.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(onFormEvent).not.toHaveBeenCalled();
+  });
+
+  it("renders a fallback for unknown values and the placeholder while loading", () => {
+    render(() => (
+      <>
+        <Select aria-label="Default" options={LETTERS} value="z" placeholder="Choose" />
+        <Select
+          aria-label="Custom"
+          options={LETTERS}
+          value="z"
+          formatUnknownValue={(value) => `Missing: ${value}`}
+        />
+        <Select aria-label="Loading" options={[]} value="z" placeholder="Loading letters" />
+        <Select aria-label="Empty" options={[]} value="z" />
+      </>
+    ));
+    expect(screen.getByText("Missing: z")).toHaveClass("truncate", "text-muted-foreground");
+    expect(screen.getByText("Loading letters")).toBeInTheDocument();
+    expect(screen.getAllByText("z (unavailable)")).toHaveLength(2);
+  });
+
+  it("does not open inside a disabled fieldset except in its first legend", async () => {
+    render(() => (
+      <fieldset disabled>
+        <legend><Select aria-label="Exempt" options={LETTERS} /></legend>
+        <Select aria-label="Blocked" options={LETTERS} />
+      </fieldset>
+    ));
+    const [exempt, blocked] = screen.getAllByRole("combobox");
+    fireEvent.keyDown(blocked!, { key: "ArrowDown" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    fireEvent.keyDown(exempt!, { key: "ArrowDown" });
+    expect(await screen.findByRole("listbox")).toBeInTheDocument();
+  });
+
+  it("applies sizes, the pill variant, touch targets and the popup clamp", async () => {
+    const user = userEvent.setup();
+    render(() => (
+      <main>
+        <Select aria-label="Medium" options={LETTERS} class="w-40" />
+        <Select aria-label="Tiny" options={LETTERS} size="xs" touchTarget="compact" />
+        <Select aria-label="Pill" options={LETTERS} variant="pill" />
+      </main>
+    ));
+    const medium = screen.getByRole("combobox", { name: "Medium" });
+    expect(medium).toHaveClass("h-9", "px-3", "text-sm", "max-md:min-h-11");
+    expect(medium.parentElement).toHaveClass("relative", "min-w-0", "w-40");
+    const tiny = screen.getByRole("combobox", { name: "Tiny" });
+    expect(tiny).toHaveClass("h-7", "px-1.5", "text-[11px]");
+    expect(tiny).not.toHaveClass("max-md:min-h-11");
+    const pill = screen.getByRole("combobox", { name: "Pill" });
+    expect(pill).toHaveClass("h-8", "rounded-full", "bg-muted");
+    expect(pill).not.toHaveClass("rounded-md");
+    await user.click(medium);
+    expect(await screen.findByRole("option", { name: "Alpha" })).toHaveClass("max-md:min-h-11");
+    expect(screen.getByRole("listbox").parentElement).toHaveClass("max-w-[calc(100vw-1rem)]");
+    expect(await axe(document.body)).toHaveNoViolations();
   });
 });
