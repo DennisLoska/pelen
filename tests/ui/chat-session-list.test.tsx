@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@solidjs/testing-library";
+import { userEvent } from "@testing-library/user-event";
 import { createSignal } from "solid-js";
 import { axe } from "vitest-axe";
 import { describe, expect, it, vi } from "vitest";
@@ -222,7 +223,8 @@ describe("ChatSessionList compact header, collapse rail, and delete", () => {
     expect(selectBtn!.contains(deleteBtn)).toBe(false);
   });
 
-  it("marks the card data-confirming and cancels confirmation on Escape, session select, and New chat", async () => {
+  it("marks the card data-confirming, manages focus, and cancels confirmation on Escape, Cancel, session select, and New chat", async () => {
+    const user = userEvent.setup();
     const onDelete = vi.fn();
     const onSelect = vi.fn();
     const onNew = vi.fn();
@@ -240,29 +242,49 @@ describe("ChatSessionList compact header, collapse rail, and delete", () => {
 
     const firstCard = container.querySelectorAll("nav[aria-label='Conversations'] li")[0] as HTMLLIElement;
 
-    // Open confirmation and cancel with Escape
-    await fireEvent.click(screen.getByRole("button", { name: "Delete Telemetry chat" }));
+    // Open confirmation via userEvent and cancel with real Escape key press
+    await user.click(screen.getByRole("button", { name: "Delete Telemetry chat" }));
     expect(firstCard).toHaveAttribute("data-confirming", "true");
     const confirmBtn = screen.getByRole("button", { name: "Confirm delete Telemetry chat" });
+    const cancelBtn = screen.getByRole("button", { name: "Cancel delete Telemetry chat" });
     expect(firstCard.contains(confirmBtn)).toBe(true);
+    expect(document.activeElement).toBe(cancelBtn);
 
-    await fireEvent.keyDown(confirmBtn, { key: "Escape" });
+    await user.keyboard("{Escape}");
     expect(firstCard).not.toHaveAttribute("data-confirming");
     expect(screen.queryByRole("button", { name: "Confirm delete Telemetry chat" })).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Delete Telemetry chat" }),
+    );
 
-    // Open confirmation and cancel by selecting another session
-    await fireEvent.click(screen.getByRole("button", { name: "Delete Telemetry chat" }));
+    // Open confirmation and cancel by clicking Cancel delete -> returns focus to Delete button
+    await user.click(screen.getByRole("button", { name: "Delete Telemetry chat" }));
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Cancel delete Telemetry chat" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Cancel delete Telemetry chat" }));
+    expect(firstCard).not.toHaveAttribute("data-confirming");
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Delete Telemetry chat" }),
+    );
+
+    // Open confirmation and cancel by selecting another session (does not steal focus back to Delete)
+    await user.click(screen.getByRole("button", { name: "Delete Telemetry chat" }));
     expect(firstCard).toHaveAttribute("data-confirming", "true");
-    await fireEvent.click(screen.getByRole("button", { name: "Theme polish" }));
+    const secondSessionBtn = screen.getByRole("button", { name: "Theme polish" });
+    await user.click(secondSessionBtn);
     expect(onSelect).toHaveBeenCalledWith("s2");
     expect(firstCard).not.toHaveAttribute("data-confirming");
+    expect(document.activeElement).toBe(secondSessionBtn);
 
-    // Open confirmation and cancel by clicking New chat
-    await fireEvent.click(screen.getByRole("button", { name: "Delete Telemetry chat" }));
+    // Open confirmation and cancel by clicking New chat (does not steal focus back to Delete)
+    await user.click(screen.getByRole("button", { name: "Delete Telemetry chat" }));
     expect(firstCard).toHaveAttribute("data-confirming", "true");
-    await fireEvent.click(screen.getByRole("button", { name: /new chat/i }));
+    const newChatBtn = screen.getByRole("button", { name: /new chat/i });
+    await user.click(newChatBtn);
     expect(onNew).toHaveBeenCalledTimes(1);
     expect(firstCard).not.toHaveAttribute("data-confirming");
+    expect(document.activeElement).toBe(newChatBtn);
     expect(onDelete).not.toHaveBeenCalled();
   });
 });

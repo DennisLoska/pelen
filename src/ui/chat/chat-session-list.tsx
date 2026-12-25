@@ -197,20 +197,46 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
               <ul class="flex flex-col gap-1.5">
                 <For each={props.sessions}>
                   {(session, index) => {
+                    let rowEl: HTMLLIElement | undefined;
                     const metaId = (): string => `${idPrefix}-meta-${index()}`;
                     const updated = (): ReturnType<typeof formatUpdatedAt> =>
                       formatUpdatedAt(session.updatedAt);
                     const isActive = (): boolean => session.id === props.activeId;
                     const isConfirming = (): boolean =>
                       Boolean(props.confirmDelete) && pendingDeleteId() === session.id;
+                    const focusRowButton = (
+                      slot: "session-delete" | "session-delete-cancel",
+                    ): void => {
+                      queueMicrotask(() => {
+                        if (!rowEl?.isConnected) {
+                          return;
+                        }
+                        if (slot === "session-delete-cancel" && !isConfirming()) {
+                          return;
+                        }
+                        if (slot === "session-delete" && isConfirming()) {
+                          return;
+                        }
+                        rowEl
+                          .querySelector<HTMLButtonElement>(`button[data-slot="${slot}"]`)
+                          ?.focus();
+                      });
+                    };
+                    const cancelConfirm = (): void => {
+                      setPendingDeleteId(null);
+                      focusRowButton("session-delete");
+                    };
                     return (
                       <li
+                        ref={(el) => {
+                          rowEl = el;
+                        }}
                         data-active={isActive() ? "true" : undefined}
                         data-confirming={isConfirming() ? "true" : undefined}
                         onKeyDown={(e) => {
                           if (e.key === "Escape" && isConfirming()) {
                             e.stopPropagation();
-                            setPendingDeleteId(null);
+                            cancelConfirm();
                           }
                         }}
                         class={cn(
@@ -271,10 +297,12 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
                                   <IconButton
                                     variant="ghost"
                                     size="xs"
+                                    data-slot="session-delete"
                                     label={`Delete ${session.title}`}
                                     onClick={() => {
                                       if (props.confirmDelete) {
                                         setPendingDeleteId(session.id);
+                                        focusRowButton("session-delete-cancel");
                                       } else {
                                         onDelete()(session.id);
                                       }
@@ -300,8 +328,9 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
                                   <IconButton
                                     variant="ghost"
                                     size="xs"
+                                    data-slot="session-delete-cancel"
                                     label={`Cancel delete ${session.title}`}
-                                    onClick={() => setPendingDeleteId(null)}
+                                    onClick={cancelConfirm}
                                   >
                                     <IconX size={12} />
                                   </IconButton>
