@@ -816,7 +816,9 @@ describe("MediaCard and AssetGrid", () => {
 
     const brokenImg = screen.getByAltText("Broken");
     await fireEvent.error(brokenImg);
-    expect(screen.getByText(/unable to load image preview/i)).toBeInTheDocument();
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent(/unable to load image preview/i);
+    expect(status.className).toContain("m-auto");
 
     await fireEvent.click(screen.getByRole("button", { name: /next image/i }));
     expect(screen.getByAltText("Valid")).toHaveAttribute("src", "/valid.png");

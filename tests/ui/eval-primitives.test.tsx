@@ -486,6 +486,35 @@ describe("VideoPlayer", () => {
     await fireEvent.click(nextFrameBtn);
     expect(video.currentTime).toBeCloseTo(1 / 24, 4);
   });
+
+  it("dismisses open settings popover on video pointerdown+click without toggling playback and reveals both overlays on root focus-visible", async () => {
+    const { container } = render(() => (
+      <main>
+        <VideoPlayer src="/clips/dismiss.mp4" title="Dismiss Test" durationSec={10} />
+      </main>
+    ));
+
+    const video = container.querySelector("video") as HTMLVideoElement;
+    const playSpy = vi.spyOn(video, "play").mockResolvedValue(undefined);
+    vi.spyOn(video, "pause").mockImplementation(() => {});
+
+    // Open settings popover, then click video via pointerdown+click: playback must NOT start.
+    await fireEvent.click(screen.getByRole("button", { name: /video settings/i }));
+    expect(screen.getByRole("dialog", { name: "Video settings menu" })).toBeInTheDocument();
+
+    await fireEvent.pointerDown(video, { button: 0, pointerType: "mouse" });
+    await fireEvent.pointerUp(window);
+    await fireEvent.click(video);
+    expect(playSpy).not.toHaveBeenCalled();
+
+    // Subsequent normal click on video starts playback.
+    await fireEvent.click(video);
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    // Both top title overlay and bottom controls overlay reveal on root :focus-visible.
+    const overlays = Array.from(container.querySelectorAll(".group-focus-visible\\/player\\:opacity-100"));
+    expect(overlays.length).toBe(2);
+  });
 });
 
 describe("DiffView", () => {

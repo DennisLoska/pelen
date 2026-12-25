@@ -101,6 +101,7 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
   let rootEl: HTMLDivElement | undefined;
   let videoEl: HTMLVideoElement | undefined;
   let skipNextVideoClick = false;
+  let skipResetTimer: ReturnType<typeof setTimeout> | undefined;
 
   const [playing, setPlaying] = createSignal(false);
   const [currentTime, setCurrentTime] = createSignal(0);
@@ -209,6 +210,29 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
   });
 
   createEffect(() => {
+    if (!settingsOpen() || typeof window === "undefined") return;
+    const clearLater = (): void => {
+      if (skipResetTimer !== undefined) clearTimeout(skipResetTimer);
+      skipResetTimer = setTimeout(() => {
+        skipNextVideoClick = false;
+        skipResetTimer = undefined;
+      }, 0);
+    };
+    const onCapturePointerDown = (event: PointerEvent): void => {
+      if (event.button !== 0) return;
+      const target = event.target as Node | null;
+      if (!videoEl || !target || (target !== videoEl && !videoEl.contains(target))) return;
+      skipNextVideoClick = true;
+      window.addEventListener("pointerup", clearLater, { once: true });
+      window.addEventListener("pointercancel", clearLater, { once: true });
+    };
+    window.addEventListener("pointerdown", onCapturePointerDown, { capture: true });
+    onCleanup(() => {
+      window.removeEventListener("pointerdown", onCapturePointerDown, { capture: true });
+    });
+  });
+
+  createEffect(() => {
     if (typeof document === "undefined") return;
     const onFullscreenChange = (): void => {
       setFullscreen(Boolean(rootEl && document.fullscreenElement === rootEl));
@@ -218,6 +242,10 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
   });
 
   onCleanup(() => {
+    if (skipResetTimer !== undefined) {
+      clearTimeout(skipResetTimer);
+      skipResetTimer = undefined;
+    }
     if (videoEl) {
       try {
         videoEl.pause();
@@ -408,6 +436,7 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
               onClick={() => {
                 if (skipNextVideoClick) {
                   skipNextVideoClick = false;
+                  if (settingsOpen()) setSettingsOpen(false);
                   return;
                 }
                 if (settingsOpen()) {
@@ -468,7 +497,7 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                 "absolute inset-x-0 bottom-0 z-20 flex flex-col gap-1.5 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-3.5 pb-2.5 pt-10 transition-opacity duration-200",
                 controlsVisible()
                   ? "opacity-100"
-                  : "opacity-0 group-hover/player:opacity-100 group-has-[:focus-visible]/player:opacity-100",
+                  : "opacity-0 group-hover/player:opacity-100 group-focus-visible/player:opacity-100 group-has-[:focus-visible]/player:opacity-100",
               )}
             >
               <div
@@ -584,12 +613,6 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                     <KobaltePopover.Portal mount={fullscreen() && rootEl ? rootEl : undefined}>
                       <KobaltePopover.Content
                         aria-label="Video settings menu"
-                        onPointerDownOutside={(event) => {
-                          const target = event.detail.originalEvent.target as Node | null;
-                          if (videoEl && target && (target === videoEl || videoEl.contains(target))) {
-                            skipNextVideoClick = true;
-                          }
-                        }}
                         onClick={(e: MouseEvent) => e.stopPropagation()}
                         class="z-50 max-h-[70dvh] w-60 overflow-y-auto rounded-xl border border-white/15 bg-neutral-950/92 p-2.5 text-xs text-white shadow-2xl backdrop-blur-md outline-none [transform-origin:var(--kb-popper-content-transform-origin)] data-[expanded]:animate-[pelen-pop-in_150ms_var(--ease-out-expo)] data-[closed]:animate-[pelen-pop-out_120ms_ease-in_forwards]"
                       >
