@@ -1,6 +1,7 @@
 import {
   isEvalArtifact,
   isEvalTargetToolCall,
+  resolveScorerConfig,
   safeArtifactUrl,
   type EvalArtifact,
   type EvalCaseDraft,
@@ -13,6 +14,8 @@ import {
   type EvalModality,
   type EvalRunConfig,
   type EvalScorerKind,
+  type EvalScorerParameter,
+  type EvalScorerParameterValue,
   type EvalScorerPreviewRequest,
   type EvalScorerSpec,
   type EvalStartRunRequest,
@@ -408,6 +411,18 @@ export function validateScorerSpec(spec: unknown): EvalScorerSpec {
     id,
     name,
   };
+}
+
+export function assertScorerParameters(
+  spec: Pick<EvalScorerSpec, "id" | "name" | "config">,
+  parameters: readonly EvalScorerParameter[],
+): Record<string, EvalScorerParameterValue> {
+  const { values, issues } = resolveScorerConfig(parameters, spec.config);
+  if (issues.length > 0) {
+    const problems = issues.map((issue) => `${issue.key}: ${issue.message}`).join(" ");
+    throw badRequest(`Scorer "${spec.name}" (${spec.id}) has invalid parameters. ${problems}`);
+  }
+  return values;
 }
 
 export function validateScorerPreviewRequest(body: unknown): EvalScorerPreviewRequest {

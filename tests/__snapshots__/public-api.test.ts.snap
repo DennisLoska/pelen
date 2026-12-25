@@ -274,6 +274,7 @@ exports[`public package API > exports stable entrypoint surfaces 9`] = `
   "createRecordMapperAdapter",
   "createRouterPromptTarget",
   "createStructuredTarget",
+  "defineCustomScorer",
   "escapeUntrustedTag",
   "memoryEvalStore",
   "redactEvalSecrets",

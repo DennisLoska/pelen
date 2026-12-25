@@ -1,5 +1,10 @@
-import type { EvalScorerKind, EvalScorerSpec } from "../../index.js";
+import type {
+  EvalCustomScorerDescriptor,
+  EvalScorerKind,
+  EvalScorerSpec,
+} from "../../index.js";
 import { EvalEngineError } from "../errors.js";
+import { describeCustomScorer } from "./define.js";
 import { DETERMINISTIC_SCORERS } from "./deterministic.js";
 import { createJudgePanelScorer, createLlmJudgeScorer } from "./llm-judge.js";
 import { MEDIA_TECHNICAL_SCORERS } from "./media.js";
@@ -98,6 +103,10 @@ export function createDefaultScorerRegistry(
         kinds.add(key);
       }
       return [...kinds];
+    },
+
+    listCustom(): readonly EvalCustomScorerDescriptor[] {
+      return Array.from(custom, ([id, scorer]) => describeCustomScorer(id, scorer));
     },
 
     resolve(spec: EvalScorerSpec): EvalScorerFn {
