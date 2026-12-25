@@ -125,9 +125,6 @@ function buildStaticResponse(
       const slice = file.bytes.subarray(parsed.start, parsed.end + 1);
       headers.set("Content-Range", `bytes ${parsed.start}-${parsed.end}/${total}`);
       headers.set("Content-Length", String(slice.byteLength));
-      if (method === "HEAD") {
-        return new Response(null, { status: 206, headers });
-      }
       const body = new Uint8Array(slice.byteLength);
       body.set(slice);
       return new Response(body, { status: 206, headers });
