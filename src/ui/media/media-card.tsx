@@ -5,6 +5,7 @@ import { IconAlert, IconAudio, IconChevronDown, IconPlay } from "../icons.js";
 import { Badge } from "../primitives/badge.js";
 import { Checkbox } from "../primitives/checkbox.js";
 import { buildWaveformPeaks, formatMediaTime, normalizeMetaPills } from "./media-utils.js";
+import { createKeyedRows } from "./keyed-rows.js";
 
 /** Single key/value metadata entry inside a {@link MediaCardSection}. */
 export interface MediaCardSectionEntry {
@@ -72,6 +73,12 @@ export interface MediaCardProps {
   onSelectChange?: (selected: boolean) => void;
   /** Called when the card preview is clicked. */
   onOpen?: (item: MediaCardItem) => void;
+  /**
+   * Called when the preview `<img>` of an `image` item fails to load.
+   *
+   * Not called when `safeMediaUrl` rejects the URL and renders the unavailable fallback.
+   */
+  onImageError?: (item: MediaCardItem, event: Event) => void;
   /** Optional action controls (e.g. buttons or a `DropdownMenu`) rendered beside the title. */
   actions?: JSX.Element;
   /** Optional structured metadata sections (overrides `item.sections` when provided). */
@@ -211,6 +218,7 @@ export function MediaCard(props: MediaCardProps): JSX.Element {
 
   const metaPills = createMemo(() => normalizeMetaPills(props.item.meta));
   const sections = createMemo(() => props.sections ?? props.item.sections ?? []);
+  const sectionRows = createKeyedRows(sections, (section) => section.title);
 
   const audioPeaks = createMemo(() =>
     props.item.kind === "audio"
@@ -239,6 +247,7 @@ export function MediaCard(props: MediaCardProps): JSX.Element {
               src={validUrl()}
               alt={props.item.alt ?? props.item.title}
               loading="lazy"
+              onError={(event) => props.onImageError?.(props.item, event)}
               class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
             />
           </Show>
@@ -378,10 +387,13 @@ export function MediaCard(props: MediaCardProps): JSX.Element {
           </div>
         </Show>
 
-        <Show when={sections().length > 0}>
+        <Show when={sectionRows.keys().length > 0}>
           <div class="flex flex-col gap-2.5">
-            <For each={sections()}>
-              {(section) => <CardSectionBlock section={section} />}
+            <For each={sectionRows.keys()}>
+              {(key) => {
+                const section = sectionRows.row(key);
+                return <CardSectionBlock section={section()} />;
+              }}
             </For>
           </div>
         </Show>
