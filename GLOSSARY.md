@@ -304,9 +304,15 @@ _Considered_: Conversation, thread.
 
 ### Chat Session Store
 
-The database-agnostic persistence seam (`ChatSessionStore`) for creating, loading, appending, truncating, listing, and deleting Chat Sessions.
+The database-agnostic persistence seam (`ChatSessionStore`) for creating, loading, appending, truncating, listing, deleting, and optionally renaming Chat Sessions.
 
 _Considered_: Chat repository, history store.
+
+### Chat Session Action
+
+An application-defined item (`ChatSessionAction`) in the actions menu of a `ChatSessionList` card, such as "Export as Markdown". It appears between the built-in Rename and Delete items.
+
+_Considered_: Session command, menu slot.
 
 ### Chat Attachment
 
@@ -384,7 +390,7 @@ _Considered_: Chat endpoint, chat controller.
 
 ### Chat Sessions Handler
 
-A Fetch-standard `(req: Request) => Promise<Response>` server function (`createChatSessionsHandler`) exposing principal-scoped session listing, loading, and deletion over either a Chat Session Store (`{ store }`) or a Chat Engine (`{ engine }`), whose deletes abort an active turn.
+A Fetch-standard `(req: Request) => Promise<Response>` server function (`createChatSessionsHandler`) exposing principal-scoped session listing, loading, renaming, and deletion over either a Chat Session Store (`{ store }`) or a Chat Engine (`{ engine }`), whose deletes abort an active turn.
 
 _Considered_: Sessions endpoint, history handler, session REST controller.
 

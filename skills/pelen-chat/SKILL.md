@@ -146,7 +146,7 @@ export const handleUsage = createUsageHandler({ service: usage, authorize: auth 
 ## Composition rules
 
 - Verify identity in `authorize` (signed cookie/token); never trust `x-user-id`.
-- Scope `ChatSessionStore<Ctx>`, `ChatAttachmentStore`, `AiLadderStore<Ctx>`, and `AiDisabledModelStore<Ctx>` per principal; share `createChatEngine` across Fetch/tRPC (uploads stay on Fetch).
+- Scope `ChatSessionStore<Ctx>`, `ChatAttachmentStore`, `AiLadderStore<Ctx>`, and `AiDisabledModelStore<Ctx>` per principal; share `createChatEngine` across Fetch/tRPC (uploads stay on Fetch). Optional `ChatSessionStore.rename` backs `PATCH /chat/sessions/:id` (`{ title }`, 1-200 chars, else 501) and tRPC `renameSession`.
 - Use `agent`/`tools` (`defineTool`/`zodChatTool`) for guardrails, `toolMediaResult`, `toolCustomResult`; bound `maxToolSteps`.
 - Log raw errors in `onError` (`toChatError` sanitizes client text); wire `resolveRouting: aiSettings.ladder.resolveRouting`.
 - On Cloudflare Workers, build the router per `env` with durable stores; keep Host Entry Points (`@pelen/kit/ai/fs`, `https://pelen.dev/docs/api/ai-fs.md`, `@pelen/kit/chat/fs`) out of edge bundles.

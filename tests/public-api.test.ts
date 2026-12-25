@@ -180,6 +180,8 @@ describe("public package API", () => {
         "MAX_CUSTOM_PART_DEPTH",
         "MAX_CUSTOM_PART_NODES",
         "MAX_CUSTOM_PARTS_PER_MESSAGE",
+        "normalizeChatSessionTitle",
+        "MAX_CHAT_SESSION_TITLE_CHARS",
       ]),
     );
     expect(Object.keys(chatServer)).toEqual(

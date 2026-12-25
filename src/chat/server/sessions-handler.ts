@@ -1,6 +1,8 @@
+import { normalizeChatSessionTitle } from "../session-title.js";
+import { ChatEngineError, type ChatEngine } from "./chat-engine.js";
 import { SAFE_CHAT_ERROR_MESSAGES, type SafeChatError } from "./error-map.js";
 import { storedToUiMessages } from "./message-mapper.js";
-import type { ChatEngine } from "./chat-engine.js";
+import { readBody, TOO_LARGE } from "./read-body.js";
 import type { ChatSessionStore } from "./types.js";
 
 type MaybePromise<T> = T | Promise<T>;
@@ -8,8 +10,8 @@ type MaybePromise<T> = T | Promise<T>;
 /**
  * Options shared by both `createChatSessionsHandler` variants (store mode and engine mode).
  *
- * Security note for cookie-authenticated deployments: `DELETE /:id` mutates server state.
- * Because browsers attach cookies automatically on cross-site requests, enforce CSRF
+ * Security note for cookie-authenticated deployments: `PATCH /:id` and `DELETE /:id` mutate server
+ * state. Because browsers attach cookies automatically on cross-site requests, enforce CSRF
  * protection (for example by checking the `Origin` / `Sec-Fetch-Site` headers or validating
  * a CSRF token) inside `authorize` or upstream middleware before authorizing requests.
  *
@@ -27,7 +29,7 @@ interface ChatSessionsHandlerCommonOptions<Ctx = undefined> {
    */
   authorize?: (req: Request) => MaybePromise<Ctx | Response | null | undefined>;
   /**
-   * Mount path prefix stripped before routing (`/` for list, `/:id` for get/delete), for example `"/api/sessions"`.
+   * Mount path prefix stripped before routing (`/` for list, `/:id` for get/rename/delete), for example `"/api/sessions"`.
    * @default "/"
    */
   basePath?: string;
@@ -43,8 +45,8 @@ interface ChatSessionsHandlerCommonOptions<Ctx = undefined> {
  * Options for {@link createChatSessionsHandler}. Provide exactly one of `store` (direct
  * `ChatSessionStore` access) or `engine` (routes go through a Chat Engine).
  *
- * Security note for cookie-authenticated deployments: `DELETE /:id` mutates server state.
- * Because browsers attach cookies automatically on cross-site requests, enforce CSRF
+ * Security note for cookie-authenticated deployments: `PATCH /:id` and `DELETE /:id` mutate server
+ * state. Because browsers attach cookies automatically on cross-site requests, enforce CSRF
  * protection (for example by checking the `Origin` / `Sec-Fetch-Site` headers or validating
  * a CSRF token) inside `authorize` or upstream middleware before authorizing requests.
  *
@@ -60,8 +62,9 @@ export type CreateChatSessionsHandlerOptions<Ctx = undefined> = ChatSessionsHand
       }
     | {
         /**
-         * Chat Engine whose `listSessions` / `getSession` / `deleteSession` back the routes;
-         * deletes go through its session locks and abort an active turn for that Chat Session.
+         * Chat Engine whose `listSessions` / `getSession` / `renameSession` / `deleteSession`
+         * back the routes; deletes go through its session locks and abort an active turn for that
+         * Chat Session.
          */
         engine: ChatEngine<Ctx>;
         /** Must be omitted when `engine` is set. */
@@ -69,15 +72,20 @@ export type CreateChatSessionsHandlerOptions<Ctx = undefined> = ChatSessionsHand
       }
   );
 
-/** Fetch-standard Chat Sessions Handler: answers session list, load and delete requests with JSON. */
+/** Fetch-standard Chat Sessions Handler: answers session list, load, rename and delete requests with JSON. */
 export type ChatSessionsHandler = (req: Request) => Promise<Response>;
 
 const MAX_ID_CHARS = 200;
+const MAX_RENAME_BODY_BYTES = 8_192;
 
 const SESSION_MESSAGES = {
   methodNotAllowed: "Method not allowed.",
   notFound: "Chat session not found.",
   invalidPath: "Invalid session identifier.",
+  unsupportedMediaType: "Content-Type must be application/json.",
+  tooLarge: "Request body is too large.",
+  invalidRename: "Request body must be a JSON object with a title of 1 to 200 characters.",
+  renameUnsupported: "Session renaming is not supported by the configured store.",
 } as const;
 
 function jsonResponse(status: number, body: unknown, headers: HeadersInit = {}): Response {
@@ -97,6 +105,41 @@ function badRequest(status: number, message: string, headers?: HeadersInit): Res
 
 function internalError(): SafeChatError {
   return { code: "internal", message: SAFE_CHAT_ERROR_MESSAGES.internal, retryable: false };
+}
+
+async function readRenameTitle(req: Request): Promise<string | Response> {
+  const mediaType = req.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+  if (mediaType !== "application/json") {
+    await req.body?.cancel().catch(() => {});
+    return badRequest(415, SESSION_MESSAGES.unsupportedMediaType);
+  }
+  let raw: string | typeof TOO_LARGE;
+  try {
+    raw = await readBody(req, MAX_RENAME_BODY_BYTES);
+  } catch {
+    return badRequest(400, SESSION_MESSAGES.invalidRename);
+  }
+  if (raw === TOO_LARGE) {
+    return badRequest(413, SESSION_MESSAGES.tooLarge);
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    return badRequest(400, SESSION_MESSAGES.invalidRename);
+  }
+  if (typeof json !== "object" || json === null || Array.isArray(json)) {
+    return badRequest(400, SESSION_MESSAGES.invalidRename);
+  }
+  const rawTitle = (json as Record<string, unknown>).title;
+  if (typeof rawTitle !== "string") {
+    return badRequest(400, SESSION_MESSAGES.invalidRename);
+  }
+  const title = normalizeChatSessionTitle(rawTitle);
+  if (title === null) {
+    return badRequest(400, SESSION_MESSAGES.invalidRename);
+  }
+  return title;
 }
 
 function withNoStore(response: Response): Response {
@@ -190,11 +233,12 @@ function parseSessionRoute(urlString: string, prefix: readonly (string | null)[]
 }
 
 /**
- * Creates a Fetch-standard Chat Sessions Handler for listing, loading and deleting Chat Sessions.
+ * Creates a Fetch-standard Chat Sessions Handler for listing, loading, renaming and deleting Chat Sessions.
  *
  * Routes, relative to {@link CreateChatSessionsHandlerOptions.basePath}:
  * - `GET /` -> `{ sessions: ChatSessionSummary[] }`
  * - `GET /:id` -> `{ id, messages: UiMessage[] }` (or `404`)
+ * - `PATCH /:id` -> `{ renamed: true }` (or `404`)
  * - `DELETE /:id` -> `{ deleted: true }` (or `404`)
  *
  * Pass either a `store` (direct `ChatSessionStore` access) or an `engine` (a Chat Engine, so
@@ -206,9 +250,11 @@ function parseSessionRoute(urlString: string, prefix: readonly (string | null)[]
  * @typeParam Ctx - Request context returned by `authorize`.
  * @param opts - Store or engine, authorization, mount path and error logging.
  * @returns A {@link ChatSessionsHandler}.
- * @remarks Server-only. Errors become JSON `{ error }` responses (`400` invalid ids,
- * `401` when `authorize` returns `null` or `undefined`, `404`, `405` with an `allow` header, `500` for
- * storage failures), all with `cache-control: no-store`.
+ * @remarks Server-only. Errors become JSON `{ error }` responses (`400` invalid ids or rename
+ * bodies, `401` when `authorize` returns `null` or `undefined`, `404`, `405` with an `allow`
+ * header, `413` for oversized rename bodies, `415` for non-JSON rename requests, `500` for
+ * storage failures, `501` when the configured store does not support renaming), all with
+ * `cache-control: no-store`.
  *
  * @example
  * ```ts
@@ -263,8 +309,8 @@ export function createChatSessionsHandler<Ctx = undefined>(
     if (route.kind === "list" && method !== "GET") {
       return badRequest(405, SESSION_MESSAGES.methodNotAllowed, { allow: "GET" });
     }
-    if (route.kind === "item" && method !== "GET" && method !== "DELETE") {
-      return badRequest(405, SESSION_MESSAGES.methodNotAllowed, { allow: "GET, DELETE" });
+    if (route.kind === "item" && method !== "GET" && method !== "PATCH" && method !== "DELETE") {
+      return badRequest(405, SESSION_MESSAGES.methodNotAllowed, { allow: "GET, PATCH, DELETE" });
     }
 
     let ctx: Ctx;
@@ -315,6 +361,23 @@ export function createChatSessionsHandler<Ctx = undefined>(
         }
         return jsonResponse(200, { id: route.id, messages: storedToUiMessages(stored) });
       }
+      if (method === "PATCH") {
+        const title = await readRenameTitle(req);
+        if (title instanceof Response) {
+          return title;
+        }
+        let renamed: boolean;
+        if (engine !== undefined) {
+          renamed = await engine.renameSession(ctx, route.id, title);
+        } else if (opts.store.rename === undefined) {
+          return badRequest(501, SESSION_MESSAGES.renameUnsupported);
+        } else {
+          renamed = await opts.store.rename(ctx, route.id, title);
+        }
+        return renamed
+          ? jsonResponse(200, { renamed: true })
+          : badRequest(404, SESSION_MESSAGES.notFound);
+      }
       const deleted =
         engine !== undefined
           ? await engine.deleteSession(ctx, route.id)
@@ -324,6 +387,9 @@ export function createChatSessionsHandler<Ctx = undefined>(
       }
       return jsonResponse(200, { deleted: true });
     } catch (err) {
+      if (err instanceof ChatEngineError) {
+        return jsonError(err.status, err.safeError);
+      }
       reportError(err, ctx);
       return jsonError(500, internalError());
     }

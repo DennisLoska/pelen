@@ -26,7 +26,7 @@ import {
   type StoredChatMessage,
 } from "../../../src/chat/server/index.js";
 import { memorySessionControls } from "../../../src/chat/server/stores/memory.js";
-import { readSSE } from "./fakes.js";
+import { fakeRouter, readSSE } from "./fakes.js";
 
 interface UserCtx {
   userId: string;
@@ -432,7 +432,7 @@ describe("createChatSessionsHandler", () => {
 
     const postItem = await handler(new Request("http://local/api/sessions/enc%20id", { method: "POST" }));
     expect(postItem.status).toBe(405);
-    expect(postItem.headers.get("allow")).toBe("GET, DELETE");
+    expect(postItem.headers.get("allow")).toBe("GET, PATCH, DELETE");
 
     expect((await handler(new Request("http://local/other"))).status).toBe(404);
     expect((await handler(new Request("http://local/api/sessions/a/b"))).status).toBe(404);
@@ -1342,5 +1342,79 @@ describe("createChatEngine resolveRouting", () => {
     });
     expect(events.at(-1)).toMatchObject({ type: "done" });
     expect(requests).toHaveLength(1);
+  });
+});
+
+describe("ChatEngine.renameSession", () => {
+  const alice: UserCtx = { userId: "alice" };
+  const bob: UserCtx = { userId: "bob" };
+  const makeStore = () =>
+    memorySessionStore<UserCtx>({ principal: (ctx) => ctx.userId, idFactory: () => "sess-1" });
+
+  it("normalizes the title and isolates principals", async () => {
+    const store = makeStore();
+    const { id } = await store.create(alice);
+    const engine = createChatEngine<UserCtx>({ router: fakeRouter, store });
+    expect(await engine.renameSession(alice, id, "  Launch \n plan ")).toBe(true);
+    expect((await engine.listSessions(alice))[0]!.title).toBe("Launch plan");
+    expect(await engine.renameSession(bob, id, "Mine now")).toBe(false);
+    expect(await engine.renameSession(alice, "missing", "Nope")).toBe(false);
+  });
+
+  it.each([
+    ["sess-1", "   "],
+    ["sess-1", "x".repeat(201)],
+    ["", "Valid"],
+    ["x".repeat(201), "Valid"],
+  ])("rejects id %j with title %j before calling the store", async (id, title) => {
+    const store = makeStore();
+    const rename = vi.spyOn(store, "rename");
+    const engine = createChatEngine<UserCtx>({ router: fakeRouter, store });
+    await expect(engine.renameSession(alice, id, title)).rejects.toMatchObject({
+      code: "invalid_request",
+      status: 400,
+      safeError: { code: "bad_request", retryable: false },
+    });
+    expect(rename).not.toHaveBeenCalled();
+  });
+
+  it("reports a store without rename as unsupported", async () => {
+    const store = { ...makeStore() };
+    delete store.rename;
+    const engine = createChatEngine<UserCtx>({ router: fakeRouter, store });
+    const error = await engine.renameSession(alice, "sess-1", "Valid").catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(ChatEngineError);
+    expect(error).toMatchObject({ code: "unsupported", status: 501 });
+  });
+
+  it("renames during an active turn without aborting it", async () => {
+    const store = makeStore();
+    const { id } = await store.create(alice);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let started!: () => void;
+    const inTurn = new Promise<void>((resolve) => { started = resolve; });
+    const engine = createChatEngine<UserCtx>({
+      router: fakeRouter,
+      store,
+      streamAdapter: async (input) => {
+        started();
+        await gate;
+        input.onText("done");
+        return { text: "done", reasoning: "", toolCalls: [], finish: "stop" };
+      },
+    });
+    const events: ChatEvent[] = [];
+    const turn = (async () => {
+      for await (const event of engine.streamTurn(alice, { sessionId: id, message: { content: "hi" } })) {
+        events.push(event);
+      }
+    })();
+    await inTurn;
+    expect(await engine.renameSession(alice, id, "Renamed live")).toBe(true);
+    release();
+    await turn;
+    expect(events.at(-1)).toMatchObject({ type: "done" });
+    expect((await store.list(alice))[0]).toMatchObject({ title: "Renamed live", messageCount: 2 });
   });
 });
