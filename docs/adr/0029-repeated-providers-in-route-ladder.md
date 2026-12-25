@@ -1,4 +1,4 @@
-# ADR-0028: Repeated Providers in Route Ladder
+# ADR-0029: Repeated Providers in Route Ladder
 
 `@pelen/kit` relaxes the Route Ladder uniqueness invariant from one step per provider to one step per `(provider, model)` pair, and widens `RouterConfig.fallback` / `RouterBuilder.fallback()` to accept explicit `Route` steps alongside `ProviderId` strings.
 

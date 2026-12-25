@@ -10,7 +10,7 @@
 
 **Tech Stack:** TypeScript (NodeNext), SolidJS 1.9, `@kobalte/core`, Tailwind v4, Zod v4, tRPC v11, Vitest, `@solidjs/testing-library`, `vitest-axe`, Playwright.
 
-**Spec:** `docs/specs/2026-12-25-repeated-provider-fallback-ladder-design.md`. **ADR:** `docs/adr/0028-repeated-providers-in-route-ladder.md`.
+**Spec:** `docs/specs/2026-12-25-repeated-provider-fallback-ladder-design.md`. **ADR:** `docs/adr/0029-repeated-providers-in-route-ladder.md`.
 
 ---
 
