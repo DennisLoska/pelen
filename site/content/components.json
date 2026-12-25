@@ -4,7 +4,7 @@
     "name": "Button",
     "export": "Button",
     "category": "primitives",
-    "description": "Themed native button with six variants, four sizes, and a built-in loading state that shows a spinner and sets aria-busy.",
+    "description": "Themed native button with six variants, four sizes, responsive touch targets, and a built-in loading state that shows a spinner and sets aria-busy.",
     "usage": "import { Button } from \"@pelen/kit/ui\";\n\nexport function Actions() {\n  return (\n    <div class=\"flex flex-wrap gap-2\">\n      <Button>Save changes</Button>\n      <Button variant=\"outline\">Cancel</Button>\n      <Button variant=\"destructive\" size=\"sm\">Delete</Button>\n      <Button loading>Saving…</Button>\n    </div>\n  );\n}",
     "propsInterface": "ButtonProps"
   },
@@ -13,7 +13,7 @@
     "name": "IconButton",
     "export": "IconButton",
     "category": "primitives",
-    "description": "Square icon-only button that requires an accessible label, rendered as aria-label.",
+    "description": "Square icon-only button that requires an accessible label, rendered as aria-label, with a 44px touch target on small screens.",
     "usage": "import { IconButton, IconCopy } from \"@pelen/kit/ui\";\n\nexport function CopyAction() {\n  return (\n    <IconButton label=\"Copy to clipboard\" variant=\"ghost\" onClick={() => navigator.clipboard.writeText(\"pelen\")}>\n      <IconCopy />\n    </IconButton>\n  );\n}",
     "propsInterface": "IconButtonProps"
   },
@@ -40,7 +40,7 @@
     "name": "Input",
     "export": "Input",
     "category": "primitives",
-    "description": "Themed text input that forwards every native input attribute and supports an invalid state.",
+    "description": "Themed text input that forwards every native input attribute, styles file inputs, and supports an invalid state.",
     "usage": "import { Input } from \"@pelen/kit/ui\";\n\nexport function Search() {\n  return <Input type=\"search\" placeholder=\"Search models…\" aria-label=\"Search models\" />;\n}",
     "propsInterface": "InputProps"
   },
@@ -76,7 +76,7 @@
     "name": "Select",
     "export": "Select",
     "category": "primitives",
-    "description": "Accessible single-value select built on Kobalte with a themed trigger and listbox.",
+    "description": "Accessible single-value select built on Kobalte with controlled open state, three sizes, a pill variant, and a fallback for values missing from its options.",
     "usage": "import { createSignal } from \"solid-js\";\nimport { Select } from \"@pelen/kit/ui\";\n\nexport function ProviderSelect() {\n  const [provider, setProvider] = createSignal(\"anthropic\");\n  return (\n    <Select\n      label=\"Provider\"\n      value={provider()}\n      onChange={setProvider}\n      options={[\n        { value: \"anthropic\", label: \"Anthropic\" },\n        { value: \"openai\", label: \"OpenAI\" },\n        { value: \"opencode-go\", label: \"OpenCode Go\" },\n      ]}\n    />\n  );\n}",
     "propsInterface": "SelectProps"
   },
@@ -94,7 +94,7 @@
     "name": "Switch",
     "export": "Switch",
     "category": "primitives",
-    "description": "Accessible on/off toggle with an inline label, usable controlled or uncontrolled.",
+    "description": "Accessible on/off toggle with a visible, hidden, or aria-label name, usable controlled or uncontrolled and inside native forms.",
     "usage": "import { createSignal } from \"solid-js\";\nimport { Switch } from \"@pelen/kit/ui\";\n\nexport function StreamingToggle() {\n  const [enabled, setEnabled] = createSignal(true);\n  return <Switch label=\"Stream responses\" checked={enabled()} onChange={setEnabled} />;\n}",
     "propsInterface": "SwitchProps"
   },
@@ -103,7 +103,7 @@
     "name": "Checkbox",
     "export": "Checkbox",
     "category": "primitives",
-    "description": "Accessible checkbox with an inline label, usable controlled or uncontrolled.",
+    "description": "Accessible checkbox with a visible, hidden, or aria-label name, usable controlled or uncontrolled and inside native forms.",
     "usage": "import { Checkbox } from \"@pelen/kit/ui\";\n\nexport function Consent() {\n  return <Checkbox label=\"Allow tool calls\" defaultChecked />;\n}",
     "propsInterface": "CheckboxProps"
   },
@@ -130,8 +130,8 @@
     "name": "Dialog",
     "export": "Dialog",
     "category": "primitives",
-    "description": "Modal dialog with focus trapping, composed from DialogTrigger, DialogContent, DialogHeader, DialogTitle, DialogDescription, and DialogFooter.",
-    "usage": "import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from \"@pelen/kit/ui\";\n\nexport function ConfirmReset() {\n  return (\n    <Dialog>\n      <DialogTrigger>Reset settings</DialogTrigger>\n      <DialogContent>\n        <DialogHeader>\n          <DialogTitle>Reset to defaults?</DialogTitle>\n          <DialogDescription>The model override will be removed.</DialogDescription>\n        </DialogHeader>\n        <DialogFooter>Changes apply immediately.</DialogFooter>\n      </DialogContent>\n    </Dialog>\n  );\n}",
+    "description": "Modal dialog with focus trapping and opener focus restore, composed from DialogTrigger, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, and DialogClose.",
+    "usage": "import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from \"@pelen/kit/ui\";\n\nexport function ConfirmReset() {\n  return (\n    <Dialog>\n      <DialogTrigger>Reset settings</DialogTrigger>\n      <DialogContent>\n        <DialogHeader>\n          <DialogTitle>Reset to defaults?</DialogTitle>\n          <DialogDescription>The model override will be removed.</DialogDescription>\n        </DialogHeader>\n        <DialogFooter>\n          <DialogClose>Cancel</DialogClose>\n        </DialogFooter>\n      </DialogContent>\n    </Dialog>\n  );\n}",
     "propsInterface": "DialogProps"
   },
   {
@@ -139,7 +139,7 @@
     "name": "Sheet",
     "export": "Sheet",
     "category": "primitives",
-    "description": "Drawer anchored to the left, right, or bottom edge of the viewport, composed from SheetTrigger, SheetContent, SheetTitle, and SheetClose.",
+    "description": "Drawer anchored to the left, right, or bottom edge of the viewport with opener focus restore, composed from SheetTrigger, SheetContent, SheetTitle, and SheetClose.",
     "usage": "import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from \"@pelen/kit/ui\";\n\nexport function FiltersDrawer() {\n  return (\n    <Sheet>\n      <SheetTrigger>Open filters</SheetTrigger>\n      <SheetContent side=\"right\">\n        <SheetTitle>Filters</SheetTitle>\n        <SheetClose>Done</SheetClose>\n      </SheetContent>\n    </Sheet>\n  );\n}",
     "propsInterface": "SheetProps"
   },

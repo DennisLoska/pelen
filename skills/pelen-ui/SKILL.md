@@ -30,8 +30,9 @@ Import Tailwind v4 bridges in your app CSS:
 ### Core UI Primitives & 68 Icons
 
 - Actions & status: `Button`, `IconButton` (requires `label`), `Badge`, `Alert`, `EmptyState`, `Skeleton`, `Spinner`, `Separator`, `Kbd`, `ProgressBar` (single-value or stacked segments), `Toast` (`Toaster` + `toast`).
-- Forms: `Input`, `Textarea`, `Label`, `Field`, `Select`, `LanguagePicker` (`DEFAULT_LANGUAGES`), `Switch`, `Checkbox`.
-- Surfaces & overlays: `Card` (`CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter`), `Tabs` (`TabsList`, `TabsTrigger`, `TabsContent`), `Collapsible` (`CollapsibleTrigger`, `CollapsibleContent`), `Table` (`TableHeader`, `TableBody`, `TableRow`, `TableHead`, `TableCell`, `TableCaption`), `Dialog`, `Sheet`, `Popover`, `DropdownMenu`, `Tooltip`.
+- Forms: `Input`, `Textarea`, `Label`, `Field`, `Select` (`open`, `size`, `variant="pill"`, `formatUnknownValue`), `LanguagePicker` (`DEFAULT_LANGUAGES`), `Switch`, `Checkbox` (`hideLabel`, `labelClass`, or `aria-label` without a label).
+- Touch targets: `Input`, `Button`, `IconButton`, `Select`, `Checkbox`, `Switch`, and `TabsTrigger` are at least 44px below `md`. Pass `touchTarget="compact"` only in dense rows (`IconButton size="xs"` is compact by default).
+- Surfaces & overlays: `Card` (`CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter`), `Tabs` (`TabsList`, `TabsTrigger`, `TabsContent`), `Collapsible` (`CollapsibleTrigger`, `CollapsibleContent`), `Table` (`TableHeader`, `TableBody`, `TableRow`, `TableHead`, `TableCell`, `TableCaption`), `Dialog` (`DialogClose`) and `Sheet` (`SheetClose`) with `initialFocus`, `dismissible`, and `hideCloseButton` on their content, `Popover`, `DropdownMenu`, `Tooltip`.
 - Icons (68 geometric SolidJS icons): `IconCpu`, `IconSparkles`, `IconMic`, etc., `ICON_CATALOG`, and `createIcon`.
 
 ### Shell, Rich Chat, Media, Data, Telemetry, Usage & Eval Lab

@@ -14,6 +14,7 @@ import {
   DialogTitle,
   IconButton,
   Input,
+  LanguagePicker,
   Select,
   Sheet,
   SheetClose,
@@ -316,11 +317,13 @@ describe.each([
         </Root>
       </>
     ));
-    await user.click(screen.getByRole("button", { name: "Edit" }));
-    await screen.findByRole("dialog");
+    const opener = screen.getByRole("button", { name: "Edit" });
+    await user.click(opener);
+    const dialog = await screen.findByRole("dialog");
     await user.keyboard("{Escape}");
     await waitFor(() => expect(onCloseAutoFocus).toHaveBeenCalledTimes(1));
-    expect(screen.getByRole("button", { name: "Edit" })).not.toHaveFocus();
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(opener).not.toHaveFocus();
   });
 
   it.each([
@@ -641,5 +644,16 @@ describe("Select hardening", () => {
     expect(await screen.findByRole("option", { name: "Alpha" })).toHaveClass("max-md:min-h-11");
     expect(screen.getByRole("listbox").parentElement).toHaveClass("max-w-[calc(100vw-1rem)]");
     expect(await axe(document.body)).toHaveNoViolations();
+  });
+});
+
+describe("touch target call sites", () => {
+  it("keeps inline LanguagePicker free of mobile touch-target minimums", () => {
+    const { container } = render(() => <LanguagePicker mode="inline" />);
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    const withMobileMin = Array.from(container.querySelectorAll("*")).filter((el) =>
+      el.classList.contains("max-md:min-h-11"),
+    );
+    expect(withMobileMin).toHaveLength(0);
   });
 });

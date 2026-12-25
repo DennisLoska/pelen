@@ -309,6 +309,7 @@ export function EvalDatasetWorkspace(props: EvalDatasetWorkspaceProps): JSX.Elem
         <Button
           variant="ghost"
           size="sm"
+          touchTarget="compact"
           aria-label={`Delete case ${row.externalId ?? row.id}`}
           onClick={() => void props.controller.deleteCase(row.datasetId, row.id)}
           class="h-7 w-7 p-0 text-muted-foreground hover:text-destructive"
@@ -575,6 +576,7 @@ export function EvalDatasetWorkspace(props: EvalDatasetWorkspaceProps): JSX.Elem
                             <Button
                               variant="ghost"
                               size="sm"
+                              touchTarget="compact"
                               aria-label={`Delete case ${row.externalId ?? row.id}`}
                               onClick={() => void props.controller.deleteCase(row.datasetId, row.id)}
                               class="h-7 w-7 shrink-0 p-0 text-muted-foreground hover:text-destructive"

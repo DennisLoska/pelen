@@ -538,6 +538,12 @@ A low-level, accessible SolidJS building block exported from `@pelen/kit/ui` (su
 
 _Considered_: Base component, atom.
 
+### Touch Target
+
+The minimum interactive area of a UI Primitive on small screens. With `touchTarget="auto"` a control is at least 44px below Tailwind's `md` breakpoint; `"compact"` keeps its desktop size for dense layouts.
+
+_Considered_: Hit area, tap target, mobile size.
+
 ### App Shell
 
 The responsive application layout primitive (`<AppShell>`) providing a sticky desktop sidebar, mobile topbar and drawer, and theme switcher slot.

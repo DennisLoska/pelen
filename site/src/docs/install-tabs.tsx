@@ -66,7 +66,7 @@ export function InstallTabs(props: InstallTabsProps): JSX.Element {
         <TabsList class="h-10 gap-0 rounded-none border-0 bg-transparent p-0 px-1">
           <For each={PACKAGE_MANAGERS}>
             {(pm) => (
-              <TabsTrigger value={pm} class="h-8 px-3 font-mono text-xs">
+              <TabsTrigger value={pm} touchTarget="compact" class="h-8 px-3 font-mono text-xs">
                 {pm}
               </TabsTrigger>
             )}
@@ -75,6 +75,7 @@ export function InstallTabs(props: InstallTabsProps): JSX.Element {
         <IconButton
           label={copied() ? "Copied" : "Copy install command"}
           variant="ghost"
+          touchTarget="compact"
           class="size-7"
           onClick={() => void copy(command(packageManager()), "Install command copied")}
         >
