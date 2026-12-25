@@ -21,6 +21,7 @@ import { EmptyState } from "../primitives/empty-state.js";
 import { EvalArtifactPreview } from "./eval-artifact-preview.js";
 import { formatLatency } from "./eval-format.js";
 import { EvalHumanReviewForm } from "./eval-human-review-form.js";
+import { ScorerCheckList } from "./scorer-check-list.js";
 
 /** Props for {@link EvalCaseInspector}. */
 export interface EvalCaseInspectorProps {
@@ -182,6 +183,10 @@ function ScorerBreakdownRow(props: { scorer: EvalScorerResult }): JSX.Element {
         >
           {props.scorer.reason}
         </p>
+      </Show>
+
+      <Show when={props.scorer.checks?.length ? props.scorer.checks : undefined}>
+        {(checks) => <ScorerCheckList checks={checks()} />}
       </Show>
 
       <Show when={props.scorer.panelVotes && props.scorer.panelVotes.length > 0}>

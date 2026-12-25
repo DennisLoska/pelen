@@ -8,6 +8,7 @@ import {
   type EvalCaseResult,
   type EvalClient,
   type EvalConcordanceMetrics,
+  type EvalCustomScorerDescriptor,
   type EvalDataset,
   type EvalDatasetInput,
   type EvalHumanReview,
@@ -60,6 +61,8 @@ export interface EvalLabController {
   cases: Accessor<readonly EvalCase[]>;
   /** Configured evaluation scorers. */
   scorers: Accessor<readonly EvalScorerSpec[]>;
+  /** Custom Scorers registered on the server, or `undefined` while the catalog is unknown (older server or failed request). */
+  customScorers: Accessor<readonly EvalCustomScorerDescriptor[] | undefined>;
   /** Registered evaluation targets. */
   targets: Accessor<readonly EvalTargetDescriptor[]>;
   /** Loaded evaluation runs (filtered by selected dataset when set). */
@@ -238,6 +241,9 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
   );
   const [cases, setCases] = createSignal<readonly EvalCase[]>([]);
   const [scorers, setScorers] = createSignal<readonly EvalScorerSpec[]>([]);
+  const [customScorers, setCustomScorers] = createSignal<
+    readonly EvalCustomScorerDescriptor[] | undefined
+  >(undefined);
   const [targets, setTargets] = createSignal<readonly EvalTargetDescriptor[]>([]);
   const [runs, setRuns] = createSignal<readonly EvalRun[]>([]);
   const [selectedRunId, setSelectedRunId] = createSignal<string | undefined>(
@@ -400,6 +406,16 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
     }
   };
 
+  // An older server or a custom client must never break refresh().
+  const loadCustomScorers = async (signal: AbortSignal) => {
+    try {
+      const list = await client.listCustomScorers?.(signal);
+      return Array.isArray(list) ? list : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
   const refresh = async (): Promise<void> => {
     if (disposed) return;
 
@@ -418,15 +434,17 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
     const activeDatasetId = selectedDatasetId();
 
     try {
-      const [nextDatasets, nextScorers, nextTargets, nextRuns, nextCases] = await Promise.all([
-        client.listDatasets(controller.signal),
-        client.listScorers(controller.signal),
-        client.listTargets(controller.signal),
-        client.listRuns(activeDatasetId, controller.signal),
-        activeDatasetId
-          ? client.listCases(activeDatasetId, controller.signal)
-          : Promise.resolve<EvalCase[]>([]),
-      ]);
+      const [nextDatasets, nextScorers, nextCustomScorers, nextTargets, nextRuns, nextCases] =
+        await Promise.all([
+          client.listDatasets(controller.signal),
+          client.listScorers(controller.signal),
+          loadCustomScorers(controller.signal),
+          client.listTargets(controller.signal),
+          client.listRuns(activeDatasetId, controller.signal),
+          activeDatasetId
+            ? client.listCases(activeDatasetId, controller.signal)
+            : Promise.resolve<EvalCase[]>([]),
+        ]);
 
       if (disposed || mySeq !== refreshSeq) return;
 
@@ -435,6 +453,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
       }
       setDatasets([...nextDatasets]);
       setScorers([...nextScorers]);
+      setCustomScorers(nextCustomScorers);
       setTargets([...nextTargets]);
       if (
         mySeq === refreshSeq &&
@@ -895,6 +914,7 @@ export function createEvalLab(options: CreateEvalLabOptions): EvalLabController 
     selectedDatasetId,
     cases,
     scorers,
+    customScorers,
     targets,
     runs,
     selectedRunId,
