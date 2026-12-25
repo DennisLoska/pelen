@@ -546,7 +546,7 @@ _Considered_: Locale switcher, language selector, i18n dropdown.
 
 ### UI Primitive
 
-A low-level, accessible SolidJS building block exported from `@pelen/kit/ui` (such as `<Button>`, `<Input>`, `<Card>`, or `<Field>`) styled exclusively with Semantic Tokens.
+A low-level, accessible SolidJS building block exported from `@pelen/kit/ui` styled exclusively with Semantic Tokens, covering actions, forms (`<Input>`, `<Textarea>`, `<Select>`, `<Combobox>`, `<Switch>`, `<Checkbox>`, `<RadioGroup>`, `<RadioInput>`, `<Slider>`, `<RangeInput>`, `<ColorInput>`, `<FileInput>`, `<FileDropzone>`), and containers or overlays (`<Card>`, `<Field>`, `<ScrollArea>`, `<ScrollBar>`, `<Dialog>`, `<Sheet>`, `<Popover>`).
 
 _Considered_: Base component, atom.
 
