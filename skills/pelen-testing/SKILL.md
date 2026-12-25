@@ -81,7 +81,7 @@ export async function pickProvider(page: PlaywrightPageLike): Promise<void> {
   const trigger = page.locator("#provider");
   console.log(await listOptions(trigger)); // [{ value, label }, ...]
   await chooseOption(trigger, "openai"); // by data-key, or { label: "OpenAI" }
-  await expectSelected(trigger, "OpenAI"); // visible text on Select, or data-value when present
+  await expectSelected(trigger, "openai"); // data-value on Select, or visible text when absent
 }
 ```
 
@@ -107,7 +107,7 @@ console.log(selectTrigger(document, field), selectedValue(document, field), sele
 - `recordingEvalStore` needs an inner store, e.g. `memoryEvalStore()` from `@pelen/kit/eval/server`; it is a plain object, so assigning a method stubs it (stubbed calls are not recorded in `calls`).
 - Use `chooseOption`, `expectSelected` and `listOptions` in Playwright tests. Use `selectTrigger`, `selectedValue`, `isSelectDisabled`, `selectOptions` and `chooseSelectValue` in jsdom, happy-dom or browser unit tests. On `@pelen/kit/ui` `Select`, per-option `disabled` is checked by Playwright `chooseOption` via `aria-disabled="true"` on the portaled `[role="option"]` because the hidden native `<option>` does not carry `disabled`; `chooseSelectValue` enforces native `<option disabled>` when present.
 - Set Select wait limits with `timeoutMs` and `pollIntervalMs`. Playwright's `expect.timeout` does not apply to these helpers.
-- `expectSelected` compares `data-value` when the trigger has it, otherwise the visible text (which `@pelen/kit/ui` `Select` renders). The error names which one it compared.
+- `expectSelected` compares `data-value` when the trigger has it (`@pelen/kit/ui` `Select` sets it whenever a value is selected), otherwise the visible text. The error names which one it compared.
 
 ## Anti-patterns
 

@@ -165,7 +165,7 @@ export async function switchProvider(page: PlaywrightPageLike): Promise<void> {
   console.log(options.map((option) => option.label));
 
   await chooseOption(trigger, "openai");
-  await expectSelected(trigger, "OpenAI"); // visible text on Select, or data-value when present
+  await expectSelected(trigger, "openai"); // data-value on Select, or visible text when absent
 
   await chooseOption(trigger, { label: /anthropic/i }, { timeoutMs: 2_000 });
   await expectSelected(trigger, /anthropic/i);
@@ -178,7 +178,7 @@ export async function switchProvider(page: PlaywrightPageLike): Promise<void> {
 | `expectSelected` | Waits until `data-value`, or the visible text without it, matches a string or RegExp |
 | `listOptions` | Returns every option as `{ value, label }`, then closes the listbox with Escape |
 
-Each call waits up to `timeoutMs` (5000 by default) and checks every `pollIntervalMs` (50 by default). Playwright's `expect.timeout` does not apply. `expectSelected` compares `data-value` when the trigger sets one, and falls back to the trigger's visible text (the default on `@pelen/kit/ui` `Select`); its error message names which source was compared.
+Each call waits up to `timeoutMs` (5000 by default) and checks every `pollIntervalMs` (50 by default). Playwright's `expect.timeout` does not apply. `expectSelected` compares `data-value` when the trigger sets one (`@pelen/kit/ui` `Select` sets it whenever a value is selected), and falls back to the trigger's visible text when `data-value` is absent; its error message names which source was compared.
 
 ### DOM unit tests
 

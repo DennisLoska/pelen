@@ -59,6 +59,7 @@ export { ColorInput, type ColorInputProps } from "./primitives/color-input.js";
 export { Combobox, type ComboboxOption, type ComboboxProps } from "./primitives/combobox.js";
 export {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -67,6 +68,7 @@ export {
   DialogTrigger,
 } from "./primitives/dialog.js";
 export type {
+  DialogCloseProps,
   DialogContentProps,
   DialogDescriptionProps,
   DialogFooterProps,
