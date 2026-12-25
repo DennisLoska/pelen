@@ -195,13 +195,20 @@ describe("planFor path map", () => {
   it.each([
     "src/chat/highlight/jsx.ts",
     "src/ui/icons/catalog.tsx",
-    "src/ui/primitives/tooltip.tsx",
+    "src/ui/primitives/color-input.tsx",
+    "src/ui/primitives/combobox.tsx",
     "src/ui/primitives/field.tsx",
+    "src/ui/primitives/file-input.tsx",
+    "src/ui/primitives/radio-group.tsx",
+    "src/ui/primitives/scroll-area.tsx",
+    "src/ui/primitives/slider.tsx",
+    "src/ui/primitives/tooltip.tsx",
     "src/ui/shell/page-header.tsx",
     "src/ui/chat/tool-call-pill.tsx",
   ])("sends %s to its site preview, because no Demo Surface shows it", (path) => {
     const plan = planFor({ changes: [modified(path)] });
     expect(rowsOf(plan)).toBe("V0 V1 V6");
+    expect(plan.journeys).toEqual([]);
     expect(plan.shots).toEqual([]);
     expect(plan.notes.join()).toContain("site");
   });

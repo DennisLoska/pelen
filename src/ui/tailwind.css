@@ -132,3 +132,28 @@
     scroll-behavior: auto !important;
   }
 }
+
+.pelen-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--border) 85%, transparent) transparent;
+}
+
+.pelen-scrollbar::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.pelen-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.pelen-scrollbar::-webkit-scrollbar-thumb {
+  background-color: color-mix(in oklab, var(--border) 85%, transparent);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.pelen-scrollbar::-webkit-scrollbar-thumb:hover {
+  background-color: var(--muted-foreground);
+}
