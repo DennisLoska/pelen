@@ -201,12 +201,15 @@ export const test = base.extend<Fixtures>({
             item.nodes.flatMap((node) => {
               const targetText = node.target.flat().join(" ");
               const element = resolveNode(node.target);
-              const accepted = entries.some(
-                (entry) =>
-                  entry.rule === item.id &&
-                  targetText.includes(entry.target) &&
-                  Boolean(element?.closest(entry.within)),
-              );
+              const accepted = entries.some((entry) => {
+                if (entry.rule !== item.id || !element?.closest(entry.within)) return false;
+                if (targetText.includes(entry.target)) return true;
+                try {
+                  return element.matches(entry.target);
+                } catch {
+                  return false;
+                }
+              });
               return accepted ? [] : [{ rule: item.id, target: targetText }];
             }),
           );
