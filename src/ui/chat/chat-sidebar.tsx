@@ -459,7 +459,7 @@ export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
           onPointerDown={onPointerDown}
           onKeyDown={onSeparatorKeyDown}
           onDblClick={() => commit(defaultWidth())}
-          class="group absolute inset-y-0 left-0 hidden w-2 -translate-x-1/2 cursor-col-resize touch-none select-none items-center justify-center hover:bg-primary/20 focus-visible:bg-primary/30 focus-visible:outline-none md:flex"
+          class="group absolute inset-y-0 left-0 z-10 hidden w-2 -translate-x-1/2 cursor-col-resize touch-none select-none items-center justify-center hover:bg-primary/20 focus-visible:bg-primary/30 focus-visible:outline-none md:flex"
         >
           <IconGrip
             size={14}

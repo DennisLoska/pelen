@@ -100,6 +100,7 @@ describe("ChatSidebar", () => {
     expect(separator).toHaveAttribute("aria-orientation", "vertical");
     expect(separator).toHaveAttribute("aria-valuemin", "340"); expect(separator).toHaveAttribute("aria-valuemax", "760");
     expect(separator).toHaveAttribute("aria-valuenow", "420"); expect(separator).toHaveAttribute("tabindex", "0");
+    expect(separator).toHaveClass("z-10");
     expect(container.firstElementChild).toBe(aside);
   });
 
