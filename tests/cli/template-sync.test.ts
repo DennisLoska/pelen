@@ -47,6 +47,7 @@ describe("Starter App template", () => {
     const file = (path: string) => TEMPLATE_FILES.find((f) => f.path === path)?.content ?? "";
     const serverApp = file("server/app.ts");
     const app = file("src/app.tsx");
+    const homeView = file("src/views/HomeView.tsx");
     const chatView = file("src/views/ChatView.tsx");
     const settingsView = file("src/views/SettingsView.tsx");
     const aiSettings = file("src/components/AiSettingsSection.tsx");
@@ -61,6 +62,8 @@ describe("Starter App template", () => {
     expect(app).toContain("uploads: true");
     expect(app).toContain("ThemeSwitcher");
     expect(app).toContain("Toaster");
+
+    expect(homeView).not.toContain('class="px-0"');
 
     expect(chatView).toContain("ChatSessionList");
     expect(chatView).toContain("collapsible");
