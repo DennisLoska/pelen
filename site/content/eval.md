@@ -1,14 +1,16 @@
 # Evaluation Lab
 
-`@pelen/kit/eval` and `@pelen/kit/eval/server` provide a database-agnostic, multimodal evaluation workbench: versioned datasets, 15 built-in deterministic, technical media, and LLM/VLM judge scorers, a deterministic-first Hard-Fail Invariant, live Eval Protocol SSE streaming (`x-pelen-eval: 1`), baseline regression comparison, Human Review concordance, AI Curation Copilot tools, optional tRPC v11 integration, and the reactive `<EvalLab>` workspace in `@pelen/kit/ui`.
+`@pelen/kit/eval` and `@pelen/kit/eval/server` provide a database-agnostic evaluation workbench with 15 built-in scorers, deterministic hard-fail gates, and live SSE streaming. Pair them with `<EvalLab>` in `@pelen/kit/ui` for dataset curation, baseline comparison, and human review.
 
 ## Host integration seams
 
 Evaluation stays decoupled from SQLite, Postgres, Drizzle, and application frameworks through three interfaces in `@pelen/kit/eval/server`:
 
-1. **`EvalStore`** — Persists datasets, cases, scorers, runs, case results, pinned baselines, and human reviews. Ships with `memoryEvalStore()` for tests/prototyping and `fileEvalStore({ dir })` from `@pelen/kit/eval/fs` for local JSON-on-disk storage (Node, Bun, Deno).
-2. **`EvalTarget`** — Executed once per `EvalCase` during a run to produce an `EvalTargetOutput` (`text`, `json`, multimodal `artifacts`, `toolCalls`, `latencyMs`, `inputTokens`, `outputTokens`, `costUsd`). Built-in factories: `createFunctionTarget`, `createPassthroughTarget`, `createRouterPromptTarget`, `createStructuredTarget`, and `createHttpTarget`.
-3. **`EvalIngestionAdapter`** — Maps records from your database, production logs, or JSONL files into canonical `EvalIngestionItem` cases keyed by `externalId` for idempotent re-sync. Built-in factories: `createJsonlIngestionAdapter` and `createRecordMapperAdapter`.
+| Seam | Role | Built-in implementations |
+| --- | --- | --- |
+| `EvalStore` | Persists datasets, cases, scorers, runs, case results, pinned baselines, and human reviews. | `memoryEvalStore()` for tests and prototyping; `fileEvalStore({ dir })` from `@pelen/kit/eval/fs` for local JSON-on-disk storage (Node, Bun, Deno). |
+| `EvalTarget` | Runs once per `EvalCase` to produce an `EvalTargetOutput` (`text`, `json`, `artifacts`, `toolCalls`, latency, tokens, cost). | `createFunctionTarget`, `createPassthroughTarget`, `createRouterPromptTarget`, `createStructuredTarget`, `createHttpTarget`. |
+| `EvalIngestionAdapter` | Maps database rows, production logs, or JSONL files into canonical `EvalIngestionItem` cases keyed by `externalId` for idempotent re-sync. | `createJsonlIngestionAdapter`, `createRecordMapperAdapter`. |
 
 ## Built-in scorers
 
@@ -18,11 +20,11 @@ Evaluation stays decoupled from SQLite, Postgres, Drizzle, and application frame
 | --- | --- | --- |
 | Deterministic (10) | `exact_match`, `contains`, `regex`, `json_schema`, `json_field_match`, `numeric_range`, `label_match`, `guardrail_compliance`, `latency_budget`, `cost_budget` | Fast, repeatable checks on text, JSON, labels, guardrails, latency, and spend |
 | Media technical (3) | `image_technical`, `audio_technical`, `video_transition` | Resolution, aspect ratio, format, loudness/duration, and transition frame/seam invariants |
-| LLM / VLM Judges (2) | `llm_judge`, `judge_panel` | Structured rubric grading on a pinned `@pelen/kit/ai` route or a multi-judge panel with mean/median aggregation, spread, and agreement |
+| LLM / VLM Judges (2) | `llm_judge`, `judge_panel` | Structured rubric grading on a pinned `@pelen/kit/ai` route or multi-judge panel with mean/median aggregation, spread, and agreement |
 
 ### Custom scorers
 
-Use `defineCustomScorer` when a check needs your own code. You declare the rules and the parameters, and `grade` returns one outcome per rule. The kit fills in defaults, validates parameters, weights the rules, and shows all of it in the Scorers tab.
+Use `defineCustomScorer` when a check needs your own code. Declare typed parameters and weighted rules, then return one outcome per rule from `grade`:
 
 ```ts
 import { createDefaultScorerRegistry, defineCustomScorer } from "@pelen/kit/eval/server";
@@ -56,17 +58,16 @@ export const scorerRegistry = createDefaultScorerRegistry({
 });
 ```
 
-- **Outcomes:** `true`, `false`, a number from 0 to 1, `{ score, reason }`, or `null` when a rule does not apply. Skipped rules do not count toward the score.
-- **`required` rules:** failing one sets this scorer's score to `0`. It does not fail the whole case; that is what `hardFail` on the scorer spec does.
-- **Parameters:** `number`, `boolean`, `string`, `enum` and `string_list`. Only changed values are stored, so untouched parameters follow your code defaults. Invalid values are rejected with HTTP 400 on save, preview and run start.
-- **Results:** `EvalScorerResult.checks` holds the outcome per rule, and `details.config` records the values used.
-- **Discovery:** `GET /custom-scorers`, tRPC `eval.listCustomScorers` and `client.listCustomScorers()` return an `EvalCustomScorerDescriptor` for each registered scorer. Plain functions are listed too, without rules.
+- **Rule outcomes:** return `true`, `false`, a `0..1` score, `{ score, reason }`, or `null` when a rule does not apply (skipped rules do not count toward the score).
+- **Required rules:** failing a `required: true` rule sets that scorer's score to `0` (to fail the entire case, set `hardFail: true` on the scorer spec).
+- **Typed parameters:** supports `number`, `boolean`, `string`, `enum`, and `string_list`. Only overrides are stored so untouched fields track code defaults; invalid inputs return HTTP `400`.
+- **Results and discovery:** `EvalScorerResult.checks` stores per-rule outcomes, `details.config` records active parameters, and `GET /custom-scorers` (or tRPC `eval.listCustomScorers` / `client.listCustomScorers()`) exposes each `EvalCustomScorerDescriptor`.
 
-Everyone who can open the lab sees the descriptor, including defaults, `notes`, `source` and `example`. Never put secrets in it. `source` is only ever the excerpt you write yourself.
+Descriptors (including defaults, `notes`, `source`, and `example`) are visible to anyone who can open the lab, so never include secrets in them.
 
 ### Hard-Fail Invariant
 
-Deterministic and technical scorers execute before LLM/VLM judges. Whenever any scorer configured with `hardFail: true` fails, the case immediately receives `hardFailed: true` and `status: "failed"` — no LLM judge score or weighted average can override a deterministic hard-fail. With `skipJudgesOnHardFail: true` (the default on `createEvalEngine`), judge scorers are skipped after a hard-fail to avoid wasting tokens.
+Deterministic and media-technical scorers run before LLM/VLM judges. If any scorer with `hardFail: true` fails, the case immediately receives `hardFailed: true` and `status: "failed"`: no judge score or weighted average can override it. With `skipJudgesOnHardFail: true` (default on `createEvalEngine`), judge calls are skipped after a hard-fail to save tokens.
 
 ### Prompt-injection safety
 
@@ -74,7 +75,7 @@ Deterministic and technical scorers execute before LLM/VLM judges. Whenever any 
 
 ## Server setup
 
-Wire `createEvalEngine` once and expose it through `createEvalHandler` (Fetch-standard `(req: Request) => Promise<Response>` REST + SSE) or `createEvalTrpcRouter` inside `createPelenRouter`:
+Wire `createEvalEngine` once, then mount it via `evalFeature()` on `createPelenServer`, the standalone Fetch handler `createEvalHandler` (REST + `x-pelen-eval: 1` SSE streams), or `createEvalTrpcRouter` inside `createPelenRouter`:
 
 ```ts
 import { anthropic, openai, pelen } from "@pelen/kit/ai";
@@ -87,6 +88,7 @@ import {
   memoryEvalStore,
 } from "@pelen/kit/eval/server";
 import { createEvalTrpcRouter, createPelenRouter } from "@pelen/kit/rpc/server";
+import { createPelenServer, evalFeature } from "@pelen/kit/server";
 
 const router = pelen()
   .use(anthropic({ defaultModel: "claude-sonnet-5-5" }))
@@ -125,13 +127,18 @@ export const evalEngine = createEvalEngine({
   adapters: [adapter],
 });
 
-// Fetch-standard REST + SSE handler (/api/eval/* with x-pelen-eval: 1 streams)
+// Recommended: one-line mounting on Pelen Server (/api/eval/* with shared auth and Origin Guard)
+export const pelenServer = createPelenServer({
+  eval: evalFeature({ engine: evalEngine }),
+});
+
+// Standalone Fetch REST + SSE handler (/api/eval/* with x-pelen-eval: 1 streams)
 export const handleEval = createEvalHandler({
   engine: evalEngine,
   basePath: "/api/eval",
 });
 
-// Or mount on your typed tRPC v11 router:
+// Or mount on a typed tRPC v11 router:
 export const appRouter = createPelenRouter({
   eval: createEvalTrpcRouter({ engine: evalEngine }),
 });
@@ -139,7 +146,11 @@ export const appRouter = createPelenRouter({
 
 ## AI Curation Copilot
 
-`createEvalCopilotAgent({ engine, allowPersist })` returns a ready-to-mount `@pelen/kit/ai` `AgentDefinition` with 8 `DefinedTool`s (`eval_list_datasets`, `eval_list_cases`, `eval_draft_cases`, `eval_upsert_cases`, `eval_list_custom_scorers`, `eval_upsert_scorer`, `eval_inspect_run_failures`, `eval_compare_runs`) plus automatic secret redaction (`redactEvalSecrets`). Pass `allowPersist: false` for draft-only suggestions requiring human review before saving.
+`createEvalCopilotAgent({ engine, allowPersist })` builds a ready-to-mount `@pelen/kit/ai` `AgentDefinition` with 8 `DefinedTool`s and automatic secret redaction (`redactEvalSecrets`). Set `allowPersist: false` for draft-only suggestions that require human approval before saving:
+
+- **Datasets & cases:** `eval_list_datasets`, `eval_list_cases`, `eval_draft_cases`, `eval_upsert_cases`
+- **Scorers:** `eval_list_custom_scorers`, `eval_upsert_scorer`
+- **Runs & failures:** `eval_inspect_run_failures`, `eval_compare_runs`
 
 ```ts continue
 import { createChatHandler } from "@pelen/kit/chat/server";
@@ -158,11 +169,11 @@ export const handleEvalCopilot = createChatHandler({
 
 ## Usage attribution & cost visibility
 
-Every Router-backed eval component attaches `UsageAttribution` (`scope: "eval"`, plus role/run tags) so the shared `UsageLedger` accounts for eval spend separately from chat traffic:
+Every Router-backed eval component attaches `UsageAttribution` (`scope: "eval"`, plus role and run tags) so the shared `UsageLedger` tracks eval spend separately from chat traffic:
 
-- **Targets, judges, panels, and copilot:** `createRouterPromptTarget`, `createStructuredTarget`, `llm_judge`, `judge_panel`, and `createEvalCopilotAgent` forward attribution to `@pelen/kit/ai` and capture normalized `EvalUsageMetrics` (`inputTokens`, `outputTokens`, `cachedInputTokens`, `costUsd`, and `costIncomplete`).
-- **Target vs. scorer vs. combined totals:** For backward compatibility with historical baselines, `EvalRunMetrics.costUsd` and `EvalRunMetrics.tokens` remain target-only totals. Judge and panel spend is aggregated separately in `EvalRunMetrics.scorerUsage`, and total run spend (target + scorers) is reported in `EvalRunMetrics.combinedUsage`.
-- **Incomplete pricing propagation:** When any model lacks a configured pricing entry (and reports tokens), `costIncomplete: true` propagates across `mergeEvalUsage(...usages)` and `computeCaseUsage(caseResult)` so UIs mark partial estimates transparently rather than silently treating unpriced calls as `$0`.
+- **Normalized metrics:** `createRouterPromptTarget`, `createStructuredTarget`, `llm_judge`, `judge_panel`, and `createEvalCopilotAgent` capture `EvalUsageMetrics` (`inputTokens`, `outputTokens`, `cachedInputTokens`, `costUsd`, and `costIncomplete`).
+- **Separated totals:** `EvalRunMetrics.costUsd` and `EvalRunMetrics.tokens` remain target-only for baseline compatibility; judge spend lives in `EvalRunMetrics.scorerUsage` and total spend in `EvalRunMetrics.combinedUsage`.
+- **Incomplete pricing propagation:** if any model reports tokens without configured pricing, `costIncomplete: true` propagates through `mergeEvalUsage(...)` and `computeCaseUsage(caseResult)` so UIs flag partial estimates instead of displaying `$0`.
 
 ```ts
 import { computeCaseUsage, mergeEvalUsage, type EvalCaseResult, type EvalUsageMetrics } from "@pelen/kit/eval";
@@ -177,7 +188,9 @@ console.log(combined?.costUsd, combined?.cachedInputTokens, combined?.costIncomp
 
 ## Client, stats, and `<EvalLab>`
 
-`@pelen/kit/eval` works in any browser or server runtime with zero extra dependencies (`createEvalClient`, `reduceEvalRun`, `computeRunMetrics`, `wilsonInterval95`, `computeConcordance`, `compareRuns`, `mergeEvalUsage`, `computeCaseUsage`, `safeArtifactUrl`, `parseEvalDatasetJsonl`, `serializeEvalDatasetJsonl`). In SolidJS apps, mount `<EvalLab>` from `@pelen/kit/ui` with `createEvalClient` or `trpcEvalClient(trpc.eval)`:
+### Mounting `<EvalLab>`
+
+In SolidJS apps, mount `<EvalLab>` from `@pelen/kit/ui` with `createEvalClient` or `trpcEvalClient(trpc.eval)`:
 
 ```tsx
 import { sseTransport } from "@pelen/kit/chat";
@@ -196,6 +209,14 @@ export function EvalsPage() {
 }
 ```
 
-`<EvalLab>` renders its title as an `<h1>` by default. Pass `headingLevel={2}` (or `3`) when you embed the lab under an existing page heading so the page keeps a single `<h1>`. Without `initialDatasetId` or `initialRunId`, the lab opens on the first dataset in catalog order that already has at least one run (falling back to the first dataset), and catalogs with more than one dataset get an **Active dataset** switcher in the header.
+- **Heading hierarchy:** `<EvalLab>` renders its title as `<h1>` by default; pass `headingLevel={2}` (or `3`) when embedding under an existing page heading so the page keeps a single `<h1>`.
+- **Smart initial dataset:** without `initialDatasetId` or `initialRunId`, the lab opens on the first dataset in catalog order that already has at least one run (falling back to the first dataset), and renders an **Active dataset** switcher when multiple datasets exist.
+- **Custom scorer controls:** the Scorers tab displays each custom scorer's rules and typed parameter inputs, lists unsaved registered scorers under **Available from your code**, and shows per-rule live preview results.
 
-In the Scorers tab, each custom scorer shows its rules and typed controls for its parameters. **Available from your code** lists registered scorers without a saved spec, and the live preview shows the result of every rule.
+### Isomorphic client & stats
+
+`@pelen/kit/eval` runs in any browser or server runtime with zero dependencies:
+
+- **Transport & state:** `createEvalClient` (Fetch/SSE client), `reduceEvalRun` (pure SSE reducer), `safeArtifactUrl` (artifact URL sanitizer).
+- **Statistics & comparison:** `computeRunMetrics`, `wilsonInterval95`, `computeConcordance`, `compareRuns`, `mergeEvalUsage`, `computeCaseUsage`.
+- **Dataset serialization:** `parseEvalDatasetJsonl` and `serializeEvalDatasetJsonl`.

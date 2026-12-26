@@ -1,22 +1,28 @@
 # System telemetry
 
-`@pelen/kit/system` and `@pelen/kit/system/server` provide live host hardware telemetry — CPU utilization and per-core load, memory and swap breakdown, NVIDIA/AMD GPU metrics, and per-mount disk throughput — behind Fetch-standard HTTP and SSE handlers with matching SolidJS UI cards.
+`@pelen/kit/system` streams live CPU, memory, GPU, and disk telemetry over Fetch-standard HTTP and SSE handlers with matching SolidJS hardware cards.
 
 ## Entry Points
 
 | Entry Point | Runs on | Exports |
 | --- | --- | --- |
-| `@pelen/kit/system` | Browser and server | `SystemSnapshot`, `SystemTelemetryClient`, `createTelemetryHistory`, `fetchSystemSnapshot`, `sseSystemTelemetryClient`, `formatPercent`, `formatGib`, `formatBytesPerSec`, `formatTempC`. |
-| `@pelen/kit/system/server` | Node, Bun, Deno | `createSystemSampler({ probe })`, `createSystemHandler`, `createSystemSSEHandler`. |
-| `@pelen/kit/system/native` | Node 22.13+, Bun, Deno | `createNativeSystemProbe`, `createNativeSystemSampler`. |
+| `@pelen/kit/system` | Browser and any server runtime | `SystemSnapshot`, `SystemTelemetryClient`, `createTelemetryHistory`, `fetchSystemSnapshot`, `sseSystemTelemetryClient`, `formatPercent`, `formatGib`, `formatBytesPerSec`, `formatTempC` |
+| `@pelen/kit/system/server` | Any Fetch runtime (with a custom `SystemProbe`) | `createSystemSampler({ probe })`, `createSystemHandler`, `createSystemSSEHandler` |
+| `@pelen/kit/system/native` | Host Entry Point (Node 22.13+, Bun, Deno) | `createNativeSystemProbe`, `createNativeSystemSampler` |
 
 ## Server setup
 
-`createNativeSystemProbe()` from `@pelen/kit/system/native` reads CPU, memory, disk, and optional GPU telemetry without spawning a shell (`shell: false`, bounded timeouts and output buffers). `createNativeSystemSampler()` wraps it in `createSystemSampler()` to coalesce concurrent requests and enforce a minimum sampling interval. To use a different telemetry source, provide a `SystemProbe` to `createSystemSampler({ probe })`:
+`createNativeSystemSampler()` from `@pelen/kit/system/native` collects CPU, memory, disk, and optional NVIDIA/AMD GPU metrics. It coalesces concurrent requests over `minIntervalMs` so bursts do not overload the host. On edge runtimes or custom environments, pass your own `SystemProbe` to `createSystemSampler({ probe })` from `@pelen/kit/system/server`.
+
+Mount both `GET /api/system` and `GET /api/system/stream` in one line with `systemFeature()` from `@pelen/kit/server`, or wire the standalone Fetch handlers directly:
 
 ```ts
-import { createSystemHandler, createSystemSSEHandler } from "@pelen/kit/system/server";
+import { createPelenServer, systemFeature } from "@pelen/kit/server";
 import { createNativeSystemSampler } from "@pelen/kit/system/native";
+import { createSystemHandler, createSystemSSEHandler } from "@pelen/kit/system/server";
+
+type Principal = { userId: string };
+declare function verifySession(req: Request): Promise<Principal | null>;
 
 const sampler = createNativeSystemSampler({
   minIntervalMs: 1000,
@@ -24,24 +30,29 @@ const sampler = createNativeSystemSampler({
   enableGpu: true,
 });
 
+// Recommended: one-line mounting with shared authorize, Origin Guard, and error handling
+export const pelenServer = createPelenServer<Principal>({
+  authorize: verifySession,
+  system: systemFeature<Principal>({ sampler, intervalMs: 2000 }),
+});
+
+// Or expose standalone Fetch handlers ((req: Request) => Promise<Response>):
 export const handleSystemSnapshot = createSystemHandler({
   sampler,
-  authorize: async (req) => Boolean(req.headers.get("authorization")),
+  authorize: async (req) => (await verifySession(req)) !== null,
 });
 
 export const handleSystemStream = createSystemSSEHandler({
   sampler,
   intervalMs: 2000,
   heartbeatMs: 15_000,
-  authorize: async (req) => Boolean(req.headers.get("authorization")),
+  authorize: async (req) => (await verifySession(req)) !== null,
 });
 ```
 
-Both `createSystemHandler` and `createSystemSSEHandler` return Fetch-standard `(req: Request) => Promise<Response>` handlers that work directly in Hono, Bun, Deno, or Node's Fetch adapters.
-
 ## Client and SSE transport
 
-Consume the SSE stream (or single-shot JSON endpoint) from any browser or server client using `sseSystemTelemetryClient`:
+Use `sseSystemTelemetryClient` from any browser or server runtime for one-shot JSON snapshots and live `AsyncIterable` SSE streaming:
 
 ```ts
 import { sseSystemTelemetryClient } from "@pelen/kit/system";
@@ -52,11 +63,17 @@ const client = sseSystemTelemetryClient("/api/system/stream", {
 
 const latest = await client.snapshot();
 console.log(latest.cpu.usagePercent, latest.memory.usedBytes);
+
+const controller = new AbortController();
+for await (const snapshot of client.stream?.(controller.signal) ?? []) {
+  console.log(snapshot.cpu.usagePercent, snapshot.gpus.length);
+  if (snapshot.cpu.usagePercent > 95) controller.abort();
+}
 ```
 
 ## SolidJS UI components
 
-Wire `createSystemTelemetry` from `@pelen/kit/ui` directly into `<SystemStatusStrip>`, `<CpuCard>`, `<RamCard>`, `<GpuCard>`, and `<DiskCard>`:
+Connect `createSystemTelemetry` from `@pelen/kit/ui` directly to `<SystemStatusStrip>`, `<CpuCard>`, `<RamCard>`, `<GpuCard>`, and `<DiskCard>`:
 
 ```tsx
 import {
@@ -89,7 +106,7 @@ export function HostMonitor() {
 }
 ```
 
-You can also pass a tRPC-backed client via `trpcSystemTelemetryClient(trpc)` from `@pelen/kit/rpc` as `createSystemTelemetry({ client })`.
+To stream over tRPC instead of SSE, pass `client: trpcSystemTelemetryClient(trpc)` from `@pelen/kit/rpc` to `createSystemTelemetry({ client })` (see [RPC](rpc.md)).
 
 ## `SystemSnapshot` shape
 
@@ -97,17 +114,19 @@ You can also pass a tRPC-backed client via `trpcSystemTelemetryClient(trpc)` fro
 import type { SystemSnapshot } from "@pelen/kit/system";
 ```
 
-- `timestamp`: Unix epoch milliseconds.
-- `platform`: OS identifier (`"linux"`, `"darwin"`, `"win32"`).
-- `hostname?`: Omitted unless `includeHostname: true` is opted into on the server.
-- `uptimeSec`: Host uptime in seconds.
-- `cpu`: `{ usagePercent, cores, loadAvg, temperatureC?, model? }`.
-- `memory`: `{ totalBytes, usedBytes, freeBytes, cachedBytes, swapTotalBytes, swapUsedBytes }`.
-- `gpus`: Array of `{ index, name, vendor, utilizationPercent, vramUsedBytes, vramTotalBytes, temperatureC?, powerWatts?, powerLimitWatts?, fanPercent? }`.
-- `disks`: Array of `{ mount, device?, fsType?, totalBytes, usedBytes, availableBytes, readBytesPerSec?, writeBytesPerSec?, iops? }`.
+| Field | Shape & notes |
+| --- | --- |
+| `timestamp` | `number` - Unix epoch milliseconds when the sample was captured. |
+| `platform` | `string` - OS identifier (`"linux"`, `"darwin"`, `"win32"`). |
+| `hostname?` | `string` - Omitted unless `includeHostname: true` is enabled on the server. |
+| `uptimeSec` | `number` - Host uptime in seconds. |
+| `cpu` | `usagePercent`, per-core `cores[]`, 1/5/15m `loadAvg`, optional `temperatureC` and `model`. |
+| `memory` | `totalBytes`, `usedBytes`, `freeBytes`, `cachedBytes`, `swapTotalBytes`, `swapUsedBytes`. |
+| `gpus` | Array of GPU entries with `index`, `name`, `vendor`, `utilizationPercent`, `vramUsedBytes`, `vramTotalBytes`, and optional `temperatureC`, `powerWatts`, `powerLimitWatts`, `fanPercent`. |
+| `disks` | Array of mount entries with `mount`, `totalBytes`, `usedBytes`, `availableBytes`, and optional `device`, `fsType`, `readBytesPerSec`, `writeBytesPerSec`, `iops`. |
 
 ## Security and hygiene
 
-- Hostnames are omitted by default (`includeHostname: false`) so public telemetry endpoints do not leak machine names.
-- Always pass an `authorize` callback on internet-facing deployments.
-- All GPU/OS probes execute via `execFile` with `shell: false` and strict timeouts — never shell interpolation.
+- Hostnames stay omitted by default (`includeHostname: false`) so telemetry endpoints never leak machine names.
+- Always supply an `authorize` callback on internet-facing deployments.
+- Native OS and GPU probes run via `execFile` with `shell: false` and bounded timeouts, never shell interpolation.

@@ -1,4 +1,5 @@
 import type { UiMessage } from "@pelen/kit/chat";
+import { getTheme, setTheme, subscribeTheme, THEMES, type ThemeId } from "@pelen/kit/themes";
 import { A } from "@solidjs/router";
 import {
   CodeBlock,
@@ -17,6 +18,7 @@ import {
   IconShield,
   IconSliders,
   IconSun,
+  IconTerminal,
   IconWrench,
   IconX,
   Tabs,
@@ -25,13 +27,15 @@ import {
   TabsTrigger,
   ThemeSwitcher,
 } from "@pelen/kit/ui";
-import { createSignal, createUniqueId, For, Show } from "solid-js";
+import { createSignal, createUniqueId, For, onCleanup, onMount, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import aiMarkdown from "../../content/ai.md?raw";
 import markdown from "../../content/index.md?raw";
 import { CopyMarkdownButton } from "../docs/copy-markdown-button";
+import { ArchitectureDiagram, FallbackLadderDiagram } from "../docs/diagrams";
 import { DocProse, splitDoc } from "../docs/doc-prose";
 import { installCommand, InstallTabs } from "../docs/install-tabs";
+import { StarterShowcase } from "../docs/starter-showcase";
 import { extractRouterExample } from "../lib/router-example";
 import { assetUrl, createCopyFeedback, GITHUB_URL } from "../lib/site";
 import { SiteBrand } from "../lib/site-brand";
@@ -41,24 +45,57 @@ import { githubMark, runtimeMarks, technologyMarks } from "./landing-marks";
 import "./landing.css";
 
 const navLinks = [
-  { label: "Docs", path: "/getting-started" },
+  { label: "Learn", path: "/getting-started" },
+  { label: "Architecture", path: "/architecture" },
   { label: "Components", path: "/components" },
   { label: "API reference", path: "/api" },
 ];
 
 const routerExample = extractRouterExample(aiMarkdown);
 
+const FEATURED_THEME_IDS: readonly ThemeId[] = [
+  "matte-black",
+  "tokyo-night",
+  "catppuccin",
+  "lothendil",
+  "light",
+  "parchment",
+];
+
+const featuredThemes = FEATURED_THEME_IDS.flatMap((id) => {
+  const found = THEMES.find((theme) => theme.id === id);
+  return found ? [found] : [];
+});
+
+const pillars = [
+  {
+    title: "Use only what you need",
+    description:
+      "Import the router, Fetch server, zero-dep themes, or SolidJS UI on its own. Non-RPC apps never install Zod or tRPC.",
+  },
+  {
+    title: "Bring your own database",
+    description:
+      "Sessions, attachments, cooldowns, usage ledgers, and eval runs sit behind small TypeScript interfaces with memory and file defaults. Swap in SQLite, Postgres, or Redis anytime.",
+  },
+  {
+    title: "Deterministic offline testing",
+    description:
+      "@pelen/kit/testing drives the real router with scripted providers and a virtual clock. Test failovers, cooldowns, and chat turns in milliseconds with no network.",
+  },
+];
+
 const modules = [
-  { title: "AI router", entry: "ai", path: "/ai", icon: IconGitBranch, description: "Route requests across providers with fallbacks, quota tracking, agents, and tools." },
-  { title: "Streaming chat", entry: "chat", path: "/chat", icon: IconMessage, description: "Stream replies over SSE with a Fetch handler and a composable chat protocol." },
-  { title: "UI components", entry: "ui", path: "/components", icon: IconCode, description: "Build with accessible SolidJS primitives, chat panels, and AI settings." },
-  { title: "Themes", entry: "themes", path: "/themes", icon: IconSun, description: "20 built-in themes with syntax tokens and Tailwind v4 integration." },
-  { title: "App server", entry: "server", path: "/server", icon: IconServer, description: "Serve chat, settings, telemetry, evaluations, and custom routes from one Fetch handler." },
-  { title: "Evaluation Lab", entry: "eval", path: "/eval", icon: IconShield, description: "Score multimodal datasets, compare baselines, and catch regressions." },
-  { title: "System telemetry", entry: "system", path: "/system", icon: IconCpu, description: "Stream host CPU, memory, GPU, and disk metrics to your app." },
-  { title: "Typed RPC", entry: "rpc", path: "/rpc", icon: IconLink, description: "Share typed contracts between your client and server with tRPC and Zod." },
-  { title: "Testing kit", entry: "testing", path: "/testing", icon: IconCheck, description: "Test provider fallbacks and chat turns with a test clock and scripted providers." },
-  { title: "Agent skills", entry: "skills", path: "/skills", icon: IconWrench, description: "Give coding agents the guides and examples they need to work with Pelen." },
+  { title: "AI router", entry: "ai", path: "/ai", icon: IconGitBranch, description: "Route across OpenAI, Anthropic, Gemini, and OpenCode Go with cooldowns, agents, and tools." },
+  { title: "Streaming chat", entry: "chat", path: "/chat", icon: IconMessage, description: "Stream replies over SSE with a Fetch handler, attachments, custom cards, and pure reducer." },
+  { title: "UI components", entry: "ui", path: "/components", icon: IconCode, description: "80+ accessible SolidJS components, chat panels, AI settings, and 68 geometric icons." },
+  { title: "Themes", entry: "themes", path: "/themes", icon: IconSun, description: "20 built-in dark and light themes with syntax tokens and Tailwind v4 integration." },
+  { title: "App server", entry: "server", path: "/server", icon: IconServer, description: "Serve chat, settings, telemetry, evaluations, and custom routes behind one Fetch handler." },
+  { title: "Evaluation Lab", entry: "eval", path: "/eval", icon: IconShield, description: "Score multimodal datasets, fail fast on deterministic checks, and diff against baselines." },
+  { title: "System telemetry", entry: "system", path: "/system", icon: IconCpu, description: "Stream host CPU, memory, GPU, and disk metrics with rolling history and sparklines." },
+  { title: "Typed RPC", entry: "rpc", path: "/rpc", icon: IconLink, description: "Optional tRPC v11 + Zod v4 router factories and typed clients when you want RPC." },
+  { title: "Testing kit", entry: "testing", path: "/testing", icon: IconCheck, description: "Test fallback ladders, cooldown expiry, and chat turns deterministically with a virtual clock." },
+  { title: "Agent skills", entry: "skills", path: "/skills", icon: IconWrench, description: "Seven packaged agent skills that keep Claude Code, Codex, and OpenCode aligned with Pelen APIs." },
 ];
 
 function LandingHeader() {
@@ -119,20 +156,22 @@ function LandingHeader() {
 
 function LandingHero() {
   const command = installCommand("npm", "@pelen/kit");
+  const scaffoldCommand = "npx @pelen/kit create my-app";
   const copiedMessage = "Install command copied.";
+  const scaffoldCopiedMessage = "Scaffold command copied.";
   const [feedback, setFeedback] = createSignal("");
   const { copy } = createCopyFeedback(2500, (isCopied) => {
-    if (!isCopied) setFeedback((message) => message === copiedMessage ? "" : message);
+    if (!isCopied) setFeedback((message) => (message === copiedMessage || message === scaffoldCopiedMessage ? "" : message));
   });
   let copying = false;
 
-  async function copyCommand() {
+  async function copyCommand(value: string, successText: string) {
     if (copying) return;
     copying = true;
     setFeedback("");
     try {
-      await copy(command, copiedMessage, ({ variant }) => {
-        setFeedback(variant === "success" ? copiedMessage : "Couldn't copy. Select the command to copy it manually.");
+      await copy(value, successText, ({ variant }) => {
+        setFeedback(variant === "success" ? successText : "Couldn't copy. Select the command to copy it manually.");
       });
     } finally {
       copying = false;
@@ -153,7 +192,7 @@ function LandingHero() {
         </div>
         <h1 id="landing-title">The open-source<br /> TypeScript kit<br /> for AI apps.</h1>
         <p class="landing-hero-description">
-          Route requests across AI providers, stream chat, and build accessible SolidJS interfaces. Use the pieces you need.
+          Multi-provider LLM routing with automatic failover, streaming SSE chat, 20 built-in themes, and accessible SolidJS UI in one modular TypeScript package.
         </p>
         <div class="landing-actions">
           <A href="/getting-started" class="landing-primary">
@@ -163,12 +202,27 @@ function LandingHero() {
             type="button"
             class="landing-command"
             aria-label={`Copy ${command}`}
-            onClick={() => void copyCommand()}
+            onClick={() => void copyCommand(command, copiedMessage)}
           >
             <span class="landing-prompt" aria-hidden="true">$</span>
             <code>{command}</code>
             <Show when={feedback() === copiedMessage} fallback={<IconCopy size={17} />}>
               <IconCheck size={17} />
+            </Show>
+          </button>
+        </div>
+        <div class="landing-scaffold-hint">
+          <span>Or scaffold a full app:</span>
+          <button
+            type="button"
+            class="landing-scaffold-copy"
+            aria-label={`Copy ${scaffoldCommand}`}
+            onClick={() => void copyCommand(scaffoldCommand, scaffoldCopiedMessage)}
+          >
+            <IconTerminal size={13} />
+            <code>{scaffoldCommand}</code>
+            <Show when={feedback() === scaffoldCopiedMessage} fallback={<IconCopy size={13} />}>
+              <IconCheck size={13} />
             </Show>
           </button>
         </div>
@@ -212,7 +266,7 @@ function LandingPreview() {
             <TabsTrigger value="router"><IconGitBranch size={15} /> AI router</TabsTrigger>
           </TabsList>
           <span class="landing-preview-status">
-            <span aria-hidden="true" /> Local demo
+            <span aria-hidden="true" /> Live in browser
           </span>
         </div>
         <TabsContent value="chat" forceMount class="mt-0 min-w-0">
@@ -253,8 +307,9 @@ function LandingPreview() {
               code={routerExample}
             />
             <div class="landing-router-description">
-              <h2>Provider fallbacks</h2>
-              <p>When OpenAI hits a rate limit, the router puts it in cooldown and tries Anthropic.</p>
+              <h2>Automatic failover &amp; cooldowns</h2>
+              <p>When a provider returns 429 or times out, the router puts it in cooldown and tries the next provider on your fallback ladder.</p>
+              <FallbackLadderDiagram class="mt-4" caption="Request failover and cooldown skip across a two-step fallback ladder." />
               <A href="/ai" class="landing-text-link">Read the router guide <IconArrowRight size={16} /></A>
             </div>
           </div>
@@ -281,7 +336,106 @@ function RuntimeBand() {
             )}
           </For>
         </ul>
+        <span class="landing-runtime-note">15 Web-standard Entry Points (edge-bundleable) · 4 Host Entry Points</span>
         <A href="/runtimes" class="landing-runtime-guide">Runtime guide <IconArrowRight size={16} /></A>
+      </div>
+    </section>
+  );
+}
+
+function ThemeTeaserBand() {
+  const [active, setActive] = createSignal(getTheme().resolved);
+
+  onMount(() => {
+    setActive(getTheme().resolved);
+    onCleanup(subscribeTheme(() => setActive(getTheme().resolved)));
+  });
+
+  return (
+    <section class="landing-inner landing-themes-band" aria-labelledby="landing-themes-title">
+      <div class="landing-themes-head">
+        <div>
+          <span class="landing-eyebrow">Live themes</span>
+          <h2 id="landing-themes-title">20 built-in themes, zero CSS config</h2>
+        </div>
+        <A href="/themes" class="landing-text-link mt-0">
+          Explore all 20 themes <IconArrowRight size={16} />
+        </A>
+      </div>
+      <div class="landing-theme-pills" role="group" aria-label="Switch site theme">
+        <For each={featuredThemes}>
+          {(theme) => (
+            <button
+              type="button"
+              class="landing-theme-pill"
+              classList={{ "is-active": active() === theme.id }}
+              aria-pressed={active() === theme.id}
+              onClick={() => setTheme(theme.id)}
+            >
+              <span class="landing-theme-swatches" aria-hidden="true">
+                <For each={theme.swatches.slice(0, 3)}>
+                  {(color) => <span style={{ background: color }} />}
+                </For>
+              </span>
+              <span>{theme.label}</span>
+            </button>
+          )}
+        </For>
+      </div>
+    </section>
+  );
+}
+
+function StarterSection() {
+  return (
+    <section class="landing-inner landing-section" aria-labelledby="landing-starter-title">
+      <div class="landing-section-head">
+        <div>
+          <span class="landing-eyebrow">Starter template</span>
+          <h2 id="landing-starter-title">Scaffold a working app in one command</h2>
+          <p class="landing-section-copy">
+            <code>npx @pelen/kit create my-app</code> creates a SolidJS + Hono starter with streaming chat, session history, file uploads, and live fallback controls. Runs offline with zero API keys; add keys when ready.
+          </p>
+        </div>
+        <A href="/getting-started" class="landing-text-link mt-0">
+          Follow the quickstart <IconArrowRight size={16} />
+        </A>
+      </div>
+      <StarterShowcase />
+    </section>
+  );
+}
+
+function ArchitectureSection() {
+  return (
+    <section class="landing-inner landing-section" aria-labelledby="landing-arch-title">
+      <div class="landing-section-head">
+        <div>
+          <span class="landing-eyebrow">End-to-end architecture</span>
+          <h2 id="landing-arch-title">One package, zero vendor lock-in</h2>
+          <p class="landing-section-copy">
+            Subpath boundaries keep browser, server, and host code separate so you adopt one layer or the whole stack.
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-4">
+          <A href="/architecture" class="landing-text-link mt-0">
+            Architecture guide <IconArrowRight size={16} />
+          </A>
+          <A href="/why-pelen" class="landing-text-link mt-0">
+            Why Pelen <IconArrowRight size={16} />
+          </A>
+        </div>
+      </div>
+      <ArchitectureDiagram />
+      <div class="landing-pillars">
+        <For each={pillars}>
+          {(pillar) => (
+            <div class="landing-pillar">
+              <h3>{pillar.title}</h3>
+              <p>{pillar.description}</p>
+            </div>
+          )}
+        </For>
       </div>
     </section>
   );
@@ -295,10 +449,13 @@ export function Home() {
         <LandingHero />
         <LandingPreview />
         <RuntimeBand />
+        <ThemeTeaserBand />
+        <StarterSection />
+        <ArchitectureSection />
         <section class="landing-inner landing-modules" aria-labelledby="landing-modules-title">
           <div class="landing-modules-intro">
             <h2 id="landing-modules-title">Explore the kit</h2>
-            <p>Import the router, chat, or UI on its own, or combine them in a single app.</p>
+            <p>19 Entry Points organized by domain. Start with one module or combine them all.</p>
           </div>
           <ul class="landing-module-list">
             <For each={modules}>
@@ -322,14 +479,14 @@ export function Home() {
           <div class="landing-setup-intro">
             <div>
               <h2 id="landing-setup-title">Install Pelen</h2>
-              <p>Choose your package manager and follow the setup guide.</p>
-              <A href="/getting-started" class="landing-text-link">Read the setup guide <IconArrowRight size={17} /></A>
+              <p>Install the core package or jump to the full quickstart.</p>
+              <A href="/getting-started" class="landing-text-link">Getting started guide <IconArrowRight size={17} /></A>
             </div>
             <InstallTabs class="min-w-0" />
           </div>
           <details class="landing-overview">
             <summary>
-              Package overview <IconChevronDown size={20} />
+              Package overview &amp; 19 Entry Points <IconChevronDown size={20} />
             </summary>
             <div class="landing-overview-content">
               <CopyMarkdownButton docPath="docs/index.md" />
@@ -342,6 +499,8 @@ export function Home() {
         <div class="landing-inner landing-footer-inner">
           <SiteBrand />
           <div class="landing-footer-links">
+            <A href="/why-pelen">Why Pelen</A>
+            <A href="/architecture">Architecture</A>
             <a href={`${GITHUB_URL}/blob/main/LICENSE`}>MIT license</a>
             <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer">GitHub <IconExternalLink size={14} /></a>
             <a href={assetUrl("llms.txt")} rel="external">llms.txt <IconExternalLink size={14} /></a>

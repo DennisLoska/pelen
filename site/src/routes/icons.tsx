@@ -1,6 +1,7 @@
 import {
   Badge,
   Button,
+  buttonVariants,
   EmptyState,
   ICON_CATALOG,
   IconCheck,
@@ -87,7 +88,18 @@ export function Icons() {
   });
 
   return (
-    <DocPage markdown={markdown} docPath="docs/icons.md" api="ui" eyebrow="Entry Point · @pelen/kit/ui">
+    <DocPage
+      markdown={markdown}
+      docPath="docs/icons.md"
+      api="ui"
+      eyebrow="Reference · @pelen/kit/ui"
+      wide
+      actions={
+        <a href="#usage" class={buttonVariants({ variant: "outline", size: "sm" })}>
+          Usage &amp; props
+        </a>
+      }
+    >
       <section class="grid gap-5">
         <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div class="relative flex-1 max-w-md">
@@ -99,7 +111,7 @@ export function Icons() {
               type="search"
               value={query()}
               onInput={(e) => setQuery(e.currentTarget.value)}
-              placeholder={`Search ${ICON_CATALOG.length} icons by name or tag…`}
+              placeholder={`Search ${ICON_CATALOG.length} icons by name or tag...`}
               aria-label="Search icons"
               class="pl-9"
             />

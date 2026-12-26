@@ -1,8 +1,11 @@
 # Runtimes
 
-`@pelen/kit` runs on Node 22.13+, Bun 1.2+ and Deno 2.1+. The Web-standard Core uses APIs such as `fetch`, Web Streams and `AbortSignal`. Four Host Entry Points add filesystem, OS and subprocess features. The Entry Point Manifest records each classification and the matrix below is checked against it.
+`@pelen/kit` runs on Node 22.13+, Bun 1.2+, and Deno 2.1+ with a Web-standard Core and four Host Entry Points. Every Entry Point below is checked against the Entry Point Manifest.
 
 ## Runtime matrix
+
+Fifteen **Web Entry Points** rely strictly on Web-standard APIs (`fetch`, Web Streams, `AbortSignal`), keeping them portable across Node, Bun, Deno, and edge bundles without Node built-ins.
+Four **Host Entry Points** (`ai/fs`, `chat/fs`, `eval/fs`, `system/native`) add filesystem, OS, and subprocess features for Node, Bun, and Deno.
 
 | Entry Point | Kind | Needs | Node | Bun | Deno | Edge bundle |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -34,13 +37,13 @@ The **Edge bundle** column records bundling without host built-ins. Execution de
 
 Provider keys resolve as explicit `apiKey`, then the Env Source, then an optional Credential Source. Without an explicit `env`, pelen reads `Deno.env`, then `process.env`, then `Bun.env`. Pass `env` explicitly where there is no process environment (Cloudflare Workers bindings): `pelen({ env, providers })` or `pelen().env(env)`.
 
-The `EnvSource` type accepts any of the following inputs.
+The `EnvSource` type accepts any of the following inputs:
 
 - an object read by name: `process.env`, `Bun.env`, or a Workers `env` bindings object;
 - an object with `.get(name)`: `Deno.env` or a `Map`;
 - a lookup function: `(name) => Deno.env.get(name)`.
 
-A provider calls its `credentialSource` hook at request time after checking `apiKey` and the Env Source, so it picks up rotated secrets. The hook receives a `CredentialSourceContext` with the provider ID, provider kind and effective Env Source.
+A provider calls its `credentialSource` hook at request time after checking `apiKey` and the Env Source, so it picks up rotated secrets. The hook receives a `CredentialSourceContext` with the provider ID, provider kind, and effective Env Source.
 
 ```ts
 import { openai, pelen, readEnv, type CredentialSource } from "@pelen/kit/ai";
@@ -50,11 +53,14 @@ const fromVault: CredentialSource = async ({ env }) => readEnv("VAULT_OPENAI_KEY
 const router = pelen().use(openai({ defaultModel: "gpt-6-luna", credentialSource: fromVault })).build();
 ```
 
-When no key is found, a pinned request (one that sets `fallback: false` or names a `provider` or `model` without opting into `fallback: true`) fails with an `auth` `PelenError` whose `hint` names what was checked, without ever including secret values. An unpinned request skips the unconfigured provider and, once no route is left, fails with a `RoutesExhaustedError` (`code: "routes_exhausted"`, no `hint`) whose `attempts` record the route as skipped with reason `"unconfigured"`.
+When no key is found, behavior depends on whether the request is pinned:
+
+- **Pinned requests** (setting `fallback: false`, or naming a `provider` or `model` without `fallback: true`): fail immediately with an `auth` `PelenError` whose `hint` lists the checked sources without ever exposing secret values.
+- **Unpinned requests**: skip the unconfigured provider and, if no routes remain, fail with a `RoutesExhaustedError` (`code: "routes_exhausted"`, no `hint`) whose `attempts` record the route as skipped with reason `"unconfigured"`.
 
 ## Servers
 
-Each server reads `OPENAI_API_KEY` from its Runtime's environment; never hard-code keys. The Node, Bun and Deno examples bind `127.0.0.1` for local development; public deployments must pass `authorize` on `createChatHandler`.
+Each server reads `OPENAI_API_KEY` from its Runtime's environment; never hard-code keys. The Node, Bun, and Deno examples bind `127.0.0.1` for local development; public deployments must pass `authorize` on `createChatHandler`.
 
 ### Node
 
@@ -119,7 +125,7 @@ declare const Bun: {
 Bun.serve({ hostname: "127.0.0.1", port: 3000, idleTimeout: 30, fetch: handleChat });
 ```
 
-Bun closes a connection after `idleTimeout` seconds without traffic (default 10), while the chat stream sends a heartbeat every 15 seconds (`createChatHandler`'s `heartbeatMs`, default `15000`), so keep `idleTimeout` above the heartbeat interval or lower `heartbeatMs` below it.
+Bun closes idle connections after `idleTimeout` seconds (default `10`), while chat streams send a heartbeat every 15 seconds (`heartbeatMs`, default `15000`). Set `idleTimeout` above `heartbeatMs`, or lower `heartbeatMs` below `idleTimeout`.
 
 ### Deno
 
@@ -137,7 +143,9 @@ declare const Deno: {
 Deno.serve({ hostname: "127.0.0.1", port: 3000 }, handleChat);
 ```
 
-Run with `deno run --allow-net --allow-env=OPENAI_API_KEY server.ts`. Without env permission, keys read as missing: a pinned request fails with an `auth` error whose `hint` names `--allow-env=OPENAI_API_KEY`, while an unpinned one, such as this handler's default route, fails with `routes_exhausted` and no `hint`. Either way the chat client only sees `{"type":"error","code":"unavailable"}`; pass `onError` to `createChatHandler` to log the cause on the server.
+Run with `deno run --allow-net --allow-env=OPENAI_API_KEY server.ts`. Without env permission, keys read as missing: a pinned request fails with an `auth` error whose `hint` names `--allow-env=OPENAI_API_KEY`, whereas an unpinned request (such as this handler's default route) fails with `routes_exhausted` and no `hint`.
+
+In either case, the chat client only receives `{"type":"error","code":"unavailable"}`; pass `onError` to `createChatHandler` to log the underlying cause on the server.
 
 ### Cloudflare Workers
 
@@ -176,7 +184,11 @@ export default {
 };
 ```
 
-The session store must outlive a single request: a store created inside `fetch` is empty on the next turn, which then fails with `404 Chat session not found`. Memory is not shared across isolates and is lost when one is evicted, so production Workers need a durable `ChatSessionStore` (for example on KV, D1 or a Durable Object). Set the key with `wrangler secret put OPENAI_API_KEY`; it arrives on the `env` bindings object. `authorize` rejects requests without the `CHAT_TOKEN` bearer with `401`; every caller holding that token shares one session principal, so return a per-user principal from your real auth instead when users must not see each other's sessions. Build the router and handler once per `env`, not per request: a handler built inside `fetch` has its own per-session turn lock, so a concurrent turn on the same session is no longer rejected with `409`, and a router built there starts with empty cooldowns. Create `memoryCooldownStore()` at module scope and pass it as `cooldowns`, or pass a KV/D1-backed `CooldownStore`.
+- **Keep the session store out of `fetch`:** a per-request store is empty on the next turn (`404 Chat session not found`). Because isolate memory is neither shared nor persistent across evictions, production Workers need a durable `ChatSessionStore` (for example KV, D1, or a Durable Object).
+- **Pass secrets via `env` bindings:** configure the API key with `wrangler secret put OPENAI_API_KEY` so it arrives on `env`.
+- **Authorize every request:** `authorize` rejects callers without the `CHAT_TOKEN` bearer with `401`. Return a per-user principal from real auth so users cannot read each other's sessions.
+- **Cache the router and handler per `env`:** creating them inside `fetch` resets cooldowns and breaks per-session turn locking (`409` on concurrent turns).
+- **Share cooldowns across requests:** instantiate `memoryCooldownStore()` at module scope and pass it as `cooldowns`, or back it with KV or D1 via a custom `CooldownStore`.
 
 ### Vercel
 
@@ -226,19 +238,21 @@ const router = pelen()
 const handleSystem = createSystemHandler({ sampler: createNativeSystemSampler() });
 ```
 
-On Deno, Host Entry Points need the matching permissions, for example `--allow-read --allow-write --allow-env` for `fileCooldownStore()`, `--allow-read --allow-write` (or `--allow-read` for read-only access) for `fileAttachmentStore({ directory })`, and `--allow-read --allow-env=HOME,USERPROFILE` for the default `openCodeAuthFile()` path. The native sampler needs:
+On Deno, Host Entry Points require matching permission flags:
 
-- `--allow-sys` always: without it, `sample()` rejects with `NotCapable` on `cpus`.
-- `--allow-run --allow-env` for metrics read from subprocesses: GPUs (`nvidia-smi`, `rocm-smi`) on every platform, and on macOS also memory, swap and disks (`sysctl`, `vm_stat`, `iostat`, `df`). Without them those probes are skipped: `gpus` and macOS `disks` are empty and macOS memory falls back to `node:os` figures.
-- `--allow-all` for the full Linux reader: current Deno releases allow reading `/proc` and `/sys` only under `--allow-all`, so with narrower flags Linux falls back to `node:os` CPU and memory figures, without disks, swap, cache or temperatures.
+- **Filesystem helpers**: `--allow-read --allow-write --allow-env` for `fileCooldownStore()`, `--allow-read --allow-write` (or `--allow-read` for read-only access) for `fileAttachmentStore({ directory })`, and `--allow-read --allow-env=HOME,USERPROFILE` for the default `openCodeAuthFile()` path.
+- **Native sampler (`--allow-sys`)**: required on every platform; without it, `sample()` rejects with `NotCapable` on `cpus`.
+- **Native sampler subprocess metrics (`--allow-run --allow-env`)**: enables GPU probes (`nvidia-smi`, `rocm-smi`) everywhere, plus macOS memory, swap, and disks (`sysctl`, `vm_stat`, `iostat`, `df`). Without these flags, those probes are skipped (`gpus` and macOS `disks` stay empty, and macOS memory falls back to `node:os`).
+- **Full Linux native reader (`--allow-all`)**: current Deno releases restrict `/proc` and `/sys` reads to `--allow-all`; narrower flags fall back to `node:os` CPU and memory figures without disks, swap, cache, or temperatures.
 
-`createSystemSampler()` in `@pelen/kit/system/server` uses Web-standard APIs and requires an explicit `SystemProbe`.
+If you need telemetry in an edge or sandboxed runtime without host probes, use `createSystemSampler()` from `@pelen/kit/system/server`, which relies strictly on Web-standard APIs and accepts an explicit `SystemProbe`.
 
 ## How support is verified
 
 - A boundary test walks every `web` Entry Point's imports, driven by the Entry Point Manifest, and fails on any host built-in or Node-only global.
-- `npm run verify:package` packs the tarball and installs it into consumers on Node, Bun and Deno. The edge check builds without Node built-ins under the `workerd` and `edge-light` resolution conditions and runs the bundles in a `node:vm` simulation with Web globals only. CI does not deploy those bundles to either provider. The Solid consumer verifies `@pelen/kit/ui` separately.
+- `npm run verify:package` packs the tarball and installs it into consumers on Node, Bun, and Deno, while a separate Solid consumer verifies `@pelen/kit/ui`.
+- The edge check builds without Node built-ins under the `workerd` and `edge-light` resolution conditions and runs the bundles in a `node:vm` simulation with Web globals only. CI does not deploy those bundles to either provider.
 
-A local smoke test of the packed `@pelen/kit` 0.2.0 passed routing, streaming chat and eval in Miniflare using `workerd` 1.20260730.1 without Node compatibility flags. The Wrangler dry-run bundle also passed its smoke checks in the local runtime. See [Cloudflare's local development guide](https://developers.cloudflare.com/workers/local-development/).
+A local smoke test of the packed `@pelen/kit` 0.2.0 passed routing, streaming chat, and eval in Miniflare using `workerd` 1.20260730.1 without Node compatibility flags. The Wrangler dry-run bundle also passed its smoke checks in the local runtime. See [Cloudflare's local development guide](https://developers.cloudflare.com/workers/local-development/).
 
 In a local Vercel Edge simulation, streaming chat and eval execution failed because `AbortSignal.any` was missing in `@edge-runtime/vm` 5.0.0. Use the Node.js runtime on Vercel. See the [Edge Runtime VM documentation](https://edge-runtime.vercel.app/packages/vm).

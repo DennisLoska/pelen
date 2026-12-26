@@ -1,0 +1,191 @@
+.pelen-diagram {
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 0.875rem;
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklch, var(--card) 92%, var(--surface)),
+    var(--surface)
+  );
+  overflow: hidden;
+}
+
+.pelen-diagram-canvas {
+  width: 100%;
+  overflow-x: auto;
+  padding: 1.25rem 1.25rem 1rem;
+}
+
+.pelen-diagram svg {
+  display: block;
+  width: 100%;
+  min-width: 40rem;
+  height: auto;
+  font-family: var(--font-sans, system-ui, sans-serif);
+}
+
+.pelen-diagram-caption {
+  border-top: 1px solid var(--border);
+  background: color-mix(in oklch, var(--muted) 55%, transparent);
+  padding: 0.65rem 1rem;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--muted-foreground);
+}
+
+.pelen-diagram .dg-box {
+  fill: var(--card);
+  stroke: var(--border);
+  stroke-width: 1.25;
+}
+
+.pelen-diagram .dg-box-accent {
+  fill: color-mix(in oklch, var(--primary) 7%, var(--card));
+  stroke: color-mix(in oklch, var(--primary) 55%, var(--border));
+  stroke-width: 1.35;
+}
+
+.pelen-diagram .dg-box-warn {
+  fill: color-mix(in oklch, var(--warning) 7%, var(--card));
+  stroke: color-mix(in oklch, var(--warning) 55%, var(--border));
+  stroke-width: 1.25;
+}
+
+.pelen-diagram .dg-box-ok {
+  fill: color-mix(in oklch, var(--success) 7%, var(--card));
+  stroke: color-mix(in oklch, var(--success) 55%, var(--border));
+  stroke-width: 1.35;
+}
+
+.pelen-diagram .dg-group {
+  fill: color-mix(in oklch, var(--background) 45%, transparent);
+  stroke: var(--border);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+
+.pelen-diagram .dg-title {
+  fill: var(--foreground);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.pelen-diagram .dg-label {
+  fill: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.pelen-diagram .dg-mono {
+  fill: color-mix(in oklch, var(--primary) 82%, var(--foreground));
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.pelen-diagram .dg-pill-warn {
+  fill: color-mix(in oklch, var(--warning) 78%, var(--foreground));
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.pelen-diagram .dg-pill-ok {
+  fill: color-mix(in oklch, var(--success) 78%, var(--foreground));
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.pelen-diagram .dg-wire {
+  fill: none;
+  stroke: color-mix(in oklch, var(--muted-foreground) 45%, var(--border));
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.pelen-diagram .dg-flow {
+  fill: none;
+  stroke: var(--primary);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 6 10;
+}
+
+.pelen-diagram .dg-flow-ok {
+  fill: none;
+  stroke: var(--success);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 6 10;
+}
+
+.pelen-diagram .dg-flow-warn {
+  fill: none;
+  stroke: var(--warning);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-dasharray: 4 4;
+}
+
+.pelen-diagram .dg-pulse {
+  fill: var(--success);
+}
+
+.pelen-diagram .dg-pulse-primary {
+  fill: var(--primary);
+}
+
+.pelen-diagram .dg-pulse-warn {
+  fill: var(--warning);
+}
+
+@keyframes pelen-flow-dash {
+  from {
+    stroke-dashoffset: 32;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes pelen-node-breathe {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pelen-diagram .dg-flow,
+  .pelen-diagram .dg-flow-ok {
+    animation: pelen-flow-dash 1.8s linear infinite;
+  }
+
+  .pelen-diagram .dg-flow-warn {
+    animation: pelen-flow-dash 2.4s linear infinite;
+  }
+
+  .pelen-diagram .dg-pulse,
+  .pelen-diagram .dg-pulse-primary,
+  .pelen-diagram .dg-pulse-warn {
+    animation: pelen-node-breathe 2.4s ease-in-out infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pelen-diagram .dg-flow,
+  .pelen-diagram .dg-flow-ok,
+  .pelen-diagram .dg-flow-warn,
+  .pelen-diagram .dg-pulse,
+  .pelen-diagram .dg-pulse-primary,
+  .pelen-diagram .dg-pulse-warn {
+    animation: none;
+  }
+}

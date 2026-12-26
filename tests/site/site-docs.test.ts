@@ -117,7 +117,7 @@ describe("site docs", () => {
 
   it("generates fixed docs routes followed by every component route", () => {
     expect(siteRoutes(components as never)).toEqual([
-      "/", "/getting-started", "/server", "/runtimes", "/themes", "/icons", "/ai", "/agents", "/chat", "/system", "/eval", "/rpc", "/testing",
+      "/", "/getting-started", "/why-pelen", "/architecture", "/recipes", "/server", "/runtimes", "/themes", "/icons", "/ai", "/agents", "/chat", "/system", "/eval", "/rpc", "/testing",
       "/components", "/skills",
       ...components.map((component) => `/components/${component.slug}`),
     ]);
@@ -198,6 +198,9 @@ describe("site docs", () => {
     expect(docs.map((doc) => doc.slug)).toEqual([
       "index",
       "getting-started",
+      "why-pelen",
+      "architecture",
+      "recipes",
       "server",
       "runtimes",
       "themes",
@@ -361,19 +364,25 @@ describe("site docs", () => {
     expect(navEnd, "app.tsx nav list must close at top level").toBeGreaterThan(navStart);
     const navSource = appSource.slice(navStart, navEnd);
 
-    const docsIndex = navSource.search(/\bid:\s*["']docs["']/);
+    const learnIndex = navSource.search(/\bid:\s*["']learn["']/);
+    const referenceIndex = navSource.search(/\bid:\s*["']reference["']/);
     const componentsIndex = navSource.search(/\bid:\s*["']components["']/);
     const apiIndex = navSource.search(/\bid:\s*["']api["']/);
-    expect(docsIndex, 'nav must define id: "docs"').toBeGreaterThanOrEqual(0);
-    expect(componentsIndex, 'nav must define id: "components"').toBeGreaterThan(docsIndex);
+    expect(learnIndex, 'nav must define id: "learn"').toBeGreaterThanOrEqual(0);
+    expect(referenceIndex, 'nav must define id: "reference" after learn').toBeGreaterThan(learnIndex);
+    expect(componentsIndex, 'nav must define id: "components" after reference').toBeGreaterThan(referenceIndex);
     expect(apiIndex, 'nav must define id: "api" after components').toBeGreaterThan(componentsIndex);
 
-    const docsSection = navSource.slice(docsIndex, componentsIndex);
+    const learnSection = navSource.slice(learnIndex, referenceIndex);
+    const referenceSection = navSource.slice(referenceIndex, componentsIndex);
     const componentsSection = navSource.slice(componentsIndex, apiIndex);
     const apiSection = navSource.slice(apiIndex);
 
-    expect(docsSection).toMatch(/collapsible:\s*true/);
-    expect(docsSection).toMatch(/defaultOpen:\s*true/);
+    expect(learnSection).toMatch(/collapsible:\s*true/);
+    expect(learnSection).toMatch(/defaultOpen:\s*true/);
+
+    expect(referenceSection).toMatch(/collapsible:\s*true/);
+    expect(referenceSection).toMatch(/defaultOpen:\s*true/);
 
     expect(componentsSection).toMatch(/collapsible:\s*true/);
     expect(componentsSection).toMatch(/CATEGORIES\.map\(/);
@@ -385,12 +394,14 @@ describe("site docs", () => {
     expect(apiSection).toMatch(/defaultOpen:\s*false/);
 
     const collapsiblePositions = [...navSource.matchAll(/collapsible:\s*true/g)].map((match) => match.index ?? -1);
-    expect(collapsiblePositions).toHaveLength(3);
-    expect(collapsiblePositions[0]).toBeGreaterThan(docsIndex);
-    expect(collapsiblePositions[0]).toBeLessThan(componentsIndex);
-    expect(collapsiblePositions[1]).toBeGreaterThan(componentsIndex);
-    expect(collapsiblePositions[1]).toBeLessThan(apiIndex);
-    expect(collapsiblePositions[2]).toBeGreaterThan(apiIndex);
+    expect(collapsiblePositions).toHaveLength(4);
+    expect(collapsiblePositions[0]).toBeGreaterThan(learnIndex);
+    expect(collapsiblePositions[0]).toBeLessThan(referenceIndex);
+    expect(collapsiblePositions[1]).toBeGreaterThan(referenceIndex);
+    expect(collapsiblePositions[1]).toBeLessThan(componentsIndex);
+    expect(collapsiblePositions[2]).toBeGreaterThan(componentsIndex);
+    expect(collapsiblePositions[2]).toBeLessThan(apiIndex);
+    expect(collapsiblePositions[3]).toBeGreaterThan(apiIndex);
 
     const classTokenLists = [...appSource.matchAll(/class="([^"]*)"/g)].map((match) =>
       match[1]!.split(/\s+/),

@@ -1,6 +1,6 @@
 # Server
 
-A **Pelen Server** combines chat, sessions, AI settings, usage reporting, telemetry and evaluations in one Fetch handler. Choose a **Base Path** and mount only the features you need. The same `authorize`, Origin Guard and error handling apply across routes.
+Combine chat, sessions, AI settings, usage reporting, telemetry, and evaluations in one Fetch handler. Pick a Base Path, mount only the features you need, and share one auth and Origin Guard policy.
 
 ```ts
 import { openai, pelen as buildRouter } from "@pelen/kit/ai";
@@ -8,7 +8,7 @@ import { aiSettingsFeature, chatFeature, createPelenServer } from "@pelen/kit/se
 
 const router = buildRouter().use(openai({ defaultModel: "gpt-6-luna" })).build();
 
-// Local development only. Set OPENAI_API_KEY on the server.
+// Local dev only. Set OPENAI_API_KEY on the server.
 export const pelen = createPelenServer({
   basePath: "/api",
   router,
@@ -20,110 +20,61 @@ const health = await pelen(new Request("http://localhost/api/health"));
 console.log(await health.json());
 ```
 
-`pelen(request)` and `pelen.fetch(request)` invoke the same handler. `pelen.basePath` defaults to `/api`, strips trailing slashes, and accepts `/` for a root mount. Base Path matching compares path segments after percent-decoding each segment, so uppercase and lowercase hex escapes match the same route while encoded path separators and malformed segments remain invalid. Forward the full request path from your host. Leaving `authorize` unset is open to all callers and meant for local development only.
+`pelen(request)` and `pelen.fetch(request)` invoke the same handler. `basePath` defaults to `/api`, strips trailing slashes, accepts `/`, and matches percent-decoded segments (encoded separators fail). Forward the full path from your host; omitting `authorize` is open to all callers for local dev only.
 
-## Routes
+## Compose features
 
-`pelen.routes` is a frozen manifest of methods, full path patterns, owning features and public flags. The following paths are relative to the Base Path.
+Mount each **Pelen Feature** in its slot or omit it to skip its routes. `createPelenServer()` with no features serves only health and version.
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| GET | `/health` | Public status, version, mounted features and optional details |
-| GET | `/version` | Public package version |
-| POST | `/chat` | Stream a chat turn over SSE |
-| POST | `/chat/attachments` | Upload a binary Chat Attachment and issue a canonical `ChatAttachmentRef` (mounted when `attachments` is enabled) |
-| GET, HEAD, DELETE | `/chat/attachments/:id` | Stream (with single byte `Range`), probe, or delete a principal-owned Chat Attachment (mounted when `attachments` is enabled) |
-| GET | `/chat/sessions` | List the caller’s sessions |
-| GET, PATCH, DELETE | `/chat/sessions/:id` | Load a session, rename it (`{ title }`), or delete it and abort its active turn |
-| GET, PUT, DELETE | `/ai/settings` | Read the snapshot, set a Model Override or reset it |
-| GET, POST, PUT | `/ai/settings/models` | Discover models; enable or disable one (`models`) |
-| PUT | `/ai/settings/ladder` | Save or reset a principal Ladder Override (mounted when `ladder` is enabled) |
-| GET, POST | `/ai/settings/ladder/models` | List or refresh Eligible Models for a configured provider (mounted when `ladder` is enabled) |
-| GET | `/ai/usage` | Read a client-safe Usage Snapshot (`cache-control: no-store`; `405` with `Allow: GET` on other methods) |
-| GET | `/system` | Read a telemetry snapshot |
-| GET | `/system/stream` | Stream telemetry over SSE |
-| GET, POST, PUT, DELETE | `/eval/*` | Dispatch to the [evaluation](eval.md) handler |
+- **`chat: chatFeature(options?)`**: mounts streaming chat, session CRUD, and optional attachment routes.
+  - **Router or engine mode**: builds a Chat Engine from the shared Router by default, or reuses an existing one via `chatFeature({ engine })`.
+  - **Sessions**: mounted by default; pass `sessions: false` to omit session routes.
+  - **Attachments**: pass `attachments: { principal, store?, limits? }` to mount `/chat/attachments` under `authorize` and Origin Guard (engine mode mounts them automatically when enabled and fails fast on a `basePath` mismatch).
+- **`settings: aiSettingsFeature(options?)`**: serves model discovery, overrides, Disabled Models, and Route Ladders from the Router's catalog.
+  - **Overrides**: default in-memory overrides are single-tenant and ephemeral; supply `getOverride` and `setOverride` for per-user storage.
+  - **Disabled Models**: pass `models: { store }` to enable editable Disabled Models.
+  - **Route Ladders**: pass `ladder: true` or `ladder: { store }` (`AiLadderStore`) to mount `/ai/settings/ladder` and `/ai/settings/ladder/models`.
+- **`usage: usageFeature(options?)`**: mounts read-only usage at `GET {basePath}/ai/usage` (`cache-control: no-store`) independently so spend metrics can use separate auth.
+  - **Router mode** (default): wraps `router` with optional `resolveQuery(ctx, query)` and `includeBudget` (`true` without `resolveQuery`; `false` with `resolveQuery` so deployment-wide Budget Policy state never leaks to scoped tenants unless opted in).
+  - **Service mode**: pass `usageFeature({ service })` to share a `UsageService` (e.g. with `createUsageTrpcRouter`).
+  - Errors: `400` (`bad_request` / `unsupported_usage_query`), `503` (`usage_unavailable`), `405` (`Allow: GET`).
+- **`system: systemFeature({ sampler })`**: wraps `createSystemSampler` (`@pelen/kit/system/server`); restrict to callers allowed host telemetry.
+- **`eval: evalFeature({ engine })`**: wraps `createEvalEngine` (`@pelen/kit/eval/server`); restrict dataset, run, and tool access at the host boundary.
 
-### Evaluation routes
+When `chat` and `settings` share a Router in router mode, chat honors an explicit Model Override (or saved Ladder Override) unless `route`, `resolveRouting`, or `agent.route` is set. Otherwise the Router uses its deployment ladder; to pin settings `defaults` too, pass `route: async (ctx) => (await getOverride(ctx)) ?? defaults`.
 
-The evaluation handler matches the following paths under `/eval`. Use IDs without slashes or backslashes, including encoded separators.
-
-| Method | Path | Purpose |
-| --- | --- | --- |
-| GET, POST | `/datasets` | List or create datasets |
-| GET, PUT, DELETE | `/datasets/:id` | Read, update or delete a dataset |
-| GET, POST | `/datasets/:id/cases` | List or add cases |
-| DELETE | `/datasets/:id/cases/:caseId` | Remove a case |
-| POST | `/datasets/:id/import.jsonl` | Import JSONL |
-| GET | `/datasets/:id/export.jsonl` | Download JSONL |
-| POST | `/datasets/:id/ingest/:adapterId` | Run an ingestion adapter |
-| PUT | `/datasets/:id/baseline` | Set the baseline |
-| GET, POST | `/scorers` | List or create scorers |
-| GET, PUT, DELETE | `/scorers/:id` | Read, update or delete a scorer |
-| POST | `/scorers/preview` | Preview a scorer |
-| GET | `/targets` | List targets |
-| GET, POST | `/runs` | List or start runs |
-| GET, DELETE | `/runs/:id` | Read or delete a run |
-| POST | `/runs/:id/cancel` | Cancel a run |
-| GET | `/runs/:id/stream` | Stream run events over SSE |
-| GET, POST | `/runs/:id/reviews` | List or save human reviews |
-| GET | `/runs/:id/concordance` | Measure agreement with human reviews |
-| GET | `/compare` | Compare runs |
-
-## Choose features
-
-A **Pelen Feature** goes in its matching options slot. Omit a slot to remove its routes. With no features or Custom Routes, `createPelenServer()` serves only health and version.
-
-- `chat: chatFeature()` builds a Chat Engine from the shared Router. Pass `chatFeature({ engine })` to reuse an existing engine, `chatFeature({ sessions: false })` to omit session management endpoints, or `chatFeature({ attachments: { principal, store?, limits? } })` to mount the binary `/chat/attachments` and `/chat/attachments/:id` routes under the server's `authorize` and Origin Guard. In engine mode, attachment routes mount automatically whenever the engine has `attachments` enabled (and fail fast at mount time if the engine's attachment `basePath` disagrees with `${basePath}/chat/attachments`).
-- `settings: aiSettingsFeature()` uses the shared Router’s catalog. The default in-memory override is single-tenant, shared by all users and lost on restart. Supply both storage callbacks for per-user settings. Model discovery is mounted automatically. Disabled Models are kept in memory when you omit `getOverride` and `setOverride`; with custom overrides, pass `models: { store }` to make them editable. Pass `ladder: true` (in-memory) or `ladder: { store }` (a principal-scoped `AiLadderStore` from `@pelen/kit/chat/server`) to enable editable Route Ladders, add `ladderSettings` to snapshots, and mount the `/ai/settings/ladder` and `/ai/settings/ladder/models` routes.
-- `usage: usageFeature()` mounts read-only usage reporting at `GET {basePath}/ai/usage` as an independent feature so you can authorize spend metrics separately from chat and AI settings (omit the slot when callers should not see usage, or mount it on an admin server). In **router mode** (default), it builds a `UsageService` from the feature's or server's `router`, accepting optional `resolveQuery(ctx, query)` for tenant/principal scoping and `includeBudget` (defaults to `true` when `resolveQuery` is omitted, and `false` when `resolveQuery` is provided so deployment-wide Budget Policy state is never leaked to scoped tenants unless opted in). In **service mode**, pass `usageFeature({ service })` to reuse an existing `UsageService` (for example one shared with `createUsageTrpcRouter`). Invalid filters return `400` (`bad_request` or `unsupported_usage_query`), missing usage reporting returns `503` (`usage_unavailable`), and unsupported methods return `405` with `Allow: GET`.
-- `system: systemFeature({ sampler })` takes a sampler from `createSystemSampler` in `@pelen/kit/system/server`. Enable it only for callers allowed to see host data.
-- `eval: evalFeature({ engine })` takes an engine from `createEvalEngine` in `@pelen/kit/eval/server`. Restrict access to the engine’s datasets, runs and tools at the host boundary.
-
-When chat and settings use the same Router instance, chat in router mode honors an explicit Model Override (or a saved Ladder Override when `ladder` is enabled) unless `route`, `resolveRouting`, or `agent.route` is set. Without an override or saved Ladder the Router uses its deployment fallback ladder, so the snapshot’s `effective` route may differ from the actual route. To pin the settings `defaults` too, pass `route: async (ctx) => (await getOverride(ctx)) ?? defaults` to `chatFeature`.
+Scope `usageFeature` per tenant in router mode, or share a pre-built `UsageService` across HTTP and tRPC:
 
 ```ts
-import type { Router } from "@pelen/kit/ai";
+import type { Router, UsageQuery } from "@pelen/kit/ai";
 import { createUsageService } from "@pelen/kit/chat/server";
 import { createPelenServer, usageFeature } from "@pelen/kit/server";
 
-type TenantPrincipal = { tenantId: string };
+type Tenant = { tenantId: string };
 declare const router: Router;
-declare function verifyTenant(req: Request): Promise<TenantPrincipal | null>;
+declare function verifyTenant(req: Request): Promise<Tenant | null>;
+const resolveQuery = (ctx: Tenant, q: UsageQuery): UsageQuery => ({ ...q, tags: { tenant: ctx.tenantId } });
 
-// Router mode: scoped to the authenticated tenant (`includeBudget` defaults to `false`).
-export const tenantUsageServer = createPelenServer<TenantPrincipal>({
-  router,
-  authorize: verifyTenant,
-  usage: usageFeature<TenantPrincipal>({
-    resolveQuery: (ctx, query) => ({
-      ...query,
-      tags: { tenant: ctx.tenantId },
-    }),
-  }),
+// Router mode (`includeBudget` defaults to `false` when `resolveQuery` is set):
+export const tenantUsage = createPelenServer<Tenant>({
+  router, authorize: verifyTenant, usage: usageFeature<Tenant>({ resolveQuery }),
 });
 
-// Service mode: reuse a pre-built, tenant-scoped UsageService (for example shared with tRPC).
-const usageService = createUsageService<TenantPrincipal>({
-  router,
-  resolveQuery: (ctx, query) => ({
-    ...query,
-    tags: { tenant: ctx.tenantId },
-  }),
-});
-export const sharedUsageServer = createPelenServer<TenantPrincipal>({
-  authorize: verifyTenant,
-  usage: usageFeature<TenantPrincipal>({ service: usageService }),
+// Service mode (reuse a pre-built UsageService, e.g. shared with tRPC):
+const service = createUsageService<Tenant>({ router, resolveQuery });
+export const sharedUsage = createPelenServer<Tenant>({
+  authorize: verifyTenant, usage: usageFeature<Tenant>({ service }),
 });
 ```
 
-## Authentication and request context
+## Authentication and context
 
-When supplied, the server calls `authorize(request)` once per matched, non-public request after the Origin Guard and request checks. It passes the result as `ctx` to chat callbacks, session storage, settings callbacks and Custom Routes. TypeScript requires `authorize` in `PelenServerOptions<Ctx>` when `Ctx` excludes `undefined`.
+`authorize(request)` runs once per matched, non-public request after Origin Guard and passes `ctx` to feature callbacks, stores, and Custom Routes (required by TypeScript when `Ctx` excludes `undefined`).
 
-Omitting `authorize` runs an open server with `ctx: undefined`. A configured `authorize` callback must return an identity: returning either `null` or `undefined` rejects the request with a uniform 401 `unauthorized` (so a missing session lookup is rejected safely). Returning or throwing a `Response` from `authorize` sends your response with `Cache-Control: no-store`.
-
-The default session store accepts string principals or `undefined`. Object principals need a stable key, for example `memorySessionStore({ principal: (ctx) => ctx.userId })`. Here the host verifies the session and supplies persistent override storage.
+- Returning `null` or `undefined` rejects with `401` `unauthorized` (missing lookups fail closed).
+- Returning or throwing a `Response` sends it with `Cache-Control: no-store`.
+- Object principals need a store key extractor (`principal: (ctx) => ctx.userId`), and multi-process deployments need a shared persistent `ChatSessionStore`.
+- Shared system samplers and Eval Engines serve the same data to every authorized caller; isolate access at the host boundary when tenants differ.
 
 ```ts
 import type { Router } from "@pelen/kit/ai";
@@ -145,34 +96,23 @@ export const server = createPelenServer<User>({
     attachments: { principal: (ctx) => ctx.userId },
   }),
   settings: aiSettingsFeature<User>({ getOverride, setOverride }),
-  onError: (err, info) => {
-    console.error(info.feature, err instanceof Error ? err.name : "unknown");
-  },
+  onError: (err, info) => console.error(info.feature, err instanceof Error ? err.name : "unknown"),
 });
 ```
 
-Use a shared, principal-scoped `ChatSessionStore` when multiple processes serve requests. A shared system sampler or Eval Engine still serves the same underlying data to every authorized caller.
-
 ## Origin Guard
 
-The built-in **Origin Guard** protects every matched route, including public and Custom Routes.
+The built-in **Origin Guard** runs on **every** matched route, including `public: true` and Custom Routes, rejecting with `403`. Invalid `csrf`, `allowedHosts`, or `allowedOrigins` options throw `TypeError` at construction time.
 
-When `csrf.allowedHosts` is configured, the guard enforces the request authority on **every** HTTP method (including `GET`, `HEAD`, and `OPTIONS`) before checking whether the method is unsafe, defending both reads and writes against DNS rebinding:
-
-- Each entry is an exact `host` or `host:port` authority (hostname, IPv4 address, or bracketed IPv6 literal such as `[::1]` or `[::1]:3000`). Hostnames are compared case-insensitively.
-- A host-only entry matches any port. An explicit `host:port` entry matches the request's effective port (defaulting to `80` for HTTP and `443` for HTTPS).
-- The guard validates both the `req.url` authority and the `Host` header when present (requiring them to agree) and ignores `X-Forwarded-Host`.
-- An empty `allowedHosts: []` array rejects every request.
-- Invalid `csrf` options (anything other than `false`, `undefined`, or a plain object), invalid `allowedHosts` entries (schemes, paths, wildcards, userinfo, or malformed ports), and invalid `allowedOrigins` entries (anything other than an exact `http://` or `https://` origin) throw `TypeError` at construction time.
-
-After the authority check passes (or when `allowedHosts` is omitted), safe methods (`GET`, `HEAD`, `OPTIONS`) pass. For unsafe methods, including `DELETE`, the first applicable rule wins:
-
-1. An `Origin` matching `csrf.allowedOrigins` exactly passes. Use canonical HTTP(S) origins such as `https://app.example.com` without paths, wildcards or trailing slashes.
-2. If `Sec-Fetch-Site` is present, only `same-origin` and `none` pass. Both `same-site` and `cross-site` fail.
-3. With neither header the request passes, allowing non-browser clients.
-4. Otherwise, `Origin` must be a valid HTTP(S) origin whose host and port match the request URL and the `Host` header when present. This comparison ignores the scheme for TLS-terminating proxies. Malformed or `null` origins fail.
-
-Rejections return 403. If a proxy rewrites `Host`, list the trusted browser origin in `csrf.allowedOrigins`. Allowlisting a rewritten backend authority in `csrf.allowedHosts` cannot protect against DNS rebinding if the proxy accepts arbitrary incoming `Host` headers: configure a trusted proxy or adapter to validate the original incoming authority before rewriting `Host`, or preserve the original `Host` for the guard:
+- **`csrf.allowedHosts`**: enforced on **every** HTTP method (`GET`, `HEAD`, `OPTIONS`, and writes) to prevent DNS rebinding.
+  - **Matching**: exact `host` or `host:port` (case-insensitive hostname, IPv4, or bracketed IPv6 such as `[::1]:3000`). A host-only entry matches any port; `host:port` matches effective ports `80` and `443`.
+  - **Strict headers**: `req.url` and `Host` must agree, `X-Forwarded-Host` is ignored, and `allowedHosts: []` rejects all requests.
+  - **Reverse proxies**: behind a `Host`-rewriting proxy, validate the original authority at the proxy or preserve `Host`, and list trusted browser origins in `allowedOrigins`.
+- **Unsafe methods (`POST`, `PUT`, `PATCH`, `DELETE`)**: safe methods pass after the host check; unsafe methods use the first match:
+  1. Exact match in `csrf.allowedOrigins` (canonical `http://` or `https://`, no paths, wildcards, or trailing slashes) passes.
+  2. With `Sec-Fetch-Site`, only `same-origin` and `none` pass (`same-site` and `cross-site` fail).
+  3. With neither header, non-browser clients pass.
+  4. Otherwise `Origin` must be a valid HTTP(S) origin matching `req.url` and `Host` host/port (scheme ignored for TLS proxies; malformed or `null` fails).
 
 ```ts
 import { createPelenServer } from "@pelen/kit/server";
@@ -185,102 +125,79 @@ export const guarded = createPelenServer({
 });
 ```
 
-Use `csrf: false` to disable both host and cross-origin checks only for token-authenticated APIs that never accept ambient browser credentials such as cookies. Your host handles CORS headers and `OPTIONS` preflights before dispatch. The server returns 405 with `Allow` for unsupported methods on known paths.
+Disable via `csrf: false` only for token-authenticated APIs that never accept ambient browser credentials (cookies). Handle CORS and `OPTIONS` preflights at the host.
 
-## Health Endpoint
+## Health, errors, and streaming
 
-The public **Health Endpoint** at `GET /api/health` returns `status: "ok"`, the installed kit `version` and a `features` array in canonical order (chat, sessions, settings, usage, system, eval). It reports the mounted features, without testing upstream provider availability. `GET /api/version` returns only `{ version }`.
-
-Add public fields with `health: { details: () => ({ mode: "offline" }) }`. The three reserved fields always win. Keep secrets and user data out of `details`. Set `health: false` to remove both public endpoints.
-
-## Errors and streaming
-
-Composer errors return `{ error: { code, message, retryable } }` with sanitized messages (for example, an unexpected exception returns `500` with `code: "internal"`). Features may add codes, so handle unknown values gracefully. `onError(err, info)` receives the raw server-side error, feature name, and (when available) principal and request; redact sensitive details before logging. A supplied Chat Engine keeps its own error callback, and custom `Response` values pass through as-is.
-
-Send JSON with `x-pelen-chat: 1` for chat turns (`sseTransport` sets both). Once streaming starts, handle errors as [Chat Events](chat.md). Chat, system, and evaluation streams emit SSE keep-alive comments every 15 seconds (`heartbeatMs`, or `0` to disable). Forward streaming bodies without buffering.
+- **Health and version**: public `GET /api/health` returns `{ status: "ok", version, features }` (`chat`, `sessions`, `settings`, `usage`, `system`, `eval`) without probing LLMs, and `GET /api/version` returns `{ version }`. Add extra fields with `health: { details: () => ({ mode: "offline" }) }` (reserved keys take precedence; never return secrets or user data), or disable both endpoints with `health: false`.
+- **Uniform errors**: `{ error: { code, message, retryable } }` with sanitized messages (`500` `internal` for unexpected exceptions, `405` + `Allow` for unsupported methods). Handle unknown feature codes gracefully.
+- **`onError(err, info)`**: receives the raw error, feature name, principal, and request (redact sensitive details before logging). A pre-built `ChatEngine` keeps its own `onError` callback, and thrown or returned custom `Response` objects pass through unchanged.
+- **SSE streaming**: chat turns require JSON + `x-pelen-chat: 1` (`sseTransport` sets both); mid-stream errors arrive as [Chat Events](chat.md). Streams send 15s keep-alive comments (`heartbeatMs`, `0` disables); forward without buffering.
 
 ## Custom Routes
 
-The server matches health routes first, then Custom Routes in array order, then features. Each Custom Route declares a `method` or method list and a `path` relative to the Base Path. Handlers receive `(request, { ctx, params })`. Validate decoded `:name` and trailing `/*` parameters before use. A `public: true` route skips `authorize` and receives `ctx: undefined`, while the Origin Guard still applies.
+Register extra endpoints in `routes` when you need custom handlers alongside built-in features:
 
-Use `contentTypes` to restrict POST, PUT and PATCH bodies. For a plain Custom Route, `maxBodyBytes` limits declared `Content-Length` (default 1 MiB). Enforce a limit while reading streamed bodies too.
+- **Match order**: health endpoints first, then Custom Routes in array order, then mounted features.
+- **Handler signature**: handlers receive `(request, { ctx, params })`; validate decoded `:name` and `/*` path parameters before use.
+- **Auth and safety**: set `public: true` to skip `authorize` (`ctx` is `undefined`) while keeping Origin Guard active. Guard request payloads with `contentTypes` and `maxBodyBytes` (defaults to 1 MiB on `Content-Length`; enforce the limit on streamed reads as well).
 
-### A second chat engine
-
-`chatRoute` adds a POST route with the chat protocol checks, body limits and SSE heartbeat. Here the copilot matches before the `/eval/*` wildcard.
+Use `chatRoute` to mount an extra `POST` chat endpoint with protocol checks, body limits, and SSE heartbeats (matched before `/eval/*`), or add a `/trpc/*` route with [RPC peers](rpc.md) to share one `ChatEngine` across SSE and tRPC:
 
 ```ts
 import type { ChatEngine } from "@pelen/kit/chat/server";
 import type { EvalEngine } from "@pelen/kit/eval/server";
-import { chatRoute, createPelenServer, evalFeature } from "@pelen/kit/server";
-
-declare const engine: EvalEngine;
-declare const copilotEngine: ChatEngine<string>;
-declare function verifyReviewer(req: Request): Promise<string | null>;
-
-export const server = createPelenServer<string>({
-  authorize: verifyReviewer,
-  eval: evalFeature<string>({ engine }),
-  routes: [chatRoute({ path: "/eval/copilot", engine: copilotEngine })],
-});
-```
-
-### Mount tRPC
-
-With the [RPC peers](rpc.md) installed, share a Chat Engine between SSE and tRPC. Pass the authenticated principal through `createContext`. The adapter’s `endpoint` includes the Base Path.
-
-```ts
-import type { ChatEngine } from "@pelen/kit/chat/server";
 import { createChatTrpcRouter, createPelenFetchHandler, createPelenRouter } from "@pelen/kit/rpc/server";
-import { chatFeature, createPelenServer } from "@pelen/kit/server";
+import { chatFeature, chatRoute, createPelenServer, evalFeature } from "@pelen/kit/server";
 
 type User = { userId: string };
-declare const engine: ChatEngine<User>;
+declare const evalEngine: EvalEngine;
+declare const chatEngine: ChatEngine<User>;
+declare const copilotEngine: ChatEngine<User>;
 declare function verifySession(req: Request): Promise<User | null>;
 
-const router = createPelenRouter({ chat: createChatTrpcRouter({ engine }) });
+const trpcRouter = createPelenRouter({ chat: createChatTrpcRouter({ engine: chatEngine }) });
 export const server = createPelenServer<User>({
   authorize: verifySession,
-  chat: chatFeature<User>({ engine }),
-  routes: [{
-    method: ["GET", "POST"],
-    path: "/trpc/*",
-    handler(req, { ctx }) {
-      if (!ctx) return new Response(null, { status: 401 });
-      return createPelenFetchHandler({
-        router,
-        endpoint: "/api/trpc",
-        createContext: () => ctx,
-      })(req);
+  chat: chatFeature<User>({ engine: chatEngine }),
+  eval: evalFeature<User>({ engine: evalEngine }),
+  routes: [
+    chatRoute<User>({ path: "/eval/copilot", engine: copilotEngine }),
+    {
+      method: ["GET", "POST"],
+      path: "/trpc/*",
+      handler(req, { ctx }) {
+        if (!ctx) return new Response(null, { status: 401 });
+        return createPelenFetchHandler({ router: trpcRouter, endpoint: "/api/trpc", createContext: () => ctx })(req);
+      },
     },
-  }],
+  ],
 });
 ```
 
 ## Runtime adapters
 
-Use the `pelen` handler from the first example. Keep the Base Path intact.
+Forward requests with the Base Path intact:
 
-| Host | Mount the handler |
+| Host | Mount |
 | --- | --- |
-| Bun | `Bun.serve({ idleTimeout: 30, fetch: pelen.fetch })`. Bun's 10-second default idle timeout expires before the 15-second chat heartbeat. |
+| Bun | `Bun.serve({ idleTimeout: 30, fetch: pelen.fetch })` (beats Bun's 10s default before the 15s SSE heartbeat) |
 | Deno | `Deno.serve(pelen.fetch)` |
-| Node 22.13+ | Import `serve` from `@hono/node-server` and call `serve({ fetch: pelen.fetch })`. |
+| Node 22.13+ | `serve({ fetch: pelen.fetch })` from `@hono/node-server` |
 | Hono | `app.all("/api/*", (c) => pelen(c.req.raw))` |
-| SolidStart | In `src/routes/api/[...path].ts`, export a handler for each supported method (`GET`, `POST`, `PUT`, `DELETE`) that returns `pelen(event.request)`. |
-| Cloudflare Workers | Forward `request` to `pelen.fetch(request)` and pass bindings with `buildRouter({ env, providers })`. Use Web Entry Points and a store that fits your deployment. See [local runtime test coverage](/runtimes#how-support-is-verified). |
+| SolidStart | Export `GET`, `POST`, `PUT`, `DELETE` in `src/routes/api/[...path].ts` returning `pelen(event.request)` |
+| Cloudflare Workers | `pelen.fetch(request)` + `buildRouter({ env, providers })` ([runtime coverage](runtimes.md#how-support-is-verified)) |
 
 ## Client defaults
 
-Match the client **API Base** to the public mount path or absolute URL. The **Endpoint Helpers** `chatEndpoints` (`chat`, `sessions`, `aiSettings`, `attachments`), `usageEndpoints`, `systemEndpoints` and `evalEndpoints` come from their respective client Entry Points. `pelenEndpoints` combines them in `@pelen/kit/ui`. All default to `/api`, ignore trailing slashes and reject queries and fragments. `createEvalClient()` uses `/api/eval` by default.
+Wrap your SolidJS tree in `PelenApiProvider` with your public Base Path (defaults to `/api`, strips trailing slashes, and rejects queries or fragments). Use `pelenEndpoints` (`@pelen/kit/ui`) to resolve `chatEndpoints`, `usageEndpoints`, `systemEndpoints`, and `evalEndpoints` together; `createEvalClient()` defaults to `/api/eval`.
 
 ```tsx
 import { ChatPanel, PelenApiProvider, createPelenChat, pelenEndpoints, usePelenApi } from "@pelen/kit/ui";
 
 function Assistant() {
   const endpoints = pelenEndpoints(usePelenApi()?.apiBase);
-  const chat = createPelenChat();
-  return <ChatPanel chat={chat} title={endpoints.chat} />;
+  return <ChatPanel chat={createPelenChat()} title={endpoints.chat} />;
 }
 
 export function App() {
@@ -288,6 +205,21 @@ export function App() {
 }
 ```
 
-`usePelenApi()` reads the nearest **Pelen API Context**, or returns `undefined` outside a provider. Create controllers in a descendant component. They read the API Base once. Explicit transports, clients, endpoints and `apiBase` options take precedence.
+Create UI controllers inside a descendant component so they read `usePelenApi()` once (explicit per-call options override the provider). `createPelenChat()` and `createAiSettings()` fall back to `/api`, while `createSystemTelemetry` and `AiSettingsPanel` stay idle unless given a provider or explicit endpoint (pass a defined `snapshot` to run `AiSettingsPanel` in controlled mode).
 
-`createPelenChat()` and `createAiSettings()` fall back to `/api`. Without a provider or explicit target, `createSystemTelemetry` and `AiSettingsPanel` stay idle. For controlled `AiSettingsPanel` mode inside `PelenApiProvider`, pass a defined `snapshot`. Rendering with `snapshot={undefined}` lets the panel fetch from the provider.
+## Route reference
+
+`pelen.routes` is a frozen manifest of methods, patterns, features, and public flags (paths relative to `basePath`):
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/health`, `/version` | Public status + mounted features, package version |
+| POST | `/chat` | Stream chat turn over SSE |
+| POST / GET, HEAD, DELETE | `/chat/attachments`, `/chat/attachments/:id` | Upload, range-stream, probe, or delete attachments |
+| GET / GET, PATCH, DELETE | `/chat/sessions`, `/chat/sessions/:id` | List, load, rename (`{ title }`), delete + abort |
+| GET, PUT, DELETE | `/ai/settings` | Read snapshot, set Model Override, or reset |
+| GET, POST, PUT | `/ai/settings/models` | Discover models or toggle enabled state |
+| PUT / GET, POST | `/ai/settings/ladder`, `/ai/settings/ladder/models` | Save/reset Ladder Override; list/refresh Eligible Models |
+| GET | `/ai/usage` | Client-safe Usage Snapshot (`cache-control: no-store`) |
+| GET | `/system`, `/system/stream` | Telemetry snapshot and SSE stream |
+| GET, POST, PUT, DELETE | `/eval/*` | Datasets, cases, JSONL, scorers, targets, runs, streams, reviews, concordance, compare (no slashes in IDs; [Evaluation](eval.md)) |

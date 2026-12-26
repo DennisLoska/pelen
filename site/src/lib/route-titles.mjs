@@ -5,6 +5,9 @@ export const NOT_FOUND_TITLE = "Not found · pelen";
 
 export const DOC_PAGE_TITLES = Object.freeze({
   "/getting-started": "Getting started",
+  "/why-pelen": "Why Pelen",
+  "/architecture": "Architecture",
+  "/recipes": "Recipes",
   "/server": "Server",
   "/runtimes": "Runtimes",
   "/themes": "Themes",

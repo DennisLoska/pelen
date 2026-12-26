@@ -9,7 +9,7 @@ import { AppShell, ThemeSwitcher } from "../../src/ui/index.js";
 import { CodeBlock } from "../../site/src/docs/code-block.js";
 import { CopyMarkdownButton } from "../../site/src/docs/copy-markdown-button.js";
 import { DocPage } from "../../site/src/docs/doc-page.js";
-import { DocProse, renderInlineMarkdown, renderMarkdown } from "../../site/src/docs/doc-prose.js";
+import { DocProse, plainInline, renderInlineMarkdown, renderMarkdown } from "../../site/src/docs/doc-prose.js";
 import { InstallTabs } from "../../site/src/docs/install-tabs.js";
 import { PropsTable } from "../../site/src/docs/props-table.js";
 import { ThemeStrip } from "../../site/src/docs/theme-strip.js";
@@ -83,12 +83,35 @@ describe("DocProse heading ID uniqueness", () => {
     const ids = headings.map((el) => el.id);
     expect(new Set(ids).size).toBe(ids.length);
 
-    // Every heading anchor href must point to its own heading id
+    // Every heading anchor href must point to its own heading id and sit AFTER the heading text
+    // so secondary headings stay flush with body copy instead of indenting behind a hidden `#`.
     for (const anchor of Array.from(container.querySelectorAll<HTMLAnchorElement>("a.doc-anchor"))) {
       const heading = anchor.closest("h2, h3, h4");
       expect(heading).not.toBeNull();
       expect(anchor.getAttribute("href")).toBe(`#${heading!.id}`);
+      expect(heading!.lastElementChild).toBe(anchor);
+      expect(heading!.firstChild).not.toBe(anchor);
     }
+  });
+
+  it("renders local /images/ paths safely while rejecting traversal or untrusted schemes", () => {
+    const html = renderMarkdown(
+      [
+        "![Starter](/images/starter/starter-home-dark.png)",
+        "![External](https://pelen.dev/images/pelen-mark.svg)",
+        "![Traversal](/images/../secret.png)",
+        "![Bad](javascript:alert(1))",
+      ].join("\n\n"),
+    );
+    expect(html).toContain('src="/images/starter/starter-home-dark.png"');
+    expect(html).toContain('src="https://pelen.dev/images/pelen-mark.svg"');
+    expect(html).not.toContain("secret.png");
+    expect(html).not.toContain("javascript:");
+  });
+
+  it("plainInline preserves underscores inside code spans for API TOC symbols", () => {
+    expect(plainInline("`THEME_INLINE_SCRIPT` and _emphasis_")).toBe("THEME_INLINE_SCRIPT and emphasis");
+    expect(plainInline("[`ALLOWED_ATTACHMENT_MIME_TYPES`](/api/chat)")).toBe("ALLOWED_ATTACHMENT_MIME_TYPES");
   });
 });
 

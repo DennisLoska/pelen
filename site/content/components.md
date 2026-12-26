@@ -1,41 +1,50 @@
 # Components
 
-`@pelen/kit/ui` is an accessible SolidJS 1.9 component kit built on `@kobalte/core` and Tailwind v4. Components style against `@pelen/kit/themes` Semantic Tokens so all 20 built-in themes work with no extra CSS.
+`@pelen/kit/ui` ships 80+ accessible SolidJS components built on `@kobalte/core` and Tailwind v4. Every component styles against `@pelen/kit/themes` Semantic Tokens so all 20 built-in themes work automatically.
 
 ## Install
+
+Install the optional SolidJS and styling peers:
 
 ```bash
 npm install @pelen/kit solid-js @kobalte/core clsx tailwind-merge class-variance-authority
 ```
 
+Import the theme and UI Tailwind v4 layers in your app stylesheet:
+
 ```css
 @import "tailwindcss";
+@source "./";
 @import "@pelen/kit/themes/tailwind.css";
 @import "@pelen/kit/ui/tailwind.css";
 ```
 
-Everything is imported from one specifier:
+Import components, controllers, and icons from a single specifier:
 
 ```tsx
-import { Button, Card, ChatPanel, AppShell } from "@pelen/kit/ui";
+import { AppShell, Button, Card, ChatPanel } from "@pelen/kit/ui";
 ```
 
 ## Categories
 
-- **Primitives:** `Button`, `IconButton`, `Badge`, `Card`, `Input`, `Textarea`, `Label`, `Field`, `Select`, `Combobox`, `LanguagePicker`, `Switch`, `Checkbox`, `RadioGroup` (`RadioGroupItem`, `RadioInput`), `Slider` (`RangeInput`), `ColorInput`, `FileInput`, `FileDropzone`, `Tabs`, `Collapsible`, `ScrollArea` (`ScrollBar`), `Dialog`, `Sheet`, `Popover`, `DropdownMenu`, `Tooltip`, `Toast` (`Toaster` + `toast()`), `Alert`, `EmptyState`, `Skeleton`, `Spinner`, `Table`, `Kbd`, `CodeBlock`, `DataTable`, `SequenceCard`, `MetricCard`, `ProgressBar`, `BarChart`, `DiffView`, `CompareBar`.
-- **Media:** `AudioPlayer`, `VideoPlayer`, `ImageViewer`, `MediaCard`, `AssetGrid`.
-- **Layout:** `HStack`, `VStack`, `Grid`, `Divider`, `ThemeSwitcher`, `AppShell`, `SidebarNav`, `MobileTopbar`, `PageHeader`.
-- **Chat:** `Markdown`, `ToolCallPill`, `ChatActivityIndicator`, `AttachmentStrip`, `ChatComposer`, `ChatMessage`, `ChatThread`, `ChatSessionList`, `ChatPanel`, `ChatLauncher`, `ChatSidebar`, plus the `createPelenChat` controller.
-- **AI Settings:** `AiSettingsPanel` (auto-renders `FallbackLadderEditor` when `ladderSettings` is present and `ModelManager` when `modelSettings` is present), `FallbackLadderEditor`, `ModelPicker`, `ModelManager`, `ProviderStatusList`, plus the `createAiSettings` controller (exposing `ladder`, `models`, and `applySnapshot`).
-- **System Telemetry:** `SystemStatusStrip`, `HardwareCard`, `CpuCard`, `GpuCard`, `RamCard`, `DiskCard`, plus `Sparkline` and the `createSystemTelemetry` controller.
-- **Evaluation Lab:** `EvalLab`, plus the `createEvalLab` controller and composable overview, dataset, scorer, run, and compare views.
-- **API & Context:** `PelenApiProvider`, plus `usePelenApi` and `pelenEndpoints`.
+Use the searchable catalog on `/components` to inspect live previews across all 20 themes, copyable usage snippets, and TypeScript props tables.
 
-Utilities: `cn()` (clsx + tailwind-merge), `createTheme()`, `buttonVariants`, `badgeVariants`, and 68 original geometric SVG icons (`ICON_CATALOG`, `IconCopy`, `IconMessage`, `IconCpu`, …).
+| Category | Highlights |
+| --- | --- |
+| **Primitives** | `Button`, `IconButton`, `Badge`, `Card`, `Input`, `Select`, `Combobox`, `Dialog`, `Sheet`, `Tabs`, `DataTable`, `CodeBlock`, `DiffView`, `Toaster` |
+| **Media** | `AudioPlayer`, `VideoPlayer`, `ImageViewer`, `MediaCard`, `AssetGrid` |
+| **Layout** | `AppShell`, `SidebarNav`, `MobileTopbar`, `PageHeader`, `ThemeSwitcher`, `HStack`, `VStack`, `Grid`, `Divider` |
+| **Chat** | `ChatPanel`, `ChatSidebar`, `ChatLauncher`, `ChatComposer`, `ChatThread`, `ChatMessage`, `Markdown`, `AttachmentStrip`, `createPelenChat` |
+| **AI Settings** | `AiSettingsPanel`, `FallbackLadderEditor`, `ModelPicker`, `ModelManager`, `ProviderStatusList`, `UsageCostPanel`, `CostBadge`, `createAiSettings` |
+| **System Telemetry** | `SystemStatusStrip`, `HardwareCard`, `CpuCard`, `GpuCard`, `RamCard`, `DiskCard`, `Sparkline`, `createSystemTelemetry` |
+| **Evaluation Lab** | `EvalLab`, `createEvalLab`, plus composable overview, dataset, scorer, run, and compare views |
+| **API & Context** | `PelenApiProvider`, `usePelenApi`, `pelenEndpoints` |
+
+Shared utilities exported alongside components: `cn()` (`clsx` + `tailwind-merge`), `createTheme()`, `buttonVariants`, `badgeVariants`, and 68 geometric icons (`ICON_CATALOG`, `IconCopy`, `IconMessage`, `IconCpu`, and more).
 
 ## Composition
 
-A typical AI app combines the shell, a floating assistant, and the settings panel:
+Combine the shell, a floating chat drawer, and the settings panel into a complete workspace:
 
 ```tsx
 import { createSignal } from "solid-js";
@@ -63,9 +72,12 @@ export function WorkspaceApp() {
 
 ## Managed Chat Uploads & Media Fallbacks
 
-Pass `uploads: true` (or a `ChatUploadOptions` object) to `createPelenChat(...)` to expose `chat.uploads`: a reactive queue (`concurrency: 2` by default) that pre-validates MIME types and sizes, uploads files via `uploadChatAttachment`, tracks `progress`, `error`, and `retryable` state on each `ComposerAttachment`, aborts in-flight uploads on remove/reset/session switch, and cleans up unsent ready assets via `deleteChatAttachment`.
+Pass `uploads: true` (or a `ChatUploadOptions` object) to `createPelenChat(...)` for built-in attachment queuing and cleanup:
 
-`<ChatPanel chat={chat} />` auto-binds `chat.uploads` to `<ChatComposer>` and `<AttachmentStrip>` whenever external attachment props are omitted (blocking send while any attachment is `queued`, `uploading`, or `error`, and wiring `onRetryAttachment` / `onRetry` for retryable failures). In `<ChatMessage>`, uploaded user images (with `<ImageViewer>` lightbox), `<AudioPlayer>`, and `<VideoPlayer>` render from canonical attachment URLs and fall back to an accessible `"Attachment unavailable"` chip if loading fails (`onError`).
+- **Reactive upload queue:** `chat.uploads` (`concurrency: 2` by default) pre-validates MIME types and sizes, uploads files via `uploadChatAttachment`, and tracks `progress`, `error`, and `retryable` state on each `ComposerAttachment`.
+- **Automatic cleanup:** removing a file, resetting the chat, or switching sessions aborts in-flight uploads and deletes unsent ready assets via `deleteChatAttachment`.
+- **Zero-wire panel binding:** `<ChatPanel chat={chat} />` auto-binds `chat.uploads` to `<ChatComposer>` and `<AttachmentStrip>`, blocks sending while any item is `queued`, `uploading`, or `error`, and wires retry handlers.
+- **Resilient media fallbacks:** `<ChatMessage>` renders uploaded images (with `<ImageViewer>` lightbox), `<AudioPlayer>`, and `<VideoPlayer>` from canonical attachment URLs, falling back to an accessible `"Attachment unavailable"` chip if loading fails.
 
 ```tsx
 import { ChatPanel, createPelenChat } from "@pelen/kit/ui";
@@ -81,9 +93,12 @@ export function UploadEnabledChat() {
 
 ## Chat Renderer Registry
 
-`ChatSidebar`, `ChatPanel`, `ChatThread`, and `ChatMessage` accept `ChatRendererProps`. Use `renderers` for Custom Parts keyed by kind and `toolRenderers` for inline tool parts keyed by tool name. Use `renderMedia` for sanitized media segments and return `null` or `undefined` to use the built-in view. A nested panel inherits its sidebar's options through context, and its own registry keys take precedence.
+`ChatSidebar`, `ChatPanel`, `ChatThread`, and `ChatMessage` accept `ChatRendererProps` so you can render domain-specific cards inline in a thread:
 
-Read `part.data` in JSX or a reactive getter so new snapshots update the existing card. Renderers can call `ctx.send(text)` to submit a follow-up through the panel, or `ctx.act({ name, data })` to invoke `onAction` with the originating session and message IDs. The UI contains renderer errors with a Solid `<ErrorBoundary>` and shows “Unsupported chat card” when a custom renderer fails or is missing.
+- **`renderers` and `toolRenderers`:** map Custom Parts by kind and inline tool calls by tool name; use `renderMedia` to override sanitized media segments (return `null` or `undefined` to keep the built-in view).
+- **Context inheritance:** a nested `ChatPanel` inherits its parent `ChatSidebar` registry, with panel-level keys taking precedence.
+- **Reactivity and actions:** read `part.data` inside JSX or a getter so streamed snapshots update in place. Call `ctx.send(text)` to post a follow-up or `ctx.act({ name, data })` to trigger `onAction` with session and message IDs.
+- **Fault isolation:** each custom renderer runs inside a Solid `<ErrorBoundary>` and falls back to `"Unsupported chat card"` if it throws or is unregistered.
 
 ```tsx
 import { createSignal } from "solid-js";
@@ -129,14 +144,12 @@ export function JobChat() {
 }
 ```
 
-Pass the same registry directly to a full-page `ChatPanel` to reuse its cards there.
+Pass the same registry directly to a standalone full-page `<ChatPanel>` to reuse its cards.
 
 ## Rules of thumb
 
-- Create `createPelenChat(...)` once in the component body, not inline inside JSX.
-- Use `variant="drawer"` inside `ChatSidebar`, `variant="page"` for a full-page chat route, and `variant="panel"` for embedded cards.
-- Pass your router's link component through the `link` prop of `AppShell` and `ChatSidebar` for client-side navigation.
-- Mount `<Toaster />` once near the root.
-- Style custom elements with Semantic Token utilities (`bg-card`, `text-muted-foreground`) and merge classes with `cn()`.
-
-Each component page includes a live preview, expandable previews across all 20 built-in themes, copyable usage code, and a props table extracted from TypeScript source.
+- Call `createPelenChat(...)` once in the component body, not inline inside JSX.
+- Use `variant="drawer"` inside `ChatSidebar`, `variant="page"` for full-page chat routes, and `variant="panel"` for embedded cards.
+- Pass your router's link component via the `link` prop on `AppShell` and `ChatSidebar` for client-side navigation.
+- Mount `<Toaster />` once near the root of your application.
+- Style custom surfaces with Semantic Token utilities (`bg-card`, `text-muted-foreground`) and merge classes with `cn()`.

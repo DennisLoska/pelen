@@ -1,5 +1,6 @@
-import { Button, EmptyState } from "@pelen/kit/ui";
-import { createResource, Match, Switch, type JSX } from "solid-js";
+import { A } from "@solidjs/router";
+import { Button, buttonVariants, EmptyState, Skeleton } from "@pelen/kit/ui";
+import { createResource, Match, Show, Switch, type JSX } from "solid-js";
 import { DocPage } from "../docs/doc-page.js";
 import { useScrollToHash } from "../docs/use-scroll-to-hash.js";
 import { NotFound } from "./not-found.js";
@@ -10,6 +11,14 @@ export interface ApiMarkdownPageProps {
   /** Raw Markdown path for "Copy Markdown", e.g. `docs/api/chat.md`. */
   docPath: string;
   eyebrow: string;
+  /** Optional guide route linked from the page header (e.g. `"/ai"`). */
+  guideHref?: string;
+  /** Optional label for the guide link (e.g. `"AI router guide"`). */
+  guideLabel?: string;
+  /** Whether to show a back link to `/api`. */
+  showBackLink?: boolean;
+  /** Optional interactive content rendered above the generated API Markdown. */
+  children?: JSX.Element;
   /** Lazily loads the page's Markdown chunk; `undefined` means no such page. */
   load: (slug: string) => Promise<string | undefined>;
   /** Recovery action for a failed chunk (a new deploy usually renamed it); defaults to a full page reload. */
@@ -26,7 +35,16 @@ export function ApiMarkdownPage(props: ApiMarkdownPageProps): JSX.Element {
   const ready = () => (markdown.state === "ready" ? markdown() : undefined);
   useScrollToHash(ready);
   return (
-    <Switch fallback={<p class="text-sm text-muted-foreground">Loading API reference…</p>}>
+    <Switch
+      fallback={
+        <div class="grid max-w-[52rem] gap-4">
+          <p class="text-sm text-muted-foreground">Loading API reference…</p>
+          <Skeleton class="h-8 w-56" />
+          <Skeleton class="h-4 w-full max-w-lg" />
+          <Skeleton class="h-40 w-full" />
+        </div>
+      }
+    >
       <Match when={markdown.state === "errored"}>
         <EmptyState
           role="alert"
@@ -40,7 +58,31 @@ export function ApiMarkdownPage(props: ApiMarkdownPageProps): JSX.Element {
         <NotFound />
       </Match>
       <Match when={ready()}>
-        {(md) => <DocPage markdown={md()} docPath={props.docPath} eyebrow={props.eyebrow} />}
+        {(md) => (
+          <div class="grid gap-4">
+            <Show when={props.showBackLink}>
+              <A href="/api" class="text-sm text-muted-foreground transition-colors hover:text-foreground">
+                ← All API reference
+              </A>
+            </Show>
+            <DocPage
+              markdown={md()}
+              docPath={props.docPath}
+              eyebrow={props.eyebrow}
+              actions={
+                <Show when={props.guideHref}>
+                  {(href) => (
+                    <A href={href()} class={buttonVariants({ variant: "ghost", size: "sm" })}>
+                      {props.guideLabel ?? "Read guide"} →
+                    </A>
+                  )}
+                </Show>
+              }
+            >
+              {props.children}
+            </DocPage>
+          </div>
+        )}
       </Match>
     </Switch>
   );
