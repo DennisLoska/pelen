@@ -45,6 +45,7 @@ import {
   DialogTrigger,
   DiffView,
   DiskCard,
+  Divider,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -58,6 +59,8 @@ import {
   FileDropzone,
   FileInput,
   GpuCard,
+  Grid,
+  HStack,
   HardwareCard,
   IconButton,
   IconChevronRight,
@@ -91,7 +94,6 @@ import {
   ScrollArea,
   ScrollBar,
   Select,
-  Separator,
   SequenceCard,
   Sheet,
   SheetClose,
@@ -122,6 +124,7 @@ import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
+  VStack,
   VideoPlayer,
   buttonVariants,
   cn,
@@ -643,11 +646,52 @@ function Loading() {
 
 function Divided() {
   return (
-    <div class="grid gap-3">
+    <VStack gap="md" class="w-full max-w-sm">
       <p>Account</p>
-      <Separator />
+      <Divider />
       <p>Billing</p>
-    </div>
+    </VStack>
+  );
+}
+
+function HStackPreview() {
+  return (
+    <HStack gap="sm" justify="between" wrap class="w-full max-w-md rounded-lg border border-border p-3">
+      <span class="text-sm font-medium">Actions</span>
+      <HStack gap="sm">
+        <Button variant="outline" size="sm">Cancel</Button>
+        <Button size="sm">Save</Button>
+      </HStack>
+    </HStack>
+  );
+}
+
+function VStackPreview() {
+  return (
+    <VStack gap="md" class="w-full max-w-sm rounded-lg border border-border p-4">
+      <Badge variant="secondary" class="w-fit">Workspace</Badge>
+      <Divider />
+      <p class="text-sm text-muted-foreground">Manage routing defaults and access policies.</p>
+    </VStack>
+  );
+}
+
+function GridPreview() {
+  return (
+    <Grid columns={{ base: 1, sm: 2, lg: 3 }} gap="md" class="w-full">
+      <Card>
+        <CardHeader><CardTitle>Latency</CardTitle></CardHeader>
+        <CardContent>180 ms</CardContent>
+      </Card>
+      <Card>
+        <CardHeader><CardTitle>Throughput</CardTitle></CardHeader>
+        <CardContent>42 req/s</CardContent>
+      </Card>
+      <Card>
+        <CardHeader><CardTitle>Uptime</CardTitle></CardHeader>
+        <CardContent>99.98%</CardContent>
+      </Card>
+    </Grid>
   );
 }
 
@@ -1594,7 +1638,10 @@ export const previews: Record<string, Component> = {
   "empty-state": NoChats,
   "skeleton": LoadingRow,
   "spinner": Loading,
-  "separator": Divided,
+  "divider": Divided,
+  "h-stack": HStackPreview,
+  "v-stack": VStackPreview,
+  "grid": GridPreview,
   "table": ProvidersTable,
   "kbd": SendHint,
   "theme-switcher": Header,

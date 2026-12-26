@@ -306,13 +306,40 @@
     "propsInterface": "SpinnerProps"
   },
   {
-    "slug": "separator",
-    "name": "Separator",
-    "export": "Separator",
-    "category": "primitives",
-    "description": "Horizontal or vertical divider, semantic by default or purely decorative.",
-    "usage": "import { Separator } from \"@pelen/kit/ui\";\n\nexport function Divided() {\n  return (\n    <div class=\"grid gap-3\">\n      <p>Account</p>\n      <Separator />\n      <p>Billing</p>\n    </div>\n  );\n}",
-    "propsInterface": "SeparatorProps"
+    "slug": "divider",
+    "name": "Divider",
+    "export": "Divider",
+    "category": "layout",
+    "description": "Horizontal or vertical dividing line, semantic by default or purely decorative.",
+    "usage": "import { Divider, VStack } from \"@pelen/kit/ui\";\n\nexport function Divided() {\n  return (\n    <VStack gap=\"md\">\n      <p>Account</p>\n      <Divider />\n      <p>Billing</p>\n    </VStack>\n  );\n}",
+    "propsInterface": "DividerProps"
+  },
+  {
+    "slug": "h-stack",
+    "name": "HStack",
+    "export": "HStack",
+    "category": "layout",
+    "description": "Horizontal flex layout container with spacing scale, cross/main-axis alignment, wrapping, and semantic HTML tag support.",
+    "usage": "import { Button, HStack } from \"@pelen/kit/ui\";\n\nexport function Toolbar() {\n  return (\n    <HStack gap=\"sm\" justify=\"between\" wrap>\n      <span class=\"text-sm font-medium\">Actions</span>\n      <HStack gap=\"sm\">\n        <Button variant=\"outline\" size=\"sm\">Cancel</Button>\n        <Button size=\"sm\">Save</Button>\n      </HStack>\n    </HStack>\n  );\n}",
+    "propsInterface": "HStackProps"
+  },
+  {
+    "slug": "v-stack",
+    "name": "VStack",
+    "export": "VStack",
+    "category": "layout",
+    "description": "Vertical flex layout container with spacing scale, alignment, and semantic HTML tag support so layouts do not rely on custom divs.",
+    "usage": "import { Badge, Divider, VStack } from \"@pelen/kit/ui\";\n\nexport function ProfileSection() {\n  return (\n    <VStack gap=\"md\">\n      <Badge variant=\"secondary\">Workspace</Badge>\n      <Divider />\n      <p class=\"text-sm text-muted-foreground\">Manage routing defaults and access policies.</p>\n    </VStack>\n  );\n}",
+    "propsInterface": "VStackProps"
+  },
+  {
+    "slug": "grid",
+    "name": "Grid",
+    "export": "Grid",
+    "category": "layout",
+    "description": "General-purpose responsive CSS grid container supporting fixed columns, breakpoint maps, or fluid auto-fill tracks.",
+    "usage": "import { Card, CardContent, CardHeader, CardTitle, Grid } from \"@pelen/kit/ui\";\n\nexport function OverviewCards() {\n  return (\n    <Grid columns={{ base: 1, sm: 2, lg: 3 }} gap=\"lg\">\n      <Card>\n        <CardHeader><CardTitle>Latency</CardTitle></CardHeader>\n        <CardContent>180 ms</CardContent>\n      </Card>\n      <Card>\n        <CardHeader><CardTitle>Throughput</CardTitle></CardHeader>\n        <CardContent>42 req/s</CardContent>\n      </Card>\n      <Card>\n        <CardHeader><CardTitle>Uptime</CardTitle></CardHeader>\n        <CardContent>99.98%</CardContent>\n      </Card>\n    </Grid>\n  );\n}",
+    "propsInterface": "GridProps"
   },
   {
     "slug": "table",
@@ -723,7 +750,7 @@
     "slug": "pelen-api-provider",
     "name": "PelenApiProvider",
     "export": "PelenApiProvider",
-    "category": "layout",
+    "category": "api",
     "description": "Provides the Pelen API Context so chat, AI settings and telemetry controllers share one apiBase.",
     "usage": "import { PelenApiProvider, pelenEndpoints, usePelenApi } from \"@pelen/kit/ui\";\n\nfunction ChatEndpoint() {\n  const endpoints = pelenEndpoints(usePelenApi()?.apiBase);\n  return <code>{endpoints.chat}</code>;\n}\n\nexport function App() {\n  return (\n    <PelenApiProvider apiBase=\"/api\">\n      <ChatEndpoint />\n    </PelenApiProvider>\n  );\n}",
     "propsInterface": "PelenApiProviderProps"

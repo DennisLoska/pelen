@@ -8,8 +8,8 @@ import {
   type JSX,
 } from "solid-js";
 import { safeMediaUrl } from "../../chat/index.js";
-import { cn } from "../cn.js";
 import { EmptyState } from "../primitives/empty-state.js";
+import { Grid } from "../primitives/grid.js";
 import { ImageViewer, type ImageViewerItem } from "./image-viewer.js";
 import { createKeyedRows, createLiveItem } from "./keyed-rows.js";
 import { MediaCard, type MediaCardItem, type MediaCardSection } from "./media-card.js";
@@ -177,7 +177,7 @@ export function AssetGrid(props: AssetGridProps): JSX.Element {
       when={props.items.length > 0}
       fallback={<AssetGridEmptyState emptyState={props.emptyState} />}
     >
-      <div class={cn("grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3", props.class)}>
+      <Grid class={props.class}>
         <For each={rows.keys()}>
           {(key, index) => {
             const current = rows.row(key);
@@ -206,7 +206,7 @@ export function AssetGrid(props: AssetGridProps): JSX.Element {
             );
           }}
         </For>
-      </div>
+      </Grid>
 
       <Show when={lightboxEnabled() && lightboxImages().length > 0}>
         <ImageViewer

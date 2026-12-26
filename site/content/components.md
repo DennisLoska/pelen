@@ -22,13 +22,14 @@ import { Button, Card, ChatPanel, AppShell } from "@pelen/kit/ui";
 
 ## Categories
 
-- **Primitives:** `Button`, `IconButton`, `Badge`, `Card`, `Input`, `Textarea`, `Label`, `Field`, `Select`, `Combobox`, `LanguagePicker`, `Switch`, `Checkbox`, `RadioGroup` (`RadioGroupItem`, `RadioInput`), `Slider` (`RangeInput`), `ColorInput`, `FileInput`, `FileDropzone`, `Tabs`, `Collapsible`, `ScrollArea` (`ScrollBar`), `Dialog`, `Sheet`, `Popover`, `DropdownMenu`, `Tooltip`, `Toast` (`Toaster` + `toast()`), `Alert`, `EmptyState`, `Skeleton`, `Spinner`, `Separator`, `Table`, `Kbd`, `CodeBlock`, `DataTable`, `SequenceCard`, `MetricCard`, `ProgressBar`, `BarChart`, `DiffView`, `CompareBar`.
+- **Primitives:** `Button`, `IconButton`, `Badge`, `Card`, `Input`, `Textarea`, `Label`, `Field`, `Select`, `Combobox`, `LanguagePicker`, `Switch`, `Checkbox`, `RadioGroup` (`RadioGroupItem`, `RadioInput`), `Slider` (`RangeInput`), `ColorInput`, `FileInput`, `FileDropzone`, `Tabs`, `Collapsible`, `ScrollArea` (`ScrollBar`), `Dialog`, `Sheet`, `Popover`, `DropdownMenu`, `Tooltip`, `Toast` (`Toaster` + `toast()`), `Alert`, `EmptyState`, `Skeleton`, `Spinner`, `Table`, `Kbd`, `CodeBlock`, `DataTable`, `SequenceCard`, `MetricCard`, `ProgressBar`, `BarChart`, `DiffView`, `CompareBar`.
 - **Media:** `AudioPlayer`, `VideoPlayer`, `ImageViewer`, `MediaCard`, `AssetGrid`.
-- **Layout:** `ThemeSwitcher`, `AppShell`, `SidebarNav`, `MobileTopbar`, `PageHeader`.
+- **Layout:** `HStack`, `VStack`, `Grid`, `Divider`, `ThemeSwitcher`, `AppShell`, `SidebarNav`, `MobileTopbar`, `PageHeader`.
 - **Chat:** `Markdown`, `ToolCallPill`, `ChatActivityIndicator`, `AttachmentStrip`, `ChatComposer`, `ChatMessage`, `ChatThread`, `ChatSessionList`, `ChatPanel`, `ChatLauncher`, `ChatSidebar`, plus the `createPelenChat` controller.
 - **AI Settings:** `AiSettingsPanel` (auto-renders `FallbackLadderEditor` when `ladderSettings` is present and `ModelManager` when `modelSettings` is present), `FallbackLadderEditor`, `ModelPicker`, `ModelManager`, `ProviderStatusList`, plus the `createAiSettings` controller (exposing `ladder`, `models`, and `applySnapshot`).
 - **System Telemetry:** `SystemStatusStrip`, `HardwareCard`, `CpuCard`, `GpuCard`, `RamCard`, `DiskCard`, plus `Sparkline` and the `createSystemTelemetry` controller.
 - **Evaluation Lab:** `EvalLab`, plus the `createEvalLab` controller and composable overview, dataset, scorer, run, and compare views.
+- **API & Context:** `PelenApiProvider`, plus `usePelenApi` and `pelenEndpoints`.
 
 Utilities: `cn()` (clsx + tailwind-merge), `createTheme()`, `buttonVariants`, `badgeVariants`, and 68 original geometric SVG icons (`ICON_CATALOG`, `IconCopy`, `IconMessage`, `IconCpu`, …).
 

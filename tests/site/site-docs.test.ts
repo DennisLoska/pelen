@@ -40,7 +40,7 @@ const slugs = [
   "button", "icon-button", "badge", "card", "input", "textarea", "label", "field", "select", "combobox", "language-picker",
   "switch", "checkbox", "radio-group", "radio-input", "slider", "range-input", "color-input", "file-input", "file-dropzone",
   "tabs", "collapsible", "scroll-area", "scroll-bar", "dialog", "sheet", "popover", "dropdown-menu", "tooltip",
-  "toast", "alert", "empty-state", "skeleton", "spinner", "separator", "table", "kbd",
+  "toast", "alert", "empty-state", "skeleton", "spinner", "divider", "h-stack", "v-stack", "grid", "table", "kbd",
   "theme-switcher", "app-shell", "sidebar-nav", "mobile-topbar", "page-header", "markdown",
   "tool-call-pill", "attachment-strip", "chat-composer", "chat-message", "chat-thread",
   "chat-session-list", "chat-panel", "chat-launcher", "chat-sidebar", "ai-settings-panel",
@@ -84,7 +84,7 @@ describe("site docs", () => {
       expect(component.slug).toBeTruthy();
       expect(component.name).toBeTruthy();
       expect(component.export).toBeTruthy();
-      expect(["primitives", "media", "layout", "chat", "ai", "system", "eval"]).toContain(component.category);
+      expect(["primitives", "media", "layout", "chat", "ai", "system", "eval", "api"]).toContain(component.category);
       expect(component.description.trim()).not.toBe("");
       expect(component.usage.trim()).not.toBe("");
       expect(component.usage).toMatch(/from\s+["']@pelen\/kit\/ui["']/);

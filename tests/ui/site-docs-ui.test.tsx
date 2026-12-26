@@ -410,9 +410,9 @@ describe("inline Markdown in docs chrome", () => {
   });
 
   it("PropsTable empty state renders the build hint as inline code", () => {
-    const { container } = render(() => <PropsTable props={[]} interfaceName="SeparatorProps" />);
+    const { container } = render(() => <PropsTable props={[]} interfaceName="DividerProps" />);
     expect(screen.getByText("npm run site:build").tagName).toBe("CODE");
-    expect(container.textContent).toContain("SeparatorProps only forwards native attributes.");
+    expect(container.textContent).toContain("DividerProps only forwards native attributes.");
     expect(container.textContent).not.toContain("`");
   });
 });

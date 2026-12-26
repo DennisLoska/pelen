@@ -1,4 +1,4 @@
-import { children, createMemo, createSignal, For, Show, type JSX } from "solid-js";
+import { children, createEffect, createMemo, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
 import { safeMediaUrl } from "../../chat/index.js";
 import { cn } from "../cn.js";
 import { IconAlert, IconAudio, IconChevronDown, IconPlay } from "../icons.js";
@@ -216,6 +216,62 @@ export function MediaCard(props: MediaCardProps): JSX.Element {
       : null,
   );
 
+  let videoEl: HTMLVideoElement | undefined;
+  let videoPlayRequest = 0;
+  const [videoPlaying, setVideoPlaying] = createSignal(false);
+
+  const pauseCardVideo = (): void => {
+    videoPlayRequest += 1;
+    if (videoEl) {
+      try {
+        videoEl.pause();
+      } catch {
+        // Ignore pause errors in non-media environments.
+      }
+    }
+    setVideoPlaying(false);
+  };
+
+  const toggleCardVideo = (): void => {
+    if (!videoEl) return;
+    if (videoPlaying()) {
+      pauseCardVideo();
+      return;
+    }
+    videoPlayRequest += 1;
+    const request = videoPlayRequest;
+    setVideoPlaying(true);
+    try {
+      const result = videoEl.play();
+      if (result && typeof result.catch === "function") {
+        result.catch(() => {
+          if (request === videoPlayRequest) {
+            setVideoPlaying(false);
+          }
+        });
+      }
+    } catch {
+      if (request === videoPlayRequest) {
+        setVideoPlaying(false);
+      }
+    }
+  };
+
+  createEffect(
+    on(
+      () => [props.item.kind, safeUrl()] as const,
+      () => {
+        pauseCardVideo();
+      },
+      { defer: true },
+    ),
+  );
+
+  onCleanup(() => {
+    pauseCardVideo();
+    videoEl = undefined;
+  });
+
   const metaPills = createMemo(() => normalizeMetaPills(props.item.meta));
   const sections = createMemo(() => props.sections ?? props.item.sections ?? []);
   const sectionRows = createKeyedRows(sections, (section) => section.title);
@@ -253,34 +309,73 @@ export function MediaCard(props: MediaCardProps): JSX.Element {
           </Show>
 
           <Show when={props.item.kind === "video"}>
-            <div class="relative h-full w-full bg-black">
-              <video
-                src={validUrl()}
-                poster={safePoster() ?? undefined}
-                preload="metadata"
-                muted
-                playsinline
-                class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
-              />
-              <span
-                aria-hidden="true"
-                class="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20 transition-colors duration-200 group-hover:bg-black/30"
+            <Show
+              when={!props.onOpen}
+              fallback={
+                <div class="relative h-full w-full bg-black">
+                  <video
+                    src={validUrl()}
+                    poster={safePoster() ?? undefined}
+                    preload="metadata"
+                    muted
+                    playsinline
+                    class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                  />
+                  <span
+                    aria-hidden="true"
+                    class="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20 transition-colors duration-200 group-hover:bg-black/30"
+                  >
+                    <span class="inline-flex size-11 items-center justify-center rounded-full bg-black/60 text-white ring-1 ring-white/25 backdrop-blur-md shadow-lg transition-transform duration-200 group-hover:scale-105 group-hover:bg-primary group-hover:text-primary-foreground">
+                      <IconPlay size={18} class="translate-x-0.5 fill-current" />
+                    </span>
+                  </span>
+                  <Show when={props.item.durationSec !== undefined}>
+                    <span class="pointer-events-none absolute bottom-2 right-2 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[11px] font-medium text-white tabular-nums backdrop-blur-xs">
+                      {formatMediaTime(props.item.durationSec ?? 0)}
+                    </span>
+                  </Show>
+                </div>
+              }
+            >
+              <button
+                type="button"
+                aria-label={videoPlaying() ? `Pause ${props.item.title}` : `Play ${props.item.title}`}
+                aria-pressed={videoPlaying()}
+                onClick={toggleCardVideo}
+                class="relative block h-full w-full cursor-pointer bg-black p-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               >
-                <span
-                  class={cn(
-                    "inline-flex size-11 items-center justify-center rounded-full bg-black/60 text-white ring-1 ring-white/25 backdrop-blur-md shadow-lg transition-transform duration-200",
-                    props.onOpen && "group-hover:scale-105 group-hover:bg-primary group-hover:text-primary-foreground",
-                  )}
-                >
-                  <IconPlay size={18} class="translate-x-0.5 fill-current" />
-                </span>
-              </span>
-              <Show when={props.item.durationSec !== undefined}>
-                <span class="pointer-events-none absolute bottom-2 right-2 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[11px] font-medium text-white tabular-nums backdrop-blur-xs">
-                  {formatMediaTime(props.item.durationSec ?? 0)}
-                </span>
-              </Show>
-            </div>
+                <video
+                  ref={(el) => {
+                    videoEl = el;
+                  }}
+                  src={validUrl()}
+                  poster={safePoster() ?? undefined}
+                  preload="metadata"
+                  muted
+                  playsinline
+                  onPlay={() => setVideoPlaying(true)}
+                  onPause={() => setVideoPlaying(false)}
+                  onEnded={() => setVideoPlaying(false)}
+                  onError={() => setVideoPlaying(false)}
+                  class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                />
+                <Show when={!videoPlaying()}>
+                  <span
+                    aria-hidden="true"
+                    class="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20 transition-colors duration-200 group-hover:bg-black/30"
+                  >
+                    <span class="inline-flex size-11 items-center justify-center rounded-full bg-black/60 text-white ring-1 ring-white/25 backdrop-blur-md shadow-lg transition-transform duration-200 group-hover:scale-105 group-hover:bg-primary group-hover:text-primary-foreground">
+                      <IconPlay size={18} class="translate-x-0.5 fill-current" />
+                    </span>
+                  </span>
+                </Show>
+                <Show when={props.item.durationSec !== undefined}>
+                  <span class="pointer-events-none absolute bottom-2 right-2 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[11px] font-medium text-white tabular-nums backdrop-blur-xs">
+                    {formatMediaTime(props.item.durationSec ?? 0)}
+                  </span>
+                </Show>
+              </button>
+            </Show>
           </Show>
 
           <Show when={props.item.kind === "audio"}>

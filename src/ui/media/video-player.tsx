@@ -126,6 +126,8 @@ function sanitizePosterUrl(url: string | undefined): string | undefined {
  */
 export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
   let rootEl: HTMLDivElement | undefined;
+  let stageEl: HTMLDivElement | undefined;
+  let controlsEl: HTMLDivElement | undefined;
   let videoEl: HTMLVideoElement | undefined;
   let skipNextVideoClick = false;
   let playRequest = 0;
@@ -301,7 +303,12 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
       skipNextVideoClick =
         untrack(settingsOpen) &&
         event.button === 0 &&
-        Boolean(videoEl && target && (target === videoEl || videoEl.contains(target)));
+        Boolean(
+          stageEl &&
+            target &&
+            stageEl.contains(target) &&
+            !(controlsEl && controlsEl.contains(target)),
+        );
     };
     window.addEventListener("pointerdown", onCapturePointerDown, { capture: true });
     onCleanup(() => {
@@ -475,9 +482,25 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
           )}
         >
           <div
+            ref={(el) => {
+              stageEl = el;
+            }}
             style={{ "max-height": fullscreen() ? undefined : props.maxHeight }}
+            onClick={() => {
+              if (skipNextVideoClick) {
+                skipNextVideoClick = false;
+                if (settingsOpen()) setSettingsOpen(false);
+                return;
+              }
+              if (settingsOpen()) {
+                setSettingsOpen(false);
+                return;
+              }
+              togglePlay();
+            }}
+            onDblClick={toggleFullscreen}
             class={cn(
-              "relative flex w-full items-center justify-center bg-black",
+              "relative flex w-full cursor-pointer items-center justify-center bg-black",
               fullscreen() ? "h-full min-h-0 flex-1" : "aspect-video",
             )}
           >
@@ -493,19 +516,6 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
               loop={looping()}
               preload="metadata"
               playsinline
-              onClick={() => {
-                if (skipNextVideoClick) {
-                  skipNextVideoClick = false;
-                  if (settingsOpen()) setSettingsOpen(false);
-                  return;
-                }
-                if (settingsOpen()) {
-                  setSettingsOpen(false);
-                  return;
-                }
-                togglePlay();
-              }}
-              onDblClick={toggleFullscreen}
               onPlay={() => setPlaying(true)}
               onPause={() => setPlaying(false)}
               onEnded={() => setPlaying(false)}
@@ -552,14 +562,21 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
             </Show>
 
             <div
-              onClick={(e) => e.stopPropagation()}
               class={cn(
-                "absolute inset-x-0 bottom-0 z-20 flex flex-col gap-1.5 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-3.5 pb-2.5 pt-10 transition-opacity duration-200",
+                "pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col bg-gradient-to-t from-black/90 via-black/55 to-transparent px-3.5 pb-2.5 pt-10 transition-opacity duration-200",
                 controlsVisible()
                   ? "opacity-100"
                   : "opacity-0 group-hover/player:opacity-100 group-focus-visible/player:opacity-100 group-has-[:focus-visible]/player:opacity-100",
               )}
             >
+              <div
+                ref={(el) => {
+                  controlsEl = el;
+                }}
+                onClick={(e) => e.stopPropagation()}
+                onDblClick={(e) => e.stopPropagation()}
+                class="pointer-events-auto flex flex-col gap-1.5"
+              >
               <div
                 class="group/scrub relative flex h-4 w-full cursor-pointer items-center"
                 onPointerMove={(e) => {
@@ -801,6 +818,7 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                     <IconMaximize size={15} />
                   </button>
                 </div>
+              </div>
               </div>
             </div>
           </div>
