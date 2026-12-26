@@ -221,8 +221,11 @@ const SHARED_UI_ELSEWHERE = {
   insights: [
     "src/ui/media/",
     "src/ui/data/bar-chart.tsx",
+    "src/ui/primitives/divider.tsx",
     "src/ui/primitives/dropdown-menu.tsx",
     "src/ui/primitives/empty-state.tsx",
+    "src/ui/primitives/grid.tsx",
+    "src/ui/primitives/stack.tsx",
   ],
   eval: [
     "src/ui/data/bar-chart.tsx",
@@ -379,7 +382,6 @@ export const PATH_RULES = Object.freeze([
       "src/ui/primitives/kbd.tsx",
       "src/ui/primitives/radio-group.tsx",
       "src/ui/primitives/scroll-area.tsx",
-      "src/ui/primitives/separator.tsx",
       "src/ui/primitives/slider.tsx",
       "src/ui/primitives/tooltip.tsx",
       "src/ui/shell/page-header.tsx",

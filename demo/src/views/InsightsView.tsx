@@ -7,17 +7,21 @@ import {
   BarChart,
   Button,
   CompareBar,
+  Divider,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuTrigger,
+  Grid,
+  HStack,
   IconMoreVertical,
   IconRefresh,
   IconSparkles,
   ImageViewer,
   MediaCard,
   SequenceCard,
+  VStack,
   VideoPlayer,
   type MediaCardItem,
 } from "@pelen/kit/ui";
@@ -153,8 +157,8 @@ function MediaGallery() {
   };
 
   return (
-    <section class="panel grid gap-4">
-      <div class="page-heading">
+    <VStack as="section" gap="lg" class="panel">
+      <HStack justify="between" wrap class="page-heading">
         <div>
           <h2 class="panel-heading">Media Gallery</h2>
           <p class="mt-0.5 text-xs text-muted-foreground">
@@ -162,9 +166,9 @@ function MediaGallery() {
           </p>
         </div>
         <Badge variant="secondary">{`${selected().size} selected`}</Badge>
-      </div>
+      </HStack>
 
-      <div class="grid items-start gap-4 xl:grid-cols-2">
+      <Grid columns={{ base: 1, xl: 2 }} gap="lg" align="start">
         <VideoPlayer
           src="/media/demo-clip.mp4"
           poster="/media/demo-poster.webp"
@@ -180,7 +184,9 @@ function MediaGallery() {
           durationSec={12}
           downloadName="anchor-of-the-soul.mp3"
         />
-      </div>
+      </Grid>
+
+      <Divider decorative />
 
       <AssetGrid
         items={galleryItems()}
@@ -214,7 +220,7 @@ function MediaGallery() {
           </>
         )}
       />
-    </section>
+    </VStack>
   );
 }
 

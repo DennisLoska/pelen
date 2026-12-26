@@ -838,4 +838,31 @@ describe("MediaCard and AssetGrid", () => {
 
     expect(await axe(container)).toHaveNoViolations();
   });
+
+  it("toggles inline video playback on click in MediaCard and AssetGrid when onOpen is not provided", async () => {
+    const playSpy = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+
+    try {
+      const { container } = render(() => (
+        <main>
+          <AssetGrid items={items} />
+        </main>
+      ));
+
+      const playBtn = screen.getByRole("button", { name: "Play Demo Reel" });
+      await fireEvent.click(playBtn);
+      expect(playSpy).toHaveBeenCalledTimes(1);
+
+      const pauseBtn = screen.getByRole("button", { name: "Pause Demo Reel" });
+      await fireEvent.click(pauseBtn);
+      expect(pauseSpy).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("button", { name: "Play Demo Reel" })).toBeInTheDocument();
+
+      expect(await axe(container)).toHaveNoViolations();
+    } finally {
+      playSpy.mockRestore();
+      pauseSpy.mockRestore();
+    }
+  });
 });

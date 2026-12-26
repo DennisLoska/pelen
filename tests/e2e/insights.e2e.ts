@@ -28,6 +28,13 @@ test("briefs on the workspace and opens a focus task", async ({ page, open, chec
   await lightbox.getByRole("button", { name: "Close image viewer" }).click();
   await expect(lightbox).toBeHidden();
 
+  const gridVideoPlay = gallery.getByRole("button", { name: "Play Autumn Forest · Watercolor" });
+  await gridVideoPlay.click();
+  const gridVideoPause = gallery.getByRole("button", { name: "Pause Autumn Forest · Watercolor" });
+  await expect(gridVideoPause).toBeVisible();
+  await gridVideoPause.click();
+  await expect(gridVideoPlay).toBeVisible();
+
   const poppyCard = gallery.getByRole("article").filter({
     has: page.getByRole("heading", { level: 3, name: "Poppy Meadow · Watercolor Path" }),
   });
@@ -67,4 +74,8 @@ test("keeps the video controls at 44px on a phone", async ({ page, open }) => {
     expect(box.height).toBeGreaterThanOrEqual(44);
     expect(box.x + box.width).toBeLessThanOrEqual(frame.x + frame.width);
   }
+  await page.mouse.click(frame.x + frame.width / 2, frame.y + frame.height / 2);
+  await expect(player.getByRole("button", { name: "Pause video" })).toBeVisible();
+  await page.mouse.click(frame.x + frame.width / 2, frame.y + frame.height / 2);
+  await expect(player.getByRole("button", { name: "Play video" })).toBeVisible();
 });

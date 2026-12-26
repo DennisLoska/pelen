@@ -1,8 +1,8 @@
 import { mergeProps, splitProps, type JSX } from "solid-js";
 import { cn } from "../cn.js";
 
-/** Props for {@link Separator}. */
-export interface SeparatorProps extends JSX.HTMLAttributes<HTMLDivElement> {
+/** Props for {@link Divider}. */
+export interface DividerProps extends JSX.HTMLAttributes<HTMLDivElement> {
   /** Axis of the dividing line. @default "horizontal" */
   orientation?: "horizontal" | "vertical";
   /** Purely visual divider (`role="none"`) instead of a semantic separator. @default false */
@@ -12,24 +12,24 @@ export interface SeparatorProps extends JSX.HTMLAttributes<HTMLDivElement> {
 }
 
 /**
- * Thin horizontal or vertical divider line.
+ * Thin horizontal or vertical dividing line between sections or controls.
  *
  * @example
  * ```tsx
- * import { Separator } from "@pelen/kit/ui";
+ * import { Divider, VStack } from "@pelen/kit/ui";
  *
  * export function Divided() {
  *   return (
- *     <div class="grid gap-3">
+ *     <VStack gap="md">
  *       <p>Account</p>
- *       <Separator />
+ *       <Divider />
  *       <p>Billing</p>
- *     </div>
+ *     </VStack>
  *   );
  * }
  * ```
  */
-export function Separator(props: SeparatorProps): JSX.Element {
+export function Divider(props: DividerProps): JSX.Element {
   const merged = mergeProps({ orientation: "horizontal" as const, decorative: false }, props);
   const [local, rest] = splitProps(merged, ["orientation", "decorative", "class"]);
   return (

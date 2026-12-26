@@ -124,6 +124,24 @@ describe("VideoPlayer layout and attributes", () => {
     ));
     expect(await axe(container)).toHaveNoViolations();
   });
+
+  it("toggles play and pause when clicking anywhere on the stage and keeps the bottom gradient overlay non-blocking", async () => {
+    render(() => <VideoPlayer src="/a.mp4" title="Walkthrough" data-testid="clip" />);
+    const stage = clip().parentElement as HTMLElement;
+    const bottomOverlay = stage.querySelector(".bg-gradient-to-t") as HTMLElement | null;
+    expect(bottomOverlay).not.toBeNull();
+    expect(bottomOverlay).toHaveClass("pointer-events-none");
+
+    // Clicking the stage (e.g. center play area or letterbox) starts playback
+    await fireEvent.click(stage);
+    expect(media.play).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Pause video" })).toBeInTheDocument();
+
+    // Clicking the stage again pauses playback
+    await fireEvent.click(stage);
+    expect(media.pause).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Play video" })).toBeInTheDocument();
+  });
 });
 
 describe("VideoPlayer autoplay", () => {

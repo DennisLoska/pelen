@@ -15,13 +15,13 @@ import {
   CardFooter,
   CardHeader,
   CardTitle,
+  Divider,
   EmptyState,
   Field,
   IconButton,
   Input,
   Kbd,
   Label,
-  Separator,
   Skeleton,
   Spinner,
   Table,
@@ -283,12 +283,12 @@ describe("Skeleton and Spinner", () => {
   });
 });
 
-describe("Separator", () => {
+describe("Divider", () => {
   it("supports decorative and semantic orientations", () => {
-    const { unmount } = render(() => <Separator orientation="vertical" />);
+    const { unmount } = render(() => <Divider orientation="vertical" />);
     expect(screen.getByRole("separator")).toHaveAttribute("aria-orientation", "vertical");
     unmount();
-    render(() => <Separator decorative />);
+    render(() => <Divider decorative />);
     expect(screen.getByRole("none")).toBeInTheDocument();
   });
 });

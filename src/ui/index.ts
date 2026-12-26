@@ -112,6 +112,23 @@ export {
   type FileInputProps,
 } from "./primitives/file-input.js";
 export {
+  Grid,
+  type GridColumnCount,
+  type GridColumns,
+  type GridProps,
+  type ResponsiveGridColumns,
+} from "./primitives/grid.js";
+export {
+  HStack,
+  VStack,
+  type HStackProps,
+  type StackAlign,
+  type StackElement,
+  type StackGap,
+  type StackJustify,
+  type VStackProps,
+} from "./primitives/stack.js";
+export {
   IconButton,
   type IconButtonProps,
   type IconButtonSize,
@@ -156,7 +173,7 @@ export {
   type ScrollBarProps,
 } from "./primitives/scroll-area.js";
 export { Select, type SelectOption, type SelectProps } from "./primitives/select.js";
-export { Separator, type SeparatorProps } from "./primitives/separator.js";
+export { Divider, type DividerProps } from "./primitives/divider.js";
 export {
   Sheet,
   SheetClose,
