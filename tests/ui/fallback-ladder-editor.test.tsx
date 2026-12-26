@@ -1279,3 +1279,167 @@ describe("FallbackLadderEditor add step form", () => {
     expect(screen.queryByRole("button", { name: "Add fallback step" })).not.toBeInTheDocument();
   });
 });
+
+function mockRowRects(items: HTMLElement[], rowHeight = 52, gap = 8) {
+  items.forEach((item, index) => {
+    const top = index * (rowHeight + gap);
+    vi.spyOn(item, "getBoundingClientRect").mockImplementation(() => ({
+      x: 0,
+      y: top,
+      top,
+      left: 0,
+      bottom: top + rowHeight,
+      right: 640,
+      width: 640,
+      height: rowHeight,
+      toJSON: () => ({}),
+    }));
+  });
+}
+
+function pointerEvent(type: string, init: { clientY: number; clientX?: number; pointerId?: number; button?: number }) {
+  const EventCtor = typeof PointerEvent !== "undefined" ? PointerEvent : MouseEvent;
+  return new EventCtor(type, {
+    bubbles: true,
+    cancelable: true,
+    clientX: init.clientX ?? 20,
+    clientY: init.clientY,
+    button: init.button ?? 0,
+    ...(typeof PointerEvent !== "undefined" ? { pointerId: init.pointerId ?? 1, isPrimary: true } : {}),
+  });
+}
+
+describe("FallbackLadderEditor single-row controls and drag-and-drop", () => {
+  it("renders ghost icon buttons for up, down, refresh, and remove plus a drag handle in editable mode", () => {
+    const { unmount } = renderEditor({ client: createClient().client });
+    const anthropicRow = rowFor("anthropic");
+
+    const up = within(anthropicRow).getByRole("button", { name: "Move Anthropic up" });
+    const down = within(anthropicRow).getByRole("button", { name: "Move Anthropic down" });
+    const refresh = within(anthropicRow).getByRole("button", { name: "Refresh models for Anthropic" });
+    const remove = within(anthropicRow).getByRole("button", { name: "Remove Anthropic" });
+
+    for (const btn of [up, down, refresh, remove]) {
+      expect(btn.textContent?.trim()).toBe("");
+      expect(btn.querySelector("svg")).not.toBeNull();
+      expect(btn.className).not.toMatch(/\bborder-input\b/);
+    }
+
+    expect(anthropicRow.querySelector('[data-drag-handle="true"]')).not.toBeNull();
+    unmount();
+
+    renderEditor();
+    expect(rowFor("anthropic").querySelector('[data-drag-handle="true"]')).toBeNull();
+  });
+
+  it("reorders steps by dragging down via pointer events, updates Default, announces, and preserves DOM row identity", async () => {
+    const { client, save } = createClient();
+    renderEditor({ client });
+
+    const initialRows = rows();
+    mockRowRects(initialRows);
+
+    const draggedRow = initialRows[0]!;
+    const handle = draggedRow.querySelector<HTMLElement>('[data-drag-handle="true"]');
+    expect(handle).not.toBeNull();
+
+    // Drag row 0 (center y=26) down to row 2 (center y=146)
+    handle!.dispatchEvent(pointerEvent("pointerdown", { clientY: 26 }));
+    window.dispatchEvent(pointerEvent("pointermove", { clientY: 150 }));
+    expect(draggedRow.dataset.dragging).toBe("true");
+
+    window.dispatchEvent(pointerEvent("pointerup", { clientY: 150 }));
+
+    await waitFor(() => {
+      expect(rows()[2]).toBe(draggedRow);
+    });
+    expect(rows()[0]).toHaveTextContent(/openai/i);
+    expect(rows()[1]).toHaveTextContent(/opencode/i);
+    expect(within(rows()[0]!).getByText("Default")).toBeInTheDocument();
+    expect(within(rows()[2]!).queryByText("Default")).not.toBeInTheDocument();
+    expect(screen.getByText(/moved anthropic to position 3 of 3/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save ladder" })).toBeEnabled();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Save ladder" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(save.mock.calls[0]![0].routes).toEqual([
+      { provider: "openai", model: "gpt-6.2-sol" },
+      { provider: "opencode-go", model: "deepseek-v4.1-flash" },
+      { provider: "anthropic", model: "claude-sonnet-5-5" },
+    ]);
+  });
+
+  it("reorders steps by dragging up to position 1", async () => {
+    renderEditor({ client: createClient().client });
+    const initialRows = rows();
+    mockRowRects(initialRows);
+
+    const thirdRow = initialRows[2]!;
+    const handle = thirdRow.querySelector<HTMLElement>('[data-drag-handle="true"]')!;
+
+    // Row 2 center is y=146; drag up to y=10 (above row 0 midpoint y=26)
+    handle.dispatchEvent(pointerEvent("pointerdown", { clientY: 146 }));
+    window.dispatchEvent(pointerEvent("pointermove", { clientY: 10 }));
+    window.dispatchEvent(pointerEvent("pointerup", { clientY: 10 }));
+
+    await waitFor(() => {
+      expect(rows()[0]).toBe(thirdRow);
+    });
+    expect(within(rows()[0]!).getByText("Default")).toBeInTheDocument();
+    expect(screen.getByText(/moved opencode go to position 1 of 3/i)).toBeInTheDocument();
+  });
+
+  it("cancels an active drag on Escape without changing order or dirtying the draft", () => {
+    renderEditor({ client: createClient().client });
+    const initialRows = rows();
+    mockRowRects(initialRows);
+
+    const firstRow = initialRows[0]!;
+    const handle = firstRow.querySelector<HTMLElement>('[data-drag-handle="true"]')!;
+
+    handle.dispatchEvent(pointerEvent("pointerdown", { clientY: 26 }));
+    window.dispatchEvent(pointerEvent("pointermove", { clientY: 150 }));
+    expect(firstRow.dataset.dragging).toBe("true");
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(firstRow.dataset.dragging).toBeUndefined();
+    expect(rows()[0]).toBe(firstRow);
+    expect(screen.getByRole("button", { name: "Save ladder" })).toBeDisabled();
+  });
+
+  it("does not start dragging from interactive controls inside a row", () => {
+    renderEditor({ client: createClient().client });
+    const initialRows = rows();
+    mockRowRects(initialRows);
+
+    const firstRow = initialRows[0]!;
+    const select = within(firstRow).getByRole("combobox", { name: "Model for Anthropic" });
+
+    select.dispatchEvent(pointerEvent("pointerdown", { clientY: 26 }));
+    window.dispatchEvent(pointerEvent("pointermove", { clientY: 150 }));
+    expect(firstRow.dataset.dragging).toBeUndefined();
+    window.dispatchEvent(pointerEvent("pointerup", { clientY: 150 }));
+    expect(rows()[0]).toBe(firstRow);
+  });
+
+  it("disables dragging when only one route remains", () => {
+    renderEditor({
+      client: createClient().client,
+      state: {
+        ...ladderState,
+        saved: [{ provider: "anthropic", model: "claude-sonnet-5-5" }],
+      },
+    });
+    const initialRows = rows();
+    mockRowRects(initialRows);
+
+    const row = initialRows[0]!;
+    const handle = row.querySelector<HTMLElement>('[data-drag-handle="true"]');
+    expect(handle).not.toBeNull();
+    handle!.dispatchEvent(pointerEvent("pointerdown", { clientY: 26 }));
+    window.dispatchEvent(pointerEvent("pointermove", { clientY: 100 }));
+    expect(row.dataset.dragging).toBeUndefined();
+    window.dispatchEvent(pointerEvent("pointerup", { clientY: 100 }));
+  });
+});

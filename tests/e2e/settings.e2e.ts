@@ -130,7 +130,25 @@ test("adds, reorders, keeps, removes and resets a second step of one provider", 
   await expect(steps.first().getByRole("button", { name: "Move pelenloth-local pelenloth-fast-v1 down" })).toBeVisible();
   await checkA11y("settings");
 
-  await page.getByRole("button", { name: "Remove pelenloth-local pelenloth-smart-v1" }).click();
+  // Reorder back via pointer drag-and-drop on the drag handle and verify persistence
+  const firstHandle = steps.first().locator('[data-drag-handle="true"]');
+  const firstBox = await firstHandle.boundingBox();
+  const secondBox = await steps.nth(1).boundingBox();
+  expect(firstBox).not.toBeNull();
+  expect(secondBox).not.toBeNull();
+  await page.mouse.move(firstBox!.x + firstBox!.width / 2, firstBox!.y + firstBox!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(
+    firstBox!.x + firstBox!.width / 2,
+    secondBox!.y + secondBox!.height * 0.75,
+    { steps: 8 },
+  );
+  await page.mouse.up();
+  await expect(steps.first().getByRole("button", { name: "Move pelenloth-local pelenloth-smart-v1 down" })).toBeVisible();
+  await page.getByRole("button", { name: "Save ladder" }).click();
+  await expect(page.getByText("pelenloth-local/pelenloth-smart-v1 → pelenloth-local/pelenloth-fast-v1")).toBeVisible();
+
+  await page.getByRole("button", { name: "Remove pelenloth-local pelenloth-fast-v1" }).click();
   await page.getByRole("button", { name: "Save ladder" }).click();
   await expect(summary).toHaveCount(0);
 
