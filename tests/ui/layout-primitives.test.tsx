@@ -1,7 +1,18 @@
 import { render, screen } from "@solidjs/testing-library";
 import { describe, expect, it } from "vitest";
 import { axe } from "vitest-axe";
-import { Divider, Grid, HStack, VStack } from "../../src/ui/index.js";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+  Divider,
+  Grid,
+  HStack,
+  VStack,
+} from "../../src/ui/index.js";
 
 describe("HStack", () => {
   it("renders a horizontal flex row with default classes and forwards attributes", () => {
@@ -83,7 +94,37 @@ describe("Grid", () => {
     ));
     const el = screen.getByTestId("grid");
     expect(el.tagName).toBe("DIV");
-    expect(el).toHaveClass("grid", "grid-cols-1", "sm:grid-cols-2", "lg:grid-cols-3", "gap-4");
+    expect(el).toHaveClass(
+      "grid",
+      "min-w-0",
+      "[&>*]:min-w-0",
+      "grid-cols-1",
+      "sm:grid-cols-2",
+      "lg:grid-cols-3",
+      "gap-4",
+    );
+  });
+
+  it("constrains Card and CardTitle inside narrow grid cells with min-w-0 and break-words", () => {
+    render(() => (
+      <Grid data-testid="card-grid" columns={3}>
+        <Card data-testid="card">
+          <CardHeader data-testid="header">
+            <CardTitle data-testid="title">Throughput</CardTitle>
+            <CardDescription data-testid="desc">Requests per second</CardDescription>
+          </CardHeader>
+          <CardContent data-testid="content">42 req/s</CardContent>
+          <CardFooter data-testid="footer">Live</CardFooter>
+        </Card>
+      </Grid>
+    ));
+    expect(screen.getByTestId("card-grid")).toHaveClass("min-w-0", "[&>*]:min-w-0");
+    expect(screen.getByTestId("card")).toHaveClass("min-w-0");
+    expect(screen.getByTestId("header")).toHaveClass("min-w-0");
+    expect(screen.getByTestId("title")).toHaveClass("min-w-0", "break-words");
+    expect(screen.getByTestId("desc")).toHaveClass("min-w-0", "break-words");
+    expect(screen.getByTestId("content")).toHaveClass("min-w-0");
+    expect(screen.getByTestId("footer")).toHaveClass("min-w-0");
   });
 
   it("supports fixed numeric columns and custom responsive maps", () => {

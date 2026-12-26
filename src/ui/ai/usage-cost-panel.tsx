@@ -377,7 +377,7 @@ export function UsageCostPanel(props: UsageCostPanelProps): JSX.Element {
             const unreported = () => snap().totals.unreportedRequests ?? 0;
 
             return (
-              <div class="flex flex-col gap-4">
+              <div class="@container flex flex-col gap-4">
                 <Show
                   when={snap().totals.requests > 0}
                   fallback={
@@ -387,7 +387,7 @@ export function UsageCostPanel(props: UsageCostPanelProps): JSX.Element {
                     />
                   }
                 >
-                  <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div class="grid grid-cols-1 gap-3 @md:grid-cols-2 @3xl:grid-cols-4">
                     <MetricCard
                       label="Estimated spend"
                       value={formatCostUsd(snap().totals.estimatedCostUsd)}
@@ -583,8 +583,8 @@ export function UsageCostPanel(props: UsageCostPanelProps): JSX.Element {
         </Match>
 
         <Match when={controller().loading()}>
-          <div class="flex flex-col gap-4">
-            <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div class="@container flex flex-col gap-4">
+            <div class="grid grid-cols-1 gap-3 @md:grid-cols-2 @3xl:grid-cols-4">
               <Skeleton class="h-24 w-full" />
               <Skeleton class="h-24 w-full" />
               <Skeleton class="h-24 w-full" />

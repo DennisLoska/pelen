@@ -126,7 +126,7 @@ export function CodeBlock(props: CodeBlockProps): JSX.Element {
   return (
     <div
       class={cn(
-        "overflow-hidden rounded-lg border border-border shadow-xs",
+        "min-w-0 max-w-full overflow-hidden rounded-lg border border-border shadow-xs",
         props.class,
       )}
       style={{

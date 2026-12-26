@@ -248,8 +248,8 @@ export function ModelManager(props: ModelManagerProps): JSX.Element {
           Choose which models can be selected. New models are enabled automatically.
         </CardDescription>
       </CardHeader>
-      <CardContent class="grid gap-5">
-        <div class="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_14rem]">
+      <CardContent class="@container grid gap-5">
+        <div class="grid items-end gap-3 @md:grid-cols-[minmax(0,1fr)_14rem]">
           <div class="grid gap-2">
             <Label for={searchId}>Search models</Label>
             <Input

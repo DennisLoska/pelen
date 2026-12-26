@@ -347,7 +347,7 @@ export function DiffView(props: DiffViewProps): JSX.Element {
   return (
     <div
       class={cn(
-        "overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-xs",
+        "min-w-0 max-w-full overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-xs",
         props.class,
       )}
     >
@@ -389,7 +389,7 @@ export function DiffView(props: DiffViewProps): JSX.Element {
                 {(line) => (
                   <div
                     data-diff-kind={line.kind}
-                    class={cn("grid grid-cols-[2.5rem_2.5rem_1.25rem_1fr] px-2 py-0.5", diffRowClasses(line.kind))}
+                    class={cn("grid grid-cols-[2.5rem_2.5rem_1.25rem_minmax(0,1fr)] px-2 py-0.5", diffRowClasses(line.kind))}
                   >
                     <span class="select-none pr-2 text-right text-muted-foreground/60 tabular-nums">
                       {line.beforeLine ?? ""}
@@ -403,7 +403,7 @@ export function DiffView(props: DiffViewProps): JSX.Element {
                     >
                       {diffMarker(line.kind)}
                     </span>
-                    <span class="whitespace-pre-wrap break-words">
+                    <span class="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
                       <Show when={diffSrLabel(line.kind)}>
                         {(sr) => <span class="sr-only">{sr()}</span>}
                       </Show>
@@ -427,7 +427,7 @@ export function DiffView(props: DiffViewProps): JSX.Element {
                       <div
                         data-diff-kind={left().kind}
                         class={cn(
-                          "grid grid-cols-[2.25rem_1.25rem_1fr] px-2 py-0.5",
+                          "grid min-w-0 grid-cols-[2.25rem_1.25rem_minmax(0,1fr)] px-2 py-0.5",
                           diffRowClasses(left().kind),
                         )}
                       >
@@ -440,7 +440,7 @@ export function DiffView(props: DiffViewProps): JSX.Element {
                         >
                           {diffMarker(left().kind)}
                         </span>
-                        <span class="whitespace-pre-wrap break-words">
+                        <span class="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
                           <Show when={diffSrLabel(left().kind)}>
                             {(sr) => <span class="sr-only">{sr()}</span>}
                           </Show>
@@ -458,7 +458,7 @@ export function DiffView(props: DiffViewProps): JSX.Element {
                       <div
                         data-diff-kind={right().kind}
                         class={cn(
-                          "grid grid-cols-[2.25rem_1.25rem_1fr] px-2 py-0.5",
+                          "grid min-w-0 grid-cols-[2.25rem_1.25rem_minmax(0,1fr)] px-2 py-0.5",
                           diffRowClasses(right().kind),
                         )}
                       >
@@ -471,7 +471,7 @@ export function DiffView(props: DiffViewProps): JSX.Element {
                         >
                           {diffMarker(right().kind)}
                         </span>
-                        <span class="whitespace-pre-wrap break-words">
+                        <span class="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
                           <Show when={diffSrLabel(right().kind)}>
                             {(sr) => <span class="sr-only">{sr()}</span>}
                           </Show>

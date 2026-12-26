@@ -525,7 +525,7 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
             <CardHeader>
               <Skeleton data-slot="skeleton" class="h-5 w-36" />
             </CardHeader>
-            <CardContent class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <CardContent class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-3">
               <Skeleton data-slot="skeleton" class="h-24 w-full" />
               <Skeleton data-slot="skeleton" class="h-24 w-full" />
               <Skeleton data-slot="skeleton" class="h-24 w-full" />

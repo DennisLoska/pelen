@@ -24,7 +24,7 @@ export function CodeBlock(props: CodeBlockProps): JSX.Element {
 
   return (
     <div
-      class={cn("overflow-hidden rounded-xl border border-border", props.class)}
+      class={cn("min-w-0 overflow-hidden rounded-xl border border-border", props.class)}
       style={{ "background-color": "var(--syn-bg)", color: "var(--syn-fg)" }}
     >
       <div class="flex h-10 items-center justify-between border-b border-border bg-muted/40 pl-4 pr-1.5">

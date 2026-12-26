@@ -124,9 +124,9 @@ export function AddLadderStep(props: AddLadderStepProps): JSX.Element {
       id={props.id}
       role="group"
       aria-label="Add fallback step"
-      class="grid gap-3 rounded-md border border-border bg-muted/30 p-3"
+      class="@container grid gap-3 rounded-md border border-border bg-muted/30 p-3"
     >
-      <div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] sm:items-end">
+      <div class="grid gap-3 @xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] @xl:items-end">
         <div ref={(el) => { providerContainer = el; }}>
           <Select
             label="Provider"
@@ -151,7 +151,7 @@ export function AddLadderStep(props: AddLadderStepProps): JSX.Element {
         />
         <Button
           size="sm"
-          class="h-9 w-full sm:w-auto"
+          class="h-9 w-full @xl:w-auto"
           disabled={props.saving || !selectedModel()}
           onClick={() => {
             const chosen = selectedModel();
@@ -163,7 +163,7 @@ export function AddLadderStep(props: AddLadderStepProps): JSX.Element {
         <Button
           variant="outline"
           size="sm"
-          class="h-9 w-full sm:w-auto"
+          class="h-9 w-full @xl:w-auto"
           disabled={props.saving}
           onClick={() => props.onCancel()}
         >

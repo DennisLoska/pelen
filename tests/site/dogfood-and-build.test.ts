@@ -346,4 +346,15 @@ describe("site/ docs overhaul, coverage, and public-specifier dogfooding", () =>
     expect(registry).toContain("?? []");
     expect(readFileSync(resolve(siteDir, "vite.config.ts"), "utf8")).toMatch(/docs\\\/api\\\//);
   });
+
+  it("registers a live preview in site/src/registry/previews.tsx for every component in components.json", () => {
+    const componentsJson = JSON.parse(
+      readFileSync(resolve(siteDir, "content/components.json"), "utf8"),
+    ) as Array<{ slug: string }>;
+    const previewsSource = readFileSync(resolve(siteSrcDir, "registry/previews.tsx"), "utf8");
+    const missing = componentsJson
+      .map((entry) => entry.slug)
+      .filter((slug) => !previewsSource.includes(`"${slug}":`) && !new RegExp(`\\b${slug}:`).test(previewsSource));
+    expect(missing, "every component page must have a registered preview").toEqual([]);
+  });
 });

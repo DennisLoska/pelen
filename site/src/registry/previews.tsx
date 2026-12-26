@@ -1,4 +1,4 @@
-import type { UiMessage } from "@pelen/kit/chat";
+import type { UiMessage, UsageClient, UsageSnapshot } from "@pelen/kit/chat";
 import {
   AiSettingsPanel,
   Alert,
@@ -33,6 +33,7 @@ import {
   ColorInput,
   Combobox,
   CompareBar,
+  CostBadge,
   CpuCard,
   DEFAULT_LANGUAGES,
   DataTable,
@@ -124,6 +125,7 @@ import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
+  UsageCostPanel,
   VStack,
   VideoPlayer,
   buttonVariants,
@@ -678,7 +680,7 @@ function VStackPreview() {
 
 function GridPreview() {
   return (
-    <Grid columns={{ base: 1, sm: 2, lg: 3 }} gap="md" class="w-full">
+    <Grid columns="auto" minItemWidth="15rem" gap="md" class="w-full max-w-4xl">
       <Card>
         <CardHeader><CardTitle>Latency</CardTitle></CardHeader>
         <CardContent>180 ms</CardContent>
@@ -1255,6 +1257,7 @@ function MediaCardPreview() {
 
 function AssetGridPreview() {
   const showToast = usePreviewToast();
+  const inThemeStrip = usePreviewTheme() !== undefined;
   const [selected, setSelected] = createSignal<ReadonlySet<string>>(new Set(["asset-1"]));
   const toggle = (id: string) => {
     setSelected((prev) => {
@@ -1266,7 +1269,7 @@ function AssetGridPreview() {
   };
   return (
     <AssetGrid
-      class="w-full"
+      class={inThemeStrip ? "w-full sm:grid-cols-1 lg:grid-cols-1" : "w-full"}
       items={demoMediaItems}
       selectedIds={selected()}
       onToggleSelect={toggle}
@@ -1606,6 +1609,133 @@ function ApiEndpoints() {
   );
 }
 
+function CostBadgePreview() {
+  return (
+    <div class="flex flex-wrap items-center gap-2">
+      <CostBadge costUsd={0.042} tokens={12_400} />
+      <CostBadge costUsd={0.18} tokens={48_900} costIncomplete />
+      <CostBadge costUsd={0} tokens={0} />
+    </div>
+  );
+}
+
+const DEMO_USAGE_SNAPSHOT: UsageSnapshot = {
+  generatedAt: Date.now(),
+  query: {},
+  totals: {
+    requests: 148,
+    inputTokens: 412_000,
+    outputTokens: 96_400,
+    totalTokens: 508_400,
+    cachedInputTokens: 164_000,
+    estimatedCostUsd: 2.34,
+  },
+  byProvider: [
+    {
+      key: "anthropic",
+      requests: 82,
+      inputTokens: 240_000,
+      outputTokens: 54_000,
+      totalTokens: 294_000,
+      cachedInputTokens: 112_000,
+      estimatedCostUsd: 1.56,
+    },
+    {
+      key: "openai",
+      requests: 44,
+      inputTokens: 118_000,
+      outputTokens: 28_400,
+      totalTokens: 146_400,
+      cachedInputTokens: 38_000,
+      estimatedCostUsd: 0.62,
+    },
+    {
+      key: "gemini",
+      requests: 22,
+      inputTokens: 54_000,
+      outputTokens: 14_000,
+      totalTokens: 68_000,
+      cachedInputTokens: 14_000,
+      estimatedCostUsd: 0.16,
+    },
+  ],
+  byModel: [
+    {
+      key: "claude-sonnet-5-5",
+      requests: 82,
+      inputTokens: 240_000,
+      outputTokens: 54_000,
+      totalTokens: 294_000,
+      estimatedCostUsd: 1.56,
+    },
+    {
+      key: "gpt-6-luna",
+      requests: 44,
+      inputTokens: 118_000,
+      outputTokens: 28_400,
+      totalTokens: 146_400,
+      estimatedCostUsd: 0.62,
+    },
+    {
+      key: "gemini-3.8-flash",
+      requests: 22,
+      inputTokens: 54_000,
+      outputTokens: 14_000,
+      totalTokens: 68_000,
+      estimatedCostUsd: 0.16,
+    },
+  ],
+  byScope: [
+    {
+      key: "chat",
+      requests: 112,
+      inputTokens: 310_000,
+      outputTokens: 74_400,
+      totalTokens: 384_400,
+      estimatedCostUsd: 1.82,
+    },
+    {
+      key: "eval",
+      requests: 36,
+      inputTokens: 102_000,
+      outputTokens: 22_000,
+      totalTokens: 124_000,
+      estimatedCostUsd: 0.52,
+    },
+  ],
+  budget: {
+    mode: "warn",
+    total: {
+      spentUsd: 2.34,
+      capUsd: 10,
+      utilization: 0.234,
+      exceeded: false,
+      blocked: false,
+    },
+    providers: [
+      {
+        provider: "anthropic",
+        spentUsd: 1.56,
+        capUsd: 5,
+        utilization: 0.312,
+        exceeded: false,
+        blocked: false,
+      },
+    ],
+  },
+};
+
+function UsageCostPanelPreview() {
+  const client: UsageClient = {
+    get: async (query) => ({
+      ...DEMO_USAGE_SNAPSHOT,
+      generatedAt: Date.now(),
+      query: query ?? {},
+    }),
+  };
+  return <UsageCostPanel client={client} class="w-full" />;
+}
+
 export const previews: Record<string, Component> = {
   "button": Actions,
   "badge": Statuses,
@@ -1663,10 +1793,12 @@ export const previews: Record<string, Component> = {
   "chat-launcher": () => <SidebarExample launcher />,
   "chat-sidebar": () => <SidebarExample />,
   "ai-settings-panel": DemoAiSettings,
+  "cost-badge": CostBadgePreview,
   "fallback-ladder-editor": LadderEditorPreview,
   "model-picker": Picker,
   "model-manager": ModelManagerPreview,
   "provider-status-list": Providers,
+  "usage-cost-panel": UsageCostPanelPreview,
   "code-block": CodeBlockPreview,
   "data-table": DataTablePreview,
   "sequence-card": SequenceCardPreview,

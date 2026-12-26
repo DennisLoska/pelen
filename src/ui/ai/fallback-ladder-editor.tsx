@@ -512,7 +512,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
               };
 
               return (
-                <li role="listitem" class="grid min-w-0 gap-3 rounded-md border border-border bg-background px-3 py-2.5">
+                <li role="listitem" class="@container grid min-w-0 gap-3 rounded-md border border-border bg-background px-3 py-2.5">
                   <div class="flex flex-wrap items-center justify-between gap-2">
                     <div class="flex flex-wrap items-center gap-2">
                       <span class="text-sm font-medium text-foreground">{providerName(provider())}</span>
@@ -556,7 +556,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                     </Show>
                   </div>
                   <Show when={props.client} fallback={<span class="break-all font-mono text-sm text-foreground">{model()}</span>}>
-                    <div class="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+                    <div class="grid items-end gap-2 @sm:grid-cols-[minmax(0,1fr)_auto]">
                       <div onFocusIn={() => void loadModels(provider())}>
                         <Select
                           ariaLabel={`Model for ${stepLabel()}`}

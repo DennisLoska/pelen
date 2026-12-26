@@ -25,7 +25,7 @@ export function DocPage(props: DocPageProps): JSX.Element {
   const doc = () => splitDoc(props.markdown);
   const apiSlugs = () => (props.api === undefined ? [] : typeof props.api === "string" ? [props.api] : [...props.api]);
   return (
-    <article class="flex flex-col gap-10">
+    <article class="flex min-w-0 flex-col gap-10">
       <div class="flex flex-col gap-3">
         <Show when={props.eyebrow}>
           <span class="text-xs font-semibold uppercase tracking-[0.14em] text-primary">{props.eyebrow}</span>

@@ -34,7 +34,7 @@ export function Card(props: CardProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return (
     <div
-      class={cn("rounded-lg border border-border bg-card text-card-foreground shadow-sm", local.class)}
+      class={cn("min-w-0 rounded-lg border border-border bg-card text-card-foreground shadow-sm", local.class)}
       {...rest}
     />
   );
@@ -71,7 +71,7 @@ export interface CardHeaderProps extends JSX.HTMLAttributes<HTMLDivElement> {
  */
 export function CardHeader(props: CardHeaderProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
-  return <div class={cn("flex flex-col gap-1.5 p-6", local.class)} {...rest} />;
+  return <div class={cn("flex min-w-0 flex-col gap-1.5 p-6", local.class)} {...rest} />;
 }
 
 /** Props for {@link CardTitle}. */
@@ -106,7 +106,7 @@ export interface CardTitleProps extends JSX.HTMLAttributes<HTMLHeadingElement> {
 export function CardTitle(props: CardTitleProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
   return (
-    <h3 class={cn("text-lg font-semibold leading-none tracking-tight", local.class)} {...rest} />
+    <h3 class={cn("min-w-0 break-words text-lg font-semibold leading-none tracking-tight", local.class)} {...rest} />
   );
 }
 
@@ -141,7 +141,7 @@ export interface CardDescriptionProps extends JSX.HTMLAttributes<HTMLParagraphEl
  */
 export function CardDescription(props: CardDescriptionProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
-  return <p class={cn("text-sm text-muted-foreground", local.class)} {...rest} />;
+  return <p class={cn("min-w-0 break-words text-sm text-muted-foreground", local.class)} {...rest} />;
 }
 
 /** Props for {@link CardContent}. */
@@ -175,7 +175,7 @@ export interface CardContentProps extends JSX.HTMLAttributes<HTMLDivElement> {
  */
 export function CardContent(props: CardContentProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
-  return <div class={cn("p-6 pt-0", local.class)} {...rest} />;
+  return <div class={cn("min-w-0 p-6 pt-0", local.class)} {...rest} />;
 }
 
 /** Props for {@link CardFooter}. */
@@ -209,5 +209,5 @@ export interface CardFooterProps extends JSX.HTMLAttributes<HTMLDivElement> {
  */
 export function CardFooter(props: CardFooterProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
-  return <div class={cn("flex items-center gap-2 p-6 pt-0", local.class)} {...rest} />;
+  return <div class={cn("flex min-w-0 items-center gap-2 p-6 pt-0", local.class)} {...rest} />;
 }
