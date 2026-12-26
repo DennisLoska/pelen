@@ -10,6 +10,30 @@
 
 export { cn, type ClassValue } from "./cn.js";
 export {
+  PELEN_UI_MESSAGES_DE,
+  PELEN_UI_MESSAGES_EN,
+  PelenUiProvider,
+  getPelenUiMessages,
+  usePelenUi,
+  type PelenUiAiSettingsMessages,
+  type PelenUiBuiltInLocale,
+  type PelenUiChatMessages,
+  type PelenUiCodeMessages,
+  type PelenUiContextValue,
+  type PelenUiDataMessages,
+  type PelenUiEvalMessages,
+  type PelenUiLocale,
+  type PelenUiMediaMessages,
+  type PelenUiMessages,
+  type PelenUiMessagesOverrides,
+  type PelenUiPrimitivesMessages,
+  type PelenUiProviderProps,
+  type PelenUiShellMessages,
+  type PelenUiSystemMessages,
+  type PelenUiThemeMessages,
+  type PelenUiUsageMessages,
+} from "./i18n/index.js";
+export {
   PelenApiProvider,
   pelenEndpoints,
   usePelenApi,
@@ -320,7 +344,11 @@ export {
   formatCooldownTime,
   type ProviderStatusListProps,
 } from "./ai/provider-status-list.js";
-export { AiSettingsPanel, type AiSettingsPanelProps } from "./ai/ai-settings-panel.js";
+export {
+  AiSettingsPanel,
+  type AiSettingsPanelProps,
+  type AiSettingsPanelSections,
+} from "./ai/ai-settings-panel.js";
 export { formatCostUsd, formatTokenCount } from "./ai/format-usage.js";
 export { CostBadge, type CostBadgeProps } from "./ai/cost-badge.js";
 export {

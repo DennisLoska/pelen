@@ -3,7 +3,8 @@ import type { AiModelOverride, AiProviderModels } from "../../chat/index.js";
 import { Badge } from "../primitives/badge.js";
 import { Button } from "../primitives/button.js";
 import { Select, type SelectOption } from "../primitives/select.js";
-import { issueMessages, sourceLabels } from "./discovery-labels.js";
+import { usePelenUi } from "../i18n/index.js";
+import { discoveryIssueMessage, discoverySourceLabel } from "./discovery-labels.js";
 
 /** Discovery snapshot consumed by {@link AddLadderStep}. */
 export interface AddLadderStepDiscovery {
@@ -30,6 +31,8 @@ export interface AddLadderStepProps {
 
 /** Inline form for appending a new step to the Route Ladder draft. */
 export function AddLadderStep(props: AddLadderStepProps): JSX.Element {
+  const ui = usePelenUi();
+  const t = () => ui.messages().aiSettings;
   const [provider, setProvider] = createSignal(props.providers[0] ?? "");
   const [model, setModel] = createSignal("");
   let providerContainer: HTMLDivElement | undefined;
@@ -61,6 +64,7 @@ export function AddLadderStep(props: AddLadderStepProps): JSX.Element {
   const modelOptions = createMemo<SelectOption[]>(() => {
     const current = provider();
     if (!current) return [];
+    const messages = t();
     const used = new Set(
       props.draft.filter((route) => route.provider === current).map((route) => route.model),
     );
@@ -73,7 +77,7 @@ export function AddLadderStep(props: AddLadderStepProps): JSX.Element {
       items.push({
         value: option.model,
         label: option.label ?? option.model,
-        icon: <Badge variant="outline">{sourceLabels[option.source]}</Badge>,
+        icon: <Badge variant="outline">{discoverySourceLabel(option.source, messages)}</Badge>,
       });
     }
 
@@ -90,7 +94,7 @@ export function AddLadderStep(props: AddLadderStepProps): JSX.Element {
       items.push({
         value: route.model,
         label: route.model,
-        icon: <Badge variant="outline">{sourceLabels.catalog}</Badge>,
+        icon: <Badge variant="outline">{discoverySourceLabel("catalog", messages)}</Badge>,
       });
     }
 
@@ -123,13 +127,13 @@ export function AddLadderStep(props: AddLadderStepProps): JSX.Element {
     <div
       id={props.id}
       role="group"
-      aria-label="Add fallback step"
+      aria-label={t().addFallbackStep}
       class="@container grid gap-3 rounded-md border border-border bg-muted/30 p-3"
     >
       <div class="grid gap-3 @xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] @xl:items-end">
         <div ref={(el) => { providerContainer = el; }}>
           <Select
-            label="Provider"
+            label={t().providerLabel}
             options={providerOptions()}
             value={provider()}
             disabled={props.saving}
@@ -141,10 +145,10 @@ export function AddLadderStep(props: AddLadderStepProps): JSX.Element {
           />
         </div>
         <Select
-          label="Model"
+          label={t().modelLabel}
           options={modelOptions()}
           value={model()}
-          placeholder={info().loading ? "Loading models…" : "No available models"}
+          placeholder={info().loading ? t().loadingModels : t().noAvailableModels}
           disabled={props.saving || modelOptions().length === 0}
           allowDuplicateSelectionEvents={false}
           onChange={setModel}
@@ -158,7 +162,7 @@ export function AddLadderStep(props: AddLadderStepProps): JSX.Element {
             if (chosen) props.onAdd({ provider: provider(), model: chosen });
           }}
         >
-          Add step
+          {t().addStep}
         </Button>
         <Button
           variant="outline"
@@ -167,22 +171,28 @@ export function AddLadderStep(props: AddLadderStepProps): JSX.Element {
           disabled={props.saving}
           onClick={() => props.onCancel()}
         >
-          Cancel
+          {t().cancel}
         </Button>
       </div>
       <div role="status" class="grid gap-1 empty:hidden">
         <Show when={info().loading}>
-          <span class="text-xs text-muted-foreground">Loading models…</span>
+          <span class="text-xs text-muted-foreground">{t().loadingModels}</span>
         </Show>
         <Show when={info().failed}>
-          <span class="text-xs text-muted-foreground">{issueMessages.unavailable}</span>
+          <span class="text-xs text-muted-foreground">
+            {discoveryIssueMessage("unavailable", t())}
+          </span>
         </Show>
         <For each={info().result?.issues}>
-          {(issue) => <span class="text-xs text-muted-foreground">{issueMessages[issue]}</span>}
+          {(issue) => (
+            <span class="text-xs text-muted-foreground">
+              {discoveryIssueMessage(issue, t())}
+            </span>
+          )}
         </For>
         <Show when={exhausted()}>
           <span class="text-xs text-muted-foreground">
-            Every enabled {name()} model is already on the ladder. Enable another in Models first.
+            {t().allProviderModelsOnLadder(name())}
           </span>
         </Show>
       </div>
@@ -195,7 +205,7 @@ export function AddLadderStep(props: AddLadderStepProps): JSX.Element {
             disabled={props.saving}
             onClick={() => void props.loadModels(provider(), true)}
           >
-            Refresh models
+            {t().refreshModels}
           </Button>
         </div>
       </Show>

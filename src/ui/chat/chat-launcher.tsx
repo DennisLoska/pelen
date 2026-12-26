@@ -1,5 +1,6 @@
 import { createEffect, on, onCleanup, Show, type JSX } from "solid-js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconMessage } from "../icons.js";
 
 /** Props for {@link ChatLauncher}. */
@@ -37,6 +38,7 @@ let visibleLauncherCount = 0;
  * ```
  */
 export function ChatLauncher(props: ChatLauncherProps): JSX.Element {
+  const ui = usePelenUi();
   let disposed = false;
   let buttonEl: HTMLButtonElement | undefined;
   onCleanup(() => {
@@ -64,7 +66,7 @@ export function ChatLauncher(props: ChatLauncherProps): JSX.Element {
     <button
       ref={(el) => (buttonEl = el)}
       type="button"
-      aria-label={props.label ?? "Open assistant"}
+      aria-label={props.label ?? ui.messages().chat.openAssistant}
       onClick={() => props.onOpen()}
       class={cn(
         "fixed right-4 bottom-4 z-40 inline-flex size-12 cursor-pointer items-center justify-center rounded-full shadow-lg",

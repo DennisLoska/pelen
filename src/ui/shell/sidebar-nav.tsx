@@ -11,6 +11,7 @@ import {
 } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconChevronRight, type IconProps } from "../icons.js";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../primitives/collapsible.js";
 
@@ -199,6 +200,7 @@ interface NavListProps {
 }
 
 function NavList(props: NavListProps): JSX.Element {
+  const ui = usePelenUi();
   return (
     <ul
       class={cn(
@@ -308,7 +310,7 @@ function NavList(props: NavListProps): JSX.Element {
                         <div class="flex items-center gap-0.5">
                           {renderLink(href(), "min-w-0 flex-1")}
                           <CollapsibleTrigger
-                            aria-label={`Toggle ${item.label}`}
+                            aria-label={ui.messages().shell.toggleSection(item.label)}
                             class={cn(
                               "flex shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground",
                               props.size === "mobile" ? "size-11" : "size-8",
@@ -377,6 +379,7 @@ function NavList(props: NavListProps): JSX.Element {
  * ```
  */
 export function SidebarNav(props: SidebarNavProps): JSX.Element {
+  const ui = usePelenUi();
   const [local] = splitProps(props, ["nav", "currentPath", "link", "size", "label", "onNavigate"]);
   const sections = createMemo(() => normalizeSections(local.nav));
   const [openOverrides, setOpenOverrides] = createSignal<Record<string, boolean>>({});
@@ -418,7 +421,7 @@ export function SidebarNav(props: SidebarNavProps): JSX.Element {
   );
 
   return (
-    <nav aria-label={local.label ?? "Main"} class="flex flex-col gap-4">
+    <nav aria-label={local.label ?? ui.messages().shell.mainNav} class="flex flex-col gap-4">
       <For each={sections()}>
         {(section, sectionIndex) => {
           const sectionKey = () => getSectionKey(section, sectionIndex());

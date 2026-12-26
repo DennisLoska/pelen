@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, type JSX } from "solid-js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconGrip, IconMaximize, IconPlus, IconX } from "../icons.js";
 import { IconButton } from "../primitives/icon-button.js";
 import type { ShellLink } from "../shell/sidebar-nav.js";
@@ -159,6 +160,8 @@ const DefaultLink: ShellLink = (props) => <a {...props} />;
  * ```
  */
 export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
+  const ui = usePelenUi();
+  const t = () => ui.messages().chat;
   const rawMinWidth = (): number => props.minWidth ?? DEFAULT_MIN_WIDTH;
   const rawMaxWidth = (): number => props.maxWidth ?? DEFAULT_MAX_WIDTH;
   const defaultWidth = (): number => props.defaultWidth ?? DEFAULT_WIDTH;
@@ -318,7 +321,7 @@ export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
     e.preventDefault();
   };
 
-  const title = (): string => props.title ?? "Assistant";
+  const title = (): string => props.title ?? t().assistantTitle;
 
   const expandLink = (): JSX.Element => {
     const href = props.expandHref;
@@ -332,7 +335,7 @@ export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
         class="inline-flex size-8 items-center justify-center rounded-md text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <IconMaximize />
-        <span class="sr-only">Open full page</span>
+        <span class="sr-only">{t().openFullPage}</span>
       </Link>
     );
   };
@@ -352,7 +355,7 @@ export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
       >
         <div
           role="separator"
-          aria-label="Resize assistant"
+          aria-label={t().resizeAssistant}
           aria-orientation="vertical"
           aria-valuemin={normalizedMin()}
           aria-valuemax={maxAllowed()}
@@ -372,12 +375,12 @@ export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
           <h2 class="truncate text-sm font-semibold text-foreground">{title()}</h2>
           <div class="ml-auto flex items-center gap-1">
             <Show when={props.onNewChat}>
-              <IconButton label="New chat" variant="ghost" onClick={() => props.onNewChat?.()}>
+              <IconButton label={t().newChat} variant="ghost" onClick={() => props.onNewChat?.()}>
                 <IconPlus />
               </IconButton>
             </Show>
             {expandLink()}
-            <IconButton label="Close assistant" variant="ghost" onClick={() => props.onClose()}>
+            <IconButton label={t().closeAssistant} variant="ghost" onClick={() => props.onClose()}>
               <IconX />
             </IconButton>
           </div>

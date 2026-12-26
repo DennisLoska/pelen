@@ -1,5 +1,6 @@
 import { For, Show, type JSX } from "solid-js";
 import type { EvalScorerCheck } from "../../eval/index.js";
+import { usePelenUi } from "../i18n/index.js";
 import { Badge, type BadgeProps } from "../primitives/badge.js";
 
 const STATUS: Record<EvalScorerCheck["status"], { label: string; variant: NonNullable<BadgeProps["variant"]> }> = {
@@ -11,8 +12,9 @@ const STATUS: Record<EvalScorerCheck["status"], { label: string; variant: NonNul
 
 /** Per-rule Scorer Check rows shared by the scorer preview and the case inspector. @internal */
 export function ScorerCheckList(props: { checks: readonly EvalScorerCheck[] }): JSX.Element {
+  const ui = usePelenUi();
   return (
-    <ul aria-label="Scorer checks" class="flex flex-col divide-y divide-border/60 border-t border-border/60">
+    <ul aria-label={ui.messages().eval.scorerChecks} class="flex flex-col divide-y divide-border/60 border-t border-border/60">
       <For each={props.checks}>
         {(check) => (
           <li class="flex flex-col gap-1 py-1.5 text-xs">

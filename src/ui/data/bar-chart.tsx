@@ -1,5 +1,6 @@
 import { createMemo, For, Show, type JSX } from "solid-js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 
 /** Layout orientation for {@link BarChart}. */
 export type BarChartOrientation = "horizontal" | "vertical";
@@ -112,6 +113,7 @@ function truncateAxisLabel(
  * ```
  */
 export function BarChart(props: BarChartProps): JSX.Element {
+  const ui = usePelenUi();
   const orientation = createMemo<BarChartOrientation>(() => props.orientation ?? "horizontal");
   const formatVal = (value: number): string =>
     props.formatValue ? props.formatValue(value) : defaultFormatValue(value);
@@ -144,7 +146,7 @@ export function BarChart(props: BarChartProps): JSX.Element {
   const svgAriaLabel = createMemo(() => {
     if (props.ariaLabel) return props.ariaLabel;
     if (props.title) return props.title;
-    return "Bar chart";
+    return ui.messages().data.barChart;
   });
 
   const handleBarKeyDown = (

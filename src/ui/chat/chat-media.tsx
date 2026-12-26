@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch, type JSX } from "solid-js";
 import { safeMediaUrl, type ChatAttachmentRef } from "../../chat/index.js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconAlert, IconFile } from "../icons.js";
 import { AudioPlayer } from "../media/audio-player.js";
 import { ImageViewer, type ImageViewerItem } from "../media/image-viewer.js";
@@ -19,6 +20,7 @@ export function AssistantImageGallery(props: {
   items: readonly SafeImageMedia[];
   onOpen: (images: readonly ImageViewerItem[], index: number) => void;
 }): JSX.Element {
+  const ui = usePelenUi();
   const viewerItems = createMemo<ImageViewerItem[]>(() =>
     props.items.map((item) => ({
       url: item.url,
@@ -45,7 +47,10 @@ export function AssistantImageGallery(props: {
         {(item, index) => (
           <button
             type="button"
-            aria-label={item.alt || item.title ? `View ${item.alt || item.title}` : "View image"}
+            aria-label={(() => {
+              const label = item.alt || item.title;
+              return label ? ui.messages().chat.viewAttachment(label) : ui.messages().chat.viewImage;
+            })()}
             onClick={() => props.onOpen(viewerItems(), index())}
             class="group/img relative block w-full cursor-zoom-in overflow-hidden rounded-lg border border-border bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
@@ -119,6 +124,8 @@ function classifyAttachmentMedia(att: ChatAttachmentRef): ClassifiedAttachmentMe
 
 /** Visual renderer for user message attachments (image thumbnails + lightbox, VideoPlayer, inline AudioPlayer, file chips). */
 export function UserAttachmentList(props: { attachments: readonly ChatAttachmentRef[] }): JSX.Element {
+  const ui = usePelenUi();
+  const t = () => ui.messages().chat;
   const [activeViewerKey, setActiveViewerKey] = createSignal<string | null>(null);
   const [failedKeys, setFailedKeys] = createSignal<ReadonlySet<string>>(new Set());
 
@@ -221,7 +228,7 @@ export function UserAttachmentList(props: { attachments: readonly ChatAttachment
 
   return (
     <>
-      <ul class="mt-1.5 flex flex-wrap items-start gap-2" aria-label="Attachments">
+      <ul class="mt-1.5 flex flex-wrap items-start gap-2" aria-label={t().attachments}>
         <For each={props.attachments}>
           {(att, index) => {
             const failureKey = createMemo(() => mediaFailureKey(att));
@@ -259,14 +266,14 @@ export function UserAttachmentList(props: { attachments: readonly ChatAttachment
                   fallback={
                     <span
                       role="status"
-                      aria-label={`${att.name}: Attachment unavailable`}
+                      aria-label={`${att.name}: ${t().attachmentUnavailable}`}
                       class="inline-flex max-w-[260px] items-center gap-1.5 rounded-md border border-primary-foreground/25 bg-primary-foreground/15 px-2 py-1 text-xs"
                     >
                       <IconAlert size={12} class="shrink-0" />
                       <span class="truncate" title={att.name}>
                         {att.name}
                       </span>
-                      <span class="shrink-0 opacity-85">Attachment unavailable</span>
+                      <span class="shrink-0 opacity-85">{t().attachmentUnavailable}</span>
                     </span>
                   }
                 >
@@ -275,7 +282,7 @@ export function UserAttachmentList(props: { attachments: readonly ChatAttachment
                       {(src) => (
                         <button
                           type="button"
-                          aria-label={`View ${att.name}`}
+                          aria-label={t().viewAttachment(att.name)}
                           onClick={() => openImage(viewerKey())}
                           class="block cursor-zoom-in overflow-hidden rounded-lg border border-primary-foreground/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >

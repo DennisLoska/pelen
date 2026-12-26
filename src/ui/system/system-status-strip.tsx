@@ -7,6 +7,7 @@ import {
   type SystemSnapshot,
 } from "../../system/index.js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconCpu, IconGpu, IconHardDrive, IconMemory } from "../icons.js";
 import { Skeleton } from "../primitives/skeleton.js";
 import type { SystemTelemetryController } from "./create-system-telemetry.js";
@@ -49,6 +50,8 @@ export interface SystemStatusStripProps {
  * ```
  */
 export function SystemStatusStrip(props: SystemStatusStripProps): JSX.Element {
+  const ui = usePelenUi();
+  const t = () => ui.messages().system;
   const [local] = splitProps(props, ["telemetry", "snapshot", "variant", "onClick", "class"]);
   const variant = () => local.variant ?? "bar";
   const snap = createMemo(() => local.snapshot ?? local.telemetry?.snapshot());
@@ -125,7 +128,7 @@ export function SystemStatusStrip(props: SystemStatusStripProps): JSX.Element {
             class="inline-flex items-center gap-1.5 whitespace-nowrap"
           >
             <IconCpu size={13} class="text-muted-foreground" />
-            <span class="text-muted-foreground">CPU</span>
+            <span class="text-muted-foreground">{t().cpu}</span>
             <span class={cn("font-mono font-medium tabular-nums", toneTextClass(m().cpuTone))}>
               {formatPercent(m().cpuPct)}
             </span>
@@ -137,7 +140,7 @@ export function SystemStatusStrip(props: SystemStatusStripProps): JSX.Element {
             class="inline-flex items-center gap-1.5 whitespace-nowrap"
           >
             <IconMemory size={13} class="text-muted-foreground" />
-            <span class="text-muted-foreground">RAM</span>
+            <span class="text-muted-foreground">{t().ram}</span>
             <span class={cn("font-mono font-medium tabular-nums", toneTextClass(m().ramTone))}>
               {formatGib(m().snap.memory.usedBytes)}
             </span>
@@ -156,7 +159,7 @@ export function SystemStatusStrip(props: SystemStatusStripProps): JSX.Element {
                 class="inline-flex items-center gap-1.5 whitespace-nowrap"
               >
                 <IconGpu size={13} class="text-muted-foreground" />
-                <span class="text-muted-foreground">GPU</span>
+                <span class="text-muted-foreground">{t().gpu}</span>
                 <span class={cn("font-mono font-medium tabular-nums", toneTextClass(m().gpuTone))}>
                   {formatPercent(gpu().utilizationPercent)}
                 </span>
@@ -172,7 +175,7 @@ export function SystemStatusStrip(props: SystemStatusStripProps): JSX.Element {
           <Show when={m().hasDiskIo}>
             <span data-metric="disk" class="inline-flex items-center gap-1.5 whitespace-nowrap">
               <IconHardDrive size={13} class="text-muted-foreground" />
-              <span class="text-muted-foreground">Disk</span>
+              <span class="text-muted-foreground">{t().disk}</span>
               <span class="font-mono font-medium tabular-nums text-foreground">
                 {formatBytesPerSec(m().diskIoBytesPerSec)}
               </span>
@@ -198,7 +201,7 @@ export function SystemStatusStrip(props: SystemStatusStripProps): JSX.Element {
     >
       <button
         type="button"
-        aria-label={!metrics() ? "Loading system telemetry" : undefined}
+        aria-label={!metrics() ? t().loadingTelemetry : undefined}
         data-variant={variant()}
         data-tone={metrics()?.overallTone ?? "normal"}
         class={stripClasses()}

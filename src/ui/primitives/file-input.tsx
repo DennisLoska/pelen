@@ -1,5 +1,6 @@
 import { Show, children, createEffect, createSignal, type JSX } from "solid-js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconUpload } from "../icons.js";
 
 /** Props for {@link FileInput}. */
@@ -48,6 +49,7 @@ export interface FileInputProps {
  * ```
  */
 export function FileInput(props: FileInputProps): JSX.Element {
+  const ui = usePelenUi();
   let inputRef: HTMLInputElement | undefined;
   const resolvedChildren = children(() => props.children);
   const hasChildren = (): boolean => {
@@ -102,7 +104,11 @@ export function FileInput(props: FileInputProps): JSX.Element {
           fallback={
             <>
               <IconUpload size={16} aria-hidden="true" />
-              <span>{props.multiple ? "Choose files" : "Choose file"}</span>
+              <span>
+                {props.multiple
+                  ? ui.messages().primitives.fileChooseMultiple
+                  : ui.messages().primitives.fileChooseSingle}
+              </span>
             </>
           }
         >
@@ -164,6 +170,7 @@ export interface FileDropzoneProps {
  * ```
  */
 export function FileDropzone(props: FileDropzoneProps): JSX.Element {
+  const ui = usePelenUi();
   let inputRef: HTMLInputElement | undefined;
   let dragDepth = 0;
   const [dragging, setDragging] = createSignal(false);
@@ -283,14 +290,16 @@ export function FileDropzone(props: FileDropzoneProps): JSX.Element {
               <span class="font-medium text-foreground">
                 {props.title ??
                   (props.multiple
-                    ? "Drop files here or click to browse"
-                    : "Drop a file here or click to browse")}
+                    ? ui.messages().primitives.fileDropMultiple
+                    : ui.messages().primitives.fileDropSingle)}
               </span>
               <Show when={props.description}>
                 <span class="text-xs text-muted-foreground">{props.description}</span>
               </Show>
               <Show when={props.accept && !props.description?.includes(props.accept)}>
-                <span class="text-xs text-muted-foreground">Accepted: {props.accept}</span>
+                <span class="text-xs text-muted-foreground">
+                  {ui.messages().primitives.fileAccepted(props.accept!)}
+                </span>
               </Show>
             </>
           }

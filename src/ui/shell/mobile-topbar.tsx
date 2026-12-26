@@ -1,4 +1,5 @@
 import { children, Show, splitProps, type JSX } from "solid-js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconMenu } from "../icons.js";
 import { IconButton } from "../primitives/icon-button.js";
 
@@ -38,6 +39,7 @@ export interface MobileTopbarProps {
  * ```
  */
 export function MobileTopbar(props: MobileTopbarProps): JSX.Element {
+  const ui = usePelenUi();
   const [local] = splitProps(props, ["brand", "onMenu", "menuTrigger", "actions"]);
   const actions = children(() => local.actions);
   const menuTrigger = children(() => local.menuTrigger);
@@ -46,7 +48,11 @@ export function MobileTopbar(props: MobileTopbarProps): JSX.Element {
       <Show
         when={menuTrigger()}
         fallback={
-          <IconButton label="Open navigation" variant="ghost" onClick={() => local.onMenu?.()}>
+          <IconButton
+            label={ui.messages().shell.openNavigation}
+            variant="ghost"
+            onClick={() => local.onMenu?.()}
+          >
             <IconMenu />
           </IconButton>
         }

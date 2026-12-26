@@ -1,6 +1,7 @@
 import { createMemo, For, Show, type JSX } from "solid-js";
 import type { AiProviderRateLimits, AiProviderStatus, AiProviderUsage } from "../../chat/index.js";
 import { cn } from "../cn.js";
+import { usePelenUi, type PelenUiAiSettingsMessages } from "../i18n/index.js";
 import { IconRefresh } from "../icons.js";
 import { Badge } from "../primitives/badge.js";
 import { Button } from "../primitives/button.js";
@@ -25,54 +26,84 @@ export interface ProviderStatusListProps {
  * Formats an ISO Cooldown timestamp as local `HH:MM`, falling back to the raw string if invalid.
  *
  * @param iso - ISO 8601 timestamp, such as a provider's `cooldownUntil`.
- * @returns The local hour and minute in the runtime's locale, or `iso` unchanged when it does not parse.
+ * @param locale - Optional BCP-47 locale tag passed to `Intl.DateTimeFormat`; defaults to the runtime locale.
+ * @returns The local hour and minute in the requested or runtime locale, or `iso` unchanged when it does not parse.
  * @example
  * ```ts
  * import { formatCooldownTime } from "@pelen/kit/ui";
  *
- * formatCooldownTime("2026-12-10T14:30:00Z"); // "14:30" or "02:30 PM", depending on locale (UTC time zone)
+ * formatCooldownTime("2026-12-10T14:30:00Z", "de"); // "14:30" (in UTC)
  * formatCooldownTime("soon"); // "soon"
  * ```
  */
-export function formatCooldownTime(iso: string): string {
+export function formatCooldownTime(iso: string, locale?: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) {
     return iso;
   }
-  return new Intl.DateTimeFormat(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
+  try {
+    return new Intl.DateTimeFormat(locale, {
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(date);
+  } catch {
+    return new Intl.DateTimeFormat(undefined, {
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(date);
+  }
 }
 
-function formatCredits(credits: number): string {
-  const formatted = Number.isInteger(credits) ? String(credits) : credits.toFixed(2);
-  return `${formatted} ${credits === 1 ? "credit" : "credits"}`;
+function formatCredits(
+  credits: number,
+  messages: PelenUiAiSettingsMessages,
+  locale?: string,
+): string {
+  let formatted: string;
+  if (!locale) {
+    formatted = Number.isInteger(credits) ? String(credits) : credits.toFixed(2);
+  } else {
+    try {
+      formatted = new Intl.NumberFormat(locale, {
+        minimumFractionDigits: Number.isInteger(credits) ? 0 : 2,
+        maximumFractionDigits: Number.isInteger(credits) ? 0 : 2,
+      }).format(credits);
+    } catch {
+      formatted = Number.isInteger(credits) ? String(credits) : credits.toFixed(2);
+    }
+  }
+  return messages.credits(formatted, credits);
 }
 
-function buildRateLimitChips(limits: AiProviderRateLimits): string[] {
+function buildRateLimitChips(
+  limits: AiProviderRateLimits,
+  messages: PelenUiAiSettingsMessages,
+  locale?: string,
+): string[] {
   const chips: string[] = [];
   if (limits.remainingRequests !== undefined) {
-    if (limits.limitRequests !== undefined) {
-      chips.push(`${Math.round(limits.remainingRequests)}/${Math.round(limits.limitRequests)} req`);
-    } else {
-      chips.push(`${Math.round(limits.remainingRequests)} req left`);
-    }
+    chips.push(
+      messages.rateLimitRequests(
+        Math.round(limits.remainingRequests),
+        limits.limitRequests !== undefined ? Math.round(limits.limitRequests) : undefined,
+      ),
+    );
   }
   if (limits.remainingTokens !== undefined) {
-    if (limits.limitTokens !== undefined) {
-      chips.push(
-        `${formatTokenCount(limits.remainingTokens)}/${formatTokenCount(limits.limitTokens)} tok`,
-      );
-    } else {
-      chips.push(`${formatTokenCount(limits.remainingTokens)} tok left`);
-    }
+    chips.push(
+      messages.rateLimitTokens(
+        formatTokenCount(limits.remainingTokens, { locale }),
+        limits.limitTokens !== undefined
+          ? formatTokenCount(limits.limitTokens, { locale })
+          : undefined,
+      ),
+    );
   }
   if (limits.remainingCredits !== undefined) {
-    chips.push(formatCredits(limits.remainingCredits));
+    chips.push(formatCredits(limits.remainingCredits, messages, locale));
   }
   if (limits.balanceUsd !== undefined) {
-    chips.push(`Balance ${formatCostUsd(limits.balanceUsd)}`);
+    chips.push(messages.balance(formatCostUsd(limits.balanceUsd, { locale })));
   }
   return chips;
 }
@@ -130,6 +161,9 @@ function computeBudgetProgress(usage: AiProviderUsage): {
  * ```
  */
 export function ProviderStatusList(props: ProviderStatusListProps): JSX.Element {
+  const ui = usePelenUi();
+  const t = () => ui.messages().aiSettings;
+  const formatLocale = () => ui.formatLocale();
   const sortedProviders = createMemo(() => {
     const ladderOrder = new Map<string, number>();
     props.ladder.forEach((id, index) => {
@@ -155,14 +189,14 @@ export function ProviderStatusList(props: ProviderStatusListProps): JSX.Element 
             <Button
               variant="outline"
               size="sm"
-              aria-label="Refresh"
+              aria-label={t().refresh}
               disabled={props.refreshing}
               onClick={() => void onRefresh()()}
             >
               <Show when={props.refreshing} fallback={<IconRefresh size={14} />}>
-                <Spinner size={14} label="Refreshing" />
+                <Spinner size={14} label={t().refreshing} />
               </Show>
-              Refresh
+              {t().refresh}
             </Button>
           </div>
         )}
@@ -172,7 +206,7 @@ export function ProviderStatusList(props: ProviderStatusListProps): JSX.Element 
         <For each={sortedProviders()}>
           {(provider) => {
             const chips = (): string[] =>
-              provider.rateLimits ? buildRateLimitChips(provider.rateLimits) : [];
+              provider.rateLimits ? buildRateLimitChips(provider.rateLimits, t(), formatLocale()) : [];
             const hasDetails = (): boolean => provider.usage !== undefined || chips().length > 0;
 
             return (
@@ -190,21 +224,23 @@ export function ProviderStatusList(props: ProviderStatusListProps): JSX.Element 
                   </div>
                   <div class="flex flex-wrap items-center gap-2">
                     <Show when={provider.state === "ready"}>
-                      <Badge variant="success">ready</Badge>
+                      <Badge variant="success">{t().providerStateReady}</Badge>
                     </Show>
                     <Show when={provider.state === "cooldown"}>
-                      <Badge variant="warning">cooldown</Badge>
+                      <Badge variant="warning">{t().providerStateCooldown}</Badge>
                       <Show when={provider.cooldownUntil}>
                         {(until) => (
                           <span class="text-xs text-muted-foreground">
-                            {"until "}
-                            <time datetime={until()}>{formatCooldownTime(until())}</time>
+                            {`${t().cooldownUntil} `}
+                            <time datetime={until()}>
+                              {formatCooldownTime(until(), formatLocale())}
+                            </time>
                           </span>
                         )}
                       </Show>
                     </Show>
                     <Show when={provider.state === "unconfigured"}>
-                      <Badge variant="outline">unconfigured</Badge>
+                      <Badge variant="outline">{t().providerStateUnconfigured}</Badge>
                     </Show>
                   </div>
                 </div>
@@ -228,17 +264,17 @@ export function ProviderStatusList(props: ProviderStatusListProps): JSX.Element 
                                 )}
                               >
                                 {hasConfiguredCap(usage())
-                                  ? `${formatCostUsd(usage().estimatedCostUsd)} / ${formatCostUsd(usage().capUsd!)}`
-                                  : formatCostUsd(usage().estimatedCostUsd)}
+                                  ? `${formatCostUsd(usage().estimatedCostUsd, { locale: formatLocale() })} / ${formatCostUsd(usage().capUsd!, { locale: formatLocale() })}`
+                                  : formatCostUsd(usage().estimatedCostUsd, { locale: formatLocale() })}
                               </span>
                               <Show when={progress().exceeded}>
-                                <Badge variant="destructive">cap exceeded</Badge>
+                                <Badge variant="destructive">{t().capExceeded}</Badge>
                               </Show>
                             </div>
                             <Show when={progress().showBar}>
                               <div
                                 role="progressbar"
-                                aria-label={`${provider.label ?? provider.id} budget usage`}
+                                aria-label={t().budgetUsageAria(provider.label ?? provider.id)}
                                 aria-valuemin={0}
                                 aria-valuemax={100}
                                 aria-valuenow={progress().percent}

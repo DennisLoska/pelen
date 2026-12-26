@@ -1,5 +1,6 @@
 import { batch, createMemo, createSignal, createUniqueId, For, Show, type JSX } from "solid-js";
 import { resolveScorerConfig, type EvalScorerParameter } from "../../eval/index.js";
+import { usePelenUi } from "../i18n/index.js";
 import { Alert, AlertDescription } from "../primitives/alert.js";
 import { Badge } from "../primitives/badge.js";
 import { Button } from "../primitives/button.js";
@@ -222,7 +223,7 @@ function ParameterField(props: {
             size="sm"
             class="h-7 px-2 text-xs"
             disabled={props.disabled}
-            aria-label={`Reset ${props.parameter.label} to default`}
+            aria-label={usePelenUi().messages().eval.resetParameterToDefault(props.parameter.label)}
             onClick={reset}
           >
             Reset

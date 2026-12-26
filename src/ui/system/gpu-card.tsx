@@ -7,6 +7,7 @@ import {
   type SystemSnapshot,
 } from "../../system/index.js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconGpu } from "../icons.js";
 import { Badge } from "../primitives/badge.js";
 import { Skeleton } from "../primitives/skeleton.js";
@@ -53,6 +54,8 @@ function vramPercent(gpu: GpuTelemetry): number {
  * ```
  */
 export function GpuCard(props: GpuCardProps): JSX.Element {
+  const ui = usePelenUi();
+  const t = () => ui.messages().system;
   const [local] = splitProps(props, ["telemetry", "snapshot", "history", "title", "class"]);
   const snap = createMemo(() => local.snapshot ?? local.telemetry?.snapshot());
   const historyList = createMemo(() => local.history ?? local.telemetry?.history() ?? []);
@@ -75,7 +78,7 @@ export function GpuCard(props: GpuCardProps): JSX.Element {
 
   return (
     <HardwareCard
-      title={local.title ?? "GPU"}
+      title={local.title ?? t().gpu}
       icon={<IconGpu size={15} />}
       badge={snap() && snap()!.gpus.length > 0 ? `${snap()!.gpus.length}` : undefined}
       tone={overallTone()}
@@ -96,7 +99,7 @@ export function GpuCard(props: GpuCardProps): JSX.Element {
             when={s().gpus.length > 0}
             fallback={
               <p class="rounded-md border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground">
-                No GPU detected on this host.
+                {t().noGpuDetected}
               </p>
             }
           >
@@ -129,14 +132,14 @@ export function GpuCard(props: GpuCardProps): JSX.Element {
 
                       <div class="flex flex-col gap-1">
                         <div class="flex items-center justify-between text-xs">
-                          <span class="text-muted-foreground">VRAM</span>
+                          <span class="text-muted-foreground">{t().vram}</span>
                           <span class="font-mono tabular-nums text-foreground">
                             {formatGib(gpu().vramUsedBytes)} / {formatGib(gpu().vramTotalBytes)}
                           </span>
                         </div>
                         <div
                           role="progressbar"
-                          aria-label={`${gpu().name} VRAM usage`}
+                          aria-label={t().vramUsageAria(gpu().name)}
                           aria-valuemin={0}
                           aria-valuemax={100}
                           aria-valuenow={memPct()}
@@ -158,7 +161,7 @@ export function GpuCard(props: GpuCardProps): JSX.Element {
                       >
                         <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground font-mono tabular-nums">
                           <Show when={gpu().temperatureC !== undefined}>
-                            <span>Temp {formatTempC(gpu().temperatureC ?? 0)}</span>
+                            <span>{`${t().tempPrefix} ${formatTempC(gpu().temperatureC ?? 0)}`}</span>
                           </Show>
                           <Show when={gpu().powerWatts !== undefined}>
                             <span>
@@ -169,7 +172,7 @@ export function GpuCard(props: GpuCardProps): JSX.Element {
                             </span>
                           </Show>
                           <Show when={gpu().fanPercent !== undefined}>
-                            <span>Fan {formatPercent(gpu().fanPercent ?? 0, 0)}</span>
+                            <span>{`${t().fanPrefix} ${formatPercent(gpu().fanPercent ?? 0, 0)}`}</span>
                           </Show>
                         </div>
                       </Show>

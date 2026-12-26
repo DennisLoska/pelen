@@ -10,6 +10,7 @@ import {
 } from "solid-js";
 import { safeMediaUrl } from "../../chat/index.js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import {
   IconAlert,
   IconAudio,
@@ -69,6 +70,8 @@ export interface AudioPlayerProps {
  * ```
  */
 export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
+  const ui = usePelenUi();
+  const t = () => ui.messages().media;
   let audioEl: HTMLAudioElement | undefined;
   let dragging = false;
 
@@ -234,11 +237,11 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
     <div
       role="slider"
       tabIndex={0}
-      aria-label={props.title ? `Seek ${props.title}` : "Audio timeline"}
+      aria-label={props.title ? t().seekMedia(props.title) : t().audioTimeline}
       aria-valuemin={0}
       aria-valuemax={Math.round(effectiveDuration())}
       aria-valuenow={Math.round(currentTime())}
-      aria-valuetext={`${formatMediaTime(currentTime())} of ${formatMediaTime(effectiveDuration())}`}
+      aria-valuetext={t().timeOf(formatMediaTime(currentTime()), formatMediaTime(effectiveDuration()))}
       onKeyDown={handleSliderKeyDown}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
@@ -315,7 +318,7 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
           )}
         >
           <IconAlert size={15} class="shrink-0" />
-          <span>Audio unavailable: invalid or unsafe audio source URL.</span>
+          <span>{t().audioUnavailable}</span>
         </div>
       }
     >
@@ -359,7 +362,7 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
                   type="button"
                   variant="default"
                   size="xs"
-                  label={playing() ? "Pause audio" : "Play audio"}
+                  label={playing() ? t().pauseAudio : t().playAudio}
                   onClick={togglePlay}
                   class="shrink-0 rounded-full shadow-xs"
                 >
@@ -382,7 +385,7 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
 
                 <button
                   type="button"
-                  aria-label={`Playback rate ${playbackRate()}x`}
+                  aria-label={t().playbackRateAria(playbackRate())}
                   onClick={cycleRate}
                   class="inline-flex h-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border/80 bg-background/80 px-2 font-mono text-[11px] font-medium text-foreground tabular-nums transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
@@ -393,7 +396,7 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
                   type="button"
                   variant="ghost"
                   size="xs"
-                  label={muted() ? "Unmute audio" : "Mute audio"}
+                  label={muted() ? t().unmuteAudio : t().muteAudio}
                   onClick={toggleMute}
                   class="shrink-0 rounded-full"
                 >
@@ -407,7 +410,7 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
                     <a
                       href={validSrc()}
                       download={fileName()}
-                      aria-label={`Download ${props.title ?? fileName()}`}
+                      aria-label={t().download(props.title ?? fileName())}
                       class="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <IconDownload size={14} />
@@ -448,7 +451,7 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
                   type="button"
                   variant="default"
                   size="sm"
-                  label={playing() ? "Pause audio" : "Play audio"}
+                  label={playing() ? t().pauseAudio : t().playAudio}
                   onClick={togglePlay}
                   class="shrink-0 rounded-full shadow-xs"
                 >
@@ -465,7 +468,7 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
               <div class="flex items-center gap-1.5">
                 <button
                   type="button"
-                  aria-label={`Playback rate ${playbackRate()}x`}
+                  aria-label={t().playbackRateAria(playbackRate())}
                   onClick={cycleRate}
                   class="inline-flex h-7 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border/80 bg-muted/40 px-2.5 font-mono text-xs font-medium text-foreground tabular-nums transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
@@ -476,7 +479,7 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
                   type="button"
                   variant="ghost"
                   size="xs"
-                  label={muted() ? "Unmute audio" : "Mute audio"}
+                  label={muted() ? t().unmuteAudio : t().muteAudio}
                   onClick={toggleMute}
                   class="shrink-0 rounded-full"
                 >
@@ -490,7 +493,7 @@ export function AudioPlayer(props: AudioPlayerProps): JSX.Element {
                     <a
                       href={validSrc()}
                       download={fileName()}
-                      aria-label={`Download ${props.title ?? fileName()}`}
+                      aria-label={t().download(props.title ?? fileName())}
                       class="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <IconDownload size={14} />

@@ -1,5 +1,6 @@
 import { For, Show, type JSX } from "solid-js";
 import { cn } from "../cn.js";
+import type { PelenUiDataMessages } from "../i18n/index.js";
 import {
   IconAlert,
   IconCheck,
@@ -93,10 +94,31 @@ export const TONE_STYLES: Record<SequenceTone, ToneStyle> = {
   },
 };
 
+export function toneLabel(tone: SequenceTone, messages: PelenUiDataMessages): string {
+  switch (tone) {
+    case "pending":
+      return messages.sequencePending;
+    case "running":
+      return messages.sequenceRunning;
+    case "ok":
+      return messages.sequenceOk;
+    case "resumed":
+      return messages.sequenceResumed;
+    case "skipped":
+      return messages.sequenceSkipped;
+    case "warning":
+      return messages.sequenceWarning;
+    case "failed":
+      return messages.sequenceFailed;
+    case "interrupted":
+      return messages.sequenceInterrupted;
+  }
+}
+
 export function renderDefaultToneIcon(tone: SequenceTone): JSX.Element {
   switch (tone) {
     case "running":
-      return <Spinner size={12} aria-hidden="true" />;
+      return <Spinner size={12} aria-hidden="true" label="" />;
     case "ok":
       return <IconCheck size={12} />;
     case "resumed":

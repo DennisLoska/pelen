@@ -1,5 +1,6 @@
 import { createMemo, For, Show, type JSX } from "solid-js";
 import { cn } from "../cn.js";
+import { usePelenUi, type PelenUiDataMessages } from "../i18n/index.js";
 
 const MAX_LCS_CELLS = 200_000;
 
@@ -294,9 +295,9 @@ function diffMarkerClass(kind: DiffLineKind): string {
   return "text-muted-foreground/60";
 }
 
-function diffSrLabel(kind: DiffLineKind): string | undefined {
-  if (kind === "add") return "Added: ";
-  if (kind === "del") return "Removed: ";
+function diffSrLabel(kind: DiffLineKind, messages: PelenUiDataMessages): string | undefined {
+  if (kind === "add") return messages.diffAddedSr;
+  if (kind === "del") return messages.diffRemovedSr;
   return undefined;
 }
 
@@ -322,6 +323,7 @@ function diffSrLabel(kind: DiffLineKind): string | undefined {
  * ```
  */
 export function DiffView(props: DiffViewProps): JSX.Element {
+  const ui = usePelenUi();
   const mode = createMemo<DiffViewMode>(() => props.mode ?? "unified");
   const format = createMemo<DiffViewFormat>(() => props.format ?? "text");
 
@@ -378,7 +380,9 @@ export function DiffView(props: DiffViewProps): JSX.Element {
       <Show
         when={hasChanges()}
         fallback={
-          <div class="px-4 py-6 text-center text-xs text-muted-foreground">No differences</div>
+          <div class="px-4 py-6 text-center text-xs text-muted-foreground">
+            {ui.messages().data.noDifferences}
+          </div>
         }
       >
         <Show
@@ -404,7 +408,7 @@ export function DiffView(props: DiffViewProps): JSX.Element {
                       {diffMarker(line.kind)}
                     </span>
                     <span class="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
-                      <Show when={diffSrLabel(line.kind)}>
+                      <Show when={diffSrLabel(line.kind, ui.messages().data)}>
                         {(sr) => <span class="sr-only">{sr()}</span>}
                       </Show>
                       {line.text}
@@ -441,7 +445,7 @@ export function DiffView(props: DiffViewProps): JSX.Element {
                           {diffMarker(left().kind)}
                         </span>
                         <span class="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
-                          <Show when={diffSrLabel(left().kind)}>
+                          <Show when={diffSrLabel(left().kind, ui.messages().data)}>
                             {(sr) => <span class="sr-only">{sr()}</span>}
                           </Show>
                           {left().text}
@@ -472,7 +476,7 @@ export function DiffView(props: DiffViewProps): JSX.Element {
                           {diffMarker(right().kind)}
                         </span>
                         <span class="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
-                          <Show when={diffSrLabel(right().kind)}>
+                          <Show when={diffSrLabel(right().kind, ui.messages().data)}>
                             {(sr) => <span class="sr-only">{sr()}</span>}
                           </Show>
                           {right().text}

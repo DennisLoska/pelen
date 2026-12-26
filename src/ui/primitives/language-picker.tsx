@@ -13,6 +13,7 @@ import {
   type JSX,
 } from "solid-js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconCheck, IconChevronDown, IconSearch, IconX } from "../icons.js";
 import { ThemeSwitcherModeContext } from "../theme/theme-switcher-context.js";
 import { buttonVariants } from "./button.js";
@@ -507,6 +508,7 @@ interface LanguageListPanelProps {
 }
 
 function LanguageListPanel(props: LanguageListPanelProps): JSX.Element {
+  const ui = usePelenUi();
   const [query, setQuery] = createSignal("");
   const [activeIndex, setActiveIndex] = createSignal(-1);
   let inputRef: HTMLInputElement | undefined;
@@ -709,7 +711,7 @@ function LanguageListPanel(props: LanguageListPanelProps): JSX.Element {
             <Show when={query().length > 0}>
               <button
                 type="button"
-                aria-label="Clear search"
+                aria-label={ui.messages().primitives.languageClearSearch}
                 disabled={props.disabled()}
                 onClick={() => {
                   setQuery("");
@@ -723,7 +725,7 @@ function LanguageListPanel(props: LanguageListPanelProps): JSX.Element {
           </div>
           <Show when={query().trim().length > 0 && filtered().length > 0}>
             <div role="status" aria-live="polite" class="sr-only">
-              {`${filtered().length} ${filtered().length === 1 ? "language" : "languages"} available`}
+              {ui.messages().primitives.languageAvailableCount(filtered().length)}
             </div>
           </Show>
         </div>
@@ -881,6 +883,7 @@ function LanguageListPanel(props: LanguageListPanelProps): JSX.Element {
  * ```
  */
 export function LanguagePicker(props: LanguagePickerProps): JSX.Element {
+  const ui = usePelenUi();
   const uid = createUniqueId();
   const inheritedMode = useContext(ThemeSwitcherModeContext);
   const [internalValue, setInternalValue] = createSignal<string | undefined>(undefined);
@@ -903,11 +906,12 @@ export function LanguagePicker(props: LanguagePickerProps): JSX.Element {
   const isControlled = (): boolean => props.value !== undefined;
   const mode = (): LanguagePickerMode => props.mode ?? inheritedMode ?? "auto";
   const variant = (): LanguagePickerVariant => props.variant ?? "default";
-  const ariaLabel = (): string => props.ariaLabel ?? "Language";
-  const placeholder = (): string => props.placeholder ?? "Select language";
-  const title = (): string => props.title ?? "Language";
-  const searchPlaceholder = (): string => props.searchPlaceholder ?? "Search languages…";
-  const emptyMessage = (): string => props.emptyMessage ?? "No languages found";
+  const ariaLabel = (): string => props.ariaLabel ?? ui.messages().primitives.languageAriaLabel;
+  const placeholder = (): string => props.placeholder ?? ui.messages().primitives.languagePlaceholder;
+  const title = (): string => props.title ?? ui.messages().primitives.languageTitle;
+  const searchPlaceholder = (): string =>
+    props.searchPlaceholder ?? ui.messages().primitives.languageSearchPlaceholder;
+  const emptyMessage = (): string => props.emptyMessage ?? ui.messages().primitives.languageEmpty;
   const showDirectionBadge = (): boolean => props.showDirectionBadge ?? true;
   const isDisabled = (): boolean => Boolean(props.disabled);
   const isSearchable = (): boolean =>

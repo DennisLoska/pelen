@@ -22,6 +22,7 @@ import type {
   AiSettingsSnapshot,
 } from "../../chat/index.js";
 import { cn } from "../cn.js";
+import { usePelenUi, type PelenUiAiSettingsMessages } from "../i18n/index.js";
 import { IconArrowDown, IconArrowUp, IconGrip, IconRefresh, IconX } from "../icons.js";
 import { Badge } from "../primitives/badge.js";
 import { Button } from "../primitives/button.js";
@@ -34,7 +35,7 @@ import {
   isModelsControllerUnsupported,
   type AiModelsController,
 } from "./create-models-controller.js";
-import { issueMessages, sourceLabels } from "./discovery-labels.js";
+import { discoveryIssueMessage, discoverySourceLabel } from "./discovery-labels.js";
 import { MAX_LADDER_ROUTES, routeKey } from "./merge-models.js";
 import { isAiProviderModels, isAiSettingsSnapshot } from "./validate-snapshot.js";
 
@@ -64,13 +65,32 @@ export interface FallbackLadderEditorProps {
 
 const statusVariants = { ready: "success", cooldown: "warning", unconfigured: "outline" } as const;
 
-const writeMessages = {
-  conflict: "The saved ladder changed. Review the latest revision before saving again.",
-  invalid: "The ladder could not be saved. Check that each provider and model is eligible.",
-  unavailable: "Could not update the fallback ladder. Try again.",
-};
+type WriteFailure = "conflict" | "invalid" | "unavailable";
 
-type WriteFailure = keyof typeof writeMessages;
+function writeMessageFor(kind: WriteFailure, messages: PelenUiAiSettingsMessages): string {
+  switch (kind) {
+    case "conflict":
+      return messages.ladderWriteConflict;
+    case "invalid":
+      return messages.ladderWriteInvalid;
+    case "unavailable":
+      return messages.ladderWriteUnavailable;
+  }
+}
+
+function providerStateLabel(
+  state: keyof typeof statusVariants,
+  messages: PelenUiAiSettingsMessages,
+): string {
+  switch (state) {
+    case "ready":
+      return messages.providerStateReady;
+    case "cooldown":
+      return messages.providerStateCooldown;
+    case "unconfigured":
+      return messages.providerStateUnconfigured;
+  }
+}
 
 type Discovery = {
   result?: AiProviderModels;
@@ -145,6 +165,8 @@ function writeFailure(cause: unknown): WriteFailure {
  * ```
  */
 export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Element {
+  const ui = usePelenUi();
+  const t = () => ui.messages().aiSettings;
   let nextStepId = 0;
   const makeStepId = () => `step-${++nextStepId}`;
   const toSteps = (
@@ -482,7 +504,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
           routes.splice(clampedTarget, 0, moved);
           const label = labelForStep(moved);
           edit(routes);
-          setAnnouncement(`Moved ${label} to position ${clampedTarget + 1} of ${routes.length}`);
+          setAnnouncement(t().movedStepAnnouncement(label, clampedTarget + 1, routes.length));
         }
       }
       setDrag(undefined);
@@ -684,25 +706,25 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
   return (
     <Card class={props.class}>
       <CardHeader>
-        <CardTitle>Fallback ladder</CardTitle>
+        <CardTitle>{t().fallbackLadderTitle}</CardTitle>
       </CardHeader>
       <CardContent class="grid gap-4">
         <Show when={props.activeOverride}>
           {(pin) => (
             <p class="rounded-md border border-border bg-muted/50 px-3 py-2 text-sm text-foreground">
-              Chat is pinned to {pin().model}. Clear the model override to use this ladder.
+              {t().pinnedNotice(pin().model)}
             </p>
           )}
         </Show>
         <Show when={props.state.invalid}>
           <p class="rounded-md border border-warning/50 px-3 py-2 text-sm text-foreground">
-            The saved ladder is no longer valid under the deployment policy.
-            {props.client ? " Save an updated ladder or reset to deployment defaults." : " Routing uses deployment defaults."}
+            {t().invalidLadderBase}
+            {props.client ? ` ${t().invalidLadderEditable}` : ` ${t().invalidLadderReadOnly}`}
           </p>
         </Show>
         <ol
           role="list"
-          aria-label="Fallback routes"
+          aria-label={t().fallbackRoutesList}
           class={cn("grid gap-2", isDraggingAny() && "select-none")}
         >
           <For each={stepIds()}>
@@ -741,10 +763,10 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
               const statusNote = () => {
                 if (!status()) return undefined;
                 if (isUnsavedRoute()) {
-                  return "Provider status is advisory for this unsaved route.";
+                  return t().statusAdvisoryUnsaved;
                 }
                 if (props.state.invalid && !deploymentModels().has(model())) {
-                  return "Provider status reflects the deployment route.";
+                  return t().statusReflectsDeployment;
                 }
                 return undefined;
               };
@@ -766,6 +788,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                   ),
               );
               const options = createMemo<SelectOption[]>(() => {
+                const messages = t();
                 const usedByOthers = siblingModels();
                 const items = models()
                   .filter(
@@ -776,7 +799,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                   .map((option) => ({
                     value: option.model,
                     label: option.label ?? option.model,
-                    icon: <Badge variant="outline">{sourceLabels[option.source]}</Badge>,
+                    icon: <Badge variant="outline">{discoverySourceLabel(option.source, messages)}</Badge>,
                   }));
                 if (!props.state.invalid) {
                   for (const saved of savedModels()) {
@@ -784,7 +807,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                       items.push({
                         value: saved,
                         label: saved,
-                        icon: <Badge variant="outline">{sourceLabels.saved}</Badge>,
+                        icon: <Badge variant="outline">{discoverySourceLabel("saved", messages)}</Badge>,
                       });
                     }
                   }
@@ -815,7 +838,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                 if (!route) return;
                 routes.splice(end, 0, route);
                 edit(routes);
-                setAnnouncement(`Moved ${label} to position ${end + 1} of ${routes.length}`);
+                setAnnouncement(t().movedStepAnnouncement(label, end + 1, routes.length));
                 const focus = end === 0 || (offset === 1 && end < routes.length - 1) ? down : up;
                 focus?.focus();
               };
@@ -825,7 +848,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                 if (draft().length <= 1) return;
                 const label = stepLabel();
                 edit(draft().filter((item) => item.id !== stepId));
-                setAnnouncement(`Removed ${label}`);
+                setAnnouncement(t().removedStepAnnouncement(label));
                 addToggle?.focus();
               };
 
@@ -862,7 +885,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                         <span
                           data-drag-handle="true"
                           aria-hidden="true"
-                          title={canDrag() ? "Drag to reorder" : undefined}
+                          title={canDrag() ? t().dragToReorder : undefined}
                           class={cn(
                             "inline-flex shrink-0 touch-none items-center justify-center rounded p-0.5 text-muted-foreground transition-colors max-md:-ml-1 max-md:min-h-11 max-md:min-w-8",
                             canDrag()
@@ -875,12 +898,16 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                       </Show>
                       <div class="flex min-w-0 flex-wrap items-center gap-1.5">
                         <span class="truncate text-sm font-medium text-foreground">{providerName(provider())}</span>
-                        <Show when={index() === 0}><Badge variant="secondary">Default</Badge></Show>
-                        <Show when={status()} fallback={<Badge variant="outline">Status unavailable</Badge>}>
+                        <Show when={index() === 0}><Badge variant="secondary">{t().defaultStepBadge}</Badge></Show>
+                        <Show when={status()} fallback={<Badge variant="outline">{t().statusUnavailable}</Badge>}>
                           {(value) => (
                             <Show
                               when={statusNote()}
-                              fallback={<Badge variant={statusVariants[value()]}>{value()}</Badge>}
+                              fallback={
+                                <Badge variant={statusVariants[value()]}>
+                                  {providerStateLabel(value(), t())}
+                                </Badge>
+                              }
                             >
                               {(note) => (
                                 <Tooltip>
@@ -893,7 +920,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                                       variant={statusVariants[value()]}
                                       class="border-dashed"
                                     >
-                                      {value()}
+                                      {providerStateLabel(value(), t())}
                                     </Badge>
                                   </TooltipTrigger>
                                   <TooltipContent>{note()}</TooltipContent>
@@ -916,7 +943,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                       <div data-no-drag="" class="flex w-full min-w-0 items-center gap-1.5 @xl:w-auto">
                         <div class="min-w-0 flex-1" onFocusIn={() => void loadModels(provider())}>
                           <Select
-                            ariaLabel={`Model for ${stepLabel()}`}
+                            ariaLabel={t().modelForStep(stepLabel())}
                             size="sm"
                             options={options()}
                             value={model()}
@@ -935,7 +962,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                         <Show when={selectedSource()}>
                           {(source) => (
                             <Badge variant="outline" class="shrink-0">
-                              {sourceLabels[source()]}
+                              {discoverySourceLabel(source(), t())}
                             </Badge>
                           )}
                         </Show>
@@ -945,8 +972,8 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                         <IconButton
                           variant="ghost"
                           size="sm"
-                          label={`Refresh models for ${stepLabel()}`}
-                          title="Refresh models"
+                          label={t().refreshModelsForStep(stepLabel())}
+                          title={t().refreshModels}
                           loading={info().refreshing}
                           disabled={saving()}
                           onClick={() => void loadModels(provider(), true)}
@@ -959,8 +986,8 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                           ref={(el) => { up = el; }}
                           variant="ghost"
                           size="sm"
-                          label={`Move ${stepLabel()} up`}
-                          title="Move up"
+                          label={t().moveStepUp(stepLabel())}
+                          title={t().moveUp}
                           disabled={saving() || index() === 0}
                           onClick={() => move(-1)}
                         >
@@ -970,8 +997,8 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                           ref={(el) => { down = el; }}
                           variant="ghost"
                           size="sm"
-                          label={`Move ${stepLabel()} down`}
-                          title="Move down"
+                          label={t().moveStepDown(stepLabel())}
+                          title={t().moveDown}
                           disabled={saving() || index() === draft().length - 1}
                           onClick={() => move(1)}
                         >
@@ -980,8 +1007,8 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                         <IconButton
                           variant="ghost"
                           size="sm"
-                          label={`Remove ${stepLabel()}`}
-                          title="Remove"
+                          label={t().removeStep(stepLabel())}
+                          title={t().remove}
                           class="hover:text-destructive"
                           disabled={saving() || draft().length <= 1}
                           onClick={remove}
@@ -995,13 +1022,19 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                   <Show when={props.client}>
                     <div role="status" class="grid gap-1 pl-6 empty:hidden">
                       <Show when={info().loading}>
-                        <span class="text-xs text-muted-foreground">Loading models…</span>
+                        <span class="text-xs text-muted-foreground">{t().loadingModels}</span>
                       </Show>
                       <Show when={info().failed}>
-                        <span class="text-xs text-muted-foreground">{issueMessages.unavailable}</span>
+                        <span class="text-xs text-muted-foreground">
+                          {discoveryIssueMessage("unavailable", t())}
+                        </span>
                       </Show>
                       <For each={info().result?.issues}>
-                        {(issue) => <span class="text-xs text-muted-foreground">{issueMessages[issue]}</span>}
+                        {(issue) => (
+                          <span class="text-xs text-muted-foreground">
+                            {discoveryIssueMessage(issue, t())}
+                          </span>
+                        )}
                       </For>
                     </div>
                   </Show>
@@ -1011,9 +1044,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
           </For>
         </ol>
         <Show when={hasRepeatedProvider()}>
-          <p class="text-xs text-muted-foreground">
-            Steps on the same provider may share a cooldown, depending on the deployment.
-          </p>
+          <p class="text-xs text-muted-foreground">{t().sharedCooldownNote}</p>
         </Show>
         <div class="sr-only" aria-live="polite">{announcement()}</div>
         <Show when={props.client}>
@@ -1028,11 +1059,11 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
               disabled={saving() || atLimit() || deploymentProviders().length === 0}
               onClick={() => setAdding((open) => !open)}
             >
-              Add fallback step
+              {t().addFallbackStep}
             </Button>
             <Show when={showLimitNote()}>
               <span id={limitNoteId} class="text-xs text-muted-foreground">
-                The ladder is at its limit of {stepLimit()} steps.
+                {t().ladderAtLimit(stepLimit())}
               </span>
             </Show>
           </div>
@@ -1053,7 +1084,12 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                 const next = [...draft(), { id: makeStepId(), provider: route.provider, model: route.model }];
                 edit(next);
                 setAnnouncement(
-                  `Added ${providerName(route.provider)} ${route.model} at position ${next.length} of ${next.length}`,
+                  t().addedStepAnnouncement(
+                    providerName(route.provider),
+                    route.model,
+                    next.length,
+                    next.length,
+                  ),
                 );
                 setAdding(false);
                 addToggle?.focus();
@@ -1066,7 +1102,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
           </Show>
           <Show when={removed().length > 0}>
             <div class="flex flex-wrap items-center gap-2">
-              <span class="text-sm text-muted-foreground">Add back to ladder</span>
+              <span class="text-sm text-muted-foreground">{t().addBackToLadder}</span>
               <For each={removed()}>
                 {(route) => {
                   const noteId = createUniqueId();
@@ -1087,12 +1123,12 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                           if (!canAddForProvider(route.provider)) return;
                           const next = addBackRoute(route);
                           if (next) edit([...draft(), { id: makeStepId(), provider: next.provider, model: next.model }]);
-                        }}>Add {providerName(route.provider)}</Button>
+                        }}>{t().addProvider(providerName(route.provider))}</Button>
                       <Show when={blocked()}>
                         <span id={noteId} class="text-xs text-muted-foreground">
                           {discoveryFor(route.provider).loading
-                            ? "Loading models…"
-                            : `${providerName(route.provider)} has no enabled models. Enable one in Models first.`}
+                            ? t().loadingModels
+                            : t().noEnabledModelsForProvider(providerName(route.provider))}
                         </span>
                       </Show>
                     </>
@@ -1105,14 +1141,14 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
             {(kind) => (
               <div ref={(el) => { alert = el; }} role="alert" tabIndex={-1}
                 class="rounded-md border border-destructive/50 px-3 py-2 text-sm text-destructive focus-visible:outline-2 focus-visible:outline-ring">
-                {writeMessages[kind()]}
+                {writeMessageFor(kind(), t())}
               </div>
             )}
           </Show>
           <Show when={failure() === "conflict" || failure() === "invalid" || (dirty() && canRebase())}>
             <Button class="justify-self-start" variant="outline" size="sm"
               disabled={saving() || (!canRebase() && !props.onReload)} onClick={() => void review()}>
-              {canRebase() ? "Use latest revision" : "Reload and review latest"}
+              {canRebase() ? t().useLatestRevision : t().reloadAndReview}
             </Button>
           </Show>
           <div class="flex flex-wrap items-center gap-2 border-t border-border pt-3">
@@ -1125,10 +1161,10 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                 void save(plainRoutes(draft()));
               }}
             >
-              Save ladder
+              {t().saveLadder}
             </Button>
-            <Button size="sm" variant="outline" disabled={(!dirty() && !hasSettlingReorder()) || saving()} onClick={() => resetDraft(props.state)}>Discard changes</Button>
-            <Button size="sm" variant="ghost" disabled={saving()} onClick={() => { cancelDrag(); void save(null); }}>Reset to defaults</Button>
+            <Button size="sm" variant="outline" disabled={(!dirty() && !hasSettlingReorder()) || saving()} onClick={() => resetDraft(props.state)}>{t().discardChanges}</Button>
+            <Button size="sm" variant="ghost" disabled={saving()} onClick={() => { cancelDrag(); void save(null); }}>{t().resetLadderToDefaults}</Button>
           </div>
         </Show>
       </CardContent>

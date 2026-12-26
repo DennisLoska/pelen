@@ -7,6 +7,7 @@ import {
   type SystemSnapshot,
 } from "../../system/index.js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconHardDrive } from "../icons.js";
 import { Badge } from "../primitives/badge.js";
 import { Skeleton } from "../primitives/skeleton.js";
@@ -49,6 +50,8 @@ function diskUsedPercent(disk: DiskTelemetry): number {
  * ```
  */
 export function DiskCard(props: DiskCardProps): JSX.Element {
+  const ui = usePelenUi();
+  const t = () => ui.messages().system;
   const [local] = splitProps(props, ["telemetry", "snapshot", "title", "class"]);
   const snap = createMemo(() => local.snapshot ?? local.telemetry?.snapshot());
 
@@ -59,7 +62,7 @@ export function DiskCard(props: DiskCardProps): JSX.Element {
 
   return (
     <HardwareCard
-      title={local.title ?? "Storage"}
+      title={local.title ?? t().storageTitle}
       icon={<IconHardDrive size={15} />}
       badge={snap() && snap()!.disks.length > 0 ? `${snap()!.disks.length}` : undefined}
       tone={overallTone()}
@@ -80,7 +83,7 @@ export function DiskCard(props: DiskCardProps): JSX.Element {
             when={s().disks.length > 0}
             fallback={
               <p class="rounded-md border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground">
-                No storage mounts reported.
+                {t().noStorageMounts}
               </p>
             }
           >
@@ -110,7 +113,7 @@ export function DiskCard(props: DiskCardProps): JSX.Element {
 
                       <div
                         role="progressbar"
-                        aria-label={`${disk().mount} disk usage`}
+                        aria-label={t().diskUsageAria(disk().mount)}
                         aria-valuemin={0}
                         aria-valuemax={100}
                         aria-valuenow={pct()}
@@ -135,12 +138,12 @@ export function DiskCard(props: DiskCardProps): JSX.Element {
                         <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
                           <Show when={disk().readBytesPerSec !== undefined}>
                             <Badge variant="outline" class="font-mono text-[11px] tabular-nums">
-                              R {formatBytesPerSec(disk().readBytesPerSec ?? 0)}
+                              {`${t().readPrefix} ${formatBytesPerSec(disk().readBytesPerSec ?? 0)}`}
                             </Badge>
                           </Show>
                           <Show when={disk().writeBytesPerSec !== undefined}>
                             <Badge variant="outline" class="font-mono text-[11px] tabular-nums">
-                              W {formatBytesPerSec(disk().writeBytesPerSec ?? 0)}
+                              {`${t().writePrefix} ${formatBytesPerSec(disk().writeBytesPerSec ?? 0)}`}
                             </Badge>
                           </Show>
                           <Show when={disk().iops !== undefined}>

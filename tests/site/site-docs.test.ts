@@ -51,6 +51,7 @@ const slugs = [
   "metric-card", "progress-bar", "bar-chart", "video-player", "diff-view", "compare-bar",
   "eval-lab",
   "pelen-api-provider",
+  "pelen-ui-provider",
 ];
 
 describe("site docs", () => {

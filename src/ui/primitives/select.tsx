@@ -10,6 +10,7 @@ import {
   type JSX,
 } from "solid-js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconCheck, IconChevronDown } from "../icons.js";
 import { isNativelyDisabled, touchTargetClass } from "./touch-target.js";
 
@@ -104,8 +105,6 @@ const TRIGGER_SIZES = {
 const TRIGGER_PILL =
   "rounded-full border-border bg-muted px-3 py-0 text-xs font-medium shadow-none hover:bg-accent hover:text-accent-foreground";
 
-const defaultFormatUnknownValue = (value: string): string => `${value} (unavailable)`;
-
 function isolateFormEvents(container: HTMLDivElement): void {
   const stop = (event: Event): void => {
     event.stopPropagation();
@@ -144,8 +143,9 @@ function isolateFormEvents(container: HTMLDivElement): void {
  * ```
  */
 export function Select(props: SelectProps): JSX.Element {
+  const ui = usePelenUi();
   const [triggerElement, setTriggerElement] = createSignal<HTMLButtonElement>();
-  let hiddenSelectElement: HTMLSelectElement | undefined;
+  const [hiddenSelectElement, setHiddenSelectElement] = createSignal<HTMLSelectElement>();
   let initialized = false;
   let rebuildToken = 0;
   let rebuilding = false;
@@ -181,6 +181,28 @@ export function Select(props: SelectProps): JSX.Element {
     ),
   );
 
+  // Kobalte's HiddenSelect renders <For each={[...collection.getKeys()]}> and captures
+  // `collection.getItem(key)` once per key, so changing an option's label while keeping its
+  // value leaves the hidden native <option> text stale (for example on live locale switches).
+  createEffect(() => {
+    const selectEl = hiddenSelectElement();
+    const currentOptions = options();
+    if (!selectEl) return;
+    const labelsByValue = new Map<string, string>();
+    for (const option of currentOptions) {
+      labelsByValue.set(option.value, option.label);
+    }
+    createEffect(() => {
+      for (const optionEl of selectEl.options) {
+        if (!optionEl.hasAttribute("value")) continue;
+        const nextLabel = labelsByValue.get(optionEl.value);
+        if (nextLabel !== undefined && optionEl.textContent !== nextLabel) {
+          optionEl.textContent = nextLabel;
+        }
+      }
+    });
+  });
+
   createEffect(
     on(triggerElement, (element) => {
       const form = element?.form;
@@ -204,9 +226,10 @@ export function Select(props: SelectProps): JSX.Element {
         resettingForm = false;
         // Native form.reset() resets <select> options to their `selected` HTML attribute right
         // after reset listeners run; sync defaultSelected so FormData matches the reset value.
-        if (!hiddenSelectElement) return;
+        const selectEl = hiddenSelectElement();
+        if (!selectEl) return;
         const selected = currentValue();
-        for (const option of hiddenSelectElement.options) {
+        for (const option of selectEl.options) {
           option.defaultSelected =
             selected !== undefined && option.hasAttribute("value") && option.value === selected;
         }
@@ -274,7 +297,8 @@ export function Select(props: SelectProps): JSX.Element {
     const value = currentValue();
     const isLoading = options().length === 0 && Boolean(props.placeholder);
     if (!value || isLoading) return props.placeholder;
-    return (props.formatUnknownValue ?? defaultFormatUnknownValue)(value);
+    const formatter = props.formatUnknownValue ?? ui.messages().primitives.selectUnavailableValue;
+    return formatter(value);
   };
 
   return (
@@ -340,7 +364,7 @@ export function Select(props: SelectProps): JSX.Element {
       <div class="contents" ref={isolateFormEvents}>
         <KobalteSelect.HiddenSelect
           ref={(element: HTMLSelectElement) => {
-            hiddenSelectElement = element;
+            setHiddenSelectElement(element);
           }}
         />
       </div>
@@ -384,10 +408,10 @@ export function Select(props: SelectProps): JSX.Element {
           data-kb-top-layer=""
           aria-label={
             props.label
-              ? `${props.label} options`
+              ? ui.messages().primitives.selectOptionsFor(props.label)
               : accessibleName()
-                ? `${accessibleName()} options`
-                : "Select options"
+                ? ui.messages().primitives.selectOptionsFor(accessibleName()!)
+                : ui.messages().primitives.selectOptions
           }
         >
           <KobalteSelect.Content class="z-50 min-w-[8rem] max-w-[calc(100vw-1rem)] overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md [transform-origin:var(--kb-popper-content-transform-origin)] data-[expanded]:animate-[pelen-pop-in_150ms_var(--ease-out-expo)] data-[closed]:animate-[pelen-pop-out_120ms_ease-in_forwards]">

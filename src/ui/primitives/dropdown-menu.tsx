@@ -4,6 +4,7 @@ import {
 } from "@kobalte/core/dropdown-menu";
 import { Show, splitProps, type JSX } from "solid-js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconCheck, IconMinus } from "../icons.js";
 
 /** Props for {@link DropdownMenu}. */
@@ -149,10 +150,11 @@ export interface DropdownMenuContentProps {
  * ```
  */
 export function DropdownMenuContent(props: DropdownMenuContentProps): JSX.Element {
+  const ui = usePelenUi();
   const [local, rest] = splitProps(props, ["class"]);
   return (
     <KobalteDropdownMenu.Portal>
-      <div role="region" aria-label="Menu">
+      <div role="region" aria-label={ui.messages().primitives.menu}>
         <KobalteDropdownMenu.Content
           class={cn(
             "z-50 min-w-40 overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md outline-none [transform-origin:var(--kb-popper-content-transform-origin)] data-[expanded]:animate-[pelen-pop-in_150ms_var(--ease-out-expo)] data-[closed]:animate-[pelen-pop-out_120ms_ease-in_forwards]",

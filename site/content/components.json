@@ -754,5 +754,14 @@
     "description": "Provides the Pelen API Context so chat, AI settings and telemetry controllers share one apiBase.",
     "usage": "import { PelenApiProvider, pelenEndpoints, usePelenApi } from \"@pelen/kit/ui\";\n\nfunction ChatEndpoint() {\n  const endpoints = pelenEndpoints(usePelenApi()?.apiBase);\n  return <code>{endpoints.chat}</code>;\n}\n\nexport function App() {\n  return (\n    <PelenApiProvider apiBase=\"/api\">\n      <ChatEndpoint />\n    </PelenApiProvider>\n  );\n}",
     "propsInterface": "PelenApiProviderProps"
+  },
+  {
+    "slug": "pelen-ui-provider",
+    "name": "PelenUiProvider",
+    "export": "PelenUiProvider",
+    "category": "api",
+    "description": "Provides reactive UI localization (built-in English and German dictionaries plus typed partial overrides) for all @pelen/kit/ui components.",
+    "usage": "import { createSignal } from \"solid-js\";\nimport { PelenUiProvider, Spinner, ThemeSwitcher } from \"@pelen/kit/ui\";\n\nexport function LocalizedApp() {\n  const [locale, setLocale] = createSignal<\"en\" | \"de\">(\"de\");\n  return (\n    <PelenUiProvider locale={locale()}>\n      <button type=\"button\" onClick={() => setLocale((l) => (l === \"en\" ? \"de\" : \"en\"))}>\n        Toggle locale\n      </button>\n      <ThemeSwitcher />\n      <Spinner />\n    </PelenUiProvider>\n  );\n}",
+    "propsInterface": "PelenUiProviderProps"
   }
 ]

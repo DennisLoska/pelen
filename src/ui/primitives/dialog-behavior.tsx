@@ -1,6 +1,7 @@
 import { useDialogContext, type DialogContentOptions } from "@kobalte/core/dialog";
 import { children, createComputed, createContext, onCleanup, splitProps, type Accessor, type JSX } from "solid-js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { isNativelyDisabled } from "./touch-target.js";
 
 /**
@@ -169,6 +170,7 @@ function hasAccessibleContent(nodes: readonly unknown[]): boolean {
 export function DialogCloseButtonBase(
   props: JSX.ButtonHTMLAttributes<HTMLButtonElement>,
 ): JSX.Element {
+  const ui = usePelenUi();
   const context = useDialogContext();
   const [local, rest] = splitProps(props, ["aria-label", "children", "class", "onClick", "type"]);
   const resolved = children(() => local.children);
@@ -176,7 +178,9 @@ export function DialogCloseButtonBase(
     typeof rest["aria-labelledby"] === "string" && rest["aria-labelledby"].trim().length > 0;
   const fallbackAriaLabel = () =>
     local["aria-label"] ??
-    (hasLabelledBy() || hasAccessibleContent(resolved.toArray()) ? undefined : "Close");
+    (hasLabelledBy() || hasAccessibleContent(resolved.toArray())
+      ? undefined
+      : ui.messages().primitives.close);
   const handleClick: JSX.EventHandler<HTMLButtonElement, MouseEvent> = (event) => {
     const handler = local.onClick;
     if (typeof handler === "function") {

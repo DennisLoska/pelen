@@ -17,12 +17,13 @@ import type {
   AiSettingsSnapshot,
 } from "../../chat/index.js";
 import { cn } from "../cn.js";
+import { usePelenUi, type PelenUiAiSettingsMessages } from "../i18n/index.js";
 import { IconCheck, IconSearch } from "../icons.js";
 import { Badge } from "../primitives/badge.js";
 import { Button } from "../primitives/button.js";
 import { Input } from "../primitives/input.js";
 import { Label } from "../primitives/label.js";
-import { sourceLabels } from "./discovery-labels.js";
+import { discoverySourceLabel } from "./discovery-labels.js";
 import { routeKey } from "./merge-models.js";
 
 /** Props for {@link ModelPicker}. */
@@ -47,11 +48,19 @@ export interface ModelPickerProps {
   class?: string;
 }
 
-const CAPABILITY_LABELS: Record<AiCapabilityTag, string> = {
-  vision: "Vision",
-  tools: "Tools",
-  json: "JSON",
-};
+function capabilityLabel(
+  cap: AiCapabilityTag,
+  messages: PelenUiAiSettingsMessages,
+): string {
+  switch (cap) {
+    case "vision":
+      return messages.capabilityVision;
+    case "tools":
+      return messages.capabilityTools;
+    case "json":
+      return messages.capabilityJson;
+  }
+}
 
 interface ActivePickRef {
   id: string;
@@ -124,6 +133,8 @@ function findPickIndexByRef(
  * ```
  */
 export function ModelPicker(props: ModelPickerProps): JSX.Element {
+  const ui = usePelenUi();
+  const t = () => ui.messages().aiSettings;
   const [selected, setSelected] = createSignal<AiModelOverride | null>(
     props.current ? { provider: props.current.provider, model: props.current.model } : null,
   );
@@ -265,10 +276,10 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
             quickPicksGroupRef = el;
           }}
           role="radiogroup"
-          aria-label="Quick picks"
+          aria-label={t().quickPicks}
           class="flex flex-col gap-2"
         >
-          <span class="text-sm font-medium text-foreground">Quick picks</span>
+          <span class="text-sm font-medium text-foreground">{t().quickPicks}</span>
           <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-3">
             <For each={props.quickPicks}>
               {(pick, index) => {
@@ -305,7 +316,7 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
                     <Show when={pick.capabilities && pick.capabilities.length > 0}>
                       <div class="flex flex-wrap gap-1 pt-0.5">
                         <For each={pick.capabilities}>
-                          {(cap) => <Badge variant="secondary">{CAPABILITY_LABELS[cap]}</Badge>}
+                          {(cap) => <Badge variant="secondary">{capabilityLabel(cap, t())}</Badge>}
                         </For>
                       </div>
                     </Show>
@@ -318,7 +329,7 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
       </Show>
 
       <div class="flex flex-col gap-2">
-        <Label for={searchId}>Search models</Label>
+        <Label for={searchId}>{t().searchModels}</Label>
         <div class="relative">
           <IconSearch
             size={15}
@@ -328,7 +339,7 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
             id={searchId}
             type="text"
             class="pl-9"
-            placeholder="Filter by provider, model, or label…"
+            placeholder={t().searchModelsPlaceholder}
             value={query()}
             onInput={(event) => setQuery(event.currentTarget.value)}
           />
@@ -338,7 +349,7 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
           when={filteredKeys().length > 0}
           fallback={
             <p class="rounded-md border border-dashed border-border py-6 text-center text-sm text-muted-foreground">
-              No models match
+              {t().noModelsMatch}
             </p>
           }
         >
@@ -374,10 +385,14 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
                           </div>
                           <div class="flex items-center gap-1.5">
                             <Show when={item().source}>
-                              {(source) => <Badge variant="outline">{sourceLabels[source()]}</Badge>}
+                              {(source) => (
+                                <Badge variant="outline">
+                                  {discoverySourceLabel(source(), t())}
+                                </Badge>
+                              )}
                             </Show>
                             <For each={item().capabilities}>
-                              {(cap) => <Badge variant="secondary">{CAPABILITY_LABELS[cap]}</Badge>}
+                              {(cap) => <Badge variant="secondary">{capabilityLabel(cap, t())}</Badge>}
                             </For>
                             <Show when={isSelected()}>
                               <IconCheck size={14} class="text-primary" />
@@ -393,16 +408,16 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
           </ul>
         </Show>
         <Show when={props.discovering}>
-          <p class="text-xs text-muted-foreground">Checking providers for new models…</p>
+          <p class="text-xs text-muted-foreground">{t().checkingNewModels}</p>
         </Show>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
         <Button disabled={!canSave()} loading={props.saving} onClick={handleSave}>
-          Save Override
+          {t().saveOverride}
         </Button>
         <Button variant="outline" disabled={!canReset()} onClick={handleReset}>
-          Reset to Defaults
+          {t().resetToDefaults}
         </Button>
       </div>
     </div>

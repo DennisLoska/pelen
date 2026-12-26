@@ -4,6 +4,7 @@ import {
 import { messageText, type TextPart, type ToolPart, type UiMessage } from "../../chat/index.js";
 import { CostBadge } from "../ai/cost-badge.js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconAlert, IconCheck, IconCopy, IconRefresh } from "../icons.js";
 import { AudioPlayer } from "../media/audio-player.js";
 import { ImageViewer, type ImageViewerItem } from "../media/image-viewer.js";
@@ -103,6 +104,8 @@ function UserMessage(props: ChatMessageProps): JSX.Element {
 }
 
 function AssistantMessage(props: ChatMessageProps): JSX.Element {
+  const ui = usePelenUi();
+  const t = () => ui.messages().chat;
   const options = useChatRendererOptions(props);
   const context: ChatRenderContext = {
     get sessionId() {
@@ -232,7 +235,7 @@ function AssistantMessage(props: ChatMessageProps): JSX.Element {
       </Show>
 
       <Show when={isStreaming() && props.message.parts.length === 0 && !props.activityLabel}>
-        <span class="sr-only">Assistant is thinking</span>
+        <span class="sr-only">{t().assistantThinking}</span>
       </Show>
 
       <For each={segments()}>
@@ -251,7 +254,7 @@ function AssistantMessage(props: ChatMessageProps): JSX.Element {
             <Match when={segment.type === "reasoning" ? segment : undefined}>
               {(seg) => (
                 <details class="rounded-md border border-border bg-muted/50 px-2 py-1 text-xs text-muted-foreground">
-                  <summary class="cursor-pointer select-none">Reasoning</summary>
+                  <summary class="cursor-pointer select-none">{t().reasoning}</summary>
                   <p class="mt-1 whitespace-pre-wrap">{seg().part.text}</p>
                 </details>
               )}
@@ -308,7 +311,7 @@ function AssistantMessage(props: ChatMessageProps): JSX.Element {
                       playsinline
                       preload="metadata"
                       poster={seg().poster}
-                      aria-label={seg().part.title ?? seg().part.alt ?? "Video"}
+                      aria-label={seg().part.title ?? seg().part.alt ?? t().video}
                       class="max-h-80 w-full rounded-lg border border-border bg-black/10"
                     />
                   )}
@@ -339,7 +342,7 @@ function AssistantMessage(props: ChatMessageProps): JSX.Element {
       </For>
 
       <Show when={props.message.status === "aborted"}>
-        <p class="text-xs italic text-muted-foreground">Stopped</p>
+        <p class="text-xs italic text-muted-foreground">{t().stopped}</p>
       </Show>
 
       <Show when={props.message.error}>
@@ -352,7 +355,7 @@ function AssistantMessage(props: ChatMessageProps): JSX.Element {
                 {(onRetry) => (
                   <Button size="sm" variant="outline" onClick={() => onRetry()(props.message.id)}>
                     <IconRefresh size={14} />
-                    Retry
+                    {t().retry}
                   </Button>
                 )}
               </Show>
@@ -384,7 +387,7 @@ function AssistantMessage(props: ChatMessageProps): JSX.Element {
         <div class="flex items-center gap-1 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
           <button
             type="button"
-            aria-label="Copy message"
+            aria-label={t().copyMessage}
             data-copied={copied() ? "true" : undefined}
             onClick={() => void copy()}
             class="inline-flex size-7 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -397,7 +400,7 @@ function AssistantMessage(props: ChatMessageProps): JSX.Element {
             {(onRetry) => (
               <button
                 type="button"
-                aria-label="Regenerate response"
+                aria-label={t().regenerateResponse}
                 onClick={() => onRetry()(props.message.id)}
                 class="inline-flex size-7 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
@@ -406,7 +409,7 @@ function AssistantMessage(props: ChatMessageProps): JSX.Element {
             )}
           </Show>
           <span class="sr-only" aria-live="polite">
-            {copied() ? "Copied" : ""}
+            {copied() ? t().copied : ""}
           </span>
         </div>
       </Show>

@@ -1,6 +1,7 @@
 import { For, Match, Show, Switch, type JSX } from "solid-js";
 import { safeMediaUrl, type ChatAttachmentRef } from "../../chat/index.js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconAlert, IconAudio, IconPaperclip, IconRefresh, IconVideo, IconX } from "../icons.js";
 import { Spinner } from "../primitives/spinner.js";
 
@@ -80,12 +81,22 @@ function safePreviewUrl(url: string | undefined, mimeType: string): string | und
   return safeMediaUrl(url, { allowBlob: true, allowDataImage: true }) ?? undefined;
 }
 
-const STATUS_TEXT: Record<ComposerAttachment["status"], string> = {
-  queued: "Queued",
-  uploading: "Uploading",
-  ready: "Ready",
-  error: "Upload failed",
-};
+function statusTextFor(
+  status: ComposerAttachment["status"],
+  messages: ReturnType<typeof usePelenUi>["messages"],
+): string {
+  const t = messages().chat;
+  switch (status) {
+    case "queued":
+      return t.attachmentQueued;
+    case "uploading":
+      return t.attachmentUploading;
+    case "ready":
+      return t.attachmentReady;
+    case "error":
+      return t.attachmentError;
+  }
+}
 
 /**
  * Renders a horizontal list of attachment chips with media-type distinction, size, status and optional remove buttons.
@@ -109,8 +120,10 @@ const STATUS_TEXT: Record<ComposerAttachment["status"], string> = {
  * ```
  */
 export function AttachmentStrip(props: AttachmentStripProps): JSX.Element {
+  const ui = usePelenUi();
+  const t = () => ui.messages().chat;
   return (
-    <ul class={cn("flex flex-wrap gap-1.5 px-1 pb-1.5", props.class)} aria-label="Attachments">
+    <ul class={cn("flex flex-wrap gap-1.5 px-1 pb-1.5", props.class)} aria-label={t().attachments}>
       <For each={props.attachments}>
         {(att) => {
           const preview = () => safePreviewUrl(att.previewUrl ?? att.url, att.mimeType);
@@ -160,11 +173,11 @@ export function AttachmentStrip(props: AttachmentStripProps): JSX.Element {
                   {att.name}
                 </span>
                 <span class="shrink-0 text-muted-foreground">{formatBytes(att.size)}</span>
-                <Switch fallback={<span class="sr-only">{STATUS_TEXT[att.status]}</span>}>
+                <Switch fallback={<span class="sr-only">{statusTextFor(att.status, ui.messages)}</span>}>
                   <Match when={progressPercent() !== undefined}>
                     <div
                       role="progressbar"
-                      aria-label={`Uploading ${att.name}`}
+                      aria-label={t().uploadingAttachment(att.name)}
                       aria-valuemin={0}
                       aria-valuemax={100}
                       aria-valuenow={progressPercent()!}
@@ -177,7 +190,7 @@ export function AttachmentStrip(props: AttachmentStripProps): JSX.Element {
                     </div>
                   </Match>
                   <Match when={att.status === "queued" || att.status === "uploading"}>
-                    <Spinner size={10} label={STATUS_TEXT[att.status]} />
+                    <Spinner size={10} label={statusTextFor(att.status, ui.messages)} />
                   </Match>
                   <Match when={att.status === "error"}>{null}</Match>
                 </Switch>
@@ -187,7 +200,7 @@ export function AttachmentStrip(props: AttachmentStripProps): JSX.Element {
                   {(onRetry) => (
                     <button
                       type="button"
-                      aria-label={`Retry ${att.name}`}
+                      aria-label={t().retryAttachment(att.name)}
                       onClick={() => onRetry()(att.id)}
                       class="ml-0.5 rounded-sm p-0.5 text-destructive hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
@@ -199,7 +212,7 @@ export function AttachmentStrip(props: AttachmentStripProps): JSX.Element {
                   {(onRemove) => (
                     <button
                       type="button"
-                      aria-label={`Remove ${att.name}`}
+                      aria-label={t().removeAttachment(att.name)}
                       onClick={() => onRemove()(att.id)}
                       class="ml-0.5 rounded-sm p-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
@@ -213,7 +226,7 @@ export function AttachmentStrip(props: AttachmentStripProps): JSX.Element {
                   when={errorMessage()}
                   fallback={
                     <span role="alert" class="sr-only">
-                      {STATUS_TEXT.error}
+                      {t().attachmentError}
                     </span>
                   }
                 >

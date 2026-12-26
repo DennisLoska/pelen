@@ -1,6 +1,7 @@
 import { createSignal, Match, Show, Switch, type JSX } from "solid-js";
 import type { ToolPart } from "../../chat/index.js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconAlert, IconCheck, IconChevronDown } from "../icons.js";
 import { Spinner } from "../primitives/spinner.js";
 
@@ -31,12 +32,6 @@ function formatArgs(args: unknown): string {
   }
 }
 
-const STATUS_LABEL: Record<ToolPart["status"], string> = {
-  running: "Running",
-  done: "Done",
-  failed: "Failed",
-};
-
 /**
  * Renders a compact, expandable pill showing a tool call's status, name, arguments and summary.
  *
@@ -58,7 +53,19 @@ const STATUS_LABEL: Record<ToolPart["status"], string> = {
  * ```
  */
 export function ToolCallPill(props: ToolCallPillProps): JSX.Element {
+  const ui = usePelenUi();
   const [expanded, setExpanded] = createSignal(false);
+  const statusLabel = (status: ToolPart["status"]): string => {
+    const t = ui.messages().chat;
+    switch (status) {
+      case "running":
+        return t.toolRunning;
+      case "done":
+        return t.toolDone;
+      case "failed":
+        return t.toolFailed;
+    }
+  };
   return (
     <div class={cn("my-1 max-w-full text-xs", props.class)}>
       <button
@@ -69,7 +76,7 @@ export function ToolCallPill(props: ToolCallPillProps): JSX.Element {
       >
         <Switch>
           <Match when={props.part.status === "running"}>
-            <Spinner size={12} label={STATUS_LABEL.running} />
+            <Spinner size={12} label={statusLabel("running")} />
           </Match>
           <Match when={props.part.status === "done"}>
             <IconCheck size={12} class="text-success" />
@@ -80,7 +87,7 @@ export function ToolCallPill(props: ToolCallPillProps): JSX.Element {
         </Switch>
         <span class="truncate font-mono">{props.part.name}</span>
         <Show when={props.part.status !== "running"}>
-          <span class="sr-only">{STATUS_LABEL[props.part.status]}</span>
+          <span class="sr-only">{statusLabel(props.part.status)}</span>
         </Show>
         <IconChevronDown size={12} class={cn("transition-transform", expanded() && "rotate-180")} />
       </button>

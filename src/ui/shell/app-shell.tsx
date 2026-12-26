@@ -12,6 +12,7 @@ import {
   type JSX,
 } from "solid-js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconMenu } from "../icons.js";
 import { buttonVariants } from "../primitives/button.js";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "../primitives/sheet.js";
@@ -125,6 +126,7 @@ function useIsDesktop(): Accessor<boolean> {
  * ```
  */
 export function AppShell(props: AppShellProps): JSX.Element {
+  const ui = usePelenUi();
   const [local] = splitProps(props, [
     "brand",
     "nav",
@@ -171,7 +173,7 @@ export function AppShell(props: AppShellProps): JSX.Element {
                 currentPath={local.currentPath}
                 link={local.link}
                 size="desktop"
-                label="Main"
+                label={ui.messages().shell.mainNav}
               />
             </Show>
           </div>
@@ -187,7 +189,7 @@ export function AppShell(props: AppShellProps): JSX.Element {
             brand={<Show when={!isDesktop()}>{local.brand}</Show>}
             menuTrigger={
               <SheetTrigger
-                aria-label="Open navigation"
+                aria-label={ui.messages().shell.openNavigation}
                 class={buttonVariants({ variant: "ghost", size: "icon" })}
               >
                 <IconMenu />
@@ -198,7 +200,7 @@ export function AppShell(props: AppShellProps): JSX.Element {
           <Show when={hasResolvedContent(resolvedHeaderStrip())}>
             <div
               role="region"
-              aria-label="Header status"
+              aria-label={ui.messages().shell.headerStatus}
               class="shrink-0 border-b border-border bg-card/50 px-4 py-2"
             >
               {resolvedHeaderStrip()}
@@ -213,7 +215,7 @@ export function AppShell(props: AppShellProps): JSX.Element {
         </div>
 
         <SheetContent side="left" class="p-0">
-          <SheetTitle class="sr-only">Navigation</SheetTitle>
+          <SheetTitle class="sr-only">{ui.messages().shell.navigation}</SheetTitle>
           <Show when={drawerOpen()}>
             <div class="flex-1 overflow-y-auto px-2 pb-3 pt-14">
               <SidebarNav
@@ -221,7 +223,7 @@ export function AppShell(props: AppShellProps): JSX.Element {
                 currentPath={local.currentPath}
                 link={local.link}
                 size="mobile"
-                label="Mobile navigation"
+                label={ui.messages().shell.mobileNav}
                 onNavigate={() => setDrawerOpen(false)}
               />
             </div>

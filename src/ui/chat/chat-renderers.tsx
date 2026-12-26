@@ -6,6 +6,7 @@ import type {
   MediaPart,
   ToolPart,
 } from "../../chat/index.js";
+import { usePelenUi } from "../i18n/index.js";
 
 /** Chat Session and message IDs identifying the origin of a renderer action. */
 export interface ChatRenderIds {
@@ -272,13 +273,14 @@ export function ChatRendererScope(props: {
 }
 
 export function UnsupportedChatCard(props: { kind: string }): JSX.Element {
+  const ui = usePelenUi();
   return (
     <div
       role="region"
-      aria-label="Unsupported chat card"
+      aria-label={ui.messages().chat.unsupportedCard}
       class="rounded-md border border-border bg-muted/50 px-3 py-2"
     >
-      <p>Unsupported chat card</p>
+      <p>{ui.messages().chat.unsupportedCard}</p>
       <span class="font-mono text-xs text-muted-foreground">{props.kind}</span>
     </div>
   );
