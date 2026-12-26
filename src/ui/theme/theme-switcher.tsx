@@ -46,7 +46,7 @@ export interface ThemeSwitcherProps {
    * - `"sheet"`: bottom sheet trigger only.
    * - `"inline"`: renders the theme radiogroup directly in place (e.g. inside a mobile drawer).
    *
-   * Inside the {@link AppShell} footer, an omitted `mode` follows the shell (popover on desktop, inline in the drawer).
+   * Inside the {@link AppShell} footer, an omitted `mode` follows the shell (popover on desktop and in the mobile drawer).
    * @default "auto"
    */
   mode?: ThemeSwitcherMode;

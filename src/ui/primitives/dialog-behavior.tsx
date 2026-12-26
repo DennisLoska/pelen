@@ -1,7 +1,15 @@
 import { useDialogContext, type DialogContentOptions } from "@kobalte/core/dialog";
-import { children, createComputed, onCleanup, splitProps, type JSX } from "solid-js";
+import { children, createComputed, createContext, onCleanup, splitProps, type Accessor, type JSX } from "solid-js";
 import { cn } from "../cn.js";
 import { isNativelyDisabled } from "./touch-target.js";
+
+/**
+ * Portal container provided by an enclosing modal dialog or sheet surface so nested popovers
+ * stay inside the dialog's accessibility and focus scope instead of being hidden by `ariaHideOutside`.
+ */
+export const DialogPortalContainerContext = createContext<Accessor<HTMLElement | undefined>>(
+  () => undefined,
+);
 
 /** Shared focus and dismissal options for Dialog and Sheet content surfaces. */
 export interface DialogDismissibleContentProps {

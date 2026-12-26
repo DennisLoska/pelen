@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@solidjs/testing-library";
+import { render, screen, waitFor, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
 import { createSignal } from "solid-js";
 import { axe } from "vitest-axe";
@@ -544,7 +544,7 @@ describe("App Shell slot ownership and focus", () => {
     expect(screen.queryByRole("button", { name: "Open navigation" })).not.toBeInTheDocument();
   });
 
-  it("renders ThemeSwitcher inside a custom AppShell footer as popover on desktop and inline in mobile drawer without nested Sheet", async () => {
+  it("renders ThemeSwitcher inside a custom AppShell footer as a popover button on desktop and in the mobile drawer without nested Sheet", async () => {
     const user = userEvent.setup();
     render(() => (
       <AppShell
@@ -567,20 +567,33 @@ describe("App Shell slot ownership and focus", () => {
     expect(screen.queryByRole("button", { name: "Select theme" })).not.toBeInTheDocument();
     expect(screen.queryByRole("radiogroup", { name: "Theme" })).not.toBeInTheDocument();
 
-    // Mobile drawer: inline radiogroup directly inside the drawer, no nested sheet trigger
+    // Mobile drawer: popover button (not an inline list or nested sheet trigger)
     await user.click(screen.getByRole("button", { name: "Open navigation" }));
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("dialog", { name: "Navigation" });
     expect(dialog).toBeInTheDocument();
-    expect(screen.getByRole("radiogroup", { name: "Theme" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Select theme" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Change theme" })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("radiogroup", { name: "Theme" })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Select theme" })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("radio", { name: "Light" }));
+    const mobileThemeButton = within(dialog).getByRole("button", { name: "Change theme" });
+    expect(mobileThemeButton).toBeInTheDocument();
+
+    await user.click(mobileThemeButton);
+    const themeGroup = await within(dialog).findByRole("radiogroup", { name: "Theme" });
+    expect(themeGroup).toBeInTheDocument();
+
+    await user.click(within(themeGroup).getByRole("radio", { name: "Light" }));
     expect(document.documentElement.dataset.theme).toBe("light");
-    expect(screen.getAllByRole("dialog")).toHaveLength(1);
 
     await user.keyboard("{Escape}");
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole("radiogroup", { name: "Theme" })).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole("dialog", { name: "Navigation" })).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Navigation" })).not.toBeInTheDocument(),
+    );
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Change theme" })).toBeInTheDocument(),
     );

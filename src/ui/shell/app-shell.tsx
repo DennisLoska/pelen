@@ -225,7 +225,7 @@ export function AppShell(props: AppShellProps): JSX.Element {
                 onNavigate={() => setDrawerOpen(false)}
               />
             </div>
-            <ShellFooter footer={local.footer} themeMode="inline" />
+            <ShellFooter footer={local.footer} themeMode="popover" />
           </Show>
         </SheetContent>
       </Sheet>
