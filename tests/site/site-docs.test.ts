@@ -1194,6 +1194,13 @@ describe("site docs", () => {
     expect(withRule).toContain("<hr>");
     expect(withRule).toContain("<p>Before</p>");
     expect(withRule).toContain("<p>After</p>");
+
+    // Regression test for linear-time matching on unclosed frontmatter with indented lines.
+    const unclosedIndented = `---\nnote: example\n${"    indented line\n".repeat(30)}\n# Heading\n`;
+    const started = performance.now();
+    const unclosedHtml = renderMarkdown(unclosedIndented);
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(unclosedHtml).toContain("<h1");
   });
 
   it("constrains skill preview containers with min-w-0 and expands open cards on desktop", () => {

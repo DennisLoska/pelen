@@ -10,7 +10,7 @@ const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;"
 const HTML_COMMENT_ONLY = /^<!--(?:(?!-->)[\s\S])*-->$/;
 
 /** Leading YAML frontmatter block (`---\nkey: value\n---`) at the start of a Markdown document. */
-const YAML_FRONTMATTER = /^---\r?\n(?:[A-Za-z0-9_-]+:[^\r\n]*\r?\n(?:[ \t]+[^\r\n]*\r?\n)*)+---(?:\r?\n|$)/;
+const YAML_FRONTMATTER = /^---\r?\n(?:[A-Za-z0-9_-]+:[^\r\n]*\r?\n(?:[ \t][^\r\n]*\r?\n)*)+---(?:\r?\n|$)/;
 
 /** Removes leading YAML frontmatter so Markdown renderers do not misparse it as a Setext heading. */
 export function stripFrontmatter(markdown: string): string {
