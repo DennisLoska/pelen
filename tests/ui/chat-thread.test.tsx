@@ -17,4 +17,9 @@ describe("ChatThread", () => {
     setMessages([message("one"), message("two")]); expect(log.scrollTop).toBe(100); const jump = screen.getByRole("button", { name: "Jump to latest" }); fireEvent.click(jump); expect(log.scrollTop).toBe(500); expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
   });
   it("renders a supplied empty state", () => { render(() => <ChatThread messages={[]} emptyState={<p>Start chatting</p>} />); expect(screen.getByText("Start chatting")).toBeInTheDocument(); });
+  it("establishes a positioning containing block on the scroll log so sr-only descendants cannot inflate document scroll height", () => {
+    const { container } = render(() => <ChatThread messages={[message("one", "Hello")]} />);
+    const log = container.querySelector('[role="log"]') as HTMLElement;
+    expect(log).toHaveClass("relative", "overflow-y-auto");
+  });
 });

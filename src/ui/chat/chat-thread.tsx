@@ -181,7 +181,7 @@ export function ChatThread(props: ChatThreadProps): JSX.Element {
         aria-relevant="additions"
         aria-busy={props.streaming ? "true" : undefined}
         onScroll={onScroll}
-        class="flex-1 overflow-y-auto"
+        class="relative flex-1 overflow-y-auto"
       >
         <div ref={(el) => (contentEl = el)}>
           <Show

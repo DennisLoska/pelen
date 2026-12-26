@@ -213,7 +213,7 @@ function AssistantMessage(props: ChatMessageProps): JSX.Element {
   return (
     <div
       data-role="assistant"
-      class={cn("group flex w-full flex-col gap-1.5 text-sm text-foreground", props.class)}
+      class={cn("group relative flex w-full flex-col gap-1.5 text-sm text-foreground", props.class)}
     >
       <Show when={showCalmIndicator()}>
         <ChatActivityIndicator

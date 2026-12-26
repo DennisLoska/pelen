@@ -175,3 +175,26 @@ test("bulk selects and deletes multiple conversations", async ({ page, open, res
   await expect(conversations.getByRole("button", { name: firstPrompt, exact: true })).toHaveCount(0);
   await expect(conversations.getByRole("button", { name: secondPrompt, exact: true })).toHaveCount(0);
 });
+
+test("keeps document scroll locked to the viewport when the chat thread overflows", async ({ page, open }) => {
+  await open("chat");
+  for (let i = 0; i < 4; i++) {
+    await sendChat(page, `Show my overdue tasks (${i + 1})`, i + 1);
+  }
+
+  const metrics = await page.evaluate(() => {
+    window.scrollTo(0, 9999);
+    const log = document.querySelector('[role="log"]');
+    return {
+      innerHeight: window.innerHeight,
+      docScrollHeight: document.documentElement.scrollHeight,
+      scrollY: window.scrollY,
+      logClientHeight: log?.clientHeight ?? 0,
+      logScrollHeight: log?.scrollHeight ?? 0,
+    };
+  });
+
+  expect(metrics.logScrollHeight).toBeGreaterThan(metrics.logClientHeight);
+  expect(metrics.docScrollHeight).toBeLessThanOrEqual(metrics.innerHeight);
+  expect(metrics.scrollY).toBe(0);
+});

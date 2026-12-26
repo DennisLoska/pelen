@@ -611,7 +611,7 @@ export function ChatSessionList(props: ChatSessionListProps): JSX.Element {
               </div>
             }
           >
-            <nav aria-label="Conversations" class="min-h-0 flex-1 overflow-y-auto p-2">
+            <nav aria-label="Conversations" class="relative min-h-0 flex-1 overflow-y-auto p-2">
               <ul class="flex w-full flex-col gap-1.5">
                 <For each={sessionIds()}>
                   {(id, index) => {

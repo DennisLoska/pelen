@@ -55,7 +55,7 @@ export function ScrollArea(props: ScrollAreaProps): JSX.Element {
     <div
       data-slot="scroll-area"
       data-orientation={orientation()}
-      class={cn(overflowClass(), "pelen-scrollbar", local.class)}
+      class={cn("relative", overflowClass(), "pelen-scrollbar", local.class)}
       {...rest}
     >
       {local.children}

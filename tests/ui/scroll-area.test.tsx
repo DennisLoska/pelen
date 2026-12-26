@@ -15,7 +15,7 @@ describe("ScrollArea", () => {
 
     const area = screen.getByTestId("vertical-area");
     expect(area).toHaveAttribute("data-slot", "scroll-area");
-    expect(area).toHaveClass("overflow-y-auto", "overflow-x-hidden", "pelen-scrollbar");
+    expect(area).toHaveClass("relative", "overflow-y-auto", "overflow-x-hidden", "pelen-scrollbar");
     expect(screen.getByText("Scrollable content")).toBeInTheDocument();
     unmount();
   });
