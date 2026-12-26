@@ -395,6 +395,86 @@ describe("Select and Combobox live option-label reactivity", () => {
       expect(allOptions).toEqual(["Alle Anbieter", "Alle Anbieter"]);
     });
   });
+
+  it("keeps uncontrolled and multi-option Combobox input, open showAllOptions list, and hidden options synced live", async () => {
+    const user = userEvent.setup();
+    const [locale, setLocale] = createSignal<PelenUiLocale>("en");
+    const onChange = vi.fn();
+
+    function UncontrolledRangeCombobox() {
+      const ui = usePelenUi();
+      const options = () => [
+        { value: "24h", label: ui.messages().usage.range24h },
+        { value: "7d", label: ui.messages().usage.range7d },
+        { value: "30d", label: ui.messages().usage.range30d },
+      ];
+      return (
+        <Combobox
+          label={ui.messages().usage.timeRangeLabel}
+          defaultValue="7d"
+          onChange={onChange}
+          options={options()}
+        />
+      );
+    }
+
+    const { container } = render(() => (
+      <PelenUiProvider locale={locale()}>
+        <UncontrolledRangeCombobox />
+      </PelenUiProvider>
+    ));
+
+    const input = screen.getByRole<HTMLInputElement>("combobox");
+    expect(input.value).toBe("Last 7 days");
+    const hiddenOptionEntries = () =>
+      Array.from(container.querySelectorAll<HTMLOptionElement>("select option[value]")).map(
+        (el) => ({ value: el.value, text: el.textContent }),
+      );
+    expect(hiddenOptionEntries()).toEqual([{ value: "7d", text: "Last 7 days" }]);
+
+    // Switch locale en -> de while closed and unfocused (uncontrolled mode).
+    setLocale("de");
+    await waitFor(() => {
+      expect(input.value).toBe("Letzte 7 Tage");
+      expect(hiddenOptionEntries()).toEqual([{ value: "7d", text: "Letzte 7 Tage" }]);
+    });
+    expect(onChange).not.toHaveBeenCalled();
+
+    // Open via trigger (showAllOptions=true); all 3 renamed options must render and stay open across locale switch.
+    await user.click(screen.getByRole("button", { name: "Optionen für Zeitraum anzeigen" }));
+    expect(await screen.findByRole("option", { name: "Letzte 24 Stunden" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Letzte 7 Tage" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Letzte 30 Tage" })).toBeInTheDocument();
+    expect(hiddenOptionEntries()).toEqual([
+      { value: "24h", text: "Letzte 24 Stunden" },
+      { value: "7d", text: "Letzte 7 Tage" },
+      { value: "30d", text: "Letzte 30 Tage" },
+    ]);
+
+    // Switch locale de -> en while open (showAllOptions must NOT collapse!).
+    setLocale("en");
+    await waitFor(() => {
+      expect(screen.getByRole("option", { name: "Last 24 hours" })).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: "Last 7 days" })).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: "Last 30 days" })).toBeInTheDocument();
+      expect(hiddenOptionEntries()).toEqual([
+        { value: "24h", text: "Last 24 hours" },
+        { value: "7d", text: "Last 7 days" },
+        { value: "30d", text: "Last 30 days" },
+      ]);
+    });
+    expect(onChange).not.toHaveBeenCalled();
+
+    // User selects another option in uncontrolled mode, blurs, then switches locale en -> de.
+    await user.click(screen.getByRole("option", { name: "Last 30 days" }));
+    expect(onChange).toHaveBeenCalledWith("30d");
+    input.blur();
+    setLocale("de");
+    await waitFor(() => {
+      expect(input.value).toBe("Letzte 30 Tage");
+      expect(hiddenOptionEntries()).toEqual([{ value: "30d", text: "Letzte 30 Tage" }]);
+    });
+  });
 });
 
 describe("Spinner, Button, LanguagePicker, ThemeSwitcher, and Dialog/Toast", () => {
@@ -508,6 +588,31 @@ describe("Spinner, Button, LanguagePicker, ThemeSwitcher, and Dialog/Toast", () 
       expect(screen.getByRole("radio", { name: "Light" })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
     });
+  });
+
+  it("invokes custom theme.themeLabel callback for system, light, and dark themes", () => {
+    const calls: Array<{ id: string; defaultLabel: string }> = [];
+    render(() => (
+      <PelenUiProvider
+        locale="de"
+        messages={{
+          theme: {
+            themeLabel: (id, defaultLabel) => {
+              calls.push({ id, defaultLabel });
+              return `[${id}:${defaultLabel}]`;
+            },
+          },
+        }}
+      >
+        <ThemeSwitcher mode="inline" />
+      </PelenUiProvider>
+    ));
+
+    expect(screen.getByRole("radio", { name: "[system:System]" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "[light:Hell]" })).toBeInTheDocument();
+    expect(calls.some((c) => c.id === "system" && c.defaultLabel === "System")).toBe(true);
+    expect(calls.some((c) => c.id === "light" && c.defaultLabel === "Hell")).toBe(true);
+    expect(calls.some((c) => c.id === "matte-black")).toBe(true);
   });
 
   it("localizes Dialog, Toaster, FileInput, and FileDropzone close and default labels", async () => {

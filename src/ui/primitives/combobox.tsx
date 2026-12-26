@@ -1,5 +1,5 @@
 import { Combobox as KobalteCombobox, useComboboxContext } from "@kobalte/core/combobox";
-import { createEffect, createSignal, onCleanup, Show, splitProps, type JSX } from "solid-js";
+import { createEffect, createSignal, on, onCleanup, Show, splitProps, type JSX } from "solid-js";
 import { cn } from "../cn.js";
 import { usePelenUi } from "../i18n/index.js";
 import { IconCheck, IconChevronDown } from "../icons.js";
@@ -60,12 +60,54 @@ function ComboboxEmpty(props: { text: string }): JSX.Element {
 }
 
 function ComboboxResetBridge(props: {
+  options: () => ComboboxOption[];
+  hiddenSelect: () => HTMLSelectElement | undefined;
   register: (reset: (() => void) | undefined) => void;
 }): JSX.Element {
   const ctx = useComboboxContext();
   props.register(() => {
     ctx.resetInputValue(ctx.listState().selectionManager().selectedKeys());
   });
+
+  // In uncontrolled mode, updating option labels under unchanged value keys leaves
+  // Kobalte's selectedKeys() identical so resetInputValue never fires on its own.
+  // Sync the input label when options change while closed and unfocused (so we never
+  // clobber in-progress typing or collapse an open showAllOptions dropdown).
+  createEffect(
+    on(
+      () => props.options(),
+      () => {
+        if (ctx.isInputFocused() || ctx.isOpen()) return;
+        const selectedKeys = ctx.listState().selectionManager().selectedKeys();
+        if (selectedKeys.size === 0) return;
+        ctx.resetInputValue(selectedKeys);
+      },
+      { defer: true },
+    ),
+  );
+
+  // Keep Kobalte's HiddenSelect <option> labels synced when option labels update in place
+  // or when the displayed collection changes.
+  createEffect(() => {
+    const selectEl = props.hiddenSelect();
+    const currentOptions = props.options();
+    ctx.listState().collection();
+    if (!selectEl) return;
+    const labelsByValue = new Map<string, string>();
+    for (const option of currentOptions) {
+      labelsByValue.set(option.value, option.label);
+    }
+    createEffect(() => {
+      for (const optionEl of selectEl.options) {
+        if (!optionEl.hasAttribute("value")) continue;
+        const nextLabel = labelsByValue.get(optionEl.value);
+        if (nextLabel !== undefined && optionEl.textContent !== nextLabel) {
+          optionEl.textContent = nextLabel;
+        }
+      }
+    });
+  });
+
   onCleanup(() => {
     props.register(undefined);
   });
@@ -114,26 +156,6 @@ export function Combobox(props: ComboboxProps): JSX.Element {
   const ui = usePelenUi();
   const [hiddenSelectElement, setHiddenSelectElement] = createSignal<HTMLSelectElement>();
   let resetInput: (() => void) | undefined;
-
-  // Keep Kobalte's HiddenSelect <option> labels synced when option labels update in place.
-  createEffect(() => {
-    const selectEl = hiddenSelectElement();
-    const currentOptions = props.options;
-    if (!selectEl) return;
-    const labelsByValue = new Map<string, string>();
-    for (const option of currentOptions) {
-      labelsByValue.set(option.value, option.label);
-    }
-    createEffect(() => {
-      for (const optionEl of selectEl.options) {
-        if (!optionEl.hasAttribute("value")) continue;
-        const nextLabel = labelsByValue.get(optionEl.value);
-        if (nextLabel !== undefined && optionEl.textContent !== nextLabel) {
-          optionEl.textContent = nextLabel;
-        }
-      }
-    });
-  });
 
   const selectedOption = (): ComboboxOption | null | undefined => {
     if (props.value === undefined) return undefined;
@@ -208,6 +230,8 @@ export function Combobox(props: ComboboxProps): JSX.Element {
       )}
     >
       <ComboboxResetBridge
+        options={() => props.options}
+        hiddenSelect={hiddenSelectElement}
         register={(fn) => {
           resetInput = fn;
         }}

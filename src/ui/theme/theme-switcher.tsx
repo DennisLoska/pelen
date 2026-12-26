@@ -62,9 +62,13 @@ function ThemeRadioGroup(props: {
 
   const labelFor = (option: ThemeOption): string => {
     const themeMessages = ui.messages().theme;
-    if (option.id === "system") return themeMessages.system;
-    if (option.id === "light") return themeMessages.light;
-    return themeMessages.themeLabel ? themeMessages.themeLabel(option.id, option.label) : option.label;
+    const baseLabel =
+      option.id === "system"
+        ? themeMessages.system
+        : option.id === "light"
+          ? themeMessages.light
+          : option.label;
+    return themeMessages.themeLabel ? themeMessages.themeLabel(option.id, baseLabel) : baseLabel;
   };
 
   const moveFocusAndSelect = (targetIndex: number): void => {
