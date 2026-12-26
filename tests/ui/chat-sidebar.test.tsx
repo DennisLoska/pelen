@@ -6,7 +6,49 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatComposer } from "../../src/ui/chat/chat-composer.js";
 import { ChatLauncher } from "../../src/ui/chat/chat-launcher.js";
 import { ChatSessionList, type ChatSessionAction } from "../../src/ui/chat/chat-session-list.js";
-import { ChatSidebar, clampChatWidth } from "../../src/ui/chat/chat-sidebar.js";
+import { ChatSidebar, clampChatWidth, type ChatSidebarMode } from "../../src/ui/chat/chat-sidebar.js";
+
+const DESKTOP_MEDIA_QUERY = "(min-width: 48rem)";
+
+function mockDesktopMediaQuery(initialMatches: boolean) {
+  const original = window.matchMedia;
+  let matches = initialMatches;
+  const listeners = new Set<(event: MediaQueryListEvent) => void>();
+
+  window.matchMedia = ((query: string) => ({
+    get matches() {
+      return query === DESKTOP_MEDIA_QUERY ? matches : false;
+    },
+    media: query,
+    addEventListener(_type: string, listener: EventListenerOrEventListenerObject) {
+      if (typeof listener === "function") {
+        listeners.add(listener as (event: MediaQueryListEvent) => void);
+      }
+    },
+    removeEventListener(_type: string, listener: EventListenerOrEventListenerObject) {
+      if (typeof listener === "function") {
+        listeners.delete(listener as (event: MediaQueryListEvent) => void);
+      }
+    },
+    addListener() {},
+    removeListener() {},
+    onchange: null,
+    dispatchEvent: () => false,
+  }) as unknown as MediaQueryList) as typeof window.matchMedia;
+
+  return {
+    setMatches(next: boolean) {
+      matches = next;
+      const event = { matches: next, media: DESKTOP_MEDIA_QUERY } as MediaQueryListEvent;
+      for (const listener of [...listeners]) {
+        listener(event);
+      }
+    },
+    restore() {
+      window.matchMedia = original;
+    },
+  };
+}
 
 describe("ChatLauncher", () => {
   it("renders the fixed launcher with an accessible label and opens", async () => {
@@ -35,7 +77,11 @@ describe("ChatLauncher", () => {
 
 describe("ChatSidebar", () => {
   beforeEach(() => { Object.defineProperty(window, "innerWidth", { configurable: true, value: 1600 }); localStorage.clear(); });
-  afterEach(() => { localStorage.clear(); });
+  afterEach(() => {
+    localStorage.clear();
+    document.documentElement.style.removeProperty("--pelen-chat-inset");
+    delete document.documentElement.dataset.pelenChatResizing;
+  });
 
   it("restores focus to the launcher after closing", async () => {
     const user = userEvent.setup(); const [open, setOpen] = createSignal(false);
@@ -269,5 +315,205 @@ describe("ChatSidebar", () => {
     await screen.findByRole("button", { name: "Actions for First" });
     expect(screen.queryByRole("menu")).toBeNull();
     expect(row).not.toHaveAttribute("data-menu-open");
+  });
+
+  it("defaults to overlay mode with shadow-xl and never publishes --pelen-chat-inset", () => {
+    const media = mockDesktopMediaQuery(true);
+    try {
+      const { unmount } = render(() => <ChatSidebar open onClose={vi.fn()}>content</ChatSidebar>);
+      const aside = screen.getByRole("complementary", { name: "Assistant" });
+      expect(aside).toHaveAttribute("data-mode", "overlay");
+      expect(aside).toHaveClass("shadow-xl");
+      expect(aside).not.toHaveClass("md:shadow-none");
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("");
+      unmount();
+    } finally {
+      media.restore();
+    }
+  });
+
+  it("publishes --pelen-chat-inset in push mode on desktop, updates on resize/reset/viewport, and removes desktop shadow", async () => {
+    const media = mockDesktopMediaQuery(true);
+    try {
+      const [open, setOpen] = createSignal(false);
+      const [mode, setMode] = createSignal<ChatSidebarMode>("push");
+      const onWidthChange = vi.fn();
+
+      const { container, unmount } = render(() => (
+        <ChatSidebar open={open()} mode={mode()} onClose={() => setOpen(false)} onWidthChange={onWidthChange}>
+          content
+        </ChatSidebar>
+      ));
+
+      expect(onWidthChange).toHaveBeenCalledWith(420);
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("");
+
+      setOpen(true);
+      const aside = screen.getByRole("complementary", { name: "Assistant" });
+      expect(aside).toHaveAttribute("data-mode", "push");
+      expect(aside).toHaveClass("shadow-xl", "md:shadow-none", "border-l");
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("420px");
+      expect(await axe(container)).toHaveNoViolations();
+
+      // Pointer drag disables transition lag via data-pelen-chat-resizing and updates inset live
+      const separator = screen.getByRole("separator");
+      fireEvent.pointerDown(separator, { clientX: 1000, button: 0, pointerId: 1 });
+      expect(document.documentElement.dataset.pelenChatResizing).toBe("true");
+      fireEvent.pointerMove(window, { clientX: 900, pointerId: 1 });
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("520px");
+      expect(onWidthChange).toHaveBeenLastCalledWith(520);
+      fireEvent.pointerUp(window, { pointerId: 1 });
+      expect(document.documentElement.dataset.pelenChatResizing).toBeUndefined();
+      expect(localStorage.getItem("pelen-chat-width")).toBe("520");
+
+      // Keyboard resize and double-click reset keep --pelen-chat-inset in sync
+      fireEvent.keyDown(separator, { key: "ArrowLeft" });
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("536px");
+      expect(onWidthChange).toHaveBeenLastCalledWith(536);
+
+      fireEvent.keyDown(separator, { key: "End" });
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("760px");
+      expect(onWidthChange).toHaveBeenLastCalledWith(760);
+
+      fireEvent.keyDown(separator, { key: "Home" });
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("340px");
+      expect(onWidthChange).toHaveBeenLastCalledWith(340);
+
+      fireEvent.doubleClick(separator);
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("420px");
+      expect(onWidthChange).toHaveBeenLastCalledWith(420);
+
+      // Switching mode to overlay clears the inset immediately
+      setMode("overlay");
+      expect(aside).toHaveAttribute("data-mode", "overlay");
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("");
+
+      // Switching back to push restores the inset
+      setMode("push");
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("420px");
+
+      // Closing clears the inset
+      setOpen(false);
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("");
+
+      // Reopen and unmount clears the inset even if open
+      setOpen(true);
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("420px");
+      unmount();
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("");
+    } finally {
+      media.restore();
+    }
+  });
+
+  it("falls back to overlay below md in push mode and restores inset on returning to desktop", () => {
+    const media = mockDesktopMediaQuery(false);
+    try {
+      const { unmount } = render(() => (
+        <ChatSidebar open mode="push" onClose={vi.fn()}>
+          content
+        </ChatSidebar>
+      ));
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("");
+
+      media.setMatches(true);
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("420px");
+
+      media.setMatches(false);
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("");
+
+      unmount();
+    } finally {
+      media.restore();
+    }
+  });
+
+  it("supports publishInset={false} for embedded previews while still firing onWidthChange", () => {
+    const media = mockDesktopMediaQuery(true);
+    try {
+      const onWidthChange = vi.fn();
+      const { unmount } = render(() => (
+        <ChatSidebar open mode="push" publishInset={false} onWidthChange={onWidthChange} onClose={vi.fn()}>
+          content
+        </ChatSidebar>
+      ));
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("");
+      expect(onWidthChange).toHaveBeenCalledWith(420);
+
+      fireEvent.keyDown(screen.getByRole("separator"), { key: "ArrowLeft" });
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("");
+      expect(onWidthChange).toHaveBeenLastCalledWith(436);
+      unmount();
+    } finally {
+      media.restore();
+    }
+  });
+
+  it("re-clamps and updates --pelen-chat-inset when window resizes narrower", () => {
+    const media = mockDesktopMediaQuery(true);
+    try {
+      const onWidthChange = vi.fn();
+      const { unmount } = render(() => (
+        <ChatSidebar open mode="push" defaultWidth={760} onWidthChange={onWidthChange} onClose={vi.fn()}>
+          content
+        </ChatSidebar>
+      ));
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("760px");
+
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: 800 });
+      window.dispatchEvent(new Event("resize"));
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("600px");
+      expect(onWidthChange).toHaveBeenLastCalledWith(600);
+      unmount();
+    } finally {
+      media.restore();
+    }
+  });
+
+  it("cleans up data-pelen-chat-resizing if unmounted mid-drag", () => {
+    const media = mockDesktopMediaQuery(true);
+    try {
+      const { unmount } = render(() => (
+        <ChatSidebar open mode="push" onClose={vi.fn()}>
+          content
+        </ChatSidebar>
+      ));
+      fireEvent.pointerDown(screen.getByRole("separator"), { clientX: 1000, button: 0, pointerId: 1 });
+      expect(document.documentElement.dataset.pelenChatResizing).toBe("true");
+      unmount();
+      expect(document.documentElement.dataset.pelenChatResizing).toBeUndefined();
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("");
+    } finally {
+      media.restore();
+    }
+  });
+
+  it("coordinates multiple push sidebars without an inactive sidebar clearing an active inset", () => {
+    const media = mockDesktopMediaQuery(true);
+    try {
+      const [secondOpen, setSecondOpen] = createSignal(false);
+      const { unmount } = render(() => (
+        <>
+          <ChatSidebar open mode="push" defaultWidth={400} storageKey="push-a" onClose={vi.fn()}>
+            first
+          </ChatSidebar>
+          <ChatSidebar open={secondOpen()} mode="push" defaultWidth={500} storageKey="push-b" onClose={() => setSecondOpen(false)}>
+            second
+          </ChatSidebar>
+        </>
+      ));
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("400px");
+
+      setSecondOpen(true);
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("500px");
+
+      setSecondOpen(false);
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("400px");
+
+      unmount();
+      expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("");
+    } finally {
+      media.restore();
+    }
   });
 });

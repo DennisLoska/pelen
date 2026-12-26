@@ -26,9 +26,10 @@ const toastVariants = cva(
 
 const TOASTER_PLACEMENTS = {
   "bottom-right":
-    "bottom-[calc(1rem+var(--pelen-bottom-nav-inset,0px)+var(--pelen-launcher-inset,0px))] right-4",
+    "bottom-[calc(1rem+var(--pelen-bottom-nav-inset,0px)+var(--pelen-launcher-inset,0px))] right-4 md:right-[calc(1rem+var(--pelen-chat-inset,0px))] md:max-w-[min(24rem,calc(100vw-var(--pelen-chat-inset,0px)-2rem))] md:transition-[right] md:duration-[var(--pelen-chat-transition-duration,200ms)] md:ease-[var(--ease-out-expo)]",
   "bottom-left": "bottom-[calc(1rem+var(--pelen-bottom-nav-inset,0px))] left-4",
-  "top-right": "top-4 right-4",
+  "top-right":
+    "top-4 right-4 md:right-[calc(1rem+var(--pelen-chat-inset,0px))] md:max-w-[min(24rem,calc(100vw-var(--pelen-chat-inset,0px)-2rem))] md:transition-[right] md:duration-[var(--pelen-chat-transition-duration,200ms)] md:ease-[var(--ease-out-expo)]",
   "top-left": "top-4 left-4",
 } as const;
 

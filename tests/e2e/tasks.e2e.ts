@@ -57,12 +57,56 @@ test("captures, triages and breaks down tasks with AI", async ({ page, open }) =
 test("asks the assistant in the sidebar", async ({ page, open, checkA11y }) => {
   const launcher = page.getByRole("button", { name: "Open assistant" });
   const sidebar = page.getByRole("complementary", { name: "Pelenloth AI" });
+  const main = page.getByRole("main");
   await open("tasks");
   await expect(sidebar).toHaveCount(0);
 
+  const viewport = page.viewportSize()!;
+  const isDesktop = viewport.width >= 768;
+  const closedMainBox = (await main.boundingBox())!;
+
   await launcher.click();
   await expect(sidebar).toBeVisible();
+  await expect(sidebar).toHaveAttribute("data-mode", "push");
   await expect(launcher).toHaveCount(0);
+
+  if (isDesktop) {
+    // Wait for the push transition to settle and verify main is pushed left without overlap or horizontal overflow
+    await expect.poll(async () => {
+      const mainBox = await main.boundingBox();
+      const sidebarBox = await sidebar.boundingBox();
+      if (!mainBox || !sidebarBox) return 999;
+      return Math.abs((mainBox.x + mainBox.width) - sidebarBox.x);
+    }).toBeLessThanOrEqual(2);
+
+    const pushedOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(pushedOverflow).toBeLessThanOrEqual(1);
+
+    // Keyboard resize widens the sidebar and shifts main left in lockstep
+    const separator = sidebar.getByRole("separator", { name: "Resize assistant" });
+    await separator.focus();
+    await page.keyboard.press("Shift+ArrowLeft");
+    await expect.poll(async () => {
+      const mainBox = await main.boundingBox();
+      const sidebarBox = await sidebar.boundingBox();
+      if (!mainBox || !sidebarBox) return 999;
+      return Math.abs((mainBox.x + mainBox.width) - sidebarBox.x);
+    }).toBeLessThanOrEqual(2);
+
+    const widerSidebarBox = (await sidebar.boundingBox())!;
+    expect(widerSidebarBox.width).toBeGreaterThanOrEqual(480);
+
+    // Double-click resets back to default width and shifts main back
+    await separator.dblclick();
+    await expect.poll(async () => (await sidebar.boundingBox())?.width ?? 0).toBeCloseTo(420, 0);
+  } else {
+    // Mobile (< md) falls back to full-width overlay drawer without publishing push inset
+    const inset = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--pelen-chat-inset").trim());
+    expect(inset === "" || inset === "0px").toBe(true);
+    const sidebarBox = (await sidebar.boundingBox())!;
+    expect(sidebarBox.width).toBeCloseTo(viewport.width, 0);
+  }
+
   await sendChat(page, "Break down Send the beta access links");
   await expect(sidebar.getByRole("log").getByText("Send the beta access links", { exact: true })).toBeVisible();
   await checkA11y("tasks");
@@ -70,6 +114,13 @@ test("asks the assistant in the sidebar", async ({ page, open, checkA11y }) => {
   await sidebar.getByRole("button", { name: "Close assistant" }).click();
   await expect(sidebar).toHaveCount(0);
   await expect(launcher).toBeFocused();
+
+  if (isDesktop) {
+    await expect.poll(async () => {
+      const restoredBox = await main.boundingBox();
+      return Math.abs((restoredBox?.width ?? 0) - closedMainBox.width);
+    }).toBeLessThanOrEqual(2);
+  }
 });
 
 test("changes the theme and keeps it", async ({ page, open }) => {
