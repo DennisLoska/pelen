@@ -4,6 +4,7 @@ import {
   Alert,
   AlertDescription,
   AlertTitle,
+  AppHeader,
   AppShell,
   AssetGrid,
   AttachmentStrip,
@@ -64,6 +65,7 @@ import {
   HStack,
   HardwareCard,
   IconButton,
+  IconCheck,
   IconChevronRight,
   IconCopy,
   IconMessage,
@@ -77,6 +79,7 @@ import {
   Markdown,
   MediaCard,
   MetricCard,
+  MobileBottomNav,
   MobileTopbar,
   ModelManager,
   ModelPicker,
@@ -126,6 +129,7 @@ import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
+  TopNav,
   UsageCostPanel,
   VStack,
   VideoPlayer,
@@ -830,6 +834,60 @@ function Navigation() {
 function Topbar() {
   const showToast = usePreviewToast();
   return <div class="w-full [&>header]:flex"><MobileTopbar brand={<span>Acme AI</span>} onMenu={() => showToast({ title: "Menu opened" })} actions={<ThemeSwitcher />} /></div>;
+}
+
+function HeaderExample() {
+  const [path, setPath] = createSignal("/chat");
+  const Link: ShellLink = (props) => <a {...props} onClick={(event) => { event.preventDefault(); setPath(props.href); }} />;
+  return (
+    <div class="w-full min-w-0 overflow-hidden rounded-lg border border-border">
+      <AppHeader
+        brand={<span>Acme AI</span>}
+        currentPath={path()}
+        link={Link}
+        nav={[
+          { href: "/", label: "Tasks", icon: IconCheck, match: "exact" },
+          { href: "/chat", label: "Assistant", icon: IconMessage },
+        ]}
+        actions={<ThemeSwitcher mode="popover" align="end" />}
+        class="static"
+      />
+    </div>
+  );
+}
+
+function TopNavExample() {
+  const [path, setPath] = createSignal("/chat");
+  const Link: ShellLink = (props) => <a {...props} onClick={(event) => { event.preventDefault(); setPath(props.href); }} />;
+  return (
+    <TopNav
+      currentPath={path()}
+      link={Link}
+      variant="pills"
+      nav={[
+        { href: "/", label: "Dashboard", icon: IconCheck, match: "exact" },
+        { href: "/chat", label: "Assistant", icon: IconMessage },
+      ]}
+    />
+  );
+}
+
+function BottomBarExample() {
+  const [path, setPath] = createSignal("/chat");
+  const Link: ShellLink = (props) => <a {...props} onClick={(event) => { event.preventDefault(); setPath(props.href); }} />;
+  return (
+    <div class="w-full max-w-sm overflow-hidden rounded-lg border border-border [&>nav]:static [&>nav]:flex">
+      <MobileBottomNav
+        currentPath={path()}
+        link={Link}
+        publishInset={false}
+        nav={[
+          { href: "/", label: "Tasks", icon: IconCheck, match: "exact" },
+          { href: "/chat", label: "AI Copilot", shortLabel: "Chat", icon: IconMessage },
+        ]}
+      />
+    </div>
+  );
 }
 
 function SettingsHeader() {
@@ -1823,8 +1881,11 @@ export const previews: Record<string, Component> = {
   label: EmailField,
   toast: SaveButton,
   "app-shell": ShellExample,
+  "app-header": HeaderExample,
+  "top-nav": TopNavExample,
   "sidebar-nav": Navigation,
   "mobile-topbar": Topbar,
+  "mobile-bottom-nav": BottomBarExample,
   "page-header": SettingsHeader,
   "chat-composer": Composer,
   "chat-message": Message,

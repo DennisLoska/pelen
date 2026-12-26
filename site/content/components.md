@@ -33,7 +33,7 @@ Use the searchable catalog on `/components` to inspect live previews across all 
 | --- | --- |
 | **Primitives** | `Button`, `IconButton`, `Badge`, `Card`, `Input`, `Select`, `Combobox`, `Dialog`, `Sheet`, `Tabs`, `DataTable`, `CodeBlock`, `DiffView`, `Toaster` |
 | **Media** | `AudioPlayer`, `VideoPlayer`, `ImageViewer`, `MediaCard`, `AssetGrid` |
-| **Layout** | `AppShell`, `SidebarNav`, `MobileTopbar`, `PageHeader`, `ThemeSwitcher`, `HStack`, `VStack`, `Grid`, `Divider` |
+| **Layout** | `AppShell`, `AppHeader`, `TopNav`, `SidebarNav`, `MobileTopbar`, `MobileBottomNav`, `PageHeader`, `ThemeSwitcher`, `HStack`, `VStack`, `Grid`, `Divider` |
 | **Chat** | `ChatPanel`, `ChatSidebar`, `ChatLauncher`, `ChatComposer`, `ChatThread`, `ChatMessage`, `Markdown`, `AttachmentStrip`, `createPelenChat` |
 | **AI Settings** | `AiSettingsPanel`, `FallbackLadderEditor`, `ModelPicker`, `ModelManager`, `ProviderStatusList`, `UsageCostPanel`, `CostBadge`, `createAiSettings` |
 | **System Telemetry** | `SystemStatusStrip`, `HardwareCard`, `CpuCard`, `GpuCard`, `RamCard`, `DiskCard`, `Sparkline`, `createSystemTelemetry` |
@@ -69,6 +69,15 @@ export function WorkspaceApp() {
   );
 }
 ```
+
+## Shell Navigation & Bottom Insets
+
+`<AppShell>` defaults to `layout="sidebar"` and `mobileNav="drawer"`, and also supports a full-width desktop header (`layout="header"` backed by `<AppHeader>` and `<TopNav>`) and a sticky mobile bottom bar (`mobileNav="bottom-bar"` backed by `<MobileBottomNav>`). Both mobile modes work with either desktop layout:
+
+- **Top-header desktop navigation:** pass `layout="header"`, optional `navVariant="pills" | "tabs"`, `statusStrip` (for a compact `<SystemStatusStrip variant="compact" />`), and `headerActions` (defaults to `<ThemeSwitcher align="end" />`).
+- **Mobile bottom navigation:** pass `mobileNav="bottom-bar"` (with optional `mobileNavItems` and `NavItem.shortLabel`) to render `<MobileBottomNav>` with safe-area padding (`env(safe-area-inset-bottom)`).
+- **Coordinated bottom insets:** while visible below `md`, `<MobileBottomNav>` publishes `--pelen-bottom-nav-inset` on `document.documentElement`; `<ChatLauncher>` (plus optional `bottomOffset`) and `<Toaster>` bottom placements automatically clear the footer bar.
+- **Full-viewport views:** pass `fillViewport` on `<AppShell>` (for example on `/chat`) so full-page `<ChatPanel variant="page" />` fills the exact remaining height between top header and bottom navigation without `calc(100dvh - ...)` hacks. Use `<PageHeader variant="flush" />` for full-width edge-to-edge header bands.
 
 ## Managed Chat Uploads & Media Fallbacks
 

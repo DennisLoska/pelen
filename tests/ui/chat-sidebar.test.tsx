@@ -13,7 +13,15 @@ describe("ChatLauncher", () => {
     const user = userEvent.setup(); const onOpen = vi.fn();
     render(() => <ChatLauncher open={false} onOpen={onOpen} />);
     const button = screen.getByRole("button", { name: "Open assistant" });
-    expect(button).toHaveClass("fixed", "right-4", "bottom-4", "z-40", "size-12", "rounded-full", "shadow-lg");
+    expect(button).toHaveClass(
+      "fixed",
+      "right-4",
+      "bottom-[calc(1rem+var(--pelen-bottom-nav-inset,0px)+var(--pelen-launcher-offset,0px))]",
+      "z-40",
+      "size-12",
+      "rounded-full",
+      "shadow-lg",
+    );
     await user.click(button); expect(onOpen).toHaveBeenCalledOnce();
   });
 

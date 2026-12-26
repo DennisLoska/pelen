@@ -94,7 +94,7 @@ export function ChatView(props: ChatRendererProps & { chat: PelenChat; voice: Co
   }];
 
   return (
-    <div class="flex h-[calc(100dvh-3.5rem)] min-h-0 flex-col md:h-dvh xl:flex-row">
+    <div class="flex min-h-0 flex-1 flex-col xl:flex-row">
       <div class="page-heading shrink-0 border-b border-border p-3 xl:hidden">
         <Button size="sm" variant="outline" aria-expanded={historyOpen()} onClick={() => {
           if (!historyOpen()) props.voice.onCancel?.();
@@ -112,7 +112,7 @@ export function ChatView(props: ChatRendererProps & { chat: PelenChat; voice: Co
           onDelete={remove} onBulkDelete={removeMany} confirmDelete
           loading={sessions.state === "pending" || selecting()} />
       </aside>
-      <div class="min-h-0 min-w-0 flex-1 xl:block" classList={{ hidden: historyOpen() }}>
+      <div class="min-h-0 min-w-0 flex-1 flex-col xl:flex" classList={{ hidden: historyOpen(), flex: !historyOpen() }}>
         <ChatPanel chat={chat} variant="page" showUsage title={<h1>Pelenloth AI</h1>}
           renderers={props.renderers} onAction={props.onAction}
           emptyState={<div class="grid justify-items-center gap-3">
