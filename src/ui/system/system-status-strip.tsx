@@ -127,9 +127,14 @@ export function SystemStatusStrip(props: SystemStatusStripProps): JSX.Element {
             data-tone={m().cpuTone}
             class="inline-flex items-center gap-1.5 whitespace-nowrap"
           >
-            <IconCpu size={13} class="text-muted-foreground" />
+            <IconCpu size={13} class="shrink-0 text-muted-foreground" />
             <span class="text-muted-foreground">{t().cpu}</span>
-            <span class={cn("font-mono font-medium tabular-nums", toneTextClass(m().cpuTone))}>
+            <span
+              class={cn(
+                "inline-block min-w-[6.5ch] text-right font-mono font-medium tabular-nums",
+                toneTextClass(m().cpuTone),
+              )}
+            >
               {formatPercent(m().cpuPct)}
             </span>
           </span>
@@ -139,13 +144,18 @@ export function SystemStatusStrip(props: SystemStatusStripProps): JSX.Element {
             data-tone={m().ramTone}
             class="inline-flex items-center gap-1.5 whitespace-nowrap"
           >
-            <IconMemory size={13} class="text-muted-foreground" />
+            <IconMemory size={13} class="shrink-0 text-muted-foreground" />
             <span class="text-muted-foreground">{t().ram}</span>
-            <span class={cn("font-mono font-medium tabular-nums", toneTextClass(m().ramTone))}>
+            <span
+              class={cn(
+                "inline-block min-w-[9.5ch] text-right font-mono font-medium tabular-nums",
+                toneTextClass(m().ramTone),
+              )}
+            >
               {formatGib(m().snap.memory.usedBytes)}
             </span>
             <Show when={variant() === "bar"}>
-              <span class="font-mono text-muted-foreground tabular-nums">
+              <span class="inline-block min-w-[11.5ch] text-left font-mono text-muted-foreground tabular-nums">
                 / {formatGib(m().snap.memory.totalBytes)}
               </span>
             </Show>
@@ -158,13 +168,18 @@ export function SystemStatusStrip(props: SystemStatusStripProps): JSX.Element {
                 data-tone={m().gpuTone}
                 class="inline-flex items-center gap-1.5 whitespace-nowrap"
               >
-                <IconGpu size={13} class="text-muted-foreground" />
+                <IconGpu size={13} class="shrink-0 text-muted-foreground" />
                 <span class="text-muted-foreground">{t().gpu}</span>
-                <span class={cn("font-mono font-medium tabular-nums", toneTextClass(m().gpuTone))}>
+                <span
+                  class={cn(
+                    "inline-block min-w-[6.5ch] text-right font-mono font-medium tabular-nums",
+                    toneTextClass(m().gpuTone),
+                  )}
+                >
                   {formatPercent(gpu().utilizationPercent)}
                 </span>
                 <Show when={gpu().temperatureC !== undefined}>
-                  <span class="font-mono text-muted-foreground tabular-nums">
+                  <span class="inline-block min-w-[5.5ch] text-right font-mono text-muted-foreground tabular-nums">
                     {formatTempC(gpu().temperatureC!)}
                   </span>
                 </Show>
@@ -174,9 +189,9 @@ export function SystemStatusStrip(props: SystemStatusStripProps): JSX.Element {
 
           <Show when={m().hasDiskIo}>
             <span data-metric="disk" class="inline-flex items-center gap-1.5 whitespace-nowrap">
-              <IconHardDrive size={13} class="text-muted-foreground" />
+              <IconHardDrive size={13} class="shrink-0 text-muted-foreground" />
               <span class="text-muted-foreground">{t().disk}</span>
-              <span class="font-mono font-medium tabular-nums text-foreground">
+              <span class="inline-block min-w-[11.5ch] text-right font-mono font-medium tabular-nums text-foreground">
                 {formatBytesPerSec(m().diskIoBytesPerSec)}
               </span>
             </span>

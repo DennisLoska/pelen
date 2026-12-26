@@ -120,7 +120,7 @@ export function GpuCard(props: GpuCardProps): JSX.Element {
                         </div>
                         <span
                           class={cn(
-                            "font-mono text-lg font-semibold tabular-nums",
+                            "inline-block min-w-[6.5ch] shrink-0 text-right font-mono text-lg font-semibold tabular-nums",
                             toneTextClass(utilTone()),
                           )}
                         >
@@ -161,18 +161,30 @@ export function GpuCard(props: GpuCardProps): JSX.Element {
                       >
                         <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground font-mono tabular-nums">
                           <Show when={gpu().temperatureC !== undefined}>
-                            <span>{`${t().tempPrefix} ${formatTempC(gpu().temperatureC ?? 0)}`}</span>
+                            <span class="inline-flex items-center gap-1 whitespace-nowrap">
+                              <span>{t().tempPrefix}</span>
+                              <span class="inline-block min-w-[5.5ch] text-right">
+                                {formatTempC(gpu().temperatureC ?? 0)}
+                              </span>
+                            </span>
                           </Show>
                           <Show when={gpu().powerWatts !== undefined}>
-                            <span>
-                              {Math.round(gpu().powerWatts ?? 0)} W
+                            <span class="inline-flex items-center gap-1 whitespace-nowrap">
+                              <span class="inline-block min-w-[5.5ch] text-right">
+                                {`${Math.round(gpu().powerWatts ?? 0)} W`}
+                              </span>
                               <Show when={gpu().powerLimitWatts !== undefined}>
-                                {` / ${Math.round(gpu().powerLimitWatts ?? 0)} W`}
+                                <span>{`/ ${Math.round(gpu().powerLimitWatts ?? 0)} W`}</span>
                               </Show>
                             </span>
                           </Show>
                           <Show when={gpu().fanPercent !== undefined}>
-                            <span>{`${t().fanPrefix} ${formatPercent(gpu().fanPercent ?? 0, 0)}`}</span>
+                            <span class="inline-flex items-center gap-1 whitespace-nowrap">
+                              <span>{t().fanPrefix}</span>
+                              <span class="inline-block min-w-[4.5ch] text-right">
+                                {formatPercent(gpu().fanPercent ?? 0, 0)}
+                              </span>
+                            </span>
                           </Show>
                         </div>
                       </Show>
