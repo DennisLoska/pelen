@@ -1,6 +1,7 @@
 import { Popover as KobaltePopover, type PopoverRootProps } from "@kobalte/core/popover";
-import { mergeProps, splitProps, type JSX } from "solid-js";
+import { mergeProps, splitProps, useContext, type JSX } from "solid-js";
 import { cn } from "../cn.js";
+import { DialogPortalContainerContext } from "./dialog-behavior.js";
 
 /** Props for {@link Popover}. */
 export interface PopoverProps {
@@ -101,8 +102,9 @@ export interface PopoverContentProps {
  */
 export function PopoverContent(props: PopoverContentProps): JSX.Element {
   const [local, rest] = splitProps(props, ["class"]);
+  const portalContainer = useContext(DialogPortalContainerContext);
   return (
-    <KobaltePopover.Portal>
+    <KobaltePopover.Portal mount={portalContainer()}>
       <KobaltePopover.Content
         class={cn(
           "z-50 min-w-48 rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-md outline-none [transform-origin:var(--kb-popper-content-transform-origin)] data-[expanded]:animate-[pelen-pop-in_150ms_var(--ease-out-expo)] data-[closed]:animate-[pelen-pop-out_120ms_ease-in_forwards]",

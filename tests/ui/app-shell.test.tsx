@@ -578,7 +578,7 @@ describe("App Shell slot ownership and focus", () => {
     expect(mobileThemeButton).toBeInTheDocument();
 
     await user.click(mobileThemeButton);
-    const themeGroup = await screen.findByRole("radiogroup", { name: "Theme" });
+    const themeGroup = await within(dialog).findByRole("radiogroup", { name: "Theme" });
     expect(themeGroup).toBeInTheDocument();
 
     await user.click(within(themeGroup).getByRole("radio", { name: "Light" }));

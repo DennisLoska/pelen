@@ -2,6 +2,7 @@ import { Dialog as KobalteDialog, type DialogContentOptions } from "@kobalte/cor
 import { cva } from "class-variance-authority";
 import {
   createContext,
+  createSignal,
   Show,
   splitProps,
   useContext,
@@ -11,7 +12,11 @@ import {
 } from "solid-js";
 import { cn } from "../cn.js";
 import { IconX } from "../icons.js";
-import { createDialogContentBehavior, DialogCloseButtonBase } from "./dialog-behavior.js";
+import {
+  createDialogContentBehavior,
+  DialogCloseButtonBase,
+  DialogPortalContainerContext,
+} from "./dialog-behavior.js";
 import { IconButton } from "./icon-button.js";
 
 const SheetModalContext = createContext<Accessor<boolean>>(() => true);
@@ -160,11 +165,13 @@ export interface SheetContentProps extends JSX.HTMLAttributes<HTMLDivElement> {
  */
 export function SheetContent(props: SheetContentProps): JSX.Element {
   const isModal = useContext(SheetModalContext);
+  const [portalContainer, setPortalContainer] = createSignal<HTMLElement | undefined>(undefined);
   const [local, rest] = splitProps(props, [
     "as",
     "side",
     "class",
     "children",
+    "ref",
     "initialFocus",
     "dismissible",
     "hideCloseButton",
@@ -175,6 +182,12 @@ export function SheetContent(props: SheetContentProps): JSX.Element {
     "onInteractOutside",
   ]);
   const behavior = createDialogContentBehavior(local);
+  const assignRef = (el: HTMLElement): void => {
+    setPortalContainer(el);
+    if (typeof local.ref === "function") {
+      (local.ref as (node: HTMLElement) => void)(el);
+    }
+  };
   return (
     <KobalteDialog.Portal>
       <Show when={isModal()}>
@@ -182,11 +195,14 @@ export function SheetContent(props: SheetContentProps): JSX.Element {
       </Show>
       <KobalteDialog.Content<ValidComponent>
         as={local.as ?? "div"}
+        ref={assignRef}
         class={cn(sheetContentVariants({ side: local.side }), local.class)}
         {...rest}
         {...behavior}
       >
-        <div class="flex flex-1 flex-col overflow-y-auto">{local.children}</div>
+        <DialogPortalContainerContext.Provider value={portalContainer}>
+          <div class="flex flex-1 flex-col overflow-y-auto">{local.children}</div>
+        </DialogPortalContainerContext.Provider>
         <Show when={!(local.hideCloseButton ?? local.dismissible === false)}>
           <KobalteDialog.CloseButton
             as={IconButton}
