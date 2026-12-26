@@ -67,8 +67,8 @@ const HIGH_SNAPSHOT: SystemSnapshot = {
   memory: {
     totalBytes: 128 * GIB,
     usedBytes: 128 * GIB,
-    freeBytes: 0,
-    cachedBytes: 0,
+    freeBytes: 100 * GIB,
+    cachedBytes: 100 * GIB,
     swapTotalBytes: 16 * GIB,
     swapUsedBytes: 8 * GIB,
   },
@@ -137,6 +137,38 @@ async function measureStrip(page: Page, variant: "bar" | "compact"): Promise<Str
   }, variant);
 }
 
+async function measureRamBreakdown(page: Page): Promise<{
+  container: { width: number; height: number; overflows: boolean };
+  groups: Array<{ x: number; y: number; width: number; height: number }>;
+}> {
+  return page.evaluate(async () => {
+    await document.fonts.ready;
+    const headings = Array.from(document.querySelectorAll("h3"));
+    const memHeading = headings.find((h) => h.textContent?.trim() === "Memory");
+    const card = memHeading?.closest("section");
+    const paragraph = card?.querySelector("p");
+    if (!paragraph) throw new Error("RamCard breakdown paragraph not found");
+    const pRect = paragraph.getBoundingClientRect();
+    const groups = Array.from(paragraph.children).map((el) => {
+      const r = el.getBoundingClientRect();
+      return {
+        x: Math.round(r.x * 100) / 100,
+        y: Math.round(r.y * 100) / 100,
+        width: Math.round(r.width * 100) / 100,
+        height: Math.round(r.height * 100) / 100,
+      };
+    });
+    return {
+      container: {
+        width: Math.round(pRect.width * 100) / 100,
+        height: Math.round(pRect.height * 100) / 100,
+        overflows: paragraph.scrollWidth > paragraph.clientWidth + 1,
+      },
+      groups,
+    };
+  });
+}
+
 test.use({ scenario: "default" });
 test("shows live telemetry and the workspace database", async ({ page, open, checkA11y }) => {
   await open("system");
@@ -173,6 +205,7 @@ test("keeps SystemStatusStrip bounding boxes stable between single-digit and 3-d
     await expect(barStrip.locator('[data-metric="ram"]')).toContainText("8.0 GiB");
     const desktopBarLow = await measureStrip(page, "bar");
     const desktopCompactLow = await measureStrip(page, "compact");
+    const desktopRamLow = await measureRamBreakdown(page);
 
     current = HIGH_SNAPSHOT;
     await open("system");
@@ -180,6 +213,7 @@ test("keeps SystemStatusStrip bounding boxes stable between single-digit and 3-d
     await expect(barStrip.locator('[data-metric="ram"]')).toContainText("128.0 GiB");
     const desktopBarHigh = await measureStrip(page, "bar");
     const desktopCompactHigh = await measureStrip(page, "compact");
+    const desktopRamHigh = await measureRamBreakdown(page);
 
     expect(desktopBarLow.pageOverflows).toBe(false);
     expect(desktopBarHigh.pageOverflows).toBe(false);
@@ -187,18 +221,22 @@ test("keeps SystemStatusStrip bounding boxes stable between single-digit and 3-d
     expect(desktopBarHigh.strip.overflows).toBe(false);
     expect(desktopCompactLow.strip.overflows).toBe(false);
     expect(desktopCompactHigh.strip.overflows).toBe(false);
+    expect(desktopRamLow.container.overflows).toBe(false);
+    expect(desktopRamHigh.container.overflows).toBe(false);
 
     expect(desktopBarHigh.strip).toEqual(desktopBarLow.strip);
     expect(desktopBarHigh.metrics).toEqual(desktopBarLow.metrics);
     expect(desktopCompactHigh.strip).toEqual(desktopCompactLow.strip);
     expect(desktopCompactHigh.metrics).toEqual(desktopCompactLow.metrics);
+    expect(desktopRamHigh).toEqual(desktopRamLow);
 
-    // Mobile (390px): verify bar strip and compact strip inside navigation drawer
+    // Mobile (390px): verify bar strip, RamCard breakdown, and compact strip inside navigation drawer
     await page.setViewportSize({ width: 390, height: 844 });
     current = LOW_SNAPSHOT;
     await open("system");
     await expect(barStrip.locator('[data-metric="cpu"]')).toContainText("4.0%");
     const mobileBarLow = await measureStrip(page, "bar");
+    const mobileRamLow = await measureRamBreakdown(page);
     await page.getByRole("button", { name: "Open navigation" }).click();
     await settle(page);
     const mobileCompactLow = await measureStrip(page, "compact");
@@ -207,6 +245,7 @@ test("keeps SystemStatusStrip bounding boxes stable between single-digit and 3-d
     await open("system");
     await expect(barStrip.locator('[data-metric="cpu"]')).toContainText("100.0%");
     const mobileBarHigh = await measureStrip(page, "bar");
+    const mobileRamHigh = await measureRamBreakdown(page);
     await page.getByRole("button", { name: "Open navigation" }).click();
     await settle(page);
     const mobileCompactHigh = await measureStrip(page, "compact");
@@ -217,11 +256,14 @@ test("keeps SystemStatusStrip bounding boxes stable between single-digit and 3-d
     expect(mobileBarHigh.strip.overflows).toBe(false);
     expect(mobileCompactLow.strip.overflows).toBe(false);
     expect(mobileCompactHigh.strip.overflows).toBe(false);
+    expect(mobileRamLow.container.overflows).toBe(false);
+    expect(mobileRamHigh.container.overflows).toBe(false);
 
     expect(mobileBarHigh.strip).toEqual(mobileBarLow.strip);
     expect(mobileBarHigh.metrics).toEqual(mobileBarLow.metrics);
     expect(mobileCompactHigh.strip).toEqual(mobileCompactLow.strip);
     expect(mobileCompactHigh.metrics).toEqual(mobileCompactLow.metrics);
+    expect(mobileRamHigh).toEqual(mobileRamLow);
   } finally {
     await page.unroute(routePattern);
   }

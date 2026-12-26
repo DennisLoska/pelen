@@ -146,8 +146,27 @@ export function RamCard(props: RamCardProps): JSX.Element {
                 </Show>
               </div>
 
-              <p class="font-mono text-xs tabular-nums text-muted-foreground">
-                {`${formatGib(s().memory.usedBytes)} / ${formatGib(s().memory.totalBytes)} · ${t().cached} ${formatGib(s().memory.cachedBytes)} · ${t().free} ${formatGib(s().memory.freeBytes)}`}
+              <p class="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs tabular-nums text-muted-foreground">
+                <span class="inline-flex items-center gap-1 whitespace-nowrap">
+                  <span class="inline-block min-w-[9.5ch] text-right">
+                    {formatGib(s().memory.usedBytes)}
+                  </span>
+                  <span class="inline-block min-w-[11.5ch] text-left">
+                    {`/ ${formatGib(s().memory.totalBytes)}`}
+                  </span>
+                </span>
+                <span class="inline-flex items-center gap-1 whitespace-nowrap">
+                  <span>{t().cached}</span>
+                  <span class="inline-block min-w-[9.5ch] text-right">
+                    {formatGib(s().memory.cachedBytes)}
+                  </span>
+                </span>
+                <span class="inline-flex items-center gap-1 whitespace-nowrap">
+                  <span>{t().free}</span>
+                  <span class="inline-block min-w-[9.5ch] text-right">
+                    {formatGib(s().memory.freeBytes)}
+                  </span>
+                </span>
               </p>
             </div>
 

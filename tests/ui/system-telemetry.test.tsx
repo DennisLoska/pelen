@@ -575,7 +575,7 @@ describe("Hardware Telemetry UI Components", () => {
     // RamCard: used, total, cached, swap
     expect(screen.getByText(/16\.0 GiB/)).toBeInTheDocument();
     expect(screen.getByText(/32\.0 GiB/)).toBeInTheDocument();
-    expect(screen.getByText(/6\.0 GiB/)).toBeInTheDocument();
+    expect(screen.getByText(/^6\.0 GiB$/)).toBeInTheDocument();
 
     // DiskCard: mounts, throughput via formatBytesPerSec, IOPS
     expect(screen.getByText("/")).toBeInTheDocument();
@@ -995,9 +995,13 @@ describe("Hardware Telemetry UI Components", () => {
     const cpuTemp = screen.getByText("61°C");
     expect(cpuTemp).toHaveClass("inline-block", "min-w-[5.5ch]", "text-right");
 
-    // RamCard header percentage badge readout
+    // RamCard header percentage badge and breakdown GiB readouts
     const ramPctBadge = screen.getAllByText("50.0%")[0];
     expect(ramPctBadge).toHaveClass("inline-block", "min-w-[6.5ch]", "text-right");
+    expect(screen.getByText("16.0 GiB")).toHaveClass("inline-block", "min-w-[9.5ch]", "text-right");
+    expect(screen.getByText("/ 32.0 GiB")).toHaveClass("inline-block", "min-w-[11.5ch]", "text-left");
+    expect(screen.getByText("6.0 GiB")).toHaveClass("inline-block", "min-w-[9.5ch]", "text-right");
+    expect(screen.getByText("10.0 GiB")).toHaveClass("inline-block", "min-w-[9.5ch]", "text-right");
 
     // GpuCard utilization and footer readouts
     expect(screen.getByText("77.0%")).toHaveClass("inline-block", "min-w-[6.5ch]", "text-right", "tabular-nums");
