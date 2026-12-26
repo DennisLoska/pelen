@@ -428,7 +428,7 @@ describe("FallbackLadderEditor remove and restore", () => {
     expect(within(rows()[0]!).getByRole("button", { name: /remove/i })).toBeDisabled();
   });
 
-  it("does not show the advisory status note when restoring a deployment route, but shows it for an unsaved non-deployment model", async () => {
+  it("marks an unsaved non-deployment route visually with a dashed unsaved state and tooltip instead of an extra text row", async () => {
     const user = userEvent.setup();
     const { client } = createClient();
     renderEditor({
@@ -448,13 +448,20 @@ describe("FallbackLadderEditor remove and restore", () => {
 
     const openAiRow = rowFor("openai");
     expect(openAiRow).toHaveTextContent(/gpt-6\.2-sol/);
+    expect(openAiRow.dataset.unsaved).toBeUndefined();
     expect(
       within(openAiRow).queryByText("Provider status is advisory for this unsaved route."),
     ).not.toBeInTheDocument();
 
     await editModel(user, "openai", "gpt-6-luna");
+    const editedRow = rowFor("openai");
+    expect(editedRow.dataset.unsaved).toBe("true");
+    expect(editedRow.className).toMatch(/\bborder-dashed\b/);
     expect(
-      within(rowFor("openai")).getByText("Provider status is advisory for this unsaved route."),
+      within(editedRow).queryByText("Provider status is advisory for this unsaved route."),
+    ).not.toBeInTheDocument();
+    expect(
+      within(editedRow).getByTitle("Provider status is advisory for this unsaved route."),
     ).toBeInTheDocument();
   });
 });
@@ -1520,7 +1527,7 @@ describe("FallbackLadderEditor single-row controls and drag-and-drop", () => {
   it("flushes a settling drag before saving or removing a step", async () => {
     const user = userEvent.setup();
     const { client, save } = createClient();
-    renderEditor({ client });
+    const { unmount } = renderEditor({ client });
     const initialRows = rows();
     mockRowRects(initialRows);
 
@@ -1538,6 +1545,21 @@ describe("FallbackLadderEditor single-row controls and drag-and-drop", () => {
       { provider: "opencode-go", model: "deepseek-v4.1-flash" },
       { provider: "anthropic", model: "claude-sonnet-5-5" },
     ]);
+    unmount();
+
+    renderEditor({ client: createClient().client });
+    const secondRunRows = rows();
+    mockRowRects(secondRunRows);
+    const dragHandle = secondRunRows[0]!.querySelector<HTMLElement>('[data-drag-handle="true"]')!;
+    dragHandle.dispatchEvent(pointerEvent("pointerdown", { clientY: 26 }));
+    window.dispatchEvent(pointerEvent("pointermove", { clientY: 150 }));
+    window.dispatchEvent(pointerEvent("pointerup", { clientY: 150 }));
+
+    // Removing a step during the settle window flushes the drop first and removes the requested step cleanly
+    await user.click(screen.getByRole("button", { name: "Remove OpenAI" }));
+    expect(rows()).toHaveLength(2);
+    expect(rows()[0]).toHaveTextContent(/opencode/i);
+    expect(rows()[1]).toHaveTextContent(/anthropic/i);
   });
 
   it("cancels active drag on pointercancel, window blur, or mouse button release outside viewport", () => {

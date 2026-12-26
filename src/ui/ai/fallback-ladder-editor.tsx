@@ -28,6 +28,7 @@ import { Button } from "../primitives/button.js";
 import { Card, CardContent, CardHeader, CardTitle } from "../primitives/card.js";
 import { IconButton } from "../primitives/icon-button.js";
 import { Select, type SelectOption } from "../primitives/select.js";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../primitives/tooltip.js";
 import { AddLadderStep } from "./add-ladder-step.js";
 import {
   isModelsControllerUnsupported,
@@ -448,6 +449,10 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
 
   const canDrag = () => Boolean(props.client) && !saving() && draft().length > 1;
   const isDraggingAny = () => Boolean(drag()?.active);
+  const hasSettlingReorder = () => {
+    const current = drag();
+    return Boolean(current?.settling && current.targetIndex !== current.startIndex);
+  };
 
   const computeSettleOffsetY = (state: DragState): number => {
     let offset = 0;
@@ -728,10 +733,14 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                       .map((route) => route.model),
                   ),
               );
+              const isUnsavedRoute = () => {
+                if (!props.client) return false;
+                const baseline = savedModels().size > 0 ? savedModels() : deploymentModels();
+                return !baseline.has(model());
+              };
               const statusNote = () => {
                 if (!status()) return undefined;
-                const baseline = savedModels().size > 0 ? savedModels() : deploymentModels();
-                if (!baseline.has(model())) {
+                if (isUnsavedRoute()) {
                   return "Provider status is advisory for this unsaved route.";
                 }
                 if (props.state.invalid && !deploymentModels().has(model())) {
@@ -829,10 +838,12 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                   ref={(el) => { rowElements.set(stepId, el); }}
                   role="listitem"
                   data-dragging={isDraggingRow() ? "true" : undefined}
+                  data-unsaved={isUnsavedRoute() ? "true" : undefined}
                   onPointerDown={(event) => handleRowPointerDown(stepId, index(), event)}
                   style={rowStyle(stepId, index())}
                   class={cn(
                     "@container relative grid min-w-0 gap-1.5 rounded-md border border-border bg-background px-2.5 py-2",
+                    isUnsavedRoute() && !isDraggingRow() && !isSettlingRow() && "border-dashed border-primary/50 bg-muted/20",
                     canDrag() && !isDraggingAny() && "cursor-grab",
                     isDraggingRow() && "z-20 cursor-grabbing border-ring/50 bg-card shadow-md ring-2 ring-ring/30",
                     isSettlingRow() && "z-20 border-ring/30 bg-card shadow-sm",
@@ -866,7 +877,30 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                         <span class="truncate text-sm font-medium text-foreground">{providerName(provider())}</span>
                         <Show when={index() === 0}><Badge variant="secondary">Default</Badge></Show>
                         <Show when={status()} fallback={<Badge variant="outline">Status unavailable</Badge>}>
-                          {(value) => <Badge variant={statusVariants[value()]}>{value()}</Badge>}
+                          {(value) => (
+                            <Show
+                              when={statusNote()}
+                              fallback={<Badge variant={statusVariants[value()]}>{value()}</Badge>}
+                            >
+                              {(note) => (
+                                <Tooltip>
+                                  <TooltipTrigger
+                                    data-no-drag=""
+                                    title={note()}
+                                    class="inline-flex cursor-help rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                  >
+                                    <Badge
+                                      variant={statusVariants[value()]}
+                                      class="border-dashed opacity-85"
+                                    >
+                                      {value()}
+                                    </Badge>
+                                  </TooltipTrigger>
+                                  <TooltipContent>{note()}</TooltipContent>
+                                </Tooltip>
+                              )}
+                            </Show>
+                          )}
                         </Show>
                       </div>
                     </div>
@@ -959,11 +993,6 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                   </div>
 
                   <Show when={props.client}>
-                    <div class="flex flex-wrap items-center gap-x-2 gap-y-1 pl-6 empty:hidden">
-                      <Show when={statusNote()}>
-                        {(note) => <span class="text-xs text-muted-foreground">{note()}</span>}
-                      </Show>
-                    </div>
                     <div role="status" class="grid gap-1 pl-6 empty:hidden">
                       <Show when={info().loading}>
                         <span class="text-xs text-muted-foreground">Loading models…</span>
@@ -1089,7 +1118,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
           <div class="flex flex-wrap items-center gap-2 border-t border-border pt-3">
             <Button
               size="sm"
-              disabled={!dirty() && !drag()?.settling}
+              disabled={!dirty() && !hasSettlingReorder()}
               loading={saving()}
               onClick={() => {
                 flushPendingDrag();
@@ -1098,7 +1127,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
             >
               Save ladder
             </Button>
-            <Button size="sm" variant="outline" disabled={(!dirty() && !drag()?.settling) || saving()} onClick={() => resetDraft(props.state)}>Discard changes</Button>
+            <Button size="sm" variant="outline" disabled={(!dirty() && !hasSettlingReorder()) || saving()} onClick={() => resetDraft(props.state)}>Discard changes</Button>
             <Button size="sm" variant="ghost" disabled={saving()} onClick={() => { cancelDrag(); void save(null); }}>Reset to defaults</Button>
           </div>
         </Show>
