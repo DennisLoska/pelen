@@ -1,9 +1,11 @@
 /// <reference types="vite/client" />
-import { fireEvent, render, screen } from "@solidjs/testing-library";
+import { fireEvent, render, screen, within } from "@solidjs/testing-library";
+import { userEvent } from "@testing-library/user-event";
 import { For } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PELEN_SKILLS } from "../../src/skills/index.js";
 import { computeRunMetrics } from "../../src/eval/index.js";
+import { AppShell, ThemeSwitcher } from "../../src/ui/index.js";
 import { CodeBlock } from "../../site/src/docs/code-block.js";
 import { CopyMarkdownButton } from "../../site/src/docs/copy-markdown-button.js";
 import { DocPage } from "../../site/src/docs/doc-page.js";
@@ -412,5 +414,40 @@ describe("inline Markdown in docs chrome", () => {
     expect(screen.getByText("npm run site:build").tagName).toBe("CODE");
     expect(container.textContent).toContain("SeparatorProps only forwards native attributes.");
     expect(container.textContent).not.toContain("`");
+  });
+});
+
+describe("DocsLayout mobile sidebar theme switcher", () => {
+  it("shows only the theme button in the mobile drawer footer when mode='popover' and opens the theme list on click", async () => {
+    const user = userEvent.setup();
+    render(() => (
+      <AppShell
+        brand={<span>pelen</span>}
+        currentPath="/system"
+        nav={[{ href: "/system", label: "System telemetry" }]}
+        footer={
+          <div class="flex items-center justify-between gap-2">
+            <ThemeSwitcher align="start" mode="popover" />
+            <a href="https://github.com/DennisLoska/pelen">GitHub</a>
+          </div>
+        }
+      >
+        <p>System docs</p>
+      </AppShell>
+    ));
+
+    await user.click(screen.getByRole("button", { name: "Open navigation" }));
+    const drawer = await screen.findByRole("dialog", { name: "Navigation" });
+
+    expect(within(drawer).queryByRole("radiogroup", { name: "Theme" })).toBeNull();
+    const themeButton = within(drawer).getByRole("button", { name: "Change theme" });
+    expect(themeButton).toBeInTheDocument();
+
+    await user.click(themeButton);
+    const themeGroup = await screen.findByRole("radiogroup", { name: "Theme" });
+    expect(themeGroup).toBeInTheDocument();
+
+    await user.click(within(themeGroup).getByRole("radio", { name: "Light" }));
+    expect(document.documentElement.dataset.theme).toBe("light");
   });
 });

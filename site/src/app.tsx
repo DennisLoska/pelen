@@ -199,9 +199,9 @@ function DocsLayout(props: ParentProps<{ currentPath: string }>) {
       link={Link}
       nav={nav}
       footer={
-        <div class="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-          <ThemeSwitcher align="start" />
-          <div class="flex items-center gap-3 px-2 text-xs text-muted-foreground md:px-1">
+        <div class="flex items-center justify-between gap-2">
+          <ThemeSwitcher align="start" mode="popover" />
+          <div class="flex items-center gap-3 px-1 text-xs text-muted-foreground">
             <a
               href={GITHUB_URL}
               target="_blank"
