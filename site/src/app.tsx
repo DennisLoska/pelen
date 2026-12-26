@@ -5,9 +5,12 @@ import {
   IconCheck,
   IconCode,
   IconCpu,
+  IconDatabase,
+  IconGitBranch,
   IconImage,
   IconLink,
   IconMessage,
+  IconMonitor,
   IconServer,
   IconShield,
   IconSliders,
@@ -36,6 +39,7 @@ import { Agents } from "./routes/agents";
 import { Ai } from "./routes/ai";
 import { ApiIndex } from "./routes/api-index";
 import { ApiPage } from "./routes/api-page";
+import { Architecture } from "./routes/architecture";
 import { Chat } from "./routes/chat";
 import { ComponentPage } from "./routes/component-page";
 import { ComponentsIndex } from "./routes/components-index";
@@ -44,6 +48,7 @@ import { GettingStarted } from "./routes/getting-started";
 import { Home } from "./routes/home";
 import { Icons } from "./routes/icons";
 import { NotFound } from "./routes/not-found";
+import { Recipes } from "./routes/recipes";
 import { Rpc } from "./routes/rpc";
 import { Runtimes } from "./routes/runtimes";
 import { Server } from "./routes/server";
@@ -51,29 +56,40 @@ import { Skills } from "./routes/skills";
 import { System } from "./routes/system";
 import { Testing } from "./routes/testing";
 import { Themes } from "./routes/themes";
+import { WhyPelen } from "./routes/why-pelen";
 
 const Link: ShellLink = (props) => <A {...props} />;
 const nav: NavSection[] = [
   {
-    id: "docs",
-    title: "Docs",
+    id: "learn",
+    title: "Learn",
     collapsible: true,
     defaultOpen: true,
     items: [
-      { href: "/", label: "Overview", icon: IconSparkles, match: "exact" },
       { href: "/getting-started", label: DOC_PAGE_TITLES["/getting-started"], icon: IconTerminal },
-      { href: "/server", label: DOC_PAGE_TITLES["/server"], icon: IconServer },
-      { href: "/runtimes", label: DOC_PAGE_TITLES["/runtimes"], icon: IconServer },
-      { href: "/themes", label: DOC_PAGE_TITLES["/themes"], icon: IconSun },
-      { href: "/icons", label: DOC_PAGE_TITLES["/icons"], icon: IconImage },
-      { href: "/ai", label: DOC_PAGE_TITLES["/ai"], icon: IconSliders },
+      { href: "/why-pelen", label: DOC_PAGE_TITLES["/why-pelen"], icon: IconSparkles },
+      { href: "/architecture", label: DOC_PAGE_TITLES["/architecture"], icon: IconDatabase },
+      { href: "/recipes", label: DOC_PAGE_TITLES["/recipes"], icon: IconCode },
+      { href: "/skills", label: DOC_PAGE_TITLES["/skills"], icon: IconWrench },
+    ],
+  },
+  {
+    id: "reference",
+    title: "Reference",
+    collapsible: true,
+    defaultOpen: true,
+    items: [
+      { href: "/ai", label: DOC_PAGE_TITLES["/ai"], icon: IconGitBranch },
       { href: "/agents", label: DOC_PAGE_TITLES["/agents"], icon: IconBot },
       { href: "/chat", label: DOC_PAGE_TITLES["/chat"], icon: IconMessage },
+      { href: "/server", label: DOC_PAGE_TITLES["/server"], icon: IconServer },
+      { href: "/themes", label: DOC_PAGE_TITLES["/themes"], icon: IconSun },
+      { href: "/icons", label: DOC_PAGE_TITLES["/icons"], icon: IconImage },
       { href: "/system", label: DOC_PAGE_TITLES["/system"], icon: IconCpu },
       { href: "/eval", label: DOC_PAGE_TITLES["/eval"], icon: IconShield },
       { href: "/rpc", label: DOC_PAGE_TITLES["/rpc"], icon: IconLink },
       { href: "/testing", label: DOC_PAGE_TITLES["/testing"], icon: IconCheck },
-      { href: "/skills", label: DOC_PAGE_TITLES["/skills"], icon: IconWrench },
+      { href: "/runtimes", label: DOC_PAGE_TITLES["/runtimes"], icon: IconMonitor },
     ],
   },
   {
@@ -82,7 +98,7 @@ const nav: NavSection[] = [
     collapsible: true,
     defaultOpen: false,
     items: [
-      { href: "/components", label: "Browse all", icon: IconCode, match: "exact" },
+      { href: "/components", label: "Browse all", icon: IconSliders, match: "exact" },
       ...CATEGORIES.map((category) => ({
         id: "category-" + category.id,
         label: category.label,
@@ -116,6 +132,9 @@ const nav: NavSection[] = [
 const KNOWN_PATHS = new Set<string>([
   "/",
   "/getting-started",
+  "/why-pelen",
+  "/architecture",
+  "/recipes",
   "/server",
   "/runtimes",
   "/themes",
@@ -231,6 +250,9 @@ export function App() {
     <Router base={ROUTER_BASE} root={Layout}>
       <Route path="/" component={Home} />
       <Route path="/getting-started" component={GettingStarted} />
+      <Route path="/why-pelen" component={WhyPelen} />
+      <Route path="/architecture" component={Architecture} />
+      <Route path="/recipes" component={Recipes} />
       <Route path="/server" component={Server} />
       <Route path="/runtimes" component={Runtimes} />
       <Route path="/themes" component={Themes} />

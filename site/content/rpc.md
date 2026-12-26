@@ -1,10 +1,14 @@
 # RPC (tRPC + Zod)
 
-`@pelen/kit/rpc` and `@pelen/kit/rpc/server` provide an optional, end-to-end typed tRPC v11 + Zod v4 bridge over Pelen's chat engine, AI settings service, usage service, hardware telemetry sampler, and evaluation engine — keeping `@pelen/kit/ai`, `@pelen/kit/chat`, `@pelen/kit/eval`, and `@pelen/kit/ui` free of tRPC and Zod dependencies.
+`@pelen/kit/rpc` and `@pelen/kit/rpc/server` provide an optional, end-to-end typed tRPC v11 + Zod v4 bridge over Pelen's chat, AI settings, usage, telemetry, and evaluation services. Core packages stay completely free of tRPC and Zod dependencies.
+
+## When to use RPC
+
+Reach for `@pelen/kit/rpc` when your app already uses tRPC and wants shared procedure types across every Pelen service. If you prefer standard HTTP and SSE endpoints with zero extra peer dependencies, use [`@pelen/kit/server`](server.md) instead.
 
 ## Optional peer dependencies
 
-Install the RPC peers only when your app opts into `@pelen/kit/rpc`:
+Install the RPC peers only when opting into `@pelen/kit/rpc`:
 
 ```bash
 npm install zod@^4 @trpc/server@^11 @trpc/client@^11
@@ -12,7 +16,7 @@ npm install zod@^4 @trpc/server@^11 @trpc/client@^11
 
 ## Server setup
 
-Keep the server router in `server/router.ts` (exporting `AppRouter`) and consume that type in `client/index.ts`. Build sub-routers around Pelen's transport-agnostic services (`createChatEngine`, `createAiSettingsService`, `createUsageService`, `createSystemSampler`, `createEvalEngine`), compose them with `createPelenRouter`, and expose them through Fetch or Hono:
+Define the router in `server/router.ts` (exporting `AppRouter`) and consume that type on the client. Build sub-routers around Pelen's transport-agnostic services, compose them with `createPelenRouter`, and expose them via Fetch or Hono:
 
 ```ts
 import { anthropic, memoryUsageLedger, openai, pelen } from "@pelen/kit/ai";
@@ -74,11 +78,12 @@ export const handleTrpc = createPelenFetchHandler({
 // app.all("/api/trpc/*", createHonoTrpcRoute({ router: appRouter, endpoint: "/api/trpc" }));
 ```
 
-`createPelenFetchHandler` enforces a request body cap (`maxBodyBytes`, default 1 MiB), attaches `cache-control: no-store`, and sanitizes Zod validation errors without leaking stack traces or provider secrets. When using a typed principal context (`Ctx`), pass `createContext` to `createPelenFetchHandler` and a shared `trpc` instance (`createPelenTrpc<PelenTrpcContext<Ctx>>`) to `createUsageTrpcRouter({ service, trpc })` so `UsageService.resolveQuery(ctx, query)` receives the authenticated principal.
+- **Built-in hardening:** `createPelenFetchHandler` enforces `maxBodyBytes` (default 1 MiB), sets `cache-control: no-store`, and sanitizes Zod validation errors without leaking stack traces or provider secrets.
+- **Authenticated principals:** when using a typed context (`Ctx`), pass `createContext` to `createPelenFetchHandler` and create a shared instance with `createPelenTrpc<PelenTrpcContext<Ctx>>`. Pass that `trpc` instance to `createUsageTrpcRouter({ service, trpc })` so `UsageService.resolveQuery(ctx, query)` receives the authenticated principal.
 
 ## Client adapters
 
-In `client/index.ts`, import `AppRouter` as a type from `../server/router`. `createPelenClient` routes streaming procedures (`chat.send`, `system.stream`, `eval.stream`) over `httpBatchStreamLink` and standard queries and mutations over `httpBatchLink`:
+In `client/index.ts`, import `AppRouter` as a type from `../server/router`. `createPelenClient` automatically splits streaming procedures (`chat.send`, `system.stream`, `eval.stream`) over `httpBatchStreamLink` and standard queries/mutations over `httpBatchLink`:
 
 ```ts no-check: imports AppRouter from reader's server module
 import {
@@ -108,11 +113,15 @@ const usageSnapshot = await usageClient.get({ scope: "chat" }, { signal: control
 void usageSnapshot;
 ```
 
-`trpcChatTransport`, `trpcAiSettingsClient` (exposing `ladder.save`, `ladder.models`, `ladder.refreshModels`, `models.list`, `models.refresh`, and `models.setEnabled`), `trpcUsageClient`, `trpcSystemTelemetryClient`, and `trpcEvalClient` implement the same interfaces as Pelen's SSE/HTTP transports, so `<ChatPanel>`, `<AiSettingsPanel>` (including `<FallbackLadderEditor>` and `<ModelManager>`), `<UsageCostPanel>`, `<SystemStatusStrip>`, and `<EvalLab>` work unchanged.
+Every adapter (`trpcChatTransport`, `trpcAiSettingsClient`, `trpcUsageClient`, `trpcSystemTelemetryClient`, and `trpcEvalClient(trpc.eval)`) implements the exact same interface as Pelen's SSE/HTTP transports, so `<ChatPanel>`, `<AiSettingsPanel>`, `<UsageCostPanel>`, `<SystemStatusStrip>`, and `<EvalLab>` work unchanged.
 
 ## Chat attachments with tRPC
 
-Binary uploads, ranged downloads, and deletions always stay on the Fetch attachment routes (`/api/chat/attachments` and `/api/chat/attachments/:id`) rather than embedding base64 blobs inside tRPC JSON payloads. Configure `attachments` once on the shared `ChatEngine` used by `createChatTrpcRouter({ engine })` and either `chatFeature({ engine })` or `createChatAttachmentsHandler({ engine, authorize })`. Clients upload files through `uploadChatAttachment` (or `createPelenChat({ transport: trpcChatTransport(trpc), uploads: true })`) and send only the compact canonical `ChatAttachmentRef`s through `chat.send`; the shared engine verifies principal ownership and hydrates multimodal model inputs identically across tRPC and SSE.
+Keep binary file transfers on HTTP while chat turns stay over tRPC:
+
+- **Dedicated binary routes:** uploads, ranged downloads, and deletions stay on Fetch attachment routes (`/api/chat/attachments` and `/api/chat/attachments/:id`) instead of base64-encoding blobs in tRPC JSON payloads.
+- **One shared `ChatEngine`:** configure `attachments` once on the engine shared between `createChatTrpcRouter({ engine })` and either `chatFeature({ engine })` or `createChatAttachmentsHandler({ engine, authorize })`.
+- **Compact refs on the wire:** clients upload via `uploadChatAttachment` (or `createPelenChat({ transport: trpcChatTransport(trpc), uploads: true })`) and send canonical `ChatAttachmentRef`s through `chat.send`; the engine verifies principal ownership and hydrates multimodal inputs identically across tRPC and SSE.
 
 ```ts
 import type { Router } from "@pelen/kit/ai";
@@ -151,7 +160,7 @@ export const rpcRouter = createPelenRouter({
 
 ### `zodChatTool`
 
-Exported from `@pelen/kit/rpc/server`, `zodChatTool` creates a `DefinedTool` backed by a Zod v4 schema — generating Draft-07 JSON Schema via `z.toJSONSchema` and validating arguments via `safeParse`:
+Exported from `@pelen/kit/rpc/server`, `zodChatTool` turns a Zod v4 input schema into a `DefinedTool`, generating Draft-07 JSON Schema via `z.toJSONSchema` and validating arguments via `safeParse`:
 
 ```ts
 import { z } from "zod";
@@ -163,7 +172,7 @@ export const lookupTicket = zodChatTool({
   input: z.object({
     ticketId: z.string().min(1),
   }),
-  activityLabel: ({ ticketId }) => `Looking up ${ticketId}…`,
+  activityLabel: ({ ticketId }) => `Looking up ${ticketId}...`,
   execute: async ({ ticketId }) => ({ ticketId, status: "open" }),
   summarize: (res) => `${res.ticketId} (${res.status})`,
 });
@@ -171,7 +180,7 @@ export const lookupTicket = zodChatTool({
 
 ### `zodStructuredSchema`
 
-Exported from `@pelen/kit/rpc`, `zodStructuredSchema` converts any Zod v4 schema into a `@pelen/kit/ai`-compatible `StructuredSchema<T>` for `router.completeObject(...)`:
+Exported from `@pelen/kit/rpc`, `zodStructuredSchema` wraps any Zod v4 schema as a `@pelen/kit/ai`-compatible `StructuredSchema<T>` for `router.completeObject(...)`:
 
 ```ts
 import { z } from "zod";
@@ -190,11 +199,13 @@ const ReleaseNotes = zodStructuredSchema(
 
 ## Shared Zod schemas
 
-`@pelen/kit/rpc` exports reusable Zod v4 schemas for every core contract:
+`@pelen/kit/rpc` exports reusable Zod v4 schemas for every core Pelen contract. See the [RPC API reference](/api/rpc) for the complete list and types:
 
-- `ChatRequestSchema`, `ChatEventSchema`, `ChatUsageSchema`, `ChatAttachmentRefSchema`, `ChatSessionSummarySchema`, `StoredChatMessageSchema`, `UiMessageSchema`, `MediaPartSchema`
-- `AiModelOverrideSchema`, `AiSettingsSnapshotSchema`, `AiModelInUseSchema`, `AiModelSettingsSchema`, `AiModelEnabledWriteSchema`, `AiLadderRouteStatusSchema`, `AiLadderStateSchema`, `AiLadderWriteSchema`, `AiProviderModelsInputSchema`, `AiProviderModelOptionSchema`, `AiProviderModelsSchema`, `AiProviderModelSourceSchema`, `AiProviderModelDiscoveryIssueSchema`
-- `UsageSnapshotQuerySchema`, `UsageSnapshotTotalsSchema`, `UsageSnapshotRowSchema`, `UsageSnapshotCapSchema`, `UsageSnapshotBudgetSchema`, `UsageSnapshotSchema`
-- `SystemSnapshotSchema`
-- `EvalDatasetSchema`, `EvalCaseSchema`, `EvalArtifactSchema`, `EvalScorerSpecSchema`, `EvalRunSchema`, `EvalUsageMetricsSchema`, `EvalEventSchema`, `EvalHumanReviewSchema`, and procedure input schemas
-- `ThemeIdSchema`
+| Domain | Representative schemas |
+| --- | --- |
+| Chat | `ChatRequestSchema`, `ChatEventSchema`, `ChatUsageSchema`, `ChatAttachmentRefSchema`, `UiMessageSchema`, `MediaPartSchema` |
+| AI Settings | `AiSettingsSnapshotSchema`, `AiModelSettingsSchema`, `AiLadderStateSchema`, `AiLadderWriteSchema`, `AiProviderModelsSchema` |
+| Usage | `UsageSnapshotQuerySchema`, `UsageSnapshotSchema`, `UsageSnapshotTotalsSchema`, `UsageSnapshotBudgetSchema` |
+| System | `SystemSnapshotSchema` |
+| Evaluation | `EvalDatasetSchema`, `EvalCaseSchema`, `EvalScorerSpecSchema`, `EvalRunSchema`, `EvalUsageMetricsSchema`, `EvalEventSchema` |
+| Themes | `ThemeIdSchema` |

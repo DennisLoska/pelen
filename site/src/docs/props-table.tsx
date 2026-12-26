@@ -70,12 +70,12 @@ export function PropsTable(props: PropsTableProps): JSX.Element {
                     <code class="break-words font-mono text-[12px] text-muted-foreground">{prop.type}</code>
                   </TableCell>
                   <TableCell class="align-top">
-                    <Show when={prop.default} fallback={<span class="text-muted-foreground">—</span>}>
+                    <Show when={prop.default} fallback={<span class="text-muted-foreground">-</span>}>
                       {(value) => <code class="font-mono text-[12px] text-foreground">{value()}</code>}
                     </Show>
                   </TableCell>
                   <TableCell class="align-top text-sm text-muted-foreground">
-                    <Show when={prop.description} fallback="—">
+                    <Show when={prop.description} fallback="-">
                       {(description) => <InlineCode text={description()} />}
                     </Show>
                   </TableCell>

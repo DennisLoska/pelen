@@ -3,6 +3,9 @@ export declare const NOT_FOUND_TITLE: string;
 
 export declare const DOC_PAGE_TITLES: Readonly<{
   "/getting-started": string;
+  "/why-pelen": string;
+  "/architecture": string;
+  "/recipes": string;
   "/server": string;
   "/runtimes": string;
   "/themes": string;

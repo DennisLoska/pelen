@@ -128,7 +128,7 @@ export const DOCS_SYNC_CONFIG = Object.freeze({
       label: "Theme",
       match: "quoted",
       items: async (ctx) => tokenList(ctx, "THEME_IDS"),
-      targets: [...THEME_TARGETS, { file: "README.md", line: "| `@pelen/kit/themes/themes.css` |" }, { file: "GLOSSARY.md" }],
+      targets: [...THEME_TARGETS, { file: "README.md" }, { file: "GLOSSARY.md" }],
     },
     {
       id: "semantic-tokens",

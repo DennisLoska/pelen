@@ -1,9 +1,10 @@
 import { A } from "@solidjs/router";
 import { buttonVariants, PageHeader } from "@pelen/kit/ui";
-import { For, Show, type JSX } from "solid-js";
+import { createMemo, For, Show, type JSX } from "solid-js";
 import { apiSpecifier } from "../registry/api.js";
 import { CopyMarkdownButton } from "./copy-markdown-button.js";
-import { DocProse, InlineMarkdown, splitDoc } from "./doc-prose.js";
+import { DocProse, extractHeadings, InlineMarkdown, splitDoc } from "./doc-prose.js";
+import { useScrollToHash } from "./use-scroll-to-hash.js";
 
 export interface DocPageProps {
   /** Raw Markdown of the page (title + summary feed the header). */
@@ -16,45 +17,83 @@ export interface DocPageProps {
   actions?: JSX.Element;
   /** Generated API reference slugs linked from the header, e.g. `"chat"` or `["chat", "chat-server"]`. */
   api?: string | readonly string[];
+  /** Use full container width for showcase pages (components, themes, icons, eval, system). */
+  wide?: boolean;
+  /** Hide the sticky right-hand "On this page" table of contents. */
+  hideToc?: boolean;
   /** Interactive content rendered between the header and the prose. */
   children?: JSX.Element;
 }
 
-/** Standard docs page: header with Markdown actions, optional live content, then prose. */
+/** Standard docs page: header with Markdown actions, optional live content, prose, and sticky TOC. */
 export function DocPage(props: DocPageProps): JSX.Element {
-  const doc = () => splitDoc(props.markdown);
+  const doc = createMemo(() => splitDoc(props.markdown));
   const apiSlugs = () => (props.api === undefined ? [] : typeof props.api === "string" ? [props.api] : [...props.api]);
+  const headings = createMemo(() => extractHeadings(doc().body));
+  const showToc = () => !props.wide && !props.hideToc && headings().length >= 3;
+
+  useScrollToHash(() => doc().body);
+
   return (
-    <article class="flex min-w-0 flex-col gap-10">
-      <div class="flex flex-col gap-3">
-        <Show when={props.eyebrow}>
-          <span class="text-xs font-semibold uppercase tracking-[0.14em] text-primary">{props.eyebrow}</span>
-        </Show>
-        <PageHeader
-          class="items-start gap-4 [&_h1]:text-3xl [&_h1]:font-bold [&_h1]:tracking-tight md:[&_h1]:text-4xl"
-          title={<InlineMarkdown markdown={doc().title} />}
-          description={
-            doc().summary ? (
-              <InlineMarkdown markdown={doc().summary} class="text-base leading-relaxed" />
-            ) : undefined
-          }
-          actions={
-            <div class="flex flex-wrap items-center gap-2">
-              <For each={apiSlugs()}>
-                {(slug) => (
-                  <A href={`/api/${slug}`} class={buttonVariants({ variant: "ghost", size: "sm" })}>
-                    {apiSlugs().length === 1 ? "API reference →" : `${apiSpecifier(slug) ?? slug} API →`}
-                  </A>
-                )}
-              </For>
-              {props.actions}
-              <CopyMarkdownButton docPath={props.docPath} />
-            </div>
-          }
-        />
-      </div>
-      {props.children}
-      <DocProse markdown={doc().body} />
-    </article>
+    <div
+      class={
+        props.wide
+          ? "flex min-w-0 flex-col gap-10"
+          : showToc()
+            ? "doc-shell doc-shell--with-toc"
+            : "doc-shell doc-shell--centered"
+      }
+    >
+      <article class="flex min-w-0 flex-col gap-9">
+        <div class="flex flex-col gap-3">
+          <Show when={props.eyebrow}>
+            <span class="text-xs font-semibold uppercase tracking-[0.14em] text-primary">{props.eyebrow}</span>
+          </Show>
+          <PageHeader
+            class="flex-col items-start gap-4 sm:flex-col sm:items-start sm:justify-start [&_h1]:text-3xl [&_h1]:font-bold [&_h1]:tracking-tight md:[&_h1]:text-4xl [&>div:first-child]:max-w-[65ch] [&>div:last-child]:min-w-0 [&>div:last-child]:shrink"
+            title={<InlineMarkdown markdown={doc().title} />}
+            description={
+              doc().summary ? (
+                <InlineMarkdown markdown={doc().summary} class="text-base leading-relaxed" />
+              ) : undefined
+            }
+            actions={
+              <div class="flex flex-wrap items-center gap-2">
+                <For each={apiSlugs()}>
+                  {(slug) => (
+                    <A href={`/api/${slug}`} class={buttonVariants({ variant: "ghost", size: "sm" })}>
+                      {apiSlugs().length === 1 ? "API reference →" : `${apiSpecifier(slug) ?? slug} API →`}
+                    </A>
+                  )}
+                </For>
+                {props.actions}
+                <CopyMarkdownButton docPath={props.docPath} />
+              </div>
+            }
+          />
+        </div>
+        {props.children}
+        <DocProse markdown={doc().body} class={props.wide ? "max-w-[52rem]" : undefined} />
+      </article>
+      <Show when={showToc()}>
+        <aside class="doc-toc" aria-label="On this page">
+          <p class="doc-toc-title">On this page</p>
+          <ul class="doc-toc-list">
+            <For each={headings()}>
+              {(heading) => (
+                <li>
+                  <a
+                    href={`#${heading.id}`}
+                    class={heading.depth === 3 ? "doc-toc-link doc-toc-link--sub" : "doc-toc-link"}
+                  >
+                    {heading.text}
+                  </a>
+                </li>
+              )}
+            </For>
+          </ul>
+        </aside>
+      </Show>
+    </div>
   );
 }

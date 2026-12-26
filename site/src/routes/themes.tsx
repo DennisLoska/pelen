@@ -102,7 +102,7 @@ export function Themes() {
   });
 
   return (
-    <DocPage markdown={markdown} docPath="docs/themes.md" api="themes" eyebrow="Entry Point · @pelen/kit/themes">
+    <DocPage markdown={markdown} docPath="docs/themes.md" api="themes" eyebrow="Reference · @pelen/kit/themes" wide>
       <section class="grid gap-5">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Filter themes by group">
@@ -147,12 +147,12 @@ export function Themes() {
           </div>
         </div>
 
-        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <For each={filteredThemes()}>
             {(item) => (
               <Button
                 variant="outline"
-                class="h-auto flex-col items-start gap-2.5 p-4 text-left"
+                class="h-auto flex-col items-start gap-2.5 p-3.5 text-left"
                 aria-pressed={theme().resolved === item.id}
                 onClick={() => setTheme(item.id)}
               >
@@ -161,17 +161,17 @@ export function Themes() {
                   {theme().resolved === item.id && <Badge variant="success">Active</Badge>}
                 </span>
                 <Show when={item.description}>
-                  <span class="text-xs font-normal text-muted-foreground">{item.description}</span>
+                  <span class="line-clamp-2 text-xs font-normal text-muted-foreground">{item.description}</span>
                 </Show>
                 <span class="flex flex-wrap items-center gap-1.5">
                   <Badge variant="secondary">{item.scheme}</Badge>
                   {item.group && <Badge variant="secondary">{item.group}</Badge>}
                 </span>
-                <span class="flex w-full gap-2">
+                <span class="flex w-full gap-1.5">
                   <For each={item.swatches}>
                     {(color) => (
                       <span
-                        class="h-10 flex-1 rounded border border-border"
+                        class="h-7 flex-1 rounded border border-border"
                         style={{ background: color }}
                       />
                     )}
@@ -192,34 +192,40 @@ export function Themes() {
           />
         </div>
 
-        <h2 class="text-xl font-semibold">Live CSS tokens · {theme().resolved}</h2>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Token</TableHead>
-              <TableHead>Computed value</TableHead>
-              <TableHead>Swatch</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            <For each={values()}>
-              {(entry) => (
+        <details class="rounded-xl border border-border bg-card/40">
+          <summary class="cursor-pointer px-4 py-3 text-sm font-semibold text-foreground">
+            Inspect all {values().length} live CSS tokens for {theme().resolved}
+          </summary>
+          <div class="border-t border-border p-3">
+            <Table>
+              <TableHeader>
                 <TableRow>
-                  <TableCell>
-                    <code>--{entry.token}</code>
-                  </TableCell>
-                  <TableCell class="font-mono">{entry.value}</TableCell>
-                  <TableCell>
-                    <span
-                      class="block h-6 w-12 rounded border border-border"
-                      style={{ background: entry.value }}
-                    />
-                  </TableCell>
+                  <TableHead>Token</TableHead>
+                  <TableHead>Computed value</TableHead>
+                  <TableHead>Swatch</TableHead>
                 </TableRow>
-              )}
-            </For>
-          </TableBody>
-        </Table>
+              </TableHeader>
+              <TableBody>
+                <For each={values()}>
+                  {(entry) => (
+                    <TableRow>
+                      <TableCell>
+                        <code>--{entry.token}</code>
+                      </TableCell>
+                      <TableCell class="font-mono text-xs">{entry.value}</TableCell>
+                      <TableCell>
+                        <span
+                          class="block h-5 w-10 rounded border border-border"
+                          style={{ background: entry.value }}
+                        />
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </For>
+              </TableBody>
+            </Table>
+          </div>
+        </details>
       </section>
     </DocPage>
   );

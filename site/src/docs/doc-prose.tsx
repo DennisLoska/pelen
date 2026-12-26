@@ -60,9 +60,55 @@ export function resolveDocHref(raw: string, idPrefix?: string): ResolvedHref | n
   return null;
 }
 
+/** Resolves a safe image source (HTTPS URLs or local site `/images/...` assets). */
+export function resolveDocImageSrc(raw: string): string | null {
+  const href = raw.trim();
+  if (/^https:\/\//i.test(href)) return href;
+  if (/^\/images\/[\w./-]+$/.test(href) && !href.includes("..")) {
+    return assetUrl(href.slice(1));
+  }
+  return null;
+}
+
 export interface RenderMarkdownOptions {
   /** Optional prefix prepended to heading IDs and internal fragment links so multiple documents on one page do not collide. */
   idPrefix?: string;
+}
+
+export interface DocHeading {
+  id: string;
+  text: string;
+  depth: 2 | 3;
+}
+
+function nextHeadingId(text: string, usedIds: Set<string>, prefix: string): string {
+  const base = slugify(text) || "section";
+  let slug = base;
+  let suffix = 2;
+  while (usedIds.has(slug)) {
+    slug = `${base}-${suffix}`;
+    suffix += 1;
+  }
+  usedIds.add(slug);
+  return `${prefix}${slug}`;
+}
+
+/** Extracts `h2` and `h3` headings with IDs matching `renderMarkdown` for the in-page table of contents. */
+export function extractHeadings(markdown: string, options?: RenderMarkdownOptions): DocHeading[] {
+  const normalizedPrefix = options?.idPrefix ? slugify(options.idPrefix) : "";
+  const prefix = normalizedPrefix ? `${normalizedPrefix}-` : "";
+  const usedIds = new Set<string>();
+  const headings: DocHeading[] = [];
+  const lexer = new Marked({ gfm: true, async: false });
+  for (const token of lexer.lexer(markdown)) {
+    if (token.type !== "heading") continue;
+    const h = token as Tokens.Heading;
+    const id = nextHeadingId(h.text, usedIds, prefix);
+    if (h.depth === 2 || h.depth === 3) {
+      headings.push({ id, text: plainInline(h.text), depth: h.depth });
+    }
+  }
+  return headings;
 }
 
 function createDocMarked(options?: RenderMarkdownOptions): Marked {
@@ -82,17 +128,10 @@ function createDocMarked(options?: RenderMarkdownOptions): Marked {
       },
       heading(token: Tokens.Heading): string {
         const inner = this.parser.parseInline(token.tokens);
-        const base = slugify(token.text) || "section";
-        let slug = base;
-        let suffix = 2;
-        while (usedIds.has(slug)) {
-          slug = `${base}-${suffix}`;
-          suffix += 1;
-        }
-        usedIds.add(slug);
-        const id = `${prefix}${slug}`;
+        const id = nextHeadingId(token.text, usedIds, prefix);
         if (token.depth === 1) return `<h1 id="${id}">${inner}</h1>\n`;
-        return `<h${token.depth} id="${id}"><a class="doc-anchor" href="#${id}" aria-hidden="true" tabindex="-1">#</a>${inner}</h${token.depth}>\n`;
+        // Trailing anchor keeps heading text flush with body copy instead of reserving a phantom left gutter.
+        return `<h${token.depth} id="${id}">${inner}<a class="doc-anchor" href="#${id}" aria-label="Link to ${escapeHtml(plainInline(token.text))}">#</a></h${token.depth}>\n`;
       },
       link(token: Tokens.Link): string {
         const text = this.parser.parseInline(token.tokens);
@@ -104,7 +143,7 @@ function createDocMarked(options?: RenderMarkdownOptions): Marked {
         return `<a href="${escapeHtml(resolved.href)}"${title}${rel}${target}>${text}</a>`;
       },
       image(token: Tokens.Image): string {
-        const resolved = /^https:\/\//i.test(token.href) ? token.href : null;
+        const resolved = resolveDocImageSrc(token.href);
         if (!resolved) return escapeHtml(token.text);
         return `<img src="${escapeHtml(resolved)}" alt="${escapeHtml(token.text)}" loading="lazy" />`;
       },
@@ -171,11 +210,17 @@ export function splitDoc(markdown: string): { title: string; summary: string; bo
   return { title, summary: summaryLines.join(" "), body: lines.slice(index).join("\n").trim() };
 }
 
-/** Strips Markdown inline syntax for plain-text contexts such as page descriptions. */
+/** Strips Markdown inline syntax for plain-text contexts while preserving code spans (such as `SCREAMING_SNAKE_CASE` symbols). */
 export function plainInline(markdown: string): string {
   return markdown
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/[`*_]/g, "")
+    .split(/(`[^`]+`)/g)
+    .map((segment) =>
+      segment.startsWith("`") && segment.endsWith("`")
+        ? segment.slice(1, -1)
+        : segment.replace(/[*_]/g, ""),
+    )
+    .join("")
     .trim();
 }
 

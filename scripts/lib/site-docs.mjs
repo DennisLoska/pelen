@@ -120,6 +120,9 @@ export function siteRoutes(components) {
   return [
     "/",
     "/getting-started",
+    "/why-pelen",
+    "/architecture",
+    "/recipes",
     "/server",
     "/runtimes",
     "/themes",

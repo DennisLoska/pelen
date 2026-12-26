@@ -1,31 +1,21 @@
 # Skills
 
-`pelen` ships seven focused `SKILL.md` guides teaching coding agents (Claude Code, Codex, OpenCode, Gemini, Cursor, and others) how to install and compose `@pelen/kit`. Each skill uses standard YAML frontmatter (`name`, `description`) so agents load it on demand.
+`@pelen/kit` ships seven `SKILL.md` guides so coding agents compose all 19 Entry Points without inventing deprecated model IDs or leaking `node:*` imports.
 
-## Included skills
-
-| Skill | Teaches |
-| --- | --- |
-| `pelen` | All 19 Entry Points, [runtime compatibility](/runtimes), installation, optional peers, Tailwind v4 setup, and full-stack composition rules. |
-| `pelen-themes` | Palettes, Semantic and Chart Tokens, the Tailwind v4 bridge, and the pre-paint script. |
-| `pelen-ai` | The router builder, Env Sources, Credential Sources, provider ladders, cooldown stores, and structured output. |
-| `pelen-chat` | Chat Protocol v1, `createChatHandler`, `ChatSessionStore`, `createAiSettingsHandler`, and transports. |
-| `pelen-ui` | `AppShell`, `ChatLauncher` + `ChatSidebar`, `ChatPanel`, `AiSettingsPanel`, `EvalLab`, and every primitive. |
-| `pelen-eval` | `@pelen/kit/eval` & `@pelen/kit/eval/server` seams, 15 scorers, Hard-Fail Invariant, Judge Panels, Eval Copilot, and `EvalLab`. |
-| `pelen-testing` | `@pelen/kit/testing`: Test Clock, Scripted Providers with `reply.*`/`fail.*`, `createTestRouter`, `expectRoutes`, seam fakes, and `runChatTurn`. |
+Each guide uses standard YAML frontmatter (`name`, `description`) so Claude Code, Codex, OpenCode, Gemini, and Cursor load only the relevant skill on demand. CI checks every skill against package exports, model IDs, tokens, and components.
 
 ## Install from the package
 
-Copy the packaged skills from `node_modules/@pelen/kit/skills/` into your agent's skills directory (for example `.agents/skills/` or `.claude/skills/`):
+Copy the packaged skills from `node_modules/@pelen/kit/skills/` into `.agents/skills/` (or `.claude/skills/` for Claude Code):
 
 ```bash
 mkdir -p .agents/skills
 cp -r node_modules/@pelen/kit/skills/* .agents/skills/
 ```
 
-## Download from this site
+## Download directly
 
-Download any skill as raw Markdown, or grab the combined bundle:
+Fetch any individual skill as raw Markdown, or grab the combined all-in-one bundle:
 
 ```bash
 curl -O https://pelen.dev/skills/pelen-ui.md
@@ -44,4 +34,4 @@ PELEN_SKILLS.length; // 7
 
 ## For LLMs
 
-This site also publishes [`llms.txt`](../llms.txt), a link index of every page, and [`llms-full.txt`](../llms-full.txt), the complete documentation in one file.
+For full-site context, point agents or retrieval tools at [`llms.txt`](../llms.txt) (page index) or [`llms-full.txt`](../llms-full.txt) (the complete documentation in one Markdown file).
