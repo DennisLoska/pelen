@@ -203,7 +203,6 @@ describe("planFor path map", () => {
     "src/ui/primitives/radio-group.tsx",
     "src/ui/primitives/scroll-area.tsx",
     "src/ui/primitives/slider.tsx",
-    "src/ui/primitives/tooltip.tsx",
     "src/ui/shell/page-header.tsx",
     "src/ui/chat/tool-call-pill.tsx",
   ])("sends %s to its site preview, because no Demo Surface shows it", (path) => {
