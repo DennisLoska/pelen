@@ -8,6 +8,7 @@ describe("ChatMessage", () => {
   it("aligns user messages and renders assistant markdown and reasoning", () => {
     const { container, unmount } = render(() => <ChatMessage message={msg("user", [{ type: "text", text: "hello" }])} />); expect(container.firstElementChild).toHaveClass("ml-auto", "bg-primary"); unmount();
     const rendered = render(() => <ChatMessage message={msg("assistant", [{ type: "text", text: "**bold**" }, { type: "reasoning", text: "thinking" }])} />); expect(rendered.container.querySelector("strong")).toHaveTextContent("bold"); expect(screen.getByText("Reasoning").closest("summary")).toBeInTheDocument();
+    expect(rendered.container.querySelector('[data-role="assistant"]')).toHaveClass("relative");
   });
   it("expands tool details and renders status icons", () => {
     const part = (status: "running" | "done" | "failed") => ({ type: "tool" as const, id: status, name: "search", args: { q: "x" }, status, summary: "Found it" });
