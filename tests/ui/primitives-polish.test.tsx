@@ -510,7 +510,7 @@ describe("ThemeSwitcher modes & AppShell strips/mobile drawer", () => {
     sheet.unmount();
   });
 
-  it("renders headerStrip and footerStrip slots and uses inline ThemeSwitcher inside the mobile drawer", async () => {
+  it("renders headerStrip and footerStrip slots and uses popover ThemeSwitcher button inside the mobile drawer", async () => {
     const user = userEvent.setup();
     const { container } = render(() => (
       <AppShell
@@ -531,15 +531,18 @@ describe("ThemeSwitcher modes & AppShell strips/mobile drawer", () => {
     await user.click(screen.getByRole("button", { name: "Open navigation" }));
     const drawer = await screen.findByRole("dialog", { name: "Navigation" });
 
-    // Inline ThemeSwitcher inside the mobile drawer — no nested sheet trigger!
+    // Popover ThemeSwitcher trigger inside the mobile drawer (no inline list, no nested sheet trigger)
     expect(within(drawer).queryByRole("button", { name: "Select theme" })).toBeNull();
-    const themeGroup = within(drawer).getByRole("radiogroup", { name: "Theme" });
+    expect(within(drawer).queryByRole("radiogroup", { name: "Theme" })).toBeNull();
+    const themeButton = within(drawer).getByRole("button", { name: "Change theme" });
+    expect(themeButton).toBeInTheDocument();
+
+    await user.click(themeButton);
+    const themeGroup = await screen.findByRole("radiogroup", { name: "Theme" });
     expect(themeGroup).toBeInTheDocument();
 
-    await user.click(within(drawer).getByRole("radio", { name: "Rosé Pine" }));
+    await user.click(within(themeGroup).getByRole("radio", { name: "Rosé Pine" }));
     expect(document.documentElement.dataset.theme).toBe("rose-pine");
-    // Still only a single dialog (no nested sheet opened)
-    expect(screen.getAllByRole("dialog")).toHaveLength(1);
   });
 
   it("mounts AppShell headerStrip/footerStrip and DropdownMenuItem/Select icon components only once", async () => {
