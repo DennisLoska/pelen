@@ -9,6 +9,14 @@ const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;"
 /** Exactly one HTML comment: no `-->` inside, so `<!-- a --><b>x</b><!-- b -->` does not match. */
 const HTML_COMMENT_ONLY = /^<!--(?:(?!-->)[\s\S])*-->$/;
 
+/** Leading YAML frontmatter block (`---\nkey: value\n---`) at the start of a Markdown document. */
+const YAML_FRONTMATTER = /^---\r?\n(?:[A-Za-z0-9_-]+:[^\r\n]*\r?\n(?:[ \t][^\r\n]*\r?\n)*)+---(?:\r?\n|$)/;
+
+/** Removes leading YAML frontmatter so Markdown renderers do not misparse it as a Setext heading. */
+export function stripFrontmatter(markdown: string): string {
+  return markdown.replace(YAML_FRONTMATTER, "");
+}
+
 /** Escapes text for safe interpolation into HTML text and attribute values. */
 export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (ch) => ESCAPES[ch] ?? ch);
@@ -100,7 +108,7 @@ export function extractHeadings(markdown: string, options?: RenderMarkdownOption
   const usedIds = new Set<string>();
   const headings: DocHeading[] = [];
   const lexer = new Marked({ gfm: true, async: false });
-  for (const token of lexer.lexer(markdown)) {
+  for (const token of lexer.lexer(stripFrontmatter(markdown))) {
     if (token.type !== "heading") continue;
     const h = token as Tokens.Heading;
     const id = nextHeadingId(h.text, usedIds, prefix);
@@ -175,7 +183,7 @@ function createDocMarked(options?: RenderMarkdownOptions): Marked {
 
 /** Renders trusted repository Markdown to HTML with raw HTML escaped, links allowlisted, and unique heading IDs. */
 export function renderMarkdown(markdown: string, options?: RenderMarkdownOptions): string {
-  return createDocMarked(options).parse(markdown) as string;
+  return createDocMarked(options).parse(stripFrontmatter(markdown)) as string;
 }
 
 /** Renders one line of trusted repository Markdown as inline HTML (no block wrappers), with raw HTML escaped and links allowlisted. */

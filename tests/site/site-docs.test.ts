@@ -1176,4 +1176,41 @@ describe("site docs", () => {
     expect([...knownStaticPaths, ...componentPaths]).toEqual(expectedRoutes);
     expect([...routeStaticPaths, ...componentPaths]).toEqual(expectedRoutes);
   });
+
+  it("strips YAML frontmatter from SKILL.md previews without dropping ordinary horizontal rules", async () => {
+    const { loadDocProseModule } = await import("./helpers/load-doc-prose.js");
+    const { renderMarkdown } = loadDocProseModule();
+
+    for (const skill of PELEN_SKILLS) {
+      const html = renderMarkdown(skill.content, { idPrefix: skill.name });
+      expect(html, `${skill.name} should not render frontmatter as an h2`).not.toMatch(
+        /<h2\b[^>]*>[\s\S]*?name:\s*pelen/i,
+      );
+      expect(html, `${skill.name} should not start with a frontmatter <hr>`).not.toMatch(/^\s*<hr\s*\/?>/);
+      expect(html, `${skill.name} should still render its primary heading`).toMatch(/<h1\b/);
+    }
+
+    const withRule = renderMarkdown("Before\n\n---\n\nAfter");
+    expect(withRule).toContain("<hr>");
+    expect(withRule).toContain("<p>Before</p>");
+    expect(withRule).toContain("<p>After</p>");
+
+    // Regression test for linear-time matching on unclosed frontmatter with indented lines.
+    const unclosedIndented = `---\nnote: example\n${"    indented line\n".repeat(30)}\n# Heading\n`;
+    const started = performance.now();
+    const unclosedHtml = renderMarkdown(unclosedIndented);
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(unclosedHtml).toContain("<h1");
+  });
+
+  it("constrains skill preview containers with min-w-0 and expands open cards on desktop", () => {
+    const skillsRoute = readFileSync(resolve(repoRoot, "site/src/routes/skills.tsx"), "utf8");
+    const stylesSource = readFileSync(resolve(repoRoot, "site/src/styles.css"), "utf8");
+
+    expect(skillsRoute).not.toContain('CardContent class="mt-auto grid');
+    expect(skillsRoute).toContain("min-w-0");
+    expect(skillsRoute).toContain("md:col-span-2");
+    expect(stylesSource).toMatch(/\.doc-prose\s+\.doc-code\s*\{[^}]*max-width:\s*100%/);
+    expect(stylesSource).toMatch(/\.doc-prose\s+\.doc-table\s*\{[^}]*max-width:\s*100%/);
+  });
 });
