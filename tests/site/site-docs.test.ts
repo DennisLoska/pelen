@@ -397,11 +397,12 @@ describe("site docs", () => {
     );
     expect(
       classTokenLists.some((tokens) =>
-        ["md:flex-row", "md:items-center", "md:justify-between"].every((token) => tokens.includes(token)),
+        ["flex", "items-center", "justify-between"].every((token) => tokens.includes(token)),
       ),
-      "footer must render a single-row desktop layout",
+      "footer must render a single-row layout",
     ).toBe(true);
     expect(appSource).toMatch(/<ThemeSwitcher\b[^>]*\balign="start"/);
+    expect(appSource).toMatch(/<ThemeSwitcher\b[^>]*\bmode="popover"/);
 
     const previewsIndex = previewsSource.indexOf("export const previews");
     expect(previewsIndex, "previews.tsx must export previews").toBeGreaterThanOrEqual(0);
