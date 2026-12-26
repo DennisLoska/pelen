@@ -71,7 +71,7 @@ export function HomeView(props: HomeViewProps): JSX.Element {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <Button variant="ghost" size="sm" class="px-0" onClick={() => navigate("/chat")}>
+            <Button variant="ghost" size="sm" class="-ml-3" onClick={() => navigate("/chat")}>
               <span>Go to Chat</span>
               <IconArrowRight size={14} />
             </Button>
@@ -89,7 +89,7 @@ export function HomeView(props: HomeViewProps): JSX.Element {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <Button variant="ghost" size="sm" class="px-0" onClick={() => navigate("/settings")}>
+            <Button variant="ghost" size="sm" class="-ml-3" onClick={() => navigate("/settings")}>
               <span>Go to Settings</span>
               <IconArrowRight size={14} />
             </Button>
