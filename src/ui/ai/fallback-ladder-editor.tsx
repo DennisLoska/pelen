@@ -468,18 +468,30 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
     const current = drag();
     if (!current || current.stepId !== stepId) return;
     batch(() => {
-      if (current.targetIndex !== current.startIndex) {
-        const routes = [...draft()];
-        const [moved] = routes.splice(current.startIndex, 1);
+      const routes = [...draft()];
+      const actualStart = routes.findIndex((item) => item.id === stepId);
+      const clampedTarget = Math.max(0, Math.min(current.targetIndex, routes.length - 1));
+      if (actualStart !== -1 && clampedTarget !== actualStart) {
+        const [moved] = routes.splice(actualStart, 1);
         if (moved) {
-          routes.splice(current.targetIndex, 0, moved);
+          routes.splice(clampedTarget, 0, moved);
           const label = labelForStep(moved);
           edit(routes);
-          setAnnouncement(`Moved ${label} to position ${current.targetIndex + 1} of ${routes.length}`);
+          setAnnouncement(`Moved ${label} to position ${clampedTarget + 1} of ${routes.length}`);
         }
       }
       setDrag(undefined);
     });
+  };
+
+  const flushPendingDrag = () => {
+    const current = drag();
+    if (!current) return;
+    if (current.settling) {
+      commitDrag(current.stepId);
+    } else {
+      cancelDrag();
+    }
   };
 
   const handleRowPointerDown = (stepId: string, startIndex: number, event: PointerEvent) => {
@@ -488,6 +500,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
 
     const target = event.target as HTMLElement | null;
     const onHandle = Boolean(target?.closest('[data-drag-handle="true"]'));
+    if (event.pointerType === "touch" && !onHandle) return;
     if (
       !onHandle &&
       target?.closest('button, [role="combobox"], input, select, textarea, a, [data-no-drag]')
@@ -506,6 +519,17 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
     if (onHandle) event.preventDefault();
 
     const pointerId = event.pointerId;
+    const captureTarget = (onHandle ? target?.closest<HTMLElement>('[data-drag-handle="true"]') : rowElements.get(stepId)) ?? undefined;
+    let captured = false;
+    if (captureTarget && typeof captureTarget.setPointerCapture === "function") {
+      try {
+        captureTarget.setPointerCapture(pointerId);
+        captured = true;
+      } catch {
+        // Synthetic pointer events in tests may not have an active pointer id to capture.
+      }
+    }
+
     const initialDrag: DragState = {
       stepId,
       pointerId,
@@ -526,6 +550,10 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
       if (moveEvent.pointerId !== pointerId) return;
       const current = drag();
       if (!current || current.stepId !== stepId || current.settling) return;
+      if (moveEvent.pointerType === "mouse" && (moveEvent.buttons & 1) === 0) {
+        cancelDrag();
+        return;
+      }
       const deltaY = moveEvent.clientY - current.startY;
       if (!current.active && Math.abs(deltaY) < DRAG_ACTIVATION_PX) return;
       moveEvent.preventDefault();
@@ -573,6 +601,18 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
       cancelDrag();
     };
 
+    const onLostPointerCapture = (captureEvent: PointerEvent) => {
+      if (captureEvent.pointerId !== pointerId) return;
+      const current = drag();
+      if (current && current.stepId === stepId && !current.settling) {
+        cancelDrag();
+      }
+    };
+
+    const onWindowBlur = () => {
+      cancelDrag();
+    };
+
     const onKeyDown = (keyEvent: KeyboardEvent) => {
       if (keyEvent.key === "Escape") {
         keyEvent.preventDefault();
@@ -583,12 +623,27 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
     window.addEventListener("pointermove", onPointerMove, { passive: false });
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("pointercancel", onPointerCancel);
+    window.addEventListener("blur", onWindowBlur);
     window.addEventListener("keydown", onKeyDown);
+    if (captured && captureTarget) {
+      captureTarget.addEventListener("lostpointercapture", onLostPointerCapture);
+    }
     detachDragListeners = () => {
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerCancel);
+      window.removeEventListener("blur", onWindowBlur);
       window.removeEventListener("keydown", onKeyDown);
+      if (captured && captureTarget) {
+        captureTarget.removeEventListener("lostpointercapture", onLostPointerCapture);
+        try {
+          if (captureTarget.hasPointerCapture?.(pointerId)) {
+            captureTarget.releasePointerCapture(pointerId);
+          }
+        } catch {
+          // Ignore if capture was already released.
+        }
+      }
     };
   };
 
@@ -741,6 +796,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
               };
 
               const move = (offset: -1 | 1) => {
+                flushPendingDrag();
                 const start = index();
                 const end = start + offset;
                 const routes = [...draft()];
@@ -756,6 +812,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
               };
 
               const remove = () => {
+                flushPendingDrag();
                 if (draft().length <= 1) return;
                 const label = stepLabel();
                 edit(draft().filter((item) => item.id !== stepId));
@@ -796,7 +853,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                           aria-hidden="true"
                           title={canDrag() ? "Drag to reorder" : undefined}
                           class={cn(
-                            "inline-flex shrink-0 touch-none items-center justify-center rounded p-0.5 text-muted-foreground transition-colors",
+                            "inline-flex shrink-0 touch-none items-center justify-center rounded p-0.5 text-muted-foreground transition-colors max-md:-ml-1 max-md:min-h-11 max-md:min-w-8",
                             canDrag()
                               ? "cursor-grab hover:text-foreground active:cursor-grabbing"
                               : "cursor-default opacity-40",
@@ -822,7 +879,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                         </span>
                       }
                     >
-                      <div class="flex w-full min-w-0 items-center gap-1.5 @xl:w-auto">
+                      <div data-no-drag="" class="flex w-full min-w-0 items-center gap-1.5 @xl:w-auto">
                         <div class="min-w-0 flex-1" onFocusIn={() => void loadModels(provider())}>
                           <Select
                             ariaLabel={`Model for ${stepLabel()}`}
@@ -833,6 +890,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                             allowDuplicateSelectionEvents={false}
                             onOpenChange={(open) => { if (open) void loadModels(provider()); }}
                             onChange={(value) => {
+                              flushPendingDrag();
                               if (value === model()) return;
                               edit(draft().map((item) =>
                                 item.id === stepId ? { ...item, model: value } : item,
@@ -849,7 +907,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                         </Show>
                       </div>
 
-                      <div class="ml-auto flex shrink-0 items-center gap-0.5 @xl:ml-0">
+                      <div data-no-drag="" class="ml-auto flex shrink-0 items-center gap-0.5 @xl:ml-0">
                         <IconButton
                           variant="ghost"
                           size="sm"
@@ -961,6 +1019,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
               loadModels={loadModels}
               saving={saving()}
               onAdd={(route) => {
+                flushPendingDrag();
                 if (!canAddForProvider(route.provider)) return;
                 const next = [...draft(), { id: makeStepId(), provider: route.provider, model: route.model }];
                 edit(next);
@@ -995,6 +1054,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                       <Button variant="outline" size="sm" disabled={saving() || blocked() || limitBlocked()}
                         aria-describedby={describedBy()}
                         onClick={() => {
+                          flushPendingDrag();
                           if (!canAddForProvider(route.provider)) return;
                           const next = addBackRoute(route);
                           if (next) edit([...draft(), { id: makeStepId(), provider: next.provider, model: next.model }]);
@@ -1027,9 +1087,19 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
             </Button>
           </Show>
           <div class="flex flex-wrap items-center gap-2 border-t border-border pt-3">
-            <Button size="sm" disabled={!dirty()} loading={saving()} onClick={() => void save(plainRoutes(draft()))}>Save ladder</Button>
-            <Button size="sm" variant="outline" disabled={!dirty() || saving()} onClick={() => resetDraft(props.state)}>Discard changes</Button>
-            <Button size="sm" variant="ghost" disabled={saving()} onClick={() => void save(null)}>Reset to defaults</Button>
+            <Button
+              size="sm"
+              disabled={!dirty() && !drag()?.settling}
+              loading={saving()}
+              onClick={() => {
+                flushPendingDrag();
+                void save(plainRoutes(draft()));
+              }}
+            >
+              Save ladder
+            </Button>
+            <Button size="sm" variant="outline" disabled={(!dirty() && !drag()?.settling) || saving()} onClick={() => resetDraft(props.state)}>Discard changes</Button>
+            <Button size="sm" variant="ghost" disabled={saving()} onClick={() => { cancelDrag(); void save(null); }}>Reset to defaults</Button>
           </div>
         </Show>
       </CardContent>

@@ -145,12 +145,14 @@ test("adds, reorders, keeps, removes and resets a second step of one provider", 
   );
   await page.mouse.up();
   await expect(steps.first().getByRole("button", { name: "Move pelenloth-local pelenloth-smart-v1 down" })).toBeVisible();
+  const postDragSummary = page.getByText("pelenloth-local/pelenloth-smart-v1 → pelenloth-local/pelenloth-fast-v1");
   await page.getByRole("button", { name: "Save ladder" }).click();
-  await expect(page.getByText("pelenloth-local/pelenloth-smart-v1 → pelenloth-local/pelenloth-fast-v1")).toBeVisible();
+  await expect(postDragSummary).toBeVisible();
 
   await page.getByRole("button", { name: "Remove pelenloth-local pelenloth-fast-v1" }).click();
   await page.getByRole("button", { name: "Save ladder" }).click();
-  await expect(summary).toHaveCount(0);
+  await expect(steps).toHaveCount(1);
+  await expect(postDragSummary).toHaveCount(0);
 
   await page.getByRole("button", { name: "Reset to defaults", exact: true }).click();
   await expect(steps.first()).toContainText(/pelenloth-smart-v1|Pelenloth Local Agent/);

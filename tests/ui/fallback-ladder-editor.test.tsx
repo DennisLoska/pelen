@@ -1280,9 +1280,12 @@ describe("FallbackLadderEditor add step form", () => {
   });
 });
 
-function mockRowRects(items: HTMLElement[], rowHeight = 52, gap = 8) {
+function mockRowRects(items: HTMLElement[], heights: number | number[] = 52, gap = 8) {
+  let cursor = 0;
   items.forEach((item, index) => {
-    const top = index * (rowHeight + gap);
+    const rowHeight = Array.isArray(heights) ? (heights[index] ?? 52) : heights;
+    const top = cursor;
+    cursor += rowHeight + gap;
     vi.spyOn(item, "getBoundingClientRect").mockImplementation(() => ({
       x: 0,
       y: top,
@@ -1297,16 +1300,36 @@ function mockRowRects(items: HTMLElement[], rowHeight = 52, gap = 8) {
   });
 }
 
-function pointerEvent(type: string, init: { clientY: number; clientX?: number; pointerId?: number; button?: number }) {
+function pointerEvent(
+  type: string,
+  init: {
+    clientY: number;
+    clientX?: number;
+    pointerId?: number;
+    button?: number;
+    buttons?: number;
+    pointerType?: string;
+  },
+) {
   const EventCtor = typeof PointerEvent !== "undefined" ? PointerEvent : MouseEvent;
-  return new EventCtor(type, {
+  const event = new EventCtor(type, {
     bubbles: true,
     cancelable: true,
     clientX: init.clientX ?? 20,
     clientY: init.clientY,
     button: init.button ?? 0,
-    ...(typeof PointerEvent !== "undefined" ? { pointerId: init.pointerId ?? 1, isPrimary: true } : {}),
+    buttons: init.buttons ?? (type === "pointerup" ? 0 : 1),
+    ...(typeof PointerEvent !== "undefined"
+      ? { pointerId: init.pointerId ?? 1, isPrimary: true, pointerType: init.pointerType ?? "mouse" }
+      : {}),
   });
+  if (!("pointerType" in event)) {
+    Object.defineProperty(event, "pointerType", { value: init.pointerType ?? "mouse" });
+  }
+  if (!("pointerId" in event)) {
+    Object.defineProperty(event, "pointerId", { value: init.pointerId ?? 1 });
+  }
+  return event;
 }
 
 describe("FallbackLadderEditor single-row controls and drag-and-drop", () => {
@@ -1441,5 +1464,131 @@ describe("FallbackLadderEditor single-row controls and drag-and-drop", () => {
     window.dispatchEvent(pointerEvent("pointermove", { clientY: 100 }));
     expect(row.dataset.dragging).toBeUndefined();
     window.dispatchEvent(pointerEvent("pointerup", { clientY: 100 }));
+  });
+
+  it("commits immediately without settle delay under prefers-reduced-motion", () => {
+    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
+      matches: query === "(prefers-reduced-motion: reduce)",
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+    try {
+      renderEditor({ client: createClient().client });
+      const initialRows = rows();
+      mockRowRects(initialRows);
+
+      const draggedRow = initialRows[0]!;
+      const handle = draggedRow.querySelector<HTMLElement>('[data-drag-handle="true"]')!;
+      handle.dispatchEvent(pointerEvent("pointerdown", { clientY: 26 }));
+      window.dispatchEvent(pointerEvent("pointermove", { clientY: 150 }));
+      window.dispatchEvent(pointerEvent("pointerup", { clientY: 150 }));
+
+      // Synchronous immediate commit with no settle delay
+      expect(rows()[2]).toBe(draggedRow);
+      expect(draggedRow.style.transform).toBe("");
+    } finally {
+      matchMediaSpy.mockRestore();
+    }
+  });
+
+  it("displaces variable-height sibling rows accurately during drag and settles to the exact slot", () => {
+    renderEditor({ client: createClient().client });
+    const initialRows = rows();
+    // Row 0 = 48px (top 0..48), gap 8, Row 1 = 80px (top 56..136, mid 96), Row 2 = 60px (top 144..204, mid 174)
+    mockRowRects(initialRows, [48, 80, 60], 8);
+
+    const handle = initialRows[0]!.querySelector<HTMLElement>('[data-drag-handle="true"]')!;
+    handle.dispatchEvent(pointerEvent("pointerdown", { clientY: 24 }));
+    // Move deltaY = +160 => dragCenterY = 24 + 160 = 184 > row 2 midpoint (174) => targetIndex = 2
+    window.dispatchEvent(pointerEvent("pointermove", { clientY: 184 }));
+
+    expect(initialRows[0]!.style.transform).toMatch(/^translate3d\(0(px)?, 160px, 0(px)?\)$/);
+    // Displaced siblings shift up by -(row0Height + gap) = -(48 + 8) = -56px
+    expect(initialRows[1]!.style.transform).toMatch(/^translate3d\(0(px)?, -56px, 0(px)?\)$/);
+    expect(initialRows[2]!.style.transform).toMatch(/^translate3d\(0(px)?, -56px, 0(px)?\)$/);
+
+    // On pointerup, dragged row settles to +(80+8) + (60+8) = +156px
+    window.dispatchEvent(pointerEvent("pointerup", { clientY: 184 }));
+    expect(initialRows[0]!.style.transform).toMatch(/^translate3d\(0(px)?, 156px, 0(px)?\)$/);
+  });
+
+  it("flushes a settling drag before saving or removing a step", async () => {
+    const user = userEvent.setup();
+    const { client, save } = createClient();
+    renderEditor({ client });
+    const initialRows = rows();
+    mockRowRects(initialRows);
+
+    const firstRow = initialRows[0]!;
+    const handle = firstRow.querySelector<HTMLElement>('[data-drag-handle="true"]')!;
+    handle.dispatchEvent(pointerEvent("pointerdown", { clientY: 26 }));
+    window.dispatchEvent(pointerEvent("pointermove", { clientY: 150 }));
+    window.dispatchEvent(pointerEvent("pointerup", { clientY: 150 }));
+
+    // Still in settle window: clicking Save ladder immediately flushes the drop and saves the post-drag order
+    await user.click(screen.getByRole("button", { name: "Save ladder" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(save.mock.calls[0]![0].routes).toEqual([
+      { provider: "openai", model: "gpt-6.2-sol" },
+      { provider: "opencode-go", model: "deepseek-v4.1-flash" },
+      { provider: "anthropic", model: "claude-sonnet-5-5" },
+    ]);
+  });
+
+  it("cancels active drag on pointercancel, window blur, or mouse button release outside viewport", () => {
+    renderEditor({ client: createClient().client });
+    const initialRows = rows();
+    mockRowRects(initialRows);
+
+    const firstRow = initialRows[0]!;
+    const handle = firstRow.querySelector<HTMLElement>('[data-drag-handle="true"]')!;
+
+    // pointercancel
+    handle.dispatchEvent(pointerEvent("pointerdown", { clientY: 26 }));
+    window.dispatchEvent(pointerEvent("pointermove", { clientY: 150 }));
+    expect(firstRow.dataset.dragging).toBe("true");
+    window.dispatchEvent(pointerEvent("pointercancel", { clientY: 150 }));
+    expect(firstRow.dataset.dragging).toBeUndefined();
+
+    // window blur
+    handle.dispatchEvent(pointerEvent("pointerdown", { clientY: 26 }));
+    window.dispatchEvent(pointerEvent("pointermove", { clientY: 150 }));
+    expect(firstRow.dataset.dragging).toBe("true");
+    window.dispatchEvent(new Event("blur"));
+    expect(firstRow.dataset.dragging).toBeUndefined();
+
+    // mouse moved with primary button no longer held (buttons === 0)
+    handle.dispatchEvent(pointerEvent("pointerdown", { clientY: 26 }));
+    window.dispatchEvent(pointerEvent("pointermove", { clientY: 150 }));
+    expect(firstRow.dataset.dragging).toBe("true");
+    window.dispatchEvent(pointerEvent("pointermove", { clientY: 160, buttons: 0, pointerType: "mouse" }));
+    expect(firstRow.dataset.dragging).toBeUndefined();
+    expect(rows()[0]).toBe(firstRow);
+  });
+
+  it("ignores non-handle touch pointerdowns and clicks on the action button container", () => {
+    renderEditor({ client: createClient().client });
+    const initialRows = rows();
+    mockRowRects(initialRows);
+
+    const firstRow = initialRows[0]!;
+    // Touch on row body (outside drag handle) must not start drag so mobile scroll works
+    firstRow.dispatchEvent(pointerEvent("pointerdown", { clientY: 26, pointerType: "touch" }));
+    window.dispatchEvent(pointerEvent("pointermove", { clientY: 150, pointerType: "touch" }));
+    expect(firstRow.dataset.dragging).toBeUndefined();
+    window.dispatchEvent(pointerEvent("pointerup", { clientY: 150, pointerType: "touch" }));
+
+    // Pointerdown on action buttons wrapper (e.g. falling through a disabled button) must not start drag
+    const upButton = within(firstRow).getByRole("button", { name: "Move Anthropic up" });
+    const actionsWrapper = upButton.parentElement!;
+    actionsWrapper.dispatchEvent(pointerEvent("pointerdown", { clientY: 26 }));
+    window.dispatchEvent(pointerEvent("pointermove", { clientY: 150 }));
+    expect(firstRow.dataset.dragging).toBeUndefined();
+    window.dispatchEvent(pointerEvent("pointerup", { clientY: 150 }));
   });
 });
