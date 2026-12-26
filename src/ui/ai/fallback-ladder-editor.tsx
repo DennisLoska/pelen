@@ -891,7 +891,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                                   >
                                     <Badge
                                       variant={statusVariants[value()]}
-                                      class="border-dashed opacity-85"
+                                      class="border-dashed"
                                     >
                                       {value()}
                                     </Badge>
