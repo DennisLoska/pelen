@@ -237,6 +237,7 @@ const SHARED_UI_ELSEWHERE = {
   settings: [
     "src/ui/primitives/label.tsx",
     "src/ui/primitives/language-picker.tsx",
+    "src/ui/primitives/tooltip.tsx",
   ],
 };
 /** Shared UI with branches that neither the tasks nor the eval journey runs, by the journey that does. */
@@ -383,7 +384,6 @@ export const PATH_RULES = Object.freeze([
       "src/ui/primitives/radio-group.tsx",
       "src/ui/primitives/scroll-area.tsx",
       "src/ui/primitives/slider.tsx",
-      "src/ui/primitives/tooltip.tsx",
       "src/ui/shell/page-header.tsx",
     ],
     ["V1", "V6"],

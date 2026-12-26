@@ -403,7 +403,8 @@ describe("Demo Surfaces that can show a file", () => {
     expect(requiredFor("src/ui/chat/chat-session-list.tsx")).toEqual(["chat"]);
     expect(requiredFor("demo/src/components/ChatRenderers.tsx")).toEqual(["tasks", "chat"]);
     expect(requiredFor("src/ui/shell/app-shell.tsx")).toEqual(["any"]);
-    expect(requiredFor("src/ui/primitives/tooltip.tsx")).toEqual([]);
+    expect(requiredFor("src/ui/primitives/tooltip.tsx")).toEqual(["settings"]);
+    expect(requiredFor("src/ui/primitives/slider.tsx")).toEqual([]);
   });
 
   it("are all selected by the path map", () => {
