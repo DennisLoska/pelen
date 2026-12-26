@@ -1,6 +1,7 @@
 import { For, Match, Show, Switch, useContext, type JSX } from "solid-js";
 import { PALETTES, resolveTheme, THEMES, type ThemePreference } from "../../themes/index.js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconCheck, IconMonitor, IconMoon, IconSun } from "../icons.js";
 import { buttonVariants } from "../primitives/button.js";
 import { Popover, PopoverContent, PopoverTrigger } from "../primitives/popover.js";
@@ -56,7 +57,15 @@ function ThemeRadioGroup(props: {
   preference: () => ThemePreference;
   onSelect: (next: ThemePreference) => void;
 }): JSX.Element {
+  const ui = usePelenUi();
   const buttonRefs: Array<HTMLButtonElement | undefined> = [];
+
+  const labelFor = (option: ThemeOption): string => {
+    const themeMessages = ui.messages().theme;
+    if (option.id === "system") return themeMessages.system;
+    if (option.id === "light") return themeMessages.light;
+    return themeMessages.themeLabel ? themeMessages.themeLabel(option.id, option.label) : option.label;
+  };
 
   const moveFocusAndSelect = (targetIndex: number): void => {
     const wrapped = (targetIndex + THEME_OPTIONS.length) % THEME_OPTIONS.length;
@@ -90,7 +99,7 @@ function ThemeRadioGroup(props: {
   };
 
   return (
-    <div role="radiogroup" aria-label="Theme" class="flex flex-col gap-1">
+    <div role="radiogroup" aria-label={ui.messages().theme.theme} class="flex flex-col gap-1">
       <For each={THEME_OPTIONS}>
         {(option, index) => {
           const isSelected = () => props.preference() === option.id;
@@ -121,7 +130,7 @@ function ThemeRadioGroup(props: {
                     )}
                   </For>
                 </div>
-                {option.label}
+                {labelFor(option)}
               </div>
               <Show when={isSelected()}>
                 <IconCheck size={14} class="text-primary" />
@@ -152,6 +161,7 @@ function ThemeRadioGroup(props: {
  * ```
  */
 export function ThemeSwitcher(props: ThemeSwitcherProps): JSX.Element {
+  const ui = usePelenUi();
   const theme = createTheme();
   const inheritedMode = useContext(ThemeSwitcherModeContext);
   const mode = (): ThemeSwitcherMode => props.mode ?? inheritedMode ?? "auto";
@@ -170,7 +180,7 @@ export function ThemeSwitcher(props: ThemeSwitcherProps): JSX.Element {
   const renderPopover = (responsive: boolean): JSX.Element => (
     <Popover placement={props.align === "start" ? "bottom-start" : "bottom-end"}>
       <PopoverTrigger
-        aria-label="Change theme"
+        aria-label={ui.messages().theme.changeTheme}
         class={cn(
           buttonVariants({ variant: "ghost", size: "icon" }),
           responsive ? "hidden md:inline-flex" : "inline-flex",
@@ -179,7 +189,7 @@ export function ThemeSwitcher(props: ThemeSwitcherProps): JSX.Element {
       >
         {renderIcon()}
       </PopoverTrigger>
-      <PopoverContent aria-label="Theme" class="w-56 p-2">
+      <PopoverContent aria-label={ui.messages().theme.theme} class="w-56 p-2">
         <div class="max-h-80 overflow-y-auto pr-0.5">
           <ThemeRadioGroup
             preference={theme.preference}
@@ -193,7 +203,7 @@ export function ThemeSwitcher(props: ThemeSwitcherProps): JSX.Element {
   const renderSheet = (responsive: boolean): JSX.Element => (
     <Sheet>
       <SheetTrigger
-        aria-label="Select theme"
+        aria-label={ui.messages().theme.selectTheme}
         class={cn(
           buttonVariants({ variant: "ghost", size: "icon" }),
           responsive ? "inline-flex md:hidden" : "inline-flex",
@@ -203,7 +213,7 @@ export function ThemeSwitcher(props: ThemeSwitcherProps): JSX.Element {
         {renderIcon()}
       </SheetTrigger>
       <SheetContent side="bottom">
-        <SheetTitle class="mb-3">Theme</SheetTitle>
+        <SheetTitle class="mb-3">{ui.messages().theme.theme}</SheetTitle>
         <div class="max-h-[60vh] overflow-y-auto pr-0.5">
           <ThemeRadioGroup
             preference={theme.preference}

@@ -8,6 +8,7 @@ import {
   type JSX,
 } from "solid-js";
 import { safeMediaUrl } from "../../chat/index.js";
+import { usePelenUi } from "../i18n/index.js";
 import { EmptyState } from "../primitives/empty-state.js";
 import { Grid } from "../primitives/grid.js";
 import { ImageViewer, type ImageViewerItem } from "./image-viewer.js";
@@ -68,6 +69,7 @@ interface LightboxEntry {
 }
 
 function AssetGridEmptyState(props: { emptyState?: JSX.Element }): JSX.Element {
+  const ui = usePelenUi();
   const resolved = children(() => props.emptyState);
   const hasCustom = createMemo(() =>
     resolved
@@ -80,8 +82,8 @@ function AssetGridEmptyState(props: { emptyState?: JSX.Element }): JSX.Element {
       when={hasCustom()}
       fallback={
         <EmptyState
-          title="No assets"
-          description="Upload or generate media assets to see them here."
+          title={ui.messages().media.noAssetsTitle}
+          description={ui.messages().media.noAssetsDescription}
         />
       }
     >

@@ -20,6 +20,7 @@ import { ChatPanel } from "../chat/chat-panel.js";
 import { ChatSidebar } from "../chat/chat-sidebar.js";
 import { createPelenChat, type PelenChat } from "../chat/create-pelen-chat.js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconRefresh, IconSparkles } from "../icons.js";
 import { Alert, AlertDescription } from "../primitives/alert.js";
 import { Badge } from "../primitives/badge.js";
@@ -147,6 +148,8 @@ function pickDefaultRunId(
  * ```
  */
 export function EvalLab(props: EvalLabProps): JSX.Element {
+  const ui = usePelenUi();
+  const t = () => ui.messages().eval;
   if (!props.controller && !props.client) {
     throw new Error("EvalLab requires either a `client` or a `controller` prop.");
   }
@@ -352,7 +355,7 @@ export function EvalLab(props: EvalLabProps): JSX.Element {
               component={headingTag()}
               class="truncate text-xl font-semibold tracking-tight text-foreground"
             >
-              {props.title ?? "Evaluation Lab"}
+              {props.title ?? t().labTitle}
             </Dynamic>
             <Show
               when={controller.datasets().length > 1}
@@ -367,11 +370,11 @@ export function EvalLab(props: EvalLabProps): JSX.Element {
               }
             >
               <Select
-                ariaLabel="Active dataset"
+                ariaLabel={t().activeDataset}
                 class="w-64 max-w-full"
                 options={datasetOptions()}
                 value={controller.selectedDatasetId() ?? ""}
-                placeholder="Select dataset"
+                placeholder={t().selectDataset}
                 onChange={(next) => {
                   if (next !== controller.selectedDatasetId()) void controller.selectDataset(next);
                 }}
@@ -402,7 +405,7 @@ export function EvalLab(props: EvalLabProps): JSX.Element {
             onClick={() => void controller.refresh()}
           >
             <IconRefresh size={14} />
-            <span>Refresh</span>
+            <span>{t().refresh}</span>
           </Button>
           <Show when={hasCopilot()}>
             <Button
@@ -411,7 +414,7 @@ export function EvalLab(props: EvalLabProps): JSX.Element {
               onClick={() => setCopilotOpen(true)}
             >
               <IconSparkles size={14} />
-              <span>{props.copilotTitle ?? "Eval Copilot"}</span>
+              <span>{props.copilotTitle ?? t().copilotTitle}</span>
             </Button>
           </Show>
         </div>
@@ -428,7 +431,7 @@ export function EvalLab(props: EvalLabProps): JSX.Element {
               onClick={() => controller.clearError()}
               class="shrink-0"
             >
-              Dismiss
+              {t().dismiss}
             </Button>
           </Alert>
         )}
@@ -440,11 +443,11 @@ export function EvalLab(props: EvalLabProps): JSX.Element {
         onChange={(next) => controller.setActiveTab(next as EvalLabTab)}
       >
         <TabsList>
-          <TabsTrigger value="overview">Overview</TabsTrigger>
-          <TabsTrigger value="datasets">Datasets</TabsTrigger>
-          <TabsTrigger value="scorers">Scorers</TabsTrigger>
-          <TabsTrigger value="runs">Runs</TabsTrigger>
-          <TabsTrigger value="compare">Compare</TabsTrigger>
+          <TabsTrigger value="overview">{t().tabOverview}</TabsTrigger>
+          <TabsTrigger value="datasets">{t().tabDatasets}</TabsTrigger>
+          <TabsTrigger value="scorers">{t().tabScorers}</TabsTrigger>
+          <TabsTrigger value="runs">{t().tabRuns}</TabsTrigger>
+          <TabsTrigger value="compare">{t().tabCompare}</TabsTrigger>
         </TabsList>
 
         <TabsContent value="overview">
@@ -495,12 +498,12 @@ export function EvalLab(props: EvalLabProps): JSX.Element {
             <ChatLauncher
               open={copilotOpen()}
               onOpen={() => setCopilotOpen(true)}
-              label={`Open ${props.copilotTitle ?? "Eval Copilot"}`}
+              label={t().openCopilot(props.copilotTitle ?? t().copilotTitle)}
             />
             <ChatSidebar
               open={copilotOpen()}
               onClose={() => setCopilotOpen(false)}
-              title={props.copilotTitle ?? "Eval Copilot"}
+              title={props.copilotTitle ?? t().copilotTitle}
               onNewChat={() => {
                 chat().reset();
                 setCopilotDraft("");
@@ -513,7 +516,7 @@ export function EvalLab(props: EvalLabProps): JSX.Element {
                 composer={{
                   value: copilotDraft(),
                   onInput: setCopilotDraft,
-                  placeholder: "Ask Eval Copilot about datasets, scorers, or run failures…",
+                  placeholder: t().copilotPlaceholder,
                 }}
                 onSend={(text, attachments) => {
                   setCopilotDraft("");

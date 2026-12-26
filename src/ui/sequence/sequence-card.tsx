@@ -9,12 +9,14 @@ import {
   type JSX,
 } from "solid-js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconChevronDown, IconChevronRight } from "../icons.js";
 import {
   computeProgress,
   resolveDuration,
   SequenceStepList,
   TONE_STYLES,
+  toneLabel,
 } from "./sequence-helpers.js";
 import type {
   SequenceGroup,
@@ -63,6 +65,7 @@ export interface SequenceCardProps extends JSX.HTMLAttributes<HTMLDivElement> {
  * ```
  */
 export function SequenceCard(props: SequenceCardProps): JSX.Element {
+  const ui = usePelenUi();
   const [local, rest] = splitProps(props, ["snapshot", "orientation", "class"]);
   const orientation = createMemo<SequenceOrientation>(() => local.orientation ?? "vertical");
   const [now, setNow] = createSignal(Date.now());
@@ -126,7 +129,7 @@ export function SequenceCard(props: SequenceCardProps): JSX.Element {
     >
       <div
         role="progressbar"
-        aria-label={`${local.snapshot.title} progress`}
+        aria-label={ui.messages().data.sequenceProgress(local.snapshot.title)}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={progress()}
@@ -158,7 +161,7 @@ export function SequenceCard(props: SequenceCardProps): JSX.Element {
                 statusStyle().badge,
               )}
             >
-              {statusStyle().label}
+              {toneLabel(local.snapshot.status, ui.messages().data)}
             </span>
           </div>
         </div>
@@ -210,7 +213,7 @@ export function SequenceCard(props: SequenceCardProps): JSX.Element {
                                     style().badge,
                                   )}
                                 >
-                                  {style().label}
+                                  {toneLabel(group.tone!, ui.messages().data)}
                                 </span>
                               )}
                             </Show>

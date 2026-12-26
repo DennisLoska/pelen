@@ -3,6 +3,7 @@ import { cva } from "class-variance-authority";
 import { Match, mergeProps, Show, splitProps, Switch, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconAlert, IconCheck, IconInfo, IconX } from "../icons.js";
 
 const toastVariants = cva(
@@ -157,32 +158,35 @@ function ToastLeadingIcon(props: { variant?: ToastVariant }): JSX.Element {
  */
 export const toast: ToastFn = Object.assign(
   (opts: ToastOptions): number =>
-    kobalteToaster.show((toastProps) => (
-      <KobalteToast
-        toastId={toastProps.toastId}
-        data-toast-id={toastProps.toastId}
-        duration={opts.duration}
-        class={toastVariants({ variant: opts.variant })}
-      >
-        <div class="flex min-w-0 flex-1 items-start gap-2.5">
-          <ToastLeadingIcon variant={opts.variant} />
-          <div class="flex min-w-0 flex-1 flex-col gap-1">
-            <KobalteToast.Title class="font-semibold leading-none">{opts.title}</KobalteToast.Title>
-            <Show when={opts.description}>
-              <KobalteToast.Description class="text-xs opacity-90">
-                {opts.description}
-              </KobalteToast.Description>
-            </Show>
-          </div>
-        </div>
-        <KobalteToast.CloseButton
-          aria-label="Close"
-          class="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-current opacity-70 transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    kobalteToaster.show((toastProps) => {
+      const ui = usePelenUi();
+      return (
+        <KobalteToast
+          toastId={toastProps.toastId}
+          data-toast-id={toastProps.toastId}
+          duration={opts.duration}
+          class={toastVariants({ variant: opts.variant })}
         >
-          <IconX size={14} />
-        </KobalteToast.CloseButton>
-      </KobalteToast>
-    )),
+          <div class="flex min-w-0 flex-1 items-start gap-2.5">
+            <ToastLeadingIcon variant={opts.variant} />
+            <div class="flex min-w-0 flex-1 flex-col gap-1">
+              <KobalteToast.Title class="font-semibold leading-none">{opts.title}</KobalteToast.Title>
+              <Show when={opts.description}>
+                <KobalteToast.Description class="text-xs opacity-90">
+                  {opts.description}
+                </KobalteToast.Description>
+              </Show>
+            </div>
+          </div>
+          <KobalteToast.CloseButton
+            aria-label={ui.messages().primitives.close}
+            class="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-current opacity-70 transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <IconX size={14} />
+          </KobalteToast.CloseButton>
+        </KobalteToast>
+      );
+    }),
   {
     dismiss: (id: number): void => {
       kobalteToaster.dismiss(id);

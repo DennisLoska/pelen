@@ -8,6 +8,7 @@ import {
   type JSX,
 } from "solid-js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconArrowDown, IconArrowUp, IconSearch, IconSliders } from "../icons.js";
 import { Button } from "../primitives/button.js";
 import { Skeleton } from "../primitives/skeleton.js";
@@ -114,6 +115,7 @@ export interface DataTableProps<T> extends Omit<JSX.HTMLAttributes<HTMLDivElemen
  * ```
  */
 export function DataTable<T>(props: DataTableProps<T>): JSX.Element {
+  const ui = usePelenUi();
   const [local, rest] = splitProps(props, [
     "rows",
     "data",
@@ -214,8 +216,8 @@ export function DataTable<T>(props: DataTableProps<T>): JSX.Element {
                 type="search"
                 role="searchbox"
                 value={activeQuery()}
-                placeholder={local.searchPlaceholder ?? "Search..."}
-                aria-label={local.searchPlaceholder ?? "Search table"}
+                placeholder={local.searchPlaceholder ?? ui.messages().data.searchPlaceholder}
+                aria-label={local.searchPlaceholder ?? ui.messages().data.searchTableAria}
                 onInput={(e) => handleSearch(e.currentTarget.value)}
                 class="flex h-8 w-full rounded-md border border-input bg-background pr-3 pl-8 text-sm text-foreground shadow-xs transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />
@@ -230,7 +232,11 @@ export function DataTable<T>(props: DataTableProps<T>): JSX.Element {
                 onClick={toggleDensity}
               >
                 <IconSliders size={14} />
-                <span>{activeDensity() === "compact" ? "Compact" : "Density"}</span>
+                <span>
+                  {activeDensity() === "compact"
+                    ? ui.messages().data.compact
+                    : ui.messages().data.density}
+                </span>
               </Button>
             </Show>
             <Show when={toolbarSlot()}>{(slot) => <>{slot()}</>}</Show>
@@ -245,7 +251,7 @@ export function DataTable<T>(props: DataTableProps<T>): JSX.Element {
             when={local.emptyState}
             fallback={
               <div class="rounded-lg border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">
-                No results found.
+                {ui.messages().data.noResults}
               </div>
             }
           >

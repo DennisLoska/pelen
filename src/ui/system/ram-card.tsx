@@ -1,6 +1,7 @@
 import { createMemo, Show, splitProps, type JSX } from "solid-js";
 import { formatGib, formatPercent, type SystemSnapshot } from "../../system/index.js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconMemory } from "../icons.js";
 import { Skeleton } from "../primitives/skeleton.js";
 import type { SystemTelemetryController } from "./create-system-telemetry.js";
@@ -45,6 +46,8 @@ function pctOf(part: number, total: number): number {
  * ```
  */
 export function RamCard(props: RamCardProps): JSX.Element {
+  const ui = usePelenUi();
+  const t = () => ui.messages().system;
   const [local] = splitProps(props, ["telemetry", "snapshot", "history", "title", "class"]);
   const snap = createMemo(() => local.snapshot ?? local.telemetry?.snapshot());
 
@@ -76,7 +79,7 @@ export function RamCard(props: RamCardProps): JSX.Element {
 
   return (
     <HardwareCard
-      title={local.title ?? "Memory"}
+      title={local.title ?? t().memoryTitle}
       icon={<IconMemory size={15} />}
       badge={snap() ? formatPercent(usedPercent()) : undefined}
       tone={tone()}
@@ -98,7 +101,7 @@ export function RamCard(props: RamCardProps): JSX.Element {
               <span class={cn("font-mono text-2xl font-semibold tabular-nums", toneTextClass(tone()))}>
                 {formatPercent(usedPercent())}
               </span>
-              <span class="text-xs text-muted-foreground">RAM</span>
+              <span class="text-xs text-muted-foreground">{t().ram}</span>
             </div>
 
             <Sparkline values={series()} color="var(--chart-2)" />
@@ -106,7 +109,7 @@ export function RamCard(props: RamCardProps): JSX.Element {
             <div class="flex flex-col gap-1.5">
               <div
                 role="progressbar"
-                aria-label="Memory usage"
+                aria-label={t().memoryUsageAria}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={Math.round(usedPercent())}
@@ -125,21 +128,21 @@ export function RamCard(props: RamCardProps): JSX.Element {
               </div>
 
               <p class="font-mono text-xs tabular-nums text-muted-foreground">
-                {`${formatGib(s().memory.usedBytes)} / ${formatGib(s().memory.totalBytes)} · Cached ${formatGib(s().memory.cachedBytes)} · Free ${formatGib(s().memory.freeBytes)}`}
+                {`${formatGib(s().memory.usedBytes)} / ${formatGib(s().memory.totalBytes)} · ${t().cached} ${formatGib(s().memory.cachedBytes)} · ${t().free} ${formatGib(s().memory.freeBytes)}`}
               </p>
             </div>
 
             <Show when={s().memory.swapTotalBytes > 0}>
               <div class="flex flex-col gap-1 border-t border-border/60 pt-2">
                 <div class="flex items-center justify-between text-xs">
-                  <span class="text-muted-foreground">Swap</span>
+                  <span class="text-muted-foreground">{t().swap}</span>
                   <span class="font-mono tabular-nums text-foreground">
                     {formatGib(s().memory.swapUsedBytes)} / {formatGib(s().memory.swapTotalBytes)}
                   </span>
                 </div>
                 <div
                   role="progressbar"
-                  aria-label="Swap memory usage"
+                  aria-label={t().swapUsageAria}
                   aria-valuemin={0}
                   aria-valuemax={100}
                   aria-valuenow={Math.round(swapPercent())}

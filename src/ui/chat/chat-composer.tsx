@@ -1,5 +1,6 @@
 import { children, createEffect, createSignal, Index, Show, type JSX } from "solid-js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconArrowUp, IconMic, IconPaperclip, IconSquare, IconX } from "../icons.js";
 import { IconButton } from "../primitives/icon-button.js";
 import { Spinner } from "../primitives/spinner.js";
@@ -124,6 +125,8 @@ function resolveVoiceLevels(
  * ```
  */
 export function ChatComposer(props: ChatComposerProps): JSX.Element {
+  const ui = usePelenUi();
+  const t = () => ui.messages().chat;
   const [internal, setInternal] = createSignal("");
   const text = (): string => (props.value !== undefined ? props.value : internal());
   const allAttachmentsReady = (): boolean =>
@@ -257,7 +260,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
             <>
               <Show when={showAttach()}>
                 <IconButton
-                  label="Attach files"
+                  label={t().attachFiles}
                   variant="ghost"
                   touchTarget="compact"
                   class="h-9 w-9 shrink-0 rounded-full"
@@ -277,8 +280,8 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                   autosize();
                 }}
                 rows={1}
-                aria-label="Message"
-                placeholder={props.placeholder ?? "Message…"}
+                aria-label={t().messageLabel}
+                placeholder={props.placeholder ?? t().messagePlaceholder}
                 value={text()}
                 disabled={props.disabled}
                 onInput={onInput}
@@ -293,7 +296,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                       fallback={
                         <button
                           type="button"
-                          aria-label="Start voice input"
+                          aria-label={t().startVoiceInput}
                           aria-pressed="false"
                           disabled={props.disabled}
                           onClick={() => voice().onToggle()}
@@ -306,10 +309,10 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                       <button
                         type="button"
                         disabled
-                        aria-label="Transcribing…"
+                        aria-label={t().transcribing}
                         class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground disabled:opacity-70"
                       >
-                        <Spinner size={14} label="Transcribing…" aria-hidden="true" />
+                        <Spinner size={14} label="" aria-hidden="true" />
                       </button>
                     </Show>
                   )}
@@ -320,7 +323,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                 fallback={
                   <button
                     type="button"
-                    aria-label="Send message"
+                    aria-label={t().sendMessage}
                     disabled={!canSend()}
                     onClick={submit}
                     class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
@@ -331,7 +334,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
               >
                 <button
                   type="button"
-                  aria-label="Stop generating"
+                  aria-label={t().stopGenerating}
                   onClick={() => props.onStop?.()}
                   class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
@@ -344,7 +347,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
           {(voice) => (
             <div
               role="group"
-              aria-label="Voice recording"
+              aria-label={t().voiceRecording}
               class="flex min-h-9 flex-1 items-center gap-2.5 px-2 py-0.5"
             >
               <span class="relative flex size-2.5 shrink-0" aria-hidden="true">
@@ -370,7 +373,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                   <IconButton
                     variant="ghost"
                     size="sm"
-                    label="Cancel recording"
+                    label={t().cancelRecording}
                     disabled={props.disabled}
                     onClick={() => onCancel()()}
                     class="shrink-0 rounded-full text-muted-foreground hover:text-foreground"
@@ -382,7 +385,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
               <IconButton
                 variant="destructive"
                 size="sm"
-                label="Stop recording"
+                label={t().stopRecording}
                 aria-pressed="true"
                 disabled={props.disabled}
                 onClick={() => voice().onToggle()}

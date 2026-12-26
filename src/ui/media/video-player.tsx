@@ -13,6 +13,7 @@ import {
 import { safeMediaUrl } from "../../chat/index.js";
 import { safeArtifactUrl } from "../../eval/index.js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import {
   IconAlert,
   IconCheck,
@@ -125,6 +126,8 @@ function sanitizePosterUrl(url: string | undefined): string | undefined {
  * ```
  */
 export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
+  const ui = usePelenUi();
+  const t = () => ui.messages().media;
   let rootEl: HTMLDivElement | undefined;
   let stageEl: HTMLDivElement | undefined;
   let controlsEl: HTMLDivElement | undefined;
@@ -463,7 +466,7 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
           )}
         >
           <IconAlert size={15} class="shrink-0" />
-          <span>Video unavailable: invalid or unsafe video source URL.</span>
+          <span>{t().videoUnavailable}</span>
         </div>
       }
     >
@@ -475,7 +478,7 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
           role="group"
           tabIndex={props.tabIndex ?? 0}
           onKeyDown={handleKeyDown}
-          aria-label={props["aria-label"] || (props.title ? `Video player: ${props.title}` : "Video player")}
+          aria-label={props["aria-label"] || (props.title ? t().videoPlayerFor(props.title) : t().videoPlayer)}
           class={cn(
             "group/player relative flex flex-col overflow-hidden rounded-xl border border-border/80 bg-black text-white shadow-sm select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             props.class,
@@ -615,8 +618,8 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                       ? Math.min(effectiveDuration(), Math.max(0, currentTime()))
                       : 0
                   }
-                  aria-label={props.title ? `Seek ${props.title}` : "Video timeline"}
-                  aria-valuetext={`${formatMediaTime(currentTime())} of ${formatMediaTime(effectiveDuration())}`}
+                  aria-label={props.title ? t().seekMedia(props.title) : t().videoTimeline}
+                  aria-valuetext={t().timeOf(formatMediaTime(currentTime()), formatMediaTime(effectiveDuration()))}
                   onInput={(e) => seekTo(Number.parseFloat(e.currentTarget.value))}
                   onChange={(e) => seekTo(Number.parseFloat(e.currentTarget.value))}
                   class="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
@@ -627,7 +630,7 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                 <div class="flex min-w-0 items-center gap-1.5">
                   <button
                     type="button"
-                    aria-label={playing() ? "Pause video" : "Play video"}
+                    aria-label={playing() ? t().pauseVideo : t().playVideo}
                     onClick={togglePlay}
                     class={CONTROL_BUTTON_CLASS}
                   >
@@ -639,7 +642,7 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                   <div class="group/vol flex items-center gap-1">
                     <button
                       type="button"
-                      aria-label={muted() ? "Unmute video" : "Mute video"}
+                      aria-label={muted() ? t().unmuteVideo : t().muteVideo}
                       onClick={toggleMute}
                       class={CONTROL_BUTTON_CLASS}
                     >
@@ -654,7 +657,7 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                         max={1}
                         step={0.05}
                         value={muted() ? 0 : volume()}
-                        aria-label="Video volume"
+                        aria-label={t().videoVolume}
                         onInput={(e) => handleVolumeChange(e.currentTarget.value)}
                         class="h-1 w-14 cursor-pointer accent-primary"
                       />
@@ -679,7 +682,7 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                   >
                     <KobaltePopover.Trigger
                       type="button"
-                      aria-label="Video settings"
+                      aria-label={t().videoSettings}
                       class={cn(
                         CONTROL_BUTTON_CLASS,
                         settingsOpen() && "bg-primary text-primary-foreground hover:bg-primary/90",
@@ -689,14 +692,14 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                     </KobaltePopover.Trigger>
                     <KobaltePopover.Portal mount={fullscreen() && rootEl ? rootEl : undefined}>
                       <KobaltePopover.Content
-                        aria-label="Video settings menu"
+                        aria-label={t().videoSettingsMenu}
                         onClick={(e: MouseEvent) => e.stopPropagation()}
                         class="z-50 max-h-[70dvh] w-72 overflow-y-auto rounded-xl border border-white/15 bg-neutral-950/92 p-2.5 text-xs text-white shadow-2xl backdrop-blur-md outline-none [transform-origin:var(--kb-popper-content-transform-origin)] data-[expanded]:animate-[pelen-pop-in_150ms_var(--ease-out-expo)] data-[closed]:animate-[pelen-pop-out_120ms_ease-in_forwards] md:w-60"
                       >
                         <div class="flex flex-col gap-2.5">
                           <div class="flex flex-col gap-1.5">
                             <div class="flex items-center justify-between px-1 text-[11px] font-medium text-white/65">
-                              <span>Playback speed</span>
+                              <span>{t().playbackSpeed}</span>
                               <span class="font-mono tabular-nums text-white/90">{`${playbackRate()}x`}</span>
                             </div>
                             <div class="grid grid-cols-5 gap-1">
@@ -725,14 +728,14 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
 
                           <div class="flex flex-col gap-1.5">
                             <div class="flex items-center justify-between px-1 text-[11px] font-medium text-white/65">
-                              <span>Frame step</span>
+                              <span>{t().frameStep}</span>
                               <span class="font-mono tabular-nums text-white/55">{`${effectiveFps()} fps`}</span>
                             </div>
                             <div class="grid grid-cols-2 gap-1.5">
                               <button
                                 type="button"
-                                aria-label="-1 frame"
-                                title={`Previous frame (-1/${effectiveFps()}s)`}
+                                aria-label={t().previousFrameLabel}
+                                title={t().previousFrameTitle(effectiveFps())}
                                 onClick={() => stepFrame(-1)}
                                 class={cn(
                                   "inline-flex cursor-pointer items-center justify-center gap-1 rounded-md bg-white/8 px-2 font-mono text-[11px] text-white/90 transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
@@ -740,19 +743,19 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                                 )}
                               >
                                 <IconChevronLeft size={12} />
-                                <span>-1 frame</span>
+                                <span>{t().previousFrameLabel}</span>
                               </button>
                               <button
                                 type="button"
-                                aria-label="+1 frame"
-                                title={`Next frame (+1/${effectiveFps()}s)`}
+                                aria-label={t().nextFrameLabel}
+                                title={t().nextFrameTitle(effectiveFps())}
                                 onClick={() => stepFrame(1)}
                                 class={cn(
                                   "inline-flex cursor-pointer items-center justify-center gap-1 rounded-md bg-white/8 px-2 font-mono text-[11px] text-white/90 transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
                                   SETTINGS_ROW_CLASS,
                                 )}
                               >
-                                <span>+1 frame</span>
+                                <span>{t().nextFrameLabel}</span>
                                 <IconChevronRight size={12} />
                               </button>
                             </div>
@@ -773,7 +776,7 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                               SETTINGS_ROW_CLASS,
                             )}
                           >
-                            <span>Loop video</span>
+                            <span>{t().loopVideo}</span>
                             <span
                               class={cn(
                                 "inline-flex size-4 items-center justify-center rounded border transition-colors",
@@ -793,13 +796,13 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
                               <a
                                 href={validSrc()}
                                 download={fileName()}
-                                aria-label={`Download clip: ${props.title ?? fileName()}`}
+                                aria-label={t().downloadClipAria(props.title ?? fileName())}
                                 class={cn(
                                   "flex w-full items-center justify-between rounded-md px-1.5 text-xs text-white/90 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
                                   SETTINGS_ROW_CLASS,
                                 )}
                               >
-                                <span>Download clip</span>
+                                <span>{t().downloadClip}</span>
                                 <IconDownload size={13} class="text-white/75" />
                               </a>
                             )}
@@ -811,7 +814,7 @@ export function VideoPlayer(props: VideoPlayerProps): JSX.Element {
 
                   <button
                     type="button"
-                    aria-label={fullscreen() ? "Exit fullscreen" : "Fullscreen"}
+                    aria-label={fullscreen() ? t().exitFullscreen : t().fullscreen}
                     onClick={toggleFullscreen}
                     class={CONTROL_BUTTON_CLASS}
                   >

@@ -11,6 +11,7 @@ import {
   type ValidComponent,
 } from "solid-js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconX } from "../icons.js";
 import {
   createDialogContentBehavior,
@@ -164,6 +165,7 @@ export interface SheetContentProps extends JSX.HTMLAttributes<HTMLDivElement> {
  * ```
  */
 export function SheetContent(props: SheetContentProps): JSX.Element {
+  const ui = usePelenUi();
   const isModal = useContext(SheetModalContext);
   const [portalContainer, setPortalContainer] = createSignal<HTMLElement | undefined>(undefined);
   const [local, rest] = splitProps(props, [
@@ -207,7 +209,7 @@ export function SheetContent(props: SheetContentProps): JSX.Element {
           <KobalteDialog.CloseButton
             as={IconButton}
             variant="ghost"
-            label="Close"
+            label={ui.messages().primitives.close}
             class="absolute right-3 top-3 max-md:right-2 max-md:top-2"
           >
             <IconX size={16} />

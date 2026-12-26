@@ -19,6 +19,7 @@ import type {
 } from "../../chat/index.js";
 import { usePelenApi } from "../api/pelen-api.js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconAlert } from "../icons.js";
 import { Alert, AlertDescription, AlertTitle } from "../primitives/alert.js";
 import { Badge } from "../primitives/badge.js";
@@ -61,6 +62,20 @@ function ladderSummary(snapshot: AiSettingsSnapshot): string {
   return snapshot.ladder.join(" → ");
 }
 
+/** Controls which cards and editors {@link AiSettingsPanel} renders; every section defaults to `true`. */
+export interface AiSettingsPanelSections {
+  /** Shows the "Active AI Model" summary card. @default true */
+  activeModel?: boolean;
+  /** Shows the "Model override" / "Choose a model" picker card. @default true */
+  modelOverride?: boolean;
+  /** Shows {@link FallbackLadderEditor} when ladder settings are present. @default true */
+  fallbackLadder?: boolean;
+  /** Shows {@link ModelManager} when model settings and discovery are present. @default true */
+  modelManager?: boolean;
+  /** Shows the "Providers" status list card. @default true */
+  providers?: boolean;
+}
+
 /** Props for {@link AiSettingsPanel}. */
 export interface AiSettingsPanelProps {
   /** Controlled AI Settings Snapshot; when omitted, the panel uses a client, endpoint or API Base if available. */
@@ -91,6 +106,8 @@ export interface AiSettingsPanelProps {
   onResetOverride?: () => void | Promise<void>;
   /** Called when the user clicks Refresh (after the request in client/endpoint mode). */
   onRefresh?: () => void | Promise<void>;
+  /** Optional visibility toggles for individual cards and editors inside the panel. */
+  sections?: AiSettingsPanelSections;
   /** Additional classes merged onto the root container. */
   class?: string;
 }
@@ -132,6 +149,13 @@ export interface AiSettingsPanelProps {
  */
 export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
   const api = usePelenApi();
+  const ui = usePelenUi();
+  const t = () => ui.messages().aiSettings;
+  const showActiveModel = () => props.sections?.activeModel !== false;
+  const showModelOverride = () => props.sections?.modelOverride !== false;
+  const showFallbackLadder = () => props.sections?.fallbackLadder !== false;
+  const showModelManager = () => props.sections?.modelManager !== false;
+  const showProviders = () => props.sections?.providers !== false;
   const [controlledSaving, setControlledSaving] = createSignal(false);
   const [controlledRefreshing, setControlledRefreshing] = createSignal(false);
   const [controlledError, setControlledError] = createSignal<AiSettingsErrorKind | null>(null);
@@ -363,102 +387,110 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
                     fallback={
                       <Alert variant="destructive">
                         <IconAlert size={16} />
-                        <AlertTitle>Could not update AI settings.</AlertTitle>
-                        <AlertDescription>Please try again.</AlertDescription>
+                        <AlertTitle>{t().updateErrorTitle}</AlertTitle>
+                        <AlertDescription>{t().updateErrorDescription}</AlertDescription>
                       </Alert>
                     }
                   >
                     <Alert variant="destructive">
                       <IconAlert size={16} />
-                      <AlertTitle>Could not load AI settings.</AlertTitle>
+                      <AlertTitle>{t().loadErrorTitle}</AlertTitle>
                       <AlertDescription class="flex flex-wrap items-center justify-between gap-3">
-                        <span>Check your connection and try again.</span>
+                        <span>{t().loadErrorDescription}</span>
                         <Button
                           variant="outline"
                           size="sm"
                           onClick={() => void handleRefresh()}
                         >
-                          Try again
+                          {t().tryAgain}
                         </Button>
                       </AlertDescription>
                     </Alert>
                   </Show>
                 </Show>
 
-                <Card>
-                  <CardHeader>
-                    <div class="flex flex-wrap items-center justify-between gap-2">
-                      <CardTitle>Active AI Model</CardTitle>
-                      <Badge variant={snap().source === "override" ? "default" : "secondary"}>
-                        {snap().source === "override" ? "Model Override" : "Deployment Defaults"}
-                      </Badge>
-                    </div>
-                    <CardDescription>
-                      Effective provider and model currently serving AI requests.
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent class="flex flex-col gap-3">
-                    <div class="font-mono text-sm text-foreground">
-                      {snap().effective !== null
-                        ? `${snap().effective!.provider} / ${snap().effective!.model}`
-                        : "No active model"}
-                    </div>
-
-                    <Show when={snap().ladder.length > 0 || (snap().ladderRoutes?.length ?? 0) > 0}>
-                      <div class="text-xs text-muted-foreground">
-                        <span class="font-medium text-foreground">Fallback ladder: </span>
-                        <span>{ladderSummary(snap())}</span>
+                <Show when={showActiveModel()}>
+                  <Card>
+                    <CardHeader>
+                      <div class="flex flex-wrap items-center justify-between gap-2">
+                        <CardTitle>{t().activeModelTitle}</CardTitle>
+                        <Badge variant={snap().source === "override" ? "default" : "secondary"}>
+                          {snap().source === "override" ? t().sourceOverride : t().sourceDefaults}
+                        </Badge>
                       </div>
-                    </Show>
+                      <CardDescription>{t().activeModelDescription}</CardDescription>
+                    </CardHeader>
+                    <CardContent class="flex flex-col gap-3">
+                      <div class="font-mono text-sm text-foreground">
+                        {snap().effective !== null
+                          ? `${snap().effective!.provider} / ${snap().effective!.model}`
+                          : t().noActiveModel}
+                      </div>
 
-                    <Show when={isEffectiveUnavailable()}>
-                      <Alert variant="destructive" class="border-warning/50 text-warning">
-                        <IconAlert size={16} />
-                        <AlertTitle>Active model unavailable</AlertTitle>
-                        <AlertDescription>
-                          <Show
-                            when={snap().effective !== null || effectiveStatus() !== undefined}
-                            fallback="No active model is configured and the effective route is currently unavailable."
-                          >
-                            The active model is currently unavailable
-                            <Show when={effectiveStatus()?.cooldownUntil}>
-                              {(until) => (
-                                <>
-                                  {" until "}
-                                  <time datetime={until()}>{formatCooldownTime(until())}</time>
-                                </>
-                              )}
+                      <Show when={snap().ladder.length > 0 || (snap().ladderRoutes?.length ?? 0) > 0}>
+                        <div class="text-xs text-muted-foreground">
+                          <span class="font-medium text-foreground">{t().fallbackLadderPrefix}</span>
+                          <span>{ladderSummary(snap())}</span>
+                        </div>
+                      </Show>
+
+                      <Show when={isEffectiveUnavailable()}>
+                        <Alert variant="destructive" class="border-warning/50 text-warning">
+                          <IconAlert size={16} />
+                          <AlertTitle>{t().activeModelUnavailableTitle}</AlertTitle>
+                          <AlertDescription>
+                            <Show
+                              when={snap().effective !== null || effectiveStatus() !== undefined}
+                              fallback={t().activeModelUnconfigured}
+                            >
+                              <Show
+                                when={effectiveStatus()?.cooldownUntil}
+                                fallback={t().activeModelUnavailable}
+                              >
+                                {(until) => (
+                                  <>
+                                    {t().activeModelUnavailableUntilPrefix}
+                                    <time datetime={until()}>
+                                      {formatCooldownTime(until(), ui.formatLocale())}
+                                    </time>
+                                    {t().activeModelUnavailableUntilSuffix}
+                                  </>
+                                )}
+                              </Show>
                             </Show>
-                            .
-                          </Show>
-                        </AlertDescription>
-                      </Alert>
-                    </Show>
-                  </CardContent>
-                </Card>
+                          </AlertDescription>
+                        </Alert>
+                      </Show>
+                    </CardContent>
+                  </Card>
+                </Show>
 
-                <Card>
-                  <CardHeader>
-                    <CardTitle>{snap().ladderSettings === undefined ? "Choose a model" : "Model override"}</CardTitle>
-                    <CardDescription>
-                      Select a curated quick pick or search the allowed model catalog.
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent>
-                    <ModelPicker
-                      catalog={pickerCatalog()}
-                      quickPicks={snap().quickPicks}
-                      current={snap().override}
-                      source={snap().source}
-                      saving={isSaving()}
-                      discovering={discovering()}
-                      onSave={handleSave}
-                      onReset={handleReset}
-                    />
-                  </CardContent>
-                </Card>
+                <Show when={showModelOverride()}>
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>
+                        {snap().ladderSettings === undefined
+                          ? t().chooseModelTitle
+                          : t().modelOverrideTitle}
+                      </CardTitle>
+                      <CardDescription>{t().modelOverrideDescription}</CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <ModelPicker
+                        catalog={pickerCatalog()}
+                        quickPicks={snap().quickPicks}
+                        current={snap().override}
+                        source={snap().source}
+                        saving={isSaving()}
+                        discovering={discovering()}
+                        onSave={handleSave}
+                        onReset={handleReset}
+                      />
+                    </CardContent>
+                  </Card>
+                </Show>
 
-                <Show when={snap().ladderSettings}>
+                <Show when={showFallbackLadder() ? snap().ladderSettings : undefined}>
                   {(state) => (
                     <FallbackLadderEditor
                       state={state()}
@@ -474,7 +506,7 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
                   )}
                 </Show>
 
-                <Show when={activeModels()}>
+                <Show when={showModelManager() ? activeModels() : undefined}>
                   {(models) => (
                     <Show when={snap().modelSettings}>
                       {(modelSettings) => (
@@ -489,22 +521,22 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
                   )}
                 </Show>
 
-                <Card>
-                  <CardHeader>
-                    <CardTitle>Providers</CardTitle>
-                    <CardDescription>
-                      Provider availability in fallback ladder order.
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent>
-                    <ProviderStatusList
-                      providers={snap().providers}
-                      ladder={snap().ladder}
-                      refreshing={isLoading()}
-                      onRefresh={refreshHandler()}
-                    />
-                  </CardContent>
-                </Card>
+                <Show when={showProviders()}>
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>{t().providersTitle}</CardTitle>
+                      <CardDescription>{t().providersDescription}</CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <ProviderStatusList
+                        providers={snap().providers}
+                        ladder={snap().ladder}
+                        refreshing={isLoading()}
+                        onRefresh={refreshHandler()}
+                      />
+                    </CardContent>
+                  </Card>
+                </Show>
               </>
             );
           }}
@@ -545,11 +577,11 @@ export function AiSettingsPanel(props: AiSettingsPanelProps): JSX.Element {
         <Match when={hasError()}>
           <Alert variant="destructive">
             <IconAlert size={16} />
-            <AlertTitle>Could not load AI settings.</AlertTitle>
+            <AlertTitle>{t().loadErrorTitle}</AlertTitle>
             <AlertDescription class="flex flex-wrap items-center justify-between gap-3">
-              <span>Check your connection and try again.</span>
+              <span>{t().loadErrorDescription}</span>
               <Button variant="outline" size="sm" onClick={() => void handleRefresh()}>
-                Try again
+                {t().tryAgain}
               </Button>
             </AlertDescription>
           </Alert>

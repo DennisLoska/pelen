@@ -1,5 +1,6 @@
 import * as ui from "../../dist/ui/index.js";
 import type {
+  AiSettingsPanelSections,
   ChatMessageProps,
   ChatPanelProps,
   ChatPartRenderer,
@@ -11,6 +12,8 @@ import type {
   ChatThreadProps,
   DropdownMenuContentProps,
   FallbackLadderEditorProps,
+  PelenUiMessagesOverrides,
+  PelenUiProviderProps,
 } from "../../dist/ui/index.js";
 import type { ChatSessionSummary, CustomPart } from "../../dist/chat/index.js";
 import { describe, expect, expectTypeOf, it } from "vitest";
@@ -23,7 +26,19 @@ describe("UI public API", () => {
       "ThemeSwitcher", "AppShell", "SidebarNav", "MobileTopbar", "PageHeader", "createPelenChat", "Markdown", "ToolCallPill", "ChatActivityIndicator", "AttachmentStrip", "ChatComposer", "createVoiceRecorder", "ChatMessage", "ChatThread", "ChatSessionList", "ChatPanel", "ChatLauncher", "ChatSidebar", "AiSettingsPanel", "FallbackLadderEditor", "ModelManager", "ModelPicker", "ProviderStatusList", "createAiSettings", "cn", "createTheme",
       "ICON_CATALOG", "CodeBlock", "AudioPlayer", "VideoPlayer", "ImageViewer", "MediaCard", "AssetGrid", "DataTable", "SequenceCard", "ProgressBar", "BarChart", "CompareBar", "DiffView", "computeLineDiff", "MetricCard", "createSystemTelemetry", "SystemStatusStrip", "HardwareCard", "Sparkline", "CpuCard", "GpuCard", "RamCard", "DiskCard",
       "createEvalLab", "EvalArtifactPreview", "EvalHumanReviewForm", "EvalOverview", "EvalCaseInspector", "EvalRunLaunchDialog", "EvalDatasetWorkspace", "EvalScorerStudio", "EvalRunWorkspace", "EvalCompareView", "EvalLab",
+      "PelenUiProvider", "usePelenUi", "getPelenUiMessages", "PELEN_UI_MESSAGES_EN", "PELEN_UI_MESSAGES_DE",
     ]));
+  });
+
+  it("exports the UI localization provider and section controls", () => {
+    expect(typeof ui.PelenUiProvider).toBe("function");
+    expect(typeof ui.usePelenUi).toBe("function");
+    expect(typeof ui.getPelenUiMessages).toBe("function");
+    expectTypeOf<PelenUiProviderProps>().toHaveProperty("locale");
+    expectTypeOf<PelenUiProviderProps>().toHaveProperty("messages");
+    expectTypeOf<PelenUiMessagesOverrides>().toHaveProperty("aiSettings");
+    expectTypeOf<AiSettingsPanelSections>().toHaveProperty("activeModel");
+    expectTypeOf<AiSettingsPanelSections>().toHaveProperty("modelOverride");
   });
 
   it("exports the Fallback Ladder Editor and its props contract", () => {

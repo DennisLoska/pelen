@@ -1,6 +1,7 @@
 import { Combobox as KobalteCombobox, useComboboxContext } from "@kobalte/core/combobox";
-import { onCleanup, Show, splitProps, type JSX } from "solid-js";
+import { createEffect, createSignal, onCleanup, Show, splitProps, type JSX } from "solid-js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconCheck, IconChevronDown } from "../icons.js";
 import type { SelectOption } from "./select.js";
 
@@ -110,7 +111,29 @@ function ComboboxTriggerButton(
  * ```
  */
 export function Combobox(props: ComboboxProps): JSX.Element {
+  const ui = usePelenUi();
+  const [hiddenSelectElement, setHiddenSelectElement] = createSignal<HTMLSelectElement>();
   let resetInput: (() => void) | undefined;
+
+  // Keep Kobalte's HiddenSelect <option> labels synced when option labels update in place.
+  createEffect(() => {
+    const selectEl = hiddenSelectElement();
+    const currentOptions = props.options;
+    if (!selectEl) return;
+    const labelsByValue = new Map<string, string>();
+    for (const option of currentOptions) {
+      labelsByValue.set(option.value, option.label);
+    }
+    createEffect(() => {
+      for (const optionEl of selectEl.options) {
+        if (!optionEl.hasAttribute("value")) continue;
+        const nextLabel = labelsByValue.get(optionEl.value);
+        if (nextLabel !== undefined && optionEl.textContent !== nextLabel) {
+          optionEl.textContent = nextLabel;
+        }
+      }
+    });
+  });
 
   const selectedOption = (): ComboboxOption | null | undefined => {
     if (props.value === undefined) return undefined;
@@ -196,7 +219,11 @@ export function Combobox(props: ComboboxProps): JSX.Element {
           {props.label}
         </KobalteCombobox.Label>
       </Show>
-      <KobalteCombobox.HiddenSelect />
+      <KobalteCombobox.HiddenSelect
+        ref={(element: HTMLSelectElement) => {
+          setHiddenSelectElement(element);
+        }}
+      />
       <KobalteCombobox.Control class="flex min-h-11 w-full items-center rounded-md border border-input bg-background text-sm text-foreground shadow-sm transition-colors hover:border-ring/50 focus-within:outline-none focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 focus-within:ring-offset-background data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50 md:h-9 md:min-h-0">
         <KobalteCombobox.Input
           id={props.id}
@@ -208,10 +235,10 @@ export function Combobox(props: ComboboxProps): JSX.Element {
           as={ComboboxTriggerButton}
           aria-label={
             props.label
-              ? `Show ${props.label} options`
+              ? ui.messages().primitives.comboboxShowOptionsFor(props.label)
               : props["aria-label"]
-                ? `Show ${props["aria-label"]} options`
-                : "Toggle options"
+                ? ui.messages().primitives.comboboxShowOptionsFor(props["aria-label"])
+                : ui.messages().primitives.comboboxToggleOptions
           }
           class="inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center px-2.5 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 md:h-full md:min-h-0"
         >
@@ -226,15 +253,15 @@ export function Combobox(props: ComboboxProps): JSX.Element {
           data-kb-top-layer=""
           aria-label={
             props.label
-              ? `${props.label} options`
+              ? ui.messages().primitives.selectOptionsFor(props.label)
               : props["aria-label"]
-                ? `${props["aria-label"]} options`
-                : "Combobox options"
+                ? ui.messages().primitives.selectOptionsFor(props["aria-label"])
+                : ui.messages().primitives.comboboxOptions
           }
         >
           <KobalteCombobox.Content class="z-50 min-w-[8rem] max-w-[calc(100vw-1rem)] overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md [transform-origin:var(--kb-popper-content-transform-origin)] data-[expanded]:animate-[pelen-pop-in_150ms_var(--ease-out-expo)] data-[closed]:animate-[pelen-pop-out_120ms_ease-in_forwards]">
             <KobalteCombobox.Listbox class="max-h-60 overflow-y-auto focus:outline-none" />
-            <ComboboxEmpty text={props.emptyText ?? "No matching options."} />
+            <ComboboxEmpty text={props.emptyText ?? ui.messages().primitives.comboboxEmpty} />
           </KobalteCombobox.Content>
         </div>
       </KobalteCombobox.Portal>

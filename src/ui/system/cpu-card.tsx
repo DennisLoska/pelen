@@ -1,6 +1,7 @@
 import { createMemo, Index, Show, splitProps, type JSX } from "solid-js";
 import { formatPercent, formatTempC, type SystemSnapshot } from "../../system/index.js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconCpu } from "../icons.js";
 import { Skeleton } from "../primitives/skeleton.js";
 import type { SystemTelemetryController } from "./create-system-telemetry.js";
@@ -42,6 +43,8 @@ export interface CpuCardProps {
  * ```
  */
 export function CpuCard(props: CpuCardProps): JSX.Element {
+  const ui = usePelenUi();
+  const t = () => ui.messages().system;
   const [local] = splitProps(props, ["telemetry", "snapshot", "history", "title", "class"]);
   const snap = createMemo(() => local.snapshot ?? local.telemetry?.snapshot());
   const series = createMemo(() => {
@@ -56,7 +59,7 @@ export function CpuCard(props: CpuCardProps): JSX.Element {
 
   return (
     <HardwareCard
-      title={local.title ?? "CPU"}
+      title={local.title ?? t().cpu}
       subtitle={snap()?.cpu.model}
       icon={<IconCpu size={15} />}
       badge={
@@ -82,7 +85,7 @@ export function CpuCard(props: CpuCardProps): JSX.Element {
                 {formatPercent(s().cpu.usagePercent)}
               </span>
               <span class="font-mono text-xs text-muted-foreground tabular-nums">
-                {s().cpu.cores.length} {s().cpu.cores.length === 1 ? "core" : "cores"}
+                {t().cores(s().cpu.cores.length)}
               </span>
             </div>
 
@@ -111,7 +114,7 @@ export function CpuCard(props: CpuCardProps): JSX.Element {
             </Show>
 
             <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2 text-xs text-muted-foreground">
-              <span>Load avg</span>
+              <span>{t().loadAvg}</span>
               <span class="font-mono tabular-nums text-foreground">
                 {s()
                   .cpu.loadAvg.map((v) => v.toFixed(2))

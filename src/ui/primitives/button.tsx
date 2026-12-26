@@ -119,7 +119,7 @@ export function Button(props: ButtonProps): JSX.Element {
       aria-busy={local.loading ? "true" : rest["aria-busy"]}
     >
       <Show when={local.loading}>
-        <Spinner aria-hidden="true" />
+        <Spinner aria-hidden="true" label="" />
       </Show>
       {local.children}
     </button>

@@ -1,6 +1,7 @@
 import { createMemo, createSignal, For, onCleanup, Show, type JSX } from "solid-js";
 import { tokenizeCode, type CodeToken, type SyntaxTokenType } from "../../chat/index.js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import { IconCheck, IconCopy } from "../icons.js";
 import { IconButton } from "../primitives/icon-button.js";
 
@@ -74,6 +75,7 @@ function normalizeMaxHeight(value: string | number | undefined): string | undefi
  * ```
  */
 export function CodeBlock(props: CodeBlockProps): JSX.Element {
+  const ui = usePelenUi();
   const [copied, setCopied] = createSignal(false);
   let resetTimer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
@@ -99,7 +101,9 @@ export function CodeBlock(props: CodeBlockProps): JSX.Element {
 
   const maxHeightCss = createMemo(() => normalizeMaxHeight(props.maxHeight));
 
-  const headerTitle = createMemo(() => props.filename ?? resolvedLang() ?? "code");
+  const headerTitle = createMemo(
+    () => props.filename ?? resolvedLang() ?? ui.messages().code.defaultTitle,
+  );
 
   const handleCopy = async (): Promise<void> => {
     if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
@@ -149,7 +153,7 @@ export function CodeBlock(props: CodeBlockProps): JSX.Element {
           type="button"
           variant="ghost"
           size="xs"
-          label={copied() ? "Copied code" : "Copy code"}
+          label={copied() ? ui.messages().code.copiedCode : ui.messages().code.copyCode}
           onClick={() => {
             void handleCopy();
           }}

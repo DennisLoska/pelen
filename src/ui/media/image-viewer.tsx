@@ -11,6 +11,7 @@ import {
 } from "solid-js";
 import { safeMediaUrl } from "../../chat/index.js";
 import { cn } from "../cn.js";
+import { usePelenUi } from "../i18n/index.js";
 import {
   IconAlert,
   IconChevronLeft,
@@ -97,6 +98,8 @@ function clampIndex(raw: number, length: number): number {
  * ```
  */
 export function ImageViewer(props: ImageViewerProps): JSX.Element {
+  const ui = usePelenUi();
+  const t = () => ui.messages().media;
   const [internalIndex, setInternalIndex] = createSignal(props.initialIndex ?? 0);
   const [zoomed, setZoomed] = createSignal(false);
   const [loadError, setLoadError] = createSignal(false);
@@ -228,7 +231,7 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
     return fallback;
   };
 
-  const headingTitle = createMemo(() => resolveImageLabel(current()?.item, "Image viewer"));
+  const headingTitle = createMemo(() => resolveImageLabel(current()?.item, t().imageViewer));
 
   return (
     <KobalteDialog open={props.open} onOpenChange={props.onOpenChange} modal>
@@ -263,7 +266,7 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
                       type="button"
                       variant="ghost"
                       size="sm"
-                      label={zoomed() ? "Zoom out" : "Zoom in"}
+                      label={zoomed() ? t().zoomOut : t().zoomIn}
                       onClick={() => setZoomed((z) => !z)}
                     >
                       <Show when={zoomed()} fallback={<IconZoomIn size={16} />}>
@@ -273,7 +276,7 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
                     <a
                       href={entry().safeUrl}
                       download={entry().item.downloadName ?? ""}
-                      aria-label={`Download ${resolveImageLabel(entry().item, "image")}`}
+                      aria-label={t().download(resolveImageLabel(entry().item, t().imageFallbackWord))}
                       class="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <IconDownload size={16} />
@@ -285,7 +288,7 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
                 as={IconButton}
                 variant="ghost"
                 size="sm"
-                label="Close image viewer"
+                label={t().closeImageViewer}
               >
                 <IconX size={16} />
               </KobalteDialog.CloseButton>
@@ -298,7 +301,7 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
                 when={current()}
                 fallback={
                   <p class="m-auto text-sm text-neutral-400">
-                    No displayable images available.
+                    {t().noDisplayableImages}
                   </p>
                 }
               >
@@ -311,7 +314,7 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
                         class="m-auto flex flex-col items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-6 py-5 text-center text-sm text-neutral-300"
                       >
                         <IconAlert size={20} class="text-destructive" />
-                        <span>Unable to load image preview.</span>
+                        <span>{t().unableToLoadImage}</span>
                       </div>
                     }
                   >
@@ -340,7 +343,7 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
                 type="button"
                 variant="secondary"
                 size="sm"
-                label="Previous image"
+                label={t().previousImage}
                 onClick={goPrev}
                 class="absolute left-3 top-1/2 z-10 -translate-y-1/2 rounded-full border border-white/15 bg-black/60 text-white shadow-lg backdrop-blur-md hover:bg-black/80 hover:text-white"
               >
@@ -350,7 +353,7 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
                 type="button"
                 variant="secondary"
                 size="sm"
-                label="Next image"
+                label={t().nextImage}
                 onClick={goNext}
                 class="absolute right-3 top-1/2 z-10 -translate-y-1/2 rounded-full border border-white/15 bg-black/60 text-white shadow-lg backdrop-blur-md hover:bg-black/80 hover:text-white"
               >
@@ -366,7 +369,9 @@ export function ImageViewer(props: ImageViewerProps): JSX.Element {
                   {(entry, idx) => (
                     <button
                       type="button"
-                      aria-label={`View ${resolveImageLabel(entry.item, `image ${idx() + 1}`)}`}
+                      aria-label={ui.messages().chat.viewAttachment(
+                        resolveImageLabel(entry.item, t().imageFallback(idx() + 1)),
+                      )}
                       aria-current={activeIndex() === idx() ? "true" : undefined}
                       onClick={() => updateIndex(idx())}
                       class={cn(
