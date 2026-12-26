@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { MemoryRouter, Route } from "@solidjs/router";
 import { fireEvent, render, screen, within } from "@solidjs/testing-library";
 import { userEvent } from "@testing-library/user-event";
 import { For } from "solid-js";
@@ -13,6 +14,7 @@ import { DocProse, plainInline, renderInlineMarkdown, renderMarkdown } from "../
 import { InstallTabs } from "../../site/src/docs/install-tabs.js";
 import { PropsTable } from "../../site/src/docs/props-table.js";
 import { ThemeStrip } from "../../site/src/docs/theme-strip.js";
+import { Skills } from "../../site/src/routes/skills.js";
 import { createDemoEvalClient } from "../../site/src/registry/demo-data.js";
 import { DemoEvalLab } from "../../site/src/registry/previews.js";
 
@@ -472,5 +474,50 @@ describe("DocsLayout mobile sidebar theme switcher", () => {
 
     await user.click(within(themeGroup).getByRole("radio", { name: "Light" }));
     expect(document.documentElement.dataset.theme).toBe("light");
+  });
+});
+
+describe("Skills page preview expansion", () => {
+  it("expands SKILL.md previews cleanly without horizontal overflow classes or frontmatter headings", () => {
+    const { container } = render(() => (
+      <MemoryRouter>
+        <Route path="*" component={Skills} />
+      </MemoryRouter>
+    ));
+
+    const detailsList = Array.from(container.querySelectorAll<HTMLDetailsElement>("section details"));
+    expect(detailsList).toHaveLength(PELEN_SKILLS.length);
+
+    for (const details of detailsList) {
+      expect(details.className).toContain("min-w-0");
+      expect(details.className).toContain("overflow-hidden");
+      const card = details.closest(".rounded-lg.border.bg-card");
+      expect(card).not.toBeNull();
+      expect(card!.className).not.toContain("md:col-span-2");
+
+      // No YAML frontmatter rendered as a Setext h2 inside any skill preview
+      const headings = Array.from(details.querySelectorAll("h2")).map((el) => el.textContent ?? "");
+      expect(headings.some((text) => /^name:\s*/i.test(text))).toBe(false);
+    }
+
+    const firstDetails = detailsList[0]!;
+    const firstCard = firstDetails.closest(".rounded-lg.border.bg-card")!;
+    const secondCard = detailsList[1]!.closest(".rounded-lg.border.bg-card")!;
+
+    firstDetails.open = true;
+    fireEvent(firstDetails, new Event("toggle"));
+
+    expect(firstCard.className).toContain("md:col-span-2");
+    expect(secondCard.className).not.toContain("md:col-span-2");
+
+    const prose = firstDetails.querySelector(".doc-prose");
+    expect(prose).not.toBeNull();
+    expect(prose!.parentElement!.className).toContain("min-w-0");
+    expect(prose!.parentElement!.className).toContain("overflow-y-auto");
+
+    firstDetails.open = false;
+    fireEvent(firstDetails, new Event("toggle"));
+
+    expect(firstCard.className).not.toContain("md:col-span-2");
   });
 });
