@@ -7,7 +7,7 @@ export const DEFAULT_OPENCODE_GO_ANTHROPIC_BASE_URL =
   "https://opencode.ai/inference/go/anthropic/v1";
 
 /** Version of `@pelen/kit`, sent to OpenCode Go in the default user agent. */
-export const PELEN_VERSION = "0.4.0";
+export const PELEN_VERSION = "0.5.0";
 /** Default `user-agent` sent to OpenCode Go unless the request or Provider headers set one. */
 export const PELEN_USER_AGENT = `Pelen/${PELEN_VERSION}`;
 
