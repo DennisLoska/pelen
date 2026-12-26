@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { memoryAttachmentStore } from "@pelen/kit/chat/server";
 import { aiSettingsFeature, chatFeature, createPelenServer } from "@pelen/kit/server";
 import { createRouter, type AppEnv } from "./router.ts";
 
@@ -14,8 +15,15 @@ export function createApp(env: AppEnv): Hono {
     // Logs the error class only, never the message (it may echo provider responses).
     onError: (err, info) => console.error(`[pelen:${info.feature}]`, err instanceof Error ? err.name : "unknown"),
     health: { details: () => ({ mode }) },
-    chat: chatFeature({ system: "You are a concise, helpful assistant." }),
-    settings: aiSettingsFeature(),
+    chat: chatFeature({
+      system: "You are a concise, helpful assistant.",
+      // In-memory attachment store for uploads; swap in fileAttachmentStore() from "@pelen/kit/chat/fs" for disk persistence.
+      attachments: {
+        principal: () => "default",
+        store: memoryAttachmentStore(),
+      },
+    }),
+    settings: aiSettingsFeature({ ladder: true }),
   });
   const app = new Hono();
   app.all("/api/*", (c) => pelen(c.req.raw));

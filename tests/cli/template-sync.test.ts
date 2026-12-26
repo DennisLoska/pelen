@@ -36,9 +36,42 @@ describe("Starter App template", () => {
     expect(TEMPLATE_FILES.map((f) => f.path)).toEqual([
       ".env.example", "README.md", "_gitignore", "index.html", "package.json",
       "server/app.ts", "server/dev-env.ts", "server/dev.ts", "server/main.ts", "server/router.ts",
-      "src/app.tsx", "src/main.tsx", "src/styles.css", "tests/smoke.ts", "tsconfig.json", "vite.config.ts",
+      "src/app.tsx", "src/components/AiSettingsSection.tsx", "src/lib/chat-sessions.ts", "src/lib/router.ts",
+      "src/main.tsx", "src/styles.css", "src/views/ChatView.tsx", "src/views/HomeView.tsx", "src/views/SettingsView.tsx",
+      "tests/smoke.ts", "tsconfig.json", "vite.config.ts",
     ]);
     for (const f of TEMPLATE_FILES) expect(f.content).toBe(readFileSync(resolve(root, "templates/app", f.path), "utf8"));
+  });
+
+  it("wires Basho-style pages, chat attachments, collapsible history, and ladder-only AI settings", () => {
+    const file = (path: string) => TEMPLATE_FILES.find((f) => f.path === path)?.content ?? "";
+    const serverApp = file("server/app.ts");
+    const app = file("src/app.tsx");
+    const chatView = file("src/views/ChatView.tsx");
+    const settingsView = file("src/views/SettingsView.tsx");
+    const aiSettings = file("src/components/AiSettingsSection.tsx");
+
+    expect(serverApp).toContain("memoryAttachmentStore");
+    expect(serverApp).toContain("attachments:");
+    expect(serverApp).toContain("ladder: true");
+
+    expect(app).toContain('href: "/"');
+    expect(app).toContain('href: "/chat"');
+    expect(app).toContain('href: "/settings"');
+    expect(app).toContain("uploads: true");
+    expect(app).toContain("ThemeSwitcher");
+    expect(app).toContain("Toaster");
+
+    expect(chatView).toContain("ChatSessionList");
+    expect(chatView).toContain("collapsible");
+    expect(chatView).not.toContain("PageHeader");
+    expect(chatView).not.toMatch(/<ChatPanel[^>]*\b(?:title|header)=/);
+
+    expect(settingsView).toContain("AiSettingsSection");
+    expect(aiSettings).toContain("FallbackLadderEditor");
+    expect(aiSettings).toContain("ProviderStatusList");
+    expect(aiSettings).not.toContain("ModelPicker");
+    expect(aiSettings).not.toContain("ModelManager");
   });
 
   it("disables CORS in the source and embedded Vite server configuration", () => {

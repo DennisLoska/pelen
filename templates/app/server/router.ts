@@ -17,17 +17,32 @@ export type AppMode = "live" | "offline";
 /** Server environment (e.g. `process.env`); only read on the server. */
 export type AppEnv = Record<string, string | undefined>;
 
-const OFFLINE_REPLY = "No API key set — add one to .env (see .env.example) to talk to a real model.";
+const OFFLINE_REPLY = "No API key set - add one to .env (see .env.example) to talk to a real model.";
 
-function lastUserText(req: TransportRequest): string {
+function lastUserSummary(req: TransportRequest): string {
   const last = [...req.request.messages].reverse().find((m) => m.role === "user");
   const content = last?.content;
-  return typeof content === "string" ? content : "";
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  const textParts: string[] = [];
+  let attachments = 0;
+  for (const part of content) {
+    if (part.type === "text") {
+      const trimmed = part.text.trim();
+      if (trimmed) textParts.push(trimmed);
+    } else {
+      attachments += 1;
+    }
+  }
+  const text = textParts.join(" ");
+  if (attachments === 0) return text;
+  const label = `${attachments} ${attachments === 1 ? "attachment" : "attachments"}`;
+  return text ? `${text} [${label}]` : `[${label}]`;
 }
 
 /** Offline Mode: a zero-secret transport that streams a canned reply echoing the prompt. */
 function offlineTransport(): Transport {
-  const reply = (req: TransportRequest) => `${OFFLINE_REPLY}\n\nYou said: "${lastUserText(req).slice(0, 200)}"`;
+  const reply = (req: TransportRequest) => `${OFFLINE_REPLY}\n\nYou said: "${lastUserSummary(req).slice(0, 200)}"`;
   return {
     async complete(req) {
       return { route: req.route, text: reply(req), toolCalls: [], finishReason: "stop" };
