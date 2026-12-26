@@ -27,6 +27,8 @@ const LAUNCHER_INSET_VALUE = "4rem";
 
 const activeLauncherInsets = new Map<symbol, string>();
 
+const ZERO_UNITLESS_RE = /^[+-]?(?:0(?:\.0+)?|\.0+)$/;
+
 function normalizeBottomOffset(value: string | number | undefined): string | undefined {
   if (value === undefined) return undefined;
   if (typeof value === "number") {
@@ -34,7 +36,8 @@ function normalizeBottomOffset(value: string | number | undefined): string | und
     return `${value}px`;
   }
   const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
+  if (trimmed.length === 0 || ZERO_UNITLESS_RE.test(trimmed)) return undefined;
+  return trimmed;
 }
 
 function syncLauncherInset(): void {

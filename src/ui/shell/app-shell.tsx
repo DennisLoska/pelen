@@ -18,7 +18,7 @@ import { ThemeSwitcherModeContext } from "../theme/theme-switcher-context.js";
 import { AppHeader } from "./app-header.js";
 import { MobileBottomNav } from "./mobile-bottom-nav.js";
 import { MobileTopbar } from "./mobile-topbar.js";
-import { hasResolvedContent, useIsDesktop } from "./nav-utils.js";
+import { hasResolvedContent, isPropOmitted, useIsDesktop } from "./nav-utils.js";
 import { SidebarNav, type NavItem, type NavSection, type ShellLink } from "./sidebar-nav.js";
 import type { TopNavVariant } from "./top-nav.js";
 
@@ -276,28 +276,37 @@ export function AppShell(props: AppShellProps): JSX.Element {
     </SheetContent>
   );
 
-  const resolvedHeaderActions = (): JSX.Element => {
-    if (local.headerActions === null || local.headerActions === false) {
+  const resolvedHeaderActions = createMemo(() => {
+    if (layout() !== "header") {
       return undefined;
     }
-    if (local.headerActions !== undefined) {
-      return local.headerActions;
+    const header = local.headerActions;
+    if (header === null || header === false) {
+      return undefined;
     }
-    if (local.topbarActions !== undefined) {
-      return local.topbarActions;
+    if (header !== undefined) {
+      return header;
+    }
+    const topbar = local.topbarActions;
+    if (topbar !== undefined) {
+      return topbar;
     }
     return <ThemeSwitcher align="end" />;
-  };
+  });
 
-  const resolvedSidebarMobileActions = (): JSX.Element => {
-    if (local.topbarActions !== undefined) {
-      return local.topbarActions;
+  const resolvedSidebarMobileActions = createMemo(() => {
+    if (layout() !== "sidebar" || !isBottomBar()) {
+      return undefined;
     }
-    if (isBottomBar() && !isDesktop() && local.footer === undefined) {
+    const topbar = local.topbarActions;
+    if (topbar !== undefined) {
+      return topbar;
+    }
+    if (!isDesktop() && isPropOmitted(props, "footer")) {
       return <ThemeSwitcher mode="sheet" />;
     }
     return undefined;
-  };
+  });
 
   return (
     <Show
@@ -329,7 +338,7 @@ export function AppShell(props: AppShellProps): JSX.Element {
                   />
                 </Show>
               </div>
-              <Show when={!drawerOpen()}>
+              <Show when={showDesktopNav()}>
                 <ShellFooter footer={local.footer} themeMode="popover" />
               </Show>
             </div>

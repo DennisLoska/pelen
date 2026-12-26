@@ -73,51 +73,58 @@ afterEach(() => {
 });
 
 describe("TopNav and AppHeader", () => {
-  it("renders flat and sectioned navigation in pills and tabs variants with active indicators", async () => {
+  it("renders flat and sectioned navigation in pills and tabs variants with inset focus rings and active indicators", async () => {
     const user = userEvent.setup();
     const onNavigate = vi.fn();
-    const sections: NavSection[] = [
-      {
-        title: "Core",
-        items: [
-          { href: "/", label: "Tasks", icon: IconCheck, match: "exact" },
-          { href: "/chat", label: "Assistant", icon: IconMessage, badge: <Badge>2</Badge> },
-        ],
-      },
-      {
-        title: "Ops",
-        items: [
-          { href: "/system", label: "System", icon: IconCpu },
-          { label: "Read only" },
-        ],
-      },
-    ];
 
-    const { container, unmount } = render(() => (
-      <TopNav
-        nav={sections}
-        currentPath="/chat/42"
-        variant="pills"
-        onNavigate={onNavigate}
-        link={(props) => (
-          <a
-            {...props}
-            onClick={(e) => {
-              e.preventDefault();
-              props.onClick?.(e);
-            }}
-          />
-        )}
-      />
-    ));
+    const { container, unmount } = render(() => {
+      const sections: NavSection[] = [
+        {
+          title: "Core",
+          items: [
+            { href: "/", label: "Tasks", icon: IconCheck, match: "exact" },
+            { href: "/chat", label: "Assistant", icon: IconMessage, badge: <Badge>2</Badge> },
+          ],
+        },
+        {
+          title: "Ops",
+          items: [
+            { href: "/system", label: "System", icon: IconCpu },
+            { label: "Read only" },
+            { label: "Non-navigable group", children: [{ label: "Static child" }] },
+          ],
+        },
+      ];
+
+      return (
+        <TopNav
+          nav={sections}
+          currentPath="/chat/42"
+          variant="pills"
+          onNavigate={onNavigate}
+          link={(props) => (
+            <a
+              {...props}
+              onClick={(e) => {
+                e.preventDefault();
+                props.onClick?.(e);
+              }}
+            />
+          )}
+        />
+      );
+    });
 
     const nav = screen.getByRole("navigation", { name: "Main" });
     const chatLink = within(nav).getByRole("link", { name: /Assistant/ });
     expect(chatLink).toHaveAttribute("aria-current", "page");
-    expect(chatLink).toHaveClass("bg-accent");
+    expect(chatLink).toHaveClass("bg-accent", "focus-visible:ring-inset");
     expect(within(nav).getByRole("link", { name: "Tasks" })).not.toHaveAttribute("aria-current");
     expect(within(nav).getByText("2")).toBeInTheDocument();
     expect(within(nav).getByText("Read only")).toBeInTheDocument();
+    // Group whose children have no href does not render an empty popover trigger button
+    expect(within(nav).queryByRole("button", { name: /Non-navigable group/ })).toBeNull();
+    expect(within(nav).getByText("Non-navigable group")).toBeInTheDocument();
     expect(container.querySelectorAll('li[aria-hidden="true"]')).toHaveLength(1);
 
     await user.click(within(nav).getByRole("link", { name: "System" }));
@@ -139,65 +146,81 @@ describe("TopNav and AppHeader", () => {
     const tabsNav = screen.getByRole("navigation", { name: "Primary tabs" });
     const activeTab = within(tabsNav).getByRole("link", { name: "Assistant" });
     expect(activeTab).toHaveAttribute("aria-current", "page");
+    expect(activeTab).toHaveClass("focus-visible:ring-inset");
     expect(activeTab.querySelector("span.bg-primary")).toBeInTheDocument();
     expect(await axe(tabs.container)).toHaveNoViolations();
     tabs.unmount();
   });
 
-  it("renders nested submenu items in a Popover that highlights active descendants and closes on navigation", async () => {
+  it("renders nested submenu items in a Popover, preserves parent badge across open/close, and exposes badge in accessible name", async () => {
     const user = userEvent.setup();
     const [path, setPath] = createSignal("/components/button");
-    const items: NavItem[] = [
-      { href: "/", label: "Home", match: "exact" },
-      {
-        label: "Components",
-        href: "/components",
-        match: "exact",
-        children: [
-          { href: "/components/button", label: "Button", match: "exact" },
-          { href: "/components/card", label: "Card", match: "exact" },
-        ],
-      },
-    ];
 
-    const { container } = render(() => (
-      <TopNav
-        nav={items}
-        currentPath={path()}
-        link={(props) => (
-          <a
-            {...props}
-            onClick={(e) => {
-              e.preventDefault();
-              props.onClick?.(e);
-              setPath(props.href);
-            }}
-          />
-        )}
-      />
-    ));
+    const { container } = render(() => {
+      const items: NavItem[] = [
+        { href: "/", label: "Home", match: "exact" },
+        {
+          label: "Components",
+          href: "/components",
+          badge: <Badge data-testid="submenu-badge">3</Badge>,
+          match: "exact",
+          children: [
+            { href: "/components/button", label: "Button", match: "exact" },
+            { href: "/components/card", label: "Card", match: "exact" },
+          ],
+        },
+      ];
+      return (
+        <TopNav
+          nav={items}
+          currentPath={path()}
+          link={(props) => (
+            <a
+              {...props}
+              onClick={(e) => {
+                e.preventDefault();
+                props.onClick?.(e);
+                setPath(props.href);
+              }}
+            />
+          )}
+        />
+      );
+    });
 
-    const trigger = screen.getByRole("button", { name: "Components" });
+    const trigger = screen.getByRole("button", { name: /Components.*3/ });
     expect(trigger).toHaveClass("bg-accent");
+    expect(trigger).toContainElement(screen.getByTestId("submenu-badge"));
+
     await user.click(trigger);
 
     const cardLink = await screen.findByRole("link", { name: "Card" });
     expect(screen.getByRole("link", { name: "Button" })).toHaveAttribute("aria-current", "page");
+    // Parent badge remains owned by PopoverTrigger while popover is open
+    expect(trigger).toContainElement(screen.getByTestId("submenu-badge"));
     expect(await axe(container)).toHaveNoViolations();
 
     await user.click(cardLink);
     expect(path()).toBe("/components/card");
     await waitFor(() => expect(screen.queryByRole("link", { name: "Card" })).not.toBeInTheDocument());
+    // Parent badge is still present inside PopoverTrigger after closing
+    expect(trigger).toContainElement(screen.getByTestId("submenu-badge"));
   });
 
-  it("renders full-width AppHeader with brand, inline TopNav, right-aligned statusStrip, actions, and mobile menuTrigger", async () => {
+  it("renders full-width AppHeader with single-evaluated nav, truncatable mobile brand, statusStrip, actions, and mobile menuTrigger", async () => {
+    let badgeMounts = 0;
+    function SpyBadge() {
+      badgeMounts += 1;
+      return <Badge data-testid="spy-badge">7</Badge>;
+    }
+
     const { container } = render(() => (
       <AppHeader
-        brand={<span>Acme AI</span>}
+        brand={<span class="truncate">Acme AI Workspace</span>}
         currentPath="/chat"
         nav={[
           { href: "/", label: "Home", match: "exact" },
-          { href: "/chat", label: "Assistant", icon: IconMessage },
+          { href: "/chat", label: "Assistant", icon: IconMessage, badge: <SpyBadge /> },
         ]}
         menuTrigger={<button type="button">Menu</button>}
         statusStrip={<span data-testid="status-strip">CPU 12%</span>}
@@ -207,19 +230,22 @@ describe("TopNav and AppHeader", () => {
 
     const header = container.querySelector("header");
     expect(header).toHaveClass("sticky", "top-0", "w-full", "border-b");
-    expect(screen.getByText("Acme AI")).toBeInTheDocument();
+    const brandGroup = header?.firstElementChild?.firstElementChild;
+    expect(brandGroup).toHaveClass("min-w-0", "flex-1", "md:flex-none", "md:shrink-0");
+    expect(screen.getByText("Acme AI Workspace")).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Main" })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Header status" })).toContainElement(
-      screen.getByTestId("status-strip"),
-    );
+    expect(header).toContainElement(screen.getByTestId("status-strip"));
+    // statusStrip does not duplicate AppShell's headerStrip landmark region
+    expect(screen.queryByRole("region", { name: "Header status" })).toBeNull();
     expect(screen.getByRole("button", { name: "Upgrade" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Menu" })).toBeInTheDocument();
+    expect(badgeMounts).toBe(1);
     expect(await axe(container)).toHaveNoViolations();
   });
 });
 
 describe("MobileBottomNav and --pelen-bottom-nav-inset", () => {
-  it("renders icons, shortLabel fallback, badges, active indicator, safe-area padding, and manages --pelen-bottom-nav-inset across viewports", async () => {
+  it("renders icons, shortLabel fallback, badges, active descendant state, safe-area padding, and manages --pelen-bottom-nav-inset across viewports", async () => {
     const media = mockDesktopMediaQuery(false);
     try {
       const user = userEvent.setup();
@@ -238,7 +264,9 @@ describe("MobileBottomNav and --pelen-bottom-nav-inset", () => {
                   label: "AI Copilot",
                   shortLabel: "Chat",
                   icon: IconMessage,
+                  match: "exact",
                   badge: <Badge>4</Badge>,
+                  children: [{ href: "/chat/1", label: "Thread 1", match: "exact" }],
                 },
                 {
                   label: "More",
@@ -267,6 +295,7 @@ describe("MobileBottomNav and --pelen-bottom-nav-inset", () => {
         "pb-[env(safe-area-inset-bottom,0px)]",
       );
 
+      // Active descendant highlights parent tab even when parent uses match="exact"
       const chatLink = within(nav).getByRole("link", { name: /Chat/ });
       expect(chatLink).toHaveAttribute("aria-current", "page");
       expect(within(nav).getByText("4")).toBeInTheDocument();
@@ -291,6 +320,25 @@ describe("MobileBottomNav and --pelen-bottom-nav-inset", () => {
 
       unmount();
       expect(document.documentElement.style.getPropertyValue("--pelen-bottom-nav-inset")).toBe("");
+    } finally {
+      media.restore();
+    }
+  });
+
+  it("supports publishInset={false} for embedded previews without setting document inset", () => {
+    const media = mockDesktopMediaQuery(false);
+    try {
+      const { unmount } = render(() => (
+        <MobileBottomNav
+          responsive={false}
+          publishInset={false}
+          currentPath="/"
+          nav={[{ href: "/", label: "Tasks", icon: IconCheck }]}
+        />
+      ));
+      expect(screen.getByRole("navigation", { name: "Mobile navigation" })).toBeInTheDocument();
+      expect(document.documentElement.style.getPropertyValue("--pelen-bottom-nav-inset")).toBe("");
+      unmount();
     } finally {
       media.restore();
     }
@@ -360,9 +408,15 @@ describe("MobileBottomNav and --pelen-bottom-nav-inset", () => {
 });
 
 describe("AppShell layout='header', mobileNav='bottom-bar', and fillViewport", () => {
-  it("renders layout='header' with mobileNav='drawer' (default), single-slot badge ownership, statusStrip, and default ThemeSwitcher", async () => {
+  it("renders layout='header' with mobileNav='drawer' (default), single-slot badge ownership, combined statusStrip + headerStrip axe compliance, and single-instantiated headerActions", async () => {
     const user = userEvent.setup();
     const media = mockDesktopMediaQuery(true);
+    let actionMounts = 0;
+    function SpyAction() {
+      actionMounts += 1;
+      return <Button size="sm">Profile</Button>;
+    }
+
     try {
       const { container } = render(() => {
         const badgeEl = <Badge data-testid="hdr-badge">5</Badge>;
@@ -377,6 +431,8 @@ describe("AppShell layout='header', mobileNav='bottom-bar', and fillViewport", (
               { href: "/chat", label: "Chat", icon: IconMessage, badge: badgeEl },
             ]}
             statusStrip={<span data-testid="hdr-status">CPU 20%</span>}
+            headerStrip={<span data-testid="banner-strip">Offline mode</span>}
+            headerActions={<SpyAction />}
           >
             <div>Body</div>
           </AppShell>
@@ -389,7 +445,10 @@ describe("AppShell layout='header', mobileNav='bottom-bar', and fillViewport", (
       expect(header).toContainElement(screen.getByTestId("hdr-brand"));
       expect(header).toContainElement(screen.getByTestId("hdr-status"));
       expect(header).toContainElement(screen.getByTestId("hdr-badge"));
-      expect(screen.getByRole("button", { name: "Change theme" })).toBeInTheDocument();
+      expect(screen.getByRole("region", { name: "Header status" })).toContainElement(
+        screen.getByTestId("banner-strip"),
+      );
+      expect(actionMounts).toBe(1);
       expect(await axe(container)).toHaveNoViolations();
 
       // Open drawer on mobile: badge moves into drawer and returns on close
@@ -398,7 +457,6 @@ describe("AppShell layout='header', mobileNav='bottom-bar', and fillViewport", (
       const dialog = await screen.findByRole("dialog");
       expect(dialog).toContainElement(screen.getByTestId("hdr-badge"));
       expect(header?.querySelector('[data-testid="hdr-badge"]')).toBeNull();
-      // Drawer does not duplicate the header's default ThemeSwitcher
       expect(within(dialog).queryByRole("button", { name: "Change theme" })).toBeNull();
 
       await user.keyboard("{Escape}");
@@ -461,10 +519,10 @@ describe("AppShell layout='header', mobileNav='bottom-bar', and fillViewport", (
     }
   });
 
-  it("renders layout='sidebar' with mobileNav='bottom-bar' hiding the MobileTopbar menu trigger and showing mobileNavItems", async () => {
+  it("renders layout='sidebar' with mobileNav='bottom-bar' hiding the MobileTopbar menu trigger, unmounting desktop footer on mobile, and not instantiating custom footer outside context", async () => {
     const media = mockDesktopMediaQuery(false);
     try {
-      const { container } = render(() => (
+      const { container, unmount } = render(() => (
         <AppShell
           layout="sidebar"
           mobileNav="bottom-bar"
@@ -486,7 +544,9 @@ describe("AppShell layout='header', mobileNav='bottom-bar', and fillViewport", (
 
       expect(container.querySelector("aside")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Open navigation" })).toBeNull();
+      // Only mobile sheet trigger is mounted on mobile; desktop sidebar popover switcher is unmounted
       expect(screen.getByRole("button", { name: "Select theme" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Change theme" })).toBeNull();
       const mobileNav = screen.getByRole("navigation", { name: "Mobile navigation" });
       expect(within(mobileNav).getAllByRole("link")).toHaveLength(2);
       expect(within(mobileNav).getByRole("link", { name: "Search" })).toHaveAttribute(
@@ -497,6 +557,33 @@ describe("AppShell layout='header', mobileNav='bottom-bar', and fillViewport", (
         "calc(3.75rem + env(safe-area-inset-bottom, 0px))",
       );
       expect(await axe(container)).toHaveNoViolations();
+      unmount();
+
+      // Custom footer is unmounted on mobile after onMount sync and is never re-invoked by MobileTopbar actions
+      let footerMounts = 0;
+      function SpyFooter() {
+        footerMounts += 1;
+        return <div>Custom Footer</div>;
+      }
+      render(() => (
+        <AppShell
+          layout="sidebar"
+          mobileNav="bottom-bar"
+          brand="Acme"
+          currentPath="/"
+          footer={<SpyFooter />}
+          nav={[{ href: "/", label: "Tasks", icon: IconCheck }]}
+        >
+          <div>Body</div>
+        </AppShell>
+      ));
+      // Initial SSR-default desktop pass mounts once inside ShellFooter, then onMount unmounts it on mobile
+      expect(footerMounts).toBe(1);
+      expect(screen.queryByText("Custom Footer")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Select theme" })).toBeNull();
+      media.setMatches(true);
+      expect(footerMounts).toBe(2);
+      expect(screen.getByText("Custom Footer")).toBeInTheDocument();
     } finally {
       media.restore();
     }
@@ -547,7 +634,7 @@ describe("AppShell layout='header', mobileNav='bottom-bar', and fillViewport", (
 });
 
 describe("Coordinated bottom insets, PageHeader, and MobileTopbar consistency", () => {
-  it("composes --pelen-bottom-nav-inset and bottomOffset across ChatLauncher and Toaster", async () => {
+  it("composes --pelen-bottom-nav-inset and bottomOffset (including unitless zero handling) across ChatLauncher and Toaster", async () => {
     const [offset, setOffset] = createSignal<string | number | undefined>(48);
 
     const { unmount } = render(() => (
@@ -585,6 +672,15 @@ describe("Coordinated bottom insets, PageHeader, and MobileTopbar consistency", 
       "calc(4rem + 2.5rem)",
     );
 
+    // Unitless zero strings must not produce invalid CSS calc(... + 0)
+    setOffset("0");
+    expect(launcher.style.getPropertyValue("--pelen-launcher-offset")).toBe("");
+    expect(document.documentElement.style.getPropertyValue("--pelen-launcher-inset")).toBe("4rem");
+
+    setOffset("0.0");
+    expect(launcher.style.getPropertyValue("--pelen-launcher-offset")).toBe("");
+    expect(document.documentElement.style.getPropertyValue("--pelen-launcher-inset")).toBe("4rem");
+
     setOffset(undefined);
     expect(launcher.style.getPropertyValue("--pelen-launcher-offset")).toBe("");
     expect(document.documentElement.style.getPropertyValue("--pelen-launcher-inset")).toBe("4rem");
@@ -594,7 +690,7 @@ describe("Coordinated bottom insets, PageHeader, and MobileTopbar consistency", 
     expect(document.documentElement.style.getPropertyValue("--pelen-bottom-nav-inset")).toBe("");
   });
 
-  it("renders full-width PageHeader default and flush variants and MobileTopbar hideMenu", () => {
+  it("renders full-width PageHeader default and flush variants with wrapping-compatible actions and MobileTopbar hideMenu", () => {
     const { container } = render(() => (
       <div>
         <MobileTopbar brand="Brand" hideMenu class="custom-topbar" actions={<Button>Act</Button>} />
@@ -607,8 +703,10 @@ describe("Coordinated bottom insets, PageHeader, and MobileTopbar consistency", 
     expect(container.querySelector("header")).toHaveClass("custom-topbar", "w-full", "shrink-0");
 
     const defaultHeader = screen.getByRole("heading", { name: "Default" }).closest("div.border-b");
-    expect(defaultHeader).toHaveClass("w-full", "pb-4");
-    expect(screen.getByRole("button", { name: "One" }).parentElement).toHaveClass("flex-wrap");
+    expect(defaultHeader).toHaveClass("w-full", "pb-4", "sm:flex-wrap");
+    const defaultActions = screen.getByRole("button", { name: "One" }).parentElement;
+    expect(defaultActions).toHaveClass("max-w-full", "flex-wrap");
+    expect(defaultActions).not.toHaveClass("shrink-0");
 
     const flushHeader = screen.getByRole("heading", { name: "Flush" }).closest("div.border-b");
     expect(flushHeader).toHaveClass("w-full", "shrink-0", "bg-card/40", "px-4", "py-4", "md:px-6");

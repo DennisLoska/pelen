@@ -1,6 +1,5 @@
-import { children, Show, splitProps, type JSX } from "solid-js";
+import { children, createMemo, Show, splitProps, type JSX } from "solid-js";
 import { cn } from "../cn.js";
-import { usePelenUi } from "../i18n/index.js";
 import { hasResolvedContent } from "./nav-utils.js";
 import type { NavItem, NavSection, ShellLink } from "./sidebar-nav.js";
 import { TopNav, type TopNavVariant } from "./top-nav.js";
@@ -63,7 +62,6 @@ export interface AppHeaderProps {
  * ```
  */
 export function AppHeader(props: AppHeaderProps): JSX.Element {
-  const ui = usePelenUi();
   const [local] = splitProps(props, [
     "brand",
     "nav",
@@ -82,7 +80,11 @@ export function AppHeader(props: AppHeaderProps): JSX.Element {
   const menuTrigger = children(() => local.menuTrigger);
   const statusStrip = children(() => local.statusStrip);
   const actions = children(() => local.actions);
-  const hasNav = () => Boolean(local.nav && local.nav.length > 0 && !local.hideNav);
+  const resolvedNav = createMemo(() => (local.hideNav ? undefined : local.nav));
+  const hasNav = () => {
+    const items = resolvedNav();
+    return Boolean(items && items.length > 0);
+  };
   const hasMenuTrigger = () => hasResolvedContent(menuTrigger());
   const hasStatusStrip = () => hasResolvedContent(statusStrip());
   const hasActions = () => hasResolvedContent(actions());
@@ -95,7 +97,7 @@ export function AppHeader(props: AppHeaderProps): JSX.Element {
       )}
     >
       <div class={cn("flex h-14 w-full items-center gap-3 px-4 md:gap-4 md:px-6", local.innerClass)}>
-        <div class="flex min-w-0 shrink-0 items-center gap-2">
+        <div class="flex min-w-0 flex-1 items-center gap-2 md:flex-none md:shrink-0">
           <Show when={hasMenuTrigger()}>
             <div class="shrink-0 md:hidden">{menuTrigger()}</div>
           </Show>
@@ -105,7 +107,7 @@ export function AppHeader(props: AppHeaderProps): JSX.Element {
         <Show when={hasNav()}>
           <div class="hidden min-w-0 flex-1 items-center md:flex">
             <TopNav
-              nav={local.nav!}
+              nav={resolvedNav()!}
               currentPath={local.currentPath ?? ""}
               link={local.link}
               variant={local.navVariant}
@@ -118,13 +120,7 @@ export function AppHeader(props: AppHeaderProps): JSX.Element {
         <Show when={hasStatusStrip() || hasActions()}>
           <div class="ml-auto flex shrink-0 items-center gap-2">
             <Show when={hasStatusStrip()}>
-              <div
-                role="region"
-                aria-label={ui.messages().shell.headerStatus}
-                class="hidden shrink-0 items-center lg:flex"
-              >
-                {statusStrip()}
-              </div>
+              <div class="hidden shrink-0 items-center lg:flex">{statusStrip()}</div>
             </Show>
             <Show when={hasActions()}>
               <div class="flex shrink-0 items-center gap-1.5">{actions()}</div>

@@ -2,7 +2,12 @@ import { createEffect, createMemo, For, onCleanup, Show, splitProps, type JSX } 
 import { Dynamic } from "solid-js/web";
 import { cn } from "../cn.js";
 import { usePelenUi } from "../i18n/index.js";
-import { DefaultShellLink, flattenNavItems, useIsDesktop } from "./nav-utils.js";
+import {
+  DefaultShellLink,
+  flattenNavItems,
+  hasActiveDescendant,
+  useIsDesktop,
+} from "./nav-utils.js";
 import { isNavItemActive, type NavItem, type NavSection, type ShellLink } from "./sidebar-nav.js";
 
 const BOTTOM_NAV_INSET_PROP = "--pelen-bottom-nav-inset";
@@ -44,6 +49,13 @@ export interface MobileBottomNavProps {
    * @default true
    */
   responsive?: boolean;
+  /**
+   * Publishes `--pelen-bottom-nav-inset` on `document.documentElement` while visible so
+   * floating elements such as {@link ChatLauncher} and {@link Toaster} clear the bar.
+   * Set to `false` for static or embedded previews.
+   * @default true
+   */
+  publishInset?: boolean;
   /** Additional classes merged onto the `<nav>` element. */
   class?: string;
 }
@@ -81,12 +93,14 @@ export function MobileBottomNav(props: MobileBottomNavProps): JSX.Element {
     "label",
     "onNavigate",
     "responsive",
+    "publishInset",
     "class",
   ]);
   const items = createMemo(() => flattenNavItems(local.nav));
   const isDesktop = useIsDesktop();
   const isResponsive = () => local.responsive !== false;
-  const isInsetActive = () => items().length > 0 && (!isResponsive() || !isDesktop());
+  const isInsetActive = () =>
+    local.publishInset !== false && items().length > 0 && (!isResponsive() || !isDesktop());
   const linkComponent = (): ShellLink => local.link ?? DefaultShellLink;
 
   let navEl: HTMLElement | undefined;
@@ -131,7 +145,9 @@ export function MobileBottomNav(props: MobileBottomNavProps): JSX.Element {
         <ul class="mx-auto flex w-full max-w-screen-md items-stretch overflow-x-auto px-1">
           <For each={items()}>
             {(item) => {
-              const active = () => isNavItemActive(item, local.currentPath);
+              const active = () =>
+                isNavItemActive(item, local.currentPath) ||
+                hasActiveDescendant(item.children, local.currentPath, isNavItemActive);
               const text = () => item.shortLabel ?? item.label;
               return (
                 <li class="flex min-w-[3.75rem] flex-1">

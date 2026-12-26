@@ -880,6 +880,7 @@ function BottomBarExample() {
       <MobileBottomNav
         currentPath={path()}
         link={Link}
+        publishInset={false}
         nav={[
           { href: "/", label: "Tasks", icon: IconCheck, match: "exact" },
           { href: "/chat", label: "AI Copilot", shortLabel: "Chat", icon: IconMessage },

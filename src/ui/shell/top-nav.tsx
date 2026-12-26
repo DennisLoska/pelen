@@ -7,6 +7,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "../primitives/popover.j
 import {
   collectAllNavigableDescendants,
   DefaultShellLink,
+  hasActiveDescendant,
   normalizeSections,
 } from "./nav-utils.js";
 import { isNavItemActive, type NavItem, type NavSection, type ShellLink } from "./sidebar-nav.js";
@@ -32,25 +33,15 @@ export interface TopNavProps {
   class?: string;
 }
 
-function hasActiveSubItem(items: NavItem[] | undefined, currentPath: string): boolean {
-  if (!items || items.length === 0) return false;
-  for (const item of items) {
-    if (isNavItemActive(item, currentPath) || hasActiveSubItem(item.children, currentPath)) {
-      return true;
-    }
-  }
-  return false;
-}
-
 function topNavItemClass(variant: TopNavVariant, active: boolean): string {
   if (variant === "tabs") {
     return cn(
-      "relative inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 text-sm text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+      "relative inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 text-sm text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
       active && "font-medium text-foreground",
     );
   }
   return cn(
-    "relative inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 text-sm text-muted-foreground transition-colors hover:bg-accent/70 hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+    "relative inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 text-sm text-muted-foreground transition-colors hover:bg-accent/70 hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
     active && "bg-accent font-medium text-accent-foreground",
   );
 }
@@ -66,14 +57,14 @@ function TopNavSubmenu(props: {
   const subItems = createMemo(() => {
     const out: NavItem[] = [];
     if (props.item.href) {
-      out.push(props.item);
+      out.push({ ...props.item, badge: undefined });
     }
     collectAllNavigableDescendants(props.item.children, out);
     return out;
   });
   const active = () =>
     isNavItemActive(props.item, props.currentPath) ||
-    hasActiveSubItem(props.item.children, props.currentPath);
+    hasActiveDescendant(props.item.children, props.currentPath, isNavItemActive);
 
   createEffect(
     on(
@@ -85,10 +76,7 @@ function TopNavSubmenu(props: {
 
   return (
     <Popover open={open()} onOpenChange={setOpen} placement="bottom-start">
-      <PopoverTrigger
-        aria-label={props.item.label}
-        class={cn(topNavItemClass(props.variant, active()), "cursor-pointer")}
-      >
+      <PopoverTrigger class={cn(topNavItemClass(props.variant, active()), "cursor-pointer")}>
         <Show when={props.item.icon}>
           {(Icon) => <Dynamic component={Icon()} size={16} class="shrink-0" />}
         </Show>
@@ -203,12 +191,13 @@ export function TopNav(props: TopNavProps): JSX.Element {
               </Show>
               <For each={section.items}>
                 {(item) => {
-                  const hasChildren = () => Boolean(item.children && item.children.length > 0);
+                  const hasNavigableChildren = () =>
+                    collectAllNavigableDescendants(item.children).length > 0;
                   const active = () => isNavItemActive(item, local.currentPath);
                   return (
                     <li class="shrink-0">
                       <Show
-                        when={hasChildren()}
+                        when={hasNavigableChildren()}
                         fallback={
                           <Show
                             when={item.href}

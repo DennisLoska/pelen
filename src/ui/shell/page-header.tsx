@@ -51,19 +51,19 @@ export function PageHeader(props: PageHeaderProps): JSX.Element {
   return (
     <div
       class={cn(
-        "flex w-full flex-col gap-3 border-b border-border sm:flex-row sm:items-center sm:justify-between",
+        "flex w-full flex-col gap-3 border-b border-border sm:flex-row sm:flex-wrap sm:items-center sm:justify-between",
         isFlush() ? "shrink-0 bg-card/40 px-4 py-4 md:px-6" : "pb-4",
         local.class,
       )}
     >
-      <div class="min-w-0 space-y-1">
+      <div class="min-w-0 flex-1 space-y-1">
         <h1 class="text-2xl font-semibold tracking-tight text-foreground">{local.title}</h1>
         <Show when={hasResolvedContent(description())}>
           <p class="text-sm text-muted-foreground">{description()}</p>
         </Show>
       </div>
       <Show when={hasResolvedContent(actions())}>
-        <div class="flex shrink-0 flex-wrap items-center gap-2">{actions()}</div>
+        <div class="flex max-w-full flex-wrap items-center gap-2">{actions()}</div>
       </Show>
     </div>
   );

@@ -59,6 +59,28 @@ export function flattenNavItems(nav: NavItem[] | NavSection[]): NavItem[] {
   return out;
 }
 
+/** Returns `true` when any item in `items` or its descendants matches `currentPath`. */
+export function hasActiveDescendant(
+  items: NavItem[] | undefined,
+  currentPath: string,
+  isActive: (item: NavItem, path: string) => boolean,
+): boolean {
+  if (!items || items.length === 0) return false;
+  for (const item of items) {
+    if (isActive(item, currentPath) || hasActiveDescendant(item.children, currentPath, isActive)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Returns `true` when a prop key was omitted or passed as a plain `undefined` value without invoking JSX getters. */
+export function isPropOmitted(obj: object, key: string): boolean {
+  const desc = Object.getOwnPropertyDescriptor(obj, key);
+  if (!desc) return true;
+  return !desc.get && desc.value === undefined;
+}
+
 /** Returns `true` when a resolved JSX slot contains visible content. */
 export function hasResolvedContent(value: JSX.Element): boolean {
   if (Array.isArray(value)) {
