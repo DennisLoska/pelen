@@ -3,6 +3,7 @@ import { formatPercent, formatTempC, type SystemSnapshot } from "../../system/in
 import { cn } from "../cn.js";
 import { usePelenUi } from "../i18n/index.js";
 import { IconCpu } from "../icons.js";
+import { Badge } from "../primitives/badge.js";
 import { Skeleton } from "../primitives/skeleton.js";
 import type { SystemTelemetryController } from "./create-system-telemetry.js";
 import {
@@ -56,6 +57,7 @@ export function CpuCard(props: CpuCardProps): JSX.Element {
   const tone = createMemo(() =>
     snap() ? resolveThresholdTone(snap()!.cpu.usagePercent) : "normal",
   );
+  const hasTemp = createMemo(() => snap()?.cpu.temperatureC !== undefined);
 
   return (
     <HardwareCard
@@ -63,7 +65,22 @@ export function CpuCard(props: CpuCardProps): JSX.Element {
       subtitle={snap()?.cpu.model}
       icon={<IconCpu size={15} />}
       badge={
-        snap()?.cpu.temperatureC !== undefined ? formatTempC(snap()!.cpu.temperatureC!) : undefined
+        hasTemp() ? (
+          <Badge
+            variant={
+              tone() === "critical"
+                ? "destructive"
+                : tone() === "warning"
+                  ? "warning"
+                  : "secondary"
+            }
+            class="font-mono tabular-nums"
+          >
+            <span class="inline-block min-w-[5.5ch] text-right">
+              {formatTempC(snap()!.cpu.temperatureC!)}
+            </span>
+          </Badge>
+        ) : undefined
       }
       tone={tone()}
       class={local.class}

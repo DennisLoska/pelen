@@ -575,7 +575,7 @@ describe("Hardware Telemetry UI Components", () => {
     // RamCard: used, total, cached, swap
     expect(screen.getByText(/16\.0 GiB/)).toBeInTheDocument();
     expect(screen.getByText(/32\.0 GiB/)).toBeInTheDocument();
-    expect(screen.getByText(/6\.0 GiB/)).toBeInTheDocument();
+    expect(screen.getByText(/^6\.0 GiB$/)).toBeInTheDocument();
 
     // DiskCard: mounts, throughput via formatBytesPerSec, IOPS
     expect(screen.getByText("/")).toBeInTheDocument();
@@ -860,5 +860,159 @@ describe("Hardware Telemetry UI Components", () => {
       (div) => div.className.includes("gap-x-3") && div.className.includes("gap-y-1"),
     );
     expect(footerCandidates).toHaveLength(0);
+  });
+
+  it("reserves stable tabular-nums widths on SystemStatusStrip metric slots across bar and compact variants", () => {
+    const lowSnap = makeSnapshot({
+      cpu: { usagePercent: 4, cores: [4], loadAvg: [0.1, 0.1, 0.1], temperatureC: 38 },
+      memory: {
+        totalBytes: 16 * GIB,
+        usedBytes: 8 * GIB,
+        freeBytes: 6 * GIB,
+        cachedBytes: 2 * GIB,
+        swapTotalBytes: 4 * GIB,
+        swapUsedBytes: 0,
+      },
+      gpus: [
+        {
+          index: 0,
+          name: "RTX 4090",
+          vendor: "nvidia",
+          utilizationPercent: 5,
+          vramUsedBytes: 2 * GIB,
+          vramTotalBytes: 24 * GIB,
+          temperatureC: 9,
+          powerWatts: 9,
+          powerLimitWatts: 450,
+          fanPercent: 5,
+        },
+      ],
+      disks: [
+        {
+          mount: "/",
+          totalBytes: 500 * GIB,
+          usedBytes: 25 * GIB,
+          availableBytes: 475 * GIB,
+          readBytesPerSec: 0,
+          writeBytesPerSec: 0,
+          iops: 4,
+        },
+      ],
+    });
+    const highSnap = makeSnapshot({
+      cpu: { usagePercent: 100, cores: [100], loadAvg: [8.0, 7.5, 6.2], temperatureC: 100 },
+      memory: {
+        totalBytes: 128 * GIB,
+        usedBytes: 128 * GIB,
+        freeBytes: 0,
+        cachedBytes: 0,
+        swapTotalBytes: 16 * GIB,
+        swapUsedBytes: 8 * GIB,
+      },
+      gpus: [
+        {
+          index: 0,
+          name: "RTX 4090",
+          vendor: "nvidia",
+          utilizationPercent: 100,
+          vramUsedBytes: 24 * GIB,
+          vramTotalBytes: 24 * GIB,
+          temperatureC: 100,
+          powerWatts: 450,
+          powerLimitWatts: 450,
+          fanPercent: 100,
+        },
+      ],
+      disks: [
+        {
+          mount: "/",
+          totalBytes: 500 * GIB,
+          usedBytes: 500 * GIB,
+          availableBytes: 0,
+          readBytesPerSec: 500 * MIB,
+          writeBytesPerSec: 499.9 * MIB,
+          iops: 9999,
+        },
+      ],
+    });
+
+    const [snap, setSnap] = createSignal<SystemSnapshot>(lowSnap);
+    const { container } = render(() => (
+      <div>
+        <SystemStatusStrip snapshot={snap()} variant="bar" />
+        <SystemStatusStrip snapshot={snap()} variant="compact" />
+      </div>
+    ));
+
+    const assertStripSlots = (variant: "bar" | "compact") => {
+      const strip = container.querySelector(`[data-variant="${variant}"]`);
+      expect(strip).not.toBeNull();
+
+      const cpuVal = strip!.querySelector('[data-metric="cpu"] .tabular-nums');
+      expect(cpuVal).toHaveClass("inline-block", "min-w-[6.5ch]", "text-right", "tabular-nums");
+
+      const ramVals = strip!.querySelectorAll('[data-metric="ram"] .tabular-nums');
+      expect(ramVals.length).toBe(variant === "bar" ? 2 : 1);
+      expect(ramVals[0]).toHaveClass("inline-block", "min-w-[9.5ch]", "text-right", "tabular-nums");
+      if (variant === "bar") {
+        expect(ramVals[1]).toHaveClass("inline-block", "min-w-[11.5ch]", "text-left", "tabular-nums");
+      }
+
+      const gpuVals = strip!.querySelectorAll('[data-metric="gpu"] .tabular-nums');
+      expect(gpuVals.length).toBe(2);
+      expect(gpuVals[0]).toHaveClass("inline-block", "min-w-[6.5ch]", "text-right", "tabular-nums");
+      expect(gpuVals[1]).toHaveClass("inline-block", "min-w-[5.5ch]", "text-right", "tabular-nums");
+
+      const diskVal = strip!.querySelector('[data-metric="disk"] .tabular-nums');
+      expect(diskVal).toHaveClass("inline-block", "min-w-[11.5ch]", "text-right", "tabular-nums");
+    };
+
+    assertStripSlots("bar");
+    assertStripSlots("compact");
+
+    // Switching from single-digit values to 3-digit values keeps the exact same slot reservations
+    setSnap(highSnap);
+    assertStripSlots("bar");
+    assertStripSlots("compact");
+    expect(screen.getAllByText("100.0%").length).toBeGreaterThanOrEqual(4);
+    expect(screen.getAllByText("128.0 GiB").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("100°C").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("999.9 MB/s").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("reserves stable tabular-nums widths on fluctuating readouts in CpuCard, RamCard, GpuCard, and DiskCard", () => {
+    const snap = makeSnapshot();
+    render(() => (
+      <div>
+        <CpuCard snapshot={snap} />
+        <RamCard snapshot={snap} />
+        <GpuCard snapshot={snap} />
+        <DiskCard snapshot={snap} />
+      </div>
+    ));
+
+    // CpuCard temperature badge readout
+    const cpuTemp = screen.getByText("61°C");
+    expect(cpuTemp).toHaveClass("inline-block", "min-w-[5.5ch]", "text-right");
+
+    // RamCard header percentage badge and breakdown GiB readouts
+    const ramPctBadge = screen.getAllByText("50.0%")[0];
+    expect(ramPctBadge).toHaveClass("inline-block", "min-w-[6.5ch]", "text-right");
+    expect(screen.getByText("16.0 GiB")).toHaveClass("inline-block", "min-w-[9.5ch]", "text-right");
+    expect(screen.getByText("/ 32.0 GiB")).toHaveClass("inline-block", "min-w-[11.5ch]", "text-left");
+    expect(screen.getByText("6.0 GiB")).toHaveClass("inline-block", "min-w-[9.5ch]", "text-right");
+    expect(screen.getByText("10.0 GiB")).toHaveClass("inline-block", "min-w-[9.5ch]", "text-right");
+
+    // GpuCard utilization and footer readouts
+    expect(screen.getByText("77.0%")).toHaveClass("inline-block", "min-w-[6.5ch]", "text-right", "tabular-nums");
+    expect(screen.getByText("70°C")).toHaveClass("inline-block", "min-w-[5.5ch]", "text-right");
+    expect(screen.getByText("310 W")).toHaveClass("inline-block", "min-w-[5.5ch]", "text-right");
+    expect(screen.getByText("60%")).toHaveClass("inline-block", "min-w-[4.5ch]", "text-right");
+
+    // DiskCard throughput and IOPS readouts
+    expect(screen.getByText("120.0 MB/s")).toHaveClass("inline-block", "min-w-[11.5ch]", "text-right");
+    expect(screen.getByText("45.0 MB/s")).toHaveClass("inline-block", "min-w-[11.5ch]", "text-right");
+    expect(screen.getByText("320")).toHaveClass("inline-block", "min-w-[5.5ch]", "text-right");
+    expect(screen.getByText("(50%)")).toHaveClass("inline-block", "min-w-[6.5ch]", "text-right");
   });
 });

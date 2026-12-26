@@ -107,7 +107,9 @@ export function DiskCard(props: DiskCardProps): JSX.Element {
                         </div>
                         <span class="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
                           {formatGib(disk().usedBytes)} / {formatGib(disk().totalBytes)}{" "}
-                          <span class="text-foreground">({formatPercent(pct(), 0)})</span>
+                          <span class="inline-block min-w-[6.5ch] text-right text-foreground">
+                            ({formatPercent(pct(), 0)})
+                          </span>
                         </span>
                       </div>
 
@@ -138,17 +140,26 @@ export function DiskCard(props: DiskCardProps): JSX.Element {
                         <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
                           <Show when={disk().readBytesPerSec !== undefined}>
                             <Badge variant="outline" class="font-mono text-[11px] tabular-nums">
-                              {`${t().readPrefix} ${formatBytesPerSec(disk().readBytesPerSec ?? 0)}`}
+                              <span>{t().readPrefix}</span>
+                              <span class="inline-block min-w-[11.5ch] text-right">
+                                {formatBytesPerSec(disk().readBytesPerSec ?? 0)}
+                              </span>
                             </Badge>
                           </Show>
                           <Show when={disk().writeBytesPerSec !== undefined}>
                             <Badge variant="outline" class="font-mono text-[11px] tabular-nums">
-                              {`${t().writePrefix} ${formatBytesPerSec(disk().writeBytesPerSec ?? 0)}`}
+                              <span>{t().writePrefix}</span>
+                              <span class="inline-block min-w-[11.5ch] text-right">
+                                {formatBytesPerSec(disk().writeBytesPerSec ?? 0)}
+                              </span>
                             </Badge>
                           </Show>
                           <Show when={disk().iops !== undefined}>
                             <Badge variant="secondary" class="font-mono text-[11px] tabular-nums">
-                              {Math.round(disk().iops ?? 0)} IOPS
+                              <span class="inline-block min-w-[5.5ch] text-right">
+                                {Math.round(disk().iops ?? 0)}
+                              </span>
+                              <span>IOPS</span>
                             </Badge>
                           </Show>
                         </div>
