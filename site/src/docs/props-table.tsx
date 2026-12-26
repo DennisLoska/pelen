@@ -42,7 +42,7 @@ export function PropsTable(props: PropsTableProps): JSX.Element {
         />
       }
     >
-      <div class="overflow-hidden rounded-xl border border-border">
+      <div class="min-w-0 overflow-x-auto rounded-xl border border-border">
         <Table>
           <TableHeader>
             <TableRow>

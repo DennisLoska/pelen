@@ -172,7 +172,7 @@ export function Grid(props: GridProps): JSX.Element {
       {...rest}
       style={mergedStyle()}
       class={cn(
-        "grid",
+        "grid min-w-0 [&>*]:min-w-0",
         resolveColumnClasses(local.columns),
         GAP_CLASSES[local.gap],
         local.align ? ALIGN_CLASSES[local.align] : undefined,

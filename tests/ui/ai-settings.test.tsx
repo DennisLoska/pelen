@@ -84,7 +84,10 @@ describe("ModelPicker", () => {
     const user = userEvent.setup();
     render(() => <ModelPicker catalog={defaultsSnapshot.catalog} quickPicks={defaultsSnapshot.quickPicks} current={null} source="defaults" onSave={vi.fn()} onReset={vi.fn()} />);
     const group = screen.getByRole("radiogroup", { name: "Quick picks" });
-    expect(group.querySelector(".grid")).toHaveClass("grid", "sm:grid-cols-2", "lg:grid-cols-3");
+    expect(group.querySelector(".grid")).toHaveClass(
+      "grid",
+      "grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))]",
+    );
     expect(within(group).getByText("Balanced").closest('[role="radio"]')).toHaveTextContent("Vision");
     expect(within(group).getByText("Balanced").closest('[role="radio"]')).toHaveTextContent("Tools");
     expect(within(group).getByText("Balanced").closest('[role="radio"]')).toHaveTextContent("JSON");

@@ -269,7 +269,7 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
           class="flex flex-col gap-2"
         >
           <span class="text-sm font-medium text-foreground">Quick picks</span>
-          <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-3">
             <For each={props.quickPicks}>
               {(pick, index) => {
                 const isSelected = (): boolean => index() === checkedPickIndex();
@@ -285,21 +285,21 @@ export function ModelPicker(props: ModelPickerProps): JSX.Element {
                     }}
                     onKeyDown={(event) => handleQuickPickKeyDown(index(), event)}
                     class={cn(
-                      "flex flex-col items-start gap-2 rounded-lg border border-border bg-background p-3 text-left transition-colors",
+                      "flex min-w-0 flex-col items-start gap-2 rounded-lg border border-border bg-background p-3 text-left transition-colors",
                       "hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                       isSelected() && "border-primary bg-accent/60 ring-1 ring-primary",
                     )}
                   >
-                    <div class="flex w-full items-start justify-between gap-2">
-                      <span class="text-sm font-medium text-foreground">{pick.label}</span>
+                    <div class="flex w-full min-w-0 items-start justify-between gap-2">
+                      <span class="min-w-0 break-words text-sm font-medium text-foreground">{pick.label}</span>
                       <Show when={isSelected()}>
-                        <IconCheck size={14} class="mt-0.5 text-primary" />
+                        <IconCheck size={14} class="mt-0.5 shrink-0 text-primary" />
                       </Show>
                     </div>
                     <Show when={pick.description}>
-                      {(desc) => <span class="text-xs text-muted-foreground">{desc()}</span>}
+                      {(desc) => <span class="w-full min-w-0 break-words text-xs text-muted-foreground">{desc()}</span>}
                     </Show>
-                    <span class="font-mono text-xs text-muted-foreground">
+                    <span class="w-full min-w-0 break-all font-mono text-xs text-muted-foreground">
                       {`${pick.provider} / ${pick.model}`}
                     </span>
                     <Show when={pick.capabilities && pick.capabilities.length > 0}>
