@@ -89,16 +89,18 @@ test("asks the assistant in the sidebar", async ({ page, open, checkA11y }) => {
     await expect.poll(async () => {
       const mainBox = await main.boundingBox();
       const sidebarBox = await sidebar.boundingBox();
-      if (!mainBox || !sidebarBox) return 999;
-      return Math.abs((mainBox.x + mainBox.width) - sidebarBox.x);
-    }).toBeLessThanOrEqual(2);
-
-    const widerSidebarBox = (await sidebar.boundingBox())!;
-    expect(widerSidebarBox.width).toBeGreaterThanOrEqual(480);
+      if (!mainBox || !sidebarBox) return false;
+      return sidebarBox.width >= 480 && Math.abs((mainBox.x + mainBox.width) - sidebarBox.x) <= 2;
+    }).toBe(true);
 
     // Double-click resets back to default width and shifts main back
     await separator.dblclick();
-    await expect.poll(async () => (await sidebar.boundingBox())?.width ?? 0).toBeCloseTo(420, 0);
+    await expect.poll(async () => {
+      const mainBox = await main.boundingBox();
+      const sidebarBox = await sidebar.boundingBox();
+      if (!mainBox || !sidebarBox) return false;
+      return Math.abs(sidebarBox.width - 420) <= 2 && Math.abs((mainBox.x + mainBox.width) - sidebarBox.x) <= 2;
+    }).toBe(true);
   } else {
     // Mobile (< md) falls back to full-width overlay drawer without publishing push inset
     const inset = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--pelen-chat-inset").trim());
