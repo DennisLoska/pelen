@@ -984,8 +984,8 @@ function SidebarExample(props: { launcher?: boolean }) {
     style={theme ? { "color-scheme": PALETTES[theme].scheme } : undefined}
   >
     <div
-      class="flex h-full flex-col transition-[padding-right] duration-[var(--pelen-chat-transition-duration,200ms)] ease-[var(--ease-out-expo)]"
-      style={{ "padding-right": open() && mode() === "push" ? `${width()}px` : "0px" }}
+      class="flex h-full flex-col md:pr-[var(--preview-chat-inset,0px)] md:transition-[padding-right] md:duration-[var(--pelen-chat-transition-duration,200ms)] md:ease-[var(--ease-out-expo)]"
+      style={{ "--preview-chat-inset": open() && mode() === "push" ? `${width()}px` : "0px" }}
     >
       <div class="flex items-center justify-between border-b border-border px-4 py-2 text-xs text-muted-foreground">
         <span>Your application</span>

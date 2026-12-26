@@ -251,8 +251,20 @@ export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
   let disposed = false;
   let asideEl: HTMLElement | undefined;
   let stopDrag: (() => void) | undefined;
+  let resizeSettleTimer: ReturnType<typeof setTimeout> | undefined;
   const insetToken = Symbol("pelen-chat-sidebar");
   const resizeToken = Symbol("pelen-chat-resize");
+  const windowResizeToken = Symbol("pelen-chat-window-resize");
+
+  const clearWindowResize = (): void => {
+    if (resizeSettleTimer !== undefined) {
+      clearTimeout(resizeSettleTimer);
+      resizeSettleTimer = undefined;
+    }
+    if (activeResizingSidebars.delete(windowResizeToken)) {
+      syncChatResizing();
+    }
+  };
 
   createEffect(
     on(clampedWidth, (next) => {
@@ -288,15 +300,33 @@ export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
 
   if (typeof window !== "undefined") {
     const onResize = (): void => {
+      const prevWidth = clampedWidth();
       setViewportWidth(window.innerWidth);
+      if (props.open && clampedWidth() !== prevWidth) {
+        activeResizingSidebars.add(windowResizeToken);
+        syncChatResizing();
+        if (resizeSettleTimer !== undefined) {
+          clearTimeout(resizeSettleTimer);
+        }
+        resizeSettleTimer = setTimeout(() => {
+          resizeSettleTimer = undefined;
+          if (activeResizingSidebars.delete(windowResizeToken)) {
+            syncChatResizing();
+          }
+        }, 150);
+      }
     };
     window.addEventListener("resize", onResize);
-    onCleanup(() => window.removeEventListener("resize", onResize));
+    onCleanup(() => {
+      window.removeEventListener("resize", onResize);
+      clearWindowResize();
+    });
   }
 
   onCleanup(() => {
     disposed = true;
     stopDrag?.();
+    clearWindowResize();
     if (activeChatInsets.delete(insetToken)) {
       syncChatInset();
     }
@@ -305,6 +335,7 @@ export function ChatSidebar(props: ChatSidebarProps): JSX.Element {
   createEffect(() => {
     if (!props.open) {
       stopDrag?.();
+      clearWindowResize();
       return;
     }
     queueMicrotask(() => {

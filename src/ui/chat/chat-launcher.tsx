@@ -61,8 +61,9 @@ function syncLauncherInset(): void {
  *
  * @remarks
  * Composes `--pelen-bottom-nav-inset` (published by {@link MobileBottomNav}) and optional
- * `bottomOffset` so it clears sticky mobile footers automatically. While visible it sets
- * `--pelen-launcher-inset` on the document root so {@link Toaster} and page content stay clear.
+ * `bottomOffset` so it clears sticky mobile footers automatically. On desktop (`>= 48rem`),
+ * also clears `--pelen-chat-inset` published by a push-mode {@link ChatSidebar}. While visible
+ * it sets `--pelen-launcher-inset` on the document root so {@link Toaster} and page content stay clear.
  * @example
  * ```tsx
  * import { ChatLauncher } from "@pelen/kit/ui";

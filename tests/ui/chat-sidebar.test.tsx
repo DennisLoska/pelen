@@ -450,7 +450,8 @@ describe("ChatSidebar", () => {
     }
   });
 
-  it("re-clamps and updates --pelen-chat-inset when window resizes narrower", () => {
+  it("re-clamps and updates --pelen-chat-inset when window resizes narrower, suppressing transition transiently", () => {
+    vi.useFakeTimers();
     const media = mockDesktopMediaQuery(true);
     try {
       const onWidthChange = vi.fn();
@@ -460,14 +461,20 @@ describe("ChatSidebar", () => {
         </ChatSidebar>
       ));
       expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("760px");
+      expect(document.documentElement.dataset.pelenChatResizing).toBeUndefined();
 
       Object.defineProperty(window, "innerWidth", { configurable: true, value: 800 });
       window.dispatchEvent(new Event("resize"));
       expect(document.documentElement.style.getPropertyValue("--pelen-chat-inset")).toBe("600px");
+      expect(document.documentElement.dataset.pelenChatResizing).toBe("true");
       expect(onWidthChange).toHaveBeenLastCalledWith(600);
+
+      vi.advanceTimersByTime(150);
+      expect(document.documentElement.dataset.pelenChatResizing).toBeUndefined();
       unmount();
     } finally {
       media.restore();
+      vi.useRealTimers();
     }
   });
 
