@@ -1,0 +1,240 @@
+import { createEffect, createResource, createSignal, on, onCleanup, type JSX } from "solid-js";
+import {
+  Button,
+  ChatPanel,
+  ChatSessionList,
+  IconPlus,
+  IconSparkles,
+  toast,
+  type PelenChat,
+} from "@pelen/kit/ui";
+import { createChatSessionsApi } from "../lib/chat-sessions.ts";
+
+export const CHAT_SUGGESTIONS: string[] = [
+  "What can this starter app do?",
+  "Help me plan a new feature",
+  "Summarize a file I attach",
+  "Explain how the AI fallback ladder works",
+];
+
+export interface ChatViewProps {
+  chat: PelenChat;
+}
+
+const HISTORY_COLLAPSED_STORAGE_KEY = "__APP_NAME__-chat-history-collapsed";
+
+function readInitialHistoryCollapsed(): boolean {
+  try {
+    return (
+      typeof localStorage !== "undefined" &&
+      localStorage.getItem(HISTORY_COLLAPSED_STORAGE_KEY) === "1"
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function ChatView(props: ChatViewProps): JSX.Element {
+  const sessionsApi = createChatSessionsApi("/api");
+  const [historyOpen, setHistoryOpen] = createSignal(false);
+  const [historyCollapsed, setHistoryCollapsed] = createSignal(readInitialHistoryCollapsed());
+  const [selecting, setSelecting] = createSignal(false);
+
+  const handleCollapsedChange = (next: boolean): void => {
+    if (historyOpen()) {
+      if (next) setHistoryOpen(false);
+      return;
+    }
+    setHistoryCollapsed(next);
+    try {
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem(HISTORY_COLLAPSED_STORAGE_KEY, next ? "1" : "0");
+      }
+    } catch {
+      // Ignore storage quota or privacy-mode failures.
+    }
+  };
+
+  const [sessions, { refetch }] = createResource(async () => {
+    try {
+      return await sessionsApi.listSessions();
+    } catch {
+      return [];
+    }
+  });
+
+  const streaming = () => props.chat.status() === "streaming";
+  let requestSeq = 0;
+  onCleanup(() => {
+    requestSeq += 1;
+  });
+
+  createEffect(
+    on(
+      streaming,
+      (active) => {
+        if (!active) {
+          void refetch();
+        }
+      },
+      { defer: true },
+    ),
+  );
+
+  const startNewChat = (): void => {
+    requestSeq += 1;
+    setSelecting(false);
+    setHistoryOpen(false);
+    props.chat.reset();
+  };
+
+  const handleSelectSession = async (id: string): Promise<void> => {
+    if (props.chat.sessionId() === id) {
+      setHistoryOpen(false);
+      return;
+    }
+    const seq = ++requestSeq;
+    setSelecting(true);
+    try {
+      const detail = await sessionsApi.getSession(id);
+      if (seq !== requestSeq) return;
+      if (detail === null) {
+        toast({ title: "Conversation no longer available", variant: "warning" });
+        void refetch();
+      } else {
+        props.chat.loadSession(detail.id, detail.messages);
+        setHistoryOpen(false);
+      }
+    } catch (err) {
+      if (seq !== requestSeq) return;
+      toast({
+        title: "Unable to load conversation",
+        description: err instanceof Error ? err.message : "Request failed.",
+        variant: "destructive",
+      });
+    } finally {
+      if (seq === requestSeq) {
+        setSelecting(false);
+      }
+    }
+  };
+
+  const handleRenameSession = async (id: string, title: string): Promise<void> => {
+    try {
+      const renamed = await sessionsApi.renameSession(id, title);
+      if (!renamed) {
+        toast({ title: "Conversation no longer available", variant: "warning" });
+      }
+      await refetch();
+    } catch (err) {
+      toast({
+        title: "Unable to rename conversation",
+        description: err instanceof Error ? err.message : "Request failed.",
+        variant: "destructive",
+      });
+      throw err;
+    }
+  };
+
+  const handleDeleteSession = async (id: string): Promise<void> => {
+    try {
+      await sessionsApi.deleteSession(id);
+      if (id === props.chat.sessionId()) {
+        startNewChat();
+      }
+      await refetch();
+    } catch (err) {
+      toast({
+        title: "Unable to delete conversation",
+        description: err instanceof Error ? err.message : "Request failed.",
+        variant: "destructive",
+      });
+    }
+  };
+
+  const handleBulkDelete = async (ids: string[]): Promise<void> => {
+    const results = await Promise.allSettled(
+      ids.map((id) => sessionsApi.deleteSession(id)),
+    );
+    const activeId = props.chat.sessionId();
+    if (
+      activeId &&
+      ids.some((id, idx) => id === activeId && results[idx]?.status === "fulfilled")
+    ) {
+      startNewChat();
+    }
+    await refetch();
+  };
+
+  return (
+    <div class="flex h-[calc(100dvh-3.5rem)] min-h-0 flex-col md:h-dvh xl:flex-row">
+      <div class="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-3 xl:hidden">
+        <Button
+          size="sm"
+          variant="outline"
+          aria-expanded={historyOpen()}
+          onClick={() => setHistoryOpen((prev) => !prev)}
+        >
+          {historyOpen() ? "Back to chat" : "History"}
+        </Button>
+        <Button size="sm" onClick={startNewChat}>
+          <IconPlus size={14} />
+          <span>New Chat</span>
+        </Button>
+      </div>
+
+      <aside
+        class="min-h-0 w-full flex-1 flex-col border-r border-border bg-card/40 transition-[width] duration-150 xl:flex xl:flex-none"
+        classList={{
+          hidden: !historyOpen(),
+          flex: historyOpen(),
+          "xl:w-72": !historyCollapsed(),
+          "xl:w-12": historyCollapsed(),
+        }}
+      >
+        <ChatSessionList
+          class="min-h-0 flex-1"
+          sessions={sessions.latest ?? []}
+          activeId={props.chat.sessionId()}
+          onSelect={(id) => void handleSelectSession(id)}
+          onNew={startNewChat}
+          onRename={handleRenameSession}
+          onDelete={(id) => void handleDeleteSession(id)}
+          onBulkDelete={(ids) => void handleBulkDelete(ids)}
+          confirmDelete
+          collapsible
+          collapsed={!historyOpen() && historyCollapsed()}
+          onCollapsedChange={handleCollapsedChange}
+          loading={sessions.state === "pending" || selecting()}
+        />
+      </aside>
+
+      <div
+        class="min-h-0 min-w-0 flex-1 xl:block"
+        classList={{ hidden: historyOpen() }}
+      >
+        <ChatPanel
+          chat={props.chat}
+          variant="page"
+          showUsage
+          suggestions={CHAT_SUGGESTIONS}
+          emptyState={
+            <div class="grid max-w-md justify-items-center gap-3">
+              <IconSparkles size={32} class="text-primary" />
+              <p class="text-xl font-semibold text-foreground">
+                Start a conversation
+              </p>
+              <p class="text-sm text-muted-foreground">
+                Ask a question, pick a suggestion below, or attach an image, audio, or video file.
+              </p>
+            </div>
+          }
+          composer={{
+            disabled: selecting(),
+            placeholder: "Ask anything or attach a file...",
+          }}
+        />
+      </div>
+    </div>
+  );
+}
