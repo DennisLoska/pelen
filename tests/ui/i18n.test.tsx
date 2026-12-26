@@ -465,15 +465,100 @@ describe("Select and Combobox live option-label reactivity", () => {
     });
     expect(onChange).not.toHaveBeenCalled();
 
-    // User selects another option in uncontrolled mode, blurs, then switches locale en -> de.
+    // User selects another option in uncontrolled mode (leaving input focused, closed), then switches locale en -> de without blurring.
     await user.click(screen.getByRole("option", { name: "Last 30 days" }));
     expect(onChange).toHaveBeenCalledWith("30d");
-    input.blur();
+    expect(document.activeElement).toBe(input);
     setLocale("de");
     await waitFor(() => {
       expect(input.value).toBe("Letzte 30 Tage");
       expect(hiddenOptionEntries()).toEqual([{ value: "30d", text: "Letzte 30 Tage" }]);
     });
+  });
+
+  it("keeps controlled multi-option Combobox open showAllOptions list intact and preserves in-progress typing across live locale switches", async () => {
+    const user = userEvent.setup();
+    const [locale, setLocale] = createSignal<PelenUiLocale>("en");
+    const [value, setValue] = createSignal("7d");
+    const onChange = vi.fn((next: string) => setValue(next));
+
+    function ControlledRangeCombobox() {
+      const ui = usePelenUi();
+      const options = () => [
+        { value: "24h", label: ui.messages().usage.range24h },
+        { value: "7d", label: ui.messages().usage.range7d },
+        { value: "30d", label: ui.messages().usage.range30d },
+      ];
+      return (
+        <Combobox
+          label={ui.messages().usage.timeRangeLabel}
+          value={value()}
+          onChange={onChange}
+          options={options()}
+        />
+      );
+    }
+
+    const { container } = render(() => (
+      <PelenUiProvider locale={locale()}>
+        <ControlledRangeCombobox />
+      </PelenUiProvider>
+    ));
+
+    const input = screen.getByRole<HTMLInputElement>("combobox");
+    const hiddenOptionEntries = () =>
+      Array.from(container.querySelectorAll<HTMLOptionElement>("select option[value]")).map(
+        (el) => ({ value: el.value, text: el.textContent }),
+      );
+
+    expect(input.value).toBe("Last 7 days");
+    expect(hiddenOptionEntries()).toEqual([{ value: "7d", text: "Last 7 days" }]);
+
+    // Closed + unfocused controlled locale switch updates input & hidden option.
+    setLocale("de");
+    await waitFor(() => {
+      expect(input.value).toBe("Letzte 7 Tage");
+      expect(hiddenOptionEntries()).toEqual([{ value: "7d", text: "Letzte 7 Tage" }]);
+    });
+
+    // Open via trigger (showAllOptions=true); switching de -> en must NOT collapse the 3-option listbox or HiddenSelect.
+    await user.click(screen.getByRole("button", { name: "Optionen für Zeitraum anzeigen" }));
+    expect(await screen.findByRole("option", { name: "Letzte 24 Stunden" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Letzte 7 Tage" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Letzte 30 Tage" })).toBeInTheDocument();
+
+    setLocale("en");
+    await waitFor(() => {
+      expect(screen.getByRole("option", { name: "Last 24 hours" })).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: "Last 7 days" })).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: "Last 30 days" })).toBeInTheDocument();
+      expect(hiddenOptionEntries()).toEqual([
+        { value: "24h", text: "Last 24 hours" },
+        { value: "7d", text: "Last 7 days" },
+        { value: "30d", text: "Last 30 days" },
+      ]);
+    });
+    expect(onChange).not.toHaveBeenCalled();
+
+    // Selecting an option keeps input focused and closed; switching en -> de without blur still updates input & hidden option.
+    await user.click(screen.getByRole("option", { name: "Last 30 days" }));
+    expect(value()).toBe("30d");
+    expect(document.activeElement).toBe(input);
+    setLocale("de");
+    await waitFor(() => {
+      expect(input.value).toBe("Letzte 30 Tage");
+      expect(hiddenOptionEntries()).toEqual([{ value: "30d", text: "Letzte 30 Tage" }]);
+    });
+
+    // Typing custom filter text must NOT be overwritten when options update under the same selected value.
+    await user.clear(input);
+    await user.type(input, "24");
+    expect(input.value).toBe("24");
+    setLocale("en");
+    await waitFor(() => {
+      expect(screen.getByRole("option", { name: "Last 24 hours" })).toBeInTheDocument();
+    });
+    expect(input.value).toBe("24");
   });
 });
 

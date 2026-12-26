@@ -1,5 +1,14 @@
 import { Combobox as KobalteCombobox, useComboboxContext } from "@kobalte/core/combobox";
-import { createEffect, createSignal, on, onCleanup, Show, splitProps, type JSX } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  on,
+  onCleanup,
+  Show,
+  splitProps,
+  type JSX,
+} from "solid-js";
 import { cn } from "../cn.js";
 import { usePelenUi } from "../i18n/index.js";
 import { IconCheck, IconChevronDown } from "../icons.js";
@@ -69,20 +78,25 @@ function ComboboxResetBridge(props: {
     ctx.resetInputValue(ctx.listState().selectionManager().selectedKeys());
   });
 
-  // In uncontrolled mode, updating option labels under unchanged value keys leaves
-  // Kobalte's selectedKeys() identical so resetInputValue never fires on its own.
-  // Sync the input label when options change while closed and unfocused (so we never
-  // clobber in-progress typing or collapse an open showAllOptions dropdown).
+  // When option labels update under unchanged value keys (in either uncontrolled mode or
+  // controlled mode with key-memoized selectedOption), Kobalte's selectedKeys() does not
+  // emit so resetInputValue never fires on its own. Sync the input label while closed:
+  // if focused, only sync when the input still equals the previous selected label so
+  // in-progress typing is never clobbered while post-selection focused inputs stay synced.
   createEffect(
     on(
       () => props.options(),
-      () => {
-        if (ctx.isInputFocused() || ctx.isOpen()) return;
+      (_next, prev) => {
+        if (!prev || ctx.isOpen()) return;
         const selectedKeys = ctx.listState().selectionManager().selectedKeys();
         if (selectedKeys.size === 0) return;
+        if (ctx.isInputFocused()) {
+          const selectedKey = [...selectedKeys][0];
+          const prevOption = prev.find((opt) => opt.value === selectedKey);
+          if (!prevOption || ctx.inputValue() !== prevOption.label) return;
+        }
         ctx.resetInputValue(selectedKeys);
       },
-      { defer: true },
     ),
   );
 
@@ -157,10 +171,17 @@ export function Combobox(props: ComboboxProps): JSX.Element {
   const [hiddenSelectElement, setHiddenSelectElement] = createSignal<HTMLSelectElement>();
   let resetInput: (() => void) | undefined;
 
-  const selectedOption = (): ComboboxOption | null | undefined => {
-    if (props.value === undefined) return undefined;
-    return props.options.find((opt) => opt.value === props.value) ?? null;
-  };
+  const selectedOption = createMemo<ComboboxOption | null | undefined>(
+    () => {
+      if (props.value === undefined) return undefined;
+      return props.options.find((opt) => opt.value === props.value) ?? null;
+    },
+    undefined,
+    {
+      equals: (prev, next) =>
+        prev === next || (prev != null && next != null && prev.value === next.value),
+    },
+  );
 
   const defaultSelectedOption = (): ComboboxOption | undefined => {
     if (props.defaultValue === undefined) return undefined;
