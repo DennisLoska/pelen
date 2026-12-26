@@ -330,7 +330,10 @@ export function MediaCard(props: MediaCardProps): JSX.Element {
                     </span>
                   </span>
                   <Show when={props.item.durationSec !== undefined}>
-                    <span class="pointer-events-none absolute bottom-2 right-2 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[11px] font-medium text-white tabular-nums backdrop-blur-xs">
+                    <span
+                      aria-hidden="true"
+                      class="pointer-events-none absolute bottom-2 right-2 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[11px] font-medium text-white tabular-nums backdrop-blur-xs"
+                    >
                       {formatMediaTime(props.item.durationSec ?? 0)}
                     </span>
                   </Show>
@@ -370,7 +373,10 @@ export function MediaCard(props: MediaCardProps): JSX.Element {
                   </span>
                 </Show>
                 <Show when={props.item.durationSec !== undefined}>
-                  <span class="pointer-events-none absolute bottom-2 right-2 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[11px] font-medium text-white tabular-nums backdrop-blur-xs">
+                  <span
+                    aria-hidden="true"
+                    class="pointer-events-none absolute bottom-2 right-2 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[11px] font-medium text-white tabular-nums backdrop-blur-xs"
+                  >
                     {formatMediaTime(props.item.durationSec ?? 0)}
                   </span>
                 </Show>
