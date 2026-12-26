@@ -25,8 +25,9 @@ const toastVariants = cva(
 );
 
 const TOASTER_PLACEMENTS = {
-  "bottom-right": "bottom-[calc(1rem+var(--pelen-launcher-inset,0px))] right-4",
-  "bottom-left": "bottom-4 left-4",
+  "bottom-right":
+    "bottom-[calc(1rem+var(--pelen-bottom-nav-inset,0px)+var(--pelen-launcher-inset,0px))] right-4",
+  "bottom-left": "bottom-[calc(1rem+var(--pelen-bottom-nav-inset,0px))] left-4",
   "top-right": "top-4 right-4",
   "top-left": "top-4 left-4",
 } as const;

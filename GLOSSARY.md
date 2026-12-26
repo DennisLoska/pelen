@@ -558,13 +558,13 @@ _Considered_: Hit area, tap target, mobile size.
 
 ### App Shell
 
-The responsive application layout primitive (`<AppShell>`) providing a sticky desktop sidebar, mobile topbar and drawer, and theme switcher slot.
+The responsive application layout primitive (`<AppShell>`) providing a desktop sidebar or full-width top header (`<AppHeader>` + `<TopNav>`), a mobile slide-over drawer or sticky bottom bar (`<MobileBottomNav>` publishing `--pelen-bottom-nav-inset`), optional `fillViewport` height locking for full-page views, and theme switcher slots.
 
 _Considered_: Page frame, layout shell.
 
 ### Shell Link
 
-The router-agnostic link component seam (`ShellLink`, receiving `ShellLinkProps`) that App Shell and `<SidebarNav>` use to render navigation links, defaulting to a native `<a>` element.
+The router-agnostic link component seam (`ShellLink`, receiving `ShellLinkProps`) that App Shell, `<SidebarNav>`, `<TopNav>`, `<AppHeader>`, and `<MobileBottomNav>` use to render navigation links, defaulting to a native `<a>` element.
 
 _Considered_: Router adapter, link renderer, nav link component.
 

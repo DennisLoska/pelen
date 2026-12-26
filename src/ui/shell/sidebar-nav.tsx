@@ -14,8 +14,9 @@ import { cn } from "../cn.js";
 import { usePelenUi } from "../i18n/index.js";
 import { IconChevronRight, type IconProps } from "../icons.js";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../primitives/collapsible.js";
+import { DefaultShellLink, normalizeSections } from "./nav-utils.js";
 
-/** Single navigation item rendered inside {@link SidebarNav}. */
+/** Single navigation item rendered inside {@link SidebarNav}, {@link TopNav}, or {@link MobileBottomNav}. */
 export interface NavItem {
   /** Stable key used to track expansion state across updates; defaults to `href ?? label`. */
   id?: string;
@@ -23,13 +24,15 @@ export interface NavItem {
   href?: string;
   /** Visible label for the navigation item. */
   label: string;
+  /** Optional compact label used in narrow navigation surfaces such as {@link MobileBottomNav}; falls back to `label`. */
+  shortLabel?: string;
   /** Optional leading icon component. */
   icon?: Component<IconProps>;
   /** Optional trailing badge or counter element. */
   badge?: JSX.Element;
   /** Path matching strategy for active state. @default "prefix" */
   match?: "exact" | "prefix";
-  /** Optional nested submenu items rendered inside a collapsible region. */
+  /** Optional nested submenu items rendered inside a collapsible region or popover menu. */
   children?: NavItem[];
   /** Initial expanded state when `children` are provided. @default false */
   defaultOpen?: boolean;
@@ -63,7 +66,7 @@ export interface ShellLinkProps {
   children: JSX.Element;
 }
 
-/** Router-agnostic link component accepted by {@link AppShell} and {@link SidebarNav}. */
+/** Router-agnostic link component accepted by {@link AppShell}, {@link SidebarNav}, {@link TopNav}, {@link AppHeader}, and {@link MobileBottomNav}. */
 export type ShellLink = Component<ShellLinkProps>;
 
 /** Props for {@link SidebarNav}. */
@@ -113,19 +116,6 @@ export function isNavItemActive(item: NavItem, currentPath: string): boolean {
     return current === href;
   }
   return current === href || current.startsWith(`${href}/`);
-}
-
-function isNavSection(entry: NavItem | NavSection): entry is NavSection {
-  return "items" in entry;
-}
-
-function normalizeSections(nav: NavItem[] | NavSection[]): NavSection[] {
-  if (nav.length === 0) return [];
-  const first = nav[0];
-  if (first && isNavSection(first)) {
-    return nav as NavSection[];
-  }
-  return [{ items: nav as NavItem[] }];
 }
 
 function getSectionKey(section: NavSection, index: number): string {
@@ -184,8 +174,6 @@ function collectActiveKeys(sections: NavSection[], currentPath: string): string[
   }
   return keys;
 }
-
-const DefaultShellLink: ShellLink = (props) => <a {...props} />;
 
 interface NavListProps {
   items: NavItem[];

@@ -1,4 +1,4 @@
-import { createEffect, on, onCleanup, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, on, onCleanup, Show, type JSX } from "solid-js";
 import { cn } from "../cn.js";
 import { usePelenUi } from "../i18n/index.js";
 import { IconMessage } from "../icons.js";
@@ -13,6 +13,11 @@ export interface ChatLauncherProps {
   hidden?: boolean;
   /** Accessible name of the button. @default "Open assistant" */
   label?: string;
+  /**
+   * Extra vertical offset added above the default bottom margin and `--pelen-bottom-nav-inset`
+   * (for custom fixed or sticky footers). Numbers are treated as pixels; strings accept any CSS length.
+   */
+  bottomOffset?: string | number;
   /** Additional classes merged onto the button. */
   class?: string;
 }
@@ -20,14 +25,41 @@ export interface ChatLauncherProps {
 const LAUNCHER_INSET_PROP = "--pelen-launcher-inset";
 const LAUNCHER_INSET_VALUE = "4rem";
 
-let visibleLauncherCount = 0;
+const activeLauncherInsets = new Map<symbol, string>();
+
+function normalizeBottomOffset(value: string | number | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value) || value === 0) return undefined;
+    return `${value}px`;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function syncLauncherInset(): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  let latest: string | undefined;
+  for (const value of activeLauncherInsets.values()) {
+    latest = value;
+  }
+  if (latest !== undefined) {
+    document.documentElement.style.setProperty(LAUNCHER_INSET_PROP, latest);
+  } else {
+    document.documentElement.style.removeProperty(LAUNCHER_INSET_PROP);
+  }
+}
 
 /**
  * Floating round button in the bottom-right corner that opens the chat.
  * It hides while the chat is open and takes focus back when the chat closes.
  *
- * @remarks While visible it sets the `--pelen-launcher-inset` CSS custom property on the
- * document root so page content can keep clear of the button.
+ * @remarks
+ * Composes `--pelen-bottom-nav-inset` (published by {@link MobileBottomNav}) and optional
+ * `bottomOffset` so it clears sticky mobile footers automatically. While visible it sets
+ * `--pelen-launcher-inset` on the document root so {@link Toaster} and page content stay clear.
  * @example
  * ```tsx
  * import { ChatLauncher } from "@pelen/kit/ui";
@@ -46,19 +78,28 @@ export function ChatLauncher(props: ChatLauncherProps): JSX.Element {
   });
 
   const isVisible = (): boolean => !props.open && !props.hidden;
+  const resolvedOffset = createMemo(() => normalizeBottomOffset(props.bottomOffset));
+  const launcherInsetValue = createMemo(() => {
+    const offset = resolvedOffset();
+    return offset ? `calc(${LAUNCHER_INSET_VALUE} + ${offset})` : LAUNCHER_INSET_VALUE;
+  });
 
   createEffect(() => {
     if (!isVisible() || typeof document === "undefined") {
       return;
     }
-    visibleLauncherCount += 1;
-    document.documentElement.style.setProperty(LAUNCHER_INSET_PROP, LAUNCHER_INSET_VALUE);
+    const token = Symbol("pelen-chat-launcher");
+    activeLauncherInsets.set(token, launcherInsetValue());
+    syncLauncherInset();
     onCleanup(() => {
-      visibleLauncherCount = Math.max(0, visibleLauncherCount - 1);
-      if (visibleLauncherCount === 0) {
-        document.documentElement.style.removeProperty(LAUNCHER_INSET_PROP);
-      }
+      activeLauncherInsets.delete(token);
+      syncLauncherInset();
     });
+  });
+
+  const buttonStyle = createMemo((): JSX.CSSProperties | undefined => {
+    const offset = resolvedOffset();
+    return offset ? { "--pelen-launcher-offset": offset } : undefined;
   });
 
   // Created once and re-inserted, so focus returns to the same element the user pressed.
@@ -68,8 +109,9 @@ export function ChatLauncher(props: ChatLauncherProps): JSX.Element {
       type="button"
       aria-label={props.label ?? ui.messages().chat.openAssistant}
       onClick={() => props.onOpen()}
+      style={buttonStyle()}
       class={cn(
-        "fixed right-4 bottom-4 z-40 inline-flex size-12 cursor-pointer items-center justify-center rounded-full shadow-lg",
+        "fixed right-4 bottom-[calc(1rem+var(--pelen-bottom-nav-inset,0px)+var(--pelen-launcher-offset,0px))] z-40 inline-flex size-12 cursor-pointer items-center justify-center rounded-full shadow-lg",
         "bg-primary text-primary-foreground transition-transform hover:scale-105 hover:bg-primary/90 active:scale-95",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
         props.class,

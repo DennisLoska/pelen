@@ -265,7 +265,7 @@
     "name": "Toast",
     "export": "Toaster",
     "category": "primitives",
-    "description": "Notification region (mount <Toaster /> once) plus the imperative toast() helper with semantic variants.",
+    "description": "Notification region (mount <Toaster /> once) plus the imperative toast() helper with semantic variants; bottom placements automatically clear --pelen-bottom-nav-inset and --pelen-launcher-inset.",
     "usage": "import { Button, toast, Toaster } from \"@pelen/kit/ui\";\n\nexport function SaveButton() {\n  return (\n    <>\n      <Button onClick={() => toast({ title: \"Saved\", description: \"Model override updated.\", variant: \"success\" })}>\n        Save\n      </Button>\n      <Toaster />\n    </>\n  );\n}",
     "propsInterface": "ToasterProps"
   },
@@ -373,9 +373,27 @@
     "name": "AppShell",
     "export": "AppShell",
     "category": "layout",
-    "description": "Router-agnostic application layout with a sticky desktop sidebar, a blurred mobile topbar, and a left navigation drawer that closes on route change.",
+    "description": "Router-agnostic application layout supporting desktop sidebar or full-width top-header navigation (layout='sidebar' | 'header'), mobile drawer or sticky bottom bar (mobileNav='drawer' | 'bottom-bar'), and fillViewport for full-height views.",
     "usage": "import { A, useLocation } from \"@solidjs/router\";\nimport type { JSX } from \"solid-js\";\nimport { AppShell, type ShellLink } from \"@pelen/kit/ui\";\n\nconst Link: ShellLink = (props) => <A {...props} />;\n\nexport function Layout(props: { children?: JSX.Element }) {\n  const location = useLocation();\n  return (\n    <AppShell\n      brand={<span>Acme AI</span>}\n      currentPath={location.pathname}\n      link={Link}\n      nav={[{ title: \"App\", items: [{ href: \"/\", label: \"Dashboard\", match: \"exact\" }, { href: \"/chat\", label: \"Assistant\" }] }]}\n    >\n      {props.children}\n    </AppShell>\n  );\n}",
     "propsInterface": "AppShellProps"
+  },
+  {
+    "slug": "app-header",
+    "name": "AppHeader",
+    "export": "AppHeader",
+    "category": "layout",
+    "description": "Full-width sticky application header with a left brand slot, inline desktop TopNav, and right-aligned statusStrip and actions utility slots.",
+    "usage": "import { AppHeader, IconMessage, ThemeSwitcher } from \"@pelen/kit/ui\";\n\nexport function Header() {\n  return (\n    <AppHeader\n      brand={<span class=\"font-semibold\">Acme AI</span>}\n      currentPath=\"/chat\"\n      nav={[\n        { href: \"/\", label: \"Dashboard\", match: \"exact\" },\n        { href: \"/chat\", label: \"Assistant\", icon: IconMessage },\n      ]}\n      actions={<ThemeSwitcher align=\"end\" />}\n    />\n  );\n}",
+    "propsInterface": "AppHeaderProps"
+  },
+  {
+    "slug": "top-nav",
+    "name": "TopNav",
+    "export": "TopNav",
+    "category": "layout",
+    "description": "Horizontal primary navigation in pills or tabs style accepting NavItem[] | NavSection[] and ShellLink, with icons, badges, section dividers, and popover submenus.",
+    "usage": "import { IconMessage, TopNav } from \"@pelen/kit/ui\";\n\nexport function HeaderNav() {\n  return (\n    <TopNav\n      currentPath=\"/chat\"\n      variant=\"pills\"\n      nav={[\n        { href: \"/\", label: \"Dashboard\", match: \"exact\" },\n        { href: \"/chat\", label: \"Assistant\", icon: IconMessage },\n      ]}\n    />\n  );\n}",
+    "propsInterface": "TopNavProps"
   },
   {
     "slug": "sidebar-nav",
@@ -391,16 +409,25 @@
     "name": "MobileTopbar",
     "export": "MobileTopbar",
     "category": "layout",
-    "description": "Sticky, blurred mobile header with a menu button, brand slot, and right-aligned actions.",
+    "description": "Sticky, blurred mobile header with an optional menu button (omit via hideMenu when pairing with MobileBottomNav), brand slot, and right-aligned actions.",
     "usage": "import { MobileTopbar, ThemeSwitcher } from \"@pelen/kit/ui\";\n\nexport function Topbar(props: { onMenu: () => void }) {\n  return <MobileTopbar brand={<span>Acme AI</span>} onMenu={props.onMenu} actions={<ThemeSwitcher />} />;\n}",
     "propsInterface": "MobileTopbarProps"
+  },
+  {
+    "slug": "mobile-bottom-nav",
+    "name": "MobileBottomNav",
+    "export": "MobileBottomNav",
+    "category": "layout",
+    "description": "Sticky mobile bottom navigation bar with icons, short labels, active state, optional badges, safe-area padding, and automatic --pelen-bottom-nav-inset coordination.",
+    "usage": "import { IconCheck, IconMessage, MobileBottomNav } from \"@pelen/kit/ui\";\n\nexport function BottomBar() {\n  return (\n    <MobileBottomNav\n      currentPath=\"/chat\"\n      nav={[\n        { href: \"/\", label: \"Tasks\", icon: IconCheck, match: \"exact\" },\n        { href: \"/chat\", label: \"AI Copilot\", shortLabel: \"Chat\", icon: IconMessage },\n      ]}\n    />\n  );\n}",
+    "propsInterface": "MobileBottomNavProps"
   },
   {
     "slug": "page-header",
     "name": "PageHeader",
     "export": "PageHeader",
     "category": "layout",
-    "description": "Page title block with an optional description and right-aligned actions.",
+    "description": "Full-width page title block with an optional description, wrapping right-aligned actions, and a flush variant for edge-to-edge shell views.",
     "usage": "import { Button, PageHeader } from \"@pelen/kit/ui\";\n\nexport function SettingsHeader() {\n  return (\n    <PageHeader\n      title=\"AI settings\"\n      description=\"Choose which model answers your users.\"\n      actions={<Button size=\"sm\">Save</Button>}\n    />\n  );\n}",
     "propsInterface": "PageHeaderProps"
   },
@@ -481,7 +508,7 @@
     "name": "ChatLauncher",
     "export": "ChatLauncher",
     "category": "chat",
-    "description": "Floating circular button that opens the chat sidebar and hides itself while the sidebar is open.",
+    "description": "Floating circular button that opens the chat sidebar, hides while open, supports custom bottomOffset, and clears --pelen-bottom-nav-inset automatically.",
     "usage": "import { createSignal } from \"solid-js\";\nimport { ChatLauncher } from \"@pelen/kit/ui\";\n\nexport function Launcher() {\n  const [open, setOpen] = createSignal(false);\n  return <ChatLauncher open={open()} onOpen={() => setOpen(true)} />;\n}",
     "propsInterface": "ChatLauncherProps"
   },

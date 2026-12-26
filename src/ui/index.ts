@@ -262,9 +262,26 @@ export type {
   TooltipProps,
   TooltipTriggerProps,
 } from "./primitives/tooltip.js";
-export { AppShell, type AppShellProps } from "./shell/app-shell.js";
+export {
+  AppHeader,
+  type AppHeaderProps,
+} from "./shell/app-header.js";
+export {
+  AppShell,
+  type AppShellLayout,
+  type AppShellMobileNav,
+  type AppShellProps,
+} from "./shell/app-shell.js";
+export {
+  MobileBottomNav,
+  type MobileBottomNavProps,
+} from "./shell/mobile-bottom-nav.js";
 export { MobileTopbar, type MobileTopbarProps } from "./shell/mobile-topbar.js";
-export { PageHeader, type PageHeaderProps } from "./shell/page-header.js";
+export {
+  PageHeader,
+  type PageHeaderProps,
+  type PageHeaderVariant,
+} from "./shell/page-header.js";
 export {
   isNavItemActive,
   SidebarNav,
@@ -274,6 +291,11 @@ export {
   type ShellLinkProps,
   type SidebarNavProps,
 } from "./shell/sidebar-nav.js";
+export {
+  TopNav,
+  type TopNavProps,
+  type TopNavVariant,
+} from "./shell/top-nav.js";
 export {
   createPelenChat,
   type ChatUploadOptions,

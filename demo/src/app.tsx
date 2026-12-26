@@ -146,7 +146,7 @@ function Workspace() {
         <span class="tracking-tight">Pelenloth</span>
         <Show when={store.meta()}>{meta => <Badge variant="outline" class="text-[0.65rem]">{meta().mode}</Badge>}</Show>
       </div>}
-      nav={navigation} currentPath={path()} link={Link}
+      nav={navigation} currentPath={path()} link={Link} fillViewport={path() === "/chat"}
       footer={<div class="grid gap-3">
         <SystemStatusStrip telemetry={telemetry} variant="compact" onClick={() => navigate("/system")} />
         <div class="flex flex-col gap-2 md:flex-row md:items-center md:justify-between md:px-1">

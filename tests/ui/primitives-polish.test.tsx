@@ -58,6 +58,7 @@ function showTrackedToast(opts: Parameters<typeof toast>[0]): number {
 
 afterEach(async () => {
   document.documentElement.style.removeProperty("--pelen-launcher-inset");
+  document.documentElement.style.removeProperty("--pelen-bottom-nav-inset");
   while (activeToastIds.length > 0) {
     const id = activeToastIds.pop();
     if (id !== undefined) {
@@ -355,7 +356,10 @@ describe("Toast & ChatLauncher inset coordination", () => {
     const infoId = showTrackedToast({ title: "FYI", variant: "info" });
 
     const region = await screen.findByRole("region");
-    expect(region).toHaveClass("bottom-[calc(1rem+var(--pelen-launcher-inset,0px))]", "right-4");
+    expect(region).toHaveClass(
+      "bottom-[calc(1rem+var(--pelen-bottom-nav-inset,0px)+var(--pelen-launcher-inset,0px))]",
+      "right-4",
+    );
 
     for (const id of [successId, warnId, errId, infoId]) {
       const toastEl = document.querySelector<HTMLElement>(`[data-toast-id="${id}"]`);
@@ -378,7 +382,7 @@ describe("Toast & ChatLauncher inset coordination", () => {
 
     const bottomLeft = render(() => <Toaster placement="bottom-left" />);
     const blRegion = await screen.findByRole("region");
-    expect(blRegion).toHaveClass("bottom-4", "left-4");
+    expect(blRegion).toHaveClass("bottom-[calc(1rem+var(--pelen-bottom-nav-inset,0px))]", "left-4");
     bottomLeft.unmount();
   });
 });
