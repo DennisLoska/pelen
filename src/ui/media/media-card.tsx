@@ -340,38 +340,40 @@ export function MediaCard(props: MediaCardProps): JSX.Element {
                 </div>
               }
             >
-              <button
-                type="button"
-                aria-label={videoPlaying() ? `Pause ${props.item.title}` : `Play ${props.item.title}`}
-                aria-pressed={videoPlaying()}
-                onClick={toggleCardVideo}
-                class="relative block h-full w-full cursor-pointer bg-black p-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              >
-                <video
-                  ref={(el) => {
-                    videoEl = el;
-                  }}
-                  src={validUrl()}
-                  poster={safePoster() ?? undefined}
-                  preload="metadata"
-                  muted
-                  playsinline
-                  onPlay={() => setVideoPlaying(true)}
-                  onPause={() => setVideoPlaying(false)}
-                  onEnded={() => setVideoPlaying(false)}
-                  onError={() => setVideoPlaying(false)}
-                  class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
-                />
-                <Show when={!videoPlaying()}>
-                  <span
-                    aria-hidden="true"
-                    class="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20 transition-colors duration-200 group-hover:bg-black/30"
-                  >
-                    <span class="inline-flex size-11 items-center justify-center rounded-full bg-black/60 text-white ring-1 ring-white/25 backdrop-blur-md shadow-lg transition-transform duration-200 group-hover:scale-105 group-hover:bg-primary group-hover:text-primary-foreground">
-                      <IconPlay size={18} class="translate-x-0.5 fill-current" />
+              <div class="relative h-full w-full bg-black">
+                <button
+                  type="button"
+                  aria-label={videoPlaying() ? `Pause ${props.item.title}` : `Play ${props.item.title}`}
+                  aria-pressed={videoPlaying()}
+                  onClick={toggleCardVideo}
+                  class="relative block h-full w-full cursor-pointer bg-black p-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  <video
+                    ref={(el) => {
+                      videoEl = el;
+                    }}
+                    src={validUrl()}
+                    poster={safePoster() ?? undefined}
+                    preload="metadata"
+                    muted
+                    playsinline
+                    onPlay={() => setVideoPlaying(true)}
+                    onPause={() => setVideoPlaying(false)}
+                    onEnded={() => setVideoPlaying(false)}
+                    onError={() => setVideoPlaying(false)}
+                    class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                  />
+                  <Show when={!videoPlaying()}>
+                    <span
+                      aria-hidden="true"
+                      class="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20 transition-colors duration-200 group-hover:bg-black/30"
+                    >
+                      <span class="inline-flex size-11 items-center justify-center rounded-full bg-black/60 text-white ring-1 ring-white/25 backdrop-blur-md shadow-lg transition-transform duration-200 group-hover:scale-105 group-hover:bg-primary group-hover:text-primary-foreground">
+                        <IconPlay size={18} class="translate-x-0.5 fill-current" />
+                      </span>
                     </span>
-                  </span>
-                </Show>
+                  </Show>
+                </button>
                 <Show when={props.item.durationSec !== undefined}>
                   <span
                     aria-hidden="true"
@@ -380,7 +382,7 @@ export function MediaCard(props: MediaCardProps): JSX.Element {
                     {formatMediaTime(props.item.durationSec ?? 0)}
                   </span>
                 </Show>
-              </button>
+              </div>
             </Show>
           </Show>
 
