@@ -21,9 +21,12 @@ import type {
   AiProviderStatus,
   AiSettingsSnapshot,
 } from "../../chat/index.js";
+import { cn } from "../cn.js";
+import { IconArrowDown, IconArrowUp, IconGrip, IconRefresh, IconX } from "../icons.js";
 import { Badge } from "../primitives/badge.js";
 import { Button } from "../primitives/button.js";
 import { Card, CardContent, CardHeader, CardTitle } from "../primitives/card.js";
+import { IconButton } from "../primitives/icon-button.js";
 import { Select, type SelectOption } from "../primitives/select.js";
 import { AddLadderStep } from "./add-ladder-step.js";
 import {
@@ -76,6 +79,34 @@ type Discovery = {
 };
 
 type DraftStep = AiModelOverride & { id: string };
+
+type DragState = {
+  stepId: string;
+  pointerId: number;
+  startIndex: number;
+  targetIndex: number;
+  startY: number;
+  deltaY: number;
+  active: boolean;
+  settling: boolean;
+  settleOffsetY: number;
+  rowHeights: number[];
+  rowMidpoints: number[];
+  gap: number;
+};
+
+const DRAG_ACTIVATION_PX = 4;
+const DRAG_SIBLING_TRANSITION = "transform 180ms cubic-bezier(0.2, 0, 0, 1)";
+const DRAG_SETTLE_TRANSITION = "transform 160ms cubic-bezier(0.2, 0, 0, 1)";
+const DRAG_SETTLE_FALLBACK_MS = 180;
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
 
 const routesFor = (state: AiLadderState): readonly AiModelOverride[] => state.saved ?? state.deployment;
 
@@ -154,13 +185,18 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
   const [failure, setFailure] = createSignal<WriteFailure>();
   const [announcement, setAnnouncement] = createSignal("");
   const [discovery, setDiscovery] = createSignal(new Map<string, Discovery>());
+  const [drag, setDrag] = createSignal<DragState>();
   const requestedProviders = new Map<string, boolean>();
+  const rowElements = new Map<string, HTMLLIElement>();
   const addFormId = createUniqueId();
   const limitNoteId = createUniqueId();
   let disposed = false;
   let activeSave: AbortController | undefined;
   let alert: HTMLDivElement | undefined;
   let addToggle: HTMLButtonElement | undefined;
+  let detachDragListeners: (() => void) | undefined;
+  let settleTimer: ReturnType<typeof setTimeout> | undefined;
+  let detachSettleListener: (() => void) | undefined;
 
   const sharedModels = () =>
     props.models !== undefined && !isModelsControllerUnsupported(props.models) ? props.models : undefined;
@@ -215,6 +251,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
     atLimit() || removed().some((route) => !canAddForProvider(route.provider));
 
   const resetDraft = (state: AiLadderState) => batch(() => {
+    cancelDrag();
     setBase(state);
     setDraft((current) => toSteps(routesFor(state), current));
     setFailure(undefined);
@@ -228,16 +265,38 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
     if (!dirty() && !saving() && failure() !== "conflict") resetDraft(state);
   }, { defer: true }));
 
+  const clearSettle = () => {
+    if (settleTimer !== undefined) {
+      clearTimeout(settleTimer);
+      settleTimer = undefined;
+    }
+    detachSettleListener?.();
+    detachSettleListener = undefined;
+  };
+
+  const cancelDrag = () => {
+    detachDragListeners?.();
+    detachDragListeners = undefined;
+    clearSettle();
+    setDrag(undefined);
+  };
+
   const abortRequests = () => {
     activeSave?.abort();
     for (const entry of discovery().values()) entry.request?.abort();
   };
   onCleanup(() => {
     disposed = true;
+    cancelDrag();
     abortRequests();
     requestedProviders.clear();
+    rowElements.clear();
+  });
+  createEffect(() => {
+    if (saving() && drag()) cancelDrag();
   });
   createEffect(on(() => props.client, () => {
+    cancelDrag();
     abortRequests();
     activeSave = undefined;
     requestedProviders.clear();
@@ -382,6 +441,241 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
     props.onSaved?.(snapshot);
   };
 
+  const labelForStep = (step: AiModelOverride) =>
+    (providerCounts().get(step.provider) ?? 0) > 1
+      ? `${providerName(step.provider)} ${step.model}`
+      : providerName(step.provider);
+
+  const canDrag = () => Boolean(props.client) && !saving() && draft().length > 1;
+  const isDraggingAny = () => Boolean(drag()?.active);
+
+  const computeSettleOffsetY = (state: DragState): number => {
+    let offset = 0;
+    if (state.targetIndex > state.startIndex) {
+      for (let i = state.startIndex + 1; i <= state.targetIndex; i += 1) {
+        offset += (state.rowHeights[i] ?? 0) + state.gap;
+      }
+    } else if (state.targetIndex < state.startIndex) {
+      for (let i = state.targetIndex; i < state.startIndex; i += 1) {
+        offset -= (state.rowHeights[i] ?? 0) + state.gap;
+      }
+    }
+    return offset;
+  };
+
+  const commitDrag = (stepId: string) => {
+    clearSettle();
+    const current = drag();
+    if (!current || current.stepId !== stepId) return;
+    batch(() => {
+      const routes = [...draft()];
+      const actualStart = routes.findIndex((item) => item.id === stepId);
+      const clampedTarget = Math.max(0, Math.min(current.targetIndex, routes.length - 1));
+      if (actualStart !== -1 && clampedTarget !== actualStart) {
+        const [moved] = routes.splice(actualStart, 1);
+        if (moved) {
+          routes.splice(clampedTarget, 0, moved);
+          const label = labelForStep(moved);
+          edit(routes);
+          setAnnouncement(`Moved ${label} to position ${clampedTarget + 1} of ${routes.length}`);
+        }
+      }
+      setDrag(undefined);
+    });
+  };
+
+  const flushPendingDrag = () => {
+    const current = drag();
+    if (!current) return;
+    if (current.settling) {
+      commitDrag(current.stepId);
+    } else {
+      cancelDrag();
+    }
+  };
+
+  const handleRowPointerDown = (stepId: string, startIndex: number, event: PointerEvent) => {
+    if (!canDrag() || drag() !== undefined) return;
+    if (event.button !== 0 || event.isPrimary === false) return;
+
+    const target = event.target as HTMLElement | null;
+    const onHandle = Boolean(target?.closest('[data-drag-handle="true"]'));
+    if (event.pointerType === "touch" && !onHandle) return;
+    if (
+      !onHandle &&
+      target?.closest('button, [role="combobox"], input, select, textarea, a, [data-no-drag]')
+    ) {
+      return;
+    }
+
+    const ids = stepIds();
+    const rects = ids.map((id) => rowElements.get(id)?.getBoundingClientRect());
+    if (rects.some((rect) => !rect || rect.height === 0)) return;
+    const measured = rects as DOMRect[];
+    const rowHeights = measured.map((rect) => rect.height);
+    const rowMidpoints = measured.map((rect) => rect.top + rect.height / 2);
+    const gap = measured.length > 1 ? Math.max(0, measured[1]!.top - measured[0]!.bottom) : 0;
+
+    if (onHandle) event.preventDefault();
+
+    const pointerId = event.pointerId;
+    const captureTarget = (onHandle ? target?.closest<HTMLElement>('[data-drag-handle="true"]') : rowElements.get(stepId)) ?? undefined;
+    let captured = false;
+    if (captureTarget && typeof captureTarget.setPointerCapture === "function") {
+      try {
+        captureTarget.setPointerCapture(pointerId);
+        captured = true;
+      } catch {
+        // Synthetic pointer events in tests may not have an active pointer id to capture.
+      }
+    }
+
+    const initialDrag: DragState = {
+      stepId,
+      pointerId,
+      startIndex,
+      targetIndex: startIndex,
+      startY: event.clientY,
+      deltaY: 0,
+      active: false,
+      settling: false,
+      settleOffsetY: 0,
+      rowHeights,
+      rowMidpoints,
+      gap,
+    };
+    setDrag(initialDrag);
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId) return;
+      const current = drag();
+      if (!current || current.stepId !== stepId || current.settling) return;
+      if (moveEvent.pointerType === "mouse" && (moveEvent.buttons & 1) === 0) {
+        cancelDrag();
+        return;
+      }
+      const deltaY = moveEvent.clientY - current.startY;
+      if (!current.active && Math.abs(deltaY) < DRAG_ACTIVATION_PX) return;
+      moveEvent.preventDefault();
+
+      const dragCenterY = current.rowMidpoints[current.startIndex]! + deltaY;
+      let targetIndex = 0;
+      for (let i = 0; i < current.rowMidpoints.length; i += 1) {
+        if (i === current.startIndex) continue;
+        if (dragCenterY > current.rowMidpoints[i]!) targetIndex += 1;
+      }
+
+      setDrag({ ...current, active: true, deltaY, targetIndex });
+    };
+
+    const onPointerUp = (upEvent: PointerEvent) => {
+      if (upEvent.pointerId !== pointerId) return;
+      detachDragListeners?.();
+      detachDragListeners = undefined;
+      const current = drag();
+      if (!current || current.stepId !== stepId) return;
+      if (!current.active) {
+        setDrag(undefined);
+        return;
+      }
+      const settleOffsetY = computeSettleOffsetY(current);
+      if (prefersReducedMotion() || Math.abs(current.deltaY - settleOffsetY) < 1) {
+        commitDrag(stepId);
+        return;
+      }
+      setDrag({ ...current, settling: true, settleOffsetY });
+      const rowEl = rowElements.get(stepId);
+      if (rowEl) {
+        const onTransitionEnd = (transitionEvent: TransitionEvent) => {
+          if (transitionEvent.target !== rowEl || transitionEvent.propertyName !== "transform") return;
+          commitDrag(stepId);
+        };
+        rowEl.addEventListener("transitionend", onTransitionEnd);
+        detachSettleListener = () => rowEl.removeEventListener("transitionend", onTransitionEnd);
+      }
+      settleTimer = setTimeout(() => commitDrag(stepId), DRAG_SETTLE_FALLBACK_MS);
+    };
+
+    const onPointerCancel = (cancelEvent: PointerEvent) => {
+      if (cancelEvent.pointerId !== pointerId) return;
+      cancelDrag();
+    };
+
+    const onLostPointerCapture = (captureEvent: PointerEvent) => {
+      if (captureEvent.pointerId !== pointerId) return;
+      const current = drag();
+      if (current && current.stepId === stepId && !current.settling) {
+        cancelDrag();
+      }
+    };
+
+    const onWindowBlur = () => {
+      cancelDrag();
+    };
+
+    const onKeyDown = (keyEvent: KeyboardEvent) => {
+      if (keyEvent.key === "Escape") {
+        keyEvent.preventDefault();
+        cancelDrag();
+      }
+    };
+
+    window.addEventListener("pointermove", onPointerMove, { passive: false });
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
+    window.addEventListener("blur", onWindowBlur);
+    window.addEventListener("keydown", onKeyDown);
+    if (captured && captureTarget) {
+      captureTarget.addEventListener("lostpointercapture", onLostPointerCapture);
+    }
+    detachDragListeners = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+      window.removeEventListener("blur", onWindowBlur);
+      window.removeEventListener("keydown", onKeyDown);
+      if (captured && captureTarget) {
+        captureTarget.removeEventListener("lostpointercapture", onLostPointerCapture);
+        try {
+          if (captureTarget.hasPointerCapture?.(pointerId)) {
+            captureTarget.releasePointerCapture(pointerId);
+          }
+        } catch {
+          // Ignore if capture was already released.
+        }
+      }
+    };
+  };
+
+  const rowStyle = (stepId: string, index: number): JSX.CSSProperties | undefined => {
+    const current = drag();
+    if (!current || !current.active) return undefined;
+    const reduced = prefersReducedMotion();
+    if (current.stepId === stepId) {
+      if (current.settling) {
+        return {
+          transform: `translate3d(0, ${current.settleOffsetY}px, 0)`,
+          transition: reduced ? "none" : DRAG_SETTLE_TRANSITION,
+        };
+      }
+      return {
+        transform: `translate3d(0, ${current.deltaY}px, 0)`,
+        transition: "none",
+      };
+    }
+    let shiftY = 0;
+    const draggedSpan = (current.rowHeights[current.startIndex] ?? 0) + current.gap;
+    if (current.startIndex < current.targetIndex && index > current.startIndex && index <= current.targetIndex) {
+      shiftY = -draggedSpan;
+    } else if (current.startIndex > current.targetIndex && index >= current.targetIndex && index < current.startIndex) {
+      shiftY = draggedSpan;
+    }
+    return {
+      transform: `translate3d(0, ${shiftY}px, 0)`,
+      transition: reduced ? "none" : DRAG_SIBLING_TRANSITION,
+    };
+  };
+
   return (
     <Card class={props.class}>
       <CardHeader>
@@ -401,7 +695,11 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
             {props.client ? " Save an updated ladder or reset to deployment defaults." : " Routing uses deployment defaults."}
           </p>
         </Show>
-        <ol role="list" aria-label="Fallback routes" class="grid gap-2">
+        <ol
+          role="list"
+          aria-label="Fallback routes"
+          class={cn("grid gap-2", isDraggingAny() && "select-none")}
+        >
           <For each={stepIds()}>
             {(stepId, index) => {
               const initial = untrack(() => draft().find((item) => item.id === stepId))!;
@@ -488,7 +786,17 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
               let up: HTMLButtonElement | undefined;
               let down: HTMLButtonElement | undefined;
 
+              const isDraggingRow = () => {
+                const current = drag();
+                return Boolean(current?.active && !current.settling && current.stepId === stepId);
+              };
+              const isSettlingRow = () => {
+                const current = drag();
+                return Boolean(current?.settling && current.stepId === stepId);
+              };
+
               const move = (offset: -1 | 1) => {
+                flushPendingDrag();
                 const start = index();
                 const end = start + offset;
                 const routes = [...draft()];
@@ -504,6 +812,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
               };
 
               const remove = () => {
+                flushPendingDrag();
                 if (draft().length <= 1) return;
                 const label = stepLabel();
                 edit(draft().filter((item) => item.id !== stepId));
@@ -511,82 +820,151 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                 addToggle?.focus();
               };
 
+              onCleanup(() => {
+                if (rowElements.get(stepId)) rowElements.delete(stepId);
+              });
+
               return (
-                <li role="listitem" class="@container grid min-w-0 gap-3 rounded-md border border-border bg-background px-3 py-2.5">
-                  <div class="flex flex-wrap items-center justify-between gap-2">
-                    <div class="flex flex-wrap items-center gap-2">
-                      <span class="text-sm font-medium text-foreground">{providerName(provider())}</span>
-                      <Show when={index() === 0}><Badge variant="secondary">Default</Badge></Show>
-                      <Show when={status()} fallback={<Badge variant="outline">Status unavailable</Badge>}>
-                        {(value) => <Badge variant={statusVariants[value()]}>{value()}</Badge>}
+                <li
+                  ref={(el) => { rowElements.set(stepId, el); }}
+                  role="listitem"
+                  data-dragging={isDraggingRow() ? "true" : undefined}
+                  onPointerDown={(event) => handleRowPointerDown(stepId, index(), event)}
+                  style={rowStyle(stepId, index())}
+                  class={cn(
+                    "@container relative grid min-w-0 gap-1.5 rounded-md border border-border bg-background px-2.5 py-2",
+                    canDrag() && !isDraggingAny() && "cursor-grab",
+                    isDraggingRow() && "z-20 cursor-grabbing border-ring/50 bg-card shadow-md ring-2 ring-ring/30",
+                    isSettlingRow() && "z-20 border-ring/30 bg-card shadow-sm",
+                  )}
+                >
+                  <div
+                    class={cn(
+                      "flex flex-wrap items-center gap-x-2 gap-y-2",
+                      props.client
+                        ? "@xl:grid @xl:grid-cols-[minmax(9.5rem,1fr)_minmax(12rem,1.25fr)_auto] @xl:items-center @xl:gap-x-3"
+                        : "@xl:grid @xl:grid-cols-[minmax(9.5rem,1fr)_auto] @xl:items-center @xl:gap-x-3",
+                    )}
+                  >
+                    <div class="flex min-w-0 flex-1 items-center gap-1.5 @xl:flex-none">
+                      <Show when={props.client}>
+                        <span
+                          data-drag-handle="true"
+                          aria-hidden="true"
+                          title={canDrag() ? "Drag to reorder" : undefined}
+                          class={cn(
+                            "inline-flex shrink-0 touch-none items-center justify-center rounded p-0.5 text-muted-foreground transition-colors max-md:-ml-1 max-md:min-h-11 max-md:min-w-8",
+                            canDrag()
+                              ? "cursor-grab hover:text-foreground active:cursor-grabbing"
+                              : "cursor-default opacity-40",
+                          )}
+                        >
+                          <IconGrip size={15} />
+                        </span>
                       </Show>
+                      <div class="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <span class="truncate text-sm font-medium text-foreground">{providerName(provider())}</span>
+                        <Show when={index() === 0}><Badge variant="secondary">Default</Badge></Show>
+                        <Show when={status()} fallback={<Badge variant="outline">Status unavailable</Badge>}>
+                          {(value) => <Badge variant={statusVariants[value()]}>{value()}</Badge>}
+                        </Show>
+                      </div>
                     </div>
-                    <Show when={props.client}>
-                      <div class="flex flex-wrap gap-1">
-                        <Button
-                          ref={(el) => { up = el; }}
-                          variant="outline"
+
+                    <Show
+                      when={props.client}
+                      fallback={
+                        <span class="break-all font-mono text-sm text-foreground @xl:text-right">
+                          {model()}
+                        </span>
+                      }
+                    >
+                      <div data-no-drag="" class="flex w-full min-w-0 items-center gap-1.5 @xl:w-auto">
+                        <div class="min-w-0 flex-1" onFocusIn={() => void loadModels(provider())}>
+                          <Select
+                            ariaLabel={`Model for ${stepLabel()}`}
+                            size="sm"
+                            options={options()}
+                            value={model()}
+                            disabled={saving()}
+                            allowDuplicateSelectionEvents={false}
+                            onOpenChange={(open) => { if (open) void loadModels(provider()); }}
+                            onChange={(value) => {
+                              flushPendingDrag();
+                              if (value === model()) return;
+                              edit(draft().map((item) =>
+                                item.id === stepId ? { ...item, model: value } : item,
+                              ));
+                            }}
+                          />
+                        </div>
+                        <Show when={selectedSource()}>
+                          {(source) => (
+                            <Badge variant="outline" class="shrink-0">
+                              {sourceLabels[source()]}
+                            </Badge>
+                          )}
+                        </Show>
+                      </div>
+
+                      <div data-no-drag="" class="ml-auto flex shrink-0 items-center gap-0.5 @xl:ml-0">
+                        <IconButton
+                          variant="ghost"
                           size="sm"
-                          aria-label={`Move ${stepLabel()} up`}
+                          label={`Refresh models for ${stepLabel()}`}
+                          title="Refresh models"
+                          loading={info().refreshing}
+                          disabled={saving()}
+                          onClick={() => void loadModels(provider(), true)}
+                        >
+                          <Show when={!info().refreshing}>
+                            <IconRefresh size={14} />
+                          </Show>
+                        </IconButton>
+                        <IconButton
+                          ref={(el) => { up = el; }}
+                          variant="ghost"
+                          size="sm"
+                          label={`Move ${stepLabel()} up`}
+                          title="Move up"
                           disabled={saving() || index() === 0}
                           onClick={() => move(-1)}
                         >
-                          Up
-                        </Button>
-                        <Button
+                          <IconArrowUp size={14} />
+                        </IconButton>
+                        <IconButton
                           ref={(el) => { down = el; }}
-                          variant="outline"
+                          variant="ghost"
                           size="sm"
-                          aria-label={`Move ${stepLabel()} down`}
+                          label={`Move ${stepLabel()} down`}
+                          title="Move down"
                           disabled={saving() || index() === draft().length - 1}
                           onClick={() => move(1)}
                         >
-                          Down
-                        </Button>
-                        <Button
+                          <IconArrowDown size={14} />
+                        </IconButton>
+                        <IconButton
                           variant="ghost"
                           size="sm"
+                          label={`Remove ${stepLabel()}`}
+                          title="Remove"
+                          class="hover:text-destructive"
                           disabled={saving() || draft().length <= 1}
-                          aria-label={`Remove ${stepLabel()}`}
                           onClick={remove}
                         >
-                          Remove
-                        </Button>
+                          <IconX size={14} />
+                        </IconButton>
                       </div>
                     </Show>
                   </div>
-                  <Show when={props.client} fallback={<span class="break-all font-mono text-sm text-foreground">{model()}</span>}>
-                    <div class="grid items-end gap-2 @sm:grid-cols-[minmax(0,1fr)_auto]">
-                      <div onFocusIn={() => void loadModels(provider())}>
-                        <Select
-                          ariaLabel={`Model for ${stepLabel()}`}
-                          options={options()}
-                          value={model()}
-                          disabled={saving()}
-                          allowDuplicateSelectionEvents={false}
-                          onOpenChange={(open) => { if (open) void loadModels(provider()); }}
-                          onChange={(value) => {
-                            if (value === model()) return;
-                            edit(draft().map((item) =>
-                              item.id === stepId ? { ...item, model: value } : item,
-                            ));
-                          }}
-                        />
-                      </div>
-                      <Button variant="outline" size="sm" class="h-9 justify-self-start"
-                        aria-label={`Refresh models for ${stepLabel()}`}
-                        loading={info().refreshing} disabled={saving()}
-                        onClick={() => void loadModels(provider(), true)}>Refresh models</Button>
-                    </div>
-                    <div class="flex flex-wrap items-center gap-2 empty:hidden">
-                      <Show when={selectedSource()}>
-                        {(source) => <Badge variant="outline">{sourceLabels[source()]}</Badge>}
-                      </Show>
+
+                  <Show when={props.client}>
+                    <div class="flex flex-wrap items-center gap-x-2 gap-y-1 pl-6 empty:hidden">
                       <Show when={statusNote()}>
                         {(note) => <span class="text-xs text-muted-foreground">{note()}</span>}
                       </Show>
                     </div>
-                    <div role="status" class="grid gap-1 empty:hidden">
+                    <div role="status" class="grid gap-1 pl-6 empty:hidden">
                       <Show when={info().loading}>
                         <span class="text-xs text-muted-foreground">Loading models…</span>
                       </Show>
@@ -641,6 +1019,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
               loadModels={loadModels}
               saving={saving()}
               onAdd={(route) => {
+                flushPendingDrag();
                 if (!canAddForProvider(route.provider)) return;
                 const next = [...draft(), { id: makeStepId(), provider: route.provider, model: route.model }];
                 edit(next);
@@ -675,6 +1054,7 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
                       <Button variant="outline" size="sm" disabled={saving() || blocked() || limitBlocked()}
                         aria-describedby={describedBy()}
                         onClick={() => {
+                          flushPendingDrag();
                           if (!canAddForProvider(route.provider)) return;
                           const next = addBackRoute(route);
                           if (next) edit([...draft(), { id: makeStepId(), provider: next.provider, model: next.model }]);
@@ -707,9 +1087,19 @@ export function FallbackLadderEditor(props: FallbackLadderEditorProps): JSX.Elem
             </Button>
           </Show>
           <div class="flex flex-wrap items-center gap-2 border-t border-border pt-3">
-            <Button size="sm" disabled={!dirty()} loading={saving()} onClick={() => void save(plainRoutes(draft()))}>Save ladder</Button>
-            <Button size="sm" variant="outline" disabled={!dirty() || saving()} onClick={() => resetDraft(props.state)}>Discard changes</Button>
-            <Button size="sm" variant="ghost" disabled={saving()} onClick={() => void save(null)}>Reset to defaults</Button>
+            <Button
+              size="sm"
+              disabled={!dirty() && !drag()?.settling}
+              loading={saving()}
+              onClick={() => {
+                flushPendingDrag();
+                void save(plainRoutes(draft()));
+              }}
+            >
+              Save ladder
+            </Button>
+            <Button size="sm" variant="outline" disabled={(!dirty() && !drag()?.settling) || saving()} onClick={() => resetDraft(props.state)}>Discard changes</Button>
+            <Button size="sm" variant="ghost" disabled={saving()} onClick={() => { cancelDrag(); void save(null); }}>Reset to defaults</Button>
           </div>
         </Show>
       </CardContent>
